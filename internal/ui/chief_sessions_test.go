@@ -28,9 +28,10 @@ func chiefPanelWithSessions() ChiefPanelView {
 // — its sessions dropdown — and no thread list beside it: no clock
 // launcher in its title bar, no checkbox sub-view, no "New session" runtime
 // picker, no server-ranked rows. What the thread list did is in the dropdown: each
-// chat's row with its model tag, the primary's ★ on exactly one row, Make
-// primary in every OTHER row's ⋯ menu (keeping the panel on the chat it is
-// on), and the "+" menu's Claude Code models. RED before the fold: the panel
+// chat's row carrying its model (a data attribute: the lean list draws no
+// badge), the primary's ★ on exactly one row, and the "+" menu's Claude Code
+// models. Make primary is the OPEN side chat's ⋯ (the lean list draws no ⋯ on
+// another row): open it, then make it primary. RED before the fold: the panel
 // drew the thread list beside the tab (a second list of the same chats).
 func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 	var b strings.Builder
@@ -48,17 +49,28 @@ func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 		t.Errorf("%d rows of chats, want 3 (one list)", n)
 	}
 	for _, want := range []string{
-		`data-chief-chip-model="opus"`, `data-chief-chip-model="claude-haiku-4-5"`,
-		`hx-post="/agents/105/sessions/95/default?surface=chief-panel&amp;current=92"`,
-		`hx-post="/agents/105/sessions/96/default?surface=chief-panel&amp;current=92"`,
 		`data-chief-new-chat-model="opus"`, `data-chief-new-chat-model="sonnet"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the sessions dropdown lacks %s", want)
 		}
 	}
-	if strings.Contains(html, "/sessions/92/default") {
-		t.Error("the primary offers to make itself the primary")
+	if strings.Contains(html, "/default?") {
+		t.Error("a ⋯ on the primary offers Make primary (of itself, or of a row that is not open)")
+	}
+	// On the side chat 95, its own ⋯ makes it the primary.
+	p := chiefPanelWithSessions()
+	p.Chat.ActiveSessionID, p.Chat.ChiefChat.SessionID, p.Chat.ChiefChat.Primary = 95, 95, false
+	for i := range p.Chat.Sessions {
+		p.Chat.Sessions[i].Active = p.Chat.Sessions[i].ID == 95
+	}
+	var side strings.Builder
+	if err := RenderChiefPanelBody(&side, p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(side.String(), `hx-post="/agents/105/sessions/95/default?surface=chief-panel&amp;current=95"`) ||
+		strings.Contains(side.String(), "/sessions/96/default") {
+		t.Error("on side chat 95, its own ⋯ alone offers Make primary")
 	}
 	if n := strings.Count(html, sessionDefaultAttr+`=""`); n != 2 {
 		// The ★ on the primary's row, and on the bar naming it over the transcript.

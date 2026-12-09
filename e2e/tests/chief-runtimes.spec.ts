@@ -2,9 +2,9 @@ import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
 import { chiefRuntimesPort, versionTerm } from '../lib/env';
-import { mkchat } from '../lib/mirrorhost';
+import { chatModel, chatUsage, mkchat } from '../lib/mirrorhost';
 import { startServer, Running } from '../lib/server';
-import { bar, openSessions, sessionsTab, trigger } from '../lib/chief-sessions';
+import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-sessions';
 
 // THE CHIEF'S SESSIONS ON MORE THAN ONE RUNTIME (internal/api/session_runtime.go),
 // in a real browser, against a real muster-server: the sessions dropdown's "+ New
@@ -93,7 +93,7 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   // The original chat is the primary, and names no model of its own.
   const original = row(page, 'the original');
   await expect(original).toHaveAttribute('data-chief-chip-kind', 'primary');
-  await expect(original.locator('[data-chief-chip-model]')).toHaveCount(0);
+  expect(chatModel(chief, (await original.getAttribute('data-chief-chip'))!), 'the original is on the chief\'s own model').toBe('');
 
   // Sonnet, then Haiku.
   //
@@ -113,8 +113,11 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
     made[model] = (await active.getAttribute('data-chief-active-session'))!;
   }
   await openPanelTab(page);
-  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] [data-chief-chip-model]`)).toHaveText('haiku');
-  await expect(tab.locator(`[data-chief-chip="${made.Sonnet}"] [data-chief-chip-model]`)).toHaveText('sonnet');
+  // Each chat is stored on its model; no row draws it (the lean list).
+  expect(chatModel(chief, made.Haiku)).toBe('haiku');
+  expect(chatModel(chief, made.Sonnet)).toBe('sonnet');
+  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] [data-chief-chat-row]`)).not.toContainText('haiku');
+  await expect(tab.locator(`[data-chief-chip="${made.Sonnet}"] [data-chief-chat-row]`)).not.toContainText('sonnet');
   await expect(tab.locator('[data-chief-chip-kind="primary"]')).toHaveCount(1);
   await expect(original).toHaveAttribute('data-chief-chip-kind', 'primary');
 
@@ -123,7 +126,11 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   await page.locator(`#chief-panel-chat-menu-${made.Haiku}`).getByRole('menuitem', { name: 'Make primary' }).tap();
   await expect(tab.locator(`[data-chief-chip="${made.Haiku}"]`)).toHaveAttribute('data-chief-chip-kind', 'primary');
   await expect(tab.locator('[data-chief-chip-kind="primary"]')).toHaveCount(1);
-  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(1);
+  // The ⋯ is the open row's alone (the lean list): the haiku chat's, not the
+  // original's, now a side chat.
+  await expect(original).toHaveAttribute('data-chief-chip-kind', 'side');
+  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(0);
+  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
 
   // It is stored, not only drawn: a fresh load of the panel draws the same.
   await page.reload();
@@ -147,9 +154,10 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 });
 
 // "Continue in a new session" (internal/api chief_continue.go): on a SIDE chat
-// the sessions dropdown offers it — on the chief page and in the panel (it was under
-// the panel's thread list, the panel only) — with the "+" menu's runtime and
-// models, posting to that chat's continue route the way each surface answers.
+// its row's ⋯ in the sessions dropdown offers it (the lean list: not a button
+// of the list's own) — on the chief page and in the panel — with the "+"
+// menu's runtime and models, posting to that chat's continue route the way
+// each surface answers.
 // Nothing is submitted here (no turn is sent on this server); the route itself
 // is covered by internal/api chief_continue_pg_test.go.
 for (const vp of [
@@ -158,7 +166,7 @@ for (const vp of [
 ]) {
   test.describe(`Continue on a ${vp.name}`, () => {
     test.use(vp.use);
-    test('a side chat offers Continue in a new session in the sessions dropdown, on the page and in the panel', async ({ page }) => {
+    test('a side chat offers Continue in a new session in its ⋯ menu, on the page and in the panel', async ({ page }) => {
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       await signIn(page, origin);
       // The page, on a side chat.
@@ -171,8 +179,11 @@ for (const vp of [
       await tap(side.locator('[data-chief-chat-row]'));
       await page.waitForURL((u) => new URL(u.toString()).searchParams.get('session') === sid);
       await openSessions(tab, vp.use.hasTouch);
-      const group = tab.locator('[data-chief-continue]');
+      await expect(tab.locator('[data-chief-continue]:visible'), 'no Continue button of the list\'s own').toHaveCount(0);
+      await tap(tab.locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`));
+      const group = page.locator(`#chief-chat-menu-${sid} [data-chief-continue]`);
       await expect(group).toHaveCount(1);
+      await expect(group).toBeVisible();
       await tap(group.locator('summary'));
       const form = group.locator('form[data-chief-continue-form="claude-code"]');
       await expect(form).toBeVisible();
@@ -186,7 +197,10 @@ for (const vp of [
       await page.goto(origin + '/tasks');
       await openPanelTab(page, vp.use.hasTouch);
       await expect(page.locator('[data-chief-active-session]')).toHaveAttribute('data-chief-active-session', sid);
-      const pgroup = sessionsTab(page, 'panel').locator('[data-chief-continue]');
+      await openSessions(sessionsTab(page, 'panel'), vp.use.hasTouch);
+      await tap(sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`));
+      const pgroup = page.locator(`#chief-panel-chat-menu-${sid} [data-chief-continue]`);
+      await expect(pgroup).toBeVisible();
       await tap(pgroup.locator('summary'));
       const pform = pgroup.locator('form[data-chief-continue-form="claude-code"]');
       await expect(pform).toBeVisible();
@@ -200,9 +214,9 @@ for (const vp of [
 // runtimes gate on, "+ New session" in the chief page's sessions dropdown opens a
 // small menu
 // (Default, Opus, Sonnet, Haiku), not a modal. Sonnet opens a new side chat on
-// sonnet: its row is current and tagged "sonnet" (so is the bar naming the chat
-// on screen), the cursor is in its message
-// box, and the tag is the STORED model (a reload draws it again). The gate-off
+// sonnet: its row is current and carries "sonnet" as its model (so does the
+// bar naming the chat on screen; neither draws it), the cursor is in its
+// message box, and the model is the STORED one (a reload carries it again). The gate-off
 // "+" (a chat at once) is chief-ux.spec.ts's.
 test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
   const strip = () => sessionsTab(page, 'page');
@@ -235,19 +249,64 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   const def = await pick('Default');
   expect(before, 'Default opened a NEW chat').not.toContain(def);
   await expect(strip().locator(`[data-chief-chat-row="${def}"]`)).toHaveAttribute('aria-current', 'true');
-  await expect(strip().locator(`[data-chief-chip="${def}"] [data-chief-chip-model]`)).toHaveCount(0);
+  expect(chatModel(chief, def), 'Default is the chief\'s own model').toBe('');
 
   before = await chipIds();
   const sid = await pick('Sonnet');
   expect(before, 'Sonnet opened a NEW chat').not.toContain(sid);
   await expect(strip().locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
-  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveText('sonnet');
-  await expect(trigger(page, 'page').locator('[data-chief-chip-model]'), 'the trigger names the chat on screen, with its model').toHaveText('sonnet');
+  expect(chatModel(chief, sid), 'the chat is stored on sonnet').toBe('sonnet');
+  await expect(trigger(page, 'page'), 'the trigger does not draw the model').not.toContainText('sonnet');
   await expect(page.locator('#chat-input'), "the cursor is in the new chat's message box").toBeFocused();
-  // The Default chat, on the chief's own model, is still untagged beside it.
-  await expect(strip().locator(`[data-chief-chip="${def}"] [data-chief-chip-model]`)).toHaveCount(0);
 
   await page.reload();
-  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveText('sonnet');
   await expect(strip().locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
+  expect(chatModel(chief, sid)).toBe('sonnet');
+});
+
+// THE CONTEXT METER'S TAP (internal/ui chiefContextMeter), on a model whose
+// window muster knows: a sonnet chat (200k) whose latest turn sent 150,000
+// tokens reads 75% in the warning level; a tap on it shows "· 150k of 200k" and
+// does NOT open the sessions list (the meter sits in the list's <summary>,
+// whose toggle the tap's click must not reach). The turn's usage row is
+// written by the fixture: no runtime answers turns on this server.
+test('the context meter: a tap shows its detail and leaves the sessions list shut', async ({ page }) => {
+  await signIn(page, origin);
+  await page.goto(origin + '/agents/' + chief);
+  const tab = sessionsTab(page, 'page');
+  await openSessions(tab, true);
+  const plus = tab.locator('button[data-chief-side-chat]');
+  const menu = page.locator('#chief-new-chat-menu');
+  const url0 = page.url();
+  await plus.tap();
+  await expect(menu).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'Sonnet' }).tap();
+  await page.waitForURL((u) => u.toString() !== url0);
+  const sid = new URL(page.url()).searchParams.get('session')!;
+  expect(chatModel(chief, sid)).toBe('sonnet');
+  const meter = trigger(page, 'page').locator('[data-chief-context-meter]');
+  await expect(meter, 'nothing before a turn reported its usage').toHaveCount(0);
+
+  chatUsage(chief, sid, 150_000, 'sonnet');
+  await page.reload();
+  await expect(meter).toBeVisible({ timeout: 10_000 });
+  await expect(meter).toHaveAttribute('data-chief-context-level', 'warn');
+  await expect(meter).toContainText('75%');
+  const detail = meter.locator('[data-chief-context-detail]');
+  await expect(detail).toBeHidden();
+  await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'false');
+
+  await meter.tap();
+  await expect(detail).toBeVisible();
+  await expect(detail).toHaveText('· 150k of 200k');
+  await expect(meter).toHaveAttribute('aria-expanded', 'true');
+  await page.waitForTimeout(300);
+  await expect(picker(page, 'page'), 'the tap does not open the sessions list').not.toHaveAttribute('open', '');
+  await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'false');
+  await expect(tab).toBeHidden();
+
+  // A second tap hides the detail again; the list stays shut.
+  await meter.tap();
+  await expect(detail).toBeHidden();
+  await expect(tab).toBeHidden();
 });

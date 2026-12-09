@@ -1612,8 +1612,8 @@ conversation instead of one per plugin. This is so whether or not
 `MUSTER_CHIEF_SESSION_RUNTIMES` is set; that setting only adds the runtime
 picker. Until you choose one, it is the chief's original
 session (the one keyed `agent:<name>:webchat`, or the oldest). Move it with
-`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in a row's ⋯ in the
-sessions list).
+`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in the ⋯ of the
+chat you are on, in the sessions list).
 
 **Tool names.** The gateway runtime refuses a whole turn when one of the tools
 muster offers has the name of one of its built-in tools. `agents_list` was such
@@ -1641,8 +1641,8 @@ only while the spend door is on: the same checks the door makes. When
 `opencode` is named but the door is off, muster boots, the picker shows Claude
 Code only, and the boot log says why.
 
-**Choosing a model.** New session, **Continue in a new session** and the sessions list's
-**+** menu each have an **OpenRouter** row with a search field. Type part of a
+**Choosing a model.** New session, **Continue in a new session** (the open side
+chat's ⋯) and the sessions list's **+** menu each have an **OpenRouter** row with a search field. Type part of a
 model's name or id; the matches (name, id, list price per million tokens,
 context) come from OpenRouter's catalogue, ranked fuzzily. Tap one, then
 **Start** (or **Continue**). Typing an exact catalogue id works without the
@@ -1780,20 +1780,20 @@ The chief has one **primary chat** and any number of **side chats**.
 
 The chats are a dropdown on the bar over the transcript, on the chief page and
 in the chief panel. The bar names the chat you are on — **★ Primary**, or the
-side chat's title (**New chat** until its first line gives it one) and its
-model tag — with a chevron, and counts the other chats that have a reply you
-have not read. Tap it to open the list of chats; it opens over the transcript,
+side chat's title (**New chat** until its first line gives it one) — then how
+much of its context the chat uses (**the context meter**, below),
+counts the other chats that have a reply you have not read, and ends in a
+chevron. Tap it to open the list of chats; it opens over the transcript,
 which stays where it was. The list icon (on the chief page, the header's **⋯ →
 Your messages and what it worked on**; a chief running as a gateway keeps the
 icon in its header; in the panel, the icon in its title bar) opens a separate
 sheet with two tabs, **Your messages** and **What it worked on**.
 
-    [ Search sessions…                     ]
-    (All) (Unread) (Archived) (qwen3-coder)
+    [ Search sessions…          ] [Archived (n)]
     [+ New session]
-    ★ Primary                              ⋯
-    side chats, most recent first…   ●     ⋯
-    Archived (n) ›
+    ★ Primary
+    side chats, most recent first…   ●     ⋯   (the ⋯ on the chat you are on)
+    archived chats (while Archived (n) shows them)
 
 - **Tap a row** to switch to its chat; the list shuts and the bar names the
   chat you switched to. The row of the chat
@@ -1807,16 +1807,11 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   is listed there only when its messages match too. Only your own chief's
   chats, and only the text of messages (not tool output), are searched; on
   a chief that is not your own (a team's chief), the box filters the rows by
-  title only. The chips show **All** chats, only the **Unread** ones, only the
-  **Archived** ones (when there are any), or only the chats on one OpenRouter
-  model (a chip per OpenRouter model a chat was opened on; a chat on a Claude
-  model such as `sonnet` gets none). One chip is on at a time; tap it again to go
-  back to All. Filters apply to every row alike, the chat you are on included
-  (it is named over the transcript either way); the chips narrow the rows, not
-  the matches in messages. When neither a row nor a message matches, the list
-  says **No sessions match**. The title search and the chips work in the
-  browser, on the rows the page already has; the message search asks the
-  server.
+  title only. The search applies to every row alike, the chat you are on
+  included (it is named over the transcript either way). When neither a row
+  nor a message matches, the list says **No sessions match**. The title search
+  works in the browser, on the rows the page already has; the message search
+  asks the server.
 - **+ New session** opens a new side chat and puts the cursor in its message
   box. While the newest side chat is still empty, it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
@@ -1827,23 +1822,23 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   opens a small menu instead: **Default** (the chief's own model, what it opens
   everywhere else), **Opus**, **Sonnet** and **Haiku**. Picking one opens the
   side chat on that model and puts the cursor in its message box. A chat's
-  model is fixed once it is made, and its row shows the model as a small tag
-  (for example `sonnet`); a chat on the chief's own model has none. The empty
+  model is fixed once it is made; the list does not show it, to keep the rows
+  short. The empty
   newest side chat is reused only when it is on the model you picked. Without
   that setting, **New session** opens a chat at once as before, and the route
   refuses a model (`400`) rather than open a chat on one you did not get.
 - **Pick an OpenRouter model from New session.** Where the `opencode` runtime is
   offered ([OpenRouter sessions on opencode](#openrouter-sessions-on-opencode)),
   the menu also has an **OpenRouter model** field: type part of a name, tap a
-  match, then **Start**. The row's tag shows the model's name (for example
-  `deepseek-v4.1-flash`; its title is the full catalogue id).
-- **Archived (n)** comes after the side chats. Tap it to show the archived
-  chats' rows, and again to hide them. The chat you are on is never hidden
-  there. While a search or a chip is on, the archived chats that match are
-  listed with the others instead.
-- **⋯** on each row holds that chat's actions (keyboard: Enter opens it, Tab
-  moves through it, Escape closes it). After an action the list is open
-  again.
+  match, then **Start**.
+- **Archived (n)** sits beside the search, where there is an archived chat.
+  Tap it to show the archived chats' rows under the others, and again to hide
+  them. The chat you are on is never hidden there. While a search is on, the
+  archived chats that match are listed with the others.
+- **⋯** on the row of the chat you are on holds its actions (keyboard: Enter
+  opens it, Tab moves through it, Escape closes it); no other row has one. To
+  act on another chat — make it the primary, archive or unarchive it — open
+  it, then use its ⋯. After an action the list is open again.
 
 Escape or a tap outside the list shuts it; Escape puts the focus back on the
 bar. Escape with a ⋯ menu open closes only the menu, and Escape on the list in
@@ -1853,11 +1848,11 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 | on | action | where | what it does |
 |---|---|---|---|
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
-| the primary | **Fresh primary** | the primary row's ⋯ | after a confirm, starts a new primary chat (below) |
-| a side chat | **Make primary** | its row's ⋯ | makes it the primary (you stay on the chat you are on) |
-| a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history. Archiving the chat you are on takes you to the primary; archiving another one leaves you where you are |
-| an archived chat | **Unarchive** | its row's ⋯ | puts it back among the side chats |
-| a side chat | **Continue in a new session** | the sessions list, under **+ New session**, for the chat you are on (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
+| the primary | **Fresh primary** | the primary row's ⋯, while you are on it | after a confirm, starts a new primary chat (below) |
+| a side chat | **Make primary** | its row's ⋯, while you are on it | makes it the primary (you stay on it) |
+| a side chat | **Archive** | its row's ⋯, while you are on it | puts it behind **Archived (n)** and keeps its history, and takes you to the primary |
+| an archived chat | **Unarchive** | its row's ⋯, while you are on it (show it with **Archived (n)**, then open it) | puts it back among the side chats |
+| a side chat | **Continue in a new session** | its row's ⋯, while you are on it (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
 
 The primary cannot be archived. The sessions list puts the primary first, marked
 **★ Primary**, then the side chats by last activity, and the archived chats
@@ -1890,17 +1885,31 @@ and tapping it takes you back to the end and follows again. Agent chats behave
 the same way. A link to a moment (`?at=`, an officer's **Show session**) still
 opens at that moment.
 
-**Memory used.** When the chat's context is high — its latest turn sent more
-than 350k tokens — the chief page's ⋯ menu says so in plain words ("Memory
-used: 362k"); below that it says nothing, and the header carries no token
-count (operator decision, #871). It reads the chat's latest turn's usage
-row (`chief_turn_usage`; migration 0115 adds the chat, the model and
-`context_tokens` to it): the context the turn's LAST model request was sent —
-its input + cache read + cache write — not the turn's total, which with tool
-calls counts the conversation once per request. `ccd` reports the last call's
-fill beside the turn's totals (`context_tokens` in its usage); a Responses-API
-gateway reports one response per request, whose own tokens are that request's.
-It updates when a turn of the chief ends.
+**The context meter.** The bar over the transcript shows how much of the model's context window the
+chat uses, as a percentage beside its title — **38%** — on the chief page and
+in the chief panel. It is in the normal text colour below 70%, amber from 70%
+and red from 90%. Tap it to see the numbers (**76k of 200k**; hovering shows
+the same); the tap does not open the list of chats. It shows nothing until a
+turn of that chat has reported its usage, and updates when a turn of the
+chief starts or ends or a reply is stored.
+
+The window is a Claude model's from muster's own table (200k, or 1M for a
+`[1m]` model). An [OpenRouter session on opencode](#openrouter-sessions-on-opencode)
+is measured against **128k**, the point opencode compacts the conversation at
+(the window `ccd` declares for it), whatever its model's own window. For any
+other model — including a claude-code chief on its CLI's default model, which
+muster does not know — it does not guess: the meter shows the count alone
+(**76k**), with no percentage.
+
+It reads the chat's latest turn's usage row (`chief_turn_usage`; migration
+0115 adds the chat, the model and `context_tokens` to it): the context the
+turn's LAST model request was sent — its input + cache read + cache write —
+not the turn's total, which with tool calls counts the conversation once per
+request. `ccd` reports the last call's fill beside the turn's totals
+(`context_tokens` in its usage); a Responses-API gateway reports one response
+per request, whose own tokens are that request's. The header and its ⋯ menu
+carry no token count (the ⋯ menu's old "Memory used" line, shown only past
+350k, is gone).
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
@@ -1973,8 +1982,8 @@ NEW side chat on another model. The use it is built for: do the reading around
 (say `haiku`), then hand over to a more capable model (say `opus`) to do the
 work, starting from a short structured handover instead of the whole recon
 conversation. While on the side chat, open the sessions list (the bar over the transcript, on
-the page or in the panel) and use **Continue in a new session** under **+ New
-session**: pick the runtime and model (the ones **New session** offers) and
+the page or in the panel) and use **Continue in a new session** in that chat's
+**⋯**: pick the runtime and model (the ones **New session** offers) and
 confirm. The route underneath is
 `POST /agents/{id}/sessions/{sid}/continue` with `runtime` and `model` form
 fields, validated exactly as a new session's are.
@@ -2033,8 +2042,8 @@ count starts the moment the server reads your message.
 The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/{sid}/archive` and `…/unarchive`, `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
-/ui/agents/{name}/chat-context?session=N` for the chip. Each answers only for
-your own chief.
+/ui/agents/{name}/chat-context?session=N` for the context meter. Each answers
+only for your own chief.
 
 ## Your officers
 

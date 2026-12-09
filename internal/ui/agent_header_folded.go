@@ -34,8 +34,8 @@ import (
 //     the Rendered | Terminal switch draws, so the terminal still opens in the
 //     kept frame). Then the status row's statements: the Claude account, the
 //     failover ("Account switched" and its whole line — in the menu itself, no
-//     second popover) and the worker pool; and a chief's chat's memory line
-//     when its context is high (chiefMemorySlot);
+//     second popover) and the worker pool (a chief's chat's context is the
+//     meter on its sessions bar, chiefContextMeterSlot);
 //   - the search bar the Search entry opens, under the row, in the header;
 //   - the agent's open asks as a count badge in the header (AskerAsksBadge),
 //     which opens the Asks page filtered to them; the page draws no asks block.
@@ -108,19 +108,9 @@ func foldedHeader(v AgentDetailView) g.Node {
 	)
 }
 
-// foldedTitle is the folded header's title: agentTitle. A chief's chat drew
-// its context chip under it before #871; how much context the chat uses is
-// in the ⋯ menu now, and only when it is high (chiefMemorySlot).
+// foldedTitle is the folded header's title: agentTitle. How much context a
+// chief's chat uses is the meter on its sessions bar (chiefContextMeterSlot).
 func foldedTitle(v AgentDetailView) g.Node { return agentTitle(v) }
-
-// foldedChiefMemory is a claude-code chief's ⋯ memory slot, among the
-// menu's other extras (so not its divider's peer); nil off a chief's chat page.
-func foldedChiefMemory(v AgentDetailView) g.Node {
-	if v.ChiefChat == nil || v.Surface != ChatSurfacePage {
-		return nil
-	}
-	return chiefMemorySlot(v.ChiefChat.AgentName, v.ChiefChat.SessionID, false)
-}
 
 // foldedMenuItems is what the status row held, as the ⋯ menu's first items.
 //
@@ -165,9 +155,6 @@ func foldedMenuItems(v AgentDetailView) g.Node {
 				Span(g.Attr("data-worker-pool", v.WorkerPool), Class("ml-auto min-w-0 truncate text-fg2"), g.Text(v.WorkerPool)),
 			)),
 		),
-		// A chief's chat: its memory line, when its context is high
-		// (chiefMemorySlot).
-		foldedChiefMemory(v),
 	}
 }
 

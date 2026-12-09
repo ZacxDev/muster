@@ -149,7 +149,8 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   if (named) return { text: `Ask [[session:agent:${named[1]}]] about the retry logging.` };
   if (first.includes('SIDE-USAGE')) {
     // 330,000 + 30,000 + 2,345 = 362,345 in context (output is not counted):
-    // past the 350k the ⋯ menu's memory line waits for.
+    // the count the bar's context meter shows (this fake model's window is
+    // not known, so no share).
     return {
       text: 'GOT: ' + first.slice(-200),
       usage: { input_tokens: 330_000, output_tokens: 777, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 2_345 },
@@ -631,7 +632,7 @@ async function noSheet(page: Page, scope = 'page') {
 }
 
 // stripLayout: the bar naming the chat on screen is ONE row under the header
-// (no overlap with the header or its context chip), its trigger a 44px target;
+// (no overlap with the header), its trigger a 44px target;
 // with the dropdown open, every row's targets are 44px, inside the screen; and
 // the page does not scroll sideways.
 async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label: string, under?: ReturnType<Page['locator']>) {
@@ -641,8 +642,6 @@ async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label
   if (under) {
     const hb = (await under.boundingBox())!;
     expect.soft(sb.y, `${label}: the bar starts below the header`).toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
-    const ctx = await under.locator('#chief-context').boundingBox();
-    if (ctx) expect.soft(ctx.y + ctx.height, `${label}: the context chip is in the header, above the bar`).toBeLessThanOrEqual(sb.y + 0.5);
   }
   // What of it can be seen and tapped: nothing clipped, nothing over it.
   const tv = await triggerVisible(page, surface);
@@ -843,23 +842,24 @@ for (const vp of [
       await noSheet(page);
 
       // 3. Once it has a line, + makes a NEW chat. The turn reports its tokens:
-      // the ⋯ menu says how much memory the chat uses when it ends, no reload.
+      // the bar's context meter shows them when it ends, no reload.
       await expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
-      // No token chip in the header (operator decision, #871).
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip')).toHaveCount(0);
-      const memory = page.locator('#agent-actions [data-chief-memory]');
-      await expect(memory, 'no memory line before a turn reported its tokens').toHaveCount(0);
-      // A turn in the side chat that reports 362,345 tokens of context: the ⋯
-      // menu says it in plain words when the turn ends, no reload — and the
-      // header still carries no chip.
+      // No context slot in the header, nor a memory line in its ⋯ menu.
+      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, header #chief-context, [data-chief-memory]')).toHaveCount(0);
+      const meter = trigger(page, 'page').locator('[data-chief-context-meter]');
+      await expect(meter, 'no meter before a turn reported its tokens').toHaveCount(0);
+      // A turn in the side chat that reports 362,345 tokens of context: the
+      // meter on the bar shows it when the turn ends, no reload. This chief's
+      // model has no window muster knows (a fake gateway model), so it is the
+      // absolute count, never a guessed share.
       await sendOnPage(page, `side question SIDE-USAGE (${vp.name})`);
       await expect(pageLog(page)).toContainText(`GOT: side question SIDE-USAGE (${vp.name})`, { timeout: 20_000 });
-      await expect(memory).toHaveCount(1, { timeout: 10_000 });
-      await page.locator('#agent-actions-open').click();
-      await expect(memory).toBeVisible();
-      await expect(memory).toHaveText('Memory used: 362k');
-      await page.keyboard.press('Escape');
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip')).toHaveCount(0);
+      await expect(meter).toHaveCount(1, { timeout: 10_000 });
+      await expect(meter).toBeVisible();
+      await expect(meter).toHaveAttribute('data-chief-context-meter', '362345');
+      await expect(meter).toHaveAttribute('data-chief-context-level', 'unknown');
+      await expect(meter).toHaveText('Context used: 362k');
+      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, [data-chief-memory]')).toHaveCount(0);
       await openSessions(chats(page), vp.use.hasTouch);
       await tap(plus);
       await page.waitForURL((u) => sessionOf(u.toString()) !== s1);
@@ -924,8 +924,9 @@ for (const vp of [
       expect(control.total, 'positive control: an injected shift above the strip is measured').toBeGreaterThan(0.01);
     });
 
-    // 5. Every chip's ⋯ by keyboard. Red at main: no chips.
-    test('a chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s confirm, Escape', async ({ page }) => {
+    // 5. The open chip's ⋯ by keyboard (the lean list: only the open row has
+    // one, so each action first opens its chat). Red at main: no chips.
+    test('the open chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s confirm, Escape', async ({ page }) => {
       test.setTimeout(120_000);
       await openChiefPage(page);
       const primary = await currentId(chats(page));
@@ -944,9 +945,22 @@ for (const vp of [
         await expect(menu(sid)).toBeVisible();
         await expect(menuOf(sid)).toHaveAttribute('aria-expanded', 'true');
       };
+      // openChat: the sessions dropdown open, the archived rows shown if
+      // need be, and a pick of chat sid.
+      const openChat = async (sid: string) => {
+        await openSessions(chats(page));
+        const row = chats(page).locator(`[data-chief-chat-row="${sid}"]`);
+        const tg = chats(page).locator('button[data-chief-archived]');
+        if (!(await row.isVisible()) && (await tg.count())) await tg.click();
+        await row.click();
+        await page.waitForURL((u) => sessionOf(u.toString()) === sid);
+      };
+      await openChat(side);
+      // The lean list: the open row alone has a ⋯.
       await openSessions(chats(page));
-      await chats(page).locator(`[data-chief-chat-row="${side}"]`).click();
-      await page.waitForURL((u) => sessionOf(u.toString()) === side);
+      await expect(chats(page).locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(1);
+      await expect(menuOf(primary)).toHaveCount(0);
+      await page.keyboard.press('Escape');
 
       // Archive the open chat: you land on the primary, and it is behind
       // "Archived (n)", which expands inline.
@@ -974,15 +988,16 @@ for (const vp of [
       await stripLayout(page, chats(page), `${vp.name} with Archived open`, page.locator('header'));
       await shot(page, `after-page-archived-open-${vp.name}.png`);
 
-      // Unarchive it from its ⋯: it is back among the side chats, and the page
-      // stays on the primary.
+      // Unarchive it from its ⋯ (opened first): it is back among the side
+      // chats, and the page stays on it.
+      await openChat(side);
       await openByKeyboard(side);
       await page.keyboard.press('Tab');
       await expect(menu(side).getByRole('menuitem', { name: 'Unarchive' })).toBeFocused();
       let reloaded = page.waitForEvent('load');
       await page.keyboard.press('Enter');
       await reloaded;
-      expect(sessionOf(page.url())).toBe(primary);
+      expect(sessionOf(page.url())).toBe(side);
       await expect(chats(page).locator(`[data-chief-chip="${side}"]`)).toHaveAttribute('data-chief-chip-kind', 'side');
       await expect(chats(page).locator(`[data-chief-chip="${side}"]`)).toBeVisible();
 
@@ -997,7 +1012,8 @@ for (const vp of [
       await expect(chats(page).locator(`[data-chief-chat-row="${side}"]`)).toContainText('★');
       await expect(chats(page).locator(`[data-chief-chip="${primary}"]`)).toHaveAttribute('data-chief-chip-kind', 'side');
       expect((await stripIds(chats(page)))[0], 'the primary is first').toBe(side);
-      // And back.
+      // And back (the old primary opened first: its row has the ⋯ then).
+      await openChat(primary);
       await openByKeyboard(primary);
       await page.keyboard.press('Tab');
       await expect(menu(primary).getByRole('menuitem', { name: 'Make primary' })).toBeFocused();
@@ -1024,6 +1040,7 @@ for (const vp of [
       await expect(menuOf(primary)).toHaveAttribute('aria-expanded', 'false');
 
       // Put the empty side chat away again, so a later + opens a new one.
+      await openChat(side);
       await openSessions(chats(page));
       await menuOf(side).click();
       await menu(side).getByRole('menuitem', { name: 'Archive' }).click();
@@ -1082,9 +1099,14 @@ for (const vp of [
       await expect(strip.locator(`[data-chief-chat-row="${primary}"]`)).toHaveAttribute('aria-current', 'true');
       expect(page.url()).toBe(grid);
 
-      // Archive p1 from its row's ⋯: the panel stays on the primary, the
-      // list open again on the answer, p1 behind Archived (n), which expands
+      // The lean list: on the primary, p1's row has no ⋯. Back on p1,
+      // archive it from its own ⋯: the panel lands on the primary, the list
+      // open again on the answer, p1 behind Archived (n), which expands
       // inline.
+      await openSessions(strip, vp.use.hasTouch);
+      await expect(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await tap(strip.locator(`[data-chief-chat-row="${p1}"]`));
+      await expect(active).toHaveAttribute('data-chief-active-session', p1);
       await openSessions(strip, vp.use.hasTouch);
       await tap(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`));
       const m = page.locator(`#chief-panel-chat-menu-${p1}`);

@@ -51,7 +51,7 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 		for _, c := range chiefKinds {
 			html := renderPane(t, chiefChatView(surface, c.bar, []SessionView{{ID: c.bar.SessionID, Active: true}}))
 			for _, banned := range []string{"data-chief-chat-bar", chiefChatsAttr, chiefSideChatAttr, chiefFreshPrimaryAttr,
-				chiefArchiveAttr, chiefUnarchiveAttr, `id="` + chiefContextID + `"`} {
+				chiefArchiveAttr, chiefUnarchiveAttr} {
 				if strings.Contains(html, banned) {
 					t.Errorf("%s %s: the chat pane carries %s", surface, c.kind, banned)
 				}
@@ -69,10 +69,10 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 
 // TestThePanelsSessionsDropdownIsAnsweredIntoItsBody: the chief PANEL's bar
 // has the page's sessions dropdown — a row switches with an hx-get of the panel
-// body (never a navigation), the "+" and every ⋯ action post with
-// ?surface=chief-panel into #chief-panel-body — and its thread list keeps no
-// chat action but "Continue in a new session"; its title bar carries no
-// context chip.
+// body (never a navigation), the "+" and the open row's ⋯ actions post with
+// ?surface=chief-panel into #chief-panel-body — and its title bar carries no
+// context slot (the meter is on the dropdown's trigger, with the panel's own
+// id).
 func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 	for _, c := range chiefKinds {
 		chat := chiefChatView(ChatSurfaceChiefPanel, c.bar, chiefSheetSessions(c.bar.SessionID))
@@ -99,12 +99,13 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 			t.Errorf("%s: the panel's + is not answered into the panel body:\n%s", c.kind, strip)
 		}
 		cur := "&amp;current=" + strconv.FormatInt(c.bar.SessionID, 10)
-		for _, want := range []string{
-			`hx-post="/agents/42/sessions/fresh-primary?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/6/default?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/6/archive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-			`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
-		} {
+		wants := map[string][]string{
+			ChiefChatKindPrimary: {`hx-post="/agents/42/sessions/fresh-primary?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+			ChiefChatKindSide: {`hx-post="/agents/42/sessions/6/default?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
+				`hx-post="/agents/42/sessions/6/archive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+			ChiefChatKindArchived: {`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+		}
+		for _, want := range wants[c.kind] {
 			if !strings.Contains(strip, want) {
 				t.Errorf("%s: the panel's sessions dropdown lacks %s", c.kind, want)
 			}
@@ -112,8 +113,11 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 		if strings.Contains(strip, `hx-swap="none"`) {
 			t.Errorf("%s: a panel action answers with a redirect (hx-swap none)", c.kind)
 		}
-		if !strings.Contains(strip, `popovertarget="chief-panel-chat-menu-6"`) || strings.Contains(strip, `"chief-chat-menu-`) {
+		if !strings.Contains(strip, `popovertarget="chief-panel-chat-menu-`+strconv.FormatInt(c.bar.SessionID, 10)+`"`) || strings.Contains(strip, `"chief-chat-menu-`) {
 			t.Errorf("%s: the panel's menus are not its own ids", c.kind)
+		}
+		if !strings.Contains(strip, `<span id="chief-panel-context-meter"`) || strings.Contains(strip, `id="chief-context-meter"`) {
+			t.Errorf("%s: the panel's trigger has no context meter slot of its own id", c.kind)
 		}
 		// The menus are placed: the shell the panel lives in has no
 		// floatingMenuScript of its own.
@@ -127,11 +131,11 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 				t.Errorf("%s: the panel still draws its thread list (%s)", c.kind, banned)
 			}
 		}
-		// No token chip in the panel's title bar (operator decision,
-		// #871): the page says it in its ⋯ menu, when it is high.
+		// No context slot in the panel's title bar: the meter is the
+		// dropdown trigger's.
 		bar := renderString(t, chiefPanelActions(p))
-		if strings.Contains(bar, ChiefContextPath("chiefy", c.bar.SessionID)) || strings.Contains(bar, `id="`+chiefContextID+`"`) {
-			t.Errorf("%s: the panel's title bar still carries the context chip slot: %s", c.kind, bar)
+		if strings.Contains(bar, ChiefContextPath("chiefy", c.bar.SessionID)) {
+			t.Errorf("%s: the panel's title bar carries a context slot: %s", c.kind, bar)
 		}
 	}
 }
@@ -227,9 +231,10 @@ func chipIDs(html string) []string {
 //     unread dot on the unread side chat alone;
 //   - the archived chats behind "Archived (n)" (hidden until it expands),
 //     unless the archived chat is the one open;
-//   - a ⋯ menu on EVERY chip: Fresh primary (with its confirm) on the
-//     primary; Make primary (when offered) and Archive on a side chat;
-//     Unarchive on an archived one — each naming the open chat (?current=);
+//   - a ⋯ menu on the OPEN chip only (the lean list): Fresh primary (with its
+//     confirm) on the primary; Make primary (when offered) and Archive on a
+//     side chat; Unarchive on an archived one — each naming the open chat
+//     (?current=);
 //   - "+" posting to the side chat route, after the chips' scroller.
 func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 	for _, c := range chiefKinds {
@@ -286,10 +291,16 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		menus := map[string][]string{
 			"5": {`hx-post="/agents/42/sessions/fresh-primary` + cur + `" hx-swap="none" hx-confirm="` + FreshPrimaryConfirm + `"`},
 			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`},
-			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`},
 			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`},
 		}
+		open := strconv.FormatInt(c.bar.SessionID, 10)
+		if got := regexp.MustCompile(`popovertarget="chief-chat-menu-(\d+)"`).FindAllStringSubmatch(html, -1); len(got) != 1 || got[0][1] != open {
+			t.Errorf("%s: ⋯ menus on %v, want on chat %s alone", c.kind, got, open)
+		}
 		for sid, want := range menus {
+			if sid != open {
+				continue
+			}
 			m := regexp.MustCompile(`(?s)<div id="chief-chat-menu-` + sid + `".*?</div>`).FindString(html)
 			if m == "" || !strings.Contains(html, `popovertarget="chief-chat-menu-`+sid+`"`) {
 				t.Errorf("%s: chat %s has no ⋯ menu", c.kind, sid)
@@ -304,8 +315,12 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 				}
 			}
 		}
-		if n := strings.Count(html, chiefFreshPrimaryAttr+`=""`); n != 1 {
-			t.Errorf("%s: %d Fresh primary actions, want 1 (the primary's menu)", c.kind, n)
+		want := 0
+		if c.kind == ChiefChatKindPrimary {
+			want = 1
+		}
+		if n := strings.Count(html, chiefFreshPrimaryAttr+`=""`); n != want {
+			t.Errorf("%s: %d Fresh primary actions, want %d (the open primary's menu only)", c.kind, n, want)
 		}
 		if strings.Contains(html, "surface=chief-panel") {
 			t.Errorf("%s: a page action asks for the panel's answer", c.kind)
@@ -328,7 +343,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 func TestTheArchivedChipCountsItsChats(t *testing.T) {
 	bar := &ChiefChatBar{AgentID: 42, AgentName: "chiefy", SessionID: 1, Primary: true}
 	sessions := []SessionView{{ID: 1, IsDefault: true, Active: true}}
-	toggle := regexp.MustCompile(`<button type="button" ` + chiefArchivedAttr + `="" aria-expanded="false"[^>]*>([^<]*)<svg`)
+	toggle := regexp.MustCompile(`<button type="button" ` + chiefArchivedAttr + `="" aria-expanded="false"[^>]*>([^<]*)</button>`)
 	for _, want := range []string{"Archived (1)", "Archived (2)", "Archived (3)"} {
 		sessions = append(sessions, SessionView{ID: int64(len(sessions) + 10), Title: "old " + want, Archived: true})
 		m := toggle.FindStringSubmatch(renderString(t, sessionsPanel(bar, "chiefy", sessions, ChatSurfacePage)))
@@ -352,7 +367,8 @@ func TestTheArchivedChipCountsItsChats(t *testing.T) {
 // (ChiefChatBar.SharedRoom) gets the chips — every chat, switching, the
 // current one marked, Archived (n) to expand — and no "+", no ⋯ and no action
 // at all (the server refuses every one: internal/api teamAgentRoutes). The
-// owner's strip, the same chats, has them (the control).
+// owner's strip, the same chats, has the "+" and the open chat's ⋯ (the
+// control; on the primary that ⋯ holds Fresh primary).
 func TestASharedRoomsStripOnlySwitches(t *testing.T) {
 	sessions := chiefSheetSessions(5)
 	shared := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, SharedRoom: true}, "chiefy", sessions, ChatSurfacePage))
@@ -372,54 +388,54 @@ func TestASharedRoomsStripOnlySwitches(t *testing.T) {
 		if strings.Contains(shared, attr) {
 			t.Errorf("the shared room's strip carries %s", attr)
 		}
+	}
+	for _, attr := range []string{chiefSideChatAttr + `=""`, chiefFreshPrimaryAttr + `=""`, chiefChatMenuAttr + `=""`, "popovertarget=", "hx-post="} {
 		if !strings.Contains(owner, attr) {
 			t.Errorf("control: the owner's strip lacks %s", attr)
 		}
 	}
 }
 
-// TestTheChiefHeaderHasNoTokenChipButItsMenuHasTheMemorySlot: the raw
-// token-count chip is gone from the chief page's header (operator decision,
-// #871) — outside the ⋯ menu the header has no slot at all — and the ⋯
-// menu holds the memory line's slot instead: loading its own chat's line,
-// refreshed when a turn of the chief starts or ends or a reply is stored, its
-// own target. Claude-code (folded) and gateway chiefs alike. A worker's header
-// has none.
-func TestTheChiefHeaderHasNoTokenChipButItsMenuHasTheMemorySlot(t *testing.T) {
+// TestTheContextMeterIsOnTheBarNotTheMenu: the chief page's header carries
+// no context slot at all — the ⋯ menu's "Memory used" line is gone, outside the
+// menu and in it — and the bar under it (chiefPageStrip) holds the meter's
+// slot on the dropdown's trigger: loading its own chat's meter, refreshed when
+// a turn of the chief starts or ends or a reply is stored, its own target,
+// hidden while empty. Claude-code (folded) and gateway chiefs alike. A
+// worker's page has none. RED at the base: the slot was the ⋯ menu's
+// (id "chief-context"), and the bar had none.
+func TestTheContextMeterIsOnTheBarNotTheMenu(t *testing.T) {
 	for _, kind := range []string{"claude-code", "gateway"} {
 		for _, c := range chiefKinds {
-			v := chiefChatView(ChatSurfacePage, c.bar, nil)
+			v := chiefChatView(ChatSurfacePage, c.bar, []SessionView{{ID: c.bar.SessionID, Active: true}})
 			v.Kind = kind
 			v.Card = AgentCardView{ID: 42, Name: "chiefy", IsChief: true}
 			head := renderString(t, agentDetailHeader(v))
 			if !strings.HasPrefix(head, "<header") {
 				t.Fatalf("%s: not a header: %.80s", kind, head)
 			}
-			menu := regexp.MustCompile(`(?s)<div id="` + AgentMenuID + `".*`).FindString(head)
-			if menu == "" {
-				t.Fatalf("%s %s: no ⋯ menu in the header", kind, c.kind)
-			}
-			outside := strings.TrimSuffix(head, menu)
-			for _, banned := range []string{`id="` + chiefContextID + `"`, "data-chief-context-row", "chief-context-chip", "data-ctx-count"} {
-				if strings.Contains(outside, banned) {
-					t.Errorf("%s %s: the header (outside its ⋯ menu) carries %s", kind, c.kind, banned)
+			for _, banned := range []string{"/chat-context", `id="chief-context"`, "data-chief-memory", "data-chief-context-row", "chief-context-chip"} {
+				if strings.Contains(head, banned) {
+					t.Errorf("%s %s: the header carries %s", kind, c.kind, banned)
 				}
 			}
-			slot := regexp.MustCompile(`<div id="` + chiefContextID + `"[^>]*>`).FindString(menu)
-			if slot == "" {
-				t.Errorf("%s %s: no memory slot in the ⋯ menu", kind, c.kind)
+			trig := chiefTrigger(t, "page", renderString(t, chiefPageStrip(v)))
+			slot := byID(trig, "chief-context-meter")
+			if slot == nil {
+				t.Errorf("%s %s: no context meter slot on the bar's trigger", kind, c.kind)
 				continue
 			}
-			for _, want := range []string{`hx-get="` + ChiefContextPath("chiefy", c.bar.SessionID) + `"`, `hx-target="this"`,
-				"sse:chat.turn[", "sse:chat.reply[", "load", "empty:hidden"} {
-				if !strings.Contains(slot, want) {
-					t.Errorf("%s %s: the slot lacks %s: %s", kind, c.kind, want, slot)
+			got := htmlOf(t, slot)
+			for _, want := range []string{`hx-get="` + ChiefContextPath("chiefy", c.bar.SessionID) + `"`, `hx-target="this"`, `hx-swap="innerHTML"`,
+				`sse:chat.turn[JSON.parse(detail.data).id===`, `sse:chat.reply[JSON.parse(detail.data).id===`, `load, `, "empty:hidden"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s %s: the slot lacks %s: %s", kind, c.kind, want, got)
 				}
 			}
 		}
-		w := renderString(t, agentDetailHeader(AgentDetailView{ID: 3, Name: "w", Kind: kind, Card: AgentCardView{ID: 3, Name: "w"}}))
-		if strings.Contains(w, chiefContextID) {
-			t.Errorf("%s: a worker's header has the chief's memory slot", kind)
+		w := renderString(t, AgentDetailPage(AgentDetailView{ID: 3, Name: "w", Kind: kind, Card: AgentCardView{ID: 3, Name: "w"}}, Features{}))
+		if strings.Contains(w, "/chat-context") || strings.Contains(w, "chief-context-meter") {
+			t.Errorf("%s: a worker's page has the chief's context meter", kind)
 		}
 	}
 }
@@ -459,7 +475,7 @@ func TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots(t *testing.T) {
 	}
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
 		tab := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 9, Primary: true}, "chiefy", sessions, surface))
-		check(string(surface)+" tab", tab, "★", []string{"Primary", "Newest side", "Older side", "Archived (1)", "Put away"})
+		check(string(surface)+" tab", tab, "★", []string{"Archived (1)", "Primary", "Newest side", "Older side", "Put away"})
 	}
 }
 
@@ -486,44 +502,77 @@ func TestTheComposerIsFocusedOnlyWhenTheServerAsks(t *testing.T) {
 	}
 }
 
-// TestTheMemoryLineShowsOnlyAboveTheThreshold: the ⋯ menu's line says
-// "Memory used: <n>k" in plain words only past ChiefMemoryShowAbove (350k):
-// at 350,612 tokens it is there ("351k": rounded, not cut), at 349,876 it is
-// not. Neither fixture equals the threshold or a round thousand, so a mutant
-// moving the threshold, dropping the check or cutting instead of rounding
-// moves one of them.
-func TestTheMemoryLineShowsOnlyAboveTheThreshold(t *testing.T) {
+// TestTheContextMeterShowsTheShareOfTheWindow: the meter is the share of the
+// model's window, rounded DOWN, in the neutral colour below 70%, the warning
+// colour from 70% and the error colour from 90% — the boundaries pinned on
+// both sides on a 200k window (139,999 is 69%, 140,000 is 70%; 179,999 is
+// 89%, 180,000 is 90%) — and its detail is "<used> of <window>", in thousands
+// (rounded) or millions. A model whose window is not known (0) gets the
+// absolute count alone: no share, no detail to tap. RED at the base: there was
+// no meter (the ⋯ menu's line said "Memory used" past 350k only).
+func TestTheContextMeterShowsTheShareOfTheWindow(t *testing.T) {
 	for _, c := range []struct {
-		tokens int64
-		want   string // "" = nothing drawn
+		tokens, window int64
+		pct, level     string
+		colour         string
+		detail         string
 	}{
-		{350_612, "Memory used: 351k"},
-		{362_480, "Memory used: 362k"},
-		{349_876, ""},
-		{45_000, ""},
+		{76_400, 200_000, "38%", "ok", "text-fg2", "76k of 200k"},
+		{139_999, 200_000, "69%", "ok", "text-fg2", "140k of 200k"},
+		{140_000, 200_000, "70%", "warn", "text-st-warning-fg", "140k of 200k"},
+		{179_999, 200_000, "89%", "warn", "text-st-warning-fg", "180k of 200k"},
+		{180_000, 200_000, "90%", "high", "text-st-error-fg", "180k of 200k"},
+		{212_345, 200_000, "106%", "high", "text-st-error-fg", "212k of 200k"},
+		{372_600, 1_000_000, "37%", "ok", "text-fg2", "373k of 1M"},
+		{48_100, 131_072, "36%", "ok", "text-fg2", "48k of 131k"},
 	} {
 		var b bytes.Buffer
-		if err := RenderChiefMemoryLine(&b, c.tokens); err != nil {
+		if err := RenderChiefContextMeter(&b, c.tokens, c.window); err != nil {
 			t.Fatal(err)
 		}
-		html := b.String()
-		if c.want == "" {
-			if html != "" {
-				t.Errorf("%d tokens: drew %q, want nothing", c.tokens, html)
+		n := findAttr(parseFragment(t, b.String()), ChiefContextLevelAttr)
+		if n == nil || n.Data != "button" || attrOf(n, "type") != "button" {
+			t.Fatalf("%d of %d: the meter is not a button: %s", c.tokens, c.window, b.String())
+		}
+		if got := attrOf(n, ChiefContextLevelAttr); got != c.level {
+			t.Errorf("%d of %d: level %q, want %q", c.tokens, c.window, got, c.level)
+		}
+		if got := attrOf(n, chiefContextMeterAttr); got != strconv.FormatInt(c.tokens, 10) {
+			t.Errorf("%d of %d: the meter carries %q tokens", c.tokens, c.window, got)
+		}
+		for _, colour := range []string{"text-fg2", "text-st-warning-fg", "text-st-error-fg"} {
+			if nodeHasClass(n, colour) != (colour == c.colour) {
+				t.Errorf("%d of %d: colour %s is %v, want only %s", c.tokens, c.window, colour, nodeHasClass(n, colour), c.colour)
 			}
-			continue
 		}
-		if !strings.Contains(html, ChiefMemoryAttr+`="`) || !strings.Contains(html, ">"+c.want+"<") {
-			t.Errorf("%d tokens: drew %q, want the line %q", c.tokens, html, c.want)
+		if got, want := focusNodeText(n), "Context used: "+c.pct+"· "+c.detail; got != want {
+			t.Errorf("%d of %d: the meter reads %q, want %q", c.tokens, c.window, got, want)
 		}
-		if strings.Contains(html, "token") || strings.Contains(html, "context") {
-			t.Errorf("%d tokens: the line is not in plain words: %q", c.tokens, html)
+		d := findAttr(n, "data-chief-context-detail")
+		if d == nil || !nodeHasClass(d, "hidden") || attrOf(n, "aria-expanded") != "false" {
+			t.Errorf("%d of %d: the detail is not hidden until a tap", c.tokens, c.window)
 		}
+		if got := attrOf(n, "title"); got != "Context used: "+c.detail {
+			t.Errorf("%d of %d: title %q, want %q", c.tokens, c.window, got, "Context used: "+c.detail)
+		}
+	}
+	// An unknown window: the absolute count, no share, nothing to tap.
+	var b bytes.Buffer
+	if err := RenderChiefContextMeter(&b, 76_400, 0); err != nil {
+		t.Fatal(err)
+	}
+	n := findAttr(parseFragment(t, b.String()), ChiefContextLevelAttr)
+	if n == nil || n.Data != "span" || attrOf(n, ChiefContextLevelAttr) != "unknown" || focusNodeText(n) != "Context used: 76k" {
+		t.Errorf("an unknown window's meter: %s", b.String())
+	}
+	if strings.Contains(b.String(), "%") || strings.Contains(b.String(), " of ") || strings.Contains(b.String(), "<button") {
+		t.Errorf("an unknown window's meter guesses a share: %s", b.String())
 	}
 }
 
 // TestTheContinuePickerIsOnASideChatOnly: "Continue in a new session" is in the
-// sessions dropdown, on BOTH surfaces, when the chat on screen is a SIDE chat — one
+// open row's ⋯ menu (never a button of the list's own: the lean list), on
+// BOTH surfaces, when the chat on screen is a SIDE chat — one
 // form per runtime the bar offers (ChiefChatBar.Runtimes), the Claude Code one
 // with the "+" menu's models (NewChatModels), each posting runtime + model to
 // that chat's continue route the way its surface answers (HX-Redirect on the
@@ -565,14 +614,22 @@ func TestTheContinuePickerIsOnASideChatOnly(t *testing.T) {
 			if !strings.Contains(html, ">Continue in a new session</summary>") {
 				t.Errorf("%s side: the continue group is not labelled", surface)
 			}
+			menuID := "chief-chat-menu-6"
+			if surface == ChatSurfaceChiefPanel {
+				menuID = "chief-panel-chat-menu-6"
+			}
+			menu := byID(parseFragment(t, html), menuID)
+			if menu == nil || findAttr(menu, chiefContinueAttr) == nil || !nodeHasClass(menu, "w-80") {
+				t.Errorf("%s side: Continue is not in the open chat's (wide) ⋯ menu", surface)
+			}
 			bare := bar
 			bare.Runtimes = nil
-			if strings.Contains(renderString(t, sessionsPanel(&bare, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr) {
+			if strings.Contains(renderString(t, sessionsPanel(&bare, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr+`=""`) {
 				t.Errorf("%s side: Continue offered with no runtime offered", surface)
 			}
 			shared := bar
 			shared.SharedRoom = true
-			if strings.Contains(renderString(t, sessionsPanel(&shared, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr) {
+			if strings.Contains(renderString(t, sessionsPanel(&shared, "chiefy", chiefSheetSessions(6), surface)), chiefContinueAttr+`=""`) {
 				t.Errorf("%s side: Continue offered in a shared room", surface)
 			}
 		}
@@ -615,20 +672,31 @@ func TestContinueOffersExactlyTheNewSessionChoices(t *testing.T) {
 	}
 }
 
-// TestEachChipsMenuIsNamedForItsChat: every chip's ⋯ (and its menu) is
+// TestEachChipsMenuIsNamedForItsChat: the open chip's ⋯ (and its menu) is
 // "Actions for <the chip's label>" — "Primary" on the primary, the chat's title
-// on the others — and "Archived (n)" controls exactly the archived chips it
-// shows and hides, by their ids, on both surfaces.
+// on the others — and no other chip has one; and "Archived (n)" controls
+// exactly the archived chips it shows and hides, by their ids, on both
+// surfaces.
 func TestEachChipsMenuIsNamedForItsChat(t *testing.T) {
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
+		for _, c := range []struct {
+			bar  ChiefChatBar
+			want string
+		}{
+			{ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "Actions for Primary"},
+			{ChiefChatBar{AgentID: 42, SessionID: 8}, "Actions for Side two"},
+			{ChiefChatBar{AgentID: 42, SessionID: 7, Archived: true}, "Actions for Put away"},
+		} {
+			html := renderString(t, sessionsPanel(&c.bar, "chiefy", chiefSheetSessions(c.bar.SessionID), surface))
+			var names []string
+			for _, m := range regexp.MustCompile(`aria-haspopup="menu" aria-expanded="false" aria-label="([^"]*)"`).FindAllStringSubmatch(html, -1) {
+				names = append(names, m[1])
+			}
+			if got := strings.Join(names, " | "); got != c.want {
+				t.Errorf("%s on %d: the ⋯ names are %q, want %q", surface, c.bar.SessionID, got, c.want)
+			}
+		}
 		html := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "chiefy", chiefSheetSessions(5), surface))
-		var names []string
-		for _, m := range regexp.MustCompile(`aria-haspopup="menu" aria-expanded="false" aria-label="([^"]*)"`).FindAllStringSubmatch(html, -1) {
-			names = append(names, m[1])
-		}
-		if got := strings.Join(names, " | "); got != "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away" {
-			t.Errorf("%s: the ⋯ names are %q", surface, got)
-		}
 		prefix := "chief-chip-"
 		if surface == ChatSurfaceChiefPanel {
 			prefix = "chief-panel-chip-"

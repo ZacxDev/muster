@@ -257,7 +257,7 @@ for (const vp of [
       await expect.poll(async () => (await place(log)).atEnd, { message: 'the page is at its end, wherever the panel was left' }).toBe(true);
     });
 
-    test('the sessions dropdown on the page: the bar opens it over the transcript, search, chips, a pick switches and renames it, a ⋯ action reopens it, Escape and a click outside shut it', async ({ page }) => {
+    test('the sessions dropdown on the page: the bar opens it over the transcript, search, the Archived toggle, a pick switches and renames it, a ⋯ action reopens it, Escape and a click outside shut it', async ({ page }) => {
       test.setTimeout(120_000);
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       const c = await makeChief(page);
@@ -314,7 +314,8 @@ for (const vp of [
       }), 'the list is painted over the transcript').toBe(true);
       await shot(page, `sessions-dropdown-page-open-${vp.name}.png`);
 
-      // The search: by title, instant; the chips: toggle buttons.
+      // The search: by title, instant. The lean list: no filter chips.
+      await expect(tab.locator('[data-chief-filter]')).toHaveCount(0);
       const search = tab.getByRole('searchbox', { name: 'Search sessions' });
       const visibleRows = () => tab.locator('[data-chief-chip]:visible').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip')));
       await search.fill('ALPHA');
@@ -326,22 +327,14 @@ for (const vp of [
       await search.fill('');
       await expect.poll(visibleRows).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.getByText('No sessions match')).toBeHidden();
-      const unreadChip = tab.getByRole('button', { name: 'Unread', exact: true });
-      const allChip = tab.getByRole('button', { name: 'All', exact: true });
-      await expect(allChip).toHaveAttribute('aria-pressed', 'true');
-      await tap(unreadChip);
-      await expect(unreadChip).toHaveAttribute('aria-pressed', 'true');
-      await expect(allChip).toHaveAttribute('aria-pressed', 'false');
-      await expect.poll(visibleRows, { message: 'Unread: the unread chat alone (filters apply to the chat on screen too)' }).toEqual([c.beta]);
-      // Pressed again: back to All.
-      await tap(unreadChip);
-      await expect(allChip).toHaveAttribute('aria-pressed', 'true');
-      await expect.poll(visibleRows).toEqual([c.primary, c.beta, c.alpha]);
 
-      // A row's ⋯ menu layers over the list and works; Escape on it closes the
-      // MENU, the next shuts the list, the focus back on the trigger.
-      await tap(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`));
-      const menu = page.locator(`#chief-chat-menu-${c.alpha}`);
+      // The ⋯ is the OPEN row's alone (the lean list). It layers over the
+      // list and works; Escape on it closes the MENU, the next shuts the list,
+      // the focus back on the trigger.
+      await expect(tab.locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(1);
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await tap(tab.locator(`[data-chief-chip="${c.primary}"] button[aria-haspopup="menu"]`));
+      const menu = page.locator(`#chief-chat-menu-${c.primary}`);
       await expect(menu).toBeVisible();
       expect(await menu.evaluate((el) => {
         const r = el.getBoundingClientRect();
@@ -397,32 +390,30 @@ for (const vp of [
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
       await expect(tab).toBeHidden();
 
-      // A row's ⋯ action (Archive beta) answers with the list open again,
-      // beta behind "Archived (1)" — and the Archived chip and the search both
-      // reach it.
+      // The open chat's ⋯ action (Archive alpha) answers on the primary with
+      // the list open again, alpha behind "Archived (1)" — the toggle on the
+      // search's line — and the search reaches it too.
       await tap(tr);
-      await tap(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`));
+      await tap(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`));
       const reloaded = page.waitForEvent('load');
-      await page.locator(`#chief-chat-menu-${c.beta}`).getByRole('menuitem', { name: 'Archive' }).click();
+      await page.locator(`#chief-chat-menu-${c.alpha}`).getByRole('menuitem', { name: 'Archive' }).click();
       await reloaded;
       await expect(tab).toBeVisible();
       await expect(tr).toHaveAttribute('aria-expanded', 'true');
-      expect(sessionOf(page.url()), 'archiving another chat leaves you on yours').toBe(c.alpha);
+      expect(sessionOf(page.url()), 'archiving the open chat lands on the primary').toBe(c.primary);
       const toggle = tab.locator('button[data-chief-archived]');
       await expect(toggle).toHaveText('Archived (1)');
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toBeHidden();
-      await tap(tab.getByRole('button', { name: 'Archived', exact: true }));
-      await expect.poll(visibleRows, { message: 'the Archived chip lists the archived chat' }).toEqual([c.beta]);
-      await expect(toggle).toBeHidden();
-      await tap(allChip);
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toBeHidden();
-      await search.fill('beta');
-      await expect.poll(visibleRows, { message: 'the search reaches an archived chat' }).toEqual([c.beta]);
+      expect(await toggle.evaluate((el) => !!el.parentElement && !!el.parentElement.querySelector('[data-chief-sessions-search]')),
+        'the Archived toggle is on the search\'s line').toBe(true);
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toBeHidden();
+      await search.fill('alpha');
+      await expect.poll(visibleRows, { message: 'the search reaches an archived chat' }).toEqual([c.alpha]);
       await search.fill('');
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toBeHidden();
       await tap(toggle);
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toBeVisible();
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toBeVisible();
       await shot(page, `sessions-dropdown-page-archived-${vp.name}.png`);
       await page.keyboard.press('Escape');
       await expect(tab).toBeHidden();
@@ -495,16 +486,17 @@ for (const vp of [
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
       await expect(tab).toBeHidden();
       expect(page.url(), 'the grid stays').toBe(grid);
-      // A ⋯ action (Archive beta): the panel body answers, the list open again,
-      // the panel on alpha.
+      // The open chat's ⋯ action (Archive alpha; no other row has a ⋯): the
+      // panel body answers on the primary, the list open again.
       await tap(tr);
-      await tap(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`));
-      await page.locator(`#chief-panel-chat-menu-${c.beta}`).getByRole('menuitem', { name: 'Archive' }).click();
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
+      await expect(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await tap(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`));
+      await page.locator(`#chief-panel-chat-menu-${c.alpha}`).getByRole('menuitem', { name: 'Archive' }).click();
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');
       await expect(tab, 'the list is open again').toBeVisible();
       await expect(tr).toHaveAttribute('aria-expanded', 'true');
       await expect(tr, 'the focus is back on the trigger, so Escape is the list\'s').toBeFocused();
-      await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.alpha);
+      await expect(panelOn(page)).toHaveAttribute('data-chief-active-session', c.primary);
       expect(page.url(), 'the grid stays').toBe(grid);
       // Escape with the list open is the list's; then the panel's again.
       await page.keyboard.press('Escape');

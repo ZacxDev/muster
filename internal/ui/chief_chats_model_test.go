@@ -73,9 +73,10 @@ func TestThePlusOpensAChatAtOnceWithoutModels(t *testing.T) {
 	}
 }
 
-// TestAChipTagsItsChatsModel: a chat opened on a model carries a compact tag
-// naming it; a chat on the chief's own model (Model "") none.
-func TestAChipTagsItsChatsModel(t *testing.T) {
+// TestNoRowCarriesItsChatsModel: a chat opened on a model shows it nowhere in
+// its row — no tag, no text, no attribute (the lean list dropped the model
+// badge, and the model is read from the session, never from the markup).
+func TestNoRowCarriesItsChatsModel(t *testing.T) {
 	sessions := chiefSheetSessions(5)
 	for i := range sessions {
 		if sessions[i].ID == 6 {
@@ -83,20 +84,13 @@ func TestAChipTagsItsChatsModel(t *testing.T) {
 		}
 	}
 	html := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "chiefy", sessions, ChatSurfacePage))
-	chip := func(id string) string {
-		i := strings.Index(html, `<li data-chief-chip="`+id+`"`)
-		if i < 0 {
-			t.Fatalf("no chip %s", id)
-		}
-		rest := html[i:]
-		return rest[:strings.Index(rest, "</li>")]
+	i := strings.Index(html, `<li data-chief-chip="6"`)
+	if i < 0 {
+		t.Fatal("no chip 6")
 	}
-	if c := chip("6"); !regexp.MustCompile(`<span data-chief-chip-model="sonnet"[^>]*>sonnet</span>`).MatchString(c) {
-		t.Errorf("the sonnet chat's chip has no sonnet tag:\n%s", c)
-	}
-	for _, id := range []string{"5", "8", "7"} {
-		if strings.Contains(chip(id), "data-chief-chip-model") {
-			t.Errorf("chip %s (no model) has a model tag", id)
-		}
+	row := html[i:]
+	row = row[:strings.Index(row, "</li>")]
+	if strings.Contains(row, "sonnet") || strings.Contains(html, "data-chief-chip-model") {
+		t.Errorf("the sonnet chat's row carries its model:\n%s", row)
 	}
 }

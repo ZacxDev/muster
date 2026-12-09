@@ -100,9 +100,9 @@ func firstElement(n *html.Node) *html.Node {
 // inside the same <details>); the list is OUT OF THE FLOW (absolute, a max
 // height, its own scroll) and holds every chat (5, 6, 8, 7 in the order given)
 // as titled rows in ONE list — no row is a disclosure of its own — with New
-// session, a LABELLED search box, the filter chips (All pressed, the others
-// toggles not pressed) and the "No sessions match" line, hidden. RED at main:
-// the bar was plain text and the chats were the sheet's first tab.
+// session, a LABELLED search box with the Archived toggle on its line, and the
+// "No sessions match" line, hidden. RED at main: the bar was plain text and
+// the chats were the sheet's first tab.
 func TestTheChiefsSessionsAreTheBarsDropdown(t *testing.T) {
 	for surface, markup := range chiefSurfaces(t, 5, chiefSheetSessions(5)) {
 		doc := parseFragment(t, markup)
@@ -171,15 +171,10 @@ func TestTheChiefsSessionsAreTheBarsDropdown(t *testing.T) {
 		if attrOf(search, "id") == "" || label == nil || focusNodeText(label) != "Search sessions" {
 			t.Errorf("%s: the search box has no label of its own", surface)
 		}
-		var chips []string
-		for _, c := range allAttr(panel, "data-chief-filter") {
-			chips = append(chips, attrOf(c, "data-chief-filter")+"="+focusNodeText(c)+":"+attrOf(c, "aria-pressed"))
-			if c.Data != "button" || attrOf(c, "type") != "button" {
-				t.Errorf("%s: chip %q is not a button", surface, focusNodeText(c))
-			}
-		}
-		if got := strings.Join(chips, " "); got != "all=All:true unread=Unread:false archived=Archived:false" {
-			t.Errorf("%s: the chips are %q", surface, got)
+		// The search's line: the box and the one Archived toggle, siblings.
+		toggle := findAttr(panel, "data-chief-archived")
+		if toggle == nil || toggle.Parent != search.Parent || focusNodeText(toggle) != "Archived (1)" {
+			t.Errorf("%s: the Archived toggle is not on the search's line", surface)
 		}
 		none := findAttr(panel, "data-chief-sessions-none")
 		if none == nil || !hasAttr(none, "hidden") || focusNodeText(none) != "No sessions match" {
@@ -304,10 +299,10 @@ func chiefTrigger(t *testing.T, surface, markup string) *html.Node {
 // accessible name is its content (no aria-label to override it) — names the
 // chat on screen and is marked with its id: "★Primary" on the primary (the ★
 // hidden from a screen reader, which hears "Session: Primary"), else its
-// title, "New chat" while it has none — and the model tag only where the chat
-// has a model. Pairwise-distinct titles, so a trigger naming the wrong chat
-// reads differently. RED at main: there was no trigger (the bar was plain
-// text).
+// title, "New chat" while it has none — never its model, in words or as an
+// attribute (the lean list). Pairwise-distinct
+// titles, so a trigger naming the wrong chat reads differently. RED at main:
+// there was no trigger (the bar was plain text).
 func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 	for _, c := range []struct {
 		on    int64
@@ -317,7 +312,7 @@ func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 	}{
 		{5, "", "Session: ★Primary", true},
 		{8, "", "Session: Side two", false},
-		{8, "sonnet", "Session: Side twosonnet", false},
+		{8, "sonnet", "Session: Side two", false},
 		{7, "", "Session: Put away", false},
 		{9, "", "Session: New chat", false},
 	} {
@@ -343,8 +338,8 @@ func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 			if (star != nil) != c.star || (star != nil && attrOf(star, "aria-hidden") != "true") {
 				t.Errorf("%s on %d: ★ %v, want %v (aria-hidden)", surface, c.on, star != nil, c.star)
 			}
-			if tag := findAttr(trig, "data-chief-chip-model"); (tag != nil) != (c.model != "") {
-				t.Errorf("%s on %d: model tag %v, want %v", surface, c.on, tag != nil, c.model != "")
+			if tag := findAttr(trig, "data-chief-chip-model"); tag != nil {
+				t.Errorf("%s on %d: the trigger carries a model attribute", surface, c.on)
 			}
 		}
 	}

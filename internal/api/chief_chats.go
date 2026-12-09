@@ -441,10 +441,10 @@ func handoverText(parts []agents.TurnPart, err error) string {
 }
 
 // handleChiefChatContext serves GET /ui/agents/{name}/chat-context?session=N:
-// the ⋯ menu's memory line (ui.RenderChiefMemoryLine), from the latest
-// chief_turn_usage row of THAT session that reported usage — input + cache
-// read + cache write. Nothing (an empty 200) before any turn reported usage,
-// and while it is at or below ui.ChiefMemoryShowAbove.
+// the sessions bar's context meter (ui.RenderChiefContextMeter), from the
+// latest chief_turn_usage row of THAT session that reported usage — input +
+// cache read + cache write — over the window of the model that turn ran on
+// (contextWindow). Nothing (an empty 200) before any turn reported usage.
 func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -472,9 +472,24 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 	if !found {
 		return
 	}
-	if err := ui.RenderChiefMemoryLine(w, c.tokens); err != nil {
-		s.logger.Printf("chief chats: render the memory line: %v", err)
+	if err := ui.RenderChiefContextMeter(w, c.tokens, contextWindow(sess, c.model)); err != nil {
+		s.logger.Printf("chief chats: render the context meter: %v", err)
 	}
+}
+
+// contextWindow is the context window, in tokens, the chief chat sess's turn
+// on model (as the turn recorded it, chiefTurnModel) is measured against, 0
+// when muster does not know it: an opencode session's is the point opencode
+// compacts at (agents.OpencodeContextWindow, the number ccd declares — the
+// owner's choice over the model's own catalogue window); any other session's
+// a Claude model's from agents.ClaudeContextWindow (muster's table). 🔴 NEVER
+// A GUESS: any other model is 0, and the meter then draws the absolute count
+// without a share.
+func contextWindow(sess agents.ChatSession, model string) int64 {
+	if sess.Runtime == agents.SessionRuntimeOpencode {
+		return agents.OpencodeContextWindow
+	}
+	return agents.ClaudeContextWindow(model)
 }
 
 // chiefChatViews is chief a's chats as the switcher lists them —

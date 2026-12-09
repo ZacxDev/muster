@@ -86,20 +86,6 @@ func TestTheSearchDrawsTapTargets(t *testing.T) {
 	}
 }
 
-// TestAnOpenRouterChipNamesItsModel: a row's model tag is the model's own
-// name (the catalogue id's last part), its title the catalogue id; a Claude
-// model's tag is unchanged.
-func TestAnOpenRouterChipNamesItsModel(t *testing.T) {
-	sess := SessionView{ID: 3, Runtime: "opencode", RuntimeLabel: "OpenRouter", Model: "openrouter/deepseek/deepseek-v4.1-flash"}
-	tag := renderString(t, chiefChipModelTag(sess))
-	if !strings.Contains(tag, ">deepseek-v4.1-flash<") || !strings.Contains(tag, `title="Model: deepseek/deepseek-v4.1-flash"`) {
-		t.Errorf("the chip tag: %s", tag)
-	}
-	if tag := renderString(t, chiefChipModelTag(SessionView{Model: "sonnet"})); !strings.Contains(tag, ">sonnet<") {
-		t.Errorf("a Claude tag: %s", tag)
-	}
-}
-
 // TestTheBudgetCardSaysWhatAndWhenAndOffersContinue: spent, cap, the 00:00
 // UTC reset with the time left, and — on a side chat — Continue in a new
 // session onto Claude Code only (never OpenRouter again: the cap is the

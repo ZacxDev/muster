@@ -48,6 +48,17 @@
 // whose fake runtime answers the agent's turns needs one, or every turn fails
 // before it is sent. Unset, none, as before.
 //
+// MUSTER_E2E_SESSION_MODEL=<session id> instead PRINTS that chat session's
+// stored model (one line; empty for the agent's own) — the session of the
+// EXISTING agent MUSTER_E2E_AGENT, refused when it is another agent's. A spec
+// reads a chat's model here, from the store: the chief's sessions list draws
+// none.
+//
+// MUSTER_E2E_USAGE=<session id>:<context tokens>:<model> instead records one
+// chief turn's usage row for that session of the EXISTING agent
+// MUSTER_E2E_AGENT (chiefusage.RecordTurn, as the operator): what the chat
+// bar's context meter reads, without a runtime to answer a turn.
+//
 // 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_e2e" (e2edb.Check).
 //
 // 🔴 THE AGENT, ITS SESSION AND EVERY MESSAGE ARE ONE TRANSACTION. A message
@@ -62,6 +73,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -70,6 +83,7 @@ import (
 	"github.com/ZacxDev/muster/e2e/internal/e2edb"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/focus"
 )
@@ -121,6 +135,31 @@ func run() error {
 			}
 		}
 		return nil
+	}
+
+	if v := os.Getenv("MUSTER_E2E_SESSION_MODEL"); v != "" {
+		sess, err := agentSession(ctx, as, name, v)
+		if err != nil {
+			return err
+		}
+		fmt.Println(sess.Model)
+		return nil
+	}
+	if v := os.Getenv("MUSTER_E2E_USAGE"); v != "" {
+		parts := strings.SplitN(v, ":", 3)
+		if len(parts) != 3 {
+			return fmt.Errorf("MUSTER_E2E_USAGE is <session id>:<context tokens>:<model>, not %q", v)
+		}
+		sess, err := agentSession(ctx, as, name, parts[0])
+		if err != nil {
+			return err
+		}
+		tokens, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || tokens < 0 {
+			return fmt.Errorf("MUSTER_E2E_USAGE tokens %q", parts[1])
+		}
+		return chiefusage.NewPG(pool).RecordTurn(ctx, chiefusage.Turn{Chief: sess.AgentID, Trigger: chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat},
+			Known: true, Tokens: chiefusage.Tokens{Input: tokens}, ContextTokens: tokens, SessionID: sess.ID, Model: parts[2]})
 	}
 
 	if os.Getenv("MUSTER_E2E_APPEND") == "1" {
@@ -421,4 +460,25 @@ func createThreads(ctx context.Context, pool *pgxpool.Pool, name, display string
 		}
 		return nil
 	})
+}
+
+// agentSession is chat session id (decimal) of the existing agent name;
+// refused when the session is another agent's.
+func agentSession(ctx context.Context, as *agents.PGStore, name, id string) (agents.ChatSession, error) {
+	sid, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || sid <= 0 {
+		return agents.ChatSession{}, fmt.Errorf("session id %q", id)
+	}
+	a, err := as.GetByName(ctx, name)
+	if err != nil {
+		return agents.ChatSession{}, fmt.Errorf("find agent %s: %w", name, err)
+	}
+	sess, err := as.GetSession(ctx, sid)
+	if err != nil {
+		return agents.ChatSession{}, fmt.Errorf("session %d: %w", sid, err)
+	}
+	if sess.AgentID != a.ID {
+		return agents.ChatSession{}, fmt.Errorf("session %d is not %s's", sid, name)
+	}
+	return sess, nil
 }
