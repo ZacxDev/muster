@@ -134,7 +134,7 @@ const (
 // The route's refusals.
 const (
 	TokenRequestNotFound   = "no such key request for this machine (it expired, muster restarted, or the secret is wrong)"
-	TokenRequestScopeOnly  = "only a task-delivery key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
+	TokenRequestScopeOnly  = "only a task-delivery or an owner-asks key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
 	TokenRequestTeamHost   = "a team host cannot request a key: a team has no phone to approve it on"
 	TokenRequestNoApprover = "no phone with a confirmation key is paired to this account, and this server has no passkeys: pair the muster app first (Account, Devices)"
 	TokenRequestTooMany    = "too many key requests: answer or let the open ones expire first (at most 3 open and 6 an hour per machine, 6 open and 12 an hour per account)"
@@ -418,7 +418,7 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, tokenRequestBodyLimit)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery", "name": "…"}`})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery" | "owner-asks", "name": "…"}`})
 		return
 	}
 	// 🔴 THE SCOPE ALLOWLIST, BEFORE ANY CARD: a full-access key (or any
@@ -533,9 +533,23 @@ func (s *Server) tokenRequestSessionName(ctx context.Context, owner int64, e mir
 	return e.CodeTitle()
 }
 
-// tokenRequestScopeSentence is the first line of every key request card's
-// preview: what the key can do, in muster's words.
+// tokenRequestScopeSentence is the first line of every task-delivery key
+// request card's preview: what the key can do, in muster's words.
 const tokenRequestScopeSentence = "It can add files and comments to your own tasks and set their status, and nothing else."
+
+// tokenRequestOwnerAsksSentence is the same line for an owner-asks key.
+const tokenRequestOwnerAsksSentence = "It can ask you questions, read back and withdraw its own questions, and create and update its own pages, and nothing else."
+
+// tokenRequestWords is a key request card's title, its one-line why (after
+// "<who> asks for a key that can only ") and its fixed first preview line,
+// for the requested scope. 🔴 ONE PLACE: a card never names what another
+// scope reaches.
+func tokenRequestWords(scope string) (title, can, sentence string) {
+	if scope == apitokens.ScopeOwnerAsks {
+		return "Allow a key that asks you?", "ask you questions and keep its own pages", tokenRequestOwnerAsksSentence
+	}
+	return "Allow a task delivery key?", "add files, comments and status to your tasks", tokenRequestScopeSentence
+}
 
 // plainKeyName reports whether a requested key name is one line of plain
 // text: no control character (a line break included), no formatting
@@ -569,14 +583,15 @@ func tokenRequestCard(r *tokenRequest, ip string) *attention.StepUpCard {
 	}
 	details += " Confirming lets that machine collect one key, once, within " + strconv.Itoa(int(tokenCollectTTL/time.Minute)) +
 		" minutes; refusing mints nothing. Only this key's SHA-256 is kept."
+	title, can, sentence := tokenRequestWords(r.scope)
 	return &attention.StepUpCard{
 		Tool:  tokenRequestCardTool,
-		Title: "Allow a task delivery key?",
-		Why:   who + " asks for a key that can only add files, comments and status to your tasks. Allow?",
+		Title: title,
+		Why:   who + " asks for a key that can only " + can + ". Allow?",
 		Asker: who,
 		// 🔴 THE FIXED SENTENCE FIRST: muster's words, whatever the machine
 		// named the key; the name after it, labelled as the machine's.
-		Preview: tokenRequestScopeSentence + "\nKey name (the machine's words): " + r.name +
+		Preview: sentence + "\nKey name (the machine's words): " + r.name +
 			"\nRevoke it any time under Account, Access keys; revoking this machine revokes it too.",
 		Details: details,
 	}

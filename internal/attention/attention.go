@@ -151,6 +151,9 @@ const (
 	// MaxOpenPerOwner bounds one owner's open asks: an agent asking in a loop
 	// would otherwise fill the view (and the owner's lock screen) without limit.
 	MaxOpenPerOwner = 50
+	// MaxOpenPerKey bounds one owner-asks key's open asks (New.APITokenID):
+	// well under MaxOpenPerOwner, so a runaway job leaves room for the rest.
+	MaxOpenPerKey = 5
 	// DefaultTimeout is how long an ask waits for an answer when the asker
 	// names no timeout; MinTimeout and MaxTimeout clamp one it does name.
 	DefaultTimeout = 24 * time.Hour
@@ -180,6 +183,10 @@ var (
 	// a sibling pane. A per-session "not your own ask" rule would rest on that
 	// claim; a per-host rule rests only on the token.
 	ErrSameHost = errors.New("attention: a mirrored session cannot answer an ask raised by a session on its own host")
+	// ErrTooManyForKey: the owner-asks key already has MaxOpenPerKey open
+	// asks (migration 0226): one looping job cannot fill its owner's queue
+	// and lock every other asker out with ErrTooMany.
+	ErrTooManyForKey = fmt.Errorf("attention: this key already has %d open asks; cancel or wait for one", MaxOpenPerKey)
 	// ErrTooMany: the owner already has MaxOpenPerOwner open asks.
 	ErrTooMany = fmt.Errorf("attention: there are already %d open asks; wait for some to be answered", MaxOpenPerOwner)
 	// ErrNotice: an answer to a notice (KindNotice). A notice points at a
@@ -438,6 +445,12 @@ type New struct {
 	// dispatch's card (its hold): the card and its hold then commit together,
 	// so no reader ever sees the card without its hold.
 	With *WithAudit
+	// APITokenID is the owner-asks key that raised the ask (migration 0226;
+	// internal/api token_asks.go), 0 for none. Set ONLY by that route, from
+	// the authenticated key, never from a request body: it is what scopes
+	// the key's read-back and cancel (GetByToken, CancelByToken) to its own
+	// asks. Clean requires muster's own asker and a question.
+	APITokenID int64
 }
 
 // WithAudit is New.With: the audit row's action and object, and its detail
@@ -513,6 +526,9 @@ func Clean(n New) (New, error) {
 	}
 	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
 		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if n.APITokenID > 0 && (!n.Asker.System || n.Notice || n.StepUp != nil || n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.OwnerCard) {
+		return n, fmt.Errorf("%w: a key's ask is muster's own question to its owner, and nothing else", ErrInvalid)
 	}
 	if n.Notice {
 		switch {
@@ -639,6 +655,14 @@ type Store interface {
 	OpenForTask(ctx context.Context, taskID int64) ([]Ask, error)
 	// Cancel withdraws an open ask.
 	Cancel(ctx context.Context, id int64) (Ask, error)
+	// GetByToken is ask id when owner-asks key tokenID raised it, and
+	// ErrNotFound otherwise — another key's ask, an ask no key raised, and
+	// one that does not exist read the same (migration 0226).
+	GetByToken(ctx context.Context, id, tokenID int64) (Ask, error)
+	// CancelByToken withdraws ask id when key tokenID raised it and it is
+	// open: ErrNotFound as GetByToken, ErrNotOpen (with the row) once it has
+	// left open.
+	CancelByToken(ctx context.Context, id, tokenID int64) (Ask, error)
 	// WithdrawAbout withdraws (Cancelled) every open, unexpired question agent
 	// agentID raised about session key (SubjectKey, migration 0103) — never
 	// ask except, and never an ask with no SubjectKey — and returns them.
@@ -898,6 +922,16 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		if open >= MaxOpenPerOwner {
 			return Ask{}, ErrTooMany
 		}
+		if n.APITokenID > 0 {
+			var mine int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE api_token_id = $1
+				AND status = 'open' AND expires_at > now()`, n.APITokenID).Scan(&mine); err != nil {
+				return Ask{}, err
+			}
+			if mine >= MaxOpenPerKey {
+				return Ask{}, ErrTooManyForKey
+			}
+		}
 	}
 	var task, message any
 	if n.TaskID > 0 {
@@ -945,11 +979,15 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		refs = raw
 	}
+	var apiToken any
+	if n.APITokenID > 0 {
+		apiToken = n.APITokenID
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken))
 	if err != nil {
 		return Ask{}, err
 	}
@@ -1366,6 +1404,40 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context) ([]Ask, error) {
 func (s *PGStore) Cancel(ctx context.Context, id int64) (Ask, error) {
 	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
 		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id)
+}
+
+// GetByToken runs under the caller's principal (row-level security keeps it
+// to the owner's asks) AND names the key: 🔴 THE KEY IS THE SCOPE, in the
+// statement itself, so one key of an owner never reads another key's ask.
+func (s *PGStore) GetByToken(ctx context.Context, id, tokenID int64) (Ask, error) {
+	if tokenID <= 0 {
+		return Ask{}, ErrNotFound
+	}
+	a, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM attention_asks WHERE id = $1 AND api_token_id = $2`, id, tokenID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, ErrNotFound
+	}
+	return a, err
+}
+
+// CancelByToken is Cancel's one conditional UPDATE with the key in it.
+func (s *PGStore) CancelByToken(ctx context.Context, id, tokenID int64) (Ask, error) {
+	if tokenID <= 0 {
+		return Ask{}, ErrNotFound
+	}
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
+		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID))
+	if err == nil {
+		return a, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, err
+	}
+	cur, gerr := s.GetByToken(ctx, id, tokenID)
+	if gerr != nil {
+		return Ask{}, gerr
+	}
+	return cur, ErrNotOpen
 }
 
 // WithdrawAbout runs under the caller's principal: row-level security keeps

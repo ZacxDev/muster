@@ -994,6 +994,43 @@ from the question and its options, grounded in them by the same filter:
   hash sit under a collapsed **Details**
   ([what a card shows](mirroring.md#what-a-card-shows)).
 
+### A key's asks
+
+A scheduled job that should alert you — a health check, a backup verifier —
+asks you over plain HTTP with an **owner-asks key** (scope `owner-asks`,
+[auth.md](auth.md); request one with `muster token request --scope owner-asks`
+and approve it on your phone). It is not an agent: no model runs to ask, and
+nothing waits on the answer in a session; the job reads the answer back on its
+next run.
+
+| route | body | answer |
+|---|---|---|
+| `POST /api/token-asks` | `{question, options?, headline?, timeout_seconds?}` (the bounds of any ask: 10 options, a timeout of 1 minute to 7 days, 24 hours by default; an unknown field is 400) | 201 `{id, status, expires_at}` |
+| `GET /api/token-asks/{id}` | — | 200 `{id, status, question, options, answer?, created_at, expires_at, resolved_at?}`; `status` is `open`, `answered`, `cancelled` or `expired`, and `answer` (the option's label, or what you typed) is there once answered |
+| `POST /api/token-asks/{id}/cancel` | — | 200 the ask, `cancelled`; 409 `{error, status}` once it has left open |
+| `POST /api/token-pages` | `{title, blocks}` | 201 `{page_id, version, title, size}`: a new page, made by the key |
+| `POST /api/token-pages/{id}/versions` | `{title?, blocks}` | 201 the same: the page's next version (no title keeps the page's) |
+
+- **It is muster's own ask, labelled with the key's name.** The card and its
+  push read like any ask, with `access key ` and the key's name (for example
+  `access key zavria-account-health`) as who is asking, so you can see which
+  job asks. The prefix is fixed: a key's name can never pass for an officer,
+  a step-up card or muster itself.
+- **One key holds at most 5 open asks** (a sixth is 409 until one is
+  answered, cancelled or expires), so a runaway job cannot fill your queue and
+  lock every other asker out.
+  It is filed with its push and without generated suggested replies or a
+  generated headline: the job writes its own headline.
+- 🔴 **A key reaches only what IT made.** The ask stores the key that raised
+  it and the page the key that made it (migration 0226), and every read,
+  cancel and version names the calling key in its own statement. Another of
+  your keys, a key of anyone else's, and your **full-access** key (refused
+  these routes outright) get the 404 of no such ask or page.
+- **A key's page is rolling**: it keeps its newest versions and never fills
+  ([pages.md](pages.md)). A version is never pushed to you.
+- Revoking the key (Account, Access keys) stops all of it at once; its open
+  asks stay on your queue until they are answered, dismissed or expire.
+
 ## The agent tools
 
 Served on both transports — a gateway agent's native tools and `POST /mcp` for a

@@ -2044,15 +2044,28 @@ Two endpoints help with personal tokens:
   (every other route answers **403**): what a session or script delivering a
   task's files holds — `muster task attach`, `task comment` and `task status`
   ([tasks.md](tasks.md#files-on-a-task)). A full-access token reaches these
-  routes too. It is the one scope a machine can also **request** and you
-  approve on your phone ([below](#a-narrow-key-approved-on-your-phone)).
+  routes too. A machine can also **request** one and you approve it on your
+  phone ([below](#a-narrow-key-approved-on-your-phone)).
+- **Ask you and keep its own pages only** (`owner-asks`): `POST
+  /api/token-asks`, `GET /api/token-asks/{id}`, `POST
+  /api/token-asks/{id}/cancel`, `POST /api/token-pages` and `POST
+  /api/token-pages/{id}/versions`, and **nothing else** (every other route
+  answers **403**): what a scheduled job that alerts you holds — it asks you a
+  question with options, reads back your answer on its next run, withdraws
+  its own question, and keeps its own page current
+  ([attention.md](attention.md#a-keys-asks)). 🔴 **A full-access token does
+  NOT reach these routes** (they are in `explicitScopeRoutes`): an ask or page
+  belongs to the key that made it, and every read, cancel and version names
+  that key, so another key — yours or anyone's — gets the 404 of no such ask
+  or page. A machine can request one and you approve it on your phone
+  ([below](#a-narrow-key-approved-on-your-phone)).
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and
@@ -2061,9 +2074,10 @@ From the CLI these are `muster whoami`, `muster token ls` and
 ### A narrow key approved on your phone
 
 A session on one of your machines that delivers a task's files needs a
-task-delivery key. Instead of you opening a browser to mint one, the machine
-can **ask** for one, and you approve it on your paired phone
-(`muster token request --scope task-delivery --wait`,
+task-delivery key, and a scheduled job that alerts you needs an owner-asks key.
+Instead of you opening a browser to mint one, the machine can **ask** for one,
+and you approve it on your paired phone
+(`muster token request --scope task-delivery|owner-asks --wait`,
 [cli.md](cli.md#a-narrow-key-approved-on-your-phone)):
 
 1. **The machine asks** with its own mirror host token (`POST
@@ -2072,7 +2086,8 @@ can **ask** for one, and you approve it on your paired phone
    keeps its SHA-256), and mints nothing.
 2. **You get a confirmation card**, *Allow a task delivery key?* — "&lt;machine&gt;
    asks for a key that can only add files, comments and status to your tasks.
-   Allow?" — pushed to your paired phone with **Confirm** and **Refuse**
+   Allow?" (for an owner-asks key, *Allow a key that asks you?* — "… a key that
+   can only ask you questions and keep its own pages. Allow?") — pushed to your paired phone with **Confirm** and **Refuse**
    ([push.md](push.md#paired-phones-payload-v2)). It is a step-up card like
    every other ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)):
    Confirm runs only from the phone's signed action (its step-up key) or a
@@ -2093,8 +2108,8 @@ can **ask** for one, and you approve it on your paired phone
 
 Rules:
 
-- **Only a narrow scope, by allowlist.** Today only `task-delivery`
-  (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
+- **Only a narrow scope, by allowlist.** Today only `task-delivery` and
+  `owner-asks` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
   refused when the request is filed (400) and asks you nothing; the mint
   checks again, and the database refuses a key minted this way of any other
   scope (`api_tokens_approved_scope`, [schema.md](schema.md)).

@@ -58,6 +58,10 @@ bearer-only POST /api/routes/{id}/reply
 bearer-only POST /api/tasks
 bearer-only POST /api/tasks/{id}/attachments
 bearer-only POST /api/tasks/{id}/comments
+bearer-only POST /api/token-asks
+bearer-only POST /api/token-asks/{id}/cancel
+bearer-only POST /api/token-pages
+bearer-only POST /api/token-pages/{id}/versions
 bearer-only POST /llm/v1/messages
 bearer-only POST /mcp
 bearer-only POST /mirror/ask-attachments

@@ -181,6 +181,15 @@ const contentSetsAPIRoutesText = "POST " + contentSetsAPIPath + ", POST " + cont
 // route other than a task's delivery writes.
 const TaskDeliveryTokenRefusal = "a task-delivery token reaches only " + taskDeliveryAPIRoutesText + "; use a full-access token for anything else"
 
+// OwnerAsksTokenRefusal is the 403 body an owner-asks token gets on any route
+// other than its own.
+const OwnerAsksTokenRefusal = "an owner-asks token reaches only " + tokenAsksRoutesText + "; use a full-access token for anything else"
+
+// OwnerAsksScopeRefusal is the 403 body every OTHER token (a full one
+// included) gets on the owner-asks routes.
+const OwnerAsksScopeRefusal = "asks and pages over these routes take an owner-asks token (request one with `muster token request --scope owner-asks`): " +
+	"no other token reaches them, so an ask or page is always the key's that made it"
+
 // taskDeliveryAPIRoutesText is the task-delivery scope's routes, as its words name them.
 const taskDeliveryAPIRoutesText = "POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status"
 
@@ -189,8 +198,12 @@ const taskDeliveryAPIRoutesText = "POST /api/tasks/{id}/attachments, POST /api/t
 // scope actually reaches and what to mint instead.
 func scopedTokenRefusal(scope, pattern string) string {
 	switch {
+	case ownerAsksRoutes[pattern]:
+		return OwnerAsksScopeRefusal
 	case explicitScopeRoutes[pattern]:
 		return AgentCreateScopeRefusal
+	case scope == apitokens.ScopeOwnerAsks:
+		return OwnerAsksTokenRefusal
 	case scope == apitokens.ScopeAgentCreate:
 		return AgentCreateTokenRefusal
 	case scope == apitokens.ScopeAccountUsage:
@@ -228,13 +241,30 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// (`muster task attach|comment|status`). Each route still acts only on a
 	// task of the token's owner's own. A full token reaches them too.
 	apitokens.ScopeTaskDelivery: {"POST /api/tasks/{id}/attachments": true, "POST /api/tasks/{id}/comments": true, "PATCH /api/tasks/{id}/status": true},
+	// The owner-asks scope (migration 0226, token_asks.go): raise an ask to
+	// the owner, read back and cancel the key's own asks, create and update
+	// the key's own pages. ONLY this scope reaches them (explicitScopeRoutes).
+	apitokens.ScopeOwnerAsks: ownerAsksRoutes,
 }
+
+// ownerAsksRoutes is the owner-asks scope's routes, the one list both
+// tokenScopeRoutes and explicitScopeRoutes read.
+var ownerAsksRoutes = map[string]bool{"POST " + tokenAsksPath: true, "GET " + tokenAskPath: true, "POST " + tokenAskCancelPath: true,
+	"POST " + tokenPagesPath: true, "POST " + tokenPageVersionPath: true}
 
 // explicitScopeRoutes are the patterns a FULL token does not reach: each is
 // admitted ONLY to the scope whose tokenScopeRoutes entry names it. Creating
 // an agent from a machine is the one such route, so the owner has to mint an
 // agent-create token deliberately rather than reuse the CLI's full token.
-var explicitScopeRoutes = map[string]bool{apiAgentCreatePattern: true}
+var explicitScopeRoutes = func() map[string]bool {
+	m := map[string]bool{apiAgentCreatePattern: true}
+	// An owner-asks key's asks and pages belong to the key that made them,
+	// so a full key (which has no such asks or pages) is refused them too.
+	for p := range ownerAsksRoutes {
+		m[p] = true
+	}
+	return m
+}()
 
 // tokenScopeAdmits reports whether scope reaches the route r was matched to.
 // An unknown scope reaches nothing, and a request with no matched pattern (a
@@ -415,6 +445,7 @@ const (
 	scopeLabelAccountUsage = "Read Claude usage only"
 	scopeLabelContentSets  = "Content sets only"
 	scopeLabelTaskDelivery = "Task files, comments and status only"
+	scopeLabelOwnerAsks    = "Ask you and keep its own pages only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -433,7 +464,8 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelAgentCreate + ": POST /api/agents\n" +
 	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath + "\n" +
 	scopeLabelContentSets + ": " + contentSetsAPIRoutesText + "\n" +
-	scopeLabelTaskDelivery + ": " + taskDeliveryAPIRoutesText
+	scopeLabelTaskDelivery + ": " + taskDeliveryAPIRoutesText + "\n" +
+	scopeLabelOwnerAsks + ": " + tokenAsksRoutesText
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -449,6 +481,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelContentSets
 	case apitokens.ScopeTaskDelivery:
 		return scopeLabelTaskDelivery
+	case apitokens.ScopeOwnerAsks:
+		return scopeLabelOwnerAsks
 	}
 	return scopeLabelSummary
 }
@@ -502,6 +536,8 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelContentSets + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeTaskDelivery + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelTaskDelivery + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeOwnerAsks + `" class="h-5 w-5 shrink-0">
+` + scopeLabelOwnerAsks + `</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",

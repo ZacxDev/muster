@@ -78,6 +78,7 @@ GET /api/sessions/{id}/tasks	csp1	pp2
 GET /api/tags	csp1	pp2
 GET /api/tasks	csp1	pp2
 GET /api/tasks/{id}	csp1	pp2
+GET /api/token-asks/{id}	csp1	pp2
 GET /api/tokens	csp1	pp2
 GET /api/whoami	csp1	pp2
 GET /apple-touch-icon-precomposed.png	csp1	pp2

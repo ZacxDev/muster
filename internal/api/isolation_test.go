@@ -990,7 +990,15 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/pages/{id}/versions": classAPIToken,
 	// The owner's token adds a file to their task (task_attach.go): the same
 	// door; another user's task is a 404.
-	"POST /api/tasks/{id}/attachments":            classAPIToken,
+	"POST /api/tasks/{id}/attachments": classAPIToken,
+	// An owner-asks key's asks and pages (token_asks.go): a personal token of
+	// that scope only; another key's ask or page is a 404, which
+	// token_asks_pg_test.go pins for two keys of ONE owner too.
+	"POST /api/token-asks":                        classAPIToken,
+	"GET /api/token-asks/{id}":                    classAPIToken,
+	"POST /api/token-asks/{id}/cancel":            classAPIToken,
+	"POST /api/token-pages":                       classAPIToken,
+	"POST /api/token-pages/{id}/versions":         classAPIToken,
 	"POST /pages/{id}/versions/{v}/submit":        classParam,
 	"POST /pages/{id}/versions/{v}/feedback":      classParam,
 	"POST /pages/{id}/versions/{v}/upload":        classParam,
@@ -2442,6 +2450,14 @@ func sortedRoutes() []string {
 // control cannot be read off the status. Each has its control asserted on the
 // side effect instead, at the end of the walk.
 var sideEffectControlled = map[string]string{
+	// An owner-asks key's ask and page routes (token_asks.go): only that
+	// scope reaches them (explicitScopeRoutes), so this walk's FULL tokens
+	// are refused at the door for A's object and a ghost alike. A key of A's
+	// reaching its own, and A's other key and B's key getting 404 with the
+	// rows untouched, is TestOneKeyNeverReachesAnothersAsksOrPages.
+	"GET /api/token-asks/{id}":            "full tokens are refused: controlled in TestOneKeyNeverReachesAnothersAsksOrPages",
+	"POST /api/token-asks/{id}/cancel":    "full tokens are refused: controlled in TestOneKeyNeverReachesAnothersAsksOrPages",
+	"POST /api/token-pages/{id}/versions": "full tokens are refused: controlled in TestOneKeyNeverReachesAnothersAsksOrPages",
 	// A session wake's Retry delivery (session_wake.go): the walk's server
 	// wires no session-wakes store, so every id answers 404 for A and the
 	// ghost alike. That another owner's Retry of A's wake reads nothing and
