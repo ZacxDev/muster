@@ -119,8 +119,8 @@ type ChiefChatBar struct {
 	// Open is this chat's own row as the dropdown would list it (internal/api
 	// chiefChatBarFor, through the one sessionViews): what the dropdown draws
 	// for the open chat when the read of the list failed or missed it
-	// (chiefOpenChat), so its ⋯ stays reachable. Zero: a row made from
-	// SessionID, Primary and Archived alone.
+	// (chiefOpenChat), so its ⋯ stays reachable. Zero: none (the dropdown
+	// then draws only the rows the list holds).
 	Open SessionView
 	// SharedRoom: the viewer is a member on a TEAM's chief, which has ONE
 	// shared conversation (internal/api memberOnTeamAgent). The server refuses
@@ -409,7 +409,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 	surface := v.Surface
 	kind, _ := chiefChatKind(*b)
 	var current *SessionView
-	if open, ok := chiefOpenChat(b, v.Sessions); ok {
+	if open, _, ok := chiefOpenChat(b, v.Sessions); ok {
 		current = &open
 	}
 	label, primary, curID := chiefSessionsFallbackLabel, false, ""
@@ -487,7 +487,7 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 	// The open chat's row FIRST when the list does not hold it (chiefOpenChat):
 	// a failed or partial read must not take its ⋯ — Make primary, Archive,
 	// Continue — away with it.
-	if open, ok := chiefOpenChat(b, sessions); ok && !chiefListsOpenChat(sessions) {
+	if open, listed, ok := chiefOpenChat(b, sessions); ok && !listed {
 		rows = append(rows, chiefChip(name, b, open, surface, false))
 	}
 	for i := range sessions {
@@ -692,35 +692,22 @@ func chiefIndexSheet(v AgentDetailView) g.Node {
 }
 
 // chiefOpenChat is the chat on screen as the sessions dropdown names it: its
-// row in sessions (the one marked Active), or — when the read of the list
-// failed, or missed it — the bar's own (ChiefChatBar.Open, else a row made
-// from the bar's SessionID, Primary and Archived), marked Active. ok false only
-// for a bar on no chat (SessionID 0).
-func chiefOpenChat(b *ChiefChatBar, sessions []SessionView) (SessionView, bool) {
+// row in sessions (the one marked Active; listed true), or — when the read of
+// the list failed, or missed it — the bar's own row of it (ChiefChatBar.Open,
+// which internal/api chiefChatBarFor always fills), marked Active (listed
+// false). ok false when there is neither.
+func chiefOpenChat(b *ChiefChatBar, sessions []SessionView) (open SessionView, listed, ok bool) {
 	for _, s := range sessions {
 		if s.Active {
-			return s, true
+			return s, true, true
 		}
 	}
-	if b.SessionID <= 0 {
-		return SessionView{}, false
+	if b.Open.ID <= 0 {
+		return SessionView{}, false, false
 	}
-	open := b.Open
-	if open.ID != b.SessionID {
-		open = SessionView{ID: b.SessionID, IsDefault: b.Primary, Archived: b.Archived}
-	}
+	open = b.Open
 	open.Active, open.Unread = true, false
-	return open, true
-}
-
-// chiefListsOpenChat reports whether sessions hold the open chat's row.
-func chiefListsOpenChat(sessions []SessionView) bool {
-	for _, s := range sessions {
-		if s.Active {
-			return true
-		}
-	}
-	return false
+	return open, false, true
 }
 
 // chiefChip is one chat's row in the sessions dropdown: a tap switches to it (a boosted

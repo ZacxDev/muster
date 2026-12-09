@@ -10,10 +10,13 @@ import (
 // TestTheOpenChatsMenuIsReachableWhenTheListMissesIt: the ⋯ is the open row's
 // alone (the lean list), so a list that does not hold the open chat — its read
 // FAILED (no rows at all), or it returned the others without this one — must
-// still draw a row for the open chat, with its ⋯ and that chat's own actions
-// (Fresh primary, Archive or Unarchive, by its kind), current, on both surfaces,
-// and the trigger must name it as the chat on screen. Exactly one ⋯, the open
-// chat's. RED at the base: no ⋯ at all, the actions unreachable.
+// still draw the open chat's row from the bar's own (ChiefChatBar.Open, as
+// internal/api chiefChatBarFor fills it), under its title, with its ⋯ and that
+// chat's own actions (Fresh primary, Archive or Unarchive, by its kind; Make
+// primary where the row has its DefaultPath), current, on both surfaces, and
+// the trigger must name it as the chat on screen. Exactly one ⋯, the open
+// chat's. RED at the base (which has no Open): no ⋯ at all, the actions
+// unreachable.
 func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 	now := time.Now()
 	others := []SessionView{
@@ -33,8 +36,12 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 				name := k.kind + " on " + string(surface) + ", " + list.name
 				bar := k.bar
 				bar.SessionsFailed = list.failed
-				doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(surface, bar, list.sessions))))
 				id := strconv.FormatInt(bar.SessionID, 10)
+				// The open chat's row as sessionViews makes it: a chief's row
+				// carries its Make primary route.
+				bar.Open = SessionView{ID: bar.SessionID, Title: "Chat " + id, IsDefault: bar.Primary, Archived: bar.Archived,
+					DefaultPath: "/agents/42/sessions/" + id + "/default"}
+				doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(surface, bar, list.sessions))))
 				prefix := "chief-chat-menu-"
 				if surface == ChatSurfaceChiefPanel {
 					prefix = "chief-panel-chat-menu-"
@@ -57,6 +64,9 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 				if findAttr(menu, k.act) == nil {
 					t.Errorf("%s: the open chat's menu lacks %s", name, k.act)
 				}
+				if got, want := findAttr(menu, chiefMakePrimaryAttr) != nil, k.kind == ChiefChatKindSide; got != want {
+					t.Errorf("%s: Make primary in the menu %v, want %v", name, got, want)
+				}
 				for _, not := range k.notActions {
 					if findAttr(menu, not) != nil {
 						t.Errorf("%s: the open chat's menu has %s", name, not)
@@ -70,11 +80,20 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 				}
 				if attrOf(row, "data-chief-chip") != id || attrOf(row, "data-chief-chip-kind") != k.kind {
 					t.Errorf("%s: no %s row for the open chat", name, k.kind)
-				} else if link := findAttr(row, "data-chief-chat-row"); link == nil || attrOf(link, "aria-current") != "true" {
-					t.Errorf("%s: the open chat's row is not current", name)
+				} else if link := findAttr(row, "data-chief-chat-row"); link == nil || attrOf(link, "aria-current") != "true" ||
+					attrOf(link, "title") != "Chat "+id {
+					t.Errorf("%s: the open chat's row is not current under its title", name)
 				}
-				if trig := findAttr(doc, "data-chief-sessions-trigger"); attrOf(trig, "data-chief-current-chat") != id {
+				trig := findAttr(doc, "data-chief-sessions-trigger")
+				if attrOf(trig, "data-chief-current-chat") != id {
 					t.Errorf("%s: the trigger names chat %q as on screen, want %s", name, attrOf(trig, "data-chief-current-chat"), id)
+				}
+				label := "Chat " + id
+				if bar.Primary {
+					label = "Primary"
+				}
+				if got := focusNodeText(trig); !strings.HasPrefix(got, "Session: ") || !strings.Contains(got, label) {
+					t.Errorf("%s: the trigger reads %q, want it to name %q", name, got, label)
 				}
 				// The others are still listed, each without a ⋯.
 				if n := len(allAttr(doc, "data-chief-chip")); n != len(list.sessions)+1 {
