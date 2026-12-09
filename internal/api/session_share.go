@@ -72,7 +72,7 @@ import (
 // writes a new row for it, so a link's id still names one window for good.
 //
 // A FULL-ACCESS link is watched here too, read-only and without an account
-// (its join page's "Continue without an account"): the door hands every
+// (its join page's "Continue as guest"): the door hands every
 // handler its read-only view (sessionshare.Share.ReadOnlyView), which binds
 // nothing.
 // ---------------------------------------------------------------------------
@@ -491,11 +491,18 @@ func sessionLinkHeaders(w http.ResponseWriter) {
 func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 	l, _ := sessionLinkOf(r.Context())
 	if l.Anonymous {
-		// A full-access link's page: make a guest account, continue with an
-		// account (session_guest.go), or watch without one (/watch). The
-		// session itself is not shown here.
+		// A full-access link's page: sign up (a guest account), log in and
+		// come back, continue with the account this browser is signed in to
+		// (session_guest.go), or watch as a guest (/watch). The session itself
+		// is not shown here. ⚠ writeAuthDocument then REPLACES
+		// sessionLinkHeaders' no-referrer with same-origin, which its forms
+		// need (a no-referrer form POST carries `Origin: null`): the token in
+		// this page's URL reaches muster's own requests' Referer, and no other
+		// site's (TestTheJoinPagesLogInComesBackToTheLink).
 		sessionLinkHeaders(w)
-		writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(l.Token, "", "", ""), keepSignedIn)
+		v := sharedJoinView{Token: l.Token, SignUp: r.URL.Query().Get(sharedJoinSignUpQuery) == "1", Visitor: s.sharedJoinVisitorOf(w, r),
+			SignUpOn: s.auth.goTrueMode()}
+		writeAuthDocument(w, http.StatusOK, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(v), keepSignedIn, authDocTop)
 		return
 	}
 	s.renderSessionLinkWatch(w, r, l)
@@ -503,7 +510,7 @@ func (s *Server) handleSessionLinkPage(w http.ResponseWriter, r *http.Request) {
 
 // handleSessionLinkWatch is GET /w/{token}/watch: the window, read-only,
 // without an account — what a read link's page shows, for a full-access link
-// too (its join page's "Watch without an account"). 🔴 It never binds the
+// too (its join page's "Continue as guest"). 🔴 It never binds the
 // link: the door handed it the link's read-only view.
 func (s *Server) handleSessionLinkWatch(w http.ResponseWriter, r *http.Request) {
 	l, _ := sessionLinkOf(r.Context())

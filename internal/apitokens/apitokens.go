@@ -84,7 +84,7 @@ const (
 	// holds instead of a full token. A full token reaches them too.
 	ScopeTaskDelivery = "task-delivery"
 	// ScopeOwnerAsks reaches the owner-asks routes and nothing else
-	// (migration 0225, internal/api token_asks.go): raising an ask to its
+	// (migration 0226, internal/api token_asks.go): raising an ask to its
 	// owner, reading back and cancelling the asks IT raised, and creating and
 	// updating the pages IT created. What a scheduled job that alerts a person
 	// holds instead of a full token. A full token does NOT reach those routes
@@ -101,7 +101,7 @@ const (
 // and owner-asks; a full-access key is never minted this way, and neither is
 // any scope not named here (an allowlist: a scope added later is refused
 // until someone writes it in). The database's api_tokens_approved_scope CHECK
-// (0219, widened by 0225) is the wall behind it.
+// (0219, widened by 0226) is the wall behind it.
 func PhoneApprovable(scope string) bool {
 	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks
 }

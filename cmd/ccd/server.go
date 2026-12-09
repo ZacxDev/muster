@@ -114,6 +114,9 @@ type server struct {
 	sessionID      string
 	transcriptPath string // the session's transcript, as the last hook named it
 	busy           bool   // a prompt was submitted (by anyone) and has not stopped
+	// windows is the context window each CLI session's status line last
+	// reported, by session id (statusline.go).
+	windows map[string]int64
 	// awaitingApproval: the TUI showed a permission prompt (Notification
 	// permission_prompt) and no later hook says the session moved on. See
 	// blocked.go.
@@ -316,6 +319,15 @@ func (s *server) handleHook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		target = ln.srv
+	}
+	// The status line (statusline.go) is not a hook: it runs on every redraw
+	// and says nothing about whether the session is busy or at a prompt, so it
+	// changes no session state (onHook is not called) and is not appended to
+	// the hook log, which it would flood.
+	if isStatusLine(ev.Event) {
+		target.noteStatusLine(body)
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	if s.cfg.HookLog != "" {
 		if f, err := os.OpenFile(s.cfg.HookLog, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
@@ -1044,6 +1056,17 @@ waitSubmit:
 		return turnOutcome{}, &failure{Status: http.StatusBadGateway, Type: failTranscript, Message: err.Error()}
 	}
 	out := turnOutcome{turnResult: res, promptID: submitted.PromptID}
+	// The window the turn's fill is measured against: the CLI's own, from its
+	// status line (statusline.go), for the session the turn ran in.
+	if out.Usage != nil {
+		sid := stop.SessionID
+		if sid == "" {
+			sid = submitted.SessionID
+		}
+		if w := s.contextWindowOf(sid); w > 0 {
+			out.Usage.ContextWindow = &w
+		}
+	}
 
 	// Failure precedence: the transcript's own error record, then the hook's.
 	// Either one makes the turn a failure EVEN IF some text was also produced

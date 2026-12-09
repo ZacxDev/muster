@@ -33,7 +33,7 @@ func TestTheContextMetersWindowIsKnownOrZero(t *testing.T) {
 		{"unknown", cc, "", 0},
 		{"another model", legacy, "e2e-sentinel", 0},
 	} {
-		if got := contextWindow(c.sess, c.model); got != c.want {
+		if got := contextWindow(c.sess, c.model, 0); got != c.want {
 			t.Errorf("%s: contextWindow = %d, want %d", c.name, got, c.want)
 		}
 	}
@@ -55,13 +55,43 @@ func TestAnOpencodeSessionsMeterReadsAgainst128k(t *testing.T) {
 		{120_000, "93%", "high", "Context used: 120k of 128k"},
 	} {
 		var b strings.Builder
-		if err := ui.RenderChiefContextMeter(&b, c.tokens, contextWindow(oc, oc.Model)); err != nil {
+		if err := ui.RenderChiefContextMeter(&b, c.tokens, contextWindow(oc, oc.Model, 0)); err != nil {
 			t.Fatal(err)
 		}
 		html := b.String()
 		if !strings.Contains(html, "<span>"+c.pct+"</span>") || !strings.Contains(html, ui.ChiefContextLevelAttr+`="`+c.level+`"`) ||
 			!strings.Contains(html, `title="`+c.title+`"`) {
 			t.Errorf("%d tokens on opencode: want %s (%s, %q) in %s", c.tokens, c.pct, c.level, c.title, html)
+		}
+	}
+}
+
+// TestTheWindowTheRuntimeReportedIsTheMetersWindow: a turn whose runtime
+// reported the window it ran on (ccd, from the Claude Code CLI's status line)
+// is measured against THAT — for a claude-code chief on its CLI's default model
+// (model "", which muster's table cannot name) and over the table for a named
+// model too — while an opencode session keeps its 128k compaction point and a
+// turn with no report keeps the table (or 0). 400,000 and 1,000,000 are the
+// readings: 400,000 is in no table, so a resolver answering from one fails.
+func TestTheWindowTheRuntimeReportedIsTheMetersWindow(t *testing.T) {
+	cc := agents.ChatSession{Runtime: agents.SessionRuntimeClaudeCode}
+	oc := agents.ChatSession{Runtime: agents.SessionRuntimeOpencode, Model: "openrouter/vendor-a/alpha-7b"}
+	for _, c := range []struct {
+		name     string
+		sess     agents.ChatSession
+		model    string
+		reported int64
+		want     int64
+	}{
+		{"default model, 1M reported", cc, "", 1_000_000, 1_000_000},
+		{"default model, 400k reported", cc, "", 400_000, 400_000},
+		{"default model, none reported", cc, "", 0, 0},
+		{"a named alias, its CLI reported 1M", cc, "opus", 1_000_000, 1_000_000},
+		{"a named alias, none reported", cc, "opus", 0, 200_000},
+		{"opencode, whatever was reported", oc, oc.Model, 1_000_000, 128_000},
+	} {
+		if got := contextWindow(c.sess, c.model, c.reported); got != c.want {
+			t.Errorf("%s: contextWindow = %d, want %d", c.name, got, c.want)
 		}
 	}
 }

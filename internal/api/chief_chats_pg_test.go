@@ -826,6 +826,59 @@ func TestARequestRouteAnswersInItsSideChatUntilArchived(t *testing.T) {
 	}
 }
 
+// TestADefaultModelChiefsMeterReadsTheWindowItsCLIReported: a claude-code
+// chief with no model of its own (chiefTurnModel "": the CLI's default) whose
+// turn reported the window its CLI ran on gets a SHARE of that window through
+// the real store and route — 371,600 of 1,000,000 is 37% (ok), and of 400,000
+// is 92% (high) — and a newer turn of the same chat that reported none falls
+// back to the absolute count. RED before the window was recorded: every such
+// turn drew the count alone.
+func TestADefaultModelChiefsMeterReadsTheWindowItsCLIReported(t *testing.T) {
+	f := newChatsFixture(t, agents.KindClaudeCode)
+	ctx := asUser(1)
+	primary, err := f.srv.primarySession(ctx, f.chief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := chiefTurnModel(f.chief, primary)
+	if model != "" {
+		t.Fatalf("a claude-code chief with no model is %q, want unknown", model)
+	}
+	record := func(window int64) {
+		t.Helper()
+		if err := chiefusage.NewPG(f.pool).RecordTurn(ctx, chiefusage.Turn{Chief: f.chief.ID, Trigger: chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat},
+			Known: true, Tokens: chiefusage.Tokens{Input: 371_600}, ContextTokens: 371_600, SessionID: primary.ID, Model: model,
+			ContextWindow: window}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meter := func() string {
+		t.Helper()
+		w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, primary.ID), nil, f.operator())
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET context meter: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	for _, c := range []struct {
+		window             int64
+		pct, level, detail string
+	}{
+		{1_000_000, "37%", "ok", "Context used: 372k of 1M"},
+		{400_000, "92%", "high", "Context used: 372k of 400k"},
+	} {
+		record(c.window)
+		if body := meter(); !strings.Contains(body, "<span>"+c.pct+"</span>") || !strings.Contains(body, ui.ChiefContextLevelAttr+`="`+c.level+`"`) ||
+			!strings.Contains(body, `title="`+c.detail+`"`) {
+			t.Errorf("reported %d: want %s (%s, %q) in %s", c.window, c.pct, c.level, c.detail, body)
+		}
+	}
+	record(0)
+	if body := meter(); !strings.Contains(body, ui.ChiefContextLevelAttr+`="unknown"`) || strings.Contains(body, "%") {
+		t.Errorf("a newer turn with no window reported: %s; want the absolute count", body)
+	}
+}
+
 // TestTheMeterOfAnUnknownModelIsAbsolute: a turn whose model muster does not
 // know (a claude-code chief on its CLI's default: chiefTurnModel "") draws the
 // absolute count — "372k", level "unknown" — and never a share of a guessed

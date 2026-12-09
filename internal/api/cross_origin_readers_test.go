@@ -47,6 +47,9 @@ var sessionReaders = map[string]string{
 	"oidcFinishSignedIn": "GET /auth/oidc/callback for a link or a confirm: it writes only for a flow that a same-origin " +
 		"POST from THIS session started (the state, and the binding cookie that POST set, are single use), and refuses " +
 		"a session other than that one",
+	"sharedJoinVisitorOf": "GET /w/{token} (a full link's join page): which buttons to draw, Continue as <name> or Sign up " +
+		"and Log in; GET changes nothing (a cookie refresh aside). POST /shared/join's re-render of a refused sign-up " +
+		"reads it too, after inviteRefusal's isSameOrigin. The redeem it offers is its own origin-checked POST",
 	"passwordGate": "POST /login and the step-up confirm: a signed-in browser is exempt from the sign-in throttle. " +
 		"⚠ POST /login is not origin-checked in password mode, so a sibling page can use that exemption",
 }

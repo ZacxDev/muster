@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -31,7 +32,7 @@ import (
 // makes a member — so every keystroke is one person's.
 //
 // Holding a full-access link WITHOUT an account (its join page's "Continue
-// without an account", GET /w/<token>/watch) is watching it READ-ONLY,
+// as guest", GET /w/<token>/watch) is watching it READ-ONLY,
 // exactly as a read link's holder does (operator decision): the link door
 // hands every handler the link's read-only view (Share.ReadOnlyView), so it
 // binds nothing — redeemed_by is never written there — and the link can
@@ -556,7 +557,8 @@ func (s *Server) handleSharedJoin(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("display_name"))
 	pw, pw2 := r.PostFormValue("password"), r.PostFormValue("password2")
 	form := func(code int, problem string) {
-		writeAuthDocument(w, code, s.uiBrand(r.Context()), "Join this session", sharedJoinForm(token, email, name, problem))
+		writeAuthDocument(w, code, s.uiBrand(r.Context()), "Join this session",
+			sharedJoinForm(sharedJoinView{Token: token, Email: email, Name: name, Problem: problem, Visitor: s.sharedJoinVisitorOf(w, r), SignUpOn: s.auth.goTrueMode()}), authDocTop)
 	}
 	if a, err := mail.ParseAddress(email); err != nil || a.Address != email {
 		form(http.StatusBadRequest, "Enter a valid email address.")
@@ -606,40 +608,186 @@ func (s *Server) handleSharedJoin(w http.ResponseWriter, r *http.Request) {
 	s.signInNewLogin(w, r, ip, email, pw, sharedSessionPath(bound.ID))
 }
 
-// sharedJoinForm is the page a full-access link opens: make a guest account,
-// or continue with the account this browser is signed in to.
-func sharedJoinForm(token, email, name, problem string) string {
+// sharedJoinView is what the page a full-access link opens draws.
+type sharedJoinView struct {
+	Token string
+	// Email, Name and Problem are a failed sign-up's: what was typed, and why
+	// it was refused. A Problem opens the sign-up form.
+	Email, Name, Problem string
+	// SignUp opens the sign-up form: the no-JavaScript route to it (GET
+	// /w/<token>?signup=1, sharedJoinSignUpQuery). With JavaScript, Sign up
+	// and Back switch the card in place (sharedJoinJS).
+	SignUp bool
+	// Visitor is who this browser is signed in as (sharedJoinVisitorOf).
+	Visitor sharedJoinVisitor
+	// SignUpOn draws Sign up and its form: GoTrue mode only, where a guest
+	// account can be made (handleSharedJoin).
+	SignUpOn bool
+}
+
+// sharedJoinVisitor is who opened a join page: SignedIn, and the name its
+// Continue button says ("" for one muster cannot read: "Continue with my
+// account").
+type sharedJoinVisitor struct {
+	SignedIn bool
+	Name     string
+}
+
+// sharedJoinSignUpQuery is the join page's no-JavaScript route to its
+// sign-up form: GET /w/<token>?signup=1.
+const sharedJoinSignUpQuery = "signup"
+
+// sharedJoinLoginHref is the join page's Log in: the sign-in page, with a
+// next that brings the visitor back to this same join page (safeReturnTo
+// keeps a /w/<token> path as it is). 🔴 THE TOKEN RIDES IN THAT QUERY. muster
+// writes no query anywhere: the access log and every span carry the path
+// only (accessLogPath, telemetry.Middleware), and both pages send a Referer to
+// muster alone (writeDocumentHeaders' same-origin).
+func sharedJoinLoginHref(token string) string {
+	return loginPath + "?next=" + url.QueryEscape(sessionshare.Path(token))
+}
+
+// sharedJoinVisitorOf is who r's browser is signed in as, read from its own
+// session cookies — NOT from the request's principal, which on a link's page
+// is the link door's (the owner's): the session the login page reads
+// (resolveGoTrueSession; a refreshed pair is set on w, as every reader of it
+// does). GoTrue mode only: a full-access link is (fullLinksOn), so in password
+// mode nobody is read and the page offers Log in.
+func (s *Server) sharedJoinVisitorOf(w http.ResponseWriter, r *http.Request) sharedJoinVisitor {
+	if !s.auth.goTrueMode() || s.gt == nil {
+		return sharedJoinVisitor{}
+	}
+	sess, err := s.resolveGoTrueSession(r)
+	if err != nil {
+		return sharedJoinVisitor{}
+	}
+	if sess.refreshed != nil {
+		s.setGoTrueCookies(w, *sess.refreshed)
+	}
+	return sharedJoinVisitor{SignedIn: true, Name: sharedJoinName(sess.user)}
+}
+
+// sharedJoinName is the name a visitor's Continue button says: their display
+// name, else their email (it is their own), else "".
+func sharedJoinName(u users.User) string {
+	if n := strings.Join(strings.Fields(u.DisplayName), " "); n != "" {
+		return n
+	}
+	return strings.TrimSpace(u.Email)
+}
+
+// The join page's words.
+const (
+	// SharedJoinHeading is the card's heading.
+	SharedJoinHeading = "You've been invited to a session"
+	// SharedJoinGuestWords is the line under Continue as guest.
+	SharedJoinGuestWords = "Watch only: you can't type or answer."
+	// SharedJoinAccountWords is the sign-up form's first line: what the
+	// account it makes reaches.
+	SharedJoinAccountWords = "Make an account to join: it lets you into this session and nothing else."
+)
+
+// sharedJoinIcon is ui kit icon name, inline, sized for a button's label.
+func sharedJoinIcon(name string) string {
+	var b strings.Builder
+	_ = ui.IconSVG(name, "h-5 w-5").Render(&b)
+	return b.String()
+}
+
+// The join page's buttons: one full-width row each, an icon and its words.
+const (
+	sharedJoinPrimary   = "press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90"
+	sharedJoinSecondary = "press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md bg-s2 px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-line"
+)
+
+// sharedJoinForm is the page a full-access link opens: ONE card, with three
+// choices — Sign up (a guest account through the link), Log in (and come
+// back here), Continue as guest (watch read-only, /watch) — or, for a
+// browser already signed in, Continue as <them> in place of the first two.
+// Sign up opens the sign-up form in the same card (#shared-join-form), with
+// Back to the choices. Both panes are drawn and one is hidden, so the switch
+// is in place with JavaScript (sharedJoinJS) and a plain link without it
+// (?signup=1, and the page itself).
+func sharedJoinForm(v sharedJoinView) string {
 	field := func(id, fname, label, typ, auto, value string) string {
 		return `<label for="` + id + `" class="text-sm font-medium text-fg">` + label + `</label>
 <input id="` + id + `" name="` + fname + `" type="` + typ + `" autocomplete="` + auto + `" required value="` + html.EscapeString(value) + `"
  class="min-h-[44px] rounded-md bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus">`
 	}
-	tok := `<input type="hidden" name="token" value="` + html.EscapeString(token) + `">`
-	return `<div id="shared-join" class="flex flex-col gap-4">
-<form method="POST" action="` + sharedPath + `/join" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
-<h1 class="text-balance text-base font-semibold text-fg">You've been invited to a session</h1>
-<p class="text-sm text-fg2">` + html.EscapeString(ui.SharedFullWords) + ` Make an account to join: it lets you into this session and nothing else.</p>
-` + problemNode(problem) + `
-` + field("join-name", "display_name", "Your name", "text", "name", name) + `
-` + field("join-email", "email", "Email", "email", "username", email) + `
+	tok := `<input type="hidden" name="token" value="` + html.EscapeString(v.Token) + `">`
+	page := sessionshare.Path(v.Token)
+	open := v.SignUpOn && (v.Problem != "" || (v.SignUp && !v.Visitor.SignedIn))
+	hidden := func(h bool) string {
+		if h {
+			return " hidden"
+		}
+		return ""
+	}
+	var account string
+	if v.Visitor.SignedIn {
+		words := "Continue with my account"
+		if v.Visitor.Name != "" {
+			words = "Continue as " + v.Visitor.Name
+		}
+		account = `<form method="POST" action="` + sharedPath + `/redeem">
+` + tok + `
+<button id="shared-continue" type="submit" class="` + sharedJoinPrimary + `">` + sharedJoinIcon("log-in") + `<span class="min-w-0 truncate">` + html.EscapeString(words) + `</span></button>
+</form>`
+	} else {
+		if v.SignUpOn {
+			account = `<a id="shared-signup" href="` + html.EscapeString(page+"?"+sharedJoinSignUpQuery+"=1") + `" data-join-open class="` + sharedJoinPrimary + `">` + sharedJoinIcon("person-plus") + `Sign up</a>
+`
+		}
+		account += `<a id="shared-login" href="` + html.EscapeString(sharedJoinLoginHref(v.Token)) + `" class="` + sharedJoinSecondary + `">` + sharedJoinIcon("log-in") + `Log in</a>`
+	}
+	out := `<div id="shared-join" class="flex flex-col gap-4 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<h1 class="text-balance text-base font-semibold text-fg">` + html.EscapeString(SharedJoinHeading) + `</h1>
+<p class="text-sm text-fg2">` + html.EscapeString(ui.SharedFullWords) + `</p>
+<div id="shared-join-choices" class="flex flex-col gap-3"` + hidden(open) + `>
+` + account + `
+<div class="flex flex-col gap-1">
+<a id="shared-watch" href="` + html.EscapeString(page+"/watch") + `" aria-describedby="shared-watch-words" class="` + sharedJoinSecondary + `">` + sharedJoinIcon("eye") + `Continue as guest</a>
+<p id="shared-watch-words" class="text-center text-xs text-fg2">` + html.EscapeString(SharedJoinGuestWords) + `</p>
+</div>
+</div>`
+	// The sign-up form: drawn for a browser that may use it (signed out, or
+	// one whose sign-up just failed), hidden until opened.
+	if v.SignUpOn && (!v.Visitor.SignedIn || open) {
+		out += `
+<form id="shared-join-form" method="POST" action="` + sharedPath + `/join" class="flex flex-col gap-4"` + hidden(!open) + `>
+<p id="shared-join-account-words" class="text-sm text-fg2">` + html.EscapeString(SharedJoinAccountWords) + `</p>
+` + problemNode(v.Problem) + `
+` + field("join-name", "display_name", "Your name", "text", "name", v.Name) + `
+` + field("join-email", "email", "Email", "email", "username", v.Email) + `
 ` + field("join-password", "password", "Password (at least 12 characters)", "password", "new-password", "") + `
 ` + field("join-password2", "password2", "Password again", "password", "new-password", "") + `
 ` + tok + `
-<button type="submit" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent transition hover:bg-accent/90">Join</button>
-</form>
-<form method="POST" action="` + sharedPath + `/redeem" class="flex flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">
-<p class="text-sm text-fg2">Already have an account here? Sign in first, then come back to this link and continue.</p>
-` + tok + `
-<button type="submit" class="press min-h-[44px] rounded-md bg-s2 px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-line">Continue with my account</button>
-</form>
-<div class="flex flex-col gap-2 rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line">
-<p class="text-sm text-fg2">` + html.EscapeString(SharedWatchWords) + `</p>
-<a id="shared-watch" href="` + html.EscapeString(sessionshare.Path(token)+"/watch") + `" class="press flex min-h-[44px] items-center justify-center rounded-md bg-s2 px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-line">Continue without an account</a>
+<button type="submit" class="` + sharedJoinPrimary + `">` + sharedJoinIcon("person-plus") + `Sign up</button>
+<a id="shared-join-back" href="` + html.EscapeString(page) + `" data-join-back class="` + sharedJoinSecondary + `">` + sharedJoinIcon("chevron-left") + `Back</a>
+</form>`
+	}
+	return out + `
 </div>
-</div>`
+<script>` + sharedJoinJS + `</script>`
 }
 
-// SharedWatchWords is the join page's line beside "Continue without an
-// account": watching read-only binds nothing, so the link can still be
-// claimed afterwards (by them, or by whoever claims it first).
-const SharedWatchWords = "Just want to watch? Continue without an account: you can watch, but not type or answer its questions. You can still make an account here later, if nobody has taken the link."
+// sharedJoinJS switches the join card between its choices and its sign-up
+// form in place. Sign up and Back are links, which without it load the page
+// again (?signup=1, and the page itself). A click with a modifier is left to
+// the browser.
+const sharedJoinJS = `(function () {
+  var card = document.getElementById('shared-join');
+  var choices = document.getElementById('shared-join-choices');
+  var form = document.getElementById('shared-join-form');
+  if (!card || !choices || !form) { return; }
+  card.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-join-open], [data-join-back]');
+    if (!a || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+    e.preventDefault();
+    var opening = a.hasAttribute('data-join-open');
+    choices.hidden = opening;
+    form.hidden = !opening;
+    var to = document.getElementById(opening ? 'join-name' : 'shared-signup');
+    if (to) { to.focus({ preventScroll: true }); }
+  });
+})();`

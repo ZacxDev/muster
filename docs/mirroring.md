@@ -2564,8 +2564,8 @@ link stops working; the Share page says so when you pick it. They type with
 their own "Confirm it's you", only into this window, only while its computer
 runs `muster-mirror -interactive`, and never through the send queue; they can
 also answer the questions this window's conversation asks you. Nothing else of
-yours is open to them. Their link's page also offers **Continue without an
-account**: anyone holding the link can watch it that way, read-only, as with a
+yours is open to them. Their link's page also offers **Continue as
+guest**: anyone holding the link can watch it that way, read-only, as with a
 **Watch** link, and that takes nothing from the person who joins to type. The
 Share page tells the two apart ("<name> is here now", "1 person is watching
 without an account"). A guest account made for your links does not outlive

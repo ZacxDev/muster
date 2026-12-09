@@ -443,7 +443,7 @@ func handoverText(parts []agents.TurnPart, err error) string {
 // handleChiefChatContext serves GET /ui/agents/{name}/chat-context?session=N:
 // the sessions bar's context meter (ui.RenderChiefContextMeter), from the
 // latest chief_turn_usage row of THAT session that reported usage — input +
-// cache read + cache write — over the window of the model that turn ran on
+// cache read + cache write — over the window that turn ran on
 // (contextWindow). Nothing (an empty 200) before any turn reported usage.
 func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -472,22 +472,36 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 	if !found {
 		return
 	}
-	if err := ui.RenderChiefContextMeter(w, c.tokens, contextWindow(sess, c.model)); err != nil {
+	if err := ui.RenderChiefContextMeter(w, c.tokens, contextWindow(sess, c.model, c.window)); err != nil {
 		s.logger.Printf("chief chats: render the context meter: %v", err)
 	}
 }
 
 // contextWindow is the context window, in tokens, the chief chat sess's turn
 // on model (as the turn recorded it, chiefTurnModel) is measured against, 0
-// when muster does not know it: an opencode session's is the point opencode
-// compacts at (agents.OpencodeContextWindow, the number ccd declares — the
-// owner's choice over the model's own catalogue window); any other session's
-// a Claude model's from agents.ClaudeContextWindow (muster's table). 🔴 NEVER
-// A GUESS: any other model is 0, and the meter then draws the absolute count
-// without a share.
-func contextWindow(sess agents.ChatSession, model string) int64 {
+// when it is not known. THE ONE RESOLVER, in this order:
+//
+//  1. an opencode session's is the point opencode compacts at
+//     (agents.OpencodeContextWindow, the number ccd declares — the owner's
+//     choice over the model's own catalogue window);
+//  2. reported, the window the turn's runtime said it ran on (a Claude Code
+//     CLI's own, which ccd reads from its status line: cmd/ccd
+//     statusline.go), when it said one. A READING, NOT A TABLE: it is what
+//     makes a claude-code chief on its CLI's default model — whose model
+//     muster does not know — show a share at all, and it wins over the
+//     table for a named model too, since an alias's default window is the
+//     CLI's to change (a bare alias has been measured on a 1M window);
+//  3. otherwise a Claude model's from agents.ClaudeContextWindow (muster's
+//     table).
+//
+// 🔴 NEVER A GUESS: with none of these it is 0, and the meter then draws the
+// absolute count without a share.
+func contextWindow(sess agents.ChatSession, model string, reported int64) int64 {
 	if sess.Runtime == agents.SessionRuntimeOpencode {
 		return agents.OpencodeContextWindow
+	}
+	if reported > 0 {
+		return reported
 	}
 	return agents.ClaudeContextWindow(model)
 }
@@ -536,6 +550,11 @@ func (s *Server) chiefChatViews(ctx context.Context, a agents.Agent, activeID in
 func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agents.ChatSession) *ui.ChiefChatBar {
 	b := &ui.ChiefChatBar{AgentID: a.ID, AgentName: a.Name, SessionID: sess.ID,
 		Primary: sess.IsDefault, Archived: sess.ArchivedAt != nil, SharedRoom: memberOnTeamAgent(ctx, a)}
+	// The open chat's own row, from the one place a row is made: the dropdown
+	// draws it (and its ⋯) even when the read of the list fails or misses it.
+	if views := s.sessionViews(ctx, a, []agents.ChatSession{sess}, sess.ID); len(views) == 1 {
+		b.Open = views[0]
+	}
 	rts := s.sessionRuntimesFor(ctx, a)
 	if slices.Contains(rts, agents.SessionRuntimeClaudeCode) {
 		b.NewChatModels = agents.ClaudeCodeModels
@@ -564,6 +583,8 @@ type chiefContextReader = chiefusage.ContextReader
 type sessionContextFill struct {
 	tokens int64
 	model  string
+	// window is the context window the turn's runtime reported, 0 for none.
+	window int64
 	at     time.Time
 }
 
@@ -582,5 +603,5 @@ func (s *Server) chatContext(ctx context.Context, sess agents.ChatSession) (sess
 	if !found {
 		return sessionContextFill{}, false
 	}
-	return sessionContextFill{tokens: c.Tokens, model: c.Model, at: c.At}, true
+	return sessionContextFill{tokens: c.Tokens, model: c.Model, window: c.Window, at: c.At}, true
 }

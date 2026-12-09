@@ -338,7 +338,7 @@ func TestOnlyATaskDeliveryKeyCanBeRequested(t *testing.T) {
 }
 
 // TestAnOwnerAsksKeyCanBeRequestedAndItsCardSaysWhatItReaches: owner-asks is
-// the second phone-approvable scope (migration 0225). Its card is ITS OWN
+// the second phone-approvable scope (migration 0226). Its card is ITS OWN
 // words — the title, the why and the fixed first line — never the
 // task-delivery card's, which would tell the owner the key can do something
 // else than it can.

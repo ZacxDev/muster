@@ -241,7 +241,7 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// (`muster task attach|comment|status`). Each route still acts only on a
 	// task of the token's owner's own. A full token reaches them too.
 	apitokens.ScopeTaskDelivery: {"POST /api/tasks/{id}/attachments": true, "POST /api/tasks/{id}/comments": true, "PATCH /api/tasks/{id}/status": true},
-	// The owner-asks scope (migration 0225, token_asks.go): raise an ask to
+	// The owner-asks scope (migration 0226, token_asks.go): raise an ask to
 	// the owner, read back and cancel the key's own asks, create and update
 	// the key's own pages. ONLY this scope reaches them (explicitScopeRoutes).
 	apitokens.ScopeOwnerAsks: ownerAsksRoutes,

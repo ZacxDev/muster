@@ -1,4 +1,4 @@
--- muster 0225 — THE 'owner-asks' PERSONAL API TOKEN SCOPE
+-- muster 0226 — THE 'owner-asks' PERSONAL API TOKEN SCOPE
 -- (internal/apitokens ScopeOwnerAsks; internal/api token_asks.go;
 -- docs/auth.md "Token scopes", docs/attention.md "A key's asks").
 --
@@ -28,7 +28,7 @@
 --
 -- No row-level security change: both tables keep their owner policies, and
 -- the key acts as its owner. Every statement is idempotent. Must apply after
--- its predecessor, 0224 (the contiguity test refuses a gap).
+-- its predecessor, 0225 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back, which reads such a token as an
@@ -45,7 +45,7 @@
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_approved_scope CHECK (approved_for IS NULL OR scope IN ('task-delivery'));
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery'));
---   DELETE FROM schema_migrations WHERE version = 225;
+--   DELETE FROM schema_migrations WHERE version = 226;
 
 SET LOCAL lock_timeout = '3s';
 

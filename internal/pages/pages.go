@@ -243,7 +243,7 @@ type Creator struct {
 	// publish over the API makes a page rolling later (AddVersionAsOwner).
 	// Every other page keeps the cap.
 	RollingVersions bool
-	// APITokenID is the owner-asks key that made the page (migration 0225:
+	// APITokenID is the owner-asks key that made the page (migration 0226:
 	// pages.api_token_id), the third kind of creator beside an agent and a
 	// mirrored host. As a scope (creatorClause) it reaches only that key's
 	// pages. Set ONLY by internal/api token_asks.go, from the authenticated

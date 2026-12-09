@@ -18,7 +18,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE OWNER-ASKS KEY (scope owner-asks, migration 0225; docs/attention.md "A
+// THE OWNER-ASKS KEY (scope owner-asks, migration 0226; docs/attention.md "A
 // key's asks", docs/auth.md "Token scopes").
 //
 // A scheduled job that alerts a person — a static health check, a backup

@@ -103,3 +103,33 @@ func TestCcdsLastCallFillIsTheContext(t *testing.T) {
 		t.Fatalf("context = %d (%v), want 249972", fill, ok)
 	}
 }
+
+// TestTheWindowARuntimeReportedIsKept: ccd names the context window its CLI
+// reported (context_window, cmd/ccd statusline.go); the sink keeps it, and a
+// response without one — an older ccd, a Responses-API gateway — leaves it 0,
+// never a default. 400,000 is no window in muster's own table, so a sink that
+// answered from the table cannot pass.
+func TestTheWindowARuntimeReportedIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name, usage string
+		want        int64
+	}{
+		{"reported", `{"input_tokens":6,"output_tokens":9,"cache_read_input_tokens":200,"cache_creation_input_tokens":40,"context_tokens":246,"context_window":400000}`, 400_000},
+		{"none", `{"input_tokens":6,"output_tokens":9,"cache_read_input_tokens":200,"cache_creation_input_tokens":40,"context_tokens":246}`, 0},
+		{"nonsense", `{"input_tokens":6,"output_tokens":9,"context_window":-5}`, 0},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, completedWith(c.usage))
+		}))
+		ctx, sink := WithTurnUsage(context.Background())
+		if _, err := streamResponses(ctx, srv.Client(), srv.URL+"/v1/responses", "", "", responsesRequest{}, nil); err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		srv.Close()
+		if got := sink.Window(); got != c.want {
+			t.Errorf("%s: window = %d, want %d", c.name, got, c.want)
+		}
+	}
+}

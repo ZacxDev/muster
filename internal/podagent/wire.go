@@ -103,6 +103,10 @@ type Usage struct {
 	// conversation once per call; this is what the next call starts from.
 	// nil: not reported (a runtime that predates it), and omitted on the wire.
 	ContextTokens *int64 `json:"context_tokens,omitempty"`
+	// ContextWindow is the context window, in tokens, the CLI that ran the
+	// turn reported for its session (cmd/ccd statusline.go): what
+	// ContextTokens is a share of. nil: not known, and omitted on the wire.
+	ContextWindow *int64 `json:"context_window,omitempty"`
 }
 
 // NativeToolItem is one tool call the agent ran itself during the turn,

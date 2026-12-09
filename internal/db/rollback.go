@@ -445,21 +445,21 @@ const (
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const taskDeliveryScopeMigrationVersion = 217
 
-// ownerAsksScopeMigrationVersion is 0225: api_tokens_scope_check widened
+// ownerAsksScopeMigrationVersion is 0226: api_tokens_scope_check widened
 // again, to 'owner-asks'. The same hazard as 0217's: on a schema that
-// recorded 0225, RLSOn re-applies 0199 with its scope list widened to
-// 0225's, or an rls-off/rls-on round trip drops owner-asks from the CHECK
+// recorded 0226, RLSOn re-applies 0199 with its scope list widened to
+// 0226's, or an rls-off/rls-on round trip drops owner-asks from the CHECK
 // (and fails validation once such a key exists).
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const ownerAsksScopeMigrationVersion = 225
+const ownerAsksScopeMigrationVersion = 226
 
-// apiTokenScopes0199, apiTokenScopes0217 and apiTokenScopes0225 are the
+// apiTokenScopes0199, apiTokenScopes0217 and apiTokenScopes0226 are the
 // scope list of api_tokens_scope_check as 0199 writes it and as 0217 and
-// 0225 widened it.
+// 0226 widened it.
 const (
 	apiTokenScopes0199 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets'));"
 	apiTokenScopes0217 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery'));"
-	apiTokenScopes0225 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks'));"
+	apiTokenScopes0226 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks'));"
 )
 
 // rlsOnSQL is migration m's body as RLSOn re-applies it: as written, except
@@ -472,7 +472,7 @@ func rlsOnSQL(m migration, widened, taskDelivery, ownerAsks bool) (string, error
 	if m.version == contentSetsMigrationVersion && (taskDelivery || ownerAsks) {
 		to, which := apiTokenScopes0217, "0217's"
 		if ownerAsks {
-			to, which = apiTokenScopes0225, "0225's"
+			to, which = apiTokenScopes0226, "0226's"
 		}
 		if n := strings.Count(m.sql, apiTokenScopes0199); n != 1 {
 			return "", fmt.Errorf("rls on: %s carries its token scope list %d times, not once: cannot widen it to %s", m.name, n, which)

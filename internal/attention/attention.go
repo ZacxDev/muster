@@ -184,7 +184,7 @@ var (
 	// claim; a per-host rule rests only on the token.
 	ErrSameHost = errors.New("attention: a mirrored session cannot answer an ask raised by a session on its own host")
 	// ErrTooManyForKey: the owner-asks key already has MaxOpenPerKey open
-	// asks (migration 0225): one looping job cannot fill its owner's queue
+	// asks (migration 0226): one looping job cannot fill its owner's queue
 	// and lock every other asker out with ErrTooMany.
 	ErrTooManyForKey = fmt.Errorf("attention: this key already has %d open asks; cancel or wait for one", MaxOpenPerKey)
 	// ErrTooMany: the owner already has MaxOpenPerOwner open asks.
@@ -445,7 +445,7 @@ type New struct {
 	// dispatch's card (its hold): the card and its hold then commit together,
 	// so no reader ever sees the card without its hold.
 	With *WithAudit
-	// APITokenID is the owner-asks key that raised the ask (migration 0225;
+	// APITokenID is the owner-asks key that raised the ask (migration 0226;
 	// internal/api token_asks.go), 0 for none. Set ONLY by that route, from
 	// the authenticated key, never from a request body: it is what scopes
 	// the key's read-back and cancel (GetByToken, CancelByToken) to its own
@@ -657,7 +657,7 @@ type Store interface {
 	Cancel(ctx context.Context, id int64) (Ask, error)
 	// GetByToken is ask id when owner-asks key tokenID raised it, and
 	// ErrNotFound otherwise — another key's ask, an ask no key raised, and
-	// one that does not exist read the same (migration 0225).
+	// one that does not exist read the same (migration 0226).
 	GetByToken(ctx context.Context, id, tokenID int64) (Ask, error)
 	// CancelByToken withdraws ask id when key tokenID raised it and it is
 	// open: ErrNotFound as GetByToken, ErrNotOpen (with the row) once it has

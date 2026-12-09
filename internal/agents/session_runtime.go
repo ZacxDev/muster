@@ -76,8 +76,12 @@ var ClaudeCodeModels = []string{"opus", "sonnet", "haiku"}
 // model: 1,000,000 with the CLI's "[1m]" suffix, else 200,000, the window
 // every current Claude model has by default.
 //
-// ⚠ IT IS A TABLE OF MUSTER'S, NOT A READING: Claude Code reports no window.
-// A model released with a different default window needs this changed.
+// ⚠ IT IS A TABLE OF MUSTER'S, NOT A READING, AND IT IS THE FALLBACK: a turn
+// whose ccd reported the window its CLI ran on (the CLI's status line, cmd/ccd
+// statusline.go) is measured against that (internal/api contextWindow). This
+// is what a turn without one — an older ccd, a CLI whose status line never ran
+// — is measured against. A model released with a different default window
+// needs this changed.
 func ClaudeContextWindow(model string) int64 {
 	m := strings.ToLower(strings.TrimSpace(model))
 	if strings.HasPrefix(m, "anthropic/") {
