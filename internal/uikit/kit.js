@@ -4,7 +4,7 @@
   'use strict';
   if (window.MusterKit) { return; }
 
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
 
   function onReady(fn) {
     if (document.readyState === 'loading') {

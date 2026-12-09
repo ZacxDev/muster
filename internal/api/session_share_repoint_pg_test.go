@@ -606,7 +606,7 @@ func (f *shareFix) fullLink(t *testing.T) sessionshare.Share {
 }
 
 // TestAFullLinkWatchedWithoutAnAccountIsReadOnlyAndBindsNothing: a full link's
-// join page offers "Continue without an account" (/w/<token>/watch). With no
+// join page offers "Continue as guest" (/w/<token>/watch). With no
 // credential at all that page shows the session read-only — its screen, and
 // "Make an account to type" — and writes NO binding (redeemed_by and
 // redeemed_at stay NULL); its first watch is audited once, as the owner's
@@ -628,7 +628,7 @@ func TestAFullLinkWatchedWithoutAnAccountIsReadOnlyAndBindsNothing(t *testing.T)
 	pid, ptok := viewerPluginFor(t, w, w.a.uid)
 	l := f.fullLink(t)
 	join := f.anon("GET", sessionshare.Path(l.Token))
-	if join.Code != http.StatusOK || !strings.Contains(join.Body.String(), `href="`+sessionshare.Path(l.Token)+`/watch"`) || !strings.Contains(join.Body.String(), "Continue without an account") {
+	if join.Code != http.StatusOK || !strings.Contains(join.Body.String(), `href="`+sessionshare.Path(l.Token)+`/watch"`) || !strings.Contains(join.Body.String(), "Continue as guest") {
 		t.Fatalf("the join page offers no way to watch without an account: %d\n%s", join.Code, truncate(join.Body.String(), 800))
 	}
 	for i := 0; i < 2; i++ {

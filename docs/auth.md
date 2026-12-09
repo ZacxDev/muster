@@ -776,15 +776,20 @@ With GoTrue accounts on (`MUSTER_AUTH_MODE=gotrue`), the Share page also offers
 the **first account that redeems it**, so every keystroke is one person's. (The
 password mode has one login, the operator's, so it offers read-only links only.)
 
-- **Opening it** shows a join page, never the session. The person either makes a
-  **guest account** there (name, email, password: the GoTrue user is created
-  confirmed and the account and the link's binding are written in one
-  transaction, the way an [invite](#users-roles-and-invites) makes a member,
-  so GoTrue's own sign-up can stay off), or signs in with the account they
-  have and presses **Continue with my account**. A member who redeems one keeps
-  everything they had; the grant attaches to their account.
+- **Opening it** shows a join page, never the session: one card with three
+  choices. **Sign up** opens a form in the same card to make a **guest
+  account** (name, email, password: the GoTrue user is created confirmed and
+  the account and the link's binding are written in one transaction, the way
+  an [invite](#users-roles-and-invites) makes a member, so GoTrue's own sign-up
+  can stay off). Without JavaScript it is `/w/<token>?signup=1`. **Log in**
+  goes to the sign-in page and comes back to the join page afterwards (its
+  `next` is the join page's path: the token is in that query, which muster
+  writes to no log or span, and both pages send a `Referer` to muster only).
+  A browser that is already signed in sees **Continue as <their name>** in
+  place of Sign up and Log in. A member who redeems one keeps everything they
+  had; the grant attaches to their account.
 - **Watching without an account.** The join page's third choice, **Continue
-  without an account** (`/w/<token>/watch`), shows the session **read-only**,
+  as guest** (`/w/<token>/watch`), shows the session **read-only**,
   exactly as a read-only link does: no message box, no answering its
   questions, no live keys, and previews only as a read-only link has them
   ([previews.md](previews.md#previews-of-a-shared-session)). 🔴 It **binds
