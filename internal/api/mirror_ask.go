@@ -533,9 +533,8 @@ type askTyped struct {
 // e's picker for question set entry (key): its host must answer asks, the
 // entry must not be typing already (a double submit is "duplicate", never
 // typed twice), and the host types it reading the pane before and after every
-// key. 🔴 THE ONE TYPING OF AN ANSWER: the person's card (handleMirrorAskAnswer)
-// and an approved fleet pick (fleet_answers.go) both type through it, so a pick
-// is typed exactly as the owner's tap on that picker would be.
+// key. 🔴 THE ONE TYPING OF AN ANSWER: every answer to a held picker types
+// through it (the person's card, handleMirrorAskAnswer, among them).
 func (s *Server) typeAskChoices(ctx context.Context, h mirror.HostView, e mirror.SessionView, key askq.Key, entry askq.Entry,
 	choices []askq.Choice, answers map[string]string) askTyped {
 	a, can := s.ext.Mirror.(mirrorAsker)

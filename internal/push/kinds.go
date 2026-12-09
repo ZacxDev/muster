@@ -64,8 +64,6 @@ const (
 	KindApp Kind = "app"
 	// KindOfficer: an officer's own notice (its cap hold, a held restart).
 	KindOfficer Kind = "officer"
-	// KindFleet: fleet proposals are waiting.
-	KindFleet Kind = "fleet"
 	// KindWithdraw: a withdrawal (`resolved`). It shows nothing.
 	KindWithdraw Kind = "resolved"
 )
@@ -128,7 +126,6 @@ var Kinds = []KindSpec{
 	{KindReport, "the morning report", badgePath(KindReport), ActionsOpen},
 	{KindApp, "an app needs you (a knock)", badgePath(KindApp), ActionsOpen},
 	{KindOfficer, "an officer's own notice (a cap hold, a held restart)", badgePath(KindOfficer), ActionsOpen},
-	{KindFleet, "fleet proposals are waiting", badgePath(KindFleet), ActionsOpen},
 	{KindWithdraw, "a withdrawal: closes a notification, shows nothing", "", ActionsNone},
 }
 

@@ -155,7 +155,7 @@ func asUser(ctx context.Context, uid int64, role string) context.Context {
 var contentTables = []string{
 	"notes", "agents", "agent_retired_names", "attention_asks", "asks", "ask_attempts",
 	"recents", "pins", "session_routes", "session_tags", "session_episodes", "session_prs",
-	"session_wakes", "send_queue", "fleet_actions", "chief_nudges", "morning_reports",
+	"session_wakes", "send_queue", "chief_nudges", "morning_reports",
 	"mail_resumes", "host_dispatches", "jobs", "flow_requests", "plugin_messages",
 }
 

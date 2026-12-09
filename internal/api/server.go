@@ -129,9 +129,6 @@ type Server struct {
 	// (fleet_read.go): its own, two minutes long, beside the closed-review
 	// settle's (pr_closed.go).
 	fleetPRs prStateCache
-	// fleetWrapClosing holds the wraps whose close runs in the background now
-	// (fleetWrapClose): one close per wrap in flight.
-	fleetWrapClosing sync.Map
 	// fleetOwners is fleet_list's cache of each stopped session's owner facts
 	// (last_owner_message_at, chief_texts_since_owner), per episode and streak
 	// (fleet_read.go).
@@ -156,9 +153,6 @@ type Server struct {
 	// fleetChatOpen is each owner's Fleet-chat lock (fleet_digest.go
 	// fleetChat): owner id → *sync.Mutex.
 	fleetChatOpen sync.Map
-	// fleetCI is the fleet's cache of GitHub's CI answers (fleet_answers.go
-	// fleetCIRead).
-	fleetCI fleetCICache
 
 	// streams ends every open SSE stream when shutdown begins. See EndStreams.
 	streams streamEnd
@@ -1286,7 +1280,7 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 		// The sidebar's Officers tab (internal/ui nav_tabs.go): drawn only
 		// when the viewer can see an officer — in memory, no read.
 		OfficerRows: s.navOfficersVisible(ctx),
-		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest, FleetPropose: s.fleetProposeOn(),
+		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest,
 		// The app tabs (plugin_app.go): read only while plugins are on and
 		// MUSTER_PLUGIN_ORIGINS is set.
 		Apps: s.appTabs(ctx),

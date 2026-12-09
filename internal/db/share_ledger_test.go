@@ -154,8 +154,6 @@ var personalOwned = []string{
 	// 0157: an owner's raise of an officer's daily budget for one UTC day;
 	// only the officer's owner raises it.
 	"officer_cap_raises",
-	// 0158: the fleet's action log; same reason.
-	"fleet_actions",
 	// 0160: the confirm cards in a person's chat with an officer; one
 	// manager's cards are never another's.
 	"officer_chat_cards",

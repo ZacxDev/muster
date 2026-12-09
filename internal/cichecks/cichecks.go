@@ -1,9 +1,8 @@
 // Package cichecks is THE ONE reading of a commit's CI: its commit statuses
-// and its check runs, judged by name. Two callers share it — the shipping
-// officer's merge gate (internal/officership gates.go checksGreen, which asks
-// "is every REQUIRED check green?") and the fleet's CI read (internal/api
-// fleet_ci.go, which asks "has every check finished, and how did each end?").
-// One implementation, so the two never disagree about what green means.
+// and its check runs, judged by name. Its caller is the shipping officer's
+// merge gate (internal/officership gates.go checksGreen, which asks "is every
+// REQUIRED check green?"); any other reader of a commit's CI goes through it
+// too, so no two readers disagree about what green means.
 //
 // The rule, per check name:
 //
