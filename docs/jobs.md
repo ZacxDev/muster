@@ -984,8 +984,10 @@ kept — the job keeps its status and `error` says
 5. With `result_path`, the file is read back through the provisioner's exec.
 6. A `sha` job's worktree is removed (`git worktree remove --force`, the
    directory if git left it, `git worktree prune`), and its fetched
-   pull-request, default-branch and base refs deleted. For a job without a
-   `sha`, the result file is deleted as above.
+   pull-request, default-branch and base refs deleted, and earlier jobs' CLI
+   transcripts older than 72 hours are pruned (see [a worker's
+   checkout](#a-workers-checkout-shallow-clones-and-left-behind-worktrees)).
+   For a job without a `sha`, the result file is deleted as above.
 
 7. For a `sha` job, still inside step 6 and while the job reads `running`:
    every other job worktree under `.muster-jobs/` and every
@@ -1052,6 +1054,31 @@ With `pack.threads=1` in the `upload-pack` command, the ~700,000-object
 repository's serving `pack-objects` peaked at 1 thread and 312 MiB, against
 25 threads and 710 MiB without it (a second measurement, so the two serving
 figures differ from run to run). The wall times exclude the network.
+
+**A stale default branch.** A complete checkout has the same hole when its
+`origin/main` is old: nothing fetches it after the clone, so a pull request's
+fetch can offer only that old commit as common ground and downloads every
+default-branch commit since — and the job's ref is deleted afterwards, so the
+next job downloads them again, into another pack nothing references. Measured
+on a review worker weeks past its clone: a ~110 MB pack per job, hundreds a
+day. So in step 3, before the pull request's fetch, the repository's default
+branch (`HEAD` of the same URL or mirror, with the same refusals) is fetched
+into **`refs/muster-cache/default-branch`**, a ref no job owns: step 6 and the
+sweep delete `refs/muster-jobs/*` only. That fetch is then incremental, and
+the pull request's brings its own commits only. Its failing never fails the
+job. The ref is not a source of trust: the overlay's source is still
+`origin/HEAD` or a `config_ref` checked against the default branch.
+
+**Job transcripts.** Each job's turn runs in a fresh CLI session in the job's
+own worktree, so the CLI keeps its transcript in a project directory of its
+own under `<CLAUDE_CONFIG_DIR>/projects/` (the worktree's path with every
+character that is not an ASCII letter or digit replaced by `-`). The CLI's own
+clean-up keeps them 30 days, which on a review worker is tens of thousands of
+directories. So step 6 also removes the project directories of earlier jobs
+(named for `.muster-jobs/<job id>`, never the agent's own checkout's) last
+modified more than **72 hours** ago — longer than ccd's 48-hour usage
+read-back, which counts the pod's usage from them — at most 500 per job, so a
+backlog is worked off over several jobs within step 6's bound.
 
 **Left-behind worktrees.** A job's worktree is removed by the server running
 the job, so a server that stops or crashes mid-turn (see [What it does not

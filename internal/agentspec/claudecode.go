@@ -52,6 +52,10 @@ const (
 	ClaudeCodeDataPath = "/data"
 	// ClaudeCodeWorkspacePath is the CLI's workspace (the image's CCD_WORKSPACE).
 	ClaudeCodeWorkspacePath = "/data/workspace"
+	// ClaudeCodeConfigPath is the CLI's config directory (the image's
+	// CLAUDE_CONFIG_DIR): its settings, and under projects/ every session's
+	// transcripts.
+	ClaudeCodeConfigPath = "/data/claude"
 	// ClaudeCodeUID is the image's numeric user and group.
 	ClaudeCodeUID = 1000
 	// DefaultClaudeCodeStorage is the volume size when the profile names none.

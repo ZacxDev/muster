@@ -82,6 +82,8 @@ func (d *localExecDriver) exec(ctx context.Context, container string, cmd []stri
 			a = strings.Replace(a, gitRunsNoRepoCommands, "", 1)
 		}
 		a = strings.Replace(a, agentspec.ClaudeCodeWorkspacePath, d.root, 1)
+		// The CLI's config directory: beside the workspace here.
+		a = strings.Replace(a, agentspec.ClaudeCodeConfigPath, filepath.Join(d.root, ".claude-config"), 1)
 		// The deploy-key holder's shared directory: beside the workspace here.
 		args[i] = strings.Replace(a, agentspec.MirrorDir, filepath.Join(d.root, ".mirror"), 1)
 	}

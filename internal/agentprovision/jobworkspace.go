@@ -220,6 +220,23 @@ var gitRunsNoRepoCommands = func() string {
 //
 // A complete checkout skips all of it (one rev-parse).
 //
+// 🔴 THE DEFAULT BRANCH'S TIP, KEPT (before the pull request's fetch). $4's
+// HEAD is fetched into DefaultBranchTipRef, a ref no job owns: the removal and
+// the sweep delete refs/muster-jobs/* only. WHY: a COMPLETE checkout whose
+// origin/main is old (nothing fetches it after the clone) has the same hole as
+// a shallow one. A pull request's fetch can offer only what refs reach as
+// common ground, so it downloads every default-branch commit since the clone
+// — and the job's ref is deleted afterwards, so the next job downloads them
+// again, each time into a new pack that nothing references. Measured on a
+// review worker weeks past its clone: a ~110 MB pack per job, hundreds a day.
+// With the tip kept, that fetch is incremental and the pull request's brings
+// its own commits only. It is the same anonymous fetch (or the same
+// --upload-pack from the mirror) as the ones below. ITS FAILING never fails
+// the job (DefaultBranchTipFetchFailedNote to stderr): the pull request's fetch
+// then simply has less common ground. The ref is never a source of trust — the
+// overlay's source is origin/HEAD or a config ref checked against it, as
+// before.
+//
 // 🔴 THE DEPLOY KEY ($7 set). This script never sees the key, and nothing it
 // runs can use it: it runs in the AGENT's container, as the session's uid,
 // where the key is not mounted. Before it runs, PrepareJobWorktree has had the
@@ -346,6 +363,9 @@ if [ -n "$gd" ]; then
 	fi
 fi
 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
+	git -c credential.helper= -c http.extraHeader= fetch --quiet --no-tags ${up:+"--upload-pack=$up"} "$url" "+HEAD:` + DefaultBranchTipRef + `" ||
+	echo "` + DefaultBranchTipFetchFailedNote + `" >&2
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 \
 	git -c credential.helper= -c http.extraHeader= fetch --quiet --no-tags ${up:+"--upload-pack=$up"} "$url" "+refs/pull/$pr/head:$ref" ||
 	{ echo "` + PullFetchMessage + `" >&2; exit 8; }
 head=$(git rev-parse --verify --quiet "$ref^{commit}") || exit 1
@@ -411,6 +431,16 @@ done`
 // UnshallowFailedNote is what the worktree script prints (to stderr) when the
 // one-time unshallow of a shallow checkout failed; the job proceeds.
 const UnshallowFailedNote = "muster: could not unshallow the checkout (git fetch --unshallow failed or ran out of time); the job proceeds on the shallow checkout"
+
+// DefaultBranchTipRef is the ref the worktree script keeps the repository's
+// default-branch tip in, as fetched by the latest job (jobOverlayScript, "THE
+// DEFAULT BRANCH'S TIP, KEPT"). Outside refs/muster-jobs/, so no job's removal
+// or sweep deletes it.
+const DefaultBranchTipRef = "refs/muster-cache/default-branch"
+
+// DefaultBranchTipFetchFailedNote is what the worktree script prints (to
+// stderr) when the default branch's tip could not be fetched; the job proceeds.
+const DefaultBranchTipFetchFailedNote = "muster: could not fetch the default branch's tip to keep as common ground for later fetches; the job proceeds"
 
 // UnshallowFailedFile is the file in the checkout's git directory counting the
 // unshallow's consecutive failures (its mtime is the last one's time). While it
@@ -515,12 +545,30 @@ const SymlinkOverlayMessage = "the repository's default branch has a symlink amo
 // itself if git left it (it was not a registered worktree, or git refused),
 // then `git worktree prune`, and the job's fetched pull-request and
 // default-branch refs. It fails only when the directory is still there.
+//
+// 🔴 THEN IT PRUNES OLD JOB TRANSCRIPTS. Every job's lane is a fresh CLI
+// session in the job's own worktree, so the CLI keeps its transcript in a
+// project directory of its own under $3 (<CLAUDE_CONFIG_DIR>/projects): the
+// worktree's path with every byte that is not an ASCII letter or digit made
+// '-'. Nothing removed those: the CLI's own clean-up keeps 30 days, and a
+// review worker runs hundreds of jobs a day (measured: ~35,000 directories,
+// ~14 GB, on one worker). Removed here: the directories named <the job
+// worktrees directory, so mangled>-<digits> — every earlier job's, never the
+// agent's own checkout's — that are real directories (not symlinks) last
+// modified more than $4 minutes ago (JobTranscriptRetention), at most $5 of
+// them per run (jobTranscriptPruneBatch: a backlog is worked off over several
+// jobs, inside the removal's timeout). Its failing never fails the removal.
 var jobRemoveScript = gitRunsNoRepoCommands + `cd "$1" 2>/dev/null && git worktree remove --force --force "$2" >/dev/null 2>&1
 rm -rf "$2"
 cd "$1" 2>/dev/null && git worktree prune >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}" >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-config" >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-base" >/dev/null 2>&1
+if [ -n "$3" ] && [ -d "$3" ] && [ "$4" -gt 0 ] 2>/dev/null && [ "$5" -gt 0 ] 2>/dev/null; then
+	pfx=$(printf '%s' "${2%/*}" | LC_ALL=C tr -c 'A-Za-z0-9' '-')-
+	find "$3" -mindepth 1 -maxdepth 1 -type d -name "$pfx[0-9]*" ! -name "$pfx*[!0-9]*" -mmin +"$4" -print0 2>/dev/null |
+		head -z -n "$5" | xargs -0r rm -rf -- 2>/dev/null
+fi
 if [ -e "$2" ] || [ -L "$2" ]; then
 	echo "the job's worktree $2 could not be removed" >&2
 	exit 1
@@ -666,12 +714,24 @@ func (a *Adapter) RemoveJobWorktree(ctx context.Context, ag agents.Agent, jobID 
 		return err
 	}
 	var out bytes.Buffer
-	cmd := []string{"sh", "-c", jobRemoveScript, "muster-job-worktree-remove", main, wt}
+	cmd := []string{"sh", "-c", jobRemoveScript, "muster-job-worktree-remove", main, wt,
+		path.Join(agentspec.ClaudeCodeConfigPath, "projects"),
+		strconv.Itoa(int(JobTranscriptRetention / time.Minute)), strconv.Itoa(jobTranscriptPruneBatch)}
 	if err := provision.Exec(ctx, a.driver, agents.RefOf(ag), cmd, nil, &out, &out); err != nil {
 		return fmt.Errorf("remove the worktree %s: %w: %s", wt, err, strings.TrimSpace(capString(out.String(), 1024)))
 	}
 	return nil
 }
+
+// JobTranscriptRetention is how long a job lane's CLI transcripts are kept
+// after they were last written (jobRemoveScript). Longer than ccd's usage
+// read-back (cmd/ccd usageMaxLookback, 48 h), which counts a pod's usage from
+// them, with a day to spare for reading a recent job's session by hand.
+const JobTranscriptRetention = 72 * time.Hour
+
+// jobTranscriptPruneBatch bounds how many old job transcript directories one
+// job's removal deletes.
+const jobTranscriptPruneBatch = 500
 
 // ErrFileTooLarge is ReadWorkspaceFile's answer for a file over its limit.
 var ErrFileTooLarge = errors.New("the file is larger than the limit")
