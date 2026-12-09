@@ -244,10 +244,11 @@ func (g *Gateway) previewHandler(id string) http.Handler {
 		}
 		exp, admitted := g.ownerAdmitted(r, id, owner)
 		var cut context.Context
+		var share int64
 		if !admitted {
 			// A session share's holder (shares.go): its own cookie, its share
 			// live, on its share's window.
-			exp, cut, admitted = g.shareAdmitted(r, id, owner)
+			exp, cut, share, admitted = g.shareAdmitted(r, id, owner)
 		}
 		if r.URL.Path == checkPath {
 			if !admitted {
@@ -259,6 +260,11 @@ func (g *Gateway) previewHandler(id string) http.Handler {
 		}
 		if !admitted {
 			g.renderCode(w, http.StatusForbidden, codeSessionExpired)
+			return
+		}
+		if r.URL.Path == chatTokenPath {
+			// Chat inside a preview (chat.go): anyone admitted here may chat.
+			g.chatToken(w, r, id, owner, share)
 			return
 		}
 		g.serveAdmitted(w, r, id, exp, cut)

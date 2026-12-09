@@ -192,8 +192,8 @@ func (s signer) checkShareCookie(v, preview string, owner int64, now time.Time) 
 
 // shareAdmitted reports whether r carries a share cookie for preview id (of
 // owner) whose share is live and names this preview's window, with when it
-// stops and the share's context (cut when the share ends).
-func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.Time, context.Context, bool) {
+// stops, the share's context (cut when the share ends) and the share's id.
+func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.Time, context.Context, int64, bool) {
 	now := g.clock.Now()
 	for _, ck := range r.Cookies() {
 		if ck.Name != SessionShareCookie {
@@ -213,10 +213,10 @@ func (g *Gateway) shareAdmitted(r *http.Request, id string, owner int64) (time.T
 			if s.expires.Before(exp) {
 				exp = s.expires
 			}
-			return exp, s.ctx, true
+			return exp, s.ctx, c.Share, true
 		}
 	}
-	return time.Time{}, nil, false
+	return time.Time{}, nil, 0, false
 }
 
 // shareCookieHeader is the Set-Cookie for a share cookie: the owner cookie's

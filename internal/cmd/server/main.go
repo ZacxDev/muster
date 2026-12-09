@@ -1268,6 +1268,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		}
 	}
 
+	// Chat inside a preview (previewchat.go): the minted key, the per-preview
+	// cap and the chats live in the database; it needs the viewer plugins.
+	if cfg.PreviewChat.On {
+		if err := enablePreviewChat(srv, cfg, a.pool, logger); err != nil {
+			a.Close()
+			return nil, err
+		}
+	}
+
 	// 🔴 A CLAUDE-CODE AGENT ON THE LLM PROXY MARKS NO SHARED CLAUDE ACCOUNT AND
 	// IS FAILED OVER FROM NONE (api.Server.NoClaudeAccount: an officer pool's
 	// instance on the proxy, or the chief on the route above): its row still

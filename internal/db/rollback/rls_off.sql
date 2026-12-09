@@ -388,6 +388,28 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0227 (chat inside a preview's owned tables), when this schema has them;
+    -- same reason as 0011.
+    IF to_regclass('public.preview_chats') IS NOT NULL THEN
+        ALTER TABLE public.preview_chat_tokens NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_tokens DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_tokens ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_closed NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_closed DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_closed ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chats NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chats DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chats ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_messages NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_messages DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_messages ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_llm_usage NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_usage DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_usage ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.preview_chat_llm_reservations NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_reservations DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.preview_chat_llm_reservations ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0211 (session_shares), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_shares') IS NOT NULL THEN
         ALTER TABLE public.session_shares NO FORCE ROW LEVEL SECURITY;

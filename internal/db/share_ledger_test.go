@@ -179,6 +179,10 @@ var personalOwned = []string{
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",
+	// 0227: chat inside a preview; only the preview owner's principal (the
+	// gateway's plugin token, a chat token acting as the owner) writes them.
+	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
+	"preview_chat_llm_usage", "preview_chat_llm_reservations",
 }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its
@@ -513,7 +517,7 @@ func TestTheShareLedgerHoldsForEveryRole(t *testing.T) {
 	var machineDoors []context.Context
 	for _, via := range []authz.Via{authz.ViaToken, authz.ViaAgent, authz.ViaMirrorHost, authz.ViaConnect, authz.ViaRelay, authz.ViaKickoff,
 		authz.ViaAgentMessage, authz.ViaReap, authz.ViaAttention, authz.ViaAsk, authz.ViaJobQueue, authz.ViaFocus, authz.ViaRoute,
-		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink, authz.ViaSessionLink,
+		authz.ViaOfficer, authz.ViaHostDispatch, authz.ViaQueue, authz.ViaRunner, authz.ViaPlugin, authz.ViaPageLink, authz.ViaSessionLink, authz.ViaPreviewChat,
 		authz.ViaHook, authz.ViaService} {
 		machineDoors = append(machineDoors, member(t, f, people["manager"], via))
 	}
