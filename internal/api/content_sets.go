@@ -532,7 +532,9 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "this server has no object store (MUSTER_UPLOAD_* unset), so it cannot take media"})
 		return
 	}
-	limit := int64(plugins.MaxContentMedia) * plugins.MaxVideoBytes * maxContentMediaRequestFactor
+	// room for every medium at the cap of a video outside a reel, plus one
+	// reel-sized video (a reel is one video alone: CheckVenueVideoAlone)
+	limit := (int64(plugins.MaxContentMedia)*plugins.MaxOtherVideoBytes + plugins.MaxVideoBytes) * maxContentMediaRequestFactor
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -595,7 +597,11 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the object store did not take the media"})
 			return
 		}
-		media = append(media, plugins.ContentMedia{SHA256: hex.EncodeToString(sum[:]), ContentType: ctype, Size: int64(len(body)), Key: key})
+		cm := plugins.ContentMedia{SHA256: hex.EncodeToString(sum[:]), ContentType: ctype, Size: int64(len(body)), Key: key}
+		if ctype == "video/mp4" {
+			cm.Width, cm.Height, cm.Duration, _ = plugins.VideoInfo(body) // what the entry's venue checks of a video
+		}
+		media = append(media, cm)
 	}
 	e, old, err := ps.BindContentMedia(r.Context(), id, media)
 	switch {

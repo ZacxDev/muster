@@ -276,8 +276,12 @@ func (s *Server) handlePluginDraftMedia(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	width, height, _ := plugins.ImageSize(body) // 0, 0 for a video or a WebP: only a venue that needs them refuses
+	var duration time.Duration
+	if ctype == "video/mp4" {
+		width, height, duration, _ = plugins.VideoInfo(body) // 0s when unreadable: only a venue that needs them refuses
+	}
 	m, fresh, err := s.ext.Plugins.UploadDraftMedia(r.Context(), p.ID, id, plugins.DraftMedia{Ref: ref, SHA256: want,
-		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height})
+		ContentType: ctype, Size: int64(len(body)), Key: key, Width: width, Height: height, Duration: duration})
 	if err != nil || !fresh {
 		// not recorded (refused, or these bytes were already stored): the new
 		// object is nobody's

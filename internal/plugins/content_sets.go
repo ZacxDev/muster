@@ -132,6 +132,12 @@ type ContentMedia struct {
 	ContentType string `json:"content_type"`
 	Size        int64  `json:"size"`
 	Key         string `json:"key"`
+	// Width, Height and Duration are a video's, as the binding read them (0
+	// when they could not be read): what CheckVenueMedia checks of a video
+	// when it is bound. Not stored.
+	Width    int           `json:"-"`
+	Height   int           `json:"-"`
+	Duration time.Duration `json:"-"`
 }
 
 // ContentEntry is one row of plugin_content_entries.
@@ -760,7 +766,7 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 			return ContentEntry{}, nil, invalid("sha256 is 64 lower-case hex digits")
 		}
 		if max, ok := MediaTypes[m.ContentType]; !ok || m.Size <= 0 || m.Size > max {
-			return ContentEntry{}, nil, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 16 MiB")
+			return ContentEntry{}, nil, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 100 MiB")
 		}
 		if !strings.HasPrefix(m.Key, ContentMediaKeyPrefix) {
 			return ContentEntry{}, nil, invalid("a medium's object key is muster's")
@@ -790,6 +796,20 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 			return ErrContentState
 		case cur.MediaPinned && !slices.Equal(cur.MediaSHA256, hashes):
 			return invalid("entry %s's set named its media's hashes: bind exactly those bytes, in order", cur.Key)
+		}
+		// A video is held to its venue's rules now, when the owner binds it,
+		// not first on its day (an image's are checked at the draft's upload,
+		// as before): its size, a reel's shape, and a reel alone.
+		for _, m := range media {
+			if !strings.HasPrefix(m.ContentType, "video/") {
+				continue
+			}
+			if err := CheckVenueMedia(cur.Venue, m.ContentType, m.Size, m.Width, m.Height, m.Duration); err != nil {
+				return err
+			}
+			if err := CheckVenueVideoAlone(cur.Venue, m.ContentType, len(media)); err != nil {
+				return err
+			}
 		}
 		if cur.MediaBoundAt != nil && slices.Equal(cur.MediaSHA256, hashes) {
 			return nil // the same media again: the stored binding is the answer

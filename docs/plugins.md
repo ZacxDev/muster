@@ -1298,9 +1298,21 @@ The rules live in one place, `internal/plugins/venue_rules.go`.
 | `x` | `post` | A post becomes a **thread** at each line that is exactly `---8<---` (trailing whitespace ignored); without one it is a single post. Each part is at most **280** characters as X counts them (below), none is empty, at most **25** parts. In a thread `media[i]` goes on part i+1, so there are never more media than parts; a single post carries all its media (at most 4). |
 | `x` | `reply` | **One part**: `---8<---` in a reply is not a split, it is posted as text. At most 280 characters as X counts them; up to 4 media. |
 | `reddit` | `reply` | No media. |
-| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1**. |
-| `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG**. |
+| `instagram` | `post` | A caption of at most **2,200** characters and at most **30** hashtags, with **1 to 10** media (a carousel above one). Each medium is a **JPEG** whose width:height is between **4:5** and **1.91:1** — or the post is a **reel**: one **MP4** alone (below). |
+| `facebook` | `post` | Up to **10** media, each a **JPEG or a PNG** — or the post is a **reel**: one **MP4** alone (below). |
 | `whatsapp` | `dm` | **DMs only**: a `post`, `reply`, `follow` or `like` on `whatsapp` is refused. A DM is at most **300** characters (Unicode code points: the WhatsApp sender's own cap on a draft), with no media. Do-not-contact, cooldown and every other outreach guard apply as on any venue. |
+
+**Reels.** On `instagram` and `facebook` a post whose one medium is an MP4
+is a reel (the plugin posts it as an Instagram Reel or a Facebook Page Reel).
+A video is refused on a post with more than one medium (two videos, or a video
+with an image). Its video is held to the narrower of Meta's two Reels
+specifications, so one file posts on both: at most **100 MiB**, **3 to 90
+seconds** long, **9:16** (width:height, within 1%), at least **540x960**.
+muster reads the width, height and length from the MP4's own headers (`moov`:
+`mvhd`, the video track's `tkhd`, a quarter-turned track as shown); a video
+whose headers do not say is refused. These are checked when the plugin
+uploads the video and, for a content set's entry, already when the owner
+binds it. A video on any other venue is at most **16 MiB**, as before.
 
 An instagram or facebook **reply** (a comment) has no rule here yet: muster
 files none for them today. The text of a facebook post needs none: an
@@ -1494,7 +1506,7 @@ X-Content-SHA256: <64 lower-case hex digits: the SHA-256 of the body>
 
 | rule | |
 |---|---|
-| types | `image/png`, `image/jpeg`, `image/webp` up to 5 MiB; `video/mp4` up to 16 MiB |
+| types | `image/png`, `image/jpeg`, `image/webp` up to 5 MiB; `video/mp4` up to 100 MiB (a reel on `instagram` or `facebook`; 16 MiB on any other venue: [Venue rules](#venue-rules)) |
 | type check | muster sniffs the bytes and refuses a body whose type is not the `Content-Type` sent |
 | hash | muster hashes the body and refuses it unless it equals `X-Content-SHA256` |
 | when | only while the draft awaits its check |

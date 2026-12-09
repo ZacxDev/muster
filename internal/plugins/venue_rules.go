@@ -7,6 +7,7 @@ import (
 	_ "image/png"  // and of a PNG
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -67,6 +68,21 @@ const (
 var (
 	instagramAspectMin = [2]int{4, 5}
 	instagramAspectMax = [2]int{191, 100}
+)
+
+// A REEL is an instagram or facebook post whose one medium is an MP4
+// (CheckVenueVideoAlone). Its video is held to the narrower of the two
+// venues' rules (Meta's Reels specifications: facebook takes 3 to 90
+// seconds, 9:16, at least 540x960; instagram 3 seconds to 15 minutes, any
+// shape from 0.01:1 to 10:1, 9:16 recommended), so one video posts on both.
+const (
+	ReelMinDuration = 3 * time.Second
+	ReelMaxDuration = 90 * time.Second
+	ReelMinWidth    = 540
+	ReelMinHeight   = 960
+	// reelAspectSlackPct is how far (percent) a reel's width:height may stray
+	// from 9:16: an encoder's rounding (1080x1918) is not a different shape.
+	reelAspectSlackPct = 1
 )
 
 // CaptionLength is text's length in UTF-16 code units, the unit instagram
@@ -336,21 +352,25 @@ func tiffOrientation(t []byte) int {
 
 // CheckVenueMedia refuses (ErrInvalid) one uploaded medium of an outbound
 // draft to venue that the venue cannot take: its type, its size and, for an
-// image, its width and height (0 when they could not be read):
+// image or a video, its width and height (and a video's duration; 0 when
+// they could not be read):
 //
-//   - instagram: a JPEG only, whose width:height is between 4:5 and 1.91:1
-//     (its size is bound by muster's own image cap, MaxImageBytes, which is
-//     under instagram's).
-//   - facebook: a JPEG or a PNG only (no WebP, no video).
+//   - instagram: a JPEG whose width:height is between 4:5 and 1.91:1 (its
+//     size is bound by muster's own image cap, MaxImageBytes, which is under
+//     instagram's), or an MP4 reel (checkReel).
+//   - facebook: a JPEG or a PNG (no WebP), or an MP4 reel (checkReel).
 //
-// Any other venue: nil (no rule is known; muster's own caps, MediaTypes,
-// still apply).
-func CheckVenueMedia(venue, contentType string, size int64, width, height int) error {
+// Any other venue: a video of at most MaxOtherVideoBytes (muster's cap before
+// reels); no other rule is known (muster's own caps, MediaTypes, still
+// apply).
+func CheckVenueMedia(venue, contentType string, size int64, width, height int, duration time.Duration) error {
 	switch venue {
 	case VenueInstagram:
 		switch {
+		case contentType == "video/mp4":
+			return checkReel(venue, size, width, height, duration)
 		case contentType != "image/jpeg":
-			return invalid("instagram takes a JPEG only, not %s: convert it", contentType)
+			return invalid("instagram takes a JPEG, or an MP4 as a reel, not %s: convert it", contentType)
 		case width <= 0 || height <= 0:
 			return invalid("the image's width and height could not be read, so instagram's aspect ratio cannot be checked")
 		// width/height >= 4/5 and <= 191/100, in integers
@@ -360,9 +380,49 @@ func CheckVenueMedia(venue, contentType string, size int64, width, height int) e
 			return invalid("an instagram image is at most as wide as 1.91:1 (width:height); this one is %dx%d: crop it", width, height)
 		}
 	case VenueFacebook:
-		if contentType != "image/jpeg" && contentType != "image/png" {
-			return invalid("facebook takes a JPEG or a PNG here, not %s", contentType)
+		if contentType == "video/mp4" {
+			return checkReel(venue, size, width, height, duration)
 		}
+		if contentType != "image/jpeg" && contentType != "image/png" {
+			return invalid("facebook takes a JPEG or a PNG here, or an MP4 as a reel, not %s", contentType)
+		}
+	default:
+		if strings.HasPrefix(contentType, "video/") && size > MaxOtherVideoBytes {
+			return invalid("a video on %s is at most %d MiB; this one is %d bytes", venue, MaxOtherVideoBytes>>20, size)
+		}
+	}
+	return nil
+}
+
+// checkReel refuses a reel's video on venue that is over MaxVideoBytes, whose
+// width, height or duration could not be read, that is shorter than
+// ReelMinDuration or longer than ReelMaxDuration, smaller than
+// ReelMinWidth x ReelMinHeight, or not 9:16 (within reelAspectSlackPct).
+func checkReel(venue string, size int64, width, height int, duration time.Duration) error {
+	switch {
+	case size > MaxVideoBytes:
+		return invalid("a reel on %s is at most %d MiB; this one is %d bytes", venue, MaxVideoBytes>>20, size)
+	case width <= 0 || height <= 0 || duration <= 0:
+		return invalid("the video's width, height and length could not be read (an MP4 with its video track's header), so it cannot be checked as a reel on %s", venue)
+	case duration < ReelMinDuration || duration > ReelMaxDuration:
+		return invalid("a reel on %s is %d to %d seconds long; this one is %.1f s", venue,
+			int(ReelMinDuration/time.Second), int(ReelMaxDuration/time.Second), duration.Seconds())
+	// width:height within reelAspectSlackPct of 9:16, in integers
+	case int64(width)*16*100 < int64(height)*9*(100-reelAspectSlackPct) || int64(width)*16*100 > int64(height)*9*(100+reelAspectSlackPct):
+		return invalid("a reel on %s is 9:16 (width:height, portrait); this one is %dx%d: crop it", venue, width, height)
+	case width < ReelMinWidth || height < ReelMinHeight:
+		return invalid("a reel on %s is at least %dx%d; this one is %dx%d", venue, ReelMinWidth, ReelMinHeight, width, height)
+	}
+	return nil
+}
+
+// CheckVenueVideoAlone refuses (ErrInvalid) a video among media media on
+// instagram or facebook: a reel is ONE video, never with another video or an
+// image (a carousel and a post's photos are images only). Any other venue:
+// nil.
+func CheckVenueVideoAlone(venue, contentType string, media int) error {
+	if (venue == VenueInstagram || venue == VenueFacebook) && strings.HasPrefix(contentType, "video/") && media > 1 {
+		return invalid("a reel on %s is one video alone; this post has %d media: post the video by itself, and the images as their own post", venue, media)
 	}
 	return nil
 }

@@ -74,9 +74,13 @@ const (
 	MaxMediaRefs = 4
 	// MaxTargetRefBytes bounds a reply target's upstream reference.
 	MaxTargetRefBytes = 200
-	// MaxImageBytes and MaxVideoBytes bound one uploaded medium.
-	MaxImageBytes = 5 << 20
-	MaxVideoBytes = 16 << 20
+	// MaxImageBytes and MaxVideoBytes bound one uploaded medium: MaxVideoBytes
+	// is the widest any venue takes (a reel on instagram or facebook,
+	// CheckVenueMedia); every other venue's video is held to
+	// MaxOtherVideoBytes.
+	MaxImageBytes      = 5 << 20
+	MaxVideoBytes      = 100 << 20
+	MaxOtherVideoBytes = 16 << 20
 	// MediaKeyPrefix begins every uploaded medium's object key: under
 	// internal/uploads' "uploads/" prefix, so the access key and the lifecycle
 	// rule docs/uploads.md asks for already cover it — the bytes are written
@@ -554,10 +558,12 @@ type DraftMedia struct {
 	Size        int64     `json:"size"`
 	Key         string    `json:"key"`
 	UploadedAt  time.Time `json:"uploaded_at"`
-	// Width and Height are an image's, as the upload read them (0 when they
-	// could not be read): what CheckVenueMedia checks. Not stored.
-	Width  int `json:"-"`
-	Height int `json:"-"`
+	// Width and Height are an image's or a video's, and Duration a video's,
+	// as the upload read them (0 when they could not be read): what
+	// CheckVenueMedia checks. Not stored.
+	Width    int           `json:"-"`
+	Height   int           `json:"-"`
+	Duration time.Duration `json:"-"`
 }
 
 // IsOutbound reports whether d is an outbound draft (no message).
@@ -982,7 +988,7 @@ func (s *PGStore) UploadDraftMedia(ctx context.Context, pluginID, draftID int64,
 		return DraftMedia{}, false, invalid("sha256 is 64 lower-case hex digits")
 	}
 	if max, ok := MediaTypes[m.ContentType]; !ok || m.Size <= 0 || m.Size > max {
-		return DraftMedia{}, false, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 16 MiB")
+		return DraftMedia{}, false, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 100 MiB")
 	}
 	if !strings.HasPrefix(m.Key, MediaKeyPrefix) {
 		return DraftMedia{}, false, invalid("a medium's object key is muster's")
@@ -1009,8 +1015,11 @@ func (s *PGStore) UploadDraftMedia(ctx context.Context, pluginID, draftID int64,
 			return nil
 		}
 		// The venue's own rules on these bytes (venue_rules.go): the type,
-		// the size and an image's shape.
-		if err := CheckVenueMedia(d.VenueText(), m.ContentType, m.Size, m.Width, m.Height); err != nil {
+		// the size, an image's or a reel's shape, and a reel alone.
+		if err := CheckVenueMedia(d.VenueText(), m.ContentType, m.Size, m.Width, m.Height, m.Duration); err != nil {
+			return err
+		}
+		if err := CheckVenueVideoAlone(d.VenueText(), m.ContentType, len(d.MediaRefs)); err != nil {
 			return err
 		}
 		if !d.AwaitingCheck() {

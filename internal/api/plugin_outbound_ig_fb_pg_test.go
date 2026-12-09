@@ -99,7 +99,7 @@ func TestTheInstagramUploadChecksTypeAndAspect(t *testing.T) {
 		code          int
 		want          string
 	}{
-		{"a PNG", "img/1", "image/png", encodedImage(t, "image/png", 40, 50), http.StatusBadRequest, "instagram takes a JPEG only, not image/png"},
+		{"a PNG", "img/1", "image/png", encodedImage(t, "image/png", 40, 50), http.StatusBadRequest, "instagram takes a JPEG, or an MP4 as a reel, not image/png"},
 		{"a JPEG taller than 4:5", "img/1", "image/jpeg", encodedImage(t, "image/jpeg", 40, 51), http.StatusBadRequest, "at most as tall as 4:5"},
 		{"a JPEG wider than 1.91:1", "img/2", "image/jpeg", encodedImage(t, "image/jpeg", 200, 100), http.StatusBadRequest, "at most as wide as 1.91:1"},
 		{"a 4:5 JPEG", "img/1", "image/jpeg", encodedImage(t, "image/jpeg", 40, 50), http.StatusCreated, `"ref":"img/1"`},
@@ -115,7 +115,7 @@ func TestTheInstagramUploadChecksTypeAndAspect(t *testing.T) {
 
 	fb := file("facebook", 2)
 	if rec := w.upload(w.tok, fb, "img/1", "image/webp", outWebPBytes, sumHex(outWebPBytes)); rec.Code != http.StatusBadRequest ||
-		!strings.Contains(rec.Body.String(), "facebook takes a JPEG or a PNG here, not image/webp") {
+		!strings.Contains(rec.Body.String(), "facebook takes a JPEG or a PNG here, or an MP4 as a reel, not image/webp") {
 		t.Errorf("facebook, a WebP: %d %s; want refused", rec.Code, rec.Body.String())
 	}
 	if rec := w.upload(w.tok, fb, "img/1", "image/png", tallPNG, sumHex(tallPNG)); rec.Code != http.StatusCreated {
