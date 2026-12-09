@@ -58,6 +58,8 @@ var ledgerIcons = []string{
 	"chevron-up", "chevron-down", "chevron-left", "chevron-right", "external",
 	// 1.1: the settings tiles' icons.
 	"lock", "key", "spark", "sliders", "grid", "person", "mail", "palette", "monitor", "shield", "puzzle",
+	// 1.2: a session link's join page.
+	"log-in", "user-plus", "eye",
 }
 
 var ledgerJS = []string{"version", "ready", "icon", "tooltip", "toggle", "trapFocus", "openSheet", "closeSheet", "toast", "scan"}
