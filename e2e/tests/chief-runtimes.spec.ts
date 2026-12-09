@@ -18,13 +18,20 @@ import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-se
 // of its own over the noop driver. Its MUSTER_CHIEF_SESSION_RUNTIMES still names
 // the retired `gateway` beside claude-code, as a deployment from before its
 // removal does: the server boots, ignores it, and offers claude-code alone.
-// Nothing is provisioned and no turn is sent: what is under test is the picker,
-// the stored session and the list.
+// Nothing is provisioned. The agent gateway IS wired (MUSTER_AGENT_GATEWAY):
+// the Continue route answers 503 without one (requireGatewayProvisioner — it
+// runs turns), and the Continue cases below submit it. The chief has no hooks
+// token, so every turn it is sent fails before anything leaves the server:
+// what is under test is the picker, the stored session and the list.
 
 const origin = `http://localhost:${chiefRuntimesPort}`;
 const chief = 'e2e-runtimes-chief-' + Date.now().toString(36);
 
 let server: Running | undefined;
+
+// continueSides: the side chat each Continue case continues, by viewport — a
+// chat of its own, so one case's outcome never decides what the next can use.
+const continueSides: Record<string, string> = { phone: 'continue from a phone', desktop: 'continue from a desktop' };
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -34,6 +41,12 @@ test.beforeAll(async () => {
     MUSTER_AGENT_PROVISIONER: 'noop',
     MUSTER_AGENT_IMAGE_REPO: 'registry.example.test/runtime',
     MUSTER_AGENT_API_URL: 'http://muster.example.test:8105',
+    // The agent gateway (chief-ux.spec.ts's wiring): Continue's route is
+    // served only with one.
+    MUSTER_AGENT_GATEWAY: 'hooks-sha256',
+    MUSTER_AGENT_GATEWAY_MODEL: 'e2e-sentinel',
+    MUSTER_AGENT_RUNTIME_CONFIG: '{}',
+    MUSTER_AGENT_RUNTIME_INSTALL: 'exec true',
     MUSTER_AGENT_KINDS: 'gateway,claude-code',
     MUSTER_AGENT_CC_IMAGE: 'ghcr.io/example-org/claude-code-agent:e2e',
     MUSTER_AGENT_CC_ACCOUNTS: 'alpha',
@@ -42,7 +55,13 @@ test.beforeAll(async () => {
     MUSTER_CHIEF_SESSION_RUNTIMES: 'claude-code,gateway',
   });
   mkchat(chief, null);
-  mkchat(chief, [{ title: 'the original', hoursAgo: 2, messages: [{ role: 'user', content: 'hello chief' }] }], {
+  // The original (the primary: the oldest of the agent's own sessions) and
+  // one side chat per Continue case (continueSides), each with a message so
+  // "+" never reuses it.
+  mkchat(chief, [
+    { title: 'the original', hoursAgo: 2, messages: [{ role: 'user', content: 'hello chief' }] },
+    ...Object.values(continueSides).map((title, i) => ({ title, hoursAgo: 3 + i, messages: [{ role: 'user', content: 'read around for ' + title }] })),
+  ], {
     MUSTER_E2E_DISPLAY_NAME: 'chief',
     MUSTER_E2E_THREADS: '1',
     MUSTER_E2E_KIND: 'claude-code',
@@ -164,10 +183,9 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 // chat — fails on this server (no runtime answers turns), which leaves the old
 // chat unarchived; that path is internal/api chief_continue_pg_test.go's.
 //
-// continued: every chat a run continued. 🔴 A run never continues one of them
-// again: a source chat is held (one continue at a time, 409) until its
-// background handover ends, so a later run picks another side chat.
-const continued = new Set<string>();
+// Each case starts from a side chat of its own (continueSides): a source chat
+// is held (one continue at a time, 409) until its background handover ends,
+// so no case may depend on what another left behind.
 for (const vp of [
   { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
   { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
@@ -181,10 +199,9 @@ for (const vp of [
       await page.goto(origin + '/agents/' + chief);
       const tab = sessionsTab(page, 'page');
       await openSessions(tab, vp.use.hasTouch);
-      const sides = await tab.locator('[data-chief-chip-kind="side"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip') ?? ''));
-      const sid = sides.find((id) => id !== '' && !continued.has(id)) ?? '';
-      expect(sid, 'the spec above left a side chat no run has continued').toBeTruthy();
-      const side = tab.locator(`[data-chief-chip="${sid}"]`);
+      const side = tab.locator('[data-chief-chip]').filter({ has: page.locator(`[data-chief-chat-row][title="${continueSides[vp.name]}"]`) });
+      await expect(side).toHaveAttribute('data-chief-chip-kind', 'side');
+      const sid = (await side.getAttribute('data-chief-chip'))!;
       await tap(side.locator('[data-chief-chat-row]'));
       await page.waitForURL((u) => new URL(u.toString()).searchParams.get('session') === sid);
       await openSessions(tab, vp.use.hasTouch);
@@ -220,7 +237,6 @@ for (const vp of [
       // accepted — the panel's body is now a NEW chat, stored on haiku.
       const active = page.locator('[data-chief-active-session]');
       await pform.locator('select[name="model"]').selectOption('haiku');
-      continued.add(sid);
       page.once('dialog', (d) => void d.accept());
       await tap(pform.getByRole('button', { name: 'Continue' }));
       await expect(active).toHaveAttribute('data-chief-active-session', /^\d+$/);
@@ -228,7 +244,7 @@ for (const vp of [
       const next = (await active.getAttribute('data-chief-active-session'))!;
       expect(chatModel(chief, next), 'the continued chat is stored on the picked model').toBe('haiku');
 
-      // And on the page, from the NEW chat's own ⋯ (a chat no run continued):
+      // And on the page, from the NEW chat's own ⋯ (never a continue source):
       // opus picked — the page navigates to another new chat, on opus.
       await page.goto(origin + '/agents/' + chief + '?session=' + next);
       await openSessions(tab, vp.use.hasTouch);
@@ -239,7 +255,6 @@ for (const vp of [
       const nform = ngroup.locator('form[data-chief-continue-form="claude-code"]');
       await expect(nform).toBeVisible();
       await nform.locator('select[name="model"]').selectOption('opus');
-      continued.add(next);
       page.once('dialog', (d) => void d.accept());
       await tap(nform.getByRole('button', { name: 'Continue' }));
       await page.waitForURL((u) => {
