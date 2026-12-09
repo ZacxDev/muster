@@ -554,10 +554,17 @@ const SymlinkOverlayMessage = "the repository's default branch has a symlink amo
 // review worker runs hundreds of jobs a day (measured: ~35,000 directories,
 // ~14 GB, on one worker). Removed here: the directories named <the job
 // worktrees directory, so mangled>-<digits> — every earlier job's, never the
-// agent's own checkout's — that are real directories (not symlinks) last
-// modified more than $4 minutes ago (JobTranscriptRetention), at most $5 of
-// them per run (jobTranscriptPruneBatch: a backlog is worked off over several
-// jobs, inside the removal's timeout). Its failing never fails the removal.
+// agent's own checkout's — that are real directories (not symlinks) where
+// NOTHING, the directory or anything in it, was modified in the last $4
+// minutes (JobTranscriptRetention). The directory's own mtime is not enough:
+// it moves only when an entry is added, and a lane can append to its
+// transcript for more than a day after (measured: a file written 32 h after
+// its directory), so that alone would delete a transcript ccd's usage
+// read-back still counts. At most $5 old directories are looked at per run
+// (jobTranscriptPruneBatch: a backlog is worked off over several jobs, inside
+// the removal's timeout). Its failing never fails the removal. The names are
+// <prefix><digits> by the -name tests, so reading them a line at a time is
+// exact.
 var jobRemoveScript = gitRunsNoRepoCommands + `cd "$1" 2>/dev/null && git worktree remove --force --force "$2" >/dev/null 2>&1
 rm -rf "$2"
 cd "$1" 2>/dev/null && git worktree prune >/dev/null 2>&1
@@ -566,8 +573,10 @@ cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-config" >/de
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-base" >/dev/null 2>&1
 if [ -n "$3" ] && [ -d "$3" ] && [ "$4" -gt 0 ] 2>/dev/null && [ "$5" -gt 0 ] 2>/dev/null; then
 	pfx=$(printf '%s' "${2%/*}" | LC_ALL=C tr -c 'A-Za-z0-9' '-')-
-	find "$3" -mindepth 1 -maxdepth 1 -type d -name "$pfx[0-9]*" ! -name "$pfx*[!0-9]*" -mmin +"$4" -print0 2>/dev/null |
-		head -z -n "$5" | xargs -0r rm -rf -- 2>/dev/null
+	find "$3" -mindepth 1 -maxdepth 1 -type d -name "$pfx[0-9]*" ! -name "$pfx*[!0-9]*" -mmin +"$4" 2>/dev/null |
+		head -n "$5" | while IFS= read -r d; do
+			[ -z "$(find "$d" -mmin -"$4" -print -quit 2>/dev/null)" ] && rm -rf -- "$d" 2>/dev/null
+		done
 fi
 if [ -e "$2" ] || [ -L "$2" ]; then
 	echo "the job's worktree $2 could not be removed" >&2

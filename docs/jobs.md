@@ -1075,10 +1075,13 @@ own under `<CLAUDE_CONFIG_DIR>/projects/` (the worktree's path with every
 character that is not an ASCII letter or digit replaced by `-`). The CLI's own
 clean-up keeps them 30 days, which on a review worker is tens of thousands of
 directories. So step 6 also removes the project directories of earlier jobs
-(named for `.muster-jobs/<job id>`, never the agent's own checkout's) last
-modified more than **72 hours** ago — longer than ccd's 48-hour usage
-read-back, which counts the pod's usage from them — at most 500 per job, so a
-backlog is worked off over several jobs within step 6's bound.
+(named for `.muster-jobs/<job id>`, never the agent's own checkout's) in
+which nothing — the directory or a file in it — was modified in the last
+**72 hours**: longer than ccd's 48-hour usage read-back, which counts the
+pod's usage from them. A directory's own time is not enough, because a lane
+can keep appending to its transcript for more than a day after the directory
+was made. At most 500 old directories are looked at per job, so a backlog is
+worked off over several jobs within step 6's bound.
 
 **Left-behind worktrees.** A job's worktree is removed by the server running
 the job, so a server that stops or crashes mid-turn (see [What it does not

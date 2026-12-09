@@ -147,7 +147,8 @@ func exists(p string) bool {
 // last modified more than JobTranscriptRetention ago. Kept: a job's that is
 // younger (60 h: past the 48 h usage read-back, under the retention; 1 h), the
 // agent's own checkout's project however old, a name that is the job prefix
-// with a non-numeric tail, and a symlink with a job's name (and its target).
+// with a non-numeric tail, a symlink with a job's name (and its target), and
+// an old directory whose transcript was written 40 h ago.
 func TestRemovingAJobPrunesOnlyOldJobTranscripts(t *testing.T) {
 	a, d := newWorkspaceAdapter(t)
 	proj := filepath.Join(d.root, ".claude-config", "projects")
@@ -176,13 +177,22 @@ func TestRemovingAJobPrunesOnlyOldJobTranscripts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A lane that kept appending: its directory is 96 h old, its transcript
+	// was last written 40 h ago (inside ccd's 48 h usage read-back).
+	live := filepath.Join(proj, jobPfx+"104")
+	mkAged(t, live, 96*time.Hour)
+	at40 := time.Now().Add(-40 * time.Hour)
+	if err := os.Chtimes(filepath.Join(live, "s.jsonl"), at40, at40); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := a.RemoveJobWorktree(context.Background(), workspaceAgent, 41); err != nil {
 		t.Fatal(err)
 	}
 	if exists(old) {
 		t.Errorf("the 96 h old job transcript %s was not pruned", old)
 	}
-	for _, p := range []string{mid, young, primary, odd, link, filepath.Join(target, "s.jsonl")} {
+	for _, p := range []string{mid, young, primary, odd, link, filepath.Join(target, "s.jsonl"), filepath.Join(live, "s.jsonl")} {
 		if !exists(p) {
 			t.Errorf("%s was pruned; it must be kept", p)
 		}
@@ -192,33 +202,48 @@ func TestRemovingAJobPrunesOnlyOldJobTranscripts(t *testing.T) {
 // TestJobTranscriptPruningIsBatched: one removal deletes at most
 // jobTranscriptPruneBatch old job transcripts (a backlog of tens of thousands
 // is worked off over several jobs, inside the removal's timeout); the next
-// removal takes the rest.
+// removal takes the rest. As many YOUNG job transcripts sit among them,
+// created interleaved with the old, so whatever order the directory lists in,
+// a batch that counted young ones too would delete fewer than a full batch of
+// old ones: the batch is of OLD directories only. The young are all kept.
 func TestJobTranscriptPruningIsBatched(t *testing.T) {
 	a, d := newWorkspaceAdapter(t)
 	proj := filepath.Join(d.root, ".claude-config", "projects")
 	jobPfx := projectDirName(filepath.Join(d.root, ".muster-jobs")) + "-"
 	n := jobTranscriptPruneBatch + 7
 	for i := 1; i <= n; i++ {
-		mkAged(t, filepath.Join(proj, jobPfx+strconv.Itoa(1000+i)), 96*time.Hour)
+		mkAged(t, filepath.Join(proj, jobPfx+strconv.Itoa(1000+2*i)), 96*time.Hour)
+		mkAged(t, filepath.Join(proj, jobPfx+strconv.Itoa(1001+2*i)), time.Hour)
 	}
-	left := func() int {
+	left := func() (old, young int) {
 		es, err := os.ReadDir(proj)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(es)
+		for _, e := range es {
+			id, err := strconv.Atoi(strings.TrimPrefix(e.Name(), jobPfx))
+			switch {
+			case err != nil:
+				t.Fatalf("unexpected entry %q", e.Name())
+			case id%2 == 0:
+				old++
+			default:
+				young++
+			}
+		}
+		return old, young
 	}
 	if err := a.RemoveJobWorktree(context.Background(), workspaceAgent, 41); err != nil {
 		t.Fatal(err)
 	}
-	if got := left(); got != 7 {
-		t.Fatalf("after one removal %d of %d old transcripts are left, want 7", got, n)
+	if old, young := left(); old != 7 || young != n {
+		t.Fatalf("after one removal %d of %d old and %d of %d young transcripts are left, want 7 and %d", old, n, young, n, n)
 	}
 	if err := a.RemoveJobWorktree(context.Background(), workspaceAgent, 41); err != nil {
 		t.Fatal(err)
 	}
-	if got := left(); got != 0 {
-		t.Fatalf("after two removals %d old transcripts are left, want 0", got)
+	if old, young := left(); old != 0 || young != n {
+		t.Fatalf("after two removals %d old and %d young transcripts are left, want 0 and %d", old, young, n)
 	}
 }
 
