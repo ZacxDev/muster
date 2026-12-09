@@ -359,6 +359,7 @@ func TestCookieLiteralsAndSignInCallersAreLedgered(t *testing.T) {
 		"oidcSignInAs",
 		"refreshUserToken",     // asGoTrueUser: refreshes a session the request carries
 		"requireGoTrueSession", // every page: refreshes a session the request carries
+		"sharedJoinVisitorOf",  // GET /w/{token}, POST /shared/join's re-render: refreshes a session the request carries
 		"signInAfterCutoff",    // POST /invite, /auth/reset
 		"signInNewLogin",       // POST /invite, /auth/reset
 	}
