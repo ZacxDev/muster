@@ -113,8 +113,10 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
     made[model] = (await active.getAttribute('data-chief-active-session'))!;
   }
   await openPanelTab(page);
-  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] [data-chief-chip-model]`)).toHaveText('haiku');
-  await expect(tab.locator(`[data-chief-chip="${made.Sonnet}"] [data-chief-chip-model]`)).toHaveText('sonnet');
+  // Each row carries its model as state; none draws it (the lean list).
+  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] [data-chief-chip-model]`)).toHaveAttribute('data-chief-chip-model', 'haiku');
+  await expect(tab.locator(`[data-chief-chip="${made.Sonnet}"] [data-chief-chip-model]`)).toHaveAttribute('data-chief-chip-model', 'sonnet');
+  await expect(tab.locator(`[data-chief-chip="${made.Sonnet}"] [data-chief-chat-row]`)).not.toContainText('sonnet');
   await expect(tab.locator('[data-chief-chip-kind="primary"]')).toHaveCount(1);
   await expect(original).toHaveAttribute('data-chief-chip-kind', 'primary');
 
@@ -147,9 +149,10 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 });
 
 // "Continue in a new session" (internal/api chief_continue.go): on a SIDE chat
-// the sessions dropdown offers it — on the chief page and in the panel (it was under
-// the panel's thread list, the panel only) — with the "+" menu's runtime and
-// models, posting to that chat's continue route the way each surface answers.
+// its row's ⋯ in the sessions dropdown offers it (the lean list: not a button
+// of the list's own) — on the chief page and in the panel — with the "+"
+// menu's runtime and models, posting to that chat's continue route the way
+// each surface answers.
 // Nothing is submitted here (no turn is sent on this server); the route itself
 // is covered by internal/api chief_continue_pg_test.go.
 for (const vp of [
@@ -158,7 +161,7 @@ for (const vp of [
 ]) {
   test.describe(`Continue on a ${vp.name}`, () => {
     test.use(vp.use);
-    test('a side chat offers Continue in a new session in the sessions dropdown, on the page and in the panel', async ({ page }) => {
+    test('a side chat offers Continue in a new session in its ⋯ menu, on the page and in the panel', async ({ page }) => {
       const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       await signIn(page, origin);
       // The page, on a side chat.
@@ -171,8 +174,11 @@ for (const vp of [
       await tap(side.locator('[data-chief-chat-row]'));
       await page.waitForURL((u) => new URL(u.toString()).searchParams.get('session') === sid);
       await openSessions(tab, vp.use.hasTouch);
-      const group = tab.locator('[data-chief-continue]');
+      await expect(tab.locator('[data-chief-continue]:visible'), 'no Continue button of the list\'s own').toHaveCount(0);
+      await tap(tab.locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`));
+      const group = page.locator(`#chief-chat-menu-${sid} [data-chief-continue]`);
       await expect(group).toHaveCount(1);
+      await expect(group).toBeVisible();
       await tap(group.locator('summary'));
       const form = group.locator('form[data-chief-continue-form="claude-code"]');
       await expect(form).toBeVisible();
@@ -186,7 +192,10 @@ for (const vp of [
       await page.goto(origin + '/tasks');
       await openPanelTab(page, vp.use.hasTouch);
       await expect(page.locator('[data-chief-active-session]')).toHaveAttribute('data-chief-active-session', sid);
-      const pgroup = sessionsTab(page, 'panel').locator('[data-chief-continue]');
+      await openSessions(sessionsTab(page, 'panel'), vp.use.hasTouch);
+      await tap(sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`));
+      const pgroup = page.locator(`#chief-panel-chat-menu-${sid} [data-chief-continue]`);
+      await expect(pgroup).toBeVisible();
       await tap(pgroup.locator('summary'));
       const pform = pgroup.locator('form[data-chief-continue-form="claude-code"]');
       await expect(pform).toBeVisible();
@@ -200,9 +209,9 @@ for (const vp of [
 // runtimes gate on, "+ New session" in the chief page's sessions dropdown opens a
 // small menu
 // (Default, Opus, Sonnet, Haiku), not a modal. Sonnet opens a new side chat on
-// sonnet: its row is current and tagged "sonnet" (so is the bar naming the chat
-// on screen), the cursor is in its message
-// box, and the tag is the STORED model (a reload draws it again). The gate-off
+// sonnet: its row is current and carries "sonnet" as its model (so does the
+// bar naming the chat on screen; neither draws it), the cursor is in its
+// message box, and the model is the STORED one (a reload carries it again). The gate-off
 // "+" (a chat at once) is chief-ux.spec.ts's.
 test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
   const strip = () => sessionsTab(page, 'page');
@@ -241,13 +250,14 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   const sid = await pick('Sonnet');
   expect(before, 'Sonnet opened a NEW chat').not.toContain(sid);
   await expect(strip().locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
-  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveText('sonnet');
-  await expect(trigger(page, 'page').locator('[data-chief-chip-model]'), 'the trigger names the chat on screen, with its model').toHaveText('sonnet');
+  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveAttribute('data-chief-chip-model', 'sonnet');
+  await expect(trigger(page, 'page').locator('[data-chief-chip-model]'), 'the trigger carries the chat on screen\'s model').toHaveAttribute('data-chief-chip-model', 'sonnet');
+  await expect(trigger(page, 'page'), 'and does not draw it').not.toContainText('sonnet');
   await expect(page.locator('#chat-input'), "the cursor is in the new chat's message box").toBeFocused();
   // The Default chat, on the chief's own model, is still untagged beside it.
   await expect(strip().locator(`[data-chief-chip="${def}"] [data-chief-chip-model]`)).toHaveCount(0);
 
   await page.reload();
-  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveText('sonnet');
+  await expect(strip().locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveAttribute('data-chief-chip-model', 'sonnet');
   await expect(strip().locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
 });

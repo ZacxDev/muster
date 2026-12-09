@@ -73,8 +73,9 @@ func TestThePlusOpensAChatAtOnceWithoutModels(t *testing.T) {
 	}
 }
 
-// TestAChipTagsItsChatsModel: a chat opened on a model carries a compact tag
-// naming it; a chat on the chief's own model (Model "") none.
+// TestAChipTagsItsChatsModel: a chat opened on a model carries it as a data
+// attribute on its row's link — never drawn (the lean list dropped the model
+// badge); a chat on the chief's own model (Model "") none.
 func TestAChipTagsItsChatsModel(t *testing.T) {
 	sessions := chiefSheetSessions(5)
 	for i := range sessions {
@@ -91,8 +92,8 @@ func TestAChipTagsItsChatsModel(t *testing.T) {
 		rest := html[i:]
 		return rest[:strings.Index(rest, "</li>")]
 	}
-	if c := chip("6"); !regexp.MustCompile(`<span data-chief-chip-model="sonnet"[^>]*>sonnet</span>`).MatchString(c) {
-		t.Errorf("the sonnet chat's chip has no sonnet tag:\n%s", c)
+	if c := chip("6"); !regexp.MustCompile(`<a [^>]*data-chief-chip-model="sonnet"`).MatchString(c) || strings.Contains(c, ">sonnet<") {
+		t.Errorf("the sonnet chat's row does not carry its model as state alone:\n%s", c)
 	}
 	for _, id := range []string{"5", "8", "7"} {
 		if strings.Contains(chip(id), "data-chief-chip-model") {

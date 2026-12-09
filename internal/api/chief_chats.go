@@ -441,10 +441,10 @@ func handoverText(parts []agents.TurnPart, err error) string {
 }
 
 // handleChiefChatContext serves GET /ui/agents/{name}/chat-context?session=N:
-// the ⋯ menu's memory line (ui.RenderChiefMemoryLine), from the latest
-// chief_turn_usage row of THAT session that reported usage — input + cache
-// read + cache write. Nothing (an empty 200) before any turn reported usage,
-// and while it is at or below ui.ChiefMemoryShowAbove.
+// the sessions bar's context meter (ui.RenderChiefContextMeter), from the
+// latest chief_turn_usage row of THAT session that reported usage — input +
+// cache read + cache write — over the window of the model that turn ran on
+// (contextWindow). Nothing (an empty 200) before any turn reported usage.
 func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -472,9 +472,35 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 	if !found {
 		return
 	}
-	if err := ui.RenderChiefMemoryLine(w, c.tokens); err != nil {
-		s.logger.Printf("chief chats: render the memory line: %v", err)
+	if err := ui.RenderChiefContextMeter(w, c.tokens, s.contextWindow(ctx, c.model)); err != nil {
+		s.logger.Printf("chief chats: render the context meter: %v", err)
 	}
+}
+
+// contextWindow is the context window, in tokens, of model as a chief turn
+// records it (chiefTurnModel), 0 when muster does not know it: a Claude
+// model's from agents.ClaudeContextWindow (muster's table), an OpenRouter
+// model's from the catalogue (its context_length, the cached copy every
+// model check reads: chiefSessionCatalog). 🔴 NEVER A GUESS: any other model,
+// an unreadable catalogue, or a model it does not list is 0, and the meter
+// then draws the absolute count without a share.
+func (s *Server) contextWindow(ctx context.Context, model string) int64 {
+	if n := agents.ClaudeContextWindow(model); n > 0 {
+		return n
+	}
+	if !agents.SessionOnOpenRouter(model) {
+		return 0
+	}
+	cat, err := s.chiefSessionCatalog(ctx)
+	if err != nil {
+		return 0
+	}
+	for _, m := range cat {
+		if catalogSlug(m.ID) == model {
+			return m.ContextLength
+		}
+	}
+	return 0
 }
 
 // chiefChatViews is chief a's chats as the switcher lists them —

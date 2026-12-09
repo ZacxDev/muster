@@ -426,3 +426,42 @@ func TestTheModelSearchIsOwnerOnly(t *testing.T) {
 		t.Fatalf("no session through the mux: %d, want a refusal", rw.Code)
 	}
 }
+
+// TestTheContextMetersWindowIsKnownOrZero: the meter's window is a Claude
+// model's from muster's table (200k, 1M with "[1m]"), an OpenRouter model's
+// from the catalogue's context_length — and 0, never a guess, for a model the
+// catalogue does not list, a listing with no length, any other model, an
+// unreadable catalogue and no catalogue at all. The catalogue's length
+// (131,072) is neither table value, so a lookup that fell back to the table
+// is caught.
+func TestTheContextMetersWindowIsKnownOrZero(t *testing.T) {
+	cat := []CatalogModel{{ID: "vendor-a/alpha-7b", ContextLength: 131_072}, {ID: "vendor-b/beta-2", ContextLength: 0}}
+	s := New(nil, AuthConfig{UIPassword: testUIPassword}, log.New(&llmLogs{}, "", 0))
+	s.UseExtensions(Extensions{ModelCatalog: agedCatalog{cat: cat, at: time.Now()}})
+	ctx := context.Background()
+	for model, want := range map[string]int64{
+		"sonnet":                       200_000,
+		"claude-opus-4-1[1m]":          1_000_000,
+		"openrouter/vendor-a/alpha-7b": 131_072,
+		"openrouter/vendor-b/beta-2":   0,
+		"openrouter/vendor-c/unlisted": 0,
+		"vendor-a/alpha-7b":            0,
+		"":                             0,
+	} {
+		if got := s.contextWindow(ctx, model); got != want {
+			t.Errorf("contextWindow(%q) = %d, want %d", model, got, want)
+		}
+	}
+	down := New(nil, AuthConfig{UIPassword: testUIPassword}, log.New(&llmLogs{}, "", 0))
+	down.UseExtensions(Extensions{ModelCatalog: agedCatalog{err: errors.New("catalogue unreachable")}})
+	if got := down.contextWindow(ctx, "openrouter/vendor-a/alpha-7b"); got != 0 {
+		t.Errorf("an unreadable catalogue: %d, want 0", got)
+	}
+	none := New(nil, AuthConfig{UIPassword: testUIPassword}, log.New(&llmLogs{}, "", 0))
+	if got := none.contextWindow(ctx, "openrouter/vendor-a/alpha-7b"); got != 0 {
+		t.Errorf("no catalogue: %d, want 0", got)
+	}
+	if got := none.contextWindow(ctx, "haiku"); got != 200_000 {
+		t.Errorf("no catalogue, a Claude model: %d, want 200000", got)
+	}
+}

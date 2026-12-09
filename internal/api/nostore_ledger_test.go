@@ -94,7 +94,7 @@ var noStoreLiterals = map[string]string{
 	"staticCacheControl":        "another build's /static/ bytes, or a page script's bare path (a CDN rewrites no-cache)",
 	"staticHandler":             "a missing /static/ file (an edge must not keep a script's 404)",
 	"handleAgentChatLog":        "the chat-log partial",
-	"handleChiefChatContext":    "the chief chat's context chip",
+	"handleChiefChatContext":    "the chief chat's context meter",
 	"handleOfficerChatLog":      "an officer's chat-log partial (its Chat tab polls it)",
 	"handleContentEntryDetail":  "a content entry's detail sheet (its state and veto window move)",
 	"handleAsksDrafts":          "an ask's draft answers",

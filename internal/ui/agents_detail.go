@@ -539,10 +539,10 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 			Div(
 				Class("flex items-center gap-2 pl-11 text-xs"+menuRowMin(v.Card)),
 				g.If(v.Card.ID != 0, agentStrip(v.Card)),
-				// The ⋯'s extra items: a chief's memory line (chiefMemorySlot)
-				// and Search this chat (chat_search.go). Chat history and What
-				// it worked on are the first row's (agentHeaderTools).
-				agentMenuSlotWith(v.Card, g.Group{gatewayChiefMemory(v), chatSearchMenuItem(), agentModelItem()}),
+				// The ⋯'s extra items: Search this chat (chat_search.go). Chat
+				// history and What it worked on are the first row's
+				// (agentHeaderTools).
+				agentMenuSlotWith(v.Card, g.Group{chatSearchMenuItem(), agentModelItem()}),
 				agentModelControl(v),
 			),
 			// The search bar the ⋯'s Search opens, closed.
@@ -1126,21 +1126,12 @@ const (
 func agentMenuSlot(a AgentCardView) g.Node { return agentMenuSlotWith(a, nil) }
 
 // agentMenuSlotWith is agentMenuSlot with extra items first (nil: none; a
-// chief's memory line, gatewayChiefMemory).
+// gateway agent's Search this chat and model item).
 func agentMenuSlotWith(a AgentCardView, extra g.Node) g.Node {
 	if a.ID == 0 {
 		return nil
 	}
 	return Span(ID(AgentMenuSlot), Class("inline-flex shrink-0"), agentActionsMenuWith(a, "start", extra))
-}
-
-// gatewayChiefMemory is a gateway chief's ⋯ menu's memory slot (its only
-// extra item); nil off a chief's chat page.
-func gatewayChiefMemory(v AgentDetailView) g.Node {
-	if v.ChiefChat == nil || v.Surface != ChatSurfacePage {
-		return nil
-	}
-	return chiefMemorySlot(v.ChiefChat.AgentName, v.ChiefChat.SessionID, true)
 }
 
 // ChatSurfaceQueryParam is the query-string name the chat-log partial reads its
@@ -1211,7 +1202,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 		g.If(v.Surface == ChatSurfacePage, driftBanner(v.Drift)),
 		// 🔴 NO CHAT BAR IN A CHIEF'S CHAT PANE: its chats are the sessions
 		// dropdown on the bar over the pane (chiefCurrentChat), whose trigger
-		// names the chat on screen, and its memory line is in the header's ⋯ menu
+		// names the chat on screen and carries its context meter
 		// (chief_chats.go).
 		Div(
 			ID("chat-log"),

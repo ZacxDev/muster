@@ -145,11 +145,12 @@ test('New session: search OpenRouter, pick a model, and the session is on it —
   await expect(active).not.toHaveAttribute('data-chief-active-session', '');
   const sid = (await active.getAttribute('data-chief-active-session'))!;
 
-  // Its Sessions row (and the bar) names the model.
+  // Its Sessions row (and the bar) carries the model as state, and neither
+  // draws it (the lean list).
   const tag = sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`);
-  await expect(tag).toHaveText('deepseek-v4.1-flash');
-  await expect(tag).toHaveAttribute('title', 'Model: deepseek/deepseek-v4.1-flash');
-  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveText('deepseek-v4.1-flash');
+  await expect(tag).toHaveAttribute('data-chief-chip-model', 'openrouter/deepseek/deepseek-v4.1-flash');
+  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveAttribute('data-chief-chip-model', 'openrouter/deepseek/deepseek-v4.1-flash');
+  await expect(page.locator('#chief-panel-sessions-picker-open')).not.toContainText('deepseek');
 
   // The next New session lists it under "Recent" BEFORE anything is typed (an
   // operator ask: "when I start a new session, it should show most recently
@@ -185,7 +186,7 @@ test('New session: search OpenRouter, pick a model, and the session is on it —
   // Stored, not only drawn.
   await page.reload();
   await openPanel(page);
-  await expect(sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveAttribute('title', 'Model: deepseek/deepseek-v4.1-flash');
+  await expect(sessionsTab(page, 'panel').locator(`[data-chief-chip="${sid}"] [data-chief-chip-model]`)).toHaveAttribute('data-chief-chip-model', 'openrouter/deepseek/deepseek-v4.1-flash');
 });
 
 test('"+": an OpenRouter model picked in the sessions dropdown\'s New session menu opens a side chat on it', async ({ page }) => {
@@ -214,7 +215,7 @@ test('"+": an OpenRouter model picked in the sessions dropdown\'s New session me
   const was = await active.getAttribute('data-chief-active-session');
   await form.getByRole('button', { name: 'Start' }).click();
   await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
-  await expect(page.locator('[data-chief-chip-model="openrouter/qwen/qwen3-coder"]').first()).toHaveText('qwen3-coder');
+  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveAttribute('data-chief-chip-model', 'openrouter/qwen/qwen3-coder');
 });
 
 test('a near-miss OpenRouter model is refused and starts no session', async ({ page }) => {
@@ -259,7 +260,7 @@ test('the usage-limit card: Continue on OpenRouter opens a chat on the default m
   await form.getByRole('button', { name: 'Continue on OpenRouter' }).click();
   await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
   await expect(active).not.toHaveAttribute('data-chief-active-session', '');
-  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveText('qwen3-coder');
+  await expect(page.locator('#chief-panel-sessions-picker-open [data-chief-chip-model]')).toHaveAttribute('data-chief-chip-model', 'openrouter/qwen/qwen3-coder');
   // Its first message is the conversation, owner and chief lines only, fenced.
   const log = page.locator('#chief-panel #chat-log');
   await expect(log).toContainText('owner: which reviews block the release?', { timeout: 15_000 });

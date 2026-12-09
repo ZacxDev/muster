@@ -9,7 +9,6 @@ import (
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
-	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/textplain"
 )
 
@@ -28,37 +27,45 @@ import (
 // transcript (absolute, a max height, its own scroll), so nothing under the bar
 // moves when it opens. Every chat of the chief's (chiefSessionsPanel):
 //
-//	[ Search sessions…                     ]
-//	(All) (Unread) (Archived) (qwen3-coder) …  filter chips, one pressed
+//	[ Search sessions…              ] [Archived (n)]   one line; the toggle
+//	                                                   only with an archived chat
 //	[+ New session]
-//	[Continue in a new session ›]   (on a side chat, where runtimes are offered)
-//	★ Primary                                 ⋯
-//	side chats, most recent first…  ● sonnet  ⋯
-//	Archived (n) ›   (expands inline)
+//	★ Primary
+//	side chats, most recent first…  ●  ⋯   (the ⋯ on the OPEN row only)
+//	archived chats (while the toggle shows them)
 //	MATCHES IN MESSAGES   (while a search finds words in a chat's messages)
 //	  a chat's title / "…the words around the match…"
-//	No sessions match     (only while the filters hide every row)
+//	No sessions match     (only while the search hides every row)
+//
+// 🔴 A LEAN LIST (an operator ask: the list was too busy). The filter chips
+// (All, Unread, one per OpenRouter model) are gone, and the Archived toggle
+// sits on the search's line; a row is its title, the unread dot and the ★ —
+// no model badge (the model is a data attribute, a state for the tests);
+// "Continue in a new session" is the open chat's ⋯ entry, not a button of the
+// list's own; and only the OPEN row has a ⋯: another chat's actions (Make
+// primary, Archive, Unarchive) are one tap away — open it, then its ⋯.
 //
 // The trigger names the chat on screen: ★ "Primary" on the primary, else its
-// title ("New chat" until its first line titles it), and its model tag; and it
-// counts the OTHER chats with an unread reply (chiefUnreadElsewhere). Escape
+// title ("New chat" until its first line titles it), then the chat's context
+// meter (chiefContextMeterSlot) — never its model; and it counts the OTHER
+// chats with an unread reply (chiefUnreadElsewhere). Escape
 // and a click outside close the list (chiefSessionsScript), Escape putting the
 // focus back on the trigger, whose aria-expanded follows the <details>.
 //
 // The order is agents.SwitcherOrder's (the server's chiefChatViews hands the
 // sessions over in it); the renderer only places them. A tap on a row switches
 // to its chat and shuts the list; the row of the chat on screen is
-// aria-current="true". Each row's actions are in its ⋯ menu (a popover,
+// aria-current="true". That row's actions are in its ⋯ menu (a popover,
 // floatingMenuScript): Fresh primary (with its confirm) on the primary; Make
-// primary and Archive on a side chat; Unarchive on an archived one — and after
-// one of them the list is open again, so the next action is one tap away. A
+// primary, Archive and Continue in a new session on a side chat; Unarchive on
+// an archived one — and after one of them (Continue aside: its answer is a new
+// chat) the list is open again, so the next action is one tap away. A
 // member in a team's shared room (ChiefChatBar.SharedRoom) gets the rows to
 // switch with, and nothing else.
 //
-// 🔴 THE SEARCH IS TWO SEARCHES, AND THE CHIPS ARE THE BROWSER'S. The rows
-// are filtered INSTANTLY in the browser, on the rows the page drew: a row's
-// words — its title, "Primary", its model — by textContent, never by markup,
-// archived chats too. The words in the chats' MESSAGES are the server's
+// 🔴 THE SEARCH IS TWO SEARCHES. The rows are filtered INSTANTLY in the
+// browser, on the rows the page drew: a row's words — its title, "Primary" —
+// by textContent, never by markup, archived chats too. The words in the chats' MESSAGES are the server's
 // (GET /ui/chief/threads/search, agents.PGStore.SearchSessions: text messages
 // only, the chief's own chats, a signed-in session only) — on the viewer's
 // OWN chief only (ChiefChatBar.MessageSearch: the route searches that one; a
@@ -66,21 +73,16 @@ import (
 // typing stops and drawn under the rows as "Matches in messages": each chat
 // whose messages hold the words, with the words around the match
 // (RenderChiefMessageMatches). A chat whose TITLE matches is already among the
-// rows above, so it is listed there only when its messages match too. The
-// chips are All, Unread, Archived (where there is one) and one per OpenRouter
-// model a chat was opened on (a Claude model gets none); they narrow the rows,
-// not the message matches (a search through every chat's messages).
+// rows above, so it is listed there only when its messages match too.
 //
 // 🔴 ONE LIST OF THE CHIEF'S CHATS, ON BOTH SURFACES (an operator decision:
 // the chief panel's own thread list, a second list with its own search, "New
 // session" picker and "Continue", was folded into this list). Its message search
 // is the one above; "+ New session" offers the runtimes and models its picker
-// did; "Continue in a new session" is here for the side chat on screen; "Make
-// primary" is each row's ⋯; and a list read that failed says so here.
-// 🔴 THEY APPLY TO EVERY ROW ALIKE, THE CHAT ON SCREEN'S INCLUDED: the bar over
-// the transcript names that chat whatever the filters hide, so a filter that
-// made an exception for it would only make the list disagree with its own
-// chips.
+// did; "Continue in a new session" and "Make primary" are the open side chat's
+// ⋯; and a list read that failed says so here.
+// 🔴 THE SEARCH APPLIES TO EVERY ROW ALIKE, THE CHAT ON SCREEN'S INCLUDED: the
+// bar over the transcript names that chat whatever the search hides.
 //
 // The data attributes keep their chip-era names (data-chief-chip,
 // data-chief-chat-strip, …): they are what both test tiers read, and what they
@@ -94,8 +96,8 @@ import (
 // the flag: ComposerFocusParam), on the new chat or on the empty one the server
 // reused.
 //
-// How much context the chat uses is in the header's ⋯ menu, and only when it
-// is high (chiefMemorySlot); the header carries no chip.
+// How much context the chat uses is the trigger's meter (chiefContextMeterSlot,
+// below); the header and its ⋯ menu carry none.
 //
 // 🔴 THE SAME ROUTES ON BOTH SURFACES, ANSWERED THE WAY EACH SURFACE NEEDS:
 // on the page an action's answer is HX-Redirect to the chat it leaves you on;
@@ -103,9 +105,9 @@ import (
 // chief-panel), so the operator never leaves the grid.
 
 // ChiefChatBar is the chief chat a page or panel is on: set on a chief's chat
-// only. (Named for the bar it used to draw; it now feeds the sessions dropdown, the
-// bar naming the chat on screen, the header's memory line and the panel's
-// Continue picker.)
+// only. (Named for the bar it used to draw; it now feeds the sessions dropdown,
+// the bar naming the chat on screen and its context meter, and the open side
+// chat's Continue picker.)
 type ChiefChatBar struct {
 	AgentID   int64
 	AgentName string
@@ -134,8 +136,9 @@ type ChiefChatBar struct {
 	OpenRouter bool
 	// Runtimes are the runtimes a session may be started on (internal/api
 	// pickerRuntimes, the gate NewChatModels and OpenRouter come from too):
-	// "Continue in a new session"'s forms (chiefContinuePicker), one per
-	// runtime, the Claude Code one offering NewChatModels. None: no Continue.
+	// "Continue in a new session"'s forms (chiefContinuePicker, in the open
+	// side chat's ⋯), one per runtime, the Claude Code one offering
+	// NewChatModels. None: no Continue.
 	Runtimes []SessionRuntimeView
 	// SessionsFailed: the read of the chief's chats broke (internal/api
 	// resolveSessions' error), so the sessions dropdown's rows may be INCOMPLETE.
@@ -188,9 +191,9 @@ const (
 	chiefNewChatModelAttr = "data-chief-new-chat-model"
 	// chiefNewChatOpenRouterAttr marks the "+" menu's OpenRouter form.
 	chiefNewChatOpenRouterAttr = "data-chief-new-chat-openrouter"
-	// chiefChipModelAttr marks a chip's model tag, valued with the model.
+	// chiefChipModelAttr carries a chat's model (a row's link, the trigger's
+	// name), valued with it: a state, never drawn.
 	chiefChipModelAttr = "data-chief-chip-model"
-	chiefContextID     = "chief-context"
 )
 
 // The kinds data-chief-chat-kind names, and what each is called.
@@ -233,8 +236,8 @@ func withCurrent(path string, cur int64) string {
 	return path + sep + ChiefCurrentParam + "=" + strconv.FormatInt(cur, 10)
 }
 
-// ChiefContextPath is the ⋯ menu's memory line's partial for chat sid of agent
-// name (chiefMemorySlot).
+// ChiefContextPath is the bar's context meter's partial for chat sid of agent
+// name (chiefContextMeterSlot).
 func ChiefContextPath(name string, sid int64) string {
 	return "/ui/agents/" + url.PathEscape(name) + "/chat-context?session=" + strconv.FormatInt(sid, 10)
 }
@@ -304,16 +307,10 @@ const (
 	// chiefCurrentChatAttr marks the trigger's name of the chat on screen,
 	// valued with its id.
 	chiefCurrentChatAttr = "data-chief-current-chat"
-	// chiefSessionsSearchAttr marks the dropdown's search box; chiefSessionsFilterAttr
-	// each filter chip, valued with its filter ("all", "unread", "archived",
-	// "model:<model>"); chiefSessionsNoneAttr the line shown when they hide
-	// every row.
+	// chiefSessionsSearchAttr marks the dropdown's search box;
+	// chiefSessionsNoneAttr the line shown when the search hides every row.
 	chiefSessionsSearchAttr = "data-chief-sessions-search"
-	chiefSessionsFilterAttr = "data-chief-filter"
 	chiefSessionsNoneAttr   = "data-chief-sessions-none"
-	// chiefArchivedToggleRowAttr marks the "Archived (n)" toggle's row (hidden
-	// while a search or a chip lists the archived chats among the others).
-	chiefArchivedToggleRowAttr = "data-chief-archived-row"
 	// chiefMessageMatchesAttr marks the container the message search answers
 	// into; chiefMessageMatchesStateAttr on its answer names which answer it is
 	// ("rows", "error": a STATE, so neither test tier asserts the words);
@@ -349,8 +346,7 @@ const ChiefSessionsFailedText = "Could not read every session just now: this lis
 // broke: not an empty result.
 const ChiefMessageSearchFailedText = "Could not search the messages just now — this is not an empty result. Try again."
 
-// ChiefSessionsNoMatch is the list's line when the search and chips hide every
-// row.
+// ChiefSessionsNoMatch is the list's line when the search hides every row.
 const ChiefSessionsNoMatch = "No sessions match"
 
 // chiefIndexID is the chief's sheet's id on surface (chat_index.go): the page's
@@ -391,14 +387,15 @@ const chiefSessionsFallbackLabel = "Sessions"
 // chiefCurrentChat is the bar over the transcript on v's surface: the
 // sessions dropdown (see the file's header), a native <details> whose
 // <summary> names the chat on screen — ★ and "Primary" on the primary, else its
-// title, and its model tag — then the count of the other chats with an unread
-// reply and a chevron; its body is every chat (chiefSessionsPanel). Nothing off
-// a chief's chat.
+// title — then its context meter (a tap on it shows its detail and does NOT
+// open the list: chiefSessionsScript), the count of the other chats with an
+// unread reply and a chevron; its body is every chat (chiefSessionsPanel).
+// Nothing off a chief's chat.
 //
 // 🔴 THE BAR IS ITS FINAL HEIGHT FROM ITS OPENING TAG (h-11), AND THE OPEN LIST
 // IS OUT OF THE FLOW: absolute under the trigger, over the transcript, at most
 // 70dvh (never more than the screen under the bar) with a scroll of its own —
-// so nothing under the bar moves when it opens or a filter narrows the rows. In
+// so nothing under the bar moves when it opens or the search narrows the rows. In
 // the panel its containing block chain ends at the panel body's relative,
 // overflow-hidden column, which clips it to the panel.
 func chiefCurrentChat(v AgentDetailView) g.Node {
@@ -414,8 +411,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 			current = &v.Sessions[i]
 		}
 	}
-	label, primary, curID := chiefSessionsFallbackLabel, false, ""
-	var model g.Node
+	label, primary, curID, model := chiefSessionsFallbackLabel, false, "", ""
 	if current != nil {
 		label = textplain.Title(current.Title)
 		if label == "" {
@@ -426,7 +422,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 			label = "Primary"
 		}
 		curID = strconv.FormatInt(current.ID, 10)
-		model = chiefChipModelTag(*current)
+		model = current.Model
 	}
 	id := chiefSessionsPickerID(surface)
 	var count g.Node
@@ -465,8 +461,10 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
 				Span(Class("sr-only"), g.Text("Session: ")),
 				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
-				Span(Class("min-w-0 truncate"), g.Text(label)),
-				model,
+				// The model is not drawn (the lean list): a data attribute only,
+				// the state both test tiers read.
+				Span(g.If(model != "", g.Attr(chiefChipModelAttr, model)), Class("min-w-0 truncate"), g.Text(label)),
+				chiefContextMeterSlot(b.AgentName, b.SessionID, surface),
 				count,
 				g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition group-open/sessions:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
 			),
@@ -487,21 +485,9 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, surface ChatSurface, pickerID string) g.Node {
 	kind, _ := chiefChatKind(*b)
 	var rows, archived []g.Node
-	var archivedIDs, models []string
-	seen := map[string]bool{}
-	anyArchived := false
+	var archivedIDs []string
 	for i := range sessions {
 		sess := sessions[i]
-		// 🔴 OPENROUTER MODELS ONLY (the operator's option: "a per-model chip
-		// when you have OpenRouter sessions"): a chat on a Claude model gets no
-		// chip. agents.SessionOnOpenRouter is the one predicate for it.
-		if agents.SessionOnOpenRouter(sess.Model) && !seen[sess.Model] {
-			seen[sess.Model] = true
-			models = append(models, sess.Model)
-		}
-		if sess.Archived {
-			anyArchived = true
-		}
 		// The chat on screen is never hidden behind "Archived (n)", archived or
 		// not (chiefChatViews lists an open archived chat with the side ones).
 		if sess.Archived && !sess.Active {
@@ -511,46 +497,21 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 		}
 		rows = append(rows, chiefChip(name, b, sess, surface, false))
 	}
+	rows = append(rows, archived...)
+	// The one toggle beside the search, where there is an archived chat: it
+	// shows (aria-expanded) the archived rows under the others.
+	var toggle g.Node
 	if len(archived) > 0 {
-		rows = append(rows, Li(
-			g.Attr(chiefArchivedToggleRowAttr, ""),
-			Class("flex items-center pt-1"),
-			Button(
-				Type("button"),
-				g.Attr(chiefArchivedAttr, ""),
-				g.Attr("aria-expanded", "false"),
-				// The rows it shows and hides.
-				g.Attr("aria-controls", strings.Join(archivedIDs, " ")),
-				Class("group press inline-flex min-h-[44px] items-center gap-1 whitespace-nowrap rounded-lg px-3 text-xs font-semibold uppercase tracking-wide text-muted transition hover:bg-s2 hover:text-fg aria-expanded:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-				g.Text(chiefArchivedChipText(len(archived))),
-				g.Raw(`<svg class="h-3.5 w-3.5 shrink-0 transition group-aria-expanded:rotate-90" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>`),
-			),
-		))
-		rows = append(rows, archived...)
-	}
-	// The chips: All (pressed as drawn), Unread, Archived where there is an
-	// archived chat, and one per OpenRouter model a chat was opened on, in the
-	// order the chats first name them.
-	chip := func(value, label, title string, pressed bool) g.Node {
-		p := "false"
-		if pressed {
-			p = "true"
-		}
-		return Button(
+		toggle = Button(
 			Type("button"),
-			g.Attr(chiefSessionsFilterAttr, value),
-			g.Attr("aria-pressed", p),
-			g.If(title != "", g.Attr("title", title)),
-			Class("press inline-flex min-h-[36px] max-w-[10rem] shrink-0 items-center truncate rounded-full px-3 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s2 hover:text-fg aria-pressed:bg-accent/15 aria-pressed:text-fg aria-pressed:ring-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-			g.Text(label),
+			g.Attr(chiefArchivedAttr, ""),
+			g.Attr("aria-expanded", "false"),
+			// The rows it shows and hides.
+			g.Attr("aria-controls", strings.Join(archivedIDs, " ")),
+			g.Attr("title", "Show the archived sessions"),
+			Class("press inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-fg2 ring-1 ring-inset ring-line transition hover:bg-s2 hover:text-fg aria-expanded:bg-accent/15 aria-expanded:text-fg aria-expanded:ring-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+			g.Text(chiefArchivedChipText(len(archived))),
 		)
-	}
-	chips := []g.Node{chip("all", "All", "", true), chip("unread", "Unread", "", false)}
-	if anyArchived {
-		chips = append(chips, chip("archived", chiefArchivedLabel, "", false))
-	}
-	for _, m := range models {
-		chips = append(chips, chip("model:"+m, chipModelText(m), "Model: "+strings.TrimPrefix(m, OpenRouterModelPrefix), false))
 	}
 	searchID := pickerID + "-search"
 	listID := pickerID + "-sessions"
@@ -560,10 +521,10 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 		g.Attr(chiefChatKindAttr, kind),
 		Class("flex flex-col"),
 		// 🔴 PINNED OVER THE ROWS (sticky in the dropdown's own scroll), so a long
-		// list scrolls under the search and the chips instead of taking them
-		// away.
+		// list scrolls under the search and its toggle instead of taking them
+		// away. ONE LINE: the search, and the Archived toggle on its right.
 		Div(
-			Class("sticky top-0 z-10 flex flex-col gap-2 border-b border-line bg-s1 px-3 py-2"),
+			Class("sticky top-0 z-10 flex items-center gap-2 border-b border-line bg-s1 px-3 py-2"),
 			Label(For(searchID), Class("sr-only"), g.Text("Search sessions")),
 			Input(
 				ID(searchID),
@@ -588,14 +549,9 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 					hx("hx-swap", "innerHTML"),
 					hx("hx-sync", "this:replace"),
 				}),
-				Class("min-h-[40px] w-full rounded-lg border-0 bg-bg px-3 py-2 text-sm text-fg ring-1 ring-inset ring-edge placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus"),
+				Class("min-h-[40px] w-full min-w-0 flex-1 rounded-lg border-0 bg-bg px-3 py-2 text-sm text-fg ring-1 ring-inset ring-edge placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus"),
 			),
-			Div(
-				g.Attr("role", "group"),
-				g.Attr("aria-label", "Show sessions"),
-				Class("flex flex-wrap gap-1.5"),
-				g.Group(chips),
-			),
+			toggle,
 		),
 		Div(
 			Class("flex flex-col gap-2 p-2"),
@@ -606,8 +562,6 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 				g.Text(ChiefSessionsFailedText),
 			)),
 			g.If(!b.SharedRoom, chiefNewChatChip(b, surface)),
-			// "Continue in a new session", for the side chat on screen.
-			g.If(!b.SharedRoom && kind == ChiefChatKindSide, chiefContinuePicker(b, surface)),
 			Nav(
 				g.Attr("aria-label", "Chief sessions"),
 				Ul(
@@ -735,11 +689,11 @@ func chiefIndexSheet(v AgentDetailView) g.Node {
 
 // chiefChip is one chat's row in the sessions dropdown: a tap switches to it (a boosted
 // link on the page, an hx-get of the panel body in the panel), current when it
-// is the chat on screen, with the ★ on the primary, its model tag and the
-// unread dot — and, unless the viewer is in a team's shared room, its ⋯ menu
-// BESIDE the link, never inside it: a form in a link is not valid HTML, and a
-// tap meant to open the chat must not archive it. hidden: an archived chat's
-// row, behind "Archived (n)".
+// is the chat on screen, with the ★ on the primary and the unread dot — and,
+// on the OPEN row only and unless the viewer is in a team's shared room, its ⋯
+// menu BESIDE the link, never inside it: a form in a link is not valid HTML,
+// and a tap meant to open the chat must not archive it. hidden: an archived
+// chat's row, behind "Archived (n)".
 func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurface, hidden bool) g.Node {
 	title := textplain.Title(sess.Title)
 	if title == "" {
@@ -757,11 +711,14 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		label = "Primary"
 	}
 	id := strconv.FormatInt(sess.ID, 10)
+	// The ⋯ is the OPEN row's only (the lean list): another chat's actions are
+	// one tap away — open it, then its ⋯.
+	menu := !b.SharedRoom && sess.Active
 	cls := "press flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-3 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus "
-	if b.SharedRoom {
-		cls += "pr-3 "
-	} else {
+	if menu {
 		cls += "pr-1 "
+	} else {
+		cls += "pr-3 "
 	}
 	if sess.Active {
 		cls += "font-semibold text-fg"
@@ -771,7 +728,6 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 	inner := g.Group{
 		g.If(kind == ChiefChatKindPrimary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
 		Span(Class("min-w-0 truncate"), g.Text(label)),
-		chiefChipModelTag(sess),
 		g.If(sess.Unread, Span(
 			g.Attr(chiefUnreadAttr, ""),
 			g.Attr("role", "img"),
@@ -784,6 +740,9 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		g.Attr("title", title),
 		g.If(sess.Active, g.Attr("aria-current", "true")),
 		Class(cls),
+		// The chat's model, a STATE for both test tiers: not drawn (the lean
+		// list dropped the model badge).
+		g.If(sess.Model != "", g.Attr(chiefChipModelAttr, sess.Model)),
 	}
 	var link g.Node
 	if surface == ChatSurfaceChiefPanel {
@@ -809,7 +768,7 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		g.If(hidden, ID(chiefChipID(surface, sess.ID))),
 		Class("flex min-h-[44px] items-center rounded-lg ring-1 ring-inset transition "+ring),
 		link,
-		g.If(!b.SharedRoom, chiefChipMenu(b, sess, kind, label, surface)),
+		g.If(menu, chiefChipMenu(b, sess, kind, label, surface)),
 	)
 }
 
@@ -822,9 +781,10 @@ func chiefChipID(surface ChatSurface, sid int64) string {
 	return "chief-chip-" + strconv.FormatInt(sid, 10)
 }
 
-// chiefChipMenu is a chip's ⋯ menu: Fresh primary (with its confirm) on the
-// primary; Make primary (where the deployment offers it) and Archive on a side
-// chat; Unarchive on an archived one. Every action names the chat on screen
+// chiefChipMenu is the open chip's ⋯ menu: Fresh primary (with its confirm) on
+// the primary; Make primary (where the deployment offers it), Archive and
+// Continue in a new session (where a runtime is offered) on a side chat;
+// Unarchive on an archived one. Every action names the chat on screen
 // (ChiefCurrentParam), so acting on another chat leaves the operator where they
 // are. A popover in the top layer, placed by floatingMenuScript, so the dropdown's
 // scroller never clips it; Escape and a tap outside close it (the browser's).
@@ -849,6 +809,7 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 		)
 	}
 	var items []g.Node
+	width := "w-48"
 	switch kind {
 	case ChiefChatKindPrimary:
 		items = append(items, action(ChiefFreshPrimaryPath(b.AgentID), chiefFreshPrimaryAttr, "Fresh primary", FreshPrimaryConfirm))
@@ -859,6 +820,15 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 			items = append(items, action(sess.DefaultPath, chiefMakePrimaryAttr, "Make primary", ""))
 		}
 		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, true), chiefArchiveAttr, "Archive", ""))
+		// "Continue in a new session", for the side chat on screen (the ⋯ is
+		// only ever the open row's): its runtime + model forms make the menu
+		// wider, as the "+" menu's OpenRouter search does.
+		if sess.ID == b.SessionID {
+			if cont := chiefContinuePicker(b, surface); cont != nil {
+				items = append(items, Div(Class("my-1 border-t border-line")), cont)
+				width = "w-80"
+			}
+		}
 	}
 	return g.Group{
 		Button(
@@ -871,7 +841,7 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
 			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>`),
 		),
-		chiefPopoverMenu(id, chiefChatMenuAttr, name, items),
+		chiefPopoverMenuWidth(id, chiefChatMenuAttr, name, width, items),
 	}
 }
 
@@ -895,33 +865,6 @@ func chiefPopoverMenuWidth(id, attr, name, width string, items []g.Node) g.Node 
 		Class("invisible hidden [&:popover-open]:flex m-0 "+width+" flex-col gap-1 rounded-xl border border-line bg-s1 p-1.5 text-fg shadow-2xl ring-1 ring-black/20"),
 		g.Group(items),
 	)
-}
-
-// chiefChipModelTag is a chip's model tag ("sonnet"): the model a side chat was
-// opened on from the "+" menu, fixed for its life. Nothing for a chat on the
-// chief's own model (Model "", the "+" menu's Default and every chat made
-// before the menu). Compact, so it barely widens the chip.
-func chiefChipModelTag(sess SessionView) g.Node {
-	if sess.Model == "" {
-		return nil
-	}
-	return Span(
-		g.Attr(chiefChipModelAttr, sess.Model),
-		g.Attr("title", "Model: "+strings.TrimPrefix(sess.Model, OpenRouterModelPrefix)),
-		Class("max-w-[5.5rem] shrink-0 truncate rounded px-1 text-[10px] font-medium leading-4 text-muted ring-1 ring-inset ring-line"),
-		g.Text(chipModelText(sess.Model)),
-	)
-}
-
-// chipModelText is a chip's model tag text: an OpenRouter model's own name,
-// the catalogue id's last part ("openrouter/deepseek/deepseek-v4.1-flash" →
-// "deepseek-v4.1-flash"), so the narrow tag shows the model rather than the
-// route prefix; any other model as it is.
-func chipModelText(model string) string {
-	if rest, ok := strings.CutPrefix(model, OpenRouterModelPrefix); ok && rest != "" {
-		return rest[strings.LastIndex(rest, "/")+1:]
-	}
-	return model
 }
 
 // ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and name).
@@ -1060,15 +1003,14 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     top layer but a DOM descendant of the dropdown, so a click in it is not
 //     outside.
 //
-//   - THE SEARCH AND THE CHIPS FILTER THE ROWS (see the file's header): a row
-//     is shown when its words hold the search (its link's textContent and its
-//     title attribute, in lower case) and it passes the pressed chip. With no
-//     search and All pressed the archived rows are behind "Archived (n)" as
-//     before; with either they are listed with the others and the toggle's row
-//     is hidden. When nothing is left, "No sessions match".
+//   - THE SEARCH FILTERS THE ROWS (see the file's header): a row is shown when
+//     its words hold the search (its link's textContent and its title
+//     attribute, in lower case), archived rows included. With no search the
+//     archived rows are shown only while "Archived (n)" is expanded. When
+//     nothing is left, "No sessions match".
 //
-//   - A chip is a toggle (aria-pressed), one pressed at a time: pressing the
-//     pressed one (other than All) goes back to All.
+//   - A TAP ON THE CONTEXT METER (in the <summary>) toggles its detail and is
+//     cancelled, so it does not open the list.
 //
 //   - The message search's answer (htmx, into the matches) re-applies the
 //     filters, so "No sessions match" shows only when neither the rows nor
@@ -1082,7 +1024,8 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     starts (the answer replaces the page or the panel body, whose bar names
 //     the new chat; shutting at once is what makes the pick feel immediate).
 //
-//   - "Archived (n)" toggles its chats' rows inline (aria-expanded).
+//   - "Archived (n)", on the search's line, toggles the archived rows under
+//     the others (aria-expanded).
 //
 //   - A ⋯ ACTION'S ANSWER OPENS THE DROPDOWN AGAIN, THE FOCUS ON ITS TRIGGER:
 //     the action's request records the dropdown (chiefSessionsReopenKey,
@@ -1094,10 +1037,10 @@ func chiefSessionsScript() g.Node {
 	return Script(g.Raw(`
 (function () {
   var TAB = '[` + chiefChatsAttr + `]', PICKER = 'details[` + chiefSessionsPickerAttr + `]', TRIGGER = '` + chiefSessionsTriggerAttr + `';
-  var ROW = '` + chiefChatRowAttr + `', CHIP = '` + chiefChipAttr + `', KIND = '` + chiefChipKindAttr + `';
-  var MENU = '` + chiefChatMenuAttr + `', UNREAD = '` + chiefUnreadAttr + `', MODEL = '` + chiefChipModelAttr + `';
-  var ARCH = '` + chiefArchivedAttr + `', ARCH_ROW = '` + chiefArchivedChipAttr + `', ARCH_LI = '` + chiefArchivedToggleRowAttr + `';
-  var SEARCH = '` + chiefSessionsSearchAttr + `', FILTER = '` + chiefSessionsFilterAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
+  var ROW = '` + chiefChatRowAttr + `', CHIP = '` + chiefChipAttr + `';
+  var MENU = '` + chiefChatMenuAttr + `', CONT = '` + chiefContinueAttr + `', METER = '` + chiefContextMeterAttr + `';
+  var ARCH = '` + chiefArchivedAttr + `', ARCH_ROW = '` + chiefArchivedChipAttr + `';
+  var SEARCH = '` + chiefSessionsSearchAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
   var KEY = '` + chiefSessionsReopenKey + `', LIST = '` + chiefSessionsListAttr + `';
   var MATCH = '` + chiefMessageMatchAttr + `', MATCHES = '` + chiefMessageMatchesAttr + `', STATE = '` + chiefMessageMatchesStateAttr + `';
   if (window.__musterChiefSessions) return;
@@ -1170,34 +1113,20 @@ func chiefSessionsScript() g.Node {
     if (!a) return '';
     return ((a.textContent || '') + ' ' + (a.getAttribute('title') || '')).toLowerCase();
   }
-  function passes(r, f) {
-    if (f === 'unread') return !!r.querySelector('[' + UNREAD + ']');
-    if (f === 'archived') return r.getAttribute(KIND) === 'archived';
-    if (f.indexOf('model:') === 0) {
-      var tag = r.querySelector('[' + MODEL + ']');
-      return !!tag && tag.getAttribute(MODEL) === f.slice(6);
-    }
-    return true;
-  }
-  // apply shows tab's rows by its search and its pressed chip.
+  // apply shows tab's rows by its search and its Archived toggle.
   function apply(tab) {
     var box = tab.querySelector('[' + SEARCH + ']');
     var q = box ? (box.value || '').trim().toLowerCase() : '';
-    var on = tab.querySelector('[' + FILTER + '][aria-pressed="true"]');
-    var f = on ? on.getAttribute(FILTER) : 'all';
-    var plain = !q && f === 'all';
     var tg = tab.querySelector('button[' + ARCH + ']');
     var expanded = !!tg && tg.getAttribute('aria-expanded') === 'true';
     var rows = tab.querySelectorAll('[' + CHIP + ']'), n = 0;
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i], ok;
-      if (plain) ok = !r.hasAttribute(ARCH_ROW) || expanded;
-      else ok = (!q || words(r).indexOf(q) >= 0) && passes(r, f);
+      if (!q) ok = !r.hasAttribute(ARCH_ROW) || expanded;
+      else ok = words(r).indexOf(q) >= 0;
       r.hidden = !ok;
       if (ok) n++;
     }
-    var li = tab.querySelector('[' + ARCH_LI + ']');
-    if (li) li.hidden = !plain;
     // A message match is an answer too: "No sessions match" only when neither
     // the rows nor the messages hold the words. 🔴 ONLY THE ANSWER TO THE WORDS
     // IN THE BOX COUNTS: until the message search answers them (the debounce,
@@ -1224,20 +1153,21 @@ func chiefSessionsScript() g.Node {
   document.addEventListener('input', onSearch);
   // The search box's own clear (×) fires 'search', which does not bubble.
   document.addEventListener('search', onSearch, true);
+  // The context meter on the trigger: a tap shows its detail ("76k of 200k")
+  // and does not open the dropdown (preventDefault: the <summary>'s toggle is
+  // the click's default action).
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    var m = t && t.closest ? t.closest('button[' + METER + ']') : null;
+    if (!m) return;
+    e.preventDefault();
+    m.setAttribute('aria-expanded', m.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+  });
   document.addEventListener('click', function (e) {
     var t = e.target;
     if (!t || !t.closest) return;
     var tab = t.closest(TAB);
     if (!tab) return;
-    var chip = t.closest('[' + FILTER + ']');
-    if (chip) {
-      var all = tab.querySelector('[' + FILTER + '="all"]');
-      var pick = chip.getAttribute('aria-pressed') === 'true' && chip !== all ? all : chip;
-      var cs = tab.querySelectorAll('[' + FILTER + ']');
-      for (var i = 0; i < cs.length; i++) cs[i].setAttribute('aria-pressed', cs[i] === pick ? 'true' : 'false');
-      apply(tab);
-      return;
-    }
     var a = t.closest('button[' + ARCH + ']');
     if (a) {
       a.setAttribute('aria-expanded', a.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
@@ -1304,6 +1234,8 @@ func chiefSessionsScript() g.Node {
   document.addEventListener('htmx:beforeRequest', function (e) {
     var el = e.target;
     if (!el || !el.closest || !el.closest('[' + MENU + ']')) return;
+    // Continue's answer is a NEW chat: nothing to reopen the list for.
+    if (el.closest('[' + CONT + ']')) return;
     var d = el.closest(PICKER);
     var s = ss();
     if (!d || !s) return;
@@ -1353,12 +1285,12 @@ const ContinueConfirm = "Continue this chat in a new session? This chat writes a
 	"starts from that handover, and this chat is then archived (Unarchive brings it back)."
 
 // chiefContinuePicker is "Continue in a new session" for the side chat b is
-// on, in the sessions dropdown on surface: a collapsed group (a native <details>,
+// on, in its row's ⋯ menu on surface: a collapsed group (a native <details>,
 // so it opens without script) holding a runtime + model form per runtime the
 // deployment offers (b.Runtimes; the Claude Code one offering b.NewChatModels,
 // the "+" menu's), each posting to the chat's continue route. Nothing where no
-// runtime is offered. (It was under the chief panel's thread list, the panel
-// only; the list was folded into the sessions dropdown, so the page has it too.)
+// runtime is offered. (It was a button of the sessions list's own; the lean
+// list moved it into the open chat's ⋯.)
 //
 // PENDING AND FAILED ARE VISIBLE: the form's controls are disabled while its
 // request is in flight (hx-disabled-elt); the answer is the NEW chat — the page
@@ -1394,64 +1326,109 @@ func chiefContinueGroup(b *ChiefChatBar, runtimes []SessionRuntimeView, claudeMo
 	)
 }
 
-// THE CHIEF'S MEMORY IN THE ⋯ MENU, ONLY WHEN IT IS HIGH (operator decision,
-// #871). The header used to carry a raw token-count chip ("45k") under
-// the chief's title, always. It is gone from the header and from the panel's
-// title bar; the chief page's ⋯ menu says "Memory used: 362k" in plain words
-// — and only while the chat's latest turn sent more than ChiefMemoryShowAbove
-// tokens, the point where a fresh chat is worth thinking about.
+// THE CHIEF CHAT'S CONTEXT METER, ON THE BAR (an operator ask: see how much of
+// the chief's context the chat uses). It replaces the ⋯ menu's "Memory used"
+// line, which said so only past 350k: one source of truth, always in view.
 //
-// The menu holds an empty slot (chiefMemorySlot) that loads its line
-// (RenderChiefMemoryLine, internal/api handleChiefChatContext) on load and
+// The trigger holds a slot (chiefContextMeterSlot) that loads the meter
+// (RenderChiefContextMeter, internal/api handleChiefChatContext) on load and
 // again whenever a turn of the chief starts or ends or a reply is stored, so
-// the line follows the turn that just ended without a reload. innerHTML into
-// the slot: the slot keeps its triggers.
+// it follows the turn that just ended without a reload. innerHTML into the
+// slot: the slot keeps its triggers. Empty — nothing drawn — until a turn of
+// THAT chat reported usage.
+//
+// The meter is the share of the model's context window the chat's latest turn
+// sent ("38%"): neutral below ChiefContextWarnPercent, the warning colour from
+// it, the error colour from ChiefContextHighPercent. A tap shows the detail
+// ("76k of 200k"; the title says the same). 🔴 A MODEL WHOSE WINDOW MUSTER
+// DOES NOT KNOW GETS NO PERCENTAGE: the absolute count alone ("76k"), never a
+// guessed share.
 
-// ChiefMemoryShowAbove is the context, in tokens, past which the ⋯ menu says
-// how much of it the chief's chat uses. At or below it, nothing.
-const ChiefMemoryShowAbove int64 = 350_000
+// The meter's thresholds, in whole percent of the window.
+const (
+	ChiefContextWarnPercent = 70
+	ChiefContextHighPercent = 90
+)
 
-// ChiefMemoryAttr marks the menu's memory line.
-const ChiefMemoryAttr = "data-chief-memory"
+// The meter's marks: chiefContextMeterAttr the meter itself (valued with the
+// tokens), ChiefContextLevelAttr its level — a STATE, so neither test tier
+// asserts a colour class: "ok", "warn", "high", or "unknown" (no window).
+const (
+	chiefContextMeterAttr = "data-chief-context-meter"
+	ChiefContextLevelAttr = "data-chief-context-level"
+)
 
-// chiefMemorySlot is the ⋯ menu's slot for chat sid's memory line. peer: the
-// slot is the menu's only extra item, so the divider under the extras hides
-// while it is empty (agentActionsMenuWith's peer-empty:hidden).
-func chiefMemorySlot(name string, sid int64, peer bool) g.Node {
+// chiefContextMeterSlot is the trigger's slot for chat sid's meter on surface.
+func chiefContextMeterSlot(name string, sid int64, surface ChatSurface) g.Node {
 	quoted := strconv.Quote(name)
-	cls := "block empty:hidden"
-	if peer {
-		cls += " peer"
+	id := "chief-context-meter"
+	if surface == ChatSurfaceChiefPanel {
+		id = "chief-panel-context-meter"
 	}
-	return Div(
-		ID(chiefContextID),
-		Class(cls),
+	return Span(
+		ID(id),
+		Class("inline-flex shrink-0 empty:hidden"),
 		hx("hx-get", ChiefContextPath(name, sid)),
 		hx("hx-trigger", "load, sse:chat.turn[JSON.parse(detail.data).id==="+quoted+"] from:body, "+
 			"sse:chat.reply[JSON.parse(detail.data).id==="+quoted+"] from:body"),
-		// 🔴 ITS OWN TARGET, SPELLED: an inherited hx-target would put the line's
-		// answer over whatever declared it.
+		// 🔴 ITS OWN TARGET, SPELLED: an inherited hx-target would put the
+		// meter's answer over whatever declared it.
 		hx("hx-target", "this"),
 		hx("hx-swap", "innerHTML"),
 	)
 }
 
-// RenderChiefMemoryLine writes the ⋯ menu's memory line for a chat whose
-// latest turn sent tokens of context — nothing at or below
-// ChiefMemoryShowAbove.
-func RenderChiefMemoryLine(w io.Writer, tokens int64) error {
-	if tokens <= ChiefMemoryShowAbove {
-		return nil
-	}
-	return P(
-		g.Attr(ChiefMemoryAttr, strconv.FormatInt(tokens, 10)),
-		Class("px-3 py-2 text-xs text-fg2"),
-		g.Text("Memory used: "+chiefMemoryWords(tokens)),
-	).Render(w)
+// RenderChiefContextMeter writes the meter for a chat whose latest turn sent
+// tokens of context, on a model whose window is window tokens (0: not known).
+func RenderChiefContextMeter(w io.Writer, tokens, window int64) error {
+	return chiefContextMeter(tokens, window).Render(w)
 }
 
-// chiefMemoryWords is tokens in thousands, rounded: "362k".
-func chiefMemoryWords(tokens int64) string {
+// chiefContextMeter is RenderChiefContextMeter's node.
+func chiefContextMeter(tokens, window int64) g.Node {
+	used := chiefTokenWords(tokens)
+	if window <= 0 {
+		return Span(
+			g.Attr(chiefContextMeterAttr, strconv.FormatInt(tokens, 10)),
+			g.Attr(ChiefContextLevelAttr, "unknown"),
+			g.Attr("title", "Context used: "+used+" (this model's window is not known)"),
+			Class("shrink-0 px-1 text-xs font-medium tabular-nums text-fg2"),
+			Span(Class("sr-only"), g.Text("Context used: ")),
+			g.Text(used),
+		)
+	}
+	// The share, rounded DOWN, and the level by the same exact comparison, so
+	// a chat drawn "69%" is never in the warning colour.
+	pct := tokens * 100 / window
+	level, colour := "ok", "text-fg2"
+	switch {
+	case tokens*100 >= ChiefContextHighPercent*window:
+		level, colour = "high", "text-st-error-fg"
+	case tokens*100 >= ChiefContextWarnPercent*window:
+		level, colour = "warn", "text-st-warning-fg"
+	}
+	detail := used + " of " + chiefTokenWords(window)
+	return Button(
+		Type("button"),
+		g.Attr(chiefContextMeterAttr, strconv.FormatInt(tokens, 10)),
+		g.Attr(ChiefContextLevelAttr, level),
+		g.Attr("aria-expanded", "false"),
+		g.Attr("title", "Context used: "+detail),
+		Class("group/meter press inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-md px-1 text-xs font-medium tabular-nums transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus "+colour),
+		Span(Class("sr-only"), g.Text("Context used: ")),
+		Span(g.Text(strconv.FormatInt(pct, 10)+"%")),
+		// The detail, shown by a tap (aria-expanded, chiefSessionsScript).
+		Span(g.Attr("data-chief-context-detail", ""), Class("hidden text-fg2 group-aria-expanded/meter:inline"), g.Text("· "+detail)),
+	)
+}
+
+// chiefTokenWords is a token count in thousands, rounded ("76k"), or in
+// millions from 1M ("1M", "1.5M").
+func chiefTokenWords(tokens int64) string {
+	if tokens >= 1_000_000 {
+		m := strconv.FormatFloat(float64(tokens)/1_000_000, 'f', 1, 64)
+		return strings.TrimSuffix(m, ".0") + "M"
+	}
 	return strconv.FormatInt((tokens+500)/1000, 10) + "k"
 }
 
