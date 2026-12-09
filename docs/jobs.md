@@ -1067,7 +1067,23 @@ into **`refs/muster-cache/default-branch`**, a ref no job owns: step 6 and the
 sweep delete `refs/muster-jobs/*` only. That fetch is then incremental, and
 the pull request's brings its own commits only. Its failing never fails the
 job. The ref is not a source of trust: the overlay's source is still
-`origin/HEAD` or a `config_ref` checked against the default branch.
+`origin/HEAD` or a `config_ref` checked against the default branch. On a pool
+with a deploy key the fetch is from the key holder's mirror, so the holder
+refreshes the mirror's own default branch from the repository on every job
+(before the pull request's fetch); otherwise the mirror's would stay where its
+clone left it for the pod's whole life.
+
+**The checkout's gc.** The job's fetches run git's auto-gc, which repacks the
+whole checkout, and a checkout holding hundreds of packs could not finish one
+inside the agent's container. So the worktree script writes into the
+checkout's own configuration, before its fetches: `core.packedGitLimit=256m`
+and `core.packedGitWindowSize=32m` (how much of the packs is mapped into
+memory at once), `pack.threads=1` and `pack.windowMemory=256m` (a repack that
+computes deltas), and `gc.cruftPacks=true` (unreachable objects go to one
+cruft pack rather than loose files). Measured on a copy of a ~800,000-object
+repository with 60 extra overlapping packs: `git gc` peaked at ~320 MiB of
+anonymous memory either way, and at ~2.7 GiB of mapped packs with git's
+defaults against 275 MiB with these.
 
 **Job transcripts.** Each job's turn runs in a fresh CLI session in the job's
 own worktree, so the CLI keeps its transcript in a project directory of its
@@ -1081,7 +1097,9 @@ which nothing — the directory or a file in it — was modified in the last
 pod's usage from them. A directory's own time is not enough, because a lane
 can keep appending to its transcript for more than a day after the directory
 was made. At most 500 old directories are looked at per job, so a backlog is
-worked off over several jobs within step 6's bound.
+worked off over several jobs. The prune is its own exec after the removal's,
+bounded on its own (1 minute): its failing or running out of time never fails
+the removal.
 
 **Left-behind worktrees.** A job's worktree is removed by the server running
 the job, so a server that stops or crashes mid-turn (see [What it does not

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"strconv"
 	"strings"
@@ -306,12 +307,17 @@ var gitRunsNoRepoCommands = func() string {
 // chooses to run from the tree (a build script, a test). The overlay keeps the
 // COMMIT's configuration from configuring the reviewer; it does not make the
 // commit's code safe to execute.
+//
+// 🔴 THE CHECKOUT'S gc IS BOUNDED (CheckoutGCConfig, written to the checkout's
+// own config before anything else, each key only when it differs). The
+// fetches below run git's auto-gc, which repacks the whole checkout; see
+// CheckoutGCConfig for why and for what was measured.
 var jobOverlayScript = gitRunsNoRepoCommands + `export LC_ALL=C
 main=$1 wt=$2 sha=$3 url=$4 pr=$5 cfg=$6 up=$7 overlay=$8 base=$9 unshallow=${10}
 shift 10
 unset GIT_SSH_COMMAND
 cd "$main" || exit 1
-def=
+` + checkoutGCConfigScript + `def=
 if [ "$overlay" = 1 ]; then
 	def=$(git rev-parse --verify --quiet 'refs/remotes/origin/HEAD^{commit}') ||
 		{ git remote set-head origin --auto >/dev/null 2>&1 &&
@@ -545,43 +551,47 @@ const SymlinkOverlayMessage = "the repository's default branch has a symlink amo
 // itself if git left it (it was not a registered worktree, or git refused),
 // then `git worktree prune`, and the job's fetched pull-request and
 // default-branch refs. It fails only when the directory is still there.
-//
-// 🔴 THEN IT PRUNES OLD JOB TRANSCRIPTS. Every job's lane is a fresh CLI
-// session in the job's own worktree, so the CLI keeps its transcript in a
-// project directory of its own under $3 (<CLAUDE_CONFIG_DIR>/projects): the
-// worktree's path with every byte that is not an ASCII letter or digit made
-// '-'. Nothing removed those: the CLI's own clean-up keeps 30 days, and a
-// review worker runs hundreds of jobs a day (measured: ~35,000 directories,
-// ~14 GB, on one worker). Removed here: the directories named <the job
-// worktrees directory, so mangled>-<digits> — every earlier job's, never the
-// agent's own checkout's — that are real directories (not symlinks) where
-// NOTHING, the directory or anything in it, was modified in the last $4
-// minutes (JobTranscriptRetention). The directory's own mtime is not enough:
-// it moves only when an entry is added, and a lane can append to its
-// transcript for more than a day after (measured: a file written 32 h after
-// its directory), so that alone would delete a transcript ccd's usage
-// read-back still counts. At most $5 old directories are looked at per run
-// (jobTranscriptPruneBatch: a backlog is worked off over several jobs, inside
-// the removal's timeout). Its failing never fails the removal. The names are
-// <prefix><digits> by the -name tests, so reading them a line at a time is
-// exact.
 var jobRemoveScript = gitRunsNoRepoCommands + `cd "$1" 2>/dev/null && git worktree remove --force --force "$2" >/dev/null 2>&1
 rm -rf "$2"
 cd "$1" 2>/dev/null && git worktree prune >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}" >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-config" >/dev/null 2>&1
 cd "$1" 2>/dev/null && git update-ref -d "refs/muster-jobs/${2##*/}-base" >/dev/null 2>&1
-if [ -n "$3" ] && [ -d "$3" ] && [ "$4" -gt 0 ] 2>/dev/null && [ "$5" -gt 0 ] 2>/dev/null; then
-	pfx=$(printf '%s' "${2%/*}" | LC_ALL=C tr -c 'A-Za-z0-9' '-')-
-	find "$3" -mindepth 1 -maxdepth 1 -type d -name "$pfx[0-9]*" ! -name "$pfx*[!0-9]*" -mmin +"$4" 2>/dev/null |
-		head -n "$5" | while IFS= read -r d; do
-			[ -z "$(find "$d" -mmin -"$4" -print -quit 2>/dev/null)" ] && rm -rf -- "$d" 2>/dev/null
-		done
-fi
 if [ -e "$2" ] || [ -L "$2" ]; then
 	echo "the job's worktree $2 could not be removed" >&2
 	exit 1
 fi`
+
+// 🔴 jobTranscriptPruneScript PRUNES OLD JOB TRANSCRIPTS. Every job's lane is
+// a fresh CLI session in the job's own worktree, so the CLI keeps its
+// transcript in a project directory of its own under $2
+// (<CLAUDE_CONFIG_DIR>/projects): the worktree's path with every byte that is
+// not an ASCII letter or digit made '-'. Nothing removed those: the CLI's own
+// clean-up keeps 30 days, and a review worker runs hundreds of jobs a day
+// (measured: ~35,000 directories, ~14 GB, on one worker). Removed here: the
+// directories named <the job worktrees directory $1, so mangled>-<digits> —
+// every earlier job's, never the agent's own checkout's — that are real
+// directories (not symlinks) where NOTHING, the directory or anything at any
+// depth in it (a subagent's transcript is under <session>/subagents/), was
+// modified in the last $3 minutes (JobTranscriptRetention). The directory's
+// own mtime is not enough: it moves only when an entry is added, and a lane
+// can append to its transcript for more than a day after (measured: a file
+// written 32 h after its directory), so that alone would delete a transcript
+// ccd's usage read-back still counts. At most $4 old directories are looked at
+// per run (jobTranscriptPruneBatch: a backlog is worked off over several
+// jobs). The names are <prefix><digits> by the -name tests, so reading them a
+// line at a time is exact.
+//
+// It is its OWN exec, after the removal's (RemoveJobWorktree), under its own
+// bound: run inside the removal, a slow prune would turn a removed worktree
+// into a failed removal.
+var jobTranscriptPruneScript = `[ -n "$2" ] && [ -d "$2" ] && [ "$3" -gt 0 ] 2>/dev/null && [ "$4" -gt 0 ] 2>/dev/null || exit 0
+pfx=$(printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9' '-')-
+find "$2" -mindepth 1 -maxdepth 1 -type d -name "$pfx[0-9]*" ! -name "$pfx*[!0-9]*" -mmin +"$3" 2>/dev/null |
+	head -n "$4" | while IFS= read -r d; do
+		[ -z "$(find "$d" -mmin -"$3" -print -quit 2>/dev/null)" ] && rm -rf -- "$d" 2>/dev/null
+	done
+exit 0`
 
 // readScript prints at most $2 bytes of the file $1. It follows symlinks: the
 // path is checked lexically (jobs.ValidResultPath), not resolved, so a symlink
@@ -723,14 +733,72 @@ func (a *Adapter) RemoveJobWorktree(ctx context.Context, ag agents.Agent, jobID 
 		return err
 	}
 	var out bytes.Buffer
-	cmd := []string{"sh", "-c", jobRemoveScript, "muster-job-worktree-remove", main, wt,
-		path.Join(agentspec.ClaudeCodeConfigPath, "projects"),
-		strconv.Itoa(int(JobTranscriptRetention / time.Minute)), strconv.Itoa(jobTranscriptPruneBatch)}
-	if err := provision.Exec(ctx, a.driver, agents.RefOf(ag), cmd, nil, &out, &out); err != nil {
+	cmd := []string{"sh", "-c", jobRemoveScript, "muster-job-worktree-remove", main, wt}
+	err = provision.Exec(ctx, a.driver, agents.RefOf(ag), cmd, nil, &out, &out)
+	a.pruneJobTranscripts(ctx, ag, main)
+	if err != nil {
 		return fmt.Errorf("remove the worktree %s: %w: %s", wt, err, strings.TrimSpace(capString(out.String(), 1024)))
 	}
 	return nil
 }
+
+// jobTranscriptPruneTimeout bounds one run of jobTranscriptPruneScript. A
+// variable so a test can shorten it.
+var jobTranscriptPruneTimeout = time.Minute
+
+// pruneJobTranscripts runs jobTranscriptPruneScript for ag's job worktrees
+// under main, on a context of its own (detached from ctx's cancellation,
+// bounded by jobTranscriptPruneTimeout). Its outcome is nobody's: a prune that
+// fails or runs out of time leaves the rest for the next job.
+func (a *Adapter) pruneJobTranscripts(ctx context.Context, ag agents.Agent, main string) {
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobTranscriptPruneTimeout)
+	defer cancel()
+	cmd := []string{"sh", "-c", jobTranscriptPruneScript, "muster-job-transcript-prune", agents.JobWorktreesDir(main),
+		path.Join(agentspec.ClaudeCodeConfigPath, "projects"),
+		strconv.Itoa(int(JobTranscriptRetention / time.Minute)), strconv.Itoa(jobTranscriptPruneBatch)}
+	_ = provision.Exec(pctx, a.driver, agents.RefOf(ag), cmd, nil, io.Discard, io.Discard)
+}
+
+// CheckoutGCConfig is the configuration the worktree script writes into an
+// agent's checkout so git's auto-gc, which the job fetches run, can finish in
+// the agent's container. WHY: a worker's checkout can hold hundreds of packs
+// (one per job, before the kept default-branch tip), and a gc of it with git's
+// defaults was killed for its memory. MEASURED at 29c3acf (git 2.55, a bare
+// copy of a ~800,000-object repository with 60 extra overlapping packs, 3.9
+// GiB, `git gc`): peak anonymous memory ~320 MiB in every configuration; what
+// grew was the packs MAPPED into memory, ~2.7 GiB with the defaults (with or
+// without pack.threads=1 and pack.windowMemory) and 275 MiB with
+// core.packedGitLimit=256m and core.packedGitWindowSize=32m. Same result, one
+// pack, 76-94 s either way. So:
+//   - core.packedGitLimit / core.packedGitWindowSize bound the mapped packs —
+//     the measured cost;
+//   - pack.threads=1 / pack.windowMemory bound a repack that must compute
+//     deltas (threads multiply the window), as the unshallow's serving side
+//     does with pack.threads=1;
+//   - gc.cruftPacks=true keeps a repack's unreachable objects in one cruft
+//     pack instead of exploding them into loose files (git 2.39's default is
+//     false).
+//
+// They apply to every git command in the checkout, the session's too: the
+// mapped-pack bound costs re-mapping on large reads, nothing else.
+var CheckoutGCConfig = [][2]string{
+	{"core.packedGitLimit", "256m"},
+	{"core.packedGitWindowSize", "32m"},
+	{"pack.threads", "1"},
+	{"pack.windowMemory", "256m"},
+	{"gc.cruftPacks", "true"},
+}
+
+// checkoutGCConfigScript writes CheckoutGCConfig into the repository in the
+// current directory, a key only when its local value differs; a failed write
+// is not the job's.
+var checkoutGCConfigScript = func() string {
+	var b strings.Builder
+	for _, kv := range CheckoutGCConfig {
+		b.WriteString(`[ "$(git config --local --get ` + kv[0] + `)" = ` + kv[1] + ` ] || git config --local ` + kv[0] + ` ` + kv[1] + " 2>/dev/null\n")
+	}
+	return b.String()
+}()
 
 // JobTranscriptRetention is how long a job lane's CLI transcripts are kept
 // after they were last written (jobRemoveScript). Longer than ccd's usage

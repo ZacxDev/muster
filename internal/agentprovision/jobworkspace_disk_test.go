@@ -3,7 +3,9 @@ package agentprovision
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,7 +150,8 @@ func exists(p string) bool {
 // younger (60 h: past the 48 h usage read-back, under the retention; 1 h), the
 // agent's own checkout's project however old, a name that is the job prefix
 // with a non-numeric tail, a symlink with a job's name (and its target), and
-// an old directory whose transcript was written 40 h ago.
+// an old directory whose transcript was written 40 h ago, and one whose
+// SUBAGENT's transcript (two levels down) was.
 func TestRemovingAJobPrunesOnlyOldJobTranscripts(t *testing.T) {
 	a, d := newWorkspaceAdapter(t)
 	proj := filepath.Join(d.root, ".claude-config", "projects")
@@ -186,13 +189,33 @@ func TestRemovingAJobPrunesOnlyOldJobTranscripts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A subagent that kept writing: its directory and the session's own
+	// transcript are 96 h old, <session>/subagents/x.jsonl was written 40 h ago.
+	sub := filepath.Join(proj, jobPfx+"105")
+	mkAged(t, sub, 96*time.Hour)
+	subFile := filepath.Join(sub, "s", "subagents", "x.jsonl")
+	if err := os.MkdirAll(filepath.Dir(subFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(subFile, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{filepath.Join(sub, "s", "subagents"), filepath.Join(sub, "s"), sub} {
+		if err := os.Chtimes(x, time.Now().Add(-96*time.Hour), time.Now().Add(-96*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(subFile, at40, at40); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := a.RemoveJobWorktree(context.Background(), workspaceAgent, 41); err != nil {
 		t.Fatal(err)
 	}
 	if exists(old) {
 		t.Errorf("the 96 h old job transcript %s was not pruned", old)
 	}
-	for _, p := range []string{mid, young, primary, odd, link, filepath.Join(target, "s.jsonl"), filepath.Join(live, "s.jsonl")} {
+	for _, p := range []string{mid, young, primary, odd, link, filepath.Join(target, "s.jsonl"), filepath.Join(live, "s.jsonl"), subFile} {
 		if !exists(p) {
 			t.Errorf("%s was pruned; it must be kept", p)
 		}
@@ -249,10 +272,88 @@ func TestJobTranscriptPruningIsBatched(t *testing.T) {
 
 // The projects directory the removal prunes is the image's CLAUDE_CONFIG_DIR's.
 func TestJobTranscriptsAreUnderTheImagesConfigDir(t *testing.T) {
-	if agentspec.ClaudeCodeConfigPath != "/data/claude" {
-		t.Fatalf("ClaudeCodeConfigPath = %q, want the image's CLAUDE_CONFIG_DIR /data/claude", agentspec.ClaudeCodeConfigPath)
+	b, err := os.ReadFile(filepath.Join("..", "..", "images", "claude-code-agent", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^ENV CLAUDE_CONFIG_DIR=(\S+)`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("instrument: the image's Dockerfile sets no CLAUDE_CONFIG_DIR on an ENV line")
+	}
+	if got := string(m[1]); agentspec.ClaudeCodeConfigPath != got {
+		t.Fatalf("ClaudeCodeConfigPath = %q, the image's CLAUDE_CONFIG_DIR is %q", agentspec.ClaudeCodeConfigPath, got)
 	}
 	if JobTranscriptRetention < 72*time.Hour {
 		t.Fatalf("JobTranscriptRetention = %s: it must outlive ccd's 48 h usage read-back with a day to spare", JobTranscriptRetention)
+	}
+}
+
+// TestTheJobScriptBoundsTheCheckoutsGC: after a job's worktree is prepared,
+// the checkout's own configuration holds every CheckoutGCConfig value — the
+// literals below, not read from the slice.
+func TestTheJobScriptBoundsTheCheckoutsGC(t *testing.T) {
+	a, d := newWorkspaceAdapter(t)
+	r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
+	for k, want := range map[string]string{
+		"core.packedGitLimit": "256m", "core.packedGitWindowSize": "32m",
+		"pack.threads": "1", "pack.windowMemory": "256m", "gc.cruftPacks": "true",
+	} {
+		if got, err := exec.Command("git", "-C", r.Checkout, "config", "--local", "--get", k).Output(); err == nil {
+			t.Fatalf("control: the fixture's checkout already sets %s=%s", k, got)
+		}
+		defer func(k, want string) {
+			if got := worktreetest.Git(t, r.Checkout, "config", "--local", "--get", k); got != want {
+				t.Errorf("the checkout's %s = %q, want %q", k, got, want)
+			}
+		}(k, want)
+	}
+	if _, err := prepareJob(a, r, r.Commit); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+}
+
+// TestASlowTranscriptPruneDoesNotFailTheRemoval: with every `find` the prune
+// runs hanging, a removal under a 2 s deadline (the job runner bounds its
+// removal the same way) still succeeds, the worktree is gone, and it returns
+// once the prune's own bound (shortened here) cuts the prune off. The old
+// transcript is still there: the prune DID hang, so this is the case it is
+// meant to be.
+func TestASlowTranscriptPruneDoesNotFailTheRemoval(t *testing.T) {
+	a, d := newWorkspaceAdapter(t)
+	r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
+	dir, err := prepareJob(a, r, r.Commit)
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	wt := filepath.Join(d.root, ".muster-jobs", strconv.Itoa(overlayJobID))
+	proj := filepath.Join(d.root, ".claude-config", "projects")
+	old := filepath.Join(proj, projectDirName(filepath.Join(d.root, ".muster-jobs"))+"-100")
+	mkAged(t, old, 96*time.Hour)
+
+	shim := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shim, "find"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	prev := jobTranscriptPruneTimeout
+	jobTranscriptPruneTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { jobTranscriptPruneTimeout = prev })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := a.RemoveJobWorktree(ctx, workspaceAgent, overlayJobID); err != nil {
+		t.Fatalf("the removal failed with a slow prune: %v", err)
+	}
+	took := time.Since(start)
+	t.Logf("removal returned after %s (worktree %s)", took, dir)
+	if exists(wt) {
+		t.Fatalf("the job's worktree %s is still there", wt)
+	}
+	if took > 10*time.Second {
+		t.Fatalf("the removal took %s: the prune was not cut off by its own bound", took)
+	}
+	if !exists(old) {
+		t.Fatal("instrument: the old transcript was pruned, so the prune did not hang")
 	}
 }
