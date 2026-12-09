@@ -126,7 +126,11 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   await page.locator(`#chief-panel-chat-menu-${made.Haiku}`).getByRole('menuitem', { name: 'Make primary' }).tap();
   await expect(tab.locator(`[data-chief-chip="${made.Haiku}"]`)).toHaveAttribute('data-chief-chip-kind', 'primary');
   await expect(tab.locator('[data-chief-chip-kind="primary"]')).toHaveCount(1);
-  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(1);
+  // The ⋯ is the open row's alone (the lean list): the haiku chat's, not the
+  // original's, now a side chat.
+  await expect(original).toHaveAttribute('data-chief-chip-kind', 'side');
+  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(0);
+  await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
 
   // It is stored, not only drawn: a fresh load of the panel draws the same.
   await page.reload();
