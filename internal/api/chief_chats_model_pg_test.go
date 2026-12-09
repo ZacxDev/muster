@@ -186,8 +186,8 @@ var newChatEntryRE = regexp.MustCompile(`data-chief-new-chat-model="([^"]*)"`)
 // TestTheChiefPageOffersTheModelMenuOnlyWithTheGate: the chief page's "+" is a
 // menu of Default and the New session picker's models
 // (agents.ClaudeCodeModels) when the gate offers claude-code, and today's
-// one-tap form when it does not. A chat opened on sonnet carries a "sonnet"
-// tag on its chip on a fresh load; a chat on the chief's own model none.
+// one-tap form when it does not. A chat opened on sonnet is stored on sonnet,
+// one on the chief's own model on none, and neither row draws a model.
 func TestTheChiefPageOffersTheModelMenuOnlyWithTheGate(t *testing.T) {
 	f := newChatsFixture(t, agents.KindClaudeCode)
 	page := func(sid int64) string {
@@ -220,7 +220,7 @@ func TestTheChiefPageOffersTheModelMenuOnlyWithTheGate(t *testing.T) {
 		t.Errorf("gate on: the menu's entries are %q, want %q", got, want)
 	}
 
-	// The chip tag, on a fresh load of a chat opened on sonnet.
+	// A chat opened on sonnet, and one on Default, on a fresh load.
 	sonnet := f.newSideChatOn(t, "sonnet")
 	def := f.newSideChatOn(t, "")
 	on := page(sonnet.ID)
@@ -237,11 +237,18 @@ func TestTheChiefPageOffersTheModelMenuOnlyWithTheGate(t *testing.T) {
 		}
 		return rest
 	}
-	if c := chip(on, sonnet.ID); !strings.Contains(c, `data-chief-chip-model="sonnet"`) {
-		t.Errorf("the sonnet chat's chip has no sonnet tag:\n%s", c)
+	// The model is the session's (stored), never the markup's: the lean list
+	// draws no model on a row.
+	if got := f.sessions(t)[sonnet.ID]; got.Model != "sonnet" || got.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Errorf("the sonnet chat is stored as %q on %q, want sonnet on claude-code", got.Model, got.Runtime)
 	}
-	if c := chip(on, def.ID); strings.Contains(c, "data-chief-chip-model") {
-		t.Errorf("the Default chat's chip has a model tag:\n%s", c)
+	if got := f.sessions(t)[def.ID]; got.Model != "" {
+		t.Errorf("the Default chat is stored on %q, want the chief's own model", got.Model)
+	}
+	for _, id := range []int64{sonnet.ID, def.ID} {
+		if c := chip(on, id); strings.Contains(c, "sonnet") || strings.Contains(c, "data-chief-chip-model") {
+			t.Errorf("chat %d's row draws a model:\n%s", id, c)
+		}
 	}
 }
 
@@ -249,7 +256,7 @@ func TestTheChiefPageOffersTheModelMenuOnlyWithTheGate(t *testing.T) {
 // same "+" menu (chief-panel-new-chat-menu) with the gate on, and its Sonnet
 // entry, posted as drawn (its own hx-post and hidden model), opens a side chat
 // on sonnet answered with the panel body re-rendered on it (no redirect: the
-// grid stays), its chip tagged sonnet.
+// grid stays), with a row for it.
 func TestThePanelsPlusMenuOpensASonnetChatInThePanel(t *testing.T) {
 	f := newChatsFixture(t, agents.KindClaudeCode)
 	f.srv.ext.SessionRuntimes = []string{agents.SessionRuntimeClaudeCode}
@@ -294,7 +301,7 @@ func TestThePanelsPlusMenuOpensASonnetChatInThePanel(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `data-chief-active-session="`+sid+`"`) {
 		t.Errorf("the panel's answer is not on the new chat %s", sid)
 	}
-	if !regexp.MustCompile(`data-chief-chip="` + sid + `"(?s:.)*?data-chief-chip-model="sonnet"`).MatchString(w.Body.String()) {
-		t.Errorf("the panel's answer draws no sonnet tag on chat %s's chip", sid)
+	if !strings.Contains(w.Body.String(), `data-chief-chip="`+sid+`"`) {
+		t.Errorf("the panel's answer lists no row for the new chat %s", sid)
 	}
 }

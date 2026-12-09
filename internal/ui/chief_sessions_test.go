@@ -49,7 +49,6 @@ func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 		t.Errorf("%d rows of chats, want 3 (one list)", n)
 	}
 	for _, want := range []string{
-		`data-chief-chip-model="opus"`, `data-chief-chip-model="claude-haiku-4-5"`,
 		`data-chief-new-chat-model="opus"`, `data-chief-new-chat-model="sonnet"`,
 	} {
 		if !strings.Contains(html, want) {

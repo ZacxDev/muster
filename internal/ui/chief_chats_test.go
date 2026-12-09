@@ -570,21 +570,6 @@ func TestTheContextMeterShowsTheShareOfTheWindow(t *testing.T) {
 	}
 }
 
-// TestTheSessionsScriptTapsTheMeterWithoutOpeningTheList: a tap on the meter
-// (it sits in the dropdown's <summary>) toggles its detail and cancels the
-// click, so the <summary> does not open the list. A spelled guard on the
-// script's source; the tap itself is e2e's.
-func TestTheSessionsScriptTapsTheMeterWithoutOpeningTheList(t *testing.T) {
-	js := renderString(t, chiefSessionsScript())
-	for _, want := range []string{"METER = '" + chiefContextMeterAttr + "'",
-		"var m = t && t.closest ? t.closest('button[' + METER + ']') : null;",
-		"e.preventDefault();\n    m.setAttribute('aria-expanded', m.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');"} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the sessions script lacks %q", want)
-		}
-	}
-}
-
 // TestTheContinuePickerIsOnASideChatOnly: "Continue in a new session" is in the
 // open row's ⋯ menu (never a button of the list's own: the lean list), on
 // BOTH surfaces, when the chat on screen is a SIDE chat — one

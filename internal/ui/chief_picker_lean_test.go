@@ -29,8 +29,8 @@ func leanPickerSessions() []SessionView {
 //   - ONE "New session" control, and "Continue in a new session" only inside
 //     the open chat's ⋯ menu, never a control of the list's own;
 //   - a ⋯ on the open row alone (6), none on the others;
-//   - no model drawn anywhere — not on a row, not on the trigger — though the
-//     rows carry their model as a data attribute (a state, not words).
+//   - no model anywhere — not on a row, not on the trigger, not even as an
+//     attribute.
 //
 // RED at the base: the chip row (All, Unread, Archived, deepseek-v4.1-flash),
 // a Continue group of the list's own, a ⋯ on every row and a model badge on
@@ -120,19 +120,8 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 				t.Errorf("%s: row %s draws its model: %q", surface, attrOf(r, "data-chief-chip"), got)
 			}
 		}
-		if got := attrOf(findAttr(list, `data-chief-chat-row`), "data-chief-chip-model"); got != "" {
-			t.Errorf("%s: the primary (the chief's own model) carries model %q", surface, got)
-		}
-		for id, model := range map[string]string{"6": "openrouter/deepseek/deepseek-v4.1-flash", "8": "sonnet"} {
-			var got string
-			for _, r := range allAttr(list, "data-chief-chat-row") {
-				if attrOf(r, "data-chief-chat-row") == id {
-					got = attrOf(r, "data-chief-chip-model")
-				}
-			}
-			if got != model {
-				t.Errorf("%s: row %s carries model %q, want %q", surface, id, got, model)
-			}
+		if n := len(allAttr(doc, "data-chief-chip-model")); n != 0 {
+			t.Errorf("%s: %d elements carry a model attribute, want none", surface, n)
 		}
 	}
 }

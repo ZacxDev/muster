@@ -101,9 +101,10 @@ const opencodeProvider = "muster"
 // one model is declared with. ⚠ A TABLE OF CCD'S, NOT THE MODEL'S: muster's
 // proxy cuts max_tokens to what the budget pays for whatever opencode asks,
 // and a context window declared smaller than the model's only makes opencode
-// compact sooner.
+// compact sooner. The window has ONE home, agents.OpencodeContextWindow: the
+// chief chat's context meter reads the same number.
 const (
-	opencodeContextWindow = 128000
+	opencodeContextWindow = agents.OpencodeContextWindow
 	opencodeOutputTokens  = 16000
 )
 

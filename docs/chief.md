@@ -1893,11 +1893,13 @@ the same); the tap does not open the list of chats. It shows nothing until a
 turn of that chat has reported its usage, and updates when a turn of the
 chief starts or ends or a reply is stored.
 
-The window is the model's: a Claude model's from muster's own table (200k, or
-1M for a `[1m]` model), an OpenRouter model's from the OpenRouter catalogue
-(its `context_length`, the cached copy the model checks read). For any other
-model — or when the catalogue cannot be read or does not list it — muster does
-not guess: the meter shows the count alone (**76k**), with no percentage.
+The window is a Claude model's from muster's own table (200k, or 1M for a
+`[1m]` model). An [OpenRouter session on opencode](#openrouter-sessions-on-opencode)
+is measured against **128k**, the point opencode compacts the conversation at
+(the window `ccd` declares for it), whatever its model's own window. For any
+other model — including a claude-code chief on its CLI's default model, which
+muster does not know — it does not guess: the meter shows the count alone
+(**76k**), with no percentage.
 
 It reads the chat's latest turn's usage row (`chief_turn_usage`; migration
 0115 adds the chat, the model and `context_tokens` to it): the context the

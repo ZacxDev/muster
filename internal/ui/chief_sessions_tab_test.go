@@ -299,8 +299,8 @@ func chiefTrigger(t *testing.T, surface, markup string) *html.Node {
 // accessible name is its content (no aria-label to override it) — names the
 // chat on screen and is marked with its id: "★Primary" on the primary (the ★
 // hidden from a screen reader, which hears "Session: Primary"), else its
-// title, "New chat" while it has none — never its model (the lean list: the
-// model is a data attribute only, where the chat has one). Pairwise-distinct
+// title, "New chat" while it has none — never its model, in words or as an
+// attribute (the lean list). Pairwise-distinct
 // titles, so a trigger naming the wrong chat reads differently. RED at main:
 // there was no trigger (the bar was plain text).
 func TestTheBarNamesTheChatOnScreen(t *testing.T) {
@@ -338,8 +338,8 @@ func TestTheBarNamesTheChatOnScreen(t *testing.T) {
 			if (star != nil) != c.star || (star != nil && attrOf(star, "aria-hidden") != "true") {
 				t.Errorf("%s on %d: ★ %v, want %v (aria-hidden)", surface, c.on, star != nil, c.star)
 			}
-			if tag := findAttr(trig, "data-chief-chip-model"); (tag != nil) != (c.model != "") {
-				t.Errorf("%s on %d: model tag %v, want %v", surface, c.on, tag != nil, c.model != "")
+			if tag := findAttr(trig, "data-chief-chip-model"); tag != nil {
+				t.Errorf("%s on %d: the trigger carries a model attribute", surface, c.on)
 			}
 		}
 	}

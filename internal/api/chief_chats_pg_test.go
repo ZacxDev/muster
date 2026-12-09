@@ -547,6 +547,21 @@ func TestTheContextMeterReadsItsChatsLatestTurn(t *testing.T) {
 			t.Errorf("%s: want %s (%s, %q) in %s", c.name, c.pct, c.level, c.title, c.body)
 		}
 	}
+	// An opencode session: measured against the 128k compaction point
+	// (agents.OpencodeContextWindow), not its model's own window.
+	oc, err := agents.NewPG(f.pool).CreateSessionOn(ctx, f.chief.ID, f.chief.Name, agents.SessionRuntimeOpencode, "openrouter/vendor-a/alpha-7b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record(oc.ID, oc.Model, 40_000, 20_000, 4_000) // 64,000: 50%
+	if body := meter(oc.ID); !strings.Contains(body, "<span>50%</span>") || !strings.Contains(body, ui.ChiefContextLevelAttr+`="ok"`) ||
+		!strings.Contains(body, `title="Context used: 64k of 128k"`) {
+		t.Errorf("an opencode chat at 64,000: %s; want 50%% of 128k", body)
+	}
+	record(oc.ID, oc.Model, 90_000, 25_000, 5_000) // 120,000: 93%
+	if body := meter(oc.ID); !strings.Contains(body, "<span>93%</span>") || !strings.Contains(body, ui.ChiefContextLevelAttr+`="high"`) {
+		t.Errorf("an opencode chat at 120,000: %s; want 93%%, high", body)
+	}
 	// A session that is not the chief's: not found.
 	w := f.call(t, http.MethodGet, ui.ChiefContextPath(f.chief.Name, 1<<40), nil, f.operator())
 	if w.Code != http.StatusNotFound {

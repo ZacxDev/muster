@@ -40,7 +40,7 @@ import (
 // 🔴 A LEAN LIST (an operator ask: the list was too busy). The filter chips
 // (All, Unread, one per OpenRouter model) are gone, and the Archived toggle
 // sits on the search's line; a row is its title, the unread dot and the ★ —
-// no model badge (the model is a data attribute, a state for the tests);
+// no model badge;
 // "Continue in a new session" is the open chat's ⋯ entry, not a button of the
 // list's own; and only the OPEN row has a ⋯: another chat's actions (Make
 // primary, Archive, Unarchive) are one tap away — open it, then its ⋯.
@@ -191,9 +191,6 @@ const (
 	chiefNewChatModelAttr = "data-chief-new-chat-model"
 	// chiefNewChatOpenRouterAttr marks the "+" menu's OpenRouter form.
 	chiefNewChatOpenRouterAttr = "data-chief-new-chat-openrouter"
-	// chiefChipModelAttr carries a chat's model (a row's link, the trigger's
-	// name), valued with it: a state, never drawn.
-	chiefChipModelAttr = "data-chief-chip-model"
 )
 
 // The kinds data-chief-chat-kind names, and what each is called.
@@ -411,7 +408,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 			current = &v.Sessions[i]
 		}
 	}
-	label, primary, curID, model := chiefSessionsFallbackLabel, false, "", ""
+	label, primary, curID := chiefSessionsFallbackLabel, false, ""
 	if current != nil {
 		label = textplain.Title(current.Title)
 		if label == "" {
@@ -422,7 +419,6 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 			label = "Primary"
 		}
 		curID = strconv.FormatInt(current.ID, 10)
-		model = current.Model
 	}
 	id := chiefSessionsPickerID(surface)
 	var count g.Node
@@ -461,9 +457,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
 				Span(Class("sr-only"), g.Text("Session: ")),
 				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
-				// The model is not drawn (the lean list): a data attribute only,
-				// the state both test tiers read.
-				Span(g.If(model != "", g.Attr(chiefChipModelAttr, model)), Class("min-w-0 truncate"), g.Text(label)),
+				Span(Class("min-w-0 truncate"), g.Text(label)),
 				chiefContextMeterSlot(b.AgentName, b.SessionID, surface),
 				count,
 				g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition group-open/sessions:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
@@ -740,9 +734,6 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		g.Attr("title", title),
 		g.If(sess.Active, g.Attr("aria-current", "true")),
 		Class(cls),
-		// The chat's model, a STATE for both test tiers: not drawn (the lean
-		// list dropped the model badge).
-		g.If(sess.Model != "", g.Attr(chiefChipModelAttr, sess.Model)),
 	}
 	var link g.Node
 	if surface == ChatSurfaceChiefPanel {

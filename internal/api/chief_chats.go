@@ -472,35 +472,24 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 	if !found {
 		return
 	}
-	if err := ui.RenderChiefContextMeter(w, c.tokens, s.contextWindow(ctx, c.model)); err != nil {
+	if err := ui.RenderChiefContextMeter(w, c.tokens, contextWindow(sess, c.model)); err != nil {
 		s.logger.Printf("chief chats: render the context meter: %v", err)
 	}
 }
 
-// contextWindow is the context window, in tokens, of model as a chief turn
-// records it (chiefTurnModel), 0 when muster does not know it: a Claude
-// model's from agents.ClaudeContextWindow (muster's table), an OpenRouter
-// model's from the catalogue (its context_length, the cached copy every
-// model check reads: chiefSessionCatalog). 🔴 NEVER A GUESS: any other model,
-// an unreadable catalogue, or a model it does not list is 0, and the meter
-// then draws the absolute count without a share.
-func (s *Server) contextWindow(ctx context.Context, model string) int64 {
-	if n := agents.ClaudeContextWindow(model); n > 0 {
-		return n
+// contextWindow is the context window, in tokens, the chief chat sess's turn
+// on model (as the turn recorded it, chiefTurnModel) is measured against, 0
+// when muster does not know it: an opencode session's is the point opencode
+// compacts at (agents.OpencodeContextWindow, the number ccd declares — the
+// owner's choice over the model's own catalogue window); any other session's
+// a Claude model's from agents.ClaudeContextWindow (muster's table). 🔴 NEVER
+// A GUESS: any other model is 0, and the meter then draws the absolute count
+// without a share.
+func contextWindow(sess agents.ChatSession, model string) int64 {
+	if sess.Runtime == agents.SessionRuntimeOpencode {
+		return agents.OpencodeContextWindow
 	}
-	if !agents.SessionOnOpenRouter(model) {
-		return 0
-	}
-	cat, err := s.chiefSessionCatalog(ctx)
-	if err != nil {
-		return 0
-	}
-	for _, m := range cat {
-		if catalogSlug(m.ID) == model {
-			return m.ContextLength
-		}
-	}
-	return 0
+	return agents.ClaudeContextWindow(model)
 }
 
 // chiefChatViews is chief a's chats as the switcher lists them —

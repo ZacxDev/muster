@@ -240,3 +240,25 @@ export function mkchat(name: string, messages: object[] | null, extraEnv: Record
     input: messages === null ? '' : JSON.stringify(messages),
   });
 }
+
+// chatModel is chat session sid's STORED model, read by e2e/mkchat
+// (MUSTER_E2E_SESSION_MODEL) from agent's sessions: "" for one on the agent's
+// own model. The chief's sessions list draws no model, so a spec asks the store.
+export function chatModel(agent: string, sid: string): string {
+  return execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_SESSION_MODEL: sid },
+    input: '',
+  }).toString().trim();
+}
+
+// chatUsage records one chief turn's usage for chat session sid of agent
+// (e2e/mkchat MUSTER_E2E_USAGE): tokens of context, on model — what the chat
+// bar's context meter reads, with no runtime answering a turn.
+export function chatUsage(agent: string, sid: string, tokens: number, model: string): void {
+  execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_USAGE: `${sid}:${tokens}:${model}` },
+    input: '',
+  });
+}
