@@ -116,6 +116,12 @@ type ChiefChatBar struct {
 	Primary bool
 	// Archived: this chat is archived (an old primary, or a side chat put away).
 	Archived bool
+	// Open is this chat's own row as the dropdown would list it (internal/api
+	// chiefChatBarFor, through the one sessionViews): what the dropdown draws
+	// for the open chat when the read of the list failed or missed it
+	// (chiefOpenChat), so its ⋯ stays reachable. Zero: none (the dropdown
+	// then draws only the rows the list holds).
+	Open SessionView
 	// SharedRoom: the viewer is a member on a TEAM's chief, which has ONE
 	// shared conversation (internal/api memberOnTeamAgent). The server refuses
 	// a member every chat-making and chat-managing route on it (New side chat,
@@ -403,10 +409,8 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 	surface := v.Surface
 	kind, _ := chiefChatKind(*b)
 	var current *SessionView
-	for i := range v.Sessions {
-		if v.Sessions[i].Active {
-			current = &v.Sessions[i]
-		}
+	if open, _, ok := chiefOpenChat(b, v.Sessions); ok {
+		current = &open
 	}
 	label, primary, curID := chiefSessionsFallbackLabel, false, ""
 	if current != nil {
@@ -480,6 +484,12 @@ func chiefSessionsPanel(b *ChiefChatBar, name string, sessions []SessionView, su
 	kind, _ := chiefChatKind(*b)
 	var rows, archived []g.Node
 	var archivedIDs []string
+	// The open chat's row FIRST when the list does not hold it (chiefOpenChat):
+	// a failed or partial read must not take its ⋯ — Make primary, Archive,
+	// Continue — away with it.
+	if open, listed, ok := chiefOpenChat(b, sessions); ok && !listed {
+		rows = append(rows, chiefChip(name, b, open, surface, false))
+	}
 	for i := range sessions {
 		sess := sessions[i]
 		// The chat on screen is never hidden behind "Archived (n)", archived or
@@ -679,6 +689,25 @@ func chiefIndexSheet(v AgentDetailView) g.Node {
 		sp.TabsKey, sp.Partial, sp.InPanel = "chief-panel-chats:"+v.Name, chatIndexPartialPanel, true
 	}
 	return g.Group{chatIndexSheetOf(sp), chatIndexScript()}
+}
+
+// chiefOpenChat is the chat on screen as the sessions dropdown names it: its
+// row in sessions (the one marked Active; listed true), or — when the read of
+// the list failed, or missed it — the bar's own row of it (ChiefChatBar.Open,
+// which internal/api chiefChatBarFor always fills), marked Active (listed
+// false). ok false when there is neither.
+func chiefOpenChat(b *ChiefChatBar, sessions []SessionView) (open SessionView, listed, ok bool) {
+	for _, s := range sessions {
+		if s.Active {
+			return s, true, true
+		}
+	}
+	if b.Open.ID <= 0 {
+		return SessionView{}, false, false
+	}
+	open = b.Open
+	open.Active, open.Unread = true, false
+	return open, false, true
 }
 
 // chiefChip is one chat's row in the sessions dropdown: a tap switches to it (a boosted
@@ -1030,6 +1059,7 @@ func chiefSessionsScript() g.Node {
   var TAB = '[` + chiefChatsAttr + `]', PICKER = 'details[` + chiefSessionsPickerAttr + `]', TRIGGER = '` + chiefSessionsTriggerAttr + `';
   var ROW = '` + chiefChatRowAttr + `', CHIP = '` + chiefChipAttr + `';
   var MENU = '` + chiefChatMenuAttr + `', CONT = '` + chiefContinueAttr + `', METER = '` + chiefContextMeterAttr + `';
+  var SLOT = '` + chiefContextSlotAttr + `';
   var ARCH = '` + chiefArchivedAttr + `', ARCH_ROW = '` + chiefArchivedChipAttr + `';
   var SEARCH = '` + chiefSessionsSearchAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
   var KEY = '` + chiefSessionsReopenKey + `', LIST = '` + chiefSessionsListAttr + `';
@@ -1145,14 +1175,31 @@ func chiefSessionsScript() g.Node {
   // The search box's own clear (×) fires 'search', which does not bubble.
   document.addEventListener('search', onSearch, true);
   // The context meter on the trigger: a tap shows its detail ("76k of 200k")
-  // and does not open the dropdown (preventDefault: the <summary>'s toggle is
-  // the click's default action).
+  // and does not open the dropdown. The meter being a <button> is what keeps
+  // the <summary> shut: a click inside a button activates the BUTTON, never
+  // the summary (the DOM's activation target; measured in Chromium, where a
+  // span directly in a summary does toggle it). preventDefault is a second
+  // guard, not the first.
+  //
+  // An open detail STAYS OPEN when its slot is drawn again (a turn starting
+  // or ending re-requests it): which chats' details are open is kept here, by
+  // the slot's chat id, and put back on the new meter after the swap.
+  var openMeters = {};
   document.addEventListener('click', function (e) {
     var t = e.target;
     var m = t && t.closest ? t.closest('button[' + METER + ']') : null;
     if (!m) return;
     e.preventDefault();
-    m.setAttribute('aria-expanded', m.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
+    var open = m.getAttribute('aria-expanded') !== 'true';
+    m.setAttribute('aria-expanded', open ? 'true' : 'false');
+    var slot = m.closest('[' + SLOT + ']');
+    if (slot) openMeters[slot.getAttribute(SLOT)] = open;
+  });
+  document.addEventListener('htmx:afterSwap', function (e) {
+    var t = e.target;
+    if (!t || !t.matches || !t.matches('[' + SLOT + ']') || !openMeters[t.getAttribute(SLOT)]) return;
+    var m = t.querySelector('button[' + METER + ']');
+    if (m) m.setAttribute('aria-expanded', 'true');
   });
   document.addEventListener('click', function (e) {
     var t = e.target;
@@ -1347,6 +1394,9 @@ const (
 const (
 	chiefContextMeterAttr = "data-chief-context-meter"
 	ChiefContextLevelAttr = "data-chief-context-level"
+	// chiefContextSlotAttr marks the meter's slot, valued with its chat's id:
+	// what chiefSessionsScript remembers an open detail by.
+	chiefContextSlotAttr = "data-chief-context-slot"
 )
 
 // chiefContextMeterSlot is the trigger's slot for chat sid's meter on surface.
@@ -1358,6 +1408,7 @@ func chiefContextMeterSlot(name string, sid int64, surface ChatSurface) g.Node {
 	}
 	return Span(
 		ID(id),
+		g.Attr(chiefContextSlotAttr, strconv.FormatInt(sid, 10)),
 		Class("inline-flex shrink-0 empty:hidden"),
 		hx("hx-get", ChiefContextPath(name, sid)),
 		hx("hx-trigger", "load, sse:chat.turn[JSON.parse(detail.data).id==="+quoted+"] from:body, "+

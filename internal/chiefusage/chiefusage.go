@@ -188,6 +188,10 @@ type Turn struct {
 	// (agents.TurnUsage.Context) — what the chief chat's chip shows; valid when
 	// Known.
 	ContextTokens int64
+	// ContextWindow is the context window, in tokens, the runtime reported the
+	// turn ran on (agents.TurnUsage.Window): what ContextTokens is a share of.
+	// 0 when it reported none.
+	ContextWindow int64
 }
 
 // SessionContext is a chat session's context fill as its LATEST recorded turn
@@ -197,6 +201,9 @@ type Turn struct {
 type SessionContext struct {
 	Tokens int64
 	Model  string
+	// Window is the context window that turn's runtime reported it ran on
+	// (Turn.ContextWindow), 0 when it reported none.
+	Window int64
 	At     time.Time
 }
 
