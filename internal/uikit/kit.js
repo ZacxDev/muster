@@ -4,7 +4,7 @@
   'use strict';
   if (window.MusterKit) { return; }
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.3.0';
 
   function onReady(fn) {
     if (document.readyState === 'loading') {
@@ -314,6 +314,198 @@
 
   onReady(function () { scan(document); });
 
+  // --- the muster this script came from (1.3) ------------------------------
+  // <muster-chat> frames that muster's chat, and MusterKit.pdf() loads that
+  // muster's pdf.js: both need its origin, read once from this script's URL.
+  var MUSTER = (function () {
+    try { return new URL(document.currentScript.src, location.href).origin; } catch (e) { return ''; }
+  })();
+
+  // --- MusterKit.pdf(): the PDF reader (1.3) ---------------------------------
+  // Mozilla's pdf.js, the copy muster vendors, with its worker started from
+  // the fetched bytes (a worker must be same-origin, so it is built from a
+  // blob). Resolves to the pdfjsLib module. The two files are the only kit
+  // files muster serves with CORS (docs/ui-kit.md "Reading PDFs").
+  var pdfLib = null;
+  function pdf() {
+    if (!pdfLib) {
+      pdfLib = import(MUSTER + '/ui-kit/v1/pdf.mjs').then(function (lib) {
+        return fetch(MUSTER + '/ui-kit/v1/pdf.worker.mjs', { credentials: 'omit' }).then(function (r) {
+          if (!r.ok) { throw new Error('pdf.js worker: HTTP ' + r.status); }
+          return r.blob();
+        }).then(function (b) {
+          var url = URL.createObjectURL(new Blob([b], { type: 'text/javascript' }));
+          lib.GlobalWorkerOptions.workerPort = new Worker(url, { type: 'module' });
+          return lib;
+        });
+      });
+      pdfLib.catch(function () { pdfLib = null; });
+    }
+    return pdfLib;
+  }
+
+  // --- <muster-chat>: muster's own chat, inside a preview (1.3) --------------
+  // docs/ui-kit.md "<muster-chat>". The element asks its OWN origin (the
+  // preview gateway) for a chat token, then frames muster's chat page and
+  // talks to it by postMessage: to muster's origin only, and only messages
+  // from muster's origin AND from that frame are read. The page keeps its
+  // documents: it sends the chat an index (setContext), declares tools
+  // (defineTool) and answers the chat's tool calls in the page.
+  var CHAT_NOT_SET_UP = "Chat isn't set up on this server";
+  var CHAT_NOT_PREVIEW = 'Chat works when this page is opened as a muster preview.';
+  if (window.customElements && !window.customElements.get('muster-chat')) {
+    var chatStyle = null;
+    var MusterChat = function () { return Reflect.construct(HTMLElement, [], MusterChat); };
+    MusterChat.prototype = Object.create(HTMLElement.prototype);
+    MusterChat.prototype.constructor = MusterChat;
+    Object.setPrototypeOf(MusterChat, HTMLElement);
+    // chatState is the element's state, made on first use (setContext and
+    // defineTool may come before the element is in the page).
+    var chatState = function (el) {
+      if (!el._mu) { el._mu = { frame: null, token: '', chat: '', context: { instructions: '', documents: [] }, tools: {}, queued: [], ready: false }; }
+      return el._mu;
+    };
+    MusterChat.prototype.connectedCallback = function () {
+      if (this._started) { return; }
+      this._started = true;
+      if (!chatStyle) {
+        chatStyle = document.createElement('style');
+        chatStyle.textContent = 'muster-chat{display:block;position:relative;min-height:20rem;overflow:hidden}' +
+          'muster-chat>iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:transparent}' +
+          'muster-chat>.mu-chat-note{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;' +
+          'padding:1rem;text-align:center;margin:0}';
+        document.head.appendChild(chatStyle);
+      }
+      var self = this;
+      var st = chatState(this);
+      this._mu.note = document.createElement('p');
+      this._mu.note.className = 'mu-chat-note mu-help';
+      this._mu.note.setAttribute('role', 'status');
+      this.appendChild(this._mu.note);
+      this._note('Opening the chat…');
+      window.addEventListener('message', function (e) {
+        // 🔴 Only muster, and only this element's own frame.
+        if (!st.frame || e.origin !== MUSTER || e.source !== st.frame.contentWindow) { return; }
+        self._onMessage(e.data);
+      });
+      this._token().then(function (j) {
+        if (!j) { return; }
+        if (j.state === 'not_set_up') { self._state('not_set_up', CHAT_NOT_SET_UP); return; }
+        st.token = j.token;
+        var f = document.createElement('iframe');
+        f.title = self.getAttribute('label') || 'Chat';
+        f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
+        f.setAttribute('allow', '');
+        f.setAttribute('referrerpolicy', 'no-referrer');
+        f.src = MUSTER + '/embed/preview-chat?origin=' + encodeURIComponent(location.origin);
+        st.frame = f;
+        self.appendChild(f);
+      });
+    };
+    MusterChat.prototype._note = function (text) {
+      var n = this._mu.note;
+      n.textContent = text || '';
+      n.hidden = !text;
+    };
+    MusterChat.prototype._state = function (state, message) {
+      if (state !== 'ready') { this._note(message || ''); }
+      if (state === 'not_set_up' && this._mu.frame) { this._mu.frame.remove(); this._mu.frame = null; }
+      this.dispatchEvent(new CustomEvent('muster-chat-state', { bubbles: true, detail: { state: state, message: message || '' } }));
+    };
+    // _token asks the preview's own origin (the gateway) for a chat token.
+    MusterChat.prototype._token = function () {
+      var self = this;
+      return fetch('/__muster/chat-token', { method: 'POST', credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+        .then(function (r) {
+          var ct = r.headers.get('Content-Type') || '';
+          if (ct.indexOf('application/json') !== 0) { self._state('unavailable', CHAT_NOT_PREVIEW); return null; }
+          return r.json().then(function (j) {
+            if (r.status === 410) { self._state('closed', 'This preview has closed, so its chat has ended.'); return null; }
+            if (!r.ok) { self._state('unavailable', 'The chat is not available just now.'); return null; }
+            return j;
+          });
+        })
+        .catch(function () { self._state('unavailable', CHAT_NOT_PREVIEW); return null; });
+    };
+    MusterChat.prototype._post = function (m) {
+      // Nothing reaches the frame before its init (which carries the latest
+      // context and tools itself).
+      if (!this._mu || !this._mu.frame || !this._mu.inited && m.type !== 'muster-chat:init') { return; }
+      if (m.type === 'muster-chat:init') { this._mu.inited = true; }
+      m.v = 1;
+      this._mu.frame.contentWindow.postMessage(m, MUSTER);
+    };
+    MusterChat.prototype._specs = function () {
+      var t = this._mu.tools, out = [];
+      Object.keys(t).forEach(function (k) { out.push(t[k].spec); });
+      return out;
+    };
+    MusterChat.prototype._onMessage = function (m) {
+      var st = this._mu, self = this;
+      if (!m || typeof m !== 'object' || typeof m.type !== 'string') { return; }
+      switch (m.type) {
+        case 'muster-chat:ready':
+          this._post({ type: 'muster-chat:init', token: st.token, chat: st.chat, context: st.context, tools: this._specs() });
+          break;
+        case 'muster-chat:chat':
+          st.chat = String(m.chat || '');
+          break;
+        case 'muster-chat:state':
+          if (m.state === 'ready') {
+            st.ready = true;
+            this._note('');
+            var q = st.queued; st.queued = [];
+            q.forEach(function (text) { self._post({ type: 'muster-chat:ask', text: text }); });
+          }
+          this._state(String(m.state), String(m.message || ''));
+          break;
+        case 'muster-chat:need-token':
+          this._token().then(function (j) {
+            if (j && j.token) { st.token = j.token; self._post({ type: 'muster-chat:token', token: j.token }); }
+          });
+          break;
+        case 'muster-chat:tool-call':
+          var tool = st.tools[m.name], id = String(m.id);
+          var answer = function (ok, content) {
+            if (typeof content !== 'string') {
+              try { content = JSON.stringify(content); } catch (e) { content = String(content); }
+            }
+            self._post({ type: 'muster-chat:tool-result', id: id, ok: ok, content: content == null ? '' : content });
+          };
+          if (!tool) { answer(false, 'no such tool: ' + m.name); break; }
+          Promise.resolve().then(function () { return tool.run(m.input || {}); })
+            .then(function (r) { answer(true, r); }, function (err) { answer(false, String(err && err.message || err)); });
+          this.dispatchEvent(new CustomEvent('muster-chat-tool', { bubbles: true, detail: { name: m.name, input: m.input || {} } }));
+          break;
+      }
+    };
+    // setContext({instructions, documents}): what the chat is told about the
+    // page on every question. documents is an INDEX (id, name, pages, kind,
+    // fields): their text stays in the page and reaches the chat through
+    // tools.
+    MusterChat.prototype.setContext = function (ctx) {
+      var st = chatState(this);
+      st.context = { instructions: String(ctx && ctx.instructions || ''), documents: (ctx && Array.isArray(ctx.documents)) ? ctx.documents : [] };
+      this._post({ type: 'muster-chat:context', context: st.context });
+    };
+    // defineTool({name, description, input_schema}, run): a tool the chat's
+    // model may call; run(input) answers it, in the page (a string, or any
+    // value, sent as JSON; a throw is a failed call).
+    MusterChat.prototype.defineTool = function (spec, run) {
+      var st = chatState(this);
+      if (!spec || typeof spec.name !== 'string' || typeof run !== 'function') { throw new TypeError('defineTool({name, description, input_schema}, run)'); }
+      st.tools[spec.name] = { spec: { name: spec.name, description: String(spec.description || ''), input_schema: spec.input_schema || { type: 'object', properties: {} } }, run: run };
+      this._post({ type: 'muster-chat:tools', tools: this._specs() });
+    };
+    // ask(text): asks the chat text, as if typed (queued until it is ready).
+    MusterChat.prototype.ask = function (text) {
+      var st = chatState(this);
+      if (!st.ready) { st.queued.push(String(text)); return; }
+      this._post({ type: 'muster-chat:ask', text: String(text) });
+    };
+    window.customElements.define('muster-chat', MusterChat);
+  }
+
   window.MusterKit = Object.freeze({
     version: VERSION,
     ready: ready,
@@ -324,6 +516,8 @@
     openSheet: openSheet,
     closeSheet: closeSheet,
     toast: toast,
-    scan: scan
+    scan: scan,
+    pdf: pdf,
+    origin: MUSTER
   });
 })();
