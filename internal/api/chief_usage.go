@@ -75,9 +75,11 @@ func (s *Server) beginChiefTurnUsage(ctx context.Context, a agents.Agent, sessio
 // agent's; "" unknown.
 //
 // 🔴 A claude-code chief with neither runs on its CLI's DEFAULT, which muster
-// does not know — and which may be a 1M-window model — so it is "" (unknown):
-// the chip then shows the count alone, with no window and no tint, rather than
-// a guessed 200k that would tint a half-empty 1M context red (PR #609 F3).
+// does not know — and which may be a 1M-window model — so it is "" (unknown),
+// never a guessed 200k that would tint a half-empty 1M context red (PR #609
+// F3). Its meter gets a share from the window the CLI itself reported for the
+// turn instead (chiefusage.Turn.ContextWindow; contextWindow), and shows the
+// count alone when there is none.
 func chiefTurnModel(a agents.Agent, sess agents.ChatSession) string {
 	switch {
 	case sess.Model != "":
@@ -125,7 +127,8 @@ func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	outcome, proposed := chiefusage.OutcomeOf(tools, err != nil)
 	t := chiefusage.Turn{Chief: u.chief.ID, Trigger: u.trigger, Outcome: outcome, RuleProposed: proposed, Known: known,
 		Tokens:   chiefusage.Tokens{Input: in, Output: out, CacheRead: read, CacheCreation: create},
-		Duration: time.Since(u.start), SessionID: u.session, Model: u.model, ContextTokens: fill}
+		Duration: time.Since(u.start), SessionID: u.session, Model: u.model, ContextTokens: fill,
+		ContextWindow: u.usage.Window()}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if rerr := u.s.ext.ChiefUsage.RecordTurn(bctx, t); rerr != nil {

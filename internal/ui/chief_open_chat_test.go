@@ -1,0 +1,100 @@
+package ui
+
+import (
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestTheOpenChatsMenuIsReachableWhenTheListMissesIt: the ⋯ is the open row's
+// alone (the lean list), so a list that does not hold the open chat — its read
+// FAILED (no rows at all), or it returned the others without this one — must
+// still draw a row for the open chat, with its ⋯ and that chat's own actions
+// (Fresh primary, Archive or Unarchive, by its kind), current, on both surfaces,
+// and the trigger must name it as the chat on screen. Exactly one ⋯, the open
+// chat's. RED at the base: no ⋯ at all, the actions unreachable.
+func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
+	now := time.Now()
+	others := []SessionView{
+		{ID: 90, Title: "Another one", LastActive: now.Add(-time.Minute)},
+		{ID: 91, Title: "And another", LastActive: now.Add(-time.Hour)},
+	}
+	for _, k := range chiefKinds {
+		for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
+			for _, list := range []struct {
+				name     string
+				sessions []SessionView
+				failed   bool
+			}{
+				{"a failed read", nil, true},
+				{"a list without it", others, false},
+			} {
+				name := k.kind + " on " + string(surface) + ", " + list.name
+				bar := k.bar
+				bar.SessionsFailed = list.failed
+				doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(surface, bar, list.sessions))))
+				id := strconv.FormatInt(bar.SessionID, 10)
+				prefix := "chief-chat-menu-"
+				if surface == ChatSurfaceChiefPanel {
+					prefix = "chief-panel-chat-menu-"
+				}
+				var menus []string
+				for _, b := range allAttr(doc, "popovertarget") {
+					if strings.Contains(attrOf(b, "popovertarget"), "chat-menu-") {
+						menus = append(menus, attrOf(b, "popovertarget"))
+					}
+				}
+				if got := strings.Join(menus, ","); got != prefix+id {
+					t.Errorf("%s: row ⋯ menus %q, want %q", name, got, prefix+id)
+					continue
+				}
+				menu := findAttr(doc, "data-chief-chat-menu")
+				if menu == nil || attrOf(menu, "id") != prefix+id {
+					t.Errorf("%s: no menu %s", name, prefix+id)
+					continue
+				}
+				if findAttr(menu, k.act) == nil {
+					t.Errorf("%s: the open chat's menu lacks %s", name, k.act)
+				}
+				for _, not := range k.notActions {
+					if findAttr(menu, not) != nil {
+						t.Errorf("%s: the open chat's menu has %s", name, not)
+					}
+				}
+				var row = findAttr(doc, "data-chief-chip")
+				for _, r := range allAttr(doc, "data-chief-chip") {
+					if attrOf(r, "data-chief-chip") == id {
+						row = r
+					}
+				}
+				if attrOf(row, "data-chief-chip") != id || attrOf(row, "data-chief-chip-kind") != k.kind {
+					t.Errorf("%s: no %s row for the open chat", name, k.kind)
+				} else if link := findAttr(row, "data-chief-chat-row"); link == nil || attrOf(link, "aria-current") != "true" {
+					t.Errorf("%s: the open chat's row is not current", name)
+				}
+				if trig := findAttr(doc, "data-chief-sessions-trigger"); attrOf(trig, "data-chief-current-chat") != id {
+					t.Errorf("%s: the trigger names chat %q as on screen, want %s", name, attrOf(trig, "data-chief-current-chat"), id)
+				}
+				// The others are still listed, each without a ⋯.
+				if n := len(allAttr(doc, "data-chief-chip")); n != len(list.sessions)+1 {
+					t.Errorf("%s: %d rows, want %d", name, n, len(list.sessions)+1)
+				}
+			}
+		}
+	}
+}
+
+// TestTheMetersSlotNamesItsChat: the meter's slot carries its chat's id
+// (data-chief-context-slot), on both surfaces — what the sessions script keeps
+// an open detail by across a refresh of the slot. The behaviour is the e2e
+// tier's (chief-runtimes.spec.ts, the meter case); this pins the hook it reads.
+func TestTheMetersSlotNamesItsChat(t *testing.T) {
+	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
+		doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(surface, ChiefChatBar{SessionID: 6173}, leanPickerSessions()))))
+		slots := allAttr(doc, "data-chief-context-slot")
+		if len(slots) != 1 || attrOf(slots[0], "data-chief-context-slot") != "6173" || !strings.Contains(attrOf(slots[0], "hx-get"), "session=6173") {
+			t.Errorf("%s: %d slots, want one for chat 6173", surface, len(slots))
+		}
+	}
+}

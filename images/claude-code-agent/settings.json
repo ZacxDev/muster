@@ -4,6 +4,7 @@
     "disableAutoMode": "disable",
     "disableBypassPermissionsMode": "disable"
   },
+  "statusLine": {"type": "command", "command": "ccd hook StatusLine"},
   "hooks": {
     "SessionStart": [
       {"hooks": [{"type": "command", "command": "ccd hook SessionStart", "timeout": 10}]}

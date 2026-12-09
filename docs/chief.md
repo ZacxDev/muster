@@ -1893,16 +1893,31 @@ the same); the tap does not open the list of chats. It shows nothing until a
 turn of that chat has reported its usage, and updates when a turn of the
 chief starts or ends or a reply is stored.
 
-The window is a Claude model's from muster's own table (200k, or 1M for a
-`[1m]` model). An [OpenRouter session on opencode](#openrouter-sessions-on-opencode)
-is measured against **128k**, the point opencode compacts the conversation at
-(the window `ccd` declares for it), whatever its model's own window. For any
-other model — including a claude-code chief on its CLI's default model, which
-muster does not know — it does not guess: the meter shows the count alone
-(**76k**), with no percentage.
+The window is the one the turn actually ran on, where the runtime says so: a
+Claude Code session's agent image runs `ccd hook StatusLine` as the CLI's
+status line, and the CLI hands it the context window of the model it is on
+(`context_window.context_window_size`), so `ccd` reports that window with the
+turn's usage. That is how a claude-code chief on its CLI's **default** model —
+whose model muster does not know — gets a percentage, and it wins over muster's
+table for a named model too (a bare alias can run on a 1M window). The model
+name alone cannot tell the two apart: the transcript records the same model id
+for a 1M session as for a 200k one.
+
+Where no window was reported (an agent image from before this, or a session
+whose status line has not run yet), the window is a Claude model's from
+muster's own table (200k, or 1M for a `[1m]` model). An [OpenRouter session on
+opencode](#openrouter-sessions-on-opencode) is measured against **128k**, the
+point opencode compacts the conversation at (the window `ccd` declares for it),
+whatever its model's own window. For any other model — including a claude-code
+chief on its CLI's default model with no reported window — it does not guess:
+the meter shows the count alone (**76k**), with no percentage.
+
+Tap the meter and its detail stays open while you are on the page, also when a
+turn ends and the meter is drawn again.
 
 It reads the chat's latest turn's usage row (`chief_turn_usage`; migration
-0115 adds the chat, the model and `context_tokens` to it): the context the
+0115 adds the chat, the model and `context_tokens` to it, 0225 the reported
+`context_window`): the context the
 turn's LAST model request was sent — its input + cache read + cache write —
 not the turn's total, which with tool calls counts the conversation once per
 request. `ccd` reports the last call's fill beside the turn's totals

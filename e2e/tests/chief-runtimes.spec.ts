@@ -157,9 +157,17 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 // its row's ⋯ in the sessions dropdown offers it (the lean list: not a button
 // of the list's own) — on the chief page and in the panel — with the "+"
 // menu's runtime and models, posting to that chat's continue route the way
-// each surface answers.
-// Nothing is submitted here (no turn is sent on this server); the route itself
-// is covered by internal/api chief_continue_pg_test.go.
+// each surface answers. Then it is SUBMITTED from inside the ⋯ popover, on
+// each surface: a model picked in the form, the confirm accepted, and the
+// view lands on a NEW chat stored on that model (the panel's body swaps to it;
+// the page navigates to it). The handover itself — one final turn in the old
+// chat — fails on this server (no runtime answers turns), which leaves the old
+// chat unarchived; that path is internal/api chief_continue_pg_test.go's.
+//
+// continued: every chat a run continued. 🔴 A run never continues one of them
+// again: a source chat is held (one continue at a time, 409) until its
+// background handover ends, so a later run picks another side chat.
+const continued = new Set<string>();
 for (const vp of [
   { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
   { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
@@ -173,9 +181,10 @@ for (const vp of [
       await page.goto(origin + '/agents/' + chief);
       const tab = sessionsTab(page, 'page');
       await openSessions(tab, vp.use.hasTouch);
-      const side = tab.locator('[data-chief-chip-kind="side"]').first();
-      const sid = (await side.getAttribute('data-chief-chip'))!;
-      expect(sid, 'the spec above left a side chat').toBeTruthy();
+      const sides = await tab.locator('[data-chief-chip-kind="side"]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip') ?? ''));
+      const sid = sides.find((id) => id !== '' && !continued.has(id)) ?? '';
+      expect(sid, 'the spec above left a side chat no run has continued').toBeTruthy();
+      const side = tab.locator(`[data-chief-chip="${sid}"]`);
       await tap(side.locator('[data-chief-chat-row]'));
       await page.waitForURL((u) => new URL(u.toString()).searchParams.get('session') === sid);
       await openSessions(tab, vp.use.hasTouch);
@@ -206,6 +215,41 @@ for (const vp of [
       await expect(pform).toBeVisible();
       await expect(pform).toHaveAttribute('hx-post', new RegExp(`/sessions/${sid}/continue\\?surface=chief-panel$`));
       await expect(pform).toHaveAttribute('hx-target', '#chief-panel-body');
+
+      // Submit it from the popover, in the panel: haiku picked, the confirm
+      // accepted — the panel's body is now a NEW chat, stored on haiku.
+      const active = page.locator('[data-chief-active-session]');
+      await pform.locator('select[name="model"]').selectOption('haiku');
+      continued.add(sid);
+      page.once('dialog', (d) => void d.accept());
+      await tap(pform.getByRole('button', { name: 'Continue' }));
+      await expect(active).toHaveAttribute('data-chief-active-session', /^\d+$/);
+      await expect(active).not.toHaveAttribute('data-chief-active-session', sid);
+      const next = (await active.getAttribute('data-chief-active-session'))!;
+      expect(chatModel(chief, next), 'the continued chat is stored on the picked model').toBe('haiku');
+
+      // And on the page, from the NEW chat's own ⋯ (a chat no run continued):
+      // opus picked — the page navigates to another new chat, on opus.
+      await page.goto(origin + '/agents/' + chief + '?session=' + next);
+      await openSessions(tab, vp.use.hasTouch);
+      await tap(tab.locator(`[data-chief-chip="${next}"] button[aria-haspopup="menu"]`));
+      const ngroup = page.locator(`#chief-chat-menu-${next} [data-chief-continue]`);
+      await expect(ngroup).toBeVisible();
+      await tap(ngroup.locator('summary'));
+      const nform = ngroup.locator('form[data-chief-continue-form="claude-code"]');
+      await expect(nform).toBeVisible();
+      await nform.locator('select[name="model"]').selectOption('opus');
+      continued.add(next);
+      page.once('dialog', (d) => void d.accept());
+      await tap(nform.getByRole('button', { name: 'Continue' }));
+      await page.waitForURL((u) => {
+        const at = new URL(u.toString()).searchParams.get('session');
+        return !!at && at !== next && at !== sid;
+      });
+      const landed = new URL(page.url()).searchParams.get('session')!;
+      expect(chatModel(chief, landed), 'the page\'s continued chat is stored on the picked model').toBe('opus');
+      await openSessions(tab, vp.use.hasTouch);
+      await expect(tab.locator(`[data-chief-chat-row="${landed}"]`)).toHaveAttribute('aria-current', 'true');
     });
   });
 }
@@ -241,10 +285,11 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   await page.goto(origin + '/agents/' + chief);
   await expect(bar(page, 'page')).toBeVisible();
 
-  // Default first: the specs above leave an EMPTY sonnet chat as the newest
-  // side chat, which "+" reuses on the same model (internal/api openSideChat).
-  // A Default chat is on another model, so it is new, untagged, and makes the
-  // Sonnet pick below a new chat too.
+  // Default first: the specs above leave an EMPTY sonnet chat behind, and "+"
+  // reuses the newest side chat while it is empty and on the same model
+  // (internal/api openSideChat). A Default chat is on another model than any
+  // of theirs, so it is new, untagged, and makes the Sonnet pick below a new
+  // chat too.
   let before = await chipIds();
   const def = await pick('Default');
   expect(before, 'Default opened a NEW chat').not.toContain(def);
@@ -267,10 +312,24 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
 // THE CONTEXT METER'S TAP (internal/ui chiefContextMeter), on a model whose
 // window muster knows: a sonnet chat (200k) whose latest turn sent 150,000
 // tokens reads 75% in the warning level; a tap on it shows "· 150k of 200k" and
-// does NOT open the sessions list (the meter sits in the list's <summary>,
-// whose toggle the tap's click must not reach). The turn's usage row is
-// written by the fixture: no runtime answers turns on this server.
-test('the context meter: a tap shows its detail and leaves the sessions list shut', async ({ page }) => {
+// does NOT open the sessions list (the meter sits in the list's <summary>). The
+// turn's usage row is written by the fixture: no runtime answers turns on this
+// server.
+//
+// ⚠ "THE LIST STAYS SHUT" IS AN INVARIANT GUARD, NOT REGRESSION COVERAGE FOR
+// THE SCRIPT'S preventDefault. A click inside a <button> activates the button,
+// never the <summary> around it (the DOM's activation target), so the list
+// stays shut with or without that preventDefault — measured in headless
+// Chromium: a click on a span inside a button inside a summary left the
+// <details> shut, with and without a preventDefault, while a span directly in
+// the summary opened it. What this check DOES catch is the meter ceasing to
+// be a <button> (a span with a click handler would open the list).
+//
+// Then the open detail SURVIVES A REFRESH of its slot: a turn's event re-draws
+// the meter (the real trigger, sse:chat.turn for this chief, dispatched on the
+// body), with a new reading, and the detail is still shown. Before the script
+// remembered it, every refresh drew the meter shut, so this step fails there.
+test('the context meter: a tap shows its detail, leaves the sessions list shut, and stays open across a refresh', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/agents/' + chief);
   const tab = sessionsTab(page, 'page');
@@ -304,6 +363,19 @@ test('the context meter: a tap shows its detail and leaves the sessions list shu
   await expect(picker(page, 'page'), 'the tap does not open the sessions list').not.toHaveAttribute('open', '');
   await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'false');
   await expect(tab).toBeHidden();
+
+  // A turn ends: the slot is drawn again, with the new reading, and the
+  // detail the operator opened is still open.
+  chatUsage(chief, sid, 160_000, 'sonnet');
+  const redrawn = page.waitForResponse((r) => r.url().includes('/chat-context?session=' + sid));
+  await page.evaluate((name) => {
+    document.body.dispatchEvent(new CustomEvent('sse:chat.turn', { detail: { data: JSON.stringify({ id: name }) } }));
+  }, chief);
+  await redrawn;
+  await expect(meter).toContainText('80%');
+  await expect(detail).toHaveText('· 160k of 200k');
+  await expect(detail).toBeVisible();
+  await expect(meter).toHaveAttribute('aria-expanded', 'true');
 
   // A second tap hides the detail again; the list stays shut.
   await meter.tap();
