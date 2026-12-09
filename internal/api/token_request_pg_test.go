@@ -323,7 +323,7 @@ func TestOnlyATaskDeliveryKeyCanBeRequested(t *testing.T) {
 	r := newTokReqRig(t)
 	for _, scope := range []string{"full", "", "summary", "agent-create", "account-usage", "content-sets", "no-such-scope"} {
 		w := r.file(r.mt, `{"scope":"`+scope+`"}`)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only a task-delivery key can be requested") {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only a task-delivery or an owner-asks key can be requested") {
 			t.Errorf("scope %q: %d %s, want 400", scope, w.Code, w.Body)
 		}
 	}
@@ -335,6 +335,34 @@ func TestOnlyATaskDeliveryKeyCanBeRequested(t *testing.T) {
 		t.Fatalf("%d card(s) filed for refused scopes", cards)
 	}
 	r.mustFile(t)
+}
+
+// TestAnOwnerAsksKeyCanBeRequestedAndItsCardSaysWhatItReaches: owner-asks is
+// the second phone-approvable scope (migration 0225). Its card is ITS OWN
+// words — the title, the why and the fixed first line — never the
+// task-delivery card's, which would tell the owner the key can do something
+// else than it can.
+func TestAnOwnerAsksKeyCanBeRequestedAndItsCardSaysWhatItReaches(t *testing.T) {
+	r := newTokReqRig(t)
+	w := r.file(r.mt, `{"scope":"owner-asks","name":"zavria-account-health"}`)
+	var out filedReq
+	if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Card == 0 {
+		t.Fatalf("file an owner-asks request: %d %s", w.Code, w.Body)
+	}
+	var q string
+	if err := r.pool.QueryRow(authz.System(context.Background()), `SELECT question FROM attention_asks WHERE id = $1`, out.Card).Scan(&q); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Allow a key that asks you?", "asks for a key that can only ask you questions and keep its own pages. Allow?",
+		"It can ask you questions, read back and withdraw its own questions, and create and update its own pages, and nothing else.",
+		"Key name (the machine's words): zavria-account-health"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the owner-asks card lacks %q:\n%s", want, q)
+		}
+	}
+	if strings.Contains(q, "files") || strings.Contains(q, "task delivery") {
+		t.Errorf("the owner-asks card names what a task-delivery key does:\n%s", q)
+	}
 }
 
 // TestOnlyAPersonsMirrorTokenCanRequestAKey: who may ask. The shared hook

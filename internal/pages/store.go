@@ -228,12 +228,12 @@ func (s *PGStore) LinksReusable() bool { return s.seal != nil }
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
 const pageCols = `p.id, p.owner_id, p.title, p.current_version, coalesce(p.agent_id, 0), p.mirror_host, coalesce(p.mirror_session, ''), coalesce(p.mirror_tmux_session, ''), coalesce(p.mirror_window, ''), p.creator_label, coalesce(p.created_by_user, 0),
-	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at`
+	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at, coalesce(p.api_token_id, 0)`
 
 func scanPage(row pgx.Row, extra ...any) (Page, error) {
 	var p Page
 	dest := append([]any{&p.ID, &p.OwnerID, &p.Title, &p.CurrentVersion, &p.Creator.AgentID, &p.Creator.MirrorHost, &p.Creator.MirrorSession, &p.Creator.MirrorTmuxSession, &p.Creator.MirrorWindow, &p.Creator.Label,
-		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt}, extra...)
+		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt, &p.Creator.APITokenID}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Page{}, ErrNotFound
@@ -246,6 +246,9 @@ func scanPage(row pgx.Row, extra ...any) (Page, error) {
 func creatorClause(c Creator, n int) (string, []any) {
 	if c.AgentID > 0 {
 		return fmt.Sprintf(" AND p.agent_id = $%d", n), []any{c.AgentID}
+	}
+	if c.APITokenID > 0 {
+		return fmt.Sprintf(" AND p.api_token_id = $%d", n), []any{c.APITokenID}
 	}
 	return fmt.Sprintf(" AND p.agent_id IS NULL AND p.mirror_host = $%d", n), []any{c.MirrorHost}
 }
@@ -349,8 +352,12 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 		if c.AgentID <= 0 && c.MirrorTmuxSession != "" && c.MirrorWindow != "" {
 			tmuxSess, win = truncate(c.MirrorTmuxSession, 200), truncate(c.MirrorWindow, 200)
 		}
-		row := tx.QueryRow(ctx, `INSERT INTO pages AS p (title, agent_id, mirror_host, mirror_session, mirror_tmux_session, mirror_window, creator_label, created_by_user, rolling_versions)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+pageCols, title, agent, c.MirrorHost, sess, tmuxSess, win, truncate(c.Label, 200), byUser, c.RollingVersions)
+		var apiToken any
+		if c.APITokenID > 0 {
+			apiToken = c.APITokenID
+		}
+		row := tx.QueryRow(ctx, `INSERT INTO pages AS p (title, agent_id, mirror_host, mirror_session, mirror_tmux_session, mirror_window, creator_label, created_by_user, rolling_versions, api_token_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+pageCols, title, agent, c.MirrorHost, sess, tmuxSess, win, truncate(c.Label, 200), byUser, c.RollingVersions, apiToken)
 		var err error
 		if p, err = scanPage(row); err != nil {
 			return err

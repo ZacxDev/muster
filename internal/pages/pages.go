@@ -243,10 +243,24 @@ type Creator struct {
 	// publish over the API makes a page rolling later (AddVersionAsOwner).
 	// Every other page keeps the cap.
 	RollingVersions bool
+	// APITokenID is the owner-asks key that made the page (migration 0225:
+	// pages.api_token_id), the third kind of creator beside an agent and a
+	// mirrored host. As a scope (creatorClause) it reaches only that key's
+	// pages. Set ONLY by internal/api token_asks.go, from the authenticated
+	// key.
+	APITokenID int64
 }
 
 // Valid reports whether c names exactly one creator.
-func (c Creator) Valid() bool { return (c.AgentID > 0) != (c.MirrorHost != "") }
+func (c Creator) Valid() bool {
+	n := 0
+	for _, set := range []bool{c.AgentID > 0, c.MirrorHost != "", c.APITokenID > 0} {
+		if set {
+			n++
+		}
+	}
+	return n == 1
+}
 
 // SessionRef names ONE session whose pages are listed (Store.SessionPages): a
 // dispatched agent (AgentID), or a mirrored WINDOW on its host — MirrorHost,

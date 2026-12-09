@@ -120,6 +120,7 @@ GET /api/sessions/{id}/tasks
 GET /api/tags
 GET /api/tasks
 GET /api/tasks/{id}
+GET /api/token-asks/{id}
 GET /api/tokens
 GET /api/whoami
 GET /apple-touch-icon-precomposed.png
@@ -378,6 +379,10 @@ POST /api/routes/{id}/reply
 POST /api/tasks
 POST /api/tasks/{id}/attachments
 POST /api/tasks/{id}/comments
+POST /api/token-asks
+POST /api/token-asks/{id}/cancel
+POST /api/token-pages
+POST /api/token-pages/{id}/versions
 POST /attention/asks/{id}/answer
 POST /attention/asks/{id}/cancel
 POST /attention/asks/{id}/job

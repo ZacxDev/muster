@@ -1159,6 +1159,8 @@ func (s *Server) registerAll(mux Mux) {
 	// Shareable pages (pages.go): the share links a viewer opens, and the
 	// owner's Pages screen.
 	s.registerPageRoutes(mux)
+	// An owner-asks key's asks and pages (token_asks.go).
+	s.registerTokenAskRoutes(mux)
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page, and the page a link's holder opens.
 	s.registerSessionShareRoutes(mux)

@@ -310,6 +310,8 @@ var wantForeignKeys = []string{
 	// owner's; each child names its page (and a response its link) by the
 	// composite key, so it cannot name another owner's.
 	"pages|pages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0225: the owner-asks key that made the page (same rule).
+	"pages|pages_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
 	"page_versions|page_versions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"page_versions|page_versions_page_fkey|FOREIGN KEY (page_id, owner_id) REFERENCES pages(id, owner_id) ON DELETE CASCADE",
 	"page_links|page_links_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
@@ -413,6 +415,9 @@ var wantForeignKeys = []string{
 	"attention_asks|attention_asks_origin_agent_id_fkey|FOREIGN KEY (origin_agent_id) REFERENCES agents(id) ON DELETE SET NULL",
 	"attention_asks|attention_asks_origin_session_id_fkey|FOREIGN KEY (origin_session_id) REFERENCES chat_sessions(id) ON DELETE SET NULL",
 	"attention_asks|attention_asks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0225: the owner-asks key that raised the ask (set only from the
+	// authenticated key, so always the ask owner's own key).
+	"attention_asks|attention_asks_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
 	"pins|pins_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
 	"pins|pins_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"uploads|uploads_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

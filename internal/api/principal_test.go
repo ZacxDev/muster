@@ -41,8 +41,12 @@ const (
 	pPassword     = "principal-test-operator-password"
 	// pAPIToken is shaped like a minted personal token (apitokens.ShapeOK) so
 	// it reaches the store; principalAPITokens resolves it to user 1.
-	pAPIToken   = "mst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	pAgentToken = "principal-test-agent-own-token-0123456789"
+	pAPIToken = "mst_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	// pOwnerAsksToken is the walk's owner-asks key: the token-tier routes
+	// only that scope reaches (ownerAsksRoutes) are walked with it, since a
+	// full key is refused them by design (explicitScopeRoutes).
+	pOwnerAsksToken = "mst_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	pAgentToken     = "principal-test-agent-own-token-0123456789"
 	// pRunnerToken is shaped like a minted flow runner token
 	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
 	pRunnerToken = "mfr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -744,6 +748,13 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/pages/{id}/versions",
 		// A file added to the owner's task (task_attach.go): the same door.
 		"POST /api/tasks/{id}/attachments",
+		// An owner-asks key's asks and pages (token_asks.go): the same door,
+		// and ONLY that scope (explicitScopeRoutes).
+		"POST /api/token-asks",
+		"GET /api/token-asks/{id}",
+		"POST /api/token-asks/{id}/cancel",
+		"POST /api/token-pages",
+		"POST /api/token-pages/{id}/versions",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
@@ -1045,6 +1056,9 @@ func (principalAPITokens) Authenticate(_ context.Context, tok string) (apitokens
 	if tok == pAPIToken {
 		return apitokens.Token{ID: 3, UserID: authz.OperatorUserID, Name: "principal-test", Scope: apitokens.ScopeFull}, nil
 	}
+	if tok == pOwnerAsksToken {
+		return apitokens.Token{ID: 4, UserID: authz.OperatorUserID, Name: "principal-test-asks", Scope: apitokens.ScopeOwnerAsks}, nil
+	}
 	return apitokens.Token{}, apitokens.ErrBadToken
 }
 
@@ -1142,7 +1156,11 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 	case authz.ViaAgent, authz.ViaConnect, authz.ViaRelay:
 		req.Header.Set("X-Muster-Token", pAgentToken)
 	case authz.ViaToken:
-		req.Header.Set("Authorization", "Bearer "+pAPIToken)
+		tok := pAPIToken
+		if strings.HasPrefix(req.URL.Path, "/api/token-asks") || strings.HasPrefix(req.URL.Path, "/api/token-pages") {
+			tok = pOwnerAsksToken
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
 	case authz.ViaRunner:
 		req.Header.Set("Authorization", "Bearer "+pRunnerToken)
 	case authz.ViaPlugin:

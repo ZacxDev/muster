@@ -132,12 +132,17 @@ func newTokenRequestCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "request",
 		Short: "POST " + tokenRequestsRoute + " — ask for a narrow key that your owner approves on their phone",
-		Long: `Ask muster for a personal access key of a narrow scope (today only
-task-delivery: add files and comments to your own tasks and set their status),
-with THIS MACHINE's mirror token. Nothing is minted yet: your owner gets a
-confirmation card on their paired phone ("<machine> asks for a key that can only
-add files, comments and status to your tasks. Allow?") and confirms it with the
-phone's step-up key, or with a passkey on the card in muster.
+		Long: `Ask muster for a personal access key of a narrow scope, with THIS
+MACHINE's mirror token. Two scopes can be requested:
+
+  task-delivery  add files and comments to your own tasks and set their status
+  owner-asks     ask you questions (and read back and withdraw its own), and
+                 create and update its own pages: what a scheduled job that
+                 alerts you holds
+
+Nothing is minted yet: your owner gets a confirmation card on their paired
+phone ("<machine> asks for a key that can only …. Allow?") and confirms it with
+the phone's step-up key, or with a passkey on the card in muster.
 
 The credential is the configured token when it is a mirror token (` + mirrorTokenPrefix + `…),
 otherwise muster-mirror's own token from --mirror-env, sent only to that file's
@@ -154,7 +159,7 @@ secret. A refused or expired request exits 5.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(scope) == "" {
-				return failf(exitUsage, "--scope is required (task-delivery)")
+				return failf(exitUsage, "--scope is required (task-delivery or owner-asks)")
 			}
 			c, err := a.mirrorCredential(mirrorEnv)
 			if err != nil {
@@ -185,7 +190,7 @@ secret. A refused or expired request exits 5.`,
 			return a.collectToken(cmd.Context(), cl, int64(idf), secret, true, saveEnv)
 		},
 	}
-	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery (the only one that can be requested)")
+	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery or owner-asks (the only ones that can be requested)")
 	cmd.Flags().StringVar(&name, "name", "", "the key's name on the access keys page (default: task delivery on <machine>)")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the owner's answer, then collect the key")
 	cmd.Flags().StringVar(&saveEnv, "save-env", "", "write MUSTER_TOKEN=<key> to this file (mode 0600) instead of printing the key")

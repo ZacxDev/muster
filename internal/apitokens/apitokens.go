@@ -83,6 +83,14 @@ const (
 	// (migration 0217): what a session delivering an officer's task's files
 	// holds instead of a full token. A full token reaches them too.
 	ScopeTaskDelivery = "task-delivery"
+	// ScopeOwnerAsks reaches the owner-asks routes and nothing else
+	// (migration 0225, internal/api token_asks.go): raising an ask to its
+	// owner, reading back and cancelling the asks IT raised, and creating and
+	// updating the pages IT created. What a scheduled job that alerts a person
+	// holds instead of a full token. A full token does NOT reach those routes
+	// (explicitScopeRoutes): an ask and a page belong to the key that made
+	// them.
+	ScopeOwnerAsks = "owner-asks"
 )
 
 // PhoneApprovable reports whether a key of scope may be minted by a machine's
@@ -90,12 +98,12 @@ const (
 // rather than in the browser. 🔴 THE ONE ALLOWLIST: the request route refuses
 // any other scope before it files a card, and CreateApproved refuses it again
 // before it inserts, both through this function. Today it is task-delivery
-// alone; a full-access key is never minted this way, and neither is any scope
-// not named here (an allowlist: a scope added later is refused until someone
-// writes it in). The database's api_tokens_approved_scope CHECK (0219) is the
-// wall behind it.
+// and owner-asks; a full-access key is never minted this way, and neither is
+// any scope not named here (an allowlist: a scope added later is refused
+// until someone writes it in). The database's api_tokens_approved_scope CHECK
+// (0219, widened by 0225) is the wall behind it.
 func PhoneApprovable(scope string) bool {
-	return scope == ScopeTaskDelivery
+	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks
 }
 
 // MaxNameLen bounds a token's label, in characters.
@@ -120,7 +128,7 @@ var (
 	// with the System principal, which is nobody's).
 	ErrNoUser = errors.New("apitokens: no user principal on this context")
 	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate,
-	// ScopeAccountUsage, ScopeContentSets or ScopeTaskDelivery.
+	// ScopeAccountUsage, ScopeContentSets, ScopeTaskDelivery or ScopeOwnerAsks.
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
@@ -327,6 +335,8 @@ func CleanScope(scope string) (string, error) {
 		return ScopeContentSets, nil
 	case ScopeTaskDelivery:
 		return ScopeTaskDelivery, nil
+	case ScopeOwnerAsks:
+		return ScopeOwnerAsks, nil
 	}
 	return "", ErrBadScope
 }
