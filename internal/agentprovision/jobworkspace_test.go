@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agentprovision/worktreetest"
 	"github.com/ZacxDev/muster/internal/agents"
@@ -82,6 +83,8 @@ func (d *localExecDriver) exec(ctx context.Context, container string, cmd []stri
 			a = strings.Replace(a, gitRunsNoRepoCommands, "", 1)
 		}
 		a = strings.Replace(a, agentspec.ClaudeCodeWorkspacePath, d.root, 1)
+		// The CLI's config directory: beside the workspace here.
+		a = strings.Replace(a, agentspec.ClaudeCodeConfigPath, filepath.Join(d.root, ".claude-config"), 1)
 		// The deploy-key holder's shared directory: beside the workspace here.
 		args[i] = strings.Replace(a, agentspec.MirrorDir, filepath.Join(d.root, ".mirror"), 1)
 	}
@@ -94,6 +97,9 @@ func (d *localExecDriver) exec(ctx context.Context, container string, cmd []stri
 		}
 	}
 	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	// A cancelled exec ends with its shell, as a real exec stream does, even
+	// when a child the shell started still holds its output.
+	c.WaitDelay = time.Second
 	c.Env = append(os.Environ(), d.env...)
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, stderr
 	return c.Run()

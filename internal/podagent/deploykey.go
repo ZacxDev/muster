@@ -84,6 +84,9 @@ const (
 	MirrorCloneMessage = "the worker pool's deploy-key holder could not clone the repository with the key (a key GitHub refuses, a repository it does not open, or no network); nothing was run"
 	// MirrorNoDefaultBranchMessage: the mirror has no default branch to probe with.
 	MirrorNoDefaultBranchMessage = "the deploy-key holder's mirror of the repository has no default branch to probe the key's write access with; nothing was run"
+	// MirrorDefaultBranchFetchNote: the mirror's default branch could not be
+	// refreshed; the job proceeds.
+	MirrorDefaultBranchFetchNote = "muster: the deploy-key holder could not refresh its mirror's default branch; the job proceeds"
 	// DeployKeyWritableMessage: the key could open GitHub's receive-pack.
 	DeployKeyWritableMessage = "the worker pool's deploy key has WRITE access (a dry-run push to the repository was accepted), so it was not used: add it to the repository as a deploy key WITHOUT write access; nothing was run"
 	// PullFetchMessage: the pull request's head could not be fetched.
@@ -114,7 +117,14 @@ const ReadOnlyProbeRef = "refs/heads/muster-read-only-probe"
 //     a non-fast-forward BEFORE write access is asked, and a writable key read as
 //     read-only. A probe that fails for any other reason (the network) is not a
 //     refusal: the fetch then fails on its own.
-//  3. Fetch refs/pull/$4/head into the mirror at the same name (exit 8), and
+//  3. Refresh the mirror's default branch (the branch its HEAD names) from
+//     the repository's HEAD. Without it the mirror's default branch stays
+//     where the clone left it for the pod's whole life, so the job script's
+//     kept default-branch tip, fetched from the mirror, goes stale with it,
+//     and every pull request's fetch from the mirror downloads the default
+//     branch's history since then again. Its failing is not the job's
+//     (MirrorDefaultBranchFetchNote): the pull request's fetch decides.
+//  4. Fetch refs/pull/$4/head into the mirror at the same name (exit 8), and
 //     $5 by id (exit 12), for the job's worktree script to fetch from the
 //     mirror with no credential.
 //
@@ -160,6 +170,8 @@ if git push --dry-run --quiet --no-verify "$url" "+$head:` + ReadOnlyProbeRef + 
 	echo "` + DeployKeyWritableMessage + `" >&2
 	exit 11
 fi
+hb=$(git symbolic-ref -q HEAD) && git fetch --quiet --no-tags "$url" "+HEAD:$hb" ||
+	echo "` + MirrorDefaultBranchFetchNote + `" >&2
 git fetch --quiet --no-tags "$url" "+refs/pull/$pr/head:refs/pull/$pr/head" ||
 	{ echo "` + PullFetchMessage + `" >&2; exit 8; }
 if [ -n "$base" ]; then
