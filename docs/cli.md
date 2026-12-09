@@ -87,7 +87,9 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   `--wait` the command prints the request (`id`, and the `secret` that collects
   it) and exits **13**. `token collect <id>` collects it later, the secret on
   **stdin** (never an argument).
-- **With `--wait`** it polls (every 3 seconds, up to about 20 minutes), then
+- 🔴 **The card is open for 10 minutes.** Your owner must confirm it within 10
+  minutes of the request, or it expires (exit 5) and the machine asks again.
+- **With `--wait`** it polls (every 3 seconds) until then, then
   collects the key **once** and prints it on stdout as JSON (`{"token": …}`),
   never on stderr. With `--save-env PATH` it writes `MUSTER_TOKEN=<key>` to
   `PATH` (mode 0600; an existing file is narrowed to 0600 first) and prints only
