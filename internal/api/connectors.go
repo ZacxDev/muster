@@ -523,7 +523,14 @@ func (s *Server) AgentRequestConnectorTTL(ctx context.Context, a agents.Agent, n
 			return v, false, err
 		}
 	}
-	g, created, err := s.ext.Connectors.RequestGrantTTL(ctx, a.ID, name, strings.TrimSpace(reason), ttl)
+	var g connectors.Grant
+	var created bool
+	var err error
+	if ttl == 0 {
+		g, created, err = s.ext.Connectors.RequestGrant(ctx, a.ID, name, strings.TrimSpace(reason))
+	} else {
+		g, created, err = s.ext.Connectors.RequestGrantTTL(ctx, a.ID, name, strings.TrimSpace(reason), ttl)
+	}
 	if err != nil {
 		return AgentConnectorView{}, false, err
 	}
@@ -616,8 +623,6 @@ func (s *Server) reconcileGrant(ctx context.Context, a agents.Agent, g connector
 	// An expiry prompts nobody: the agent renews it by asking again.
 	if g.Status == connectors.StatusPending {
 		s.onConnectorRequested(ctx, g)
-	} else {
-		s.broadcast(ctx, EventConnectorChanged, strconv.FormatInt(g.ID, 10))
 	}
 	return g, nil
 }
@@ -1331,7 +1336,15 @@ func (s *Server) decideConnectorGrantTTL(ctx context.Context, id int64, approve 
 		// another service re-opens the approval.
 		repo = connectors.GrantScope(ctx, s.ext.Connectors, g.Connector, repo)
 	}
-	g, err := s.ext.Connectors.DecideGrantTTL(ctx, id, approve, "operator", src, repo, via, ttl)
+	var g connectors.Grant
+	var err error
+	if ttl == 0 {
+		// The store applies the request's own time to live, if any
+		// (DecideGrantFrom is DecideGrantTTL with none of the approver's).
+		g, err = s.ext.Connectors.DecideGrantFrom(ctx, id, approve, "operator", src, repo, via)
+	} else {
+		g, err = s.ext.Connectors.DecideGrantTTL(ctx, id, approve, "operator", src, repo, via, ttl)
+	}
 	if err != nil {
 		return g, sharedApproval{}, err
 	}

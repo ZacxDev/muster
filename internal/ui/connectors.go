@@ -356,10 +356,19 @@ func connectorRequestCard(r ConnectorRequestView) g.Node {
 // ApproveTTLChoices are the request card's expiry options, in seconds; the
 // first option (no value) is "as the agent asked", or no expiry when it asked
 // for none. Each lies within connectors.MinGrantTTL .. MaxGrantTTL.
-var ApproveTTLChoices = []struct {
-	Label   string
-	Seconds int64
-}{{"1 hour", 3600}, {"8 hours", 8 * 3600}, {"1 day", 86400}, {"7 days", 7 * 86400}, {"30 days", 30 * 86400}}
+var ApproveTTLChoices = []int64{3600, 8 * 3600, 86400, 7 * 86400, 30 * 86400}
+
+// ttlChoiceWords is an expiry choice in words: whole days as days, else hours.
+func ttlChoiceWords(secs int64) string {
+	n, unit := secs/3600, "hour"
+	if secs%86400 == 0 {
+		n, unit = secs/86400, "day"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return strconv.FormatInt(n, 10) + " " + unit
+}
 
 // approveTTLSelect is the request card's expiry choice (the api package reads
 // it as the form field "ttl"). An approval with an expiry is never shared.
@@ -369,8 +378,8 @@ func approveTTLSelect(r ConnectorRequestView) g.Node {
 		def = "Expires after " + r.RequestedTTL.String() + " (as asked)"
 	}
 	opts := []g.Node{Option(Value(""), g.Text(def))}
-	for _, c := range ApproveTTLChoices {
-		opts = append(opts, Option(Value(strconv.FormatInt(c.Seconds, 10)), g.Text("Expires after "+c.Label+" (not shared)")))
+	for _, secs := range ApproveTTLChoices {
+		opts = append(opts, Option(Value(strconv.FormatInt(secs, 10)), g.Text("Expires after "+ttlChoiceWords(secs)+" (not shared)")))
 	}
 	return Select(Name("ttl"), g.Attr("aria-label", "Expiry"), g.Attr("data-approve-ttl", strconv.FormatInt(r.ID, 10)),
 		Class("rounded-lg border-0 bg-bg px-2.5 py-2 text-sm text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus"),
@@ -649,6 +658,18 @@ func grantStatusText(gv ConnectorGrantView) string {
 	return gv.Status
 }
 
+// grantUntil is a grant row's "until <time> UTC", or nothing for a grant with
+// no expiry or one already past it. (A function, not g.If: g.If evaluates its
+// node even when the condition is false, and ExpiresAt may be nil.)
+func grantUntil(gv ConnectorGrantView) g.Node {
+	if gv.ExpiresAt == nil || gv.Expired {
+		return nil
+	}
+	at := gv.ExpiresAt.UTC()
+	return Span(Class("text-xs text-muted"), g.Attr("data-grant-expires", at.Format(time.RFC3339)),
+		g.Text("until "+CardTimeTitle(at)+" UTC"))
+}
+
 func connectorGrantRow(gv ConnectorGrantView) g.Node {
 	ids := strconv.FormatInt(gv.ID, 10)
 	return Div(
@@ -656,8 +677,7 @@ func connectorGrantRow(gv ConnectorGrantView) g.Node {
 		g.Attr("data-grant", gv.AgentName),
 		Span(Class("min-w-0 break-all text-xs font-semibold text-fg"), g.Text(gv.AgentName)),
 		Span(Class("text-xs text-muted"), g.Attr("data-grant-status", grantStatusText(gv)), g.Text(grantStatusText(gv))),
-		g.If(gv.ExpiresAt != nil && !gv.Expired, Span(Class("text-xs text-muted"), g.Attr("data-grant-expires", gv.ExpiresAt.UTC().Format(time.RFC3339)),
-			g.Text("until "+CardTimeTitle(gv.ExpiresAt.UTC())+" UTC"))),
+		grantUntil(gv),
 		g.If(gv.DecidedFrom != "", Span(Class("min-w-0 break-all text-xs text-muted"), g.Attr("data-grant-via", gv.DecidedFrom),
 			g.Attr("title", "Approved from one of your mirrored Claude Code sessions over MCP: the host is proven by its mirror token, the session is the one it named"),
 			g.Text("via MCP from "+gv.DecidedFrom))),
