@@ -174,7 +174,7 @@ func (s *Server) proposalAnswerRefusal(ctx context.Context, id int64, answer str
 		return errReleaseRefused(proposalAnswerOnTheCard)
 	case p.Via != authz.ViaSession || !s.proposalAnswerer(ctx, a.Owner, p.UserID):
 		return errReleaseRefused(proposalAnswerNotOwners)
-	case p.UserID != a.Owner && !stepup.Fresh(ctx, s.stepUpNow()):
+	case p.UserID != a.Owner && !stepup.Admit(ctx, s.stepUpNow()):
 		// A team member's approval needs a fresh sign-in, as a member's typed
 		// line does (typerSpeaksForOwner). The route is made on this same
 		// request (routeApprovedProposal), so the check stands for it.
