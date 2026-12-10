@@ -152,7 +152,7 @@ func TestAShutdownLeavesAJobAnotherProcessStarted(t *testing.T) {
 	j := leftQueued(f, "taken-elsewhere")
 	f.s.ownJobs.add(j.ID, authz.WithPrincipal(context.Background(),
 		authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaService}))
-	if ok, err := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok || err != nil {
+	if _, ok, err := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok || err != nil {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
 	if n := f.s.FailOwnJobs(time.Second); n != 0 {
@@ -261,14 +261,15 @@ func TestAPreStartFailureLeavesTheWinnersRunningJob(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	// The loser's snapshot: queued, on an agent its read cannot load.
 	stale := f.store.putQueued(jobs.Job{AgentID: 99, Agent: "vanishing-wren", Prompt: "p", TimeoutSeconds: 60})
-	if ok, err := f.store.Start(context.Background(), stale.ID, "alpha", 0); !ok || err != nil {
+	winnerHeld, ok, err := f.store.Start(context.Background(), stale.ID, "alpha", 0)
+	if !ok || err != nil {
 		t.Fatalf("the winner's start = %v, %v", ok, err)
 	}
 	f.s.runJob(serviceCtx(), stale)
 	if got := f.store.row(stale.ID); got.Status != jobs.StatusRunning {
 		t.Fatalf("after the loser's failure the winner's job = %s/%s %q, want running", got.Status, got.Reason, got.Error)
 	}
-	if ok, err := f.store.Finish(context.Background(), stale.ID, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "the winner's review"}); !ok || err != nil {
+	if ok, err := f.store.Finish(context.Background(), stale.ID, winnerHeld, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "the winner's review"}); !ok || err != nil {
 		t.Fatalf("the winner's finish = %v, %v; want it recorded", ok, err)
 	}
 	if got := f.store.row(stale.ID); got.Status != jobs.StatusSucceeded || got.Result != "the winner's review" {
@@ -283,10 +284,11 @@ func TestAJobAnotherServerRanLeavesThisProcessesHands(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	j := leftQueued(f, "ran-elsewhere")
 	f.s.ownJobs.add(j.ID, serviceCtx())
-	if ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
+	startedAt, ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0)
+	if !ok {
 		t.Fatal("start")
 	}
-	if ok, _ := f.store.Finish(context.Background(), j.ID, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "r"}); !ok {
+	if ok, _ := f.store.Finish(context.Background(), j.ID, startedAt, jobs.Outcome{Status: jobs.StatusSucceeded, Result: "r"}); !ok {
 		t.Fatal("finish")
 	}
 	f.s.reapJobsOnce(context.Background())
@@ -306,7 +308,7 @@ func TestAShutdownLeavesAJobAnotherServerRequeued(t *testing.T) {
 	f := newJobFixture(t, testServiceToken)
 	j := leftQueued(f, "requeued-elsewhere")
 	f.s.ownJobs.add(j.ID, serviceCtx())
-	if ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
+	if _, ok, _ := f.store.Start(context.Background(), j.ID, "alpha", 0); !ok {
 		t.Fatal("start")
 	}
 	f.store.mu.Lock()

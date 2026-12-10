@@ -38,23 +38,29 @@ func (m *shutdownJobStore) Create(_ context.Context, n jobs.NewJob) (jobs.Job, b
 	return j, true, nil
 }
 
-func (m *shutdownJobStore) Start(_ context.Context, id int64, acct string, sess int64) (bool, error) {
+func (m *shutdownJobStore) Start(_ context.Context, id int64, acct string, sess int64) (time.Time, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j := m.rows[id]
 	if j.Status != jobs.StatusQueued {
-		return false, nil
+		return time.Time{}, false, nil
 	}
 	j.Status, j.StartedAt = jobs.StatusRunning, time.Now()
 	m.rows[id] = j
-	return true, nil
+	return j.StartedAt, true, nil
 }
 
-func (m *shutdownJobStore) Finish(_ context.Context, id int64, o jobs.Outcome) (bool, error) {
+// Finish is the PG store's fenced Finish: only a job last started by the Start
+// that returned startedAt.
+func (m *shutdownJobStore) Finish(_ context.Context, id int64, startedAt time.Time, o jobs.Outcome) (bool, error) {
+	return m.finish(id, func(j jobs.Job) bool { return j.StartedAt.Equal(startedAt) }, o)
+}
+
+func (m *shutdownJobStore) finish(id int64, holds func(jobs.Job) bool, o jobs.Outcome) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	j, ok := m.rows[id]
-	if !ok || j.Terminal() {
+	if !ok || j.Terminal() || !holds(j) {
 		return false, nil
 	}
 	j.Status, j.Reason, j.Error = o.Status, o.Reason, o.Error
@@ -102,14 +108,14 @@ func (m *shutdownJobStore) Heads(_ context.Context, agentID int64, _ time.Time) 
 	return out, nil
 }
 
-func (m *shutdownJobStore) FinishQueued(ctx context.Context, id int64, o jobs.Outcome) (bool, error) {
+func (m *shutdownJobStore) FinishQueued(_ context.Context, id int64, o jobs.Outcome) (bool, error) {
 	m.mu.Lock()
 	queued := m.rows[id].Status == jobs.StatusQueued && m.rows[id].StartedAt.IsZero()
 	m.mu.Unlock()
 	if !queued {
 		return false, nil
 	}
-	return m.Finish(ctx, id, o)
+	return m.finish(id, func(jobs.Job) bool { return true }, o)
 }
 
 func (m *shutdownJobStore) row(id int64) jobs.Job {

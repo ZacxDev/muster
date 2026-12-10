@@ -141,7 +141,8 @@ func checkCreated(op string, n NewJob, j Job, created bool) error {
 }
 
 // checkOneRow is every conditional UPDATE's postcondition: it names one job by
-// its primary key, so it changes that job or nothing.
+// its primary key, so it changes that job or nothing. (Start reads its one row
+// back with RETURNING instead, so it has no count to check.)
 func checkOneRow(op string, id, affected int64) (bool, error) {
 	if affected < 0 || affected > 1 {
 		return false, post(op, "one_row", "job %d: %d rows changed", id, affected)
