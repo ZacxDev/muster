@@ -219,6 +219,10 @@ type AgentDetailView struct {
 	// names no stored ask draws from the transcript alone (a server with no
 	// attention store).
 	OwnerCards map[string]OwnerCardState
+	// AskCards is each attention_ask call's ask, as its inline card (ask_card.go),
+	// by the call's tool id (internal/api askCardsForChat): drawn under the
+	// call, where it was asked. A call with none draws its plain row alone.
+	AskCards map[string]AskCard
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
 	// order given (sorted by Before). An officer chat's ask cards and the work
@@ -1820,6 +1824,13 @@ func chatLogInner(v AgentDetailView) g.Node {
 			// cannot see has none.
 			if pc, ok := v.PageCards[m.ToolID]; ok && result != nil && result.ToolOK {
 				items = append(items, logItem{node: PageCard(pc, PageCardID(m.ToolID))})
+			}
+			// An attention_ask call is followed by its ask's inline card
+			// (ask_card.go) — where it was asked, as the SERVER read the ask
+			// (AskCards), never as the result tells it — ending the run of rows
+			// like any card.
+			if c, ok := v.AskCards[m.ToolID]; ok && result != nil {
+				items = append(items, logItem{node: g.Raw(AskCardRow(c, AskCardRowID(c.ID)))})
 			}
 		case "tool_result":
 			if paired[i] {

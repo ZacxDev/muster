@@ -753,6 +753,12 @@ type MirrorTranscript struct {
 	// text's). Only then is a routed prompt drawn as its "From …" card
 	// (routed_card.go); nil draws every prompt as the person's bubble.
 	RoutedPasteOnRecord func(routeID, text string, at time.Time) bool
+	// AskCard is the inline card (ask_card.go) of ask id, which an
+	// attention_ask call of THIS window's session names in its result, as the
+	// viewer may see it — ok false for none (another session's ask, one the
+	// viewer may not read) — read by the server (internal/api mirrorAskCards).
+	// nil draws none: the call is its plain row alone.
+	AskCard func(id int64) (AskCard, bool)
 	// routedSeen is the routes this transcript has drawn a card for: only the
 	// FIRST prompt matching a route is its card — the same block typed again
 	// later (a replay) is the person's bubble. Cleared by Reset.
@@ -1314,10 +1320,37 @@ func (t *MirrorTranscript) Ops(events []cctranscript.Event) []MirrorOp {
 					cid := PageCardID(ev.ToolID)
 					ops = append(ops, MirrorOp{Op: "replace", ID: cid, HTML: render(PageCardPlaceholder(ref, cid))})
 				}
+				// An attention_ask call is followed by its ask's inline card
+				// (ask_card.go), drawn WHOLE in this op — never a placeholder
+				// filled later, so nothing moves when it appears — and redrawn
+				// in place by its row's id if the result comes again.
+				if op, ok := t.askCardOp(call, ev.Output); ok {
+					t.endRun()
+					ops = append(ops, op)
+				}
 			}
 		}
 	}
 	return ops
+}
+
+// askCardOp is the op that draws the inline card of the ask an attention_ask
+// call's result names; ok false for any other call, a result naming none, or
+// an ask the server draws no card for.
+func (t *MirrorTranscript) askCardOp(call ChatLine, output string) (MirrorOp, bool) {
+	if t.AskCard == nil || !MusterToolIs(call.ToolName, AttentionAskTool) {
+		return MirrorOp{}, false
+	}
+	id, ok := ReadAskToolResult(output)
+	if !ok {
+		return MirrorOp{}, false
+	}
+	c, ok := t.AskCard(id)
+	if !ok || c.ID != id {
+		return MirrorOp{}, false
+	}
+	rid := AskCardRowID(id)
+	return MirrorOp{Op: "replace", ID: rid, HTML: AskCardRow(c, rid)}, true
 }
 
 // track records toolID as drawn (bounded with every other call).

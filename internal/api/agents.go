@@ -199,6 +199,8 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	// One dispatched agent's card in the chief's chat (chat_log_live.go): the
 	// card's own refresh, and the live stream's.
 	mux.HandleFunc("GET /ui/dispatch-card", s.requireSession(s.handleDispatchCard))
+	// The inline ask cards' live read (ask_cards.go).
+	mux.HandleFunc("GET "+ui.AskCardsPath, s.requireSession(s.handleAskCards))
 	mux.HandleFunc("GET /agents/{name}/logs/stream", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentLogsStream)))
 	mux.HandleFunc("GET /agents/{name}/ws", s.requireSession(s.requireGatewayProvisioner(s.handleAgentWS)))
 	// The claude-code agent's live terminal (terminal.go): the page, and the

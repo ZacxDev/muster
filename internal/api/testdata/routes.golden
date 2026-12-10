@@ -237,6 +237,7 @@ GET /ui/agents/{name}/session-asks
 GET /ui/agents/{name}/session-pages
 GET /ui/agents/{name}/task
 GET /ui/apps/{id}/alive
+GET /ui/ask-cards
 GET /ui/chief/fleet
 GET /ui/chief/fleet/session
 GET /ui/chief/panel

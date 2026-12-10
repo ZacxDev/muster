@@ -745,7 +745,7 @@ type RouterNotification struct {
 	pushKind push.Kind
 	// inlineAsk is the ask this notification is about when it may draw
 	// option buttons (an attention ask, not a confirmation): goNotify asks
-	// askAnswersInline — the chief chat's ask cards' own rule — for EACH
+	// askAnswersByTap — the chat ask cards' own rule, for one tap — for EACH
 	// recipient, so a team's ask or one not plain draws Open alone.
 	inlineAsk *attention.Ask
 	// outcome, when set, is told what became of this notification for each

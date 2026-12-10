@@ -388,7 +388,7 @@ type attentionItem struct {
 	// nudge's is found through its decision (nudgeSessionPath).
 	systemAsk bool
 	// ask is the ask this item was made from (askItem), nil for any other
-	// item: its notification asks askAnswersInline of it (push_kinds.go).
+	// item: its notification asks askAnswersByTap of it (push_kinds.go).
 	ask *attention.Ask
 	// officerAsk: an ask muster raised for a builtin officer
 	// (officerSystemAsk): its push opens officerDecisionCard's card.
