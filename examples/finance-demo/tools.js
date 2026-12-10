@@ -3,7 +3,8 @@
 // No DOM: app.js declares each one to <muster-chat> with defineTool, and
 // tools.test.mjs tests them. A document here is
 //   {id, name, kind, pages: [text, ...], fields: {vendor, date, total, currency}}
-// where fields.total is a string with two decimals ("412.50") or ''.
+// where fields.total is a string with two decimals ("412.50") or ''. An
+// image has no pages; its fields, if any, were read by AI (image.js).
 
 export const SNIPPET_MAX = 300;          // characters in a search snippet
 export const SEARCH_HITS_MAX = 8;        // hits search_documents returns
@@ -76,10 +77,12 @@ export function searchDocuments(docs, { query, document } = {}) {
 }
 
 // getPage returns one page's text (pages count from 1), cut to
-// PAGE_BYTES_MAX bytes with a note when it is longer.
+// PAGE_BYTES_MAX bytes with a note when it is longer. An image has no pages:
+// asking for one says so.
 export function getPage(docs, { document_id, page } = {}) {
   const d = findDoc(docs, document_id);
   if (!d) throw new Error(`no document ${JSON.stringify(document_id)}`);
+  if (!d.pages.length) throw new Error(`${d.name} has no text (an image: its fields in the index are all there is)`);
   const n = Number(page);
   if (!Number.isInteger(n) || n < 1 || n > d.pages.length) {
     throw new Error(`${d.name} has pages 1 to ${d.pages.length}`);

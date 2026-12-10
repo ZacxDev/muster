@@ -715,6 +715,12 @@ jobs:
       - name: e2e ports are unique
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/env-ports.test.mjs
+      # The finance-demo example's pure logic (examples/finance-demo): the
+      # field rules, an image's read-by-AI fields, the chat's tools, and the
+      # committed samples against their generator. Node only, < 1 s.
+      - name: the finance-demo example's field rules and tools
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test examples/finance-demo/extract.test.mjs examples/finance-demo/image.test.mjs examples/finance-demo/tools.test.mjs
 
   # Local: make leakscan
   #

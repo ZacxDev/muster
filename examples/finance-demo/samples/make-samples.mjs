@@ -8,10 +8,12 @@
 // so any PDF reader (pdf.js included) extracts its text. Every name is
 // invented. The amounts add up: each document's lines sum to its total, and
 // the bank statement's rows run from its opening to its closing balance.
+// The receipt image (receipt-image.png) is drawn by make-image.mjs.
 
 import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { receiptPng } from './make-image.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -148,6 +150,10 @@ files['statement-juniper-ridge.csv'] = Buffer.from([
   '2026-03-31,Closing balance,,5868.75,USD',
   '',
 ].join('\n'));
+
+// A receipt that is only an image: the page asks muster's vision model to
+// read it (readImage) and marks what it read as read by AI.
+files['receipt-image.png'] = receiptPng();
 
 for (const [name, bytes] of Object.entries(files)) {
   writeFileSync(join(here, name), bytes);

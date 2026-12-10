@@ -95,6 +95,30 @@ test('sumAmounts: a bank statement balance is added only when asked for by kind'
     { count: 1, total: '5868.75', currency: 'USD', documents: [{ id: 'st-e', name: 'e.csv', total: '5868.75' }] });
 });
 
+// An image whose fields muster's vision model read (image.js imageFields):
+// a receipt with no pages.
+const aiImage = { id: 'receipt-image-png', name: 'receipt-image.png', kind: 'receipt', pages: [], source: 'ai', model: 'vision/model-a',
+  fields: { vendor: 'Pebble & Fern Cafe', date: '2026-04-12', total: '23.40', currency: 'EUR' } };
+
+test('buildIndex: an image read by AI is listed with its fields and no pages', () => {
+  assert.deepEqual(buildIndex([aiImage]).documents, [{ id: 'receipt-image-png', name: 'receipt-image.png', pages: 0, kind: 'receipt',
+    fields: { vendor: 'Pebble & Fern Cafe', date: '2026-04-12', total: '23.40', currency: 'EUR' } }]);
+});
+
+test('sumAmounts: an image read by AI counts with its total', () => {
+  assert.deepEqual(sumAmounts([...docs, aiImage], { filter: { currency: 'EUR' } }), {
+    count: 2, total: '1263.40', currency: 'EUR',
+    documents: [{ id: 'inv-b', name: 'b.pdf', total: '1240.00' }, { id: 'receipt-image-png', name: 'receipt-image.png', total: '23.40' }],
+  });
+  assert.deepEqual(sumAmounts([...docs, aiImage], { filter: { kind: 'receipt' } }).groups.map(g => [g.currency, g.total]),
+    [['USD', '18.75'], ['EUR', '23.40']]);
+});
+
+test('getPage: an image has no page to read, and says so', () => {
+  assert.throws(() => getPage([aiImage], { document_id: 'receipt-image-png', page: 1 }),
+    /receipt-image.png has no text \(an image: its fields in the index are all there is\)/);
+});
+
 test('sumAmounts: never adds different currencies together', () => {
   const out = sumAmounts(docs, {});
   assert.equal(out.mixed_currencies, true);

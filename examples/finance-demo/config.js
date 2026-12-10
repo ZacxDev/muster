@@ -1,8 +1,5 @@
 // The muster server this page loads its UI kit (and chat) from, for example
-// 'https://muster.example.test'. Leave it empty to pass it in the address
-// instead: index.html?muster=https://muster.example.test
-//
-// Set it when the page is served to anyone but you: when this (or the
-// <meta name="muster-url"> in index.html) is set, the ?muster= parameter is
-// ignored, so a link cannot make the page load scripts from another server.
+// 'https://muster.example.test'. It is the page's only source for it: there
+// is no address parameter, so a link cannot point the page at another
+// server's scripts. Empty: the page says how to set it, and reads only CSVs.
 window.MUSTER_URL = '';

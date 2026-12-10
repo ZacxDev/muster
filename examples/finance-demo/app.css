@@ -70,6 +70,7 @@
 [aria-current="true"] > .doc-row { border-color: rgb(var(--mu-accent)); }
 .doc-row__head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .doc-row__name { font-weight: 600; overflow-wrap: anywhere; }
+.doc-row__chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem; }
 .doc-row__fields {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
@@ -81,6 +82,8 @@
 .doc-row__value { overflow-wrap: anywhere; }
 
 .detail-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+#detail-fields { align-items: center; }
+.detail-image { display: block; max-width: 100%; max-height: 28rem; margin-top: .75rem; }
 .detail-pages { max-height: 28rem; overflow: auto; }
 .detail-pages h3 { margin: 1rem 0 .25rem; font-size: .875rem; color: rgb(var(--mu-text2)); }
 .detail-pages pre {
