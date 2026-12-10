@@ -46,9 +46,9 @@ const askOwnerDescription = "Ask your owner a question with choices, in your cha
 	"list of options written in your reply. Calling it ENDS YOUR TURN: write your question into `question`, put nothing " +
 	"after the call, and wait for their answer. multi: true lets them pick several (their answer then lists the labels, " +
 	"separated by \"; \"). Keep labels short; put detail in an option's description. When the question asks your " +
-	"owner to approve ONE route_to_session text route or ONE pod agent_dispatch, name it in proposes: then their answer " +
-	"with that option, given in muster or on their phone, lets you make exactly that call with owner_asked: true in the " +
-	"turn that delivers it, and nothing else."
+	"owner whether to send ONE text to ONE of their mirrored sessions, put it in proposes ({approve, tool: " +
+	"\"route_to_session\", subject, text}): the card shows them the session and the text whole, and if they answer with " +
+	"the approve option in muster, muster sends exactly that text to that session itself, as their request, and tells you."
 
 // askOwnerToolDef is ask_owner's listing.
 func askOwnerToolDef() agents.ToolDef {
@@ -72,17 +72,17 @@ func askOwnerToolDef() agents.ToolDef {
 			"multi": map[string]any{"type": "boolean", "description": "true to let your owner pick more than one option."},
 			"proposes": map[string]any{
 				"type": "object",
-				"description": "The one action this question asks your owner to approve, and the option that approves it. " +
-					"muster shows it at the head of the card in its own words. Not with multi.",
+				"description": "The one route this question asks your owner to approve: the session, the exact text, and the " +
+					"option that approves it. muster shows the session and the text whole on the card, and makes the route " +
+					"itself when they approve. Not with multi.",
 				"properties": map[string]any{
 					"approve": map[string]any{"type": "string", "description": "Exactly one option's label: the answer that approves."},
-					"tool":    map[string]any{"type": "string", "enum": []string{routeToSessionToolName, agentDispatchTool}},
-					"subject": map[string]any{"type": "string", "description": "route_to_session only: the session, \"mirror:<claude session id>\"."},
-					"target":  map[string]any{"type": "string", "description": "agent_dispatch only: the pod target, \"pod/<kind>\"."},
-					"task_id": map[string]any{"type": "integer", "description": "agent_dispatch only: the task, if the start is on one."},
-					"repo":    map[string]any{"type": "string", "description": "agent_dispatch only: the repository, if the call names one."},
+					"tool":    map[string]any{"type": "string", "enum": []string{routeToSessionToolName}},
+					"subject": map[string]any{"type": "string", "description": "The session, \"mirror:<claude session id>\"."},
+					"text": map[string]any{"type": "string", "maxLength": attention.MaxProposalTextRunes,
+						"description": "The exact text to send: what your owner reads and approves."},
 				},
-				"required":             []string{"approve", "tool"},
+				"required":             []string{"approve", "tool", "subject", "text"},
 				"additionalProperties": false,
 			},
 		}, "question", "options")}
@@ -93,12 +93,11 @@ const askOwnerNext = "Asked: the question is on your owner's screen as a card wi
 	"write nothing more and call no other tool. Their answer arrives as their next message."
 
 // askOwnerNextProposing is ask_owner's result for a stored question that
-// proposes an action (ask_answer_authority.go).
-const askOwnerNextProposing = "Asked: the question is on your owner's screen as a card with your options, headed by " +
-	"muster's line naming the action you proposed. END YOUR TURN NOW — write nothing more and call no other tool. A tap in " +
-	"your chat arrives as their next message. An answer from their Attention view or phone arrives as muster's note of it: " +
-	"if it is the option you named in proposes.approve, make exactly the proposed call, with owner_asked: true, in THAT " +
-	"turn — muster refuses any other call on it, and the same call in any later turn."
+// proposes a route (ask_answer_authority.go).
+const askOwnerNextProposing = "Asked: the question is on your owner's screen as a card headed by muster's line, with the " +
+	"session and the text you proposed shown whole. END YOUR TURN NOW — write nothing more and call no other tool. If they " +
+	"approve it in muster, muster sends that text itself and its note of their answer says so: do not route it again. A " +
+	"tap in your chat arrives as their next message, as anything they type does."
 
 // toolAskOwner runs ask_owner for chief a (the chief-only gate is
 // dispatchAgentTool's): it checks the question, files it as the owner's STORED
@@ -142,21 +141,27 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 	if proposes != nil {
 		switch {
 		case ask.Multi:
-			return toolErr("%s", "a multi-select question cannot propose an action")
+			return toolErr("%s", "a multi-select question cannot propose a route")
 		case !approves:
 			return toolErr("%s", "proposes.approve must be exactly one of the options' labels")
 		}
-		question = proposalLine(proposes) + "\n\n" + question
+		question = proposalCardQuestion(proposes, question)
 	}
 	out := map[string]any{"asked": true, "options": len(ask.Options), "next": askOwnerNext}
 	// The question remembers the session of the owner's view line it was
 	// raised in the turn of (chiefAskSubject), so the proposal that answers it
 	// withdraws it (withdrawAnsweredAsks).
-	if stored, err := s.raiseCard(ctx, a, question, labels, false, s.chiefAskSubject(ctx, a), 0, nil, proposes); err != nil {
+	// 🔴 A PROPOSING CARD'S PUSH CARRIES NO ANSWER CHIPS (proposalCardFiled):
+	// its route is approved only on the card, where the text is whole.
+	if stored, err := s.raiseCard(ctx, a, question, labels, proposes != nil, s.chiefAskSubject(ctx, a), 0, nil, proposes); err != nil {
+		if proposes != nil {
+			return toolErr("the question could not be put in front of your owner (%s); nothing was asked", ownerCardRefusal(err))
+		}
 		s.logger.Printf("ask_owner: chief %s: not stored (%s), asked in the chat only: %v", a.Name, ownerCardRefusal(err), err)
 	} else {
 		out[ui.OwnerCardAskIDKey] = stored.ID
 		if proposes != nil {
+			s.proposalCardFiled(stored)
 			out["next"] = askOwnerNextProposing
 		}
 	}

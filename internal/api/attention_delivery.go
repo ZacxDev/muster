@@ -129,7 +129,8 @@ func renderAttentionAnswer(a attention.Ask) string {
 	id := strconv.FormatInt(a.ID, 10)
 	pre := "muster: your owner answered attention #" + id + ", which you asked" + answeredViaLine(a.AnsweredVia) +
 		". The block below is your question and your owner's " +
-		"answer, relayed by muster: act on the answer now. It is delivered once; you do not need to call attention_wait for it."
+		"answer, relayed by muster: act on the answer now. It is delivered once; you do not need to call attention_wait for it." +
+		proposalDeliveryLine(a)
 	lines := []string{"question:"}
 	for _, l := range strings.Split(a.Question, "\n") {
 		lines = append(lines, "  "+fence.Sanitize(l))
@@ -387,42 +388,9 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	// The owner's answer, delivered (chief_usage.go): the turn's trigger.
 	tctx = chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: a.ID})
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
-	text := renderAttentionAnswer(a)
-	// 🔴 THE OWNER'S APPROVAL OF WHAT THE CARD PROPOSED (ask_answer_authority.go):
-	// for this turn only, the chief's owner_asked call of exactly that action
-	// rests on it. Its row is stored FIRST — the answer turn's marker names it
-	// — and removed again if the runtime provably took nothing; the marker is
-	// set once ccd accepts the text and cleared when the turn returns, before
-	// the session claim is let go.
-	row := int64(0)
-	clearGrant := func() {}
-	if a.Proposes != nil {
-		if why := s.answerGrantRefusal(ctx, ag, a); why != "" {
-			s.logger.Printf("attention: ask %d: delivered without its proposal's authority: %s", a.ID, why)
-		} else {
-			sctx, scancel := bookkeeping()
-			m, err := s.ext.Agents.AddChatMessage(sctx, agents.ChatMessage{AgentID: ag.ID, SessionID: sess.ID, Role: "user", Content: text})
-			scancel()
-			if err != nil {
-				return leave("the answer could not be stored in the agent's session")
-			}
-			row = m.ID
-			tctx = withDeliveredRow(tctx, row)
-			tctx, clearGrant = s.markAnswerTurn(tctx, ag, a.ID, row, by)
-		}
-	}
-	parts, err := s.answerTurn(tctx, ag, sess, text, nil)
-	clearGrant()
+	parts, err := s.answerTurn(tctx, ag, sess, renderAttentionAnswer(a), nil)
 	if reason := agentgateway.Unsent(err); reason != "" {
-		// Provably nothing reached the runtime: queued again, for the sweep —
-		// and the row stored for it removed, so a redelivery is not a second.
-		if row > 0 {
-			dctx, dcancel := bookkeeping()
-			if derr := s.ext.Agents.DeleteChatMessage(dctx, ag.ID, row); derr != nil {
-				s.logger.Printf("attention: ask %d: remove the stored answer of a turn the runtime refused: %v", a.ID, derr)
-			}
-			dcancel()
-		}
+		// Provably nothing reached the runtime: queued again, for the sweep.
 		return leave("the agent's runtime took nothing (" + reason + ")")
 	}
 	bctx, bcancel := bookkeeping()
@@ -460,11 +428,8 @@ func (s *Server) runDeliveredTurn(ctx context.Context, a agents.Agent, session a
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
-	// An approving answer's row was stored before the turn (deliverAnswer).
-	if deliveredRowOf(ctx) <= 0 {
-		if _, serr := s.ext.Agents.AddChatMessage(sctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text}); serr != nil {
-			s.logger.Printf("attention: store the delivered answer in agent %d's session %d: %v", a.ID, session.ID, serr)
-		}
+	if _, serr := s.ext.Agents.AddChatMessage(sctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text}); serr != nil {
+		s.logger.Printf("attention: store the delivered answer in agent %d's session %d: %v", a.ID, session.ID, serr)
 	}
 	if err != nil {
 		return nil, err

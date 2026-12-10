@@ -931,14 +931,23 @@ func (w askLoggingAttention) Create(ctx context.Context, n attention.New) (atten
 	return a, err
 }
 
-// MarkAnsweredFresh passes the answered_fresh mark (ask_answer_authority.go)
-// to the store it wraps: an embedded interface promotes only its own methods.
-func (w askLoggingAttention) MarkAnsweredFresh(ctx context.Context, id int64) error {
-	m, ok := w.Store.(answeredFreshMarker)
+// ClaimProposal and SettleProposal pass a proposing card's one use
+// (ask_answer_authority.go) to the store it wraps: an embedded interface
+// promotes only its own methods.
+func (w askLoggingAttention) ClaimProposal(ctx context.Context, id int64) (bool, error) {
+	st, ok := w.Store.(routeProposalStore)
 	if !ok {
-		return errors.New("attention: this store records no fresh answer")
+		return false, errors.New("attention: this store records no proposal")
 	}
-	return m.MarkAnsweredFresh(ctx, id)
+	return st.ClaimProposal(ctx, id)
+}
+
+func (w askLoggingAttention) SettleProposal(ctx context.Context, id int64, outcome string) error {
+	st, ok := w.Store.(routeProposalStore)
+	if !ok {
+		return errors.New("attention: this store records no proposal")
+	}
+	return st.SettleProposal(ctx, id, outcome)
 }
 
 func (w askLoggingAttention) Answer(ctx context.Context, id int64, answer string) (attention.Ask, error) {

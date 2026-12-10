@@ -345,12 +345,14 @@ type Ask struct {
 	// (headline.go).
 	Headline        string `json:"headline,omitempty"`
 	HeadlineSummary string `json:"-"`
-	// Proposes is the action an owner card proposes and the option approving
+	// Proposes is the route an owner card proposes and the option approving
 	// it (New.Proposes, migration 0229; proposes.go), nil for none.
 	Proposes *Proposal `json:"-"`
-	// AnsweredFresh: the answer was given on a fresh sign-in or the owner's
-	// paired phone (MarkAnsweredFresh, migration 0229); false for every other.
-	AnsweredFresh bool `json:"-"`
+	// ProposalOutcome is what muster's one use of an approved proposal did
+	// (ClaimProposal, SettleProposal; migration 0229): "" when unused,
+	// ProposalRouting while routing, then "routed:<route id>" or
+	// "refused:<why>".
+	ProposalOutcome string `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -473,10 +475,10 @@ type New struct {
 	// the key's read-back and cancel (GetByToken, CancelByToken) to its own
 	// asks. Clean requires muster's own asker and a question.
 	APITokenID int64
-	// Proposes is the one action an agent's owner card proposes, and the
-	// option that approves it (migration 0229; proposes.go), nil for none.
-	// Set ONLY by internal/api's ask_owner, from the asker's structured
-	// arguments; Clean checks the card can carry it.
+	// Proposes is the one route an agent's owner card proposes — a session
+	// and the exact text — and the option that approves it (migration 0229;
+	// proposes.go), nil for none. Set ONLY by internal/api's ask_owner, from
+	// the asker's structured arguments; Clean checks the card can carry it.
 	Proposes *Proposal
 }
 
@@ -834,7 +836,7 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary, proposes, answered_fresh`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, '')`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -846,7 +848,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.AnsweredFresh); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {

@@ -168,11 +168,10 @@ func (s *Server) toolEndSessionPropose(ctx context.Context, a agents.Agent, argu
 		return s.proposeEnd(ctx, a, line.ID, line.AboutKey, about, 0)
 	}
 	// (2): a line the owner typed in the chief's own chat, naming the session.
-	say, why := s.ownerSayFor(ctx, a, ownerAction{tool: endSessionProposeTool})
+	msg, why := s.ownerTurnFor(ctx, a)
 	if why != "" {
 		return refuse(s.ownerTurnRefusal(ctx, a, why, sayEnd))
 	}
-	msg := say.msg
 	key := strings.TrimPrefix(strings.TrimSpace(in.Session), string(focus.KindMirror)+":")
 	if name, ok := strings.CutPrefix(key, "agent:"); ok {
 		ag, err := s.ext.Agents.GetByName(ctx, name)

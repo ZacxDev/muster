@@ -121,8 +121,7 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 	}
 	// 🔴 THE OWNER'S OWN TURN, CHECKED ONCE FOR THE WHOLE CALL — route_to_session's
 	// owner_asked check (ownerTurnFor), unchanged: refused, nothing is routed.
-	say, why := s.ownerSayFor(ctx, chief, ownerAction{tool: routeManyToolName})
-	msg := say.msg
+	msg, why := s.ownerTurnFor(ctx, chief)
 	if why != "" {
 		s.logger.Printf("routes: agent %d: a route_many REFUSED: %s", chief.ID, why)
 		return s.routeOwnerAskedRefusal(ctx, chief, why)

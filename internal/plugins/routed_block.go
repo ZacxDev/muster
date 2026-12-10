@@ -77,6 +77,10 @@ var (
 	routedSourceRE = regexp.MustCompile(`^, plugin message_id [0-9]+ from (.*?)\. `)
 	routedTaskRE   = regexp.MustCompile(`^, task #([0-9]+)\. `)
 	routedRequest  = RoutedPrefacePrefix + RoutedByChief + ", relaying a request your owner typed in its chat: route_id "
+	// RoutedApprovedRequest opens the block of a route a chief's card proposed
+	// and the owner approved, which muster sent (internal/api
+	// ask_answer_authority.go): a request too.
+	RoutedApprovedRequest = RoutedPrefacePrefix + RoutedByChief + ", sending a request your owner approved on its card: route_id "
 )
 
 // ParseRoutedBlock reads text back as a routed block muster pasted: ok only
@@ -93,7 +97,7 @@ func ParseRoutedBlock(text string) (RoutedBlock, bool) {
 	var out RoutedBlock
 	rest := strings.TrimPrefix(b.Preface, RoutedPrefacePrefix)
 	switch {
-	case strings.HasPrefix(b.Preface, routedRequest):
+	case strings.HasPrefix(b.Preface, routedRequest), strings.HasPrefix(b.Preface, RoutedApprovedRequest):
 		out.Via, out.Kind = RoutedViaChief, RoutedKindRequest
 	default:
 		for _, v := range []struct {

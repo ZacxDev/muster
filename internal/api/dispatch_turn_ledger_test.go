@@ -1,10 +1,8 @@
 package api
 
 import (
-	"bytes"
 	"go/ast"
 	"go/parser"
-	"go/printer"
 	"go/token"
 	"path/filepath"
 	"sort"
@@ -12,21 +10,17 @@ import (
 	"testing"
 )
 
-// TestEveryAgentStartAsksForAFreshTypedTurn is the CALLER LEDGER of the ONE
-// owner_asked predicate, ownerSayFor (ask_answer_authority.go; operator
-// decision "Gate dispatch only"), with the ACTION each caller passes: every
-// say-so that STARTS AN AGENT — agent_dispatch, its gate release, a host
-// dispatch — passes an action that starts one (dispatchAction, or startsAgent:
-// true), and only the say-sos that start nothing — a route, route_many, an
-// end card — pass one that does not. ownerTurnFor, the typed turn, is asked
-// by ownerSayFor alone. It fails when either set GROWS or SHRINKS, or an
-// action argument changes: an agent start that stops saying so is a start a
-// stale session's typed line could make with no card, and a new action is
-// one an answer might authorise.
+// TestEveryAgentStartAsksForAFreshTypedTurn is the CALLER LEDGER of the two
+// typed-turn predicates (operator decision "Gate dispatch only"): every say-so
+// that STARTS AN AGENT — agent_dispatch, its gate release, a host dispatch —
+// asks dispatchTurnFor (the owner's turn, typed on a fresh sign-in), and only
+// the say-sos that start nothing — a route, an end card, and dispatchTurnFor
+// itself — ask ownerTurnFor. It fails when either set GROWS or SHRINKS: an
+// agent start switched back to ownerTurnFor (or a new one added on it) is a
+// start a stale session's typed line could make with no card.
 //
-// ⚠ STRUCTURAL: it pins which predicate each function calls, and with what.
-// The behaviour is TestAStaleOwnersTypedTurnStartsNoAgent and the
-// answer-authority tests (ask_answer_authority_pg_test.go).
+// ⚠ STRUCTURAL: it pins which predicate each function calls. The behaviour is
+// TestAStaleOwnersTypedTurnStartsNoAgent.
 func TestEveryAgentStartAsksForAFreshTypedTurn(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -52,44 +46,33 @@ func TestEveryAgentStartAsksForAFreshTypedTurn(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "ownerTurnFor" || sel.Sel.Name == "ownerSayFor" ||
-					sel.Sel.Name == "dispatchTurnFor") {
-					site := f + ":" + fn.Name.Name
-					if sel.Sel.Name == "ownerSayFor" && len(c.Args) == 3 {
-						var b bytes.Buffer
-						_ = printer.Fprint(&b, fset, c.Args[2])
-						site += " " + b.String()
-					}
-					got[sel.Sel.Name] = append(got[sel.Sel.Name], site)
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "ownerTurnFor" || sel.Sel.Name == "dispatchTurnFor") {
+					got[sel.Sel.Name] = append(got[sel.Sel.Name], f+":"+fn.Name.Name)
 				}
 				return true
 			})
 		}
 	}
 	want := map[string][]string{
-		"dispatchTurnFor": nil,
-		"ownerSayFor": {
-			// Agent starts: each action says it starts one.
-			"agent_dispatch.go:toolAgentDispatch act",
-			"agent_dispatch.go:toolAgentDispatch dispatchAction(in)",
-			"chief_owner_release.go:verifyGateRelease ownerAction{tool: actGateRelease, startsAgent: true}",
-			"host_dispatch.go:toolHostDispatch ownerAction{tool: actHostDispatch, startsAgent: true}",
-			"host_dispatch.go:toolHostDispatch ownerAction{tool: actHostDispatch, startsAgent: true}",
-			// Say-sos that start nothing.
-			"end_session.go:toolEndSessionPropose ownerAction{tool: endSessionProposeTool}",
-			"route_many.go:toolRouteMany ownerAction{tool: routeManyToolName}",
-			"session_routes.go:toolRouteToSession routeAction(sub)",
+		"dispatchTurnFor": {
+			"agent_dispatch.go:toolAgentDispatch",
+			"agent_dispatch.go:toolAgentDispatch",
+			"chief_owner_release.go:verifyGateRelease",
+			"host_dispatch.go:toolHostDispatch",
+			"host_dispatch.go:toolHostDispatch",
 		},
 		"ownerTurnFor": {
-			"ask_answer_authority.go:ownerSayFor",
+			"chief_owner_release.go:dispatchTurnFor",
+			"end_session.go:toolEndSessionPropose",
+			"route_many.go:toolRouteMany",
+			"session_routes.go:toolRouteToSession",
 		},
 	}
 	for name, w := range want {
 		g := got[name]
 		sort.Strings(g)
-		sort.Strings(w)
 		if strings.Join(g, "\n") != strings.Join(w, "\n") {
-			t.Errorf("callers of %s:\n got %q\nwant %q\n(every owner_asked site asks ownerSayFor with its action; an agent start's action starts one)", name, g, w)
+			t.Errorf("callers of %s:\n got %q\nwant %q\n(an agent start asks dispatchTurnFor; only a say-so that starts nothing asks ownerTurnFor)", name, g, w)
 		}
 	}
 }

@@ -352,7 +352,7 @@ type Server struct {
 	// (pairing_gate.go).
 	pairingPermits pairingPermits
 	// freshTurns: which owner turns were typed on a fresh sign-in
-	// (stepup_gate.go, ownerSayFor).
+	// (stepup_gate.go, dispatchTurnFor).
 	freshTurns freshOwnerTurns
 	// stepUpActivity is the step-up window's sliding record: per browser
 	// session, its last step-up action that succeeded (stepup.Activity,

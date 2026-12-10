@@ -483,8 +483,7 @@ func TestTheConnectorAndPairConfirmsAreOnTheirPages(t *testing.T) {
 // TestAStaleOwnersTypedTurnStartsNoAgent: the owner's turn typed on a STALE
 // sign-in (a minute past the window, or with no sign-in time at all) is still
 // the owner's turn for everything else (ownerTurnFor: a route, an end card),
-// but it does not start an agent on its own word (ownerSayFor, for an action
-// that starts one, refuses it
+// but it does not start an agent on its own word (dispatchTurnFor refuses it
 // chiefReleaseStaleSignIn, and the chief falls back to the approval card); the
 // same turn typed on a FRESH sign-in does. And the refusal reaches the chief in
 // the words of each use.
@@ -514,10 +513,9 @@ func TestAStaleOwnersTypedTurnStartsNoAgent(t *testing.T) {
 		if _, why := s.ownerTurnFor(context.Background(), chief); why != "" {
 			t.Errorf("%s: ownerTurnFor refused %q; a stale owner's turn is still theirs for a route or an end card", c.name, why)
 		}
-		say, why := s.ownerSayFor(context.Background(), chief, dispatchAction(agentDispatchIn{Target: "pod/claude-code"}))
-		msg := say.msg
+		msg, why := s.dispatchTurnFor(context.Background(), chief)
 		if why != c.want {
-			t.Errorf("%s: ownerSayFor (an agent start) = %q, want %q", c.name, why, c.want)
+			t.Errorf("%s: dispatchTurnFor = %q, want %q", c.name, why, c.want)
 		}
 		if c.want == "" && msg.ID != 501 {
 			t.Errorf("%s: resolved message %d, want 501", c.name, msg.ID)

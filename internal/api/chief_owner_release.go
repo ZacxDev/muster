@@ -163,7 +163,7 @@ func (s *Server) markOwnerTurn(ctx context.Context, a agents.Agent, msg agents.C
 	bctx := context.WithoutCancel(ctx)
 	ttl := agentTurnBudget(a.Kind)
 	// 🔴 WHETHER THE TYPER'S SIGN-IN WAS FRESH WHEN THEY TYPED IT, for the one
-	// say-so that needs it: starting an agent (ownerSayFor, for an action that starts one). The marker
+	// say-so that needs it: starting an agent (dispatchTurnFor). The marker
 	// itself still marks a stale owner's turn — a route or an end card rests on
 	// it unchanged — but such a turn starts no agent on its own word.
 	if stepup.Fresh(ctx, s.stepUpNow()) {
@@ -262,7 +262,7 @@ const (
 		"session since, so muster cannot release the gate on their word; use task_route_attention"
 	// chiefReleaseStaleSignIn: the owner's turn is real, but it was typed on a
 	// sign-in older than the step-up window, and starting an agent needs a
-	// recent one (ownerSayFor, for an action that starts one).
+	// recent one (dispatchTurnFor).
 	chiefReleaseStaleSignIn = "owner_asked: your owner typed this message on a sign-in older than the step-up window, and " +
 		"starting an agent needs a recent one, so muster cannot release the gate on their word; ask your owner to release " +
 		"it on the board, or use task_route_attention"
@@ -540,6 +540,24 @@ func (s *Server) ownerTurnFor(ctx context.Context, chief agents.Agent) (agents.C
 	return msg, ""
 }
 
+// dispatchTurnFor is ownerTurnFor for the say-so that STARTS AN AGENT
+// (agent_dispatch, its gate release, a host dispatch): the owner's turn in
+// flight, and typed on a FRESH sign-in (markOwnerTurn's record). A stale
+// typer's turn is refused chiefReleaseStaleSignIn, and the chief falls back to
+// an approval card, whose answer in the browser needs a fresh sign-in too
+// (approvalSurfaceRefusal). Operator decision, "Gate dispatch only": a plain
+// message to an existing agent, a route and an end card stay on ownerTurnFor.
+func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (agents.ChatMessage, string) {
+	msg, why := s.ownerTurnFor(ctx, chief)
+	if why != "" {
+		return msg, why
+	}
+	if !s.freshTurns.fresh(msg.ID, time.Now()) {
+		return agents.ChatMessage{}, chiefReleaseStaleSignIn
+	}
+	return msg, ""
+}
+
 // verifyGateRelease is agent_dispatch's owner_asked check on open gated task n:
 // the release to apply after the start, or the refusal.
 func (s *Server) verifyGateRelease(ctx context.Context, chief agents.Agent, n notes.Note) (*gateRelease, string) {
@@ -547,11 +565,11 @@ func (s *Server) verifyGateRelease(ctx context.Context, chief agents.Agent, n no
 	if why != "" {
 		return nil, why
 	}
-	say, why := s.ownerSayFor(ctx, chief, ownerAction{tool: actGateRelease, startsAgent: true})
+	msg, why := s.dispatchTurnFor(ctx, chief)
 	if why != "" {
 		return nil, why
 	}
-	return &gateRelease{gates: gates, msg: say.msg}, ""
+	return &gateRelease{gates: gates, msg: msg}, ""
 }
 
 // sameGates reports whether tags carry exactly the gates rel verified.

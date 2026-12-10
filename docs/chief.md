@@ -892,38 +892,41 @@ The note costs the chief no turn: it reads it on its next one.
 tasks. That scope, like the chief-only filter, is decided by the chief
 predicate, never by the kind.
 
-### An answer that approves an action
+### An answer that approves a route
 
-When the chief asks you, with `ask_owner`, to approve **one** text route
-(`route_to_session` into one session) or **one** pod start (`agent_dispatch`
-on a pod target, and a task and a repository if it names them), it names that
-action in the question's `proposes`, together with the option that approves it.
-muster puts its own line at the head of the question, on every surface that
-shows the card (the Attention view, the ask page, your phone): which option
-lets the chief do what, once.
+When the chief wants to send **one** text to **one** of your mirrored sessions
+and asks you first with `ask_owner`, it can put that route in the question's
+`proposes`: the session, the exact text (at most 2000 characters), and the
+option that approves it. The card then opens with muster's own line, which
+option sends what where, followed by the text **in full** and then the chief's
+question. It looks the same on the Attention view, the ask page and the phone
+app's page. Its notification carries no answer buttons.
 
-If you answer with **exactly that option**, in muster or on your phone, muster
-delivers your answer to the chief as usual, and in **that** turn only the chief's
-`owner_asked: true` call of **exactly that action** passes, as if you had typed
-it. The route then quotes your answer beside the chief's relay, and a start
-records the card (`detail.owner_answer`) and the delivered row
-(`detail.owner_message`). Everything else is refused, `not_owners_turn` for a
-route:
+When you answer with **exactly that option** on the card, **muster sends the
+text itself**, at once, to that session, as your request. The session gets a
+block naming the card and quoting your answer beside the text. The answer comes
+back to the chief's chat, as for a route you asked for by typing. Your answer is
+then delivered to the chief as usual, and it says that muster already sent the
+text (with the route id), or that the session could not take it. Nothing else
+is sent:
 
-- any other action, or the same tool with another session, target, task or
-  repository, or with a model, base, worker pool or clone added;
-- any later turn, including one that carries the same words: the authority is
-  a marker muster sets while it delivers your answer, never the text;
-- an answer given through a mirrored session's `attention_answer`, or by
-  anyone but you (on a team's chief: an operator or a manager of the team who
-  is still one and still signed in);
-- an agent start on an answer you gave on a sign-in older than the step-up
-  window (your phone counts as fresh). The chief can still put an approval card
-  in front of you.
+- any other answer sends nothing;
+- muster sends the route once, whatever happens next: a card is answered once,
+  and muster claims its one use before it routes;
+- the approving option is refused from a notification's button (a lock screen
+  may cut the text) and from a mirrored session's `attention_answer`, and the
+  card stays open for you;
+- only you (on a team's chief: an operator or a manager of the team) can
+  approve it;
+- the chief gets no new say-so from your answer. Its own
+  `route_to_session` with `owner_asked: true` still needs a message you typed,
+  so it cannot send another text, or the same text somewhere else, on the
+  strength of the card.
 
-An answer never releases a gate (use the task's own Release options) and never
-starts an agent on one of your machines. A tap on the card in the chief's chat
-is your next typed message, so it carries a typed turn's authority, as before.
+A tap on the card in the chief's chat is your next typed message, so it works
+as before: the chief routes it in that turn, on your typed say-so. An agent start
+is approved on its own approval card ([Approving a start by
+tap](#approving-a-start-by-tap)), never through `proposes`.
 
 ### HQ from the chief
 

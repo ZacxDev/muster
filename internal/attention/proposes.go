@@ -8,40 +8,41 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// WHAT AN OWNER CARD PROPOSES (migration 0229; internal/api
+// THE ROUTE AN OWNER CARD PROPOSES (migration 0229; internal/api
 // ask_answer_authority.go).
 //
-// A chief's ask_owner card may name ONE action it proposes — a tool and its
-// target — and the ONE option that approves it. The owner's answer with that
-// exact option, given through one of their own doors, is what lets the chief
-// take exactly that action with owner_asked: true, in the turn that delivers
-// the answer, and in no other.
+// A chief's ask_owner card may propose ONE route: a session and the exact
+// text to send it, and the ONE option that approves it. When the owner
+// answers with that exact option through their own door, muster itself sends
+// that text to that session as the owner's request — once.
 //
-// 🔴 THE BINDING IS THIS STRUCTURE, NEVER THE QUESTION'S PROSE. The question
-// is the asker's words; Proposes is stored beside it, set only from the
-// asker's structured arguments at Create, and never changed after (no UPDATE
-// writes the column). internal/api decides which tools and targets may be
-// proposed; this package checks only that the card can carry it.
+// 🔴 THE BINDING IS THIS STRUCTURE, NEVER THE QUESTION'S PROSE. Proposes is
+// stored beside the question, set only from the asker's structured arguments
+// at Create, and never changed after (no statement updates the column).
+// internal/api decides what may be proposed; this package checks only that the
+// card can carry it.
 // ---------------------------------------------------------------------------
 
-// Proposal is the action an owner card proposes, and the option approving it.
+// Proposal is the route an owner card proposes, and the option approving it.
 type Proposal struct {
-	// Approve is the option label whose answer approves the action: exactly
+	// Approve is the option label whose answer approves the route: exactly
 	// one of the card's own stored options.
 	Approve string `json:"approve"`
-	// Tool is the tool the action is ("route_to_session", "agent_dispatch").
+	// Tool is "route_to_session", the one action a card proposes.
 	Tool string `json:"tool"`
-	// Subject is a route's session ("mirror:<claude session id>").
-	Subject string `json:"subject,omitempty"`
-	// Target, TaskID and Repo are an agent start's target, task (0: none)
-	// and repository ("" : none named).
-	Target string `json:"target,omitempty"`
-	TaskID int64  `json:"task_id,omitempty"`
-	Repo   string `json:"repo,omitempty"`
+	// Subject is the session ("mirror:<claude session id>").
+	Subject string `json:"subject"`
+	// Text is the exact text muster sends, shown whole on the card.
+	Text string `json:"text"`
 }
 
-// MaxProposalFieldRunes bounds each text field of a Proposal.
-const MaxProposalFieldRunes = 200
+// Bounds on a proposal's fields.
+const (
+	MaxProposalFieldRunes = 200
+	// MaxProposalTextRunes bounds the routed text: shown whole on the card
+	// with muster's line and the question, inside MaxQuestionRunes.
+	MaxProposalTextRunes = 2000
+)
 
 // cleanProposal checks that n can carry its proposal: an agent's OWNER card,
 // single-select, whose Approve is one of n's (already cleaned) options.
@@ -51,19 +52,19 @@ func cleanProposal(n New) (*Proposal, error) {
 		return nil, nil
 	}
 	c := *p
-	c.Approve, c.Tool = strings.TrimSpace(c.Approve), strings.TrimSpace(c.Tool)
-	c.Subject, c.Target, c.Repo = strings.TrimSpace(c.Subject), strings.TrimSpace(c.Target), strings.TrimSpace(c.Repo)
+	c.Approve, c.Tool, c.Subject = strings.TrimSpace(c.Approve), strings.TrimSpace(c.Tool), strings.TrimSpace(c.Subject)
+	c.Text = strings.TrimSpace(c.Text)
 	switch {
 	case !n.OwnerCard || n.Asker.AgentID <= 0 || n.Asker.System || n.Notice || n.ToChief:
 		return nil, fmt.Errorf("%w: only an agent's own card can propose an action", ErrInvalid)
 	case n.Multi:
 		return nil, fmt.Errorf("%w: a multi-select card cannot propose an action", ErrInvalid)
-	case c.Tool == "":
-		return nil, fmt.Errorf("%w: a proposal names its tool", ErrInvalid)
-	case c.TaskID < 0:
-		return nil, fmt.Errorf("%w: a proposal's task_id is not negative", ErrInvalid)
+	case c.Tool == "" || c.Subject == "" || c.Text == "":
+		return nil, fmt.Errorf("%w: a proposal names its tool, its session and its text", ErrInvalid)
+	case utf8.RuneCountInString(c.Text) > MaxProposalTextRunes:
+		return nil, fmt.Errorf("%w: a proposal's text is longer than %d characters", ErrInvalid, MaxProposalTextRunes)
 	}
-	for _, f := range []string{c.Approve, c.Tool, c.Subject, c.Target, c.Repo} {
+	for _, f := range []string{c.Approve, c.Tool, c.Subject} {
 		if utf8.RuneCountInString(f) > MaxProposalFieldRunes {
 			return nil, fmt.Errorf("%w: a proposal's field is longer than %d characters", ErrInvalid, MaxProposalFieldRunes)
 		}
@@ -79,7 +80,7 @@ func cleanProposal(n New) (*Proposal, error) {
 // Approved reports whether a is an answered card whose answer is exactly the
 // option its proposal names — the stored option (ChosenOption), never text
 // that merely spells it. Who answered, and through which door, is the
-// caller's question (AnsweredVia.OwnerDoor, AnsweredByUser).
+// caller's question (AnsweredVia, AnsweredByUser).
 func (a Ask) Approved() bool {
 	if a.Proposes == nil || a.Status != Answered {
 		return false
@@ -88,13 +89,30 @@ func (a Ask) Approved() bool {
 	return ok && a.Options[i] == a.Proposes.Approve
 }
 
-// MarkAnsweredFresh records that the answer to ask id was given on a fresh
-// sign-in (or the owner's paired phone): what lets an approved proposal START
-// AN AGENT (internal/api ask_answer_authority.go). Only an answered card with
-// a proposal is marked; an older image never sets it, so its answer counts as
-// stale. Runs under the answering principal (row-level security).
-func (s *PGStore) MarkAnsweredFresh(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE attention_asks SET answered_fresh = true
-		WHERE id = $1 AND status = 'answered' AND proposes IS NOT NULL`, id)
+// ProposalRouting is ProposalOutcome while muster is making the route.
+const ProposalRouting = "routing"
+
+// MaxProposalOutcomeRunes bounds ProposalOutcome (0229's CHECK).
+const MaxProposalOutcomeRunes = 600
+
+// ClaimProposal takes card id's ONE use: it moves proposal_outcome from NULL
+// to ProposalRouting on an answered card with a proposal, and reports whether
+// this call did. A second call — a retry, a second process — gets false and
+// routes nothing. Runs under the caller's principal (row-level security).
+func (s *PGStore) ClaimProposal(ctx context.Context, id int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE attention_asks SET proposal_outcome = $2
+		WHERE id = $1 AND status = 'answered' AND proposes IS NOT NULL AND proposal_outcome IS NULL`, id, ProposalRouting)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// SettleProposal records what the claimed use of card id did (a routed
+// route's id, or why it was refused), once: only over ProposalRouting.
+func (s *PGStore) SettleProposal(ctx context.Context, id int64, outcome string) error {
+	outcome = truncateRunes(outcome, MaxProposalOutcomeRunes)
+	_, err := s.pool.Exec(ctx, `UPDATE attention_asks SET proposal_outcome = $2
+		WHERE id = $1 AND proposal_outcome = $3`, id, outcome, ProposalRouting)
 	return err
 }

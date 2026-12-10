@@ -25,21 +25,19 @@ import (
 // the team rule by calling it), so growth is not a failure; an open-coded
 // say-so never calls it and no walk of its callers could see one.
 var ownerTurnCallers = map[string]string{
-	"Server.ownerSayFor": "THE owner_asked predicate: the typed turn first, then (a proposable action only) the answer turn",
-}
-
-// dispatchTurnCallers are the owner_asked say-sos: they ask ownerSayFor
-// (ownerTurnFor, plus a fresh sign-in at typing for an action that starts an
-// agent; operator decision "Gate dispatch only"), so the team rule reaches
-// them through it. The exact set, with each action, both ways, is
-// TestEveryAgentStartAsksForAFreshTypedTurn.
-var dispatchTurnCallers = map[string]string{
-	"Server.toolAgentDispatch":     "agent_dispatch's owner_asked (typed say-so, and again under the reservation's lock)",
-	"Server.verifyGateRelease":     "agent_dispatch's gate release (owner_asked on a gated task)",
-	"Server.toolHostDispatch":      "host_dispatch's owner_asked (a host agent start)",
 	"Server.toolEndSessionPropose": "end_session_propose: a line typed in the chief's chat names the session",
 	"Server.toolRouteToSession":    "route_to_session with text: the request routed in the owner's (the team's) name",
-	"Server.toolRouteMany":         "route_many: one request routed to several sessions",
+	"Server.dispatchTurnFor":       "an agent start's say-so: ownerTurnFor, then the typer's sign-in fresh when typed",
+}
+
+// dispatchTurnCallers are the say-sos that START AN AGENT: they ask
+// dispatchTurnFor (ownerTurnFor plus a fresh sign-in at typing; operator
+// decision "Gate dispatch only"), so the team rule reaches them through it.
+// The exact set, both ways, is TestEveryAgentStartAsksForAFreshTypedTurn.
+var dispatchTurnCallers = map[string]string{
+	"Server.toolAgentDispatch": "agent_dispatch's owner_asked (typed say-so, and again under the reservation's lock)",
+	"Server.verifyGateRelease": "agent_dispatch's gate release (owner_asked on a gated task)",
+	"Server.toolHostDispatch":  "host_dispatch's owner_asked (a host agent start)",
 }
 
 // typerPredicateCallers is every caller of typerSpeaksForOwner, THE test of
@@ -68,10 +66,10 @@ func TestEverySaySoIsTheOneTypedTurnPredicate(t *testing.T) {
 			t.Errorf("%s no longer asks ownerTurnFor (%s): its say-so check is gone", fn, why)
 		}
 	}
-	starts := apiCallers(t, "s", "ownerSayFor")
+	starts := apiCallers(t, "s", "dispatchTurnFor")
 	for fn, why := range dispatchTurnCallers {
 		if starts[fn] == 0 {
-			t.Errorf("%s no longer asks ownerSayFor (%s): its say-so check is gone", fn, why)
+			t.Errorf("%s no longer asks dispatchTurnFor (%s): its say-so check is gone", fn, why)
 		}
 	}
 	ledgerMatches(t, "typerSpeaksForOwner", apiCallers(t, "s", "typerSpeaksForOwner"), typerPredicateCallers)

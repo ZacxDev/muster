@@ -56,22 +56,21 @@ type OwnerAsk struct {
 	Question string           `json:"question"`
 	Options  []OwnerAskOption `json:"options"`
 	Multi    bool             `json:"multi,omitempty"`
-	// Proposes is the one action the question proposes and the option that
+	// Proposes is the one route the question proposes and the option that
 	// approves it (internal/api ask_answer_authority.go checks it); nil for
-	// none. The card draws nothing of it: muster's own line naming it is
-	// stored at the head of the question every other surface shows.
+	// none. The chat card draws nothing of it: muster's own line, the session
+	// and the text are stored at the head of the question the Attention view,
+	// the ask page and the phone show.
 	Proposes *OwnerAskProposal `json:"proposes,omitempty"`
 }
 
 // OwnerAskProposal is ask_owner's proposes: the option that approves (Approve,
-// one of the labels) and the action — a tool and what it acts on.
+// one of the labels) and the route — the tool, the session and the exact text.
 type OwnerAskProposal struct {
 	Approve string `json:"approve"`
 	Tool    string `json:"tool"`
-	Subject string `json:"subject,omitempty"`
-	Target  string `json:"target,omitempty"`
-	TaskID  int64  `json:"task_id,omitempty"`
-	Repo    string `json:"repo,omitempty"`
+	Subject string `json:"subject"`
+	Text    string `json:"text"`
 }
 
 // DecodeOwnerAsk decodes and checks ask_owner's arguments: THE one reading of
