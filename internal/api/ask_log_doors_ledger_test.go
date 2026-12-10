@@ -136,6 +136,57 @@ func TestTheAskLogWrapperForwardsEveryOptionalAttentionDoor(t *testing.T) {
 	}
 }
 
+// askLogWrapperNotForwarded is every method attention.PGStore has beyond
+// attention.Store that askLoggingAttention deliberately does NOT forward,
+// with why. Held EXACTLY: an entry the wrapper forwards, or that the store no
+// longer has, fails too.
+var askLogWrapperNotForwarded = map[string]string{}
+
+// TestTheAskLogWrapperForwardsEveryMethodBeyondTheStore needs no source scan,
+// so it sees what the AST ledger above cannot: an assertion through a local
+// variable, a type switch, a helper taking an attention.Store. Every method
+// production's store (*attention.PGStore) has beyond attention.Store is an
+// optional door some caller may reach through s.ext.Attention; the wrapper
+// the ask log puts there must carry each one, with the same signature, or be
+// named in askLogWrapperNotForwarded. Red at origin/main: FollowedAsks,
+// AnswerTeamPageCard and CancelTeamPageCard were not forwarded.
+func TestTheAskLogWrapperForwardsEveryMethodBeyondTheStore(t *testing.T) {
+	inner := reflect.TypeOf(&attention.PGStore{})
+	store := reflect.TypeOf((*attention.Store)(nil)).Elem()
+	wrapped := reflect.TypeOf(askLoggingAttention{})
+	var beyond []string
+	for i := 0; i < inner.NumMethod(); i++ {
+		m := inner.Method(i)
+		if _, ok := store.MethodByName(m.Name); ok {
+			continue
+		}
+		beyond = append(beyond, m.Name)
+		wm, fwd := wrapped.MethodByName(m.Name)
+		why, exempt := askLogWrapperNotForwarded[m.Name]
+		switch {
+		case fwd && exempt:
+			t.Errorf("askLoggingAttention forwards %s, which askLogWrapperNotForwarded says it does not (%s): drop the entry", m.Name, why)
+		case !fwd && !exempt:
+			t.Errorf("attention.PGStore.%s is not forwarded by askLoggingAttention: with the ask log on (production) every caller asserting it on s.ext.Attention fails. Forward it in ask_log.go (a settling write through settled), or name it in askLogWrapperNotForwarded with why", m.Name)
+		case fwd && !sameMethodSig(m.Type, wm.Type):
+			t.Errorf("askLoggingAttention.%s is %v; the store's is %v", m.Name, wm.Type, m.Type)
+		}
+	}
+	for name := range askLogWrapperNotForwarded {
+		if _, ok := inner.MethodByName(name); !ok {
+			t.Errorf("askLogWrapperNotForwarded names %s, which attention.PGStore no longer has: drop the entry", name)
+		}
+	}
+	// Positive control: the store's known optional doors are seen, so an
+	// empty difference cannot pass as "nothing to forward".
+	got := strings.Join(beyond, ",")
+	for _, m := range []string{"FollowedAsks", "AnswerTeamPageCard", "CancelTeamPageCard"} {
+		if !strings.Contains(","+got+",", ","+m+",") {
+			t.Errorf("the methods beyond attention.Store (%s) lack %s; the check is broken", got, m)
+		}
+	}
+}
+
 // sameMethodSig compares two method types (receiver first) past the receiver.
 func sameMethodSig(a, b reflect.Type) bool {
 	if a.NumIn() != b.NumIn() || a.NumOut() != b.NumOut() || a.IsVariadic() != b.IsVariadic() {

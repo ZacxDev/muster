@@ -995,7 +995,8 @@ func (w askLoggingAttention) settled(a attention.Ask, err error) {
 // page share card was refused. Each is forwarded here; a settling one goes
 // through settled, as Answer and Cancel do. When the store has no such door
 // (a test's fake), each answers as its caller does for a store without it.
-// TestTheAskLogWrapperForwardsEveryOptionalAttentionDoor holds the set.
+// TestTheAskLogWrapperForwardsEveryMethodBeyondTheStore holds the set: every
+// attention.PGStore method beyond attention.Store is forwarded here.
 
 func (w askLoggingAttention) FollowedAsks(ctx context.Context, ids []int64) (map[int64]attention.FollowedAsk, error) {
 	rd, ok := w.Store.(followedAskReader)

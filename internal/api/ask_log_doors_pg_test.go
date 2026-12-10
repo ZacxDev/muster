@@ -87,3 +87,44 @@ func TestWithTheAskLogOnTheFollowsChipDraws(t *testing.T) {
 		t.Errorf("the later ask's page lacks %q", want)
 	}
 }
+
+// TestWithTheAskLogOnAMembersRevokeWithdrawsTheTeamsPageCard, over the real
+// stores with the ask log on: the creator (a member, not the team) revokes
+// the team agent's pending link, so withdrawLinkCard cancels its card through
+// the team door (teamPageCardCanceller, through the wrapper); the card ends
+// cancelled and the ask log records it cancelled (the settle goes through
+// the wrapper's capture). Red at origin/main: the wrapper hid the door, so
+// the card stayed open over a revoked link.
+func TestWithTheAskLogOnAMembersRevokeWithdrawsTheTeamsPageCard(t *testing.T) {
+	f := askLogTeamPageFixture(t)
+	id := f.teamPage(t, "Budget review")
+	out := f.teamTool(t, pageShareRequestTool, map[string]any{"page_id": id})
+	ask := pnum(out["ask_id"])
+	if ask <= 0 {
+		t.Fatalf("share request: %v", out)
+	}
+	l, err := f.pages.LinkByAsk(f.asTeam(f.teamA), ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/pages/" + strconv.FormatInt(id, 10) + "/links/" + strconv.FormatInt(l.ID, 10) + "/revoke"
+	if code, body := f.req(t, f.creator, http.MethodPost, path, "", formHdr); code != http.StatusSeeOther {
+		t.Fatalf("the creator's revoke: %d %s", code, body)
+	}
+	var status string
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT status FROM attention_asks WHERE id = $1`, ask).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "cancelled" {
+		t.Errorf("after the creator revoked the link its card is %q; want cancelled", status)
+	}
+	var logged *asklog.Ask
+	for _, r := range asksOf(t, f.srv, f.teamA) {
+		if r.Kind == asklog.KindAttention && r.SourceRef == strconv.FormatInt(ask, 10) {
+			logged = &r
+		}
+	}
+	if logged == nil || logged.Outcome != asklog.OutcomeCancelled {
+		t.Fatalf("the ask log's row for the card: %+v; want it cancelled", logged)
+	}
+}
