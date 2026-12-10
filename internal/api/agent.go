@@ -352,9 +352,8 @@ type agentTool struct {
 	// officer.
 	officerOnly bool
 	// personChiefOnly: offered to, and callable by, a PERSON's chief alone —
-	// never a team's (the fleet tools: "a team's chief gets none of these tools
-	// in v1"). Enforced in the listing (toolsFor) and again at the call
-	// (dispatchFleetTool).
+	// never a team's. Enforced in the listing (toolsFor) and again at the call
+	// (each tool's own handler).
 	personChiefOnly bool
 }
 
@@ -471,16 +470,6 @@ func (s *Server) agentTools() []agentTool {
 		// a window, ended ones included. Chief-only and on MCP for the same
 		// reasons; it reads the owner's whole fleet.
 		tools = append(tools, agentTool{def: fleetReportToolDef(), mcp: true, chiefOnly: true})
-	}
-	// Fleet proposals (fleet_actions.go), only with
-	// MUSTER_FLEET_ORCHESTRATION=propose: the chief proposes what to send
-	// its owner's sessions; only the owner's tap on the card sends it.
-	// Chief-only and on MCP, like the focus tools: they reach the owner's
-	// whole fleet.
-	if s.fleetProposeOn() {
-		for _, d := range fleetWriteToolDefs() {
-			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true, personChiefOnly: true})
-		}
 	}
 	// Session routing (session_routes.go), only with MUSTER_SESSION_ROUTING on,
 	// with or without plugins: the chief hands a mirrored session the owner's
@@ -1156,9 +1145,6 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolEndSessionPropose(ctx, a, arguments)
 	case fleetReportToolName:
 		return s.toolFleetReport(ctx, a, arguments)
-	case sessionInstructTool, sessionWrapTool, workReassignTool, fleetActionsListTool, sessionAnswerTool:
-		out, _ := s.dispatchFleetTool(ctx, name, arguments)
-		return out
 	case routeToSessionToolName:
 		return s.toolRouteToSession(ctx, a, arguments)
 	case routeManyToolName:

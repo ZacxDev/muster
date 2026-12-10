@@ -34,12 +34,10 @@ func TestTheSuccessionWritersAreALedger(t *testing.T) {
 	// reached only from the wake loop's officerFleet.Stop:
 	// TestTheHostOfficerSeamsAreALedger; docs/design/officers-on-hosts.md,
 	// open question 1).
-	// And a fleet wrap's close step, on the owner's tap on its card, once the
-	// session's handoff turn ended (fleet_actions.go fleetWrapClose).
 	// And the chief on a host's own window, on the owner's chief_restart from
 	// one of their own sessions (chief_host_turns.go toolChiefRestartOnHost;
 	// three components PR 5b): the window muster recorded for the chief.
-	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "fleet_actions.go:fleetCloseSession", "officer_host.go:hostStop",
+	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "officer_host.go:hostStop",
 		"chief_host_turns.go:toolChiefRestartOnHost",
 		// …and a REPLACED chief spawn's window, from its late reply (PR 5b round 1, F2).
 		"chief_host_turns.go:closeReplacedChiefWindow",

@@ -399,10 +399,13 @@ const officerSeenMigrationVersion = 156
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const officerCapRaisesMigrationVersion = 157
 
-// fleetActionsMigrationVersion is 0158: fleet_actions (the fleet's action log,
-// internal/fleet), owned and under the same row-level security; same
-// treatment again. Its body is idempotent (the append-only trigger and the
-// send queue's one-origin rule are re-created).
+// fleetActionsMigrationVersion is 0158: fleet_actions (the retired fleet
+// proposals' action log), owned and under the same row-level security; same
+// treatment again. 0227 drops the table, so this re-applies only on a schema
+// where it exists — one rolled back past 0227 with the table re-created by
+// 0227's recipe. Its body is idempotent (the append-only trigger and the send
+// queue's one-origin rule are re-created; 0177, re-applied after it, widens
+// that rule back to session_wake_id).
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const fleetActionsMigrationVersion = 158
 
@@ -590,7 +593,7 @@ const guestAccountsMigrationVersion = 212
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const contentTemplatesMigrationVersion = 214
 
-// previewChatMigrationVersion is 0227: chat inside a preview's owned tables
+// previewChatMigrationVersion is 0228: chat inside a preview's owned tables
 // (preview_chat_tokens, preview_chat_closed, preview_chats,
 // preview_chat_messages, preview_chat_llm_usage,
 // preview_chat_llm_reservations; internal/previewchat), under the same
@@ -598,7 +601,7 @@ const contentTemplatesMigrationVersion = 214
 // preview_chats exists (the one migration creates them all). Its body is
 // idempotent. 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at
 // merge.
-const previewChatMigrationVersion = 227
+const previewChatMigrationVersion = 228
 
 // RLSOn re-applies migration 0007's body (it is idempotent): RLS enabled and
 // forced on every owned table, the policies, owner_id defaulting to the

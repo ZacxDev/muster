@@ -56,9 +56,9 @@ type Payload struct {
 	Icon string `json:"icon,omitempty"`
 	// Silent: show this notification WITHOUT sound or vibration — a re-show
 	// of one the device already alerted for (a session-state stop back from a
-	// blip, internal/api session_push.go), or a replacement in place (the
-	// fleet's "N proposals waiting" with a new count). The service worker
-	// passes it as the Notifications API's `silent` (with `renotify: false`).
+	// blip, internal/api session_push.go), or a replacement in place. The
+	// service worker passes it as the Notifications API's `silent` (with
+	// `renotify: false`).
 	// 🔴 SENT ONLY TO DEVICES THAT HONOUR IT (silentCapable): Safari ignores
 	// `silent` and is skipped — a missing update, never a buzz. A native
 	// device gets it only when Update is set too: payload v2's `update` is

@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PGStore is the chats' Postgres store (migration 0227). Every method but
+// PGStore is the chats' Postgres store (migration 0228). Every method but
 // TokenByValue and the key's acts as the request's principal, the preview's
 // owner: the tables are under forced row-level security.
 type PGStore struct{ pool *pgxpool.Pool }

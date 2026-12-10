@@ -119,7 +119,6 @@ not the server's.
 | `report` | the morning report | `/static/badges/report-96.png` | Open |
 | `app` | an app needs you (a knock) | `/static/badges/app-96.png` | Open |
 | `officer` | an officer's own notice (a cap hold, a held restart) | `/static/badges/officer-96.png` | Open |
-| `fleet` | fleet proposals are waiting | `/static/badges/fleet-96.png` | Open |
 | `resolved` | a withdrawal: closes a notification, shows nothing | — | none (shows nothing) |
 
 | event (toggle) | default kind |
@@ -296,7 +295,6 @@ opens "that is no longer waiting". Each kind, and what withdraws it:
 | an officer's cap hold or held restart | the hold ends |
 | a connector request (`connector-<id>`) | it is approved or denied (in the Connectors tab or from a session), approved by another request's shared approval or by a standing grant when its agent asks again, revoked, or its connector or its agent is deleted |
 | a plugin pairing request (`pair-<id>`) | it is approved or denied, or it expires undecided (10 minutes): the Attention sweep notices, within 30 seconds, and withdraws it once |
-| "N proposals waiting" (`fleet-proposals`) | no proposal waits any more; when a proposal it counted stops waiting while others still wait, it is **replaced quietly** instead — never for a new proposal alone, which waits for the next alert ([chief.md](chief.md#fleet-proposals)) |
 
 **An Attention item's withdrawal reaches every device, whatever settled it.**
 Every path that settles an ask — answered on the Attention view, an ask card
@@ -565,10 +563,9 @@ as **payload v2**:
   re-push does not alert again (`onlyAlertOnce(p) = p.update`). A chip
   a secret scan would redact is left out, never sent redacted. A payload that
   would not fit drops the suggestions, then the options, never the question.
-- `"update": true` is not only an ask's: the "N proposals waiting" push
-  replaced in place (a new count, [above](#when-a-notification-is-withdrawn))
-  carries it too. The app reads `update` for every type (its parser does,
-  since v0.1.5) and draws the replacement without alerting — and silently when
+- `"update": true` is not only an ask's to read: the app reads `update` for
+  every type (its parser does, since v0.1.5) and draws the replacement
+  without alerting — and silently when
   nothing is showing under the tag. From 0.4.4 it drops an `update` for a tag
   the user dismissed (until a non-update push or a withdrawal for it). An app
   older than v0.1.5 would alert once; nothing else changes for it.

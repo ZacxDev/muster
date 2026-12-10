@@ -31,7 +31,6 @@ var chiefToolDefFuncs = map[string]func() []agents.ToolDef{
 	"sessionRenameToolDef":         oneDef(sessionRenameToolDef),
 	"userMessagesToolDef":          oneDef(userMessagesToolDef),
 	"fleetReportToolDef":           oneDef(fleetReportToolDef),
-	"fleetWriteToolDefs":           fleetWriteToolDefs,
 	"routeToolDef":                 oneDef(routeToolDef),
 	"routeManyToolDef":             oneDef(routeManyToolDef),
 	"taskRoutingToolDefs":          func() []agents.ToolDef { return taskRoutingToolDefs(true) },

@@ -194,7 +194,6 @@ GET /ui/agents/{name}/task	csp1	pp2
 GET /ui/apps/{id}/alive	csp1	pp2
 GET /ui/chief/fleet	csp1	pp2
 GET /ui/chief/fleet/session	csp1	pp2
-GET /ui/chief/fleet/stepup	csp1	pp2
 GET /ui/chief/panel	csp1	pp2
 GET /ui/chief/threads/search	csp1	pp2
 GET /ui/connector-requests	csp1	pp2
