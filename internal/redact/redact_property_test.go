@@ -124,15 +124,10 @@ func TestPropertyAPlantedSecretNeverSurvives(t *testing.T) {
 	for i := 0; i < 4000; i++ {
 		k := r.Intn(len(plantedShapes))
 		secret, value := plantedShapes[k](r)
-		// 🔴 OPEN FINDING (a secret survives): a flag RIGHT AFTER a bare -u or
-		// -p keeps its value — "-u --token V" and "-p --password V" leave V —
-		// because the flag pattern takes the next flag as -u's (or -p's)
-		// value and the match consumes it. The fix changes how the flag
-		// pattern consumes text, a decision for the redactor's owner, not for
-		// a test. Until then the planted secret is set apart from the text
-		// before it by a word that is no flag ("then"), so THIS property stays
-		// about the shapes themselves; the gap is recorded, not hidden.
-		in := benignText(r) + " then " + secret
+		// The planted secret sometimes follows a bare -u or -p: a flag right
+		// after one used to be read as its value and keep its own ("-u
+		// --token V" left V).
+		in := benignText(r) + []string{" then ", " -u ", " -p "}[r.Intn(3)] + secret
 		if r.Intn(2) == 0 {
 			in += "\n" + benignText(r)
 		}
