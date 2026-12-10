@@ -225,9 +225,9 @@ test('"+": an OpenRouter model picked in the sessions dropdown\'s New session me
   expect(chatModel(chief, (await active.getAttribute('data-chief-active-session'))!)).toBe('openrouter/qwen/qwen3-coder');
 });
 
-// THE NEW SESSION MENU WITH A PHONE'S KEYBOARD OPEN (an operator report: "a lot
-// of overlap when the keyboard is open and makes the UI unusable when I'm typing
-// in a different model", and the search "doesn't fuzzy match"). Before the fix,
+// THE NEW SESSION MENU WITH A PHONE'S KEYBOARD OPEN (an operator report: with
+// the keyboard open the menu's parts overlapped and a model could not be typed,
+// and the search seemed not to match loosely). Before the fix,
 // at 390×520 the menu got the space between "+" and the keyboard, its field sat
 // on that space's bottom edge and its matches and Start were below the screen
 // (measured: field 472-516, matches from 520, Start at 587, the visible bottom
@@ -257,23 +257,30 @@ async function usable(form: Locator, bottom: number, what: string) {
   expect(start.left >= field.right || start.top >= field.bottom, `${what}: Start does not overlap the field`).toBe(true);
 }
 
-test('New session with the keyboard open (the page resized): the search, Start and the matches stay on screen; "dsflash" finds DeepSeek V4.1 Flash first', async ({ page }) => {
+// rowsBeside asserts the menu's own rows — Default and the Claude models, the
+// suggestions it always had — are each inside the visible band [0, bottom] and
+// drawn on top, beside Recent (an operator decision: Recent is shown WITH
+// them, never in their place).
+async function rowsBeside(menu: Locator, bottom: number, what: string) {
+  for (const name of ['Default', 'Opus', 'Sonnet', 'Haiku']) {
+    const b = await box(menu.getByRole('menuitem', { name, exact: true }));
+    expect(b.top >= 0 && b.bottom <= bottom + 0.5, `${what}: the ${name} row is inside the visible ${bottom}px (${b.top}-${b.bottom})`).toBe(true);
+    expect(b.seen, `${what}: the ${name} row is not covered`).toBe(true);
+  }
+}
+
+test('New session with the keyboard open (the page resized): the search, Start, Recent and the menu\'s rows stay on screen; "dsflash" finds DeepSeek V4.1 Flash first', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/tasks');
   const oc = await openPlus(page);
   const menu = page.locator('#chief-panel-new-chat-menu');
-  // Before anything is typed: the hard-coded entries, the models opened
-  // earlier in this file (Recent) and the suggestions, together — a suggestion
-  // already recent (DeepSeek) listed once, under Recent.
+  // Before anything is typed: the menu's rows and the models opened earlier in
+  // this file (Recent), together.
   const recent = oc.locator('[data-openrouter-model-recent]');
-  const suggested = oc.locator('[data-openrouter-model-suggested]');
   await expect(recent).toBeVisible({ timeout: 10_000 });
-  await expect(suggested).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: 'Default' })).toBeVisible();
   await expect(recent.locator('button[data-openrouter-model-pick="openrouter/deepseek/deepseek-v4.1-flash"]')).toBeVisible();
   await expect(recent.locator('button[data-openrouter-model-pick="openrouter/qwen/qwen3-coder"]')).toBeVisible();
-  await expect(suggested.locator('button[data-openrouter-model-pick]')).toHaveCount(1);
-  await expect(suggested.locator('button[data-openrouter-model-pick="openrouter/openai/gpt-6-luna"]')).toBeVisible();
+  await rowsBeside(menu, 844, 'opened');
 
   // The keyboard opens: on Android (interactive-widget=resizes-content) the
   // page itself gets shorter.
@@ -283,11 +290,14 @@ test('New session with the keyboard open (the page resized): the search, Start a
   await expect(menu).toHaveAttribute('data-menu-fill', '');
   await expect(recent).toBeVisible();
   await usable(oc, 520, 'focused, nothing typed');
+  await rowsBeside(menu, 520, 'focused, nothing typed');
 
   await field.pressSequentially('dsflash');
   const pick = oc.locator('button[data-openrouter-model-pick]').first();
   await expect(pick).toHaveAttribute('data-openrouter-model-pick', 'openrouter/deepseek/deepseek-v4.1-flash', { timeout: 10_000 });
   await usable(oc, 520, 'typed "dsflash"');
+  // Two matches leave room: the rows stay.
+  await rowsBeside(menu, 520, 'typed "dsflash"');
 
   // Start is reached, and starts the session.
   await pick.tap();
@@ -300,7 +310,7 @@ test('New session with the keyboard open (the page resized): the search, Start a
   await page.setViewportSize({ width: 390, height: 844 });
 });
 
-test('New session with the keyboard laid OVER the page (iOS: only the visual viewport shrinks): the search and its matches stay above it; several words find a model', async ({ page }) => {
+test('New session with the keyboard laid OVER the page (iOS: only the visual viewport shrinks): the search and its matches stay above it; a long list hides the rows only while typed; several words find a model', async ({ page }) => {
   // The keyboard is a visual viewport whose height the case sets (installed
   // before the page's scripts), as switcher-dock.spec.ts 13k does.
   await page.addInitScript(() => {
@@ -316,46 +326,61 @@ test('New session with the keyboard laid OVER the page (iOS: only the visual vie
   await page.goto(origin + '/tasks');
   const oc = await openPlus(page);
   const menu = page.locator('#chief-panel-new-chat-menu');
-  await expect(oc.locator('[data-openrouter-model-recent]')).toBeVisible({ timeout: 10_000 });
+  const recent = oc.locator('[data-openrouter-model-recent]');
+  await expect(recent).toBeVisible({ timeout: 10_000 });
   const field = oc.locator('[data-openrouter-model-search]');
   await field.tap();
   await page.evaluate(() => { (window as any).__vvH = 480; window.visualViewport!.dispatchEvent(new Event('resize')); });
   expect(await page.evaluate(() => window.innerHeight), 'CONTROL: the layout viewport did not shrink').toBe(844);
   await expect(menu).toHaveAttribute('data-menu-fill', '');
   await usable(oc, 480, 'focused, nothing typed');
+  await rowsBeside(menu, 480, 'focused, nothing typed');
   const mb = await box(menu);
   expect(mb.bottom <= 480 + 0.5, `the menu ends above the keyboard (${mb.bottom})`).toBe(true);
+
+  // A query matching every model: the matches fill their list, the menu can
+  // no longer hold the rows too, so while it is typed they give way.
+  await field.pressSequentially('e');
+  await expect(oc.locator('button[data-openrouter-model-pick]')).toHaveCount(6, { timeout: 10_000 });
+  await expect(menu.getByRole('menuitem', { name: 'Default', exact: true })).toBeHidden();
+  await usable(oc, 480, 'typed "e"');
+  // The field emptied: the rows come back, beside Recent.
+  await field.fill('');
+  await expect(recent).toBeVisible({ timeout: 10_000 });
+  await expect(menu.getByRole('menuitem', { name: 'Default', exact: true })).toBeVisible();
+  await rowsBeside(menu, 480, 'emptied');
+  await usable(oc, 480, 'emptied');
 
   await field.pressSequentially('gpt 6 luna');
   const pick = oc.locator('button[data-openrouter-model-pick]').first();
   await expect(pick).toHaveAttribute('data-openrouter-model-pick', 'openrouter/openai/gpt-6-luna', { timeout: 10_000 });
   await usable(oc, 480, 'typed "gpt 6 luna"');
-  // The menu closing gives its entries back for the next opening.
+  // The menu closing gives every row back for the next opening.
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
   await expect(menu).not.toHaveAttribute('data-menu-fill', '');
   const hidden = await menu.evaluate((m) => Array.from(m.children).filter((c) => (c as HTMLElement).style.display === 'none' || c.hasAttribute('data-menu-fill-hid')).length);
-  expect(hidden, 'every entry the fill hid is back').toBe(0);
+  expect(hidden, 'every row the fill hid is back').toBe(0);
 });
 
 test.describe('on a desktop', () => {
   test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
 
-  test('New session: the menu holds the entries, Recent and Suggested together, and typing does not take it over', async ({ page }) => {
+  test('New session: the menu holds its rows and Recent together, and typing does not take it over', async ({ page }) => {
     await signIn(page, origin);
     await page.goto(origin + '/tasks');
     const oc = await openPlus(page);
     const menu = page.locator('#chief-panel-new-chat-menu');
     await expect(oc.locator('[data-openrouter-model-recent] button[data-openrouter-model-pick="openrouter/deepseek/deepseek-v4.1-flash"]')).toBeVisible({ timeout: 10_000 });
-    await expect(oc.locator('[data-openrouter-model-suggested] button[data-openrouter-model-pick="openrouter/openai/gpt-6-luna"]')).toBeVisible();
+    await rowsBeside(menu, 800, 'desktop, opened');
     const field = oc.locator('[data-openrouter-model-search]');
     await field.click();
     await field.pressSequentially('luna');
     const pick = oc.locator('button[data-openrouter-model-pick]').first();
     await expect(pick).toHaveAttribute('data-openrouter-model-pick', 'openrouter/openai/gpt-6-luna', { timeout: 10_000 });
-    // Room for all of it: no fill, the entries still there.
+    // Room for all of it: no fill, the rows still there.
     await expect(menu).not.toHaveAttribute('data-menu-fill', '');
-    await expect(menu.getByRole('menuitem', { name: 'Default' })).toBeVisible();
+    await rowsBeside(menu, 800, 'desktop, typed "luna"');
     await usable(oc, 800, 'desktop, typed "luna"');
   });
 });

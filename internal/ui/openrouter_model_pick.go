@@ -25,9 +25,8 @@ import (
 // 🔴 BEFORE ANYTHING IS TYPED, THE RECENT MODELS (an operator ask): the field
 // asks with its empty value when it is focused, when it is emptied, and when
 // the "+" menu it sits in opens, and the server answers the models the chief's
-// sessions were opened on, most recently used first, under "Recent", AND the
-// configured suggestions under "Suggested" (OpenRouterModelShortlist) — or
-// nothing, when there are neither.
+// sessions were opened on, most recently used first, under "Recent"
+// (OpenRouterRecentModels) — or nothing, when there are none.
 
 // OpenRouterModelsOptionsPath is the search's HTML answer (internal/api
 // handleChiefSessionModelOptions): the same ranking as GET
@@ -119,36 +118,22 @@ func OpenRouterModelOptions(hits []OpenRouterModelHit, q string) g.Node {
 	return openRouterModelButtons(hits)
 }
 
-// The empty field's two headings.
-const (
-	OpenRouterRecentModelsLabel    = "Recent"
-	OpenRouterSuggestedModelsLabel = "Suggested"
-)
+// OpenRouterRecentModelsLabel is the recent list's heading.
+const OpenRouterRecentModelsLabel = "Recent"
 
-// OpenRouterModelShortlist is the empty field's answer: recent — the chief's
+// OpenRouterRecentModels is the empty field's answer: hits — the chief's
 // recent models, most recently used first — under OpenRouterRecentModelsLabel,
-// then suggested (the configured suggestions not already recent) under
-// OpenRouterSuggestedModelsLabel, each the same buttons a search draws; a list
-// with no model is not drawn, and neither is nothing.
-func OpenRouterModelShortlist(recent, suggested []OpenRouterModelHit) g.Node {
-	return g.Group{
-		openRouterModelGroup(recent, OpenRouterRecentModelsLabel, "Recent models", "data-openrouter-model-recent"),
-		openRouterModelGroup(suggested, OpenRouterSuggestedModelsLabel, "Suggested models", "data-openrouter-model-suggested"),
-	}
-}
-
-// openRouterModelGroup is hits under heading, named name and marked attr;
-// nothing when there are none.
-func openRouterModelGroup(hits []OpenRouterModelHit, heading, name, attr string) g.Node {
+// the same buttons a search draws; nothing when there are none.
+func OpenRouterRecentModels(hits []OpenRouterModelHit) g.Node {
 	if len(hits) == 0 {
 		return g.Group{}
 	}
 	return Div(
 		g.Attr("role", "group"),
-		g.Attr("aria-label", name),
-		g.Attr(attr, ""),
+		g.Attr("aria-label", "Recent models"),
+		g.Attr("data-openrouter-model-recent", ""),
 		Class("flex flex-col gap-0.5"),
-		Span(g.Attr("aria-hidden", "true"), Class("px-2 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted"), g.Text(heading)),
+		Span(g.Attr("aria-hidden", "true"), Class("px-2 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted"), g.Text(OpenRouterRecentModelsLabel)),
 		openRouterModelButtons(hits),
 	)
 }
@@ -217,27 +202,36 @@ func perMillion(perToken string) string {
 //   - A TAP ON A MATCH: its id goes in its form's model field, the matches are
 //     cleared, and the form's submit button takes the focus.
 //
-//   - 🔴 A SEARCH TYPED INTO IN A FLOATING MENU THAT CANNOT HOLD IT FILLS THE
-//     SCREEN WITH IT (an operator report: the "+" menu "has a lot of overlap
-//     when the keyboard is open and makes the UI unusable when I'm typing in a
-//     different model"). With a phone's keyboard open, the menu got the space
-//     between its "+" and the keyboard: the field sat on that space's bottom
-//     edge, and the matches — Recent and Suggested included — were drawn below
-//     the screen, so a search looked like it found nothing. Now, while the
-//     focus is in the field's form and the open menu is SCROLLING (it could not
-//     be placed whole), the menu is marked MenuFillAttr — placed over the
-//     whole visible height (floatingMenuScript) — and its other entries are
-//     hidden, so the field, Start beside it and the matches are what is on
-//     screen. It is checked on focus, on every viewport change (a keyboard
-//     opening resizes it) and on every answer; it ends when the focus moves
-//     to a control outside the menu or the menu closes, and the entries come
-//     back.
+//   - 🔴 A SEARCH IN A FLOATING MENU THAT CANNOT HOLD IT TAKES THE VISIBLE
+//     SCREEN (an operator report that, with a phone's keyboard open, the "+"
+//     menu's parts overlapped and a model could not be typed). The menu had
+//     the space between its "+" and the keyboard: the field sat on that
+//     space's bottom edge and the matches — Recent included — were drawn below
+//     the screen, so a search looked like it found nothing. Now:
+//
+//     1. FILL. While the focus is in the field's form and the open menu is
+//     SCROLLING (it could not be placed whole), it is marked MenuFillAttr:
+//     placed over the whole visible height from its top (floatingMenuScript).
+//
+//     2. THE MENU'S OWN ROWS STAY WHILE THEY FIT (an operator decision: the
+//     Default and Claude rows are the suggestions, shown beside Recent). Only
+//     while something is TYPED and the filled menu still scrolls are they
+//     hidden, so the field, Start and the matches are on screen; the moment
+//     the field is EMPTY they are shown again, beside Recent.
+//
+//     3. THE FIELD STAYS IN VIEW: a filled menu that still scrolls (its rows
+//     shown) is scrolled so the field and the first matches are visible.
+//
+//     Checked on focus, on typing, on every viewport change (a keyboard
+//     opening resizes it) and on every answer; it ends when the focus moves to
+//     a control outside the menu or the menu closes, and every row is back.
 func openRouterPickScript() g.Node {
 	return Script(g.Raw(`
 (function () {
   if (window.__musterOpenRouterPick) return;
   window.__musterOpenRouterPick = true;
-  var FIELD = '[` + openRouterSearchAttr + `]', FILL = '` + MenuFillAttr + `', HID = 'data-menu-fill-hid';
+  var FIELD = '[` + openRouterSearchAttr + `]', RESULTS = '[` + openRouterResultsAttr + `]';
+  var FILL = '` + MenuFillAttr + `', HID = 'data-menu-fill-hid';
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button[` + OpenRouterPickAttr + `]');
     if (!b) return;
@@ -245,13 +239,14 @@ func openRouterPickScript() g.Node {
     if (!form) return;
     var f = form.querySelector(FIELD);
     if (f) f.value = b.getAttribute('` + OpenRouterPickAttr + `');
-    var r = b.closest('[` + openRouterResultsAttr + `]');
+    var r = b.closest(RESULTS);
     if (r) r.innerHTML = '';
     var s = form.querySelector('button[type="submit"]');
     if (s) s.focus();
   });
   function menuOf(el) { return el && el.closest && el.closest('[data-floating-menu]'); }
   function placeMenu(m) { if (window.__musterPlaceMenu) window.__musterPlaceMenu(m); }
+  function scrolls(m) { return m.scrollHeight > m.clientHeight + 1; }
   // searching is the model form the focus is in, inside an open floating
   // menu, or null.
   function searching() {
@@ -260,31 +255,58 @@ func openRouterPickScript() g.Node {
     try { if (!menuOf(form).matches(':popover-open')) return null; } catch (e) { return null; }
     return form;
   }
-  function fill(m, form) {
-    m.setAttribute(FILL, '');
+  // hide hides every row of menu m but the one holding form; show brings
+  // every hidden row back. Each reports whether it changed anything.
+  function hide(m, form) {
+    var changed = false;
     for (var c = m.firstElementChild; c; c = c.nextElementSibling) {
-      if (c.contains(form)) continue;
+      if (c.contains(form) || c.hasAttribute(HID)) continue;
       c.setAttribute(HID, c.style.display);
       c.style.display = 'none';
+      changed = true;
     }
-    placeMenu(m);
+    return changed;
   }
-  function unfill(m) {
-    if (!m.hasAttribute(FILL)) return;
-    m.removeAttribute(FILL);
+  function show(m) {
     var hs = m.querySelectorAll('[' + HID + ']');
     for (var i = 0; i < hs.length; i++) { hs[i].style.display = hs[i].getAttribute(HID); hs[i].removeAttribute(HID); }
+    return hs.length > 0;
+  }
+  function unfill(m) {
+    var shown = show(m);
+    if (!m.hasAttribute(FILL) && !shown) return;
+    m.removeAttribute(FILL);
     placeMenu(m);
+  }
+  // inView scrolls a still-scrolling menu m so field f, and up to a few rows
+  // of its matches, are inside it.
+  function inView(m, f, form) {
+    var mr = m.getBoundingClientRect(), fr = f.getBoundingClientRect();
+    var r = form.querySelector(RESULTS), below = r ? Math.min(r.getBoundingClientRect().height, 132) : 0;
+    var over = fr.bottom + below + 8 - mr.bottom;
+    if (over > 0) m.scrollTop += Math.min(over, fr.top - mr.top - 4);
+    else if (fr.top < mr.top) m.scrollTop -= mr.top - fr.top + 4;
   }
   function check() {
     var form = searching();
     if (!form) return;
-    var m = menuOf(form);
-    if (!m.hasAttribute(FILL) && m.scrollHeight > m.clientHeight + 1) fill(m, form);
+    var m = menuOf(form), f = form.querySelector(FIELD);
+    if (!m.hasAttribute(FILL)) {
+      if (!scrolls(m)) return;
+      m.setAttribute(FILL, '');
+      placeMenu(m);
+    }
+    if (f.value === '') {
+      if (show(m)) placeMenu(m);
+    } else if (scrolls(m) && hide(m, form)) {
+      placeMenu(m);
+    }
+    if (scrolls(m)) inView(m, f, form);
   }
   // A frame later: after the menu's own placement for the same change.
   function soon() { requestAnimationFrame(check); }
   document.addEventListener('focusin', soon);
+  document.addEventListener('input', soon);
   document.addEventListener('htmx:afterSettle', soon);
   window.addEventListener('resize', soon);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', soon);

@@ -16,7 +16,7 @@ import (
 // THE RECENT MODELS (an operator ask: "when I start a new session, it should
 // show most recently used models in the model list"): the New session pickers'
 // OpenRouter field, asked with nothing typed, answers the models the chief's
-// sessions were opened on, most recently used first (chiefModelShortlist).
+// sessions were opened on, most recently used first (chiefRecentModels).
 
 // recentFixture is the chief's chats fixture with the spend door on and a
 // catalogue whose names are not their ids (so a drawn name is the catalogue's).
@@ -147,31 +147,11 @@ func TestTheEmptyFieldListsTheChiefsRecentModels(t *testing.T) {
 		t.Errorf("a typed query: %v (%q), want the catalogue's match alone", got, body)
 	}
 
-	// THE SUGGESTIONS BESIDE THEM (MUSTER_CHIEF_DISPATCH_MODELS: "in addition to
-	// the hard coded suggestions"): under their own heading after Recent, a
-	// suggestion already listed as recent (y2) not again, one past the recent
-	// cap (t11) listed, one not in the catalogue not at all.
-	f.srv.ext.SuggestedModels = []string{"vendor-y/model-y2", "vendor-t/model-t11", "vendor-gone/model-gone"}
-	body, got = recentPicks(t, f, "")
-	if strings.Join(got, " ") != strings.Join(append(want, or("vendor-t/model-t11")), " ") {
-		t.Errorf("recent and suggested: %v, want the six recent then t11", got)
-	}
-	if !strings.Contains(body, `aria-label="Suggested models"`) || !strings.Contains(body, ">Suggested<") ||
-		strings.Index(body, ">Recent<") > strings.Index(body, ">Suggested<") {
-		t.Errorf("the suggestions are not under their heading after Recent:\n%s", body)
-	}
-
-	// No OpenRouter session at all: the suggestions alone, and with none
-	// configured, nothing, as before.
+	// No OpenRouter session at all: nothing, as before.
 	if _, err := f.pool.Exec(sys, `DELETE FROM chat_sessions WHERE agent_id = $1 AND model LIKE 'openrouter/%'`, f.chief.ID); err != nil {
 		t.Fatal(err)
 	}
-	if body, got := recentPicks(t, f, ""); strings.Join(got, " ") != or("vendor-y/model-y2")+" "+or("vendor-t/model-t11") ||
-		strings.Contains(body, ">Recent<") {
-		t.Errorf("with no OpenRouter session the empty field answered %v: %q", got, body)
-	}
-	f.srv.ext.SuggestedModels = nil
 	if body, got := recentPicks(t, f, ""); len(got) != 0 || strings.TrimSpace(body) != "" {
-		t.Errorf("with no OpenRouter session and no suggestion the empty field answered %q", body)
+		t.Errorf("with no OpenRouter session the empty field answered %q", body)
 	}
 }

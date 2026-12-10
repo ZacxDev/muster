@@ -714,15 +714,13 @@ func (s *Server) chiefSessionModelSearch(ctx context.Context, q string) ([]chief
 // it; `q` too). The same door as the JSON search: the admin signed in, the
 // spend door on.
 //
-// 🔴 AN EMPTY QUERY ANSWERS THE RECENT AND THE SUGGESTED MODELS (operator asks:
-// "when I start a new session, it should show most recently used models in the
-// model list", and later "in addition to the hard coded suggestions"): the
-// models this owner's chief's sessions were opened on, most recently used
-// first, under "Recent", then MUSTER_CHIEF_DISPATCH_MODELS under "Suggested"
-// (chiefModelShortlist) — what the field shows when it is focused or emptied,
-// or the "+" menu it sits in opens. Neither: the answer is empty. The route
-// serves the chief's pickers only (no other surface draws the field), and the
-// recent list is the chief's own.
+// 🔴 AN EMPTY QUERY ANSWERS THE RECENT MODELS (an operator ask: "when I start a
+// new session, it should show most recently used models in the model list"):
+// the models this owner's chief's sessions were opened on, most recently used
+// first (chiefRecentModels), under a "Recent" heading — what the field shows
+// when it is focused or emptied, or the "+" menu it sits in opens. None: the
+// answer is empty, as before. The route serves the chief's pickers only (no
+// other surface draws the field), and the list is the chief's own.
 func (s *Server) handleChiefSessionModelOptions(w http.ResponseWriter, r *http.Request) {
 	if s.chiefSessions == nil {
 		http.NotFound(w, r)
@@ -739,12 +737,12 @@ func (s *Server) handleChiefSessionModelOptions(w http.ResponseWriter, r *http.R
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if strings.TrimSpace(q) == "" {
-		recent, suggested, err := s.chiefModelShortlist(r.Context())
+		recent, err := s.chiefRecentModels(r.Context())
 		if err != nil {
 			_ = ui.OpenRouterModelUnavailable(ChiefSessionCatalogUnreadable).Render(w)
 			return
 		}
-		_ = ui.OpenRouterModelShortlist(modelHits(recent), modelHits(suggested)).Render(w)
+		_ = ui.OpenRouterRecentModels(modelHits(recent)).Render(w)
 		return
 	}
 	out, err := s.chiefSessionModelSearch(r.Context(), q)
@@ -768,79 +766,56 @@ func modelHits(hits []chiefSessionModelHit) []ui.OpenRouterModelHit {
 // chiefRecentModelsMax bounds the recent list.
 const chiefRecentModelsMax = 6
 
-// chiefModelShortlist is the empty field's two lists: the signed-in owner's
-// chief's recent OpenRouter models (agents.RecentModelStore: most recently
-// used first, archived sessions included, each once) — at most
-// chiefRecentModelsMax — and the SUGGESTED models, MUSTER_CHIEF_DISPATCH_MODELS
-// (Extensions.SuggestedModels, the list the dispatch card offers too), in its order: both
-// as catalogue hits (shortlistModels).
+// chiefRecentModels is the signed-in owner's chief's recent OpenRouter models
+// (agents.RecentModelStore: most recently used first, archived sessions
+// included, each once), as catalogue hits — at most chiefRecentModelsMax.
 //
-// 🔴 RECENT AND THE SUGGESTIONS TOGETHER (an operator ask: "show me my
-// recently used models in addition to the hard coded suggestions"): never one
-// in place of the other, a suggested model already under Recent is listed
-// once, there.
-//
-// No chief, no store, no OpenRouter session: no recent model, and no error.
-// A catalogue that cannot be read when there IS a model to list is the error
-// the search answers too.
-func (s *Server) chiefModelShortlist(ctx context.Context) (recent, suggested []chiefSessionModelHit, err error) {
-	var ids []string
-	if st, ok := s.ext.Agents.(agents.RecentModelStore); ok {
-		if a, err := s.chiefAgent(ctx); err != nil {
-			if !errors.Is(err, ErrNoChief) {
-				s.logger.Printf("chief sessions: recent models: resolve the chief: %v", err)
-			}
-		} else if ids, err = st.RecentOpenRouterModels(ctx, a.ID, 4*chiefRecentModelsMax); err != nil {
-			s.logger.Printf("chief sessions: recent models of %d: %v", a.ID, err)
-			ids = nil
-		}
+// 🔴 A MODEL NO LONGER IN THE CATALOGUE IS DROPPED, NOT SHOWN BY ITS ID: a
+// pick is posted, and the session routes accept a model only from the
+// catalogue (ResolveChiefSessionModel), so it would be a button that can only
+// be refused. The next one moves up in its place: the store is read past the
+// cap for that. No chief, no store, no OpenRouter session: none, and no error.
+// A catalogue that cannot be read when there IS a recent model is the error the
+// search answers too.
+func (s *Server) chiefRecentModels(ctx context.Context) ([]chiefSessionModelHit, error) {
+	st, ok := s.ext.Agents.(agents.RecentModelStore)
+	if !ok {
+		return nil, nil
 	}
-	sugg := s.ext.SuggestedModels
-	if len(ids) == 0 && len(sugg) == 0 {
-		return nil, nil, nil
+	a, err := s.chiefAgent(ctx)
+	if err != nil {
+		if !errors.Is(err, ErrNoChief) {
+			s.logger.Printf("chief sessions: recent models: resolve the chief: %v", err)
+		}
+		return nil, nil
+	}
+	ids, err := st.RecentOpenRouterModels(ctx, a.ID, 4*chiefRecentModelsMax)
+	if err != nil {
+		s.logger.Printf("chief sessions: recent models of %d: %v", a.ID, err)
+		return nil, nil
+	}
+	if len(ids) == 0 {
+		return nil, nil
 	}
 	cat, err := s.chiefSessionCatalog(ctx)
 	if err != nil {
 		s.logger.Printf("chief sessions: recent models: %v", err)
-		return nil, nil, err
+		return nil, err
 	}
-	recent, suggested = shortlistModels(ids, sugg, cat)
-	return recent, suggested, nil
-}
-
-// shortlistModels is chiefModelShortlist's pure body: recentIDs (stored forms,
-// "openrouter/<id>", most recent first) and suggestedIDs (bare catalogue ids,
-// as MUSTER_CHIEF_DISPATCH_MODELS writes them) as catalogue hits — recent ones
-// first, at most chiefRecentModelsMax, then every suggestion that is not
-// already listed, each once.
-//
-// 🔴 A MODEL NOT IN THE CATALOGUE IS DROPPED, NOT SHOWN BY ITS ID: a pick is
-// posted, and the session routes accept a model only from the catalogue
-// (ResolveChiefSessionModel), so it would be a button that can only be
-// refused. A recent one's place goes to the next (the store is read past the
-// cap for that).
-func shortlistModels(recentIDs, suggestedIDs []string, cat []CatalogModel) (recent, suggested []chiefSessionModelHit) {
 	byID := make(map[string]CatalogModel, len(cat))
 	for _, m := range cat {
 		byID[catalogSlug(m.ID)] = m
 	}
-	seen := map[string]bool{}
-	add := func(out []chiefSessionModelHit, id string) []chiefSessionModelHit {
+	out := make([]chiefSessionModelHit, 0, chiefRecentModelsMax)
+	for _, id := range ids {
 		m, ok := byID[id]
-		if !ok || seen[id] {
-			return out
+		if !ok {
+			continue
 		}
-		seen[id] = true
-		return append(out, chiefSessionModelHit{ID: id, Name: m.Name, ContextLength: m.ContextLength, Pricing: m.Pricing})
-	}
-	for _, id := range recentIDs {
-		if len(recent) == chiefRecentModelsMax {
+		out = append(out, chiefSessionModelHit{ID: id, Name: m.Name, ContextLength: m.ContextLength, Pricing: m.Pricing})
+		if len(out) == chiefRecentModelsMax {
 			break
 		}
-		recent = add(recent, id)
 	}
-	for _, id := range suggestedIDs {
-		suggested = add(suggested, catalogSlug(id))
-	}
-	return recent, suggested
+	return out, nil
 }

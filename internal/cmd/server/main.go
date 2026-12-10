@@ -417,9 +417,6 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// catalogue (internal/api model_validate.go) — the cache the dispatch
 		// form's model picker already reads.
 		ModelCatalog: api.OpenRouterCatalog(),
-		// The chief's model fields' suggestions: the dispatch card's list
-		// (MUSTER_CHIEF_DISPATCH_MODELS), with or without task routing.
-		SuggestedModels: cfg.ChiefDispatchModels,
 		// 🔴 THE SAME FIELD THE DRIVER GETS, AND THAT IS THE WHOLE POINT.
 		// k8sDriverConfig hands cfg.AgentNamespacePrefix to the driver as
 		// k8s.Config.NamespacePrefix (where the instance goes); this hands the same
