@@ -90,6 +90,9 @@ var browserListenerDoors = map[authz.Via]browserGrant{
 	// A mirrored session's share link (session_share.go): its holder opens
 	// it in a browser, with no account.
 	authz.ViaSessionLink: browserServed,
+	// A preview's chat token (preview_chat.go): the chat frame runs in the
+	// viewer's browser, inside the preview page.
+	authz.ViaPreviewChat: browserServed,
 }
 
 // browserListenerDoorlessRoutes is EVERY route that attaches no principal,
@@ -134,6 +137,10 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"GET /ui-kit/v1/theme.css":              browserServed,
 	"GET /ui-kit/v1/icons.svg":              browserServed,
 	"GET /ui-kit/v1/kit.js":                 browserServed,
+	"GET /ui-kit/v1/pdf.mjs":                browserServed,
+	"GET /ui-kit/v1/pdf.worker.mjs":         browserServed,
+	// The preview chat's frame (preview_chat.go): framed by a preview page.
+	"GET /embed/preview-chat": browserServed,
 	// The Android app: its asset links, its sign-in origins and redeeming a
 	// pairing code (the code is the authority).
 	"GET /.well-known/assetlinks.json": browserServed,

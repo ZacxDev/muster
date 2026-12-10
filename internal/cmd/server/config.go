@@ -551,6 +551,13 @@ const (
 	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
 	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
 	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
+	// Chat inside a preview (previewchat.go): the OpenRouter management key's
+	// file (the switch), the minted key's USD limit, each preview's daily cap
+	// and the model.
+	envPreviewChatProvisioningKeyFile = "MUSTER_OPENROUTER_PROVISIONING_KEY_FILE"
+	envPreviewChatKeyLimitUSD         = "MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD"
+	envPreviewChatDailyUSD            = "MUSTER_PREVIEW_CHAT_DAILY_USD"
+	envPreviewChatModel               = "MUSTER_PREVIEW_CHAT_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"

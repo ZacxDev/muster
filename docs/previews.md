@@ -297,6 +297,21 @@ runs one**, a share's preview does not open (an older gateway refuses the
 `share_view` code: "Open this from muster"); the owner's own previews are
 unaffected.
 
+## Chat inside a preview
+
+A preview's page can embed muster's own chat with the UI kit's
+[`<muster-chat>`](ui-kit.md#muster-chat): anyone the gateway admits to the
+preview (you, or a share link's holder) asks a model about the page's
+documents. The gateway's part is one route, `POST /__muster/chat-token` on the
+preview's own host, answered for an admitted viewer by asking muster
+(`POST /plugin/v1/preview-chat/tokens`, with your viewer plugin's token) for a
+chat token bound to that preview and viewer; and, when a preview it minted one
+for closes, `POST /plugin/v1/preview-chat/close`. The gateway needs no new
+setting. muster's side, the key and the caps are in
+[configuration.md](configuration.md#chat-inside-a-preview); the reasoning in
+[the design](design/previews.md#chat-inside-a-preview). A team's preview has no
+chat.
+
 ## How it is built
 
 ### The tunnel

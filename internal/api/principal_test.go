@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/previewchat"
 	"github.com/ZacxDev/muster/internal/sessionshare"
 )
 
@@ -69,6 +70,8 @@ const (
 	// A session share link's token (sessionshare.TokenShapeOK): 43 base64url;
 	// principalSessionShares resolves it to a live link of user 1's.
 	pSessionLinkToken = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+	// pPreviewChatToken is a preview chat token (previewchat.TokenShapeOK).
+	pPreviewChatToken = "mpc_PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP"
 )
 
 // serverNobodyRoutes are served ONLY to a server app's token and act as
@@ -147,6 +150,11 @@ var publicRoutes = []string{
 	"GET /ui-kit/v1/theme.css",
 	"GET /ui-kit/v1/icons.svg",
 	"GET /ui-kit/v1/kit.js",
+	"GET /ui-kit/v1/pdf.mjs",
+	"GET /ui-kit/v1/pdf.worker.mjs",
+	// The preview chat's frame: it reads no credential; the chat token
+	// reaches its API routes in a header (preview_chat.go).
+	"GET /embed/preview-chat",
 	// ⚠ NOT UNAUTHENTICATED: the mirror plugin's host connection. No muster door
 	// admits it and no request Principal is attached — internal/mirror
 	// authenticates its own per-host mirror token (mirror_tokens, looked up under
@@ -879,6 +887,12 @@ var routeVias = map[authz.Via][]string{
 		"GET /w/{token}/subagent",
 		"POST /w/{token}/preview-handoff",
 	},
+	// A PREVIEW's chat token (0227) opens exactly the chat frame's API
+	// (preview_chat.go).
+	authz.ViaPreviewChat: {
+		"POST /embed/preview-chat/api/open",
+		"POST /embed/preview-chat/api/turn",
+	},
 	// A DEVICE credential (0039) opens exactly the device tier.
 	authz.ViaDevice: {
 		"DELETE /api/device",
@@ -896,6 +910,8 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaPlugin: {
 		"GET /plugin/v1/self",
 		"POST /plugin/v1/handoffs/redeem",
+		"POST /plugin/v1/preview-chat/tokens",
+		"POST /plugin/v1/preview-chat/close",
 		"POST /plugin/v1/messages",
 		"POST /plugin/v1/drafts/claim",
 		"POST /plugin/v1/drafts/{id}/result",
@@ -1095,6 +1111,8 @@ func newPrincipalTestServerWith(t *testing.T, cfg AuthConfig) (*Server, http.Han
 		Pages: principalPages{}, SessionShares: principalSessionShares{},
 		// The viewer routes are on, so their doors are probed too.
 		PluginOrigins: []plugins.OriginPattern{{Wildcard: true, Host: "plugin.example.test"}}})
+	// Preview chats are on, so the chat token's door is probed too.
+	s.previewChat = &previewChatRuntime{store: principalPreviewChats{}, limiter: previewchat.NewLimiter()}
 	seen := &[]authz.Principal{}
 	s.principalProbe = func(r *http.Request) {
 		p, ok := authz.From(r.Context())
@@ -1137,7 +1155,7 @@ func serve(t *testing.T, h http.Handler, req *http.Request) (aborted bool, code 
 // with role MEMBER whatever the owner is (sessionLinkPrincipal), so nothing an
 // admin's request may see reaches a link's anonymous holder.
 func doorRole(via authz.Via) authz.Role {
-	if via == authz.ViaSessionLink {
+	if via == authz.ViaSessionLink || via == authz.ViaPreviewChat {
 		return authz.RoleMember
 	}
 	return authz.RoleAdmin
@@ -1178,6 +1196,8 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 	case authz.ViaSessionLink:
 		// The same: the session link's token is the path.
 		req.URL.Path = strings.Replace(req.URL.Path, sessionshare.Prefix+"x1", sessionshare.Prefix+pSessionLinkToken, 1)
+	case authz.ViaPreviewChat:
+		req.Header.Set("Authorization", "Bearer "+pPreviewChatToken)
 	}
 }
 

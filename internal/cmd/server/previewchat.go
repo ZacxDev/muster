@@ -30,13 +30,6 @@ import (
 // is read from its file only (there is no plain variable), and never logged.
 // ---------------------------------------------------------------------------
 
-const (
-	envPreviewChatProvisioningKeyFile = "MUSTER_OPENROUTER_PROVISIONING_KEY_FILE"
-	envPreviewChatKeyLimitUSD         = "MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD"
-	envPreviewChatDailyUSD            = "MUSTER_PREVIEW_CHAT_DAILY_USD"
-	envPreviewChatModel               = "MUSTER_PREVIEW_CHAT_MODEL"
-)
-
 // DefaultPreviewChatModel is MUSTER_PREVIEW_CHAT_MODEL's default: an
 // OpenRouter model id.
 const DefaultPreviewChatModel = api.DefaultChiefLLMModel

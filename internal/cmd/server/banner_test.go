@@ -675,6 +675,19 @@ var bannerExempt = map[string]string{
 		"pointing GitHub calls at the pickers spec's fake; the shipped binary has no reader",
 	envE2EOpenRouterModels: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the model search at the pickers spec's fake catalogue; the shipped binary has no reader",
+	envPreviewChatProvisioningKeyFile: "a secret's FILE, its contents never printed; set, enablePreviewChat logs `preview chat: " +
+		"on, model …, $… a preview a UTC day, on one minted OpenRouter key limited to $…` at boot (boot is refused without " +
+		"a database, the encryption key or the viewer plugins, so that is the one ON line); unset, every chat says it is not " +
+		"set up and nothing else changes",
+	envPreviewChatKeyLimitUSD: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatDailyUSD: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatModel: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envE2EOpenRouterAPI: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
+		"pointing the preview chats' key minting and model calls at the preview chat spec's fake OpenRouter; the shipped " +
+		"binary has no reader",
 	envE2ESuggestURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the suggested replies' model at the chip row spec's fake; the shipped binary has no reader",
 	envE2ECharterSummaryURL: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +

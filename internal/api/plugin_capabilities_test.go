@@ -33,6 +33,9 @@ var pluginRouteCapabilities = map[string]string{
 	"POST /plugin/v1/handoffs/redeem":              "viewer or app",
 	// A preview gateway's pull of the session shares it admitted (session_preview.go).
 	"POST /plugin/v1/shares/check": "viewer",
+	// A preview gateway's chat tokens and closes (preview_chat.go).
+	"POST /plugin/v1/preview-chat/tokens": "viewer",
+	"POST /plugin/v1/preview-chat/close":  "viewer",
 	// The knock notification and its withdrawal (plugin_notify.go, meetings PR 1e).
 	"POST /plugin/v1/notify":         "app",
 	"DELETE /plugin/v1/notify/{ref}": "app",

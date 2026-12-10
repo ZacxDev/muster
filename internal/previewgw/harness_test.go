@@ -52,6 +52,9 @@ type fakeMuster struct {
 	deadShares       map[int64]bool
 	shareChecks      []ShareCheck
 	shareCheckBodies []string
+	// chatMints and chatCloses are every preview-chat mint and close the
+	// fake was sent (chat.go): "<token> <body>".
+	chatMints, chatCloses []string
 }
 
 // shareHandoff mints a code for token as muster's session share hand-off
@@ -154,6 +157,24 @@ func newFakeMuster(t *testing.T) *fakeMuster {
 		}
 		if r.URL.Path == "/plugin/v1/shares/check" && r.Method == http.MethodPost {
 			f.checkShares(w, r)
+			return
+		}
+		if (r.URL.Path == "/plugin/v1/preview-chat/tokens" || r.URL.Path == "/plugin/v1/preview-chat/close") && r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			tok, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			f.mu.Lock()
+			if strings.HasSuffix(r.URL.Path, "/tokens") {
+				f.chatMints = append(f.chatMints, tok+" "+string(b))
+			} else {
+				f.chatCloses = append(f.chatCloses, tok+" "+string(b))
+			}
+			f.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/tokens") {
+				_, _ = io.WriteString(w, `{"state":"ready","token":"mpc_EXAMPLE","expires_at":"2000-01-02T03:19:05Z"}`)
+			} else {
+				_, _ = io.WriteString(w, `{"closed":1}`)
+			}
 			return
 		}
 		if r.URL.Path != "/plugin/v1/self" || r.Method != http.MethodGet {

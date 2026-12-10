@@ -26,12 +26,15 @@ var shareReachable = map[string]string{
 	"POST w." + closePath: "close a preview (full only)",
 	"GET p-." + enterPath: "spend a share's entry code: sets the share cookie, never the owner's",
 	"GET p-." + checkPath: "the cookie check before the app",
-	"ANY p-./*":           "the app, proxied (any method, WebSockets), while the share is live and on its window",
+	// Chat inside a preview (chat.go): a share's holder may chat (both
+	// roles), as share:<id>.
+	"POST p-." + chatTokenPath: "a chat token for the share's viewer of this preview",
+	"ANY p-./*":                "the app, proxied (any method, WebSockets), while the share is live and on its window",
 }
 
 func TestTheShareRoutesAreExactlyThese(t *testing.T) {
 	want := []string{"ANY p-./*", "GET p-./__muster/check", "GET p-./__muster/enter", "GET w./__muster/enter", "GET w./__muster/list",
-		"POST w./__muster/close", "POST w./__muster/open"}
+		"POST w./__muster/close", "POST w./__muster/open", "POST p-./__muster/chat-token"}
 	var got []string
 	for k := range shareReachable {
 		got = append(got, k)
@@ -82,7 +85,8 @@ func TestTheShareRoutesAreExactlyThese(t *testing.T) {
 // each is a way to route that these two shapes do not show.
 func handlerPaths(t *testing.T, file, fn string) []string {
 	t.Helper()
-	consts := map[string]string{"enterPath": enterPath, "listPath": listPath, "openPath": openPath, "closePath": closePath, "checkPath": checkPath}
+	consts := map[string]string{"enterPath": enterPath, "listPath": listPath, "openPath": openPath, "closePath": closePath, "checkPath": checkPath,
+		"chatTokenPath": chatTokenPath}
 	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
 	if err != nil {
 		t.Fatal(err)

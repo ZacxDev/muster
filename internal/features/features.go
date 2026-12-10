@@ -60,6 +60,7 @@ const (
 	Plugins              = "plugins"
 	PluginTasks          = "plugin-tasks"
 	PluginViewers        = "plugin-viewers"
+	PreviewChat          = "preview-chat"
 	SessionRouting       = "session-routing"
 	TaskRouting          = "task-routing"
 	PRMailRouting        = "pr-mail-routing"
