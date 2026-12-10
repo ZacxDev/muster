@@ -451,6 +451,14 @@ jobs:
         if: ${{ strategy.job-index == 0 }}
         run: python3 tests/repo_front_door_test.py
 
+      # AGENTS.md is in every coding agent's context on every session: a size
+      # ceiling stops it regrowing, and the local test command and the `make
+      # check` target list it and CONTRIBUTING.md repeat are pinned to their
+      # sources (CONTRIBUTING.md once, the Makefile's `check:` line).
+      - name: AGENTS.md stays a small router, and its facts stay true
+        if: ${{ strategy.job-index == 0 }}
+        run: python3 tests/agents_md_test.py
+
       # The Claude Code plugin marketplace: names, source path, skill
       # frontmatter, and the setup skill pointing at INSTALL.md's URL.
       - name: the Claude Code plugin is what the README installs

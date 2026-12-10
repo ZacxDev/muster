@@ -1,38 +1,42 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository, following the
-[AGENTS.md](https://agents.md) convention. It is a contributor document like
-[CONTRIBUTING.md](CONTRIBUTING.md), and the same rules apply to an agent's
-change as to anyone's. This file holds links, not facts: each one goes to the
-place that owns its subject, so it cannot go stale behind the code.
+Guidance for coding agents in this repository ([agents.md](https://agents.md)
+convention). An agent's change follows the same rules as anyone's; each link
+goes to the file that owns its subject.
 
-## Installing or running muster
+## Verifying a change
 
-- **Install it, with a person**: [INSTALL.md](INSTALL.md), written for an
-  agent to execute. Download a release's own copy as a file (its top has the
-  one prompt) and follow it step by step.
-- **Try it on one machine**: [docs/quickstart-local.md](docs/quickstart-local.md)
-  (Docker Compose, the one-line `install.sh`).
-- **Kubernetes**: [docs/kubernetes.md](docs/kubernetes.md) (the Helm chart).
-- **Optional features** and what each needs: [docs/features.md](docs/features.md).
-  Every setting: [docs/configuration.md](docs/configuration.md).
-- **Is it working?** `muster doctor` ([docs/cli.md](docs/cli.md#muster-doctor)).
-- **Any command's flags and defaults**: its own help (`muster --help`,
-  `muster <verb> --help`, `muster-mirror -h`), which is generated from the
-  code and wins over any document that disagrees. The server is configured by
-  environment variables only: [docs/configuration.md](docs/configuration.md).
+- **CI is the full check**: `.github/workflows/ci.yml` runs every job on each
+  pull request; read the verdict there (`gh pr checks <number>`).
+- **Locally, only the tests your change touches, once, at low priority**:
+  `nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/`.
+  Count the `--- PASS` lines (`-v`): `[no tests to run]` and `--- SKIP` (a
+  store test with no database) also exit 0 and tested nothing
+  ([CONTRIBUTING.md](CONTRIBUTING.md#while-you-iterate-the-tests-your-change-touches)).
+- Single gates, each also run by CI: `python3 tests/<name>_test.py`,
+  `make deadcode`, `make leakscan`. `make help` lists the rest.
 
-## Working on muster
+## Using muster
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) is the authority on building and testing
-  (including why a green `go test ./...` without a database means nothing);
-  [docs/development.md](docs/development.md) runs muster from source.
-- **CI is where a change is validated.** `.github/workflows/ci.yml` runs every
-  job on each pull request, and that run is the full check: read its result
-  there. Locally, run only the tests your change touches (a single test, a
-  single script), once.
-- **Tests must not hammer the disk or the CPU** of the machine they run on: [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-do-not-load-the-machine).
+- **Install it, with a person**: [INSTALL.md](INSTALL.md). Download a
+  release's own copy as a file (its top has the one prompt) and follow it.
+- One machine: [docs/quickstart-local.md](docs/quickstart-local.md).
+  Kubernetes: [docs/kubernetes.md](docs/kubernetes.md). Optional features:
+  [docs/features.md](docs/features.md). Every setting:
+  [docs/configuration.md](docs/configuration.md) (the server reads
+  environment variables only). Is it working? `muster doctor`
+  ([docs/cli.md](docs/cli.md#muster-doctor)).
+- A command's own help (`muster --help`, `muster <verb> --help`,
+  `muster-mirror -h`) is generated from the code and wins over any document.
+
+## Rules no check enforces
+
 - **This repository is public.** Run `make leakscan` before you push: no
   credentials, private hostnames or addresses, personal names or dates in code,
   commits or pull request text ([CONTRIBUTING.md](CONTRIBUTING.md#the-leak-gate)).
+- **Tests must not load the machine**: no `-count` above 1, no repeat loops, no
+  whole-package Postgres runs locally
+  ([CONTRIBUTING.md](CONTRIBUTING.md#tests-that-do-not-load-the-machine)).
 - **Security problems** are reported privately: [SECURITY.md](SECURITY.md).
+- Building, testing and the gates: [CONTRIBUTING.md](CONTRIBUTING.md); running
+  from source: [docs/development.md](docs/development.md).

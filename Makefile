@@ -457,11 +457,13 @@ install-guide-test:
 # docs/features.md's anchors, and deploy/.env.example, the compose file and the
 # server's variables agreeing (tests/features_config_test.py); the guides, their
 # index and docs/features.md agreeing (tests/docs_guides_test.py); the README,
-# the docs index and the community files (tests/repo_front_door_test.py). Static.
+# the docs index and the community files (tests/repo_front_door_test.py); and
+# AGENTS.md's size ceiling and the facts it repeats (tests/agents_md_test.py). Static.
 features-config-test:
 	python3 tests/features_config_test.py
 	python3 tests/docs_guides_test.py
 	python3 tests/repo_front_door_test.py
+	python3 tests/agents_md_test.py
 
 check: vet deadcode test leakscan css-check verb-ledger install-guide-test features-config-test
 
