@@ -377,7 +377,7 @@ type RefusalBody struct {
 	Error     string `json:"error"`
 	Connector string `json:"connector,omitempty"`
 	// Grant is the caller's grant status for the connector, when the refusal is
-	// about access: "pending", "denied", "revoked".
+	// about access: "pending", "denied", "revoked", "expired".
 	Grant   string `json:"grant,omitempty"`
 	GrantID int64  `json:"grantId,omitempty"`
 }
@@ -424,11 +424,15 @@ func (p *Proxy) CheckAccess(ctx context.Context, caller Caller, connector, reaso
 		}
 		if reopened != "" {
 			p.recordGrantEvent(ctx, g, reopened)
-			if p.OnGrantRequested != nil {
+			// A re-open asks the owner; an expiry does not (the agent renews it
+			// by asking again, which is the request the owner then sees).
+			if g.Status == StatusPending && p.OnGrantRequested != nil {
 				p.OnGrantRequested(ctx, g)
 			}
 		}
-		// approved -> usable; pending, denied, revoked -> refused as they stand.
+		// approved (and not past its expiry) -> usable; pending, denied,
+		// revoked, expired -> refused as they stand. Like a denial, an expiry
+		// is not re-filed here: renewing is the agent's explicit request.
 		acc := Access{Grant: g, Usable: g.Usable()}
 		p.pendingRefusal(ctx, caller, acc)
 		return acc, nil
@@ -602,6 +606,16 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, caller Caller, con
 				"(poll GET /agent/connectors/" + connector + ")"
 		case StatusDenied:
 			msg += "the operator denied the request; file a new one with POST /agent/connectors/" + connector + "/request if it is still needed"
+		case StatusExpired, StatusApproved:
+			// StatusApproved here is an approval past its expiry that the
+			// database has not marked yet (Usable refused it): the same answer.
+			st = StatusExpired
+			msg += "the grant expired"
+			if acc.Grant.ExpiresAt != nil {
+				msg += " at " + acc.Grant.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			msg += "; renew it with POST /agent/connectors/" + connector + "/request (or the connector_request tool), " +
+				"which asks the operator again"
 		default:
 			msg += "the grant was " + st + "; file a new request with POST /agent/connectors/" + connector + "/request"
 		}

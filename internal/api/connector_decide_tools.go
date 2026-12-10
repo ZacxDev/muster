@@ -71,10 +71,14 @@ func connectorDecideToolDefs() []agents.ToolDef {
 				"session. Like the tab's, an approval is SHARED: later (and already waiting) requests for the same connector — for the GitHub App, " +
 				"on the same repository — from any of your owner's agents are approved automatically until your owner revokes the shared approval " +
 				"(the listing's `shares` says when). A denial is not shared. " +
+				"With ttl_seconds (only when your owner named a duration) the approval expires after it and is NOT shared; without it, " +
+				"the agent's own requested_ttl_seconds applies when it asked for one. " +
 				"A request for a connector that does not exist yet cannot be approved here (its credential is entered on the Connectors tab).",
 			Parameters: objSchema(map[string]any{
 				"id":       intProp("The request's id, as connector_requests_list returns it.", 1, 1<<53),
 				"decision": map[string]any{"type": "string", "enum": []string{"approve", "deny"}, "description": "Your owner's decision."},
+				"ttl_seconds": intProp("Optional, approve only: the approval expires after this many seconds (your owner's choice).",
+					int(connectors.MinGrantTTL/time.Second), int(connectors.MaxGrantTTL/time.Second)),
 			}, "id", "decision")},
 	}
 }
@@ -117,6 +121,9 @@ type connectorRequestView struct {
 	Shares    string    `json:"shares,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	Requested time.Time `json:"requested_at"`
+	// RequestedTTLSeconds is the time to live the agent asked for: an approval
+	// without ttl_seconds expires after it (and is then not shared).
+	RequestedTTLSeconds int64 `json:"requested_ttl_seconds,omitempty"`
 }
 
 // appNoRepoNote is what a request for the GitHub App's connector by an agent
@@ -190,7 +197,7 @@ func (s *Server) toolConnectorRequestsList(ctx context.Context, c toolCaller) st
 	out := make([]connectorRequestView, 0, len(pending))
 	for _, g := range pending {
 		v := connectorRequestView{ID: g.ID, AgentID: g.AgentID, Agent: g.AgentName, Connector: g.Connector,
-			Reason: g.Reason, Requested: g.RequestedAt}
+			Reason: g.Reason, Requested: g.RequestedAt, RequestedTTLSeconds: int64(g.RequestedTTL / time.Second)}
 		officer := false
 		shipNote := ""
 		if a, err := s.ext.Agents.Get(ctx, g.AgentID); err == nil {
@@ -237,11 +244,12 @@ func (s *Server) toolConnectorRequestDecide(ctx context.Context, c toolCaller, a
 		return toolErr("%s", ConnectorsUnconfigured)
 	}
 	var in struct {
-		ID       int64  `json:"id"`
-		Decision string `json:"decision"`
+		ID         int64  `json:"id"`
+		Decision   string `json:"decision"`
+		TTLSeconds int64  `json:"ttl_seconds"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {id, decision: \"approve\" or \"deny\"}")
+		return toolErr("arguments are {id, decision: \"approve\" or \"deny\", ttl_seconds?}")
 	}
 	if in.ID <= 0 {
 		return toolErr("id must be a connector request's id (a positive number)")
@@ -254,13 +262,23 @@ func (s *Server) toolConnectorRequestDecide(ctx context.Context, c toolCaller, a
 	default:
 		return toolErr("decision must be \"approve\" or \"deny\", not %q", in.Decision)
 	}
+	var ttl time.Duration
+	if in.TTLSeconds != 0 {
+		if !approve {
+			return toolErr("ttl_seconds applies to an approval only")
+		}
+		ttl = ttlFromSeconds(in.TTLSeconds)
+		if err := connectors.ValidateGrantTTL(ttl); err != nil {
+			return toolErr("%s", strings.TrimPrefix(err.Error(), connectors.ErrInvalid.Error()+": "))
+		}
+	}
 	via := connectors.DecisionSource{Via: connectors.DecidedViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
 	// The binding already proved both shapes (mirrorSessionOf, the host's token);
 	// re-checked here so a caller built any other way cannot reach the CHECK.
 	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
-	g, shared, err := s.decideConnectorGrant(ctx, in.ID, approve, via)
+	g, shared, err := s.decideConnectorGrantTTL(ctx, in.ID, approve, via, ttl)
 	var missing errConnectorMissing
 	switch {
 	case err == nil:
@@ -290,6 +308,10 @@ func (s *Server) toolConnectorRequestDecide(ctx context.Context, c toolCaller, a
 	s.logger.Printf("connectors: request %d %s by the operator via MCP from %s", g.ID, g.Status, via)
 	out := map[string]any{"id": g.ID, "agent": g.AgentName, "connector": g.Connector, "status": g.Status,
 		"decided_via": connectors.DecidedViaMCP, "decided_from": via.String()}
+	if g.ExpiresAt != nil && g.Status == connectors.StatusApproved {
+		out["expires_at"] = g.ExpiresAt.UTC().Format(time.RFC3339)
+		out["shared"] = "not shared: an expiring approval is for this agent only"
+	}
 	if shared.Standing.ID != 0 {
 		// The approval is shared, exactly as the tab's is (shareApproval).
 		also := make([]int64, 0, len(shared.Approved))

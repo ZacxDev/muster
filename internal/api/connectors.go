@@ -281,11 +281,21 @@ type AgentConnectorView struct {
 	Exists   bool     `json:"exists"`
 	Platform string   `json:"platform,omitempty"`
 	Hosts    []string `json:"hosts,omitempty"`
-	// Grant is this agent's status: none | pending | approved | denied | revoked.
+	// Grant is this agent's status: none | pending | approved | denied |
+	// revoked | expired.
 	Grant   string `json:"grant"`
 	GrantID int64  `json:"grantId,omitempty"`
-	// Usage is how to call it once approved.
+	// ExpiresAt is when an approved grant stops working (or, for an expired
+	// one, when it did); absent for a grant that does not expire.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	// Usage is how to call it once approved, or how to renew an expired grant.
 	Usage string `json:"usage,omitempty"`
+}
+
+// renewUsage is an expired grant's usage line: how the agent asks again.
+func renewUsage(name string) string {
+	return "This agent's grant for " + name + " expired. Renew it with connector_request{name: \"" + name +
+		"\", reason} (or POST /agent/connectors/" + name + "/request); the operator decides it again."
 }
 
 // ProxyUsage is the one-line instruction an agent is given for a connector.
@@ -346,7 +356,15 @@ func (s *Server) agentConnectorView(ctx context.Context, a agents.Agent, name st
 		if err != nil {
 			return v, err
 		}
-		v.Grant, v.GrantID = g.Status, g.ID
+		v.Grant, v.GrantID, v.ExpiresAt = g.Status, g.ID, g.ExpiresAt
+		// An approval past its expiry that the database has not marked yet
+		// (its clock is behind ours) reads as what it is: expired.
+		if g.Status == connectors.StatusApproved && !g.Usable() {
+			v.Grant = connectors.StatusExpired
+		}
+		if v.Grant == connectors.StatusExpired {
+			v.Usage = renewUsage(name)
+		}
 	case !errors.Is(err, connectors.ErrNotFound):
 		return v, err
 	}
@@ -468,13 +486,27 @@ func (s *Server) handleAgentConnectorStatus(w http.ResponseWriter, r *http.Reque
 // revocation: asking explicitly is the deliberate act that re-prompts the
 // operator.
 func (s *Server) AgentRequestConnector(ctx context.Context, a agents.Agent, name, reason string) (AgentConnectorView, bool, error) {
+	return s.AgentRequestConnectorTTL(ctx, a, name, reason, 0)
+}
+
+// AgentRequestConnectorTTL is AgentRequestConnector asking for a time to live
+// (connectors.ValidateGrantTTL; 0 for none): an approval that names none
+// applies it, and an approval with one is never shared (shareApproval).
+//
+// It is also how an EXPIRED grant is renewed: the expired row is history, so
+// this files a new pending request, audited as a renewal of it.
+func (s *Server) AgentRequestConnectorTTL(ctx context.Context, a agents.Agent, name, reason string, ttl time.Duration) (AgentConnectorView, bool, error) {
 	if err := connectors.ValidateName(name); err != nil {
+		return AgentConnectorView{}, false, err
+	}
+	if err := connectors.ValidateGrantTTL(ttl); err != nil {
 		return AgentConnectorView{}, false, err
 	}
 	if err := s.officerConnectorRefusal(a, name); err != nil {
 		return AgentConnectorView{}, false, err
 	}
 	reopened := int64(0)
+	renewing := int64(0)
 	if g, err := s.ext.Connectors.LatestGrant(ctx, a.ID, name); err == nil {
 		was := g.Status
 		if g, err = s.reconcileGrant(ctx, a, g); err != nil {
@@ -483,18 +515,21 @@ func (s *Server) AgentRequestConnector(ctx context.Context, a agents.Agent, name
 		if was == connectors.StatusApproved && g.Status == connectors.StatusPending {
 			reopened = g.ID // re-opened by THIS request: it asks the owner (0033)
 		}
+		if g.Status == connectors.StatusExpired {
+			renewing = g.ID
+		}
 		if g.Usable() {
 			v, err := s.agentConnectorView(ctx, a, name)
 			return v, false, err
 		}
 	}
-	g, created, err := s.ext.Connectors.RequestGrant(ctx, a.ID, name, strings.TrimSpace(reason))
+	g, created, err := s.ext.Connectors.RequestGrantTTL(ctx, a.ID, name, strings.TrimSpace(reason), ttl)
 	if err != nil {
 		return AgentConnectorView{}, false, err
 	}
 	if created {
 		if err := s.ext.Connectors.Audit(ctx, connectors.AuditEntry{Kind: "grant", AgentID: a.ID, AgentName: a.Name,
-			Connector: name, Detail: "requested"}); err != nil {
+			Connector: name, Detail: requestDetail(renewing, ttl)}); err != nil {
 			s.logger.Printf("connectors: audit request %d: %v", g.ID, err)
 		}
 		s.onGrantPending(ctx, g)
@@ -516,8 +551,23 @@ func (s *Server) AgentRequestConnector(ctx context.Context, a agents.Agent, name
 	return v, created, err
 }
 
+// requestDetail is a filed request's audit line: "requested", naming the
+// expired grant it renews and the time to live it asks for, when it does.
+func requestDetail(renewing int64, ttl time.Duration) string {
+	d := "requested"
+	if renewing != 0 {
+		d += " (renewal of expired grant " + strconv.FormatInt(renewing, 10) + ")"
+	}
+	if ttl > 0 {
+		d += " for " + ttl.String()
+	}
+	return d
+}
+
 type agentConnectorRequestBody struct {
 	Reason string `json:"reason"`
+	// TTLSeconds is the time to live the agent asks for (0 or absent: none).
+	TTLSeconds int64 `json:"ttl_seconds"`
 }
 
 // handleAgentConnectorRequest serves POST /agent/connectors/{name}/request.
@@ -530,7 +580,7 @@ func (s *Server) handleAgentConnectorRequest(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
-	v, created, err := s.AgentRequestConnector(r.Context(), a, r.PathValue("name"), body.Reason)
+	v, created, err := s.AgentRequestConnectorTTL(r.Context(), a, r.PathValue("name"), body.Reason, ttlFromSeconds(body.TTLSeconds))
 	if errors.Is(err, connectors.ErrInvalid) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
@@ -563,8 +613,26 @@ func (s *Server) reconcileGrant(ctx context.Context, a agents.Agent, g connector
 		return g, err
 	}
 	s.auditGrant(ctx, g, reopened)
-	s.onConnectorRequested(ctx, g)
+	// An expiry prompts nobody: the agent renews it by asking again.
+	if g.Status == connectors.StatusPending {
+		s.onConnectorRequested(ctx, g)
+	} else {
+		s.broadcast(ctx, EventConnectorChanged, strconv.FormatInt(g.ID, 10))
+	}
 	return g, nil
+}
+
+// ttlFromSeconds is a request's ttl_seconds as a duration. A value no
+// duration can hold is mapped outside the bounds, so ValidateGrantTTL refuses
+// it rather than it wrapping into range.
+func ttlFromSeconds(n int64) time.Duration {
+	switch {
+	case n < 0:
+		return -time.Second
+	case n > int64(connectors.MaxGrantTTL/time.Second):
+		return connectors.MaxGrantTTL + time.Second
+	}
+	return time.Duration(n) * time.Second
 }
 
 // onConnectorRequested prompts the operator for a new pending grant: an SSE
@@ -720,7 +788,7 @@ func (s *Server) connectorRequestViews(ctx context.Context) ([]ui.ConnectorReque
 	out := make([]ui.ConnectorRequestView, 0, len(pending))
 	for _, g := range pending {
 		v := ui.ConnectorRequestView{ID: g.ID, AgentName: g.AgentName, Connector: g.Connector,
-			Reason: g.Reason, RequestedAt: g.RequestedAt, Exists: exists[g.Connector]}
+			Reason: g.Reason, RequestedAt: g.RequestedAt, Exists: exists[g.Connector], RequestedTTL: g.RequestedTTL}
 		// A virtual connector (the GitHub App) says on the card when it cannot
 		// serve this agent — its credentials refused, say — so the owner knows an
 		// approval alone will not make the clone succeed.
@@ -800,7 +868,8 @@ func (s *Server) fillConnectorsContent(ctx context.Context, c *ui.ConnectorsCont
 	for _, g := range grants {
 		by[g.Connector] = append(by[g.Connector], ui.ConnectorGrantView{ID: g.ID, AgentName: g.AgentName,
 			Status: g.Status, LastUsedAt: g.LastUsedAt, RequestedAt: g.RequestedAt, DecidedFrom: g.DecidedVia.String(),
-			StandingID: g.StandingGrantID})
+			StandingID: g.StandingGrantID, ExpiresAt: g.ExpiresAt,
+			Expired: g.Status == connectors.StatusApproved && !g.Usable()})
 		if g.StandingGrantID != 0 && g.Usable() {
 			uses[g.StandingGrantID]++
 		}
@@ -1220,6 +1289,21 @@ func (s *Server) connectorApprovalRefusal(ctx context.Context, g connectors.Gran
 // the owner's standing grant for its key, and the requests already waiting
 // that it covers are approved in the same step. A denial is never shared.
 func (s *Server) decideConnectorGrant(ctx context.Context, id int64, approve bool, via connectors.DecisionSource) (connectors.Grant, sharedApproval, error) {
+	return s.decideConnectorGrantTTL(ctx, id, approve, via, 0)
+}
+
+// decideConnectorGrantTTL is decideConnectorGrant with the approver's time to
+// live (connectors.ValidateGrantTTL): the approval expires after ttl, or after
+// the agent's requested time to live when ttl is 0, or never when neither is
+// set (connectors.PGStore.DecideGrantTTL).
+//
+// 🔴 AN EXPIRING APPROVAL IS NEVER SHARED: a time-boxed decision is about this
+// agent, and a standing grant has no expiry, so sharing it would hand every
+// other agent an approval that never ends. Its audit line names the expiry.
+func (s *Server) decideConnectorGrantTTL(ctx context.Context, id int64, approve bool, via connectors.DecisionSource, ttl time.Duration) (connectors.Grant, sharedApproval, error) {
+	if err := connectors.ValidateGrantTTL(ttl); err != nil {
+		return connectors.Grant{}, sharedApproval{}, err
+	}
 	src, repo := "", ""
 	if approve {
 		if p, ok := authz.From(ctx); ok && p.RoleUncertain {
@@ -1247,14 +1331,14 @@ func (s *Server) decideConnectorGrant(ctx context.Context, id int64, approve boo
 		// another service re-opens the approval.
 		repo = connectors.GrantScope(ctx, s.ext.Connectors, g.Connector, repo)
 	}
-	g, err := s.ext.Connectors.DecideGrantFrom(ctx, id, approve, "operator", src, repo, via)
+	g, err := s.ext.Connectors.DecideGrantTTL(ctx, id, approve, "operator", src, repo, via, ttl)
 	if err != nil {
 		return g, sharedApproval{}, err
 	}
-	s.auditGrant(ctx, g, decisionDetail(approve, via)+deviceDecisionNote(ctx))
+	s.auditGrant(ctx, g, decisionDetail(approve, via)+expiryNote(g)+deviceDecisionNote(ctx))
 	var shared sharedApproval
 	if approve {
-		shared = s.shareApproval(ctx, g, via)
+		shared = s.shareApproval(ctx, g, via) // never for an expiring one
 	}
 	// 🔴 ITS NOTIFICATION GOES WITH IT, and so do those of the requests the
 	// shared approval approved: each would open a card already decided.
@@ -1285,6 +1369,19 @@ func decisionDetail(approve bool, via connectors.DecisionSource) string {
 	return verb
 }
 
+// expiryNote is the audit line's " (expires <time>)" for an approval that
+// expires, "" for one that does not (and for a denial).
+func expiryNote(g connectors.Grant) string {
+	if g.Status != connectors.StatusApproved || g.ExpiresAt == nil {
+		return ""
+	}
+	return " (expires " + g.ExpiresAt.UTC().Format(time.RFC3339) + "; not shared)"
+}
+
+// approveTTLField is the request card's time-to-live select (ui
+// connectorRequestCard): seconds, or empty for "as requested / none".
+const approveTTLField = "ttl"
+
 func (s *Server) decideConnectorRequest(w http.ResponseWriter, r *http.Request, approve bool) {
 	if s.ext.Connectors == nil {
 		http.Error(w, ConnectorsUnconfigured, http.StatusServiceUnavailable)
@@ -1295,10 +1392,28 @@ func (s *Server) decideConnectorRequest(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
-	g, shared, err := s.decideConnectorGrant(r.Context(), id, approve, connectors.DecisionSource{})
+	var ttl time.Duration
+	if approve {
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "invalid form", http.StatusBadRequest)
+			return
+		}
+		if v := strings.TrimSpace(r.PostForm.Get(approveTTLField)); v != "" {
+			n, perr := strconv.ParseInt(v, 10, 64)
+			if perr != nil {
+				s.renderConnectorsContent(w, r, ui.ConnectorsContent{Error: "The expiry must be a number of seconds."})
+				return
+			}
+			ttl = ttlFromSeconds(n)
+		}
+	}
+	g, shared, err := s.decideConnectorGrantTTL(r.Context(), id, approve, connectors.DecisionSource{}, ttl)
 	var missing errConnectorMissing
 	var poolWorker errPoolWorkerGitHubGrant
 	switch {
+	case errors.Is(err, connectors.ErrInvalid):
+		s.renderConnectorsContent(w, r, ui.ConnectorsContent{Error: strings.TrimPrefix(err.Error(), connectors.ErrInvalid.Error()+": ")})
+		return
 	case errors.Is(err, errGrantUnreadable):
 		s.renderConnectorsContent(w, r, ui.ConnectorsContent{Error: "That request no longer exists."})
 		return
@@ -1328,7 +1443,11 @@ func (s *Server) decideConnectorRequest(w http.ResponseWriter, r *http.Request, 
 	if approve {
 		verb = "approved"
 	}
-	s.renderConnectorsContent(w, r, ui.ConnectorsContent{Notice: g.AgentName + " " + verb + " for " + g.Connector + "." + shareNotice(shared)})
+	notice := g.AgentName + " " + verb + " for " + g.Connector
+	if approve && g.ExpiresAt != nil {
+		notice += " until " + g.ExpiresAt.UTC().Format(time.RFC3339) + " (an expiring approval is not shared)"
+	}
+	s.renderConnectorsContent(w, r, ui.ConnectorsContent{Notice: notice + "." + shareNotice(shared)})
 }
 
 func (s *Server) handleConnectorApprove(w http.ResponseWriter, r *http.Request) {

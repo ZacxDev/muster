@@ -64,6 +64,10 @@ type ConnectorGrantView struct {
 	// StandingID, when non-zero, is the standing grant (shared approval) that
 	// approved it automatically: no one decided this request by hand.
 	StandingID int64
+	// ExpiresAt, when set, is when the approval stops working (migration
+	// 0229); Expired says it already has, and the row then reads "expired".
+	ExpiresAt *time.Time
+	Expired   bool
 }
 
 // ConnectorSharedView is one shared approval (a standing grant).
@@ -100,6 +104,9 @@ type ConnectorRequestView struct {
 	// `repo` and each of its `read_repos`, each marked READ ONLY): the same
 	// text connector_requests_list returns as approving_grants.
 	Grants string
+	// RequestedTTL is the time to live the agent asked for (0: none): what an
+	// approval with the card's expiry left at its default applies.
+	RequestedTTL time.Duration
 }
 
 // ConnectorAuditView is one audit line.
@@ -309,6 +316,7 @@ func connectorRequestCard(r ConnectorRequestView) g.Node {
 			hx("hx-post", "/ui/connector-requests/"+ids+"/approve"),
 			g.Group(panelTarget()),
 			Button(Type("submit"), Class(btnPrimary), g.Attr("data-approve", ids), g.Text(approveLabel(r))),
+			approveTTLSelect(r),
 			Button(Type("button"), Class(btnDanger), g.Attr("data-deny", ids),
 				hx("hx-post", "/ui/connector-requests/"+ids+"/deny"), g.Group(panelTarget()), g.Text("Deny")),
 		)
@@ -343,6 +351,30 @@ func connectorRequestCard(r ConnectorRequestView) g.Node {
 		g.If(r.Reason != "", P(Class("mt-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-muted"), g.Text(r.Reason))),
 		actions,
 	)
+}
+
+// ApproveTTLChoices are the request card's expiry options, in seconds; the
+// first option (no value) is "as the agent asked", or no expiry when it asked
+// for none. Each lies within connectors.MinGrantTTL .. MaxGrantTTL.
+var ApproveTTLChoices = []struct {
+	Label   string
+	Seconds int64
+}{{"1 hour", 3600}, {"8 hours", 8 * 3600}, {"1 day", 86400}, {"7 days", 7 * 86400}, {"30 days", 30 * 86400}}
+
+// approveTTLSelect is the request card's expiry choice (the api package reads
+// it as the form field "ttl"). An approval with an expiry is never shared.
+func approveTTLSelect(r ConnectorRequestView) g.Node {
+	def := "No expiry"
+	if r.RequestedTTL > 0 {
+		def = "Expires after " + r.RequestedTTL.String() + " (as asked)"
+	}
+	opts := []g.Node{Option(Value(""), g.Text(def))}
+	for _, c := range ApproveTTLChoices {
+		opts = append(opts, Option(Value(strconv.FormatInt(c.Seconds, 10)), g.Text("Expires after "+c.Label+" (not shared)")))
+	}
+	return Select(Name("ttl"), g.Attr("aria-label", "Expiry"), g.Attr("data-approve-ttl", strconv.FormatInt(r.ID, 10)),
+		Class("rounded-lg border-0 bg-bg px-2.5 py-2 text-sm text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus"),
+		g.Group(opts))
 }
 
 // approveLabel is the request card's Approve button: "Approve for all agents"
@@ -608,13 +640,24 @@ func connectorSharedRow(connector string, sv ConnectorSharedView) g.Node {
 	)
 }
 
+// grantStatusText is a grant row's status: "expired" for an approval past its
+// expiry (migration 0229), else the row's own status.
+func grantStatusText(gv ConnectorGrantView) string {
+	if gv.Expired {
+		return "expired"
+	}
+	return gv.Status
+}
+
 func connectorGrantRow(gv ConnectorGrantView) g.Node {
 	ids := strconv.FormatInt(gv.ID, 10)
 	return Div(
 		Class("flex flex-wrap items-center gap-2 rounded-lg bg-s1/60 px-2 py-1"),
 		g.Attr("data-grant", gv.AgentName),
 		Span(Class("min-w-0 break-all text-xs font-semibold text-fg"), g.Text(gv.AgentName)),
-		Span(Class("text-xs text-muted"), g.Attr("data-grant-status", gv.Status), g.Text(gv.Status)),
+		Span(Class("text-xs text-muted"), g.Attr("data-grant-status", grantStatusText(gv)), g.Text(grantStatusText(gv))),
+		g.If(gv.ExpiresAt != nil && !gv.Expired, Span(Class("text-xs text-muted"), g.Attr("data-grant-expires", gv.ExpiresAt.UTC().Format(time.RFC3339)),
+			g.Text("until "+CardTimeTitle(gv.ExpiresAt.UTC())+" UTC"))),
 		g.If(gv.DecidedFrom != "", Span(Class("min-w-0 break-all text-xs text-muted"), g.Attr("data-grant-via", gv.DecidedFrom),
 			g.Attr("title", "Approved from one of your mirrored Claude Code sessions over MCP: the host is proven by its mirror token, the session is the one it named"),
 			g.Text("via MCP from "+gv.DecidedFrom))),

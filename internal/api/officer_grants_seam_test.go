@@ -221,7 +221,7 @@ func TestAnOfficerMayUseOnlyTheGitHubConnector(t *testing.T) {
 	if code != http.StatusBadRequest || json.Unmarshal([]byte(body), &refusal) != nil || refusal.Error != want {
 		t.Fatalf("request route: %d %s\nwant 400 carrying %q", code, body, want)
 	}
-	if out := srv.toolConnectorRequest(asUser(1), off, "chat", "r1"); jsonError(out) != want {
+	if out := srv.toolConnectorRequest(asUser(1), off, "chat", "r1", 0); jsonError(out) != want {
 		t.Fatalf("connector_request tool: %s", out)
 	}
 	w := serveCall(t, h, "GET", "/connect/chat/api.chat.fake.test/v1/x", nil, map[string]string{"X-Muster-Token": r1OfficerTok})

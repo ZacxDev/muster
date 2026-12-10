@@ -32,14 +32,19 @@ func connectorToolDefs() []agents.ToolDef {
 	}
 	return []agents.ToolDef{
 		fn("connectors_list", "List the platform connectors muster holds (e.g. github) and this agent's access to each "+
-			"(none, pending, approved, denied, revoked). Credentials are never shown: an approved connector is used "+
-			"through muster's proxy, as each entry's `usage` explains.", objSchema(map[string]any{})),
+			"(none, pending, approved, denied, revoked, expired). Credentials are never shown: an approved connector is used "+
+			"through muster's proxy, as each entry's `usage` explains. An approval may expire (`expiresAt`).", objSchema(map[string]any{})),
 		fn("connector_request", "Ask the operator for access to a connector by name (lowercase letters, digits, '-'). "+
 			"If it does not exist yet, the operator is prompted to enter the credential. Returns the request's status; "+
-			"poll connector_status until it is approved or denied. A denial is final for that request.",
+			"poll connector_status until it is approved or denied. A denial is final for that request. An EXPIRED grant "+
+			"is renewed by asking again.",
 			objSchema(map[string]any{
 				"name":   strProp("The connector name, e.g. github."),
 				"reason": strProp("Why access is needed — shown to the operator."),
+				"ttl_seconds": map[string]any{"type": "integer",
+					"minimum": int64(connectors.MinGrantTTL / time.Second), "maximum": int64(connectors.MaxGrantTTL / time.Second),
+					"description": "Optional: ask for access that expires after this many seconds (e.g. 3600 for one hour). " +
+						"Omit for access that lasts until revoked. The operator may choose another time to live."},
 			}, "name")),
 		fn("connector_status", "This agent's access to one connector, and how to use it once approved. With "+
 			"wait_seconds (max 50) it waits for a pending request to be decided.",
@@ -265,11 +270,11 @@ func (s *Server) toolConnectorsList(ctx context.Context, a agents.Agent) string 
 	return s.connectorToolResult("connectors_list", a, out, err)
 }
 
-func (s *Server) toolConnectorRequest(ctx context.Context, a agents.Agent, name, reason string) string {
+func (s *Server) toolConnectorRequest(ctx context.Context, a agents.Agent, name, reason string, ttlSeconds int64) string {
 	if s.ext.Connectors == nil {
 		return toolErr("%s", ConnectorsUnconfigured)
 	}
-	out, _, err := s.AgentRequestConnector(ctx, a, strings.TrimSpace(name), reason)
+	out, _, err := s.AgentRequestConnectorTTL(ctx, a, strings.TrimSpace(name), reason, ttlFromSeconds(ttlSeconds))
 	return s.connectorToolResult("connector_request", a, out, err)
 }
 

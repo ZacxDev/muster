@@ -607,11 +607,14 @@ func (s *Server) hostConnectorTool(ctx context.Context, a agents.Agent, name, ar
 	case "connectors_list":
 		return s.toolConnectorsList(ctx, a)
 	case "connector_request":
-		var in struct{ Name, Reason string }
-		if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-			return toolErr("arguments are {name, reason}")
+		var in struct {
+			Name, Reason string
+			TTLSeconds   int64 `json:"ttl_seconds"`
 		}
-		return s.toolConnectorRequest(ctx, a, in.Name, in.Reason)
+		if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
+			return toolErr("arguments are {name, reason, ttl_seconds?}")
+		}
+		return s.toolConnectorRequest(ctx, a, in.Name, in.Reason, in.TTLSeconds)
 	case "connector_status":
 		var in struct {
 			Name        string `json:"name"`

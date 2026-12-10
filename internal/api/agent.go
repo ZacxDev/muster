@@ -1084,9 +1084,12 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 	case "connectors_list":
 		return s.toolConnectorsList(ctx, a)
 	case "connector_request":
-		var in struct{ Name, Reason string }
+		var in struct {
+			Name, Reason string
+			TTLSeconds   int64 `json:"ttl_seconds"`
+		}
 		_ = arg(&in)
-		return s.toolConnectorRequest(ctx, a, in.Name, in.Reason)
+		return s.toolConnectorRequest(ctx, a, in.Name, in.Reason, in.TTLSeconds)
 	case "browser_flow_request":
 		return s.toolFlowRequest(ctx, a, arguments)
 	case "browser_flow_status":

@@ -188,7 +188,10 @@ type sharedApproval struct {
 // a standing grant that could not be recorded only means the next agent asks.
 func (s *Server) shareApproval(ctx context.Context, g connectors.Grant, via connectors.DecisionSource) sharedApproval {
 	var out sharedApproval
-	if s.ext.Agents == nil || !g.Usable() {
+	// 🔴 AN EXPIRING APPROVAL IS NEVER SHARED (migration 0229): it is a
+	// time-boxed decision about this agent, and a standing grant has no expiry
+	// — sharing it would hand every other agent an approval that never ends.
+	if s.ext.Agents == nil || !g.Usable() || g.ExpiresAt != nil {
 		return out
 	}
 	// Belt and braces for decideConnectorGrant's refusal: never share (and so
@@ -278,10 +281,13 @@ func shareSentence(connector, source, repo string) string {
 // owner's other agents (shareSentence), or "" when it shares nothing: no such
 // connector yet (the answer is a credential, and creating it shares the same
 // way — the form says so), an agent that cannot be read, ANY request of a
-// worker-pool member or an officer instance (excludedFromSharing), or an App
-// request from an agent with no repository.
+// worker-pool member or an officer instance (excludedFromSharing), an App
+// request from an agent with no repository, or a request asking for a time to
+// live.
 func (s *Server) requestShares(ctx context.Context, g connectors.Grant) string {
-	if s.ext.Agents == nil {
+	// A request that asks for a time to live is approved with it (or with the
+	// one the approver picks instead), and an expiring approval is not shared.
+	if s.ext.Agents == nil || g.RequestedTTL > 0 {
 		return ""
 	}
 	if _, err := s.ext.Connectors.GetConnector(ctx, g.Connector); err != nil {
