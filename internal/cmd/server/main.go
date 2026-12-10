@@ -82,6 +82,7 @@ import (
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/gotrue"
 	"github.com/ZacxDev/muster/internal/hostjobs"
@@ -820,6 +821,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			a.Close()
 			return nil, err
 		}
+		// A job whose pull ref lags its pull request asks GitHub's API for the
+		// head (jobPullHeads): through the App when there is one.
+		var heads pullStateReader
+		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
+			heads = gapp
+		}
+		prov.UsePullHeads(jobPullHeads(heads, github.APIBaseURL))
 	}
 	if gw != nil {
 		ext.Gateway = gw

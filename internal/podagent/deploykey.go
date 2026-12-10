@@ -93,7 +93,20 @@ const (
 	PullFetchMessage = "the pull request's head could not be fetched — anonymously, or with the worker pool's deploy key where it has one — (a private repository without a deploy key, a deploy key GitHub refuses, no such pull request, or no network); nothing was run"
 	// BaseFetchMessage: the job's base_sha could not be fetched; the base follows.
 	BaseFetchMessage = "the job's base commit could not be fetched — anonymously, or with the worker pool's deploy key where it has one — (no such commit in the repository, a key GitHub refuses, or no network); nothing was run"
+	// PullBranchFetchMessage: the pull request's branch, named by GitHub's API
+	// because its pull ref did not reach the job's commit, could not be
+	// fetched; the branch follows.
+	PullBranchFetchMessage = "the pull request's pull ref does not reach the job's sha, and the pull request's branch (named by GitHub's API) could not be fetched to look for it there (an invalid branch name, a branch deleted since, or no network); nothing was run"
 )
+
+// MirrorPullBranchRefPrefix is where MirrorScript keeps a pull request's
+// BRANCH in the mirror: <prefix><pull request number>
+// (MirrorPullBranchRef). Fetched only when GitHub's API named the branch
+// because the pull request's refs/pull/<n>/head lagged it.
+const MirrorPullBranchRefPrefix = "refs/muster-pull-branches/"
+
+// MirrorPullBranchRef is the mirror's ref for pull request pr's branch.
+func MirrorPullBranchRef(pr int) string { return fmt.Sprintf("%s%d", MirrorPullBranchRefPrefix, pr) }
 
 // ReadOnlyProbeRef is the ref the write probe dry-run-pushes to. Nothing is
 // ever written there: a dry run sends no objects and updates no ref.
@@ -103,7 +116,8 @@ const ReadOnlyProbeRef = "refs/heads/muster-read-only-probe"
 // repository's SSH URL (DeployKeyURL), $2 the mirror's path (a bare repository
 // in the directory shared read-only with the agent's container), $3
 // GIT_SSH_COMMAND (DeployKeySSHCommand), $4 a pull request number ("" = only
-// make sure the mirror exists), $5 a base commit to fetch ("" = none).
+// make sure the mirror exists), $5 a base commit to fetch ("" = none), $6 the
+// pull request's BRANCH name to fetch ("" = none; see step 5).
 //
 //  1. Without a mirror, clone one (`--bare`) into a temporary directory beside
 //     it and rename it into place, so a reader sees no mirror or a whole one;
@@ -127,6 +141,15 @@ const ReadOnlyProbeRef = "refs/heads/muster-read-only-probe"
 //  4. Fetch refs/pull/$4/head into the mirror at the same name (exit 8), and
 //     $5 by id (exit 12), for the job's worktree script to fetch from the
 //     mirror with no credential.
+//  5. With $6 — only on a job's SECOND exec, after the worktree script found
+//     the job's commit not on refs/pull/$4/head and GitHub's API named the
+//     pull request's same-repository branch (internal/agentprovision
+//     jobworkspace.go, "THE LAGGING PULL REF") — fetch refs/heads/$6 into
+//     MirrorPullBranchRef($4) (exit 14, PullBranchFetchMessage; a name `git
+//     check-ref-format` refuses is never fetched). This script does NOT
+//     compare the tip with the API's head: the worktree script does, on what
+//     it fetched from the mirror, so that check is made once, on the bytes
+//     the job is made from.
 //
 // 🔴 IT READS NO CONFIGURATION THE SESSION CAN WRITE. Its git directory is the
 // mirror, which only this uid writes (the agent's container mounts it
@@ -144,7 +167,7 @@ const ReadOnlyProbeRef = "refs/heads/muster-read-only-probe"
 // otherwise fail one of them on git's ref lock.
 const MirrorScript = `export LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="$3"
 unset GIT_DIR GIT_WORK_TREE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_PROXY_COMMAND GIT_ASKPASS SSH_ASKPASS
-url=$1 m=$2 pr=$4 base=$5
+url=$1 m=$2 pr=$4 base=$5 branch=$6
 umask 022
 mkdir -p "${m%/*}" || exit 1
 if command -v flock >/dev/null 2>&1; then
@@ -177,6 +200,11 @@ git fetch --quiet --no-tags "$url" "+refs/pull/$pr/head:refs/pull/$pr/head" ||
 if [ -n "$base" ]; then
 	git fetch --quiet --no-tags --no-write-fetch-head "$url" "$base" && git cat-file -e "$base^{commit}" ||
 		{ echo "` + BaseFetchMessage + ` (base_sha $base)" >&2; exit 12; }
+fi
+if [ -n "$branch" ]; then
+	git check-ref-format "refs/heads/$branch" &&
+		git fetch --quiet --no-tags "$url" "+refs/heads/$branch:` + MirrorPullBranchRefPrefix + `$pr" ||
+		{ echo "` + PullBranchFetchMessage + ` (branch $branch)" >&2; exit 14; }
 fi`
 
 // MirrorUploadPack is the --upload-pack command for every fetch, clone and

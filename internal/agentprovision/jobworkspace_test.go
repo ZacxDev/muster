@@ -428,7 +428,11 @@ func TestTheFetchNamesThePublicURLAndThePullRequest(t *testing.T) {
 	want := []string{"muster-job-worktree", "/data/workspace/widgets", "/data/workspace/.muster-jobs/41", sha,
 		"https://github.com/acme/widgets", "7", "", "", "1", "",
 		// No deadline on the context: the unshallow's whole budget (UnshallowMaxBudget).
-		"600", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"}
+		"600",
+		// No branch ref and no API head: the first run never names the branch
+		// (THE LAGGING PULL REF).
+		"", "",
+		"CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json"}
 	if got := d.cmds[0][3:]; strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("worktree command args = %q\nwant                    %q", got, want)
 	}
