@@ -161,15 +161,16 @@ func ReconcileGrant(ctx context.Context, s Store, g Grant, repo string) (Grant, 
 	if g.Status != StatusApproved {
 		return g, "", nil
 	}
-	if g.ExpiredAt(time.Now()) {
-		ng, expired, err := s.ExpireGrant(ctx, g.ID)
-		if err != nil || !expired {
-			// Not marked (the database's clock is behind ours, or the row
-			// changed): returned as read, and Usable still refuses it.
-			if err == nil {
-				return ng, "", nil
-			}
+	if now := time.Now(); g.ExpiredAt(now) {
+		// The same instant marks it, so the row is marked whenever Usable
+		// would refuse it (ONE CLOCK: ExpireGrant).
+		ng, expired, err := s.ExpireGrant(ctx, g.ID, now)
+		if err != nil {
 			return g, "", err
+		}
+		if !expired {
+			// The row changed under us (revoked, re-opened): returned as it now is.
+			return ng, "", nil
 		}
 		return ng, ExpiredReason(*g.ExpiresAt), nil
 	}

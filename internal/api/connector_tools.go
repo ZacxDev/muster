@@ -41,10 +41,6 @@ func connectorToolDefs() []agents.ToolDef {
 			objSchema(map[string]any{
 				"name":   strProp("The connector name, e.g. github."),
 				"reason": strProp("Why access is needed — shown to the operator."),
-				"ttl_seconds": map[string]any{"type": "integer",
-					"minimum": int64(connectors.MinGrantTTL / time.Second), "maximum": int64(connectors.MaxGrantTTL / time.Second),
-					"description": "Optional: ask for access that expires after this many seconds (e.g. 3600 for one hour). " +
-						"Omit for access that lasts until revoked. The operator may choose another time to live."},
 			}, "name")),
 		fn("connector_status", "This agent's access to one connector, and how to use it once approved. With "+
 			"wait_seconds (max 50) it waits for a pending request to be decided.",
@@ -270,11 +266,11 @@ func (s *Server) toolConnectorsList(ctx context.Context, a agents.Agent) string 
 	return s.connectorToolResult("connectors_list", a, out, err)
 }
 
-func (s *Server) toolConnectorRequest(ctx context.Context, a agents.Agent, name, reason string, ttlSeconds int64) string {
+func (s *Server) toolConnectorRequest(ctx context.Context, a agents.Agent, name, reason string) string {
 	if s.ext.Connectors == nil {
 		return toolErr("%s", ConnectorsUnconfigured)
 	}
-	out, _, err := s.AgentRequestConnectorTTL(ctx, a, strings.TrimSpace(name), reason, ttlFromSeconds(ttlSeconds))
+	out, _, err := s.AgentRequestConnector(ctx, a, strings.TrimSpace(name), reason)
 	return s.connectorToolResult("connector_request", a, out, err)
 }
 

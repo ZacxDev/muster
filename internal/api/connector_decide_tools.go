@@ -71,8 +71,7 @@ func connectorDecideToolDefs() []agents.ToolDef {
 				"session. Like the tab's, an approval is SHARED: later (and already waiting) requests for the same connector — for the GitHub App, " +
 				"on the same repository — from any of your owner's agents are approved automatically until your owner revokes the shared approval " +
 				"(the listing's `shares` says when). A denial is not shared. " +
-				"With ttl_seconds (only when your owner named a duration) the approval expires after it and is NOT shared; without it, " +
-				"the agent's own requested_ttl_seconds applies when it asked for one. " +
+				"With ttl_seconds (only when your owner named a duration) the approval expires after it and is NOT shared. " +
 				"A request for a connector that does not exist yet cannot be approved here (its credential is entered on the Connectors tab).",
 			Parameters: objSchema(map[string]any{
 				"id":       intProp("The request's id, as connector_requests_list returns it.", 1, 1<<53),
@@ -121,9 +120,6 @@ type connectorRequestView struct {
 	Shares    string    `json:"shares,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
 	Requested time.Time `json:"requested_at"`
-	// RequestedTTLSeconds is the time to live the agent asked for: an approval
-	// without ttl_seconds expires after it (and is then not shared).
-	RequestedTTLSeconds int64 `json:"requested_ttl_seconds,omitempty"`
 }
 
 // appNoRepoNote is what a request for the GitHub App's connector by an agent
@@ -197,7 +193,7 @@ func (s *Server) toolConnectorRequestsList(ctx context.Context, c toolCaller) st
 	out := make([]connectorRequestView, 0, len(pending))
 	for _, g := range pending {
 		v := connectorRequestView{ID: g.ID, AgentID: g.AgentID, Agent: g.AgentName, Connector: g.Connector,
-			Reason: g.Reason, Requested: g.RequestedAt, RequestedTTLSeconds: int64(g.RequestedTTL / time.Second)}
+			Reason: g.Reason, Requested: g.RequestedAt}
 		officer := false
 		shipNote := ""
 		if a, err := s.ext.Agents.Get(ctx, g.AgentID); err == nil {

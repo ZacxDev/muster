@@ -281,13 +281,10 @@ func shareSentence(connector, source, repo string) string {
 // owner's other agents (shareSentence), or "" when it shares nothing: no such
 // connector yet (the answer is a credential, and creating it shares the same
 // way — the form says so), an agent that cannot be read, ANY request of a
-// worker-pool member or an officer instance (excludedFromSharing), an App
-// request from an agent with no repository, or a request asking for a time to
-// live.
+// worker-pool member or an officer instance (excludedFromSharing), or an App
+// request from an agent with no repository.
 func (s *Server) requestShares(ctx context.Context, g connectors.Grant) string {
-	// A request that asks for a time to live is approved with it (or with the
-	// one the approver picks instead), and an expiring approval is not shared.
-	if s.ext.Agents == nil || g.RequestedTTL > 0 {
+	if s.ext.Agents == nil {
 		return ""
 	}
 	if _, err := s.ext.Connectors.GetConnector(ctx, g.Connector); err != nil {

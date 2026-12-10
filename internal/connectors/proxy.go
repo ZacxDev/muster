@@ -606,10 +606,7 @@ func (p *Proxy) Serve(w http.ResponseWriter, r *http.Request, caller Caller, con
 				"(poll GET /agent/connectors/" + connector + ")"
 		case StatusDenied:
 			msg += "the operator denied the request; file a new one with POST /agent/connectors/" + connector + "/request if it is still needed"
-		case StatusExpired, StatusApproved:
-			// StatusApproved here is an approval past its expiry that the
-			// database has not marked yet (Usable refused it): the same answer.
-			st = StatusExpired
+		case StatusExpired:
 			msg += "the grant expired"
 			if acc.Grant.ExpiresAt != nil {
 				msg += " at " + acc.Grant.ExpiresAt.UTC().Format(time.RFC3339)

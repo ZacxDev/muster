@@ -15,8 +15,8 @@ import (
 
 // EXPIRING GRANTS (migration 0229) through the real doors: the Connectors
 // tab's Approve with its expiry choice, a mirrored session's
-// connector_request_decide with ttl_seconds, an agent's connector_request with
-// ttl_seconds, and connector_status after the expiry. The proxy's own refusal
+// connector_request_decide with ttl_seconds, and connector_status after the
+// expiry. Only the approver sets a time to live. The proxy's own refusal
 // is tested in internal/connectors (grant_expiry_test.go).
 
 // expiresIn is how long grant id has left by the database's clock (false when
@@ -141,41 +141,5 @@ func TestAnExpiredGrantReadsExpiredAndIsRenewedByAskingAgain(t *testing.T) {
 	f.approveOn(t, "tab", renewal)
 	if _, ok := f.expiresIn(t, renewal); ok {
 		t.Fatal("the renewal, approved with no expiry, has one")
-	}
-}
-
-// TestAnAgentMayAskForATimeToLive: connector_request's ttl_seconds is shown
-// to the owner (connector_requests_list), applied by an approval that names
-// none, and bounded (a minute is refused, as is a deny with one).
-func TestAnAgentMayAskForATimeToLive(t *testing.T) {
-	f := newDecideFixture(t)
-	text, isErr, _ := f.tool(t, f.opTok, "connector_request", map[string]any{"name": "svc", "reason": "r", "ttl_seconds": 60})
-	if !isErr || !strings.Contains(text, "time to live") {
-		t.Fatalf("a request for one minute: %s (error=%v); want refused naming the time to live", text, isErr)
-	}
-	text, isErr, _ = f.tool(t, f.opTok, "connector_request", map[string]any{"name": "svc", "reason": "r", "ttl_seconds": 7200})
-	if isErr {
-		t.Fatalf("a request for two hours: %s", text)
-	}
-	var v struct {
-		GrantID int64 `json:"grantId"`
-	}
-	if err := json.Unmarshal([]byte(text), &v); err != nil || v.GrantID == 0 {
-		t.Fatalf("connector_request: %s", text)
-	}
-	listed := f.listedRequests(t, f.ws, focusSID)
-	if len(listed) != 1 || listed[0]["requested_ttl_seconds"] != float64(7200) || listed[0]["shares"] != nil {
-		t.Fatalf("connector_requests_list: %+v; want requested_ttl_seconds 7200 and no shares", listed)
-	}
-	if out, isErr := f.mirrorTool(t, f.ws, focusSID, "connector_request_decide",
-		map[string]any{"id": v.GrantID, "decision": "deny", "ttl_seconds": 3600}); !isErr || !strings.Contains(out, "approval only") {
-		t.Fatalf("a deny with ttl_seconds: %s (error=%v); want refused", out, isErr)
-	}
-	f.approveOn(t, "mcp", v.GrantID)
-	if left, ok := f.expiresIn(t, v.GrantID); !ok || left < 7100*time.Second || left > 7200*time.Second {
-		t.Fatalf("approved with no time to live of its own after a two-hour request: %s left (set: %v)", left, ok)
-	}
-	if n := f.standingCount(t); n != 0 {
-		t.Fatalf("approving a request that asked for a time to live created %d standing grant(s)", n)
 	}
 }

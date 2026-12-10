@@ -234,9 +234,10 @@ func TestAnExpiredGrantIsRenewedByANewRequest(t *testing.T) {
 	}
 }
 
-// TestTheTimeToLiveAnApprovalApplies: the agent's requested time to live when
-// the approver names none; the approver's when it does; none on a denial; and
-// a re-opened grant loses its expiry with the rest of its decision.
+// TestTheTimeToLiveAnApprovalApplies: the approver's time to live (only the
+// approver sets one); none when it names none; none on a denial; bounds
+// refused; and a re-opened grant loses its expiry with the rest of its
+// decision.
 func TestTheTimeToLiveAnApprovalApplies(t *testing.T) {
 	ctx, pool := testPool(t)
 	s := newStore(t, pool, key(1))
@@ -248,23 +249,15 @@ func TestTheTimeToLiveAnApprovalApplies(t *testing.T) {
 		left := time.Until(*g.ExpiresAt)
 		return left > d-time.Minute && left <= d+5*time.Second
 	}
-	if _, _, err := s.RequestGrantTTL(ctx, agent, "a", "", time.Minute); !errors.Is(err, connectors.ErrInvalid) {
-		t.Fatalf("a request for a one-minute grant: %v; want ErrInvalid", err)
+	r, _, _ := s.RequestGrant(ctx, agent, "b", "")
+	if g, err := s.DecideGrantTTL(ctx, r.ID, true, "operator", "", "", connectors.DecisionSource{}, 2*time.Hour); err != nil || !near(g, 2*time.Hour) {
+		t.Fatalf("approved for two hours: expires %v (%v)", g.ExpiresAt, err)
 	}
-	r, _, err := s.RequestGrantTTL(ctx, agent, "a", "", 2*time.Hour)
-	if err != nil || r.RequestedTTL != 2*time.Hour {
-		t.Fatalf("a request for two hours: %+v %v", r, err)
+	r, _, _ = s.RequestGrant(ctx, agent, "a", "")
+	if g, err := s.DecideGrant(ctx, r.ID, true, "operator", ""); err != nil || g.ExpiresAt != nil {
+		t.Fatalf("approved with no time to live: expires %v (%v); want none", g.ExpiresAt, err)
 	}
-	if g, err := s.DecideGrant(ctx, r.ID, true, "operator", ""); err != nil || !near(g, 2*time.Hour) {
-		t.Fatalf("approved with no time to live of its own: expires %v (%v); want the requested two hours", g.ExpiresAt, err)
-	}
-
-	r, _, _ = s.RequestGrantTTL(ctx, agent, "b", "", 2*time.Hour)
-	if g, err := s.DecideGrantTTL(ctx, r.ID, true, "operator", "", "", connectors.DecisionSource{}, time.Hour); err != nil || !near(g, time.Hour) {
-		t.Fatalf("approved for an hour over a two-hour request: expires %v (%v); want the approver's hour", g.ExpiresAt, err)
-	}
-
-	r, _, _ = s.RequestGrantTTL(ctx, agent, "c", "", 2*time.Hour)
+	r, _, _ = s.RequestGrant(ctx, agent, "c", "")
 	if g, err := s.DecideGrantTTL(ctx, r.ID, false, "operator", "", "", connectors.DecisionSource{}, time.Hour); err != nil || g.ExpiresAt != nil {
 		t.Fatalf("a denial: expires %v (%v); want no expiry", g.ExpiresAt, err)
 	}
@@ -277,7 +270,7 @@ func TestTheTimeToLiveAnApprovalApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, expired, err := s.ExpireGrant(ctx, g.ID); err != nil || expired {
+	if _, expired, err := s.ExpireGrant(ctx, g.ID, time.Now()); err != nil || expired {
 		t.Fatalf("ExpireGrant on a grant an hour from its expiry: expired=%v %v; want false", expired, err)
 	}
 	g, reopened, err := s.ReopenGrant(ctx, g.ID)
@@ -287,45 +280,72 @@ func TestTheTimeToLiveAnApprovalApplies(t *testing.T) {
 }
 
 // TestExpireGrantLeavesAGrantWithNoExpiry: ExpireGrant is conditional — an
-// approval with no expiry is never marked expired, however old.
+// approval with no expiry is never marked expired, however late the clock.
 func TestExpireGrantLeavesAGrantWithNoExpiry(t *testing.T) {
 	ctx, pool := testPool(t)
 	s := newStore(t, pool, key(1))
 	agent := seedAgent(t, ctx, pool, "noexp-agent", "tok-noexp-agent-0123456789")
 	g := approved(t, ctx, s, agent, "svc")
-	if _, err := pool.Exec(ctx, `UPDATE connector_grants SET decided_at = now() - interval '10 years' WHERE id = $1`, g.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got, expired, err := s.ExpireGrant(ctx, g.ID); err != nil || expired || got.Status != connectors.StatusApproved {
+	if got, expired, err := s.ExpireGrant(ctx, g.ID, time.Now().Add(100*365*24*time.Hour)); err != nil || expired || got.Status != connectors.StatusApproved {
 		t.Fatalf("ExpireGrant on a grant with no expiry: %+v expired=%v %v", got, expired, err)
 	}
 }
 
-// TestAStandingGrantAppliesTheRequestedTimeToLive: an agent that asks for an
-// hour and is approved from its owner's standing grant gets an hour, not an
-// approval without end.
-func TestAStandingGrantAppliesTheRequestedTimeToLive(t *testing.T) {
+// TestExpireGrantUsesTheCallersClock is the ONE-CLOCK rule: ExpireGrant marks
+// against the now it is given (muster-server's, the one Usable reads), not
+// the database's now(). A grant an hour from its expiry by the database's
+// clock is marked when the caller's clock reads two hours on — and is not
+// when it reads the present (the control).
+func TestExpireGrantUsesTheCallersClock(t *testing.T) {
 	ctx, pool := testPool(t)
 	s := newStore(t, pool, key(1))
-	a := seedAgent(t, ctx, pool, "sttl-a", "tok-sttl-a-0123456789")
-	b := seedAgent(t, ctx, pool, "sttl-b", "tok-sttl-b-0123456789")
+	agent := seedAgent(t, ctx, pool, "clock-agent", "tok-clock-agent-0123456789")
+	r, _, _ := s.RequestGrant(ctx, agent, "svc", "")
+	g, err := s.DecideGrantTTL(ctx, r.ID, true, "operator", "", "", connectors.DecisionSource{}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, expired, err := s.ExpireGrant(ctx, g.ID, time.Now()); err != nil || expired {
+		t.Fatalf("control: marked at the present, an hour before its expiry: expired=%v %v", expired, err)
+	}
+	got, expired, err := s.ExpireGrant(ctx, g.ID, time.Now().Add(2*time.Hour))
+	if err != nil || !expired || got.Status != connectors.StatusExpired {
+		t.Fatalf("ExpireGrant with the caller's clock two hours on: %+v expired=%v %v; want marked expired", got, expired, err)
+	}
+}
+
+// TestAStandingGrantRenewsAnExpiredGrant: an expiry is not a "no" — after an
+// agent's grant expired, its renewal request is matched by its owner's
+// standing grant (MatchStandingGrant counts only revoked and denied), and the
+// automatic approval carries no expiry (a standing grant has none).
+func TestAStandingGrantRenewsAnExpiredGrant(t *testing.T) {
+	ctx, pool := testPool(t)
+	s := newStore(t, pool, key(1))
+	a := seedAgent(t, ctx, pool, "renew-a", "tok-renew-a-0123456789")
+	b := seedAgent(t, ctx, pool, "renew-b", "tok-renew-b-0123456789")
 	origin := approved(t, ctx, s, a, "svc")
 	sg, _, err := s.CreateStandingGrant(ctx, "svc", connectors.SourceStored, "", origin.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, _, err := s.RequestGrantTTL(ctx, b, "svc", "", time.Hour)
+	r, _, _ := s.RequestGrant(ctx, b, "svc", "")
+	g, err := s.DecideGrantTTL(ctx, r.ID, true, "operator", "", "", connectors.DecisionSource{}, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := s.ApproveFromStanding(ctx, p.ID, sg.ID)
-	if err != nil {
-		t.Fatal(err)
+	if _, expired, err := s.ExpireGrant(ctx, g.ID, time.Now().Add(2*time.Hour)); err != nil || !expired {
+		t.Fatalf("expire grant %d: expired=%v %v", g.ID, expired, err)
 	}
-	if g.ExpiresAt == nil || time.Until(*g.ExpiresAt) > time.Hour+5*time.Second || time.Until(*g.ExpiresAt) < time.Hour-time.Minute {
-		t.Fatalf("approved from a standing grant after asking for an hour: expires %v; want about an hour", g.ExpiresAt)
+	renewal, created, err := s.RequestGrant(ctx, b, "svc", "renew")
+	if err != nil || !created {
+		t.Fatalf("the renewal request: %+v created=%v %v", renewal, created, err)
 	}
-	if origin.ExpiresAt != nil {
-		t.Fatalf("control: the origin approval (no time to live) expires %v", origin.ExpiresAt)
+	m, err := s.MatchStandingGrant(ctx, b, "svc", connectors.SourceStored, "")
+	if err != nil || m.ID != sg.ID {
+		t.Fatalf("MatchStandingGrant after an expiry = %+v %v; want standing grant %d (an expiry is not a no)", m, err, sg.ID)
+	}
+	ng, err := s.ApproveFromStanding(ctx, renewal.ID, sg.ID)
+	if err != nil || ng.Status != connectors.StatusApproved || ng.ExpiresAt != nil {
+		t.Fatalf("the renewal approved from the standing grant: %+v %v; want approved with no expiry", ng, err)
 	}
 }

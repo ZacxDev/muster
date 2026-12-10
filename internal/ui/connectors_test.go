@@ -158,14 +158,13 @@ func TestAConnectorRequestCardCarriesItsPushAnchor(t *testing.T) {
 
 // TestTheRequestCardOffersAnExpiryAndGrantRowsShowIt: an existing connector's
 // request card carries the expiry select inside its Approve form (the api
-// package reads it as "ttl"), defaulting to the agent's requested time to live
-// when it asked for one; a grant row shows "until …" before its expiry and
-// "expired" after it.
+// package reads it as "ttl"), defaulting to no expiry; a grant row shows
+// "until …" before its expiry and "expired" after it.
 func TestTheRequestCardOffersAnExpiryAndGrantRowsShowIt(t *testing.T) {
 	until := time.Date(2001, 2, 3, 4, 5, 0, 0, time.UTC)
 	out := renderConnectorView(t, func(b *bytes.Buffer) error {
 		return RenderConnectors(b, ConnectorsContent{
-			Requests: []ConnectorRequestView{{ID: 7, AgentName: "a", Connector: "svc", Exists: true, RequestedTTL: 2 * time.Hour}},
+			Requests: []ConnectorRequestView{{ID: 7, AgentName: "a", Connector: "svc", Exists: true}},
 			Connectors: []ConnectorView{{Name: "svc", Platform: "custom", Hosts: []string{"api.example.com"}, Scheme: "bearer",
 				Grants: []ConnectorGrantView{
 					{ID: 3, AgentName: "live", Status: "approved", ExpiresAt: &until},
@@ -173,7 +172,7 @@ func TestTheRequestCardOffersAnExpiryAndGrantRowsShowIt(t *testing.T) {
 				}}},
 		})
 	})
-	for _, want := range []string{`name="ttl"`, `data-approve-ttl="7"`, `<option value="">Expires after 2h0m0s (as asked)</option>`,
+	for _, want := range []string{`name="ttl"`, `data-approve-ttl="7"`, `<option value="">No expiry</option>`,
 		`<option value="3600">Expires after 1 hour (not shared)</option>`, `<option value="2592000">Expires after 30 days (not shared)</option>`,
 		`data-grant-expires="2001-02-03T04:05:00Z"`, "until 3 Feb 2001, 4:05 am UTC", `data-grant-status="expired"`} {
 		if !strings.Contains(out, want) {

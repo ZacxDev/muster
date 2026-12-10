@@ -86,9 +86,9 @@ const (
 	StatusExpired = "expired"
 )
 
-// Grant expiry bounds (migration 0229's CHECK on requested_ttl_seconds states
-// the same numbers). An approval or a request may name a time to live within
-// them; none means the grant does not expire.
+// Grant expiry bounds. An approval may name a time to live within them (the
+// approver's choice; an agent never sets one); none means the grant does not
+// expire.
 const (
 	MinGrantTTL = 5 * time.Minute
 	MaxGrantTTL = 30 * 24 * time.Hour
@@ -208,10 +208,6 @@ type Grant struct {
 	// and every approval made without a time to live). Set at approval, cleared
 	// when the grant is re-opened; kept on an expired or revoked row as history.
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
-	// RequestedTTL is the time to live the agent asked for (0: none). It is
-	// what an approval that names none applies, by hand or from a standing
-	// grant.
-	RequestedTTL time.Duration `json:"-"`
 }
 
 // ExpiredAt reports whether g carries an expiry that is not after now.
@@ -345,10 +341,6 @@ type Store interface {
 	// RequestGrant returns the live (pending or approved) grant for the pair,
 	// creating a pending one when there is none. created reports which.
 	RequestGrant(ctx context.Context, agentID int64, connector, reason string) (g Grant, created bool, err error)
-	// RequestGrantTTL is RequestGrant recording the time to live the agent
-	// asks for (ValidateGrantTTL; 0 for none) on a request it FILES. A live
-	// grant it returns instead keeps its own.
-	RequestGrantTTL(ctx context.Context, agentID int64, connector, reason string, ttl time.Duration) (g Grant, created bool, err error)
 	// LatestGrant returns the most recent grant row for the pair, live or not.
 	LatestGrant(ctx context.Context, agentID int64, connector string) (Grant, error)
 	GetGrant(ctx context.Context, id int64) (Grant, error)
@@ -360,14 +352,14 @@ type Store interface {
 	// reads back as the agent row's own repository).
 	DecideGrantFrom(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource) (Grant, error)
 	// DecideGrantTTL is DecideGrantFrom with the approver's time to live
-	// (ValidateGrantTTL). An approval expires after ttl, or — when ttl is 0 —
-	// after the request's RequestedTTL, or never when neither is set. A denial
-	// ignores it.
+	// (ValidateGrantTTL): an approval expires ttl after the decision, or never
+	// when ttl is 0. A denial ignores it.
 	DecideGrantTTL(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource, ttl time.Duration) (Grant, error)
-	// ExpireGrant marks approved grant id expired when its expiry has passed
-	// (by the database's clock); expired is false when it was not (no longer
-	// approved, no expiry, or not yet due).
-	ExpireGrant(ctx context.Context, id int64) (g Grant, expired bool, err error)
+	// ExpireGrant marks approved grant id expired when its expiry is not after
+	// now — muster-server's clock, the one Grant.Usable reads, never the
+	// database's; expired is false when it was not (no longer approved, no
+	// expiry, or not yet due).
+	ExpireGrant(ctx context.Context, id int64, now time.Time) (g Grant, expired bool, err error)
 	// ReopenGrant puts an approved grant back to pending; reopened is false when
 	// it was no longer approved.
 	ReopenGrant(ctx context.Context, id int64) (g Grant, reopened bool, err error)
@@ -388,8 +380,8 @@ type Store interface {
 	// after the standing grant was created: that agent's own decision stands.
 	MatchStandingGrant(ctx context.Context, agentID int64, connector, source, repo string) (StandingGrant, error)
 	// ApproveFromStanding approves PENDING grant id from live standing grant sg
-	// (recording the standing grant's credential source, and expiring after the
-	// request's RequestedTTL when it names one); ErrNotPending when the
+	// (recording the standing grant's credential source; it does not expire);
+	// ErrNotPending when the
 	// grant is no longer pending or the standing grant is no longer live.
 	ApproveFromStanding(ctx context.Context, id, sg int64) (Grant, error)
 	// RevokeStandingGrant revokes a live standing grant AND every approved grant

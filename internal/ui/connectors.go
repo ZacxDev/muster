@@ -65,7 +65,10 @@ type ConnectorGrantView struct {
 	// approved it automatically: no one decided this request by hand.
 	StandingID int64
 	// ExpiresAt, when set, is when the approval stops working (migration
-	// 0229); Expired says it already has, and the row then reads "expired".
+	// 0229). Expired says it already has, and the row then reads "expired":
+	// the tab lists the live rows as stored, and an approval past its expiry
+	// stays 'approved' until its agent's next use or status read marks it
+	// (connectors.ReconcileGrant), so this is not redundant with the marking.
 	ExpiresAt *time.Time
 	Expired   bool
 }
@@ -104,9 +107,6 @@ type ConnectorRequestView struct {
 	// `repo` and each of its `read_repos`, each marked READ ONLY): the same
 	// text connector_requests_list returns as approving_grants.
 	Grants string
-	// RequestedTTL is the time to live the agent asked for (0: none): what an
-	// approval with the card's expiry left at its default applies.
-	RequestedTTL time.Duration
 }
 
 // ConnectorAuditView is one audit line.
@@ -353,9 +353,9 @@ func connectorRequestCard(r ConnectorRequestView) g.Node {
 	)
 }
 
-// ApproveTTLChoices are the request card's expiry options, in seconds; the
-// first option (no value) is "as the agent asked", or no expiry when it asked
-// for none. Each lies within connectors.MinGrantTTL .. MaxGrantTTL.
+// ApproveTTLChoices are the request card's expiry options, in seconds, after
+// the default "No expiry" (no value). Each lies within connectors.MinGrantTTL
+// .. MaxGrantTTL.
 var ApproveTTLChoices = []int64{3600, 8 * 3600, 86400, 7 * 86400, 30 * 86400}
 
 // ttlChoiceWords is an expiry choice in words: whole days as days, else hours.
@@ -373,11 +373,7 @@ func ttlChoiceWords(secs int64) string {
 // approveTTLSelect is the request card's expiry choice (the api package reads
 // it as the form field "ttl"). An approval with an expiry is never shared.
 func approveTTLSelect(r ConnectorRequestView) g.Node {
-	def := "No expiry"
-	if r.RequestedTTL > 0 {
-		def = "Expires after " + r.RequestedTTL.String() + " (as asked)"
-	}
-	opts := []g.Node{Option(Value(""), g.Text(def))}
+	opts := []g.Node{Option(Value(""), g.Text("No expiry"))}
 	for _, secs := range ApproveTTLChoices {
 		opts = append(opts, Option(Value(strconv.FormatInt(secs, 10)), g.Text("Expires after "+ttlChoiceWords(secs)+" (not shared)")))
 	}

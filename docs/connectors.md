@@ -494,59 +494,67 @@ An approval may carry a **time to live** (migration 0229). A grant approved
 without one lasts as before, and every grant approved before the migration has
 none.
 
-**Who sets it.**
+**Only the approver sets it.** The request card's Approve has an expiry choice
+(no expiry, which is the default, or 1 hour, 8 hours, 1 day, 7 days or 30 days),
+and [`connector_request_decide`](#deciding-a-request-from-your-own-session)
+takes `ttl_seconds`. An agent cannot ask for one. Every time to live is between
+5 minutes and 30 days (`connectors.MinGrantTTL` and `MaxGrantTTL`). The expiry
+is muster-server's clock at the decision plus the time to live.
 
-- **The approver.** The request card's Approve has an expiry choice (1 hour,
-  8 hours, 1 day, 7 days or 30 days), and
-  [`connector_request_decide`](#deciding-a-request-from-your-own-session)
-  takes `ttl_seconds`.
-- **The agent.** `connector_request{name, reason, ttl_seconds}` (or
-  `ttl_seconds` in the body of `POST /agent/connectors/{name}/request`) asks for
-  access that expires. The card's default and `connector_requests_list`'s
-  `requested_ttl_seconds` show it. An approval that names no time to live applies
-  the agent's, and so does an automatic approval from a
-  [shared approval](#shared-approvals).
+**An expiring approval is never shared.** It is a decision about one agent for a
+limited time, and a shared approval has no expiry. Approving with a time to live
+records no shared approval and approves no waiting request. Every other door
+(the phone's Approve, a credential entered for a request, a team's Connectors
+page) approves with no expiry, as before.
 
-The approver's choice wins over the agent's. Every time to live is between 5
-minutes and 30 days (`connectors.MinGrantTTL` and `MaxGrantTTL`; the
-database's CHECK states the same bounds for a requested one). The expiry is set
-when the request is approved: the approval's own time plus the time to live.
-
-**An expiring approval is never shared.** It is a decision about one agent for
-a limited time, and a shared approval has no expiry. Approving with a time to
-live records no shared approval and approves no waiting request. A request that
-asks for a time to live says nothing about sharing on its card.
+**One clock.** The expiry is set, compared and marked on muster-server's clock,
+never the database's. The rule is `Grant.ExpiredAt`. Both `Grant.Usable`, the
+gate every reader checks, and `connectors.ReconcileGrant` use it, and
+`ReconcileGrant` marks the row with the same instant (`ExpireGrant(now)`). A
+grant that `Usable` refuses is therefore always the grant that gets marked.
 
 **At the expiry.**
 
-- **The proxy refuses the grant** with 403, `grant: "expired"` and a message that
-  says when it expired and how to renew it. The same check applies on every door
-  (`/connect/`, `postgres_query`, `internal_http_request`, `officer_kube_read`):
-  each one goes through `Proxy.CheckAccess`. Nothing is sent upstream.
-- **The grant is marked `expired`** at its next use or status read
-  (`connectors.ReconcileGrant`). It keeps who approved it and its expiry. The
-  connector audit trail gets one line: *"expired: the approval ran until
-  <time>; the agent may ask again to renew it"*. Nobody is prompted.
+- **Every door refuses the grant.** `/connect/` answers 403 with
+  `grant: "expired"` and a message that says when it expired and how to renew
+  it. `postgres_query`, `internal_http_request` and `officer_kube_read` refuse it
+  the same way, because each goes through `Proxy.CheckAccess`. Nothing is sent
+  upstream.
+- **The grant is marked `expired`** at its next use or status read. It keeps who
+  approved it and its expiry. The connector audit trail gets one line:
+  *"expired: the approval ran until <time>; the agent may ask again to renew
+  it"*. Nobody is prompted.
 - **The agent sees `expired`** in `connector_status`, `connectors_list` and
   `GET /agent/connectors/{name}`, with `expiresAt` and a usage line that says how
   to renew.
-- **The Connectors tab** shows *until <time>* on an expiring grant, and
-  *expired* on an approval whose expiry has passed but which has not yet been
-  marked.
+- **The Connectors tab** shows *until <time> UTC* on an expiring grant. An
+  approval past its expiry shows *expired* even when nothing has marked it yet:
+  the tab lists rows as they are stored, and a row is marked only when its agent
+  next uses it or reads its status.
+- **An officer's items blocked on the grant** are settled by the block sweep and
+  not re-run, as for a denial. Renewing files a new request, and the approval of
+  that request re-runs whatever is blocked on it.
 
-The rule is `Grant.ExpiredAt`. `Grant.Usable`, the gate every reader checks,
-uses it, and so does `ReconcileGrant`, which marks the row. So an approved row
-whose expiry has passed is refused even before it is marked.
+**Renewing.** An expired grant is history, like a revoked one. The proxy does not
+file a new request for it, so a retrying client cannot prompt the owner on every
+retry. The agent asks again with `connector_request` or the request route. That
+files a new pending request, audited *"requested (renewal of expired grant N)"*.
+Then:
 
-**Renewing.** An expired grant is history, like a revoked one. The proxy does
-not file a new request for it, so a retrying client cannot prompt the owner on
-every retry. The agent asks again with `connector_request` or the request route.
-That files a new pending request. Its audit line reads *"requested (renewal of
-expired grant N)"*, and the owner decides it like any other request.
+- **A standing grant can approve the renewal at once.** An expiry is not the
+  owner's "no": `MatchStandingGrant` counts only revocations and denials. So if
+  the owner holds a [shared approval](#shared-approvals) that covers the agent,
+  the renewal is approved automatically, with no expiry, and nobody is prompted.
+  Otherwise the owner decides it like any other request.
+- **`ccd`'s clone retry files one renewal of its own.** When a claude-code
+  agent's `github` grant has expired and its clone then fails, `ccd` asks for
+  `github` itself. It files that request at most once per run, the same single
+  request it files for an agent that never had a grant. A second expiry in the
+  same run is not renewed by `ccd`: the agent has to ask.
 
 **Rolling back** the image to one from before 0229 would make every expiring
 approval permanent, because the older image does not enforce expiry. The
-migration's header has the SQL that ends those approvals first.
+migration's header has the SQL that puts those approvals back to pending first.
 
 ## Shared approvals
 
