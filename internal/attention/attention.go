@@ -157,7 +157,7 @@ const (
 	// "Chief: never close"), so they are a pool of their own, never counted
 	// toward MaxOpenPerOwner — a chief asking a lot can never refuse another
 	// asker's question.
-	MaxOpenPerChief = 25
+	MaxOpenPerChief = MaxOpenPerOwner
 	// MaxOpenPerKey bounds one owner-asks key's open asks (New.APITokenID):
 	// well under MaxOpenPerOwner, so a runaway job leaves room for the rest.
 	MaxOpenPerKey = 5
