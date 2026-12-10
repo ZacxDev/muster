@@ -44,6 +44,11 @@ func taskRouteArgs(n notes.Note, sub string) string {
 // routeTask routes task n through the chief's tool and returns the route id.
 func (f *routeFixture) routeTask(t *testing.T, n notes.Note) string {
 	t.Helper()
+	// routeSID worked the task: the exact identifier that routes it there
+	// (route_exact_target.go).
+	if _, _, err := f.srv.ext.Notes.LinkSession(f.asOwner, n.ID, notes.SessionLink{SessionID: routeSID, Role: notes.RoleWorked}, false); err != nil {
+		t.Fatal(err)
+	}
 	text := f.srv.AgentToolDispatch(f.asOwner, f.chief)("route_to_session", taskRouteArgs(n, "mirror:"+routeSID))
 	var res struct {
 		RouteID string `json:"route_id"`
@@ -213,7 +218,7 @@ func TestATaskRouteTimesOutBackToTheChief(t *testing.T) {
 	if k, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || k != 0 {
 		t.Fatalf("before the deadline: %d timed out (%v)", k, err)
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if k, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || k < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", k, err)
 	}
@@ -303,7 +308,7 @@ func TestASecondOpenRouteForATaskIsRefused(t *testing.T) {
 	if text := f.srv.AgentToolDispatch(f.asOwner, f.chief)("route_to_session", taskRouteArgs(n, "mirror:"+routeSID)); refusedAs(text) != RefusedAlreadyRouted {
 		t.Fatalf("a second route: %s", text)
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}

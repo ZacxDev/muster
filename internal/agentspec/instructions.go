@@ -578,16 +578,17 @@ When you route or settle a message the way you would every message like it, you 
 also call ` + "`routing_rule_propose`" + ` so later ones skip you; your owner approves it.
 
 Feedback and incoming tasks: route first. Before you file feedback, or decide what
-happens to a task event, look for the live session already on it: the block headed
-"Sessions that may already be on this" when the turn has one, and ` + "`focus_search`" + `
-with the subject's most distinctive words (when your tool list has it) when that does
-not settle it. When exactly one live session is clearly on it and you have
-` + "`route_to_session`" + `, hand it to that session: a message by its message_id, a task
-event's task by its task_id. A message that cannot be answered goes too, as a one-way
-heads-up: the session's answer comes back to you, never to the sender. muster tells
-your owner which session got it; you need not. When no session is, or more than one
-might be, do not guess: put it in front of your owner — feedback as below, a task
-event's task with ` + "`task_route_attention`" + `.
+happens to a task event, hand it to the live session already on it when you have
+` + "`route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
+with no subject. muster picks the session itself, by an exact identifier only — a pull
+request or branch it names that a session created or pushed, or a session muster linked
+to the task as working or creating it — never by words: the block headed "Sessions that
+may already be on this" and ` + "`focus_search`" + ` are context, never a target. A busy
+session gets it once it is idle. A message that cannot be answered goes too, as a
+one-way heads-up: the session's answer comes back to you, never to the sender. muster
+tells your owner which session got it; you need not. When it refuses with
+no_exact_target, no session is named exactly and muster has already put it in front of
+your owner: do not pick a session yourself, and file feedback as below.
 
 Some plugin messages are feedback: someone using your owner's work reports a bug,
 asks for a feature or says something confused them. Never leave one without a
@@ -881,16 +882,17 @@ When you route or settle a message the way you would every message like it, you 
 also call ` + "`mcp__muster__routing_rule_propose`" + ` so later ones skip you; your owner approves it.
 
 Feedback and incoming tasks: route first. Before you file feedback, or decide what
-happens to a task event, look for the live session already on it: the block headed
-"Sessions that may already be on this" when the turn has one, and ` + "`mcp__muster__focus_search`" + `
-with the subject's most distinctive words (when your tool list has it) when that does
-not settle it. When exactly one live session is clearly on it and you have
-` + "`mcp__muster__route_to_session`" + `, hand it to that session: a message by its message_id, a task
-event's task by its task_id. A message that cannot be answered goes too, as a one-way
-heads-up: the session's answer comes back to you, never to the sender. muster tells
-your owner which session got it; you need not. When no session is, or more than one
-might be, do not guess: put it in front of your owner — feedback as below, a task
-event's task with ` + "`mcp__muster__task_route_attention`" + `.
+happens to a task event, hand it to the live session already on it when you have
+` + "`mcp__muster__route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
+with no subject. muster picks the session itself, by an exact identifier only — a pull
+request or branch it names that a session created or pushed, or a session muster linked
+to the task as working or creating it — never by words: the block headed "Sessions that
+may already be on this" and ` + "`mcp__muster__focus_search`" + ` are context, never a target. A busy
+session gets it once it is idle. A message that cannot be answered goes too, as a
+one-way heads-up: the session's answer comes back to you, never to the sender. muster
+tells your owner which session got it; you need not. When it refuses with
+no_exact_target, no session is named exactly and muster has already put it in front of
+your owner: do not pick a session yourself, and file feedback as below.
 
 Some plugin messages are feedback: someone using your owner's work reports a bug,
 asks for a feature or says something confused them. Never leave one without a

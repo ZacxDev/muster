@@ -249,30 +249,42 @@ func TestAnAssignmentTheAgentOnItIsForwarded(t *testing.T) {
 }
 
 // TestAnAmbiguousAssignmentStillReachesTheChief (REGRESSION): two online
-// sessions authored the pull request the task names, or one did and another
-// matches by focus only — the chief's turn, exactly as before, and nothing
-// routed or asked by muster.
+// sessions authored the pull request the task names — the chief's turn,
+// exactly as before, and nothing routed or asked by muster.
 func TestAnAmbiguousAssignmentStillReachesTheChief(t *testing.T) {
-	t.Run("two strong sessions", func(t *testing.T) {
-		f := newTriageFixture(t, false)
-		f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
-		f.authoredBy(t, f.asOwner, routeSID)
-		f.authoredBy(t, f.asOwner, triSID2)
-		id, m := f.assign(t, "Fix the flaky check", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
-		f.mustBeTheChiefs(t, id, m)
-	})
-	t.Run("a strong session and a weak one", func(t *testing.T) {
-		f := newTriageFixture(t, false)
-		f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
-		f.authoredBy(t, f.asOwner, triSID2)
-		// Another live session whose focus shares the task's words: a weak match.
-		if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "fixing the flaky gizmo-9x check in probe-42",
-			Source: focus.SourceSummarizer}); err != nil {
-			t.Fatal(err)
-		}
-		id, m := f.assign(t, "Fix the flaky gizmo-9x check in probe-42", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
-		f.mustBeTheChiefs(t, id, m)
-	})
+	f := newTriageFixture(t, false)
+	f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
+	f.authoredBy(t, f.asOwner, routeSID)
+	f.authoredBy(t, f.asOwner, triSID2)
+	id, m := f.assign(t, "Fix the flaky check", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
+	f.mustBeTheChiefs(t, id, m)
+}
+
+// TestAnAssignmentGoesToItsPullRequestsAuthorNotTheWordMatch (REGRESSION):
+// triSID2 authored the pull request the task names, and routeSID's focus
+// shares the task's words. The exact identifier wins: the task is routed to
+// triSID2 with no chief turn. It used to reach the chief, which could pick
+// the word match.
+func TestAnAssignmentGoesToItsPullRequestsAuthorNotTheWordMatch(t *testing.T) {
+	f := newTriageFixture(t, false)
+	f.mirror.set(func(m *routeMirror) { m.otherSession = triSID2 })
+	f.authoredBy(t, f.asOwner, triSID2)
+	if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "fixing the flaky gizmo-9x check in probe-42",
+		Source: focus.SourceSummarizer}); err != nil {
+		t.Fatal(err)
+	}
+	id, m := f.assign(t, "Fix the flaky gizmo-9x check in probe-42", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
+	if n := f.turns.count(); n != 0 {
+		t.Fatalf("the chief took %d turn(s); an exact match needs none", n)
+	}
+	var target string
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT target_key FROM session_routes WHERE owner_id = $1 AND task_id = $2`,
+		f.owner, id).Scan(&target); err != nil || target != triSID2 {
+		t.Fatalf("the task's route: %q (%v); want %s", target, err, triSID2)
+	}
+	if h := f.handled(t, m); h != "task_route" {
+		t.Fatalf("handled by %q, want task_route", h)
+	}
 }
 
 func (f *triageFixture) mustBeTheChiefs(t *testing.T, id int64, m plugins.Message) {

@@ -419,7 +419,7 @@ func TestAThreadRouteTimesOutBackToTheChiefThatHoldsTheMessage(t *testing.T) {
 	if len(rs) != 1 {
 		t.Fatalf("%d routes", len(rs))
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+rs[0].RouteID+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+rs[0].RouteID+`'`)
 	if k, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || k < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", k, err)
 	}

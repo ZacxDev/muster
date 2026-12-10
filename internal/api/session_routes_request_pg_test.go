@@ -451,7 +451,7 @@ func TestARequestRouteNobodyAnsweredGoesBackToTheOwnersChat(t *testing.T) {
 		RouteID string `json:"route_id"`
 	}
 	_ = json.Unmarshal([]byte(text), &res)
-	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET timeout_at = now() - interval '1 second'
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second'
 		WHERE route_id = $1`, res.RouteID); err != nil {
 		t.Fatal(err)
 	}

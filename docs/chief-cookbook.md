@@ -187,13 +187,19 @@ Status: open — never updated since creation (20:08:25Z)
 
 > Route task 1 to whoever is on billing.
 
-`route_to_session` with `task_id`: muster pastes the task (id, status, title
-and body) into the session, and its answer is added to the task as a comment
-([plugins.md](plugins.md#routing-a-task-to-a-session)). A route that is not
-answered in 30 minutes comes back to the chief.
+`route_to_session` with `task_id`: muster picks the session itself, by an
+exact identifier only — a session it linked to the task as working or creating
+it, or one that created or pushed a pull request the task names — never by
+the words "on billing" ([plugins.md](plugins.md#routing-by-an-exact-identifier)).
+When none or several are named, nothing is routed and the task comes to you as
+its "Task #1 needs you" card. muster pastes the task (id, status, title and
+body) into the session once it is idle, and its answer is added to the task as
+a comment ([plugins.md](plugins.md#routing-a-task-to-a-session)). A session
+busy past the route's 30-minute deadline still gets it once idle; a route not
+answered by its deadline comes back to the chief.
 
 ```text
-Routed. lynx:1 @ atlas (tmux lynx:1 @ atlas) — the only window in /work/acme-billing, so it's the one "on billing" by repo.
+Routed. lynx:1 @ atlas (tmux lynx:1 @ atlas) — the session muster linked to task 1 as working it.
 
 Task 1 went across as the task itself, not a paraphrase, so lynx gets the title, body and directory intact. It queues until the window is idle, so it won't cut into the migration mid-edit. The answer comes back as a comment on task 1 rather than into this chat […]
 ```

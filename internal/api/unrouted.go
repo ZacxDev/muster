@@ -131,9 +131,18 @@ func (s *Server) sweepUnroutedMessages(ctx context.Context) {
 // a second sweep racing it, by the unique link.
 func (s *Server) raiseUnroutedAsk(ctx context.Context, m plugins.Message) error {
 	octx := s.attentionPrincipal(ctx, m.OwnerID)
+	return s.raiseMessageAsk(octx, m, s.unroutedQuestion(octx, m))
+}
+
+// raiseMessageAsk raises muster's ONE ask about message m
+// (attention_asks_one_per_plugin_message: a second raise is a no-op) with
+// question, as octx's principal (m's owner), and tells the owner's devices.
+// Its answer settles the message (settleAnsweredMessage); the unrouted-message
+// sweep closes it once the message is acted on.
+func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, question string) error {
 	ask, err := s.ext.Attention.Create(octx, attention.New{
 		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
-		Question:        s.unroutedQuestion(octx, m),
+		Question:        question,
 		Options:         []string{unroutedNoAction},
 		PluginMessageID: m.ID,
 	})
@@ -170,19 +179,26 @@ const unroutedIntro = "A message from "
 // unroutedQuestionText is the unrouted-message ask's question for message m
 // of the plugin labelled label (already sanitised).
 func unroutedQuestionText(label string, m plugins.Message) string {
+	q := unroutedIntro + label + " has not been acted on: " + strconv.Itoa(int(plugins.UnroutedAskAfter/time.Minute)) +
+		" minutes after it reached your chief, it is not routed to a session, has no reply draft, and was not settled.\n\n" +
+		messageAskBody(m)
+	return fence.Cut(q, attention.MaxQuestionRunes)
+}
+
+// messageAskBody is an ask about message m after muster's first sentence: who
+// sent it, its subject and id, a bounded preview of its body (every outside
+// field sanitised), and what an answer does.
+func messageAskBody(m plugins.Message) string {
 	subject := fence.Sanitize(m.Subject)
 	if strings.TrimSpace(subject) == "" {
 		subject = "(none)"
 	}
-	q := unroutedIntro + label + " has not been acted on: " + strconv.Itoa(int(plugins.UnroutedAskAfter/time.Minute)) +
-		" minutes after it reached your chief, it is not routed to a session, has no reply draft, and was not settled.\n\n" +
-		"From: " + plugins.SenderText(m) + "\n" +
+	return "From: " + plugins.SenderText(m) + "\n" +
 		"Subject: " + subject + "\n" +
 		"Message: " + strconv.FormatInt(m.ID, 10) + "\n\n" +
 		fence.Sanitize(fence.Cut(m.Body, unroutedPreviewRunes)) + "\n\n" +
 		"Your answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
 		"To reply, ask your chief to draft one."
-	return fence.Cut(q, attention.MaxQuestionRunes)
 }
 
 // unroutedPushText is the compact form of an unrouted-message ask's question

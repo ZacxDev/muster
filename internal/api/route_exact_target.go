@@ -1,0 +1,241 @@
+package api
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/plugins"
+)
+
+// ---------------------------------------------------------------------------
+// THE CHIEF ROUTES A TASK OR A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS.
+//
+// route_to_session used to take whichever session the chief named, and the
+// chief named one by reading focus titles and the session hint: topic words.
+// A review follow-up for one pull request went to the session on another pull
+// request of the same repository, and a task went to a session whose words
+// were close and which did not own it. So the target of a task or a message
+// the chief routes is now muster's to resolve (exactRouteTargets), from
+// identifiers muster itself recorded:
+//
+//   - a pull request ("<owner>/<repo>#N", its URL) or a distinctive branch the
+//     item names, which a host's hook reported one of the owner's online
+//     sessions creating or pushing (session_prs; prHints, focus_search's
+//     "pull request or branch" match);
+//   - for a task, the online sessions muster linked to it as having WORKED
+//     it or CREATED it (task_sessions; fleet_list's linked_tasks). A session
+//     that only read the task is not linked for this.
+//
+// Exactly one distinct session: the route goes there (the chief may omit
+// subject; a subject naming any other session is refused). None, or more than
+// one: there is no target, muster puts the item in front of the owner itself
+// (surfaceUnresolvedRoute), and the chief is told so. Focus titles, repo
+// names and every other word match are never a target.
+//
+// ⚠ AN arc:<slug> TAG IS NOT RESOLVED. The arc's session would be read from
+// the cairn store, and muster's server has no cairn client (only agents run
+// one), so a task tagged with an arc resolves by the identifiers above alone
+// and, when they name no session, the owner's card says the arc could not be
+// resolved here.
+//
+// A route of the OWNER'S OWN request (text, owner_asked) is not resolved here:
+// the owner named its session.
+// ---------------------------------------------------------------------------
+
+// RefusedNoExactTarget: no exact identifier names exactly one live session for
+// the item, so muster put it in front of the owner instead.
+// RefusedNotExactTarget: the chief's subject is not the session muster
+// resolved.
+const (
+	RefusedNoExactTarget  = "no_exact_target"
+	RefusedNotExactTarget = "not_exact_target"
+)
+
+// The last sentence of a no_exact_target refusal: whether muster put the item
+// in front of the owner (surfaceUnresolvedRoute).
+const (
+	unresolvedSurfaced    = "muster has put it in front of your owner to decide: do not route it, and do not raise it again."
+	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
+)
+
+// arcTagPrefix begins a task tag naming a cairn arc.
+const arcTagPrefix = "arc:"
+
+// exactTarget is one live mirrored session an exact identifier names, and the
+// identifiers that name it.
+type exactTarget struct {
+	subject string
+	by      []string
+}
+
+// exactTargets is what exactRouteTargets found: the sessions, the arcs it
+// could not resolve, and whether a read failed (failed: nothing is known).
+type exactTargets struct {
+	targets []exactTarget
+	arcs    []string
+	failed  bool
+}
+
+func (x *exactTargets) add(subject, by string) {
+	for i := range x.targets {
+		if x.targets[i].subject == subject {
+			x.targets[i].by = append(x.targets[i].by, by)
+			return
+		}
+	}
+	x.targets = append(x.targets, exactTarget{subject: subject, by: []string{by}})
+}
+
+// exactRouteTargets is THE resolver of a chief's route of task or message it:
+// the owner's online mirrored sessions an exact identifier names (see the
+// banner), pull-request matches first. ctx acts as the owner.
+func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTargets {
+	var x exactTargets
+	text := it.msg.Subject + "\n" + it.msg.Body
+	if it.isTask() {
+		text = it.task.Title + "\n" + it.task.Body
+	}
+	for _, h := range s.prHints(ctx, text) {
+		for _, pr := range h.PRs {
+			x.add(h.ID, "pull request or branch "+pr)
+		}
+	}
+	if !it.isTask() {
+		return x
+	}
+	for _, tag := range it.task.Tags {
+		if strings.HasPrefix(tag, arcTagPrefix) {
+			x.arcs = append(x.arcs, tag)
+		}
+	}
+	if s.ext.Notes == nil {
+		return x
+	}
+	links, err := s.ext.Notes.SessionsForTask(ctx, it.task.ID)
+	if err != nil {
+		s.logger.Printf("routes: task %d: the sessions linked to it: %v", it.task.ID, err)
+		x.failed = true
+		return x
+	}
+	online := map[string]bool{}
+	for _, e := range s.mirrorClaudeEntries(ctx) {
+		online[e.ClaudeSession] = true
+	}
+	for _, l := range links {
+		if (l.Role == notes.RoleWorked || l.Role == notes.RoleCreated) && online[l.SessionID] {
+			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(it.task.ID, 10)+" ("+l.Role+")")
+		}
+	}
+	return x
+}
+
+// exactRouteSubject is the session a chief's route of task or message it goes
+// to: the one exact target, when asked is "" or names it; else the refusal.
+// With no single target the item is put in front of the owner first
+// (surfaceUnresolvedRoute) and the refusal says whether it was.
+func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it routedItem, asked string) (focus.Subject, string) {
+	x := s.exactRouteTargets(ctx, it)
+	if x.failed {
+		return focus.Subject{}, toolErr("muster could not read which sessions are linked to the task; nothing was routed. Try again")
+	}
+	if len(x.targets) == 1 {
+		t := x.targets[0]
+		if asked != "" && asked != t.subject {
+			// Only isToolErr's keys, so MCP flags it an error: the one
+			// candidate is the exact target.
+			return focus.Subject{}, toolJSON(map[string]any{"refused": RefusedNotExactTarget, "candidates": []string{t.subject},
+				"error": "muster resolves this " + routeItemNoun(it) + " to " + t.subject + " (" + strings.Join(t.by, "; ") +
+					"), not " + asked + ": route it there, or omit subject"})
+		}
+		sub, err := focus.ParseSubject(t.subject)
+		if err != nil {
+			return focus.Subject{}, routeRefusal(RefusedBadArguments, strings.TrimPrefix(err.Error(), "focus: "))
+		}
+		return sub, ""
+	}
+	why := unresolvedRouteWhy(x)
+	msg := "no exact identifier names exactly one live session for this " + routeItemNoun(it) + " (" + why +
+		"), so muster routes it nowhere: focus titles, repo names and other words are never a target. "
+	if s.surfaceUnresolvedRoute(ctx, chief, it, why) {
+		msg += unresolvedSurfaced
+	} else {
+		msg += unresolvedNotSurfaced
+	}
+	// Only isToolErr's keys, so MCP flags it an error.
+	out := map[string]any{"refused": RefusedNoExactTarget, "error": msg}
+	if len(x.targets) > 1 {
+		cands := make([]string, 0, len(x.targets))
+		for _, t := range x.targets {
+			cands = append(cands, t.subject)
+		}
+		out["candidates"] = cands
+	}
+	return focus.Subject{}, toolJSON(out)
+}
+
+// routeItemNoun is what it is, for a sentence.
+func routeItemNoun(it routedItem) string {
+	if it.isTask() {
+		return "task"
+	}
+	return "message"
+}
+
+// unresolvedRouteWhy is why x names no single session, in muster's words.
+func unresolvedRouteWhy(x exactTargets) string {
+	var why string
+	switch n := len(x.targets); n {
+	case 0:
+		why = "no pull request, branch or task link names a live session"
+	default:
+		parts := make([]string, 0, n)
+		for _, t := range x.targets {
+			parts = append(parts, t.subject+" by "+strings.Join(t.by, ", "))
+		}
+		why = strconv.Itoa(n) + " sessions are named: " + strings.Join(parts, "; ")
+	}
+	if len(x.arcs) > 0 {
+		why += "; its " + strings.Join(x.arcs, ", ") + " cannot be resolved here (muster's server has no cairn client)"
+	}
+	return why
+}
+
+// surfaceUnresolvedRoute puts item it, which no exact identifier routes, in
+// front of the owner, reporting whether it did: a task through the chief's own
+// task_route_attention card ("Task #N needs you", with its actions); a message
+// as an ask linked to it (one per message, attention_asks_one_per_plugin_message),
+// which settles the message when answered and closes once the message is acted
+// on (the unrouted-message sweep).
+func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) bool {
+	if s.ext.Attention == nil {
+		return false
+	}
+	if it.isTask() {
+		note := "muster could not tell which session is on this task: " + why + "."
+		return !toolRefused(s.toolTaskRouteAttention(ctx, chief, it.task.ID, note, ""))
+	}
+	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
+	return s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)) == nil
+}
+
+// unresolvedRouteIntro starts the ask surfaceUnresolvedRoute raises for a message.
+const unresolvedRouteIntro = "muster could not tell which session is on a message from "
+
+// unresolvedRouteQuestion is the owner's ask for message m, which the chief
+// could not route because no exact identifier names one session (why):
+// muster's sentence, then the message as the unrouted-message ask shows it.
+func (s *Server) unresolvedRouteQuestion(ctx context.Context, m plugins.Message, why string) string {
+	label := "a plugin"
+	if p, err := s.ext.Plugins.Plugin(ctx, m.PluginID); err == nil {
+		label = fence.Sanitize(p.Label)
+	}
+	q := unresolvedRouteIntro + label + ": " + fence.Sanitize(why) + ". muster routes a message only to the one live " +
+		"session a pull request or branch it names points to, never by its words.\n\n" + messageAskBody(m)
+	return fence.Cut(q, attention.MaxQuestionRunes)
+}

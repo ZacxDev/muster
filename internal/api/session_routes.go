@@ -196,7 +196,8 @@ func routeToolDefFor(request bool) agents.ToolDef {
 	params := map[string]any{
 		"message_id": map[string]any{"type": "integer", "description": "The plugin message (its message_id). Not with task_id."},
 		"task_id":    map[string]any{"type": "integer", "description": "One of your owner's tasks (its id). Not with message_id."},
-		"subject":    strProp(`The session, "mirror:<claude session id>", as focus_search returns it.`),
+		"subject": strProp(`The session, "mirror:<claude session id>". With text: required, the session your owner means. With ` +
+			`message_id or task_id: omit it — muster resolves the session itself — or pass the one muster resolves.`),
 		"heads_up": map[string]any{"type": "boolean", "description": "Only with message_id. true: hand the message over as a " +
 			"one-way heads-up although it can be answered — for a message that also asks your owner to decide something. The " +
 			"session gets the context, its answer comes back to you and never goes to the sender; raise the decision with " +
@@ -226,8 +227,11 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"or one you pass with heads_up: true: it goes as a one-way heads-up, and its answer comes back to you, never to the sender. A task's answer is added to the " +
 			"task as a comment. " + answer + "If the session does not answer within the deadline, it comes back to you. " +
 			"Refused for a session that cannot take it now (an offline or read-only host, a window that is gone or does not " +
-			"report Claude Code's status), saying why.",
-		Parameters: objSchema(params, "subject")}
+			"report Claude Code's status), saying why. A message or task goes ONLY to the one live session an exact " +
+			"identifier names — a pull request or branch it names that the session created or pushed, or (a task) a " +
+			"session muster linked to it as working or creating it — never one chosen by words; with none or several, " +
+			"muster refuses (no_exact_target) and puts it in front of your owner itself. A busy session gets it once idle.",
+		Parameters: objSchema(params)}
 }
 
 // routeRefusal is a structured refusal: the reason as a code the chief can
@@ -277,7 +281,7 @@ func windowDispatch(h mirror.HostView, id string) int64 {
 
 // routeArgsRefusal is route_to_session's refusal of arguments that are not one of its
 // three shapes.
-const routeArgsRefusal = "arguments are {message_id, subject, heads_up?}, {task_id, subject} or {text, subject, owner_asked: true}: exactly one " +
+const routeArgsRefusal = "arguments are {message_id, subject?, heads_up?}, {task_id, subject?} or {text, subject, owner_asked: true}: exactly one " +
 	"of message_id, task_id and text, owner_asked: true only with text, and heads_up only with message_id"
 
 // maxRequestBytes bounds a request route's text: the chief's prompt cap
@@ -405,9 +409,14 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 	if sources != 1 || in.OwnerAsked != (in.Text != nil) {
 		return routeRefusal(RefusedBadArguments, routeArgsRefusal)
 	}
-	sub, err := focus.ParseSubject(in.Subject)
-	if err != nil {
-		return routeRefusal(RefusedBadArguments, strings.TrimPrefix(err.Error(), "focus: "))
+	// A text route names its session; a task's or a message's is muster's to
+	// resolve (exactRouteSubject), and subject, when given, must be it.
+	var sub focus.Subject
+	if in.Subject != "" || in.Text != nil {
+		var err error
+		if sub, err = focus.ParseSubject(in.Subject); err != nil {
+			return routeRefusal(RefusedBadArguments, strings.TrimPrefix(err.Error(), "focus: "))
+		}
 	}
 	var it routedItem
 	switch {
@@ -449,6 +458,19 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 			return routeRefusal(RefusedMessageNotFound, "message_id "+strconv.FormatInt(in.MessageID, 10)+" is not a plugin message delivered to you")
 		}
 		it.msg = m
+	}
+	if !it.isRequest() && !it.isTask() && plugins.IsTaskEvent(it.msg) && it.msg.TaskID != nil {
+		return routeRefusal(RefusedNoReply, "message_id "+strconv.FormatInt(it.msg.ID, 10)+
+			" is a task event: route its task instead, with task_id "+strconv.FormatInt(*it.msg.TaskID, 10))
+	}
+	if !it.isRequest() {
+		// 🔴 BY AN EXACT IDENTIFIER ONLY (route_exact_target.go): never the
+		// session the chief judged closest by words.
+		var refused string
+		if sub, refused = s.exactRouteSubject(ctx, chief, it, in.Subject); refused != "" {
+			s.logger.Printf("routes: agent %d: a %s route REFUSED: %s", chief.ID, routeItemNoun(it), refused)
+			return refused
+		}
 	}
 	r, t, refused := s.routeItem(ctx, chief.ID, agentOwnerID(chief), it, sub, plugins.RouteOrigin{HeadsUp: in.HeadsUp})
 	if refused != "" {
