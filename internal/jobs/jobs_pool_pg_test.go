@@ -54,9 +54,16 @@ func TestThePGStoreCountsActiveJobsAndFindsAKey(t *testing.T) {
 	if got, err := s.Get(as(1), withPR.ID); err != nil || got.PR != 7 || got.SHA != fullSHA {
 		t.Fatalf("a sha job read back with pr %d (sha %q), %v; want 7", got.PR, got.SHA, err)
 	}
-	if _, _, err := s.Create(as(1), NewJob{AgentID: c.ID, Agent: c.Name, Prompt: "p", PR: -1, TimeoutSeconds: 60}); err == nil ||
+	// Create's contract refuses a negative pr before Postgres; the CHECK behind
+	// it is reached past the contract with a direct UPDATE, so each is tested
+	// on its own and a migration loosening jobs_pr_check still fails here.
+	if _, _, err := s.Create(as(1), NewJob{AgentID: c.ID, Agent: c.Name, Prompt: "p", PR: -1, TimeoutSeconds: 60}); !errors.Is(err, ErrContract) ||
+		!strings.Contains(err.Error(), "new_job.pr_not_negative") {
+		t.Fatalf("pr -1: %v, want the new_job.pr_not_negative contract", err)
+	}
+	if _, err := pool.Exec(as(1), `UPDATE jobs SET pr = -1 WHERE id = $1`, withPR.ID); err == nil ||
 		!strings.Contains(err.Error(), "jobs_pr_check") {
-		t.Fatalf("pr -1: %v, want jobs_pr_check", err)
+		t.Fatalf("UPDATE pr = -1: %v, want jobs_pr_check", err)
 	}
 	mk(1, a, "", "")
 	a3 := mk(1, a, "", "")
