@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
 import {
   parseAmount, formatAmount, findDate, detectKind, detectVendor, detectTotal, readTotal,
   detectCurrency, extractFields, totalNote, parseCSV, extractCsv, csvPages, pageText,
@@ -208,13 +209,31 @@ test('sample: statement-juniper-ridge.csv (the committed file)', () => {
     { kind: 'bank_statement', vendor: 'Juniper Ridge Bank', date: '2026-03-31', total: 5868.75, currency: 'USD', header: 2 });
 });
 
-test('the committed samples are byte for byte what make-samples.mjs writes', () => {
+// pngContent: a PNG's chunks with its image data INFLATED (and no CRCs): what
+// the generator decides. The compressed bytes are zlib's, and differ between
+// zlib builds (Node's own, or a system zlib-ng) for the same pixels.
+function pngContent(buf) {
+  assert.ok(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), 'not a PNG');
+  const chunks = [];
+  const idat = [];
+  for (let at = 8; at < buf.length;) {
+    const len = buf.readUInt32BE(at), type = buf.toString('latin1', at + 4, at + 8), data = buf.subarray(at + 8, at + 8 + len);
+    if (type === 'IDAT') idat.push(data); else chunks.push(type + ':' + data.toString('hex'));
+    at += 12 + len;
+  }
+  return { chunks, pixels: inflateSync(Buffer.concat(idat)).toString('hex') };
+}
+
+test('the committed samples are byte for byte what make-samples.mjs writes (a PNG: its chunks and pixels)', () => {
   const files = sampleFiles();
   assert.deepEqual(Object.keys(files).sort(), ['invoice-brightfield.pdf', 'invoice-calder-moss.pdf', 'receipt-harbor-lane.pdf',
     'receipt-image.png', 'receipt-tallow-pine.pdf', 'statement-juniper-ridge.csv']);
   for (const [name, bytes] of Object.entries(files)) {
     const committed = readFileSync(new URL(`./samples/${name}`, import.meta.url));
-    assert.ok(committed.equals(bytes), `samples/${name} differs from the generator's output: run samples/make-samples.mjs`);
+    const same = name.endsWith('.png')
+      ? JSON.stringify(pngContent(committed)) === JSON.stringify(pngContent(Buffer.from(bytes)))
+      : committed.equals(Buffer.from(bytes));
+    assert.ok(same, `samples/${name} differs from the generator's output: run samples/make-samples.mjs`);
   }
 });
 
