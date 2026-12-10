@@ -1,9 +1,12 @@
-// app.js: the page. Reads files into documents (extract.js), lists them, and
-// wires muster's chat (<muster-chat>, docs/ui-kit.md) to the tools in tools.js.
-// A document's text never leaves this page except as a tool's result.
+// app.js: the page. Reads files into documents (extract.js parses PDFs and
+// CSVs; muster's vision model reads images through <muster-chat>'s
+// readImage, image.js), lists them, and wires muster's chat (<muster-chat>,
+// docs/ui-kit.md) to the tools in tools.js. A document's text never leaves
+// this page except as a tool's result; an image leaves it only for readImage.
 
 import { extractFields, extractCsv, parseCSV, pageText, formatAmount } from './extract.js';
 import { buildIndex, searchDocuments, getPage, sumAmounts } from './tools.js';
+import { imageType, imageFields, readImageWith, IMAGE_BYTES_MAX } from './image.js';
 
 const SAMPLES = [
   'invoice-brightfield.pdf',
@@ -11,6 +14,7 @@ const SAMPLES = [
   'receipt-harbor-lane.pdf',
   'receipt-tallow-pine.pdf',
   'statement-juniper-ridge.csv',
+  'receipt-image.png',
 ];
 const CSV_ROWS_PER_PAGE = 50;
 const KIND_LABEL = { invoice: 'Invoice', receipt: 'Receipt', bank_statement: 'Bank statement', other: 'Other' };
@@ -22,9 +26,14 @@ const STATUS = {
 };
 
 const $ = sel => document.querySelector(sel);
-const docs = [];        // {id, name, size, kind, pages: [text], fields, status, note}
+// {id, name, size, kind, pages: [text], fields, source, model, status, note, url}
+// source: 'parsed' (extract.js), 'ai' (read by the vision model) or 'none'
+// (an image not read); model: the vision model, for 'ai'; url: an image's
+// object URL, for the detail view.
+const docs = [];
 let selected = null;    // the id shown in #doc-detail
 let chat = null;        // the <muster-chat>, once kit.js has defined it
+let chatState = null;   // the chat's last muster-chat-state detail, {state, message}
 
 // ---- reading files -----------------------------------------------------------
 
@@ -39,7 +48,7 @@ function typeOf(file) {
   const name = file.name.toLowerCase();
   if (file.type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
   if (file.type === 'text/csv' || name.endsWith('.csv')) return 'csv';
-  if (/^image\/(png|jpeg)$/.test(file.type) || /\.(png|jpe?g)$/.test(name)) return 'image';
+  if (imageType(name, file.type)) return 'image';
   return '';
 }
 
@@ -67,29 +76,49 @@ async function readCsv(file) {
   return { pages, fields: extractCsv(rows) };
 }
 
+// readImage asks muster's vision model, through the chat, to read an image
+// once. Images only: a PDF's or a CSV's fields are parsed by extract.js.
+async function readImage(file) {
+  const type = imageType(file.name, file.type);
+  if (file.size > IMAGE_BYTES_MAX) throw new Error('the image is over 4 MiB, the most muster reads');
+  if (!(await window.musterKitLoaded)) throw new Error('reading an image needs the muster chat: set the muster server in config.js');
+  await customElements.whenDefined('muster-chat');
+  const blob = file.type === type ? file : new Blob([file], { type });
+  return imageFields(await readImageWith($('#chat'), chatState, blob));
+}
+
 async function addFile(file) {
   const type = typeOf(file);
   if (!type) {
-    toast(`${file.name}: only PDF, CSV, PNG and JPEG files are read.`, 'warning');
+    toast(`${file.name}: only PDF, CSV and PNG, JPEG, WebP or GIF files are read.`, 'warning');
     return;
   }
+  const image = type === 'image';
   const doc = {
     id: uniqueId(file.name), name: file.name, size: file.size, kind: 'other', pages: [],
-    fields: { vendor: '', date: '', total: '', currency: '' }, status: 'reading', note: '',
+    fields: { vendor: '', date: '', total: '', currency: '' }, source: image ? 'none' : 'parsed',
+    model: '', status: 'reading', note: '', url: image ? URL.createObjectURL(file) : '',
   };
   docs.push(doc);
   render();
   try {
-    if (type === 'image') {
-      doc.note = 'image: no text extracted';
+    if (image) {
+      try {
+        const read = await readImage(file);
+        Object.assign(doc, { kind: read.kind, fields: read.fields, source: read.source, model: read.model, status: 'done' });
+        doc.note = `fields read by AI${read.model ? ` (${read.model})` : ''}: check them against the image`;
+      } catch (err) {
+        doc.status = 'empty';
+        doc.note = `not read by AI: ${String(err && err.message || err)}`;
+      }
     } else {
       const { pages, fields } = type === 'pdf' ? await readPdf(file) : await readCsv(file);
       doc.pages = pages;
       doc.kind = fields.kind;
       doc.fields = { vendor: fields.vendor, date: fields.date, total: formatAmount(fields.total), currency: fields.currency };
+      doc.status = doc.pages.some(p => p.trim()) ? 'done' : 'empty';
+      if (doc.status === 'empty') doc.note = 'no text found (a scanned PDF has none; there is no OCR here)';
     }
-    doc.status = doc.pages.some(p => p.trim()) ? 'done' : 'empty';
-    if (doc.status === 'empty' && !doc.note) doc.note = 'no text found (a scanned PDF has none; there is no OCR here)';
   } catch (err) {
     doc.status = 'error';
     doc.note = String(err && err.message || err);
@@ -111,7 +140,8 @@ async function loadSamples() {
       const res = await fetch(`samples/${name}`);
       if (!res.ok) { toast(`samples/${name}: HTTP ${res.status}`, 'error'); continue; }
       const blob = await res.blob();
-      await addFile(new File([blob], name, { type: name.endsWith('.pdf') ? 'application/pdf' : 'text/csv' }));
+      const type = name.endsWith('.pdf') ? 'application/pdf' : name.endsWith('.csv') ? 'text/csv' : imageType(name, '');
+      await addFile(new File([blob], name, { type }));
     }
   } finally {
     btn.disabled = false;
@@ -132,11 +162,27 @@ function el(tag, attrs = {}, ...children) {
 }
 
 // field draws one labelled value. data-field names it and data-value holds
-// the raw value (the text may be a label, or "—" for none).
-function field(name, label, value, shown = value) {
-  return el('span', {},
-    el('span', { class: 'doc-row__label', text: label }),
-    el('span', { class: 'doc-row__value', 'data-field': name, 'data-value': String(value), text: shown === '' ? '—' : String(shown) }));
+// the raw value (the text may be a label, or "—" for none). source, given
+// for the four read fields, is its data-source: "parsed", "ai" or "none".
+function field(name, label, value, shown = value, source = '') {
+  const attrs = { class: 'doc-row__value', 'data-field': name, 'data-value': String(value), text: shown === '' ? '—' : String(shown) };
+  if (source) attrs['data-source'] = source;
+  return el('span', {}, el('span', { class: 'doc-row__label', text: label }), el('span', attrs));
+}
+
+// readFields: the four fields a document's reader fills, marked with its source.
+function readFields(d) {
+  return ['vendor', 'date', 'total', 'currency'].map(name =>
+    field(name, name[0].toUpperCase() + name.slice(1), d.fields[name], d.fields[name], d.source));
+}
+
+// aiChip marks a document whose fields were read by muster's vision model.
+function aiChip(d) {
+  if (d.source !== 'ai') return null;
+  return el('span', {
+    class: 'mu-chip mu-chip--review', 'data-read-by': 'ai', 'data-model': d.model,
+    'data-mu-tooltip': `Read by AI${d.model ? ` (${d.model})` : ''}, not parsed: check it against the image`,
+  }, 'Read by AI');
 }
 
 function render() {
@@ -146,13 +192,11 @@ function render() {
     const chip = el('span', { class: `mu-chip ${st.cls}`, 'data-field': 'status', 'data-value': d.status }, st.text);
     if (d.status === 'reading') chip.prepend(el('span', { class: 'mu-spinner', role: 'status', 'aria-label': 'Reading' }));
     const row = el('button', { type: 'button', class: 'doc-row', 'aria-controls': 'doc-detail' },
-      el('span', { class: 'doc-row__head' }, el('span', { class: 'doc-row__name', text: d.name }), chip),
+      el('span', { class: 'doc-row__head' }, el('span', { class: 'doc-row__name', text: d.name }),
+        el('span', { class: 'doc-row__chips' }, aiChip(d), chip)),
       el('span', { class: 'doc-row__fields' },
         field('kind', 'Kind', d.kind, KIND_LABEL[d.kind] || d.kind),
-        field('vendor', 'Vendor', d.fields.vendor),
-        field('date', 'Date', d.fields.date),
-        field('total', 'Total', d.fields.total),
-        field('currency', 'Currency', d.fields.currency),
+        ...readFields(d),
         field('pages', 'Pages', d.pages.length)));
     row.addEventListener('click', () => {
       selected = d.id;
@@ -173,6 +217,10 @@ function renderDetail() {
   box.dataset.docId = d.id;
   $('#detail-title').textContent = d.name;
   $('#detail-note').textContent = [`${(d.size / 1024).toFixed(1)} KB`, d.note].filter(Boolean).join(' · ');
+  $('#detail-fields').replaceChildren(...[aiChip(d), ...readFields(d)].filter(Boolean));
+  const img = $('#detail-image');
+  img.hidden = !d.url;
+  if (d.url) { img.src = d.url; img.alt = d.name; } else { img.removeAttribute('src'); img.alt = ''; }
   $('#detail-pages').replaceChildren(...d.pages.map((text, i) =>
     el('section', { 'data-page': String(i + 1) }, el('h3', { text: `Page ${i + 1}` }), el('pre', { text }))));
 }
@@ -185,7 +233,8 @@ function toast(message, kind = 'info') {
 // ---- the chat ----------------------------------------------------------------
 
 const INSTRUCTIONS = `You help the person viewing this page with the financial documents they loaded into it: invoices, receipts and bank statements.
-The document index lists each document's id, name, page count, kind and fields (vendor, date as yyyy-mm-dd, total, currency). The fields were read by simple rules and can be wrong or blank: check a document's text with the tools before relying on a field.
+The document index lists each document's id, name, page count, kind and fields (vendor, date as yyyy-mm-dd, total, currency). A PDF's or CSV's fields were read by simple rules and can be wrong or blank: check a document's text with the tools before relying on a field.
+A document with 0 pages is an image: its fields were read from the image by a vision model, and it has no text for the tools to read. Say so when you use its fields, and cite them as [<document name>].
 You can read the documents only through your tools: search_documents finds passages, get_page reads one page, sum_amounts adds up totals (use it instead of adding numbers yourself; it never adds different currencies together), list_documents returns the index.
 Cite every fact taken from a document as [<document name>, p. <page>], for example [invoice-brightfield.pdf, p. 2].
 If the documents do not answer the question, say so. If there are no documents yet, ask the person to upload some or press "Load sample documents".`;
@@ -248,14 +297,6 @@ function setupChat() {
     description: 'The document index: each document id, name, pages, kind and fields.',
     input_schema: { type: 'object', properties: {} },
   }, () => buildIndex(readable()).documents);
-
-  // The element draws its own state message; the page only enables its
-  // suggestion buttons when the chat can take a question.
-  chat.addEventListener('muster-chat-state', e => {
-    const ready = e.detail.state === 'ready';
-    document.querySelectorAll('#chat-suggestions [data-ask]').forEach(b => { b.disabled = !ready; });
-    chat.closest('.chat-col').dataset.chatState = e.detail.state;
-  });
   updateContext();
 }
 
@@ -273,10 +314,24 @@ function wire() {
     addFiles([...e.dataTransfer.files]);
   });
   $('#load-samples').addEventListener('click', loadSamples);
-  $('#clear-docs').addEventListener('click', () => { docs.length = 0; selected = null; render(); updateContext(); });
+  $('#clear-docs').addEventListener('click', () => {
+    docs.forEach(d => { if (d.url) URL.revokeObjectURL(d.url); });
+    docs.length = 0; selected = null; render(); updateContext();
+  });
   $('#detail-close').addEventListener('click', () => { selected = null; render(); });
   document.querySelectorAll('#chat-suggestions [data-ask]').forEach(b =>
     b.addEventListener('click', () => chat && chat.ask(b.dataset.ask)));
+  // The element draws its own state message. The page keeps the last state
+  // (an image read is refused at once when the chat will not open) and
+  // enables its suggestion buttons only when the chat can take a question.
+  // Listened for from the start, so no state is missed before setupChat.
+  const box = $('#chat');
+  box.addEventListener('muster-chat-state', e => {
+    chatState = { state: e.detail.state, message: e.detail.message };
+    const ready = e.detail.state === 'ready';
+    document.querySelectorAll('#chat-suggestions [data-ask]').forEach(b => { b.disabled = !ready; });
+    box.closest('.chat-col').dataset.chatState = e.detail.state;
+  });
 }
 
 wire();
