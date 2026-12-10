@@ -55,7 +55,7 @@ const Mark = "«redacted»"
 var (
 	reAuthHeader = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization\s*[:=]\s*)(?:(?:bearer|basic|token|digest)\s+)?("[^"]*"|'[^']*'|[^\s'"]+)`)
 	reBearer     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/-]{6,}=*)`)
-	reFlag       = regexp.MustCompile(`(?i)(^|\s)(` + alternatives(flagWords) + `)(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)`)
+	reFlag       = regexp.MustCompile(`(?i)(^|\s)((?:(?:` + alternatives(flagWords) + `)\s+)*)(` + alternatives(flagWords) + `)(=|\s+)("[^"]*"|'[^']*'|[^\s'"]+)`)
 	reAssign     = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:key|token|secret|password|passwd|pwd))=("[^"]*"|'[^']*'|[^\s'"&]+)`)
 	reUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@'"]+@`)
 	reQuery      = regexp.MustCompile(`(?i)([?&;][a-z0-9_.-]*(?:` + alternatives(queryWords) + `)[a-z0-9_.-]*=)[^&\s#'"]+`)
@@ -582,17 +582,20 @@ func secrets(s string, filter bool, isSecret func(value string) bool) string {
 	}
 	if !filter || hasFlag(lower) {
 		set(reFlag.ReplaceAllStringFunc(s, func(m string) string {
+			// sub[2] is the bare flags (-u, -p, …) right before the one whose
+			// value sub[5] is: without it, "-u --token V" read --token as -u's
+			// value and the match consumed it, so V was never looked at.
 			sub := reFlag.FindStringSubmatch(m)
-			if strings.EqualFold(sub[2], "-u") && !strings.Contains(sub[4], ":") {
+			if strings.EqualFold(sub[3], "-u") && !strings.Contains(sub[5], ":") {
 				return m // -u without user:password (git add -u, ps -u root)
 			}
-			if strings.HasPrefix(sub[4], Mark) {
+			if strings.HasPrefix(sub[5], Mark) {
 				return m
 			}
-			if isSecret != nil && !isSecret(sub[4]) {
+			if isSecret != nil && !isSecret(sub[5]) {
 				return m
 			}
-			return sub[1] + sub[2] + sub[3] + Mark
+			return sub[1] + sub[2] + sub[3] + sub[4] + Mark
 		}))
 	}
 	if may("key=", "token=", "secret=", "password=", "passwd=", "pwd=") {
