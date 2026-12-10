@@ -104,9 +104,14 @@ var stepUpChannels = map[string]stepUpChannel{
 	// approval card answered in the browser — the Asks list draws its form
 	// data-step-up-form (approvalCardStepUpWhy, as a team's card) — and the
 	// record of whether an owner's typed turn was fresh, which refuses nobody
-	// (dispatchTurnFor reads it; the chief then files the card).
+	// (ownerSayFor reads it; the chief then files the card).
 	"dispatch_approval.go:approvalSurfaceRefusal": {how: "form", proof: "TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn"},
 	"chief_owner_release.go:markOwnerTurn":        {how: "none"},
+	// The record that an answer approving a card's proposal was given on a
+	// fresh sign-in (or the phone), which refuses nobody: the answer is
+	// recorded either way, and only an agent start on it reads the record
+	// (ask_answer_authority.go chiefReleaseAnswerStale).
+	"ask_answer_authority.go:noteFreshAnswer": {how: "none"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

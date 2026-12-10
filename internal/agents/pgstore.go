@@ -1559,6 +1559,55 @@ func (s *PGStore) OwnerTurnInFlight(ctx context.Context, agentID int64) (OwnerTu
 	return t, err
 }
 
+// AnswerTurn is the answer-turn marker (migration 0229): muster is delivering
+// the owner's APPROVING answer to ask AskID, stored as chat row MessageID,
+// under session claim Claim, in ccd lane Lane (internal/api
+// ask_answer_authority.go).
+type AnswerTurn struct {
+	AskID     int64
+	MessageID int64
+	Claim     string
+	Lane      string
+	ExpiresAt time.Time
+}
+
+// SetAnswerTurn marks agentID as running the delivery turn of ask askID's
+// approving answer (chat row messageID, session claim claim, ccd lane lane)
+// until ttl from now by Postgres's clock. It overwrites any earlier marker.
+func (s *PGStore) SetAnswerTurn(ctx context.Context, agentID, askID, messageID int64, claim, lane string, ttl time.Duration) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE agents SET answer_turn_ask_id = $2, answer_turn_message_id = $3, answer_turn_claim = $4, answer_turn_lane = $5,
+		       answer_turn_expires_at = now() + make_interval(secs => $6)
+		 WHERE id = $1`, agentID, askID, messageID, claim, lane, ttl.Seconds())
+	return err
+}
+
+// ClearAnswerTurn removes agentID's answer-turn marker IF it is still ask
+// askID's: a delivery ending never clears a later one's.
+func (s *PGStore) ClearAnswerTurn(ctx context.Context, agentID, askID int64) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE agents SET answer_turn_ask_id = NULL, answer_turn_message_id = NULL, answer_turn_claim = NULL,
+		       answer_turn_lane = NULL, answer_turn_expires_at = NULL
+		 WHERE id = $1 AND answer_turn_ask_id = $2`, agentID, askID)
+	return err
+}
+
+// AnswerTurnInFlight reads agentID's answer-turn marker; the zero AnswerTurn
+// when there is none, it has lapsed (by Postgres's clock), or the agent does
+// not exist.
+func (s *PGStore) AnswerTurnInFlight(ctx context.Context, agentID int64) (AnswerTurn, error) {
+	var t AnswerTurn
+	err := s.pool.QueryRow(ctx, `
+		SELECT answer_turn_ask_id, answer_turn_message_id, COALESCE(answer_turn_claim, ''), COALESCE(answer_turn_lane, ''), answer_turn_expires_at
+		  FROM agents
+		 WHERE id = $1 AND answer_turn_ask_id IS NOT NULL AND answer_turn_message_id IS NOT NULL
+		   AND answer_turn_expires_at > now()`, agentID).Scan(&t.AskID, &t.MessageID, &t.Claim, &t.Lane, &t.ExpiresAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AnswerTurn{}, nil
+	}
+	return t, err
+}
+
 // ChatMessage reads one chat row by id (pgx.ErrNoRows when there is none
 // visible to ctx's principal).
 func (s *PGStore) ChatMessage(ctx context.Context, id int64) (ChatMessage, error) {

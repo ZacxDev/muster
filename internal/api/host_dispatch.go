@@ -906,7 +906,10 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	// above (a failed load already refused), never from a second read.
 	officerCard := onTask && isOfficerTask(task)
 	if in.OwnerAsked && !officerCard {
-		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
+		// A host start is the typed turn's alone: no card proposes one.
+		var say ownerSay
+		say, typedWhy = s.ownerSayFor(ctx, a, ownerAction{tool: actHostDispatch, startsAgent: true})
+		typedMsg = say.msg
 	}
 	typed := in.OwnerAsked && typedWhy == "" && !officerCard
 	// A blank (or "?") repository is the approval card's to choose — outside
@@ -1087,7 +1090,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if !needCard {
-			msg, why := s.dispatchTurnFor(ctx, a)
+			say, why := s.ownerSayFor(ctx, a, ownerAction{tool: actHostDispatch, startsAgent: true})
+			msg := say.msg
 			if why != "" {
 				k := ownerAskedNoTask
 				if onTask {
@@ -1200,7 +1204,9 @@ func spawnPrompt(runtime, host, repo, prompt string, task notes.Note, onTask, sk
 // (renderApprovedBrief, saying how) when approved is set, else as the chief's
 // relay of their typed message (renderChiefRelay).
 func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask bool, approved *briefApproval, skip bool) string {
-	render := renderChiefRelay
+	// A host start is a typed turn's or a card's, never an answer's
+	// (ask_answer_authority.go): the relay says "typed".
+	render := func(text string, onTask bool) string { return renderChiefRelay(text, onTask, nil) }
 	if approved != nil {
 		how := *approved
 		render = func(text string, onTask bool) string { return renderApprovedBrief(text, onTask, how) }

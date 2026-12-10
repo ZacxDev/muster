@@ -201,7 +201,7 @@ func (s *Server) requireFreshSignIn(next http.HandlerFunc, g freshGate) http.Han
 // approval card (owner_asked, chief_owner_release.go). Its marker is written
 // on the owner's message, which is plain chat and stays ungated; so whether
 // the typer's sign-in was FRESH when they typed it is recorded beside it, here,
-// and only dispatchTurnFor — the say-so of agent_dispatch, its gate release and
+// and only ownerSayFor, for an action that starts an agent — the say-so of agent_dispatch, its gate release and
 // a host dispatch — reads it. A stale typer's start falls back to the approval
 // card, and that card's answer in the browser needs a fresh sign-in
 // (approvalSurfaceRefusal).

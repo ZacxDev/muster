@@ -892,6 +892,39 @@ The note costs the chief no turn: it reads it on its next one.
 tasks. That scope, like the chief-only filter, is decided by the chief
 predicate, never by the kind.
 
+### An answer that approves an action
+
+When the chief asks you, with `ask_owner`, to approve **one** text route
+(`route_to_session` into one session) or **one** pod start (`agent_dispatch`
+on a pod target, and a task and a repository if it names them), it names that
+action in the question's `proposes`, together with the option that approves it.
+muster puts its own line at the head of the question, on every surface that
+shows the card (the Attention view, the ask page, your phone): which option
+lets the chief do what, once.
+
+If you answer with **exactly that option**, in muster or on your phone, muster
+delivers your answer to the chief as usual, and in **that** turn only the chief's
+`owner_asked: true` call of **exactly that action** passes, as if you had typed
+it. The route then quotes your answer beside the chief's relay, and a start
+records the card (`detail.owner_answer`) and the delivered row
+(`detail.owner_message`). Everything else is refused, `not_owners_turn` for a
+route:
+
+- any other action, or the same tool with another session, target, task or
+  repository, or with a model, base, worker pool or clone added;
+- any later turn, including one that carries the same words: the authority is
+  a marker muster sets while it delivers your answer, never the text;
+- an answer given through a mirrored session's `attention_answer`, or by
+  anyone but you (on a team's chief: an operator or a manager of the team who
+  is still one and still signed in);
+- an agent start on an answer you gave on a sign-in older than the step-up
+  window (your phone counts as fresh). The chief can still put an approval card
+  in front of you.
+
+An answer never releases a gate (use the task's own Release options) and never
+starts an agent on one of your machines. A tap on the card in the chief's chat
+is your next typed message, so it carries a typed turn's authority, as before.
+
 ### HQ from the chief
 
 A claude-code chief can also work in HQ, your task system: when you ask it in

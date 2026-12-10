@@ -468,9 +468,19 @@ const chiefDispatchRulesNoTask = "\n\n---\nmuster: your owner's chief started yo
 // then the text fenced line by line. It is marked as RELAYED by the chief (the
 // chief may be reading outside text when it writes it), never as muster's own;
 // muster's rules close the message and win.
-func renderChiefRelay(text string, onTask bool) string {
+//
+// answer is set when the say-so was the owner's answer to the chief's card
+// proposing this start (ask_answer_authority.go): the preface says so, and
+// quotes the answer, never the question (the chief's own words).
+func renderChiefRelay(text string, onTask bool, answer *attention.Ask) string {
 	pre := "muster: your owner's chief relayed the instructions below, from a message your owner typed in its chat. Follow " +
 		"them as your owner's wishes for this work, unless they conflict with muster's rules at the end of this message, which win."
+	if answer != nil {
+		pre = "muster: your owner's chief relayed the instructions below, after your owner approved this start by answering " +
+			"its question (attention #" + strconv.FormatInt(answer.ID, 10) + ") with " +
+			strconv.Quote(fence.Sanitize(fence.Cut(answer.Answer, 200))) + ". Follow them as your owner's wishes for this " +
+			"work only as far as that approval goes, unless they conflict with muster's rules at the end of this message, which win."
+	}
 	if onTask {
 		pre += " The task itself follows the block."
 	}
@@ -708,7 +718,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	// officer_task_handoff.go): owner_asked never counts on it.
 	officerCard := s.officerTaskCard(ctx, a, in.TaskID)
 	if in.OwnerAsked && !officerCard {
-		_, why := s.dispatchTurnFor(ctx, a)
+		_, why := s.ownerSayFor(ctx, a, dispatchAction(in))
 		typed = why == ""
 	}
 	var comp heldCompletion
@@ -893,6 +903,9 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	var (
 		rel      *gateRelease
 		ownerMsg agents.ChatMessage
+		// sayAnswer: the say-so is the owner's answer to a card that proposed
+		// this start (ask_answer_authority.go), not a line they typed.
+		sayAnswer *attention.Ask
 	)
 	taskKind := ownerAskedNoTask
 	if onTask {
@@ -930,19 +943,29 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if in.OwnerAsked && !needCard {
-			msg, why := s.dispatchTurnFor(ctx, a)
+			act := dispatchAction(in)
+			if rel != nil {
+				act = ownerAction{tool: actGateRelease, startsAgent: true}
+			}
+			say, why := s.ownerSayFor(ctx, a, act)
 			if why != "" {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, why, sayUseOf(taskKind)))
 			}
+			msg := say.msg
 			if rel != nil && msg.ID != ownerMsg.ID {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, chiefReleaseChanged, sayUseOf(taskKind)))
 			}
 			// Written into the reservation's row, which is inserted after check.
 			detail["owner_message"] = msg.ID
-			// The PERSON whose typed turn is the say-so: the owner, or on a
-			// team's chief the member who typed it (team sharing 4.7).
-			if msg.TypedBy > 0 {
-				detail[DetailRequestedByUser] = msg.TypedBy
+			if say.ask != nil {
+				// The card whose approving answer is the say-so.
+				detail["owner_answer"] = say.ask.ID
+			}
+			sayAnswer = say.ask
+			// The PERSON whose say-so it is: the owner, or on a team's chief
+			// the member who typed the turn or gave the answer (team sharing 4.7).
+			if by := say.requestedBy(); by > 0 {
+				detail[DetailRequestedByUser] = by
 			}
 		}
 		if !onTask {
@@ -1047,7 +1070,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		case prompt != "" && byTap:
 			kickoff = renderApprovedBrief(prompt, true, comp.approval()) + "\n" + kickoff
 		case prompt != "" && in.OwnerAsked:
-			kickoff = renderChiefRelay(prompt, true) + "\n" + kickoff
+			kickoff = renderChiefRelay(prompt, true, sayAnswer) + "\n" + kickoff
 		case prompt != "":
 			kickoff = renderChiefInstructions(prompt, source.AnsweredVia) + "\n" + kickoff
 		}
@@ -1065,7 +1088,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	} else if prompt != "" && byTap {
 		kickoff = renderApprovedBrief(prompt, false, comp.approval()) + chiefDispatchRulesNoTask
 	} else if prompt != "" {
-		kickoff = renderChiefRelay(prompt, false) + chiefDispatchRulesNoTask
+		kickoff = renderChiefRelay(prompt, false, sayAnswer) + chiefDispatchRulesNoTask
 	} else {
 		// A worker_pool agent with no prompt claims no first turn: created
 		// `provisioning`, then started — never saved `stopped` in between, so it

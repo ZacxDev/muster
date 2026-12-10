@@ -931,6 +931,16 @@ func (w askLoggingAttention) Create(ctx context.Context, n attention.New) (atten
 	return a, err
 }
 
+// MarkAnsweredFresh passes the answered_fresh mark (ask_answer_authority.go)
+// to the store it wraps: an embedded interface promotes only its own methods.
+func (w askLoggingAttention) MarkAnsweredFresh(ctx context.Context, id int64) error {
+	m, ok := w.Store.(answeredFreshMarker)
+	if !ok {
+		return errors.New("attention: this store records no fresh answer")
+	}
+	return m.MarkAnsweredFresh(ctx, id)
+}
+
 func (w askLoggingAttention) Answer(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	a, err := w.Store.Answer(ctx, id, answer)
 	w.settled(a, err)

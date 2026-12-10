@@ -56,6 +56,22 @@ type OwnerAsk struct {
 	Question string           `json:"question"`
 	Options  []OwnerAskOption `json:"options"`
 	Multi    bool             `json:"multi,omitempty"`
+	// Proposes is the one action the question proposes and the option that
+	// approves it (internal/api ask_answer_authority.go checks it); nil for
+	// none. The card draws nothing of it: muster's own line naming it is
+	// stored at the head of the question every other surface shows.
+	Proposes *OwnerAskProposal `json:"proposes,omitempty"`
+}
+
+// OwnerAskProposal is ask_owner's proposes: the option that approves (Approve,
+// one of the labels) and the action — a tool and what it acts on.
+type OwnerAskProposal struct {
+	Approve string `json:"approve"`
+	Tool    string `json:"tool"`
+	Subject string `json:"subject,omitempty"`
+	Target  string `json:"target,omitempty"`
+	TaskID  int64  `json:"task_id,omitempty"`
+	Repo    string `json:"repo,omitempty"`
 }
 
 // DecodeOwnerAsk decodes and checks ask_owner's arguments: THE one reading of
@@ -71,7 +87,7 @@ func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || dec.More() {
-		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?}")
+		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?, proposes?}")
 	}
 	in.Question = strings.TrimSpace(in.Question)
 	switch {

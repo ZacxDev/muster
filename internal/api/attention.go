@@ -2756,6 +2756,10 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		s.noteProposalToChief(ctx, *note)
 	}
 	if err == nil {
+		// A card that proposed an action, approved on a fresh sign-in or the
+		// paired phone: recorded before its delivery can start
+		// (ask_answer_authority.go).
+		s.noteFreshAnswer(ctx, &a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err
