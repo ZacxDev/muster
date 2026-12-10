@@ -7,9 +7,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  parseAmount, formatAmount, findDate, detectKind, detectVendor, detectTotal,
-  detectCurrency, extractFields, parseCSV, extractCsv, pageText,
+  parseAmount, formatAmount, findDate, detectKind, detectVendor, detectTotal, readTotal,
+  detectCurrency, extractFields, totalNote, parseCSV, extractCsv, csvPages, pageText,
 } from './extract.js';
+import { sampleFiles } from './samples/make-samples.mjs';
 
 test('parseAmount: both decimal conventions, signs and symbols', () => {
   assert.equal(parseAmount('1,234.56'), 1234.56);
@@ -79,6 +80,51 @@ test('detectTotal: the last TOTAL / AMOUNT DUE / BALANCE DUE line, its last amou
   assert.equal(detectTotal(['TOTAL 1240.00']), 1240);     // plain digits, no separator
 });
 
+test('detectTotal: a date after the amount is not the total', () => {
+  assert.equal(detectTotal(['Amount due: USD 412.50 by 2026-04-01']), 412.5);
+});
+
+test('detectTotal: an id such as INV-0042 is not a (negative) amount', () => {
+  assert.equal(detectTotal(['Total due 412.50 (ref INV-0042)']), 412.5);
+});
+
+test('detectTotal: a line with only a date has no total', () => {
+  assert.equal(detectTotal(['Balance due 2026-04-01']), null);
+  assert.equal(detectTotal(['Total due 15/03/2026']), null);
+  assert.equal(detectTotal(['Total due March 9, 2026 08:41']), null);
+});
+
+test('detectTotal: (412.50) is negative', () => {
+  assert.equal(detectTotal(['Total (412.50)']), -412.5);
+});
+
+test('detectTotal: -$412.50 is negative', () => {
+  assert.equal(detectTotal(['Total: -$412.50']), -412.5);
+  assert.equal(detectTotal(['Total -412.50']), -412.5);
+});
+
+test('detectTotal: a later count line ("Total items: 3") does not win', () => {
+  assert.equal(detectTotal(['Total 100.00', 'Total items: 3']), 100);
+});
+
+test('readTotal: "1.234" is 1234 only when the document writes "," as its decimal mark', () => {
+  assert.deepEqual(readTotal(['Net 1.100,50', 'Total EUR 1.234']), { total: 1234, ambiguous: '' });
+  assert.deepEqual(readTotal(['Net 1,100.50', 'Total 1,234']), { total: 1234, ambiguous: '' });
+  assert.deepEqual(readTotal(['Total EUR 1.234']), { total: null,
+    ambiguous: '"1.234" could be 1234 or 1.234: no other amount in the document shows which mark is the decimal' });
+  assert.deepEqual(readTotal(['Net 1,100.50', 'Total EUR 1.234']), { total: null,
+    ambiguous: '"1.234" could be 1234 or 1.234: with "." as the document\'s decimal mark it would have three decimals' });
+});
+
+test('extractFields: an ambiguous total is blank, with the reason, and totalNote says so', () => {
+  const f = extractFields(['ACME\nINVOICE\nTotal EUR 1.234']);
+  assert.equal(f.total, null);
+  assert.equal(f.ambiguous, '"1.234" could be 1234 or 1.234: no other amount in the document shows which mark is the decimal');
+  assert.equal(totalNote(f),
+    'total left blank: "1.234" could be 1234 or 1.234: no other amount in the document shows which mark is the decimal');
+  assert.equal(totalNote(extractFields(['Total 12.00'])), '');
+});
+
 test('detectCurrency: a code first, then € £ $', () => {
   assert.equal(detectCurrency('Total 412.50 USD'), 'USD');
   assert.equal(detectCurrency('CAD 20.00 ($15.00)'), 'CAD');
@@ -103,6 +149,18 @@ test('extractCsv: a closing balance row wins over the sum of amounts', () => {
 test('extractCsv: without a closing balance the total is the sum of amounts', () => {
   const rows = parseCSV('Ashgrove Credit Union\nDate,Details,Amount,Currency\n2026-02-01,A,10.10,CAD\n2026-02-03,B,"1,000.20",CAD\n2026-02-04,C,-0.30,CAD');
   assert.deepEqual(extractCsv(rows), { kind: 'other', vendor: 'Ashgrove Credit Union', date: '2026-02-04', total: 1010, currency: 'CAD', header: 1 });
+});
+
+test('extractCsv: several currencies are never added together', () => {
+  const rows = parseCSV('Date,Details,Amount,Currency\n2026-02-01,A,10.10,CAD\n2026-02-03,B,5.00,eur\n2026-02-04,C,-0.30,CAD');
+  const f = extractCsv(rows);
+  assert.deepEqual(f, { kind: 'other', vendor: '', date: '2026-02-04', total: null, currency: '',
+    totals: [{ currency: 'CAD', total: 9.8 }, { currency: 'EUR', total: 5 }], header: 0 });
+  assert.equal(totalNote(f), 'total left blank: the amounts are in 2 currencies (CAD 9.80, EUR 5.00), not added together');
+});
+
+test('csvPages: cells trimmed, trailing empty cells dropped, joined with " | "', () => {
+  assert.deepEqual(csvPages([['a ', ' b', ''], ['c', '', 'd'], ['e']], 2), ['a | b\nc |  | d', 'e']);
 });
 
 test('pageText: items grouped into lines by baseline, top to bottom, left to right', () => {
@@ -148,6 +206,16 @@ test('sample: statement-juniper-ridge.csv (the committed file)', () => {
   assert.deepEqual(rows[6], ['2026-03-18', 'Client payment, Wren & Hale Design', '2,500.00', '7068.75', 'USD']);
   assert.deepEqual(extractCsv(rows),
     { kind: 'bank_statement', vendor: 'Juniper Ridge Bank', date: '2026-03-31', total: 5868.75, currency: 'USD', header: 2 });
+});
+
+test('the committed samples are byte for byte what make-samples.mjs writes', () => {
+  const files = sampleFiles();
+  assert.deepEqual(Object.keys(files).sort(), ['invoice-brightfield.pdf', 'invoice-calder-moss.pdf', 'receipt-harbor-lane.pdf',
+    'receipt-image.png', 'receipt-tallow-pine.pdf', 'statement-juniper-ridge.csv']);
+  for (const [name, bytes] of Object.entries(files)) {
+    const committed = readFileSync(new URL(`./samples/${name}`, import.meta.url));
+    assert.ok(committed.equals(bytes), `samples/${name} differs from the generator's output: run samples/make-samples.mjs`);
+  }
 });
 
 test('sample texts match the committed PDFs', () => {

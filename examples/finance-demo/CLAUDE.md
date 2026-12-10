@@ -36,8 +36,10 @@ also carry `data-source`: `parsed`, `ai` or `none`), the
 - **Never call a model from the page except through `<muster-chat>`**
   (questions, tools, `readImage`): no other API, key or OCR.
 - **Never put document text in `chat.setContext`**: it takes the index only
-  (`{id, name, pages, kind, fields}`, at most 48 KiB; `fields` values are
-  strings). Text reaches the model only through the tools.
+  (`{id, name, pages, kind, fields}`, at most 48 KiB and 200 documents;
+  `fields` values are strings). muster keeps no other key, so anything else
+  the model must see (`source`, `total_note`) goes in `fields`. Text reaches
+  the model only through the tools.
 - No build step and no dependencies: plain HTML, CSS and ES modules. No npm
   packages, no bundler, no external CDN. The UI kit, pdf.js and the chat come
   from the muster server through `kit.js`; never copy or vendor them.
@@ -59,7 +61,9 @@ also carry `data-source`: `parsed`, `ai` or `none`), the
 1. Write the tool as a pure function in `tools.js`, with a test in `tools.test.mjs`.
 2. Declare it in `setupChat()` in `app.js` with `chat.defineTool({name, description, input_schema}, run)`.
    `run` gets the input and returns a string or a JSON value; a throw is a failed call.
-3. Keep results small (a tool result is at most 32 KiB) and cite-able: return
+3. Keep results small: a tool result is at most 32 KiB **JSON-encoded** (escapes
+   count) or the whole turn fails. Fit it with `fitCount` and paginate or cut
+   with a note; `setupChat` wraps every tool in `capResult` as a last guard. And cite-able: return
    `document` (the name) and `page` with anything taken from a document, so the
    model can cite `[name, p. N]`.
 4. At most 16 tools. Mention a new tool in `INSTRUCTIONS` if the model needs to know when to use it.

@@ -397,6 +397,20 @@ async function previewFrame(page: Page): Promise<{ frame: Frame; id: string }> {
 
 const chatReady = (app: Doc) => expect(app.locator('.chat-col')).toHaveAttribute('data-chat-state', 'ready', { timeout: 20_000 });
 
+// chatHeightInit records the chat box's (#chat) height at every layout from
+// the moment it is parsed — before kit.js upgrades it and long before the
+// chat is ready — so a box that grows or shrinks as the chat opens shows up
+// as a second height. (CLS cannot see it: on a phone nothing is below the
+// chat to move.)
+const chatHeightInit = `(() => {
+  window.__chatHeights = [];
+  const watch = (el) => new ResizeObserver((es) => { for (const e of es) window.__chatHeights.push(Math.round(e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height)); }).observe(el);
+  const find = () => { const el = document.getElementById('chat'); if (el) { watch(el); return true; } return false; };
+  const mo = new MutationObserver(() => { if (find()) mo.disconnect(); });
+  const start = () => { if (!find()) mo.observe(document.documentElement, { childList: true, subtree: true }); };
+  if (document.documentElement) start(); else document.addEventListener('readystatechange', start, { once: true });
+})();`;
+
 async function ask(f: Frame, q: string) {
   await expect(f.locator('#pc-input')).toBeEnabled();
   await f.locator('#pc-input').fill(q);
@@ -414,6 +428,8 @@ test('the owner reads the sample documents in the example app and asks about the
     const ctx = await browser.newContext({ ...vp.use, storageState: { cookies: [], origins: [] }, ignoreHTTPSErrors: true });
     try {
       await ctx.addInitScript(clsInit);
+      await ctx.addInitScript(chatHeightInit);
+      seen.images.length = 0; // this viewport's reads only
       const page = await ctx.newPage();
       await ready(page);
       const framed = await sessionPage(page);
@@ -421,10 +437,16 @@ test('the owner reads the sample documents in the example app and asks about the
       const { app } = await openInTab(ctx, framed, A);
 
       // THE CHAT OPENS IN PLACE: its box is sized before it is ready, so
-      // nothing on the page moves while it opens.
+      // nothing on the page moves while it opens: from the moment #chat is
+      // parsed it has ONE height, the one it has once ready.
       await chatReady(app);
       const cls = await readCls(app);
       expect(cls.total, `[${vp.name}] layout shift while the chat opened: ${JSON.stringify(cls.shifts)}`).toBeLessThan(0.01);
+      const heights = await app.evaluate(() => (window as unknown as { __chatHeights: number[] }).__chatHeights);
+      const settled = await app.locator('#chat').evaluate((el) => Math.round(el.getBoundingClientRect().height));
+      expect(heights.length, `[${vp.name}] CONTROL: the chat box's height was recorded`).toBeGreaterThan(0);
+      expect(settled, `[${vp.name}] CONTROL: the chat box has a height`).toBeGreaterThan(100);
+      expect([...new Set(heights)], `[${vp.name}] the chat box's heights from its first layout to ready`).toEqual([settled]);
 
       // THE DOCUMENTS: the samples load, their text is read with the kit's
       // pdf.js, and the fields are extracted.

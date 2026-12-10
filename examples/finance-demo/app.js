@@ -4,8 +4,8 @@
 // docs/ui-kit.md) to the tools in tools.js. A document's text never leaves
 // this page except as a tool's result; an image leaves it only for readImage.
 
-import { extractFields, extractCsv, parseCSV, pageText, formatAmount } from './extract.js';
-import { buildIndex, searchDocuments, getPage, sumAmounts } from './tools.js';
+import { extractFields, extractCsv, parseCSV, csvPages, pageText, formatAmount, totalNote } from './extract.js';
+import { buildIndex, listDocuments, searchDocuments, getPage, sumAmounts, capResult } from './tools.js';
 import { imageType, imageFields, readImageWith, IMAGE_BYTES_MAX } from './image.js';
 
 const SAMPLES = [
@@ -26,10 +26,11 @@ const STATUS = {
 };
 
 const $ = sel => document.querySelector(sel);
-// {id, name, size, kind, pages: [text], fields, source, model, status, note, url}
+// {id, name, size, kind, pages: [text], fields, source, model, status, note, totalNote, url}
 // source: 'parsed' (extract.js), 'ai' (read by the vision model) or 'none'
-// (an image not read); model: the vision model, for 'ai'; url: an image's
-// object URL, for the detail view.
+// (an image not read); model: the vision model, for 'ai'; totalNote: why
+// the total is blank (ambiguous, or several currencies), else ''; url: an
+// image's object URL, for the detail view.
 const docs = [];
 let selected = null;    // the id shown in #doc-detail
 let chat = null;        // the <muster-chat>, once kit.js has defined it
@@ -66,14 +67,7 @@ async function readPdf(file) {
 
 async function readCsv(file) {
   const rows = parseCSV(await file.text());
-  const lines = rows.map(r => {
-    const cells = r.map(c => c.trim());
-    while (cells.length > 1 && cells[cells.length - 1] === '') cells.pop();
-    return cells.join(' | ');
-  });
-  const pages = [];
-  for (let i = 0; i < lines.length; i += CSV_ROWS_PER_PAGE) pages.push(lines.slice(i, i + CSV_ROWS_PER_PAGE).join('\n'));
-  return { pages, fields: extractCsv(rows) };
+  return { pages: csvPages(rows, CSV_ROWS_PER_PAGE), fields: extractCsv(rows) };
 }
 
 // readImage asks muster's vision model, through the chat, to read an image
@@ -97,7 +91,7 @@ async function addFile(file) {
   const doc = {
     id: uniqueId(file.name), name: file.name, size: file.size, kind: 'other', pages: [],
     fields: { vendor: '', date: '', total: '', currency: '' }, source: image ? 'none' : 'parsed',
-    model: '', status: 'reading', note: '', url: image ? URL.createObjectURL(file) : '',
+    model: '', status: 'reading', note: '', totalNote: '', url: image ? URL.createObjectURL(file) : '',
   };
   docs.push(doc);
   render();
@@ -116,8 +110,10 @@ async function addFile(file) {
       doc.pages = pages;
       doc.kind = fields.kind;
       doc.fields = { vendor: fields.vendor, date: fields.date, total: formatAmount(fields.total), currency: fields.currency };
+      doc.totalNote = totalNote(fields);
       doc.status = doc.pages.some(p => p.trim()) ? 'done' : 'empty';
       if (doc.status === 'empty') doc.note = 'no text found (a scanned PDF has none; there is no OCR here)';
+      else doc.note = doc.totalNote;
     }
   } catch (err) {
     doc.status = 'error';
@@ -170,10 +166,20 @@ function field(name, label, value, shown = value, source = '') {
   return el('span', {}, el('span', { class: 'doc-row__label', text: label }), el('span', attrs));
 }
 
-// readFields: the four fields a document's reader fills, marked with its source.
+// readFields: the four fields a document's reader fills, marked with its
+// source. A blank total with a reason (d.totalNote) shows "unclear" and
+// carries the reason in data-note and its tooltip.
 function readFields(d) {
-  return ['vendor', 'date', 'total', 'currency'].map(name =>
-    field(name, name[0].toUpperCase() + name.slice(1), d.fields[name], d.fields[name], d.source));
+  return ['vendor', 'date', 'total', 'currency'].map(name => {
+    const why = name === 'total' && d.totalNote;
+    const node = field(name, name[0].toUpperCase() + name.slice(1), d.fields[name], why ? 'unclear' : d.fields[name], d.source);
+    if (why) {
+      const value = node.querySelector('[data-field]');
+      value.dataset.note = d.totalNote;
+      value.setAttribute('data-mu-tooltip', d.totalNote);
+    }
+    return node;
+  });
 }
 
 // aiChip marks a document whose fields were read by muster's vision model.
@@ -233,9 +239,9 @@ function toast(message, kind = 'info') {
 // ---- the chat ----------------------------------------------------------------
 
 const INSTRUCTIONS = `You help the person viewing this page with the financial documents they loaded into it: invoices, receipts and bank statements.
-The document index lists each document's id, name, page count, kind and fields (vendor, date as yyyy-mm-dd, total, currency). A PDF's or CSV's fields were read by simple rules and can be wrong or blank: check a document's text with the tools before relying on a field.
-A document with 0 pages is an image: its fields were read from the image by a vision model, and it has no text for the tools to read. Say so when you use its fields, and cite them as [<document name>].
-You can read the documents only through your tools: search_documents finds passages, get_page reads one page, sum_amounts adds up totals (use it instead of adding numbers yourself; it never adds different currencies together), list_documents returns the index.
+The document index lists each document's id, name, page count, kind and fields (vendor, date as yyyy-mm-dd, total, currency, source, and total_note when the total is blank for a reason). fields.source says who read the fields: "parsed" (a PDF's or CSV's, read by simple rules: they can be wrong or blank, so check the document's text with the tools before relying on one), "ai" or "none".
+fields.source "ai" means the fields were read from an image by a vision model and may be wrong; the document has no text for the tools to read. Say so whenever you use such a value (sum_amounts marks those documents source "ai" too), and cite it as [<document name>]. "none" means an image that was not read: it has no fields.
+You can read the documents only through your tools: search_documents finds passages, get_page reads one page, sum_amounts adds up totals (use it instead of adding numbers yourself; it never adds different currencies together), list_documents returns the index a page at a time (call it again with next_offset while next_offset is not null).
 Cite every fact taken from a document as [<document name>, p. <page>], for example [invoice-brightfield.pdf, p. 2].
 If the documents do not answer the question, say so. If there are no documents yet, ask the person to upload some or press "Load sample documents".`;
 
@@ -246,13 +252,15 @@ function readable() {
 function updateContext() {
   if (!chat) return;
   const { documents, omitted } = buildIndex(readable());
-  const note = omitted ? `\nThe index leaves out ${omitted} document(s) for size; search_documents and list_documents still cover every document.` : '';
+  const note = omitted ? `\nThe index leaves out ${omitted} document(s) for size: list_documents (page through it with offset) lists every document, and search_documents and sum_amounts cover every document.` : '';
   chat.setContext({ instructions: INSTRUCTIONS + note, documents });
 }
 
 function setupChat() {
   chat = $('#chat');
-  chat.defineTool({
+  // Every result passes capResult: one over muster's 32 KiB would fail the turn.
+  const define = (spec, run) => chat.defineTool(spec, input => capResult(run(input)));
+  define({
     name: 'search_documents',
     description: 'Find passages in the documents by case-insensitive term matching. Returns up to 8 hits, best first, each {document_id, document, page, snippet}. Cite a hit as [document, p. page].',
     input_schema: {
@@ -264,18 +272,18 @@ function setupChat() {
       required: ['query'],
     },
   }, input => searchDocuments(readable(), input));
-  chat.defineTool({
+  define({
     name: 'get_page',
-    description: "Read one page of a document (pages count from 1). Returns {document_id, document, page, pages, text}; text over 12 KB is cut, with a note.",
+    description: "Read one page of a document (pages count from 1). Returns {document_id, document, page, pages, text}; text over 12 KB (or over 32 KiB once JSON-escaped) is cut, with a note.",
     input_schema: {
       type: 'object',
       properties: { document_id: { type: 'string' }, page: { type: 'integer', minimum: 1 } },
       required: ['document_id', 'page'],
     },
   }, input => getPage(readable(), input));
-  chat.defineTool({
+  define({
     name: 'sum_amounts',
-    description: 'Add up the totals of the documents matching a filter. One currency: {count, total, currency, documents}. Several: {mixed_currencies: true, groups: [one per currency]}; amounts in different currencies are never added together. Bank statements (whose total is a closing balance) are counted only with kind "bank_statement".',
+    description: 'Add up the totals of the documents matching a filter. One currency: {count, total, currency, documents}. Several: {mixed_currencies: true, groups: [one per currency]}; amounts in different currencies are never added together. Each document is {id, name, total, source}; source "ai" means a vision model read it. Bank statements (whose total is a closing balance) are counted only with kind "bank_statement". Totals cover every match; when the documents list is partial, next_offset says where to continue (pass it as offset).',
     input_schema: {
       type: 'object',
       properties: {
@@ -289,14 +297,21 @@ function setupChat() {
             to: { type: 'string', description: 'Last date, yyyy-mm-dd, inclusive.' },
           },
         },
+        offset: { type: 'integer', minimum: 0, description: 'Where the documents list starts (a previous next_offset); default 0.' },
       },
     },
   }, input => sumAmounts(readable(), input));
-  chat.defineTool({
+  define({
     name: 'list_documents',
-    description: 'The document index: each document id, name, pages, kind and fields.',
-    input_schema: { type: 'object', properties: {} },
-  }, () => buildIndex(readable()).documents);
+    description: 'The document index, a page at a time: {total_documents, offset, documents, next_offset}, each document its id, name, pages, kind and fields (with source). Every document is listed: while next_offset is not null, call again with offset = next_offset.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        offset: { type: 'integer', minimum: 0, description: 'The first document to list; default 0.' },
+        limit: { type: 'integer', minimum: 1, maximum: 200, description: 'At most this many; default 200 (fewer when they would not fit).' },
+      },
+    },
+  }, input => listDocuments(readable(), input));
   updateContext();
 }
 

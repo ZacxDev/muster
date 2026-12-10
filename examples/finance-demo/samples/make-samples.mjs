@@ -155,7 +155,16 @@ files['statement-juniper-ridge.csv'] = Buffer.from([
 // read it (readImage) and marks what it read as read by AI.
 files['receipt-image.png'] = receiptPng();
 
-for (const [name, bytes] of Object.entries(files)) {
-  writeFileSync(join(here, name), bytes);
-  console.log(`${name}  ${bytes.length} bytes`);
+// sampleFiles: every sample's name and bytes, as this script writes them
+// (extract.test.mjs compares them with the committed files).
+export function sampleFiles() {
+  return files;
+}
+
+// Written only when run as a script, not when imported.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  for (const [name, bytes] of Object.entries(files)) {
+    writeFileSync(join(here, name), bytes);
+    console.log(`${name}  ${bytes.length} bytes`);
+  }
 }

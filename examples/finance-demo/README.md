@@ -14,7 +14,9 @@ things the [UI kit](../../docs/ui-kit.md) adds for that: reading PDFs
   vendor, date, total and currency; it has no text.
 - **Fields**: each document gets a kind (invoice, receipt, bank statement,
   other), vendor, date, total and currency. A PDF's or CSV's are parsed by
-  fixed rules in [`extract.js`](extract.js). An image's are read by AI and
+  fixed rules in [`extract.js`](extract.js); a total that cannot be told
+  (`1.234` with no other amount showing the decimal mark, or a CSV in several
+  currencies) is left blank and the row and detail say why. An image's are read by AI and
   shown so: a **Read by AI** chip on its row and in its detail (the model's
   name in its tooltip), and its kind is receipt when a total was read, else
   other. When the chat cannot open (for example "Chat isn't set up on this
@@ -76,18 +78,20 @@ preview chats. See [configuration: chat inside a preview](../../docs/configurati
 ## How the chat's tools work
 
 The page tells the chat about the documents with `chat.setContext({instructions, documents})`,
-where `documents` is an **index** only: `{id, name, pages, kind, fields: {vendor, date, total, currency}}`,
-never the text. It sends it again whenever the documents change. An image
-read by AI is in the index with its fields and 0 pages, and `sum_amounts`
-counts its total. The model reads the documents only through four tools, declared with `chat.defineTool`
-and run in this page ([`tools.js`](tools.js)):
+where `documents` is an **index** only: `{id, name, pages, kind, fields: {vendor, date, total, currency, source, total_note?}}`,
+never the text (at most 200 documents and 48 KiB, muster's limits). It sends it again whenever the documents change.
+`fields.source` says who read the fields: `parsed`, `ai` (an image read by
+the vision model, which `sum_amounts` counts and marks `source: "ai"`) or
+`none`. The model reads the documents only through four tools, declared with `chat.defineTool`
+and run in this page ([`tools.js`](tools.js)). Every result is at most 32 KiB
+JSON-encoded (muster's limit for a tool result): a longer one is paginated or cut, with a note.
 
 | tool | answers |
 |---|---|
 | `search_documents({query, document?})` | up to 8 hits `{document_id, document, page, snippet}`: case-insensitive term matching over page text, snippets of at most 300 characters |
 | `get_page({document_id, page})` | that page's text, at most 12 KB (cut with a note) |
-| `sum_amounts({filter})` | `{count, total, currency, documents}` for `filter: {kind?, vendor?, currency?, from?, to?}`. Different currencies are never added: several give one group per currency. A bank statement's balance is counted only when `kind` is `bank_statement` |
-| `list_documents()` | the index |
+| `sum_amounts({filter, offset?})` | `{count, total, currency, documents}` for `filter: {kind?, vendor?, currency?, from?, to?}` (dates `yyyy-mm-dd`, anything else refused). Different currencies are never added: several give one group per currency. A bank statement's balance is counted only when `kind` is `bank_statement`. Totals cover every match; a partial documents list has `next_offset` |
+| `list_documents({offset?, limit?})` | the index, every document, a page at a time: `{total_documents, offset, documents, next_offset}` |
 
 ## Privacy
 

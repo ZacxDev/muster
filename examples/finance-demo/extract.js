@@ -47,10 +47,61 @@ export function parseAmount(text) {
   return negative ? -n : n;
 }
 
-// AMOUNT_RE finds amount-looking tokens in a line: digits grouped by
-// thousands separators with an optional decimal part ("1.240,00",
-// "2,500.00"), or plain digits with an optional decimal part ("412.50").
-const AMOUNT_RE = /-?\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?(?!\d)|-?\d+(?:[.,]\d{1,2})?(?!\d)/g;
+// AMOUNT_RE finds amount-looking tokens in a line (after DATE_TOKENS are
+// blanked out): digits grouped by thousands separators with an optional
+// decimal part ("1.240,00", "2,500.00"), or plain digits with an optional
+// decimal part ("412.50"), optionally after a currency code or symbol. Rules:
+//   - a token must not touch a letter, digit, "." or "," before it, and a "-"
+//     counts as a minus sign only when no letter or digit is right before it:
+//     "INV-0042" holds no amount, "Total: -$412.50" is negative;
+//   - "(412.50)", parentheses around the number alone, is negative
+//     (accounting style); "($15.00)" is not (it is usually a conversion);
+//   - the number must not run on into another digit ("412.505" is no amount).
+// Groups: 1 and 3 a minus sign, 4 "(", 5 the number, 6 ")".
+const AMOUNT_RE = /(?<![\w.,-])(-\s*)?((?:USD|EUR|GBP|CAD)\s*|[$€£]\s*)?(-\s*)?(\(\s*)?(\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)(?![.,]?\d)(\s*\))?/gi;
+
+// DATE_TOKENS are blanked out of a line before its amounts are read, so a
+// date or a time is never taken for an amount: 2026-04-01, 2026/04/01,
+// 01/04/2026, 1.4.26, 01-04-2026, "March 9, 2026", "9 March 2026", 08:41.
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+const DATE_TOKENS = [
+  /\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g,
+  /\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g,
+  new RegExp(`\\b${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`, 'gi'),
+  new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH},?\\s+\\d{4}\\b`, 'gi'),
+  /\b\d{1,2}:\d{2}(?::\d{2})?\b/g,
+];
+
+// amountTokens lists a line's amounts as {num, negative}: num is the number
+// as written ("1.234", "412.50"), with no sign or currency.
+function amountTokens(line) {
+  let s = String(line || '');
+  for (const re of DATE_TOKENS) s = s.replace(re, ' ');
+  return [...s.matchAll(AMOUNT_RE)].map(m => ({
+    num: m[5],
+    negative: Boolean(m[1] || m[3] || (m[4] && m[6])),
+  }));
+}
+
+// AMBIGUOUS: one separator followed by exactly three digits ("1.234",
+// "1,234") is a thousands separator or a decimal mark: alone, it cannot be told.
+const AMBIGUOUS = /^\d{1,3}[.,]\d{3}$/;
+
+// decimalMark: the document's decimal mark, from its amounts that show it:
+// both separators ("1.234,56": the last one), or one separator followed by
+// one or two digits ("412.50", "240,00"). Returns '.' or ',', or '' when no
+// amount shows it or amounts show both.
+function decimalMark(lines) {
+  const seen = new Set();
+  for (const line of lines) {
+    for (const { num } of amountTokens(line)) {
+      const lastComma = num.lastIndexOf(','), lastDot = num.lastIndexOf('.');
+      if (lastComma >= 0 && lastDot >= 0) seen.add(lastComma > lastDot ? ',' : '.');
+      else if (/[.,]\d{1,2}$/.test(num)) seen.add(num.includes(',') ? ',' : '.');
+    }
+  }
+  return seen.size === 1 ? [...seen][0] : '';
+}
 
 // formatAmount writes an amount with two decimals and no separators ("1240.00").
 export function formatAmount(n) {
@@ -130,19 +181,46 @@ export function detectVendor(lines) {
 }
 
 const TOTAL_LINE = /\b(?:total|amount\s+due|balance\s+due)\b/i;
+// COUNT_LINE: a total that counts things, not money ("Total items: 3").
+const COUNT_LINE = /\btotal\s+(?:number\s+of\s+)?(?:items?|qty|quantity|pages?|units?|lines?|count|pieces?|pcs|articles?)\b/i;
 
-// detectTotal: among lines mentioning TOTAL, AMOUNT DUE or BALANCE DUE (any
-// case; "Subtotal" does not count), the LAST line that carries an amount
-// gives the total, and of that line's amounts the last one. Returns null if
-// there is none.
-export function detectTotal(lines) {
-  let total = null;
+// readTotal: among lines mentioning TOTAL, AMOUNT DUE or BALANCE DUE (any
+// case; "Subtotal" does not count, nor a line counting things such as
+// "Total items: 3"), the LAST line that carries an amount gives the total,
+// and of that line's amounts the last one (AMOUNT_RE says what an amount is;
+// a date is not one). A total written "1.234" or "1,234" is read with the
+// document's decimal mark (decimalMark): when the document's other amounts
+// use "," as the decimal mark, "1.234" is 1234; when they use ".", "1,234"
+// is 1234. Otherwise (no amount shows the mark, or the total would have
+// three decimals) it is ambiguous: total null, and `ambiguous` says why.
+// Returns {total, ambiguous}; ambiguous is '' when it is not.
+export function readTotal(lines) {
+  let last = null;
   for (const line of lines) {
-    if (!TOTAL_LINE.test(line)) continue;
-    const amounts = (line.match(AMOUNT_RE) || []).map(parseAmount).filter(n => n != null);
-    if (amounts.length) total = amounts[amounts.length - 1];
+    if (!TOTAL_LINE.test(line) || COUNT_LINE.test(line)) continue;
+    const tokens = amountTokens(line);
+    if (tokens.length) last = tokens[tokens.length - 1];
   }
-  return total;
+  if (!last) return { total: null, ambiguous: '' };
+  let n;
+  if (AMBIGUOUS.test(last.num)) {
+    const sep = last.num.includes(',') ? ',' : '.';
+    const mark = decimalMark(lines);
+    const why = mark ? `with "${mark}" as the document's decimal mark it would have three decimals`
+      : 'no other amount in the document shows which mark is the decimal';
+    if (!mark || mark === sep) {
+      return { total: null, ambiguous: `"${last.num}" could be ${last.num.replace(sep, '')} or ${last.num.replace(',', '.')}: ${why}` };
+    }
+    n = Number(last.num.replace(sep, ''));
+  } else {
+    n = parseAmount(last.num);
+  }
+  return { total: last.negative ? -n : n, ambiguous: '' };
+}
+
+// detectTotal: readTotal's total, a number or null.
+export function detectTotal(lines) {
+  return readTotal(lines).total;
 }
 
 // detectCurrency: an ISO code (USD, EUR, GBP, CAD) anywhere in the text wins,
@@ -159,17 +237,32 @@ export function detectCurrency(text) {
 }
 
 // extractFields reads a text document (its pages' text, in order) into
-// {kind, vendor, date, total, currency}; total is a number or null.
+// {kind, vendor, date, total, currency}; total is a number or null. When the
+// total is ambiguous (readTotal) it is null and `ambiguous` says why.
 export function extractFields(pages) {
   const text = pages.join('\n');
   const lines = text.split(/\r?\n/);
+  const { total, ambiguous } = readTotal(lines);
   return {
     kind: detectKind(text),
     vendor: detectVendor(lines),
     date: findDate(text),
-    total: detectTotal(lines),
+    total,
     currency: detectCurrency(text),
+    ...(ambiguous ? { ambiguous } : {}),
   };
+}
+
+// totalNote says why a document's total is blank, when its fields say:
+// an ambiguous total, or a CSV whose amounts are in several currencies.
+// Returns '' otherwise.
+export function totalNote(fields) {
+  if (fields.ambiguous) return `total left blank: ${fields.ambiguous}`;
+  if (fields.totals) {
+    const list = fields.totals.map(t => `${t.currency || 'no currency'} ${formatAmount(t.total)}`).join(', ');
+    return `total left blank: the amounts are in ${fields.totals.length} currencies (${list}), not added together`;
+  }
+  return '';
 }
 
 // pageText turns pdf.js text items (page.getTextContent().items) into lines:
@@ -227,7 +320,13 @@ export function parseCSV(text) {
 //   - date: the LAST transaction date (the statement's closing date);
 //   - total: the balance (or amount) of a row described as "Closing balance"
 //     when there is one; otherwise the sum of the Amount column;
-//   - currency: a "Currency" column's value, else detectCurrency over the text.
+//   - currency: a "Currency" column's value (the closing balance row's, when
+//     that gives the total), else detectCurrency over the text;
+//   - several currencies: when the total is a sum and the Currency column
+//     holds more than one value, amounts in different currencies are never
+//     added: total is null, currency '', and `totals` lists
+//     {currency, total} per currency, in the order they first appear (a row
+//     with a blank Currency cell counts under '').
 export function extractCsv(rows) {
   const text = rows.map(r => r.join(',')).join('\n');
   const headerAt = rows.findIndex(r => r.some(c => /^\s*amount\s*$/i.test(c)));
@@ -248,23 +347,43 @@ export function extractCsv(rows) {
   let date = '';
   if (cDate >= 0) for (const r of body) { const d = findDate(r[cDate]); if (d) date = d; }
 
+  const curOf = r => (cCurrency >= 0 ? (r[cCurrency] || '') : '').trim().toUpperCase();
+  const kind = cBalance >= 0 || /\bstatement\b/i.test(text) ? 'bank_statement' : detectKind(text);
   let total = null;
+  let currency = curOf(body.find(r => curOf(r)) || []);
   const closing = cDesc >= 0 ? body.find(r => /closing\s+balance/i.test(r[cDesc] || '')) : undefined;
   if (closing) {
     total = parseAmount(cBalance >= 0 && closing[cBalance] ? closing[cBalance] : closing[cAmount]);
+    currency = curOf(closing) || currency;
   } else {
-    let cents = 0, any = false;
+    const cents = new Map(); // currency -> cents
     for (const r of body) {
       const n = parseAmount(r[cAmount]);
-      if (n != null) { cents += Math.round(n * 100); any = true; }
+      if (n == null) continue;
+      const c = curOf(r);
+      cents.set(c, (cents.get(c) || 0) + Math.round(n * 100));
     }
-    total = any ? cents / 100 : null;
+    const named = [...cents.keys()].filter(Boolean);
+    if (named.length > 1) {
+      const totals = [...cents].map(([c, v]) => ({ currency: c, total: v / 100 }));
+      return { kind, vendor, date, total: null, currency: '', totals, header: headerAt };
+    }
+    if (cents.size) total = [...cents.values()].reduce((a, b) => a + b, 0) / 100;
   }
-
-  let currency = '';
-  if (cCurrency >= 0) currency = (body.find(r => (r[cCurrency] || '').trim()) || [])[cCurrency] || '';
-  currency = currency.trim().toUpperCase() || detectCurrency(text);
-
-  const kind = cBalance >= 0 || /\bstatement\b/i.test(text) ? 'bank_statement' : detectKind(text);
+  currency = currency || detectCurrency(text);
   return { kind, vendor, date, total, currency, header: headerAt };
+}
+
+// csvPages turns parsed CSV rows into the document's page texts: each row's
+// cells trimmed (trailing empty cells dropped) and joined with " | ",
+// `perPage` rows to a page.
+export function csvPages(rows, perPage = 50) {
+  const lines = rows.map(r => {
+    const cells = r.map(c => c.trim());
+    while (cells.length > 1 && cells[cells.length - 1] === '') cells.pop();
+    return cells.join(' | ');
+  });
+  const pages = [];
+  for (let i = 0; i < lines.length; i += perPage) pages.push(lines.slice(i, i + perPage).join('\n'));
+  return pages;
 }
