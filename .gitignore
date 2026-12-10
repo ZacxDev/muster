@@ -30,3 +30,6 @@ __pycache__/
 # Editor / OS droppings.
 *.swp
 .DS_Store
+
+# Crash dumps, e.g. `core.<pid>` written beside a segfaulted process.
+core.*
