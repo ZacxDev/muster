@@ -760,6 +760,18 @@ export const edgeSwipeTermPort = port + 771;
 // link pointed at its session's window again — its own mirror rig's server:
 // +845, clear of the blocks above.
 export const sessionShareRepointPort = port + 845;
+// tests/preview-chat.spec.ts: chat inside a preview — its own mirror rig's
+// server (+850, preview chats on), the REAL gateway (+851 public, +852 mesh),
+// the TLS edge (+853), the example app's static server (+854, +855: two
+// previews of one window) and the FAKE OpenRouter (+856: key management and
+// messages), clear of the blocks above.
+export const previewChatPort = port + 850;
+export const previewChatGatewayPort = port + 851;
+export const previewChatMeshPort = port + 852;
+export const previewChatEdgePort = port + 853;
+export const previewChatAppPort = port + 854;
+export const previewChatSiblingPort = port + 855;
+export const previewChatOpenRouterPort = port + 856;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
