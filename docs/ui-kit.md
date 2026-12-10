@@ -560,8 +560,9 @@ preview, it says "Chat works when this page is opened as a muster preview."
    when the chat needs another.
 2. The element frames `https://<muster>/embed/preview-chat?origin=<the page's origin>`.
    muster serves that page only for an origin of a preview under its
-   `MUSTER_PLUGIN_ORIGINS`, with `frame-ancestors` set to exactly that origin,
-   so no other page can frame it.
+   `MUSTER_PLUGIN_ORIGINS`, with `frame-ancestors` set to exactly that origin
+   and muster's own (a preview opened in muster's Preview panel is framed by
+   muster, and every ancestor is checked), so no other page can frame it.
 3. They talk by `postMessage`, version 1, each side checking the other's
    **origin and window**: the element accepts messages only from muster's
    origin and from its own frame, and sends only to muster's origin; the frame

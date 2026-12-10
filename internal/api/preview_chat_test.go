@@ -123,7 +123,9 @@ const pcOrigin = "https://p-abcdefghijklmnopqrstuvwxyz.preview.example.net"
 // TestTheChatFrameIsFramedOnlyByItsPreviewOrigin is muster's side of the
 // frame's origin binding: the frame page is served only for an origin that IS
 // a preview's (p-<26 base32>.<a MUSTER_PLUGIN_ORIGINS zone>), with
-// frame-ancestors EXACTLY that origin and no X-Frame-Options; every other
+// frame-ancestors EXACTLY that origin plus 'self' (muster's own Preview panel
+// frames the preview that frames the chat: every ancestor is checked) and no
+// X-Frame-Options; every other
 // origin — a sibling host of the zone, another zone, a look-alike, a path, a
 // port — is a 400 that keeps the default frame-ancestors 'none'. The page's
 // script then talks to that one origin only (its config names it; the
@@ -139,7 +141,7 @@ func TestTheChatFrameIsFramedOnlyByItsPreviewOrigin(t *testing.T) {
 	}
 	rec := get(pcOrigin)
 	csp := rec.Header().Get("Content-Security-Policy")
-	if rec.Code != http.StatusOK || !strings.Contains(csp, "frame-ancestors "+pcOrigin+";") || rec.Header().Get("X-Frame-Options") != "" {
+	if rec.Code != http.StatusOK || !strings.Contains(csp, "frame-ancestors "+pcOrigin+" 'self';") || rec.Header().Get("X-Frame-Options") != "" {
 		t.Fatalf("the preview's own origin: %d, CSP %q, XFO %q; want 200 framed by exactly it", rec.Code, csp, rec.Header().Get("X-Frame-Options"))
 	}
 	body := rec.Body.String()

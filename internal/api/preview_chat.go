@@ -226,7 +226,12 @@ func (s *Server) handlePreviewChatFrame(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Security-Policy", contentSecurityPolicy(origin, ""))
+	// 🔴 frame-ancestors checks EVERY ancestor, not just the parent: a preview
+	// opened in muster's own Preview panel (Show here) is framed by muster, so
+	// the chat it frames has muster as its top ancestor. 'self' admits that,
+	// and nothing else: framed by muster directly, the page's partner (its
+	// parent) is not the preview origin it posts to, so it hears nothing.
+	h.Set("Content-Security-Policy", contentSecurityPolicy(origin+" 'self'", ""))
 	// X-Frame-Options cannot name another origin; frame-ancestors governs.
 	h.Del("X-Frame-Options")
 	h.Set("Referrer-Policy", "no-referrer")

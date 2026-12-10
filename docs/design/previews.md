@@ -1241,8 +1241,11 @@ third-party frame is sent none, and a cookie would be muster-wide).
 
 The element frames `https://<muster>/embed/preview-chat?origin=<its origin>`.
 muster serves that page only for a preview origin under `MUSTER_PLUGIN_ORIGINS`,
-with `frame-ancestors` set to exactly it (and no `X-Frame-Options`); anything
-else is a 400 with `frame-ancestors 'none'`. The token is handed over by
+with `frame-ancestors` set to exactly it plus `'self'` (no `X-Frame-Options`):
+a preview shown in muster's own Preview panel is framed by muster, and the
+browser checks every ancestor, so muster must be allowed too; framed by muster
+alone, the page's parent is not the origin it talks to, so it hears nothing.
+Anything else is a 400 with `frame-ancestors 'none'`. The token is handed over by
 `postMessage`, held in the frame's memory and sent as a bearer: no cookie, no
 token in a URL. Both sides check the other's origin and window: the element
 reads only messages from muster's origin and its own frame; the frame reads
