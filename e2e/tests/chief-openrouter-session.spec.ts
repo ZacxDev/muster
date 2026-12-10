@@ -263,7 +263,9 @@ async function usable(form: Locator, bottom: number, what: string) {
 // them, never in their place).
 async function rowsBeside(menu: Locator, bottom: number, what: string) {
   for (const name of ['Default', 'Opus', 'Sonnet', 'Haiku']) {
-    const b = await box(menu.getByRole('menuitem', { name, exact: true }));
+    const row = menu.getByRole('menuitem', { name, exact: true });
+    await expect(row, `${what}: the ${name} row is shown`).toBeVisible({ timeout: 3_000 });
+    const b = await box(row);
     expect(b.top >= 0 && b.bottom <= bottom + 0.5, `${what}: the ${name} row is inside the visible ${bottom}px (${b.top}-${b.bottom})`).toBe(true);
     expect(b.seen, `${what}: the ${name} row is not covered`).toBe(true);
   }
