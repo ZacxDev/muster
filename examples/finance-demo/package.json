@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "description": "Marks this folder's .js files as ES modules for node --test. No dependencies, no build.",
+  "type": "module"
+}
