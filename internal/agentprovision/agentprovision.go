@@ -1536,6 +1536,15 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 		if !officer && agentspec.TaskBypassEligible(ag, cfg) {
 			opts.ClaudeCodeSession.TaskBypass = true
 		}
+		// Model: a dispatched agent pinned to a Claude model (the dispatch
+		// card's "Claude Opus 5.5 (Claude pool)", or a model the owner named;
+		// internal/api claudeCodeModelRefusal allowed it at the create) runs
+		// its pod's primary session on it (podagent.EnvModel). With none on
+		// the row the spec is the one it always was: the account's default.
+		// An officer's model is its session source's.
+		if !officer && ag.Model != "" {
+			opts.ClaudeCodeSession.Model = ag.Model
+		}
 		return agentspec.Build(ag, cfg, opts)
 	}
 	if !cfg.ClaudeCodeMCPOffered() {

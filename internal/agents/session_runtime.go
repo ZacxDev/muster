@@ -70,6 +70,32 @@ var claudeModelPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,79}(\[1m\])?$
 // the pattern above is accepted from the API as well.
 var ClaudeCodeModels = []string{"opus", "sonnet", "haiku"}
 
+// ClaudePoolDispatchModel is the model the cluster dispatch card's Claude
+// choice pins on the agent it starts (ClaudePoolDispatchLabel): Claude Code
+// on the pool's accounts, its pod's primary session on this model
+// (podagent.EnvModel). A full id, not the "opus" alias, so the choice runs
+// the model it is labelled with.
+const ClaudePoolDispatchModel = "claude-opus-5-5"
+
+// ClaudePoolDispatchLabel is that choice as the owner reads it.
+const ClaudePoolDispatchLabel = "Claude Opus 5.5 (Claude pool)"
+
+// DispatchClaudeModel reports whether m may be pinned on a DISPATCHED
+// claude-code agent: one of ClaudeCodeModels or ClaudePoolDispatchModel, and
+// nothing else. A claude-code dispatch with no model keeps the account's
+// default, as it always did.
+func DispatchClaudeModel(m string) bool {
+	if m == ClaudePoolDispatchModel {
+		return true
+	}
+	for _, c := range ClaudeCodeModels {
+		if m == c {
+			return true
+		}
+	}
+	return false
+}
+
 // ClaudeContextWindow is the context window, in tokens, of a Claude model as
 // muster names one — an alias (opus, sonnet, haiku) or a claude-* id — and 0
 // for any other (a claude-code chief on its CLI's unknown default included)

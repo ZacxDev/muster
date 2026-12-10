@@ -659,10 +659,22 @@ window on one of your hosts, `host/<host>/claude` or `host/<host>/opencode`
 other model you name is `pod/gateway` with that model: the chief gives its
 OpenRouter model id or name, and muster resolves it to the id
 ([checked against the catalogue](provisioner.md#models-are-checked-before-a-pod-starts)).
-Asked to start an agent without a model, the chief calls it with no target, and
-the refusal lists the choices that exist now in your words — "Claude Code (your
-Claude account)", "Gateway (OpenRouter model: <model>)" — with its budget, so it
-asks you which with an `ask_owner` card. It never picks one for you.
+A Claude model you name (`opus`, `sonnet`, `haiku`, or `claude-opus-5-5`) is
+pinned on that agent's pod only (its Claude Code session runs on it); with none,
+a `pod/claude-code` agent runs its account's default model, as before. Any other
+model on `pod/claude-code` is refused.
+
+**When you name no model, muster asks you on a card it builds.** The chief calls
+`agent_dispatch` with no target (and a request key), and muster raises one card
+with the models this deployment offers, in this order: each model of
+`MUSTER_CHIEF_DISPATCH_MODELS` (on `pod/gateway`, OpenRouter), **Claude Opus
+5.5 (Claude pool)** (`pod/claude-code` on the pool's accounts, pinned to
+`claude-opus-5-5`), and **another OpenRouter model (type its id)**. Each is
+offered only while its kind can start. The chief cannot add or change an option.
+Your answer binds: the chief must start exactly the target and model you chose
+or typed. A card raised in a message you typed is your go-ahead too; one raised
+in any other turn is followed by the approval card, as any start you did not
+type is. A team's chief starts Claude Code only, so it names that target.
 
 **Mirrored dispatch.** Say "mirrored" and the agent starts in a new window of
 the tmux session `agents` on one of your hosts, in a fresh git worktree, running
@@ -1345,8 +1357,9 @@ that is not one of your mirrored sessions.
 
 The checks are `agent_dispatch`'s, minus the chief's own:
 
-- `target` is required, with no default: `pod/claude-code` (Claude Code, no
-  model) or `pod/gateway` with `model`. `mirrored` and `host/…` are refused, as
+- `target` is required, with no default: `pod/claude-code` (Claude Code; a
+  `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`) or
+  `pod/gateway` with `model`. `mirrored` and `host/…` are refused, as
   for `agent_dispatch`.
 - `model` goes through the same model check as `agent_dispatch`: a catalogue
   id or a display name naming exactly one model resolves to
@@ -1654,24 +1667,25 @@ checked against the catalogue as the [spend door](#openrouter-sessions-budget)
 describes. The sessions row shows the model's name.
 
 **With a phone's keyboard open.** In the **+** menu, **Start** sits beside the
-field. When you type into the field and the menu cannot fit on screen (an
+field. When you are in the field and the menu cannot fit on screen (an
 on-screen keyboard leaves too little room), the menu covers the visible screen
-from its top and shows only the search: the field, **Start** and the matches.
-The other entries return when the menu closes or you move to another control.
-The menu is sized to the part of the screen you can see, so a keyboard that
-overlays the page (iOS) does not hide it.
+from its top, scrolled so the field and the first matches are in view. The
+menu's own rows (**Default** and the Claude models) stay beside **Recent** as
+long as they fit; only while you have typed something and the menu still cannot
+fit are they hidden, and they return as soon as the field is empty, when the
+menu closes, or when you move to another control. The menu is sized to the part
+of the screen you can see, so a keyboard that overlays the page (iOS) does not
+hide it.
 
-**Recent and suggested models.** Before you type, the field lists the models
-your chief's sessions were opened on under **Recent**, and the models of
-`MUSTER_CHIEF_DISPATCH_MODELS` under **Suggested**: when you tap into it, when
-you empty it, and when the **+** menu opens. Recent comes first, most recently
-used first, by the last message in any of its sessions (archived chats
-included); each model is listed once, at most six. A suggested model that is
-already listed under Recent is not listed again. A model that is no longer in
-OpenRouter's catalogue is left out of both lists, because the session routes
-would refuse it. With neither, the field shows nothing until you type. The
-recent list is your own chief's: the route answers only the owner the spend
-door serves, the same as the search.
+**Recent models.** Before you type, the field lists the models your chief's
+sessions were opened on under **Recent**: when you tap into it, when you empty
+it, and when the **+** menu opens. The most recently used comes first, by the
+last message in any of its sessions (archived chats included); each model is
+listed once, at most six. A model that is no longer in OpenRouter's catalogue
+is left out, because the session routes would refuse it. With no OpenRouter
+session yet, the field shows nothing until you type, as before. The list is
+your own chief's: the route answers only the owner the spend door serves, the
+same as the search.
 
 **What runs the session.** `ccd` starts an `opencode serve` of its own for the
 session, on loopback, and drives it over opencode's HTTP API:

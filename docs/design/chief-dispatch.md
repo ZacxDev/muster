@@ -1330,9 +1330,10 @@ list (`GET https://openrouter.ai/api/v1/models`) when it was set:
 deepseek/deepseek-v4.1-flash,openai/gpt-6-luna
 ```
 
-The same list is offered for a cluster dispatch (one `pod/gateway` choice per
-model in the no-target refusal's `choices`, each naming its `model`) and under
-**Suggested** in the chief's OpenRouter model fields.
+The same list is offered for a cluster dispatch: a no-target call with a
+request key raises muster's own model card (`pod/gateway` per model, then
+"Claude Opus 5.5 (Claude pool)" on `pod/claude-code` pinned to
+`claude-opus-5-5`, then the typed id), bound like the mirrored model card.
 
 - An empty value offers no listed models, only Claude and the typed id.
 - The list says nothing about whether a **host's** opencode can run a model:

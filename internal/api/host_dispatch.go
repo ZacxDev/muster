@@ -127,6 +127,10 @@ const (
 	// without typing its id.
 	agentDispatchHeldTypeID = "your owner wants another OpenRouter model than those listed: ask them for its id in the chat, then call " +
 		"agent_dispatch with host/%s/opencode and that model"
+	// agentDispatchHeldPodTypeID: the pod model card's typed-id option tapped
+	// with no id typed.
+	agentDispatchHeldPodTypeID = "your owner wants another OpenRouter model than those listed: ask them for its id in the chat, " +
+		"then call agent_dispatch with pod/gateway and that model"
 )
 
 // The spawn refusals as the chief reads them (design 3.1's table): it acts on
@@ -438,6 +442,9 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		var c approvalCard
 		c, why = s.approvalCardFor(ctx, a, blanks[0], hostName, req)
 		question, labels, values = c.question, c.labels, c.values
+	} else if blanks[0] == blankPodModel {
+		labels, values, why = s.podCardOptions(ctx)
+		question = podCardQuestion
 	} else {
 		labels, values, why = s.cardOptions(ctx, *t, blanks[0])
 		question = cardQuestion(blanks[0], *t)
@@ -460,6 +467,11 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	// not survive into the hold (the card asks them for it).
 	if slices.Contains(blanks, "runtime") {
 		held.Model, in.Model = "", ""
+	}
+	// A HELD POD MODEL holds neither target nor model: the pod model card
+	// chooses both (pod_model_card.go).
+	if slices.Contains(blanks, blankPodModel) {
+		held.Target, held.Model, in.Model = "", "", ""
 	}
 	// A HELD REPOSITORY likewise: the repo card chooses it ("?" or a guess the
 	// chief sent alongside a host tap does not survive into the hold).
@@ -532,7 +544,9 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 		s.dispatchCardFiled(ctx, ask, d)
 	}
 	next := approvalNext(blanks[0])
-	if !isApprovalBlank(blanks[0]) {
+	if blanks[0] == blankPodModel {
+		next = podCardNext
+	} else if !isApprovalBlank(blanks[0]) {
 		what, then := "which host to run this on", "the target they chose"
 		if blanks[0] == "runtime" {
 			what = "which model to run it with"
@@ -564,6 +578,10 @@ func heldCallHash(d heldDetail, in agentDispatchIn, t *hostTarget, prompt string
 	// A held runtime was held with NO model: the card chooses both.
 	if slices.Contains(d.Blanks, "runtime") {
 		asHeld.Model = ""
+	}
+	// A held pod model was held with no target and no model.
+	if slices.Contains(d.Blanks, blankPodModel) {
+		asHeld.Target, asHeld.Model = "", ""
 	}
 	// A held repository was held with none: the repo card chooses it.
 	if slices.Contains(d.Blanks, blankRepo) {
@@ -675,6 +693,10 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		}
 	case blankApprove:
 		filled = approveValue
+	case blankPodModel:
+		if in.Target != "" {
+			filled = podChoiceValue(in.Target, in.Model)
+		}
 	}
 	if filled == "" {
 		c.refusal = fmt.Sprintf(agentDispatchHeldChanged, in.RequestKey)
@@ -747,6 +769,15 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 			c.refusal = fmt.Sprintf(agentDispatchHeldTypeID, call.Host)
 			return c
 		}
+		if chosen == podTypedModel {
+			c.refusal = agentDispatchHeldPodTypeID
+			return c
+		}
+	} else if id := strings.TrimSpace(ask.Answer); slices.Contains(slices.Collect(maps.Values(d.Options)), podTypedModel) &&
+		mirror.ValidSpawnModel(id) {
+		// THE TYPED ID on the pod model card: any OpenRouter id, on
+		// pod/gateway (pod_model_card.go), the owner's as a tap is.
+		chosen = podChoiceValue("pod/gateway", id)
 	} else if id := strings.TrimSpace(ask.Answer); slices.Contains(slices.Collect(maps.Values(d.Options)), cardTypedModel) &&
 		mirror.ValidSpawnModel(id) {
 		// 🔴 THE TYPED ID (decision 15): an answer that is no stored option
