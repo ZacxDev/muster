@@ -204,7 +204,7 @@ const (
 	// requireSessionLink, on the /w/{token}/* routes (sessionLinkRoutes).
 	ViaSessionLink Via = "session-link"
 	// ViaPreviewChat is a viewer of one PREVIEW chatting through the UI kit's
-	// <muster-chat> (internal/previewchat, migration 0227): a holder of a chat
+	// <muster-chat> (internal/previewchat, migration 0228): a holder of a chat
 	// token the preview gateway minted for that viewer of that preview, who
 	// may have no muster account, acting as the preview's OWNER on that
 	// preview's own chats only — the token's capability, never a session.

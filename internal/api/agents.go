@@ -184,7 +184,6 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	s.registerChiefChatRoutes(mux)
 	// The fleet digest card (fleet_digest.go).
 	s.registerFleetDigestRoutes(mux)
-	s.registerFleetCardRoutes(mux)
 	s.registerMorningReportRoutes(mux)
 	mux.HandleFunc("DELETE /agents/{id}", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentDelete)))
 	mux.HandleFunc("GET /agents/{name}", s.requireSession(s.handleAgentDetail))

@@ -26,10 +26,10 @@ func TestTheSkeletonNamesTheFleetPackagesGroups(t *testing.T) {
 // slot (the skeleton, state loading) BEFORE the chat body, outside it — a
 // thread switch swaps the body and leaves the card.
 func TestThePanelPinsTheDigestAboveTheChat(t *testing.T) {
-	if off := renderString(t, ChiefPanel(false, false)); strings.Contains(off, `id="`+fleetDigestSlotID+`"`) || strings.Contains(off, "data-fleet-") {
+	if off := renderString(t, ChiefPanel(false)); strings.Contains(off, `id="`+fleetDigestSlotID+`"`) || strings.Contains(off, "data-fleet-") {
 		t.Fatalf("MUSTER_FLEET_DIGEST off: the panel draws the digest slot:\n%s", off)
 	}
-	html := renderString(t, ChiefPanel(true, false))
+	html := renderString(t, ChiefPanel(true))
 	slot := strings.Index(html, `id="`+fleetDigestSlotID+`"`)
 	body := strings.Index(html, `id="`+chiefPanelBodyID+`"`)
 	if slot < 0 || body < 0 || slot > body {
@@ -88,7 +88,7 @@ func TestTheCardsStatesAndAnUnavailableCard(t *testing.T) {
 // script dispatches exactly that name. The browser fact (one fetch on a
 // restored-open load) is e2e/tests/chief-fleet-digest.spec.ts.
 func TestTheFleetCardLoadsOnItsOwnEvent(t *testing.T) {
-	html := renderString(t, fleetDigestSlot(false))
+	html := renderString(t, fleetDigestSlot())
 	if !strings.Contains(html, `hx-trigger="`+fleetOpenEvent+` from:document,`) {
 		t.Errorf("the slot does not load on %s:\n%s", fleetOpenEvent, html)
 	}
@@ -97,5 +97,61 @@ func TestTheFleetCardLoadsOnItsOwnEvent(t *testing.T) {
 	}
 	if src := jsSource(t, chiefPanelScript()); !strings.Contains(src, `var FLEET_OPEN_EVENT = '`+fleetOpenEvent+`'`) {
 		t.Errorf("the panel script does not dispatch %s", fleetOpenEvent)
+	}
+}
+
+// TestThePanelScriptHasNoProposalLanding: fleet proposals were removed, and
+// with them the panel script's proposal machinery — the push link's landing
+// (?chief=open&fleet=proposed&proposal=<id>), the step-up dialog an approval
+// loaded, and a proposal card's Edit box. The script keeps the digest's own
+// load event (the positive control).
+func TestThePanelScriptHasNoProposalLanding(t *testing.T) {
+	src := jsSource(t, chiefPanelScript())
+	if !strings.Contains(src, `var FLEET_OPEN_EVENT = '`+fleetOpenEvent+`'`) {
+		t.Fatalf("instrument check: the panel script does not carry the digest's load event; this is not its source")
+	}
+	for _, gone := range []string{"__musterFleetFocus", "FLEET_STEPUP_PATH", "/ui/chief/fleet/stepup", "fleet=proposed",
+		"data-fleet-edit", "data-fleet-proposal", "openFromURL", "fleetClocks"} {
+		if strings.Contains(src, gone) {
+			t.Errorf("the panel script still carries %q, part of the removed fleet proposals", gone)
+		}
+	}
+}
+
+// TestTheDigestDrawsOnlyTheFleetGroups: the card draws exactly the fleet's
+// groups (internal/fleet GroupOrder) — skeleton, ready and unavailable — and
+// no Proposed group, proposal card or bulk action. ⚠ AN INVARIANT GUARD, NOT
+// A REGRESSION TEST: with fleet proposals off, the build before their removal
+// drew the same card.
+func TestTheDigestDrawsOnlyTheFleetGroups(t *testing.T) {
+	groupsOf := func(html string) []string {
+		var out []string
+		for _, part := range strings.Split(html, fleetGroupAttr+`="`)[1:] {
+			out = append(out, part[:strings.Index(part, `"`)])
+		}
+		return out
+	}
+	var ready strings.Builder
+	v := FleetDigestView{Total: 1, Groups: []FleetGroupView{
+		{Key: "needs_you", Label: "Needs you"}, {Key: "waiting_ci", Label: "Waiting on checks"}, {Key: "working", Label: "Working"},
+		{Key: "done", Label: "Done", Rows: []FleetRowView{{ID: "mirror:abc", Name: "Fix the loader", State: "stalled"}}},
+		{Key: "stalled", Label: "Stalled"},
+	}}
+	if err := RenderFleetDigest(&ready, v); err != nil {
+		t.Fatal(err)
+	}
+	var unavailable strings.Builder
+	if err := RenderFleetDigest(&unavailable, FleetDigestView{Unavailable: "no states here"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, html := range map[string]string{"skeleton": renderString(t, FleetDigestSkeleton()), "ready": ready.String(), "unavailable": unavailable.String()} {
+		if got := groupsOf(html); !slices.Equal(got, fleet.GroupOrder) {
+			t.Errorf("%s card: groups %v, want exactly %v", name, got, fleet.GroupOrder)
+		}
+		for _, gone := range []string{`"proposed"`, ">Proposed<", "data-fleet-proposal", "data-fleet-bulk", "data-fleet-approve", "/ui/chief/fleet/actions/"} {
+			if strings.Contains(html, gone) {
+				t.Errorf("%s card draws %s, part of the removed fleet proposals", name, gone)
+			}
+		}
 	}
 }

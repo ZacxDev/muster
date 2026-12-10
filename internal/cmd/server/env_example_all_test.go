@@ -362,10 +362,6 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 		// MUSTER_OFFICERS roster, the .env.example's.)
 		// By design: the Compose chief is not offered the task-event tools.
 		{[]string{"MUSTER_TASK_ROUTING"}, "MUSTER_CHIEF_RUNTIME=compose runs the chief in its Compose container, which cannot decide a task event"},
-		// By design: the example's session-state line is how to turn it OFF
-		// (MUSTER_SESSION_STATE=0; Compose's default is on), and fleet
-		// proposals are filed on a session's stops (#796 round 0 D3).
-		{[]string{"MUSTER_FLEET_ORCHESTRATION"}, "MUSTER_FLEET_ORCHESTRATION=propose needs MUSTER_SESSION_STATE=1"},
 		// By design: the two client-topology declarations contradict each other
 		// (a proxy in front, and none).
 		{[]string{"MUSTER_DIRECT_CLIENTS"}, "MUSTER_TRUSTED_PROXIES and MUSTER_DIRECT_CLIENTS=1 are both set"},
@@ -484,13 +480,11 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 	// connector store) goes too — asserted refused first, so it is dropped
 	// for that reason and no other (open: it refuses the boot rather than
 	// turning itself off).
-	// (Fleet proposals go too: the example's session state is OFF, which
-	// they refuse — the exclusive ledger above.) The client-topology
-	// declarations are the other excluded pair: here MUSTER_DIRECT_CLIENTS is
-	// on, so the proxy pair is its off side.
+	// The client-topology declarations are the other excluded pair: here
+	// MUSTER_DIRECT_CLIENTS is on, so the proxy pair is its off side.
 	// The chief's block is the add-on's COMPOSE_FILE line too (three
 	// components PR 5c); without both, the chief is the default on a machine.
-	chief := []string{"COMPOSE_FILE", "MUSTER_CHIEF_RUNTIME", "MUSTER_CHIEF_CLAUDE_TOKEN", "MUSTER_CHIEF_LLM_MODEL", "MUSTER_FLEET_ORCHESTRATION",
+	chief := []string{"COMPOSE_FILE", "MUSTER_CHIEF_RUNTIME", "MUSTER_CHIEF_CLAUDE_TOKEN", "MUSTER_CHIEF_LLM_MODEL",
 		"MUSTER_TRUSTED_PROXIES", "MUSTER_CLIENT_IP_HEADER"}
 	app := []string{"MUSTER_GITHUB_APP_ID", "MUSTER_GITHUB_APP_PRIVATE_KEY", "MUSTER_GITHUB_APP_ACCOUNTS", "MUSTER_GITHUB_APP_ACCESS"}
 	if _, err := loadComposeExample(t, without(chief...)); err == nil ||

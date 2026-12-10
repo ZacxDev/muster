@@ -585,9 +585,6 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/chief/fleet",
 		"GET /ui/chief/fleet/session",
 		"POST /ui/chief/fleet/chat",
-		"POST /ui/chief/fleet/actions/{id}/{verb}",
-		"POST /ui/chief/fleet/bulk",
-		"GET /ui/chief/fleet/stepup",
 		"GET /ui/connector-requests",
 		"GET /ui/connectors",
 		"GET /ui/connectors/new",
@@ -887,7 +884,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /w/{token}/subagent",
 		"POST /w/{token}/preview-handoff",
 	},
-	// A PREVIEW's chat token (0227) opens exactly the chat frame's API
+	// A PREVIEW's chat token (0228) opens exactly the chat frame's API
 	// (preview_chat.go).
 	authz.ViaPreviewChat: {
 		"POST /embed/preview-chat/api/open",

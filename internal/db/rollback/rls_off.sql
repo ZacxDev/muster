@@ -388,7 +388,7 @@ BEGIN
         ALTER TABLE public.session_wakes DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.session_wakes ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
-    -- 0227 (chat inside a preview's owned tables), when this schema has them;
+    -- 0228 (chat inside a preview's owned tables), when this schema has them;
     -- same reason as 0011.
     IF to_regclass('public.preview_chats') IS NOT NULL THEN
         ALTER TABLE public.preview_chat_tokens NO FORCE ROW LEVEL SECURITY;

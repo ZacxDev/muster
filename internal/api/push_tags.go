@@ -41,7 +41,6 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"app-*-*":                {Cleared: "an app's knock withdrawn by the app, or its app uninstalled (plugin_notify.go, plugin_server.go)"},
 	"officer-cap-hold-*-*":   {Cleared: "an officer's cap hold ending (officerCapHoldNotice)"},
 	"officer-restart-held-*": {Cleared: "an officer instance leaving its held error (officerAutoRestartNotice)"},
-	fleetPushTag:             {Cleared: "no fleet proposal waiting any more — expired, moved on, approved, rejected, suppressed or fleet proposals turned off: fleetPushSync / fleetPushHide (ordered, re-checked); a proposal leaving while others wait replaces it quietly instead"},
 	"connector-*":            {Cleared: "a connector request decided, approved by a shared approval or by a standing grant on a re-ask, revoked, or gone with its connector or its agent: connectorRequestsWithdraw (ordered, re-checked: push_order.go)"},
 	"pair-*":                 {Cleared: "a plugin pairing request decided, or expired (withdrawExpiredPairs, from the Attention sweep): pairSettled (ordered, re-checked: push_order.go)"},
 	// team_withdraw.go re-sends the withdrawal of OTHER families' open items to

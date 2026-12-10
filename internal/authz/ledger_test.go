@@ -268,7 +268,7 @@ var (
 		// and a link's end, recorded when muster saw its window close
 		// (PGStore.End: by id, the audit row the owner's).
 		"internal/sessionshare.sys",
-		// A preview's chat token (migration 0227): the token's one lookup by
+		// A preview's chat token (migration 0228): the token's one lookup by
 		// the sha256 of the presented token — the token is the credential, and
 		// its row names the owner the request then acts as
 		// (authz.ViaPreviewChat). Only the token row is handed on.
@@ -653,7 +653,7 @@ var (
 		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
 		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
-		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0227): /embed/preview-chat/api/*
+		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0228): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",
 	}
 	// authzExports is authz's whole exported package scope. A new exported

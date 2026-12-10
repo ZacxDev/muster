@@ -1,4 +1,4 @@
--- muster 0227 — CHAT INSIDE A PREVIEW (internal/previewchat; docs/ui-kit.md
+-- muster 0228 — CHAT INSIDE A PREVIEW (internal/previewchat; docs/ui-kit.md
 -- "<muster-chat>"; docs/design/previews.md "Chat inside a preview").
 --
 --   preview_chat_tokens   one row per CHAT TOKEN the preview gateway minted
@@ -33,7 +33,7 @@
 -- db.RLSOn. preview_chat_key holds no person's data and is read by the
 -- server alone.
 --
--- Must apply after 0226 (the contiguity test refuses a gap). Idempotent.
+-- Must apply after 0227 (the contiguity test refuses a gap). Idempotent.
 --
 -- ROLLBACK. An older image neither reads nor writes these tables; they may
 -- stay. The minted OpenRouter key stays live at OpenRouter until it is
@@ -42,7 +42,7 @@
 --     public.preview_chat_tokens, public.preview_chat_closed,
 --     public.preview_chat_llm_usage, public.preview_chat_llm_reservations,
 --     public.preview_chat_key;
---   DELETE FROM schema_migrations WHERE version = 227;
+--   DELETE FROM schema_migrations WHERE version = 228;
 
 SET LOCAL lock_timeout = '3s';
 

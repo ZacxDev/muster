@@ -454,3 +454,6 @@ func attrOf(markup, attr string) string {
 	rest := markup[i+len(attr)+2:]
 	return rest[:strings.Index(rest, `"`)]
 }
+
+// fresh is ctx carrying a sign-in made just now: a fresh step-up.
+func fresh(ctx context.Context) context.Context { return stepup.WithAuthTime(ctx, time.Now()) }

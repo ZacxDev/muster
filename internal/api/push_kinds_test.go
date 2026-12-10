@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/attention"
-	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/push"
 )
 
@@ -97,7 +96,6 @@ func TestEveryOtherKindOfNotificationOpensOnly(t *testing.T) {
 		{"a waiting session", push.EventAttention, attentionNotification(attentionItem{Key: "session-x", Kind: attentionKindSession}, false), push.KindSession},
 		{"a held question", push.EventAttention, attentionNotification(attentionItem{Key: "q-x", Kind: attentionKindQuestion}, false), push.KindAsk},
 		{"a notice", push.EventAttention, attentionNotification(attentionItem{Key: "n-x", Kind: attentionKindNotice}, false), push.KindSession},
-		{"fleet proposals", push.EventAttention, fleetPushNotification(2, fleet.Action{}), push.KindFleet},
 		{"a task in review", push.EventReview, RouterNotification{Type: taskNotificationType}, push.KindTask},
 		{"the chief replied", push.EventChiefReply, RouterNotification{Type: taskNotificationType}, push.KindChief},
 		{"a connector request", push.EventConnector, RouterNotification{Type: taskNotificationType}, push.KindConnector},

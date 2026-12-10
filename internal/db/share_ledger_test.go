@@ -154,8 +154,6 @@ var personalOwned = []string{
 	// 0157: an owner's raise of an officer's daily budget for one UTC day;
 	// only the officer's owner raises it.
 	"officer_cap_raises",
-	// 0158: the fleet's action log; same reason.
-	"fleet_actions",
 	// 0160: the confirm cards in a person's chat with an officer; one
 	// manager's cards are never another's.
 	"officer_chat_cards",
@@ -179,7 +177,7 @@ var personalOwned = []string{
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",
-	// 0227: chat inside a preview; only the preview owner's principal (the
+	// 0228: chat inside a preview; only the preview owner's principal (the
 	// gateway's plugin token, a chat token acting as the owner) writes them.
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
 	"preview_chat_llm_usage", "preview_chat_llm_reservations",
