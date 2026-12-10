@@ -1252,13 +1252,18 @@ func (s *Server) RunJobReaper(ctx context.Context, interval time.Duration) {
 // order, so a job past its queue wait is failed rather than run, and an agent
 // a dead process's running job held is free for its next job in the same pass.
 func (s *Server) reapJobsOnce(ctx context.Context) {
-	n, err := s.ext.Jobs.ReapOverdue(ctx, s.jobClock())
+	r, err := s.ext.Jobs.ReapOverdue(ctx, s.jobClock())
 	if err != nil {
 		if ctx.Err() == nil {
 			s.logger.Printf("jobs: reap overdue jobs: %v", err)
 		}
-	} else if n > 0 {
-		s.logger.Printf("jobs: failed %d job(s) past their deadline with nothing running them (reason %q)", n, jobs.ReasonInterrupted)
+	} else if n := r.Total(); n > 0 {
+		// Each kind apart: queued_requeued jobs had started (an account failover
+		// re-queued them), so their callers were told the agent may have done
+		// the work; queued_never_started ones were told nothing was sent.
+		s.logger.Printf("jobs: failed %d job(s) past their deadline with nothing running them (reason %q): "+
+			"running=%d queued_never_started=%d queued_requeued=%d",
+			n, jobs.ReasonInterrupted, r.Running, r.QueuedNeverStarted, r.QueuedRequeued)
 	}
 	s.pruneOwnJobs()
 	s.dispatchQueuedJobs(ctx)

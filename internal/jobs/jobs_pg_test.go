@@ -198,8 +198,8 @@ func TestReapOverdueFailsOnlyJobsPastTheirOwnDeadline(t *testing.T) {
 	// No principal: the reaper elevates itself. Each pass, at a chosen clock.
 	reap := func(at time.Time, want int64) {
 		t.Helper()
-		n, err := s.ReapOverdue(context.Background(), at)
-		if err != nil || n != want {
+		r, err := s.ReapOverdue(context.Background(), at)
+		if n := r.Total(); err != nil || n != want {
 			t.Fatalf("ReapOverdue(t0%+v) = %d, %v; want %d", at.Sub(t0), n, err, want)
 		}
 	}

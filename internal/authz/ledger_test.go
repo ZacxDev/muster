@@ -415,7 +415,8 @@ var (
 		"internal/plugins.(*PGStore).serverPairs",
 		// The machine job API (migration 0037): the reaper that fails every
 		// owner's job left queued or running past its own deadline
-		// (jobs.PGStore.ReapOverdue — one UPDATE that returns only a count).
+		// (jobs.PGStore.ReapOverdue — one UPDATE that returns only counts by
+		// kind, never a row).
 		"internal/jobs.sys",
 		// A pool submission's account failover asks whether a worker is idle
 		// before restarting its pod: queued and running counts per agent,
