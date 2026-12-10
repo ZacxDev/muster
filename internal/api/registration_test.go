@@ -102,6 +102,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		// The outcome tracker and the model catalogue: registration must not
 		// branch on them.
 		ModelCatalog:    stubModelCatalog{},
+		SuggestedModels: []string{"vendor-s/suggested"},
 		Outcomes:        agentoutcome.NewPG(nil),
 		AgentWatchdog:   agentoutcome.Thresholds{NoReply: time.Minute, Silent: time.Hour},
 		PublicURL:       "http://example.test",
