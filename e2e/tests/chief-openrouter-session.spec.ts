@@ -36,8 +36,9 @@ test.beforeAll(async () => {
     res.end(
       JSON.stringify({
         data: [
-          // A dated variant listed BEFORE its model, as the live catalogue
-          // lists them: the search must still put the model itself first.
+          // A model beside its dated and -pro variants, as OpenRouter lists
+          // them: the search must put the model itself first ("dsflash",
+          // "gpt 6 luna", "luna" below).
           { id: 'deepseek/deepseek-v4.1-flash-1017', name: 'DeepSeek: DeepSeek V4.1 Flash 1017', context_length: 128000, pricing: { prompt: '0.00000015', completion: '0.0000006' } },
           { id: 'deepseek/deepseek-v4.1-flash', name: 'DeepSeek: DeepSeek V4.1 Flash', context_length: 128000, pricing: { prompt: '0.00000015', completion: '0.0000006' } },
           { id: 'openai/gpt-6-luna-pro', name: 'OpenAI: GPT-6 Luna Pro', context_length: 400000, pricing: { prompt: '0.00001', completion: '0.00004' } },

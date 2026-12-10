@@ -6,8 +6,11 @@ import (
 )
 
 // pickCatalog is a catalogue shaped like OpenRouter's own: a model next to its
-// dated, -pro and :batch variants, the variants LISTED FIRST (as the live list
-// does), so the catalogue's order alone puts the wrong one on top.
+// dated, -pro and :batch variants. muster's copy is sorted by id
+// (fetchOpenRouterCatalog), where "-" sorts before "." (deepseek-v4-flash-*
+// before deepseek-v4.1-flash); rankCatalog must not lean on the order it is
+// given, so here the variants come FIRST and the order alone would put the
+// wrong one on top.
 var pickCatalog = []CatalogModel{
 	{ID: "deepseek/deepseek-v4.1-flash-1017", Name: "DeepSeek: DeepSeek V4.1 Flash 1017"},
 	{ID: "deepseek/deepseek-v4.1-flash:batch", Name: "DeepSeek: DeepSeek V4.1 Flash (batch)"},
