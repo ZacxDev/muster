@@ -772,6 +772,11 @@ export const previewChatEdgePort = port + 853;
 export const previewChatAppPort = port + 854;
 export const previewChatSiblingPort = port + 855;
 export const previewChatOpenRouterPort = port + 856;
+// tests/session-asks-inline.spec.ts: a mirrored session's ask in its own chat —
+// its own password-mode server (+860) and its fake host's loopback MCP endpoint
+// (+861), clear of the blocks above.
+export const sessionAsksInlinePort = port + 860;
+export const sessionAsksInlineMirrorMCPPort = port + 861;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

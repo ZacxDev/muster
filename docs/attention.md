@@ -395,17 +395,9 @@ exists. Session and ask markers follow one rule: alone in a code span a
 marker is still a card; inside longer code or a fenced block it stays as
 written.
 
-**Answering from the card.** Only a plain open question draws its options as
-buttons on the card: an agent's or a session's ask, with options, one pick.
-A press posts that option to this view's own route,
-`POST /attention/asks/{id}/answer`, with every check an answer here has
-(signed in, same origin, your own ask, still open); the first press turns the
-card's buttons off and, once accepted, the card says **answered** and offers
-nothing more. A second press — or a second post — is refused, so the asker
-gets one answer. Everything else is a card that only OPENS the ask, never acts
-in place: a step-up confirmation card (a content-set approval is one), a
-chief's proposal or dispatch approval, a task's ask, a multi-select ask, a
-notice, and any ask that is not open.
+**Answering from the card.** It is the same card every chat draws an ask with
+([Asks in the chat](#asks-in-the-chat)), and it answers in place under the
+same rule.
 
 ### Searching your asks
 
@@ -934,6 +926,61 @@ session page until the panel is opened.
 
 Routes: `GET /ui/mirror/session-asks?host=&session=&window=` and
 `GET /ui/agents/{name}/session-asks` (`internal/api/session_asks.go`).
+
+### Asks in the chat
+
+**A session's ask is also in its own chat.** Every ask a session raises waits
+in this queue as before, and is ALSO drawn in that session's conversation,
+where it was asked, so you can answer it without leaving the chat:
+
+- **an agent's chat** (a dispatched agent's, and the chief's own): under the
+  `attention_ask` call that raised it. A runtime that stores a call's result
+  empty (an opencode session) is matched to the ask the agent filed while the
+  call ran;
+- **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
+  whole as the call's result arrives (nothing on screen moves when it
+  appears);
+- **an officer's Chat tab**, where the officer asked;
+- **the chief's reply** naming an ask ([above](#asks-the-chief-names)).
+
+It is one card everywhere: the question, who asked, how long ago and its state
+(**open**, **answered**, **expired** or **cancelled**). An open one you may
+answer here offers its options as buttons (one tap answers), boxes to tick for
+a multi-select ask, and a box for an answer in your own words with **Send**. An
+answered one shows the answer and who gave it.
+
+**One answer path.** The card posts to the ask's own route,
+`POST /attention/asks/{id}/answer` — the ask page's and this view's — with every
+check an answer here has: signed in, same origin, your own ask, the step-up a
+card needs, still open. The first answer wins; a second one, from the card or
+anywhere else, is refused with the same sentence this view gives, and the card
+then shows how the ask stands.
+
+**Live both ways.** Answered on the card, the ask is answered here too (and
+leaves the Open tab). Answered, dismissed or expired here — or from a phone —
+the card in the chat flips to its new state without a reload, on the same event
+this view refreshes on (`GET /ui/ask-cards?id=…` reads the cards again). An
+answer being typed into an open card is kept.
+
+**What is not answered on the card**, and why — each is drawn read-only, with
+**Open** (its place on this view) or a button to its own page:
+
+- a step-up confirmation card, or a card that needs **Confirm it's you**: the
+  card offers that button, which opens the ask's page, where the fresh sign-in
+  (a passkey, or your phone) runs;
+- a chief's proposal, a dispatch approval or a rule card (its answer starts
+  something), and a task's ask (its Release option): **Open**. In the chief's
+  chat a chief's own `ask_owner` question keeps its own card, answered as your
+  next message;
+- an ask with files attached: the card cannot show them, so **Open**;
+- a Claude Code session's own question picker (`AskUserQuestion`) is not an
+  Attention ask: the Rendered view draws it as its own card, answered by typing
+  into the terminal's picker ([mirroring.md](mirroring.md)).
+
+**Who sees it.** Only your own asks are drawn, and only in the chat of the
+agent or session that raised it — a call's result naming another session's ask
+draws nothing. A team's ask stays in this queue. On a session share link the
+holder watches: the card is read-only, with no answer control and no link.
 
 ### Suggested replies to an ask
 

@@ -222,7 +222,7 @@ func TestAnAnswerInTheQueueFlipsTheChatCard(t *testing.T) {
 	}
 	live := f.page(t, ui.AskCardsPath+"?id="+sid+"&id="+oid)
 	if !strings.Contains(live, `data-ask-card="answered" data-ask-card-id="`+sid+`"`) || !strings.Contains(live, ">"+tInlineHold+"</span>") ||
-		!strings.Contains(live, `data-ask-card="cancelled" data-ask-card-id="`+oid+`"`) || !strings.Contains(live, ">withdrawn</span>") {
+		!strings.Contains(live, `data-ask-card="cancelled" data-ask-card-id="`+oid+`"`) || !strings.Contains(live, ">cancelled</span>") {
 		t.Errorf("the live read after the queue:\n%s", live)
 	}
 	if log := nodeHTML(f.call(t, http.MethodGet, "/ui/agents/"+f.op.Name+"/chat-log", nil, f.operator())); !strings.Contains(log, `data-ask-card="answered" data-ask-card-id="`+sid+`"`) {

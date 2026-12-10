@@ -106,12 +106,13 @@ var askCardDotClass = map[string]string{
 	AskCardCancelled: "bg-idle-5",
 }
 
-// askCardStateWords is a state as the card's meta line says it.
+// askCardStateWords is a state as the card's meta line says it: the state's
+// own word, as the chief's ask cards have always said it.
 var askCardStateWords = map[string]string{
-	AskCardOpen:      "waiting for you",
+	AskCardOpen:      "open",
 	AskCardAnswered:  "answered",
 	AskCardExpired:   "expired",
-	AskCardCancelled: "withdrawn",
+	AskCardCancelled: "cancelled",
 }
 
 // AttentionAskTool is the tool a session raises an ask with; a call's
@@ -227,8 +228,10 @@ func askCardNode(c AskCard, formID string) g.Node {
 		if source != "" {
 			label += ", from " + source
 		}
-		titleNode = A(Href(c.Href), hx("hx-boost", "false"), g.Attr("data-ask-card-open", ""), g.Attr("aria-label", label+", "+askCardStateWords[status]),
-			Class("min-w-0 break-words font-medium text-fg underline-offset-2 hover:underline"), g.Text(title))
+		// The title IS the tap target that opens it: a phone's 44px.
+		titleNode = A(Href(c.Href), hx("hx-boost", "false"), g.Attr("data-ask-card-open", ""), g.Attr("data-ask-card-title", ""),
+			g.Attr("aria-label", label+", "+askCardStateWords[status]),
+			Class("inline-flex min-h-[44px] min-w-0 items-center break-words font-medium text-fg underline-offset-2 hover:underline"), g.Text(title))
 	}
 	parts := []g.Node{
 		g.Attr("data-ask-card", status),

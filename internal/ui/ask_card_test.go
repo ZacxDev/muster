@@ -36,7 +36,7 @@ func TestAnAnswerableCardOffersEveryWayToAnswer(t *testing.T) {
 		`<textarea id="akf-41-t" name="answer" rows="1" form="akf-41" data-ask-card-text=""`,
 		`<button type="submit" form="akf-41" data-ask-card-send=""`, `>Send</button>`,
 		`>It touches the billing path.</span>`,
-		`<span data-ask-card-state="">waiting for you</span>`,
+		`<span data-ask-card-state="">open</span>`,
 	} {
 		if !strings.Contains(inline, want) {
 			t.Errorf("the card lacks %s:\n%s", want, inline)

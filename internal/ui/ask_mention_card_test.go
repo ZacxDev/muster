@@ -87,7 +87,7 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 // their own words on the card (pinned literally here) and carry their own
 // dot, and a state the card does not know is drawn as open, never as nothing.
 func TestEachStateIsSaidInWords(t *testing.T) {
-	words := map[string]string{AskCardOpen: "waiting for you", AskCardAnswered: "answered", AskCardExpired: "expired", AskCardCancelled: "withdrawn", "bogus": "waiting for you"}
+	words := map[string]string{AskCardOpen: "open", AskCardAnswered: "answered", AskCardExpired: "expired", AskCardCancelled: "cancelled", "bogus": "open"}
 	for st, w := range words {
 		html, _ := AskCardHTML(AskCard{ID: 3, Title: "Q", Status: st, Href: "/attention/open/ask-3", Asked: askCardNow, Now: askCardNow})
 		drawn := st
@@ -256,7 +256,7 @@ func TestALongTitleWraps(t *testing.T) {
 	html, _ := AskCardHTML(c)
 	for _, want := range []string{
 		`class="flex w-full min-w-0 flex-col gap-2 rounded-xl`,
-		`class="min-w-0 break-words font-medium text-fg underline-offset-2 hover:underline">` + long + `</a>`,
+		`class="inline-flex min-h-[44px] min-w-0 items-center break-words font-medium text-fg underline-offset-2 hover:underline">` + long + `</a>`,
 		`data-ask-card-meta="" class="min-w-0 break-words text-xs text-muted"`,
 	} {
 		if !strings.Contains(html, want) {

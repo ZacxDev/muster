@@ -125,6 +125,7 @@
     "tests/session-open.spec.ts": 90.0,
     "tests/session-routing.spec.ts": 2.9,
     "tests/session-wake.spec.ts": 20.0,
+    "tests/session-asks-inline.spec.ts": 60.0,
     "tests/session-tags.spec.ts": 16.3,
     "tests/share.spec.ts": 1.4,
     "tests/shortcuts.spec.ts": 0.6,
@@ -210,7 +211,8 @@
       "tests/task-claims.spec.ts",
       "tests/terminal-overflow.spec.ts",
       "tests/theme.spec.ts",
-      "tests/responsive-layout.spec.ts"
+      "tests/responsive-layout.spec.ts",
+      "tests/session-asks-inline.spec.ts"
     ],
     "2": [
       "tests/agent-cards-work.spec.ts",
