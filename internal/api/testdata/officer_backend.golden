@@ -96,7 +96,7 @@ officer_gap_task
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -117,10 +117,26 @@ officer_gap_task
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -530,7 +546,7 @@ officer_gap_task
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -551,10 +567,26 @@ officer_gap_task
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how).",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -957,7 +989,7 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -978,10 +1010,26 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -1347,7 +1395,7 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -1368,10 +1416,26 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how).",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -1734,7 +1798,7 @@ officer_obs_query
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -1755,10 +1819,26 @@ officer_obs_query
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -2151,7 +2231,7 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -2172,10 +2252,26 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -2542,7 +2638,7 @@ officer_rollout_evidence_attach
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -2563,10 +2659,26 @@ officer_rollout_evidence_attach
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how).",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -2996,7 +3108,7 @@ officer_task_ask
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -3017,10 +3129,26 @@ officer_task_ask
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -3415,7 +3543,7 @@ officer_obs_query
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -3436,10 +3564,26 @@ officer_obs_query
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -3760,7 +3904,7 @@ officer_pr_context
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -3781,10 +3925,26 @@ officer_pr_context
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -4212,7 +4372,7 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -4233,10 +4393,26 @@ officer_obs_raw
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, or needs_judgement (hand a routine item to the judgement pool: HQ makes it a judgement item, open again with your summary kept for the judgement instance that takes it, and your hold ends; HQ keeps no links on it — put them in the summary), with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how).",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
@@ -4605,7 +4781,7 @@ officer_rollout_status
 {
   "type": "function",
   "name": "officer_claim",
-  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
+  "description": "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
@@ -4626,10 +4802,26 @@ officer_rollout_status
 {
   "type": "function",
   "name": "officer_complete",
-  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
+  "description": "Finish an item you hold: outcome done, escalated (a human must act; say who and why in the summary) or no_action, with a summary (at most 24,576 characters — in shadow mode your full evaluation or report goes here) and optional links. With outcome done, `handoff: {head_sha}` hands the item's pull request on at that head (the review loop's next round); HQ says when it is required. When your item's payload names the people whose work it is about (payload.authors) or HQ's charter asks for them: `authors` writes each author a mail, `attributed_prs` + `attribution` tell the authors of the PRs an escalation is attributed to, and `tickets` links support tickets to PRs. Send only what applies; muster passes each to HQ as you send it, and HQ checks it. When you escalate, `ask: {kind, ref}` names the single thing the escalation asks a person to do, as your charter says. When your escalation offers the person options, send them as `choices` (each a button on the escalation's DM; a tap comes back to you as a directive item), never as prose. On a release.evaluate or release.post_report item: when you escalate, name each action a human must still take in `actions`; and report what you re-checked of the actions in your claim's memory.open_actions in `action_reports` (your charter says how). Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix.",
   "parameters": {
     "additionalProperties": false,
     "properties": {
+      "action_reports": {
+        "description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked the actions your claim's memory.open_actions lists, [{item_id, index, status: done|still_open, evidence: the check you ran and what it returned}]. Report done only when your check showed it. HQ validates it and may refuse with 400.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "actions": {
+        "description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 [{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held.",
+        "items": {
+          "additionalProperties": true,
+          "type": "object"
+        },
+        "type": "array"
+      },
       "ask": {
         "additionalProperties": true,
         "description": "Optional. On outcome escalated: {kind, ref}, the single thing your escalation asks a person to do. On outcome done: only {kind: \"rule_fix\", ref} naming the open held rule fix this done repeats. Both as your charter says. muster passes it to HQ as you send it; HQ validates kind and ref and may refuse with 400 (a refused complete leaves the item held).",
