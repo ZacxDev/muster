@@ -140,7 +140,9 @@ func TestTheAskLogWrapperForwardsEveryOptionalAttentionDoor(t *testing.T) {
 // attention.Store that askLoggingAttention deliberately does NOT forward,
 // with why. Held EXACTLY: an entry the wrapper forwards, or that the store no
 // longer has, fails too.
-var askLogWrapperNotForwarded = map[string]string{}
+var askLogWrapperNotForwarded = map[string]string{
+	"UseChiefAskers": "a setup method: UseExtensions calls it on the bare store BEFORE wrapping it, never through s.ext.Attention",
+}
 
 // TestTheAskLogWrapperForwardsEveryMethodBeyondTheStore needs no source scan,
 // so it sees what the AST ledger above cannot: an assertion through a local
