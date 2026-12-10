@@ -410,6 +410,8 @@
     MusterChat.prototype._state = function (state, message) {
       if (state !== 'ready') { this._note(message || ''); }
       if (state === 'not_set_up' && this._mu.frame) { this._mu.frame.remove(); this._mu.frame = null; }
+      this._mu.lastState = state;
+      this._mu.lastMessage = message || state;
       if (state !== 'ready') {
         // An image read waiting for a chat that will not open is refused.
         var w = this._mu.imageWaits || []; this._mu.imageWaits = [];
@@ -539,6 +541,9 @@
           r.readAsDataURL(blob);
         };
         if (st.ready) { send(); return; }
+        // A chat that already settled in another state will not open: refuse
+        // now rather than wait.
+        if (st.lastState && st.lastState !== 'ready') { reject(new Error(String(st.lastMessage))); return; }
         st.imageWaits = st.imageWaits || [];
         st.imageWaits.push(function (why) { if (why) { reject(new Error(String(why))); } else { send(); } });
       });
