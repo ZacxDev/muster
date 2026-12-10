@@ -104,13 +104,18 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 	}
 }
 
-// TestTheMetersSlotNamesItsChat: the meter's slot carries its chat's id
-// (data-chief-context-slot), on both surfaces — what the sessions script keeps
-// an open detail by across a refresh of the slot. The behaviour is the e2e
-// tier's (chief-runtimes.spec.ts, the meter case); this pins the hook it reads.
-func TestTheMetersSlotNamesItsChat(t *testing.T) {
+// TestTheChipsSlotNamesItsChat: the context chip's slot carries its chat's id
+// (data-chief-context-slot) and loads that chat's readout, on both surfaces:
+// the page's in its header (chiefHeaderInfo), the panel's on its sessions
+// trigger (chiefCurrentChat).
+func TestTheChipsSlotNamesItsChat(t *testing.T) {
 	for _, surface := range []ChatSurface{ChatSurfacePage, ChatSurfaceChiefPanel} {
-		doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(surface, ChiefChatBar{SessionID: 6173}, leanPickerSessions()))))
+		v := chiefChatView(surface, ChiefChatBar{SessionID: 6173}, leanPickerSessions())
+		where := chiefCurrentChat(v)
+		if surface == ChatSurfacePage {
+			where = chiefHeaderInfo(v)
+		}
+		doc := parseFragment(t, renderString(t, where))
 		slots := allAttr(doc, "data-chief-context-slot")
 		if len(slots) != 1 || attrOf(slots[0], "data-chief-context-slot") != "6173" || !strings.Contains(attrOf(slots[0], "hx-get"), "session=6173") {
 			t.Errorf("%s: %d slots, want one for chat 6173", surface, len(slots))

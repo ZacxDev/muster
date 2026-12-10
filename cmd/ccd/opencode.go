@@ -102,7 +102,7 @@ const opencodeProvider = "muster"
 // proxy cuts max_tokens to what the budget pays for whatever opencode asks,
 // and a context window declared smaller than the model's only makes opencode
 // compact sooner. The window has ONE home, agents.OpencodeContextWindow: the
-// chief chat's context meter reads the same number.
+// chief chat's context chip reads the same number.
 const (
 	opencodeContextWindow = agents.OpencodeContextWindow
 	opencodeOutputTokens  = 16000

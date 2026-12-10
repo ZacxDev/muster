@@ -441,10 +441,12 @@ func handoverText(parts []agents.TurnPart, err error) string {
 }
 
 // handleChiefChatContext serves GET /ui/agents/{name}/chat-context?session=N:
-// the sessions bar's context meter (ui.RenderChiefContextMeter), from the
-// latest chief_turn_usage row of THAT session that reported usage — input +
-// cache read + cache write — over the window that turn ran on
-// (contextWindow). Nothing (an empty 200) before any turn reported usage.
+// the chat's context chip (ui.RenderChiefContextChip: the page header's, or
+// with ?surface=chief-panel the panel's sessions bar's), from the latest
+// chief_turn_usage row of THAT session that reported usage — input + cache
+// read + cache write — over the window that turn ran on (contextWindow), on
+// the model the turn recorded, else the session's own (sess.Model). Nothing
+// (an empty 200) before any turn reported usage.
 func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -472,8 +474,16 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 	if !found {
 		return
 	}
-	if err := ui.RenderChiefContextMeter(w, c.tokens, contextWindow(sess, c.model, c.window)); err != nil {
-		s.logger.Printf("chief chats: render the context meter: %v", err)
+	surface := ui.ChatSurfacePage
+	if r.URL.Query().Get(ui.ChatSurfaceQueryParam) == string(ui.ChatSurfaceChiefPanel) {
+		surface = ui.ChatSurfaceChiefPanel
+	}
+	model := c.model
+	if model == "" {
+		model = sess.Model
+	}
+	if err := ui.RenderChiefContextChip(w, surface, c.tokens, contextWindow(sess, c.model, c.window), model); err != nil {
+		s.logger.Printf("chief chats: render the context chip: %v", err)
 	}
 }
 
@@ -494,7 +504,7 @@ func (s *Server) handleChiefChatContext(w http.ResponseWriter, r *http.Request) 
 //  3. otherwise a Claude model's from agents.ClaudeContextWindow (muster's
 //     table).
 //
-// 🔴 NEVER A GUESS: with none of these it is 0, and the meter then draws the
+// 🔴 NEVER A GUESS: with none of these it is 0, and the chip then draws the
 // absolute count without a share.
 func contextWindow(sess agents.ChatSession, model string, reported int64) int64 {
 	if sess.Runtime == agents.SessionRuntimeOpencode {
