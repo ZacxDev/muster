@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -513,32 +512,6 @@ func (s *Server) officerRefusalTool(ctx, pctx context.Context, o officers.Office
 	}
 	return toolJSON(map[string]any{"card_id": got.ID, "item_id": in.ItemID, "status": "waiting on your owner",
 		"note": "muster shows your owner a confirm card in this chat. Nothing is re-filed or dropped until they tap it: tell them the card is there."})
-}
-
-// refusalRetryAt is refusal item's Re-file default (refileDefault, the page's
-// own): the plugin's retry_at, when the refusal still waits on its owner and
-// names one Re-file can take.
-func (s *Server) refusalRetryAt(ctx context.Context, o officers.Officer, item int64, now time.Time) (time.Time, bool) {
-	list, err := s.officerStore.RefusalsAwaitingOwner(ctx, o.Owner, o.ID, now.Add(-builtin.RefusalWindow))
-	if err != nil {
-		return time.Time{}, false
-	}
-	for _, rf := range list {
-		if rf.Item == item {
-			return refileDefault(rf, now)
-		}
-	}
-	return time.Time{}, false
-}
-
-// refusalToolErr words a refused refile or drop as the page does
-// (refusalRefused).
-func (s *Server) refusalToolErr(o officers.Officer, name string, item int64, err error) string {
-	code, msg := refusalRefused(err)
-	if code == http.StatusInternalServerError {
-		s.logger.Printf("officers: %s: %s %d: %v", o.ID, name, item, err)
-	}
-	return toolErr("refusal %d: %s", item, msg)
 }
 
 // officerOwnerIsTeam reports whether owner is a team whose audit takes a

@@ -189,6 +189,14 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
 
+      # 🔴 DEADCODE EXITS 0 WHATEVER IT FINDS, so this step's verdict is the
+      # ledger comparison (.github/scripts/deadgate.py), not the scan: a dead
+      # function the ledger does not list fails it, and so does a ledger line
+      # whose function is gone. The target runs the verdict's own tests first,
+      # so a verdict that cannot refuse fails here too.
+      - name: dead code (every unreachable function is in .github/deadcode-ledger.txt)
+        run: make deadcode
+
       # 🔴 THE VERB LEDGER RUNS HERE, AGAINST A BINARY, AND THAT IS A DIFFERENT
       # CLAIM FROM ANYTHING THE `test` JOB MAKES. cmd/muster/tree_test.go pins
       # the same twelve verbs by walking the cobra tree in process — it is blind

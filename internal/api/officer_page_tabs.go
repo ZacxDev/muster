@@ -7,7 +7,6 @@ import (
 
 	g "maragu.dev/gomponents"
 
-	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -227,10 +226,6 @@ func officerModelSheetCode(v declaredOfficerView) string {
 	}
 	return " · model " + v.Model
 }
-
-// officerHasContent reports whether an officer can have content sets here: a
-// builtin officer (its sets are its owner's, in the plugins store).
-func officerHasContent(v declaredOfficerView) bool { return v.Backend == officers.BackendBuiltin }
 
 // officerModelPickerHTML is the edit form's model picker: the models muster
 // offers an officer (officerModelChoices), in words, the stored one chosen.
