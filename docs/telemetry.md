@@ -203,7 +203,11 @@ pins both (against a recorder in place of `cgTrack`, not through Faro).
   where the round trip went on the host is the trace's `host.*` spans.
 - **Metrics:** `muster_open_phase_seconds{view,phase}`,
   `muster_mirror_hub_roundtrip_seconds{op,reason}`,
-  `muster_view_disconnects_total{view,reason}`, beside
+  `muster_view_disconnects_total{view,reason}`,
+  `muster_mirror_frames_dropped_total{reason}` (a host's frame the hub read
+  and could not use — `short_data`, `not_json`, `unknown_type`; the first of
+  each reason on a link is logged as `invariant mirror.frame_usable
+  violated`), beside
   `muster_http_request_duration_seconds{route}`. Every label is a closed
   vocabulary; no host, session, window or trace id is a label.
 

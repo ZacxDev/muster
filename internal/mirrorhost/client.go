@@ -642,6 +642,9 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 			return err
 		}
 	}
+	// A frame muster sent that this loop cannot use is logged once per reason
+	// on muster-mirror's output (mirror.FrameDrops) — never skipped silently.
+	drops := mirror.NewFrameDrops("muster ("+c.url+")", c.log.Printf, nil)
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -650,12 +653,15 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		switch typ {
 		case websocket.MessageBinary:
 			id, p, err := mirror.DecodeData(data)
-			if err == nil {
-				conn.input(id, p)
+			if err != nil {
+				drops.Drop(mirror.DropShortData, len(data), "")
+				continue
 			}
+			conn.input(id, p)
 		case websocket.MessageText:
 			var m mirror.Msg
 			if json.Unmarshal(data, &m) != nil {
+				drops.Drop(mirror.DropNotJSON, len(data), "")
 				continue
 			}
 			switch m.Type {
@@ -724,6 +730,8 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 				if conn.version >= 2 {
 					conn.jobRun(data)
 				}
+			default:
+				drops.Drop(mirror.DropUnknownType, len(data), m.Type)
 			}
 		}
 	}
