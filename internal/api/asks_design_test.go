@@ -244,8 +244,9 @@ func TestTheAnswerFormIsQuietBesideOptions(t *testing.T) {
 	}
 }
 
-// TestDismissIsASmallIconButtonWithAnAccessibleName: an ask's Dismiss is an
-// icon button (the close glyph, no words) named by aria-label AND title; a
+// TestDismissIsASmallIconButtonWithAnAccessibleName: an ask's Dismiss is a
+// small button that SAYS "Dismiss" — never the close glyph alone, which read
+// as "leave this" and withdrew the ask — named by aria-label AND title; a
 // notice's, with no footer links beside it (its View in session is a source
 // chip, ask_source.go), is the footer's worded Dismiss — each joined by form=
 // to its own /cancel form.
@@ -254,7 +255,7 @@ func TestDismissIsASmallIconButtonWithAnAccessibleName(t *testing.T) {
 	for key, name := range map[string]string{"ask-1": "Dismiss without answering", "ask-5": "Dismiss"} {
 		li := itemLi(t, out, key)
 		id := strings.TrimPrefix(key, "ask-")
-		want := `<button type="submit" form="ask-` + id + `-dismiss" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss>` + ui.AsksDismissIcon + `</button>`
+		want := `<button type="submit" form="ask-` + id + `-dismiss" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksSecondaryButtonClass + `" data-attention-dismiss>Dismiss</button>`
 		if key == "ask-5" {
 			want = `<button type="submit" form="ask-5-dismiss" class="` + ui.AsksSecondaryButtonClass + `" data-attention-dismiss>Dismiss</button>`
 		}
@@ -286,14 +287,14 @@ func TestDismissIsInTheCardsFooterNeverItsHead(t *testing.T) {
 		row := regexp.MustCompile(`(?s)data-asks-answer-row>(.*?)</div>`).FindStringSubmatch(li)
 		switch {
 		case footer != nil && strings.Contains(footer[1], "<a "):
-			if !strings.HasSuffix(footer[1], `</svg></button>`) || !strings.Contains(footer[1], "data-attention-dismiss") {
+			if !strings.HasSuffix(footer[1], `>Dismiss</button>`) || !strings.Contains(footer[1], "data-attention-dismiss") {
 				t.Errorf("%s: Dismiss does not end the footer:\n%s", key, li)
 			}
 		case footer != nil && strings.Contains(footer[1], `data-attention-dismiss>Dismiss</button>`):
 			// A notice's worded Dismiss: a footer of its own words, not a lone ✕.
 		case footer != nil:
 			t.Errorf("%s: a footer with no links (a lone ✕):\n%s", key, li)
-		case row == nil || !strings.HasSuffix(row[1], `</svg></button>`) || !strings.Contains(row[1], "data-attention-dismiss"):
+		case row == nil || !strings.HasSuffix(row[1], `>Dismiss</button>`) || !strings.Contains(row[1], "data-attention-dismiss"):
 			t.Errorf("%s: no footer, and Dismiss does not end the answer row:\n%s", key, li)
 		}
 		if d, txt := strings.Index(li, "data-attention-dismiss"), strings.Index(li, "data-attention-text"); d < txt {

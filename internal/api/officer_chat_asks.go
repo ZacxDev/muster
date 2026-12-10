@@ -38,12 +38,12 @@ import (
 //     and a new ask on it is the next card. The full transcript is one tap
 //     away (Show session), never drawn here.
 //
-// 🔴 ONE ANSWER PATH. A card's buttons post to the Attention view's own
-// route (POST /attention/asks/{id}/answer: answerAsk, its checks and its
-// principal) with `return` naming this tab; nothing here records an answer.
-// An ask with no options, or several to tick, is answered on its own page
-// (Open the question): a box typed into here would be wiped by the log's
-// live re-read.
+// 🔴 ONE CARD, ONE ANSWER PATH. Each ask is THE inline ask card every chat
+// draws (ui/ask_card.go, askCardOf): its controls post to the Attention
+// view's own route (POST /attention/asks/{id}/answer: answerAsk, its checks
+// and its principal) with `return` naming this tab; nothing here records an
+// answer. Its text box is kept across the log's live re-read (hx-preserve,
+// a stable id).
 //
 // 🔴 ONLY WHAT THE VIEWER MAY SEE. The items are the scope owner's officer's,
 // read under the viewer's principal (row-level security), and each ask is
@@ -201,68 +201,30 @@ func (l chatLinks) of(o itemorigin.Origin, instance string) string {
 	return h
 }
 
-// chatAskCardHTML is ask a's card: the question, and — open, single choice —
-// its options as the Attention view's own buttons and route; else how it
-// settled (who answered what, and when). link is its "Show session".
+// chatAskCardHTML is ask a's card: THE inline ask card (askCardOf, ask_cards.go)
+// — the question, and, open, its controls posting to the ask's own answer
+// route (coming back to this tab without script); else how it settled (who
+// answered what). link is its "Show session". Wrapped in the trail's row
+// (data-chat-ask, its state in the words this tab has always used).
 func (s *Server) chatAskCardHTML(ctx context.Context, sc officerScope, a attention.Ask, back string, uid int64, link string) string {
-	esc := html.EscapeString
-	id := strconv.FormatInt(a.ID, 10)
-	state := "open"
-	switch a.Status {
-	case attention.Open:
-	case attention.Answered, attention.AnsweredInSession:
-		state = "answered"
-	case attention.Expired:
-		state = "expired"
-	default:
+	c, ok := s.askCardOf(ctx, a, askCardOfficer)
+	if !ok {
+		return ""
+	}
+	// The ask's own page, as this tab has always opened it.
+	c.Href, c.Return, c.Extra = askPagePath(a.ID), back, link
+	if c.Status == ui.AskCardAnswered {
+		c.AnsweredBy = s.chatAskAnswerer(ctx, sc, a, uid)
+		if a.AnsweredVia.Via == attention.ViaDevice {
+			c.AnsweredBy += ", from a phone,"
+		}
+	}
+	state := c.Status
+	if state == ui.AskCardCancelled {
 		state = "withdrawn"
 	}
-	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" data-chat-ask="` + id + `" data-chat-ask-state="` + state + `">`)
-	b.WriteString(`<span class="text-xs font-semibold text-fg2">It asks you</span>`)
-	// THE ask text renderer every other ask surface draws with (askTextHTML:
-	// an em dash, an apostrophe, an emoji and a line break read as written; a
-	// hidden character flagged in place).
-	b.WriteString(`<div class="whitespace-pre-wrap break-words text-sm text-fg" data-chat-ask-question>` + askTextHTML(a.Question) + `</div>`)
-	full := `<a href="` + esc(askPagePath(a.ID)) + `" class="text-sm text-fg underline underline-offset-2" data-chat-ask-open>Open the question</a>`
-	switch state {
-	case "open":
-		if len(a.Options) > 0 && !a.Multi {
-			cls := ui.AsksOptionsClass
-			if askOptionsShort(a.Options) {
-				cls = ui.AsksOptionsPairClass
-			}
-			// THE Attention view's answer route, as its own option buttons
-			// post to it (answerFromForm reads `option`), coming back here.
-			b.WriteString(`<form method="POST" action="` + esc(attentionPath+"/asks/"+id+"/answer") + `" class="min-w-0" data-chat-ask-form>` +
-				`<input type="hidden" name="return" value="` + esc(back) + `">` +
-				`<div class="` + cls + `" role="group" aria-label="Its options">`)
-			for _, o := range a.Options {
-				b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-chat-ask-option>` + esc(o) + `</button>`)
-			}
-			b.WriteString(`</div></form>`)
-		} else {
-			full = `<a href="` + esc(askPagePath(a.ID)) + `" class="` + ui.AsksPrimaryButtonClass + `" data-chat-ask-open>Answer it</a>`
-		}
-	case "answered":
-		who := s.chatAskAnswerer(ctx, sc, a, uid)
-		when := ""
-		if !a.ResolvedAt.IsZero() {
-			when = ` · ` + esc(fmtTime(a.ResolvedAt))
-		}
-		from := ""
-		if a.AnsweredVia.Via == attention.ViaDevice {
-			from = " from a phone"
-		}
-		b.WriteString(`<div class="flex flex-col gap-1" data-chat-ask-answer><span class="text-xs font-semibold text-fg2" data-chat-ask-answerer>` + esc(who) + ` answered` + from + when + `</span>` +
-			`<div class="whitespace-pre-wrap break-words text-sm text-fg" data-chat-ask-answer-text>` + askTextHTML(a.Answer) + `</div></div>`)
-	case "expired":
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-ask-settled>No answer came in time, so it handed this to you.</p>`)
-	default:
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-ask-settled>This question was withdrawn.</p>`)
-	}
-	b.WriteString(`<div class="flex flex-wrap items-center gap-2">` + full + link + `</div></div>`)
-	return b.String()
+	inline, form := ui.AskCardHTML(c)
+	return `<div class="flex w-full min-w-0 flex-col" data-chat-ask="` + strconv.FormatInt(a.ID, 10) + `" data-chat-ask-state="` + state + `">` + inline + form + `</div>`
 }
 
 // chatAskAnswerer is who answered a, as the viewer reads it: You, another

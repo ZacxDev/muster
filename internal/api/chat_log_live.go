@@ -89,6 +89,8 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
 	v.RouteAnswers = s.routeAnswerCardsFor(ctx, session.AgentID, v.Messages)
 	v.OwnerCards = s.ownerCardsFor(ctx, v.Messages)
+	// Each ask the agent raised, under the call that raised it (ask_cards.go).
+	v.AskCards = s.askCardsForChat(ctx, session.AgentID, v.Messages)
 	// The chief's chat: its replies draw session cards (session_cards.go) and
 	// its newest reply is never folded (ui.AgentDetailView.UnfoldNewest).
 	a, chief, err := s.agentIsChief(ctx, session.AgentID)

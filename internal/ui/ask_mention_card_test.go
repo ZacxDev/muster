@@ -15,16 +15,16 @@ var askCardNow = time.Date(2031, 3, 4, 12, 0, 0, 0, time.UTC)
 // (internal/api askMentionCard), one per state. Every field is distinct from
 // every other, from the ids and from the unknown words, so an assertion on one
 // cannot pass by finding another.
-func askFixtureCards() map[int64]AskMentionCard {
-	return map[int64]AskMentionCard{
+func askFixtureCards() map[int64]AskCard {
+	return map[int64]AskCard{
 		7: {ID: 7, Title: "Deploy the billing fix tonight?", Source: "fern on build-box", Asked: askCardNow.Add(-5 * time.Minute), Now: askCardNow,
-			Status: AskMentionOpen, Href: "/attention/open/ask-7", Options: []string{"Deploy now", "Wait for Monday"}, AnswerPath: "/attention/asks/7/answer"},
+			Status: AskCardOpen, Href: "/attention/open/ask-7", Options: []string{"Deploy now", "Wait for Monday"}, AnswerPath: "/attention/asks/7/answer"},
 		8: {ID: 8, Title: "Which region for the replica?", Source: "release-bot", Asked: askCardNow.Add(-3 * time.Hour), Now: askCardNow,
-			Status: AskMentionAnswered, Href: "/attention/open/ask-8"},
+			Status: AskCardAnswered, Href: "/attention/open/ask-8", Answer: "east", AnsweredBy: "You"},
 		9: {ID: 9, Title: "Rotate the staging key?", Source: "ops-helper", Asked: askCardNow.Add(-50 * time.Hour), Now: askCardNow,
-			Status: AskMentionExpired, Href: "/attention/open/ask-9"},
+			Status: AskCardExpired, Href: "/attention/open/ask-9"},
 		10: {ID: 10, Title: "Post to the launch channel?", Source: "muster", Asked: askCardNow.Add(-time.Minute), Now: askCardNow,
-			Status: AskMentionOpen, Href: "/attention/open/ask-10"},
+			Status: AskCardOpen, Href: "/attention/open/ask-10"},
 	}
 }
 
@@ -35,7 +35,7 @@ type askLoads map[int64]int
 // loader's calls counted in loads (nil: not counted).
 func askFixture(loads askLoads) *MentionIndex {
 	cards := askFixtureCards()
-	return NewMentionIndex(nil, nil).WithAskCards(func(id int64) (AskMentionCard, bool) {
+	return NewMentionIndex(nil, nil).WithAskCards(func(id int64) (AskCard, bool) {
 		if loads != nil {
 			loads[id]++
 		}
@@ -59,12 +59,13 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 	for _, want := range []string{
 		`data-ask-card="answered"`,
 		`data-ask-card-id="8"`,
-		`<span data-ask-card-title="" class="min-w-0 break-words font-medium">Which region for the replica?</span>`,
+		`>Which region for the replica?</a>`,
 		`<span data-ask-card-source="">release-bot</span>`,
 		`>3 h ago</time>`,
 		`<span data-ask-card-state="">answered</span>`,
 		`href="/attention/open/ask-8"`,
 		`aria-label="Open the ask Which region for the replica?, from release-bot, answered"`,
+		`<span data-ask-card-answer-text="" class="whitespace-pre-wrap break-words text-fg">east</span>`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the card lacks %s:\n%s", want, html)
@@ -83,14 +84,19 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 }
 
 // TestEachStateIsSaidInWords: open, answered, expired and cancelled each say
-// their own word on the card and its dot, and a state the card does not know
-// is drawn as open, never as nothing.
+// their own words on the card (pinned literally here) and carry their own
+// dot, and a state the card does not know is drawn as open, never as nothing.
 func TestEachStateIsSaidInWords(t *testing.T) {
-	for _, st := range []string{AskMentionOpen, AskMentionAnswered, AskMentionExpired, AskMentionCancelled} {
-		html, _ := askMentionHTML(AskMentionCard{ID: 3, Title: "Q", Status: st, Href: "/attention/open/ask-3", Asked: askCardNow, Now: askCardNow}, "f")
-		if !strings.Contains(html, `data-ask-card="`+st+`"`) || !strings.Contains(html, `<span data-ask-card-state="">`+st+`</span>`) ||
-			!strings.Contains(html, `data-ask-card-dot="`+st+`"`) || !strings.Contains(html, " "+askMentionDotClass[st]+`"`) {
-			t.Errorf("%s: not said in words:\n%s", st, html)
+	words := map[string]string{AskCardOpen: "open", AskCardAnswered: "answered", AskCardExpired: "expired", AskCardCancelled: "cancelled", "bogus": "open"}
+	for st, w := range words {
+		html, _ := AskCardHTML(AskCard{ID: 3, Title: "Q", Status: st, Href: "/attention/open/ask-3", Asked: askCardNow, Now: askCardNow})
+		drawn := st
+		if st == "bogus" {
+			drawn = AskCardOpen
+		}
+		if !strings.Contains(html, `data-ask-card="`+drawn+`"`) || !strings.Contains(html, `<span data-ask-card-state="">`+w+`</span>`) ||
+			!strings.Contains(html, `data-ask-card-dot="`+drawn+`"`) || !strings.Contains(html, " "+askCardDotClass[drawn]+`"`) {
+			t.Errorf("%s: not said in words %q:\n%s", st, w, html)
 		}
 	}
 }
@@ -181,7 +187,7 @@ func TestAskMarkersFollowTheSessionMarkersRules(t *testing.T) {
 // the server leaves them unset) draws NO control at all: it only opens.
 func TestOnlyAPlainOpenAskDrawsItsOptions(t *testing.T) {
 	html := markdownHTMLWith("Pick one: [[ask:7]]", askFixture(nil))
-	forms := regexp.MustCompile(`<form id="(amc-[0-9]+)" method="post" action="/attention/asks/7/answer" hidden hx-boost="false" data-ask-card-form="7"></form>`).FindAllStringSubmatch(html, -1)
+	forms := regexp.MustCompile(`<form id="(akf-7)" method="post" action="/attention/asks/7/answer" hidden hx-boost="false" data-ask-card-form="7"></form>`).FindAllStringSubmatch(html, -1)
 	if len(forms) != 1 {
 		t.Fatalf("want ONE form posting to the answer route:\n%s", html)
 	}
@@ -192,7 +198,7 @@ func TestOnlyAPlainOpenAskDrawsItsOptions(t *testing.T) {
 			t.Errorf("no button %q for the card's form:\n%s", o, html)
 		}
 	}
-	if !strings.Contains(html, `data-ask-card-form-ref="`+id+`"`) || !strings.Contains(AsksOptionClass, askMentionMinH) {
+	if !strings.Contains(html, `data-ask-card-form-ref="`+id+`"`) || !strings.Contains(AsksOptionClass, "min-h-[44px]") {
 		t.Errorf("the card does not name its form, or its options are not 44px:\n%s", html)
 	}
 	p := regexp.MustCompile(`(?s)<p class="my-1">.*?</p>`).FindString(html)
@@ -200,10 +206,11 @@ func TestOnlyAPlainOpenAskDrawsItsOptions(t *testing.T) {
 		t.Errorf("the form is inside the paragraph:\n%s", html)
 	}
 
-	// No controls: an open step-up card, and every closed state.
+	// No controls: an open card the server left unanswerable, and every
+	// closed state.
 	for _, id := range []string{"10", "8", "9"} {
 		html := markdownHTMLWith("[[ask:"+id+"]]", askFixture(nil))
-		if strings.Contains(html, "<button") || strings.Contains(html, "<form") || strings.Contains(html, "data-ask-card-options") {
+		if strings.Contains(html, "<button") || strings.Contains(html, "<form") || strings.Contains(html, "data-ask-card-options") || strings.Contains(html, "<textarea") {
 			t.Errorf("ask %s draws an answer control:\n%s", id, html)
 		}
 		if askCardCount(html) != 1 {
@@ -212,14 +219,15 @@ func TestOnlyAPlainOpenAskDrawsItsOptions(t *testing.T) {
 	}
 	// Options on a card that is not open (a stale read) still draw nothing.
 	c := askFixtureCards()[7]
-	c.Status = AskMentionAnswered
-	if html, form := askMentionHTML(c, "f"); form != "" || strings.Contains(html, "<button") {
+	c.Status = AskCardAnswered
+	if html, form := AskCardHTML(c); form != "" || strings.Contains(html, "<button") {
 		t.Errorf("an answered card with options draws controls:\n%s%s", html, form)
 	}
 }
 
 // TestManyCardsHaveTheirOwnForms: no card, one card, many — each answerable
-// card its own form id, so a press answers the ask its button belongs to.
+// ASK its own form id, so a press answers the ask its button belongs to; an
+// ask named twice draws two cards and ONE form both name.
 func TestManyCardsHaveTheirOwnForms(t *testing.T) {
 	if html := markdownHTMLWith("Nothing waits on you.", askFixture(nil)); askCardCount(html) != 0 || strings.Contains(html, "<form") {
 		t.Errorf("a reply naming no ask draws a card:\n%s", html)
@@ -228,14 +236,13 @@ func TestManyCardsHaveTheirOwnForms(t *testing.T) {
 	if n := askCardCount(html); n != 5 {
 		t.Fatalf("%d cards, want 5:\n%s", n, html)
 	}
-	ids := regexp.MustCompile(`<form id="(amc-[0-9]+)"`).FindAllStringSubmatch(html, -1)
-	if len(ids) != 2 || ids[0][1] == ids[1][1] {
-		t.Fatalf("want two forms with distinct ids (ask 7 twice): %v\n%s", ids, html)
+	ids := regexp.MustCompile(`<form id="(akf-[0-9]+)"`).FindAllStringSubmatch(html, -1)
+	if len(ids) != 1 || ids[0][1] != "akf-7" {
+		t.Fatalf("want one form for ask 7 (named twice): %v\n%s", ids, html)
 	}
-	for _, m := range ids {
-		if n := strings.Count(html, `form="`+m[1]+`"`); n != 2 {
-			t.Errorf("form %s has %d buttons, want 2", m[1], n)
-		}
+	// Two cards, each with two options, a text box and Send.
+	if n := strings.Count(html, `form="akf-7"`); n != 8 {
+		t.Errorf("form akf-7 has %d controls, want 8", n)
 	}
 }
 
@@ -244,19 +251,19 @@ func TestManyCardsHaveTheirOwnForms(t *testing.T) {
 // its container's width — never truncated into one line nor overflowing.
 func TestALongTitleWraps(t *testing.T) {
 	long := strings.Repeat("supercalifragilistic", 12)
-	c := AskMentionCard{ID: 5, Title: long, Source: long + "-source", Status: AskMentionOpen, Href: "/attention/open/ask-5",
+	c := AskCard{ID: 5, Title: long, Source: long + "-source", Status: AskCardOpen, Href: "/attention/open/ask-5",
 		Options: []string{long + "-option"}, AnswerPath: "/attention/asks/5/answer"}
-	html, _ := askMentionHTML(c, "f")
+	html, _ := AskCardHTML(c)
 	for _, want := range []string{
-		`class="` + chatCardShellClass + ` flex-wrap"`,
-		`<span data-ask-card-title="" class="min-w-0 break-words font-medium">` + long + `</span>`,
+		`class="flex w-full min-w-0 flex-col gap-2 rounded-xl`,
+		`class="inline-flex min-h-[44px] min-w-0 items-center break-words font-medium text-fg underline-offset-2 hover:underline">` + long + `</a>`,
 		`data-ask-card-meta="" class="min-w-0 break-words text-xs text-muted"`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the card lacks %s:\n%s", want, html)
 		}
 	}
-	if !strings.Contains(chatCardShellClass, "max-w-full") || strings.Contains(html, "truncate") || strings.Contains(html, "whitespace-nowrap") {
+	if strings.Contains(html, "truncate") || strings.Contains(html, "whitespace-nowrap") {
 		t.Errorf("the card can overflow or truncates:\n%s", html)
 	}
 }
@@ -271,15 +278,22 @@ func TestTheCardIsDrawnInThemeTokens(t *testing.T) {
 	// not on this list.
 	tokens := map[string]bool{"bg-bg/60": true, "ring-line": true, "text-fg": true, "hover:bg-s2": true, "text-muted": true,
 		"bg-s2": true, "hover:bg-s3": true, "ring-edge": true, "focus-visible:ring-focus": true,
-		"bg-st-warning-fg": true, "bg-accent": true, "bg-idle-5": true}
+		"bg-st-warning-fg": true, "bg-accent": true, "bg-idle-5": true, "text-fg2": true, "bg-bg": true, "placeholder:text-muted": true,
+		"focus:ring-focus": true, "text-on-accent": true, "hover:bg-accent/90": true, "hover:text-fg": true, "text-st-error-fg": true,
+		"text-accent": true, "border-edge": true, "focus-visible:ring-offset-bg": true}
 	var html, form string
-	for _, st := range []string{AskMentionOpen, AskMentionAnswered, AskMentionExpired, AskMentionCancelled} {
+	for _, st := range []string{AskCardOpen, AskCardAnswered, AskCardExpired, AskCardCancelled} {
 		c.Status = st
-		h, f := askMentionHTML(c, "f")
+		h, f := AskCardHTML(c)
 		html, form = html+h, form+f
 	}
-	colour := regexp.MustCompile(`^(hover:|focus-visible:)?(bg|text|ring|border|from|to|fill|stroke)-`)
-	sizes := regexp.MustCompile(`^text-(xs|sm|base|lg|center|left)$|^(focus-visible:)?ring-(1|2|inset)$`)
+	for _, v := range []AskCard{{ID: 1, Status: AskCardOpen, Href: "/x", StepUpHref: "/y"}, {ID: 2, Status: AskCardOpen, Href: "/x"},
+		{ID: 3, Status: AskCardOpen, AnswerPath: "/a", Options: []string{"a"}, Multi: true}} {
+		h, f := AskCardHTML(v)
+		html, form = html+h, form+f
+	}
+	colour := regexp.MustCompile(`^(hover:|focus-visible:|focus:|placeholder:)?(bg|text|ring|border|from|to|fill|stroke)-`)
+	sizes := regexp.MustCompile(`^text-(xs|sm|base|lg|center|left)$|^(focus-visible:|focus:)?ring-(1|2|inset|offset-2)$`)
 	for _, m := range regexp.MustCompile(`class="([^"]*)"`).FindAllStringSubmatch(html+form, -1) {
 		for _, cls := range strings.Fields(m[1]) {
 			if colour.MatchString(cls) && !sizes.MatchString(cls) && !tokens[cls] {

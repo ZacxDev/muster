@@ -84,9 +84,11 @@ const askOwnerNext = "Asked: the question is on your owner's screen as a card wi
 // through (attention.Answer stamps it), and an answer given there is delivered
 // to the chief as a turn, in the session it asked in (attention_delivery.go).
 // The chat draws the same row (chiefToolCard, by the result's ask_id). A tap in
-// the chat stays what it was in #496 — the owner's next typed message — and
-// that message settles the card in session (askerAddressed: the oldest open
-// card only), so every surface reads one state.
+// the chat is sent as the owner's next message, as in #496, and that message
+// names its card (ui.OwnerCardField) and settles THAT card in session,
+// whichever of the chief's open cards it is (askerAddressedCard →
+// chiefCardAnswered; never a line the owner merely typed — "Chief: never
+// close"), so every surface reads one state.
 //
 // 🔴 A REFUSED RAISE STILL ASKS (the attention store's cap, MaxOpenPerOwner, or
 // a database error): the result then names no ask_id and the chat draws the
