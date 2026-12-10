@@ -1644,21 +1644,34 @@ Code only, and the boot log says why.
 **Choosing a model.** New session, **Continue in a new session** (the open side
 chat's ⋯) and the sessions list's **+** menu each have an **OpenRouter** row with a search field. Type part of a
 model's name or id; the matches (name, id, list price per million tokens,
-context) come from OpenRouter's catalogue, ranked fuzzily. Tap one, then
-**Start** (or **Continue**). Typing an exact catalogue id works without the
-search. The model is stored as `openrouter/<id>` and checked against the
-catalogue as the [spend door](#openrouter-sessions-budget) describes. The sessions row
-shows the model's name.
+context) come from OpenRouter's catalogue, ranked fuzzily: an abbreviation of
+the id (`dsflash` finds `deepseek/deepseek-v4.1-flash`), or several words in any
+order and with any separator (`gpt 6 luna`), and within a match's rank the
+shortest id first, so a model comes before its dated, `-pro` and `:batch`
+variants. Tap one, then **Start** (or **Continue**). Typing an exact catalogue
+id works without the search. The model is stored as `openrouter/<id>` and
+checked against the catalogue as the [spend door](#openrouter-sessions-budget)
+describes. The sessions row shows the model's name.
 
-**Recent models.** Before you type, the field lists the models your chief's
-sessions were opened on under **Recent**: when you tap into it, when you empty
-it, and when the **+** menu opens. The most recently used comes first, by the
-last message in any of its sessions (archived chats included); each model is
-listed once, at most six. A model that is no longer in OpenRouter's catalogue
-is left out, because the session routes would refuse it. With no OpenRouter
-session yet, the field shows nothing until you type, as before. The list is
-your own chief's: the route answers only the owner the spend door serves, the
-same as the search.
+**With a phone's keyboard open.** In the **+** menu, **Start** sits beside the
+field. When you type into the field and the menu cannot fit on screen (an
+on-screen keyboard leaves too little room), the menu covers the visible screen
+from its top and shows only the search: the field, **Start** and the matches.
+The other entries return when the menu closes or you move to another control.
+The menu is sized to the part of the screen you can see, so a keyboard that
+overlays the page (iOS) does not hide it.
+
+**Recent and suggested models.** Before you type, the field lists the models
+your chief's sessions were opened on under **Recent**, and the models of
+`MUSTER_CHIEF_DISPATCH_MODELS` under **Suggested**: when you tap into it, when
+you empty it, and when the **+** menu opens. Recent comes first, most recently
+used first, by the last message in any of its sessions (archived chats
+included); each model is listed once, at most six. A suggested model that is
+already listed under Recent is not listed again. A model that is no longer in
+OpenRouter's catalogue is left out of both lists, because the session routes
+would refuse it. With neither, the field shows nothing until you type. The
+recent list is your own chief's: the route answers only the owner the spend
+door serves, the same as the search.
 
 **What runs the session.** `ccd` starts an `opencode serve` of its own for the
 session, on loopback, and drives it over opencode's HTTP API:

@@ -25,8 +25,9 @@ import (
 // 🔴 BEFORE ANYTHING IS TYPED, THE RECENT MODELS (an operator ask): the field
 // asks with its empty value when it is focused, when it is emptied, and when
 // the "+" menu it sits in opens, and the server answers the models the chief's
-// sessions were opened on, most recently used first, under "Recent"
-// (OpenRouterRecentModels) — or nothing, when there are none.
+// sessions were opened on, most recently used first, under "Recent", AND the
+// configured suggestions under "Suggested" (OpenRouterModelShortlist) — or
+// nothing, when there are neither.
 
 // OpenRouterModelsOptionsPath is the search's HTML answer (internal/api
 // handleChiefSessionModelOptions): the same ranking as GET
@@ -53,34 +54,44 @@ func openRouterModelField(id string) g.Node { return openRouterModelFieldWith(id
 
 // openRouterModelFieldWith is openRouterModelField with value already in the
 // field: the "Continue on OpenRouter" card's default (chief_limit.go), which
-// the owner may keep or search over.
-func openRouterModelFieldWith(id, value string) g.Node {
+// the owner may keep or search over. beside, when given, sits on the field's
+// own row, ABOVE the matches: the "+" menu's Start, which a list of matches
+// under the field would otherwise push out of reach.
+func openRouterModelFieldWith(id, value string, beside ...g.Node) g.Node {
 	results := "openrouter-models-" + id
+	cls := "min-h-[40px] min-w-0 rounded-lg border-0 bg-bg px-2 text-sm text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-60"
+	if len(beside) > 0 {
+		cls += " flex-1"
+	}
+	var field g.Node = Input(
+		Type("text"),
+		Name("model"),
+		g.If(value != "", Value(value)),
+		g.Attr(openRouterSearchAttr, ""),
+		// Its search fills the "+" menu it may sit in: the menu stays open.
+		g.Attr(MenuKeepOpenAttr, ""),
+		g.Attr("required", ""),
+		g.Attr("autocomplete", "off"),
+		g.Attr("spellcheck", "false"),
+		g.Attr("placeholder", "Search OpenRouter models"),
+		g.Attr("aria-label", "OpenRouter model"),
+		hx("hx-get", OpenRouterModelsOptionsPath),
+		// focus and the menu OPENING ask with the field as it is: empty, the
+		// recent models; a value, its matches again. The popover's toggle
+		// fires on close too, so the filter keeps it to the opening
+		// (ToggleEvent.newState): a menu shutting asks nothing.
+		hx("hx-trigger", "focus, input changed delay:250ms, toggle[newState=='open'] from:closest [popover]"),
+		hx("hx-target", "#"+results),
+		hx("hx-swap", "innerHTML"),
+		hx("hx-sync", "this:replace"),
+		Class(cls),
+	)
+	if len(beside) > 0 {
+		field = Div(Class("flex items-center gap-1.5"), field, g.Group(beside))
+	}
 	return Div(
 		Class("flex min-w-0 flex-1 flex-col gap-1"),
-		Input(
-			Type("text"),
-			Name("model"),
-			g.If(value != "", Value(value)),
-			g.Attr(openRouterSearchAttr, ""),
-			// Its search fills the "+" menu it may sit in: the menu stays open.
-			g.Attr(MenuKeepOpenAttr, ""),
-			g.Attr("required", ""),
-			g.Attr("autocomplete", "off"),
-			g.Attr("spellcheck", "false"),
-			g.Attr("placeholder", "Search OpenRouter models"),
-			g.Attr("aria-label", "OpenRouter model"),
-			hx("hx-get", OpenRouterModelsOptionsPath),
-			// focus and the menu OPENING ask with the field as it is: empty, the
-			// recent models; a value, its matches again. The popover's toggle
-			// fires on close too, so the filter keeps it to the opening
-			// (ToggleEvent.newState): a menu shutting asks nothing.
-			hx("hx-trigger", "focus, input changed delay:250ms, toggle[newState=='open'] from:closest [popover]"),
-			hx("hx-target", "#"+results),
-			hx("hx-swap", "innerHTML"),
-			hx("hx-sync", "this:replace"),
-			Class("min-h-[40px] min-w-0 rounded-lg border-0 bg-bg px-2 text-sm text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-60"),
-		),
+		field,
 		Div(ID(results), g.Attr(openRouterResultsAttr, ""), g.Attr("role", "listbox"), Class("flex max-h-56 flex-col gap-0.5 overflow-y-auto")),
 		openRouterPickScript(),
 	)
@@ -108,22 +119,36 @@ func OpenRouterModelOptions(hits []OpenRouterModelHit, q string) g.Node {
 	return openRouterModelButtons(hits)
 }
 
-// OpenRouterRecentModelsLabel is the recent list's heading.
-const OpenRouterRecentModelsLabel = "Recent"
+// The empty field's two headings.
+const (
+	OpenRouterRecentModelsLabel    = "Recent"
+	OpenRouterSuggestedModelsLabel = "Suggested"
+)
 
-// OpenRouterRecentModels is the empty field's answer: hits — the chief's
+// OpenRouterModelShortlist is the empty field's answer: recent — the chief's
 // recent models, most recently used first — under OpenRouterRecentModelsLabel,
-// the same buttons a search draws; nothing when there are none.
-func OpenRouterRecentModels(hits []OpenRouterModelHit) g.Node {
+// then suggested (the configured suggestions not already recent) under
+// OpenRouterSuggestedModelsLabel, each the same buttons a search draws; a list
+// with no model is not drawn, and neither is nothing.
+func OpenRouterModelShortlist(recent, suggested []OpenRouterModelHit) g.Node {
+	return g.Group{
+		openRouterModelGroup(recent, OpenRouterRecentModelsLabel, "Recent models", "data-openrouter-model-recent"),
+		openRouterModelGroup(suggested, OpenRouterSuggestedModelsLabel, "Suggested models", "data-openrouter-model-suggested"),
+	}
+}
+
+// openRouterModelGroup is hits under heading, named name and marked attr;
+// nothing when there are none.
+func openRouterModelGroup(hits []OpenRouterModelHit, heading, name, attr string) g.Node {
 	if len(hits) == 0 {
 		return g.Group{}
 	}
 	return Div(
 		g.Attr("role", "group"),
-		g.Attr("aria-label", "Recent models"),
-		g.Attr("data-openrouter-model-recent", ""),
+		g.Attr("aria-label", name),
+		g.Attr(attr, ""),
 		Class("flex flex-col gap-0.5"),
-		Span(g.Attr("aria-hidden", "true"), Class("px-2 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted"), g.Text(OpenRouterRecentModelsLabel)),
+		Span(g.Attr("aria-hidden", "true"), Class("px-2 pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted"), g.Text(heading)),
 		openRouterModelButtons(hits),
 	)
 }
@@ -187,26 +212,94 @@ func perMillion(perToken string) string {
 	return "$" + strconv.FormatFloat(m, 'f', 2, 64)
 }
 
-// openRouterPickScript binds, once per document, a tap on a match: its id
-// goes in its form's model field, the matches are cleared, and the form's
-// submit button takes the focus.
+// openRouterPickScript binds, once per document:
+//
+//   - A TAP ON A MATCH: its id goes in its form's model field, the matches are
+//     cleared, and the form's submit button takes the focus.
+//
+//   - 🔴 A SEARCH TYPED INTO IN A FLOATING MENU THAT CANNOT HOLD IT FILLS THE
+//     SCREEN WITH IT (an operator report: the "+" menu "has a lot of overlap
+//     when the keyboard is open and makes the UI unusable when I'm typing in a
+//     different model"). With a phone's keyboard open, the menu got the space
+//     between its "+" and the keyboard: the field sat on that space's bottom
+//     edge, and the matches — Recent and Suggested included — were drawn below
+//     the screen, so a search looked like it found nothing. Now, while the
+//     focus is in the field's form and the open menu is SCROLLING (it could not
+//     be placed whole), the menu is marked MenuFillAttr — placed over the
+//     whole visible height (floatingMenuScript) — and its other entries are
+//     hidden, so the field, Start beside it and the matches are what is on
+//     screen. It is checked on focus, on every viewport change (a keyboard
+//     opening resizes it) and on every answer; it ends when the focus moves
+//     to a control outside the menu or the menu closes, and the entries come
+//     back.
 func openRouterPickScript() g.Node {
 	return Script(g.Raw(`
 (function () {
   if (window.__musterOpenRouterPick) return;
   window.__musterOpenRouterPick = true;
+  var FIELD = '[` + openRouterSearchAttr + `]', FILL = '` + MenuFillAttr + `', HID = 'data-menu-fill-hid';
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button[` + OpenRouterPickAttr + `]');
     if (!b) return;
     var form = b.closest('form');
     if (!form) return;
-    var f = form.querySelector('[` + openRouterSearchAttr + `]');
+    var f = form.querySelector(FIELD);
     if (f) f.value = b.getAttribute('` + OpenRouterPickAttr + `');
     var r = b.closest('[` + openRouterResultsAttr + `]');
     if (r) r.innerHTML = '';
     var s = form.querySelector('button[type="submit"]');
     if (s) s.focus();
   });
+  function menuOf(el) { return el && el.closest && el.closest('[data-floating-menu]'); }
+  function placeMenu(m) { if (window.__musterPlaceMenu) window.__musterPlaceMenu(m); }
+  // searching is the model form the focus is in, inside an open floating
+  // menu, or null.
+  function searching() {
+    var a = document.activeElement, form = a && a.closest && a.closest('form');
+    if (!form || !form.querySelector(FIELD) || !menuOf(form)) return null;
+    try { if (!menuOf(form).matches(':popover-open')) return null; } catch (e) { return null; }
+    return form;
+  }
+  function fill(m, form) {
+    m.setAttribute(FILL, '');
+    for (var c = m.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.contains(form)) continue;
+      c.setAttribute(HID, c.style.display);
+      c.style.display = 'none';
+    }
+    placeMenu(m);
+  }
+  function unfill(m) {
+    if (!m.hasAttribute(FILL)) return;
+    m.removeAttribute(FILL);
+    var hs = m.querySelectorAll('[' + HID + ']');
+    for (var i = 0; i < hs.length; i++) { hs[i].style.display = hs[i].getAttribute(HID); hs[i].removeAttribute(HID); }
+    placeMenu(m);
+  }
+  function check() {
+    var form = searching();
+    if (!form) return;
+    var m = menuOf(form);
+    if (!m.hasAttribute(FILL) && m.scrollHeight > m.clientHeight + 1) fill(m, form);
+  }
+  // A frame later: after the menu's own placement for the same change.
+  function soon() { requestAnimationFrame(check); }
+  document.addEventListener('focusin', soon);
+  document.addEventListener('htmx:afterSettle', soon);
+  window.addEventListener('resize', soon);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', soon);
+  // Only a focus that moves to ANOTHER control outside the menu ends it: a tap
+  // on a match blurs the field with no new focus on a phone (a button takes
+  // none in Safari), and ending it then would move the match from under the
+  // finger before its click.
+  document.addEventListener('focusout', function (e) {
+    var m = menuOf(e.target), to = e.relatedTarget;
+    if (m && to && !m.contains(to)) unfill(m);
+  });
+  document.addEventListener('toggle', function (e) {
+    var m = e.target;
+    if (m && m.matches && m.matches('[data-floating-menu]') && e.newState === 'closed') unfill(m);
+  }, true);
 })();
 `))
 }

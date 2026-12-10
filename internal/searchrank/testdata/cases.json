@@ -168,6 +168,42 @@
    "q": "bc",
    "tier": 2,
    "why": "a letter outside the BMP that NFKD leaves alone is still one letter (two UTF-16 units in the browser)"
+  },
+  {
+   "label": "openai/gpt-6-luna",
+   "q": "gpt 6 luna",
+   "tier": 3,
+   "why": "each word of a several-word query is in the label, though the space is not"
+  },
+  {
+   "label": "DeepSeek: DeepSeek V4.1 Flash",
+   "q": "flash deepseek",
+   "tier": 3,
+   "why": "the words in any order"
+  },
+  {
+   "label": "deepseek/deepseek-v4.1-flash",
+   "q": "deepseek 4.1 flash",
+   "tier": 3,
+   "why": "a word inside another (4.1 in v4.1)"
+  },
+  {
+   "label": "deepseek/deepseek-v4.1-flash",
+   "q": "dsflash",
+   "tier": 3,
+   "why": "an abbreviation of a model id"
+  },
+  {
+   "label": "openai/gpt-6-luna",
+   "q": "gpt 7 luna",
+   "tier": -1,
+   "why": "one word of several is in no place in the label"
+  },
+  {
+   "label": "docs sweeper",
+   "q": "docs swe",
+   "tier": 0,
+   "why": "a several-word query that is the label's start is still a prefix"
   }
  ]
 }

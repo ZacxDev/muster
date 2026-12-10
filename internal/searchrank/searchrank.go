@@ -5,6 +5,7 @@
 //	1  a WORD in the label starts with it          "4o"  → "gpt-4o"
 //	2  the query is anywhere else in the label     "pt"  → "gpt-4o"
 //	3  its letters appear in the label, in order   "g4o" → "gpt-4o"
+//	   or each of its words is in the label        "gpt 6 luna" → "openai/gpt-6-luna"
 //	-1 no match
 //
 // Both sides are compared after Fold, and a word starts at the label's start or
@@ -112,5 +113,24 @@ func Tier(label, query string) int {
 	if k == len(q) {
 		return 3
 	}
-	return -1
+	return wordsTier(l, q)
+}
+
+// wordsTier is tier 3's second way in: a query of SEVERAL words (split on
+// white space) matches when EACH word matches the label on its own, at any
+// tier, in any order — "gpt 6 luna" finds "openai/gpt-6-luna", whose letters
+// hold no space for the whole query to match in order. -1 otherwise, and for
+// a one-word query (the letters-in-order test above already answered it).
+func wordsTier(l, q []rune) int {
+	words := strings.Fields(string(q))
+	if len(words) < 2 {
+		return -1
+	}
+	label := string(l)
+	for _, w := range words {
+		if Tier(label, w) < 0 {
+			return -1
+		}
+	}
+	return 3
 }

@@ -67,9 +67,14 @@ const (
 	// offering the choices below in the owner's words. An operator was asked
 	// "gateway or claude code?" in free text, which named neither choice in words
 	// they use.
+	//
+	// 🔴 AND IT NAMES NO MODEL OF ITS OWN TO OFFER: the OpenRouter models are the
+	// choices' (gatewayModelChoices). It said "offer two or three sensible
+	// ones", and the chief offered models its training remembered, long retired.
 	agentDispatchNoTarget = "target is required and has no default, and your owner named no model: ask them with ask_owner " +
-		"which to use — Claude, or an OpenRouter model (offer two or three sensible ones) — using the labels in choices below, " +
-		"then call again with the target and model their answer names. Never choose one they did not name."
+		"which to use — Claude, or an OpenRouter model (offer the models in choices; never add one of your own) — using the " +
+		"labels in choices below, then call again with the target and model their answer names; they may name any other " +
+		"model. Never choose one they did not name."
 	// agentDispatchMirroredSoon refuses a MIRRORED target: an agent in one of the
 	// owner's own tmux sessions. It is not offered yet (it is the next change on
 	// this tool), and a mirrored request must never quietly start a cluster agent.
@@ -243,8 +248,30 @@ type dispatchTargets struct {
 // dispatchChoice is one target as ask_owner offers it.
 type dispatchChoice struct {
 	Target string `json:"target"`
-	Label  string `json:"label"`
-	When   string `json:"when"`
+	// Model is the model the call passes for this choice: a suggested
+	// OpenRouter model on the gateway target (gatewayModelChoices); "" for a
+	// choice that takes none, or whose model the owner names.
+	Model string `json:"model,omitempty"`
+	Label string `json:"label"`
+	When  string `json:"when"`
+}
+
+// gatewayModelChoices is one gateway choice per suggested model
+// (MUSTER_CHIEF_DISPATCH_MODELS, dispatchModels), in its order, each naming the
+// model the call passes.
+//
+// 🔴 THE MODELS THE CHIEF OFFERS ARE DATA, NOT ITS OWN PICK (an operator
+// report: "when Chief is dispatching an agent to handle a task, it's suggesting
+// old models"). The no-target refusal told it to "offer two or three sensible
+// ones", and it offered what its training remembered. It now offers these, and
+// the owner may still name any other.
+func (s *Server) gatewayModelChoices() []dispatchChoice {
+	var out []dispatchChoice
+	for _, id := range s.dispatchModels() {
+		out = append(out, dispatchChoice{Target: "pod/gateway", Model: id, Label: id + " (OpenRouter)",
+			When: "your owner chose " + id + "; pass it as model"})
+	}
+	return out
 }
 
 // dispatchTargetLabel is a pod target in the owner's words: what the refusal's
@@ -287,6 +314,9 @@ func (s *Server) dispatchTargetsNow(ctx context.Context) dispatchTargets {
 		if t := plugins.PodTarget(kind); podTargetRE.MatchString(t) {
 			out.Pods = append(out.Pods, t)
 			out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: dispatchTargetLabel(t), When: dispatchTargetWhen(t)})
+			if kind == agents.KindGateway {
+				out.Choices = append(out.Choices, s.gatewayModelChoices()...)
+			}
 		}
 	}
 	// The owner's hosts that can spawn NOW (hostSpawnable): the same predicate

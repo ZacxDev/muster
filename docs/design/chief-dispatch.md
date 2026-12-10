@@ -1320,13 +1320,19 @@ view or the phone completes a hold from a turn the owner did not type.
 comma-separated list of OpenRouter model ids, read at server start, each
 checked against `model`'s shape ([2.2](#22-parameters)); a malformed entry
 stops the server with its name, as other `MUSTER_*` settings do. It is **editable
-configuration**, not a recommendation baked into code. Its default is four
-coding models, each confirmed present in OpenRouter's public model list
-(`GET https://openrouter.ai/api/v1/models`) when this was written:
+configuration**, not a recommendation baked into code. Its default was four
+coding models when this was written (`qwen/qwen3-coder`,
+`moonshotai/kimi-k2-0905`, `z-ai/glm-4.6`, `deepseek/deepseek-v3.2`); it is now
+the two the owner chose, each confirmed present in OpenRouter's public model
+list (`GET https://openrouter.ai/api/v1/models`) when it was set:
 
 ```text
-qwen/qwen3-coder,moonshotai/kimi-k2-0905,z-ai/glm-4.6,deepseek/deepseek-v3.2
+deepseek/deepseek-v4.1-flash,openai/gpt-6-luna
 ```
+
+The same list is offered for a cluster dispatch (one `pod/gateway` choice per
+model in the no-target refusal's `choices`, each naming its `model`) and under
+**Suggested** in the chief's OpenRouter model fields.
 
 - An empty value offers no listed models, only Claude and the typed id.
 - The list says nothing about whether a **host's** opencode can run a model:

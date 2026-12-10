@@ -17,7 +17,8 @@ package ui
 // can sit inside any IIFE.
 const rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the label starts with
   // the query, 1 a word in it does, 2 it is anywhere in it, 3 its letters are
-  // in it in order, -1 no match — the browser's copy of internal/searchrank.
+  // in it in order (or each of its words is), -1 no match — the browser's copy
+  // of internal/searchrank.
   // ONE table holds both copies to the same answers: internal/searchrank/
   // testdata/cases.json, read by the Go test and run through this function by
   // e2e/tests/pickers.spec.ts. Tier 3 is the letters-in-order match these
@@ -54,6 +55,14 @@ const rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the l
     if (found) return 2;
     var k = 0;
     for (var m = 0; m < l.length; m++) if (k < q.length && l[m] === q[k]) k++;
-    return k === q.length ? 3 : -1;
+    if (k === q.length) return 3;
+    // Several words (split on white space, U+0085 included as Go's
+    // strings.Fields does): tier 3 when EACH matches the label on its own, in
+    // any order (searchrank wordsTier).
+    var words = q.join('').split(/[\s\u0085]+/).filter(function (w) { return w; });
+    if (words.length < 2) return -1;
+    var lab = l.join('');
+    for (var w = 0; w < words.length; w++) if (window.musterRank(lab, words[w]) < 0) return -1;
+    return 3;
   };
 `

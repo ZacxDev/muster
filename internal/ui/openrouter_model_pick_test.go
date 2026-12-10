@@ -136,14 +136,14 @@ func TestTheEmptyFieldAsksForTheRecentModels(t *testing.T) {
 		}
 	}
 	hits := []OpenRouterModelHit{{ID: "openrouter/vendor-n/model-n6", Name: "Vendor N: Six", ContextLength: 48000, PromptUSD: "0.0000004", CompletionUSD: "0.0000009"}}
-	recent := renderString(t, OpenRouterRecentModels(hits))
+	recent := renderString(t, OpenRouterModelShortlist(hits, nil))
 	if !strings.Contains(recent, `role="group" aria-label="Recent models"`) || !strings.Contains(recent, `>Recent</span>`) {
 		t.Errorf("the recent list has no heading of its own:\n%s", recent)
 	}
 	if !strings.Contains(recent, renderString(t, OpenRouterModelOptions(hits, "six"))) {
 		t.Errorf("a recent model is not drawn as a search hit is:\n%s", recent)
 	}
-	if got := renderString(t, OpenRouterRecentModels(nil)); got != "" {
+	if got := renderString(t, OpenRouterModelShortlist(nil, nil)); got != "" {
 		t.Errorf("no recent model drew %q", got)
 	}
 }

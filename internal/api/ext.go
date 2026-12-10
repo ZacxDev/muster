@@ -190,6 +190,13 @@ type Extensions struct {
 	// and anything else is refused — never as "everything goes".
 	ModelCatalog ModelCatalog
 
+	// SuggestedModels is MUSTER_CHIEF_DISPATCH_MODELS as parsed at boot, set
+	// whether or not task routing is on: the OpenRouter models the chief's model
+	// fields list under "Suggested" before anything is typed
+	// (chiefModelShortlist). The dispatch card reads the same list from
+	// TaskRouting.DispatchModels. nil: no suggestion.
+	SuggestedModels []string
+
 	// Outcomes writes a started agent's outcome (internal/agentoutcome,
 	// migration 0088): agent_outcome.go and the watchdog. nil (no database):
 	// nothing is tracked, a failed turn changes no status, and the watchdog

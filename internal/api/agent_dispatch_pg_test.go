@@ -990,8 +990,15 @@ func TestTheOwnersTaskStartsAreUnchangedByAgentDispatch(t *testing.T) {
 // "Claude Code (your Claude account)" and "Gateway (OpenRouter model: <model>)",
 // never only the raw pod/ names. Nothing is reserved and no agent starts —
 // there is no default target to fall back on.
+//
+// 🔴 AND THE OPENROUTER MODELS IT OFFERS ARE THE CONFIGURED ONES
+// (MUSTER_CHIEF_DISPATCH_MODELS), one gateway choice each, naming the model the
+// call passes, in the configured order — never "two or three sensible ones" of
+// the chief's own (an operator report: it suggested "old models"). RED at main:
+// the sentence asked for the chief's own and the choices held no model.
 func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 	f := newTaskRouteFixture(t, true, true, func(ext *Extensions) { ext.Kinds = stubKinds{pick: "pool-acct-a"} })
+	f.srv.ext.TaskRouting.DispatchModels = []string{"vendor-s/suggest-s7", "vendor-r/suggest-r3"}
 	n := f.task(t, "no model named")
 	for _, args := range []map[string]any{
 		{"prompt": "do it", "request_key": "k-nomodel", "owner_asked": true},
@@ -1000,8 +1007,9 @@ func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 		text := f.callRaw(f.chief, agentDispatchTool, args)
 		f.refusedNothingReserved(t, text, "", 0, 0)
 		const want = "target is required and has no default, and your owner named no model: ask them with ask_owner " +
-			"which to use — Claude, or an OpenRouter model (offer two or three sensible ones) — using the labels in choices below, " +
-			"then call again with the target and model their answer names. Never choose one they did not name."
+			"which to use — Claude, or an OpenRouter model (offer the models in choices; never add one of your own) — using the " +
+			"labels in choices below, then call again with the target and model their answer names; they may name any other " +
+			"model. Never choose one they did not name."
 		if got := errorText(t, text); got != want {
 			t.Fatalf("error %q\nwant exactly %q", got, want)
 		}
@@ -1014,20 +1022,29 @@ func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := map[string]string{}
+		var models []string
 		for _, c := range out.Targets.Choices {
-			got[c.Target] = c.Label
+			got[c.Target+" "+c.Model] = c.Label
+			if c.Model != "" {
+				models = append(models, c.Target+" "+c.Model)
+			}
 		}
 		wantChoices := map[string]string{
-			"pod/claude-code": "Claude Code (your Claude account)",
-			"pod/gateway":     "Gateway (OpenRouter model: <model>)",
+			"pod/claude-code ":                "Claude Code (your Claude account)",
+			"pod/gateway ":                    "Gateway (OpenRouter model: <model>)",
+			"pod/gateway vendor-s/suggest-s7": "vendor-s/suggest-s7 (OpenRouter)",
+			"pod/gateway vendor-r/suggest-r3": "vendor-r/suggest-r3 (OpenRouter)",
 		}
-		if len(got) != len(wantChoices) {
+		if len(got) != len(wantChoices) || len(out.Targets.Choices) != len(wantChoices) {
 			t.Fatalf("choices %+v, want exactly %v", out.Targets.Choices, wantChoices)
 		}
 		for target, label := range wantChoices {
 			if got[target] != label {
-				t.Errorf("choice %s is labelled %q, want %q", target, got[target], label)
+				t.Errorf("choice %q is labelled %q, want %q", target, got[target], label)
 			}
+		}
+		if strings.Join(models, ",") != "pod/gateway vendor-s/suggest-s7,pod/gateway vendor-r/suggest-r3" {
+			t.Errorf("the model choices are %v, want the configured models in their order", models)
 		}
 	}
 	if got := f.prov.calls(0); got != 0 {

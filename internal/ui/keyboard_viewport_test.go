@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"io/fs"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/web"
 )
 
 // squash is src with every run of white space removed, so a respaced copy of
@@ -15,9 +18,10 @@ func squash(src string) string { return strings.Join(strings.Fields(src), "") }
 // (scale compared or subtracted), or the view switch's frame check.
 var ownReadingRE = regexp.MustCompile(`\.height[-+]\w+\.offsetTop|\.scale-1\b|\.scale[<>]|\.offsetTop[-+]|frameElement\.hasAttribute\(`)
 
-// TestOneKeyboardMeasure (one rule, one place): the four scripts that measure
+// TestOneKeyboardMeasure (one rule, one place): the five scripts that measure
 // a soft keyboard — the Rendered view's pinned composer, the bar's keyboard
-// mark, the dock and the command palette — each splice keyboardViewportJS
+// mark, the dock, the command palette and the floating menus' placement
+// (which measures kbWin(), as the palette does) — each splice keyboardViewportJS
 // exactly once and carry no reading of their own (the visual viewport's
 // bottom, the pinch rule, the frame check). The composer, the bar and the
 // palette measure kbWin() (the TOP window inside the view switch's frame); the
@@ -31,12 +35,18 @@ func TestOneKeyboardMeasure(t *testing.T) {
 	composer := squash(mustStripJSComments(t, jsSource(t, composerPinScript())))
 	bar, dock := squash(mustStripJSComments(t, switcherKeyboardJS)), squash(mustStripJSComments(t, dockJS))
 	palette := squash(mustStripJSComments(t, paletteJS))
+	menuJS, err := fs.ReadFile(web.Files, strings.TrimPrefix(floatingMenuScriptSrc, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	menu := squash(mustStripJSComments(t, string(menuJS)))
 	helper := squash(keyboardViewportJS)
 	// POSITIVE CONTROL: the pattern finds the helper's own readings.
 	if n := len(ownReadingRE.FindAllString(helper, -1)); n < 3 {
 		t.Fatalf("ownReadingRE finds %d readings in the helper itself, want 3 or more: it cannot see one", n)
 	}
-	for name, src := range map[string]string{"composerPinScript": composer, "switcherKeyboardJS": bar, "dockJS": dock, "paletteJS": palette} {
+	for name, src := range map[string]string{"composerPinScript": composer, "switcherKeyboardJS": bar, "dockJS": dock, "paletteJS": palette,
+		"floatingMenuScriptSrc": menu} {
 		if n := strings.Count(src, helper); n != 1 {
 			t.Errorf("%s splices keyboardViewportJS %d times, want 1", name, n)
 			continue
@@ -55,6 +65,9 @@ func TestOneKeyboardMeasure(t *testing.T) {
 	}
 	if !strings.Contains(strings.Replace(palette, helper, "", 1), "kbMeasure(kbWin())") {
 		t.Error("the palette does not measure kbWin() (the top window inside the frame)")
+	}
+	if !strings.Contains(strings.Replace(menu, helper, "", 1), "kbMeasure(kbWin())") {
+		t.Error("the floating menus do not measure kbWin() (the top window inside the frame)")
 	}
 	rest := strings.Replace(dock, helper, "", 1)
 	if !strings.Contains(rest, "kbMeasure(window)") || strings.Contains(rest, "kbWin()") {
