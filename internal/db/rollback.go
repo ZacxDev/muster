@@ -596,7 +596,7 @@ const contentTemplatesMigrationVersion = 214
 // previewChatMigrationVersion is 0228: chat inside a preview's owned tables
 // (preview_chat_tokens, preview_chat_closed, preview_chats,
 // preview_chat_messages, preview_chat_llm_usage,
-// preview_chat_llm_reservations; internal/previewchat), under the same
+// and chief_session_llm_reservations.preview_id; internal/previewchat), under the same
 // row-level security, personal; same treatment again, re-applied when
 // preview_chats exists (the one migration creates them all). Its body is
 // idempotent. 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at

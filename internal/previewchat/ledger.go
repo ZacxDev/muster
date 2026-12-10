@@ -14,6 +14,10 @@ package previewchat
 // cannot pay for MinOutputTokens of output, the call is refused (a 400,
 // nothing sent). The day is UTC.
 //
+// 🔴 ONE LEDGER: the reservations are the chief sessions' own
+// (chief_session_llm_reservations, through chiefusage), a preview's carrying
+// its preview id; only the booked day is a preview's own table.
+//
 // 🔴 WHAT HOLDS: at every admission, booked + reserved ≤ the cap. A call billed
 // above its own estimate is booked as billed, so the cap can be passed by that
 // much; the next call is then refused.
@@ -27,6 +31,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 )
 
@@ -44,14 +49,14 @@ const (
 
 // Ledger is one preview's cap on the proxy.
 type Ledger struct {
-	Store    Store
+	Budget   Budget
 	Preview  string
 	DailyUSD float64
 }
 
 // decide is THE cap decision for a body of bodyBytes asking for asked output
 // tokens: the USD to reserve and the max_tokens to send, or a refusal.
-func decide(daily float64, sp Spend, bodyBytes int, asked int64, day time.Time) (float64, int64, string) {
+func decide(daily float64, sp chiefusage.PreviewSpend, bodyBytes int, asked int64, day time.Time) (float64, int64, string) {
 	room := daily - sp.Spent - sp.Reserved
 	in := float64(bodyBytes) * EstimateUSDPerInputToken
 	if room < in+MinOutputTokens*EstimateUSDPerOutputToken {
@@ -73,7 +78,7 @@ func decide(daily float64, sp Spend, bodyBytes int, asked int64, day time.Time) 
 func (l *Ledger) Admit(ctx context.Context, req llmproxy.LedgerRequest) (llmproxy.LedgerAdmission, error) {
 	var maxTok int64
 	var refusal string
-	id, err := l.Store.Reserve(ctx, l.Preview, req.Day, ReservationTTL, func(sp Spend) float64 {
+	id, err := l.Budget.ReservePreview(ctx, l.Preview, req.Day, ReservationTTL, func(sp chiefusage.PreviewSpend) float64 {
 		var amount float64
 		amount, maxTok, refusal = decide(l.DailyUSD, sp, req.BodyBytes, req.MaxTokens, req.Day)
 		return amount
@@ -90,13 +95,13 @@ func (l *Ledger) Admit(ctx context.Context, req llmproxy.LedgerRequest) (llmprox
 // Book implements llmproxy.Ledger.
 func (l *Ledger) Book(ctx context.Context, ticket any, u llmproxy.Usage) error {
 	id, _ := ticket.(int64)
-	return l.Store.Settle(ctx, id, Usage{Preview: l.Preview, Day: u.Day, Input: u.Input + u.CacheRead + u.CacheWrite,
+	return l.Budget.SettlePreview(ctx, id, chiefusage.PreviewUsage{Preview: l.Preview, Day: u.Day, Input: u.Input + u.CacheRead + u.CacheWrite,
 		Output: u.Output, CostUSD: u.CostUSD, Estimated: u.Estimated})
 }
 
 // Release implements llmproxy.Ledger.
 func (l *Ledger) Release(ctx context.Context, ticket any) {
 	if id, _ := ticket.(int64); id > 0 {
-		_ = l.Store.Release(ctx, id)
+		_ = l.Budget.Release(ctx, id)
 	}
 }

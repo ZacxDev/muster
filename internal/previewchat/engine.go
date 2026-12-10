@@ -41,6 +41,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 )
 
@@ -69,10 +70,15 @@ const (
 type Store interface {
 	Messages(ctx context.Context, chatID int64) ([]Message, error)
 	Append(ctx context.Context, chatID int64, role string, content []Block) error
-	Reserve(ctx context.Context, preview string, day time.Time, ttl time.Duration, decide func(Spend) float64) (int64, error)
-	Settle(ctx context.Context, id int64, u Usage) error
+}
+
+// Budget is the ONE reservation ledger muster keeps for LLM spend
+// (chiefusage.PGStore): a preview's reservations, settlements and day.
+type Budget interface {
+	ReservePreview(ctx context.Context, preview string, day time.Time, ttl time.Duration, decide func(chiefusage.PreviewSpend) float64) (int64, error)
+	SettlePreview(ctx context.Context, id int64, u chiefusage.PreviewUsage) error
 	Release(ctx context.Context, id int64) error
-	SpendOf(ctx context.Context, preview string, day time.Time) (Spend, error)
+	PreviewSpendOf(ctx context.Context, preview string, day time.Time) (chiefusage.PreviewSpend, error)
 }
 
 // KeySource is the minted key (Keys).
@@ -86,6 +92,7 @@ type Engine struct {
 	Proxy    *llmproxy.Proxy
 	Keys     KeySource
 	Store    Store
+	Budget   Budget
 	Model    string
 	DailyUSD float64
 	Now      func() time.Time
@@ -455,7 +462,7 @@ func (e *Engine) call(ctx context.Context, chat Chat, key string, body []byte, e
 		e.Proxy.ServeMessages(w, req, llmproxy.Caller{Officer: CallerLabel, InstanceLabel: "chat", AgentName: "preview " + chat.Preview,
 			Model: e.Model, Key: key, Title: "muster preview chat",
 			KeyRemedy: "the preview chats' OpenRouter key was refused; muster mints another",
-			Ledger:    &Ledger{Store: e.Store, Preview: chat.Preview, DailyUSD: e.DailyUSD}})
+			Ledger:    &Ledger{Budget: e.Budget, Preview: chat.Preview, DailyUSD: e.DailyUSD}})
 	}()
 	<-w.ready
 	defer func() { _ = pr.Close() }()

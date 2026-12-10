@@ -65,6 +65,8 @@ type PreviewChatStore interface {
 // PreviewChat is EnablePreviewChat's input.
 type PreviewChat struct {
 	Store PreviewChatStore
+	// Budget is the one reservation ledger (chiefusage.PGStore). Required.
+	Budget previewchat.Budget
 	// Keys is the minted key (previewchat.Keys). Required: there is no other
 	// key a preview chat may run on.
 	Keys previewchat.KeySource
@@ -90,6 +92,8 @@ func (s *Server) EnablePreviewChat(c PreviewChat) error {
 	switch {
 	case c.Store == nil:
 		return errors.New("preview chat: no store")
+	case c.Budget == nil:
+		return errors.New("preview chat: no budget ledger")
 	case c.Keys == nil:
 		return errors.New("preview chat: no key")
 	case strings.TrimSpace(c.Model) == "":
@@ -104,7 +108,7 @@ func (s *Server) EnablePreviewChat(c PreviewChat) error {
 		return err
 	}
 	s.previewChat = &previewChatRuntime{store: c.Store, limiter: previewchat.NewLimiter(),
-		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Model: c.Model, DailyUSD: c.DailyUSD, Logger: s.logger}}
+		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Budget: c.Budget, Model: c.Model, DailyUSD: c.DailyUSD, Logger: s.logger}}
 	return nil
 }
 

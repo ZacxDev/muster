@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/credentials"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
@@ -169,7 +170,7 @@ func newPCFixture(t *testing.T, setUp bool, dailyUSD float64) *pcFixture {
 		ids := []int64{f.a, f.b}
 		for _, q := range []string{`DELETE FROM preview_chat_messages WHERE owner_id = ANY($1)`, `DELETE FROM preview_chats WHERE owner_id = ANY($1)`,
 			`DELETE FROM preview_chat_closed WHERE owner_id = ANY($1)`, `DELETE FROM preview_chat_llm_usage WHERE owner_id = ANY($1)`,
-			`DELETE FROM preview_chat_llm_reservations WHERE owner_id = ANY($1)`, `DELETE FROM plugins WHERE owner_id = ANY($1)`,
+			`DELETE FROM chief_session_llm_reservations WHERE owner_id = ANY($1)`, `DELETE FROM plugins WHERE owner_id = ANY($1)`,
 			`DELETE FROM audit_log WHERE user_id = ANY($1)`, `DELETE FROM users WHERE id = ANY($1)`} {
 			_, _ = pool.Exec(authz.System(context.Background()), q, ids)
 		}
@@ -207,7 +208,7 @@ func newPCFixture(t *testing.T, setUp bool, dailyUSD float64) *pcFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.srv.EnablePreviewChat(PreviewChat{Store: store, Keys: keys, Model: "example/model", DailyUSD: dailyUSD,
+		if err := f.srv.EnablePreviewChat(PreviewChat{Store: store, Budget: chiefusage.NewPG(pool), Keys: keys, Model: "example/model", DailyUSD: dailyUSD,
 			Upstream: f.or.srv.URL}); err != nil {
 			t.Fatal(err)
 		}

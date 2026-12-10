@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/credentials"
 	"github.com/ZacxDev/muster/internal/previewchat"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -161,7 +162,7 @@ func enablePreviewChat(srv *api.Server, cfg config, pool *pgxpool.Pool, logger *
 	if err != nil {
 		return err
 	}
-	if err := srv.EnablePreviewChat(api.PreviewChat{Store: store, Keys: keys, Model: pc.Model, DailyUSD: pc.DailyUSD,
+	if err := srv.EnablePreviewChat(api.PreviewChat{Store: store, Budget: chiefusage.NewPG(pool), Keys: keys, Model: pc.Model, DailyUSD: pc.DailyUSD,
 		Upstream: upstream}); err != nil {
 		return err
 	}
