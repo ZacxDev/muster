@@ -1289,7 +1289,7 @@ handle (128 random bits, held in the frame).
 |---|---|---|
 | A preview page uses the chat to reach the owner's data | no muster tool is offered; the chat's tables are its own; a token opens two routes | what the page's own tools return reaches the model and the viewer |
 | Preview A's page uses B's chat | the gateway mints for the cookie's preview only; muster binds the token to B's origin; A's frame is A's origin (`wrong_origin`) | none known |
-| A stranger frames the chat | `frame-ancestors` is one preview origin | a preview's own page frames it, which is the point |
+| A stranger frames the chat | `frame-ancestors` is one preview origin, and muster's own (the Preview panel) | a preview's own page frames it, which is the point |
 | A viewer drains the key | the per-preview daily cap, the rate limits, the key's own limit | one preview can spend its cap every day until it closes |
 | The minted key leaks | it is stored sealed, never logged or sent to a browser; re-minted on refusal | it can spend up to its limit at OpenRouter until it is deleted there |
 | A share link's holder chats after the share is revoked | tokens last 15 minutes and are minted only for a viewer the gateway admits | up to 15 minutes |
