@@ -195,7 +195,7 @@
       #
       # ⚠ `go_1_26` TRACKS A SERIES, NOT A PATCH RELEASE. This binding holds
       # the MINOR version; the PATCH floor is held by `go.mod`'s `go` directive
-      # (`go 1.26.11`), which makes a toolchain older than that refuse to build
+      # (`go 1.26.12`), which makes a toolchain older than that refuse to build
       # the module at all. So a `flake.lock` whose `go_1_26` is below the floor
       # fails loudly instead of building an unpatched binary — move the lock
       # forward, never the directive back.
