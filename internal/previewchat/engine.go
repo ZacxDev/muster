@@ -75,10 +75,10 @@ type Store interface {
 // Budget is the ONE reservation ledger muster keeps for LLM spend
 // (chiefusage.PGStore): a preview's reservations, settlements and day.
 type Budget interface {
-	ReservePreview(ctx context.Context, preview string, day time.Time, ttl time.Duration, decide func(chiefusage.PreviewSpend) float64) (int64, error)
+	ReservePreview(ctx context.Context, preview, viewer string, day time.Time, ttl time.Duration, decide func(chiefusage.PreviewSpend) float64) (int64, error)
 	SettlePreview(ctx context.Context, id int64, u chiefusage.PreviewUsage) error
 	Release(ctx context.Context, id int64) error
-	PreviewSpendOf(ctx context.Context, preview string, day time.Time) (chiefusage.PreviewSpend, error)
+	PreviewSpendOf(ctx context.Context, preview, viewer string, day time.Time) (chiefusage.PreviewSpend, error)
 }
 
 // KeySource is the minted key (Keys).
@@ -89,10 +89,13 @@ type KeySource interface {
 
 // Engine runs turns.
 type Engine struct {
-	Proxy    *llmproxy.Proxy
-	Keys     KeySource
-	Store    Store
-	Budget   Budget
+	Proxy  *llmproxy.Proxy
+	Keys   KeySource
+	Store  Store
+	Budget Budget
+	// Rates is a model's pessimistic USD per input and output token (its
+	// catalogue price × a margin, floored); nil: the fallbacks.
+	Rates    func(ctx context.Context, model string) (in, out float64)
 	DailyUSD float64
 	Now      func() time.Time
 	Logger   *log.Logger
@@ -147,6 +150,10 @@ type Event struct {
 	Code, Message string
 }
 
+// ServerBudgetRefusal is what a chat says when the minted key's own limit
+// (MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD), or the account's credit, is spent.
+const ServerBudgetRefusal = "this server's preview chat budget is used up; nothing was sent"
+
 // Error codes a turn ends with.
 const (
 	CodeBadRequest = "bad_request"
@@ -155,6 +162,12 @@ const (
 	CodeUpstream   = "upstream"
 	CodeKey        = "key"
 	CodeInternal   = "internal"
+	// CodeServerBudget: the minted key's limit (or the account's credit) is
+	// spent; nothing more is minted.
+	CodeServerBudget = "server_budget"
+	// CodeRefused: the provider refused this request (moderation): the
+	// turn's, not the key's.
+	CodeRefused = "refused"
 )
 
 var toolNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -279,21 +292,9 @@ func (e *Engine) Turn(ctx context.Context, chat Chat, model string, in TurnIn, e
 		fail(CodeKey, "the chat's OpenRouter key is not available just now; try again later")
 		return
 	}
-	res := e.call(ctx, chat, key, model, body, emit)
-	if res.status == http.StatusUnauthorized || res.status == http.StatusForbidden {
-		// The provider refused the minted key: mint another, once.
-		if _, err := e.Keys.Rotate(ctx, key); err != nil {
-			e.logf("preview chat %s: rotate the key: %v", chat.Handle, err)
-		}
-		fail(CodeKey, "the chat's OpenRouter key was refused and has been replaced; ask again")
-		return
-	}
-	if res.status != http.StatusOK {
-		code := CodeUpstream
-		if res.status == llmproxy.LedgerRefusalStatus {
-			code = CodeDailyCap
-		}
-		fail(code, res.errMsg)
+	res := e.call(ctx, chat, key, model, body, emit, e.ledger(ctx, chat, model, 0, 0))
+	if code, msg := e.failure(ctx, chat.Preview, key, res); code != "" {
+		fail(code, msg)
 		return
 	}
 	if len(res.blocks) == 0 {
@@ -445,10 +446,13 @@ type callResult struct {
 	status int
 	errMsg string
 	blocks []Block
+	// capRefused: the preview's daily cap refused it (nothing sent);
+	// keyLimit: a 403 that says the key's own limit is spent.
+	capRefused, keyLimit bool
 }
 
 // call sends body through the proxy on key and parses its stream.
-func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []byte, emit func(Event)) callResult {
+func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []byte, emit func(Event), led *Ledger) callResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://muster.invalid/llm/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		return callResult{status: http.StatusInternalServerError, errMsg: "the request could not be built"}
@@ -461,8 +465,7 @@ func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []
 		defer func() { _ = pw.Close(); w.headerOnce() }()
 		e.Proxy.ServeMessages(w, req, llmproxy.Caller{Officer: CallerLabel, InstanceLabel: "chat", AgentName: "preview " + chat.Preview,
 			Model: model, Key: key, Title: "muster preview chat",
-			KeyRemedy: "the preview chats' OpenRouter key was refused; muster mints another",
-			Ledger:    &Ledger{Budget: e.Budget, Preview: chat.Preview, DailyUSD: e.DailyUSD}})
+			KeyRemedy: "the preview chats' OpenRouter key was refused", PassKeyErrors: true, Ledger: led})
 	}()
 	<-w.ready
 	defer func() { _ = pr.Close() }()
@@ -470,7 +473,6 @@ func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []
 		b, _ := io.ReadAll(io.LimitReader(pr, 64<<10))
 		var env struct {
 			Error struct {
-				Type    string `json:"type"`
 				Message string `json:"message"`
 			} `json:"error"`
 		}
@@ -478,16 +480,62 @@ func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []
 		if json.Unmarshal(b, &env) == nil && env.Error.Message != "" {
 			msg = env.Error.Message
 		}
-		status := w.status
-		// 🔴 The proxy answers a refused KEY as a 400 (authentication_error),
-		// not the provider's 401: read it back as the 401 it was, so the key
-		// is rotated and the refusal is never read as the daily cap.
-		if env.Error.Type == "authentication_error" {
-			status = http.StatusUnauthorized
-		}
-		return callResult{status: status, errMsg: msg}
+		// The proxy relays the provider's 401/402/403 as they were
+		// (PassKeyErrors); a 403 is a spent key limit when the provider says
+		// so (limit_source openrouter_key_limit, or its "key limit" words).
+		low := strings.ToLower(string(b))
+		keyLimit := strings.Contains(low, "openrouter_key_limit") || strings.Contains(low, "key limit")
+		return callResult{status: w.status, errMsg: msg, capRefused: led != nil && led.Refused, keyLimit: keyLimit}
 	}
 	return callResult{status: http.StatusOK, blocks: parseStream(pr, emit)}
+}
+
+// ledger is one call's cap for chat's viewer on model.
+func (e *Engine) ledger(ctx context.Context, chat Chat, model string, imageBytes, images int) *Ledger {
+	l := &Ledger{Budget: e.Budget, Preview: chat.Preview, Viewer: chat.Viewer, DailyUSD: e.DailyUSD,
+		ImageBytes: imageBytes, Images: images}
+	if l.Viewer == "" {
+		l.Viewer = "owner"
+	}
+	if e.Rates != nil {
+		l.InRate, l.OutRate = e.Rates(ctx, model)
+	}
+	return l
+}
+
+// failure is a call's outcome as a refusal ("" when it succeeded).
+//
+// 🔴 ONLY A DEAD KEY IS REPLACED. OpenRouter answers 401 for a key that is
+// invalid or deleted, and 403 BOTH for a spent key limit and for input its
+// moderation flagged, and 402 for an account out of credit. Re-minting on a
+// 403 or a 402 would hand out a fresh key with a fresh limit every time the
+// last one was spent (anyone can trigger moderation), so the key's limit would
+// cap nothing: a spent limit or credit is "the server's budget is used up",
+// moderation is this turn's refusal, and only a 401 asks for another key —
+// which Keys mints only after checking the old one is not merely spent, and at
+// most MaxMintsPerHour times.
+func (e *Engine) failure(ctx context.Context, preview, key string, res callResult) (string, string) {
+	switch {
+	case res.status == http.StatusOK:
+		return "", ""
+	case res.capRefused:
+		return CodeDailyCap, res.errMsg
+	case res.status == http.StatusUnauthorized:
+		_, err := e.Keys.Rotate(ctx, key)
+		switch {
+		case errors.Is(err, ErrKeySpent):
+			return CodeServerBudget, ServerBudgetRefusal
+		case err != nil:
+			e.logf("preview chat %s: replace the refused key: %v", preview, err)
+			return CodeKey, "the chat's OpenRouter key was refused and could not be replaced just now; try again later"
+		}
+		return CodeKey, "the chat's OpenRouter key was refused and has been replaced; ask again"
+	case res.status == http.StatusPaymentRequired || res.status == http.StatusForbidden && res.keyLimit:
+		return CodeServerBudget, ServerBudgetRefusal
+	case res.status == http.StatusForbidden:
+		return CodeRefused, "the model's provider refused this request (its content was flagged); nothing more was sent"
+	}
+	return CodeUpstream, res.errMsg
 }
 
 // CallerLabel names preview chats in the proxy's metrics, log and audit.

@@ -162,21 +162,119 @@ func (k *Keys) Key(ctx context.Context) (string, error) {
 	return k.mintLocked(ctx, row.Hash)
 }
 
-// Rotate replaces bad (a key the provider refused) with a newly minted one
-// and deletes bad at OpenRouter. A bad that is no longer current (another
-// request rotated it first) changes nothing: the current key is answered.
+// MaxMintsPerHour bounds how many keys this server mints for preview chats in
+// any hour (kept in preview_chat_key.mint_times, so it holds across restarts
+// and replicas sharing the database): the backstop that keeps a fault in the
+// refusal reading from turning the key's limit into no limit at all.
+const MaxMintsPerHour = 3
+
+// ErrKeySpent: the preview chats' key's own limit is spent (or the key was
+// disabled at OpenRouter). Nothing is minted: the limit is the server's
+// budget for preview chats.
+var ErrKeySpent = errors.New("previewchat: the preview chats' key limit is spent")
+
+// ErrMintBound: MaxMintsPerHour keys were minted in the last hour.
+var ErrMintBound = errors.New("previewchat: too many preview chat keys minted in the last hour")
+
+// Rotate replaces bad — a key the provider answered 401 for — with a newly
+// minted one and deletes bad at OpenRouter. A bad that is no longer current
+// (another request rotated it first) changes nothing: the current key is
+// answered.
+//
+// 🔴 IT CHECKS BEFORE IT MINTS. A key whose limit is spent must never be
+// replaced by a fresh one (that would make the limit no limit), so the old
+// key is read first (GET /api/v1/key with it, then the management API by its
+// hash): a spent or disabled key is ErrKeySpent, a key that still works is
+// kept, and only a key OpenRouter no longer knows is replaced — at most
+// MaxMintsPerHour times an hour.
 func (k *Keys) Rotate(ctx context.Context, bad string) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cur != "" && k.cur != bad {
 		return k.cur, nil
 	}
+	switch state := k.keyState(ctx, bad); state {
+	case keySpent:
+		k.log.Printf("preview chat: the OpenRouter key's limit is spent (or it was disabled): nothing is minted")
+		return "", ErrKeySpent
+	case keyAlive:
+		return bad, nil
+	}
 	return k.mintLocked(ctx, k.hash)
+}
+
+type keyCondition int
+
+const (
+	keyGone keyCondition = iota
+	keyAlive
+	keySpent
+)
+
+// keyState is what OpenRouter says of key (and of the stored hash).
+func (k *Keys) keyState(ctx context.Context, key string) keyCondition {
+	type info struct {
+		Data struct {
+			LimitRemaining *float64 `json:"limit_remaining"`
+			Disabled       bool     `json:"disabled"`
+		} `json:"data"`
+	}
+	read := func(resp *http.Response) (info, bool) {
+		defer resp.Body.Close()
+		var in info
+		if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&in) != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			return info{}, false
+		}
+		return in, true
+	}
+	spent := func(in info) bool {
+		return in.Data.Disabled || in.Data.LimitRemaining != nil && *in.Data.LimitRemaining <= 0
+	}
+	if resp, err := k.callWith(ctx, key, http.MethodGet, "/key", nil); err == nil {
+		if in, ok := read(resp); ok {
+			if spent(in) {
+				return keySpent
+			}
+			return keyAlive
+		}
+	}
+	if k.hash == "" {
+		return keyGone
+	}
+	resp, err := k.call(ctx, http.MethodGet, "/keys/"+url.PathEscape(k.hash), nil)
+	if err != nil {
+		// Not known: never mint on a guess; the next request asks again.
+		return keyAlive
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		_ = resp.Body.Close()
+		return keyGone
+	}
+	if in, ok := read(resp); ok && spent(in) {
+		return keySpent
+	}
+	return keyGone
 }
 
 // mintLocked mints a key, stores it, makes it current and deletes old (its
 // hash; "" none) at OpenRouter. k.mu is held.
 func (k *Keys) mintLocked(ctx context.Context, old string) (string, error) {
+	row, _, err := k.store.LoadKey(ctx)
+	if err != nil {
+		return "", fmt.Errorf("previewchat: read the stored key: %w", err)
+	}
+	now := time.Now()
+	var recent []time.Time
+	for _, t := range row.MintTimes {
+		if now.Sub(t) < time.Hour {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= MaxMintsPerHour {
+		k.log.Printf("preview chat: %d OpenRouter keys were minted in the last hour: not minting another", len(recent))
+		return "", ErrMintBound
+	}
 	body, _ := json.Marshal(map[string]any{"name": KeyName, "limit": k.limit})
 	resp, err := k.call(ctx, http.MethodPost, "/keys", body)
 	if err != nil {
@@ -201,7 +299,7 @@ func (k *Keys) mintLocked(ctx context.Context, old string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("previewchat: seal the minted key: %w", err)
 	}
-	if err := k.store.SaveKey(ctx, KeyRow{Hash: out.Data.Hash, Sealed: sealed, LimitUSD: k.limit}); err != nil {
+	if err := k.store.SaveKey(ctx, KeyRow{Hash: out.Data.Hash, Sealed: sealed, LimitUSD: k.limit, MintTimes: append(recent, now)}); err != nil {
 		// The key exists at OpenRouter and is not stored: delete it rather
 		// than leave a live key nobody holds.
 		k.deleteKey(ctx, out.Data.Hash)
@@ -246,6 +344,11 @@ func (k *Keys) deleteKey(ctx context.Context, hash string) {
 
 // call sends one key-management request with the management key.
 func (k *Keys) call(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
+	return k.callWith(ctx, k.mgmt, method, path, body)
+}
+
+// callWith sends one request to OpenRouter's API with bearer.
+func (k *Keys) callWith(ctx context.Context, bearer, method, path string, body []byte) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
@@ -254,7 +357,7 @@ func (k *Keys) call(ctx context.Context, method, path string, body []byte) (*htt
 	if err != nil {
 		return nil, errors.New("previewchat: the key-management request could not be built")
 	}
-	req.Header.Set("Authorization", "Bearer "+k.mgmt)
+	req.Header.Set("Authorization", "Bearer "+bearer)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

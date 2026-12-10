@@ -39,6 +39,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -65,6 +66,7 @@ type PreviewChatStore interface {
 	ClosePreview(ctx context.Context, preview string) (int, error)
 	OpenChat(ctx context.Context, preview, viewer, handle string) (previewchat.Chat, error)
 	SetModel(ctx context.Context, chatID int64, model string) error
+	LockChat(ctx context.Context, chatID int64) (func(), bool, error)
 }
 
 // PreviewChat is EnablePreviewChat's input.
@@ -123,7 +125,12 @@ func (s *Server) EnablePreviewChat(c PreviewChat) error {
 	}
 	s.previewChat = &previewChatRuntime{store: c.Store, limiter: previewchat.NewLimiter(),
 		models: append([]string(nil), c.Models...), visionModel: c.VisionModel, dailyUSD: c.DailyUSD,
-		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Budget: c.Budget, DailyUSD: c.DailyUSD, Logger: s.logger}}
+		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Budget: c.Budget, DailyUSD: c.DailyUSD, Logger: s.logger,
+			// Each model's own price (the chief sessions' rule: catalogue ×
+			// margin, floored; far above any price when unknown).
+			Rates: func(ctx context.Context, model string) (float64, float64) {
+				return s.chiefSessionRates(ctx, agents.OpenRouterModelPrefix+model)
+			}}}
 	return nil
 }
 
@@ -194,7 +201,7 @@ func (s *Server) previewChatModelHits(ctx context.Context) []ui.OpenRouterModelH
 // read from the one ledger.
 func (s *Server) previewChatSpendHTML(ctx context.Context, preview string) string {
 	rt := s.previewChat
-	sp, err := rt.engine.Budget.PreviewSpendOf(ctx, preview, llmproxy.Day(s.now()))
+	sp, err := rt.engine.Budget.PreviewSpendOf(ctx, preview, "owner", llmproxy.Day(s.now()))
 	if err != nil {
 		s.logger.Printf("preview chat: read preview %s's spend: %v", preview, err)
 		return ""
@@ -289,8 +296,10 @@ func (s *Server) handlePreviewChatImage(w http.ResponseWriter, r *http.Request) 
 		switch code {
 		case previewchat.CodeBadRequest:
 			status = http.StatusBadRequest
-		case previewchat.CodeDailyCap:
+		case previewchat.CodeDailyCap, previewchat.CodeServerBudget:
 			status = http.StatusPaymentRequired
+		case previewchat.CodeRefused:
+			status = http.StatusUnprocessableEntity
 		}
 		s.writeJSON(w, status, map[string]any{"error": code, "message": msg})
 		return
@@ -578,6 +587,19 @@ func (s *Server) handlePreviewChatTurn(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "message": why})
 		return
 	}
+	// One turn of a chat at a time (across processes): a second send while
+	// one runs would interleave the history the model is sent.
+	unlock, ok, err := rt.store.LockChat(r.Context(), c.ID)
+	switch {
+	case err != nil:
+		s.logger.Printf("preview chat: lock chat %s: %v", c.Handle, err)
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "internal"})
+		return
+	case !ok:
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "turn_running", "message": "this chat is still answering; wait for it"})
+		return
+	}
+	defer unlock()
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("X-Accel-Buffering", "no")

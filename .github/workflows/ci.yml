@@ -684,6 +684,20 @@ jobs:
       - name: the chat search matcher folds, orders and bounds its typos
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/chat-search.test.mjs
+      # The preview chat frame's message guard (the rendered script,
+      # e2e/testdata/preview-chat-frame.js, kept current by internal/ui
+      # TestThePreviewChatFrameScriptFixtureIsCurrent): a message from a
+      # foreign origin or from a window other than the parent starts nothing.
+      # Node only, < 1 s.
+      - name: the preview chat frame acts only on its parent at the preview's origin
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/preview-chat-frame.test.mjs
+      # How the UI kit finds its muster (internal/uikit kit.js): from its own
+      # script element when document.currentScript is null, and never by
+      # guessing the page's origin. Node only, < 1 s.
+      - name: the UI kit finds its muster without document.currentScript
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/uikit-origin.test.mjs
       # A chat message's time label (the rendered script,
       # e2e/testdata/chat-time.js, kept current by internal/ui
       # TestTheChatTimeScriptFixtureIsCurrent): the server's ladder table at

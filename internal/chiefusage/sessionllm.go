@@ -251,7 +251,7 @@ func (s *PGStore) Reserve(ctx context.Context, sessionID int64, day time.Time, t
 // and an amount above 0 is recorded against the budget column (session_id or
 // preview_id) for ttl. 0 reserves nothing (id 0).
 func (s *PGStore) reserve(ctx context.Context, o int64, lockKey string, ttl time.Duration,
-	read func(tx pgx.Tx) (float64, error), column string, key any) (int64, error) {
+	read func(tx pgx.Tx) (float64, error), column string, key any, viewer ...string) (int64, error) {
 	if column != "session_id" && column != "preview_id" {
 		return 0, errors.New("chiefusage: a reservation is a session's or a preview's")
 	}
@@ -274,8 +274,14 @@ func (s *PGStore) reserve(ctx context.Context, o int64, lockKey string, ttl time
 		return 0, tx.Commit(ctx)
 	}
 	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO chief_session_llm_reservations (owner_id, `+column+`, amount_usd, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id`, o, key, amount, ttl.Seconds()).Scan(&id); err != nil {
+	// A preview's reservation names its viewer (the share of the cap it
+	// counts against); a session's names none.
+	var v *string
+	if column == "preview_id" && len(viewer) == 1 {
+		v = &viewer[0]
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO chief_session_llm_reservations (owner_id, `+column+`, preview_viewer, amount_usd, expires_at)
+		VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5)) RETURNING id`, o, key, v, amount, ttl.Seconds()).Scan(&id); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit(ctx)

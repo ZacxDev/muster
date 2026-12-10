@@ -174,6 +174,37 @@ func (s *PGStore) SetModel(ctx context.Context, chatID int64, model string) erro
 	return err
 }
 
+// TurnLease is how long a chat's turn holds it at most: a process that died
+// mid-turn frees its chat after this.
+const TurnLease = 10 * time.Minute
+
+// LockChat takes chat's turn lease (preview_chats.turn_until), so two sends
+// to one chat — from any process — never interleave its history. ok false:
+// another turn holds it. unlock ends the lease. 🔴 A LEASE, NOT A HELD LOCK:
+// a session advisory lock would hold a pool connection for the whole turn,
+// so as many concurrent turns as the pool has connections would starve every
+// query, theirs included.
+func (s *PGStore) LockChat(ctx context.Context, chatID int64) (unlock func(), ok bool, err error) {
+	o, err := owner(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	var lease time.Time
+	err = s.pool.QueryRow(ctx, `UPDATE preview_chats SET turn_until = now() + make_interval(secs => $3)
+		WHERE owner_id = $1 AND id = $2 AND (turn_until IS NULL OR turn_until <= now()) RETURNING turn_until`,
+		o, chatID, TurnLease.Seconds()).Scan(&lease)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return func() {
+		_, _ = s.pool.Exec(context.WithoutCancel(ctx), `UPDATE preview_chats SET turn_until = NULL
+			WHERE owner_id = $1 AND id = $2 AND turn_until = $3`, o, chatID, lease)
+	}, true, nil
+}
+
 // Messages is chat's messages, oldest first.
 func (s *PGStore) Messages(ctx context.Context, chatID int64) ([]Message, error) {
 	o, err := owner(ctx)
@@ -221,12 +252,14 @@ type KeyRow struct {
 	Hash     string
 	Sealed   []byte
 	LimitUSD float64
+	// MintTimes are this server's recent mints (the hourly bound).
+	MintTimes []time.Time
 }
 
 // LoadKey reads the key row; ok false when there is none.
 func (s *PGStore) LoadKey(ctx context.Context) (KeyRow, bool, error) {
 	var k KeyRow
-	err := s.pool.QueryRow(ctx, `SELECT key_hash, sealed, limit_usd::float8 FROM preview_chat_key WHERE id = 1`).Scan(&k.Hash, &k.Sealed, &k.LimitUSD)
+	err := s.pool.QueryRow(ctx, `SELECT key_hash, sealed, limit_usd::float8, mint_times FROM preview_chat_key WHERE id = 1`).Scan(&k.Hash, &k.Sealed, &k.LimitUSD, &k.MintTimes)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return KeyRow{}, false, nil
 	}
@@ -235,9 +268,14 @@ func (s *PGStore) LoadKey(ctx context.Context) (KeyRow, bool, error) {
 
 // SaveKey writes the key row (replacing any).
 func (s *PGStore) SaveKey(ctx context.Context, k KeyRow) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO preview_chat_key (id, key_hash, sealed, limit_usd) VALUES (1, $1, $2, $3)
+	mints := k.MintTimes
+	if mints == nil {
+		mints = []time.Time{}
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO preview_chat_key (id, key_hash, sealed, limit_usd, mint_times) VALUES (1, $1, $2, $3, $4)
 		ON CONFLICT (id) DO UPDATE SET key_hash = EXCLUDED.key_hash, sealed = EXCLUDED.sealed, limit_usd = EXCLUDED.limit_usd,
+		  mint_times = EXCLUDED.mint_times,
 		  minted_at = CASE WHEN preview_chat_key.key_hash = EXCLUDED.key_hash THEN preview_chat_key.minted_at ELSE now() END,
-		  updated_at = now()`, k.Hash, k.Sealed, k.LimitUSD)
+		  updated_at = now()`, k.Hash, k.Sealed, k.LimitUSD, mints)
 	return err
 }
