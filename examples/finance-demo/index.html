@@ -28,8 +28,17 @@
       window.MUSTER_ORIGIN = origin;
       window.musterKitLoaded = new Promise(function (resolve) {
         if (!origin) { resolve(false); return; }
+        // The page is drawn once, with the kit's styles: hidden until
+        // kit.css has loaded (or failed, or 4 s), so nothing moves when it
+        // arrives.
+        var root = document.documentElement;
+        root.style.visibility = 'hidden';
+        var show = function () { root.style.visibility = ''; };
+        setTimeout(show, 4000);
         var css = document.createElement('link');
         css.rel = 'stylesheet';
+        css.onload = show;
+        css.onerror = show;
         css.href = origin + '/ui-kit/v1/kit.css';
         document.head.insertBefore(css, document.head.querySelector('link[href="app.css"]'));
         var js = document.createElement('script');
