@@ -777,6 +777,9 @@ export const previewChatOpenRouterPort = port + 856;
 // (+861), clear of the blocks above.
 export const sessionAsksInlinePort = port + 860;
 export const sessionAsksInlineMirrorMCPPort = port + 861;
+// tests/asks-open-stays.spec.ts: opening an ask never settles it — its own
+// mirror rig's server (+862), clear of the blocks above.
+export const asksOpenStaysPort = port + 862;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

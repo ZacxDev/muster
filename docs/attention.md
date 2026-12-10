@@ -75,10 +75,13 @@ card's actions. An ask's or notice's **View in session** (where muster can open
 the session) and task link (where the ask is about a task) are chips of its
 source row, under the head ([the ask card](#the-ask-card)); any other card's
 footer holds them. **Dismiss** — a
-small ✕ button (named *Dismiss* or *Dismiss without answering* for a screen
-reader) — ends the footer when the footer has links, and otherwise ends the
-answer row; never the head, and never a footer of its own. (A notice with
-nothing to link says **Dismiss** in words.) The microphone is drawn only while
+small button that says **Dismiss** (named *Dismiss without answering* for a
+screen reader) — ends the footer when the footer has links, and otherwise ends
+the answer row; never the head, and never a footer of its own. It is never the
+close mark (✕) alone: that read as "leave this" and withdrew the ask. Opening,
+viewing or leaving an ask (Back, a tap outside, closing the sidebar) never
+answers, dismisses or removes it; only an answer or Dismiss does. (A notice
+with nothing to link says **Dismiss** too.) The microphone is drawn only while
 dictation is on. An ask's options sit two to a row when there are two to four
 short ones (each at most 18 characters), one to a row otherwise. The question
 is cut to three lines until the card is expanded.
