@@ -65,6 +65,9 @@ const rig = new MirrorRig(previewChatPort, 'e2e-pchat', {
   MUSTER_CONNECTOR_ENCRYPTION_KEY: Buffer.alloc(32, 0x5c).toString('base64'),
   MUSTER_OPENROUTER_PROVISIONING_KEY_FILE: keyFile,
   MUSTER_E2E_OPENROUTER_API: `http://127.0.0.1:${previewChatOpenRouterPort}`,
+  // The model catalogue every pick and turn is checked against: the default
+  // allowlist (MUSTER_PREVIEW_CHAT_MODELS) and the vision model.
+  MUSTER_E2E_OPENROUTER_MODELS: `http://127.0.0.1:${previewChatOpenRouterPort}/models`,
 });
 const origin = rig.origin;
 const names: string[] = [];
@@ -82,7 +85,15 @@ const buttonSrc = `/ui/mirror/preview-button?host=${encodeURIComponent(rig.host)
 // POST /v1/keys mints MINTED for the management key; POST /v1/messages answers
 // as a model would, streamed: a question about a total asks the page's
 // search_documents first, and the answer cites the hit it was handed.
-const seen = { mints: [] as { auth: string; body: Record<string, unknown> }[], calls: [] as { auth: string; tools: string[] }[] };
+const seen = {
+  mints: [] as { auth: string; body: Record<string, unknown> }[],
+  calls: [] as { auth: string; tools: string[]; model: string }[],
+  images: [] as { auth: string; model: string; mediaType: string }[],
+};
+const CATALOGUE = ['deepseek/deepseek-v4.1-flash', 'google/gemini-2.5-flash-lite', 'openai/gpt-5-nano'];
+const VISION = 'google/gemini-2.5-flash-lite';
+// What the fake vision model reads off samples/receipt-image.png.
+const IMAGE_FIELDS = { vendor: 'Pebble & Fern Cafe', date: '2026-04-12', total: '23.40', currency: 'EUR' };
 let fakeOR: http.Server;
 
 function sse(type: string, data: unknown): string {
@@ -113,7 +124,7 @@ function streamToolUse(res: http.ServerResponse, id: string, name: string, input
   res.end(sse('message_stop', { type: 'message_stop' }));
 }
 
-type Block = { type: string; text?: string; content?: string };
+type Block = { type: string; text?: string; content?: string; source?: { media_type: string } };
 type Msg = { role: string; content: Block[] };
 
 function startFakeOpenRouter(): Promise<void> {
@@ -129,12 +140,22 @@ function startFakeOpenRouter(): Promise<void> {
         res.writeHead(201, { 'Content-Type': 'application/json' });
         return void res.end(JSON.stringify({ data: { hash: 'e2e-hash-1', limit: body.limit }, key: MINTED }));
       }
+      if (req.method === 'GET' && req.url === '/models') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        return void res.end(JSON.stringify({ data: CATALOGUE.map((id) => ({ id, name: id, context_length: 128000, pricing: { prompt: '0.0000001', completion: '0.0000004' } })) }));
+      }
       if (req.method === 'POST' && req.url === '/v1/messages') {
-        const tools = ((body.tools ?? []) as { name: string }[]).map((t) => t.name);
-        seen.calls.push({ auth, tools });
-        if (auth !== `Bearer ${MINTED}`) return void res.writeHead(401).end('{"error":{"type":"authentication_error","message":"bad key"}}');
         const msgs = body.messages as Msg[];
         const last = msgs[msgs.length - 1];
+        const image = last.content.find((b) => b.type === 'image');
+        if (image) {
+          seen.images.push({ auth, model: String(body.model), mediaType: String(image.source?.media_type) });
+          if (auth !== `Bearer ${MINTED}`) return void res.writeHead(401).end('{"error":{"type":"authentication_error","message":"bad key"}}');
+          return void streamText(res, 'Read: ' + JSON.stringify(IMAGE_FIELDS));
+        }
+        const tools = ((body.tools ?? []) as { name: string }[]).map((t) => t.name);
+        seen.calls.push({ auth, tools, model: String(body.model) });
+        if (auth !== `Bearer ${MINTED}`) return void res.writeHead(401).end('{"error":{"type":"authentication_error","message":"bad key"}}');
         const result = last.content.find((b) => b.type === 'tool_result');
         if (result) {
           const hit = (JSON.parse(result.content ?? '{}').hits ?? [])[0] ?? {};
@@ -431,7 +452,23 @@ test('the owner reads the sample documents in the example app and asks about the
       for (const c of calls) {
         expect(c.auth, 'every model call is on the minted key').toBe(`Bearer ${MINTED}`);
         expect(c.tools.sort()).toEqual(['get_page', 'list_documents', 'search_documents', 'sum_amounts']);
+        expect(c.model, 'a new chat runs on the allowlist\'s first model').toBe(CATALOGUE[0]);
       }
+
+      // TODAY'S SPEND, in the chat's header: what the ledger booked.
+      await expect(f.locator('#pc-spend')).toHaveText(/^Today \$0\.0\d{3} of \$1\.00$/);
+      expect(Number(await f.locator('#pc-spend [data-pc-spent]').getAttribute('data-pc-spent'))).toBeGreaterThan(0);
+
+      // MUSTER'S MODEL PICKER, limited to the allowlist: a pick runs the next
+      // question on it.
+      await f.locator('#pc-models summary').click();
+      await expect(f.locator('#pc-models [data-openrouter-model-pick]')).toHaveCount(CATALOGUE.length);
+      await f.locator(`#pc-models [data-openrouter-model-pick="${CATALOGUE[2]}"]`).click();
+      await expect(f.locator('#pc-model')).toHaveText(CATALOGUE[2]);
+      const before2 = seen.calls.length;
+      await ask(f, 'Which documents are loaded?');
+      await expect(f.locator('[data-bubble="assistant"]').last()).toContainText(CITE, { timeout: 20_000 });
+      expect(seen.calls.slice(before2).map((c) => c.model)).toEqual([CATALOGUE[2]]);
     } finally {
       await ctx.close();
     }
