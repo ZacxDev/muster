@@ -168,6 +168,15 @@ type Caller struct {
 	// retry a 503 forever and to fail a 400 at once, ending the turn with the
 	// message. Unbudgeted is ignored when a Ledger is set.
 	Ledger Ledger
+	// PassKeyErrors: the provider's 401, 402 and 403 are relayed as the
+	// provider answered them (status and body, redacted like every other
+	// error) instead of being rewritten into a 400 with KeyRemedy. The
+	// preview chats are the one such caller (internal/previewchat): they must
+	// tell a dead key (401) from a spent key limit or a moderation refusal
+	// (both 403) and a spent account (402), because only a dead key may be
+	// replaced by a newly minted one. The 401's auth-failing gauge and log
+	// line are kept.
+	PassKeyErrors bool
 }
 
 // Ledger is a caller's own budget and spend book (Caller.Ledger).
@@ -715,7 +724,10 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+	if c.PassKeyErrors && resp.StatusCode == http.StatusUnauthorized {
+		p.upstreamAuthFailed(c, resp.StatusCode)
+	}
+	if !c.PassKeyErrors && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
 		p.upstreamAuthFailed(c, resp.StatusCode)
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 		rec.UpstreamError = upstreamError(b, c.Key)
@@ -732,7 +744,7 @@ func (p *Proxy) ServeMessages(w http.ResponseWriter, r *http.Request, c Caller) 
 		finish("upstream_auth", resp.StatusCode)
 		return
 	}
-	if resp.StatusCode == http.StatusPaymentRequired && c.KeyRemedy != "" {
+	if resp.StatusCode == http.StatusPaymentRequired && c.KeyRemedy != "" && !c.PassKeyErrors {
 		// 🔴 A 402 IS A SPENT CREDIT LIMIT, NOT A BROKEN KEY. For a caller whose
 		// only cap is its key's provider-side credit limit (the chief), the 402
 		// is the expected way that cap is hit, so it is answered with the

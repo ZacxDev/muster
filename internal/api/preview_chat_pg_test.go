@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -51,7 +52,9 @@ type pcCatalog struct{}
 
 func (pcCatalog) Models(context.Context) ([]CatalogModel, error) {
 	return []CatalogModel{{ID: "example/model", Name: "Example Model", Pricing: CatalogPricing{Prompt: "0.0000001", Completion: "0.0000004"}},
-		{ID: "example/other", Name: "Example Other"}, {ID: "example/vision", Name: "Example Vision"},
+		// example/other is priced 200× example/model: its reservations scale.
+		{ID: "example/other", Name: "Example Other", Pricing: CatalogPricing{Prompt: "0.00002", Completion: "0.00008"}},
+		{ID: "example/vision", Name: "Example Vision", Pricing: CatalogPricing{Prompt: "0.0000001", Completion: "0.0000004"}},
 		{ID: "example/unlisted", Name: "Example Unlisted"}}, nil
 }
 
@@ -70,7 +73,20 @@ type fakeOpenRouter struct {
 	script   []string // each a whole SSE body; the last repeats
 	cost     float64
 	revoked  map[string]bool // keys the provider now refuses
+	// forbid answers a key's model calls 403 with this body (a spent key
+	// limit, or a moderation refusal).
+	forbid map[string]string
+	// spent marks a key hash whose limit is used up (GET /keys/{hash}).
+	spent map[string]bool
+	// keyReads counts GET /v1/key and GET /v1/keys/{hash}.
+	keyReads int
 }
+
+// The provider's 403 bodies (OpenRouter's shapes).
+const (
+	pcKeyLimit403   = `{"error":{"code":403,"message":"Key limit exceeded","metadata":{"limit_source":"openrouter_key_limit"}}}`
+	pcModeration403 = `{"error":{"code":403,"message":"Your input was flagged","metadata":{"reasons":["harassment"],"provider_name":"Example"}}}`
+)
 
 func newFakeOpenRouter(t *testing.T) *fakeOpenRouter {
 	f := &fakeOpenRouter{cost: 0.0005}
@@ -92,12 +108,37 @@ func newFakeOpenRouter(t *testing.T) *fakeOpenRouter {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"hash": fmt.Sprintf("hash-%d", n), "limit": body["limit"]},
 				"key": fmt.Sprintf(pcMintedFmt, n)})
+		case r.Method == "GET" && r.URL.Path == "/v1/key":
+			f.keyReads++
+			a := r.Header.Get("Authorization")
+			if !strings.HasPrefix(a, "Bearer sk-or-v1-minted-") || f.revoked[a] {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			rem := 5.0
+			if f.forbid[a] == pcKeyLimit403 {
+				rem = 0
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"limit": 5, "limit_remaining": rem}})
+		case r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/v1/keys/"):
+			f.keyReads++
+			h := strings.TrimPrefix(r.URL.Path, "/v1/keys/")
+			if r.Header.Get("Authorization") != "Bearer "+pcMgmtKey || !f.spent[h] {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"hash": h, "limit": 5, "limit_remaining": 0}})
 		case r.Method == "POST" && r.URL.Path == "/v1/messages":
 			f.msgAuth = append(f.msgAuth, r.Header.Get("Authorization"))
 			f.msgBody = append(f.msgBody, body)
 			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer sk-or-v1-minted-") || f.revoked[r.Header.Get("Authorization")] {
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = io.WriteString(w, `{"error":{"type":"authentication_error","message":"bad key"}}`)
+				return
+			}
+			if b, ok := f.forbid[r.Header.Get("Authorization")]; ok {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, b)
 				return
 			}
 			out := `answer`
@@ -519,7 +560,7 @@ func TestADeclaredToolRoundTripsThroughThePage(t *testing.T) {
 // preview's), and the next UTC day the first does again.
 func TestThePerPreviewDailyCapRefusesOnceReached(t *testing.T) {
 	f := newPCFixture(t, true, 0.05)
-	f.or.script = []string{pcText("costly", 0.049)}
+	f.or.script = []string{pcText("costly", 0.0499)}
 	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
 	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
 	if evs, rec := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"one"}`); rec.Code != http.StatusOK || kinds(evs) != "user,delta,message,done" {
@@ -616,7 +657,7 @@ func TestTheSpendShownIsTheLedgers(t *testing.T) {
 		}
 	}
 	as := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.a, Role: authz.RoleMember, Via: authz.ViaSession})
-	sp, err := chiefusage.NewPG(f.pool).PreviewSpendOf(as, pcPreviewX, f.now)
+	sp, err := chiefusage.NewPG(f.pool).PreviewSpendOf(as, pcPreviewX, "owner", f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,5 +734,237 @@ func TestARefusedKeyIsRotated(t *testing.T) {
 	last := f.or.msgAuth[len(f.or.msgAuth)-1]
 	if len(f.or.mints) != 2 || last != "Bearer "+fmt.Sprintf(pcMintedFmt, 2) {
 		t.Fatalf("%d mints, the last call on %q; want a second mint and the turn on it", len(f.or.mints), last)
+	}
+}
+
+// pcLastError is a turn's error event (the one before the spend line).
+func pcLastError(t *testing.T, evs []pcEvent) map[string]any {
+	t.Helper()
+	if len(evs) < 2 || evs[len(evs)-2].Kind != "error" {
+		t.Fatalf("the turn ended %s; want an error", kinds(evs))
+	}
+	return evs[len(evs)-2].Data
+}
+
+// TestA403MintsNoKey: OpenRouter answers 403 for a SPENT KEY LIMIT and for
+// input its MODERATION flagged. Neither may mint a key — a fresh key would
+// come with a fresh limit, so MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD would cap
+// nothing, and anyone can trigger moderation. The key limit reads as the
+// server's budget being used up, moderation as this turn's refusal; the key
+// minted for the first turn is the only one, in both cases (and for images).
+func TestA403MintsNoKey(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("answered", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"one"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("CONTROL: the first turn: %s", kinds(evs))
+	}
+	minted := "Bearer " + fmt.Sprintf(pcMintedFmt, 1)
+	img := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nexample-image-bytes"))
+	for _, c := range []struct {
+		name, body, code, words string
+		status                  int
+	}{
+		{"key limit", pcKeyLimit403, previewchat.CodeServerBudget, "budget is used up", http.StatusPaymentRequired},
+		{"moderation", pcModeration403, previewchat.CodeRefused, "flagged", http.StatusUnprocessableEntity},
+	} {
+		f.or.mu.Lock()
+		f.or.forbid = map[string]string{minted: c.body}
+		f.or.mu.Unlock()
+		evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"two"}`)
+		if e := pcLastError(t, evs); e["code"] != c.code || !strings.Contains(fmt.Sprint(e["message"]), c.words) {
+			t.Errorf("%s: %v; want %s", c.name, e, c.code)
+		}
+		rec := f.post(previewChatImagePath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","media_type":"image/png","data":"`+img+`"}`)
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), `"`+c.code+`"`) {
+			t.Errorf("%s, an image: %d %s; want %d %s", c.name, rec.Code, rec.Body.String(), c.status, c.code)
+		}
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.mints) != 1 {
+		t.Fatalf("%d keys minted; a 403 must mint none (only the first turn's key)", len(f.or.mints))
+	}
+}
+
+// TestARefusedKeyWhoseLimitIsSpentIsNotReplaced: even a 401 does not mint
+// when OpenRouter says the old key's limit is spent (GET /keys/{hash}): the
+// chat says the server's budget is used up, and no key is minted.
+func TestARefusedKeyWhoseLimitIsSpentIsNotReplaced(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("answered", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"one"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("CONTROL: the first turn: %s", kinds(evs))
+	}
+	f.or.mu.Lock()
+	f.or.revoked = map[string]bool{"Bearer " + fmt.Sprintf(pcMintedFmt, 1): true}
+	f.or.spent = map[string]bool{"hash-1": true}
+	f.or.mu.Unlock()
+	evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"two"}`)
+	if e := pcLastError(t, evs); e["code"] != previewchat.CodeServerBudget {
+		t.Fatalf("a refused key whose limit is spent: %v; want server_budget", e)
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.mints) != 1 || f.or.keyReads == 0 {
+		t.Fatalf("%d keys minted after %d key reads; want the key read and none minted", len(f.or.mints), f.or.keyReads)
+	}
+}
+
+// TestKeyMintsAreBoundedPerHour: however often the provider refuses keys,
+// this server mints at most previewchat.MaxMintsPerHour in an hour — the
+// bound kept in the database, so a new process (a restart) honours it too.
+func TestKeyMintsAreBoundedPerHour(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("answered", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	revoked := map[string]bool{}
+	var codes []string
+	for i := 1; i <= previewchat.MaxMintsPerHour+2; i++ {
+		evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"q"}`)
+		if kinds(evs) == "user,delta,message,done" {
+			codes = append(codes, "ok")
+		} else {
+			codes = append(codes, fmt.Sprint(pcLastError(t, evs)["code"]))
+		}
+		f.or.mu.Lock()
+		for n := 1; n <= len(f.or.mints); n++ {
+			revoked["Bearer "+fmt.Sprintf(pcMintedFmt, n)] = true
+		}
+		f.or.revoked = revoked
+		f.or.mu.Unlock()
+	}
+	f.or.mu.Lock()
+	mints := len(f.or.mints)
+	f.or.mu.Unlock()
+	if mints != previewchat.MaxMintsPerHour {
+		t.Fatalf("%d keys minted (turns: %v); want the bound, %d", mints, codes, previewchat.MaxMintsPerHour)
+	}
+	// A fresh Keys on the same database (a restarted server) mints nothing.
+	sealer, _ := credentials.NewServerSealer([]byte("0123456789abcdef0123456789abcdef"))
+	keys, err := previewchat.NewKeys(previewchat.KeysConfig{Management: pcMgmtKey, LimitUSD: 5, API: f.or.srv.URL + "/v1",
+		Store: previewchat.NewPGStore(f.pool), Sealer: sealer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Rotate(authz.System(context.Background()), fmt.Sprintf(pcMintedFmt, mints)); !errors.Is(err, previewchat.ErrMintBound) {
+		t.Fatalf("a restarted server's rotation: %v; want ErrMintBound", err)
+	}
+}
+
+// TestAnImageIsReservedAsAnImageNotItsBytes: a ~2 MiB photo fits a $1 day —
+// an image is reserved as previewchat.ImageTokens, not as its base64 read as
+// tokens (which would reserve dollars and refuse every photo).
+func TestAnImageIsReservedAsAnImageNotItsBytes(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText(`{"vendor":"Example","date":"2026-03-09","total":"1.00","currency":"USD"}`, 0.001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	raw := make([]byte, 2<<20)
+	copy(raw, "\x89PNG\r\n\x1a\n")
+	for i := 8; i < len(raw); i++ {
+		raw[i] = byte(i * 7)
+	}
+	rec := f.post(previewChatImagePath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","media_type":"image/png","data":"`+
+		base64.StdEncoding.EncodeToString(raw)+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a 2 MiB image under a $1 cap: %d %s", rec.Code, rec.Body.String()[:min(400, rec.Body.Len())])
+	}
+}
+
+// TestAnExpensiveModelReservesWhatItCosts: the reservation is at the chosen
+// model's catalogue price (× margin, floored), so on a $0.03 day the cheap
+// example/model answers and example/other (priced 200×) is refused before
+// anything is sent.
+func TestAnExpensiveModelReservesWhatItCosts(t *testing.T) {
+	f := newPCFixture(t, true, 0.03)
+	f.or.script = []string{pcText("cheap", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"hi"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("CONTROL: example/model: %s", kinds(evs))
+	}
+	if rec := f.post(previewChatModelPath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","chat":"`+chat+`","model":"example/other"}`); rec.Code != http.StatusOK {
+		t.Fatalf("pick example/other: %d %s", rec.Code, rec.Body.String())
+	}
+	evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"hi"}`)
+	if e := pcLastError(t, evs); e["code"] != previewchat.CodeDailyCap {
+		t.Fatalf("example/other on a $0.03 day: %v; want daily_cap", e)
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.msgAuth) != 1 {
+		t.Fatalf("the provider saw %d calls; the refused turn must send nothing", len(f.or.msgAuth))
+	}
+}
+
+// TestTheDailyCapIsSharedOutAmongViewers: one share's holders get at most a
+// quarter of the day and all watchers half, so a watcher can lock out
+// neither another share nor the owner.
+func TestTheDailyCapIsSharedOutAmongViewers(t *testing.T) {
+	f := newPCFixture(t, true, 0.1)
+	f.or.script = []string{pcText("costly", 0.03)}
+	turn := func(viewer string) []pcEvent {
+		ct := f.mustMint(f.tokA, pcPreviewX, viewer)
+		chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+		evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"q"}`)
+		return evs
+	}
+	ok := func(name string, evs []pcEvent) {
+		t.Helper()
+		if kinds(evs) != "user,delta,message,done" {
+			t.Fatalf("%s: %s; want answered", name, kinds(evs))
+		}
+	}
+	refused := func(name string, evs []pcEvent, words string) {
+		t.Helper()
+		if e := pcLastError(t, evs); e["code"] != previewchat.CodeDailyCap || !strings.Contains(fmt.Sprint(e["message"]), words) {
+			t.Fatalf("%s: %v; want daily_cap (%s)", name, e, words)
+		}
+	}
+	ok("share 1's first turn", turn("share:1"))
+	refused("share 1 past its quarter", turn("share:1"), "this share's chat")
+	ok("share 2 (its own quarter)", turn("share:2"))
+	refused("share 3 (the watchers' half is spent)", turn("share:3"), "watchers")
+	ok("the owner", turn("owner"))
+}
+
+// TestOneTurnOfAChatRunsAtATime: while a turn of a chat holds its lock (from
+// any process: a database advisory lock), a second send to that chat is
+// refused with nothing sent, and another chat is not held up; once the turn
+// ends, the chat answers again.
+func TestOneTurnOfAChatRunsAtATime(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("answered", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	other, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	var id int64
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT id FROM preview_chats WHERE handle = $1`, chat).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	unlock, ok, err := previewchat.NewPGStore(f.pool).LockChat(authz.WithPrincipal(context.Background(),
+		authz.Principal{UserID: f.a, Role: authz.RoleMember, Via: authz.ViaSession}), id)
+	if err != nil || !ok {
+		t.Fatalf("CONTROL: take the chat's lock: %v %v", ok, err)
+	}
+	rec := f.post(previewChatTurnPath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","chat":"`+chat+`","message":"two at once"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "turn_running") {
+		t.Fatalf("a send while a turn runs: %d %s; want 409 turn_running", rec.Code, rec.Body.String())
+	}
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), other, `{"message":"elsewhere"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("CONTROL: another chat: %s", kinds(evs))
+	}
+	unlock()
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"after"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("after the turn ended: %s", kinds(evs))
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.msgAuth) != 2 {
+		t.Fatalf("the provider saw %d calls; the refused send must send nothing", len(f.or.msgAuth))
 	}
 }

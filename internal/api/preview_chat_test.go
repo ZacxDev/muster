@@ -37,6 +37,10 @@ func (principalPreviewChats) ClosePreview(context.Context, string) (int, error) 
 
 func (principalPreviewChats) SetModel(context.Context, int64, string) error { return nil }
 
+func (principalPreviewChats) LockChat(context.Context, int64) (func(), bool, error) {
+	return func() {}, true, nil
+}
+
 func (principalPreviewChats) OpenChat(context.Context, string, string, string) (previewchat.Chat, error) {
 	return previewchat.Chat{}, previewchat.ErrNotFound
 }

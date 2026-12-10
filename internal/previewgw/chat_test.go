@@ -81,3 +81,20 @@ func TestOnlyAnAdmittedViewerGetsAChatTokenForItsPreview(t *testing.T) {
 		t.Fatalf("after close: HTTP %d, %d more asks; want 404 and none", a.status, len(mints())-n)
 	}
 }
+
+// TestMusterIsToldOfEveryClosingPreview: a preview closed by a gateway that
+// never minted a chat token for it — the state after a gateway restart, which
+// forgets what it minted — still tells muster (whose close is idempotent),
+// so tokens a previous process minted for it are revoked at once.
+func TestMusterIsToldOfEveryClosingPreview(t *testing.T) {
+	e := newGW(t, gwOpts{})
+	_, _, id, _ := e.openedPreview(t)
+	if a := e.do(t, http.MethodPost, webHost(), closePath, bearer(e.session(t, "@1")), `{"preview":"`+id+`"}`); a.status != http.StatusOK {
+		t.Fatalf("close: HTTP %d %s", a.status, a.body)
+	}
+	waitFor(t, "muster told the preview closed, with no chat token minted by this process", func() bool {
+		e.fm.mu.Lock()
+		defer e.fm.mu.Unlock()
+		return len(e.fm.chatCloses) == 1 && e.fm.chatCloses[0] == `mpl_owner1 {"preview":"`+id+`"}`
+	})
+}

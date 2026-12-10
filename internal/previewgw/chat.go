@@ -15,9 +15,11 @@ package previewgw
 // its origin and that viewer (POST /plugin/v1/preview-chat/tokens), and hands
 // muster's answer to the page.
 //
-// When a preview closes, the gateway tells muster (POST
-// /plugin/v1/preview-chat/close), once, for a preview a token was minted for,
-// so its chats end at once; a token also expires on its own within
+// When ANY preview closes, the gateway tells muster (POST
+// /plugin/v1/preview-chat/close; muster's answer is idempotent), so its chats
+// end at once. 🔴 NOT ONLY FOR A PREVIEW IT REMEMBERS MINTING FOR: that memory
+// would not survive a gateway restart, and a preview the restarted gateway
+// closes may well have tokens out. A token also expires on its own within
 // muster's TTL.
 
 import (
@@ -84,13 +86,6 @@ func (g *Gateway) chatToken(w http.ResponseWriter, r *http.Request, id string, o
 		writeChatJSON(w, http.StatusBadGateway, map[string]string{"error": "muster_unavailable"})
 		return
 	}
-	if ans.State == "ready" {
-		g.mu.Lock()
-		if p, ok := g.previews[id]; ok {
-			p.chatted = true
-		}
-		g.mu.Unlock()
-	}
 	writeChatJSON(w, http.StatusOK, ans)
 }
 
@@ -112,12 +107,12 @@ func (g *Gateway) ownerToken(owner int64) string {
 	return ""
 }
 
-// chatClosed tells muster that p (closed, chatted) has closed, in the
-// background: a failure is logged, and its tokens expire on their own.
-// g.mu is held by the caller: the token is read here, the call made after.
+// chatClosedLocked tells muster that p has closed, in the background: a
+// failure is logged, and its tokens expire on their own. g.mu is held by the
+// caller: the token is read here, the call made after.
 func (g *Gateway) chatClosedLocked(p *Preview) {
 	ca, ok := g.mc.(ChatAPI)
-	if !ok || !p.chatted {
+	if !ok {
 		return
 	}
 	tok := ""

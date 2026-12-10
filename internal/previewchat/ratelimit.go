@@ -6,6 +6,13 @@ import (
 )
 
 // Rate limits (per minute, in this process).
+//
+// 🟢 PER PROCESS, ON PURPOSE: with N replicas of muster a viewer gets up to N
+// times these rates. They smooth bursts; they are not the spend bound. What
+// bounds spend holds across processes, in the database: the per-preview daily
+// cap and its viewer shares (ledger.go, under an advisory lock), one turn per
+// chat at a time (PGStore.LockChat), the key's own limit at OpenRouter, and
+// the hourly bound on minting keys (key.go MaxMintsPerHour).
 const (
 	// TurnsPerPreviewPerMinute bounds every viewer of one preview together.
 	TurnsPerPreviewPerMinute = 30

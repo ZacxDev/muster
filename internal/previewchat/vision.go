@@ -14,12 +14,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/ZacxDev/muster/internal/llmproxy"
 )
 
 // MaxImageBytes bounds one image (decoded).
@@ -71,17 +68,10 @@ func (e *Engine) ReadImage(ctx context.Context, chat Chat, model, mediaType stri
 		e.logf("preview chat %s: the key: %v", chat.Preview, err)
 		return ImageFields{}, CodeKey, "the chat's OpenRouter key is not available just now; try again later"
 	}
-	res := e.call(ctx, chat, key, model, body, func(Event) {})
-	switch {
-	case res.status == http.StatusUnauthorized || res.status == http.StatusForbidden:
-		if _, err := e.Keys.Rotate(ctx, key); err != nil {
-			e.logf("preview chat %s: rotate the key: %v", chat.Preview, err)
-		}
-		return ImageFields{}, CodeKey, "the chat's OpenRouter key was refused and has been replaced; try again"
-	case res.status == llmproxy.LedgerRefusalStatus:
-		return ImageFields{}, CodeDailyCap, res.errMsg
-	case res.status != http.StatusOK:
-		return ImageFields{}, CodeUpstream, res.errMsg
+	b64 := len(base64.StdEncoding.EncodeToString(data))
+	res := e.call(ctx, chat, key, model, body, func(Event) {}, e.ledger(ctx, chat, model, b64, 1))
+	if code, msg := e.failure(ctx, chat.Preview, key, res); code != "" {
+		return ImageFields{}, code, msg
 	}
 	return parseImageFields(textOf(res.blocks)), "", ""
 }

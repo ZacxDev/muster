@@ -1267,16 +1267,31 @@ calls.
 
 - **The key:** muster mints ONE OpenRouter key with the management key
   (`POST /api/v1/keys`, its `limit` from `MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD`,
-  default $5), stores it sealed (as people's own keys are), patches its limit
-  when the setting changes, and re-mints it when it is refused (deleting the
-  old one at OpenRouter). With no management key there is no key and every
-  chat says it is not set up. No other key is ever used.
+  default $5), stores it sealed (as people's own keys are) and patches its
+  limit when the setting changes. 🔴 **A spent limit is the server's budget,
+  not a broken key:** OpenRouter answers 403 both for a spent key limit and
+  for moderation, and neither mints anything (the first reads "this server's
+  preview chat budget is used up", the second refuses that turn). Only a 401
+  replaces the key, and only after `GET /api/v1/key` (then the management API)
+  says the old one is not merely spent; at most 3 keys are minted an hour,
+  server-wide (kept in the database). With no management key there is no key
+  and every chat says it is not set up. No other key is ever used.
 - **Per preview:** a daily cap (`MUSTER_PREVIEW_CHAT_DAILY_USD`, default $1),
   a proxy Ledger like the chief sessions' budget: each call reserves a
   pessimistic estimate under a per-preview lock and is settled to the
-  provider's billed cost.
+  provider's billed cost. The estimate is at the chosen model's own price
+  (catalogue × margin, floored, as the chief sessions price it), and an image
+  counts as a fixed 3,000 input tokens, not its bytes. The cap is shared out:
+  one share's holders get at most a quarter of it and all watchers together
+  half, so the owner always keeps at least half.
+- **One turn per chat at a time** (a lease in the database): a second send
+  while one runs is refused (`turn_running`).
 - **Rates:** 30 turns a minute per preview, 12 per viewer, 30 tokens minted a
-  minute per preview (in muster's memory: one replica).
+  minute per preview, in each process's memory: with N replicas, N times
+  that. They smooth bursts; the caps above, in the database, bound spend.
+- **Close:** the gateway tells muster of EVERY preview that closes (muster's
+  close is idempotent), not only those it remembers minting for, so a
+  restarted gateway still revokes the tokens of a preview it closes.
 
 **"Per viewer" is per viewer key.** muster cannot tell two anonymous holders of
 one share link apart (they hold the same share), so they are one viewer for the

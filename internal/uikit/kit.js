@@ -317,9 +317,19 @@
   // --- the muster this script came from (1.3) ------------------------------
   // <muster-chat> frames that muster's chat, and MusterKit.pdf() loads that
   // muster's pdf.js: both need its origin, read once from this script's URL.
+  // document.currentScript is null when kit.js runs as a module or from a
+  // handler; the last <script src=".../ui-kit/v1/kit.js"> then names it. With
+  // neither, MUSTER is '' and the chat and the PDF reader say so (they never
+  // guess this page's own origin).
   var MUSTER = (function () {
-    try { return new URL(document.currentScript.src, location.href).origin; } catch (e) { return ''; }
+    var el = document.currentScript;
+    if (!el || !el.src) {
+      var all = document.querySelectorAll('script[src*="/ui-kit/v1/kit.js"]');
+      el = all.length ? all[all.length - 1] : null;
+    }
+    try { return el && el.src ? new URL(el.src, location.href).origin : ''; } catch (e) { return ''; }
   })();
+  var NO_MUSTER = 'The UI kit was not loaded with a <script src> from its muster, so it cannot find its server.';
 
   // --- MusterKit.pdf(): the PDF reader (1.3) ---------------------------------
   // Mozilla's pdf.js, the copy muster vendors, with its worker started from
@@ -328,6 +338,7 @@
   // files muster serves with CORS (docs/ui-kit.md "Reading PDFs").
   var pdfLib = null;
   function pdf() {
+    if (!MUSTER) { return Promise.reject(new Error(NO_MUSTER)); }
     if (!pdfLib) {
       pdfLib = import(MUSTER + '/ui-kit/v1/pdf.mjs').then(function (lib) {
         return fetch(MUSTER + '/ui-kit/v1/pdf.worker.mjs', { credentials: 'omit' }).then(function (r) {
@@ -382,6 +393,7 @@
       this._mu.note.className = 'mu-chat-note mu-help';
       this._mu.note.setAttribute('role', 'status');
       this.appendChild(this._mu.note);
+      if (!MUSTER) { this._state('unavailable', NO_MUSTER); return; }
       this._note('Opening the chat…');
       window.addEventListener('message', function (e) {
         // 🔴 Only muster, and only this element's own frame.
