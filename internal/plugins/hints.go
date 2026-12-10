@@ -228,8 +228,8 @@ func hintPreface(window time.Duration, mode hintMode) string {
 	// — a focus title, a repo name — so they are context, never a target.
 	exact := func(item, how, also string) string {
 		return " Only an exact identifier routes: call route_to_session(" + item + ") with no subject and muster sends it" +
-			how + " to the one session a pull request or branch it names" + also + " points to, or puts it in front of " +
-			"your owner; these lines are context, never a target"
+			how + " to the one session a pull request or branch it names" + also + " points to, or itself raises it " +
+			"with your owner; these lines are context, never a target"
 	}
 	switch {
 	case !mode.routing || !mode.tools.Has("route_to_session"):

@@ -92,6 +92,7 @@ var expectedTaskTextReaders = map[string]string{
 	"handleAgentTaskModal":  "the owner's task modal (HTML)",
 	"handlePluginTaskList":  "GET /plugin/v1/tasks: answers the plugin, never an agent",
 	"taskEventHintText":     "word matching for a task event's session hints; the text itself is never sent",
+	"exactRouteTargets":     "extracts pull-request and branch identifiers from the title and body (prHints) to pick a route's session; the text itself is never sent",
 	"refEditRefusal":        "compares an edit with a reference's current text; nothing is sent",
 	"commentRetractAllowed": "reads comment authors to decide whether a retraction is allowed",
 	"apiTasks":              "GET /api/tasks JSON for the CLI and producers: not an agent tool (docs/limits.md)",
