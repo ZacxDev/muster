@@ -180,7 +180,7 @@ const staticServer = `
 const http = require('http'), fs = require('fs'), path = require('path');
 const [root, muster, ...ports] = process.argv.slice(1);
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.pdf': 'application/pdf', '.csv': 'text/csv', '.json': 'application/json' };
+  '.pdf': 'application/pdf', '.csv': 'text/csv', '.json': 'application/json', '.png': 'image/png' };
 for (const port of ports) {
   http.createServer((req, res) => {
     const u = new URL(req.url, 'http://x');
@@ -436,7 +436,21 @@ test('the owner reads the sample documents in the example app and asks about the
       await expect(row.locator('[data-field="currency"]')).toHaveAttribute('data-value', 'USD');
       await expect(row.locator('[data-field="pages"]')).toHaveAttribute('data-value', '2');
       await expect(row.locator('[data-field="vendor"]')).toHaveAttribute('data-value', /Brightfield/);
-      await expect(app.locator('#doc-list [data-doc-id]')).toHaveCount(5);
+      await expect(app.locator('#doc-list [data-doc-id]')).toHaveCount(6);
+
+      // THE SAMPLE IMAGE, READ BY AI: muster's vision model (the fake) reads
+      // it once, on the chat's minted key, and its fields are marked as read
+      // by a model, not parsed.
+      const img = app.locator('#doc-list [data-doc-id="receipt-image-png"]');
+      await expect(img.locator('[data-field="status"]')).toHaveAttribute('data-value', 'done', { timeout: 30_000 });
+      for (const [k, v] of Object.entries(IMAGE_FIELDS)) {
+        await expect(img.locator(`[data-field="${k}"]`)).toHaveAttribute('data-value', v);
+        await expect(img.locator(`[data-field="${k}"]`)).toHaveAttribute('data-source', 'ai');
+      }
+      await expect(img.locator('[data-read-by="ai"]')).toHaveAttribute('data-model', VISION);
+      await expect(row.locator('[data-field="total"]')).toHaveAttribute('data-source', 'parsed');
+      const reads = seen.images.filter((c) => c.auth === `Bearer ${MINTED}` && c.model === VISION && c.mediaType === 'image/png');
+      expect(reads.length, 'the image was read on the minted key, by the vision model').toBeGreaterThanOrEqual(1);
 
       // A QUESTION THAT NEEDS A TOOL: the model calls the page's
       // search_documents, the page answers it, and the answer cites the hit.
@@ -523,7 +537,7 @@ test('a share link\'s anonymous holder, with no muster account, opens the previe
     await expect(app.locator('h1')).toHaveText('Finance documents');
     await chatReady(app);
     await app.locator('#load-samples').click();
-    await expect(app.locator('#doc-list [data-doc-id]')).toHaveCount(5);
+    await expect(app.locator('#doc-list [data-doc-id]')).toHaveCount(6);
     const f = await chatFrame(page);
     await ask(f, 'Which documents are loaded?');
     await expect(f.locator('[data-bubble="assistant"]').last()).toContainText(CITE, { timeout: 20_000 });
