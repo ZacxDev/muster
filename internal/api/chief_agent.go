@@ -174,7 +174,7 @@ func resolveChief(list []agents.Agent) (agents.Agent, bool) {
 	var found agents.Agent
 	var ok bool
 	for _, a := range list {
-		if !strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName) {
+		if !labelledChief(a) {
 			continue
 		}
 		if !ok || a.ID < found.ID {
@@ -280,6 +280,62 @@ func primaryChief(list []agents.Agent) (agents.Agent, bool) {
 
 // isChiefAmong reports whether a is the chief, given the full agent list.
 func isChiefAmong(a agents.Agent, list []agents.Agent) bool { return chiefPredicate(list)(a) }
+
+// labelledChief is THE label comparison: a's display name, trimmed, is
+// ChiefDisplayName in any case (" Chief " is). resolveChief picks the lowest-id
+// such agent; chiefAsker counts every one.
+func labelledChief(a agents.Agent) bool {
+	return strings.EqualFold(strings.TrimSpace(a.DisplayName), ChiefDisplayName)
+}
+
+// chiefAsker is THE rule for whose asks are a CHIEF's (operator decision
+// "Chief: never close", and the chief's own cap on open asks,
+// attention.New.ChiefAskers): the chief chiefPredicate resolves, an agent with
+// a reserved chief slug, or any agent of the owner's labelled the chief (a
+// second chief row: its chat is a chief's chat too).
+func chiefAsker(a agents.Agent, list []agents.Agent) bool {
+	return isChiefAmong(a, list) || agents.IsChiefName(a.Name) || labelledChief(a)
+}
+
+// askerIsChief reports whether agent id's asks are a chief's (chiefAsker),
+// read now under ctx's principal. 🔴 FAILS CLOSED: an agent list that cannot
+// be read answers true, so a message to an unreadable asker closes none of its
+// asks (a chief's ask closed by mistake cannot be reopened; one left open is
+// answered on its card).
+func (s *Server) askerIsChief(ctx context.Context, id int64) bool {
+	if s.ext.Agents == nil || id <= 0 {
+		return false
+	}
+	list, err := s.ext.Agents.List(ctx)
+	if err != nil {
+		return true
+	}
+	for _, a := range list {
+		if a.ID == id {
+			return chiefAsker(a, list)
+		}
+	}
+	return false
+}
+
+// chiefAskerIDs is every agent in ctx's principal's agent list whose asks are
+// a chief's (chiefAsker); nil when the list cannot be read.
+func (s *Server) chiefAskerIDs(ctx context.Context) []int64 {
+	if s.ext.Agents == nil {
+		return nil
+	}
+	list, err := s.ext.Agents.List(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []int64
+	for _, a := range list {
+		if chiefAsker(a, list) {
+			out = append(out, a.ID)
+		}
+	}
+	return out
+}
 
 // agentIsChief reads the agent table and answers isChiefAmong for id, returning
 // the agent's row with it (the refusal text depends on which chief it is). An

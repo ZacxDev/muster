@@ -295,7 +295,7 @@ func TestOnlyTheOperatorsSendsAnswerAsksInSession(t *testing.T) {
 					return true
 				}
 				switch sel.Sel.Name {
-				case "askerAddressed", "askerAddressedBy", "AnswerInSession", "addressAsker":
+				case "askerAddressed", "askerAddressedCard", "askerAddressedBy", "AnswerInSession", "AnswerCardInSession", "chiefCardAnswered", "addressAsker":
 					calls[sel.Sel.Name] = append(calls[sel.Sel.Name], site{fn.Name.Name, ""})
 				case "mirrorAddressed":
 					calls[sel.Sel.Name] = append(calls[sel.Sel.Name], site{fn.Name.Name, expr(call.Args[3])})
@@ -314,14 +314,18 @@ func TestOnlyTheOperatorsSendsAnswerAsksInSession(t *testing.T) {
 		// a pass-through, not a second caller — askerAddressedBy is still the
 		// only path that reaches it.
 		"AnswerInSession":  {{"AnswerInSession", ""}, {"askerAddressedBy", ""}},
-		"askerAddressedBy": {{"askerAddressed", ""}, {"mirrorAddressed", ""}},
-		// The chief chat's form and socket only. 🔴 NOT the view's chief door
+		"askerAddressedBy": {{"askerAddressedCard", ""}, {"mirrorAddressed", ""}},
+		// A chief card's own answer: its one door (chiefCardAnswered).
+		"AnswerCardInSession": {{"AnswerCardInSession", ""}, {"chiefCardAnswered", ""}},
+		"chiefCardAnswered":   {{"askerAddressedBy", ""}},
+		// The chat's form and socket only. 🔴 NOT the view's chief door
 		// (handleViewChief): a line typed from a session's view answers none of
-		// the chief's asks (operator decision, PR #537 round 1).
+		// the chief's asks — and since "Chief: never close" no line typed to
+		// the chief does (askerAddressedBy).
 		"addressAsker": {{"handleAgentSend", ""}, {"handleAgentWS", ""}},
 		// addressAsker's two arms: the owner's message now, a member's on a
 		// team agent once its turn passes the fresh role check (team_agents.go).
-		"askerAddressed": {{"addressAsker", ""}, {"addressAsker", ""}},
+		"askerAddressedCard": {{"addressAsker", ""}, {"addressAsker", ""}},
 		// enqueueSend: a queue post (sendQueueAdd) and a failed question
 		// card's "Send as a message" (handleMirrorAskMessage) both queue through it.
 		"mirrorAddressed": {{"enqueueSend", "mirror.PasteClaude"}, {"mirrorDeliver", "p.target"}, {"sendQueueRetry", "mirror.PasteClaude"}},

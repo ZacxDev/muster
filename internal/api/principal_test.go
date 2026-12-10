@@ -575,6 +575,8 @@ var routeVias = map[authz.Via][]string{
 		// An open chief chat says whether it is on screen (chief_reply_push.go).
 		"POST /ui/agents/{name}/chat-presence",
 		"GET /ui/dispatch-card",
+		// The inline ask cards' live read (ask_cards.go): requireSession.
+		"GET /ui/ask-cards",
 		"GET /ui/agents/{name}/task",
 		// The agent page's Open button, its Pages tab and its Asks tab.
 		"GET /ui/agents/{name}/open-button",

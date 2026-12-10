@@ -13,12 +13,13 @@ import (
 // webPresentation is notification m's kind, badge and browser buttons as
 // recipient `to` receives it under event: m's own kind (an attention send's)
 // or the event's default, and — only for a plain ask its recipient may answer
-// in place, by askAnswersInline, THE rule the chief chat's ask cards use —
+// in place, by askAnswersByTap (askAnswersInline, the rule every chat's ask
+// cards use, for one tapped option) —
 // its option buttons. Every other push gets Open (push.WebPresentation).
 func webPresentation(event string, m RouterNotification, to int64) (push.Kind, string, []push.WebAction) {
 	k := push.KindFor(event, m.pushKind)
 	var ask *push.InlineAsk
-	if m.inlineAsk != nil && askAnswersInline(*m.inlineAsk, to) {
+	if m.inlineAsk != nil && askAnswersByTap(*m.inlineAsk, to) {
 		ask = &push.InlineAsk{ID: m.inlineAsk.ID, Options: cleanChips(m.inlineAsk.Options)}
 		if len(ask.Options) != len(m.inlineAsk.Options) {
 			// An option a secret scan would redact is not drawn as a button,
@@ -37,7 +38,7 @@ func webPresentation(event string, m RouterNotification, to int64) (push.Kind, s
 //     approval is one), an owner card (a chief's proposal, a dispatch
 //     approval), an officer's task's dispatch card — is KindConfirm, and
 //     never carries an ask to answer: its buttons are Open alone, whatever
-//     askAnswersInline would say;
+//     askAnswersByTap would say;
 //   - any other ask is KindAsk, carrying its ask unless the item offers no
 //     actions at all (noActions);
 //   - a session's held question is KindAsk too, answered on its session

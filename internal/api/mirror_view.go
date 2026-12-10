@@ -319,6 +319,21 @@ func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, h
 			return s.routedPasteOnRecord(r.WithContext(live), host, session, window, routeID, text, at)
 		}
 	}
+	// Each ask the window's session raised is drawn under its attention_ask
+	// call (ask_cards.go): for a session link's holder, read-only
+	// (askCardOf). The session's caller keys are read when a card is drawn,
+	// so a session restarted in the window still names its asks.
+	drawn.AskCard = s.mirrorAskCards(live, func() string {
+		if h, _, _, _, ok := s.mirrorEntry(r.WithContext(live), host, session, window); ok {
+			return h.Host
+		}
+		return ""
+	}, func() []string {
+		if h, e, _, _, ok := s.mirrorEntry(r.WithContext(live), host, session, window); ok {
+			return windowAsksQuery(h, e).MirrorSessions
+		}
+		return nil
+	})
 	// The tool-context ledger resumes from the checkpoint the socket before
 	// this one left at this very place (mirror_ledger.go), so a call still
 	// running across the reconnect is attributed when its next turn arrives.

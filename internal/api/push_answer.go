@@ -18,7 +18,7 @@ import (
 // JSON instead of a page: what to replace the notification with.
 //
 // 🔴 THE ROUTE RE-CHECKS WHAT THE NOTIFICATION DREW. A button is drawn only for
-// an ask askAnswersInline passes (push_kinds.go); a press is answered only if
+// an ask askAnswersByTap passes (push_kinds.go); a press is answered only if
 // it STILL passes, for the person pressing it, and only with one of the ask's
 // own options exactly. So a step-up card, a proposal, a dispatch approval, a
 // team's ask or another owner's is never decided from a notification, whatever
@@ -69,7 +69,7 @@ func (s *Server) handlePushAnswer(w http.ResponseWriter, r *http.Request, id int
 		reply(http.StatusConflict, pushAnswerClosedState(a.Status))
 		return
 	}
-	if !askAnswersInline(a, owner) {
+	if !askAnswersByTap(a, owner) {
 		reply(http.StatusConflict, pushAnswerOpenIt)
 		return
 	}

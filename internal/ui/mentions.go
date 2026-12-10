@@ -86,7 +86,7 @@ type MentionIndex struct {
 	loadCards func() map[string]SessionCard
 	// loadAsk is the ask card a chief's reply can draw for ask id
 	// (ask_mention_card.go), false for none the viewer may see; nil: none.
-	loadAsk func(id int64) (AskMentionCard, bool)
+	loadAsk func(id int64) (AskCard, bool)
 
 	mu      sync.Mutex
 	cards   map[string]SessionCard   // nil until loaded
@@ -122,7 +122,7 @@ func (mx *MentionIndex) WithSessionCards(load func() map[string]SessionCard) *Me
 // own ask id's card, false for any other id; called once per distinct id, on
 // the first marker naming it, for at most askMentionLookupCap ids. It returns
 // mx. Only the chief's chat turns them on.
-func (mx *MentionIndex) WithAskCards(load func(id int64) (AskMentionCard, bool)) *MentionIndex {
+func (mx *MentionIndex) WithAskCards(load func(id int64) (AskCard, bool)) *MentionIndex {
 	if mx != nil {
 		mx.loadAsk = load
 	}
