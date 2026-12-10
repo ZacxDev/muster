@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"net/http"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"k8s.io/client-go/kubernetes"
@@ -27,7 +29,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/credentials"
-	"github.com/ZacxDev/muster/internal/github"
+	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/provision"
 	k8sdriver "github.com/ZacxDev/muster/internal/provision/k8s"
 )
@@ -794,11 +796,14 @@ func wireGitHubGrantVeto(cfg config, prov *agentprovision.Adapter, conns connect
 	return nil
 }
 
-// pullHeadReader is the GitHub App's pull-request head read
-// (githubapp.App.PullRequestHead).
-type pullHeadReader interface {
-	PullRequestHead(ctx context.Context, repo string, n int) (github.PullHead, error)
+// pullStateReader is the GitHub App's pull-request read
+// (githubapp.App.PullRequestState).
+type pullStateReader interface {
+	PullRequestState(ctx context.Context, repo string, n int64) (githubapp.PRState, error)
 }
+
+// publicPullClient bounds jobPullHeads' unauthenticated read.
+var publicPullClient = &http.Client{Timeout: 15 * time.Second}
 
 // jobPullHeads is the GitHub API read a job's worktree asks when its pull
 // request's pull ref lags the pull request (agentprovision, "THE LAGGING PULL
@@ -807,24 +812,33 @@ type pullHeadReader interface {
 // repository the App is installed on, the deploy-key pools' case; when there
 // is no App, or it cannot answer (no installation for the owner), an
 // UNAUTHENTICATED read of anonBase (github.APIBaseURL), which GitHub answers for
-// a public repository only — the anonymous fetch's case. Neither failing means
-// the job is refused as it always was.
-func jobPullHeads(app pullHeadReader, anonBase func() string) agentprovision.PullHeadReader {
-	return func(ctx context.Context, repo string, pr int) (github.PullHead, error) {
+// a public repository only — the anonymous fetch's case. Both parse the answer
+// the same way (githubapp's PRState). Neither answering means the job is
+// refused as it always was.
+func jobPullHeads(app pullStateReader, anonBase func() string) agentprovision.PullHeadReader {
+	return func(ctx context.Context, repo string, pr int) (agentprovision.PullHead, error) {
 		var appErr error
 		if app != nil {
-			h, err := app.PullRequestHead(ctx, repo, pr)
+			st, err := app.PullRequestState(ctx, repo, int64(pr))
 			if err == nil {
-				return h, nil
+				return pullHeadOf(st), nil
 			}
 			appErr = err
 		}
-		h, err := github.PullRequestHeadAt(ctx, anonBase(), "", repo, pr)
-		if err != nil && appErr != nil {
-			return github.PullHead{}, fmt.Errorf("the GitHub App: %v; unauthenticated: %w", appErr, err)
+		st, err := githubapp.PublicPullRequestState(ctx, publicPullClient, anonBase(), repo, int64(pr))
+		if err != nil {
+			if appErr != nil {
+				return agentprovision.PullHead{}, fmt.Errorf("the GitHub App: %v; unauthenticated: %w", appErr, err)
+			}
+			return agentprovision.PullHead{}, err
 		}
-		return h, err
+		return pullHeadOf(st), nil
 	}
+}
+
+// pullHeadOf is st's head as agentprovision reads it.
+func pullHeadOf(st githubapp.PRState) agentprovision.PullHead {
+	return agentprovision.PullHead{SHA: st.HeadSHA, Ref: st.HeadRef, Repo: st.HeadRepo, BaseRepo: st.BaseRepo}
 }
 
 // claudeCodeSpecConfig is the claude-code kind's deployment half, or nil when the

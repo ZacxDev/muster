@@ -823,7 +823,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		}
 		// A job whose pull ref lags its pull request asks GitHub's API for the
 		// head (jobPullHeads): through the App when there is one.
-		var heads pullHeadReader
+		var heads pullStateReader
 		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
 			heads = gapp
 		}

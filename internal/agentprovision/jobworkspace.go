@@ -13,8 +13,8 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/agentspec"
-	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/podagent"
 	"github.com/ZacxDev/muster/internal/provision"
 )
@@ -269,7 +269,7 @@ var gitRunsNoRepoCommands = func() string {
 //     installation for the owner and a private repository, rate limits, no
 //     network), the job is refused as before, with PullHeadUnavailableNote.
 //   - The branch name comes from the API: PrepareJobWorktree checks it
-//     (validBranchName) and this script refuses any ${11} `git check-ref-format`
+//     (officers.ValidRefSuffix, git check-ref-format's rules) and this script refuses any ${11} `git check-ref-format`
 //     refuses, or outside refs/heads/ and the mirror's prefix, before it is a
 //     refspec.
 //   - The normal path is unchanged: a job whose commit the pull ref reaches
@@ -805,16 +805,24 @@ func (a *Adapter) PrepareJobWorktree(ctx context.Context, ag agents.Agent, jobID
 // pullHeadTimeout bounds the GitHub API read of THE LAGGING PULL REF.
 const pullHeadTimeout = 20 * time.Second
 
+// PullHead is a pull request's head as GitHub's API reports it: SHA its
+// commit, Ref its branch's name (without refs/heads/), Repo the owner/name of
+// the repository that branch is on ("" when GitHub names none: a deleted
+// fork), BaseRepo the pull request's own repository's owner/name.
+type PullHead struct {
+	SHA, Ref, Repo, BaseRepo string
+}
+
 // PullHeadReader reads pull request pr of repo (owner/name)'s head from
 // GitHub's API.
-type PullHeadReader func(ctx context.Context, repo string, pr int) (github.PullHead, error)
+type PullHeadReader func(ctx context.Context, repo string, pr int) (PullHead, error)
 
 // laggingPullHead asks GitHub's API (a.pullHeads) for pull request pr's head
 // when its pull ref did not reach the job's commit, and returns it when its
 // branch may be fetched instead: a valid head commit and branch name on the
 // pull request's OWN repository. Otherwise why is the note the job's refusal
 // carries (PullHeadUnavailableNote, PullFromForkNote, or an invalid answer).
-func (a *Adapter) laggingPullHead(ctx context.Context, repo string, pr int) (h github.PullHead, why string) {
+func (a *Adapter) laggingPullHead(ctx context.Context, repo string, pr int) (h PullHead, why string) {
 	if a.pullHeads == nil {
 		return h, PullHeadUnavailableNote + ": no GitHub API reader is configured"
 	}
@@ -823,38 +831,15 @@ func (a *Adapter) laggingPullHead(ctx context.Context, repo string, pr int) (h g
 	h, err := a.pullHeads(rctx, repo, pr)
 	switch {
 	case err != nil:
-		return github.PullHead{}, fmt.Sprintf("%s: %v", PullHeadUnavailableNote, err)
+		return PullHead{}, fmt.Sprintf("%s: %v", PullHeadUnavailableNote, err)
 	case !jobs.ValidSHA(h.SHA):
-		return github.PullHead{}, fmt.Sprintf("%s: its answer names no full commit id (%q)", PullHeadUnavailableNote, h.SHA)
+		return PullHead{}, fmt.Sprintf("%s: its answer names no full commit id (%q)", PullHeadUnavailableNote, h.SHA)
 	case h.Repo == "" || !strings.EqualFold(h.Repo, h.BaseRepo):
-		return github.PullHead{}, fmt.Sprintf("%s (GitHub's API names head %s on %q, the pull request is on %q)", PullFromForkNote, h.SHA, h.Repo, h.BaseRepo)
-	case !validBranchName(h.Ref):
-		return github.PullHead{}, fmt.Sprintf("%s: its answer names a branch that is not a valid branch name (%q)", PullHeadUnavailableNote, h.Ref)
+		return PullHead{}, fmt.Sprintf("%s (GitHub's API names head %s on %q, the pull request is on %q)", PullFromForkNote, h.SHA, h.Repo, h.BaseRepo)
+	case !officers.ValidRefSuffix(h.Ref):
+		return PullHead{}, fmt.Sprintf("%s: its answer names a branch that is not a valid branch name (%q)", PullHeadUnavailableNote, h.Ref)
 	}
 	return h, ""
-}
-
-// validBranchName reports whether name is safe to fetch as refs/heads/<name>:
-// git check-ref-format's rules (the worktree and mirror scripts also run it),
-// plus nothing outside printable ASCII and no leading '-'. It comes from
-// GitHub's API, and becomes part of a refspec.
-func validBranchName(name string) bool {
-	if name == "" || len(name) > 255 || name[0] == '-' || name[0] == '/' || name == "@" ||
-		strings.HasSuffix(name, "/") || strings.HasSuffix(name, ".") || strings.HasSuffix(name, ".lock") ||
-		strings.Contains(name, "..") || strings.Contains(name, "//") || strings.Contains(name, "@{") {
-		return false
-	}
-	for _, c := range []byte(name) {
-		if c <= ' ' || c >= 0x7f || strings.IndexByte("~^:?*[\\", c) >= 0 {
-			return false
-		}
-	}
-	for _, comp := range strings.Split(name, "/") {
-		if strings.HasPrefix(comp, ".") || strings.HasSuffix(comp, ".lock") {
-			return false
-		}
-	}
-	return true
 }
 
 // execExitStatus is the exit status of the command a failed exec ran, when

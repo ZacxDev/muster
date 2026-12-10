@@ -15,14 +15,14 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentprovision/worktreetest"
 	"github.com/ZacxDev/muster/internal/agentspec"
-	"github.com/ZacxDev/muster/internal/github"
+	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
 // THE LAGGING PULL REF (jobOverlayScript), through the real scripts and real
 // git, with GitHub's API played by an httptest server read through
-// github.PullRequestHeadAt (the unauthenticated read the server falls back
-// to). The fixture's refs/pull/7/head stays at r.Commit while the pull
+// githubapp.PublicPullRequestState (the unauthenticated read the server falls
+// back to). The fixture's refs/pull/7/head stays at r.Commit while the pull
 // request's branch on the origin, refs/heads/feature, has moved on to a
 // newer commit: the pull ref LAGS the pull request.
 
@@ -54,7 +54,7 @@ func pushNewerHead(t *testing.T, r worktreetest.Repo) string {
 // fails it with status. It counts the requests and fails the test on a request
 // for any other path or one carrying an Authorization header (the read is the
 // unauthenticated one).
-func fakePullAPI(t *testing.T, head github.PullHead, status int) (*httptest.Server, *atomic.Int32) {
+func fakePullAPI(t *testing.T, head PullHead, status int) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -67,8 +67,9 @@ func fakePullAPI(t *testing.T, head github.PullHead, status int) (*httptest.Serv
 			return
 		}
 		body := map[string]any{
-			"head": map[string]any{"sha": head.SHA, "ref": head.Ref, "repo": map[string]any{"full_name": head.Repo}},
-			"base": map[string]any{"repo": map[string]any{"full_name": head.BaseRepo}},
+			"state": "open",
+			"head":  map[string]any{"sha": head.SHA, "ref": head.Ref, "repo": map[string]any{"full_name": head.Repo}},
+			"base":  map[string]any{"repo": map[string]any{"full_name": head.BaseRepo}},
 		}
 		if head.Repo == "" {
 			body["head"].(map[string]any)["repo"] = nil
@@ -81,14 +82,15 @@ func fakePullAPI(t *testing.T, head github.PullHead, status int) (*httptest.Serv
 
 // usePullAPI wires a's pull-head reader to srv.
 func usePullAPI(a *Adapter, srv *httptest.Server) {
-	a.UsePullHeads(func(ctx context.Context, repo string, pr int) (github.PullHead, error) {
-		return github.PullRequestHeadAt(ctx, srv.URL, "", repo, pr)
+	a.UsePullHeads(func(ctx context.Context, repo string, pr int) (PullHead, error) {
+		st, err := githubapp.PublicPullRequestState(ctx, srv.Client(), srv.URL, repo, int64(pr))
+		return PullHead{SHA: st.HeadSHA, Ref: st.HeadRef, Repo: st.HeadRepo, BaseRepo: st.BaseRepo}, err
 	})
 }
 
 // sameRepoHead is the API's answer for a same-repository pull request at sha.
-func sameRepoHead(sha string) github.PullHead {
-	return github.PullHead{SHA: sha, Ref: lagBranch, Repo: "acme/widgets", BaseRepo: "acme/widgets"}
+func sameRepoHead(sha string) PullHead {
+	return PullHead{SHA: sha, Ref: lagBranch, Repo: "acme/widgets", BaseRepo: "acme/widgets"}
 }
 
 // prepareLag prepares job overlayJobID of workspaceAgent at sha.
@@ -165,7 +167,7 @@ func TestALaggingPullRefWhoseBranchIsNotAtTheAPIsHeadIsRefused(t *testing.T) {
 // (3) A pull request from a FORK with a lagging pull ref: today's refusal,
 // with PullFromForkNote; the script is not run again.
 func TestALaggingPullRefFromAForkIsRefusedAsBefore(t *testing.T) {
-	for name, head := range map[string]github.PullHead{
+	for name, head := range map[string]PullHead{
 		"fork":         {Ref: lagBranch, Repo: "someone/widgets", BaseRepo: "acme/widgets"},
 		"deleted fork": {Ref: lagBranch, Repo: "", BaseRepo: "acme/widgets"},
 	} {
@@ -198,7 +200,7 @@ func TestALaggingPullRefWithNoAPIAnswerIsRefusedAsBefore(t *testing.T) {
 			r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
 			newer := pushNewerHead(t, r)
 			if name == "api error" {
-				srv, _ := fakePullAPI(t, github.PullHead{}, http.StatusNotFound)
+				srv, _ := fakePullAPI(t, PullHead{}, http.StatusNotFound)
 				usePullAPI(a, srv)
 			}
 			_, err := prepareLag(a, r, newer)
@@ -260,7 +262,7 @@ func TestAShaOnThePullRefNeverAsksTheAPI(t *testing.T) {
 // An API answer naming a branch git would not accept as a ref is refused
 // before any second run: the name never reaches a refspec.
 func TestAnInvalidBranchNameFromTheAPIIsNeverFetched(t *testing.T) {
-	for _, ref := range []string{"a..b", "x:y", "-x", "a b", "a/.b", "x.lock", "", "a~1"} {
+	for _, ref := range []string{"a..b", "x:y", "a b", "a/.b", "x.lock", "", "a~1", "a^b", "a?b", "a*b", "a[b", "a\\b", "a@{1}", "a/"} {
 		t.Run(ref, func(t *testing.T) {
 			a, d := newWorkspaceAdapter(t)
 			r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
@@ -277,11 +279,6 @@ func TestAnInvalidBranchNameFromTheAPIIsNeverFetched(t *testing.T) {
 				t.Fatalf("%d exec(s), want 1", d.count())
 			}
 		})
-	}
-	for _, ok := range []string{"feature", "user/fix-1", "release/v1.2", "a.b"} {
-		if !validBranchName(ok) {
-			t.Errorf("validBranchName(%q) = false, want true", ok)
-		}
 	}
 }
 
@@ -342,7 +339,7 @@ func TestALaggingPullRefOnADeployKeyPool(t *testing.T) {
 		r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
 		worktreetest.FakeSSH(t, os.Getenv("PATH"), r.AnonRoot(), false)
 		newer := pushNewerHead(t, r)
-		srv, _ := fakePullAPI(t, github.PullHead{SHA: newer, Ref: lagBranch, Repo: "someone/widgets", BaseRepo: "acme/widgets"}, http.StatusOK)
+		srv, _ := fakePullAPI(t, PullHead{SHA: newer, Ref: lagBranch, Repo: "someone/widgets", BaseRepo: "acme/widgets"}, http.StatusOK)
 		usePullAPI(a, srv)
 
 		a.anonGitBase = r.AnonBase
@@ -359,15 +356,19 @@ func TestALaggingPullRefOnADeployKeyPool(t *testing.T) {
 }
 
 // The script's own guard on ${11} and ${12}, run directly (PrepareJobWorktree
-// validates the branch first, so these cannot reach it from there): a ref
-// outside refs/heads/ and the mirror's prefix, a ref git check-ref-format
-// refuses, and an API head that is not hex are each refused with exit 14
-// before any branch fetch; the control, a valid branch at the API's head,
-// makes the worktree.
+// validates the branch first, so these cannot reach it from there). Each case
+// would otherwise reach the fetch: the non-branch refs EXIST on the origin
+// (the pull ref itself, and a tag made here), so their fetch would succeed and
+// only the guard refuses them; and each case is asserted by its guard's own
+// text, never only by exit 14 (which a failed fetch also gives): "not a
+// branch ref:" (the refs/heads/ or mirror-prefix case), "an invalid ref:"
+// (git check-ref-format), "no head commit:" (a non-hex API head). The control,
+// a valid branch at the API's head, makes the worktree.
 func TestTheScriptRefusesABranchRefItWasNotMeantToFetch(t *testing.T) {
 	root := t.TempDir()
 	r := worktreetest.New(t, filepath.Join(root, "widgets"), filepath.Join(root, "markers"))
 	newer := pushNewerHead(t, r)
+	worktreetest.Git(t, r.Origin, "update-ref", "refs/tags/v1", newer)
 	run := func(id, bref, apiHead string) (string, int) {
 		args := append([]string{"-c", jobOverlayScript, "muster-job-worktree", r.Checkout, filepath.Join(root, ".muster-jobs", id),
 			newer, r.Origin, "7", "", "", "1", "", "0", bref, apiHead}, JobOverlayRootFiles...)
@@ -375,22 +376,67 @@ func TestTheScriptRefusesABranchRefItWasNotMeantToFetch(t *testing.T) {
 		st, _ := execExitStatus(err)
 		return string(out), st
 	}
-	for i, tc := range [][2]string{
-		{"refs/pull/7/merge", newer},
-		{"refs/tags/v1", newer},
-		{"refs/heads/a..b", newer},
-		{"refs/heads/" + lagBranch, "HEAD"},
-		{"refs/heads/" + lagBranch, ""},
+	for i, tc := range []struct{ bref, apiHead, want string }{
+		{"refs/pull/7/head", r.Commit, "not a branch ref: refs/pull/7/head"},
+		{"refs/tags/v1", newer, "not a branch ref: refs/tags/v1"},
+		{"refs/heads/a..b", newer, "an invalid ref: refs/heads/a..b"},
+		{"refs/heads/x.lock", newer, "an invalid ref: refs/heads/x.lock"},
+		{"refs/heads/" + lagBranch, "HEAD", "no head commit: HEAD"},
+		{"refs/heads/" + lagBranch, "", "no head commit: "},
 	} {
-		out, st := run(strconv.Itoa(50+i), tc[0], tc[1])
-		if st != 14 || !strings.Contains(out, PullBranchFetchMessage) {
-			t.Errorf("%q / %q: exit %d, %q; want 14 with %q", tc[0], tc[1], st, out, PullBranchFetchMessage)
+		id := strconv.Itoa(50 + i)
+		out, st := run(id, tc.bref, tc.apiHead)
+		if st != 14 || !strings.Contains(out, PullBranchFetchMessage+" ("+tc.want) {
+			t.Errorf("%q / %q: exit %d, %q; want 14 with %q", tc.bref, tc.apiHead, st, out, PullBranchFetchMessage+" ("+tc.want)
 		}
-		if refs := worktreetest.Git(t, r.Checkout, "for-each-ref", "refs/muster-jobs/"+strconv.Itoa(50+i)+"-branch"); refs != "" {
-			t.Errorf("%q / %q: the branch was fetched: %s", tc[0], tc[1], refs)
+		if refs := worktreetest.Git(t, r.Checkout, "for-each-ref", "refs/muster-jobs/"+id+"-branch"); refs != "" {
+			t.Errorf("%q / %q: the branch was fetched: %s", tc.bref, tc.apiHead, refs)
 		}
 	}
 	if out, st := run("60", "refs/heads/"+lagBranch, newer); st != 0 {
 		t.Fatalf("control: exit %d: %s", st, out)
+	}
+}
+
+// Only the not-on-the-pull-request refusal (exit 6) asks the API and runs the
+// script again: a pull request whose pull ref cannot be fetched at all (exit
+// 8, PullFetchMessage) fails once, with no API read.
+func TestOnlyExitSixAsksTheAPI(t *testing.T) {
+	a, d := newWorkspaceAdapter(t)
+	r := worktreetest.New(t, filepath.Join(d.root, "widgets"), filepath.Join(d.root, "markers"))
+	newer := pushNewerHead(t, r)
+	srv, calls := fakePullAPI(t, sameRepoHead(newer), http.StatusOK)
+	usePullAPI(a, srv)
+	a.anonGitBase = r.AnonBase
+	// Pull request 8 has no refs/pull/8/head on the origin.
+	_, err := a.PrepareJobWorktree(context.Background(), workspaceAgent, overlayJobID, worktreetest.RepoName, 8, newer, "", "")
+	if err == nil || !strings.Contains(err.Error(), PullFetchMessage) {
+		t.Fatalf("prepare = %v, want %q", err, PullFetchMessage)
+	}
+	if st, ok := execExitStatus(err); !ok || st != 8 {
+		t.Fatalf("exit status %d (%v), want 8", st, ok)
+	}
+	if calls.Load() != 0 || d.count() != 1 {
+		t.Fatalf("API reads %d, execs %d; want 0 and 1 (no retry for exit 8)", calls.Load(), d.count())
+	}
+}
+
+// laggingPullHead refuses an API answer whose head is not a full lowercase
+// hex commit id, before its branch could be tried; a valid one is returned.
+func TestLaggingPullHeadRefusesANonHexHead(t *testing.T) {
+	for _, sha := range []string{"HEAD", strings.Repeat("z", 40), strings.Repeat("A", 40), strings.Repeat("a", 39), ""} {
+		a, _ := newWorkspaceAdapter(t)
+		a.UsePullHeads(func(context.Context, string, int) (PullHead, error) {
+			return PullHead{SHA: sha, Ref: lagBranch, Repo: "acme/widgets", BaseRepo: "acme/widgets"}, nil
+		})
+		if _, why := a.laggingPullHead(context.Background(), worktreetest.RepoName, 7); !strings.Contains(why, PullHeadUnavailableNote+": its answer names no full commit id") {
+			t.Errorf("head %q: why = %q, want the no-commit-id refusal", sha, why)
+		}
+	}
+	a, _ := newWorkspaceAdapter(t)
+	ok := PullHead{SHA: strings.Repeat("a", 40), Ref: lagBranch, Repo: "acme/widgets", BaseRepo: "acme/widgets"}
+	a.UsePullHeads(func(context.Context, string, int) (PullHead, error) { return ok, nil })
+	if h, why := a.laggingPullHead(context.Background(), worktreetest.RepoName, 7); why != "" || h != ok {
+		t.Fatalf("control: %+v, %q; want %+v and no refusal", h, why, ok)
 	}
 }

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
-
-	"github.com/ZacxDev/muster/internal/github"
 )
 
 // PULL-REQUEST STATE (PullRequestState), against the fake GitHub, whose every
@@ -166,28 +166,52 @@ func TestPullRequestStateDoesNotWaitForABusyMintLock(t *testing.T) {
 	}
 }
 
-// PullRequestHead reads the head's commit, branch and repository, and the
-// base repository, with the same repository-scoped pull-request read token as
-// PullRequestState (the fake answers a pull request only to such a token).
-func TestPullRequestHeadReadsTheHeadsBranchAndRepositories(t *testing.T) {
+// PullRequestState also reads the head's branch and repository and the base
+// repository (PRState.HeadRef/HeadRepo/BaseRepo), for a job whose pull ref
+// lags; a deleted fork's head names no repository.
+func TestPullRequestStateReadsTheHeadsBranchAndRepositories(t *testing.T) {
 	app, f, _ := newTestApp(t)
-	f.setPull("example-org/widget", 14, pull{body: `{"number":14,"state":"open",` +
-		`"head":{"sha":"1111111111111111111111111111111111111111","ref":"fix/thing","repo":{"full_name":"someone/widget"}},` +
-		`"base":{"repo":{"full_name":"example-org/widget"}}}`})
+	f.setPull("example-org/widget", 14, pull{body: headBody14})
 	f.setPull("example-org/widget", 15, pull{body: `{"number":15,"state":"open",` +
 		`"head":{"sha":"2222222222222222222222222222222222222222","ref":"gone","repo":null},` +
 		`"base":{"repo":{"full_name":"example-org/widget"}}}`})
-	got, err := app.PullRequestHead(context.Background(), "example-org/widget", 14)
-	want := github.PullHead{SHA: "1111111111111111111111111111111111111111", Ref: "fix/thing", Repo: "someone/widget", BaseRepo: "example-org/widget"}
-	if err != nil || got != want {
-		t.Fatalf("#14: %+v, %v; want %+v", got, err, want)
+	got, err := app.PullRequestState(context.Background(), "example-org/widget", 14)
+	if err != nil || got != headState14 {
+		t.Fatalf("#14: %+v, %v; want %+v", got, err, headState14)
 	}
-	got, err = app.PullRequestHead(context.Background(), "example-org/widget", 15)
-	want = github.PullHead{SHA: "2222222222222222222222222222222222222222", Ref: "gone", BaseRepo: "example-org/widget"}
+	got, err = app.PullRequestState(context.Background(), "example-org/widget", 15)
+	want := PRState{State: "open", HeadSHA: "2222222222222222222222222222222222222222", HeadRef: "gone", BaseRepo: "example-org/widget"}
 	if err != nil || got != want {
 		t.Fatalf("#15 (deleted fork): %+v, %v; want %+v", got, err, want)
 	}
-	if _, err := app.PullRequestHead(context.Background(), "example-org/widget", 99); err == nil {
-		t.Fatal("a missing pull request read without error")
+}
+
+const headBody14 = `{"number":14,"state":"open","title":"t",` +
+	`"head":{"sha":"1111111111111111111111111111111111111111","ref":"fix/thing","repo":{"full_name":"someone/widget"}},` +
+	`"base":{"repo":{"full_name":"example-org/widget"}}}`
+
+var headState14 = PRState{State: "open", Title: "t", HeadSHA: "1111111111111111111111111111111111111111", HeadRef: "fix/thing",
+	HeadRepo: "someone/widget", BaseRepo: "example-org/widget"}
+
+// PublicPullRequestState sends NO credential and parses the answer exactly as
+// PullRequestState does; an error status is an error.
+func TestPublicPullRequestStateIsUnauthenticatedAndParsesTheSame(t *testing.T) {
+	status := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/repos/example-org/widget/pulls/14" || req.Header.Get("Authorization") != "" {
+			t.Errorf("request %s with Authorization %q", req.URL.Path, req.Header.Get("Authorization"))
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(headBody14))
+	}))
+	defer srv.Close()
+	got, err := PublicPullRequestState(context.Background(), srv.Client(), srv.URL, "example-org/widget", 14)
+	if err != nil || got != headState14 {
+		t.Fatalf("%+v, %v; want %+v", got, err, headState14)
+	}
+	status = http.StatusNotFound
+	if _, err := PublicPullRequestState(context.Background(), srv.Client(), srv.URL, "example-org/widget", 14); err == nil ||
+		!strings.Contains(err.Error(), "404") {
+		t.Fatalf("a 404 = %v, want an error naming it", err)
 	}
 }
