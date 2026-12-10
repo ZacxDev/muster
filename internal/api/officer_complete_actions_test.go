@@ -83,8 +83,9 @@ func TestOfficerCompleteForwardsTheActionFieldsAsSent(t *testing.T) {
 }
 
 // TestOfficerCompleteSendsNoActionKeyWhenNoneIsGiven: a plain complete sends
-// neither key. ⚠ An INVARIANT guard at the base (which sent neither ever);
-// the positive control is the test above.
+// none of the three keys (actions, actions_cover_all, action_reports). ⚠ An
+// INVARIANT guard at the base (which sent none of them ever); the positive
+// control is the test above.
 func TestOfficerCompleteSendsNoActionKeyWhenNoneIsGiven(t *testing.T) {
 	r := newKubeOfficerRig(t)
 	ctx := context.Background()
