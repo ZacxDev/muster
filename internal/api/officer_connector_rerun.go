@@ -232,7 +232,7 @@ func (s *Server) settleGrantBlocks(ctx context.Context, rt *officerRuntime, o of
 	case g.Usable():
 		return s.rerunBlocked(ctx, rt, o, g)
 	case g.Status == connectors.StatusDenied, g.Status == connectors.StatusRevoked,
-		g.Status == connectors.StatusExpired, g.Status == connectors.StatusApproved:
+		g.Status == connectors.StatusApproved: // MUTANT B: expired branch removed
 		n, err := rt.connectorBlocks().SettleBlocks(s.officerPrincipal(ctx, o.Owner), o.ID, g.ID, time.Time{}, rt.clock())
 		if err != nil {
 			return fmt.Errorf("settling the blocks: %w", err)

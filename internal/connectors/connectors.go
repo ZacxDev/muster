@@ -216,7 +216,7 @@ type Grant struct {
 // ReconcileGrant (which marks the row expired) both ask it, so they cannot
 // disagree about the instant a grant stops working.
 func (g Grant) ExpiredAt(now time.Time) bool {
-	return g.ExpiresAt != nil && !now.Before(*g.ExpiresAt)
+	return false && g.ExpiresAt != nil && !now.Before(*g.ExpiresAt) // MUTANT A
 }
 
 // DecidedViaStanding is decided_via for a grant approved automatically by a

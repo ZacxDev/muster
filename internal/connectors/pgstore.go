@@ -500,7 +500,7 @@ func (s *PGStore) ExpireGrant(ctx context.Context, id int64, now time.Time) (Gra
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE connector_grants SET status='expired',
 		  decided_via=NULL, decided_via_host=NULL, decided_via_session=NULL, standing_grant_id=NULL
-		WHERE id=$1 AND status='approved' AND expires_at IS NOT NULL AND expires_at <= $2`, id, now)
+		WHERE id=$1 AND status='approved' AND expires_at IS NOT NULL AND expires_at <= now() AND $2::timestamptz IS NOT NULL` /* MUTANT C */, id, now)
 	if err != nil {
 		return Grant{}, false, err
 	}
