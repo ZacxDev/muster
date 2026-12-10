@@ -458,7 +458,7 @@ install-guide-test:
 # server's variables agreeing (tests/features_config_test.py); the guides, their
 # index and docs/features.md agreeing (tests/docs_guides_test.py); the README,
 # the docs index and the community files (tests/repo_front_door_test.py); and
-# AGENTS.md's size ceiling and the facts it repeats (tests/agents_md_test.py). Static.
+# AGENTS.md's size ceiling and CONTRIBUTING.md's `make check` list (tests/agents_md_test.py). Static.
 features-config-test:
 	python3 tests/features_config_test.py
 	python3 tests/docs_guides_test.py

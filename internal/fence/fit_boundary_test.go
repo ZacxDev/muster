@@ -5,8 +5,8 @@ import (
 	"unicode/utf8"
 )
 
-// TestFitPrefixNeverEndsInsideACharacter (fit-rune-start, found by
-// scripts/mutation-sweep.py): with a byte budget that falls in the middle of
+// TestFitPrefixNeverEndsInsideACharacter (fit-rune-start, found by a
+// mutation sweep): with a byte budget that falls in the middle of
 // a two-byte character, the bisection's first midpoint is a continuation
 // byte. FitPrefix must step back to the character's start rather than offer
 // fits a split character, which here would fit and be returned as invalid

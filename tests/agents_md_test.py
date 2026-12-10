@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""AGENTS.md stays a small router, and the facts it repeats stay true.
+"""AGENTS.md stays a small router, and CONTRIBUTING.md's gate list stays true.
 
     python3 tests/agents_md_test.py
 
 AGENTS.md is loaded into EVERY coding agent's context on every session, so each
 byte in it is paid on every run and competes with the rules that matter. This
-test is what stops it regrowing: a ceiling on its size, plus two relationships
-that went stale silently before they were pinned.
+test is what stops it regrowing: a ceiling on its size, and a route to
+CONTRIBUTING.md. AGENTS.md holds links, not facts, so no fact in it is pinned.
 
-- The local test command AGENTS.md spells must appear, verbatim and exactly
-  once, in CONTRIBUTING.md. Two spellings of one command drift; CONTRIBUTING.md
-  once carried two different ones.
-- CONTRIBUTING.md's "`make check` runs `…`" sentence must name exactly the
-  targets of the Makefile's `check:` line. Its gate list said "all but the
-  last" for a `check` that had since gained `deadcode` and two doc tests and
-  never ran `go build`.
+CONTRIBUTING.md's "`make check` runs `…`" sentence must name exactly the
+targets of the Makefile's `check:` line. Its gate list said "all but the last"
+for a `check` that had since gained `deadcode` and two doc tests and never ran
+`go build`.
 
 Each refusal below is driven by a copy that differs from a passing one in one
 respect and asserts its own message.
@@ -30,15 +27,14 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # 🔴 THE CEILING IS A BUDGET, NOT A TARGET. When this fails, do not raise it to
 # fit: move the detail to the file that owns it (CONTRIBUTING.md, a page under
-# docs/) and leave a link. AGENTS.md holds the verification loop, the routes to
-# the docs, and only the rules no check enforces. Raise the number only for a
+# docs/) and leave a link. AGENTS.md holds links to the files that own each
+# subject, and only the rules no check enforces. Raise the number only for a
 # rule that is irreducible AND has no better home, and say which in the commit.
 CEILING_BYTES = 2400
 # Below this the file has been emptied or truncated, which is a defect too:
 # agents then get no route to CONTRIBUTING.md at all.
 FLOOR_BYTES = 600
 
-GO_TEST_CMD = re.compile(r"`(nice [^`]*go test [^`]*)`")
 CHECK_SENTENCE = re.compile(r"`make check` runs `([^`]+)`")
 
 
@@ -55,14 +51,6 @@ def problems(agents: str, contributing: str, makefile: str) -> list[str]:
         out.append(f"AGENTS.md is {size} bytes, under its {FLOOR_BYTES}-byte floor: emptied or truncated?")
     if "CONTRIBUTING.md" not in agents:
         out.append("AGENTS.md no longer links CONTRIBUTING.md")
-
-    cmds = GO_TEST_CMD.findall(agents)
-    if not cmds:
-        out.append("AGENTS.md spells no local `go test` command (the pattern matched nothing)")
-    for cmd in cmds:
-        n = contributing.count(cmd)
-        if n != 1:
-            out.append(f"AGENTS.md's command {cmd!r} appears {n} time(s) in CONTRIBUTING.md; it must appear exactly once")
 
     m = re.search(r"(?m)^check:([^\n]*)$", makefile)
     if not m:
@@ -99,26 +87,12 @@ class EachRefusal(unittest.TestCase):
         self.only(problems(big, self.c, self.m), "over its 2400-byte ceiling")
 
     def test_a_truncated_file_fails_the_floor(self) -> None:
-        tiny = "# AGENTS.md\n\n[CONTRIBUTING.md](CONTRIBUTING.md): `" + GO_TEST_CMD.search(self.a).group(1) + "`\n"
+        tiny = "# AGENTS.md\n\n[CONTRIBUTING.md](CONTRIBUTING.md)\n"
         self.only(problems(tiny, self.c, self.m), "under its 600-byte floor")
-
-    def test_a_file_spelling_no_command_fails(self) -> None:
-        # Without this, deleting the command would also delete every parity check.
-        bare = GO_TEST_CMD.sub("`the tests you changed`", self.a)
-        self.only(problems(bare, self.c, self.m), "spells no local `go test` command")
 
     def test_a_file_with_no_route_to_contributing_fails(self) -> None:
         unrouted = self.a.replace("CONTRIBUTING.md", "docs/development.md")
         self.only(problems(unrouted, self.c, self.m), "no longer links CONTRIBUTING.md")
-
-    def test_a_command_contributing_does_not_spell_fails(self) -> None:
-        drifted = self.a.replace("-count=1 -race", "-count=1", 1)
-        self.only(problems(drifted, self.c, self.m), "appears 0 time(s)")
-
-    def test_a_command_contributing_spells_twice_fails(self) -> None:
-        cmd = GO_TEST_CMD.search(self.a).group(1)
-        twice = self.c + f"\n`{cmd}`\n"
-        self.only(problems(self.a, twice, self.m), "appears 2 time(s)")
 
     def test_a_check_target_contributing_omits_fails(self) -> None:
         more = re.sub(r"(?m)^(check:[^\n]*)$", r"\1 newgate", self.m, count=1)

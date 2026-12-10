@@ -3,7 +3,7 @@ package redact
 import "testing"
 
 // ---------------------------------------------------------------------------
-// The edges a mutation sweep found unpinned (scripts/mutation-sweep.py). Each
+// The edges a mutation sweep found unpinned. Each
 // case below names the mutant it kills; every one of those mutants survived
 // the whole package before this file, so each is a line of the redactor the
 // suite could lose without going red.
