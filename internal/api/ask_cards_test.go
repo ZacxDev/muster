@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -139,7 +140,31 @@ func TestAForgedResultDrawsNoCard(t *testing.T) {
 	}
 }
 
-// TestTheLiveReadDrawsOnlyWhatTheViewerSees: GET /ui/ask-cards answers each
+// TestAChatReadsAsksForItsNewestCallsOnly: a chat with more attention_ask
+// calls than the bound draws cards for its NEWEST 32 (each costs reads); the
+// older ones are their plain rows.
+func TestAChatReadsAsksForItsNewestCallsOnly(t *testing.T) {
+	s, _ := mentionServer(t)
+	var lines []ui.ChatLine
+	for i := 0; i < 40; i++ {
+		id := "c" + strconv.Itoa(i)
+		lines = append(lines,
+			ui.ChatLine{Kind: "tool_call", ToolID: id, ToolName: "attention_ask", Content: `{"question":"x"}`},
+			ui.ChatLine{Kind: "tool_result", ToolID: id, ToolName: "attention_ask", ToolOK: true, Content: `{"id":501}`})
+	}
+	got := s.askCardsForChat(cardsAs(1), 41, lines)
+	if len(got) != 32 {
+		t.Fatalf("%d cards, want 32", len(got))
+	}
+	if _, ok := got["c7"]; ok {
+		t.Error("an old call drew a card")
+	}
+	if _, ok := got["c8"]; !ok {
+		t.Error("the oldest of the newest 32 drew none")
+	}
+}
+
+// TestTheLiveReadDrawsOnlyWhatTheViewerSees:GET /ui/ask-cards answers each
 // named ask the viewer may see — in its CURRENT state — and leaves every other
 // out, so an id says nothing of another owner's ask.
 func TestTheLiveReadDrawsOnlyWhatTheViewerSees(t *testing.T) {

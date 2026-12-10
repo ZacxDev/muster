@@ -184,8 +184,7 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 		return nil
 	}
 	calls := map[string]time.Time{}
-	var out map[string]ui.AskCard
-	var unnamed []ui.ChatLine
+	var results []ui.ChatLine
 	for _, l := range lines {
 		if !ui.MusterToolIs(l.ToolName, ui.AttentionAskTool) || l.ToolID == "" {
 			continue
@@ -193,11 +192,18 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 		switch l.Kind {
 		case "tool_call":
 			calls[l.ToolID] = l.At
-			continue
 		case "tool_result":
-		default:
-			continue
+			results = append(results, l)
 		}
+	}
+	// The newest askCardsPerChat calls draw cards (each costs reads); an
+	// older one is its plain row.
+	if len(results) > askCardsPerChat {
+		results = results[len(results)-askCardsPerChat:]
+	}
+	var out map[string]ui.AskCard
+	var unnamed []ui.ChatLine
+	for _, l := range results {
 		id, ok := ui.ReadAskToolResult(l.Content)
 		if !ok {
 			if l.ToolOK && strings.TrimSpace(l.Content) == "" {
@@ -239,6 +245,9 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 	}
 	return out
 }
+
+// askCardsPerChat bounds the attention_ask calls one drawn chat reads asks for.
+const askCardsPerChat = ui.AskCardsMax
 
 // askCallSlack is how far outside its call and result an ask's filing may be
 // read as that call's: the two rows' clocks are the store's, the ask's too,
