@@ -31,12 +31,14 @@ const (
 
 var actionFields = []struct{ key, arg string }{
 	{"actions", actionsArg},
+	{"actions_cover_all", "true"},
 	{"action_reports", actionReportsArg},
 }
 
-// TestOfficerCompleteForwardsTheActionFieldsAsSent: each field, sent alone,
-// reaches HQ byte for byte and no other optional field is a key at all; both
-// together reach HQ unchanged.
+// TestOfficerCompleteForwardsTheActionFieldsAsSent: each field
+// (actions_cover_all included), sent alone, reaches HQ byte for byte and no
+// other optional field is a key at all; all three together reach HQ
+// unchanged.
 func TestOfficerCompleteForwardsTheActionFieldsAsSent(t *testing.T) {
 	r := newKubeOfficerRig(t)
 	ctx := context.Background()
@@ -65,7 +67,7 @@ func TestOfficerCompleteForwardsTheActionFieldsAsSent(t *testing.T) {
 	item := r.hq.AddTieredItem(offK, "release.evaluate", "web-app:img-both", officers.TierJudgement)
 	r.hq.SetClaim(item, judge.Name, time.Now().Add(10*time.Minute))
 	r.hq.ResetRequests()
-	args := `{"item_id":"` + item + `","outcome":"escalated","summary":"RATING: medium — DB owner: apply it","actions":` + actionsArg + `,"action_reports":` + actionReportsArg + `}`
+	args := `{"item_id":"` + item + `","outcome":"escalated","summary":"RATING: medium — DB owner: apply it","actions":` + actionsArg + `,"actions_cover_all":true,"action_reports":` + actionReportsArg + `}`
 	if out := r.s.dispatchAgentTool(ctx, judge, completeTool, args); isToolErr(out) {
 		t.Fatalf("both: %s", out)
 	}
@@ -102,7 +104,7 @@ func TestOfficerCompleteSendsNoActionKeyWhenNoneIsGiven(t *testing.T) {
 }
 
 // TestOfficerCompleteOffersTheActionFieldsToAnHQOfficerOnly: every HQ
-// officer's officer_complete schema has both properties (the schema is
+// officer's officer_complete schema has the three properties (the schema is
 // closed, so without them an instance cannot send them); a builtin officer's
 // has neither (its backend would drop them).
 func TestOfficerCompleteOffersTheActionFieldsToAnHQOfficerOnly(t *testing.T) {
@@ -119,6 +121,15 @@ func TestOfficerCompleteOffersTheActionFieldsToAnHQOfficerOnly(t *testing.T) {
 		for _, f := range actionFields {
 			if _, has := props[f.key]; has != c.want {
 				t.Errorf("%s: officer_complete offers %s: %v, want %v", c.name, f.key, has, c.want)
+			}
+		}
+		if !c.want {
+			continue
+		}
+		// HQ's bounds and the assertion's type, as the schema states them
+		for key, want := range map[string]string{"actions": `"maxItems":5`, "action_reports": `"maxItems":20`, "actions_cover_all": `"type":"boolean"`} {
+			if !strings.Contains(string(props[key]), want) {
+				t.Errorf("%s: officer_complete's %s is %s, want it to carry %s", c.name, key, props[key], want)
 			}
 		}
 	}
@@ -138,7 +149,7 @@ func TestOfficerCompleteOffersTheActionFieldsToAnHQOfficerOnly(t *testing.T) {
 func TestAnHQWithoutActionsRefusesThemAndTheRetryWithoutSucceeds(t *testing.T) {
 	r := newKubeOfficerRig(t)
 	ctx := context.Background()
-	r.hq.CompleteFields = hqtest.CompleteFieldsWithout("actions", "action_reports")
+	r.hq.CompleteFields = hqtest.CompleteFieldsWithout("actions", "actions_cover_all", "action_reports")
 	judge := r.addNamed(offKJudge+"1", 2331)
 	item := r.hq.AddTieredItem(offK, "release.evaluate", "web-app:img-old-hq", officers.TierJudgement)
 	r.hq.SetClaim(item, judge.Name, time.Now().Add(10*time.Minute))

@@ -480,16 +480,19 @@ type Completion struct {
 	// decision buttons of an escalation's DM), sent to HQ AS SENT under the
 	// same rules once CheckChoices has passed it.
 	ChoicesJSON json.RawMessage `json:"-"`
-	// ActionsJSON and ActionReportsJSON are an instance's `actions` (what a
-	// human must still do, named in a structured field an escalation
-	// carries) and `action_reports` (what a later evaluation found of
-	// earlier escalations' actions) arguments (civ-hq docs/OFFICERS.md §5d
-	// "HQ resolves an escalation whose actions are reported done"), sent AS
-	// SENT under the same rules: HQ's decoder validates them (unknown kinds,
-	// target formats, bounds), so muster keeps no copy of that schema, and
-	// empty sends no key.
-	ActionsJSON       json.RawMessage `json:"-"`
-	ActionReportsJSON json.RawMessage `json:"-"`
+	// ActionsJSON, ActionsCoverAllJSON and ActionReportsJSON are an
+	// instance's `actions` (what a human must still do, named in a
+	// structured field an escalation carries), `actions_cover_all` (the
+	// instance's assertion that the list names every such action) and
+	// `action_reports` (what a later evaluation found of earlier
+	// escalations' actions) arguments (civ-hq docs/OFFICERS.md §5d "HQ
+	// resolves an escalation whose actions are reported done"), sent AS SENT
+	// under the same rules: HQ's decoder validates them (unknown kinds,
+	// target formats, bounds, the assertion only with actions), so muster
+	// keeps no copy of that schema, and empty sends no key.
+	ActionsJSON         json.RawMessage `json:"-"`
+	ActionsCoverAllJSON json.RawMessage `json:"-"`
+	ActionReportsJSON   json.RawMessage `json:"-"`
 	// Cost is what working the item cost, sent as HQ's cost_usd + cost_from
 	// (civ-hq docs/OFFICERS.md "Item cost") only when set: nil is an unknown
 	// cost, and sends neither field.
@@ -628,14 +631,15 @@ func (c *Client) Complete(ctx context.Context, item ItemID, instance string, don
 		body["investigation"] = json.RawMessage(raw)
 	}
 	for key, raw := range map[string]json.RawMessage{
-		"authors":        done.AuthorsJSON,
-		"attributed_prs": done.AttributedPRsJSON,
-		"attribution":    done.AttributionJSON,
-		"tickets":        done.TicketsJSON,
-		"ask":            done.AskJSON,
-		"choices":        done.ChoicesJSON,
-		"actions":        done.ActionsJSON,
-		"action_reports": done.ActionReportsJSON,
+		"authors":           done.AuthorsJSON,
+		"attributed_prs":    done.AttributedPRsJSON,
+		"attribution":       done.AttributionJSON,
+		"tickets":           done.TicketsJSON,
+		"ask":               done.AskJSON,
+		"choices":           done.ChoicesJSON,
+		"actions":           done.ActionsJSON,
+		"actions_cover_all": done.ActionsCoverAllJSON,
+		"action_reports":    done.ActionReportsJSON,
 	} {
 		if raw = bytes.TrimSpace(raw); len(raw) > 0 {
 			body[key] = raw
