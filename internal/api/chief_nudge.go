@@ -17,7 +17,6 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefnudge"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
-	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/provision"
@@ -995,8 +994,15 @@ func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudg
 // prompt: the chief's relay and the task, never the owner's own words), so it
 // is never the owner's authority, however the transcript was read.
 // mirror.OfficerSpawnPreface opens a host officer instance's first message (its
-// kickoff), muster's text as well.
-var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, fleet.HeaderPrefix}
+// kickoff), muster's text as well. retiredFleetHeaderPrefix opened the texts
+// the retired fleet proposals pasted: a transcript may still hold one.
+var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, retiredFleetHeaderPrefix}
+
+// retiredFleetHeaderPrefix is the attribution line the retired fleet
+// proposals (MUSTER_FLEET_ORCHESTRATION, removed) opened every paste with:
+// "[Chief, approved by <owner> at HH:MM UTC]". Kept so a transcript that holds
+// one never quotes it as the owner's own words.
+const retiredFleetHeaderPrefix = "[Chief, approved by "
 
 // injectedBodyReader is the send queue's read of what muster itself queued
 // (sendqueue.PGStore.InjectedBodies); a queue without it adds nothing.

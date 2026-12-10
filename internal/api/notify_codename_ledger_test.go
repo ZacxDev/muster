@@ -34,7 +34,6 @@ var codenameFirstSurfaces = map[string]string{
 // noCodenameFirst is every OTHER function with a push title, with why the
 // switch does not apply to it.
 var noCodenameFirst = map[string]string{
-	"fleet_actions.go fleetPushNotification":                 "the fleet's batched push: its title \"N proposals waiting\" names no session (its body names the newest proposal's, by its card's name)",
 	"server.go Server.goNotify":                              "the sink: it sends a declared CodenameTitle in place of Title (and plains the title), never declares one",
 	"ask_headline.go pushTitleFor":                           "the sink's rule (goNotify calls it, and an ask's sender line draws it): it picks a declared CodenameTitle in place of Title, never declares one",
 	"agent_outcome.go Server.pushOutcome":                    "an agent's outcome: an agent has no tmux window",

@@ -23,7 +23,6 @@ var ownedAfter0127 = []string{
 	"officer_connector_blocks",           // 0148
 	"officer_seen",                       // 0156
 	"officer_cap_raises",                 // 0157
-	"fleet_actions",                      // 0158
 	"officer_chat_cards",                 // 0160
 	"morning_reports",                    // 0161
 	"page_assets", "page_version_assets", // 0164

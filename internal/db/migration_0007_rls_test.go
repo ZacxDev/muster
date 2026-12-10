@@ -132,7 +132,6 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO fleet_owner_marks (looked_at) VALUES (now())`, func() []any { return nil }, nil},
 		{`INSERT INTO officer_seen (officer_owner, officer, seen_at) VALUES (1, 'draft:example-' || lower($1), now())`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO officer_cap_raises (officer, day, daily_usd, raised_at) VALUES ('draft:example-' || lower($1), current_date, 20, now())`, func() []any { return []any{tag} }, nil},
-		{`INSERT INTO fleet_actions (class, proposer, subject_kind, subject_key, episode_id, text, text_sha256, state) VALUES ('continue', 'chief', 'mirror', $1, 1, 'go on', repeat('0', 64), 'proposed')`, func() []any { return []any{"sess-" + tag} }, nil},
 		{`INSERT INTO officer_chat_cards (officer_owner, officer, kind, draft_id, body_sha256, media_sha256, card_sha256) VALUES (1, 'draft:example-' || lower($1), 'draft', 1, repeat('a', 64), '{}', repeat('b', 64))`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO morning_reports (day, window_since, window_until, quiet) VALUES ('2000-01-02', '2000-01-01T14:00:00Z', '2000-01-02T14:00:00Z', true)`, func() []any { return nil }, nil},
 		{`INSERT INTO host_jobs (host, name, cron, command, timeout_s, reported_at) VALUES ('host-a', 'smoke-' || lower($1), '0 6 * * *', '{/bin/true}', 60, now()) RETURNING id`, func() []any { return []any{tag} }, &hostJob},

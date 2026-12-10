@@ -191,10 +191,7 @@ const ChiefPanelSubtitle = "keeps an eye on all your agents"
 //
 // fleet draws the fleet digest card's slot (Features.FleetDigest,
 // MUSTER_FLEET_DIGEST); off, the panel is exactly as it was before the digest.
-// propose (Features.FleetPropose, MUSTER_FLEET_ORCHESTRATION=propose) draws
-// the card's Proposed group in its skeleton too, and the slot the step-up
-// dialog is loaded into when an approval needs a fresh sign-in.
-func ChiefPanel(fleet, propose bool) g.Node {
+func ChiefPanel(fleet bool) g.Node {
 	return Aside(
 		ID(chiefPanelID),
 		g.Attr(chiefPanelAttr, ""),
@@ -253,8 +250,7 @@ func ChiefPanel(fleet, propose bool) g.Node {
 		// The fleet digest (fleet_digest.go): pinned above whichever chat the
 		// body below shows, in a slot of its own, so a thread switch swaps the
 		// chat and leaves the card.
-		g.If(fleet, fleetDigestSlot(propose)),
-		g.If(fleet && propose, Div(ID(fleetStepUpSlotID))),
+		g.If(fleet, fleetDigestSlot()),
 		// The body: an hx-swap target, fetched the first time the panel opens and
 		// on every open after that.
 		//
@@ -526,7 +522,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   var LOADED_ATTR = '` + chiefPanelBodyLoadedAttr + `';
   var FLEET_ID = '` + fleetDigestSlotID + `';
   var FLEET_PATH = '` + FleetDigestPath + `';
-  var FLEET_STEPUP_PATH = '` + FleetStepUpPath + `';
   var FLEET_OPEN_EVENT = '` + fleetOpenEvent + `';
   var FLEET_REQUESTED = '` + fleetRequestedAttr + `';
   // openFleet asks the digest card to load: look is true only for a real
@@ -658,10 +653,8 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     }
   }
 
-  // setOpen is the ONE writer of the open key. cardLoaded: the digest card was
-  // already fetched for this open (a fleet link's arrival, openFromURL), so it
-  // is not asked for again.
-  function setOpen(open, cardLoaded) {
+  // setOpen is the ONE writer of the open key.
+  function setOpen(open) {
     var p = panel();
     if (!p) return;
     applyOpen(p, open);
@@ -671,58 +664,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       // 'from:document' trigger catches it wherever the panel sits.
       document.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
       // The digest card: a real open, so a look.
-      if (!cardLoaded) openFleet(true);
-    }
-  }
-
-  // --- a fleet link's arrival (FleetProposalsURL) ------------------------------
-  //
-  // ?fleet=proposed[&proposal=<id>]: the card is asked for WITH them
-  // (window.__musterFleetFocus; the server draws the Proposed group open — on a phone,
-  // its sheet — and the proposal highlighted, or the line saying it no longer
-  // waits), and the panel opens only once it has landed, then scrolls to it.
-  //
-  // 🔴 THE CARD LANDS WHILE THE PANEL IS SHUT, SO NOTHING SHIFTS. The shut
-  // panel is translated off the screen, so its card growing to an open group
-  // moves nothing in view; the panel then slides in (a transform, which is no
-  // layout shift) already drawn. Opened first, the desktop's open group would
-  // push the chat down under the reader's eyes (chief-fleet-proposals.spec.ts
-  // measures the arrival). window.__musterFleetFocus is set until that card lands: any
-  // request for the card meanwhile carries it too (htmx:configRequest), so a
-  // second fetch cannot land a closed group over it.
-  if (typeof window.__musterFleetFocus !== 'string') window.__musterFleetFocus = '';
-  function fleetFocusLanded() {
-    var f = fleetSlot();
-    if (!f) return;
-    var chip = f.querySelector('[` + fleetChipAttr + `="` + FleetGroupProposed + `"]');
-    if (chip) chip.setAttribute('aria-expanded', 'true');
-    var marks = f.querySelectorAll('[` + fleetHighlightAttr + `], [` + fleetGoneAttr + `]');
-    for (var i = 0; i < marks.length; i++) {
-      // The card is drawn twice (the desktop group, the phone sheet): the one
-      // on screen.
-      if (marks[i].getClientRects().length === 0) continue;
-      try { marks[i].scrollIntoView({ block: 'nearest' }); } catch (err) {}
-      break;
-    }
-  }
-
-  // fleetClocks draws each <time data-fleet-clock> in the slot (a card's
-  // "expires in 3h (22:07)", "That proposal expired at 22:07") in the
-  // reader's own clock; the server's UTC one stays if it cannot.
-  function fleetClocks() {
-    var f = fleetSlot();
-    if (!f) return;
-    var ts = f.querySelectorAll('time[` + fleetClockAttr + `]');
-    var today = new Date().toDateString();
-    for (var i = 0; i < ts.length; i++) {
-      try {
-        var ms = parseInt(ts[i].getAttribute('` + fleetClockAttr + `'), 10);
-        if (!ms) continue;
-        var d = new Date(ms);
-        ts[i].textContent = d.toDateString() === today
-          ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-          : d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-      } catch (err) {}
+      openFleet(true);
     }
   }
 
@@ -876,20 +818,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
         return;
       }
       if (t.closest('[` + fleetSheetCloseAttr + `]')) { closeSheets(); return; }
-      // A proposal's Edit opens (or shuts) its text box: the one in ITS card
-      // (each card is drawn in the desktop group and in the phone sheet).
-      var ed = t.closest('[data-fleet-edit]');
-      if (ed) {
-        var cardEl = ed.closest('[` + fleetProposalAttr + `]');
-        var form = cardEl && cardEl.querySelector('[data-fleet-edit-form]');
-        if (form) {
-          var show = form.hasAttribute('hidden');
-          if (show) form.removeAttribute('hidden'); else form.setAttribute('hidden', '');
-          ed.setAttribute('aria-expanded', show ? 'true' : 'false');
-          if (show) { var ta = form.querySelector('textarea'); if (ta) ta.focus(); }
-        }
-        return;
-      }
       var toggle = t.closest('[` + chiefPanelToggleAttr + `]');
       if (!toggle) return;               // not ours — observed, not swallowed
       var p = panel();
@@ -992,46 +920,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       if (!el || el.id !== FLEET_ID || !evt.detail) return;
       var te = evt.detail.triggeringEvent;
       if (te && te.type === FLEET_OPEN_EVENT && te.detail && te.detail.look) evt.detail.path = FLEET_PATH + '?look=1';
-      // A fleet link's arrival not yet landed: every card request carries it.
-      if (window.__musterFleetFocus) evt.detail.path = FLEET_PATH + window.__musterFleetFocus;
-    });
-
-    // The card landed: its clocks in the reader's own; and a fleet link's
-    // arrival, once its card is in, opens the panel and scrolls to the
-    // proposal (see window.__musterFleetFocus).
-    document.addEventListener('htmx:afterSettle', function (evt) {
-      var t = evt && evt.target;
-      if (!t || t.id !== FLEET_ID) return;
-      fleetClocks();
-      if (!window.__musterFleetFocus) return;
-      window.__musterFleetFocus = '';
-      setOpen(true, true);
-      fleetFocusLanded();
-    });
-    document.addEventListener('htmx:responseError', function (evt) {
-      var el = evt && evt.detail && evt.detail.elt;
-      if (!window.__musterFleetFocus || !el || el.id !== FLEET_ID) return;
-      // The card did not come: the panel opens anyway, on whatever it has.
-      window.__musterFleetFocus = '';
-      setOpen(true);
-    });
-
-    // 🔴 A PROPOSAL'S APPROVAL (OR EDIT) ON A STALE SIGN-IN: the server
-    // answered 403 with X-Muster-Step-Up and sent nothing. "Confirm it's you"
-    // is asked — the page's own dialog, or, on a page with none, the one
-    // FLEET_STEPUP_PATH draws into the panel's slot — and the same tap is made
-    // again once confirmed. The server re-checks the sign-in whatever this
-    // does.
-    document.addEventListener('htmx:responseError', function (evt) {
-      var d = evt && evt.detail, x = d && d.xhr, el = d && d.elt;
-      if (!x || x.status !== 403 || !x.getResponseHeader('X-Muster-Step-Up') || !el || !el.closest || !el.closest('#' + FLEET_ID)) return;
-      var again = function () { if (el.tagName === 'FORM' && el.requestSubmit) el.requestSubmit(); else el.click(); };
-      var ask = function () { window.musterStepUp.stale(); window.musterStepUp.ask('', again); };
-      if (window.musterStepUp) { ask(); return; }
-      if (!window.htmx) return;
-      window.htmx.ajax('GET', FLEET_STEPUP_PATH, { target: '#` + fleetStepUpSlotID + `', swap: 'innerHTML' }).then(function () {
-        if (window.musterStepUp) ask();
-      });
     });
 
     // The card's request has started: restore() asks no more (see restore).
@@ -1080,39 +968,10 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     document.addEventListener('htmx:afterSettle', restore);
   }
 
-  // ?` + ChiefOpenParam + `=open (the fleet's "N proposals waiting" push and
-  // its Attention notice open it, FleetProposalsURL): the panel opens — with
-  // ` + FleetFocusParam + `=` + FleetGroupProposed + `, on the digest's Proposed group (see window.__musterFleetFocus)
-  // — and the parameters leave the address bar so a reload does not reopen it.
-  function openFromURL() {
-    try {
-      var u = new URL(window.location.href);
-      if (u.searchParams.get('` + ChiefOpenParam + `') !== 'open') return;
-      var focus = u.searchParams.get('` + FleetFocusParam + `') === '` + FleetGroupProposed + `';
-      var id = parseInt(u.searchParams.get('` + FleetProposalParam + `') || '', 10);
-      u.searchParams.delete('` + ChiefOpenParam + `');
-      u.searchParams.delete('` + FleetFocusParam + `');
-      u.searchParams.delete('` + FleetProposalParam + `');
-      window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash);
-      var f = fleetSlot(), p = panel();
-      if (!focus || !f || !p || !window.htmx) { setOpen(true); return; }
-      window.__musterFleetFocus = '?look=1&` + FleetFocusParam + `=` + FleetGroupProposed + `' + (isFinite(id) && id > 0 ? '&` + FleetProposalParam + `=' + id : '');
-      // Shut until the card lands (a panel left open is shut for that moment).
-      set(KEY_OPEN, '0');
-      applyOpen(p, false);
-      window.htmx.ajax('GET', FLEET_PATH + window.__musterFleetFocus, { source: f, target: f, swap: 'innerHTML' });
-    } catch (e) {
-      window.__musterFleetFocus = '';
-      setOpen(true);
-    }
-  }
-
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', restore);
-    document.addEventListener('DOMContentLoaded', openFromURL);
   } else {
     restore();
-    openFromURL();
   }
 })();
 `)

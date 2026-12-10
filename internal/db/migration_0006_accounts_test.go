@@ -121,7 +121,6 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - fleet_owner_marks (0147, the fleet digest's marks).
 //   - officer_seen (0156, when each person last looked at each officer's page).
 //   - officer_cap_raises (0157, an owner's raise of an officer's daily budget for one UTC day).
-//   - fleet_actions (0158, the fleet's action log).
 //   - officer_chat_cards (0160, the confirm cards an officer asked for in a person's chat with it).
 //   - morning_reports (0161, one morning report per user per day).
 //   - page_assets, page_version_assets (0164, a page's author assets and the versions using them).
@@ -169,7 +168,7 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"fleet_owner_marks",
 	"officer_connector_blocks",
 	"officer_seen",
-	"officer_cap_raises", "fleet_actions",
+	"officer_cap_raises",
 	"officer_chat_cards",
 	"morning_reports",
 	"page_assets", "page_version_assets",
@@ -269,7 +268,6 @@ var wantForeignKeys = []string{
 	"officer_auto_restarts|officer_auto_restarts_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"chief_session_llm_usage|chief_session_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"chief_session_llm_reservations|chief_session_llm_reservations_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
-	"fleet_actions|fleet_actions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"session_wakes|session_wakes_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"officer_task_handoffs|officer_task_handoffs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0208: a hand-off goes with its task (plugin_server_tasks' shape; the

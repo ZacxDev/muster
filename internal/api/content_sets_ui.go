@@ -522,8 +522,8 @@ func contentReviewTag(id int64) string {
 // cannot read pushes nothing. s.contentReviewPushed holds one key per set
 // (the last pushed), so it is bounded by the number of sets.
 //
-// Its tap opens the item on the Asks page (it.Link), as a fleet proposal's
-// and an officer decision's push open their own pages: the tap route
+// Its tap opens the item on the Asks page (it.Link), as an officer
+// decision's push opens its own page: the tap route
 // (attentionOpenURL) resolves only asks and sessions, and a review is
 // neither.
 func (s *Server) notifyContentReview(ctx context.Context, id int64) {

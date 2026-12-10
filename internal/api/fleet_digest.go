@@ -23,9 +23,7 @@ import (
 // THE FLEET DIGEST CARD's routes (internal/ui fleet_digest.go; docs/chief.md
 // "Fleet digest"):
 //
-//	GET  /ui/chief/fleet            the card (?look=1: the panel was opened on it;
-//	                                ?fleet=proposed[&proposal=<id>]: a fleet link's
-//	                                arrival, fleetFocus)
+//	GET  /ui/chief/fleet            the card (?look=1: the panel was opened on it)
 //	GET  /ui/chief/fleet/session    one session's drill-in (?id=<fleet id>)
 //	POST /ui/chief/fleet/chat       the Fleet side chat, with a draft (about=)
 //
@@ -57,36 +55,26 @@ const (
 	fleetDrillGone        = "This session is not in your fleet now."
 )
 
-// fleetDigestFor is the digest as ctx's principal sees it, against baseline,
-// and the subjects it was built from (by fleet id); unavailable is the card's
-// sentence when there is none.
+// fleetDigestFor is the digest as ctx's principal sees it, against baseline;
+// unavailable is the card's sentence when there is none.
 func (s *Server) fleetDigestFor(ctx context.Context, baseline time.Time) (d fleet.Digest, unavailable string) {
-	d, unavailable, _ = s.fleetDigestRead(ctx, baseline)
-	return d, unavailable
-}
-
-// fleetDigestRead is fleetDigestFor, and the subjects it was built from by
-// fleet id (the proposal cards' Open session and Where).
-func (s *Server) fleetDigestRead(ctx context.Context, baseline time.Time) (d fleet.Digest, unavailable string, subs map[string]fleetSubject) {
 	if s.ext.Episodes == nil {
-		return fleet.Digest{}, fleetDigestNoState, nil
+		return fleet.Digest{}, fleetDigestNoState
 	}
 	fr, err := s.readFleet(ctx, fleetListFilter{})
 	if err != nil || !fr.stateOn {
 		if err != nil {
 			s.logger.Printf("fleet digest: %v", err)
 		}
-		return fleet.Digest{}, fleetDigestReadFailed, nil
+		return fleet.Digest{}, fleetDigestReadFailed
 	}
 	var sessions []fleet.Session
-	subs = map[string]fleetSubject{}
 	for _, sub := range fr.subjects {
 		// The chief is not one of the sessions it orchestrates: its own open
 		// cards are the Needs you asks.
 		if sub.chief {
 			continue
 		}
-		subs[sub.row.ID] = sub
 		sessions = append(sessions, fleetSessionOf(sub))
 	}
 	var asks []fleet.Ask
@@ -97,7 +85,17 @@ func (s *Server) fleetDigestRead(ctx context.Context, baseline time.Time) (d fle
 	} else if !errors.Is(err, ErrNoChief) {
 		s.logger.Printf("fleet digest: the chief: %v", err)
 	}
-	return fleet.Build(sessions, asks, baseline), "", subs
+	return fleet.Build(sessions, asks, baseline), ""
+}
+
+// fleetDigestViewFor is the card as ctx's principal sees it, against
+// baseline.
+func (s *Server) fleetDigestViewFor(ctx context.Context, baseline time.Time) ui.FleetDigestView {
+	d, unavailable := s.fleetDigestFor(ctx, baseline)
+	if unavailable != "" {
+		return ui.FleetDigestView{Unavailable: unavailable}
+	}
+	return fleetDigestView(d, s.now())
 }
 
 // fleetSessionOf is subject sub as the digest draws it.
@@ -130,12 +128,6 @@ func (s *Server) handleFleetDigest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	v := s.fleetDigestViewFor(ctx, baseline)
-	// A fleet link's arrival (ui.FleetProposalsURL, passed on by the panel
-	// script): the Proposed group open on the proposal it named.
-	if q := r.URL.Query(); q.Get(ui.FleetFocusParam) == ui.FleetGroupProposed {
-		id, _ := strconv.ParseInt(q.Get(ui.FleetProposalParam), 10, 64)
-		s.fleetFocus(ctx, &v, max(id, 0))
-	}
 	if err := ui.RenderFleetDigest(w, v); err != nil {
 		s.logger.Printf("fleet digest: render: %v", err)
 	}

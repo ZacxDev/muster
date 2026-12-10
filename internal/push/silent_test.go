@@ -65,8 +65,7 @@ func TestASilentPayloadReachesOnlyDevicesThatShowItQuietly(t *testing.T) {
 }
 
 // TestASilentUpdateReachesPairedPhonesAsAnUpdate: a payload both Silent and
-// Update (a notification replaced in place: the fleet's "N proposals
-// waiting" with a new count) reaches the non-Apple browser with
+// Update (a notification replaced in place with a new count) reaches the non-Apple browser with
 // "silent":true AND the paired phone, whose payload v2 carries
 // "update":true — what the Android app draws without alerting
 // (onlyAlertOnce) — and never Safari, which ignores `silent`. A Silent
@@ -74,10 +73,10 @@ func TestASilentPayloadReachesOnlyDevicesThatShowItQuietly(t *testing.T) {
 // no field that would keep it quiet.
 //
 // Red at origin/main: silentCapable skipped every native device, so a phone
-// kept the old count and its link to a proposal no longer waiting.
+// kept the old count and its stale link.
 func TestASilentUpdateReachesPairedPhonesAsAnUpdate(t *testing.T) {
-	p := Payload{Type: "attention", ID: "fleet-proposals", Tag: "fleet-proposals", Title: "2 proposals waiting",
-		Data: map[string]string{"url": "/tasks?chief=open&fleet=proposed&proposal=31"}, Update: true, Silent: true}
+	p := Payload{Type: "attention", ID: "attention-session-x", Tag: "attention-session-x", Title: "2 sessions waiting",
+		Data: map[string]string{"url": "/attention/open/session-x"}, Update: true, Silent: true}
 	sent := fanOut(t, p)
 	if !strings.Contains(sent[epFCM], `"silent":true`) {
 		t.Fatalf("the FCM browser got %q; want the payload, silent", sent[epFCM])
@@ -86,7 +85,7 @@ func TestASilentUpdateReachesPairedPhonesAsAnUpdate(t *testing.T) {
 	if err := json.Unmarshal([]byte(sent[epNtfy]), &v2); err != nil {
 		t.Fatalf("the paired phone got %q: %v", sent[epNtfy], err)
 	}
-	if !v2.Update || v2.Tag != "fleet-proposals" || v2.Title != "2 proposals waiting" || v2.URL != "/tasks?chief=open&fleet=proposed&proposal=31" {
+	if !v2.Update || v2.Tag != "attention-session-x" || v2.Title != "2 sessions waiting" || v2.URL != "/attention/open/session-x" {
 		t.Fatalf("the paired phone's payload v2: %+v; want the update, in place, under the same tag", v2)
 	}
 	if b, ok := sent[epApple]; ok {

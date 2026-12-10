@@ -341,3 +341,19 @@ func (f *srvFix) tasksOf(uid int64) int {
 func (f *srvFix) pushesTo(uid int64) int { return len(f.pusher.to(f.endpoint(uid))) }
 
 const srvNotFound = `{"error":"` + ServerActForNotFound + `"}`
+
+// pushesTo waits for owner's n-th push and returns them all.
+func pushesTo(t *testing.T, cp *morningPush, owner int64, n int) []push.Payload {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := cp.to(owner)
+		if len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited for push %d; got %d: %+v", n, len(got), got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

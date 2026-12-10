@@ -206,5 +206,6 @@ GROUP BY 1 ORDER BY 1
 
 - **Owner taps per day** (approvals, rejections, edits and undos of the
   chief's fleet proposals) and the **undo rate** of automatic actions. These
-  need the fleet action log, which does not exist yet, so they have no query
-  and no baseline. The phase that adds the log adds their queries here.
+  needed the fleet action log. [Fleet proposals were
+  removed](../chief.md#fleet-proposals-removed) and the log with them
+  (migration 0227), so they have no query and no baseline.

@@ -399,10 +399,13 @@ const officerSeenMigrationVersion = 156
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const officerCapRaisesMigrationVersion = 157
 
-// fleetActionsMigrationVersion is 0158: fleet_actions (the fleet's action log,
-// internal/fleet), owned and under the same row-level security; same
-// treatment again. Its body is idempotent (the append-only trigger and the
-// send queue's one-origin rule are re-created).
+// fleetActionsMigrationVersion is 0158: fleet_actions (the retired fleet
+// proposals' action log), owned and under the same row-level security; same
+// treatment again. 0227 drops the table, so this re-applies only on a schema
+// where it exists — one rolled back past 0227 with the table re-created by
+// 0227's recipe. Its body is idempotent (the append-only trigger and the send
+// queue's one-origin rule are re-created; 0177, re-applied after it, widens
+// that rule back to session_wake_id).
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const fleetActionsMigrationVersion = 158
 
