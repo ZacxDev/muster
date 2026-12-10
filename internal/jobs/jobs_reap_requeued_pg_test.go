@@ -4,6 +4,9 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
 // TestTheReaperNeverTellsARequeuedJobNothingWasSent (4.1's B2,
@@ -19,19 +22,23 @@ func TestTheReaperNeverTellsARequeuedJobNothingWasSent(t *testing.T) {
 	a := mustAgent(t, pool, 1, "job-reap-requeued")
 	b := mustAgent(t, pool, 1, "job-reap-never")
 	ctx := as(1)
-	mk := func(on int64) Job {
+	mk := func(on agents.Agent) Job {
 		t.Helper()
-		j, _, err := s.Create(ctx, NewJob{AgentID: on, Agent: "x", Prompt: "p", TimeoutSeconds: 60})
+		j, _, err := s.Create(ctx, NewJob{AgentID: on.ID, Agent: on.Name, Prompt: "p", TimeoutSeconds: 60})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return j
 	}
-	requeued, run1, run2 := mk(a.ID), mk(a.ID), mk(a.ID)
-	never, never2, never3 := mk(b.ID), mk(b.ID), mk(b.ID)
+	requeued, run1, run2 := mk(a), mk(a), mk(a)
+	never, never2, never3 := mk(b), mk(b), mk(b)
+	// Started, as Start leaves a row, without calling it: this test is about
+	// the reaper, and must not depend on what Start returns.
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE jobs SET status = 'running', started_at = now(), cc_account = 'north'
+		WHERE id = ANY($1) AND status = 'queued'`, []int64{requeued.ID, run1.ID, run2.ID})
 	for _, j := range []Job{requeued, run1, run2} {
-		if ok, err := s.Start(ctx, j.ID, "north", 0); err != nil || !ok {
-			t.Fatalf("start %d = %v, %v", j.ID, ok, err)
+		if got, err := s.Get(ctx, j.ID); err != nil || got.Status != StatusRunning || got.StartedAt.IsZero() {
+			t.Fatalf("instrument check FAILED: job %d = %+v, %v; want running with a started_at", j.ID, got, err)
 		}
 	}
 	if ok, err := s.Requeue(ctx, requeued.ID, Failover{From: "north", To: "south", Reason: "rate_limited"}); err != nil || !ok {
