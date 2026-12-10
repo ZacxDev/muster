@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +103,12 @@ func deployedHealthProbes(t *testing.T) []deployedProbe {
 	t.Helper()
 	read := func(rel string) string {
 		b, err := os.ReadFile(filepath.Join("..", "..", rel))
+		// The flake's check phase builds from an allowlisted source
+		// (flake.nix, `onlyGo`) that carries no deploy files, so there the
+		// file is absent by design. Anywhere else a missing file is a failure.
+		if errors.Is(err, fs.ErrNotExist) && os.Getenv("NIX_BUILD_TOP") != "" {
+			t.Skipf("%s is not in the nix build's filtered source; the CI test job runs this", rel)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

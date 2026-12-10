@@ -302,6 +302,9 @@
       #     deliberate — a build that needed a database would not be a build —
       #     but it means this phase covers the pure-Go half only.
       #   * races. CI runs `-race`; this does not, to keep a package build cheap.
+      #   * cmd/muster's deployed health-probe test, which reads the Dockerfile
+      #     and deploy/docker-compose.yml; it skips here (NIX_BUILD_TOP set,
+      #     file absent) and runs in the CI `test` job.
       goCheckPhase = testPaths: ''
         runHook preCheck
 
