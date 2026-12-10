@@ -80,6 +80,11 @@ type fakeOpenRouter struct {
 	spent map[string]bool
 	// keyReads counts GET /v1/key and GET /v1/keys/{hash}.
 	keyReads int
+	// deleted lists the key hashes deleted (DELETE /v1/keys/{hash}).
+	deleted []string
+	// gate, when set, holds each mint until gate's count of mints arrived
+	// (two processes minting at once).
+	gate *sync.WaitGroup
 }
 
 // The provider's 403 bodies (OpenRouter's shapes).
@@ -95,8 +100,23 @@ func newFakeOpenRouter(t *testing.T) *fakeOpenRouter {
 		var body map[string]any
 		_ = json.Unmarshal(b, &body)
 		f.mu.Lock()
+		gate := f.gate
+		f.mu.Unlock()
+		if gate != nil && r.Method == "POST" && r.URL.Path == "/v1/keys" {
+			gate.Done()
+			done := make(chan struct{})
+			go func() { gate.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
+		}
+		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
+		case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/keys/"):
+			f.deleted = append(f.deleted, strings.TrimPrefix(r.URL.Path, "/v1/keys/"))
+			_, _ = io.WriteString(w, `{}`)
 		case r.Method == "POST" && r.URL.Path == "/v1/keys":
 			f.mints = append(f.mints, body)
 			f.mintAuth = append(f.mintAuth, r.Header.Get("Authorization"))
@@ -902,8 +922,9 @@ func TestAnExpensiveModelReservesWhatItCosts(t *testing.T) {
 }
 
 // TestTheDailyCapIsSharedOutAmongViewers: one share's holders get at most a
-// quarter of the day and all watchers half, so a watcher can lock out
-// neither another share nor the owner.
+// quarter of the day and all watchers half: one share cannot take a second
+// share's quarter, two shares can exhaust the watchers' half between them
+// (a third is refused), and the owner still answers.
 func TestTheDailyCapIsSharedOutAmongViewers(t *testing.T) {
 	f := newPCFixture(t, true, 0.1)
 	f.or.script = []string{pcText("costly", 0.03)}
@@ -932,8 +953,8 @@ func TestTheDailyCapIsSharedOutAmongViewers(t *testing.T) {
 	ok("the owner", turn("owner"))
 }
 
-// TestOneTurnOfAChatRunsAtATime: while a turn of a chat holds its lock (from
-// any process: a database advisory lock), a second send to that chat is
+// TestOneTurnOfAChatRunsAtATime: while a turn of a chat holds its lease (from
+// any process: preview_chats.turn_until in the database), a second send to that chat is
 // refused with nothing sent, and another chat is not held up; once the turn
 // ends, the chat answers again.
 func TestOneTurnOfAChatRunsAtATime(t *testing.T) {
@@ -966,5 +987,104 @@ func TestOneTurnOfAChatRunsAtATime(t *testing.T) {
 	defer f.or.mu.Unlock()
 	if len(f.or.msgAuth) != 2 {
 		t.Fatalf("the provider saw %d calls; the refused send must send nothing", len(f.or.msgAuth))
+	}
+}
+
+// TestTwoProcessesRotatingOneDeadKeyLeaveOneLiveKey: two servers (two Keys
+// on one database) are refused the same key and rotate it AT ONCE: both see
+// it gone and both mint, but only one key is stored; the other process
+// deletes the key it minted and adopts the stored one, so exactly one key is
+// live at OpenRouter and both processes use it.
+func TestTwoProcessesRotatingOneDeadKeyLeaveOneLiveKey(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	sys := authz.System(context.Background())
+	sealer, _ := credentials.NewServerSealer([]byte("0123456789abcdef0123456789abcdef"))
+	newKeys := func() *previewchat.Keys {
+		k, err := previewchat.NewKeys(previewchat.KeysConfig{Management: pcMgmtKey, LimitUSD: 5, API: f.or.srv.URL + "/v1",
+			Store: previewchat.NewPGStore(f.pool), Sealer: sealer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	a, b := newKeys(), newKeys()
+	first, err := a.Key(sys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.Key(sys); err != nil || got != first {
+		t.Fatalf("CONTROL: the second process reads the stored key: %q %v", got, err)
+	}
+	f.or.mu.Lock()
+	f.or.revoked = map[string]bool{"Bearer " + first: true}
+	f.or.gate = &sync.WaitGroup{}
+	f.or.gate.Add(2)
+	f.or.mu.Unlock()
+	var wg sync.WaitGroup
+	got := make([]string, 2)
+	errs := make([]error, 2)
+	for i, k := range []*previewchat.Keys{a, b} {
+		wg.Add(1)
+		go func() { defer wg.Done(); got[i], errs[i] = k.Rotate(sys, first) }()
+	}
+	wg.Wait()
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if errs[0] != nil || errs[1] != nil || got[0] == "" || got[0] != got[1] {
+		t.Fatalf("the two rotations: %q %v; want one key for both", got, errs)
+	}
+	if len(f.or.mints) != 3 {
+		t.Fatalf("%d mints; CONTROL: want the first and one per process (both raced)", len(f.or.mints))
+	}
+	var stored string
+	if err := f.pool.QueryRow(sys, `SELECT key_hash FROM preview_chat_key WHERE id = 1`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	live := map[string]bool{"hash-1": true, "hash-2": true, "hash-3": true}
+	for _, h := range f.or.deleted {
+		delete(live, h)
+	}
+	if len(live) != 1 || !live[stored] {
+		t.Fatalf("live at OpenRouter %v (deleted %v), stored %s; want exactly the stored key live", live, f.or.deleted, stored)
+	}
+}
+
+// TestASecondProcessAdoptsTheKeyAnotherRotated: one server replaced the dead
+// key; a second server still holding the dead one is refused it next and
+// takes the stored replacement — no mint, no delete, one live key.
+func TestASecondProcessAdoptsTheKeyAnotherRotated(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	sys := authz.System(context.Background())
+	sealer, _ := credentials.NewServerSealer([]byte("0123456789abcdef0123456789abcdef"))
+	newKeys := func() *previewchat.Keys {
+		k, err := previewchat.NewKeys(previewchat.KeysConfig{Management: pcMgmtKey, LimitUSD: 5, API: f.or.srv.URL + "/v1",
+			Store: previewchat.NewPGStore(f.pool), Sealer: sealer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	a, b := newKeys(), newKeys()
+	first, _ := a.Key(sys)
+	if got, _ := b.Key(sys); got != first {
+		t.Fatalf("CONTROL: the second process reads the stored key: %q", got)
+	}
+	f.or.mu.Lock()
+	f.or.revoked = map[string]bool{"Bearer " + first: true}
+	f.or.mu.Unlock()
+	second, err := a.Rotate(sys, first)
+	if err != nil || second == first {
+		t.Fatalf("CONTROL: the first process rotates: %q %v", second, err)
+	}
+	f.or.mu.Lock()
+	mints, deletes := len(f.or.mints), len(f.or.deleted)
+	f.or.mu.Unlock()
+	if got, err := b.Rotate(sys, first); err != nil || got != second {
+		t.Fatalf("the second process: %q %v; want the key the first stored", got, err)
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.mints) != mints || len(f.or.deleted) != deletes {
+		t.Fatalf("the second process minted %d and deleted %d; want none", len(f.or.mints)-mints, len(f.or.deleted)-deletes)
 	}
 }

@@ -525,6 +525,8 @@ func (e *Engine) failure(ctx context.Context, preview, key string, res callResul
 		switch {
 		case errors.Is(err, ErrKeySpent):
 			return CodeServerBudget, ServerBudgetRefusal
+		case errors.Is(err, ErrKeyNotReplaced):
+			return CodeUpstream, "the model's provider refused the chat's OpenRouter key and could not confirm why; nothing was replaced: try again later"
 		case err != nil:
 			e.logf("preview chat %s: replace the refused key: %v", preview, err)
 			return CodeKey, "the chat's OpenRouter key was refused and could not be replaced just now; try again later"

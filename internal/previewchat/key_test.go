@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +37,16 @@ func (m *memKeys) LoadKey(context.Context) (KeyRow, bool, error) {
 	return *m.row, true, nil
 }
 
+func (m *memKeys) SwapKey(_ context.Context, old string, k KeyRow) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if (m.row == nil) != (old == "") || m.row != nil && m.row.Hash != old {
+		return false, nil
+	}
+	m.row = &k
+	return true, nil
+}
+
 func (m *memKeys) SaveKey(_ context.Context, k KeyRow) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -48,6 +60,10 @@ type fakeMgmt struct {
 	calls []string // "METHOD path auth body"
 	n     int
 	fail  int // a status every POST answers, with a body echoing both keys
+	// get answers a GET by path (status and body); unlisted: GET
+	// /api/v1/key is 401 (the key is refused) and GET /api/v1/keys/{hash}
+	// is 404 (OpenRouter has no such key).
+	get map[string][2]string
 }
 
 func (f *fakeMgmt) handler() http.Handler {
@@ -62,6 +78,18 @@ func (f *fakeMgmt) handler() http.Handler {
 			return
 		}
 		switch r.Method {
+		case http.MethodGet:
+			if a, ok := f.get[r.URL.Path]; ok {
+				code, _ := strconv.Atoi(a[0])
+				w.WriteHeader(code)
+				_, _ = io.WriteString(w, a[1])
+				return
+			}
+			if r.URL.Path == "/api/v1/key" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
 		case http.MethodPost:
 			f.n++
 			w.WriteHeader(http.StatusCreated)
@@ -173,4 +201,63 @@ func TestRotateMintsAnotherAndDeletesTheRefusedKey(t *testing.T) {
 	if again, _ := k.Rotate(context.Background(), first); again != second || len(f.calls) != n {
 		t.Fatalf("rotating a stale key: %q, %d calls; want the current key and no call", again, len(f.calls)-n)
 	}
+}
+
+// TestRotateMintsOnlyWhenOpenRouterSaysTheKeyIsGone: after a 401, a key is
+// minted ONLY when OpenRouter's management API answers 404 for the old key.
+// A 5xx or a 429 there, or an answer that the key is alive (from the key
+// itself or the management API), mints nothing and deletes nothing: the turn
+// fails instead (ErrKeyNotReplaced). The 404 is the control: exactly one
+// mint, and the old key deleted.
+func TestRotateMintsOnlyWhenOpenRouterSaysTheKeyIsGone(t *testing.T) {
+	alive := `{"data":{"limit":5,"limit_remaining":3}}`
+	for name, get := range map[string]map[string][2]string{
+		"management 500":          {"/api/v1/keys/hash-1": {"500", `{}`}},
+		"management 429":          {"/api/v1/keys/hash-1": {"429", `{}`}},
+		"management says alive":   {"/api/v1/keys/hash-1": {"200", alive}},
+		"the key says it's alive": {"/api/v1/key": {"200", alive}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := &memKeys{}
+			k, f, _ := newTestKeys(t, store, 5)
+			first, _ := k.Key(context.Background())
+			f.mu.Lock()
+			f.get, f.calls = get, nil
+			f.mu.Unlock()
+			if key, err := k.Rotate(context.Background(), first); !errors.Is(err, ErrKeyNotReplaced) || key != "" {
+				t.Fatalf("Rotate: %q %v; want ErrKeyNotReplaced", key, err)
+			}
+			for _, c := range f.calls {
+				if strings.HasPrefix(c, "POST ") || strings.HasPrefix(c, "DELETE ") {
+					t.Fatalf("calls %q; want no mint and no delete", f.calls)
+				}
+			}
+			if store.row.Hash != "hash-1" {
+				t.Fatalf("stored %s; want hash-1 kept", store.row.Hash)
+			}
+		})
+	}
+	t.Run("management 404 (CONTROL)", func(t *testing.T) {
+		store := &memKeys{}
+		k, f, _ := newTestKeys(t, store, 5)
+		first, _ := k.Key(context.Background())
+		f.mu.Lock()
+		f.calls = nil
+		f.mu.Unlock()
+		if key, err := k.Rotate(context.Background(), first); err != nil || key != testMinted+"2" {
+			t.Fatalf("Rotate: %q %v; want the second key", key, err)
+		}
+		var posts, deletes []string
+		for _, c := range f.calls {
+			if strings.HasPrefix(c, "POST ") {
+				posts = append(posts, c)
+			}
+			if strings.HasPrefix(c, "DELETE ") {
+				deletes = append(deletes, c)
+			}
+		}
+		if len(posts) != 1 || len(deletes) != 1 || !strings.HasPrefix(deletes[0], "DELETE /api/v1/keys/hash-1 ") {
+			t.Fatalf("calls %q; want exactly one mint and hash-1 deleted", f.calls)
+		}
+	})
 }

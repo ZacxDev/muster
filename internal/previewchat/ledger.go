@@ -24,11 +24,13 @@ package previewchat
 // ends (Book), dropped when nothing was billed (Release), and lapses after
 // ReservationTTL if its process died. The day is UTC.
 //
-// 🔴 THE CAP IS SHARED OUT, SO NO VIEWER LOCKS ANOTHER OUT. Every viewer but
-// the owner (each session share's holders, one viewer per share) together get
-// at most WatchersShare of the day, and one share at most ViewerShare; the
-// owner is bounded by the whole cap only, so whatever watchers do, the owner
-// keeps at least 1 − WatchersShare of it.
+// 🔴 THE CAP IS SHARED OUT, SO WATCHERS CANNOT LOCK THE OWNER OUT. Every
+// viewer but the owner (each session share's holders, one viewer per share)
+// together get at most WatchersShare of the day, and one share at most
+// ViewerShare; the owner is bounded by the whole cap only, so whatever
+// watchers do, the owner keeps at least 1 − WatchersShare of it. Watchers can
+// still exhaust their share among themselves: two shares at their quarter
+// leave a third share nothing that day.
 //
 // 🔴 WHAT HOLDS: at every admission, booked + reserved ≤ each applicable
 // limit. A call billed above its own estimate is booked as billed, so a limit
