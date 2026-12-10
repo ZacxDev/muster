@@ -27,6 +27,8 @@ var navBare = map[string]string{
 		"one-question interstitial shape as StepUpFormPage",
 	"SendAgainPage": "the no-script \"Send it again?\" for a message that may already have been delivered: " +
 		"the same one-question interstitial shape as StepUpFormPage",
+	"PreviewChatPage": "the chat frame a preview page embeds, for a viewer who may have no account: one " +
+		"preview's chat and nothing else of its owner's",
 	"SessionLinkPage": "the page a session share link's holder opens, with no account: one session and " +
 		"nothing else of its owner's — a nav there would be the owner's estate",
 }
@@ -136,6 +138,7 @@ var documentStreams = map[string]int{
 	"SendAgainPage":             0,
 	"NavDocument":               0,
 	"SessionLinkPage":           0,
+	"PreviewChatPage":           0,
 }
 
 // TestTheNavAddsNoStream: the side nav opens no /events stream of its own — its

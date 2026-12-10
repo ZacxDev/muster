@@ -268,6 +268,11 @@ var (
 		// and a link's end, recorded when muster saw its window close
 		// (PGStore.End: by id, the audit row the owner's).
 		"internal/sessionshare.sys",
+		// A preview's chat token (migration 0227): the token's one lookup by
+		// the sha256 of the presented token — the token is the credential, and
+		// its row names the owner the request then acts as
+		// (authz.ViaPreviewChat). Only the token row is handed on.
+		"internal/api.(*Server).requirePreviewChatToken",
 		// A session share's previews (migration 0213): the owner's live viewer
 		// plugins read, and a share hand-off minted ON the owner's plugin, for
 		// a holder who is not the owner (anonymous, or a guest who owns
@@ -641,13 +646,14 @@ var (
 		"internal/api.(*Server).requireHookOrServiceToken",
 		"internal/api.(*Server).requireHookToken",
 		"internal/api.(*Server).requireRelayAgent",
-		"internal/api.(*Server).requireMirrorHostToken", // mirror host tokens: POST /mirror/mcp
-		"internal/api.(*Server).requirePluginToken",     // plugin tokens (0015): /plugin/v1/*
-		"internal/api.(*Server).admitServerPlugin",      // a server app acting for a person (0172): the act-for routes
-		"internal/api.(*Server).requireDeviceToken",     // paired device credentials (0039): /api/device/*
-		"internal/api.(*Server).requireRunnerToken",     // browser-flow runner tokens (0012): /runner/flows/*
-		"internal/api.(*Server).requirePageLink",        // a page's share link (0116): /s/{token}/*
-		"internal/api.(*Server).requireSessionLink",     // a session's share link (0211): /w/{token}/*
+		"internal/api.(*Server).requireMirrorHostToken",  // mirror host tokens: POST /mirror/mcp
+		"internal/api.(*Server).requirePluginToken",      // plugin tokens (0015): /plugin/v1/*
+		"internal/api.(*Server).admitServerPlugin",       // a server app acting for a person (0172): the act-for routes
+		"internal/api.(*Server).requireDeviceToken",      // paired device credentials (0039): /api/device/*
+		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
+		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
+		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0227): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",
 	}
 	// authzExports is authz's whole exported package scope. A new exported
@@ -656,7 +662,7 @@ var (
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
 		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
-		"ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
+		"ViaPreviewChat", "ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
 	}
 )
 

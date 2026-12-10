@@ -25,6 +25,7 @@ var carriesTeams = map[Via]bool{
 	ViaDevice:       true,  // a paired phone: a person signing an action
 	ViaPageLink:     false,
 	ViaSessionLink:  false, // a session share link: anonymous, as the session's owner
+	ViaPreviewChat:  false, // a preview's chat token: a viewer, as the preview's owner, with no teams
 	ViaQueue:        false, // the send queue's dispatcher
 	ViaFocus:        false,
 	ViaRoute:        false,

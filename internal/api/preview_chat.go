@@ -237,7 +237,7 @@ func (s *Server) handlePreviewChatFrame(w http.ResponseWriter, r *http.Request) 
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	_ = ui.PreviewChatPage(ui.PreviewChatView{Origin: origin, SetUp: s.previewChat != nil}).Render(w)
+	_ = ui.PreviewChatPage(ui.PreviewChatView{Origin: origin, SetUp: s.previewChat != nil, Brand: s.uiBrand(r.Context())}).Render(w)
 }
 
 // --- the chat token's door -----------------------------------------------------

@@ -41,6 +41,8 @@ type PreviewChatView struct {
 	Origin string
 	// SetUp: the server has a key for preview chats.
 	SetUp bool
+	// Brand is the instance's branding (its icons, in the head).
+	Brand Brand
 }
 
 // PreviewChatLine is one row of the conversation as the frame draws it: a
@@ -105,6 +107,7 @@ func PreviewChatPage(v PreviewChatView) g.Node {
 			Meta(Name("color-scheme"), Content("dark light")),
 			Meta(Name("referrer"), Content("no-referrer")),
 			ThemeHead(),
+			docHead(v.Brand),
 			TitleEl(g.Text("Chat")),
 			Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 			// A link in an answer opens in a new tab, never in this frame.
@@ -113,6 +116,7 @@ func PreviewChatPage(v PreviewChatView) g.Node {
 		Body(
 			Class("flex h-dvh flex-col overflow-hidden bg-bg text-fg antialiased"),
 			g.Attr("data-preview-chat", ""),
+			H1(Class("sr-only"), g.Text("Chat")),
 			Div(ID("pc-log"), g.Attr("aria-live", "polite"), Class("flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3"),
 				g.If(!v.SetUp, P(ID("pc-not-set-up"), Class("m-auto text-center text-sm text-muted"), g.Text(PreviewChatNotSetUp))),
 			),

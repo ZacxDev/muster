@@ -68,6 +68,9 @@ func brandedDocuments(b Brand) map[string]func(io.Writer) error {
 		"SendQueueRetryConfirmPage": func(w io.Writer) error {
 			return SendQueueRetryConfirmPage("/send-queue/7/retry", "confirm", "Again?", "/agents", b).Render(w)
 		},
+		"PreviewChatPage": func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net", SetUp: true, Brand: b}).Render(w)
+		},
 		"SendAgainPage": func(w io.Writer) error {
 			return SendAgainPage(SendAgainView{Action: "/send-queue/7/send-now", Button: "Send it now anyway", BackHref: "/agents", Brand: b}).Render(w)
 		},
@@ -202,7 +205,7 @@ func TestDocumentHeadsHaveOneSpelling(t *testing.T) {
 	want := []string{
 		// DocHeadHTML: internal/api's hand-written documents (writeAuthDocument),
 		// held from that side by TestEveryHandWrittenDocumentDrawsDocHead.
-		"AgentDetailPage", "AgentTerminalPage", "AppPage", "DocHeadHTML", "MirrorViewPage", "NavDocument", "SendAgainPage",
+		"AgentDetailPage", "AgentTerminalPage", "AppPage", "DocHeadHTML", "MirrorViewPage", "NavDocument", "PreviewChatPage", "SendAgainPage",
 		"SendQueueRetryConfirmPage", "SessionLinkPage", "StepUpFormPage", "TaskDetailPage", "TaskNotFoundPage", "shell",
 	}
 	if got := callersOf(t, ".", "docHead"); strings.Join(got, ",") != strings.Join(want, ",") {
