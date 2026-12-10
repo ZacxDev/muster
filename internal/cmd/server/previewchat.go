@@ -36,15 +36,18 @@ const DefaultPreviewChatModel = api.DefaultChiefLLMModel
 
 // previewChatConfig is the feature's settings; On exactly when the file is set.
 type previewChatConfig struct {
-	On         bool
-	Management string
-	LimitUSD   float64
+	On bool
+	// KeyFile is the management key's file: read when the feature is
+	// enabled at boot (readManagementKey), never at configuration time, so
+	// the configuration can be checked where the file does not exist yet.
+	KeyFile  string
+	LimitUSD float64
 	DailyUSD   float64
 	Model      string
 }
 
-// applyPreviewChat reads the four variables (readFile: os.ReadFile).
-func (c *config) applyPreviewChat(getenv func(string) string, readFile func(string) ([]byte, error)) error {
+// applyPreviewChat reads the four variables.
+func (c *config) applyPreviewChat(getenv func(string) string) error {
 	file := strings.TrimSpace(getenv(envPreviewChatProvisioningKeyFile))
 	limit := strings.TrimSpace(getenv(envPreviewChatKeyLimitUSD))
 	daily := strings.TrimSpace(getenv(envPreviewChatDailyUSD))
@@ -64,22 +67,7 @@ func (c *config) applyPreviewChat(getenv func(string) string, readFile func(stri
 		}
 		return nil
 	}
-	b, err := readFile(file)
-	if err != nil {
-		// The path only: never the contents.
-		return fmt.Errorf("%s: the file cannot be read: %v", envPreviewChatProvisioningKeyFile, pathErr(err))
-	}
-	key := strings.TrimSpace(string(b))
-	switch {
-	case key == "":
-		return fmt.Errorf("%s: the file is empty", envPreviewChatProvisioningKeyFile)
-	case strings.ContainsAny(key, " \t\r\n"):
-		return fmt.Errorf("%s: the file must hold the key alone, on one line", envPreviewChatProvisioningKeyFile)
-	case key == c.AgentOpenRouterKey:
-		return fmt.Errorf("%s holds the same key as MUSTER_AGENT_OPENROUTER_KEY: it must be an OpenRouter MANAGEMENT key, "+
-			"which mints the preview chats' own key", envPreviewChatProvisioningKeyFile)
-	}
-	pc := previewChatConfig{On: true, Management: key, LimitUSD: previewchat.DefaultKeyLimitUSD,
+	pc := previewChatConfig{On: true, KeyFile: file, LimitUSD: previewchat.DefaultKeyLimitUSD,
 		DailyUSD: previewchat.DefaultDailyUSD, Model: DefaultPreviewChatModel}
 	if limit != "" {
 		v, err := positiveUSD(limit)
@@ -104,6 +92,27 @@ func (c *config) applyPreviewChat(getenv func(string) string, readFile func(stri
 	}
 	c.PreviewChat = pc
 	return nil
+}
+
+// readManagementKey reads the management key from cfg's file (readFile:
+// os.ReadFile). 🔴 The key never appears in an error: the path and the
+// reason only.
+func readManagementKey(cfg config, readFile func(string) ([]byte, error)) (string, error) {
+	b, err := readFile(cfg.PreviewChat.KeyFile)
+	if err != nil {
+		return "", fmt.Errorf("%s: the file cannot be read: %v", envPreviewChatProvisioningKeyFile, pathErr(err))
+	}
+	key := strings.TrimSpace(string(b))
+	switch {
+	case key == "":
+		return "", fmt.Errorf("%s: the file is empty", envPreviewChatProvisioningKeyFile)
+	case strings.ContainsAny(key, " \t\r\n"):
+		return "", fmt.Errorf("%s: the file must hold the key alone, on one line", envPreviewChatProvisioningKeyFile)
+	case key == cfg.AgentOpenRouterKey:
+		return "", fmt.Errorf("%s holds the same key as MUSTER_AGENT_OPENROUTER_KEY: it must be an OpenRouter MANAGEMENT key, "+
+			"which mints the preview chats' own key", envPreviewChatProvisioningKeyFile)
+	}
+	return key, nil
 }
 
 // pathErr is err without anything but the operation's reason.
@@ -133,6 +142,10 @@ func enablePreviewChat(srv *api.Server, cfg config, pool *pgxpool.Pool, logger *
 		return fmt.Errorf("%s: chat inside previews needs previews' viewer plugins: set MUSTER_PLUGINS=1 and MUSTER_PLUGIN_ORIGINS",
 			envPreviewChatProvisioningKeyFile)
 	}
+	mgmt, err := readManagementKey(cfg, os.ReadFile)
+	if err != nil {
+		return err
+	}
 	sealer, err := credentials.NewServerSealer(cfg.ConnectorEncKey)
 	if err != nil {
 		return err
@@ -143,7 +156,7 @@ func enablePreviewChat(srv *api.Server, cfg config, pool *pgxpool.Pool, logger *
 		mgmtAPI = strings.TrimRight(e2ePreviewChatAPI, "/") + "/v1"
 		upstream = strings.TrimRight(e2ePreviewChatAPI, "/")
 	}
-	keys, err := previewchat.NewKeys(previewchat.KeysConfig{Management: pc.Management, LimitUSD: pc.LimitUSD, API: mgmtAPI,
+	keys, err := previewchat.NewKeys(previewchat.KeysConfig{Management: mgmt, LimitUSD: pc.LimitUSD, API: mgmtAPI,
 		Store: store, Sealer: sealer, Logger: logger})
 	if err != nil {
 		return err

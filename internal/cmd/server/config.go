@@ -2468,7 +2468,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err := c.applyChiefSessions(getenv); err != nil {
 		return config{}, err
 	}
-	if err := c.applyPreviewChat(getenv, os.ReadFile); err != nil {
+	if err := c.applyPreviewChat(getenv); err != nil {
 		return config{}, err
 	}
 	// Last: it refuses agent-plane variables set beside it, so every one of
