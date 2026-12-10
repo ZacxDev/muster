@@ -177,6 +177,30 @@ func HiddenFlagHTML(t string) string {
 	return b.String()
 }
 
+// HiddenSpelled is t for an ATTRIBUTE (an aria-label, a title), where no flag
+// can be drawn: each hidden code point (HiddenRune) is spelled as its flag's
+// words, "U+XXXX", every other character as itself (unescaped: the renderer
+// escapes an attribute).
+func HiddenSpelled(t string) string {
+	rs := []rune(t)
+	var b strings.Builder
+	for i, r := range rs {
+		prev, next := rune(0), rune(0)
+		if i > 0 {
+			prev = rs[i-1]
+		}
+		if i+1 < len(rs) {
+			next = rs[i+1]
+		}
+		if HiddenRune(prev, r, next) {
+			b.WriteString(fmt.Sprintf("U+%04X", r))
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // ---------------------------------------------------------------------------
 // A YOUTUBE LINK'S CLIP RANGE.
 // ---------------------------------------------------------------------------

@@ -102,8 +102,8 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 			t.Errorf("%s: a footer of a lone ✕:\n%s", c.name, footer)
 		}
 		if !regexp.MustCompile(`<button type="submit" form="ask-9-dismiss" aria-label="Dismiss without answering" title="Dismiss without answering"[^>]*>` +
-			regexp.QuoteMeta(ui.AsksDismissIcon) + `</button>`).MatchString(out) {
-			t.Errorf("%s: no icon Dismiss named \"Dismiss without answering\":\n%s", c.name, out)
+			`Dismiss</button>`).MatchString(out) {
+			t.Errorf("%s: no worded Dismiss named \"Dismiss without answering\":\n%s", c.name, out)
 		}
 		if strings.Contains(answer, "formaction") {
 			t.Errorf("%s: the answer form carries a formaction", c.name)
