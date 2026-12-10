@@ -25,18 +25,20 @@
 --
 -- KEPT, deliberately, so an older image still runs after this migration:
 --   send_queue.fleet_action_id (and send_queue_one_origin, which names it):
---       no longer read or written; every older image selects the column.
+--       no longer read or written; every image since 0158 selects the
+--       column.
 --   fleet_owner_marks.proposals_pushed_at / proposals_push_ids (0158, 0192):
---       no longer read or written; an older image's pass reads them even
---       with fleet proposals off.
+--       no longer read or written; an image since 0192 writes them on
+--       every pass, even with fleet proposals off.
 -- A later migration may drop them once no image that reads them is deployed.
 --
 -- Every statement is idempotent. Must apply after its predecessor, 0226 (the
 -- contiguity test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
--- ROLLBACK. 🔴 An older image finds fleet_actions GONE: with
--- MUSTER_FLEET_ORCHESTRATION unset (the only setting this image accepts
--- quietly) it never reads the table and runs as before. Do NOT set
+-- ROLLBACK. 🔴 An older image finds fleet_actions GONE. With
+-- MUSTER_FLEET_ORCHESTRATION unset or off its server never reads the table
+-- and runs as before (a demo deployment's nightly reset, which truncates
+-- it, fails until the table is back). Do NOT set
 -- MUSTER_FLEET_ORCHESTRATION=propose on an older image after this migration:
 -- every fleet proposal read and write fails. The cancelled rows and notices
 -- stay cancelled. To bring the table back, re-apply 0158 and 0159 by hand
