@@ -28,8 +28,10 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	approveRoute = "Yes, send it"
-	askDecline   = "No"
+	// muster's two buttons on a proposing card, for the fixture's session
+	// (routeMirror names it work:1 @ tower).
+	approveRoute = "Send this to work:1 @ tower"
+	askDecline   = "Don't send"
 	// The text the chief proposes: two lines, so "whole" is measured.
 	proposedText = "Please add a retry log line to the changelog job.\nKeep the existing log format."
 	otherText    = "Delete the changelog job."
@@ -37,8 +39,6 @@ const (
 
 // Literal expectations.
 const (
-	wantCardHead     = `muster: answering "Yes, send it" sends the text below to session mirror:5e55a1d0-0000-4000-8000-00000000a11c as your request, once, the moment you answer. Any other answer sends nothing.`
-	wantCardText     = "> Please add a retry log line to the changelog job.\n> Keep the existing log format."
 	wantOnTheCard    = "Not sent: approve this route on the card itself, in muster or the phone app, where its text is shown whole; a notification's button cannot approve it."
 	wantNoTurnRoute  = "owner_asked: you are not answering a message your owner typed in your muster chat right now, so muster cannot route text in their name"
 	refusedNotOwners = `"refused":"not_owners_turn"`
@@ -121,16 +121,18 @@ func newProposalFixture(t *testing.T) (*routeFixture, *answerTurnPod) {
 }
 
 func routeProposal(sub, text string) map[string]any {
-	return map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": sub, "text": text}
+	return map[string]any{"tool": "route_to_session", "subject": sub, "text": text}
 }
 
 // askOwnerProposing raises an ask_owner card as the chief, proposing proposes
 // (nil: none); it returns the stored card.
 func (f *routeFixture) askOwnerProposing(t *testing.T, question string, proposes map[string]any) attention.Ask {
 	t.Helper()
-	args := map[string]any{"question": question, "options": []map[string]any{{"label": approveRoute}, {"label": askDecline}}}
+	args := map[string]any{"question": question}
 	if proposes != nil {
-		args["proposes"] = proposes
+		args["proposes"] = proposes // muster sets the card's two buttons
+	} else {
+		args["options"] = []map[string]any{{"label": approveRoute}, {"label": askDecline}}
 	}
 	raw, _ := json.Marshal(args)
 	out := f.srv.dispatchAgentTool(f.asOwner, f.chief, askOwnerTool, string(raw))
@@ -205,8 +207,8 @@ func TestTheOwnersApprovalSendsExactlyTheProposedTextOnce(t *testing.T) {
 	f, pod := newProposalFixture(t)
 	sub, other := "mirror:"+routeSID, "mirror:"+otherRouteSID
 	card := f.askOwnerProposing(t, "Send this to the changelog session?", routeProposal(sub, proposedText))
-	if !strings.HasPrefix(card.Question, wantCardHead+"\n\n"+wantCardText+"\n\nSend this to the changelog session?") {
-		t.Errorf("the stored card does not show muster's line, the session and the text whole:\n%s", card.Question)
+	if card.Question != "Send this to the changelog session?" || strings.Join(card.Options, "|") != approveRoute+"|"+askDecline {
+		t.Errorf("the stored card: question %q, options %q; want the chief's question as written and muster's two buttons", card.Question, card.Options)
 	}
 	got := pod.inTurn(f.routeCall(otherText, sub), f.routeCall(proposedText, other), f.routeCall(proposedText, sub))
 	if err := f.answerAs(authz.ViaSession, card.ID, approveRoute, attention.AnswerSource{}); err != nil {
@@ -396,20 +398,23 @@ func TestAskOwnerRefusesAProposalItCannotCarry(t *testing.T) {
 		multi    bool
 		want     string
 	}{
-		{"agent_dispatch", map[string]any{"approve": approveRoute, "tool": "agent_dispatch", "subject": "mirror:" + routeSID, "text": "x"}, false,
+		{"agent_dispatch", map[string]any{"tool": "agent_dispatch", "subject": "mirror:" + routeSID, "text": "x"}, false,
 			"proposes.tool is route_to_session: a question can propose one route"},
-		{"not a session", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "agent:" + strconv.FormatInt(f.worker.ID, 10), "text": "x"}, false,
+		{"not a session", map[string]any{"tool": "route_to_session", "subject": "agent:" + strconv.FormatInt(f.worker.ID, 10), "text": "x"}, false,
 			"a proposal names subject"},
-		{"no text", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "mirror:" + routeSID, "text": " "}, false,
+		{"no text", map[string]any{"tool": "route_to_session", "subject": "mirror:" + routeSID, "text": " "}, false,
 			"a proposal names subject"},
-		{"text too long", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "mirror:" + routeSID,
+		{"text too long", map[string]any{"tool": "route_to_session", "subject": "mirror:" + routeSID,
 			"text": strings.Repeat("a", 2001)}, false, "proposes.text is over 2000 characters"},
-		{"approve not an option", map[string]any{"approve": "Sure", "tool": "route_to_session", "subject": "mirror:" + routeSID, "text": "x"}, false,
-			"proposes.approve must be exactly one of the options' labels"},
-		{"multi", routeProposal("mirror:"+routeSID, "x"), true, "a multi-select question cannot propose a route"},
+		{"the chief's own approve label", map[string]any{"approve": "Sure", "tool": "route_to_session", "subject": "mirror:" + routeSID, "text": "x"}, false,
+			"arguments are {question, options: [{label, description?}], multi?} or {question, proposes}"},
+		{"multi", routeProposal("mirror:"+routeSID, "x"), true, "with proposes, leave options and multi out: muster sets the card's two buttons itself"},
 	} {
-		raw, _ := json.Marshal(map[string]any{"question": "Send it?", "options": []map[string]any{{"label": approveRoute}, {"label": askDecline}},
-			"proposes": c.proposes, "multi": c.multi})
+		args := map[string]any{"question": "Send it?", "proposes": c.proposes}
+		if c.multi {
+			args["multi"] = true
+		}
+		raw, _ := json.Marshal(args)
 		out := f.srv.dispatchAgentTool(f.asOwner, f.chief, askOwnerTool, string(raw))
 		if !strings.Contains(out, c.want) {
 			t.Errorf("%s: %s\nwant a refusal carrying %q", c.name, out, c.want)

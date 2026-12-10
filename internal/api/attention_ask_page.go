@@ -348,16 +348,20 @@ func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
 	if it.hostJob != nil {
 		return hostJobCardHTML(it.hostJob)
 	}
+	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
+	// the session and the exact text, OPEN under the question — never behind
+	// its Read more.
+	proposal := askProposalHTML(it)
 	// A question that is its own headline (nothing behind Read more) is
 	// drawn as it always was: the question, large.
 	if !askHeadlined(it) || a.StepUp != nil || !askHasMore(it) {
-		return askQuestionHTML(a)
+		return askQuestionHTML(a) + proposal
 	}
 	out := askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
 	if askHasMore(it) {
 		out += ui.AskPageReadMoreHTML(askQuestionHTML(a)) + "\n"
 	}
-	return out
+	return out + proposal
 }
 
 // The ask page's own words and classes.

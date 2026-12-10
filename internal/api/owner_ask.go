@@ -46,9 +46,9 @@ const askOwnerDescription = "Ask your owner a question with choices, in your cha
 	"list of options written in your reply. Calling it ENDS YOUR TURN: write your question into `question`, put nothing " +
 	"after the call, and wait for their answer. multi: true lets them pick several (their answer then lists the labels, " +
 	"separated by \"; \"). Keep labels short; put detail in an option's description. When the question asks your " +
-	"owner whether to send ONE text to ONE of their mirrored sessions, put it in proposes ({approve, tool: " +
-	"\"route_to_session\", subject, text}): the card shows them the session and the text whole, and if they answer with " +
-	"the approve option in muster, muster sends exactly that text to that session itself, as their request, and tells you."
+	"owner whether to send ONE text to ONE of their mirrored sessions, pass proposes ({tool: \"route_to_session\", " +
+	"subject, text}) and no options: muster shows them the session and the text whole, with its own two buttons, and if " +
+	"they approve it there, muster sends exactly that text to that session itself, as their request, and tells you."
 
 // askOwnerToolDef is ask_owner's listing.
 func askOwnerToolDef() agents.ToolDef {
@@ -72,20 +72,19 @@ func askOwnerToolDef() agents.ToolDef {
 			"multi": map[string]any{"type": "boolean", "description": "true to let your owner pick more than one option."},
 			"proposes": map[string]any{
 				"type": "object",
-				"description": "The one route this question asks your owner to approve: the session, the exact text, and the " +
-					"option that approves it. muster shows the session and the text whole on the card, and makes the route " +
-					"itself when they approve. Not with multi.",
+				"description": "The one route this question asks your owner to approve: the session and the exact text. " +
+					"muster shows both whole on the card with its own two buttons, and makes the route itself when they " +
+					"approve. Not with options or multi.",
 				"properties": map[string]any{
-					"approve": map[string]any{"type": "string", "description": "Exactly one option's label: the answer that approves."},
 					"tool":    map[string]any{"type": "string", "enum": []string{routeToSessionToolName}},
 					"subject": map[string]any{"type": "string", "description": "The session, \"mirror:<claude session id>\"."},
 					"text": map[string]any{"type": "string", "maxLength": attention.MaxProposalTextRunes,
 						"description": "The exact text to send: what your owner reads and approves."},
 				},
-				"required":             []string{"approve", "tool", "subject", "text"},
+				"required":             []string{"tool", "subject", "text"},
 				"additionalProperties": false,
 			},
-		}, "question", "options")}
+		}, "question")}
 }
 
 // askOwnerNext is ask_owner's result: what the model reads once it has asked.
@@ -94,10 +93,9 @@ const askOwnerNext = "Asked: the question is on your owner's screen as a card wi
 
 // askOwnerNextProposing is ask_owner's result for a stored question that
 // proposes a route (ask_answer_authority.go).
-const askOwnerNextProposing = "Asked: the question is on your owner's screen as a card headed by muster's line, with the " +
-	"session and the text you proposed shown whole. END YOUR TURN NOW — write nothing more and call no other tool. If they " +
-	"approve it in muster, muster sends that text itself and its note of their answer says so: do not route it again. A " +
-	"tap in your chat arrives as their next message, as anything they type does."
+const askOwnerNextProposing = "Asked: your question is on your owner's screen with muster's own block showing the session " +
+	"and the text you proposed whole, and muster's two buttons. END YOUR TURN NOW — write nothing more and call no other " +
+	"tool. If they approve it, muster sends that text itself and its note of their answer says so: do not route it again."
 
 // toolAskOwner runs ask_owner for chief a (the chief-only gate is
 // dispatchAgentTool's): it checks the question, files it as the owner's STORED
@@ -124,30 +122,23 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 	if err != nil {
 		return toolErr("%s", err.Error())
 	}
-	// What the question proposes (ask_answer_authority.go): its shape is
-	// refused here, before anything is asked; muster's line naming it heads
-	// the stored question, so every surface that shows the card shows it.
-	proposes, why := proposalOf(ask.Proposes)
+	// What the question proposes (ask_answer_authority.go): refused here,
+	// before anything is asked. A proposing card's question is the chief's
+	// own, stored as written; the proposal is stored beside it, and its two
+	// buttons are muster's (proposalOptions).
+	proposes, why := s.proposalFor(ctx, ask.Proposes)
 	if why != "" {
 		return toolErr("%s", why)
 	}
 	labels := make([]string, 0, len(ask.Options))
-	approves := false
 	for _, o := range ask.Options {
 		labels = append(labels, o.Label)
-		approves = approves || (proposes != nil && o.Label == proposes.Approve)
+	}
+	if proposes != nil {
+		labels = proposalOptions(proposes)
 	}
 	question := ask.Question
-	if proposes != nil {
-		switch {
-		case ask.Multi:
-			return toolErr("%s", "a multi-select question cannot propose a route")
-		case !approves:
-			return toolErr("%s", "proposes.approve must be exactly one of the options' labels")
-		}
-		question = proposalCardQuestion(proposes, question)
-	}
-	out := map[string]any{"asked": true, "options": len(ask.Options), "next": askOwnerNext}
+	out := map[string]any{"asked": true, "options": len(labels), "next": askOwnerNext}
 	// The question remembers the session of the owner's view line it was
 	// raised in the turn of (chiefAskSubject), so the proposal that answers it
 	// withdraws it (withdrawAnsweredAsks).

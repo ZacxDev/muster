@@ -24,15 +24,20 @@ import (
 // ---------------------------------------------------------------------------
 
 // Proposal is the route an owner card proposes, and the option approving it.
+// internal/api writes every field but Text and Subject itself: the session's
+// name and both option labels are muster's, never the asker's words.
 type Proposal struct {
 	// Approve is the option label whose answer approves the route: exactly
-	// one of the card's own stored options.
+	// one of the card's own stored options, written by muster.
 	Approve string `json:"approve"`
 	// Tool is "route_to_session", the one action a card proposes.
 	Tool string `json:"tool"`
 	// Subject is the session ("mirror:<claude session id>").
 	Subject string `json:"subject"`
-	// Text is the exact text muster sends, shown whole on the card.
+	// SubjectName is the session's name as muster named it when the card was
+	// raised (the name the sessions list shows).
+	SubjectName string `json:"subject_name"`
+	// Text is the exact text muster sends, drawn whole on the card.
 	Text string `json:"text"`
 }
 
@@ -53,6 +58,7 @@ func cleanProposal(n New) (*Proposal, error) {
 	}
 	c := *p
 	c.Approve, c.Tool, c.Subject = strings.TrimSpace(c.Approve), strings.TrimSpace(c.Tool), strings.TrimSpace(c.Subject)
+	c.SubjectName = strings.TrimSpace(c.SubjectName)
 	c.Text = strings.TrimSpace(c.Text)
 	switch {
 	case !n.OwnerCard || n.Asker.AgentID <= 0 || n.Asker.System || n.Notice || n.ToChief:
@@ -64,7 +70,7 @@ func cleanProposal(n New) (*Proposal, error) {
 	case utf8.RuneCountInString(c.Text) > MaxProposalTextRunes:
 		return nil, fmt.Errorf("%w: a proposal's text is longer than %d characters", ErrInvalid, MaxProposalTextRunes)
 	}
-	for _, f := range []string{c.Approve, c.Tool, c.Subject} {
+	for _, f := range []string{c.Approve, c.Tool, c.Subject, c.SubjectName} {
 		if utf8.RuneCountInString(f) > MaxProposalFieldRunes {
 			return nil, fmt.Errorf("%w: a proposal's field is longer than %d characters", ErrInvalid, MaxProposalFieldRunes)
 		}

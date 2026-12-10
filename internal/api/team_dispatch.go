@@ -156,6 +156,11 @@ func (s *Server) teamCardStepUpWhy(ctx context.Context, a attention.Ask) string 
 	if card, err := s.teamCardHold(ctx, a); err != nil || card {
 		return TeamDispatchCardWhy()
 	}
+	// A team chief's card that proposes a route (ask_answer_authority.go
+	// proposalAnswerRefusal): a member approves it on a fresh sign-in.
+	if a.Proposes != nil {
+		return TeamRouteCardWhy()
+	}
 	if st := s.proposals(); st != nil {
 		x, err := st.ProposalByAsk(s.attentionPrincipal(ctx, a.Owner), a.ID)
 		if err == nil && x.Kind == plugins.ProposalEndSession {
@@ -169,6 +174,12 @@ func (s *Server) teamCardStepUpWhy(ctx context.Context, a attention.Ask) string 
 // for a team's dispatch card and a team's end card.
 func TeamDispatchCardWhy() string {
 	return "Approving an agent start for your team needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+// TeamRouteCardWhy is the confirm dialog's sentence for a team chief's card
+// that proposes a route.
+func TeamRouteCardWhy() string {
+	return "Sending a text to one of your team's sessions needs a sign-in from the last " + stepup.WindowText() + "."
 }
 
 func TeamEndCardWhy() string {

@@ -4,8 +4,10 @@
 --
 --   attention_asks.proposes          the ONE route a chief's ask_owner card
 --       proposes, and the option that approves it: a JSON object {approve,
---       tool, subject, text}. NULL on every other ask. Written only at insert,
---       from the chief's structured arguments; no statement updates it.
+--       tool, subject, subject_name, text} — the session and the text from the
+--       chief's structured arguments, the session's name and the approve label
+--       muster's own. NULL on every other ask. Written only at insert; no
+--       statement updates it.
 --   attention_asks.proposal_outcome  muster's ONE use of an approved proposal:
 --       NULL until used, 'routing' while muster makes the route (the claim:
 --       one conditional UPDATE from NULL), then 'routed:<route id>' or

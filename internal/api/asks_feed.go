@@ -318,6 +318,10 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	} else {
 		b.WriteString(askCardQuestionHTML(it, text))
 	}
+	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
+	// the session and the exact text, OPEN — outside the expand above, where
+	// the answer buttons below approve it.
+	b.WriteString(askProposalHTML(it))
 	b.WriteString(asksCardContextRow(inner, info))
 	b.WriteString(asksCardMediaSlot(it))
 	// THE REFERENCE CARDS (ask_refs.go): what the ask names, as it is now.

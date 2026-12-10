@@ -64,10 +64,10 @@ type OwnerAsk struct {
 	Proposes *OwnerAskProposal `json:"proposes,omitempty"`
 }
 
-// OwnerAskProposal is ask_owner's proposes: the option that approves (Approve,
-// one of the labels) and the route — the tool, the session and the exact text.
+// OwnerAskProposal is ask_owner's proposes: the route — the tool, the session
+// and the exact text. Its options are muster's (internal/api), never the
+// chief's: a proposing call names none.
 type OwnerAskProposal struct {
-	Approve string `json:"approve"`
 	Tool    string `json:"tool"`
 	Subject string `json:"subject"`
 	Text    string `json:"text"`
@@ -86,7 +86,7 @@ func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil || dec.More() {
-		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?, proposes?}")
+		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?} or {question, proposes}")
 	}
 	in.Question = strings.TrimSpace(in.Question)
 	switch {
@@ -94,6 +94,10 @@ func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
 		return OwnerAsk{}, errors.New("question is required")
 	case utf8.RuneCountInString(in.Question) > OwnerAskQuestionMax:
 		return OwnerAsk{}, errors.New("question is over " + strconv.Itoa(OwnerAskQuestionMax) + " characters: shorten it")
+	case in.Proposes != nil && (len(in.Options) > 0 || in.Multi):
+		return OwnerAsk{}, errors.New("with proposes, leave options and multi out: muster sets the card's two buttons itself")
+	case in.Proposes != nil:
+		return in, nil
 	case len(in.Options) == 0:
 		return OwnerAsk{}, errors.New("options is required: at least one {label}; your owner can always type their own answer too")
 	case len(in.Options) > OwnerAskOptionsMax:
@@ -154,7 +158,15 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 	question := Div(ID(qid), g.Attr("data-owner-ask-question", ""), Class("whitespace-pre-wrap break-words font-medium text-fg"), g.Raw(AskTextHTML(ask.Question)))
 
 	var body g.Node
-	if state == OwnerAskClosed {
+	if ask.Proposes != nil {
+		// A card that PROPOSES A ROUTE is approved on the card muster draws
+		// whole (the asks queue, the ask page: AskProposalHTML), never by a
+		// line sent from this chat.
+		body = P(g.Attr("data-owner-ask-proposes", ""), Class("break-words text-xs text-fg2"),
+			g.Text("This question proposes sending a text to one of your sessions. "),
+			g.If(askID > 0, A(Href("/attention/asks/"+strconv.FormatInt(askID, 10)), Class("font-semibold text-accent"),
+				g.Text("Open it to see the text and decide"))))
+	} else if state == OwnerAskClosed {
 		body = P(g.Attr("data-owner-ask-closed", ""), g.Attr("role", "status"), Class("break-words text-xs text-muted"),
 			g.Text("Not answered: this question "+shown+"."))
 	} else if answered {

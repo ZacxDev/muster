@@ -12,6 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -25,21 +26,26 @@ import (
 // true was refused, so the owner had to type the approval again.
 //
 // Now the card itself carries the route: ask_owner's proposes names the
-// session, the EXACT text and the option that approves it, all stored
-// (attention_asks.proposes). muster heads the card with its own line, the
-// session and the text in full. When the owner's approving answer is
-// RECORDED, muster sends that text to that session as the owner's request —
-// itself, at once, in the answer path (routeApprovedProposal). The chief's
-// owner_asked is untouched: it still passes only in a turn the owner typed.
+// session and the EXACT text, stored (attention_asks.proposes) with the
+// session's name and the card's two option labels, all three muster's own
+// ("Send this to <name>", "Don't send"). The asks queue and the ask page draw
+// the proposal as muster's own block, open, outside the markdown the chief's
+// question is drawn with (ui.AskProposalHTML, askProposalHTML). When the
+// owner's approving answer is RECORDED, muster sends that text to that session
+// as the owner's request — itself, at once, in the answer path
+// (routeApprovedProposal). The chief's owner_asked is untouched: it still
+// passes only in a turn the owner typed.
 //
 // 🔴 WHAT MAKES IT THE OWNER'S, each its own check:
 //
 //  1. WHO: the approving answer is the owner's, or on a team's chief a
-//     person's who is an operator or a manager of the team now
-//     (proposalAnswerer, the typed line's rule), checked on the request
-//     before the answer is recorded and on the stored row after.
-//  2. WHERE: the card itself, in a signed-in browser (the Attention view,
-//     the ask page, the phone app's page). NEVER the phone's notification
+//     person's who is an operator or a manager of the team now and whose
+//     sign-in is fresh (proposalAnswerer, and the typed line's rule:
+//     typerSpeaksForOwner marks a member's line only on a fresh sign-in),
+//     checked on the request before the answer is recorded and on the stored
+//     row after.
+//  2. WHERE: the card itself, in a signed-in browser: the asks queue and the
+//     ask page, which draw the proposal open. NEVER the phone's notification
 //     action, whose lock screen may cut the text (approvalSurfaceRefusal's
 //     precedent, #546) — and a proposing card's push carries no answer chips
 //     at all (proposalCardFiled). Never a mirrored session's attention_answer.
@@ -58,7 +64,21 @@ const (
 	proposalToolRefusal  = "proposes.tool is route_to_session: a question can propose one route"
 	proposalRouteRefusal = "a proposal names subject (\"mirror:<claude session id>\") and text, the exact text to send"
 	proposalTextTooLong  = "proposes.text is over 2000 characters: shorten it (the card shows it whole)"
+	proposalRoutingOff   = "session routing is off on this server, so a question cannot propose a route; ask without proposes"
+	proposalTargetDown   = "proposes.subject cannot take a routed request now: "
 )
+
+// The proposing card's two buttons: muster's words, never the chief's.
+const (
+	proposalApprovePrefix = "Send this to "
+	proposalDontSend      = "Don't send"
+	// proposalNameRunes bounds the session's name in the approve label.
+	proposalNameRunes = 80
+)
+
+// proposalRefusedRoutingOff is the outcome of a card approved while routing is
+// off (one raised while it was on): settled, routed nothing.
+const proposalRefusedRoutingOff = "refused:session routing is off on this server"
 
 // The proposal's refusals at the answer, as the owner reads them. Each is
 // returned before the answer is recorded: the card stays open.
@@ -68,16 +88,20 @@ const (
 	proposalAnswerNotOwners = "Not sent: only the chief's owner (or an operator or a manager of its team) can approve this route."
 )
 
-// proposalOf checks ask_owner's proposes and returns it as stored, or the
-// refusal. Its target and text are checked again by the route itself when
-// muster makes it.
-func proposalOf(p *ui.OwnerAskProposal) (*attention.Proposal, string) {
+// proposalFor checks ask_owner's proposes and returns it as stored — with
+// muster's name for the session and muster's approve label — or the refusal.
+// Its target and text are checked again by the route itself when muster makes
+// it.
+func (s *Server) proposalFor(ctx context.Context, p *ui.OwnerAskProposal) (*attention.Proposal, string) {
 	if p == nil {
 		return nil, ""
 	}
-	out := attention.Proposal{Approve: strings.TrimSpace(p.Approve), Tool: strings.TrimSpace(p.Tool)}
+	out := attention.Proposal{Tool: strings.TrimSpace(p.Tool)}
 	if out.Tool != routeToSessionToolName {
 		return nil, proposalToolRefusal
+	}
+	if !routesOn(s.ext) {
+		return nil, proposalRoutingOff
 	}
 	sub, err := focus.ParseSubject(strings.TrimSpace(p.Subject))
 	text, ok := cleanPrompt(p.Text)
@@ -87,21 +111,36 @@ func proposalOf(p *ui.OwnerAskProposal) (*attention.Proposal, string) {
 	if utf8.RuneCountInString(text) > attention.MaxProposalTextRunes {
 		return nil, proposalTextTooLong
 	}
-	out.Subject, out.Text = sub.String(), text
+	// The session as muster names it, read now: a target that cannot take a
+	// route now is refused before anything is asked.
+	t, refused := s.resolveRouteTarget(ctx, sub)
+	if refused != "" {
+		var why struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(refused), &why)
+		return nil, proposalTargetDown + firstNonBlank(why.Error, "it is not one of your owner's sessions")
+	}
+	out.Subject, out.Text, out.SubjectName = sub.String(), text, t.label
+	out.Approve = proposalApprovePrefix + cutRunes(firstNonBlank(t.label, out.Subject), proposalNameRunes)
 	return &out, ""
 }
 
-// proposalCardQuestion is a proposing card's stored question: muster's own
-// line naming the option, the session and the text IN FULL, then the
-// chief's question. Built from the stored proposal, never from the question.
-func proposalCardQuestion(p *attention.Proposal, question string) string {
-	lines := strings.Split(strings.ReplaceAll(p.Text, "\r\n", "\n"), "\n")
-	for i, l := range lines {
-		lines[i] = "> " + l
+// proposalOptions is a proposing card's two stored options, in order.
+func proposalOptions(p *attention.Proposal) []string {
+	return []string{p.Approve, proposalDontSend}
+}
+
+// askProposalHTML is ask it's proposal block (ui.AskProposalHTML) for the
+// asks queue's card and the ask page, "" for an ask with none: drawn from the
+// STORED proposal, never from the question.
+func askProposalHTML(it attentionItem) string {
+	if it.ask == nil || it.ask.Proposes == nil {
+		return ""
 	}
-	return "muster: answering " + strconv.Quote(p.Approve) + " sends the text below to session " + p.Subject +
-		" as your request, once, the moment you answer. Any other answer sends nothing.\n\n" +
-		strings.Join(lines, "\n") + "\n\n" + question
+	p := it.ask.Proposes
+	return ui.AskProposalHTML(ui.AskProposal{Approve: p.Approve, Decline: proposalDontSend, SubjectName: p.SubjectName,
+		Subject: p.Subject, Text: p.Text}) + "\n"
 }
 
 // proposalAnswerer reports whether person speaks for owner on a proposing
@@ -135,9 +174,17 @@ func (s *Server) proposalAnswerRefusal(ctx context.Context, id int64, answer str
 		return errReleaseRefused(proposalAnswerOnTheCard)
 	case p.Via != authz.ViaSession || !s.proposalAnswerer(ctx, a.Owner, p.UserID):
 		return errReleaseRefused(proposalAnswerNotOwners)
+	case p.UserID != a.Owner && !stepup.Fresh(ctx, s.stepUpNow()):
+		// A team member's approval needs a fresh sign-in, as a member's typed
+		// line does (typerSpeaksForOwner). The route is made on this same
+		// request (routeApprovedProposal), so the check stands for it.
+		return errStepUpRefused(proposalAnswerStale)
 	}
 	return nil
 }
+
+// proposalAnswerStale refuses a team member's approval on a stale sign-in.
+const proposalAnswerStale = "Not sent: confirm it's you, then approve this route again."
 
 // routeApprovedProposal makes the route card a proposed, once, when a — just
 // recorded — is its approving answer from the card's own surface by its
@@ -159,7 +206,13 @@ func (s *Server) routeApprovedProposal(ctx context.Context, a *attention.Ask) {
 		}
 		return
 	}
-	outcome := s.makeProposedRoute(pctx, *a)
+	// 🔴 ROUTING CAN BE OFF NOW for a card raised while it was on: the one
+	// use is claimed and settled refused, routing nothing (no routes store
+	// to call), and the delivered answer tells the chief.
+	outcome := proposalRefusedRoutingOff
+	if routesOn(s.ext) {
+		outcome = s.makeProposedRoute(pctx, *a)
+	}
 	if err := st.SettleProposal(pctx, a.ID, outcome); err != nil {
 		s.logger.Printf("attention: ask %d: record its route (%s): %v", a.ID, outcome, err)
 	}
