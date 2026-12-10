@@ -470,6 +470,7 @@ func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []
 		b, _ := io.ReadAll(io.LimitReader(pr, 64<<10))
 		var env struct {
 			Error struct {
+				Type    string `json:"type"`
 				Message string `json:"message"`
 			} `json:"error"`
 		}
@@ -477,7 +478,14 @@ func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []
 		if json.Unmarshal(b, &env) == nil && env.Error.Message != "" {
 			msg = env.Error.Message
 		}
-		return callResult{status: w.status, errMsg: msg}
+		status := w.status
+		// 🔴 The proxy answers a refused KEY as a 400 (authentication_error),
+		// not the provider's 401: read it back as the 401 it was, so the key
+		// is rotated and the refusal is never read as the daily cap.
+		if env.Error.Type == "authentication_error" {
+			status = http.StatusUnauthorized
+		}
+		return callResult{status: status, errMsg: msg}
 	}
 	return callResult{status: http.StatusOK, blocks: parseStream(pr, emit)}
 }

@@ -69,6 +69,7 @@ type fakeOpenRouter struct {
 	msgBody  []map[string]any
 	script   []string // each a whole SSE body; the last repeats
 	cost     float64
+	revoked  map[string]bool // keys the provider now refuses
 }
 
 func newFakeOpenRouter(t *testing.T) *fakeOpenRouter {
@@ -94,7 +95,7 @@ func newFakeOpenRouter(t *testing.T) *fakeOpenRouter {
 		case r.Method == "POST" && r.URL.Path == "/v1/messages":
 			f.msgAuth = append(f.msgAuth, r.Header.Get("Authorization"))
 			f.msgBody = append(f.msgBody, body)
-			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer sk-or-v1-minted-") {
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer sk-or-v1-minted-") || f.revoked[r.Header.Get("Authorization")] {
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = io.WriteString(w, `{"error":{"type":"authentication_error","message":"bad key"}}`)
 				return
@@ -663,5 +664,34 @@ func TestAnImageIsReadOnTheMintedKeyUnderTheCap(t *testing.T) {
 	defer f.or.mu.Unlock()
 	if len(f.or.msgAuth) != 1 {
 		t.Fatalf("the provider saw %d calls; the refused image must send nothing", len(f.or.msgAuth))
+	}
+}
+
+// TestARefusedKeyIsRotated: when the provider refuses the minted key (it was
+// revoked at OpenRouter), the turn says so — never as the daily cap — and
+// muster mints another with the management key; the next turn runs on it.
+func TestARefusedKeyIsRotated(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("answered", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"one"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("CONTROL: the first turn: %s", kinds(evs))
+	}
+	f.or.mu.Lock()
+	f.or.revoked = map[string]bool{"Bearer " + fmt.Sprintf(pcMintedFmt, 1): true}
+	f.or.mu.Unlock()
+	evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"two"}`)
+	if e := evs[len(evs)-2]; e.Kind != "error" || e.Data["code"] != previewchat.CodeKey {
+		t.Fatalf("a refused key: %s %v; want a key error", kinds(evs), e.Data)
+	}
+	if evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"three"}`); kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("after the rotation: %s", kinds(evs))
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	last := f.or.msgAuth[len(f.or.msgAuth)-1]
+	if len(f.or.mints) != 2 || last != "Bearer "+fmt.Sprintf(pcMintedFmt, 2) {
+		t.Fatalf("%d mints, the last call on %q; want a second mint and the turn on it", len(f.or.mints), last)
 	}
 }
