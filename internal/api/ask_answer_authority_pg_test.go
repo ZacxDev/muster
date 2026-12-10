@@ -398,7 +398,7 @@ func TestAskOwnerRefusesAProposalItCannotCarry(t *testing.T) {
 	}{
 		{"agent_dispatch", map[string]any{"approve": approveRoute, "tool": "agent_dispatch", "subject": "mirror:" + routeSID, "text": "x"}, false,
 			"proposes.tool is route_to_session: a question can propose one route"},
-		{"not a session", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "agent:somebody", "text": "x"}, false,
+		{"not a session", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "agent:" + strconv.FormatInt(f.worker.ID, 10), "text": "x"}, false,
 			"a proposal names subject"},
 		{"no text", map[string]any{"approve": approveRoute, "tool": "route_to_session", "subject": "mirror:" + routeSID, "text": " "}, false,
 			"a proposal names subject"},
