@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/credentials"
+	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/provision"
 	k8sdriver "github.com/ZacxDev/muster/internal/provision/k8s"
 )
@@ -791,6 +792,39 @@ func wireGitHubGrantVeto(cfg config, prov *agentprovision.Adapter, conns connect
 	}
 	prov.UseGitHubGrants(connectors.GitHubGrantLookup(conns))
 	return nil
+}
+
+// pullHeadReader is the GitHub App's pull-request head read
+// (githubapp.App.PullRequestHead).
+type pullHeadReader interface {
+	PullRequestHead(ctx context.Context, repo string, n int) (github.PullHead, error)
+}
+
+// jobPullHeads is the GitHub API read a job's worktree asks when its pull
+// request's pull ref lags the pull request (agentprovision, "THE LAGGING PULL
+// REF"): with app (the GitHub App, nil when none is configured), its
+// repository-scoped pull-request read token — which reaches a private
+// repository the App is installed on, the deploy-key pools' case; when there
+// is no App, or it cannot answer (no installation for the owner), an
+// UNAUTHENTICATED read of anonBase (github.APIBaseURL), which GitHub answers for
+// a public repository only — the anonymous fetch's case. Neither failing means
+// the job is refused as it always was.
+func jobPullHeads(app pullHeadReader, anonBase func() string) agentprovision.PullHeadReader {
+	return func(ctx context.Context, repo string, pr int) (github.PullHead, error) {
+		var appErr error
+		if app != nil {
+			h, err := app.PullRequestHead(ctx, repo, pr)
+			if err == nil {
+				return h, nil
+			}
+			appErr = err
+		}
+		h, err := github.PullRequestHeadAt(ctx, anonBase(), "", repo, pr)
+		if err != nil && appErr != nil {
+			return github.PullHead{}, fmt.Errorf("the GitHub App: %v; unauthenticated: %w", appErr, err)
+		}
+		return h, err
+	}
 }
 
 // claudeCodeSpecConfig is the claude-code kind's deployment half, or nil when the

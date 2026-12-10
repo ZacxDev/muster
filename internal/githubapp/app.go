@@ -903,6 +903,28 @@ func (a *App) PullRequestState(ctx context.Context, repo string, n int64) (PRSta
 	return st, nil
 }
 
+// PullRequestHead reads pull request n of repo's head — its commit, branch and
+// the repository that branch is on — with the same repository-limited read
+// token as PullRequestState. A job's worktree asks it only when the pull
+// request's refs/pull/<n>/head does not reach the job's commit
+// (internal/agentprovision, "THE LAGGING PULL REF"). Every failure is an error.
+func (a *App) PullRequestHead(ctx context.Context, repo string, n int) (github.PullHead, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || n <= 0 {
+		return github.PullHead{}, fmt.Errorf("%q #%d is not owner/name and a pull request number", repo, n)
+	}
+	tok, err := a.prReadToken(ctx, owner, name)
+	if err != nil {
+		return github.PullHead{}, err
+	}
+	var r github.PullHeadResponse
+	if err := a.do(ctx, http.MethodGet, a.cfg.BaseURL+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/pulls/"+
+		strconv.Itoa(n), "token "+tok, nil, &r, "reading "+repo+" pull request #"+strconv.Itoa(n)+"'s head", owner); err != nil {
+		return github.PullHead{}, err
+	}
+	return r.PullHead(), nil
+}
+
 // validCommitSHA reports whether s is a full hex commit id (40 for SHA-1, 64
 // for SHA-256): the only head PRState passes on.
 func validCommitSHA(s string) bool {

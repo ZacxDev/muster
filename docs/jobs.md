@@ -963,6 +963,18 @@ kept — the job keeps its status and `error` says
      own configuration would still rewrite that URL or add a header or
      credential, or if the `sha` is neither the fetched head nor an ancestor
      of it. `repo` is the agent's repository when the request names none;
+   - GitHub's `refs/pull/<pr>/head` can lag the pull request's real head for
+     an hour or more after a push. When the fetched head does not reach the
+     `sha`, muster asks GitHub's API for the pull request's head (with the
+     GitHub App's repository-scoped pull-request read when one is configured,
+     else unauthenticated, which answers for a public repository only). For a
+     pull request from a branch of the SAME repository it fetches that branch
+     (`refs/heads/<branch>`, into `refs/muster-jobs/<job_id>-branch`; on a
+     deploy-key pool the key holder fetches it into its mirror first) and
+     accepts the `sha` only when the branch's tip IS the API's head and the
+     `sha` is that tip or an ancestor of it. The `sha` is never fetched by
+     itself: GitHub serves any commit of a fork network by id. A pull request
+     from a fork, or an API that cannot answer, is refused as before;
    - with `base_sha`, that commit is fetched the same way, into
      `refs/muster-jobs/<job_id>-base`;
    - with `config_ref`, the commit is checked to be on the default branch
@@ -984,7 +996,7 @@ kept — the job keeps its status and `error` says
 5. With `result_path`, the file is read back through the provisioner's exec.
 6. A `sha` job's worktree is removed (`git worktree remove --force`, the
    directory if git left it, `git worktree prune`), and its fetched
-   pull-request, default-branch and base refs deleted, and earlier jobs' CLI
+   pull-request, config, base and branch refs deleted, and earlier jobs' CLI
    transcripts older than 72 hours are pruned (see [a worker's
    checkout](#a-workers-checkout-shallow-clones-and-left-behind-worktrees)).
    For a job without a `sha`, the result file is deleted as above.

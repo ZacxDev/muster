@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/github"
 )
 
 // PULL-REQUEST STATE (PullRequestState), against the fake GitHub, whose every
@@ -161,5 +163,31 @@ func TestPullRequestStateDoesNotWaitForABusyMintLock(t *testing.T) {
 	// Control: with the lock free, the same read succeeds.
 	if got, err := app.PullRequestState(context.Background(), "example-org/widget", 41); err != nil || got.State != "closed" {
 		t.Fatalf("control: %+v, %v", got, err)
+	}
+}
+
+// PullRequestHead reads the head's commit, branch and repository, and the
+// base repository, with the same repository-scoped pull-request read token as
+// PullRequestState (the fake answers a pull request only to such a token).
+func TestPullRequestHeadReadsTheHeadsBranchAndRepositories(t *testing.T) {
+	app, f, _ := newTestApp(t)
+	f.setPull("example-org/widget", 14, pull{body: `{"number":14,"state":"open",` +
+		`"head":{"sha":"1111111111111111111111111111111111111111","ref":"fix/thing","repo":{"full_name":"someone/widget"}},` +
+		`"base":{"repo":{"full_name":"example-org/widget"}}}`})
+	f.setPull("example-org/widget", 15, pull{body: `{"number":15,"state":"open",` +
+		`"head":{"sha":"2222222222222222222222222222222222222222","ref":"gone","repo":null},` +
+		`"base":{"repo":{"full_name":"example-org/widget"}}}`})
+	got, err := app.PullRequestHead(context.Background(), "example-org/widget", 14)
+	want := github.PullHead{SHA: "1111111111111111111111111111111111111111", Ref: "fix/thing", Repo: "someone/widget", BaseRepo: "example-org/widget"}
+	if err != nil || got != want {
+		t.Fatalf("#14: %+v, %v; want %+v", got, err, want)
+	}
+	got, err = app.PullRequestHead(context.Background(), "example-org/widget", 15)
+	want = github.PullHead{SHA: "2222222222222222222222222222222222222222", Ref: "gone", BaseRepo: "example-org/widget"}
+	if err != nil || got != want {
+		t.Fatalf("#15 (deleted fork): %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := app.PullRequestHead(context.Background(), "example-org/widget", 99); err == nil {
+		t.Fatal("a missing pull request read without error")
 	}
 }

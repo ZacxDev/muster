@@ -189,7 +189,7 @@ func TestAShallowCheckoutsUnshallowFromAMirrorCarriesItsUploadPack(t *testing.T)
 	log := worktreetest.GitShim(t, os.Getenv("PATH"))
 	root := d.root
 	args := append([]string{"-c", jobOverlayScript, "muster-job-worktree", r.Checkout, filepath.Join(root, ".muster-jobs", "41"),
-		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60"}, JobOverlayRootFiles...)
+		r.Commit, r.Origin, "7", r.Stray, up, "1", r.Default, "60", "", ""}, JobOverlayRootFiles...)
 	out, _ := execSh(args)
 	if !strings.Contains(out, ConfigRefNotOnDefaultBranchMessage) {
 		t.Fatalf("instrument: the script did not reach the default branch's fetch and its refusal: %s", out)

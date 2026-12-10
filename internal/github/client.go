@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -109,12 +110,63 @@ func ListPullRequestsAt(ctx context.Context, base, token, repo, state string) ([
 	return out, nil
 }
 
+// PullHead is a pull request's head as GitHub's API reports it: SHA its
+// commit, Ref its branch's name (without refs/heads/), Repo the owner/name of
+// the repository that branch is on ("" when GitHub names none: a deleted
+// fork), BaseRepo the pull request's own repository's owner/name. Repo ==
+// BaseRepo (case-insensitively) is a pull request from a branch of the same
+// repository; anything else is from a fork.
+type PullHead struct {
+	SHA, Ref, Repo, BaseRepo string
+}
+
+// PullHeadResponse is the part of GitHub's pull-request JSON (GET
+// /repos/{owner}/{name}/pulls/{n}) PullHead is read from. Exported so a client
+// with its own transport (internal/githubapp) decodes the same shape.
+type PullHeadResponse struct {
+	Head struct {
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
+}
+
+// PullHead flattens the response.
+func (r PullHeadResponse) PullHead() PullHead {
+	h := PullHead{SHA: r.Head.SHA, Ref: r.Head.Ref, BaseRepo: r.Base.Repo.FullName}
+	if r.Head.Repo != nil {
+		h.Repo = r.Head.Repo.FullName
+	}
+	return h
+}
+
+// PullRequestHeadAt reads pull request n of repo (owner/name) from the API at
+// base. token "" makes the request with NO Authorization header: GitHub
+// answers it for a public repository only (and rate-limits it per address).
+func PullRequestHeadAt(ctx context.Context, base, token, repo string, n int) (PullHead, error) {
+	var r PullHeadResponse
+	if err := apiGet(ctx, token, base+"/repos/"+repo+"/pulls/"+strconv.Itoa(n), &r); err != nil {
+		return PullHead{}, err
+	}
+	return r.PullHead(), nil
+}
+
+// apiGet GETs urlStr into out, with token as a bearer token ("" = none).
 func apiGet(ctx context.Context, token, urlStr string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, urlStr, nil)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 

@@ -79,7 +79,8 @@ func TestAJobsBaseIsFetchedWithThePoolsDeployKey(t *testing.T) {
 	d.mu.Lock()
 	holder := d.cmds[0]
 	d.mu.Unlock()
-	if d.containers[0] != "deploy-key" || holder[len(holder)-1] != r.Stray {
+	// $5 is the base ($6, the pull request's branch, is "" on the first exec).
+	if d.containers[0] != "deploy-key" || len(holder) != 10 || holder[8] != r.Stray || holder[9] != "" {
 		t.Fatalf("first exec in %q with %q, want the deploy-key holder handed the base", d.containers[0], holder[3:])
 	}
 	got := worktreetest.SSHLog(t, log)
