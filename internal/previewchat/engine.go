@@ -93,7 +93,6 @@ type Engine struct {
 	Keys     KeySource
 	Store    Store
 	Budget   Budget
-	Model    string
 	DailyUSD float64
 	Now      func() time.Time
 	Logger   *log.Logger
@@ -211,7 +210,8 @@ func (in TurnIn) Validate() string {
 // Turn runs one request of chat (ctx acts as its owner) and reports what
 // happens through emit. It answers an error only when it could not even say
 // so through emit.
-func (e *Engine) Turn(ctx context.Context, chat Chat, in TurnIn, emit func(Event)) {
+// Turn runs on model (the caller checked it is allowed).
+func (e *Engine) Turn(ctx context.Context, chat Chat, model string, in TurnIn, emit func(Event)) {
 	fail := func(code, msg string) { emit(Event{Kind: "error", Code: code, Message: msg}) }
 	if why := in.Validate(); why != "" {
 		fail(CodeBadRequest, why)
@@ -272,14 +272,14 @@ func (e *Engine) Turn(ctx context.Context, chat Chat, in TurnIn, emit func(Event
 		emit(Event{Kind: "user", Text: in.Message})
 	}
 
-	body := e.request(history, in)
+	body := e.request(history, in, model)
 	key, err := e.Keys.Key(ctx)
 	if err != nil {
 		e.logf("preview chat %s: the key: %v", chat.Handle, err)
 		fail(CodeKey, "the chat's OpenRouter key is not available just now; try again later")
 		return
 	}
-	res := e.call(ctx, chat, key, body, emit)
+	res := e.call(ctx, chat, key, model, body, emit)
 	if res.status == http.StatusUnauthorized || res.status == http.StatusForbidden {
 		// The provider refused the minted key: mint another, once.
 		if _, err := e.Keys.Rotate(ctx, key); err != nil {
@@ -392,7 +392,7 @@ func SystemPrompt(c Context) string {
 }
 
 // request is the Anthropic Messages body for history.
-func (e *Engine) request(history []Message, in TurnIn) []byte {
+func (e *Engine) request(history []Message, in TurnIn, model string) []byte {
 	h := history
 	if len(h) > MaxHistory {
 		h = h[len(h)-MaxHistory:]
@@ -410,7 +410,7 @@ func (e *Engine) request(history []Message, in TurnIn) []byte {
 		msgs = append(msgs, msg{Role: m.Role, Content: m.Content})
 	}
 	body := map[string]any{
-		"model":      e.Model,
+		"model":      model,
 		"max_tokens": MaxOutputTokens,
 		"stream":     true,
 		"system":     SystemPrompt(in.Context),
@@ -448,7 +448,7 @@ type callResult struct {
 }
 
 // call sends body through the proxy on key and parses its stream.
-func (e *Engine) call(ctx context.Context, chat Chat, key string, body []byte, emit func(Event)) callResult {
+func (e *Engine) call(ctx context.Context, chat Chat, key, model string, body []byte, emit func(Event)) callResult {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://muster.invalid/llm/v1/messages", bytes.NewReader(body))
 	if err != nil {
 		return callResult{status: http.StatusInternalServerError, errMsg: "the request could not be built"}
@@ -460,7 +460,7 @@ func (e *Engine) call(ctx context.Context, chat Chat, key string, body []byte, e
 	go func() {
 		defer func() { _ = pw.Close(); w.headerOnce() }()
 		e.Proxy.ServeMessages(w, req, llmproxy.Caller{Officer: CallerLabel, InstanceLabel: "chat", AgentName: "preview " + chat.Preview,
-			Model: e.Model, Key: key, Title: "muster preview chat",
+			Model: model, Key: key, Title: "muster preview chat",
 			KeyRemedy: "the preview chats' OpenRouter key was refused; muster mints another",
 			Ledger:    &Ledger{Budget: e.Budget, Preview: chat.Preview, DailyUSD: e.DailyUSD}})
 	}()

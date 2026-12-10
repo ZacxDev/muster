@@ -145,8 +145,12 @@ func (s *PGStore) OpenChat(ctx context.Context, preview, viewer, handle string) 
 		return c, err
 	}
 	var closed *time.Time
-	err = s.pool.QueryRow(ctx, `SELECT id, handle, closed_at FROM preview_chats
-		WHERE owner_id = $1 AND handle = $2 AND preview_id = $3 AND viewer = $4`, o, handle, preview, viewer).Scan(&c.ID, &c.Handle, &closed)
+	var model *string
+	err = s.pool.QueryRow(ctx, `SELECT id, handle, model, closed_at FROM preview_chats
+		WHERE owner_id = $1 AND handle = $2 AND preview_id = $3 AND viewer = $4`, o, handle, preview, viewer).Scan(&c.ID, &c.Handle, &model, &closed)
+	if model != nil {
+		c.Model = *model
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Chat{}, ErrNotFound
@@ -157,6 +161,17 @@ func (s *PGStore) OpenChat(ctx context.Context, preview, viewer, handle string) 
 		return c, ErrClosed
 	}
 	return c, nil
+}
+
+// SetModel stores the model chat's viewer picked (the caller checked it is
+// on the allowlist).
+func (s *PGStore) SetModel(ctx context.Context, chatID int64, model string) error {
+	o, err := owner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE preview_chats SET model = $3 WHERE owner_id = $1 AND id = $2`, o, chatID, model)
+	return err
 }
 
 // Messages is chat's messages, oldest first.

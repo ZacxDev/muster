@@ -410,6 +410,11 @@
     MusterChat.prototype._state = function (state, message) {
       if (state !== 'ready') { this._note(message || ''); }
       if (state === 'not_set_up' && this._mu.frame) { this._mu.frame.remove(); this._mu.frame = null; }
+      if (state !== 'ready') {
+        // An image read waiting for a chat that will not open is refused.
+        var w = this._mu.imageWaits || []; this._mu.imageWaits = [];
+        w.forEach(function (f) { f(message || state); });
+      }
       this.dispatchEvent(new CustomEvent('muster-chat-state', { bubbles: true, detail: { state: state, message: message || '' } }));
     };
     // _token asks the preview's own origin (the gateway) for a chat token.
@@ -456,6 +461,8 @@
             this._note('');
             var q = st.queued; st.queued = [];
             q.forEach(function (text) { self._post({ type: 'muster-chat:ask', text: text }); });
+            var iw = st.imageWaits || []; st.imageWaits = [];
+            iw.forEach(function (f) { f(null); });
           }
           this._state(String(m.state), String(m.message || ''));
           break;
@@ -463,6 +470,13 @@
           this._token().then(function (j) {
             if (j && j.token) { st.token = j.token; self._post({ type: 'muster-chat:token', token: j.token }); }
           });
+          break;
+        case 'muster-chat:read-image-result':
+          var pending = (st.images || {})[m.id];
+          if (pending) {
+            delete st.images[m.id];
+            if (m.ok && m.fields) { pending.resolve(m.fields); } else { pending.reject(new Error(String(m.error || 'the image was not read'))); }
+          }
           break;
         case 'muster-chat:tool-call':
           var tool = st.tools[m.name], id = String(m.id);
@@ -502,6 +516,32 @@
       var st = chatState(this);
       if (!st.ready) { st.queued.push(String(text)); return; }
       this._post({ type: 'muster-chat:ask', text: String(text) });
+    };
+    // readImage(blob): muster reads an image (a receipt, an invoice) with its
+    // vision model, once, on this chat's token, key and daily cap, and
+    // resolves to {vendor, date, total, currency, model} ("" for a field it
+    // could not read). The image is not kept. Waits for the chat to open;
+    // rejects when it cannot (not set up, closed).
+    MusterChat.prototype.readImage = function (blob) {
+      var self = this, st = chatState(this);
+      return new Promise(function (resolve, reject) {
+        if (!blob || !/^image\/(png|jpeg|webp|gif)$/.test(blob.type || '')) { reject(new TypeError('readImage takes a PNG, JPEG, WebP or GIF image')); return; }
+        var send = function () {
+          var r = new FileReader();
+          r.onerror = function () { reject(new Error('the image could not be read in this page')); };
+          r.onload = function () {
+            var data = String(r.result || '').replace(/^data:[^,]*,/, '');
+            var id = 'img' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+            st.images = st.images || {};
+            st.images[id] = { resolve: resolve, reject: reject };
+            self._post({ type: 'muster-chat:read-image', id: id, media_type: blob.type, data: data });
+          };
+          r.readAsDataURL(blob);
+        };
+        if (st.ready) { send(); return; }
+        st.imageWaits = st.imageWaits || [];
+        st.imageWaits.push(function (why) { if (why) { reject(new Error(String(why))); } else { send(); } });
+      });
     };
     window.customElements.define('muster-chat', MusterChat);
   }

@@ -15,10 +15,10 @@ func TestPreviewChatConfiguration(t *testing.T) {
 	if err := c.applyPreviewChat(env(nil)); err != nil || c.PreviewChat.On {
 		t.Fatalf("unset: %v, on=%v; want off", err, c.PreviewChat.On)
 	}
-	for _, name := range []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModel} {
+	for _, name := range []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModels, envPreviewChatVisionModel} {
 		var c config
 		v := "2"
-		if name == envPreviewChatModel {
+		if name == envPreviewChatModels || name == envPreviewChatVisionModel {
 			v = "example/model"
 		}
 		if err := c.applyPreviewChat(env(map[string]string{name: v})); err == nil || !strings.Contains(err.Error(), "nothing reads it") {
@@ -29,13 +29,26 @@ func TestPreviewChatConfiguration(t *testing.T) {
 	if err := c.applyPreviewChat(env(map[string]string{envPreviewChatProvisioningKeyFile: "/run/x/key"})); err != nil {
 		t.Fatal(err)
 	}
-	if pc := c.PreviewChat; !pc.On || pc.KeyFile != "/run/x/key" || pc.LimitUSD != 5 || pc.DailyUSD != 1 || pc.Model != DefaultPreviewChatModel {
+	if pc := c.PreviewChat; !pc.On || pc.KeyFile != "/run/x/key" || pc.LimitUSD != 5 || pc.DailyUSD != 1 ||
+		strings.Join(pc.Models, ",") != "deepseek/deepseek-v4.1-flash,google/gemini-2.5-flash-lite,openai/gpt-5-nano" ||
+		pc.VisionModel != "google/gemini-2.5-flash-lite" {
 		t.Fatalf("defaults: %+v", pc)
 	}
 	c = config{}
-	if err := c.applyPreviewChat(env(map[string]string{envPreviewChatProvisioningKeyFile: "/k", envPreviewChatModel: "openrouter/example/model",
+	if err := c.applyPreviewChat(env(map[string]string{envPreviewChatProvisioningKeyFile: "/k", envPreviewChatModels: "openrouter/example/model",
 		envPreviewChatDailyUSD: "0"})); err == nil {
 		t.Fatal("a $0 daily cap was accepted")
+	}
+	c = config{}
+	if err := c.applyPreviewChat(env(map[string]string{envPreviewChatProvisioningKeyFile: "/k",
+		envPreviewChatModels: "openrouter/vendor-a/one, vendor-b/two"})); err != nil || strings.Join(c.PreviewChat.Models, ",") != "vendor-a/one,vendor-b/two" {
+		t.Fatalf("a list: %v %q", err, c.PreviewChat.Models)
+	}
+	for _, bad := range []string{"vendor-a/one,vendor-a/one", "not a model", "a/1,a/2,a/3,a/4,a/5,a/6,a/7,a/8,a/9"} {
+		c = config{}
+		if err := c.applyPreviewChat(env(map[string]string{envPreviewChatProvisioningKeyFile: "/k", envPreviewChatModels: bad})); err == nil {
+			t.Errorf("models %q accepted", bad)
+		}
 	}
 }
 

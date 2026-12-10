@@ -72,7 +72,9 @@ type Chat struct {
 	Handle  string
 	Preview string
 	Viewer  string
-	Closed  bool
+	// Model is the model its viewer picked ("" for the allowlist's first).
+	Model  string
+	Closed bool
 }
 
 // Message is one stored message: role user or assistant, content the

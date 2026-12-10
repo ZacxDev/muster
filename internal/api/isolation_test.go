@@ -1029,12 +1029,14 @@ var isolationClasses = map[string]routeClass{
 	"GET /w/{token}":                    classPublic,
 	// A preview chat token is a bearer capability no walker holds; its
 	// isolation is controlled in preview_chat_pg_test.go.
-	"POST /embed/preview-chat/api/open": classPublic,
-	"POST /embed/preview-chat/api/turn": classPublic,
-	"GET /w/{token}/watch":              classPublic,
-	"GET /w/{token}/ws":                 classPublic,
-	"GET /w/{token}/terminal/ws":        classPublic,
-	"GET /w/{token}/subagent":           classPublic,
+	"POST /embed/preview-chat/api/open":       classPublic,
+	"POST /embed/preview-chat/api/turn":       classPublic,
+	"POST /embed/preview-chat/api/model":      classPublic,
+	"POST /embed/preview-chat/api/read-image": classPublic,
+	"GET /w/{token}/watch":                    classPublic,
+	"GET /w/{token}/ws":                       classPublic,
+	"GET /w/{token}/terminal/ws":              classPublic,
+	"GET /w/{token}/subagent":                 classPublic,
 	// Full-access links and guest accounts (session_guest.go).
 	"GET /shared":                         classList,
 	"GET /shared/{id}":                    classParam,
@@ -2563,14 +2565,16 @@ var sideEffectControlled = map[string]string{
 	"POST /s/{token}/upload":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/assets/{asset}": "a share link: its token is the credential no walker holds; controlled in page_assets_pg_test.go (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse)",
 	// 🔴 A BEARER CAPABILITY, AS GET /s/{token}: a session's share link.
-	"GET /w/{token}":                    "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"POST /embed/preview-chat/api/open": "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go",
-	"POST /embed/preview-chat/api/turn": "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go",
-	"GET /w/{token}/ws":                 "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/terminal/ws":        "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/subagent":           "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
-	"GET /w/{token}/watch":              "a session share link: its token is the credential no walker holds; controlled in session_share_repoint_pg_test.go",
-	"POST /w/{token}/preview-handoff":   "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
+	"GET /w/{token}":                          "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"POST /embed/preview-chat/api/open":       "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go",
+	"POST /embed/preview-chat/api/turn":       "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go",
+	"POST /embed/preview-chat/api/model":      "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go (TestAModelOffTheAllowlistIsRefused)",
+	"POST /embed/preview-chat/api/read-image": "a preview chat token: the credential no walker holds; controlled in preview_chat_pg_test.go (TestAnImageIsReadOnTheMintedKeyUnderTheCap)",
+	"GET /w/{token}/ws":                       "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/terminal/ws":              "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/subagent":                 "a session share link: its token is the credential no walker holds; controlled in session_share_pg_test.go",
+	"GET /w/{token}/watch":                    "a session share link: its token is the credential no walker holds; controlled in session_share_repoint_pg_test.go",
+	"POST /w/{token}/preview-handoff":         "a session share link: its token is the credential no walker holds; controlled in session_preview_pg_test.go",
 	// 🔴 A DOOR NO WALKER HOLDS, AS GET /f/{id}: the job API is the SERVICE tier
 	// only (requireServiceToken), which acts as user 1, so no credential of a
 	// member — A's included — opens it, and A's answer is the ghost's 401. Its

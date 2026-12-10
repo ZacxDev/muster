@@ -35,6 +35,8 @@ func (principalPreviewChats) TokenByValue(_ context.Context, tok string, _ time.
 
 func (principalPreviewChats) ClosePreview(context.Context, string) (int, error) { return 0, nil }
 
+func (principalPreviewChats) SetModel(context.Context, int64, string) error { return nil }
+
 func (principalPreviewChats) OpenChat(context.Context, string, string, string) (previewchat.Chat, error) {
 	return previewchat.Chat{}, previewchat.ErrNotFound
 }

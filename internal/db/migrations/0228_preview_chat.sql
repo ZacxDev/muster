@@ -11,7 +11,9 @@
 --   preview_chat_closed   one row per preview the gateway said closed: no
 --       token is minted for it again, and its chats answer "closed".
 --   preview_chats         one conversation: its public handle (26 base32, the
---       frame holds it), the preview, the viewer key, created_at, closed_at.
+--       frame holds it), the preview, the viewer key, the model its viewer
+--       picked from MUSTER_PREVIEW_CHAT_MODELS (NULL: the list's first),
+--       created_at, closed_at.
 --   preview_chat_messages one turn's message, in the provider's (Anthropic
 --       Messages) content-block shape: role user or assistant, content a JSON
 --       array of blocks (text, tool_use, tool_result).
@@ -91,6 +93,7 @@ CREATE TABLE IF NOT EXISTS public.preview_chats (
     handle      TEXT        NOT NULL UNIQUE CHECK (handle ~ '^[a-z2-7]{26}$'),
     preview_id  TEXT        NOT NULL CHECK (preview_id ~ '^[a-z2-7]{26}$'),
     viewer      TEXT        NOT NULL CHECK (viewer ~ '^(owner|share:[1-9][0-9]{0,18})$'),
+    model       TEXT        CHECK (model IS NULL OR char_length(model) BETWEEN 3 AND 200),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at   TIMESTAMPTZ,
     CONSTRAINT preview_chats_id_owner UNIQUE (id, owner_id)

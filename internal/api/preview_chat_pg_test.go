@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,6 +43,17 @@ const (
 	pcPreviewY  = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
 	pcMintedFmt = "sk-or-v1-minted-preview-chat-key-%d"
 )
+
+// pcCatalog is OpenRouter's catalogue as these tests see it: the allowlist's
+// first two and the vision model, NOT example/gone (listed on the allowlist,
+// gone from the catalogue) nor example/unlisted (in the catalogue, off the list).
+type pcCatalog struct{}
+
+func (pcCatalog) Models(context.Context) ([]CatalogModel, error) {
+	return []CatalogModel{{ID: "example/model", Name: "Example Model", Pricing: CatalogPricing{Prompt: "0.0000001", Completion: "0.0000004"}},
+		{ID: "example/other", Name: "Example Other"}, {ID: "example/vision", Name: "Example Vision"},
+		{ID: "example/unlisted", Name: "Example Unlisted"}}, nil
+}
 
 func pcOriginOf(preview string) string { return "https://p-" + preview + ".preview.example.net" }
 
@@ -194,7 +206,7 @@ func newPCFixture(t *testing.T, setUp bool, dailyUSD float64) *pcFixture {
 		t.Fatal(err)
 	}
 	f.srv = New(nil, AuthConfig{HookToken: tokTestHook, UIPassword: "preview-chat-operator-pw"}, log.New(f.logs, "", 0))
-	f.srv.UseExtensions(Extensions{Users: users.NewPG(pool), Plugins: ps, PluginOrigins: pats})
+	f.srv.UseExtensions(Extensions{Users: users.NewPG(pool), Plugins: ps, PluginOrigins: pats, ModelCatalog: pcCatalog{}})
 	f.srv.now = func() time.Time { return f.now }
 	f.or = newFakeOpenRouter(t)
 	if setUp {
@@ -208,7 +220,8 @@ func newPCFixture(t *testing.T, setUp bool, dailyUSD float64) *pcFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.srv.EnablePreviewChat(PreviewChat{Store: store, Budget: chiefusage.NewPG(pool), Keys: keys, Model: "example/model", DailyUSD: dailyUSD,
+		if err := f.srv.EnablePreviewChat(PreviewChat{Store: store, Budget: chiefusage.NewPG(pool), Keys: keys,
+			Models: []string{"example/model", "example/other", "example/gone"}, VisionModel: "example/vision", DailyUSD: dailyUSD,
 			Upstream: f.or.srv.URL}); err != nil {
 			t.Fatal(err)
 		}
@@ -284,10 +297,14 @@ func (f *pcFixture) turn(ct, origin, chat, body string) ([]pcEvent, *httptest.Re
 	return evs, rec
 }
 
+// kinds is a turn's event kinds but the closing spend line, which every
+// turn ends with (TestTheSpendShownIsTheLedgers reads it).
 func kinds(evs []pcEvent) string {
 	var k []string
 	for _, e := range evs {
-		k = append(k, e.Kind)
+		if e.Kind != "spend" {
+			k = append(k, e.Kind)
+		}
 	}
 	return strings.Join(k, ",")
 }
@@ -467,13 +484,13 @@ func TestADeclaredToolRoundTripsThroughThePage(t *testing.T) {
 	if rec.Code != http.StatusOK || kinds(evs) != "user,message,tool_calls" {
 		t.Fatalf("first turn: %d %s %s", rec.Code, kinds(evs), rec.Body.String())
 	}
-	calls := evs[len(evs)-1].Data["calls"].([]any)
+	calls := evs[len(evs)-2].Data["calls"].([]any) // the last is the spend line
 	call := calls[0].(map[string]any)
 	if call["id"] != "toolu_1" || call["name"] != "search_documents" || call["input"].(map[string]any)["query"] != "total" {
 		t.Fatalf("the tool call: %v", call)
 	}
 	evs, rec = f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"tool_results":[{"id":"toolu_1","ok":true,"content":"invoice-example.pdf p.1: TOTAL 412.50 USD"}],`+tools+`}`)
-	if rec.Code != http.StatusOK || kinds(evs) != "delta,message,done" || !strings.Contains(fmt.Sprint(evs[len(evs)-2].Data["bubble"]), "[invoice-example.pdf, p. 1]") {
+	if rec.Code != http.StatusOK || kinds(evs) != "delta,message,done" || !strings.Contains(fmt.Sprint(evs[len(evs)-3].Data["bubble"]), "[invoice-example.pdf, p. 1]") {
 		t.Fatalf("second turn: %d %s %v", rec.Code, kinds(evs), evs)
 	}
 	f.or.mu.Lock()
@@ -508,7 +525,7 @@ func TestThePerPreviewDailyCapRefusesOnceReached(t *testing.T) {
 		t.Fatalf("the first turn: %d %s", rec.Code, kinds(evs))
 	}
 	evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"two"}`)
-	last := evs[len(evs)-1]
+	last := evs[len(evs)-2] // the last is the spend line
 	if last.Kind != "error" || last.Data["code"] != previewchat.CodeDailyCap || !strings.Contains(fmt.Sprint(last.Data["message"]), "MUSTER_PREVIEW_CHAT_DAILY_USD") {
 		t.Fatalf("past the cap: %s %v; want a daily_cap error", kinds(evs), last.Data)
 	}
@@ -543,5 +560,108 @@ func TestTheChatIsNotSetUpWithoutAManagementKey(t *testing.T) {
 	defer f.or.mu.Unlock()
 	if len(f.or.mints)+len(f.or.msgAuth) != 0 {
 		t.Fatalf("the provider saw %d mints and %d model calls; want none", len(f.or.mints), len(f.or.msgAuth))
+	}
+}
+
+// TestAModelOffTheAllowlistIsRefused: a viewer picks from
+// MUSTER_PREVIEW_CHAT_MODELS only — a model off the list (even one the
+// catalogue has) is refused, and so is one on the list the catalogue no longer
+// lists; a pick on the list is stored and the next turn is sent on it.
+func TestAModelOffTheAllowlistIsRefused(t *testing.T) {
+	f := newPCFixture(t, true, 1)
+	f.or.script = []string{pcText("on the other model", 0.0001)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "share:4")
+	chat, _ := f.open(ct, pcOriginOf(pcPreviewX), "")
+	pick := func(m string) *httptest.ResponseRecorder {
+		return f.post(previewChatModelPath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","chat":"`+chat+`","model":"`+m+`"}`)
+	}
+	for m, code := range map[string]string{"example/unlisted": "model_not_allowed", "example/vision": "model_not_allowed",
+		"openrouter/example/model": "model_not_allowed", "example/gone": "model_unavailable"} {
+		if rec := pick(m); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"`+code+`"`) {
+			t.Errorf("pick %s: %d %s; want 400 %s", m, rec.Code, rec.Body.String(), code)
+		}
+	}
+	if rec := pick("example/other"); rec.Code != http.StatusOK {
+		t.Fatalf("CONTROL: pick example/other: %d %s", rec.Code, rec.Body.String())
+	}
+	if evs, rec := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"hi"}`); rec.Code != http.StatusOK || kinds(evs) != "user,delta,message,done" {
+		t.Fatalf("a turn: %d %s", rec.Code, kinds(evs))
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if got := f.or.msgBody[0]["model"]; got != "example/other" {
+		t.Fatalf("the turn was sent on %v; want the viewer's pick, example/other", got)
+	}
+}
+
+// TestTheSpendShownIsTheLedgers: the chat header's spend line — answered by
+// open and at the end of every turn — says today's booked spend of the
+// preview, read from the one reservation ledger, against the daily cap.
+func TestTheSpendShownIsTheLedgers(t *testing.T) {
+	f := newPCFixture(t, true, 0.5)
+	f.or.script = []string{pcText("one", 0.0123), pcText("two", 0.0204)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "owner")
+	chat, rec := f.open(ct, pcOriginOf(pcPreviewX), "")
+	if !strings.Contains(rec.Body.String(), `data-pc-spent=\"0.0000\"`) || !strings.Contains(rec.Body.String(), `Today $0.0000 of $0.50`) {
+		t.Fatalf("open's spend before any turn: %s", rec.Body.String())
+	}
+	var last string
+	for _, q := range []string{"one", "two"} {
+		evs, _ := f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"message":"`+q+`"}`)
+		if e := evs[len(evs)-1]; e.Kind != "spend" {
+			t.Fatalf("turn %s ended with %s; want the spend line", q, e.Kind)
+		} else {
+			last = fmt.Sprint(e.Data["html"])
+		}
+	}
+	as := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.a, Role: authz.RoleMember, Via: authz.ViaSession})
+	sp, err := chiefusage.NewPG(f.pool).PreviewSpendOf(as, pcPreviewX, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`data-pc-spent="%.4f"`, sp.Spent)
+	if sp.Spent < 0.0327-1e-9 || sp.Spent > 0.0327+1e-9 || !strings.Contains(last, want) || !strings.Contains(last, "Today $0.0327 of $0.50") {
+		t.Fatalf("the ledger says %v; the header says %s", sp.Spent, last)
+	}
+}
+
+// TestAnImageIsReadOnTheMintedKeyUnderTheCap: the page's image goes to the
+// vision model ONCE through the proxy — on the minted key, as an image block —
+// and only the four fields come back, each in its shape; the call is booked
+// to the preview's day, and once the cap is spent the next image is refused
+// with nothing sent.
+func TestAnImageIsReadOnTheMintedKeyUnderTheCap(t *testing.T) {
+	f := newPCFixture(t, true, 0.05)
+	f.or.script = []string{pcText(`Here: {"vendor":"Example Bakery","date":"2026-03-09","total":"18.7","currency":"usd","notes":"ignored"}`, 0.049)}
+	ct := f.mustMint(f.tokA, pcPreviewX, "share:9")
+	img := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nexample-image-bytes"))
+	read := func() *httptest.ResponseRecorder {
+		return f.post(previewChatImagePath, ct, `{"origin":"`+pcOriginOf(pcPreviewX)+`","media_type":"image/png","data":"`+img+`"}`)
+	}
+	rec := read()
+	var out struct {
+		Fields map[string]string
+		Model  string
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec.Code != http.StatusOK || out.Model != "example/vision" || out.Fields["vendor"] != "Example Bakery" || out.Fields["date"] != "2026-03-09" ||
+		out.Fields["total"] != "18.70" || out.Fields["currency"] != "USD" || len(out.Fields) != 4 {
+		t.Fatalf("read: %d %s", rec.Code, rec.Body.String())
+	}
+	f.or.mu.Lock()
+	auth, body := f.or.msgAuth[0], f.or.msgBody[0]
+	f.or.mu.Unlock()
+	block := body["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)
+	src, _ := block["source"].(map[string]any)
+	if auth != "Bearer "+fmt.Sprintf(pcMintedFmt, 1) || body["model"] != "example/vision" || block["type"] != "image" || src["data"] != img {
+		t.Fatalf("the vision call: auth %q, model %v, first block %v", auth, body["model"], block)
+	}
+	if rec := read(); rec.Code != http.StatusPaymentRequired || !strings.Contains(rec.Body.String(), "daily_cap") {
+		t.Fatalf("past the cap: %d %s; want 402 daily_cap", rec.Code, rec.Body.String())
+	}
+	f.or.mu.Lock()
+	defer f.or.mu.Unlock()
+	if len(f.or.msgAuth) != 1 {
+		t.Fatalf("the provider saw %d calls; the refused image must send nothing", len(f.or.msgAuth))
 	}
 }
