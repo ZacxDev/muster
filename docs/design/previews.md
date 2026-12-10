@@ -1272,9 +1272,12 @@ calls.
   not a broken key:** OpenRouter answers 403 both for a spent key limit and
   for moderation, and neither mints anything (the first reads "this server's
   preview chat budget is used up", the second refuses that turn). Only a 401
-  replaces the key, and only after `GET /api/v1/key` (then the management API)
-  says the old one is not merely spent; at most 3 keys are minted an hour,
-  server-wide (kept in the database). With no management key there is no key
+  replaces the key, and only when OpenRouter's management API answers 404 for
+  the old one (any other answer, alive, 5xx or 429, mints nothing and fails
+  the turn); at most 3 keys are minted an hour, server-wide (kept in the
+  database). The new key is stored only if no other replica replaced the old
+  one first; a replica that loses deletes its own mint and uses the stored
+  key. With no management key there is no key
   and every chat says it is not set up. No other key is ever used.
 - **Per preview:** a daily cap (`MUSTER_PREVIEW_CHAT_DAILY_USD`, default $1),
   a proxy Ledger like the chief sessions' budget: each call reserves a

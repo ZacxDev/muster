@@ -64,6 +64,9 @@ const (
 type KeyStore interface {
 	LoadKey(ctx context.Context) (KeyRow, bool, error)
 	SaveKey(ctx context.Context, k KeyRow) error
+	// SwapKey stores k only if the stored key is still old ("" : only if
+	// there is none), atomically; ok false: another process got there first.
+	SwapKey(ctx context.Context, old string, k KeyRow) (ok bool, err error)
 }
 
 // KeysConfig is NewKeys' input.
@@ -176,37 +179,75 @@ var ErrKeySpent = errors.New("previewchat: the preview chats' key limit is spent
 // ErrMintBound: MaxMintsPerHour keys were minted in the last hour.
 var ErrMintBound = errors.New("previewchat: too many preview chat keys minted in the last hour")
 
+// ErrKeyNotReplaced: OpenRouter refused the key, but did not say it is gone
+// (it answered that the key is alive, or the check failed): nothing is
+// minted, and the turn fails as the provider's error.
+var ErrKeyNotReplaced = errors.New("previewchat: the preview chats' key was refused, and OpenRouter did not confirm it is gone: nothing was minted")
+
 // Rotate replaces bad — a key the provider answered 401 for — with a newly
 // minted one and deletes bad at OpenRouter. A bad that is no longer current
 // (another request rotated it first) changes nothing: the current key is
 // answered.
 //
-// 🔴 IT CHECKS BEFORE IT MINTS. A key whose limit is spent must never be
-// replaced by a fresh one (that would make the limit no limit), so the old
-// key is read first (GET /api/v1/key with it, then the management API by its
-// hash): a spent or disabled key is ErrKeySpent, a key that still works is
-// kept, and only a key OpenRouter no longer knows is replaced — at most
-// MaxMintsPerHour times an hour.
+// 🔴 IT MINTS ONLY ON PROOF. A key whose limit is spent must never be
+// replaced by a fresh one (that would make the limit no limit), and a mint on
+// a guess hands out a fresh limit too, so: another process's newer stored key
+// is adopted first; then the old key is read (GET /api/v1/key with it, then
+// the management API by its hash). Spent or disabled is ErrKeySpent; only a
+// 404 from the management API ("no such key") replaces it — at most
+// MaxMintsPerHour times an hour, and only if no other process replaced it
+// meanwhile (KeyStore.SwapKey). Anything else (the key answers as alive, a
+// 5xx, a 429, a network error) is ErrKeyNotReplaced: nothing is minted.
 func (k *Keys) Rotate(ctx context.Context, bad string) (string, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.cur != "" && k.cur != bad {
 		return k.cur, nil
 	}
+	if key, ok, err := k.adoptLocked(ctx, bad); err != nil {
+		return "", err
+	} else if ok {
+		return key, nil
+	}
 	switch state := k.keyState(ctx, bad); state {
 	case keySpent:
 		k.log.Printf("preview chat: the OpenRouter key's limit is spent (or it was disabled): nothing is minted")
 		return "", ErrKeySpent
-	case keyAlive:
-		return bad, nil
+	case keyGone:
+		return k.mintLocked(ctx, k.hash)
 	}
-	return k.mintLocked(ctx, k.hash)
+	k.log.Printf("preview chat: the OpenRouter key was refused, but OpenRouter did not confirm it is gone: nothing is minted")
+	return "", ErrKeyNotReplaced
+}
+
+// adoptLocked takes the stored key when it is not bad (another process
+// rotated first). k.mu is held.
+func (k *Keys) adoptLocked(ctx context.Context, bad string) (string, bool, error) {
+	row, ok, err := k.store.LoadKey(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("previewchat: read the stored key: %w", err)
+	}
+	if !ok {
+		return "", false, nil
+	}
+	key, err := k.sealer.Open(sealKind, sealName, row.Sealed)
+	if err != nil {
+		return "", false, nil
+	}
+	if key == bad {
+		// The stored key is the refused one: now its hash is known here too.
+		k.cur, k.hash = key, row.Hash
+		return "", false, nil
+	}
+	k.cur, k.hash = key, row.Hash
+	return key, true, nil
 }
 
 type keyCondition int
 
 const (
-	keyGone keyCondition = iota
+	keyUnknown keyCondition = iota
+	keyGone
 	keyAlive
 	keySpent
 )
@@ -240,21 +281,24 @@ func (k *Keys) keyState(ctx context.Context, key string) keyCondition {
 		}
 	}
 	if k.hash == "" {
-		return keyGone
+		return keyUnknown
 	}
 	resp, err := k.call(ctx, http.MethodGet, "/keys/"+url.PathEscape(k.hash), nil)
 	if err != nil {
-		// Not known: never mint on a guess; the next request asks again.
-		return keyAlive
+		return keyUnknown
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		_ = resp.Body.Close()
 		return keyGone
 	}
-	if in, ok := read(resp); ok && spent(in) {
+	in, ok := read(resp)
+	switch {
+	case !ok:
+		return keyUnknown // a 5xx, a 429, an answer that does not parse
+	case spent(in):
 		return keySpent
 	}
-	return keyGone
+	return keyAlive
 }
 
 // mintLocked mints a key, stores it, makes it current and deletes old (its
@@ -299,11 +343,22 @@ func (k *Keys) mintLocked(ctx context.Context, old string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("previewchat: seal the minted key: %w", err)
 	}
-	if err := k.store.SaveKey(ctx, KeyRow{Hash: out.Data.Hash, Sealed: sealed, LimitUSD: k.limit, MintTimes: append(recent, now)}); err != nil {
-		// The key exists at OpenRouter and is not stored: delete it rather
-		// than leave a live key nobody holds.
+	// Stored only if no other process replaced old meanwhile: two replicas
+	// that rotate the same dead key both mint, one wins, and the other's key
+	// — live at OpenRouter, held by nobody — is deleted and the winner's
+	// adopted.
+	swapped, err := k.store.SwapKey(ctx, old, KeyRow{Hash: out.Data.Hash, Sealed: sealed, LimitUSD: k.limit, MintTimes: append(recent, now)})
+	if err != nil || !swapped {
 		k.deleteKey(ctx, out.Data.Hash)
-		return "", fmt.Errorf("previewchat: store the minted key: %w", err)
+		if err != nil {
+			return "", fmt.Errorf("previewchat: store the minted key: %w", err)
+		}
+		k.log.Printf("preview chat: another process replaced the OpenRouter key first: using its key, deleting the one minted here")
+		if key, ok, err := k.adoptLocked(ctx, ""); err != nil || !ok {
+			return "", fmt.Errorf("previewchat: adopt the key another process stored: %v", err)
+		} else {
+			return key, nil
+		}
 	}
 	k.cur, k.hash = out.Key, out.Data.Hash
 	k.log.Printf("preview chat: minted an OpenRouter key for preview chats with a $%.2f limit", k.limit)

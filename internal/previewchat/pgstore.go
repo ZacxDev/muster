@@ -9,6 +9,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -264,6 +265,28 @@ func (s *PGStore) LoadKey(ctx context.Context) (KeyRow, bool, error) {
 		return KeyRow{}, false, nil
 	}
 	return k, err == nil, err
+}
+
+// SwapKey writes the key row only if the stored key's hash is still old (""
+// : only if there is no row), in one statement.
+func (s *PGStore) SwapKey(ctx context.Context, old string, k KeyRow) (bool, error) {
+	mints := k.MintTimes
+	if mints == nil {
+		mints = []time.Time{}
+	}
+	var tag pgconn.CommandTag
+	var err error
+	if old == "" {
+		tag, err = s.pool.Exec(ctx, `INSERT INTO preview_chat_key (id, key_hash, sealed, limit_usd, mint_times) VALUES (1, $1, $2, $3, $4)
+			ON CONFLICT (id) DO NOTHING`, k.Hash, k.Sealed, k.LimitUSD, mints)
+	} else {
+		tag, err = s.pool.Exec(ctx, `UPDATE preview_chat_key SET key_hash = $2, sealed = $3, limit_usd = $4, mint_times = $5,
+			minted_at = now(), updated_at = now() WHERE id = 1 AND key_hash = $1`, old, k.Hash, k.Sealed, k.LimitUSD, mints)
+	}
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 // SaveKey writes the key row (replacing any).
