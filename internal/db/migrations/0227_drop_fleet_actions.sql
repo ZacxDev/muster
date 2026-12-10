@@ -41,8 +41,19 @@
 -- it, fails until the table is back). Do NOT set
 -- MUSTER_FLEET_ORCHESTRATION=propose on an older image after this migration:
 -- every fleet proposal read and write fails. The cancelled rows and notices
--- stay cancelled. To bring the table back, re-apply 0158 and 0159 by hand
--- (both are idempotent), then:
+-- stay cancelled. To bring the table back, as the system scope in one
+-- transaction:
+--   1. run 0158_fleet_actions.sql's statements from `CREATE TABLE IF NOT
+--      EXISTS public.fleet_actions` through `CREATE TRIGGER
+--      fleet_actions_append_only` (the table, owner default, indexes, row-level
+--      security and its policy, grants, the append-only function and trigger)
+--      and its two `ADD COLUMN IF NOT EXISTS` lines (both columns are still
+--      here, so they do nothing). 🔴 SKIP 0158's last two statements, the
+--      send_queue_one_origin DROP and ADD: they re-create the rule with four
+--      origins and silently drop session_wake_id, which 0177 added;
+--   2. run 0159_fleet_actions_answers.sql whole (it touches only
+--      fleet_actions' class CHECK);
+-- then:
 --   DELETE FROM schema_migrations WHERE version = 227;
 
 SET LOCAL lock_timeout = '3s';
