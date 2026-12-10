@@ -126,7 +126,6 @@
     "tests/session-routing.spec.ts": 2.9,
     "tests/session-wake.spec.ts": 20.0,
     "tests/session-asks-inline.spec.ts": 60.0,
-    "tests/asks-open-stays.spec.ts": 75.0,
     "tests/session-tags.spec.ts": 16.3,
     "tests/share.spec.ts": 1.4,
     "tests/shortcuts.spec.ts": 0.6,
@@ -318,8 +317,7 @@
       "tests/responsive-gotrue.spec.ts",
       "tests/ui-kit-parity.spec.ts",
       "tests/update.spec.ts",
-      "tests/view-swap.spec.ts",
-      "tests/asks-open-stays.spec.ts"
+      "tests/view-swap.spec.ts"
     ],
     "4": [
       "tests/agent-cards.spec.ts",

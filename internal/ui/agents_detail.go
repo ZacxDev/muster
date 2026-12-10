@@ -3433,7 +3433,10 @@ func agentChatScript(name string) g.Node {
   // sendText sends text as the owner's next message WITHOUT touching the
   // composer's box or its draft (a question card's answer): send()'s socket
   // path minus the box, or a form post of its own (nativeSend's door).
-  function sendText(t) {
+  // card: the ask_owner card's ask id when the CARD sends t as its answer
+  // (OwnerCardField), so the server settles that card and no other.
+  function sendText(t, card) {
+    card = Number(card) > 0 ? Number(card) : 0;
     if (!ws || ws.readyState !== 1 || silent()) {
       var f = document.createElement('form');
       f.method = 'post';
@@ -3443,13 +3446,14 @@ func agentChatScript(name string) g.Node {
         var c = document.createElement('input'); c.type = 'hidden'; c.name = h.name; c.value = h.value; f.appendChild(c);
       });
       var tx = document.createElement('input'); tx.type = 'hidden'; tx.name = input.name || 'text'; tx.value = t; f.appendChild(tx);
+      if (card) { var oc = document.createElement('input'); oc.type = 'hidden'; oc.name = '` + OwnerCardField + `'; oc.value = String(card); f.appendChild(oc); }
       document.body.appendChild(f);
       HTMLFormElement.prototype.submit.call(f);
       return;
     }
     sentBubble(t);
     forceScroll();
-    ws.send(JSON.stringify({ type: 'message', text: t }));
+    ws.send(JSON.stringify(card ? { type: 'message', text: t, ` + OwnerCardField + `: card } : { type: 'message', text: t }));
     renewNonce();
     sendBtn.disabled = true;
     keepOrResetTurn();
@@ -3482,7 +3486,7 @@ func agentChatScript(name string) g.Node {
     if (!text || !card || card.getAttribute('data-owner-ask-state') !== 'waiting') return;
     card.setAttribute('data-owner-ask-state', 'sending');
     card.querySelectorAll('button, input, textarea').forEach(function (el) { el.disabled = true; });
-    sendText(text);
+    sendText(text, card.getAttribute('data-owner-ask-id'));
   };
   if (!logEl.__ownerAskBound) {
     logEl.__ownerAskBound = true;

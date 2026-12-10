@@ -12,9 +12,8 @@ import (
 )
 
 // OPENING AN ASK SETTLES NOTHING; ONLY AN ANSWER OR A DISMISS THAT SAYS SO
-// DOES (an operator's report: "I just clicked on the ask and then it clicked
-// out and it disappeared from the asks queue, but I didn't actually answer
-// it"). On a real Postgres, through the routes a browser takes.
+// DOES (hardening beside "Chief: never close", chief_never_close_pg_test.go).
+// On a real Postgres, through the routes a browser takes.
 
 // dismissButtons is every Dismiss control in body (data-attention-dismiss).
 var dismissButtons = regexp.MustCompile(`(?s)<button[^>]*data-attention-dismiss[^>]*>(.*?)</button>`)
@@ -22,8 +21,8 @@ var dismissButtons = regexp.MustCompile(`(?s)<button[^>]*data-attention-dismiss[
 // TestAnAsksDismissSaysDismissOnThePageAndTheCard: the ask page and the Asks
 // queue's card each draw the ask's Dismiss as a button that SAYS "Dismiss" —
 // never the close glyph alone, the mark a sheet or dialog closes with, which
-// read as "leave this ask" and withdrew it with one tap. RED at origin/main:
-// both drew the ✕ glyph with no words.
+// reads as "leave this ask" and would withdraw it with one tap. RED at
+// origin/main: both drew the ✕ glyph with no words.
 func TestAnAsksDismissSaysDismissOnThePageAndTheCard(t *testing.T) {
 	f := newAttnFixture(t)
 	id := f.ask(t, f.opTok, "Ship the export fix tonight?", "Ship it", "Hold")

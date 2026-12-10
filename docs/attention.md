@@ -78,9 +78,9 @@ footer holds them. **Dismiss** — a
 small button that says **Dismiss** (named *Dismiss without answering* for a
 screen reader) — ends the footer when the footer has links, and otherwise ends
 the answer row; never the head, and never a footer of its own. It is never the
-close mark (✕) alone: that read as "leave this" and withdrew the ask. Opening,
-viewing or leaving an ask (Back, a tap outside, closing the sidebar) never
-answers, dismisses or removes it; only an answer or Dismiss does. (A notice
+close mark (✕) alone, which reads as "leave this". Opening, viewing or leaving
+an ask (Back, a tap outside, closing the sidebar) never answers, dismisses or
+removes it. (A notice
 with nothing to link says **Dismiss** too.) The microphone is drawn only while
 dictation is on. An ask's options sit two to a row when there are two to four
 short ones (each at most 18 characters), one to a row otherwise. The question
@@ -1997,8 +1997,9 @@ mirrored dispatch, [design](design/chief-dispatch.md#28-mirrored-dispatch-choosi
 Whether an answer picked one of the ask's options is read from the row: the
 answer must be exactly one of its stored options (`attention.Ask.ChosenOption`).
 A chief's `ask_owner` card is marked as one (`owner_card`, 0092): it is
-answered only through your own doors, so `attention_answer` is refused for it,
-and a message you type to the chief settles only its oldest open card.
+answered only through your own doors, so `attention_answer` is refused for it.
+Its option (or Other answer) tapped in the chief's chat is sent as your next
+message to the chief, naming the card, and settles that card alone.
 
 **Or in the session.** Writing to the asker directly answers it too: a message
 you send into a mirrored session's Claude Code pane (the rendered view's Send —
@@ -2018,6 +2019,17 @@ message. Only your own messages count: a message routed by the chief, the
 chief's hand-back turn, a message over the machine door
 (`POST /api/agents/{name}/messages`) and anything an agent sends do not. A
 reply draft decided outside muster is not cleared by this (it is not an ask).
+
+**Never the chief's.** A message you type to the chief — in its chat, its
+panel, or from a session's view — answers none of the chief's asks: you talk
+to the chief about everything, so a line to it is not an answer to whatever it
+asked (an earlier rule closed every open chief ask, task-release gates
+included, with the next line typed to it). A chief's ask closes only when it is
+answered on its card (in the chat, here or on its page), dismissed, or
+expires. The one message that does settle a chief's ask is the one its own
+`ask_owner` card sends when you tap an option there: it names that card and
+settles it alone. The rule is the asker's — the chief — never the message's
+words; dispatched agents and mirrored sessions keep answered-in-session.
 
 ## The summary API
 

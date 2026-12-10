@@ -336,15 +336,19 @@ type addressOnAcceptKey struct{}
 // viewer — while the message waited has it dropped. So the asks are answered
 // only once that check has passed AND the runtime has taken the text
 // (addressAskerOnAccept): a dropped message closes no asks. Once per message.
-func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string) context.Context {
+//
+// card is the ask_owner card the text answers when the card itself sent it
+// (its stored ask id), 0 for a message the person typed: the chief's asks
+// close for that alone (askerAddressed, "Chief: never close").
+func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string, card int64) context.Context {
 	if !memberOnTeamAgent(ctx, a) {
-		s.askerAddressed(ctx, attention.Asker{AgentID: a.ID}, text)
+		s.askerAddressedCard(ctx, attention.Asker{AgentID: a.ID}, text, card)
 		return ctx
 	}
 	door := ctx
 	var once sync.Once
 	return context.WithValue(ctx, addressOnAcceptKey{}, func() {
-		once.Do(func() { s.askerAddressed(door, attention.Asker{AgentID: a.ID}, text) })
+		once.Do(func() { s.askerAddressedCard(door, attention.Asker{AgentID: a.ID}, text, card) })
 	})
 }
 

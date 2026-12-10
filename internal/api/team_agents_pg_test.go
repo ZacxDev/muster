@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
 	"github.com/coder/websocket"
 )
@@ -258,6 +259,13 @@ func (tw *teamAgentWalk) send(t *testing.T, uid int64, text string) *httptest.Re
 	t.Helper()
 	return tw.w.do(tw.w.h, "POST", "/agents/"+tw.chief.Name+"/send",
 		url.Values{"text": {text}, "session": {strconv.FormatInt(tw.session.ID, 10)}}.Encode(), cred{sessionUser: uid})
+}
+
+// sendCard is send as an ask_owner card sends its answer: naming the card.
+func (tw *teamAgentWalk) sendCard(t *testing.T, uid int64, text string, card int64) *httptest.ResponseRecorder {
+	t.Helper()
+	return tw.w.do(tw.w.h, "POST", "/agents/"+tw.chief.Name+"/send",
+		url.Values{"text": {text}, "session": {strconv.FormatInt(tw.session.ID, 10)}, ui.OwnerCardField: {strconv.FormatInt(card, 10)}}.Encode(), cred{sessionUser: uid})
 }
 
 // TestATeamAgentIsWalkedByEveryRole is the walk's role legs (plan §6, chat
@@ -935,7 +943,10 @@ func TestAMarkReadOnATeamSessionIsTheRoomsWriters(t *testing.T) {
 // teamChiefAsk is an open ask the team chief raised, owned by the team.
 func (tw *teamAgentWalk) teamChiefAsk(t *testing.T) attention.Ask {
 	t.Helper()
-	ask, err := attention.NewPG(tw.w.pool).Create(tw.teamCtx, attention.New{Asker: attention.Asker{AgentID: tw.chief.ID}, Question: "ship it? " + tw.canary})
+	// An ask_owner card: since "Chief: never close" the only message that
+	// settles a chief's ask is the one its own card sends (sendCard).
+	ask, err := attention.NewPG(tw.w.pool).Create(tw.teamCtx, attention.New{Asker: attention.Asker{AgentID: tw.chief.ID}, Question: "ship it? " + tw.canary,
+		Options: []string{"yes", "no"}, OwnerCard: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -973,7 +984,7 @@ func TestARemovedMembersDroppedMessageClosesNoAsks(t *testing.T) {
 		tw.ccd.busy = true
 		tw.ccd.mu.Unlock()
 		fromB := "from B " + tw.canary
-		if rec := tw.send(t, w.b.uid, fromB); rec.Code != http.StatusNoContent {
+		if rec := tw.sendCard(t, w.b.uid, fromB, ask.ID); rec.Code != http.StatusNoContent {
 			t.Fatalf("B (operator) sending: %d %s", rec.Code, truncate(rec.Body.String(), 300))
 		}
 		waitRefusals(t, tw.ccd.busyCCD, 1)

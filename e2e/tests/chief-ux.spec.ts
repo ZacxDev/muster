@@ -1284,5 +1284,42 @@ for (const vp of [
       await page.goto(origin + '/attention?tab=done');
       await expect(page.locator(`#answered-${id}`)).toContainText('Next week');
     });
+
+    // CHIEF: NEVER CLOSE (internal/api askerAddressedCard): a line the owner
+    // types to the chief about something else is not an answer — the chief's
+    // open ask stays in the queue and in its chat; answering it on its card is
+    // what takes it out.
+    test('a line typed to the chief leaves its ask open, in the queue and in its chat; its card answers it', async ({ page }) => {
+      test.setTimeout(120_000);
+      const tag = `${vp.name}-keep-${stamp}`;
+      const question = `Which week should the launch be (${tag})?`;
+      await openChiefPage(page);
+      await sendOnPage(page, `ATTN-ASK-ME ${tag}`);
+      await expect(pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: 'ATTN-ASKED' }).last()).toBeVisible({ timeout: 20_000 });
+      const card = () => pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
+      await expect(card()).toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
+      const id = Number(await card().getAttribute('data-ask-card-id'));
+
+      // Something unrelated, typed to the chief.
+      const unrelated = `Unrelated: what is on my plate today? (${tag})`;
+      await sendOnPage(page, unrelated);
+      await expect(pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: `GOT: ${unrelated}` }).last()).toBeVisible({ timeout: 20_000 });
+
+      // Read again from the server: still open in its chat, and in the queue.
+      await page.reload();
+      await expect(card(), 'still open in the chief\'s chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
+      const queue = await page.context().newPage();
+      await queue.goto(origin + '/attention');
+      await expect(queue.locator(`#ask-${id}`), 'still in the Asks queue').toBeVisible();
+
+      // Answered on its card: out of the queue.
+      const option = card().locator('[data-ask-card-option]', { hasText: 'This week' });
+      if (vp.use.hasTouch) await option.tap();
+      else await option.click();
+      await expect(pageLog(page).locator(`[data-ask-card-id="${id}"]`).first()).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+      await queue.reload();
+      await expect(queue.locator(`#ask-${id}`), 'answered, it leaves the queue').toHaveCount(0);
+      await queue.close();
+    });
   });
 }

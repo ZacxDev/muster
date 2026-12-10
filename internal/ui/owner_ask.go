@@ -171,6 +171,12 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 	)
 }
 
+// OwnerCardField names, in a chat message a STORED card sends as its answer
+// (the socket's JSON key and the form post's field), the card's ask id: the
+// server settles that card — and, the chief's asks never closing for a line
+// the owner types (internal/api askerAddressed), nothing else.
+const OwnerCardField = "owner_card"
+
 // OwnerCardAskIDKey is the key ask_owner's result names its stored card by
 // (the attention ask's id); ReadOwnerCardResult reads it back.
 const OwnerCardAskIDKey = "ask_id"

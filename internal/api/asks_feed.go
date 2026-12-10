@@ -600,13 +600,11 @@ func askOptionsShort(options []string) bool {
 // AN ASK: the feed's card, a list drawn with a return and the ask page all end
 // the answer row with it (UI audit B23: the ask page drew a text link instead).
 //
-// 🔴 IN WORDS, NEVER THE CLOSE GLYPH (an operator's report: "I just clicked on
-// the ask and then it clicked out and it disappeared from the asks queue, but
-// I didn't actually answer it"). It was the app's close mark, ✕, alone — the
-// mark every sheet and dialog closes with — at the end of the ask page's answer
-// row, so a tap meant to LEAVE the ask withdrew it, at once and for good.
-// Opening, viewing and leaving an ask settle nothing; only an answer, or a
-// Dismiss that says what it does, takes an ask out of the queue.
+// 🔴 IN WORDS, NEVER THE CLOSE GLYPH (hardening): it was the app's close
+// mark, ✕, alone — the mark every sheet and dialog closes with — at the end of
+// the ask page's answer row, where a tap meant to LEAVE the ask would withdraw
+// it, at once and for good. Opening, viewing and leaving an ask settle nothing
+// (TestOpeningAnAskLeavesItOpen); a Dismiss says what it does.
 func askDismissButton(form, name string, attrs ...string) string {
 	extra := ""
 	for _, a := range attrs {

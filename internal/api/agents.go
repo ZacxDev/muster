@@ -2245,6 +2245,9 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
+			// OwnerCard: the ask_owner card this message answers, when the
+			// card sent it (ui.OwnerCardField); 0 for a typed message.
+			OwnerCard int64 `json:"owner_card"`
 		}
 		if err := json.Unmarshal(data, &in); err != nil || in.Type != "message" || strings.TrimSpace(in.Text) == "" {
 			continue
@@ -2276,7 +2279,7 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// The operator wrote to the agent: its open asks are answered here — or,
 		// for a member on a team agent, once the turn passes its fresh role check
 		// and the runtime takes it (addressAsker).
-		mctx := s.addressAsker(ctx, a, in.Text)
+		mctx := s.addressAsker(ctx, a, in.Text, max(in.OwnerCard, 0))
 		// 🔴 THE TURN RUNS ON ITS OWN CONTEXT, NOT THE SOCKET'S. Closing the tab or
 		// reloading the page closes this socket; the turn the operator started must
 		// still run to its end and be stored, so a reload shows the reply (and, while

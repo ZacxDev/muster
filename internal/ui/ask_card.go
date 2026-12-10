@@ -12,10 +12,10 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE INLINE ASK CARD: one Attention ask, drawn IN A CHAT (operator ask: "when
-// a session doesn't ask like this, including chief sessions, it should show in
-// the chat in addition to the asks queue, so I don't need to click out to
-// address it"; docs/attention.md "Asks in the chat").
+// THE INLINE ASK CARD: one Attention ask, drawn IN A CHAT — every session's,
+// the chief's included — besides the Asks queue, so it is answered without
+// leaving the conversation (operator decision; docs/attention.md "Asks in the
+// chat").
 //
 // 🔴 ONE CARD, EVERY CHAT. The same markup is drawn by every surface that shows
 // an ask inside a conversation:

@@ -175,10 +175,17 @@ func askAnswerPath(id string) string { return attentionPath + "/asks/" + id + "/
 
 // askCardsForChat is each attention_ask call's card in lines — agent agentID's
 // chat — by the call's tool id; nil when there is none. The ask is the one the
-// call's result names; a result that names none (a runtime that stores tool
-// results empty: an opencode session) is matched to the agent's own ask filed
-// between the call and its result (askAtCall). Only an ask agentID raised is
-// drawn.
+// call's result names; a result that names none is matched to the agent's own
+// ask filed between the call and its result (askAtCall). Only an ask agentID
+// raised is drawn.
+//
+// ⚠ THE EMPTY RESULT IS A REAL WRITER'S, NOT A GUESS: an opencode-runtime
+// agent's turn is settled by ccd's ocTurnOutcome, which records every tool call
+// with NO output (cmd/ccd/opencode.go, podagent.NewNativeToolItem(…, "") — the
+// opencode message's tool state carries none: opencodehost.ToolState), so its
+// stored attention_ask result is "" (an opencode chief session's rows, as
+// ui/chief_opencode_ask_test.go records them). Writing the result there instead
+// would let this fallback go — for rows written after that change only.
 func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.ChatLine) map[string]ui.AskCard {
 	if s.ext.Attention == nil || agentID <= 0 {
 		return nil

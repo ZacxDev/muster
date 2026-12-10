@@ -675,6 +675,11 @@ type Store interface {
 	// although they qualify — they stay open, and they still count as the
 	// oldest owner card (no younger card is settled in a kept one's place).
 	AnswerInSession(ctx context.Context, asker Asker, message string, queueID int64, keep func(Ask) bool) ([]Ask, error)
+	// AnswerCardInSession settles ONE open owner card of asker's, id, as
+	// answered_in_session with message: the message the card itself sent as
+	// its answer (a chief's ask_owner card tapped in its chat). ErrNotOpen
+	// (with the card as it stands, when readable) for any other row.
+	AnswerCardInSession(ctx context.Context, asker Asker, id int64, message string) (Ask, error)
 	// AnsweredByQueue is, for each of ids that answered asks in session, the
 	// label of the asker it answered.
 	AnsweredByQueue(ctx context.Context, ids []int64) (map[int64]string, error)
@@ -1454,6 +1459,33 @@ func (s *PGStore) WithdrawAbout(ctx context.Context, agentID int64, key string, 
 		WHERE status = 'open' AND expires_at > now() AND kind = 'ask' AND NOT to_chief
 		  AND agent_id = $1 AND about_key = $2 AND id <> $3
 		RETURNING `+cols, agentID, key, except))
+}
+
+// AnswerCardInSession runs under the caller's principal, like AnswerInSession
+// (row-level security keeps it to the caller's own asks); unlike it, it names
+// the card, so the card answered is the one its own message names, whichever
+// of the asker's open cards is oldest.
+func (s *PGStore) AnswerCardInSession(ctx context.Context, asker Asker, id int64, message string) (Ask, error) {
+	message = truncateRunes(strings.TrimSpace(message), MaxAnswerRunes)
+	if message == "" || id <= 0 || asker.Valid() != nil {
+		return Ask{}, ErrNotOpen
+	}
+	var agent any
+	if asker.AgentID > 0 {
+		agent = asker.AgentID
+	}
+	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now()
+		WHERE id = $4 AND owner_card AND status = 'open' AND expires_at > now()
+		  AND agent_id IS NOT DISTINCT FROM $1::bigint AND mirror_host IS NOT DISTINCT FROM $2::text AND mirror_session IS NOT DISTINCT FROM $3::text
+		RETURNING `+cols, agent, nullable(asker.MirrorHost), nullable(asker.MirrorSession), id, message, ByOperator))
+	if err != nil {
+		return Ask{}, err
+	}
+	if len(got) == 0 {
+		cur, _ := s.Get(ctx, id)
+		return cur, ErrNotOpen
+	}
+	return got[0], nil
 }
 
 // AnswerInSession runs under the caller's principal, like Answer: row-level
