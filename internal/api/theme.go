@@ -60,6 +60,8 @@ func (s *Server) registerThemeRoutes(mux Mux) {
 	mux.HandleFunc("GET "+uikit.ThemeCSSPath, s.handleKitThemeCSS)
 	mux.HandleFunc("GET "+uikit.IconsPath, s.handleKitIcons)
 	mux.HandleFunc("GET "+uikit.KitJSPath, s.handleKitJS)
+	mux.HandleFunc("GET "+uikit.PDFPath, s.handleKitPDF)
+	mux.HandleFunc("GET "+uikit.PDFWorkerPath, s.handleKitPDFWorker)
 }
 
 // serverTheme is the theme the server draws: the stored choice and its
@@ -130,6 +132,20 @@ func (s *Server) handleKitIcons(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleKitJS(w http.ResponseWriter, r *http.Request) {
 	s.serveKitFile(w, r, kitJSFile)
+}
+
+// handleKitPDF and handleKitPDFWorker serve the kit's PDF reader (pdf.js,
+// uikit.PDF). 🔴 THE ONLY KIT FILES WITH CORS: a cross-origin module script and
+// a worker built from fetched bytes need it. Any origin, no credentials: the
+// bytes are a public library's.
+func (s *Server) handleKitPDF(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.serveKitFile(w, r, uikit.PDF())
+}
+
+func (s *Server) handleKitPDFWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	s.serveKitFile(w, r, uikit.PDFWorker())
 }
 
 // serveKitFile writes one kit file with the contract's headers

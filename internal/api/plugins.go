@@ -365,7 +365,11 @@ var teamPluginRoutes = map[string]bool{
 	"GET /plugin/v1/self":             true,
 	// A team's session is never shared (session_share.go), so a team's
 	// gateway token has no share to check.
-	"POST /plugin/v1/shares/check":                              false,
+	"POST /plugin/v1/shares/check": false,
+	// A team's preview has no chat (preview_chat.go): its chat tokens would
+	// act as the team.
+	"POST /plugin/v1/preview-chat/tokens":                       false,
+	"POST /plugin/v1/preview-chat/close":                        false,
 	"PUT /plugin/v1/chief/instructions":                         false,
 	"GET /plugin/v1/drafts/checks":                              false,
 	"GET /plugin/v1/tasks":                                      false,

@@ -22,7 +22,7 @@ import (
 
 // Version is the kit's full version (docs/ui-kit.md#versioning); kit.js
 // reports the same string as MusterKit.version.
-const Version = "1.2.0"
+const Version = "1.3.0"
 
 // The routes, under the major version's prefix.
 const (
@@ -83,3 +83,32 @@ func IconsFile() File { return file(IconsSVG(), "image/svg+xml") }
 
 // KitJS is /ui-kit/v1/kit.js.
 func KitJS() File { return file(kitJS, "text/javascript; charset=utf-8") }
+
+// The PDF reader (added in 1.3): Mozilla's pdf.js, the copy muster vendors for
+// its own PDF viewer (web/static/vendor/pdfjs), served under the kit's prefix
+// so a plugin or preview page reads PDFs with MusterKit.pdf() instead of
+// copying the library. 🔴 THE ONLY KIT FILES SERVED WITH CORS: a module script
+// and a worker from another origin can be run only when their bytes may be
+// read (docs/ui-kit.md "Reading PDFs"). They are a public library, the same
+// for every caller, and carry nothing about anyone.
+const (
+	PDFPath       = Prefix + "pdf.mjs"
+	PDFWorkerPath = Prefix + "pdf.worker.mjs"
+)
+
+var (
+	pdfFile       = mustStatic("static/vendor/pdfjs/pdf.min.mjs")
+	pdfWorkerFile = mustStatic("static/vendor/pdfjs/pdf.worker.min.mjs")
+)
+
+func mustStatic(p string) File {
+	b, err := web.Static.ReadFile(p)
+	if err != nil {
+		panic("uikit: " + p + ": " + err.Error())
+	}
+	return file(b, "text/javascript; charset=utf-8")
+}
+
+// PDF is /ui-kit/v1/pdf.mjs; PDFWorker /ui-kit/v1/pdf.worker.mjs.
+func PDF() File       { return pdfFile }
+func PDFWorker() File { return pdfWorkerFile }

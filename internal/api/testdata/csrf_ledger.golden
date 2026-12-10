@@ -62,6 +62,10 @@ bearer-only POST /api/token-asks
 bearer-only POST /api/token-asks/{id}/cancel
 bearer-only POST /api/token-pages
 bearer-only POST /api/token-pages/{id}/versions
+bearer-only POST /embed/preview-chat/api/model
+bearer-only POST /embed/preview-chat/api/open
+bearer-only POST /embed/preview-chat/api/read-image
+bearer-only POST /embed/preview-chat/api/turn
 bearer-only POST /llm/v1/messages
 bearer-only POST /mcp
 bearer-only POST /mirror/ask-attachments
@@ -79,6 +83,8 @@ bearer-only POST /plugin/v1/messages
 bearer-only POST /plugin/v1/messages/{id}/owner-answered
 bearer-only POST /plugin/v1/notify
 bearer-only POST /plugin/v1/owners/check
+bearer-only POST /plugin/v1/preview-chat/close
+bearer-only POST /plugin/v1/preview-chat/tokens
 bearer-only POST /plugin/v1/readbacks/claim
 bearer-only POST /plugin/v1/readbacks/{id}/answer
 bearer-only POST /plugin/v1/shares/check

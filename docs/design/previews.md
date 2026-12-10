@@ -1178,6 +1178,140 @@ alike, with the same arguments and errors.
 - **Any HTTP answer opens it**; a refused connection is `not_listening`.
 - **No preview URL is returned**: the owner finds it through muster's chip.
 
+## Chat inside a preview
+
+**Status: built** (the UI kit's `<muster-chat>`, kit 1.3;
+[ui-kit.md](../ui-kit.md#muster-chat) is the page author's contract,
+[configuration.md](../configuration.md#chat-inside-a-preview) the operator's).
+This section is the reasoning.
+
+**The ask.** A page served as a preview embeds muster's own chat, so the
+person looking at it asks a model about the page's content (the example app,
+`examples/finance-demo/`, reads invoices and statements). Anyone who can view
+the preview can chat, including a session share link's anonymous holder; the
+conversation is the preview owner's, ends with the preview, and reaches
+nothing else of the owner's. It runs on one OpenRouter key muster mints with
+the operator's management key, never on anyone's own key.
+
+**What "muster's own chat" is, and what it is not.** muster's chats run their
+turns in agent runtimes (the chief's and agents' pods), which call muster's LLM
+proxy, and each has muster's tools. A preview's chat must have **no** muster
+tool (the owner's data is out of reach), so it has no runtime: muster runs its
+turn itself, ONE model call per request, through the same LLM proxy
+(`llmproxy.ServeMessages`: the body allowlist, the model pin, the key attached
+there and redacted everywhere, the metering and the audit record), and draws it
+with the same pieces (the chat bubble, the escape-first markdown renderer, the
+tool row). What is new is that loop (`internal/previewchat/engine.go`) and the
+frame page (`internal/ui/preview_chat.go`).
+
+### Who may chat: the gateway decides, muster mints
+
+The preview gateway alone sees the viewer's preview cookie (`__Host-mp` for the
+owner, `__Host-mpss` for a share's holder), and muster holds no preview state
+([lifecycle](#lifecycle)). So:
+
+1. The element asks its **own** origin, `POST p-<id>.<zone>/__muster/chat-token`.
+   The gateway admits it exactly as every other request to the preview (the
+   [same-site rule](#previews-are-same-site-with-each-other), then the cookie,
+   then the preview open).
+2. The gateway asks muster with the preview **owner's** viewer plugin token,
+   `POST /plugin/v1/preview-chat/tokens {preview, origin, viewer}`, `viewer`
+   being `owner` or `share:<id>` — the plugin pulls, as every seam here does.
+3. muster checks the origin is EXACTLY `https://p-<preview>.<zone>` under the
+   plugin's own origin pattern, that the preview was not closed, and mints a
+   chat token (`mpc_` + 32 random bytes, stored hashed, 15 minutes, never
+   renewed: the element asks the gateway again, which re-checks).
+4. When the preview closes, the gateway tells muster
+   (`POST /plugin/v1/preview-chat/close`) once for a preview a token was minted
+   for: its tokens are revoked, its chats closed, and no token is minted for it
+   again. A gateway restart forgets previews (new ids), and old tokens expire.
+
+A chat token acts as the preview's owner, as a member, through
+`authz.ViaPreviewChat`, on the frame's two API routes and nothing else: admit
+refuses an `mpc_` credential at every other door
+(`TestAPreviewChatTokenIsRefusedOnEveryOtherRoute`), and a token reaches only
+its own preview's chats for its own viewer (`TestAViewerOfOnePreviewReachesNoOtherChat`).
+
+**Considered and not taken:** a key shared by the gateway and muster that signs
+chat tokens statelessly (a second secret to provision and rotate, and muster
+could not revoke a token on close); the frame riding a muster cookie (a
+third-party frame is sent none, and a cookie would be muster-wide).
+
+### The frame and the two origin checks
+
+The element frames `https://<muster>/embed/preview-chat?origin=<its origin>`.
+muster serves that page only for a preview origin under `MUSTER_PLUGIN_ORIGINS`,
+with `frame-ancestors` set to exactly it plus `'self'` (no `X-Frame-Options`):
+a preview shown in muster's own Preview panel is framed by muster, and the
+browser checks every ancestor, so muster must be allowed too; framed by muster
+alone, the page's parent is not the origin it talks to, so it hears nothing.
+Anything else is a 400 with `frame-ancestors 'none'`. The token is handed over by
+`postMessage`, held in the frame's memory and sent as a bearer: no cookie, no
+token in a URL. Both sides check the other's origin and window: the element
+reads only messages from muster's origin and its own frame; the frame reads
+only messages from the origin it was served for and from its parent, and sends
+only to it. muster also refuses a token whose bound origin is not the frame's
+(`403 wrong_origin`), so preview Y's token does nothing in preview X's frame.
+
+### Documents stay in the page; tools run there
+
+Each turn carries the page's instructions (8 KiB at most), its document
+**index** (48 KiB: id, name, pages, kind, fields; never text) and the tools it
+declares (16 at most). The model reads documents only through those tools,
+which the page answers: muster ends the turn with the tool calls, the frame
+hands each to the element, and the results are the next request (32 KiB each).
+Nothing waits in muster between the two. A question takes at most 8 model
+calls.
+
+### What it spends
+
+- **The key:** muster mints ONE OpenRouter key with the management key
+  (`POST /api/v1/keys`, its `limit` from `MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD`,
+  default $5), stores it sealed (as people's own keys are) and patches its
+  limit when the setting changes. 🔴 **A spent limit is the server's budget,
+  not a broken key:** OpenRouter answers 403 both for a spent key limit and
+  for moderation, and neither mints anything (the first reads "this server's
+  preview chat budget is used up", the second refuses that turn). Only a 401
+  replaces the key, and only when OpenRouter's management API answers 404 for
+  the old one (any other answer, alive, 5xx or 429, mints nothing and fails
+  the turn); at most 3 keys are minted an hour, server-wide (kept in the
+  database). The new key is stored only if no other replica replaced the old
+  one first; a replica that loses deletes its own mint and uses the stored
+  key. With no management key there is no key
+  and every chat says it is not set up. No other key is ever used.
+- **Per preview:** a daily cap (`MUSTER_PREVIEW_CHAT_DAILY_USD`, default $1),
+  a proxy Ledger like the chief sessions' budget: each call reserves a
+  pessimistic estimate under a per-preview lock and is settled to the
+  provider's billed cost. The estimate is at the chosen model's own price
+  (catalogue × margin, floored, as the chief sessions price it), and an image
+  counts as a fixed 3,000 input tokens, not its bytes. The cap is shared out:
+  one share's holders get at most a quarter of it and all watchers together
+  half, so the owner always keeps at least half.
+- **One turn per chat at a time** (a lease in the database): a second send
+  while one runs is refused (`turn_running`).
+- **Rates:** 30 turns a minute per preview, 12 per viewer, 30 tokens minted a
+  minute per preview, in each process's memory: with N replicas, N times
+  that. They smooth bursts; the caps above, in the database, bound spend.
+- **Close:** the gateway tells muster of EVERY preview that closes (muster's
+  close is idempotent), not only those it remembers minting for, so a
+  restarted gateway still revokes the tokens of a preview it closes.
+
+**"Per viewer" is per viewer key.** muster cannot tell two anonymous holders of
+one share link apart (they hold the same share), so they are one viewer for the
+rate limit, and see each other's conversation only if one hands the other its
+handle (128 random bits, held in the frame).
+
+### Threat model, additions
+
+| threat | control | residual |
+|---|---|---|
+| A preview page uses the chat to reach the owner's data | no muster tool is offered; the chat's tables are its own; a token opens two routes | what the page's own tools return reaches the model and the viewer |
+| Preview A's page uses B's chat | the gateway mints for the cookie's preview only; muster binds the token to B's origin; A's frame is A's origin (`wrong_origin`) | none known |
+| A stranger frames the chat | `frame-ancestors` is one preview origin, and muster's own (the Preview panel) | a preview's own page frames it, which is the point |
+| A viewer drains the key | the per-preview daily cap, the rate limits, the key's own limit | one preview can spend its cap every day until it closes |
+| The minted key leaks | it is stored sealed, never logged or sent to a browser; re-minted on refusal | it can spend up to its limit at OpenRouter until it is deleted there |
+| A share link's holder chats after the share is revoked | tokens last 15 minutes and are minted only for a viewer the gateway admits | up to 15 minutes |
+
 ## Lifecycle
 
 The gateway owns all preview state (its own Postgres or SQLite: `previews`,

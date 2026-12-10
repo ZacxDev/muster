@@ -203,6 +203,14 @@ const (
 	// transcript only — the link's capability, never a session. internal/api's
 	// requireSessionLink, on the /w/{token}/* routes (sessionLinkRoutes).
 	ViaSessionLink Via = "session-link"
+	// ViaPreviewChat is a viewer of one PREVIEW chatting through the UI kit's
+	// <muster-chat> (internal/previewchat, migration 0228): a holder of a chat
+	// token the preview gateway minted for that viewer of that preview, who
+	// may have no muster account, acting as the preview's OWNER on that
+	// preview's own chats only — the token's capability, never a session.
+	// internal/api's requirePreviewChatToken, on the /embed/preview-chat/api/*
+	// routes.
+	ViaPreviewChat Via = "preview-chat"
 	// ViaTeamAdmin is a TEAM MANAGER's lifecycle door (team sharing phase 4,
 	// slice 4.5): a person who manages a team, signed in, stopping, starting,
 	// destroying or rotating the credentials of an agent the TEAM owns, or
@@ -271,6 +279,8 @@ var requestVias = map[Via]bool{
 	ViaPageLink: true,
 	// A mirrored session's share link (internal/api's requireSessionLink).
 	ViaSessionLink: true,
+	// A preview's chat token (internal/api's requirePreviewChatToken).
+	ViaPreviewChat: true,
 	// A team manager's lifecycle door (internal/api's teamAdminContext).
 	ViaTeamAdmin: true,
 }

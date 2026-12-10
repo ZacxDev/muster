@@ -36,6 +36,7 @@ var lendDoors = map[authz.Via]bool{
 	authz.ViaRoute: false, authz.ViaAttention: false, authz.ViaAsk: false, authz.ViaReap: false, authz.ViaOfficer: false,
 	authz.ViaMirrorHost: false, authz.ViaHostDispatch: false, authz.ViaJobQueue: false, authz.ViaPageLink: false,
 	authz.ViaSessionLink: false, // an anonymous holder of one session's link
+	authz.ViaPreviewChat: false, // a viewer of one preview, chatting
 }
 
 // TestTheSpawnLendDoorsAreExactlyTheListedDoors: lendHostSpawn refuses every
@@ -50,8 +51,8 @@ func TestTheSpawnLendDoorsAreExactlyTheListedDoors(t *testing.T) {
 			t.Errorf("spawnLendDoors admits %s, which lendDoors says never lends", v)
 		}
 	}
-	if len(lendDoors) != 24 {
-		t.Fatalf("lendDoors names %d doors; authz has 24 request doors", len(lendDoors))
+	if len(lendDoors) != 25 {
+		t.Fatalf("lendDoors names %d doors; authz has 25 request doors", len(lendDoors))
 	}
 	ms, err := authz.NewMemberships([]authz.Membership{{Team: 12, Role: authz.TeamOperator}})
 	if err != nil {

@@ -173,6 +173,12 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /ui-kit/v1/theme.css': 'a stylesheet (the server\'s theme tokens)',
   'GET /ui-kit/v1/icons.svg': 'an image sprite (the UI kit\'s icons)',
   'GET /ui-kit/v1/kit.js': 'a script (the UI kit\'s behaviours)',
+  'GET /ui-kit/v1/pdf.mjs': 'a script (the UI kit\'s PDF reader, pdf.js)',
+  'GET /ui-kit/v1/pdf.worker.mjs': 'a script (the PDF reader\'s worker)',
+  // The preview chat's frame: framed only by a preview origin, so a
+  // top-level visit is refused (400); its layout is measured inside the
+  // preview by preview-chat.spec.ts.
+  'GET /embed/preview-chat': 'a frame only a preview may embed (preview-chat.spec.ts measures it in place)',
   'GET /health': 'JSON',
   'GET /readyz': 'JSON',
   'GET /manifest.webmanifest': 'JSON',

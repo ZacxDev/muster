@@ -62,7 +62,9 @@ var ledgerIcons = []string{
 	"log-in", "person-plus", "eye",
 }
 
-var ledgerJS = []string{"version", "ready", "icon", "tooltip", "toggle", "trapFocus", "openSheet", "closeSheet", "toast", "scan"}
+var ledgerJS = []string{"version", "ready", "icon", "tooltip", "toggle", "trapFocus", "openSheet", "closeSheet", "toast", "scan",
+	// 1.3: the PDF reader, and the muster the script came from.
+	"pdf", "origin"}
 
 var ledgerAttrs = []string{"data-mu-toggle", "data-mu-tooltip", "data-mu-menu", "data-mu-sheet", "data-mu-close"}
 
@@ -435,10 +437,23 @@ func TestKitJSCarriesTheSprite(t *testing.T) {
 	if strings.Contains(string(IconsSVG()), "style=") {
 		t.Error("the sprite carries a style attribute; hide it with attributes")
 	}
-	for _, req := range []string{"fetch(", "XMLHttpRequest", "icons.svg"} {
+	for _, req := range []string{"XMLHttpRequest", "icons.svg"} {
 		if strings.Contains(js, req) {
 			t.Errorf("kit.js still reaches for the sprite (%q)", req)
 		}
+	}
+	// 🔴 kit.js's requests are a LEDGER: the two 1.3 added (<muster-chat>'s
+	// chat token on the page's own origin, MusterKit.pdf()'s worker), and no
+	// other — the sprite above is never one of them. A new fetch fails here
+	// until it is listed and documented.
+	fetches := regexp.MustCompile(`fetch\(([^,)]*)`).FindAllStringSubmatch(js, -1)
+	var got []string
+	for _, f := range fetches {
+		got = append(got, strings.TrimSpace(f[1]))
+	}
+	want := []string{"MUSTER + '/ui-kit/v1/pdf.worker.mjs'", "'/__muster/chat-token'"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Errorf("kit.js's requests = %q, want exactly %q", got, want)
 	}
 }
 

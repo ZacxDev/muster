@@ -189,6 +189,17 @@ var standaloneDocuments = []documentRenderer{
 		},
 	},
 	{
+		// The preview chat's frame (preview_chat.go): framed by a preview page,
+		// its conversation drawn by its script from the server's HTML.
+		fn: "PreviewChatPage", label: "the preview chat's frame (/embed/preview-chat)",
+		render: func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net", SetUp: true}).Render(w)
+		},
+		renderEmpty: func(w io.Writer) error {
+			return PreviewChatPage(PreviewChatView{Origin: "https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net"}).Render(w)
+		},
+	},
+	{
 		// A send refused because the same message may already have been
 		// delivered, answered with no script: its Send again, as a form. The
 		// message rides in a hidden field and is shown, both inert.
@@ -302,7 +313,7 @@ func allDocumentsFrom(rows []documentRenderer) []namedDoc {
 func sampleAppScreen() NavDocumentView {
 	return NavDocumentView{Title: "Question", Entry: NavAttention, Feat: featuresAllOn,
 		Main: `<section data-testid="ask-page"><p>Deploy the importer?</p><button type="submit" form="f">deploy</button></section>`,
-		App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
+		App:  &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
 }
 
 // featuresAllOn is the widest shell: every optional subsystem wired.

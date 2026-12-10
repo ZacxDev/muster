@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat int64
 	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
@@ -120,6 +120,11 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO plugin_handoffs (plugin_id, code_hash, target, purpose, stepped_up, minted_at, expires_at) VALUES ($1, md5($2) || md5($2), '{"mirror":{}}', 'view', false, now(), now() + interval '1 minute')`, func() []any { return []any{plugin, "handoff-" + tag} }, nil},
 		{`INSERT INTO plugin_server_users (plugin_id, subject, signin_at, granted_at, act_until) VALUES ($1, left(replace(md5($2), 'f', 'g') || 'abcdef', 22), now(), now(), now() + interval '8 hours')`, func() []any { return []any{plugin, "grant-" + tag} }, nil},
 		{`INSERT INTO plugin_server_tasks (plugin_id, key, task_id) VALUES ($1, 'example:' || lower($2), $3)`, func() []any { return []any{plugin, tag, note} }, nil},
+		{`INSERT INTO preview_chat_tokens (plugin_id, token_hash, preview_id, origin, viewer, minted_at, expires_at) VALUES ($1, encode(sha256(convert_to($2, 'UTF8')), 'hex'), 'aaaaaaaaaaaaaaaaaaaaaaaaaa', 'https://p-aaaaaaaaaaaaaaaaaaaaaaaaaa.preview.example.net', 'owner', now(), now() + interval '15 minutes')`, func() []any { return []any{plugin, "pchat-" + tag} }, nil},
+		{`INSERT INTO preview_chat_closed (preview_id) VALUES (substr(translate(encode(sha256(convert_to($1, 'UTF8')), 'hex'), '0189', 'wxyz'), 1, 26))`, func() []any { return []any{"pclosed-" + tag} }, nil},
+		{`INSERT INTO preview_chats (handle, preview_id, viewer) VALUES (substr(translate(encode(sha256(convert_to($1, 'UTF8')), 'hex'), '0189', 'wxyz'), 1, 26), 'aaaaaaaaaaaaaaaaaaaaaaaaaa', 'owner') RETURNING id`, func() []any { return []any{"pchat-" + tag} }, &previewChat},
+		{`INSERT INTO preview_chat_messages (chat_id, role, content) VALUES ($1, 'user', '[{"type":"text","text":"hi"}]')`, func() []any { return []any{previewChat} }, nil},
+		{`INSERT INTO preview_chat_llm_usage (preview_id, day, requests, cost_usd) VALUES (substr(translate(encode(sha256(convert_to($1, 'UTF8')), 'hex'), '0189', 'wxyz'), 1, 26), '2000-01-01', 1, 0.01)`, func() []any { return []any{"pusage-" + tag} }, nil},
 		{`INSERT INTO session_shares (host, session, tmux_server, kind, token_sha256, expires_at) VALUES ('host-a', $1, '1:1', 'read', encode(sha256(convert_to($1, 'UTF8')), 'hex'), now() + interval '1 hour')`, func() []any { return []any{"share-" + tag} }, nil},
 		{`INSERT INTO officer_task_handoffs (officer, task_id, instance, why) VALUES ('marketing:example-' || lower($1), $2, 'officer-marketing-example-1', 'needs a shell')`, func() []any { return []any{tag, note} }, nil},
 		{`INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:example-' || lower($2), 'officer-marketing-example-1', '{"venue":"x"}')`, func() []any { return []any{plugin, tag} }, nil},

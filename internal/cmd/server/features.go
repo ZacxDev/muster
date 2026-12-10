@@ -209,6 +209,12 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Opens a plugin's own view from a button on your sessions.",
 			Description: "A viewer plugin's chip on your session views, opening its own origin as you.",
 			Enable:      []features.Var{v(envPluginOrigins, "origin patterns")}},
+		{ID: features.PreviewChat, Name: "Preview chat",
+			PlainName:   "Chat in previews",
+			OneLine:     "Anyone viewing a preview can ask a model about the page's documents.",
+			Description: "A preview page's <muster-chat> answers questions about its documents, on one OpenRouter key muster mints.",
+			Enable:      []features.Var{v(envPreviewChatProvisioningKeyFile, "an OpenRouter management key's file")},
+			Settings:    []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModels, envPreviewChatVisionModel}},
 		{ID: features.PluginTasks, Name: "Plugin tasks",
 			PlainName:   "Plugin tasks",
 			OneLine:     "A plugin adds tasks to your board for you.",
@@ -637,6 +643,9 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		"", envPluginTaskNamespaces+" is set but "+pluginsOff, envPluginTaskNamespaces+" is unset")
 	st[features.PluginViewers] = pick(len(c.PluginOrigins) > 0 && ext.Plugins != nil, len(c.PluginOrigins) > 0,
 		"", envPluginOrigins+" is set but "+pluginsOff, envPluginOrigins+" is unset")
+	// Chat inside previews: boot is refused unless everything it needs is
+	// there, so set is on.
+	st[features.PreviewChat] = pick(c.PreviewChat.On, c.PreviewChat.On, "", "", envPreviewChatProvisioningKeyFile+" is unset")
 	// Session and task routing are the chief's decisions: wired, they still do
 	// nothing without one, and both were asked for.
 	routed := func(wired, asked bool, name string) features.Status {

@@ -597,6 +597,9 @@ type Server struct {
 	// (chief_session_llm.go). nil unless EnableChiefSessionsLLM was called;
 	// while nil, every request carrying X-Muster-Chief-Session is refused 400.
 	chiefSessions *chiefSessionsRuntime
+	// previewChat is chat inside a preview (preview_chat.go); nil when no
+	// management key is configured: its doors then say it is not set up.
+	previewChat *previewChatRuntime
 
 	// taskLeader is the cross-process singleton gate for the background loops.
 	taskLeader LeaderGate
@@ -1130,6 +1133,7 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerFlowRoutes(mux)
 	// Plugins (internal/plugins): /plugins and /plugin/v1/*, 404 while off.
 	s.registerPluginRoutes(mux)
+	s.registerPreviewChatRoutes(mux)
 	// Routing rules (routing_rules.go): /rules, 404 with plugins off; and the
 	// chief's usage page (usage.go): /usage, 404 without a database.
 	s.registerRoutingRuleRoutes(mux)

@@ -59,6 +59,9 @@ var noStoreWriters = map[string]string{
 // noStoreLiterals is every function holding a "no-store" literal of its own.
 var noStoreLiterals = map[string]string{
 	"noStore":                   "the helper itself",
+	"handlePreviewChatToken":    "a preview chat token, handed to the gateway",
+	"handlePreviewChatFrame":    "the preview chat's frame: per origin, and the chat it opens is live",
+	"requirePreviewChatToken":   "every answer of the preview chat's API: a live conversation",
 	"writeDocumentHeaders":      "the header set of both document writers",
 	"handlePushAnswer":          "an ask answered from its notification's button: the state the worker shows",
 	"handlePushStaleTags":       "which of a worker's notifications are about settled items: read at each sweep",

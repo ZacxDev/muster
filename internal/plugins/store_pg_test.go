@@ -34,7 +34,7 @@ func pgStore(t *testing.T) (*PGStore, *pgxpool.Pool, string) {
 		ON CONFLICT (id) DO NOTHING`)
 	dbtest.OwnerExec(t, dsn, `UPDATE users SET disabled_at = NULL WHERE id IN (2, 3)`)
 	dbtest.OwnerExec(t, dsn, `UPDATE users SET disabled_at = now() WHERE id = 4`)
-	dbtest.OwnerExec(t, dsn, `TRUNCATE plugins, plugin_readbacks, plugin_content_sets, plugin_content_entries, plugin_content_templates, plugin_content_template_uses, plugin_messages, plugin_reply_drafts, session_routes, attention_asks, task_ref_writes, plugin_handoffs, routing_rules, plugin_chief_instructions, plugin_server_users, plugin_server_tasks, plugin_server_pairs`)
+	dbtest.OwnerExec(t, dsn, `TRUNCATE plugins, plugin_readbacks, plugin_content_sets, plugin_content_entries, plugin_content_templates, plugin_content_template_uses, plugin_messages, plugin_reply_drafts, session_routes, attention_asks, task_ref_writes, plugin_handoffs, routing_rules, plugin_chief_instructions, plugin_server_users, plugin_server_tasks, plugin_server_pairs, preview_chat_tokens`)
 	dbtest.OwnerExec(t, dsn, `DELETE FROM agents WHERE name LIKE 'plg-%'`)
 	dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action LIKE 'plugin.%'`)
 	return NewPG(pool), pool, dsn

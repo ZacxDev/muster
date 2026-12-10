@@ -35,6 +35,8 @@ var wantBrowserDoors = map[authz.Via]bool{
 	authz.ViaPageLink: true,
 	// A mirrored session's share link: a holder opens it in a browser.
 	authz.ViaSessionLink: true,
+	// A preview's chat token: the chat frame runs in the viewer's browser.
+	authz.ViaPreviewChat: true,
 }
 
 // machineCredentials is every credential kind that is NOT a browser's: each one
@@ -62,6 +64,7 @@ var wantBrowserOpen = map[string]bool{
 	"GET /api/instance":   true,
 	"GET /brand/logo.png": true, "GET /brand/icon-192.png": true, "GET /brand/icon-512.png": true,
 	"GET /ui-kit/v1/kit.css": true, "GET /ui-kit/v1/theme.css": true, "GET /ui-kit/v1/icons.svg": true, "GET /ui-kit/v1/kit.js": true,
+	"GET /ui-kit/v1/pdf.mjs": true, "GET /ui-kit/v1/pdf.worker.mjs": true, "GET /embed/preview-chat": true,
 	"GET /.well-known/assetlinks.json": true, "GET /api/device/web": true, "POST /api/device/pair": true,
 	"GET /f/{id}": true,
 	"GET /health": true,

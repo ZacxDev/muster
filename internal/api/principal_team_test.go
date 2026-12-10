@@ -53,6 +53,7 @@ var doorAdmitsATeam = map[authz.Via]bool{
 	authz.ViaMirrorHost:   true,  // a mirror host: a TEAM HOST's token (2b.2) acts as the team, through teamHostTools
 	authz.ViaPageLink:     false, // a page share link
 	authz.ViaSessionLink:  false, // a session share link
+	authz.ViaPreviewChat:  false, // a preview's chat token: a team-owned preview has no chat
 	authz.ViaDevice:       false, // a paired phone
 	authz.ViaPlugin:       true,  // a plugin: a TEAM VIEWER PLUGIN's token (2b.3b) acts as the team, through teamPluginRoutes
 	authz.ViaServerPlugin: false, // a server app acting for one PERSON: never a team (serverGrantLive admits persons only)
@@ -166,28 +167,33 @@ var publicRouteTeamGuard = map[string]string{
 	"GET /apple-touch-icon-precomposed.png": guardNoIdentity,
 	"GET /apple-touch-icon.png":             guardNoIdentity,
 	"GET /favicon.ico":                      guardNoIdentity,
-	"GET /health":                           guardNoIdentity,
-	"GET /login":                            guardNoIdentity,
-	"POST /auth/clear-caches":               guardNoIdentity,
-	"GET /manifest.webmanifest":             guardNoIdentity,
-	"GET /.well-known/assetlinks.json":      guardNoIdentity,
-	"GET /api/device/web":                   guardNoIdentity,
-	"GET /api/instance":                     guardNoIdentity,
-	"GET /brand/logo.png":                   guardNoIdentity,
-	"GET /brand/icon-192.png":               guardNoIdentity,
-	"GET /brand/icon-512.png":               guardNoIdentity,
-	"GET /ui-kit/v1/kit.css":                guardNoIdentity,
-	"GET /ui-kit/v1/theme.css":              guardNoIdentity,
-	"GET /ui-kit/v1/icons.svg":              guardNoIdentity,
-	"GET /ui-kit/v1/kit.js":                 guardNoIdentity,
-	"GET /readyz":                           guardNoIdentity,
-	"GET /static/":                          guardNoIdentity,
-	"GET /sw.js":                            guardNoIdentity,
-	"POST /logout":                          guardNoIdentity,
-	"/llm/":                                 guardNoIdentity,
-	"GET /auth/claim":                       guardNoIdentity,
-	"GET /invite":                           guardNoIdentity,
-	"GET /auth/reset":                       guardNoIdentity,
+	"GET /ui-kit/v1/pdf.mjs":                guardNoIdentity,
+	"GET /ui-kit/v1/pdf.worker.mjs":         guardNoIdentity,
+	// The chat frame reads no credential; its API's chat token resolves to
+	// a team never (a team-owned preview has no chat: admit refuses it).
+	"GET /embed/preview-chat":          guardNoIdentity,
+	"GET /health":                      guardNoIdentity,
+	"GET /login":                       guardNoIdentity,
+	"POST /auth/clear-caches":          guardNoIdentity,
+	"GET /manifest.webmanifest":        guardNoIdentity,
+	"GET /.well-known/assetlinks.json": guardNoIdentity,
+	"GET /api/device/web":              guardNoIdentity,
+	"GET /api/instance":                guardNoIdentity,
+	"GET /brand/logo.png":              guardNoIdentity,
+	"GET /brand/icon-192.png":          guardNoIdentity,
+	"GET /brand/icon-512.png":          guardNoIdentity,
+	"GET /ui-kit/v1/kit.css":           guardNoIdentity,
+	"GET /ui-kit/v1/theme.css":         guardNoIdentity,
+	"GET /ui-kit/v1/icons.svg":         guardNoIdentity,
+	"GET /ui-kit/v1/kit.js":            guardNoIdentity,
+	"GET /readyz":                      guardNoIdentity,
+	"GET /static/":                     guardNoIdentity,
+	"GET /sw.js":                       guardNoIdentity,
+	"POST /logout":                     guardNoIdentity,
+	"/llm/":                            guardNoIdentity,
+	"GET /auth/claim":                  guardNoIdentity,
+	"GET /invite":                      guardNoIdentity,
+	"GET /auth/reset":                  guardNoIdentity,
 	// Sign-in doors: each yields a session for a user found by GoTrue
 	// subject or email, which never names a team (users.BySub, IDByEmail,
 	// CreateClaimInvite and the users_team_no_login CHECK:

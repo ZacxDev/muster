@@ -179,7 +179,9 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"session_wakes",
 	"officer_task_handoffs",
 	"plugin_readbacks",
-	"session_shares"}
+	"session_shares",
+	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
+	"preview_chat_llm_usage"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -281,6 +283,15 @@ var wantForeignKeys = []string{
 	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"session_shares|session_shares_created_by_fkey|FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE",
 	"session_shares|session_shares_redeemed_by_fkey|FOREIGN KEY (redeemed_by) REFERENCES users(id) ON DELETE SET NULL",
+	// 0228: chat inside a preview. A token names its owner's plugin (and goes
+	// with it); a message is its chat's (and goes with it).
+	"preview_chat_tokens|preview_chat_tokens_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_tokens|preview_chat_tokens_plugin_owner_fkey|FOREIGN KEY (plugin_id, owner_id) REFERENCES plugins(id, owner_id) ON DELETE CASCADE",
+	"preview_chat_closed|preview_chat_closed_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chats|preview_chats_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_messages|preview_chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"preview_chat_messages|preview_chat_messages_chat_owner_fkey|FOREIGN KEY (chat_id, owner_id) REFERENCES preview_chats(id, owner_id) ON DELETE CASCADE",
+	"preview_chat_llm_usage|preview_chat_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	// 0213: a share's preview hand-off goes with its share.
 	"plugin_handoffs|plugin_handoffs_share_id_fkey|FOREIGN KEY (share_id) REFERENCES session_shares(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

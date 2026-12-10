@@ -74,7 +74,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Chief session runtimes](#chief-session-runtimes) | a Claude model picker per chief session | a `claude-code` chief on Kubernetes | off | not in the Compose stack |
 | [Chief nudges](#chief-nudges) | the chief nudges stalled sessions (shadow mode first) | the chief on Kubernetes, an OpenRouter key | off | not in the Compose stack |
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
-| ↳ [Plugin viewers](#plugin-viewers), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
+| ↳ [Plugin viewers](#plugin-viewers), [Preview chat](#preview-chat), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
@@ -1025,6 +1025,23 @@ views that opens its own origin, signed in as you, through a one-time
 - **Check:** `plugin origins: ON …`; `/plugins` offers a Viewer checkbox; a
   viewer plugin's [chip](plugins.md#the-session-view-chip) is on a mirrored
   window's Rendered and Terminal views.
+
+### Preview chat
+
+A page served as a [preview](previews.md) puts the UI kit's
+[`<muster-chat>`](ui-kit.md#muster-chat) on it, and anyone viewing the preview
+— the owner, or a session share link's holder with or without an account —
+asks a model about the page's documents, in muster's own chat. It runs on one
+OpenRouter key muster mints for it, never on anyone's own key.
+
+- **Needs** [plugin viewers](#plugin-viewers) (previews), a database,
+  `MUSTER_CONNECTOR_ENCRYPTION_KEY`, and an OpenRouter **management** key in a
+  file: `MUSTER_OPENROUTER_PROVISIONING_KEY_FILE`. The minted key's limit
+  (default $5), each preview's daily cap (default $1) and the model are in
+  [configuration.md](configuration.md#chat-inside-a-preview).
+- **Check:** `preview chat: on, model …` at boot; a preview's `<muster-chat>`
+  opens instead of saying "Chat isn't set up on this server". The example app
+  in `examples/finance-demo/` exercises it.
 
 ### Plugin tasks
 

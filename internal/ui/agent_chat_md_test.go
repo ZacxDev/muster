@@ -253,9 +253,12 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 		"ChatMessageHTML <- api.wsSentEcho",
 		"ChatStreamEndHTML <- api.wsChatStream.endBubbleLocked",
 		"ChatStreamHTML <- api.wsChatStream.sendHTMLLocked",
+		// The preview chat's frame (preview_chat.go): the same renderer.
+		"ChatStreamHTML <- ui.PreviewChatStreamHTML",
 		"chatMessageBody <- ui.ChatMessageHTML",
 		"chatMessageBody <- ui.ChatStreamEndHTML",
 		"chatMessageBody <- ui.ChatStreamHTML",
+		"chatMessageBody <- ui.PreviewChatBubbleHTML",
 		"chatMessageBody <- ui.chatBubbleUnfolded",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

@@ -337,6 +337,31 @@ Pick the header your proxy **writes**, never one it only passes on:
 | `MUSTER_FARO_UPSTREAM` | none | no | The Faro receiver's collect URL (for example an Alloy `faro.receiver`). Setting it turns front-end monitoring on through muster's own relay: the page posts to `POST /telemetry/faro` on muster's origin, and muster forwards each batch here, adding `MUSTER_FARO_API_KEY` itself. Signed-in users only, 256 KiB per batch, 120 batches a minute per browser tab and 600 per user, `Retry-After: 5` past that. It takes precedence over `MUSTER_FARO_URL`. Not an `http(s)` URL refuses to boot. See [telemetry.md](telemetry.md). |
 | `MUSTER_HOST_ICONS` | none | no | Comma-separated `<host>=<icon>` entries giving a mirrored host its icon by name, whatever order its token was minted in (e.g. `laptop=laptop,tower=server`). The icons: `laptop`, `server`, `terminal`, `chip`, `phone`, `home`, `globe`, `box`, `bolt`, `star`, `moon`, `drive`. No other host draws an icon named here. A name that is not a host name (lower-case letters, digits and inner hyphens), `cluster`, an unknown icon, or one icon for two hosts refuses to boot. |
 
+### Chat inside a preview
+
+The UI kit's [`<muster-chat>`](ui-kit.md#muster-chat) lets anyone viewing a
+[preview](previews.md) chat with a model about the page's documents. It runs on
+**one OpenRouter key muster mints for it** with the operator's OpenRouter
+**management key** (a "provisioning" key: it manages API keys and cannot call a
+model). Without the management key every chat says "Chat isn't set up on this
+server" and nothing is called. It needs `MUSTER_PLUGINS=1`,
+`MUSTER_PLUGIN_ORIGINS` (previews' viewer plugins), a database and
+`MUSTER_CONNECTOR_ENCRYPTION_KEY` (the minted key is stored sealed with it, as
+people's own keys are); a management key without them refuses to boot.
+
+| variable | default | required | what it does |
+|---|---|---|---|
+| `MUSTER_OPENROUTER_PROVISIONING_KEY_FILE` | none | no | A file holding an OpenRouter **management** key, alone on one line. Setting it turns chat inside previews on. There is no plain variable: the key is read from the file only and is never logged. With it muster mints ONE API key for preview chats through OpenRouter's key-management API (`POST /api/v1/keys` with `limit`), stores it sealed, and re-mints it when the stored one no longer opens, OpenRouter no longer knows it, or a chat's request is refused for its key (the old key is then deleted at OpenRouter). Preview chats never use `MUSTER_AGENT_OPENROUTER_KEY`, the chief sessions' key or anyone's own key. An unreadable or empty file, a file with more than the key, or the same key as `MUSTER_AGENT_OPENROUTER_KEY` refuses to boot. |
+| `MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD` | `5` | no | The minted key's USD limit at OpenRouter: what every preview chat on the server may spend together, in all. A changed value is applied to the existing key at the next start (`PATCH /api/v1/keys/{hash}`). Once spent, preview chats say the server's budget is used up: muster never mints a new key to get around it. Must be above 0. Set without the management key's file, boot is refused. |
+| `MUSTER_PREVIEW_CHAT_DAILY_USD` | `1` | no | Each preview's cap per UTC day, in USD, from the cost OpenRouter reports per request, enforced by muster before each request is sent (a pessimistic reservation, settled to the billed cost). Reached: that preview's chat is refused until 00:00 UTC; other previews are unaffected. Shared out: one session share's holders get at most a quarter of it and all watchers half, so the owner keeps at least half. Must be above 0. Set without the management key's file, boot is refused. |
+| `MUSTER_PREVIEW_CHAT_MODELS` | `deepseek/deepseek-v4.1-flash,google/gemini-2.5-flash-lite,openai/gpt-5-nano` | no | The OpenRouter models a preview chat's viewer may pick from (muster's model picker, in the chat's header), comma-separated, at most 8, each `<vendor>/<model>` (`openrouter/` in front is optional); the first is a new chat's. Any viewer may pick, the owner and an anonymous share holder alike, so list inexpensive models. A pick or a turn on a model off this list is refused, and so is one OpenRouter's catalogue no longer lists (the chief sessions' check, which fails closed when the catalogue cannot be read). Each must support tool calls. Set without the management key's file, boot is refused. |
+| `MUSTER_PREVIEW_CHAT_VISION_MODEL` | `google/gemini-2.5-flash-lite` | no | The model an image the page uploads is read with (the kit's `readImage`): vision-capable, on the same minted key and under the same per-preview daily cap; also checked against the catalogue. Set without the management key's file, boot is refused. |
+
+The rate limits (in muster's memory, per minute): 30 questions or tool rounds
+for all of one preview's viewers, 12 for one viewer (the owner, or one share
+link, whose anonymous holders muster cannot tell apart), 30 chat tokens minted
+for one preview.
+
 ## muster-server: permission router and approvals
 
 muster can also run beside a separate permission router: a service that records
@@ -787,6 +812,7 @@ except the last two, which the Compose smoke test sets and which say so.
 | `MUSTER_E2E_GITHUB_API` | none | no | (`e2eterm`) Points every GitHub API call at this base URL (a fake GitHub), so the task forms' repo picker can be driven with fixture repos. |
 | `MUSTER_E2E_OPENROUTER_MODELS` | none | no | (`e2eterm`) Points the model search at this URL instead of OpenRouter's public model list (a fake catalogue). |
 | `MUSTER_E2E_SUGGEST_URL` | none | no | (`e2eterm`) Points the suggested replies' model at this chat-completions URL, on a fixed invented key, instead of OpenRouter (the chip row spec's fake model). |
+| `MUSTER_E2E_OPENROUTER_API` | none | no | (`e2eterm`) A fake OpenRouter API base for [chat inside a preview](#chat-inside-a-preview): its key-management API (`<base>/v1/keys`) and its messages endpoint (`<base>/v1/messages`), so the preview chat's spec never calls the real provider. |
 | `MUSTER_E2E_CHARTER_SUMMARY_URL` | none | no | (`e2eterm`) Points the officer charter summary's model at this chat-completions URL, on a fixed invented key, instead of OpenRouter (the officer page spec's fake model). |
 | `MUSTER_E2E_AGENT_ENDPOINT` | none | no | (`e2eterm`) Points every agent's gateway endpoint at this loopback URL (`http://127.0.0.1:<port>`, anything else refused): the answer-delivery spec's fake runtime. |
 | `MUSTER_E2E_GOTRUE_SKEW` | none (`30s`, `gotrue.DefaultSkew`) | no | (`e2eterm`) The GoTrue access-token verifier's clock skew, a Go duration, so the specs that outlive an access token wait seconds instead of 35 s. |

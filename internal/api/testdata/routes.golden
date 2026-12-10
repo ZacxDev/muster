@@ -144,6 +144,7 @@ GET /brand/icon-192.png
 GET /brand/icon-512.png
 GET /brand/logo.png
 GET /connectors
+GET /embed/preview-chat
 GET /events
 GET /f/{id}
 GET /favicon.ico
@@ -223,6 +224,8 @@ GET /teams/{id}/plugins
 GET /ui-kit/v1/icons.svg
 GET /ui-kit/v1/kit.css
 GET /ui-kit/v1/kit.js
+GET /ui-kit/v1/pdf.mjs
+GET /ui-kit/v1/pdf.worker.mjs
 GET /ui-kit/v1/theme.css
 GET /ui/agents/repos
 GET /ui/agents/{id}/header
@@ -402,6 +405,10 @@ POST /auth/reset
 POST /chief/provision
 POST /connectors
 POST /connectors/{name}/rotate
+POST /embed/preview-chat/api/model
+POST /embed/preview-chat/api/open
+POST /embed/preview-chat/api/read-image
+POST /embed/preview-chat/api/turn
 POST /flows/jobs
 POST /flows/jobs/{id}/cancel
 POST /flows/requests/{id}/approve
@@ -474,6 +481,8 @@ POST /plugin/v1/messages/{id}/owner-answered
 POST /plugin/v1/notify
 POST /plugin/v1/owners/check
 POST /plugin/v1/pair
+POST /plugin/v1/preview-chat/close
+POST /plugin/v1/preview-chat/tokens
 POST /plugin/v1/readbacks/claim
 POST /plugin/v1/readbacks/{id}/answer
 POST /plugin/v1/shares/check

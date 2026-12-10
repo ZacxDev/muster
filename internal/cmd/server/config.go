@@ -549,6 +549,14 @@ const (
 	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
 	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
 	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
+	// Chat inside a preview (previewchat.go): the OpenRouter management key's
+	// file (the switch), the minted key's USD limit, each preview's daily cap
+	// and the model.
+	envPreviewChatProvisioningKeyFile = "MUSTER_OPENROUTER_PROVISIONING_KEY_FILE"
+	envPreviewChatKeyLimitUSD         = "MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD"
+	envPreviewChatDailyUSD            = "MUSTER_PREVIEW_CHAT_DAILY_USD"
+	envPreviewChatModels              = "MUSTER_PREVIEW_CHAT_MODELS"
+	envPreviewChatVisionModel         = "MUSTER_PREVIEW_CHAT_VISION_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"
@@ -716,6 +724,11 @@ const (
 	// A fake chat-completions URL the officer charter summary's model is
 	// pointed at (on a fixed invented key). Read only by e2eupstreams.go.
 	envE2ECharterSummaryURL = "MUSTER_E2E_CHARTER_SUMMARY_URL"
+	// A fake OpenRouter API base for chat inside previews: its key-management
+	// API (<base>/v1/keys) and its messages endpoint (<base>/v1/messages), so
+	// the preview chat's spec never calls the real provider. Read only by
+	// e2eupstreams.go.
+	envE2EOpenRouterAPI = "MUSTER_E2E_OPENROUTER_API"
 	// The GoTrue verifier's clock skew (a Go duration) instead of
 	// gotrue.DefaultSkew, so the specs that outlive an access token wait
 	// seconds rather than 35 s. Read only by e2egotrue.go.
@@ -1235,6 +1248,9 @@ type config struct {
 	// ChiefSessions is the chief's OpenRouter sessions' spend door
 	// (chiefsessions.go): On when MUSTER_CHIEF_SESSIONS_OPENROUTER=1.
 	ChiefSessions chiefSessionsConfig
+	// PreviewChat is chat inside a preview (previewchat.go): On when
+	// MUSTER_OPENROUTER_PROVISIONING_KEY_FILE is set.
+	PreviewChat previewChatConfig
 
 	// AgentGateway names the agent runtime whose chat wire this deployment talks:
 	// one of gatewayChoices. Default gatewayNone, which leaves
@@ -2432,6 +2448,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	if err := c.applyChiefSessions(getenv); err != nil {
+		return config{}, err
+	}
+	if err := c.applyPreviewChat(getenv); err != nil {
 		return config{}, err
 	}
 	// Last: it refuses agent-plane variables set beside it, so every one of
