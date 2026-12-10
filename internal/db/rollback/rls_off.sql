@@ -406,9 +406,6 @@ BEGIN
         ALTER TABLE public.preview_chat_llm_usage NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.preview_chat_llm_usage DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.preview_chat_llm_usage ALTER COLUMN owner_id SET DEFAULT 1;
-        ALTER TABLE public.preview_chat_llm_reservations NO FORCE ROW LEVEL SECURITY;
-        ALTER TABLE public.preview_chat_llm_reservations DISABLE ROW LEVEL SECURITY;
-        ALTER TABLE public.preview_chat_llm_reservations ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
     -- 0211 (session_shares), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_shares') IS NOT NULL THEN

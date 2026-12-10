@@ -889,6 +889,8 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaPreviewChat: {
 		"POST /embed/preview-chat/api/open",
 		"POST /embed/preview-chat/api/turn",
+		"POST /embed/preview-chat/api/model",
+		"POST /embed/preview-chat/api/read-image",
 	},
 	// A DEVICE credential (0039) opens exactly the device tier.
 	authz.ViaDevice: {

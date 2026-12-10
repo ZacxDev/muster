@@ -30,10 +30,12 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +53,8 @@ const (
 	PreviewChatFramePath  = "/embed/preview-chat"
 	previewChatOpenPath   = PreviewChatFramePath + "/api/open"
 	previewChatTurnPath   = PreviewChatFramePath + "/api/turn"
+	previewChatModelPath  = PreviewChatFramePath + "/api/model"
+	previewChatImagePath  = PreviewChatFramePath + "/api/read-image"
 )
 
 // PreviewChatStore is what the doors need of previewchat.PGStore.
@@ -60,16 +64,25 @@ type PreviewChatStore interface {
 	TokenByValue(ctx context.Context, tok string, now time.Time) (previewchat.Token, error)
 	ClosePreview(ctx context.Context, preview string) (int, error)
 	OpenChat(ctx context.Context, preview, viewer, handle string) (previewchat.Chat, error)
+	SetModel(ctx context.Context, chatID int64, model string) error
 }
 
 // PreviewChat is EnablePreviewChat's input.
 type PreviewChat struct {
 	Store PreviewChatStore
+	// Budget is the one reservation ledger (chiefusage.PGStore). Required.
+	Budget previewchat.Budget
 	// Keys is the minted key (previewchat.Keys). Required: there is no other
 	// key a preview chat may run on.
 	Keys previewchat.KeySource
-	// Model is the OpenRouter model id every preview chat is pinned to.
-	Model string
+	// Models is MUSTER_PREVIEW_CHAT_MODELS: the OpenRouter model ids a
+	// viewer may pick from (catalogue ids, no openrouter/ prefix), the first
+	// the default. Every pick and every turn is also checked against the
+	// catalogue (chiefSessionCatalog).
+	Models []string
+	// VisionModel is MUSTER_PREVIEW_CHAT_VISION_MODEL: the model an uploaded
+	// image is read with.
+	VisionModel string
 	// DailyUSD is the per-preview daily cap (> 0).
 	DailyUSD float64
 	// Upstream replaces the provider's API base, HTTP its transport: tests.
@@ -80,9 +93,12 @@ type PreviewChat struct {
 // previewChatRuntime is set exactly when preview chats are set up (a
 // management key is configured); nil: every door answers "not set up".
 type previewChatRuntime struct {
-	store   PreviewChatStore
-	engine  *previewchat.Engine
-	limiter *previewchat.Limiter
+	store       PreviewChatStore
+	engine      *previewchat.Engine
+	limiter     *previewchat.Limiter
+	models      []string
+	visionModel string
+	dailyUSD    float64
 }
 
 // EnablePreviewChat turns preview chats on. Call it after UseExtensions.
@@ -90,10 +106,12 @@ func (s *Server) EnablePreviewChat(c PreviewChat) error {
 	switch {
 	case c.Store == nil:
 		return errors.New("preview chat: no store")
+	case c.Budget == nil:
+		return errors.New("preview chat: no budget ledger")
 	case c.Keys == nil:
 		return errors.New("preview chat: no key")
-	case strings.TrimSpace(c.Model) == "":
-		return errors.New("preview chat: no model")
+	case len(c.Models) == 0 || strings.TrimSpace(c.VisionModel) == "":
+		return errors.New("preview chat: no models")
 	case !(c.DailyUSD > 0):
 		return errors.New("preview chat: the daily cap must be above 0")
 	case s.ext.Plugins == nil || len(s.ext.PluginOrigins) == 0:
@@ -104,7 +122,8 @@ func (s *Server) EnablePreviewChat(c PreviewChat) error {
 		return err
 	}
 	s.previewChat = &previewChatRuntime{store: c.Store, limiter: previewchat.NewLimiter(),
-		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Model: c.Model, DailyUSD: c.DailyUSD, Logger: s.logger}}
+		models: append([]string(nil), c.Models...), visionModel: c.VisionModel, dailyUSD: c.DailyUSD,
+		engine: &previewchat.Engine{Proxy: px, Keys: c.Keys, Store: c.Store, Budget: c.Budget, DailyUSD: c.DailyUSD, Logger: s.logger}}
 	return nil
 }
 
@@ -114,6 +133,170 @@ func (s *Server) registerPreviewChatRoutes(mux Mux) {
 	mux.HandleFunc("GET "+PreviewChatFramePath, s.requirePluginOriginsOn(s.handlePreviewChatFrame))
 	mux.HandleFunc("POST "+previewChatOpenPath, s.requirePluginOriginsOn(s.requirePreviewChatToken(s.handlePreviewChatOpen)))
 	mux.HandleFunc("POST "+previewChatTurnPath, s.requirePluginOriginsOn(s.requirePreviewChatToken(s.handlePreviewChatTurn)))
+	mux.HandleFunc("POST "+previewChatModelPath, s.requirePluginOriginsOn(s.requirePreviewChatToken(s.handlePreviewChatModel)))
+	mux.HandleFunc("POST "+previewChatImagePath, s.requirePluginOriginsOn(s.requirePreviewChatToken(s.handlePreviewChatImage)))
+}
+
+// --- the models a viewer may pick, and the spend ------------------------------
+
+// PreviewChatModelRefusal is what a pick or a turn on a model off
+// MUSTER_PREVIEW_CHAT_MODELS is answered.
+const PreviewChatModelRefusal = "that model is not one this server offers for preview chats (MUSTER_PREVIEW_CHAT_MODELS)"
+
+// previewChatModelCheck is THE model check of a preview chat: id must be on
+// the allowlist AND an exact model of OpenRouter's catalogue (the chief
+// sessions' check, which fails closed). "" when it passes, else the error
+// code and its sentence.
+func (s *Server) previewChatModelCheck(ctx context.Context, id string) (string, string) {
+	rt := s.previewChat
+	if !slices.Contains(rt.models, id) && id != rt.visionModel {
+		return "model_not_allowed", PreviewChatModelRefusal
+	}
+	cat, err := s.chiefSessionCatalog(ctx)
+	if err != nil {
+		return "model_unavailable", ChiefSessionCatalogUnreadable
+	}
+	if r := resolveChiefSessionModel(id, cat); r.Refusal != "" || r.Model != catalogSlug(id) {
+		return "model_unavailable", "OpenRouter no longer lists " + id
+	}
+	return "", ""
+}
+
+// chatModel is the model chat runs on: its pick while still on the
+// allowlist, else the list's first.
+func (rt *previewChatRuntime) chatModel(c previewchat.Chat) string {
+	if c.Model != "" && slices.Contains(rt.models, c.Model) {
+		return c.Model
+	}
+	return rt.models[0]
+}
+
+// previewChatModelHits is the allowlist as muster's model picker draws it,
+// with the catalogue's names and prices when it can be read.
+func (s *Server) previewChatModelHits(ctx context.Context) []ui.OpenRouterModelHit {
+	rt := s.previewChat
+	byID := map[string]CatalogModel{}
+	if cat, err := s.chiefSessionCatalog(ctx); err == nil {
+		for _, m := range cat {
+			byID[m.ID] = m
+		}
+	}
+	out := make([]ui.OpenRouterModelHit, 0, len(rt.models))
+	for _, id := range rt.models {
+		m := byID[id]
+		out = append(out, ui.OpenRouterModelHit{ID: id, Name: m.Name, ContextLength: m.ContextLength,
+			PromptUSD: m.Pricing.Prompt, CompletionUSD: m.Pricing.Completion})
+	}
+	return out
+}
+
+// previewChatSpendHTML is today's spend of t's preview against its daily cap,
+// read from the one ledger.
+func (s *Server) previewChatSpendHTML(ctx context.Context, preview string) string {
+	rt := s.previewChat
+	sp, err := rt.engine.Budget.PreviewSpendOf(ctx, preview, llmproxy.Day(s.now()))
+	if err != nil {
+		s.logger.Printf("preview chat: read preview %s's spend: %v", preview, err)
+		return ""
+	}
+	return ui.PreviewChatSpendHTML(sp.Spent, rt.dailyUSD)
+}
+
+// handlePreviewChatModel is POST /embed/preview-chat/api/model {chat, model}:
+// the chat's viewer picks its model from the allowlist.
+func (s *Server) handlePreviewChatModel(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Origin, Chat, Model string
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad_request"})
+		return
+	}
+	t := previewChatTokenFrom(r.Context())
+	if in.Origin != t.Origin {
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "wrong_origin"})
+		return
+	}
+	// The picker offers the allowlist only (the vision model is not a chat's).
+	code, msg := "model_not_allowed", PreviewChatModelRefusal
+	if slices.Contains(s.previewChat.models, in.Model) {
+		code, msg = s.previewChatModelCheck(r.Context(), in.Model)
+	}
+	if code != "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": code, "message": msg})
+		return
+	}
+	c, err := s.previewChat.store.OpenChat(r.Context(), t.Preview, t.Viewer, in.Chat)
+	switch {
+	case in.Chat == "" || errors.Is(err, previewchat.ErrNotFound):
+		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no_such_chat"})
+		return
+	case errors.Is(err, previewchat.ErrClosed):
+		s.writeJSON(w, http.StatusGone, map[string]any{"error": "preview_closed"})
+		return
+	case err != nil:
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "internal"})
+		return
+	}
+	if err := s.previewChat.store.SetModel(r.Context(), c.ID, in.Model); err != nil {
+		s.logger.Printf("preview chat: set chat %s's model: %v", c.Handle, err)
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "internal"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"model": in.Model})
+}
+
+// handlePreviewChatImage is POST /embed/preview-chat/api/read-image
+// {media_type, data (base64)}: one image read by the vision model, on the
+// token's preview's key and cap (previewchat vision.go). The image is not
+// stored.
+func (s *Server) handlePreviewChatImage(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Origin    string `json:"origin"`
+		MediaType string `json:"media_type"`
+		Data      string `json:"data"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, previewchat.MaxImageBytes*4/3+(8<<10))).Decode(&in); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "message": "send one image of at most 4 MiB"})
+		return
+	}
+	t := previewChatTokenFrom(r.Context())
+	if in.Origin != t.Origin {
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "wrong_origin"})
+		return
+	}
+	data, err := base64.StdEncoding.DecodeString(in.Data)
+	if err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "message": "the image is not base64"})
+		return
+	}
+	rt := s.previewChat
+	now := s.now()
+	if !rt.limiter.Allow("turn:"+t.Preview, previewchat.TurnsPerPreviewPerMinute, now) ||
+		!rt.limiter.Allow("viewer:"+t.Preview+":"+t.Viewer, previewchat.TurnsPerViewerPerMinute, now) {
+		w.Header().Set("Retry-After", "60")
+		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": "rate_limited"})
+		return
+	}
+	if code, msg := s.previewChatModelCheck(r.Context(), rt.visionModel); code != "" {
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": code, "message": msg})
+		return
+	}
+	f, code, msg := rt.engine.ReadImage(r.Context(), previewchat.Chat{OwnerID: t.OwnerID, Preview: t.Preview, Viewer: t.Viewer},
+		rt.visionModel, in.MediaType, data)
+	if code != "" {
+		status := http.StatusBadGateway
+		switch code {
+		case previewchat.CodeBadRequest:
+			status = http.StatusBadRequest
+		case previewchat.CodeDailyCap:
+			status = http.StatusPaymentRequired
+		}
+		s.writeJSON(w, status, map[string]any{"error": code, "message": msg})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"fields": f, "model": rt.visionModel,
+		"spend": s.previewChatSpendHTML(r.Context(), t.Preview)})
 }
 
 // previewZone is the zone a viewer plugin's origin pattern names
@@ -237,7 +420,16 @@ func (s *Server) handlePreviewChatFrame(w http.ResponseWriter, r *http.Request) 
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	_ = ui.PreviewChatPage(ui.PreviewChatView{Origin: origin, SetUp: s.previewChat != nil, Brand: s.uiBrand(r.Context())}).Render(w)
+	_ = ui.PreviewChatPage(previewChatView(s, r, origin)).Render(w)
+}
+
+// previewChatView is the frame page's view.
+func previewChatView(s *Server, r *http.Request, origin string) ui.PreviewChatView {
+	v := ui.PreviewChatView{Origin: origin, SetUp: s.previewChat != nil, Brand: s.uiBrand(r.Context())}
+	if v.SetUp {
+		v.Models = s.previewChatModelHits(r.Context())
+	}
+	return v
 }
 
 // --- the chat token's door -----------------------------------------------------
@@ -350,7 +542,8 @@ func (s *Server) handlePreviewChatOpen(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "internal"})
 		return
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"chat": c.Handle, "html": ui.PreviewChatHistoryHTML(previewChatLines(msgs))})
+	s.writeJSON(w, http.StatusOK, map[string]any{"chat": c.Handle, "html": ui.PreviewChatHistoryHTML(previewChatLines(msgs)),
+		"model": rt.chatModel(c), "spend": s.previewChatSpendHTML(r.Context(), t.Preview)})
 }
 
 // handlePreviewChatTurn is POST /embed/preview-chat/api/turn: one turn, as
@@ -397,8 +590,14 @@ func (s *Server) handlePreviewChatTurn(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+	model := rt.chatModel(c)
+	if code, msg := s.previewChatModelCheck(r.Context(), model); code != "" {
+		send("error", map[string]any{"code": code, "message": msg})
+		return
+	}
+	defer func() { send("spend", map[string]any{"html": s.previewChatSpendHTML(r.Context(), t.Preview)}) }()
 	var last time.Time
-	rt.engine.Turn(r.Context(), c, in.TurnIn, func(e previewchat.Event) {
+	rt.engine.Turn(r.Context(), c, model, in.TurnIn, func(e previewchat.Event) {
 		switch e.Kind {
 		case "user":
 			send("user", map[string]any{"html": ui.PreviewChatBubbleHTML("user", e.Text)})

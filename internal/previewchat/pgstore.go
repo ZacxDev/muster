@@ -145,8 +145,12 @@ func (s *PGStore) OpenChat(ctx context.Context, preview, viewer, handle string) 
 		return c, err
 	}
 	var closed *time.Time
-	err = s.pool.QueryRow(ctx, `SELECT id, handle, closed_at FROM preview_chats
-		WHERE owner_id = $1 AND handle = $2 AND preview_id = $3 AND viewer = $4`, o, handle, preview, viewer).Scan(&c.ID, &c.Handle, &closed)
+	var model *string
+	err = s.pool.QueryRow(ctx, `SELECT id, handle, model, closed_at FROM preview_chats
+		WHERE owner_id = $1 AND handle = $2 AND preview_id = $3 AND viewer = $4`, o, handle, preview, viewer).Scan(&c.ID, &c.Handle, &model, &closed)
+	if model != nil {
+		c.Model = *model
+	}
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return Chat{}, ErrNotFound
@@ -157,6 +161,17 @@ func (s *PGStore) OpenChat(ctx context.Context, preview, viewer, handle string) 
 		return c, ErrClosed
 	}
 	return c, nil
+}
+
+// SetModel stores the model chat's viewer picked (the caller checked it is
+// on the allowlist).
+func (s *PGStore) SetModel(ctx context.Context, chatID int64, model string) error {
+	o, err := owner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE preview_chats SET model = $3 WHERE owner_id = $1 AND id = $2`, o, chatID, model)
+	return err
 }
 
 // Messages is chat's messages, oldest first.
@@ -196,121 +211,6 @@ func (s *PGStore) Append(ctx context.Context, chatID int64, role string, content
 		return err
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO preview_chat_messages (owner_id, chat_id, role, content) VALUES ($1, $2, $3, $4)`, o, chatID, role, raw)
-	return err
-}
-
-// Spend is a preview's day as the cap reads it.
-type Spend struct {
-	Spent, Reserved float64
-}
-
-// Reserve takes, under a per-preview lock, the amount decide answers for the
-// preview's spend on day (0 or less: nothing reserved, no ticket), held until
-// Settle or Release, or ttl.
-func (s *PGStore) Reserve(ctx context.Context, preview string, day time.Time, ttl time.Duration, decide func(Spend) float64) (int64, error) {
-	o, err := owner(ctx)
-	if err != nil {
-		return 0, err
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('muster.preview-chat-llm:' || $1::bigint::text || ':' || $2, 0))`, o, preview); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM preview_chat_llm_reservations WHERE owner_id = $1 AND expires_at <= now()`, o); err != nil {
-		return 0, err
-	}
-	sp, err := spend(ctx, tx, o, preview, day)
-	if err != nil {
-		return 0, err
-	}
-	amount := decide(sp)
-	if !(amount > 0) {
-		return 0, tx.Commit(ctx)
-	}
-	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO preview_chat_llm_reservations (owner_id, preview_id, amount_usd, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id`, o, preview, amount, ttl.Seconds()).Scan(&id); err != nil {
-		return 0, err
-	}
-	return id, tx.Commit(ctx)
-}
-
-// SpendOf reads preview's day.
-func (s *PGStore) SpendOf(ctx context.Context, preview string, day time.Time) (Spend, error) {
-	o, err := owner(ctx)
-	if err != nil {
-		return Spend{}, err
-	}
-	return spend(ctx, s.pool, o, preview, day)
-}
-
-type querier interface {
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-}
-
-func spend(ctx context.Context, q querier, o int64, preview string, day time.Time) (Spend, error) {
-	var sp Spend
-	err := q.QueryRow(ctx, `SELECT
-		COALESCE((SELECT cost_usd::float8 FROM preview_chat_llm_usage WHERE owner_id = $1 AND preview_id = $2 AND day = $3), 0),
-		COALESCE((SELECT sum(amount_usd)::float8 FROM preview_chat_llm_reservations WHERE owner_id = $1 AND preview_id = $2 AND expires_at > now()), 0)`,
-		o, preview, day).Scan(&sp.Spent, &sp.Reserved)
-	return sp, err
-}
-
-// Usage is one request's booked usage.
-type Usage struct {
-	Preview   string
-	Day       time.Time
-	Input     int64
-	Output    int64
-	CostUSD   float64
-	Estimated bool
-}
-
-// Settle books u and drops reservation id (0: none).
-func (s *PGStore) Settle(ctx context.Context, id int64, u Usage) error {
-	o, err := owner(ctx)
-	if err != nil {
-		return err
-	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if id > 0 {
-		if _, err := tx.Exec(ctx, `DELETE FROM preview_chat_llm_reservations WHERE id = $1 AND owner_id = $2`, id, o); err != nil {
-			return err
-		}
-	}
-	est := int64(0)
-	if u.Estimated {
-		est = 1
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO preview_chat_llm_usage (owner_id, preview_id, day, requests, input_tokens, output_tokens, cost_usd, estimated_requests)
-		VALUES ($1, $2, $3, 1, $4, $5, $6, $7)
-		ON CONFLICT (owner_id, preview_id, day) DO UPDATE SET requests = preview_chat_llm_usage.requests + 1,
-		  input_tokens = preview_chat_llm_usage.input_tokens + EXCLUDED.input_tokens,
-		  output_tokens = preview_chat_llm_usage.output_tokens + EXCLUDED.output_tokens,
-		  cost_usd = preview_chat_llm_usage.cost_usd + EXCLUDED.cost_usd,
-		  estimated_requests = preview_chat_llm_usage.estimated_requests + EXCLUDED.estimated_requests,
-		  updated_at = now()`, o, u.Preview, u.Day, max(u.Input, 0), max(u.Output, 0), max(u.CostUSD, 0), est); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
-}
-
-// Release drops reservation id.
-func (s *PGStore) Release(ctx context.Context, id int64) error {
-	o, err := owner(ctx)
-	if err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, `DELETE FROM preview_chat_llm_reservations WHERE id = $1 AND owner_id = $2`, id, o)
 	return err
 }
 

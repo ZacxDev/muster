@@ -405,7 +405,9 @@ POST /auth/reset
 POST /chief/provision
 POST /connectors
 POST /connectors/{name}/rotate
+POST /embed/preview-chat/api/model
 POST /embed/preview-chat/api/open
+POST /embed/preview-chat/api/read-image
 POST /embed/preview-chat/api/turn
 POST /flows/jobs
 POST /flows/jobs/{id}/cancel

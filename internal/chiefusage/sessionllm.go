@@ -3,6 +3,7 @@ package chiefusage
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -204,7 +205,8 @@ func sessionSpend(ctx context.Context, q interface {
 	var sp SessionSpend
 	err := q.QueryRow(ctx, `SELECT
 		(SELECT coalesce(sum(cost_usd), 0)::float8 FROM chief_session_llm_usage WHERE owner_id = $1 AND day = $3::date),
-		(SELECT coalesce(sum(amount_usd), 0)::float8 FROM chief_session_llm_reservations WHERE owner_id = $1 AND expires_at > now()),
+		(SELECT coalesce(sum(amount_usd), 0)::float8 FROM chief_session_llm_reservations
+			WHERE owner_id = $1 AND session_id IS NOT NULL AND expires_at > now()),
 		(SELECT coalesce(sum(cost_usd), 0)::float8 FROM chief_session_llm_usage WHERE owner_id = $1 AND session_id = $2),
 		(SELECT coalesce(sum(amount_usd), 0)::float8 FROM chief_session_llm_reservations
 			WHERE owner_id = $1 AND session_id = $2 AND expires_at > now())`,
@@ -230,35 +232,57 @@ func (s *PGStore) Reserve(ctx context.Context, sessionID int64, day time.Time, t
 	if err != nil {
 		return 0, SessionSpend{}, err
 	}
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return 0, SessionSpend{}, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('muster.chief-session-llm:' || $1::bigint::text, 0))`, o); err != nil {
-		return 0, SessionSpend{}, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM chief_session_llm_reservations WHERE owner_id = $1 AND expires_at <= now()`, o); err != nil {
-		return 0, SessionSpend{}, err
-	}
-	sp, err := sessionSpend(ctx, tx, o, sessionID, day)
-	if err != nil {
-		return 0, sp, err
-	}
-	amount := decide(sp)
-	if !(amount > 0) {
-		return 0, sp, tx.Commit(ctx)
-	}
-	var id int64
-	if err := tx.QueryRow(ctx, `INSERT INTO chief_session_llm_reservations (owner_id, session_id, amount_usd, expires_at)
-		VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id`, o, sessionID, amount, ttl.Seconds()).Scan(&id); err != nil {
-		return 0, sp, err
-	}
-	return id, sp, tx.Commit(ctx)
+	var sp SessionSpend
+	id, err := s.reserve(ctx, o, "muster.chief-session-llm:"+strconv.FormatInt(o, 10), ttl, func(tx pgx.Tx) (float64, error) {
+		var err error
+		sp, err = sessionSpend(ctx, tx, o, sessionID, day)
+		if err != nil {
+			return 0, err
+		}
+		return decide(sp), nil
+	}, "session_id", sessionID)
+	return id, sp, err
 }
 
-// Settle implements SessionLLMStore.
-func (s *PGStore) Settle(ctx context.Context, id int64, u SessionLLMUsage) error {
+// reserve is THE ONE RESERVATION LEDGER's write (chief_session_llm_reservations),
+// for a chief session's budget and a preview chat's alike: in ONE transaction
+// under the advisory lock lockKey, the owner's expired reservations are swept,
+// read answers the amount to hold (reading the spend inside the transaction),
+// and an amount above 0 is recorded against the budget column (session_id or
+// preview_id) for ttl. 0 reserves nothing (id 0).
+func (s *PGStore) reserve(ctx context.Context, o int64, lockKey string, ttl time.Duration,
+	read func(tx pgx.Tx) (float64, error), column string, key any) (int64, error) {
+	if column != "session_id" && column != "preview_id" {
+		return 0, errors.New("chiefusage: a reservation is a session's or a preview's")
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, lockKey); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM chief_session_llm_reservations WHERE owner_id = $1 AND expires_at <= now()`, o); err != nil {
+		return 0, err
+	}
+	amount, err := read(tx)
+	if err != nil {
+		return 0, err
+	}
+	if !(amount > 0) {
+		return 0, tx.Commit(ctx)
+	}
+	var id int64
+	if err := tx.QueryRow(ctx, `INSERT INTO chief_session_llm_reservations (owner_id, `+column+`, amount_usd, expires_at)
+		VALUES ($1, $2, $3, now() + make_interval(secs => $4)) RETURNING id`, o, key, amount, ttl.Seconds()).Scan(&id); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit(ctx)
+}
+
+// settle drops reservation id and runs book in the same transaction.
+func (s *PGStore) settle(ctx context.Context, id int64, book func(tx pgx.Tx) error) error {
 	o, err := owner(ctx)
 	if err != nil {
 		return err
@@ -268,13 +292,20 @@ func (s *PGStore) Settle(ctx context.Context, id int64, u SessionLLMUsage) error
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM chief_session_llm_reservations WHERE id = $1 AND owner_id = $2`, id, o); err != nil {
-		return err
+	if id > 0 {
+		if _, err := tx.Exec(ctx, `DELETE FROM chief_session_llm_reservations WHERE id = $1 AND owner_id = $2`, id, o); err != nil {
+			return err
+		}
 	}
-	if err := bookSessionLLM(ctx, tx, u); err != nil {
+	if err := book(tx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Settle implements SessionLLMStore.
+func (s *PGStore) Settle(ctx context.Context, id int64, u SessionLLMUsage) error {
+	return s.settle(ctx, id, func(tx pgx.Tx) error { return bookSessionLLM(ctx, tx, u) })
 }
 
 // Release implements SessionLLMStore.

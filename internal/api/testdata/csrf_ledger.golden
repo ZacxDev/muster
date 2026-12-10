@@ -62,7 +62,9 @@ bearer-only POST /api/token-asks
 bearer-only POST /api/token-asks/{id}/cancel
 bearer-only POST /api/token-pages
 bearer-only POST /api/token-pages/{id}/versions
+bearer-only POST /embed/preview-chat/api/model
 bearer-only POST /embed/preview-chat/api/open
+bearer-only POST /embed/preview-chat/api/read-image
 bearer-only POST /embed/preview-chat/api/turn
 bearer-only POST /llm/v1/messages
 bearer-only POST /mcp

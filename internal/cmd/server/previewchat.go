@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/credentials"
 	"github.com/ZacxDev/muster/internal/previewchat"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -30,9 +31,18 @@ import (
 // is read from its file only (there is no plain variable), and never logged.
 // ---------------------------------------------------------------------------
 
-// DefaultPreviewChatModel is MUSTER_PREVIEW_CHAT_MODEL's default: an
-// OpenRouter model id.
-const DefaultPreviewChatModel = api.DefaultChiefLLMModel
+// DefaultPreviewChatModels is MUSTER_PREVIEW_CHAT_MODELS' default: three
+// inexpensive OpenRouter models that take tools and images, each in
+// OpenRouter's catalogue when this was written (every pick and turn is still
+// checked against the live catalogue, which fails closed). The first is a
+// new chat's.
+var DefaultPreviewChatModels = []string{api.DefaultChiefLLMModel, "google/gemini-2.5-flash-lite", "openai/gpt-5-nano"}
+
+// DefaultPreviewChatVisionModel is MUSTER_PREVIEW_CHAT_VISION_MODEL's default.
+const DefaultPreviewChatVisionModel = "google/gemini-2.5-flash-lite"
+
+// maxPreviewChatModels bounds the allowlist.
+const maxPreviewChatModels = 8
 
 // previewChatConfig is the feature's settings; On exactly when the file is set.
 type previewChatConfig struct {
@@ -40,10 +50,11 @@ type previewChatConfig struct {
 	// KeyFile is the management key's file: read when the feature is
 	// enabled at boot (readManagementKey), never at configuration time, so
 	// the configuration can be checked where the file does not exist yet.
-	KeyFile  string
-	LimitUSD float64
-	DailyUSD   float64
-	Model      string
+	KeyFile     string
+	LimitUSD    float64
+	DailyUSD    float64
+	Models      []string
+	VisionModel string
 }
 
 // applyPreviewChat reads the four variables.
@@ -51,11 +62,12 @@ func (c *config) applyPreviewChat(getenv func(string) string) error {
 	file := strings.TrimSpace(getenv(envPreviewChatProvisioningKeyFile))
 	limit := strings.TrimSpace(getenv(envPreviewChatKeyLimitUSD))
 	daily := strings.TrimSpace(getenv(envPreviewChatDailyUSD))
-	model := strings.TrimSpace(getenv(envPreviewChatModel))
+	models := strings.TrimSpace(getenv(envPreviewChatModels))
+	vision := strings.TrimSpace(getenv(envPreviewChatVisionModel))
 	if file == "" {
 		var set []string
 		for _, v := range []struct{ name, val string }{{envPreviewChatKeyLimitUSD, limit}, {envPreviewChatDailyUSD, daily},
-			{envPreviewChatModel, model}} {
+			{envPreviewChatModels, models}, {envPreviewChatVisionModel, vision}} {
 			if v.val != "" {
 				set = append(set, v.name)
 			}
@@ -68,7 +80,8 @@ func (c *config) applyPreviewChat(getenv func(string) string) error {
 		return nil
 	}
 	pc := previewChatConfig{On: true, KeyFile: file, LimitUSD: previewchat.DefaultKeyLimitUSD,
-		DailyUSD: previewchat.DefaultDailyUSD, Model: DefaultPreviewChatModel}
+		DailyUSD: previewchat.DefaultDailyUSD, Models: append([]string(nil), DefaultPreviewChatModels...),
+		VisionModel: DefaultPreviewChatVisionModel}
 	if limit != "" {
 		v, err := positiveUSD(limit)
 		if err != nil {
@@ -83,12 +96,31 @@ func (c *config) applyPreviewChat(getenv func(string) string) error {
 		}
 		pc.DailyUSD = v
 	}
-	if model != "" {
-		m, err := fallbackModelOf(model)
-		if err != nil {
-			return fmt.Errorf("invalid %s %q: %v", envPreviewChatModel, model, err)
+	if models != "" {
+		pc.Models = nil
+		seen := map[string]bool{}
+		for _, raw := range strings.Split(models, ",") {
+			m, err := fallbackModelOf(strings.TrimSpace(raw))
+			if err != nil {
+				return fmt.Errorf("invalid %s entry %q: %v", envPreviewChatModels, raw, err)
+			}
+			id := strings.TrimPrefix(m, agents.OpenRouterModelPrefix)
+			if seen[id] {
+				return fmt.Errorf("invalid %s: %s is listed twice", envPreviewChatModels, id)
+			}
+			seen[id] = true
+			pc.Models = append(pc.Models, id)
 		}
-		pc.Model = strings.TrimPrefix(m, agents.OpenRouterModelPrefix)
+		if len(pc.Models) > maxPreviewChatModels {
+			return fmt.Errorf("invalid %s: at most %d models", envPreviewChatModels, maxPreviewChatModels)
+		}
+	}
+	if vision != "" {
+		m, err := fallbackModelOf(vision)
+		if err != nil {
+			return fmt.Errorf("invalid %s %q: %v", envPreviewChatVisionModel, vision, err)
+		}
+		pc.VisionModel = strings.TrimPrefix(m, agents.OpenRouterModelPrefix)
 	}
 	c.PreviewChat = pc
 	return nil
@@ -161,11 +193,11 @@ func enablePreviewChat(srv *api.Server, cfg config, pool *pgxpool.Pool, logger *
 	if err != nil {
 		return err
 	}
-	if err := srv.EnablePreviewChat(api.PreviewChat{Store: store, Keys: keys, Model: pc.Model, DailyUSD: pc.DailyUSD,
+	if err := srv.EnablePreviewChat(api.PreviewChat{Store: store, Budget: chiefusage.NewPG(pool), Keys: keys, Models: pc.Models, VisionModel: pc.VisionModel, DailyUSD: pc.DailyUSD,
 		Upstream: upstream}); err != nil {
 		return err
 	}
-	logger.Printf("preview chat: on, model %s, $%.2f a preview a UTC day, on one minted OpenRouter key limited to $%.2f",
-		pc.Model, pc.DailyUSD, pc.LimitUSD)
+	logger.Printf("preview chat: on, models %s (images: %s), $%.2f a preview a UTC day, on one minted OpenRouter key limited to $%.2f",
+		strings.Join(pc.Models, ", "), pc.VisionModel, pc.DailyUSD, pc.LimitUSD)
 	return nil
 }

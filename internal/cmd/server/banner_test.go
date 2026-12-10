@@ -678,7 +678,9 @@ var bannerExempt = map[string]string{
 		"key's file",
 	envPreviewChatDailyUSD: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
 		"key's file",
-	envPreviewChatModel: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+	envPreviewChatVisionModel: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
+		"key's file",
+	envPreviewChatModels: "printed with its value on the `preview chat: on` line; refused at boot without the management " +
 		"key's file",
 	envE2EOpenRouterAPI: "the same: a browser-test fixture read ONLY by a `-tags e2eterm` build (e2eupstreams.go), " +
 		"pointing the preview chats' key minting and model calls at the preview chat spec's fake OpenRouter; the shipped " +

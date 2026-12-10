@@ -555,7 +555,8 @@ const (
 	envPreviewChatProvisioningKeyFile = "MUSTER_OPENROUTER_PROVISIONING_KEY_FILE"
 	envPreviewChatKeyLimitUSD         = "MUSTER_PREVIEW_CHAT_KEY_LIMIT_USD"
 	envPreviewChatDailyUSD            = "MUSTER_PREVIEW_CHAT_DAILY_USD"
-	envPreviewChatModel               = "MUSTER_PREVIEW_CHAT_MODEL"
+	envPreviewChatModels              = "MUSTER_PREVIEW_CHAT_MODELS"
+	envPreviewChatVisionModel         = "MUSTER_PREVIEW_CHAT_VISION_MODEL"
 
 	// --- agent provisioning (see provisioner.go) ---
 	envAgentProvisioner  = "MUSTER_AGENT_PROVISIONER"

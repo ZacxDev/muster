@@ -11,14 +11,18 @@
 --   preview_chat_closed   one row per preview the gateway said closed: no
 --       token is minted for it again, and its chats answer "closed".
 --   preview_chats         one conversation: its public handle (26 base32, the
---       frame holds it), the preview, the viewer key, created_at, closed_at.
+--       frame holds it), the preview, the viewer key, the model its viewer
+--       picked from MUSTER_PREVIEW_CHAT_MODELS (NULL: the list's first),
+--       created_at, closed_at.
 --   preview_chat_messages one turn's message, in the provider's (Anthropic
 --       Messages) content-block shape: role user or assistant, content a JSON
 --       array of blocks (text, tool_use, tool_result).
---   preview_chat_llm_usage, preview_chat_llm_reservations  the per-preview
---       daily cap's book: booked cost per (owner, preview, UTC day), and the
---       pessimistic reservations of requests in flight (chief_session_llm_*'s
---       shape, 0144).
+--   preview_chat_llm_usage  the per-preview daily cap's book: booked cost per
+--       (owner, preview, UTC day).
+--   chief_session_llm_reservations.preview_id  the ONE reservation ledger
+--       (0144's) also holds a preview's requests in flight: a row is a chief
+--       session's (session_id) or a preview's (preview_id), exactly one, and
+--       each budget sums only its own (internal/chiefusage).
 --   preview_chat_key      the ONE OpenRouter key muster minted for preview
 --       chats with the operator's management key: OpenRouter's hash of it
 --       (not secret: it names the key in the management API), the key sealed
@@ -40,8 +44,11 @@
 -- deleted there (its hash is in preview_chat_key). To drop them:
 --   DROP TABLE IF EXISTS public.preview_chat_messages, public.preview_chats,
 --     public.preview_chat_tokens, public.preview_chat_closed,
---     public.preview_chat_llm_usage, public.preview_chat_llm_reservations,
---     public.preview_chat_key;
+--     public.preview_chat_llm_usage, public.preview_chat_key;
+--   DELETE FROM public.chief_session_llm_reservations WHERE preview_id IS NOT NULL;
+--   ALTER TABLE public.chief_session_llm_reservations
+--     DROP CONSTRAINT IF EXISTS chief_session_llm_reservations_one_budget,
+--     DROP COLUMN IF EXISTS preview_id, ALTER COLUMN session_id SET NOT NULL;
 --   DELETE FROM schema_migrations WHERE version = 228;
 
 SET LOCAL lock_timeout = '3s';
@@ -86,6 +93,7 @@ CREATE TABLE IF NOT EXISTS public.preview_chats (
     handle      TEXT        NOT NULL UNIQUE CHECK (handle ~ '^[a-z2-7]{26}$'),
     preview_id  TEXT        NOT NULL CHECK (preview_id ~ '^[a-z2-7]{26}$'),
     viewer      TEXT        NOT NULL CHECK (viewer ~ '^(owner|share:[1-9][0-9]{0,18})$'),
+    model       TEXT        CHECK (model IS NULL OR char_length(model) BETWEEN 3 AND 200),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     closed_at   TIMESTAMPTZ,
     CONSTRAINT preview_chats_id_owner UNIQUE (id, owner_id)
@@ -128,26 +136,21 @@ CREATE TABLE IF NOT EXISTS public.preview_chat_llm_usage (
 ALTER TABLE public.preview_chat_llm_usage ALTER COLUMN owner_id
     SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 
-CREATE TABLE IF NOT EXISTS public.preview_chat_llm_reservations (
-    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    owner_id    BIGINT      NOT NULL
-                DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
-                REFERENCES public.users (id),
-    preview_id  TEXT        NOT NULL CHECK (preview_id ~ '^[a-z2-7]{26}$'),
-    amount_usd  NUMERIC(14, 6) NOT NULL CHECK (amount_usd > 0),
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    expires_at  TIMESTAMPTZ NOT NULL
-);
-CREATE INDEX IF NOT EXISTS preview_chat_llm_reservations_preview
-    ON public.preview_chat_llm_reservations (owner_id, preview_id, expires_at);
-ALTER TABLE public.preview_chat_llm_reservations ALTER COLUMN owner_id
-    SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
+-- The one reservation ledger (0144) holds a preview's reservations too.
+ALTER TABLE public.chief_session_llm_reservations ADD COLUMN IF NOT EXISTS preview_id TEXT
+    CHECK (preview_id IS NULL OR preview_id ~ '^[a-z2-7]{26}$');
+ALTER TABLE public.chief_session_llm_reservations ALTER COLUMN session_id DROP NOT NULL;
+ALTER TABLE public.chief_session_llm_reservations DROP CONSTRAINT IF EXISTS chief_session_llm_reservations_one_budget;
+ALTER TABLE public.chief_session_llm_reservations ADD CONSTRAINT chief_session_llm_reservations_one_budget
+    CHECK ((session_id IS NULL) <> (preview_id IS NULL));
+CREATE INDEX IF NOT EXISTS chief_session_llm_reservations_preview
+    ON public.chief_session_llm_reservations (owner_id, preview_id, expires_at) WHERE preview_id IS NOT NULL;
 
 DO $$
 DECLARE t TEXT;
 BEGIN
   FOREACH t IN ARRAY ARRAY['preview_chat_tokens', 'preview_chat_closed', 'preview_chats', 'preview_chat_messages',
-                           'preview_chat_llm_usage', 'preview_chat_llm_reservations'] LOOP
+                           'preview_chat_llm_usage'] LOOP
     EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
     EXECUTE format('DROP POLICY IF EXISTS owner_isolation ON public.%I', t);
@@ -169,7 +172,6 @@ GRANT USAGE, SELECT ON SEQUENCE public.preview_chat_tokens_id_seq TO muster_app;
 GRANT USAGE, SELECT ON SEQUENCE public.preview_chats_id_seq TO muster_app;
 GRANT USAGE, SELECT ON SEQUENCE public.preview_chat_messages_id_seq TO muster_app;
 GRANT USAGE, SELECT ON SEQUENCE public.preview_chat_llm_usage_id_seq TO muster_app;
-GRANT USAGE, SELECT ON SEQUENCE public.preview_chat_llm_reservations_id_seq TO muster_app;
 
 CREATE TABLE IF NOT EXISTS public.preview_chat_key (
     id          SMALLINT    PRIMARY KEY CHECK (id = 1),

@@ -22,6 +22,7 @@ package ui
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	g "maragu.dev/gomponents"
@@ -43,6 +44,37 @@ type PreviewChatView struct {
 	SetUp bool
 	// Brand is the instance's branding (its icons, in the head).
 	Brand Brand
+	// Models is MUSTER_PREVIEW_CHAT_MODELS, as muster's model picker draws
+	// them (the first is a new chat's).
+	Models []OpenRouterModelHit
+}
+
+// PreviewChatSpendHTML is today's spend of the preview against its daily cap,
+// the chat header's line.
+func PreviewChatSpendHTML(spent, capUSD float64) string {
+	var b strings.Builder
+	_ = Span(g.Attr("data-pc-spent", strconv.FormatFloat(spent, 'f', 4, 64)), g.Attr("data-pc-cap", strconv.FormatFloat(capUSD, 'f', 2, 64)),
+		g.Text("Today $"+strconv.FormatFloat(spent, 'f', 4, 64)+" of $"+strconv.FormatFloat(capUSD, 'f', 2, 64))).Render(&b)
+	return b.String()
+}
+
+// previewChatHeader is the frame's header: the chat's model (muster's model
+// picker's buttons, the allowlist only) and today's spend.
+func previewChatHeader(models []OpenRouterModelHit) g.Node {
+	first := ""
+	if len(models) > 0 {
+		first = strings.TrimPrefix(models[0].ID, OpenRouterModelPrefix)
+	}
+	return Header(Class("flex flex-none items-center gap-2 border-b border-line px-3 py-1 text-xs text-muted"),
+		Details(ID("pc-models"), Class("relative min-w-0"),
+			Summary(Class("flex min-h-[44px] cursor-pointer select-none items-center gap-1 text-fg2 hover:text-fg"),
+				Span(Class("sr-only"), g.Text("Model: ")), Span(ID("pc-model"), Class("truncate font-mono"), g.Text(first))),
+			Div(Class("absolute left-0 top-full z-10 w-72 max-w-[85vw] rounded-xl bg-s1 p-1 shadow-lg ring-1 ring-line"),
+				g.Attr("role", "listbox"), g.Attr("aria-label", "Models"),
+				openRouterModelButtons(models)),
+		),
+		Span(ID("pc-spend"), Class("ml-auto shrink-0"), g.Attr("aria-live", "polite")),
+	)
 }
 
 // PreviewChatLine is one row of the conversation as the frame draws it: a
@@ -117,6 +149,7 @@ func PreviewChatPage(v PreviewChatView) g.Node {
 			Class("flex h-dvh flex-col overflow-hidden bg-bg text-fg antialiased"),
 			g.Attr("data-preview-chat", ""),
 			H1(Class("sr-only"), g.Text("Chat")),
+			g.If(v.SetUp, previewChatHeader(v.Models)),
 			Div(ID("pc-log"), g.Attr("aria-live", "polite"), Class("flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-3"),
 				g.If(!v.SetUp, P(ID("pc-not-set-up"), Class("m-auto text-center text-sm text-muted"), g.Text(PreviewChatNotSetUp))),
 			),
@@ -169,6 +202,7 @@ window.addEventListener('message', function(e){
   case 'muster-chat:context': setCtx(m.context); break;
   case 'muster-chat:tools': setTools(m.tools); break;
   case 'muster-chat:ask': ask(String(m.text || '')); break;
+  case 'muster-chat:read-image': readImage(m); break;
   case 'muster-chat:tool-result':
     var f = toolWaiters[m.id]; if (f) { delete toolWaiters[m.id]; f({id: String(m.id), ok: !!m.ok, content: String(m.content == null ? '' : m.content)}); }
     break;
@@ -200,6 +234,7 @@ function open(){
     if (!r.ok) return refusal(r);
     return r.json().then(function(j){
       chat = j.chat; log.innerHTML = j.html || ''; scrollEnd(); say('');
+      showModel(j.model); showSpend(j.spend);
       post({type: 'muster-chat:chat', chat: chat});
       post({type: 'muster-chat:state', state: 'ready'});
       enable(true);
@@ -252,6 +287,7 @@ function turn(body){
       case 'tool_calls': calls = d.calls || []; break;
       case 'error': failed = true; say(d.message || 'The chat failed.'); break;
       case 'done': say(''); break;
+      case 'spend': showSpend(d.html); break;
       }
     });
   }).catch(function(){ failed = true; say('The chat was cut off.'); })
@@ -277,6 +313,31 @@ function runTools(calls){
       return r;
     });
   })).then(function(results){ turn({tool_results: results}); });
+}
+function showModel(m){ if (m) document.getElementById('pc-model').textContent = m; }
+// The spend line is the server's own HTML (ui.PreviewChatSpendHTML).
+function showSpend(html){ if (html) document.getElementById('pc-spend').innerHTML = html; }
+// A pick in muster's model picker (its buttons carry the model id).
+document.getElementById('pc-models').addEventListener('click', function(e){
+  var b = e.target.closest && e.target.closest('button[data-openrouter-model-pick]');
+  if (!b || !chat) return;
+  var id = b.getAttribute('data-openrouter-model-pick');
+  api('/embed/preview-chat/api/model', {model: id}).then(function(r){
+    if (!r.ok) return refusal(r);
+    showModel(id); document.getElementById('pc-models').open = false; say('');
+  });
+});
+// An image the page asks muster to read (the kit's readImage): sent once,
+// on this chat's token; only the fields come back.
+function readImage(m){
+  var reply = function(ok, v){ post({type: 'muster-chat:read-image-result', id: String(m.id), ok: ok, fields: ok ? v : null, error: ok ? '' : v}); };
+  if (!token) { reply(false, 'the chat is not open'); return; }
+  api('/embed/preview-chat/api/read-image', {media_type: String(m.media_type || ''), data: String(m.data || '')}).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if (!r.ok) { reply(false, j.message || j.error || ('HTTP ' + r.status)); return; }
+      showSpend(j.spend); reply(true, {vendor: j.fields.vendor, date: j.fields.date, total: j.fields.total, currency: j.fields.currency, model: j.model});
+    });
+  }).catch(function(){ reply(false, 'muster did not answer'); });
 }
 form.addEventListener('submit', function(e){ e.preventDefault(); ask(input.value); });
 input.addEventListener('keydown', function(e){ if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask(input.value); } });

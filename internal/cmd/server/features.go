@@ -214,7 +214,7 @@ func featureCatalog() []features.Feature {
 			OneLine:     "Anyone viewing a preview can ask a model about the page's documents.",
 			Description: "A preview page's <muster-chat> answers questions about its documents, on one OpenRouter key muster mints.",
 			Enable:      []features.Var{v(envPreviewChatProvisioningKeyFile, "an OpenRouter management key's file")},
-			Settings:    []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModel}},
+			Settings:    []string{envPreviewChatKeyLimitUSD, envPreviewChatDailyUSD, envPreviewChatModels, envPreviewChatVisionModel}},
 		{ID: features.PluginTasks, Name: "Plugin tasks",
 			PlainName:   "Plugin tasks",
 			OneLine:     "A plugin adds tasks to your board for you.",

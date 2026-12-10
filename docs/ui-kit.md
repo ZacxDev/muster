@@ -533,6 +533,7 @@ muster's key and under muster's limits.
 | `setContext({instructions, documents})` | what the model is told about your page on every question. `documents` is an **index** — each `{id, name, pages, kind, fields}` — never the documents' text, which stays in your page and reaches the model only through your tools. At most 48 KiB of index and 8 KiB of instructions |
 | `defineTool({name, description, input_schema}, run)` | a tool the model may call; `run(input)` answers it in your page, with a string or any value (sent as JSON); a throw is a failed call. Names are `[a-zA-Z0-9_-]{1,64}`; at most 16 tools. The model has **no other tool**: none of muster's |
 | `ask(text)` | asks `text` as if it had been typed (queued until the chat is ready) |
+| `readImage(blob)` | muster reads an image (a receipt, an invoice) once with its vision model (`MUSTER_PREVIEW_CHAT_VISION_MODEL`), on this chat's token, key and daily cap, and resolves to `{vendor, date, total, currency, model}` (`""` for what it could not read; `date` is `YYYY-MM-DD`, `total` two decimals, `currency` an ISO code). The image is not kept. PNG, JPEG, WebP or GIF, at most 4 MiB. Rejects when the chat cannot open. Show such fields as read by a model, not parsed |
 | `label` attribute | the frame's accessible title |
 | event `muster-chat-state` | `detail.state`: `ready`, `not_set_up`, `closed`, `unavailable`, `error` |
 | event `muster-chat-tool` | a tool call is being answered: `detail.name`, `detail.input` |
@@ -582,6 +583,8 @@ preview, it says "Chat works when this page is opened as a muster preview."
 | frame | `muster-chat:need-token` | the token expired: the element fetches another |
 | element | `muster-chat:token` `{token}` | the fresh token |
 | frame | `muster-chat:tool-call` `{id, name, input}` | the model called a tool |
+| element | `muster-chat:read-image` `{id, media_type, data}` | `readImage`: the image, base64 |
+| frame | `muster-chat:read-image-result` `{id, ok, fields, error}` | what the model read |
 | element | `muster-chat:tool-result` `{id, ok, content}` | the page's answer (at most 32 KiB) |
 
 4. Each question is one or more **turns** on muster: the frame posts the
@@ -589,6 +592,11 @@ preview, it says "Chat works when this page is opened as a muster preview."
    streams the answer; if the model asked for tools, the frame hands each call
    to the element, which runs your `run`, and posts the results as the next
    turn. A question may take at most 8 model calls.
+
+**The model, and today's spend.** The chat's header has muster's model
+picker, limited to the server's `MUSTER_PREVIEW_CHAT_MODELS` (inexpensive
+models; any viewer may pick, and muster refuses any other model), and the
+preview's spend today against its daily cap.
 
 **What it costs, and who pays.** Every turn runs on one OpenRouter key muster
 minted for preview chats with the operator's management key, never on an

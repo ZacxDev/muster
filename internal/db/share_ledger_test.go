@@ -180,8 +180,7 @@ var personalOwned = []string{
 	// 0228: chat inside a preview; only the preview owner's principal (the
 	// gateway's plugin token, a chat token acting as the owner) writes them.
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
-	"preview_chat_llm_usage", "preview_chat_llm_reservations",
-}
+	"preview_chat_llm_usage", }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its
 // owner writes a row — but whose owner may LEND one row to ONE team
