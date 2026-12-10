@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,6 +152,12 @@ const (
 	// MaxOpenPerOwner bounds one owner's open asks: an agent asking in a loop
 	// would otherwise fill the view (and the owner's lock screen) without limit.
 	MaxOpenPerOwner = 50
+	// MaxOpenPerChief bounds a CHIEF's own open asks (New.ChiefAskers): a
+	// chief's asks stay open until answered on their card (internal/api
+	// "Chief: never close"), so they are a pool of their own, never counted
+	// toward MaxOpenPerOwner — a chief asking a lot can never refuse another
+	// asker's question.
+	MaxOpenPerChief = 25
 	// MaxOpenPerKey bounds one owner-asks key's open asks (New.APITokenID):
 	// well under MaxOpenPerOwner, so a runaway job leaves room for the rest.
 	MaxOpenPerKey = 5
@@ -187,6 +194,8 @@ var (
 	// asks (migration 0226): one looping job cannot fill its owner's queue
 	// and lock every other asker out with ErrTooMany.
 	ErrTooManyForKey = fmt.Errorf("attention: this key already has %d open asks; cancel or wait for one", MaxOpenPerKey)
+	// ErrTooManyForChief: this chief already has MaxOpenPerChief open asks.
+	ErrTooManyForChief = fmt.Errorf("attention: you already have %d open asks waiting on your owner; wait for some to be answered", MaxOpenPerChief)
 	// ErrTooMany: the owner already has MaxOpenPerOwner open asks.
 	ErrTooMany = fmt.Errorf("attention: there are already %d open asks; wait for some to be answered", MaxOpenPerOwner)
 	// ErrNotice: an answer to a notice (KindNotice). A notice points at a
@@ -407,6 +416,13 @@ type New struct {
 	// ("" for unknown), where its answer is delivered.
 	OwnerCard    bool
 	AskedSession string
+	// ChiefAskers are the owner's agents whose asks are a CHIEF's (internal/api
+	// chiefAsker; when nil, the store's UseChiefAskers source is asked): THE
+	// ONE RULE of the two pools. An ask whose asker is one of them counts against that
+	// asker's MaxOpenPerChief (ErrTooManyForChief), never MaxOpenPerOwner;
+	// every other ask counts against MaxOpenPerOwner with the chiefs' left out.
+	// nil: one pool, as before.
+	ChiefAskers []int64
 	// SubjectKey is the session key (chat_messages.about) of the owner's view
 	// line the chief was answering when it raised the ask (migration 0103), ""
 	// for none. Set ONLY by internal/api (chiefAskSubject), never from an
@@ -774,10 +790,20 @@ type Store interface {
 }
 
 // PGStore is Store on Postgres.
-type PGStore struct{ pool *pgxpool.Pool }
+type PGStore struct {
+	pool *pgxpool.Pool
+	// chiefAskers names, under the caller's principal, the owner's agents whose
+	// asks are a chief's (New.ChiefAskers when an ask names none); nil: none.
+	chiefAskers func(context.Context) []int64
+}
 
 // NewPG builds a PGStore.
 func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool} }
+
+// UseChiefAskers sets the source of the owner's chief askers every Create asks
+// when its New names none (internal/api chiefAskerIDs). Set once, before the
+// store serves.
+func (s *PGStore) UseChiefAskers(f func(context.Context) []int64) { s.chiefAskers = f }
 
 // sys is the system scope: ExpireDue's, DueDeliveries' and RecoverDeliveries'
 // (one helper, ledgered in internal/authz).
@@ -919,13 +945,33 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('attention_asks:' || current_setting('muster.uid', true), 0))`); err != nil {
 			return Ask{}, err
 		}
-		var open int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-			AND status = 'open' AND expires_at > now() AND kind = 'ask'`).Scan(&open); err != nil {
-			return Ask{}, err
+		// 🔴 TWO POOLS (New.ChiefAskers): a chief's own asks against its own
+		// cap; everyone else's against the owner's, the chiefs' left out.
+		chiefs := n.ChiefAskers
+		if chiefs == nil && s.chiefAskers != nil {
+			chiefs = s.chiefAskers(ctx)
 		}
-		if open >= MaxOpenPerOwner {
-			return Ask{}, ErrTooMany
+		if chiefs == nil {
+			chiefs = []int64{}
+		}
+		if n.Asker.AgentID > 0 && slices.Contains(chiefs, n.Asker.AgentID) {
+			var mine int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND agent_id = $1`, n.Asker.AgentID).Scan(&mine); err != nil {
+				return Ask{}, err
+			}
+			if mine >= MaxOpenPerChief {
+				return Ask{}, ErrTooManyForChief
+			}
+		} else {
+			var open int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
+				return Ask{}, err
+			}
+			if open >= MaxOpenPerOwner {
+				return Ask{}, ErrTooMany
+			}
 		}
 		if n.APITokenID > 0 {
 			var mine int

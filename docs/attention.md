@@ -2031,6 +2031,14 @@ expires. The one message that does settle a chief's ask is the one its own
 settles it alone. The rule is the asker's — the chief — never the message's
 words; dispatched agents and mirrored sessions keep answered-in-session.
 
+**The chief's own pool.** Since a chief's asks stay open until answered, they
+are counted apart: a chief has at most 25 open asks of its own (its next is
+refused, "you already have 25 open asks waiting on your owner"), and they never
+count toward your cap of 50 open questions, so a chief asking a lot can never
+refuse another session's or agent's question. Which asks are a chief's is one
+rule: the chief, an agent with a reserved chief name, or any agent labelled
+"chief" (any case, spaces around it).
+
 ## The summary API
 
 `GET /api/attention/summary` is what a status bar polls: everything waiting on

@@ -2039,12 +2039,13 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		if result != nil && !result.ToolOK {
 			return nil, false
 		}
-		// ONE CARD PER ANSWER (#496), stored or not: one typed reply answers one
-		// card, so a second ask_owner since the owner last typed (two in one
-		// turn — a claude-code chief's CLI is not stopped call by call) is drawn
-		// as its plain row, never as a second card the same reply answers. The
-		// store agrees: that reply settles only the oldest open card
-		// (attention AnswerInSession); the other stays open on the Attention view.
+		// ONE CARD PER ANSWER (#496), stored or not: a second ask_owner since the
+		// owner last typed (two in one turn — a claude-code chief's CLI is not
+		// stopped call by call) is drawn as its plain row, never as a second
+		// card. A STORED card is settled only by the answer it sends itself,
+		// naming it (OwnerCardField; internal/api askerAddressedCard, "Chief:
+		// never close"): a line the owner merely types settles no card, and the
+		// other stays open on the Attention view.
 		for j := i - 1; j >= 0; j-- {
 			p := v.Messages[j]
 			if p.Role == "user" && p.Typed && p.Kind != "tool_result" {

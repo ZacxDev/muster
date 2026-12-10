@@ -754,6 +754,16 @@ type GitHubApp interface {
 func (s *Server) UseExtensions(ext Extensions) {
 	s.extDefects = ext.defects()
 	ext.Notes = withSessionLiveness(ext.Notes, ext.SessionLiveness)
+	// The chief's own pool of open asks (attention.New.ChiefAskers): the store
+	// asks, for every ask it files, which of the owner's agents are chiefs
+	// (chiefAskerIDs, the one rule of whose asks are a chief's). Given to the
+	// store itself, never a wrapper: a wrapper would hide the store's optional
+	// interfaces (FollowedAsks, the team page card doors) from their callers.
+	if st, ok := ext.Attention.(interface {
+		UseChiefAskers(func(context.Context) []int64)
+	}); ok {
+		st.UseChiefAskers(s.chiefAskerIDs)
+	}
 	// The ask log (ask_log.go): its capture of attention asks is the store,
 	// wrapped, so every path that creates or settles one is seen.
 	s.askLog = nil

@@ -77,7 +77,7 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 	c := ui.AskCard{ID: a.ID, Title: title, Body: askCardBody(a), Source: source, Asked: a.CreatedAt, Now: s.now(),
 		Status: askMentionStatus(a.Status), Href: attentionOpenURL(attentionAskKey(a.ID))}
 	if c.Status == ui.AskCardAnswered {
-		c.Answer, c.AnsweredBy = a.Answer, s.askAnswererWords(ctx, a)
+		c.Answer, c.AnsweredBy, c.AnsweredAt = a.Answer, s.askAnswererWords(ctx, a), a.ResolvedAt
 	}
 	// 🔴 A SESSION LINK'S HOLDER WATCHES: no control, no link (they have no
 	// Attention view), no names of the owner's computers, never re-read.

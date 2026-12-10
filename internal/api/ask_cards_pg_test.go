@@ -182,7 +182,7 @@ func TestAnInlineAnswerIsTheAskPagesAnswer(t *testing.T) {
 	log = nodeHTML(f.call(t, http.MethodGet, "/ui/agents/"+f.op.Name+"/chat-log", nil, f.operator()))
 	live := f.page(t, ui.AskCardsPath+"?id="+sid)
 	for name, b := range map[string]string{"the chat": log, "the live read": live} {
-		if !strings.Contains(b, `data-ask-card="answered" data-ask-card-id="`+sid+`"`) || !strings.Contains(b, ">You answered</span>") ||
+		if !strings.Contains(b, `data-ask-card="answered" data-ask-card-id="`+sid+`"`) || !strings.Contains(b, ">You answered · <time") ||
 			!strings.Contains(b, ">"+tInlineShip+"</span>") || strings.Contains(b, `action="/attention/asks/`+sid+`/answer"`) {
 			t.Errorf("%s does not read answered:\n%s", name, b)
 		}
@@ -234,11 +234,14 @@ func TestAnAnswerInTheQueueFlipsTheChatCard(t *testing.T) {
 // draws the ask its window's session raised — through the real store, read as
 // the owner — under its attention_ask call and before its next words, whole
 // and answerable; an ask ANOTHER session raised, named by a result in this
-// window's transcript, draws nothing. RED at origin/main: no card op.
+// window's transcript, draws nothing — nor does one raised by the SAME session
+// key on ANOTHER host (mirrorAskCards' host check). RED at origin/main: no
+// card op.
 func TestAMirroredSessionsAskIsInItsRenderedView(t *testing.T) {
 	f := newAttnFixture(t)
 	mine := f.mirrorAsk(t, tInlineQuestion)
 	theirs := f.askAs(t, attention.Asker{MirrorHost: "ws", MirrorSession: "7a1b2c3d-0000-4000-8000-00000000beef", Label: "other"}, "Somebody else's question?")
+	elsewhere := f.askAs(t, attention.Asker{MirrorHost: "elsewhere", MirrorSession: focusSID, Label: "main:1 @ elsewhere"}, "Another host's question?")
 	call := func(id, n string) []cctranscript.Event {
 		return []cctranscript.Event{
 			{Kind: cctranscript.KindToolCall, ToolID: "toolu_" + n, Tool: "mcp__muster__attention_ask", Input: `{"question":"q"}`},
@@ -249,6 +252,7 @@ func TestAMirroredSessionsAskIsInItsRenderedView(t *testing.T) {
 	events = append(events, call(strconv.FormatInt(mine.ID, 10), "a")...)
 	events = append(events, cctranscript.Event{Kind: cctranscript.KindText, Text: "I have asked; carrying on with the docs meanwhile."})
 	events = append(events, call(strconv.FormatInt(theirs.ID, 10), "b")...)
+	events = append(events, call(strconv.FormatInt(elsewhere.ID, 10), "c")...)
 	f.mirror.v2.mu.Lock()
 	f.mirror.v2.batches = []mirror.Msg{{Type: mirror.TypeEvents, Reset: true, Gen: "g", Offset: 10, Events: events}}
 	f.mirror.v2.mu.Unlock()
@@ -259,6 +263,7 @@ func TestAMirroredSessionsAskIsInItsRenderedView(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
+	c.SetReadLimit(1 << 20) // the batch holds every row and its whole card
 	b := readBatch(t, c)
 	var seq []string
 	for _, raw := range b["ops"].([]any) {
@@ -275,6 +280,9 @@ func TestAMirroredSessionsAskIsInItsRenderedView(t *testing.T) {
 			seq = append(seq, "card")
 		case strings.Contains(h, "carrying on with the docs"):
 			seq = append(seq, "after")
+		}
+		if strings.Contains(h, "Another host") || id == "ask-card-"+strconv.FormatInt(elsewhere.ID, 10) {
+			t.Errorf("the same session key's ask on another host is drawn: %v", op)
 		}
 		if strings.Contains(h, "Somebody else") || id == "ask-card-"+strconv.FormatInt(theirs.ID, 10) {
 			t.Errorf("another session's ask is drawn: %v", op)

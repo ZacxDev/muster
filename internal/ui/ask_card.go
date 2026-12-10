@@ -65,6 +65,8 @@ type AskCard struct {
 	// Answer is the recorded answer of an answered ask; AnsweredBy who gave
 	// it, in words ("You", a member's name), "" for unsaid.
 	Answer, AnsweredBy string
+	// AnsweredAt is when it was answered (zero: unsaid).
+	AnsweredAt time.Time
 	// Href opens the ask on the Attention view; "" draws no link (a session
 	// link's holder, who has no Attention view).
 	Href string
@@ -105,6 +107,14 @@ var askCardDotClass = map[string]string{
 	AskCardExpired:   "bg-idle-5",
 	AskCardCancelled: "bg-idle-5",
 }
+
+// What a card that closed unanswered says (the officer chat's card's words,
+// generalised: an expired ask was not answered in time; a cancelled one was
+// withdrawn).
+const (
+	AskCardExpiredWords   = "No answer came in time."
+	AskCardWithdrawnWords = "This question was withdrawn."
+)
 
 // askCardStateWords is a state as the card's meta line says it: the state's
 // own word, as the chief's ask cards have always said it.
@@ -222,7 +232,13 @@ func askCardNode(c AskCard, formID string) g.Node {
 		meta = append(meta, g.Raw(RelativeWhenHTML("", c.Asked, c.Now)), g.Text(" · "))
 	}
 	meta = append(meta, Span(g.Attr("data-ask-card-state", ""), g.Text(askCardStateWords[status])))
-	titleNode := g.Node(Span(g.Attr("data-ask-card-title", ""), Class("min-w-0 break-words font-medium text-fg"), g.Text(title)))
+	// 🔴 THE ASKER'S WORDS ARE DRAWN WITH THE ASK TEXT'S FLAGS (HiddenFlagHTML:
+	// the flag askTextHTML draws): a bidi override, a zero-width or other
+	// hidden character is its visible U+XXXX mark, never written raw, so what
+	// the owner reads is what was asked. Plain text, not markdown: the card is
+	// phrasing content and may sit inside a sentence.
+	titleHTML := g.Raw(HiddenFlagHTML(title))
+	titleNode := g.Node(Span(g.Attr("data-ask-card-title", ""), Class("min-w-0 break-words font-medium text-fg"), titleHTML))
 	if c.Href != "" {
 		label := "Open the ask " + title
 		if source != "" {
@@ -230,8 +246,8 @@ func askCardNode(c AskCard, formID string) g.Node {
 		}
 		// The title IS the tap target that opens it: a phone's 44px.
 		titleNode = A(Href(c.Href), hx("hx-boost", "false"), g.Attr("data-ask-card-open", ""), g.Attr("data-ask-card-title", ""),
-			g.Attr("aria-label", label+", "+askCardStateWords[status]),
-			Class("inline-flex min-h-[44px] min-w-0 items-center break-words font-medium text-fg underline-offset-2 hover:underline"), g.Text(title))
+			g.Attr("aria-label", HiddenSpelled(label+", "+askCardStateWords[status])),
+			Class("inline-flex min-h-[44px] min-w-0 items-center break-words font-medium text-fg underline-offset-2 hover:underline"), titleHTML)
 	}
 	parts := []g.Node{
 		g.Attr("data-ask-card", status),
@@ -251,7 +267,7 @@ func askCardNode(c AskCard, formID string) g.Node {
 		),
 	}
 	if b := strings.TrimSpace(c.Body); b != "" {
-		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Text(b)))
+		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(HiddenFlagHTML(b))))
 	}
 	switch {
 	case status == AskCardAnswered:
@@ -260,9 +276,17 @@ func askCardNode(c AskCard, formID string) g.Node {
 		if who != "" {
 			head = who + " answered"
 		}
+		var when g.Node
+		if !c.AnsweredAt.IsZero() {
+			when = g.Group{g.Text(" · "), g.Raw(RelativeWhenHTML("", c.AnsweredAt, c.Now))}
+		}
 		parts = append(parts, Span(g.Attr("data-ask-card-answer", ""), Class("flex min-w-0 flex-col gap-0.5"),
-			Span(g.Attr("data-ask-card-answerer", ""), Class("text-xs font-semibold text-fg2"), g.Text(head)),
-			Span(g.Attr("data-ask-card-answer-text", ""), Class("whitespace-pre-wrap break-words text-fg"), g.Text(c.Answer))))
+			Span(g.Attr("data-ask-card-answerer", ""), Class("text-xs font-semibold text-fg2"), g.Text(head), when),
+			Span(g.Attr("data-ask-card-answer-text", ""), Class("whitespace-pre-wrap break-words text-fg"), g.Raw(HiddenFlagHTML(c.Answer)))))
+	case status == AskCardExpired:
+		parts = append(parts, Span(g.Attr("data-ask-card-settled", ""), Class("text-sm text-fg2"), g.Text(AskCardExpiredWords)))
+	case status == AskCardCancelled:
+		parts = append(parts, Span(g.Attr("data-ask-card-settled", ""), Class("text-sm text-fg2"), g.Text(AskCardWithdrawnWords)))
 	case formID != "":
 		parts = append(parts, askCardControls(c, formID))
 	case status == AskCardOpen && c.StepUpHref != "":

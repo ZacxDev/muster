@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/askq"
 	"github.com/ZacxDev/muster/internal/askref"
 	"github.com/ZacxDev/muster/internal/attention"
@@ -3097,15 +3096,8 @@ func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, me
 		return
 	}
 	bg := context.WithoutCancel(ctx)
-	chief := false
-	if asker.AgentID > 0 {
-		// The acting chief (chiefPredicate) — or any agent labelled or named a
-		// chief (a second chief row of the owner's: its chat is a chief's
-		// chat too) — and, failing closed, one that could not be read.
-		a, isChief, err := s.agentIsChief(bg, asker.AgentID)
-		chief = isChief || err != nil || a.DisplayName == ChiefDisplayName || agents.IsChiefName(a.Name)
-	}
-	if chief {
+	// A chief's asks (chiefAsker; failing closed on an unreadable list).
+	if asker.AgentID > 0 && s.askerIsChief(bg, asker.AgentID) {
 		// Chief: never close (above) — but for the ask_owner card the message
 		// names, whichever of the chief's open cards it is.
 		if card > 0 {
