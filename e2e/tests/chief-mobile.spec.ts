@@ -498,7 +498,9 @@ for (const vp of [
     // the header had neither (the bar's meter showed a share, never the model).
     test('the header holds the ⓘ and the context chip, each naming the model, on one line', async ({ page }) => {
       test.setTimeout(120_000);
-      const MODEL = 'claude-fixture-sonnet-9';
+      const MODEL = 'claude-sonnet-5-5-20261001';
+      // Its short label (ui contextModelShort), what the chip shows on a phone.
+      const SHORT = 'sonnet-5-5';
       const press = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
       setChiefAsks(3);
       await signIn(page, origin);
@@ -532,7 +534,15 @@ for (const vp of [
       await expect(chip).toBeVisible({ timeout: 10_000 });
       await expect(badge(page)).toHaveAttribute('data-count', '3');
       await expect(chip.locator('[data-ctx-count]')).toHaveText('38%');
-      await expect(chip.locator('[data-ctx-name]')).toHaveText(MODEL);
+      // The model's name: its short label on a phone, whole — not truncated —
+      // and the full id from `sm` up.
+      const phone = page.viewportSize()!.width < 640;
+      const shown = chip.locator(phone ? '[data-ctx-short]' : '[data-ctx-name]');
+      await expect(shown).toBeVisible();
+      await expect(shown).toHaveText(phone ? SHORT : MODEL);
+      await expect(chip.locator(phone ? '[data-ctx-name]' : '[data-ctx-short]')).toBeHidden();
+      const [nsw, ncw] = await shown.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+      expect.soft(nsw, 'the model\'s label is not truncated').toBeLessThanOrEqual(ncw);
 
       // One line: the row is its 44px controls + padding, nothing overflows it
       // or the page, and every control of it is on screen within the row.

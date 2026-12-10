@@ -93,7 +93,7 @@ func foldedHeader(v AgentDetailView) g.Node {
 			// A chief's chat: its context chip (model and share of its window)
 			// and its ⓘ, as a mirrored session's header has (chief_header_info.go).
 			// Nothing on any other agent's page.
-			chiefHeaderInfo(v),
+			chiefHeaderInfo(v, "end"),
 			g.If(v.AsksSrc != "", agentAsksBadge(v.Asks, v.Open)),
 			// The agent's Open button (its pages), while it has any
 			// (plugin_chip.go).

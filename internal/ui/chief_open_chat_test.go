@@ -113,7 +113,7 @@ func TestTheChipsSlotNamesItsChat(t *testing.T) {
 		v := chiefChatView(surface, ChiefChatBar{SessionID: 6173}, leanPickerSessions())
 		where := chiefCurrentChat(v)
 		if surface == ChatSurfacePage {
-			where = chiefHeaderInfo(v)
+			where = chiefHeaderInfo(v, "end")
 		}
 		doc := parseFragment(t, renderString(t, where))
 		slots := allAttr(doc, "data-chief-context-slot")

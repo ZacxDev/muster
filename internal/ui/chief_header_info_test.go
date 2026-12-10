@@ -100,7 +100,59 @@ func TestTheChiefContextChipShowsTheModelAndTheShare(t *testing.T) {
 	}
 }
 
-// TestTheChiefChipIsTheMirrorViewsChip: one chip, two fillers — the chief's
+// TestAModelsShortLabelDropsItsPrefixesAndSuffixes: the chip's phone label
+// (contextModelShort) is the model without its vendor prefix, a bracketed
+// window suffix, a date suffix and "claude-" — pinned on literal ids, each
+// shape once, and a name that has none of them kept whole.
+func TestAModelsShortLabelDropsItsPrefixesAndSuffixes(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"claude-opus-5-5", "opus-5-5"},
+		{"claude-sonnet-5-5-20261001", "sonnet-5-5"},
+		{"claude-opus-5-5[1m]", "opus-5-5"},
+		{"claude-haiku-4-5-20251001", "haiku-4-5"},
+		{"anthropic/claude-sonnet-5-5", "sonnet-5-5"},
+		{"openrouter/deepseek/deepseek-v4.1-flash", "deepseek-v4.1-flash"},
+		{"vertex/claude-opus-5-5@20261001", "opus-5-5"},
+		{"sonnet", "sonnet"},
+		{"fixture-model-v4.1-flash", "fixture-model-v4.1-flash"},
+		// Not a date: seven digits, or letters.
+		{"model-1234567", "model-1234567"},
+		{"model-2026100x", "model-2026100x"},
+		// "claude" alone is a name, not a prefix.
+		{"claude", "claude"},
+		{"", ""},
+	} {
+		if got := contextModelShort(c.in); got != c.want {
+			t.Errorf("contextModelShort(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestTheChipShowsTheShortLabelOnAPhone: a model with a shorter label draws
+// it below `sm` and the name from `sm` up (one element per width); the
+// popover and the tooltip keep the whole id. A model that is its own short
+// label draws the one name part.
+func TestTheChipShowsTheShortLabelOnAPhone(t *testing.T) {
+	markup, doc := renderChiefChip(t, ChatSurfacePage, 76_400, 200_000, "claude-sonnet-5-5-20261001")
+	chip := byID(doc, "chief-context-chip")
+	short, name := findAttr(chip, "data-ctx-short"), findAttr(chip, "data-ctx-name")
+	if short == nil || nodeText(short) != "sonnet-5-5" || !nodeHasClass(short, "sm:hidden") {
+		t.Errorf("no phone label: %s", markup)
+	}
+	if name == nil || nodeText(name) != "claude-sonnet-5-5-20261001" || !nodeHasClass(name, "max-sm:hidden") {
+		t.Errorf("no desktop name: %s", markup)
+	}
+	if got := nodeText(findAttr(byID(doc, "chief-context-detail"), "data-ctx-detail")); !strings.HasPrefix(got, "claude-sonnet-5-5-20261001 — ") {
+		t.Errorf("the popover does not keep the whole id: %q", got)
+	}
+	_, doc = renderChiefChip(t, ChatSurfacePage, 76_400, 200_000, "sonnet")
+	chip = byID(doc, "chief-context-chip")
+	if findAttr(chip, "data-ctx-short") != nil || nodeText(findAttr(chip, "data-ctx-name")) != "sonnet" || nodeHasClass(findAttr(chip, "data-ctx-name"), "max-sm:hidden") {
+		t.Errorf("a model that is its own short label is drawn twice")
+	}
+}
+
+// TestTheChiefChipIsTheMirrorViewsChip:one chip, two fillers — the chief's
 // button carries exactly the mirror view's classes but for its width cap, and
 // its popover exactly the mirror view's (contextChipButton/Popover). A second
 // drawing of the chip would drift from it here.

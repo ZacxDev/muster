@@ -224,16 +224,26 @@ func chiefChatInfoSheet(v AgentDetailView) InfoSheet {
 }
 
 // chiefHeaderInfo is the chief chat's header controls on v's page: the context
-// chip's slot and popover, then the ⓘ — nil off a chief's chat or off the page.
-// The chip BEFORE the ⓘ: the row's controls are packed at its end, so the chip
-// arriving after the page loaded moves nothing but the title's end.
-func chiefHeaderInfo(v AgentDetailView) g.Node {
+// chip's slot (and its popover) and the ⓘ — nil off a chief's chat or off the
+// page.
+//
+// 🔴 THE CHIP GOES ON THE SIDE THAT MOVES NOTHING WHEN IT ARRIVES: it is
+// loaded after the page, so whatever sits on its far side shifts by its width.
+// The folded header's controls are packed at the row's END (the title is
+// flex-1), so the chip goes BEFORE the ⓘ (packedAt "end": only the title's
+// end moves); a gateway header's second row is packed at its START, so the
+// chip goes AFTER the ⓘ (packedAt "start": nothing moves).
+func chiefHeaderInfo(v AgentDetailView, packedAt string) g.Node {
 	if v.ChiefChat == nil || v.Surface != ChatSurfacePage {
 		return nil
 	}
-	return g.Group{
+	chip := g.Group{
 		chiefContextSlot(v.ChiefChat.AgentName, v.ChiefChat.SessionID, v.Surface),
 		chiefContextPopover(v.Surface),
-		chiefChatInfoSheet(v).Node(),
 	}
+	info := chiefChatInfoSheet(v).Node()
+	if packedAt == "start" {
+		return g.Group{info, chip}
+	}
+	return g.Group{chip, info}
 }

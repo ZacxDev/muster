@@ -548,9 +548,11 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 				// (agentHeaderTools).
 				agentMenuSlotWith(v.Card, g.Group{chatSearchMenuItem(), agentModelItem()}),
 				agentModelControl(v),
-				// A gateway chief's chat: its context chip and ⓘ
-				// (chief_header_info.go), as a claude-code chief's one row has.
-				chiefHeaderInfo(v),
+				// A gateway chief's chat: its ⓘ, then its context chip
+				// (chief_header_info.go), as a claude-code chief's one row has
+				// them — the chip LAST, so its arrival moves nothing in this
+				// start-packed row.
+				chiefHeaderInfo(v, "start"),
 			),
 			// The search bar the ⋯'s Search opens, closed.
 			g.If(v.Card.ID != 0, chatSearchBar("chat-log")),

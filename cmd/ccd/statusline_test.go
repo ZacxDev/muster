@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -67,7 +68,57 @@ func TestATurnCarriesTheWindowItsCLIsStatusLineReported(t *testing.T) {
 	}
 }
 
-// TestAStatusLineChangesNoSessionState: the status line runs on every redraw,
+// TestATurnCarriesTheModelItsCLIsStatusLineReported: the same recorded status
+// lines name the CLI's model (model.id), and the turn's response.completed
+// usage carries it as model — "claude-opus-5-5[1m]" from the 1M recording,
+// "claude-haiku-4-5-20251001" from the 200k one (two recordings, so a
+// constant cannot pass both). Another session's status line, or none, gives the
+// usage no model: muster then records the session's configured one. RED before
+// ccd read model.id: no usage carried a model.
+func TestATurnCarriesTheModelItsCLIsStatusLineReported(t *testing.T) {
+	other := strings.Replace(string(fixture(t, "statusline_1m_2.1.289.json")), fixtureSessionID, "99999999-2222-4333-8444-555555555555", 1)
+	usageOf := regexp.MustCompile(`"usage":\{[^{}]*\}`)
+	for _, c := range []struct {
+		name, statusLine string
+		want             string // the usage's model as it appears on the wire, "" for absent
+	}{
+		{"a 1M session", string(fixture(t, "statusline_1m_2.1.289.json")), `"model":"claude-opus-5-5[1m]"`},
+		{"a 200k session", string(fixture(t, "statusline_200k_2.1.289.json")), `"model":"claude-haiku-4-5-20251001"`},
+		{"another session's status line", other, ""},
+		{"no status line", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv, _ := newScripted(t, cliScript{transcript: fixture(t, "turn_success_tools_2.1.289.jsonl"), stopEvent: "Stop"})
+			if c.statusLine != "" {
+				code, err := hooks(t, srv).post("StatusLine", c.statusLine)
+				if err != nil || code != http.StatusNoContent {
+					t.Fatalf("posting the status line: %d %v", code, err)
+				}
+			}
+			code, body := postResponses(t, gatewayServer(t, srv).URL, pinnedDerivation, "list the workspace")
+			if code != http.StatusOK {
+				t.Fatalf("turn: %d %s", code, body)
+			}
+			usage := usageOf.FindString(body)
+			// The positive control: this response carries a usage object, and
+			// the pattern finds it.
+			if !strings.Contains(usage, `"context_tokens":`) {
+				t.Fatalf("no usage object found in the response: %s", body)
+			}
+			if c.want == "" {
+				if strings.Contains(usage, `"model"`) {
+					t.Fatalf("a model in the usage with none reported for this session: %s", usage)
+				}
+				return
+			}
+			if !strings.Contains(usage, c.want) {
+				t.Fatalf("want %s in the usage: %s", c.want, usage)
+			}
+		})
+	}
+}
+
+// TestAStatusLineChangesNoSessionState:the status line runs on every redraw,
 // so it must not move the session: a session awaiting a permission answer
 // stays awaiting it, and a busy one stays busy. ⚠ AN INVARIANT GUARD: before
 // the status line existed an unknown hook event changed nothing either; it is

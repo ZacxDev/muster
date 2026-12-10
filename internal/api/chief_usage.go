@@ -77,9 +77,10 @@ func (s *Server) beginChiefTurnUsage(ctx context.Context, a agents.Agent, sessio
 // 🔴 A claude-code chief with neither runs on its CLI's DEFAULT, which muster
 // does not know — and which may be a 1M-window model — so it is "" (unknown),
 // never a guessed 200k that would tint a half-empty 1M context red (PR #609
-// F3). Its meter gets a share from the window the CLI itself reported for the
+// F3). Its chip gets a share from the window the CLI itself reported for the
 // turn instead (chiefusage.Turn.ContextWindow; contextWindow), and shows the
-// count alone when there is none.
+// count alone when there is none; and its model from the one the CLI reported
+// (turnModel).
 func chiefTurnModel(a agents.Agent, sess agents.ChatSession) string {
 	switch {
 	case sess.Model != "":
@@ -88,6 +89,19 @@ func chiefTurnModel(a agents.Agent, sess agents.ChatSession) string {
 		return a.Model
 	}
 	return ""
+}
+
+// turnModel is the model a chief turn is recorded on (chief_turn_usage.model,
+// what the chat's context chip and ⓘ name): the model the runtime REPORTED
+// the turn ran on (agents.TurnUsage.Model: a Claude Code CLI's status line),
+// else the one muster started the session on (chiefTurnModel). A reading wins
+// over the configuration: a session on the CLI's default has no configured
+// model at all, and an alias ("opus") is not the id it resolved to.
+func turnModel(reported, configured string) string {
+	if reported != "" {
+		return reported
+	}
+	return configured
 }
 
 // observe is emit, noting every tool the turn calls.
@@ -127,7 +141,7 @@ func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	outcome, proposed := chiefusage.OutcomeOf(tools, err != nil)
 	t := chiefusage.Turn{Chief: u.chief.ID, Trigger: u.trigger, Outcome: outcome, RuleProposed: proposed, Known: known,
 		Tokens:   chiefusage.Tokens{Input: in, Output: out, CacheRead: read, CacheCreation: create},
-		Duration: time.Since(u.start), SessionID: u.session, Model: u.model, ContextTokens: fill,
+		Duration: time.Since(u.start), SessionID: u.session, Model: turnModel(u.usage.Model(), u.model), ContextTokens: fill,
 		ContextWindow: u.usage.Window()}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

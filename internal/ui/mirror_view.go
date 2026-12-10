@@ -933,6 +933,10 @@ type ContextView struct {
 	// Name is the model without its provider prefix (contextModelName), ""
 	// with no model; the chip truncates it first.
 	Name string `json:"name,omitempty"`
+	// Short is the model's short label (contextModelShort), "" with no model:
+	// what the server-drawn chip shows below `sm` (contextChipButton). Not sent
+	// to the mirror view's script, which draws Name.
+	Short string `json:"-"`
 	// Count is "<tokens>/<window>" short ("29k/1M"), or "<tokens>" with no
 	// window known; the chip never truncates it.
 	Count string `json:"count"`
@@ -975,7 +979,7 @@ const ClaudeContextTitle = "Context used by the latest request: its input + cach
 // contextView is THE readout of tokens in context, of a window of limit (0:
 // unknown), on model ("" unknown).
 func contextView(tokens, limit int64, model, title string) *ContextView {
-	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Title: title}
+	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Short: contextModelShort(model), Title: title}
 	v.Count = tokenCount(tokens)
 	exact := groupDigits(tokens)
 	if limit > 0 {
@@ -1002,6 +1006,37 @@ func contextView(tokens, limit int64, model, title string) *ContextView {
 		v.Detail = model + " — " + exact
 	}
 	return v
+}
+
+// contextModelShort is model's SHORT label, for the chip on a phone (an
+// operator ask: the chief chat's chip names its model without truncating):
+// contextModelName (no provider prefix), then without a bracketed suffix
+// ("[1m]"), a date suffix ("-20251001", "@20251001") and a "claude-" prefix —
+// "claude-sonnet-5-5-20261001" → "sonnet-5-5", "openrouter/deepseek/
+// deepseek-v4.1-flash" → "deepseek-v4.1-flash". The full id stays in the
+// popover and the ⓘ. "" for "".
+func contextModelShort(model string) string {
+	s := contextModelName(strings.TrimSpace(model))
+	if i := strings.IndexByte(s, '['); i > 0 && strings.HasSuffix(s, "]") {
+		s = s[:i]
+	}
+	if i := strings.LastIndexAny(s, "-@"); i > 0 && len(s)-i-1 == 8 && allDigits(s[i+1:]) {
+		s = s[:i]
+	}
+	if len(s) > len("claude-") && strings.EqualFold(s[:len("claude-")], "claude-") {
+		s = s[len("claude-"):]
+	}
+	return s
+}
+
+// allDigits reports whether s is non-empty and only ASCII digits.
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // contextModelName is model without its provider prefix: what follows its
@@ -1074,16 +1109,17 @@ const contextChipClass = "press relative z-20 inline-flex min-w-0 items-center g
 
 // contextChipButton is the context chip id, opening popover pop: drawn empty
 // and hidden with c nil (a page script fills it, mirrorViewScript's
-// setContext), else filled from c — its name, and count (c.Count when ""),
+// setContext), else filled from c — its name (its short label below `sm`),
+// and count (c.Count when ""),
 // the readout's tint and its detail as the tooltip. maxW is the width cap
 // class ("" for the mirror view's max-w-[16rem]).
 func contextChipButton(id, pop string, c *ContextView, count, maxW string) g.Node {
 	if maxW == "" {
 		maxW = "max-w-[16rem]"
 	}
-	title, name, sep, level := "Context used", "", "", ""
+	title, name, short, sep, level := "Context used", "", "", "", ""
 	if c != nil {
-		title, name, level = c.Detail, c.Name, c.Level
+		title, name, short, level = c.Detail, c.Name, c.Short, c.Level
 		if count == "" {
 			count = c.Count
 		}
@@ -1102,7 +1138,16 @@ func contextChipButton(id, pop string, c *ContextView, count, maxW string) g.Nod
 		g.Attr("aria-expanded", "false"),
 		g.If(level != "", g.Attr("data-level", level)),
 		Class(strings.Replace(contextChipClass, "min-w-0 ", "min-w-0 "+maxW+" ", 1)),
-		Span(g.Attr("data-ctx-name", ""), g.If(c != nil && name == "", g.Attr("hidden", "")), Class("min-w-0 truncate [&[hidden]]:hidden"), g.Text(name)),
+		// A filled chip whose model has a shorter label (contextModelShort)
+		// shows that below `sm` and the name from `sm` up: one element per
+		// width, CSS only. The mirror view's (filled by its script) and a
+		// name that is its own short label keep the one name part.
+		g.If(short == "" || short == name,
+			Span(g.Attr("data-ctx-name", ""), g.If(c != nil && name == "", g.Attr("hidden", "")), Class("min-w-0 truncate [&[hidden]]:hidden"), g.Text(name))),
+		g.If(short != "" && short != name, g.Group{
+			Span(g.Attr("data-ctx-short", ""), Class("min-w-0 truncate sm:hidden"), g.Text(short)),
+			Span(g.Attr("data-ctx-name", ""), Class("min-w-0 truncate max-sm:hidden"), g.Text(name)),
+		}),
 		Span(g.Attr("data-ctx-sep", ""), g.If(c != nil && sep == "", g.Attr("hidden", "")), Class("shrink-0 [&[hidden]]:hidden"), g.Text(sep)),
 		Span(g.Attr("data-ctx-count", ""), Class("shrink-0 whitespace-nowrap"), g.Text(count)),
 	)

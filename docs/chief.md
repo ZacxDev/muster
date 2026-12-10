@@ -1899,6 +1899,14 @@ runtime, which chat it is, and the agent's and session's ids. In the chief
 panel, which has no such header, the chip is on the bar's trigger instead, and
 a tap on it does not open the list of chats.
 
+The model is the one the turn actually ran on, where the runtime says so: the
+Claude Code CLI's status line names its model (`model.id`), and `ccd` reports it
+with the turn's usage, so a chief on Claude Code's **default** model is named
+too (**opus-5-5 · 38%**). A turn whose runtime reported no model shows the
+model its session was started on. On a phone the chip shows a short label (no
+`claude-` prefix, date or vendor prefix); its popover and the ⓘ keep the whole
+id.
+
 The window is the one the turn actually ran on, where the runtime says so: a
 Claude Code session's agent image runs `ccd hook StatusLine` as the CLI's
 status line, and the CLI hands it the context window of the model it is on

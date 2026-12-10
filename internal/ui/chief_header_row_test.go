@@ -78,6 +78,14 @@ func TestTheChiefHeaderHasTheInfoAndTheContextChip(t *testing.T) {
 					t.Errorf("%s: #%s is not in the ⋯'s row", name, attrOf(n, "id"))
 				}
 			}
+			// The chip on the side that moves nothing when it loads: before the
+			// ⓘ in the folded row (packed at its end), after it in a gateway
+			// header's second row (packed at its start).
+			if i, s := strings.Index(head, `id="chief-chat-info-open"`), strings.Index(head, `id="chief-context"`); i >= 0 && s >= 0 {
+				if chipFirst := s < i; chipFirst != (kind == "claude-code") {
+					t.Errorf("%s: the chip is drawn before the ⓘ: %v, want %v", name, chipFirst, kind == "claude-code")
+				}
+			}
 			if strings.Contains(head, "data-chief-memory") {
 				t.Errorf("%s: the ⋯ menu carries a context line", name)
 			}
