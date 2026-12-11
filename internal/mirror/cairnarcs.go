@@ -22,8 +22,8 @@ import "unicode/utf8"
 // window list's worst case already fills 98% of MaxFrame. The WHOLE map of
 // window id → arc each time; an empty map clears it. It carries only what a
 // fleet line shows (FleetArc): the status, the read's time, the first arc's
-// key, status, role and date and the head of its state now — never the rest
-// of the summary.
+// key, status and role and the head of its state now — never its date, its
+// counts or the rest of the summary.
 //
 // 🔴 BOUND TO THE CONVERSATION IT WAS READ FOR. Each entry names the Claude
 // Code session id it was read of (WindowArc.Session); muster shows it only
@@ -62,9 +62,9 @@ type WindowArc struct {
 // FleetArc is a as the push carries it, and how many arcs it named: a
 // normalised (NormalizeCairnArc), then cut to what a fleet line shows — the
 // status, the read's time, the damaged flag of a read answer and, for found,
-// the FIRST arc's key, status, role, date and the head of its state now (at
-// most MaxFleetArcItemRunes runes). No detail, no next steps, no recent arcs,
-// no commit. Both halves apply it.
+// the FIRST arc's key, status, role and the head of its state now (at most
+// MaxFleetArcItemRunes runes). No date or date source, no counts, no detail,
+// no next steps, no recent arcs, no commit. Both halves apply it.
 func FleetArc(a CairnArc) (CairnArc, int) {
 	n := NormalizeCairnArc(a)
 	out := CairnArc{Status: n.Status, ReadAt: n.ReadAt, Damaged: n.Damaged && CairnStatusRead(n.Status)}
@@ -72,9 +72,9 @@ func FleetArc(a CairnArc) (CairnArc, int) {
 		return out, 0
 	}
 	it := n.Arcs[0]
-	first := CairnArcItem{Home: it.Home, Slug: it.Slug, Status: it.Status, Role: it.Role, Date: it.Date, DateSource: it.DateSource}
+	first := CairnArcItem{Home: it.Home, Slug: it.Slug, Status: it.Status, Role: it.Role}
 	if len(it.StateNow) > 0 {
-		first.StateNow, first.StateNowCount = []string{cutFleetRunes(it.StateNow[0], MaxFleetArcItemRunes)}, it.StateNowCount
+		first.StateNow = []string{cutFleetRunes(it.StateNow[0], MaxFleetArcItemRunes)}
 	}
 	out.Arcs = []CairnArcItem{first}
 	return out, len(n.Arcs)

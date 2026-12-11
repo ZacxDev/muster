@@ -43,7 +43,8 @@ func pushFound() mirror.CairnArc {
 }
 
 // TestFleetArcKeepsOnlyWhatALineShows: the first arc only, its state-now head
-// cut to MaxFleetArcItemRunes, no next steps, commit or detail; the count of
+// cut to MaxFleetArcItemRunes, no next steps, commit, detail, date, date source
+// or state-now count (no line reads them); the count of
 // arcs read. A read answer keeps its damaged flag; one that read nothing never
 // carries one.
 func TestFleetArcKeepsOnlyWhatALineShows(t *testing.T) {
@@ -53,7 +54,7 @@ func TestFleetArcKeepsOnlyWhatALineShows(t *testing.T) {
 	}
 	it := a.Arcs[0]
 	if it.Slug != "first-arc" || it.Role != "originated" || it.Commit != "" || len(it.NextSteps) != 0 ||
-		len(it.StateNow) != 1 || it.StateNowCount != 5 || it.Date != "2000-01-02T00:00:00Z" {
+		len(it.StateNow) != 1 || it.StateNowCount != 0 || it.Date != "" || it.DateSource != "" {
 		t.Fatalf("the first arc: %+v", it)
 	}
 	if got := []rune(it.StateNow[0]); len(got) != mirror.MaxFleetArcItemRunes || got[len(got)-1] != '…' {
@@ -121,7 +122,7 @@ func TestTheLargestCairnArcsMessageFitsOneFrame(t *testing.T) {
 	}
 	for _, a := range kept {
 		it := a.Arc.Arcs[0]
-		if len(it.Home) != 128 || len([]rune(it.StateNow[0])) != mirror.MaxFleetArcItemRunes || it.Date == "" {
+		if len(it.Home) != 128 || len([]rune(it.StateNow[0])) != mirror.MaxFleetArcItemRunes {
 			t.Fatalf("instrument check: an entry was cut below its bound, so this is not the worst case: %+v", it)
 		}
 	}
