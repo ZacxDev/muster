@@ -1033,6 +1033,14 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 	if text, ok := s.dispatchOfficerTool(ctx, a, name, arguments); ok {
 		return text
 	}
+	if isChiefOfficerTool(name) {
+		// Re-checked at the call: a gateway runtime can name a tool it was
+		// never offered.
+		if s.officerStore == nil || s.featureOff(features.Officers) {
+			return toolErr("unknown tool %q", name)
+		}
+		return s.dispatchChiefOfficerTool(ctx, a, name, arguments)
+	}
 	switch name {
 	case agentReportDoneTool:
 		return s.toolAgentReportDone(ctx, a, arguments)
@@ -1110,13 +1118,6 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolReplyDraft(ctx, a, arguments)
 	case pluginMessageSettleToolName:
 		return s.toolPluginMessageSettle(ctx, a, arguments)
-	case chiefOfficersListTool, chiefOfficerReadTool, chiefOfficerMessageTool, chiefOfficerControlTool, chiefOfficerScheduleTool, chiefOfficerCardTool:
-		// Re-checked at the call: a gateway runtime can name a tool it was
-		// never offered.
-		if s.officerStore == nil || s.featureOff(features.Officers) {
-			return toolErr("unknown tool %q", name)
-		}
-		return s.dispatchChiefOfficerTool(ctx, a, name, arguments)
 	case officerSpawnShareTool:
 		if s.spawnLender == nil || s.featureOff(features.Officers) {
 			return toolErr("unknown tool %q", name)

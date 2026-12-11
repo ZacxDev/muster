@@ -34,7 +34,6 @@ internal/api/attention_push_target.go Server.nudgeSessionPath     default-argume
 internal/api/chief_agent.go Server.recapSessionKey                owner decision: the only production caller of recapSessionName; does the recap conversation still exist?
 internal/api/chief_chats.go Server.openSideChat                   default-argument wrapper of openSideChatOn: delete, and retarget comments that name it
 internal/api/chief_nudge_pg_test.go nudgeFixture.sessionMessages  test helper with no caller: delete
-internal/api/chief_officers.go isChiefOfficerTool                 keep until consolidated: agent.go hand-writes the same six-tool case list: call this there instead of deleting it
 internal/api/close_reason_handler_test.go streamServer            test helper with no caller: delete
 internal/api/dispatch_approval.go approvalQuestion                default-argument wrapper of approvalQuestionFor: delete, and retarget comments that name it
 internal/api/isolation_credentials_test.go htmlEscape             test helper with no caller: delete
@@ -43,7 +42,6 @@ internal/api/mirror_send_again_test.go joinUnconfirmed            test helper wi
 internal/api/mirror_send_again_test.go unconfirmedErr.Error       test helper with no caller: delete
 internal/api/mirror_send_again_test.go unconfirmedErr.Unwrap      test helper with no caller: delete
 internal/api/officer_fix_loop_test.go shepAPIRig.heldFix          test helper with no caller: delete
-internal/api/officer_own_state.go isOwnStateTool                  keep until consolidated: the own-state tool set is hand-written at five sites instead: route them through one predicate, then this is live
 internal/api/officer_push_test.go officerPushControl              test helper with no caller: delete
 internal/api/openrouter.go fetchOpenRouterModels                  no caller: delete
 internal/api/passkeys_test.go invWorld.adminPasskeyCalls          test helper with no caller: delete
@@ -64,7 +62,6 @@ internal/mirrorhost/procsrc_parse_test.go fakeProcs.cwd           test helper wi
 internal/mirrorhost/repo.go originGitHubRepo                      default-argument wrapper of originGitHubRepoIn: delete, and retarget comments that name it
 internal/mirror/wirehosts_test.go jsonHost.pasted                 test helper with no caller: delete
 internal/officers/declared_db.go TypeOf                           no caller: delete
-internal/officers/kickoff.go OwnStateActs                         keep until consolidated: the acting own-state tools are hand-written in officer_own_state.go instead: use this there, or delete it with the consolidation
 internal/oidc/oidctest/fake.go Fake.Advance                       test-support API with no caller: delete
 internal/oidc/oidctest/fake.go Fake.Calls                         test-support API with no caller: delete
 internal/opencodehost/opencodetest/asks.go FixtureFrames          test-support API with no caller: delete
