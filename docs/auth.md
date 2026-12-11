@@ -2059,13 +2059,27 @@ Two endpoints help with personal tokens:
   that key, so another key — yours or anyone's — gets the 404 of no such ask
   or page. A machine can request one and you approve it on your phone
   ([below](#a-narrow-key-approved-on-your-phone)).
+- **Relay between two officers only** (`officer-relay`): `GET
+  /api/token-relay/items`, `GET /api/token-relay/contacts`, `GET
+  /api/token-relay/contacts/{venue}/{handle}`, `GET /api/token-relay/templates`,
+  `POST /api/token-relay/queue` and `GET /api/token-relay/queue`, and
+  **nothing else** (every other route answers **403**): what a scheduled job
+  that triages one officer's inbox holds — it reads ONE of your built-in
+  officers' items, contacts and approved templates and queues `relay.*` items
+  for ONE other ([officers-builtin.md](officers-builtin.md#a-relay-key)). The
+  two officers are **bound when the key is requested** and stored on the key;
+  no route takes an officer id. 🔴 **A full-access token does NOT reach these
+  routes** (`explicitScopeRoutes`). It is **only** minted on a machine's
+  request that you approve on your phone
+  ([below](#a-narrow-key-approved-on-your-phone)), never on the access keys
+  page, which names no officers.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and
@@ -2074,10 +2088,11 @@ From the CLI these are `muster whoami`, `muster token ls` and
 ### A narrow key approved on your phone
 
 A session on one of your machines that delivers a task's files needs a
-task-delivery key, and a scheduled job that alerts you needs an owner-asks key.
-Instead of you opening a browser to mint one, the machine can **ask** for one,
-and you approve it on your paired phone
-(`muster token request --scope task-delivery|owner-asks --wait`,
+task-delivery key, a scheduled job that alerts you needs an owner-asks key,
+and one that relays an officer's inbox to another officer needs an
+officer-relay key. Instead of you opening a browser to mint one, the machine
+can **ask** for one, and you approve it on your paired phone
+(`muster token request --scope task-delivery|owner-asks|officer-relay --wait`,
 [cli.md](cli.md#a-narrow-key-approved-on-your-phone)):
 
 1. **The machine asks** with its own mirror host token (`POST
@@ -2087,7 +2102,10 @@ and you approve it on your paired phone
 2. **You get a confirmation card**, *Allow a task delivery key?* — "&lt;machine&gt;
    asks for a key that can only add files, comments and status to your tasks.
    Allow?" (for an owner-asks key, *Allow a key that asks you?* — "… a key that
-   can only ask you questions and keep its own pages. Allow?") — pushed to your paired phone with **Confirm** and **Refuse**
+   can only ask you questions and keep its own pages. Allow?"; for an
+   officer-relay key, *Allow an officer relay key?* — "… a key that can only
+   read officer inbox:zavria's items, contacts and approved templates, and
+   queue items for officer inbox-judge:zavria. Allow?") — pushed to your paired phone with **Confirm** and **Refuse**
    ([push.md](push.md#paired-phones-payload-v2)). It is a step-up card like
    every other ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)):
    Confirm runs only from the phone's signed action (its step-up key) or a
@@ -2108,11 +2126,19 @@ and you approve it on your paired phone
 
 Rules:
 
-- **Only a narrow scope, by allowlist.** Today only `task-delivery` and
-  `owner-asks` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
+- **Only a narrow scope, by allowlist.** Today only `task-delivery`,
+  `owner-asks` and `officer-relay` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
   refused when the request is filed (400) and asks you nothing; the mint
   checks again, and the database refuses a key minted this way of any other
   scope (`api_tokens_approved_scope`, [schema.md](schema.md)).
+- **An officer-relay request names its two officers** (`read_officer` and
+  `queue_officer` in the body; `--read-officer` and `--queue-officer`): two
+  different ids, each one line of plain text (the card shows them), each one
+  of your built-in officers **when the request is filed and again when you
+  Confirm** — one deleted in between makes the Confirm approve nothing (the
+  collect answers `refused`). Any other scope naming officers is refused
+  (400). The binding is stored on the key (`api_tokens.relay_read_officer`,
+  `relay_queue_officer`, [schema.md](schema.md)).
 - **Who may ask: a person's mirror host token, nothing else.** It names you
   (the key is yours) and the machine (the card says which). The shared hook
   and service secrets name no person or machine; a personal token cannot get

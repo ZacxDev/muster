@@ -996,28 +996,38 @@ var isolationClasses = map[string]routeClass{
 	// An owner-asks key's asks and pages (token_asks.go): a personal token of
 	// that scope only; another key's ask or page is a 404, which
 	// token_asks_pg_test.go pins for two keys of ONE owner too.
-	"POST /api/token-asks":                        classAPIToken,
-	"GET /api/token-asks/{id}":                    classAPIToken,
-	"POST /api/token-asks/{id}/cancel":            classAPIToken,
-	"POST /api/token-pages":                       classAPIToken,
-	"POST /api/token-pages/{id}/versions":         classAPIToken,
-	"POST /pages/{id}/versions/{v}/submit":        classParam,
-	"POST /pages/{id}/versions/{v}/feedback":      classParam,
-	"POST /pages/{id}/versions/{v}/upload":        classParam,
-	"GET /pages/{id}/versions/{v}/assets/{asset}": classParam,
-	"POST /pages/{id}/links/{link}/revoke":        classParam,
-	"POST /pages/{id}/share":                      classParam,
-	"POST /pages/{id}/share/rotate":               classParam,
-	"POST /pages/{id}/share/revoke":               classParam,
-	"GET /pages/{id}/card":                        classParam,
-	"POST /pages/{id}/rollback":                   classParam,
-	"POST /pages/{id}/delete":                     classParam,
-	"GET /s/{token}":                              classPublic,
-	"GET /s/{token}/content":                      classPublic,
-	"POST /s/{token}/submit":                      classPublic,
-	"POST /s/{token}/feedback":                    classPublic,
-	"POST /s/{token}/upload":                      classPublic,
-	"GET /s/{token}/assets/{asset}":               classPublic,
+	"POST /api/token-asks":                classAPIToken,
+	"GET /api/token-asks/{id}":            classAPIToken,
+	"POST /api/token-asks/{id}/cancel":    classAPIToken,
+	"POST /api/token-pages":               classAPIToken,
+	"POST /api/token-pages/{id}/versions": classAPIToken,
+	// An officer-relay key's reads and queue (token_relay.go): a personal
+	// token of that scope only; the routes take no officer id (the key's two
+	// bound officers are its whole reach), which token_relay_pg_test.go pins
+	// for a key of another officer pair and another owner.
+	"GET /api/token-relay/items":                     classAPIToken,
+	"GET /api/token-relay/contacts":                  classAPIToken,
+	"GET /api/token-relay/contacts/{venue}/{handle}": classAPIToken,
+	"GET /api/token-relay/templates":                 classAPIToken,
+	"POST /api/token-relay/queue":                    classAPIToken,
+	"GET /api/token-relay/queue":                     classAPIToken,
+	"POST /pages/{id}/versions/{v}/submit":           classParam,
+	"POST /pages/{id}/versions/{v}/feedback":         classParam,
+	"POST /pages/{id}/versions/{v}/upload":           classParam,
+	"GET /pages/{id}/versions/{v}/assets/{asset}":    classParam,
+	"POST /pages/{id}/links/{link}/revoke":           classParam,
+	"POST /pages/{id}/share":                         classParam,
+	"POST /pages/{id}/share/rotate":                  classParam,
+	"POST /pages/{id}/share/revoke":                  classParam,
+	"GET /pages/{id}/card":                           classParam,
+	"POST /pages/{id}/rollback":                      classParam,
+	"POST /pages/{id}/delete":                        classParam,
+	"GET /s/{token}":                                 classPublic,
+	"GET /s/{token}/content":                         classPublic,
+	"POST /s/{token}/submit":                         classPublic,
+	"POST /s/{token}/feedback":                       classPublic,
+	"POST /s/{token}/upload":                         classPublic,
+	"GET /s/{token}/assets/{asset}":                  classPublic,
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page and its writes name a window by host, session and window — another
 	// user's is the ghost's 404 — and a revoke names a link id RLS scopes.
@@ -2458,6 +2468,12 @@ func sortedRoutes() []string {
 // control cannot be read off the status. Each has its control asserted on the
 // side effect instead, at the end of the walk.
 var sideEffectControlled = map[string]string{
+	// An officer-relay key's contact read (token_relay.go): only that scope
+	// reaches it (explicitScopeRoutes), so this walk's FULL tokens are
+	// refused at the door for A's person and a ghost alike. The key reaching
+	// its read officer's person, and another pair's and another owner's key
+	// getting 404, is TestARelayKeyNeverReachesAnotherKeysOfficers.
+	"GET /api/token-relay/contacts/{venue}/{handle}": "full tokens are refused: controlled in TestARelayKeyNeverReachesAnotherKeysOfficers",
 	// An owner-asks key's ask and page routes (token_asks.go): only that
 	// scope reaches them (explicitScopeRoutes), so this walk's FULL tokens
 	// are refused at the door for A's object and a ghost alike. A key of A's

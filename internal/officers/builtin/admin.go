@@ -175,11 +175,27 @@ func (s *Store) DeleteDef(ctx context.Context, owner int64, officer string) erro
 // ListItems is owner's officer's items in status ("" for every status),
 // newest first, at most limit (1..500).
 func (s *Store) ListItems(ctx context.Context, owner int64, officer, status string, limit int) ([]json.RawMessage, error) {
+	return s.listItems(ctx, owner, officer, status, limit, 0)
+}
+
+// ListRelayItems is ListItems narrowed to the items officer-relay key
+// relayKey queued (officer_items.api_token_id): what the key reads back of
+// its queue officer, never that officer's other items.
+func (s *Store) ListRelayItems(ctx context.Context, owner int64, officer string, relayKey int64, status string, limit int) ([]json.RawMessage, error) {
+	if relayKey <= 0 {
+		return nil, fmt.Errorf("%w: no relay key", ErrInvalid)
+	}
+	return s.listItems(ctx, owner, officer, status, limit, relayKey)
+}
+
+// listItems is ListItems, and only relayKey's items when relayKey > 0.
+func (s *Store) listItems(ctx context.Context, owner int64, officer, status string, limit int, relayKey int64) ([]json.RawMessage, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+itemCols+` FROM officer_items WHERE owner_id = $1 AND officer = $2 AND ($3 = '' OR status = $3)
-		ORDER BY id DESC LIMIT $4`, owner, officer, status, limit)
+		AND ($5::bigint = 0 OR api_token_id = $5)
+		ORDER BY id DESC LIMIT $4`, owner, officer, status, limit, relayKey)
 	if err != nil {
 		return nil, err
 	}

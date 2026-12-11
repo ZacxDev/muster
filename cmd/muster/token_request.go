@@ -127,18 +127,24 @@ func (a *app) mirrorPost(ctx context.Context, cl *client, path string, headers m
 }
 
 func newTokenRequestCmd(a *app) *cobra.Command {
-	var scope, name, saveEnv, mirrorEnv string
+	var scope, name, saveEnv, mirrorEnv, readOfficer, queueOfficer string
 	var wait bool
 	cmd := &cobra.Command{
 		Use:   "request",
 		Short: "POST " + tokenRequestsRoute + " — ask for a narrow key that your owner approves on their phone",
 		Long: `Ask muster for a personal access key of a narrow scope, with THIS
-MACHINE's mirror token. Two scopes can be requested:
+MACHINE's mirror token. Three scopes can be requested:
 
   task-delivery  add files and comments to your own tasks and set their status
   owner-asks     ask you questions (and read back and withdraw its own), and
                  create and update its own pages: what a scheduled job that
                  alerts you holds
+  officer-relay  read ONE of your built-in officers' items, contacts and
+                 approved templates (--read-officer), and queue relay.* items
+                 for ONE other (--queue-officer): what a scheduled job that
+                 triages an officer's inbox holds. Both officers are required
+                 for this scope, must differ and must exist, and no other
+                 scope takes them
 
 Nothing is minted yet: your owner gets a confirmation card on their paired
 phone ("<machine> asks for a key that can only …. Allow?") and confirms it with
@@ -159,7 +165,13 @@ secret. A refused or expired request exits 5.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(scope) == "" {
-				return failf(exitUsage, "--scope is required (task-delivery or owner-asks)")
+				return failf(exitUsage, "--scope is required (task-delivery, owner-asks or officer-relay)")
+			}
+			body := map[string]string{"scope": scope, "name": name}
+			if readOfficer != "" || queueOfficer != "" {
+				// Only when named: the server refuses officers on any other
+				// scope, and an officer-relay request without both.
+				body["read_officer"], body["queue_officer"] = readOfficer, queueOfficer
 			}
 			c, err := a.mirrorCredential(mirrorEnv)
 			if err != nil {
@@ -170,7 +182,7 @@ secret. A refused or expired request exits 5.`,
 				headers[headerMirrorClaudeSession] = sid
 			}
 			cl := a.mirrorClient(c)
-			out, err := a.mirrorPost(cmd.Context(), cl, tokenRequestsRoute, headers, map[string]string{"scope": scope, "name": name})
+			out, err := a.mirrorPost(cmd.Context(), cl, tokenRequestsRoute, headers, body)
 			if err != nil {
 				return err
 			}
@@ -190,7 +202,9 @@ secret. A refused or expired request exits 5.`,
 			return a.collectToken(cmd.Context(), cl, int64(idf), secret, true, saveEnv)
 		},
 	}
-	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery or owner-asks (the only ones that can be requested)")
+	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery, owner-asks or officer-relay (the only ones that can be requested)")
+	cmd.Flags().StringVar(&readOfficer, "read-officer", "", "officer-relay only: the officer whose items, contacts and approved templates the key reads (e.g. inbox:zavria)")
+	cmd.Flags().StringVar(&queueOfficer, "queue-officer", "", "officer-relay only: the officer the key queues relay.* items for (e.g. inbox-judge:zavria)")
 	cmd.Flags().StringVar(&name, "name", "", "the key's name on the access keys page (default: task delivery on <machine>)")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the owner's answer, then collect the key")
 	cmd.Flags().StringVar(&saveEnv, "save-env", "", "write MUSTER_TOKEN=<key> to this file (mode 0600) instead of printing the key")

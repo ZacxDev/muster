@@ -190,6 +190,15 @@ const OwnerAsksTokenRefusal = "an owner-asks token reaches only " + tokenAsksRou
 const OwnerAsksScopeRefusal = "asks and pages over these routes take an owner-asks token (request one with `muster token request --scope owner-asks`): " +
 	"no other token reaches them, so an ask or page is always the key's that made it"
 
+// OfficerRelayTokenRefusal is the 403 body an officer-relay token gets on any
+// route other than its own.
+const OfficerRelayTokenRefusal = "an officer-relay token reaches only " + tokenRelayRoutesText + "; use a full-access token for anything else"
+
+// OfficerRelayScopeRefusal is the 403 body every OTHER token (a full one
+// included) gets on the officer-relay routes.
+const OfficerRelayScopeRefusal = "these routes take an officer-relay token (request one with `muster token request --scope officer-relay`): " +
+	"no other token reaches them, so what they read and queue is always the two officers the key was approved for"
+
 // taskDeliveryAPIRoutesText is the task-delivery scope's routes, as its words name them.
 const taskDeliveryAPIRoutesText = "POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status"
 
@@ -200,10 +209,14 @@ func scopedTokenRefusal(scope, pattern string) string {
 	switch {
 	case ownerAsksRoutes[pattern]:
 		return OwnerAsksScopeRefusal
+	case officerRelayRoutes[pattern]:
+		return OfficerRelayScopeRefusal
 	case explicitScopeRoutes[pattern]:
 		return AgentCreateScopeRefusal
 	case scope == apitokens.ScopeOwnerAsks:
 		return OwnerAsksTokenRefusal
+	case scope == apitokens.ScopeOfficerRelay:
+		return OfficerRelayTokenRefusal
 	case scope == apitokens.ScopeAgentCreate:
 		return AgentCreateTokenRefusal
 	case scope == apitokens.ScopeAccountUsage:
@@ -245,7 +258,17 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// the owner, read back and cancel the key's own asks, create and update
 	// the key's own pages. ONLY this scope reaches them (explicitScopeRoutes).
 	apitokens.ScopeOwnerAsks: ownerAsksRoutes,
+	// The officer-relay scope (migration 0232, token_relay.go): read the
+	// key's read officer's items, contacts and approved templates, queue
+	// relay.* items for its queue officer and read them back. ONLY this
+	// scope reaches them (explicitScopeRoutes).
+	apitokens.ScopeOfficerRelay: officerRelayRoutes,
 }
+
+// officerRelayRoutes is the officer-relay scope's routes, the one list both
+// tokenScopeRoutes and explicitScopeRoutes read.
+var officerRelayRoutes = map[string]bool{"GET " + tokenRelayItemsPath: true, "GET " + tokenRelayContactsPath: true, "GET " + tokenRelayContactPath: true,
+	"GET " + tokenRelayTemplatesPath: true, "POST " + tokenRelayQueuePath: true, "GET " + tokenRelayQueuePath: true}
 
 // ownerAsksRoutes is the owner-asks scope's routes, the one list both
 // tokenScopeRoutes and explicitScopeRoutes read.
@@ -261,6 +284,11 @@ var explicitScopeRoutes = func() map[string]bool {
 	// An owner-asks key's asks and pages belong to the key that made them,
 	// so a full key (which has no such asks or pages) is refused them too.
 	for p := range ownerAsksRoutes {
+		m[p] = true
+	}
+	// An officer-relay key reads and queues for the two officers it was
+	// approved for; a full key names no officers, so it is refused them too.
+	for p := range officerRelayRoutes {
 		m[p] = true
 	}
 	return m
@@ -446,6 +474,7 @@ const (
 	scopeLabelContentSets  = "Content sets only"
 	scopeLabelTaskDelivery = "Task files, comments and status only"
 	scopeLabelOwnerAsks    = "Ask you and keep its own pages only"
+	scopeLabelOfficerRelay = "Relay between two officers only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -465,7 +494,8 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelAccountUsage + ": GET " + CCAccountUsagePath + "\n" +
 	scopeLabelContentSets + ": " + contentSetsAPIRoutesText + "\n" +
 	scopeLabelTaskDelivery + ": " + taskDeliveryAPIRoutesText + "\n" +
-	scopeLabelOwnerAsks + ": " + tokenAsksRoutesText
+	scopeLabelOwnerAsks + ": " + tokenAsksRoutesText + "\n" +
+	scopeLabelOfficerRelay + " (requested by a machine, never minted here): " + tokenRelayRoutesText
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -483,6 +513,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelTaskDelivery
 	case apitokens.ScopeOwnerAsks:
 		return scopeLabelOwnerAsks
+	case apitokens.ScopeOfficerRelay:
+		return scopeLabelOfficerRelay
 	}
 	return scopeLabelSummary
 }

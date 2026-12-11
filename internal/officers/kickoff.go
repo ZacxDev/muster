@@ -560,7 +560,8 @@ const (
 	// for one of its pending drafts or batches — the OWNER approves it, never
 	// the officer — and ToolRefusalRefile / ToolRefusalDrop are the officer
 	// page's Re-file and Drop of a refusal waiting on its owner. Offered to a
-	// BUILTIN pod officer only (ToolOffered).
+	// BUILTIN pod officer only (ToolOffered). The set is OwnStateTools, tested
+	// by IsOwnStateTool alone.
 	ToolMyState       = "officer_my_state"
 	ToolConfirmCard   = "officer_confirm_card"
 	ToolRefusalRefile = "officer_refusal_refile"
@@ -602,18 +603,14 @@ var OwnTaskTools = []string{"tasks_list", "task_get", "task_comment"}
 // ContactTools are the four contact tools (ToolContactGet …).
 var ContactTools = []string{ToolContactGet, ToolContactsList, ToolContactNote, ToolEngagementByPost}
 
-// OwnStateTools are the four own-state tools (ToolMyState …).
+// OwnStateTools are the four own-state tools (ToolMyState …): THE set.
+// IsOwnStateTool is the one test of it — ToolOffered, ToolCapability and
+// internal/api's dispatch all ask it, and internal/api's ledger test pins it
+// to the tool definitions offered, so a fifth tool is added here once.
 var OwnStateTools = []string{ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop}
 
-// OwnStateActs reports whether tool is one of the own-state tools that ACT
-// (refused outside an operator chat).
-func OwnStateActs(tool string) bool {
-	switch tool {
-	case ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop:
-		return true
-	}
-	return false
-}
+// IsOwnStateTool reports whether name is one of OwnStateTools.
+func IsOwnStateTool(name string) bool { return slices.Contains(OwnStateTools, name) }
 
 // hostTools are the officer tools a host officer's instances are offered
 // (ToolOffered).
@@ -656,6 +653,12 @@ func ToolOffered(o Officer, tool string) bool {
 	// officer may have.
 	if o.OnHost() && !hostTools[tool] {
 		return false
+	}
+	if IsOwnStateTool(tool) {
+		// 🔴 A BUILTIN OFFICER'S ONLY: its state is muster's store. A host
+		// officer never reaches here (hostTools): its operator chat has no
+		// lane to run in.
+		return o.IsBuiltin()
 	}
 	switch tool {
 	case ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, ToolAskPerson, ToolObsQueries, ToolObsQuery:
@@ -725,11 +728,6 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
 		// host): the task goes on its owner's board in muster. An HQ
 		// officer's outward actions are HQ's.
-		return o.IsBuiltin()
-	case ToolMyState, ToolConfirmCard, ToolRefusalRefile, ToolRefusalDrop:
-		// 🔴 A BUILTIN OFFICER'S ONLY: its state is muster's store. A host
-		// officer never reaches here (hostTools): its operator chat has no
-		// lane to run in.
 		return o.IsBuiltin()
 	}
 	return false
