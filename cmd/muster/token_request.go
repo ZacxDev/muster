@@ -152,7 +152,10 @@ Without --wait it prints the request (its id and the secret that collects it)
 and exits 13: nothing is approved yet. Collect it later with
 ` + "`token collect <id>`" + `, the secret on stdin.
 
-With --wait it waits for the card (up to about 20 minutes), then collects the
+🔴 The card is open for 10 minutes: your owner must confirm it within 10
+minutes of the request, or it expires (exit 5) and you ask again. With --wait
+it polls until then (and, once confirmed, through the 10-minute collect
+window), then collects the
 key ONCE and prints it on stdout as JSON ({"token": …}); with --save-env PATH
 it writes MUSTER_TOKEN=<key> to PATH (mode 0600) instead and prints nothing
 secret. A refused or expired request exits 5.`,
