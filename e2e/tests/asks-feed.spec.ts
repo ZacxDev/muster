@@ -707,6 +707,42 @@ for (const vp of [
       await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
     });
 
+    // 🔴 A CHANGE MADE WHILE THE PAGE LOADS IS CAUGHT UP ONCE ITS STREAM
+    // OPENS (ui.AttentionLiveScript's mark). The list is drawn before the
+    // page's /events stream subscribes, and an event published in between
+    // reached neither: the page kept the stale list until the minute's
+    // backstop (routing-rules.spec's phone variant, which opens /attention as
+    // the chief's proposal is filed, failed on it in CI). Here the stream is
+    // held in the network while the queue changes, then let through: the
+    // stream's hello names a later mark than the page was drawn at, and the
+    // list is re-read. RED before the fix: the dismissed card stayed.
+    test('a change made while the page loads is caught up once its stream opens', async ({ page }) => {
+      await signIn(page, origin);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let held = 0;
+      await page.route((u) => u.pathname === '/events', async (route) => {
+        held++;
+        await gate;
+        await route.continue();
+      });
+      await page.goto(origin + '/attention');
+      await expect(page.locator(`#ask-${ids.notice}`), 'drawn before the change').toBeVisible();
+      await expect.poll(() => held, { message: 'the page asked for its stream, and it is held' }).toBe(1);
+      const dismissed = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      expect(dismissed.status(), await dismissed.text()).toBeLessThan(400);
+      // Bounded well inside the page's 60 s backstop, which would re-read the
+      // list with no catch-up at all.
+      const refreshed = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+      }, { timeout: 15_000 });
+      release();
+      expect(await (await refreshed).text(), 'the catch-up no longer lists the dismissed card').not.toContain(`id="ask-${ids.notice}"`);
+      await expect(page.locator(`#ask-${ids.notice}`), 'the catch-up was applied').toHaveCount(0);
+      await expect(page.locator(`#ask-${ids.deploy}`), 'the rest of the list is still drawn').toBeVisible();
+    });
+
     test('reduced motion turns the card transitions off', async ({ page }) => {
       const durations = () =>
         page.evaluate(() => {

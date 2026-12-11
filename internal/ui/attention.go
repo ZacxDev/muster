@@ -93,13 +93,30 @@ const askBusyFunc = `function (list) {
 // (AsksCollapsingAttr), in which case it waits for the collapse to end. The /attention page's list and a mirrored
 // window's asks badge (AskerAsksLive) use it; each is its own document (no
 // htmx), so it opens its own stream.
-func AttentionLiveScript(listID, src, event string) string {
+//
+// 🔴 EVERY STREAM IT OPENS CATCHES UP ONCE IT HAS SUBSCRIBED, AND THE FIRST
+// ONE TOO. The list is a snapshot taken when the document was built; the
+// stream subscribes later, after the document's scripts run. An event in
+// between reaches neither, and nothing re-read the list until the minute's
+// backstop: an ask filed while the Asks page loaded was missing from it for
+// up to a minute (e2e routing-rules.spec's phone variant, which opens /attention
+// just as the chief's proposal is filed, failed on it in CI). So each stream's
+// first event, its hello (StreamHelloEvent: the stream's mark, read after it
+// subscribed), re-reads the list — unless it is the document's first stream
+// and the hello's mark equals mark, the one the document read BEFORE it read
+// the list (sse.Broadcaster.Mark): then nothing was published in between and
+// the drawn list is current. mark is consumed by that first hello, so a
+// reconnect always catches up. "" (no mark) catches up on every hello. A
+// refresh issued before the new stream subscribed (a wake's, as this did)
+// would have the same gap, so the hello is the one place a reconnect catches up.
+func AttentionLiveScript(listID, src, event, mark string) string {
 	return `<script>
 (function () {
   var busy = ` + askBusyFunc + `;
   var list = document.getElementById(` + strconv.Quote(listID) + `);
   if (!list || !window.EventSource) return;
   var src = ` + strconv.Quote(src) + `;
+  var mark = ` + strconv.Quote(mark) + `;
   var pending = false;
   function refresh() {
     // The Asks page's other parts (its tabs' counts) follow the same event.
@@ -126,9 +143,9 @@ func AttentionLiveScript(listID, src, event string) string {
   // filled still holds it.
   list.addEventListener(` + strconv.Quote(DictateIdleEvent) + `, function () { if (pending) setTimeout(refresh, 0); });
   // The stream, reconnected by the page's wake (restore.go, live.go): a
-  // closed one at once, an open one silent past its heartbeat bound too. A
-  // reconnect catches up with one refresh — what changed meanwhile was not
-  // heard.
+  // closed one at once, an open one silent past its heartbeat bound too.
+  // Every stream catches up on its hello (see the Go doc): what changed
+  // before it subscribed was not heard.
   var es = null, lastAt = 0, beat = false, gone = false;
   function open() {
     if (es) { try { es.close(); } catch (e) {} }
@@ -136,6 +153,13 @@ func AttentionLiveScript(listID, src, event string) string {
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
+    es.addEventListener(` + strconv.Quote(StreamHelloEvent) + `, function (ev) {
+      hear();
+      var drawn = mark, m = '';
+      mark = '';
+      try { m = JSON.parse(ev.data).mark || ''; } catch (e) {}
+      if (drawn === '' || m !== drawn) refresh();
+    });
     es.addEventListener(` + strconv.Quote(LivePingEvent) + `, function () { beat = true; hear(); });
     es.addEventListener(` + strconv.Quote(event) + `, function () { hear(); refresh(); });
   }
@@ -143,10 +167,10 @@ func AttentionLiveScript(listID, src, event string) string {
   if (!es) return;
   ` + restoreJoinJS(`{
     hide: function () { gone = true; if (es) { try { es.close(); } catch (e) {} } },
-    show: function () { gone = false; open(); refresh(); },
+    show: function () { gone = false; open(); },
     wake: function (why, staleMs) {
       if (gone || !es) return;
-      if (es.readyState === 2 ? why !== 'tick' : (es.readyState === 1 && beat && Date.now() - lastAt > staleMs)) { open(); refresh(); }
+      if (es.readyState === 2 ? why !== 'tick' : (es.readyState === 1 && beat && Date.now() - lastAt > staleMs)) { open(); }
     }
   }`) + `
   setInterval(refresh, 60000);
@@ -271,7 +295,7 @@ func AskerAsksLive(src string) g.Node {
 	if src == "" {
 		return nil
 	}
-	return g.Raw(AttentionLiveScript(AskerAsksBadgeID, src, askerAsksEvent))
+	return g.Raw(AttentionLiveScript(AskerAsksBadgeID, src, askerAsksEvent, ""))
 }
 
 // AsksFilterHTML is the Asks page's line while its Open list is filtered to

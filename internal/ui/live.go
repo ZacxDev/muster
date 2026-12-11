@@ -130,6 +130,11 @@ const LivePingFrame = `{"type":"ping"}`
 // LivePingEvent is the /events stream's heartbeat event (its data is "{}").
 const LivePingEvent = "muster.ping"
 
+// StreamHelloEvent is the /events stream's first event: its data is
+// {"mark": …}, the stream's event mark read after it subscribed
+// (sse.Broadcaster.Mark).
+const StreamHelloEvent = "muster.hello"
+
 // LiveHeartbeatAttr is appScript's tag attribute carrying LiveHeartbeat in
 // milliseconds.
 const LiveHeartbeatAttr = "data-heartbeat"

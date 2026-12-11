@@ -284,7 +284,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	b.WriteString(`</article>
 </section>
 `)
-	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged))
+	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, ""))
 	b.WriteString(askPageScript)
 	if a.Status == attention.Open && isStepUpCard(a) {
 		// A step-up card's Confirm and Refuse behind a passkey (it may be
