@@ -2696,6 +2696,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.handoffCardRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// The approving answer to a card that proposed a route
+	// (ask_answer_authority.go): only from the card itself, by the owner —
+	// refused before anything is recorded; the card stays open.
+	if err := s.proposalAnswerRefusal(ctx, id, answer, src); err != nil {
+		return a, err
+	}
 	// A Release option of a routed task's ask (answer_release.go): checked
 	// before the answer is recorded, applied before anyone is woken by it.
 	rel, err := s.releaseForAnswer(ctx, id, answer, src)
@@ -2756,6 +2762,9 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		s.noteProposalToChief(ctx, *note)
 	}
 	if err == nil {
+		// The route that card proposed, made once, now — before the answer's
+		// delivery can start, which tells the chief what was done.
+		s.routeApprovedProposal(ctx, &a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err

@@ -931,6 +931,25 @@ func (w askLoggingAttention) Create(ctx context.Context, n attention.New) (atten
 	return a, err
 }
 
+// ClaimProposal and SettleProposal pass a proposing card's one use
+// (ask_answer_authority.go) to the store it wraps: an embedded interface
+// promotes only its own methods.
+func (w askLoggingAttention) ClaimProposal(ctx context.Context, id int64) (bool, error) {
+	st, ok := w.Store.(routeProposalStore)
+	if !ok {
+		return false, errors.New("attention: this store records no proposal")
+	}
+	return st.ClaimProposal(ctx, id)
+}
+
+func (w askLoggingAttention) SettleProposal(ctx context.Context, id int64, outcome string) error {
+	st, ok := w.Store.(routeProposalStore)
+	if !ok {
+		return errors.New("attention: this store records no proposal")
+	}
+	return st.SettleProposal(ctx, id, outcome)
+}
+
 func (w askLoggingAttention) Answer(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	a, err := w.Store.Answer(ctx, id, answer)
 	w.settled(a, err)

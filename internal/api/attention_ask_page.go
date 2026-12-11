@@ -220,13 +220,16 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 		sources = append(sources, info)
 		info = ""
 	}
+	// The proposal block the question area actually drew ("" for none): the
+	// answer form below follows exactly that (askFormPlace.drawnProposal).
+	question, drawnProposal := askPageQuestionHTML(a, it)
 	var b strings.Builder
 	b.WriteString(`<section id="ask-page" class="flex min-w-0 flex-col gap-4" data-testid="ask-page" data-ask-id="` + strconv.FormatInt(a.ID, 10) + `">
 <style>body:has(#ask-live [data-ask-closed]) :is([data-ask-answer-area] > :not(#ask-live), [data-ask-dismiss-form]) { display: none; }</style>
 <article class="` + ui.AsksFeedCardClass + ` gap-4 p-4" data-asks-card data-asks-fixed data-asks-page-card data-expanded="true" data-kind="` + esc(it.Kind) + `">
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(kind, label), Who: askPageWhoHTML(where, `<time datetime="`+
 		a.CreatedAt.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(a.CreatedAt)))+`</time>`), Chip: ui.AskIDChipHTML(a.ID)}) + `
-` + askSourceRowHTML(sources, askPageSourceRowClass) + askPageQuestionHTML(a, it) + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
+` + askSourceRowHTML(sources, askPageSourceRowClass) + question + asksCardContextRow(inner, info) + askPageMediaSlot(slot[0]))
 	// The reference cards: what the ask names, as it is now (ask_refs.go).
 	b.WriteString(askRefsHTML("ask-page", it.refCards))
 	// The proposal body, which the ask's question never holds.
@@ -258,7 +261,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 		// 🔴 NO ANSWER FORM ON A STEP-UP CARD: only the paired phone, or a
 		// passkey ceremony made for the card, answers it (errHostDecisionNeedsPhone
 		// refuses every other door); its live region draws those.
-		b.WriteString(askPageAnswerHTML(r, it, liveRegion, askDismissButton(askPageDismissForm, dismiss, "data-ask-dismiss")))
+		b.WriteString(askPageAnswerHTML(r, it, liveRegion, askDismissButton(askPageDismissForm, dismiss, "data-ask-dismiss"), drawnProposal))
 	} else {
 		b.WriteString(liveRegion)
 	}
@@ -344,20 +347,27 @@ func askQuestionHTML(a attention.Ask) string {
 // when the full question says more, it is behind "Read more" — a disclosure
 // that opens in place on a tap (ui.AskPageReadMoreHTML), the question as
 // filed inside it.
-func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
+//
+// It also returns the proposal block it drew ("" for none), which the page
+// hands its answer form: the form follows what was drawn, never a recompute.
+func askPageQuestionHTML(a attention.Ask, it attentionItem) (string, string) {
 	if it.hostJob != nil {
-		return hostJobCardHTML(it.hostJob)
+		return hostJobCardHTML(it.hostJob), ""
 	}
+	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
+	// the session and the exact text, OPEN and ABOVE the question — never
+	// behind its Read more, and with nothing the chief wrote above it.
+	proposal := askProposalHTML(it)
 	// A question that is its own headline (nothing behind Read more) is
 	// drawn as it always was: the question, large.
 	if !askHeadlined(it) || a.StepUp != nil || !askHasMore(it) {
-		return askQuestionHTML(a)
+		return proposal + askQuestionHTML(a), proposal
 	}
-	out := askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
+	out := proposal + askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
 	if askHasMore(it) {
 		out += ui.AskPageReadMoreHTML(askQuestionHTML(a)) + "\n"
 	}
-	return out
+	return out, proposal
 }
 
 // The ask page's own words and classes.
@@ -501,7 +511,9 @@ var askPageFormIDs = askFormIDs{form: "ask-answer", input: "ask-input", send: "a
 // single-select or free-text ask it starts OFF (aria-disabled, data-asks-send:
 // the box is empty) until askPageScript sees text; a multi-select ask's one
 // Send is never gated (a tick alone is an answer).
-func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss string) string {
+// drawnProposal is the proposal block the page's question area drew
+// (askPageQuestionHTML), "" for none.
+func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss, drawnProposal string) string {
 	esc := html.EscapeString
 	note, ok := composerNotice(r)
 	noteAttrs := ` hidden`
@@ -521,6 +533,8 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss string) 
 		dismiss: dismiss,
 		ids:     askPageFormIDs,
 		micOff: true,
+		// The block the page's question area drew (askPageQuestionHTML).
+		drawnProposal: drawnProposal,
 	})
 	return `<div class="flex min-w-0 flex-col gap-2" data-ask-answer-area>
 <p id="ask-note" role="status" aria-live="polite" class="px-1 text-sm text-fg"` + noteAttrs + `>` + esc(note) + `</p>

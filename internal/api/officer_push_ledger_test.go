@@ -96,6 +96,7 @@ var notOfficerRouted = map[string]string{
 	"chief_owner_release.go Server.applyGateRelease -> pushTask":          "not officer-reachable: the chief's gated task",
 	"chief_nudge.go Server.actAsk -> askFiled":                            "not officer-reachable: the chief's nudge",
 	"chief_proposal.go Server.fileProposal -> proposalCardFiled":          "not officer-reachable: the chief's proposal",
+	"owner_ask.go Server.toolAskOwner -> proposalCardFiled":               "not officer-reachable: the chief's ask_owner card that proposes a route (ask_owner is the chief's only)",
 	"dispatch_hold_tools.go Server.pushSessionDispatch -> pushTask":       "not officer-reachable: dispatch_request is refused to a host officer instance (hostInstanceTool)",
 	"officer_card.go Server.dispatchCardFiled -> proposalCardFiled":       "not officer-reachable: the chief's held dispatch of a task no officer filed (an officer's task's card, a hand-off's included, goes through officerCardFiled)",
 	"host_dispatch_done.go Server.announceHostOutcome -> pushTask":        "not officer-reachable: host dispatches only, not officer spawns",

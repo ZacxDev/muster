@@ -892,6 +892,50 @@ The note costs the chief no turn: it reads it on its next one.
 tasks. That scope, like the chief-only filter, is decided by the chief
 predicate, never by the kind.
 
+### An answer that approves a route
+
+When the chief wants to send **one** text to **one** of your mirrored sessions
+and asks you first, it calls `ask_owner` with `proposes` (the session and the
+exact text, at most 2000 characters) and no options. muster checks first that
+session routing is on and that the session can take a routed request now, and
+refuses the question otherwise.
+
+The card opens with **muster's own block**, above the chief's question, drawn
+open on the Asks queue and on the ask page. It names the session three ways:
+its name (which the chief can change with `session_rename`), the place its
+host reports (`tmux <session>:<index> @ <host>`, the tmux window index, which the chief cannot set), and
+its id. Then comes the text, word for word. That block is built by muster from
+the stored proposal, outside the question's formatting, so nothing the chief
+writes can draw one. The card's two buttons are muster's too: **Send this
+text** and **Don't send**. Its notification carries no answer buttons, and any
+other place that shows the card (the morning report, for one) links to it
+instead of offering the buttons.
+
+When you choose **Send this text** on the card, **muster sends the text
+itself**, at once, to that session, as your request. The session gets a block
+naming the card and quoting your answer beside the text. The answer comes back
+to the chief's chat, as for a route you asked for by typing. Your answer is then
+delivered to the chief as usual, and it says that muster already sent the text
+(with the route id), or that it could not. Nothing else is sent:
+
+- any other answer sends nothing;
+- muster sends the route once, whatever happens next: a card is answered once,
+  and muster claims its one use before it routes;
+- approving is refused from a notification's button (a lock screen may cut the
+  text) and from a mirrored session's `attention_answer`, and the card stays
+  open for you;
+- only you can approve it; on a team's chief, an operator or a manager of the
+  team, on a fresh sign-in;
+- if session routing was turned off after the card was raised, approving it
+  sends nothing, and the chief is told;
+- the chief gets no new say-so from your answer. Its own `route_to_session`
+  with `owner_asked: true` still needs a message you typed, so it cannot send
+  another text, or the same text somewhere else, on the strength of the card.
+
+In the chief's chat the card does not take an answer; it links to the card. An
+agent start is approved on its own approval card ([Approving a start by
+tap](#approving-a-start-by-tap)), never through `proposes`.
+
 ### HQ from the chief
 
 A claude-code chief can also work in HQ, your task system: when you ask it in
