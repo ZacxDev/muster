@@ -467,7 +467,15 @@ test('the owner reads the sample documents in the example app and asks about the
         if (!fr.url().startsWith(origin + '/embed/preview-chat') || !['fetch', 'xhr', 'eventsource', 'other'].includes(req.resourceType())) return;
         frameReqs.push(req.allHeaders().then((h) => ({ path: new URL(req.url()).pathname, auth: h['authorization'] ?? '', cookie: h['cookie'] ?? '' })));
       });
-      ctx.on('page', (p) => p.on('websocket', (ws) => sockets.push(ws.url())));
+      // Sockets of the PREVIEW's tab only (its frames, the chat's among
+      // them): muster's own tab, the mirrored view, has a socket of its own.
+      const anySockets: string[] = [];
+      ctx.on('page', (p) =>
+        p.on('websocket', (ws) => {
+          anySockets.push(ws.url());
+          if (previewHost.test(p.url())) sockets.push(ws.url());
+        }),
+      );
       const page = await ctx.newPage();
       await ready(page);
       const framed = await sessionPage(page);
@@ -570,7 +578,9 @@ test('the owner reads the sample documents in the example app and asks about the
       expect([...new Set(reqs.map((r) => r.path))].sort(), `[${vp.name}] CONTROL: the door's routes were seen`).toEqual(
         ['/embed/preview-chat/api/model', '/embed/preview-chat/api/open', '/embed/preview-chat/api/read-image', '/embed/preview-chat/api/turn'],
       );
-      expect(sockets.filter((u) => u.startsWith(origin.replace(/^http/, 'ws'))), `[${vp.name}] sockets to muster`).toEqual([]);
+      expect(sockets.filter((u) => u.startsWith(origin.replace(/^http/, 'ws'))), `[${vp.name}] sockets to muster from the preview's tab`).toEqual([]);
+      // CONTROL: the recorder sees sockets (muster's own tab opens one).
+      expect(anySockets.length, `[${vp.name}] CONTROL: a socket was recorded`).toBeGreaterThan(0);
     } finally {
       await ctx.close();
     }
