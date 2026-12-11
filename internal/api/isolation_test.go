@@ -2468,6 +2468,12 @@ func sortedRoutes() []string {
 // control cannot be read off the status. Each has its control asserted on the
 // side effect instead, at the end of the walk.
 var sideEffectControlled = map[string]string{
+	// An officer-relay key's contact read (token_relay.go): only that scope
+	// reaches it (explicitScopeRoutes), so this walk's FULL tokens are
+	// refused at the door for A's person and a ghost alike. The key reaching
+	// its read officer's person, and another pair's and another owner's key
+	// getting 404, is TestARelayKeyNeverReachesAnotherKeysOfficers.
+	"GET /api/token-relay/contacts/{venue}/{handle}": "full tokens are refused: controlled in TestARelayKeyNeverReachesAnotherKeysOfficers",
 	// An owner-asks key's ask and page routes (token_asks.go): only that
 	// scope reaches them (explicitScopeRoutes), so this walk's FULL tokens
 	// are refused at the door for A's object and a ghost alike. A key of A's
