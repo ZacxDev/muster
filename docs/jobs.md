@@ -1162,7 +1162,10 @@ does not change the job's outcome; what it removed is logged.
   This is deliberate: muster keeps no per-server lease that could tell a dead
   server's job from a live one. A job re-queued by an [account
   failover](#account-failover) is held the same way, for its own server, until
-  its start's deadline. The same pass ends a job orphaned by a crash in muster or by an outcome
+  its start's deadline. Past it, another server may start the job again; the
+  first server's outcome is then not recorded (each outcome write names the
+  start it belongs to, and that server logs `outcome … not recorded`), so the
+  result that lands is the run that holds the job. The same pass ends a job orphaned by a crash in muster or by an outcome
   it could not record (the write is retried 3 times first). The agent may have
   done some of the work, so re-submitting is the caller's call. A server that
   stops or crashes mid-job also leaves that job's worktree on the agent's

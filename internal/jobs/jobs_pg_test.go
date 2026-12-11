@@ -69,15 +69,15 @@ func TestThePGStoreRoundTripsAJob(t *testing.T) {
 	if j.Status != StatusQueued || j.HasResult || !j.StartedAt.IsZero() || !j.FinishedAt.IsZero() {
 		t.Fatalf("a new job = %+v, want queued with no result and no timestamps", j)
 	}
-	ok, err := s.Start(ctx, j.ID, "alpha", 0)
+	held, ok, err := s.Start(ctx, j.ID, "alpha", 0)
 	if err != nil || !ok {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
-	if ok, _ := s.Start(ctx, j.ID, "beta", 0); ok {
+	if _, ok, _ := s.Start(ctx, j.ID, "beta", 0); ok {
 		t.Fatal("a running job started twice")
 	}
 	const result = " line one\n\ttwo — ✓\r\n"
-	if ok, err := s.Finish(ctx, j.ID, Outcome{Status: StatusSucceeded, Result: result}); err != nil || !ok {
+	if ok, err := s.Finish(ctx, j.ID, held, Outcome{Status: StatusSucceeded, Result: result}); err != nil || !ok {
 		t.Fatalf("finish = %v, %v", ok, err)
 	}
 	got, err := s.Get(ctx, j.ID)
@@ -95,17 +95,18 @@ func TestThePGStoreRoundTripsAJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.Start(ctx, j2.ID, "alpha", 0); !ok || err != nil {
+	held2, ok, err := s.Start(ctx, j2.ID, "alpha", 0)
+	if !ok || err != nil {
 		t.Fatalf("start = %v, %v", ok, err)
 	}
-	if ok, err := s.Finish(ctx, j2.ID, Outcome{Status: StatusSucceeded, Result: "r", Error: "could not delete the result file"}); !ok || err != nil {
+	if ok, err := s.Finish(ctx, j2.ID, held2, Outcome{Status: StatusSucceeded, Result: "r", Error: "could not delete the result file"}); !ok || err != nil {
 		t.Fatalf("finish with a note = %v, %v", ok, err)
 	}
 	if got, _ := s.Get(ctx, j2.ID); got.Status != StatusSucceeded || got.Result != "r" || got.Error != "could not delete the result file" || got.Reason != "" {
 		t.Fatalf("read back %s/%q error %q reason %q", got.Status, got.Result, got.Error, got.Reason)
 	}
 	// A finished job does not finish again.
-	if ok, _ := s.Finish(ctx, j.ID, Failed("x", "y")); ok {
+	if ok, _ := s.Finish(ctx, j.ID, held, Failed("x", "y")); ok {
 		t.Fatal("a succeeded job was overwritten")
 	}
 }
@@ -170,17 +171,19 @@ func TestReapOverdueFailsOnlyJobsPastTheirOwnDeadline(t *testing.T) {
 		}
 		return j
 	}
-	start := func(uid int64, j Job) {
-		if ok, err := s.Start(as(uid), j.ID, "", 0); !ok || err != nil {
+	start := func(uid int64, j Job) time.Time {
+		held, ok, err := s.Start(as(uid), j.ID, "", 0)
+		if !ok || err != nil {
 			t.Fatalf("start %d: %v %v", j.ID, ok, err)
 		}
+		return held
 	}
 	queued, short, long, done, live := mk(1, a1, 60), mk(2, a2, 60), mk(1, a1, 2100), mk(1, a1, 60), mk(2, a2, 60)
-	start(2, short)
+	shortHeld := start(2, short)
 	start(1, long)
-	start(1, done)
-	start(2, live)
-	if ok, err := s.Finish(as(1), done.ID, Outcome{Status: StatusSucceeded, Result: "r"}); !ok || err != nil {
+	doneHeld := start(1, done)
+	liveHeld := start(2, live)
+	if ok, err := s.Finish(as(1), done.ID, doneHeld, Outcome{Status: StatusSucceeded, Result: "r"}); !ok || err != nil {
 		t.Fatalf("finish: %v %v", ok, err)
 	}
 	t0 := time.Now()
@@ -205,7 +208,7 @@ func TestReapOverdueFailsOnlyJobsPastTheirOwnDeadline(t *testing.T) {
 	// Just inside the 60s jobs' deadline (60s + ReapSlack): still nothing.
 	reap(t0.Add(60*time.Second+ReapSlack-30*time.Second), 0)
 	// The live job's runner (the old pod) finishes now, and its result lands.
-	if ok, err := s.Finish(as(2), live.ID, Outcome{Status: StatusSucceeded, Result: "the real review"}); !ok || err != nil {
+	if ok, err := s.Finish(as(2), live.ID, liveHeld, Outcome{Status: StatusSucceeded, Result: "the real review"}); !ok || err != nil {
 		t.Fatalf("the old pod's finish = %v, %v; want it recorded", ok, err)
 	}
 	// Just past it: the abandoned 60s running job, and nothing else.
@@ -237,7 +240,7 @@ func TestReapOverdueFailsOnlyJobsPastTheirOwnDeadline(t *testing.T) {
 		t.Fatalf("the reaped queued job = %s/%s %q", got.Status, got.Reason, got.Error)
 	}
 	// A late finish by a runner cannot overwrite the reaper.
-	if ok, _ := s.Finish(as(2), short.ID, Outcome{Status: StatusSucceeded, Result: "late"}); ok {
+	if ok, _ := s.Finish(as(2), short.ID, shortHeld, Outcome{Status: StatusSucceeded, Result: "late"}); ok {
 		t.Fatal("a late finish overwrote the reaper")
 	}
 	// The job record outlives its agent.
@@ -294,7 +297,7 @@ func TestCreateCapsTheJobsActiveOnOneAgent(t *testing.T) {
 	if _, _, err := s.Create(as(1), NewJob{AgentID: b.ID, Agent: b.Name, Prompt: "p", TimeoutSeconds: 60}); err != nil {
 		t.Fatalf("another agent was refused: %v", err)
 	}
-	if ok, err := s.Finish(as(1), accepted[1].ID, Failed("x", "y")); !ok || err != nil {
+	if ok, err := s.FinishQueued(as(1), accepted[1].ID, Failed("x", "y")); !ok || err != nil {
 		t.Fatalf("finish: %v %v", ok, err)
 	}
 	if _, created, err := s.Create(as(1), NewJob{AgentID: a.ID, Agent: a.Name, Prompt: "p", TimeoutSeconds: 60}); err != nil || !created {

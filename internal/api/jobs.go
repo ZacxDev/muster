@@ -1015,6 +1015,9 @@ type ownJob struct {
 	// call on a job runs under it (row-level security).
 	ctx     context.Context
 	started bool
+	// hold is the started_at this process's last Start of the job returned
+	// (markHeld): what its Finish names. Zero until a Start has returned.
+	hold time.Time
 	// adopted: taken from the queue, not accepted by this process (adopt).
 	adopted bool
 }
@@ -1071,6 +1074,15 @@ func (o *ownJobs) markStarted(id int64) {
 	}
 }
 
+// markHeld records the started_at a Start of job id by this process returned.
+func (o *ownJobs) markHeld(id int64, startedAt time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if j, ok := o.m[id]; ok {
+		j.hold = startedAt
+	}
+}
+
 func (o *ownJobs) drop(id int64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -1099,11 +1111,12 @@ func (s *Server) FailOwnJobs(timeout time.Duration) int {
 		id      int64
 		ctx     context.Context
 		started bool
+		hold    time.Time
 	}
 	s.ownJobs.mu.Lock()
 	var list []pending
 	for id, j := range s.ownJobs.m {
-		list = append(list, pending{id, j.ctx, j.started})
+		list = append(list, pending{id, j.ctx, j.started, j.hold})
 	}
 	s.ownJobs.mu.Unlock()
 	deadline := time.Now().Add(timeout)
@@ -1116,13 +1129,17 @@ func (s *Server) FailOwnJobs(timeout time.Duration) int {
 		ctx, cancel := context.WithDeadline(context.WithoutCancel(p.ctx), deadline)
 		var ok bool
 		var err error
-		if !p.started {
-			// 🔴 A JOB THIS PROCESS NEVER STARTED IS FAILED ONLY WHILE IT IS
+		if p.hold.IsZero() {
+			// 🔴 A JOB THIS PROCESS HOLDS NO START OF IS FAILED ONLY WHILE IT IS
 			// STILL QUEUED: the queue is the table (jobs_queue.go), so another
 			// process may have started it since, and its run is not ours to end.
+			// That includes a job whose Start is still in flight (started, no
+			// hold yet): if that Start wins, the deadline reaper ends the job.
 			ok, err = s.ext.Jobs.FinishQueued(ctx, p.id, jobs.Failed(jobs.ReasonInterrupted, msg))
 		} else {
-			ok, err = s.ext.Jobs.Finish(ctx, p.id, jobs.Failed(jobs.ReasonInterrupted, msg))
+			// Fenced on this process's own start (jobs.Store.Finish), so a job
+			// another server has started again since is left to that server.
+			ok, err = s.ext.Jobs.Finish(ctx, p.id, p.hold, jobs.Failed(jobs.ReasonInterrupted, msg))
 		}
 		cancel()
 		switch {
@@ -1273,15 +1290,17 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 	}()
 	release := s.jobLanes.lock(j.AgentID)
 	defer release()
-	// held: this runner has started the job (Start succeeded), and so holds it
-	// until its outcome is recorded, an account failover's re-queue included.
+	// hold: the started_at of this runner's last Start of the job (zero until
+	// one succeeded). The runner holds the job from then until its outcome is
+	// recorded, an account failover's re-queue included.
 	//
 	// 🔴 UNTIL THEN THE JOB IS THE TABLE'S, NOT THIS RUNNER'S: another server
 	// may have started it since this one read it. Every outcome written before
 	// Start is therefore FinishQueued, which changes nothing once the job has
 	// started anywhere; an unconditional Finish there would end the winner's
-	// running job and drop its real result.
-	held := false
+	// running job and drop its real result. After Start, Finish names the hold,
+	// so a job another server has started again since is not ours to end either.
+	var hold time.Time
 	finish := func(o jobs.Outcome) {
 		pause := s.jobFinishBackoff
 		if pause <= 0 {
@@ -1289,14 +1308,22 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		}
 		for attempt := 1; ; attempt++ {
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), jobFinishTimeout)
+			var ok bool
 			var err error
-			if held {
-				_, err = s.ext.Jobs.Finish(fctx, j.ID, o)
+			if !hold.IsZero() {
+				ok, err = s.ext.Jobs.Finish(fctx, j.ID, hold, o)
 			} else {
-				_, err = s.ext.Jobs.FinishQueued(fctx, j.ID, o)
+				ok, err = s.ext.Jobs.FinishQueued(fctx, j.ID, o)
 			}
 			cancel()
 			if err == nil {
+				if !ok && !hold.IsZero() {
+					// 🔴 THIS RUNNER'S OUTCOME IS LOST, and says so: the job ended
+					// already (the reaper, a shutdown) or another server started it
+					// again. Status and reason only, never the outcome's text.
+					s.logger.Printf("jobs: %d: outcome %s/%s not recorded: this runner no longer holds the job "+
+						"(another server started it again, or it already ended)", j.ID, o.Status, o.Reason)
+				}
 				return
 			}
 			if attempt >= jobFinishAttempts {
@@ -1356,7 +1383,7 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 	// Marked BEFORE the row moves, so a shutdown racing the move reports the
 	// cautious "the agent may have done the work", never "nothing was sent".
 	s.ownJobs.markStarted(j.ID)
-	started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
+	startedAt, started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
 	if err != nil {
 		s.logger.Printf("jobs: %d: start: %v", j.ID, err)
 		finish(jobs.Failed(jobs.ReasonInternal, "could not mark the job running"))
@@ -1366,7 +1393,8 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		// Not queued any more: something else already finished it.
 		return
 	}
-	held = true
+	hold = startedAt
+	s.ownJobs.markHeld(j.ID, hold)
 	for {
 		jctx, cancel := context.WithTimeout(ctx, s.jobTimeout(j))
 		o := s.runJobTurn(jctx, a, sess, j)
@@ -1381,7 +1409,7 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 			return
 		}
 		a = next
-		started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
+		startedAt, started, err := s.ext.Jobs.Start(ctx, j.ID, a.CCAccount, sess.ID)
 		if err != nil {
 			s.logger.Printf("jobs: %d: start again after an account failover: %v", j.ID, err)
 			finish(jobs.Failed(jobs.ReasonInternal, "could not mark the job running again after its agent's account failover"))
@@ -1390,6 +1418,8 @@ func (s *Server) runJob(ctx context.Context, j jobs.Job) {
 		if !started {
 			return
 		}
+		hold = startedAt
+		s.ownJobs.markHeld(j.ID, hold)
 	}
 }
 

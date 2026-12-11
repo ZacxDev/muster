@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
+	"time"
 )
 
 // wantContract fails t unless err is a *ContractError with exactly this op,
@@ -55,15 +56,15 @@ func validNewJob() NewJob {
 func TestStoreContractsRefuseBeforeTheDatabase(t *testing.T) {
 	s := &PGStore{}
 	ctx := context.Background()
-	err := noDB(func() error { _, err := s.Start(ctx, 0, "acct", 3); return err })
+	err := noDB(func() error { _, _, err := s.Start(ctx, 0, "acct", 3); return err })
 	wantContract(t, "Start id 0", err, "start", Precondition, "id_positive")
-	err = noDB(func() error { _, err := s.Start(ctx, 5, "acct", -1); return err })
+	err = noDB(func() error { _, _, err := s.Start(ctx, 5, "acct", -1); return err })
 	wantContract(t, "Start session -1", err, "start", Precondition, "session_id_not_negative")
-	err = noDB(func() error { _, err := s.Start(ctx, 5, strings.Repeat("a", 129), 3); return err })
+	err = noDB(func() error { _, _, err := s.Start(ctx, 5, strings.Repeat("a", 129), 3); return err })
 	wantContract(t, "Start account 129 bytes", err, "start", Precondition, "cc_account_cap")
 	err = noDB(func() error { _, err := s.Requeue(ctx, -2, Failover{From: "a", To: "b"}); return err })
 	wantContract(t, "Requeue id -2", err, "requeue", Precondition, "id_positive")
-	err = noDB(func() error { _, err := s.Finish(ctx, 0, Failed(ReasonInternal, "x")); return err })
+	err = noDB(func() error { _, err := s.Finish(ctx, 0, time.Now(), Failed(ReasonInternal, "x")); return err })
 	wantContract(t, "Finish id 0", err, "finish", Precondition, "id_positive")
 	err = noDB(func() error { _, err := s.FinishQueued(ctx, 0, Failed(ReasonInternal, "x")); return err })
 	wantContract(t, "FinishQueued id 0", err, "finish queued", Precondition, "id_positive")

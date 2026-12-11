@@ -338,13 +338,17 @@ type Store interface {
 	// ByIdempotencyKey is the caller's job recorded with key, or ErrNotFound.
 	ByIdempotencyKey(ctx context.Context, key string) (Job, error)
 	// Start moves a queued job to running, recording the Claude account and the
-	// chat session the turn runs on. It reports false when the job was not
-	// queued any more (the reaper failed it), and then the caller must not run
-	// it.
-	Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (bool, error)
-	// Finish moves a queued or running job to o's terminal status. It reports
-	// false when the job had already finished, and changes nothing then.
-	Finish(ctx context.Context, id int64, o Outcome) (bool, error)
+	// chat session the turn runs on, and returns the started_at it wrote: the
+	// caller's hold on the job, which its Finish names. It reports false when
+	// the job was not queued any more (the reaper failed it, or another runner
+	// started it), and then the caller must not run it.
+	Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (startedAt time.Time, ok bool, err error)
+	// Finish moves a job the caller holds to o's terminal status: queued or
+	// running, and last started by the Start that returned startedAt. It
+	// reports false, and changes nothing, when the job has finished or has been
+	// started again since (by another runner, after an account failover
+	// re-queued it and its hold ran out).
+	Finish(ctx context.Context, id int64, startedAt time.Time, o Outcome) (bool, error)
 	// ReapOverdue fails, with ReasonInterrupted and across every owner, each
 	// job that is past its own deadline at now: running with started_at +
 	// timeout_s + ReapSlack before now, or queued with created_at +
@@ -754,27 +758,31 @@ func activeCounts(ctx context.Context, tx querier, agentIDs []int64) (map[int64]
 	return out, rows.Err()
 }
 
-// Start moves a queued job to running.
-func (s *PGStore) Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (bool, error) {
+// Start moves a queued job to running, and returns the started_at it wrote.
+func (s *PGStore) Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (time.Time, bool, error) {
 	if err := requireID("start", id); err != nil {
-		return false, err
+		return time.Time{}, false, err
 	}
 	if sessionID < 0 {
-		return false, pre("start", "session_id_not_negative", "job %d: session id %d", id, sessionID)
+		return time.Time{}, false, pre("start", "session_id_not_negative", "job %d: session id %d", id, sessionID)
 	}
 	if len(ccAccount) > 128 {
-		return false, pre("start", "cc_account_cap", "job %d: account name of %d bytes, want at most 128", id, len(ccAccount))
+		return time.Time{}, false, pre("start", "cc_account_cap", "job %d: account name of %d bytes, want at most 128", id, len(ccAccount))
 	}
 	var sess *int64
 	if sessionID != 0 {
 		sess = &sessionID
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE jobs SET status = 'running', started_at = now(), cc_account = $2, session_id = $3
-		WHERE id = $1 AND status = 'queued'`, id, ccAccount, sess)
-	if err != nil {
-		return false, fmt.Errorf("jobs: start %d: %w", id, err)
+	var startedAt time.Time
+	err := s.pool.QueryRow(ctx, `UPDATE jobs SET status = 'running', started_at = now(), cc_account = $2, session_id = $3
+		WHERE id = $1 AND status = 'queued' RETURNING started_at`, id, ccAccount, sess).Scan(&startedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
 	}
-	return checkOneRow("start", id, tag.RowsAffected())
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("jobs: start %d: %w", id, err)
+	}
+	return startedAt, true, nil
 }
 
 // Requeue implements [Requeuer].
@@ -877,8 +885,23 @@ func (s *PGStore) FinishQueued(ctx context.Context, id int64, o Outcome) (bool, 
 
 var _ Store = (*PGStore)(nil)
 
-// Finish moves a queued or running job to o's terminal status.
-func (s *PGStore) Finish(ctx context.Context, id int64, o Outcome) (bool, error) {
+// Finish moves a job the caller holds to o's terminal status.
+//
+// 🔴 FENCED ON started_at, THE HOLD Start RETURNED. An account failover
+// re-queues a running job and its runner starts it again once the worker's
+// new pod is up; if that takes past the hold (started_at + timeout_s +
+// ReapSlack), the job is a queue head again and another server may start it.
+// Without the fence the first runner's outcome then ended the second run and
+// that run's real result was dropped. Every Start writes started_at, this
+// binary's and any older one's alike, so it needs no new column, and while old
+// and new processes run side by side (a rolling update) a new process's Finish
+// is refused after a restart by a process of either version. An old process's
+// own Finish is unfenced until that process is replaced.
+// Two Starts of one job do not share a started_at: a second one succeeds only
+// on the row a re-queue committed after the first Start committed, so its
+// transaction began later and its now() is later (unless the database's own
+// clock steps back).
+func (s *PGStore) Finish(ctx context.Context, id int64, startedAt time.Time, o Outcome) (bool, error) {
 	if err := requireID("finish", id); err != nil {
 		return false, err
 	}
@@ -891,7 +914,8 @@ func (s *PGStore) Finish(ctx context.Context, id int64, o Outcome) (bool, error)
 		result = &o.Result
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE jobs SET status = $2, result = $3, reason = $4, error = $5, finished_at = now()
-		WHERE id = $1 AND status IN ('queued', 'running')`, id, o.Status, result, o.Reason, o.Error)
+		WHERE id = $1 AND status IN ('queued', 'running') AND started_at = $6`,
+		id, o.Status, result, o.Reason, o.Error, startedAt)
 	if err != nil {
 		return false, fmt.Errorf("jobs: finish %d: %w", id, err)
 	}
