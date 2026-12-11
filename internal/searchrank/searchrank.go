@@ -22,14 +22,18 @@
 // they always found that way. Dropped, those entries would simply vanish; kept
 // LAST, they cannot push a better match down.
 //
-// 🔴 THE BROWSER HAS THE SAME RULE (appScript's window.musterRank), and
-// testdata/cases.json is the ONE table both are held to: this package's test
-// reads it, and e2e/tests/pickers.spec.ts runs the browser's copy over the same
-// file. WHICH SURFACES ARE HELD TO IT:
+// 🔴 THE BROWSER HAS THE SAME RULE (appScript's window.musterRank for Tier,
+// window.musterKey for Key), and testdata/cases.json is the ONE table both are
+// held to: this package's tests read its tier rows ("cases") and its order rows
+// ("orders"), and e2e/tests/pickers.spec.ts runs the browser's copy over the
+// same file. WHICH SURFACES ARE HELD TO IT:
 //
-//   - the dispatch dialog's task, repo and model pickers and the directory
-//     picker (window.musterRank), and the model search's server-side cut
-//     (this package) — all of them, through the table;
+//   - the new-task sheet's repo, model and directory pickers (they sort by
+//     window.musterKey: cbArrange), the model search's server-side cut
+//     (handleOpenRouterModels) and the chief model picker (rankCatalog), both
+//     sorting by Key — all of them, through the table;
+//   - the composer's / and : menu, by window.musterRank (tier, then the
+//     command's name length) — through the tier rows only;
 //   - NOT the chief thread search, which ranks in SQL (agents.PGStore
 //     .SearchSessions: ILIKE and a regexp, case-insensitive by Postgres's own
 //     rules, with no Fold). It agrees with the table on ASCII; outside it the
@@ -84,9 +88,10 @@ func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 // model search's: alphabetical).
 //
 // A WHOLE word is an occurrence with no letter or number on either side, and
-// that is not one part of a number written with a dot: the "6" in "gpt-6-luna"
-// is whole, the "6" in "gpt-5.6-luna" is not (nor is either "5" in "5.5"), and
-// "ai" in "x.ai" is. Each side is folded ONCE, here; the browser's copy is
+// that does not continue a number after its dot: the "6" in "gpt-6-luna" is
+// whole, the "6" in "gpt-5.6-luna" is not, and "ai" in "x.ai" is. A number's
+// LEADING part is whole: "sonnet 5" finds claude-sonnet-5.5 as it finds
+// claude-sonnet-5 (the 5.x line), not claude-sonnet-4.5. Each side is folded ONCE, here; the browser's copy is
 // window.musterKey, held to the order rows of testdata/cases.json.
 func Key(label, query string) int {
 	q := []rune(Fold(query))
@@ -124,9 +129,9 @@ func allWhole(l, q []rune) bool {
 }
 
 // wholeIn is whether w (non-empty) occurs in l as a whole word: no letter or
-// number just before or after it, and no dot joining it to a number — a digit,
-// then the dot, then w starting with a digit (or w ending with one, then the
-// dot, then a digit).
+// number just before or after it, and not after a number's dot — a digit, then
+// the dot, then w starting with a digit. A dot AFTER w is a boundary like any
+// other: the 5 of "5.5" leads its number.
 func wholeIn(l, w []rune) bool {
 	num := unicode.IsNumber
 	for i := 0; i+len(w) <= len(l); i++ {
@@ -144,7 +149,7 @@ func wholeIn(l, w []rune) bool {
 		if i > 0 && (isWord(l[i-1]) || l[i-1] == '.' && i > 1 && num(l[i-2]) && num(w[0])) {
 			continue
 		}
-		if e < len(l) && (isWord(l[e]) || l[e] == '.' && e+1 < len(l) && num(l[e+1]) && num(w[len(w)-1])) {
+		if e < len(l) && isWord(l[e]) {
 			continue
 		}
 		return true

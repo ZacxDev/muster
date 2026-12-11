@@ -6,24 +6,27 @@ import (
 	"github.com/ZacxDev/muster/internal/searchrank"
 )
 
-// rankJS is the browser's copy of internal/searchrank — window.musterFold and
-// window.musterRank — spelled ONCE and embedded in every document that ranks:
+// rankJS is the browser's copy of internal/searchrank — window.musterFold
+// (Fold), window.musterRank (Tier) and window.musterKey (Key, the sort order
+// the combobox pickers use) — spelled ONCE and embedded in every document that ranks:
 // the app shell (appScript: the pickers) and the mirrored
 // Rendered view's `/` and `:` menu (composerMenuScript). The Rendered view
 // carries appScript too (overlayNavScript, for its side nav), so it holds two
 // byte-identical copies; the menu embeds its own anyway, so it never depends
 // on another script having run (TestBothDocumentsRankWithOneFunction).
 //
-// 🔴 ONE SOURCE, BECAUSE TWO COPIES DRIFT. e2e/tests/pickers.spec.ts holds this
-// function to internal/searchrank/testdata/cases.json on the app shell, and
-// e2e/tests/composer-menu.spec.ts holds it to the same table on the mirrored
-// view — two documents, one string.
+// 🔴 ONE SOURCE, BECAUSE TWO COPIES DRIFT. e2e/tests/pickers.spec.ts holds
+// musterRank to internal/searchrank/testdata/cases.json's tier rows and
+// musterKey to its order rows on the app shell, and
+// e2e/tests/composer-menu.spec.ts holds musterRank to the tier rows on the
+// mirrored view — two documents, one string.
 //
 // It assigns the three globals (musterFold, musterRank, musterKey;
 // idempotently) and declares only its own helpers (RANK_MARK, RANK_NUM,
 // RANK_WORD, rankFolded, rankBytes, rankTier, rankWhole), so it can sit inside
-// any IIFE that does not use those names. A var, not a const: it splices searchrank's
-// MaxQueryWords and MaxQueryBytes, so the browser's cap is the Go one.
+// any IIFE that does not use those names. A var, not a const: it splices
+// searchrank's MaxQueryWords and MaxQueryBytes, so the browser's cap is the Go
+// one.
 var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the label starts with
   // the query, 1 a word in it does, 2 it is anywhere in it, 3 its letters are
   // in it in order (or each of its words is), -1 no match — the browser's copy
@@ -98,9 +101,9 @@ var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the lab
     return 3;
   }
   // rankWhole is whether w (code points, non-empty) is in l as a WHOLE word:
-  // no letter or number just before or after it, and no dot joining it to a
-  // number (searchrank wholeIn): the 6 of gpt-6-luna is whole, the 6 of
-  // gpt-5.6-luna is not, the ai of x.ai is.
+  // no letter or number just before or after it, and not after a number's dot
+  // (searchrank wholeIn): the 6 of gpt-6-luna is whole, the 6 of gpt-5.6-luna
+  // is not, the ai of x.ai is, and so is the 5 that leads 5.5.
   function rankWhole(l, w) {
     function num(c) { return RANK_NUM.test(c); }
     for (var i = 0; i + w.length <= l.length; i++) {
@@ -109,7 +112,7 @@ var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the lab
       if (j < w.length) continue;
       var e = i + w.length;
       if (i > 0 && (RANK_WORD.test(l[i - 1]) || l[i - 1] === '.' && i > 1 && num(l[i - 2]) && num(w[0]))) continue;
-      if (e < l.length && (RANK_WORD.test(l[e]) || l[e] === '.' && e + 1 < l.length && num(l[e + 1]) && num(w[w.length - 1]))) continue;
+      if (e < l.length && RANK_WORD.test(l[e])) continue;
       return true;
     }
     return false;
