@@ -2486,6 +2486,12 @@ func chatToolChip(call ChatLine, result *ChatLine) g.Node { return toolChip(call
 // name with no prefix may be one of muster's own (the chief's chat only;
 // MusterToolBase).
 func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.Node) g.Node {
+	return toolChipIn(call, result, id, namingOf(bare), extra...)
+}
+
+// toolChipIn is toolChip under naming (tool_labels.go toolNaming): a preview
+// page's rows are drawn namingNeverMuster.
+func toolChipIn(call ChatLine, result *ChatLine, id string, naming toolNaming, extra ...g.Node) g.Node {
 	name := call.ToolName
 	if name == "" && result != nil {
 		name = result.ToolName
@@ -2494,7 +2500,7 @@ func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.
 		name = "tool"
 	}
 	// One of muster's own tools never draws an id as its target (ToolRowTarget).
-	target := ToolRowTarget(name, call.Content, call.ToolTarget, bare)
+	target := toolRowTargetIn(name, call.Content, call.ToolTarget, naming)
 	state := toolChipState(result)
 	status, statusClass := "…", "ml-auto shrink-0 text-muted"
 	switch state {
@@ -2507,7 +2513,7 @@ func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.
 	// One of muster's own tools is drawn by its plain label (tool_labels.go),
 	// and its raw name is in the row's ⓘ — inside the row's body, since an ⓘ
 	// is never a child of a toggle (info_sheet.go) and the summary is one.
-	label, mine := MusterToolLabel(name, call.Content, bare, toolChipState(result))
+	label, mine := musterToolLabelIn(name, call.Content, naming, toolChipState(result))
 	if sheet, ok := toolNameSheet(call.ToolID, id, name); mine && ok {
 		body = append(body, sheet)
 	}
@@ -2983,7 +2989,11 @@ func chatClientJS(name string, preview bool) string {
       ensureTurn();
       text = document.createElement('div');
       text.className = 'break-words rounded-2xl bg-s2 px-3 py-2 text-sm text-fg';
-      turn.appendChild(text);
+` + either("", `      // A preview's reply stays as streamed (nothing redraws it from the
+      // server), so it is marked a reply as a stored bubble is; the frame has
+      // no bubble clamp for the mark to trigger.
+      text.setAttribute('data-bubble', 'assistant');
+`) + `      turn.appendChild(text);
     }
     return text;
   }
@@ -3083,15 +3093,17 @@ func chatClientJS(name string, preview bool) string {
   // end resets as always.
   function keepOrResetTurn() { if (!session.streaming) resetTurn(); }
 
-  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
+` + either(`  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
   // htmx:beforeRequest note): the turn is over, so the stored transcript is
-  // drawn now. ` + ChatLogRefetchEvent + ` is one of chatLogTrigger's arms.
+  // drawn now. `+ChatLogRefetchEvent+` is one of chatLogTrigger's arms.
   function owedRefetch() {
     if (!session.refetchOwed) return;
     session.refetchOwed = false;
-    if (window.htmx) window.htmx.trigger(logEl, ` + strconv.Quote(ChatLogRefetchEvent) + `);
+    if (window.htmx) window.htmx.trigger(logEl, `+strconv.Quote(ChatLogRefetchEvent)+`);
   }
-
+`, `  // A preview's log has no partial to refetch, and no refetch is ever owed.
+  function owedRefetch() {}
+`) + `
 ` + either(`  // cardTool: which of the chief's carded tools a call is ('' for none), in
   // any runtime's spelling (ui.MusterToolIs: bare, mcp__muster__, muster_).
   function cardTool(nm) {
@@ -3360,11 +3372,11 @@ func chatClientJS(name string, preview bool) string {
     if (beat && now - lastAt > staleMs) connect(why === 'tick' ? 'stale' : why);
   }
   connect();
-  // Back and Forward (restore.go): the socket is closed as the page is hidden
+` + agent(`  // Back and Forward (restore.go): the socket is closed as the page is hidden
   // and opened again, at once, when it is restored. Caught up is the chat
   // log's refetch, which the restore's reopened event stream starts
   // (chatLogTrigger's htmx:sseOpen arm).
-  ` + restoreJoinJS(`{
+  `+restoreJoinJS(`{
     alive: function () { return !session.disposed; },
     hide: function () { clearTimeout(retryTimer); retryTimer = 0; drop(); },
     wake: wake,
@@ -3380,8 +3392,8 @@ func chatClientJS(name string, preview bool) string {
         document.body.addEventListener('htmx:afterRequest', done);
       });
     }
-  }`) + `
-  // The interim observer of window.__cgLayoutLog, when it ran for THIS log:
+  }`)+`
+`) + `  // The interim observer of window.__cgLayoutLog, when it ran for THIS log:
   // torn down, and a reader who scrolled away meanwhile stays where they are.
   // ⚠ NOT NAMED pre: start() already has a function pre() (the tool chip's
   // <pre> blocks), and a var of that name, hoisted, replaced it — every tool
@@ -3590,7 +3602,7 @@ func chatClientJS(name string, preview bool) string {
       }
     });
   }
-`) + `  // A notice the server drew for a send the browser made has been shown: take
+  // A notice the server drew for a send the browser made has been shown: take
   // it out of the address, so a reload does not repeat it.
   try {
     var here = new URL(location.href);
@@ -3599,8 +3611,8 @@ func chatClientJS(name string, preview bool) string {
       history.replaceState(history.state, '', here.pathname + here.search + here.hash);
     }
   } catch (e) {}
-  } // end start
-
+`) + `  } // end start
+`+agent(`
   // 🔴 THE TRANSCRIPT IS LAID OUT BEFORE ITS FIRST PAINT, NOT AT start().
   // start() waits for DOMContentLoaded, and DOMContentLoaded waits for the
   // DEFERRED vendor scripts (htmx, sse.js in <head>). When they arrive after the
@@ -3762,7 +3774,7 @@ func chatClientJS(name string, preview bool) string {
       }
     });
   }
-
+`) + `
   // Arrival on a non-boosted (real) load: this <script> re-executes as part of
   // the page body, so just start once the DOM is ready.
   if (document.readyState === 'loading') {

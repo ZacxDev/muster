@@ -290,6 +290,51 @@ func MusterToolLabel(name, args string, bare bool, state string) (string, bool) 
 	return musterToolLabels[base], true
 }
 
+// toolNaming is how a tool row reads a tool's name: whose namespace a name
+// may be muster's in.
+type toolNaming int
+
+const (
+	// namingPrefixed: muster's only by its prefix (a mirrored session's rows).
+	namingPrefixed toolNaming = iota
+	// namingBare: a bare name may be muster's too (the chief's chat).
+	namingBare
+	// namingNeverMuster: never muster's, whatever it is called. A preview
+	// page names its own tools, so a page tool spelled mcp__muster__… is still
+	// the page's, and drawing it with muster's label would present the page
+	// as muster acting (preview_chat.go).
+	namingNeverMuster
+)
+
+// namingOf is the naming of a row drawn with toolChip's bare.
+func namingOf(bare bool) toolNaming {
+	if bare {
+		return namingBare
+	}
+	return namingPrefixed
+}
+
+// musterToolLabelIn is MusterToolLabel under naming: ok false for every name
+// under namingNeverMuster.
+func musterToolLabelIn(name, args string, naming toolNaming, state string) (string, bool) {
+	if naming == namingNeverMuster {
+		return "", false
+	}
+	return MusterToolLabel(name, args, naming == namingBare, state)
+}
+
+// toolRowTargetIn is ToolRowTarget under naming: any tool's generic reading
+// under namingNeverMuster.
+func toolRowTargetIn(name, args, host string, naming toolNaming) string {
+	if naming == namingNeverMuster {
+		if host != "" {
+			return host
+		}
+		return cctranscript.ToolTarget(name, args)
+	}
+	return ToolRowTarget(name, args, host, naming == namingBare)
+}
+
 // musterTargetKeys are the argument fields a muster tool row's one-line target
 // may come from: words the agent wrote (a page's title, a question, a search,
 // a message). Never an id or a subject ("mirror:<id>", a route id, a task

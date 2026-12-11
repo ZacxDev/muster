@@ -63,8 +63,25 @@ function refusal(r){
 // --- the transport: muster's chat client opens it in its socket's place ---
 // (ui.ChatTransportVar). Its messages to the client are the agent socket's
 // own: sent, delta, tool_call, tool_result, error, done.
-function emit(m){ if (sock && sock.onmessage) sock.onmessage({data: JSON.stringify(m)}); }
-function closeSock(s){ s.readyState = 3; enable(false); if (sock === s && s.onclose) s.onclose({code: 1006}); }
+// The client enables Send at a turn's end; once the chat has ended, both
+// stay off.
+function emit(m){ if (sock && sock.onmessage) sock.onmessage({data: JSON.stringify(m)}); if (dead) enable(false); }
+// closeSock hands a failed open to the client, which retries it with its
+// backoff. 🔴 NOT WHILE THE FRAME IS HIDDEN: the client's retry waits for a
+// shown page's wake, which this frame never gets (it has no restore
+// handler), so a hidden frame's chat waits here, still opening, and is
+// opened again when the frame is shown.
+function closeSock(s){
+  enable(false);
+  if (document.hidden && !dead) { s.readyState = 0; s.waitShown = true; return; }
+  s.readyState = 3;
+  if (sock === s && s.onclose) s.onclose({code: 1006});
+}
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden || dead || !token || !sock || !sock.waitShown || sock.readyState !== 0) return;
+  sock.waitShown = false;
+  openChat(sock);
+});
 window.__musterChatTransport = {
   open: function(){
     var s = {readyState: 0, onopen: null, onmessage: null, onclose: null,
@@ -100,14 +117,6 @@ function openChat(s){
     });
   }).catch(function(){ if (sock === s) { say('The chat could not be opened.'); closeSock(s); } });
 }
-// redraw draws the stored conversation once a question is over, as the agent
-// chat redraws its log from the server after a reply.
-function redraw(){
-  api('/embed/preview-chat/api/open', {}).then(function(r){
-    if (!r.ok) return;
-    return r.json().then(function(j){ if (!running && !turns.length && j.chat === chat) drawHistory(j.html); });
-  }).catch(function(){});
-}
 function ask(text){
   text = text.trim();
   if (!text) return;
@@ -115,12 +124,16 @@ function ask(text){
   if (dead || !c || !c.sendText || !sock || sock.readyState !== 1) { if (!dead) waiting.push(text); return; }
   c.sendText(text);
 }
-// queue runs one question at a time, in the order they were sent.
+// queue runs one question at a time, in the order they were sent. Nothing is
+// re-read when a question ends: the client already shows what was stored —
+// the reply's final html (the server's end render, the stored bubble's) and
+// each tool row with the page's answer — so the agent chat's redraw after a
+// reply would only fetch the same thing again.
 function queue(text){ turns.push({message: text}); pump(); }
 function pump(){
   if (running || !turns.length) return;
   running = true;
-  turn(turns.shift()).then(function(){ running = false; if (!turns.length && !dead) redraw(); pump(); });
+  turn(turns.shift()).then(function(){ running = false; pump(); });
 }
 function readEvents(r, on){
   var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';

@@ -115,7 +115,10 @@ func PreviewChatStreamHTML(text string) string { return ChatStreamHTML("assistan
 func PreviewChatEndHTML(text string) string { return ChatStreamEndHTML("assistant", text, nil) }
 
 // previewChatToolHTML is one stored tool row: the agent chat's (toolChip),
-// pending until done. bare false: a page's tool is never one of muster's.
+// pending until done, under namingNeverMuster: a page's tool is never drawn as
+// one of muster's, even when the page spells it like one (mcp__muster__…).
+// The live row is the client's, which in preview mode draws no tool as
+// muster's either (chatClientJS's toolChip).
 func previewChatToolHTML(l PreviewChatLine) string {
 	var b strings.Builder
 	call := ChatLine{Role: "assistant", Kind: "tool_call", ToolID: l.ToolID, ToolName: l.ToolName, Content: l.ToolInput}
@@ -123,7 +126,7 @@ func previewChatToolHTML(l PreviewChatLine) string {
 	if l.ToolDone {
 		res = &ChatLine{Role: "user", Kind: "tool_result", ToolID: l.ToolID, ToolName: l.ToolName, ToolOK: l.ToolOK, Content: l.ToolResult}
 	}
-	_ = toolChip(call, res, "pc-tool-"+l.ToolID, false).Render(&b)
+	_ = toolChipIn(call, res, "pc-tool-"+l.ToolID, namingNeverMuster).Render(&b)
 	return b.String()
 }
 
@@ -269,8 +272,25 @@ function refusal(r){
 // --- the transport: muster's chat client opens it in its socket's place ---
 // (ui.ChatTransportVar). Its messages to the client are the agent socket's
 // own: sent, delta, tool_call, tool_result, error, done.
-function emit(m){ if (sock && sock.onmessage) sock.onmessage({data: JSON.stringify(m)}); }
-function closeSock(s){ s.readyState = 3; enable(false); if (sock === s && s.onclose) s.onclose({code: 1006}); }
+// The client enables Send at a turn's end; once the chat has ended, both
+// stay off.
+function emit(m){ if (sock && sock.onmessage) sock.onmessage({data: JSON.stringify(m)}); if (dead) enable(false); }
+// closeSock hands a failed open to the client, which retries it with its
+// backoff. 🔴 NOT WHILE THE FRAME IS HIDDEN: the client's retry waits for a
+// shown page's wake, which this frame never gets (it has no restore
+// handler), so a hidden frame's chat waits here, still opening, and is
+// opened again when the frame is shown.
+function closeSock(s){
+  enable(false);
+  if (document.hidden && !dead) { s.readyState = 0; s.waitShown = true; return; }
+  s.readyState = 3;
+  if (sock === s && s.onclose) s.onclose({code: 1006});
+}
+document.addEventListener('visibilitychange', function(){
+  if (document.hidden || dead || !token || !sock || !sock.waitShown || sock.readyState !== 0) return;
+  sock.waitShown = false;
+  openChat(sock);
+});
 window.` + ChatTransportVar + ` = {
   open: function(){
     var s = {readyState: 0, onopen: null, onmessage: null, onclose: null,
@@ -306,14 +326,6 @@ function openChat(s){
     });
   }).catch(function(){ if (sock === s) { say('The chat could not be opened.'); closeSock(s); } });
 }
-// redraw draws the stored conversation once a question is over, as the agent
-// chat redraws its log from the server after a reply.
-function redraw(){
-  api('` + PreviewChatOpenPath + `', {}).then(function(r){
-    if (!r.ok) return;
-    return r.json().then(function(j){ if (!running && !turns.length && j.chat === chat) drawHistory(j.html); });
-  }).catch(function(){});
-}
 function ask(text){
   text = text.trim();
   if (!text) return;
@@ -321,12 +333,16 @@ function ask(text){
   if (dead || !c || !c.sendText || !sock || sock.readyState !== 1) { if (!dead) waiting.push(text); return; }
   c.sendText(text);
 }
-// queue runs one question at a time, in the order they were sent.
+// queue runs one question at a time, in the order they were sent. Nothing is
+// re-read when a question ends: the client already shows what was stored —
+// the reply's final html (the server's end render, the stored bubble's) and
+// each tool row with the page's answer — so the agent chat's redraw after a
+// reply would only fetch the same thing again.
 function queue(text){ turns.push({message: text}); pump(); }
 function pump(){
   if (running || !turns.length) return;
   running = true;
-  turn(turns.shift()).then(function(){ running = false; if (!turns.length && !dead) redraw(); pump(); });
+  turn(turns.shift()).then(function(){ running = false; pump(); });
 }
 function readEvents(r, on){
   var reader = r.body.getReader(), dec = new TextDecoder(), buf = '';

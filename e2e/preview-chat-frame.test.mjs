@@ -63,9 +63,12 @@ function frame(answer) {
     parent,
     addEventListener(type, f) { if (type === 'message') onMessage = f; },
   };
+  const docListeners = {};
   const document = {
+    hidden: false,
     getElementById: (id) => els[id] ?? null,
     createElement: () => ({ innerHTML: '', content: {} }),
+    addEventListener(type, f) { (docListeners[type] ||= []).push(f); },
   };
   const ctx = vm.createContext({
     window, document, console, JSON, Promise, Array, String, Object, TextDecoder, setTimeout: () => 0,
@@ -73,16 +76,28 @@ function frame(answer) {
       const body = JSON.parse(init.body);
       fetches.push({ url, body, auth: init.headers.Authorization, credentials: init.credentials });
       const r = answer && answer(url, body, init.headers.Authorization);
-      return r ? Promise.resolve(r) : new Promise(() => {});
+      return r ? (r instanceof Error ? Promise.reject(r) : Promise.resolve(r)) : new Promise(() => {});
     },
   });
   vm.runInContext(src, ctx);
   assert.ok(onMessage, 'CONTROL: the frame listens for messages');
-  // The client opens the transport, and reads what it is told.
+  // The client opens the transport, and reads what it is told. Like muster's
+  // chat client, it enables Send again when a turn ends or fails, and it
+  // notes a close (its own retry is not modelled: a hidden page's never runs).
   const told = [];
+  const closes = [];
   const sock = window.__musterChatTransport.open();
-  sock.onmessage = (e) => told.push(JSON.parse(e.data));
-  return { parent, fetches, posted, told, sock, send: (data, origin, source) => onMessage({ data, origin, source }) };
+  sock.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    told.push(m);
+    if (m.type === 'done' || m.type === 'error') els['chat-send'].disabled = false;
+  };
+  sock.onclose = (e) => closes.push(e);
+  return {
+    parent, fetches, posted, told, sock, els, document, closes,
+    send: (data, origin, source) => onMessage({ data, origin, source }),
+    show: () => { document.hidden = false; (docListeners.visibilitychange || []).forEach((f) => f()); },
+  };
 }
 
 const init = (token) => ({ type: 'muster-chat:init', v: 1, token, chat: '', context: { instructions: '', documents: [] }, tools: [] });
@@ -150,6 +165,57 @@ test('an expired token asks the page for a fresh one once; a refusal (403) never
   assert.equal(needToken(g), 0, 'a 403 asked the page for a new token');
   assert.equal(g.fetches.length, 1, 'a 403 was sent again');
   assert.ok(g.posted.some((p) => p.m.type === 'muster-chat:state' && p.m.state === 'error'), 'CONTROL: the 403 ended the chat');
+});
+
+test('a 401 re-mints ONCE: a fresh token that is refused too ends the chat, with no second ask', async () => {
+  // Both tokens answered 401: one need-token, two opens, then the chat ends.
+  const f = frame(() => response(401, { error: 'token_expired' }));
+  f.send(init('mpc_OLD'), ORIGIN, f.parent);
+  await tick();
+  assert.equal(needToken(f), 1, 'CONTROL: the expired token asks for a fresh one');
+  f.send({ type: 'muster-chat:token', v: 1, token: 'mpc_NEW' }, ORIGIN, f.parent);
+  for (let i = 0; i < 6; i++) await tick();
+  assert.equal(needToken(f), 1, 'the fresh token\'s 401 asked the page again');
+  assert.deepEqual(f.fetches.map((x) => x.auth), ['Bearer mpc_OLD', 'Bearer mpc_NEW'], 'exactly two opens');
+  assert.ok(f.posted.some((p) => p.m.type === 'muster-chat:state' && p.m.state === 'error'), 'the chat ended');
+});
+
+test('a chat whose open failed while the frame was hidden opens again when it is shown', async () => {
+  // The first open fails (the network); the frame is hidden, so muster's chat
+  // client's own retry waits for a wake this frame never gets: the transport
+  // opens again itself once the frame is visible.
+  let first = true;
+  const f = frame((url) => {
+    if (url.endsWith('/open') && first) { first = false; return new Error('offline'); }
+    return url.endsWith('/open') ? opened() : undefined;
+  });
+  f.document.hidden = true;
+  f.send(init('mpc_REAL'), ORIGIN, f.parent);
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(f.fetches.length, 1, 'CONTROL: the first open was sent');
+  assert.equal(f.sock.readyState, 0, 'the hidden frame\'s chat waits to open');
+  f.show();
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(f.fetches.length, 2, 'shown, the frame opened the chat again');
+  assert.equal(f.sock.readyState, 1, 'and it is open');
+  // CONTROL: shown, a failure is the client's to retry (it is closed).
+  const g = frame(() => new Error('offline'));
+  g.send(init('mpc_REAL'), ORIGIN, g.parent);
+  for (let i = 0; i < 4; i++) await tick();
+  assert.equal(g.closes.length, 1, 'CONTROL: a visible frame closes for the client to retry');
+});
+
+test('once the chat has ended, Send stays disabled with the box', async () => {
+  const f = frame((url) => (url.endsWith('/open') ? opened() : response(403, { error: 'wrong_origin' })));
+  f.send(init('mpc_REAL'), ORIGIN, f.parent);
+  for (let i = 0; i < 3; i++) await tick();
+  assert.equal(f.sock.readyState, 1, 'CONTROL: the chat opened');
+  assert.equal(f.els['chat-send'].disabled, false, 'CONTROL: Send is enabled while the chat is open');
+  f.sock.send(JSON.stringify({ type: 'message', text: 'hello' }));
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(f.told.some((m) => m.type === 'error'), 'CONTROL: the client was told the turn failed');
+  assert.equal(f.els['chat-input'].disabled, true, 'the box is disabled');
+  assert.equal(f.els['chat-send'].disabled, true, 'Send was enabled again after the chat ended');
 });
 
 test('a tool call goes to the page, and only the page\'s own answer is sent back', async () => {

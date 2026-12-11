@@ -30,9 +30,59 @@ func TestThePreviewChatFrameScriptFixtureIsCurrent(t *testing.T) {
 	}
 }
 
+// TestAPreviewPagesToolIsNeverDrawnAsOneOfMusters: a preview page names its
+// own tools, so it can name one like muster's (mcp__muster__…, muster_…). The
+// stored conversation the frame draws must show such a tool by its raw name,
+// never with muster's plain label, its ⓘ sheet or its target rule, which
+// would present the page's tool as muster acting. CONTROL: the same call in a
+// mirrored session's row (prefixed names) IS drawn as muster's, so the names
+// below are ones the labels table knows.
+func TestAPreviewPagesToolIsNeverDrawnAsOneOfMusters(t *testing.T) {
+	for _, name := range []string{"mcp__muster__task_get", "muster_task_get"} {
+		if _, ok := MusterToolLabel(name, "{}", false, ToolOK); !ok {
+			t.Fatalf("CONTROL: %s is not one of muster's tool names", name)
+		}
+		html := PreviewChatHistoryHTML([]PreviewChatLine{{Role: "assistant", ToolID: "toolu_1", ToolName: name,
+			ToolInput: `{"title":"spoofed"}`, ToolDone: true, ToolOK: true, ToolResult: "ok"}})
+		for _, bad := range []string{"data-tool-label", "data-tool-info", ToolRowLabel(name, "{}")} {
+			if strings.Contains(html, bad) {
+				t.Errorf("%s: the frame drew it as muster's tool (%q):\n%s", name, bad, html)
+			}
+		}
+		if !regexp.MustCompile(`data-tool-name=""[^>]*>` + regexp.QuoteMeta(name) + `<`).MatchString(html) {
+			t.Errorf("%s: the row does not show the page's raw tool name:\n%s", name, html)
+		}
+	}
+}
+
 // networkSinks are every way a page's script can reach a server or leave
 // the page: each match is one call site.
-var networkSinks = regexp.MustCompile(`\bfetch\(|new\s+WebSocket\b|new\s+EventSource\b|XMLHttpRequest|sendBeacon|\.submit\b|requestSubmit|\bimport\(|htmx\.ajax|window\.open\(|location\s*=|location\.(?:href\s*=|assign|replace)|\.action\s*=|credentials:\s*'(?:include|same-origin)'`)
+//
+// Not only the spelled calls: a request is also made by ASSIGNING a URL (an
+// image's or a script's src, a link's href, a form's action, the location),
+// by an element made to load one (script, img, iframe, link, object, embed,
+// and new Image()/new Worker()), by a URL attribute set through setAttribute,
+// by a service worker, and by any of these reached through a computed
+// property (window['fetch'], x['src'] = …), which no spelling above names.
+var networkSinks = regexp.MustCompile(strings.Join([]string{
+	`\bfetch\(`, `new\s+WebSocket\b`, `new\s+EventSource\b`, `XMLHttpRequest`, `sendBeacon`,
+	`\.submit\b`, `requestSubmit`, `\bimport\(`, `importScripts`, `htmx\.ajax`, `window\.open\(`,
+	`location\s*=`, `location\.(?:href\s*=|assign|replace)`, `\.action\s*=`,
+	`credentials:\s*'(?:include|same-origin)'`,
+	// A URL assigned: src, href, srcset, data, action, formAction, background.
+	`\.(?:src|href|srcset|data|formAction|background|poster)\s*=[^=]`,
+	`setAttribute\(\s*['"](?:src|href|srcset|data|action|formaction|background|poster|ping)['"]`,
+	// An element that loads what it is given.
+	`createElement(?:NS)?\([^)]*['"](?:script|img|image|iframe|frame|link|object|embed|audio|video|source|track|use)['"]`,
+	`new\s+(?:Image|Audio|Worker|SharedWorker)\b`, `serviceWorker`,
+	// Markup written as HTML can load too; the frame's only HTML sinks are
+	// the server's own markup (TestAgentChatHTMLComesOnlyFromTheServer).
+	`document\.write`, `insertAdjacentHTML`,
+	// Computed access: any bracketed string or a bracketed variable on a
+	// global (window[x], self[x], globalThis[x], document[x]).
+	`\[\s*['"](?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|open|src|href|action|location|importScripts|serviceWorker)['"]\s*\]`,
+	`\b(?:window|self|globalThis|document|navigator|top|parent)\s*\[`,
+}, "|"))
 
 // sinksOf is a page's script's network sinks, comments stripped, each with
 // the text that follows it on its line (enough to name the call).
@@ -86,6 +136,25 @@ func TestThePreviewChatFrameReachesOnlyItsDoor(t *testing.T) {
 	for _, p := range door {
 		if !strings.HasPrefix(p, "/embed/preview-chat/api/") {
 			t.Errorf("%s is not a preview door route", p)
+		}
+	}
+
+	// CONTROL: the scan sees each shape a request can take (one per line, so
+	// each must count exactly once), not only the spelled calls.
+	for _, shape := range []string{
+		"var i = new Image(); ", "i.src = '/agents/x';", "a.href = u;", "el.setAttribute('src', u);",
+		"document.createElement('script');", "document.createElement(\"img\");", "document.createElement('iframe');",
+		"document.createElement('link');", "navigator.serviceWorker.register(u);", "window['fetch'](u);",
+		"var f = window[k];", "x['src'] = u;", "new Worker(u);", "document.write(h);", "el.insertAdjacentHTML('beforeend', h);",
+		"fetch(u);", "new WebSocket(u);", "f.submit();", "location.assign(u);",
+	} {
+		if n := len(sinksOf(shape)); n < 1 {
+			t.Errorf("CONTROL: the scan does not see %q", shape)
+		}
+	}
+	for _, safe := range []string{"if (a.href === b) x();", "var u = new URL(location.href);", "el.src == y;"} {
+		if got := sinksOf(safe); len(got) != 0 {
+			t.Errorf("CONTROL: the scan counts a read as a request: %q -> %v", safe, got)
 		}
 	}
 
