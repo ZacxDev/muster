@@ -322,12 +322,15 @@ func askerAsksRefresh(src string) g.Node {
 }
 
 // AskerAsksLive is what keeps the mirrored view's badge live: the Asks page's
-// own script, on the badge's slot (nothing without a source).
-func AskerAsksLive(src string) g.Node {
+// own script, on the badge's slot (nothing without a source), drawn at mark:
+// the stream's mark read before the badge was. Its re-read also refreshes the
+// ☰ waiting count (asks:changed), so a load with nothing changed must not
+// re-read on its hello (e2e waiting-composer.spec: "no /ui/nav/waiting read").
+func AskerAsksLive(src, mark string) g.Node {
 	if src == "" {
 		return nil
 	}
-	return g.Raw(AttentionLiveScript(AskerAsksBadgeID, src, askerAsksEvent, ""))
+	return g.Raw(AttentionLiveScript(AskerAsksBadgeID, src, askerAsksEvent, mark))
 }
 
 // AsksFilterHTML is the Asks page's line while its Open list is filtered to
