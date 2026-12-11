@@ -352,12 +352,11 @@ type Store interface {
 	// ReapOverdue fails, with ReasonInterrupted and across every owner, each
 	// job that is past its own deadline at now: running with started_at +
 	// timeout_s + ReapSlack before now, or queued with created_at +
-	// MaxQueueWait before now. It returns how many of each kind (Reaped), and
-	// records each kind's own message. A job inside its deadline is never
-	// touched, so it is safe while another process is still running jobs (a
-	// rolling update). It runs under the system principal whatever ctx
+	// MaxQueueWait before now. It returns how many. A job inside its deadline
+	// is never touched, so it is safe while another process is still running
+	// jobs (a rolling update). It runs under the system principal whatever ctx
 	// carries.
-	ReapOverdue(ctx context.Context, now time.Time) (Reaped, error)
+	ReapOverdue(ctx context.Context, now time.Time) (int64, error)
 
 	// 🔴 THE QUEUE IS THE TABLE, NOT A GOROUTINE. A job used to wait for its
 	// turn in a goroutine of the process that accepted it, blocked on that
@@ -924,8 +923,7 @@ func (s *PGStore) Finish(ctx context.Context, id int64, startedAt time.Time, o O
 }
 
 // sys is ctx under the system principal: the reaper's one UPDATE, which spans
-// every owner's jobs and returns only counts, one per kind it failed (Reaped),
-// never a row. It is internal/authz's System
+// every owner's jobs and returns only a count. It is internal/authz's System
 // ledger entry for this package.
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
@@ -947,22 +945,6 @@ const (
 		"re-submit it only if repeating that is safe"
 )
 
-// Reaped is what one ReapOverdue failed, by kind.
-type Reaped struct {
-	// Running: running past started_at + timeout_s + ReapSlack
-	// (AbandonedRunningError).
-	Running int64
-	// QueuedNeverStarted: queued past MaxQueueWait, never started
-	// (AbandonedQueuedError).
-	QueuedNeverStarted int64
-	// QueuedRequeued: queued past MaxQueueWait after an account failover
-	// re-queued it, so it had started (AbandonedRequeuedError).
-	QueuedRequeued int64
-}
-
-// Total is how many jobs the pass failed.
-func (r Reaped) Total() int64 { return r.Running + r.QueuedNeverStarted + r.QueuedRequeued }
-
 // The errors a graceful shutdown records on the jobs the stopping process held
 // (internal/api FailOwnJobs).
 const (
@@ -979,23 +961,15 @@ const (
 // 🔴 A QUEUED JOB WITH A started_at RAN. Only a job that never started may be
 // told "nothing was sent to the agent": one an account failover re-queued
 // (Requeue keeps started_at) had its turn, so it gets AbandonedRequeuedError.
-// The counts are read back from the message each row was given, in the same
-// statement, so they are exactly the rows this pass changed.
-func (s *PGStore) ReapOverdue(ctx context.Context, now time.Time) (Reaped, error) {
-	var r Reaped
-	err := s.pool.QueryRow(sys(ctx), `WITH reaped AS (
-		UPDATE jobs SET status = 'failed', reason = $1, finished_at = now(),
-			error = CASE WHEN status = 'running' THEN $2 WHEN started_at IS NULL THEN $3 ELSE $7 END
+func (s *PGStore) ReapOverdue(ctx context.Context, now time.Time) (int64, error) {
+	tag, err := s.pool.Exec(sys(ctx), `UPDATE jobs SET status = 'failed', reason = $1, finished_at = now(),
+		error = CASE WHEN status = 'running' THEN $2 WHEN started_at IS NULL THEN $3 ELSE $7 END
 		WHERE (status = 'running' AND started_at + make_interval(secs => timeout_s + $4::double precision) < $5)
-		   OR (status = 'queued' AND created_at + make_interval(secs => $6::double precision) < $5)
-		RETURNING error)
-		SELECT count(*) FILTER (WHERE error = $2), count(*) FILTER (WHERE error = $3), count(*) FILTER (WHERE error = $7)
-		FROM reaped`,
+		   OR (status = 'queued' AND created_at + make_interval(secs => $6::double precision) < $5)`,
 		ReasonInterrupted, AbandonedRunningError, AbandonedQueuedError,
-		ReapSlack.Seconds(), now, MaxQueueWait.Seconds(), AbandonedRequeuedError).
-		Scan(&r.Running, &r.QueuedNeverStarted, &r.QueuedRequeued)
+		ReapSlack.Seconds(), now, MaxQueueWait.Seconds(), AbandonedRequeuedError)
 	if err != nil {
-		return Reaped{}, fmt.Errorf("jobs: reap overdue: %w", err)
+		return 0, fmt.Errorf("jobs: reap overdue: %w", err)
 	}
-	return r, nil
+	return tag.RowsAffected(), nil
 }

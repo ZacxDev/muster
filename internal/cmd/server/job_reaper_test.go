@@ -17,12 +17,12 @@ type reapCounter struct {
 	passes chan time.Time
 }
 
-func (r *reapCounter) ReapOverdue(_ context.Context, now time.Time) (jobs.Reaped, error) {
+func (r *reapCounter) ReapOverdue(_ context.Context, now time.Time) (int64, error) {
 	select {
 	case r.passes <- now:
 	default:
 	}
-	return jobs.Reaped{}, nil
+	return 0, nil
 }
 
 // Heads is the reaper pass's dispatch read: nothing is queued here.

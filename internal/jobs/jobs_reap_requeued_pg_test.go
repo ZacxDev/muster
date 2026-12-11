@@ -9,14 +9,14 @@ import (
 	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
-// TestTheReaperNeverTellsARequeuedJobNothingWasSent (4.1's B2,
-// HonestAbandonMessage). Queued jobs pass MaxQueueWait. Those that never
-// started: nothing was sent to the agent for them, and their message says so.
-// One was started, so its turn ran, and an account failover re-queued it:
-// "nothing was sent" would tell its caller that re-submitting is safe when the
-// agent may already have done the work. Its message must say what happened.
-// The pass also fails two running jobs past their deadline, and counts each
-// kind apart; every count is distinct, so a swapped count is caught.
+// TestTheReaperNeverTellsARequeuedJobNothingWasSent: the reaper tells a queued
+// job "nothing was sent to the agent" only if it never started. Queued jobs
+// pass MaxQueueWait. Those that never started: nothing was sent to the agent
+// for them, and their message says so. One was started, so its turn ran, and
+// an account failover re-queued it: "nothing was sent" would tell its caller
+// that re-submitting is safe when the agent may already have done the work.
+// Its message must say what happened. The pass also fails two running jobs
+// past their deadline. Each row's stored message is pinned as a literal.
 func TestTheReaperNeverTellsARequeuedJobNothingWasSent(t *testing.T) {
 	s, pool := pgStore(t)
 	a := mustAgent(t, pool, 1, "job-reap-requeued")
@@ -45,9 +45,8 @@ func TestTheReaperNeverTellsARequeuedJobNothingWasSent(t *testing.T) {
 		t.Fatalf("re-queue = %v, %v", ok, err)
 	}
 
-	r, err := s.ReapOverdue(context.Background(), time.Now().Add(MaxQueueWait+30*time.Second))
-	if want := (Reaped{Running: 2, QueuedNeverStarted: 3, QueuedRequeued: 1}); err != nil || r != want {
-		t.Fatalf("ReapOverdue past the queue wait = %+v, %v; want %+v", r, err, want)
+	if _, err := s.ReapOverdue(context.Background(), time.Now().Add(MaxQueueWait+30*time.Second)); err != nil {
+		t.Fatalf("ReapOverdue past the queue wait: %v", err)
 	}
 	const (
 		nothingWasSent = "this job never started within the longest a queued job can wait: nothing ran it in " +

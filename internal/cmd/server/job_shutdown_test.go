@@ -69,9 +69,7 @@ func (m *shutdownJobStore) finish(id int64, holds func(jobs.Job) bool, o jobs.Ou
 	return true, nil
 }
 
-func (m *shutdownJobStore) ReapOverdue(context.Context, time.Time) (jobs.Reaped, error) {
-	return jobs.Reaped{}, nil
-}
+func (m *shutdownJobStore) ReapOverdue(context.Context, time.Time) (int64, error) { return 0, nil }
 
 func (m *shutdownJobStore) Get(_ context.Context, id int64) (jobs.Job, error) {
 	m.mu.Lock()

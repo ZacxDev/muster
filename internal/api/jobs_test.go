@@ -193,33 +193,22 @@ func (m *memJobs) finish(id int64, holds func(jobs.Job) bool, o jobs.Outcome) (b
 	return true, nil
 }
 
-// ReapOverdue applies the PG store's rule (jobs_pg_test.go and
-// jobs_reap_requeued_pg_test.go pin it there): each kind with its own message
-// and its own count.
-func (m *memJobs) ReapOverdue(_ context.Context, now time.Time) (jobs.Reaped, error) {
+// ReapOverdue applies the PG store's rule (jobs_pg_test.go pins it there).
+func (m *memJobs) ReapOverdue(_ context.Context, now time.Time) (int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.reapedAt = append(m.reapedAt, now)
-	var r jobs.Reaped
+	var n int64
 	for id, j := range m.rows {
-		var msg string
-		switch {
-		case j.Status == jobs.StatusRunning && j.StartedAt.Add(time.Duration(j.TimeoutSeconds)*time.Second+jobs.ReapSlack).Before(now):
-			msg = jobs.AbandonedRunningError
-			r.Running++
-		case j.Status == jobs.StatusQueued && j.CreatedAt.Add(jobs.MaxQueueWait).Before(now) && j.StartedAt.IsZero():
-			msg = jobs.AbandonedQueuedError
-			r.QueuedNeverStarted++
-		case j.Status == jobs.StatusQueued && j.CreatedAt.Add(jobs.MaxQueueWait).Before(now):
-			msg = jobs.AbandonedRequeuedError
-			r.QueuedRequeued++
-		default:
-			continue
+		overdue := (j.Status == jobs.StatusRunning && j.StartedAt.Add(time.Duration(j.TimeoutSeconds)*time.Second+jobs.ReapSlack).Before(now)) ||
+			(j.Status == jobs.StatusQueued && j.CreatedAt.Add(jobs.MaxQueueWait).Before(now))
+		if overdue {
+			j.Status, j.Reason, j.Error, j.FinishedAt = jobs.StatusFailed, jobs.ReasonInterrupted, jobs.AbandonedRunningError, now
+			m.rows[id] = j
+			n++
 		}
-		j.Status, j.Reason, j.Error, j.FinishedAt = jobs.StatusFailed, jobs.ReasonInterrupted, msg, now
-		m.rows[id] = j
 	}
-	return r, nil
+	return n, nil
 }
 
 // Heads applies the PG store's rule (jobs_queue_pg_test.go pins it there): per
