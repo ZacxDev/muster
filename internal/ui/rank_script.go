@@ -19,9 +19,10 @@ import (
 // e2e/tests/composer-menu.spec.ts holds it to the same table on the mirrored
 // view — two documents, one string.
 //
-// It assigns the two globals (idempotently) and declares only its own helpers
-// (RANK_MARK, RANK_WORD, rankFolded, rankBytes), so it can sit inside any IIFE
-// that does not use those names. A var, not a const: it splices searchrank's
+// It assigns the three globals (musterFold, musterRank, musterKey;
+// idempotently) and declares only its own helpers (RANK_MARK, RANK_NUM,
+// RANK_WORD, rankFolded, rankBytes, rankTier, rankWhole), so it can sit inside
+// any IIFE that does not use those names. A var, not a const: it splices searchrank's
 // MaxQueryWords and MaxQueryBytes, so the browser's cap is the Go one.
 var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the label starts with
   // the query, 1 a word in it does, 2 it is anywhere in it, 3 its letters are
@@ -36,6 +37,7 @@ var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the lab
   // (U+0085 included, as Go's unicode.IsSpace does). Code points, never UTF-16
   // units: a letter outside the BMP is one letter here as it is in Go.
   var RANK_MARK = (function () { try { return new RegExp('\\p{M}', 'gu'); } catch (e) { return /[\u0300-\u036f]/g; } })();
+  var RANK_NUM = (function () { try { return new RegExp('^\\p{N}$', 'u'); } catch (e) { return /^[0-9]$/; } })();
   var RANK_WORD = (function () { try { return new RegExp('^[\\p{L}\\p{N}]$', 'u'); } catch (e) { return /^[a-z0-9\u00c0-\uffff]$/i; } })();
   window.musterFold = function (s) {
     s = String(s == null ? '' : s);
@@ -77,7 +79,11 @@ var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the lab
   window.musterRank = function (label, query) {
     var q = Array.from(window.musterFold(query));
     if (!q.length) return 0;
-    var l = Array.from(window.musterFold(label));
+    return rankTier(Array.from(window.musterFold(label)), q);
+  };
+  // rankTier is musterRank of folded label l and folded query q (non-empty),
+  // code points (searchrank tierOf).
+  function rankTier(l, q) {
     var t = rankFolded(l, q);
     if (t >= 0) return t;
     // Several words (split on white space, U+0085 included as Go's
@@ -90,5 +96,40 @@ var rankJS = `  // window.musterRank is EVERY search picker's rank — 0 the lab
     if (words.length < 2 || words.length > ` + strconv.Itoa(searchrank.MaxQueryWords) + `) return -1;
     for (var w = 0; w < words.length; w++) if (rankFolded(l, Array.from(words[w])) < 0) return -1;
     return 3;
+  }
+  // rankWhole is whether w (code points, non-empty) is in l as a WHOLE word:
+  // no letter or number just before or after it, and no dot joining it to a
+  // number (searchrank wholeIn): the 6 of gpt-6-luna is whole, the 6 of
+  // gpt-5.6-luna is not, the ai of x.ai is.
+  function rankWhole(l, w) {
+    function num(c) { return RANK_NUM.test(c); }
+    for (var i = 0; i + w.length <= l.length; i++) {
+      var j = 0;
+      while (j < w.length && l[i + j] === w[j]) j++;
+      if (j < w.length) continue;
+      var e = i + w.length;
+      if (i > 0 && (RANK_WORD.test(l[i - 1]) || l[i - 1] === '.' && i > 1 && num(l[i - 2]) && num(w[0]))) continue;
+      if (e < l.length && (RANK_WORD.test(l[e]) || l[e] === '.' && e + 1 < l.length && num(l[e + 1]) && num(w[w.length - 1]))) continue;
+      return true;
+    }
+    return false;
+  }
+  // window.musterKey is the order a list is sorted in, ascending (searchrank
+  // Key): 2 x the rank, plus 1 when some word of the query (the whole query
+  // when it is one word, or past the caps above) is a whole word of the label
+  // nowhere; -1 no match. Ties keep the caller's order. Folded once.
+  window.musterKey = function (label, query) {
+    var q = Array.from(window.musterFold(query));
+    if (!q.length) return 0;
+    var l = Array.from(window.musterFold(label));
+    var t = rankTier(l, q);
+    if (t < 0) return -1;
+    var qs = q.join(''), words = [qs];
+    if (rankBytes(q) <= ` + strconv.Itoa(searchrank.MaxQueryBytes) + `) {
+      var ws = qs.split(/[\s\u0085]+/).filter(function (x) { return x; });
+      if (ws.length <= ` + strconv.Itoa(searchrank.MaxQueryWords) + `) words = ws;
+    }
+    for (var k = 0; k < words.length; k++) if (!rankWhole(l, Array.from(words[k]))) return 2 * t + 1;
+    return 2 * t;
   };
 `

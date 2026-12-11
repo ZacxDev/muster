@@ -614,15 +614,17 @@ func catalogSlug(id string) string {
 }
 
 // rankCatalog is the models matching q at searchrank tier maxTier or better,
-// best tier first; within a tier the model whose id is SHORTEST first (the
-// closest to what was typed: "luna" lists openai/gpt-6-luna before its -pro
-// and :batch variants, "dsflash" deepseek-v4.1-flash before -flash-1017),
-// then the catalogue's order: the picker search's ranking
-// (handleChiefSessionModels), never a model check.
+// in searchrank.Key order (best tier first; within it, the models holding each
+// typed word whole first: "gpt 6 luna" lists gpt-6-luna before gpt-5.6-luna);
+// then the model whose id is SHORTEST first (the closest to what was typed:
+// "luna" lists openai/gpt-6-luna before its -pro and :batch variants,
+// "dsflash" deepseek-v4.1-flash before -flash-1017), then the catalogue's
+// order: the picker search's ranking (handleChiefSessionModels), never a model
+// check.
 func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 	type hit struct {
-		m    CatalogModel
-		tier int
+		m   CatalogModel
+		key int
 	}
 	var hits []hit
 	for _, m := range cat {
@@ -631,17 +633,17 @@ func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 			if label == "" {
 				continue
 			}
-			if t := searchrank.Tier(label, q); t >= 0 && (best < 0 || t < best) {
-				best = t
+			if k := searchrank.Key(label, q); k >= 0 && (best < 0 || k < best) {
+				best = k
 			}
 		}
-		if best >= 0 && best <= maxTier {
+		if best >= 0 && best/2 <= maxTier {
 			hits = append(hits, hit{m, best})
 		}
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].tier != hits[j].tier {
-			return hits[i].tier < hits[j].tier
+		if hits[i].key != hits[j].key {
+			return hits[i].key < hits[j].key
 		}
 		return len(hits[i].m.ID) < len(hits[j].m.ID)
 	})

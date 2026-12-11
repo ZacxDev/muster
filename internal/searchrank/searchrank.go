@@ -12,6 +12,11 @@
 // after any character that is not a letter or a number. An empty query (after
 // Fold) matches everything at tier 0.
 //
+// A LIST IS SORTED BY Key, not by Tier alone: within a tier, a label in which
+// every word of the query is a WHOLE word comes first — "gpt 6 luna" lists
+// openai/gpt-6-luna before openai/gpt-5.6-luna, whose "6" is part of the
+// number 5.6 (see Key). Past that the caller keeps its own order.
+//
 // 🔴 TIER 3 IS KEPT ON PURPOSE. The pickers matched letters-in-order before
 // they were ranked, and an operator who types "g4o" or "mstr" expects the entry
 // they always found that way. Dropped, those entries would simply vanish; kept
@@ -71,6 +76,82 @@ func Fold(s string) string {
 
 func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
+// Key is the order a list of labels matching query is sorted in, ascending:
+// 2×Tier, plus 1 when some word of the query (split on white space; the whole
+// query when it is one word, or past MaxQueryWords or MaxQueryBytes) is a whole
+// word of the label NOWHERE; -1 for no match. So within a tier the labels that
+// hold each typed word whole come first, and ties keep the caller's order (the
+// model search's: alphabetical).
+//
+// A WHOLE word is an occurrence with no letter or number on either side, and
+// that is not one part of a number written with a dot: the "6" in "gpt-6-luna"
+// is whole, the "6" in "gpt-5.6-luna" is not (nor is either "5" in "5.5"), and
+// "ai" in "x.ai" is. Each side is folded ONCE, here; the browser's copy is
+// window.musterKey, held to the order rows of testdata/cases.json.
+func Key(label, query string) int {
+	q := []rune(Fold(query))
+	if len(q) == 0 {
+		return 0
+	}
+	l := []rune(Fold(label))
+	t := tierOf(l, q)
+	if t < 0 {
+		return -1
+	}
+	if allWhole(l, q) {
+		return 2 * t
+	}
+	return 2*t + 1
+}
+
+// allWhole is whether each word of folded query q is a whole word of folded
+// label l (Key's rule), the words split as wordsTier splits them — or q whole,
+// as one word, when wordsTier would take no words from it.
+func allWhole(l, q []rune) bool {
+	qs := string(q)
+	words := []string{qs}
+	if len(qs) <= MaxQueryBytes {
+		if ws := strings.Fields(qs); len(ws) <= MaxQueryWords {
+			words = ws
+		}
+	}
+	for _, w := range words {
+		if !wholeIn(l, []rune(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+// wholeIn is whether w (non-empty) occurs in l as a whole word: no letter or
+// number just before or after it, and no dot joining it to a number — a digit,
+// then the dot, then w starting with a digit (or w ending with one, then the
+// dot, then a digit).
+func wholeIn(l, w []rune) bool {
+	num := unicode.IsNumber
+	for i := 0; i+len(w) <= len(l); i++ {
+		match := true
+		for j, r := range w {
+			if l[i+j] != r {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		e := i + len(w)
+		if i > 0 && (isWord(l[i-1]) || l[i-1] == '.' && i > 1 && num(l[i-2]) && num(w[0])) {
+			continue
+		}
+		if e < len(l) && (isWord(l[e]) || l[e] == '.' && e+1 < len(l) && num(l[e+1]) && num(w[len(w)-1])) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // The several-words rule's bounds (wordsTier): a query longer than
 // MaxQueryBytes (folded, in UTF-8 bytes) or of more than MaxQueryWords words is
 // no model or picker search anyone types, and gets no words match — only the
@@ -90,7 +171,11 @@ func Tier(label, query string) int {
 	if len(q) == 0 {
 		return 0
 	}
-	l := []rune(Fold(label))
+	return tierOf([]rune(Fold(label)), q)
+}
+
+// tierOf is Tier of folded label l and folded query q (non-empty).
+func tierOf(l, q []rune) int {
 	if t := tierFolded(l, q); t >= 0 {
 		return t
 	}

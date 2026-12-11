@@ -1,5 +1,5 @@
 {
- "comment": "Every search's rank (internal/searchrank), compared after Fold. Read by searchrank_test.go AND by e2e/tests/pickers.spec.ts, which runs the browser's window.musterRank over the same rows: one table, two implementations held to it. The non-ASCII rows are where the two disagreed before Fold.",
+ "comment": "Every search's rank (internal/searchrank), compared after Fold. Read by searchrank_test.go AND by e2e/tests/pickers.spec.ts, which runs the browser's window.musterRank over the same rows: one table, two implementations held to it. The non-ASCII rows are where the two disagreed before Fold. Each \"orders\" row is a list of labels in the order a caller holds them (the model search's: alphabetical) and the matching ones in the order Key (window.musterKey in the browser) sorts them, stably: the labels that do not match the query are dropped.",
  "cases": [
   {
    "label": "gpt-4o",
@@ -228,6 +228,149 @@
    "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "tier": -1,
    "why": "203 bytes: past MaxQueryBytes, so no several-words match"
+  }
+ ],
+ "orders": [
+  {
+   "q": "gpt 6 luna",
+   "labels": [
+    "openai/gpt-5.6-luna",
+    "openai/gpt-5.6-luna-pro",
+    "openai/gpt-5.6-luna-pro:batch",
+    "openai/gpt-5.6-luna:batch",
+    "openai/gpt-6-luna",
+    "openai/gpt-6-luna-pro",
+    "openai/gpt-6-luna-pro:batch",
+    "openai/gpt-6-luna:batch",
+    "~openai/gpt-luna-latest"
+   ],
+   "want": [
+    "openai/gpt-6-luna",
+    "openai/gpt-6-luna-pro",
+    "openai/gpt-6-luna-pro:batch",
+    "openai/gpt-6-luna:batch",
+    "openai/gpt-5.6-luna",
+    "openai/gpt-5.6-luna-pro",
+    "openai/gpt-5.6-luna-pro:batch",
+    "openai/gpt-5.6-luna:batch"
+   ],
+   "why": "each word whole in gpt-6-luna; the 6 of gpt-5.6-luna is part of the number 5.6, so it comes after at the same tier"
+  },
+  {
+   "q": "sonnet 5",
+   "labels": [
+    "anthropic/claude-sonnet-4.5",
+    "anthropic/claude-sonnet-4.6",
+    "anthropic/claude-sonnet-4.6:batch",
+    "anthropic/claude-sonnet-5",
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-sonnet-5.5:batch",
+    "anthropic/claude-sonnet-5:batch",
+    "~anthropic/claude-sonnet-latest"
+   ],
+   "want": [
+    "anthropic/claude-sonnet-5",
+    "anthropic/claude-sonnet-5:batch",
+    "anthropic/claude-sonnet-4.5",
+    "anthropic/claude-sonnet-5.5",
+    "anthropic/claude-sonnet-5.5:batch"
+   ],
+   "why": "the 5 of 4.5 and both 5s of 5.5 are parts of numbers; sonnet-5 holds a whole 5"
+  },
+  {
+   "q": "opus",
+   "labels": [
+    "anthropic/claude-opus-4.1",
+    "anthropic/claude-opus-4.1:batch",
+    "anthropic/claude-opus-4.5",
+    "anthropic/claude-opus-4.5:batch",
+    "anthropic/claude-opus-4.6",
+    "anthropic/claude-opus-4.6:batch",
+    "anthropic/claude-opus-4.7",
+    "anthropic/claude-opus-4.7:batch",
+    "anthropic/claude-opus-4.8",
+    "anthropic/claude-opus-4.8:batch",
+    "anthropic/claude-opus-5",
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-opus-5.5:batch",
+    "anthropic/claude-opus-5:batch",
+    "~anthropic/claude-opus-latest"
+   ],
+   "want": [
+    "anthropic/claude-opus-4.1",
+    "anthropic/claude-opus-4.1:batch",
+    "anthropic/claude-opus-4.5",
+    "anthropic/claude-opus-4.5:batch",
+    "anthropic/claude-opus-4.6",
+    "anthropic/claude-opus-4.6:batch",
+    "anthropic/claude-opus-4.7",
+    "anthropic/claude-opus-4.7:batch",
+    "anthropic/claude-opus-4.8",
+    "anthropic/claude-opus-4.8:batch",
+    "anthropic/claude-opus-5",
+    "anthropic/claude-opus-5.5",
+    "anthropic/claude-opus-5.5:batch",
+    "anthropic/claude-opus-5:batch",
+    "~anthropic/claude-opus-latest"
+   ],
+   "why": "every one holds opus whole at the same tier: the caller's order stands"
+  },
+  {
+   "q": "deepseek flash",
+   "labels": [
+    "baidu/ernie-5.5-flash-preview",
+    "deepseek/deepseek-v4-flash",
+    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4-flash-0731:batch",
+    "deepseek/deepseek-v4-flash-vision-exp",
+    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017:batch",
+    "deepseek/deepseek-v4.1-flash-1017:tee",
+    "deepseek/deepseek-v4.1-flash:batch",
+    "~deepseek/deepseek-flash-latest",
+    "~deepseek/deepseek-flash-latest:tee",
+    "~deepseek/deepseek-v4-flash-latest"
+   ],
+   "want": [
+    "deepseek/deepseek-v4-flash",
+    "deepseek/deepseek-v4-flash-0731",
+    "deepseek/deepseek-v4-flash-0731:batch",
+    "deepseek/deepseek-v4-flash-vision-exp",
+    "deepseek/deepseek-v4.1-flash",
+    "deepseek/deepseek-v4.1-flash-1017",
+    "deepseek/deepseek-v4.1-flash-1017:batch",
+    "deepseek/deepseek-v4.1-flash-1017:tee",
+    "deepseek/deepseek-v4.1-flash:batch",
+    "~deepseek/deepseek-flash-latest",
+    "~deepseek/deepseek-flash-latest:tee",
+    "~deepseek/deepseek-v4-flash-latest"
+   ],
+   "why": "every deepseek holds both words whole: the caller's order stands, and a flash with no deepseek is dropped"
+  },
+  {
+   "q": "1",
+   "labels": [
+    "a/m-4.1",
+    "b/m-1"
+   ],
+   "want": [
+    "b/m-1",
+    "a/m-4.1"
+   ],
+   "why": "one word: the 1 of 4.1 is part of a number, so at the same tier it sorts after a whole 1"
+  },
+  {
+   "q": "ai grok",
+   "labels": [
+    "openai/grok-x",
+    "x.ai/grok-5"
+   ],
+   "want": [
+    "x.ai/grok-5",
+    "openai/grok-x"
+   ],
+   "why": "a dot between letters is no number: ai in x.ai is whole, ai in openai is not"
   }
  ]
 }

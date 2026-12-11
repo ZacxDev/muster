@@ -112,11 +112,27 @@ async function expectRanked(box: Locator, mine: string[], label: string) {
 
 test("the browser's rank agrees with the Go rank on the shared table", async ({ page }) => {
   await signIn(page, origin);
-  const table = JSON.parse(fs.readFileSync(path.join(repoRoot, 'internal/searchrank/testdata/cases.json'), 'utf8')) as { cases: { label: string; q: string; tier: number; why: string }[] };
+  const table = JSON.parse(fs.readFileSync(path.join(repoRoot, 'internal/searchrank/testdata/cases.json'), 'utf8')) as {
+    cases: { label: string; q: string; tier: number; why: string }[];
+    orders: { q: string; labels: string[]; want: string[]; why: string }[];
+  };
   expect(table.cases.length, 'the table has rows').toBeGreaterThan(10);
   const got = await page.evaluate((cases) => cases.map((c) => (window as any).musterRank(c.label, c.q)), table.cases);
-  const bad = table.cases.filter((c, i) => got[i] !== c.tier).map((c, i) => `${c.label} / ${c.q}: ${got[i]} want ${c.tier} (${c.why})`);
+  const bad = table.cases.map((c, i) => (got[i] === c.tier ? '' : `${c.label} / ${c.q}: ${got[i]} want ${c.tier} (${c.why})`)).filter((s) => s);
   expect(bad).toEqual([]);
+  // The order rows: each row's matching labels, stably sorted by
+  // window.musterKey, are its literal want (searchrank Key, by the Go test).
+  expect(table.orders.length, 'the table has order rows').toBeGreaterThan(3);
+  const sorted = await page.evaluate(
+    (orders) =>
+      orders.map((o) => {
+        const key = (l: string) => (window as any).musterKey(l, o.q) as number;
+        return o.labels.filter((l) => key(l) >= 0).sort((a, b) => key(a) - key(b));
+      }),
+    table.orders,
+  );
+  const badOrders = table.orders.map((o, i) => (JSON.stringify(sorted[i]) === JSON.stringify(o.want) ? '' : `${o.q}: ${JSON.stringify(sorted[i])} want ${JSON.stringify(o.want)} (${o.why})`)).filter((s) => s);
+  expect(badOrders).toEqual([]);
 });
 
 test('the new-task sheet ranks its repo and model pickers', async ({ page }) => {
