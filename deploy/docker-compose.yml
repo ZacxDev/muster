@@ -369,6 +369,11 @@ services:
       # default; its states come from session state, above.
       MUSTER_FLEET_DIGEST: ${MUSTER_FLEET_DIGEST:-}
 
+      # The chief's Cairn arc read: session_arc and an arc block in
+      # session_context, read on each session's own host by its muster-mirror
+      # (docs/features.md#fleet-cairn). Off by default.
+      MUSTER_FLEET_CAIRN: ${MUSTER_FLEET_CAIRN:-}
+
       # The morning report: one notification a morning, on days something
       # happened, opening a read-only page (docs/features.md#morning-report).
       # Off by default; needs only the database.

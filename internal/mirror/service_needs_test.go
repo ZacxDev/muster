@@ -45,6 +45,7 @@ var serviceNeeds = map[string]string{
 	"AnswerOpenCodeForm": "operator",
 	"SpawnResume":        "operator",
 	"Hosts":              "own",
+	"CairnArc":           "own",
 	"VisibleHosts":       "own",
 	"HostToken":          "own",
 	"LiveTokenHosts":     "own",

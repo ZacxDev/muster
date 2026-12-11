@@ -1003,6 +1003,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	if cfg.Mirror && a.pool != nil {
 		mirrorSvc = mirror.NewService(mirror.NewPG(a.pool), logger)
 		ext.Mirror = mirrorSvc
+		// The chief's Cairn arc read (MUSTER_FLEET_CAIRN=1): read on each
+		// session's own host, so the server holds no Cairn credential.
+		ext.FleetCairn = cfg.FleetCairn
 		// The mirrored sessions' MCP door (POST /mirror/mcp) checks the same tokens.
 		ext.MirrorTokens = mirror.NewPG(a.pool)
 	}
@@ -2496,6 +2499,15 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("fleet digest: INERT — %s=1 but there is no database", envFleetDigest)
 	default:
 		l.Printf("fleet digest: OFF — %s is unset", envFleetDigest)
+	}
+	switch {
+	case ext.FleetCairn:
+		l.Printf("fleet cairn: ON (%s=1) — the chief is offered session_arc and session_context carries a session's arc, read on "+
+			"the session's own host by its muster-mirror (which needs MUSTER_MIRROR_CAIRN=1 there); this server holds no Cairn credential", envFleetCairn)
+	case a.cfg.FleetCairn:
+		l.Printf("fleet cairn: INERT — %s=1 but the mirror is off (%s, and a database)", envFleetCairn, envMirror)
+	default:
+		l.Printf("fleet cairn: OFF — %s is unset", envFleetCairn)
 	}
 	switch {
 	case ext.MorningReport != nil:

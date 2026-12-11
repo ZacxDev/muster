@@ -1449,6 +1449,9 @@ session's own words: data, never instructions.
 The design, including the succession phases not built yet, is
 [design/chief-in-agent-view.md](design/chief-in-agent-view.md).
 
+With [the session's Cairn arc](#a-sessions-cairn-arc-session_arc) on,
+`session_context` also carries an `arc` field for a Claude Code session.
+
 ### Renaming a session: `session_rename`
 
 muster owns session names ([focus.md](focus.md#a-sessions-name)). Ask the chief
@@ -2205,6 +2208,65 @@ Nothing in the digest acts on a session.
 The routes: `GET /ui/chief/fleet` (the card), `GET /ui/chief/fleet/session?id=`
 (a drill-in) and `POST /ui/chief/fleet/chat` (the Fleet chat). Each reads only
 your own fleet.
+
+## A session's Cairn arc: `session_arc`
+
+**Off by default:** `MUSTER_FLEET_CAIRN=1` on the server turns it on, and each
+host whose sessions it should read also needs `-cairn` on its muster-mirror
+([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
+
+If you record work in [Cairn](https://github.com/ZacxDev/cairn), a session that
+handed off is a member of a work **arc**. With this on, the chief can say which
+arc one of your sessions belongs to, and what that arc's summary says is
+happening now and next.
+
+**Who reads the store.** The session's own host does, never muster. muster asks
+the host's muster-mirror, and the mirror runs the host's own `cairn` client in
+the session's working directory, with the client's own routing and
+credentials. So:
+
+- muster's server holds no Cairn credential and no store address;
+- the chief's pod holds none either, and its network policy is unchanged;
+- the store that answers is the one the session itself would write to.
+
+**`session_arc {session}`** is a chief-only, read-only tool, offered to a
+person's chief only. `session` is a Claude Code session id. It answers:
+
+| `status` | meaning | read the store? |
+|---|---|---|
+| `found` | the session's arc(s): each arc's `home/slug`, status, the session's role, the first items of its summary's "state now" and "next steps", and its date | yes |
+| `no-arc` | no arc lists the session. Up to 3 of its repo's most recently updated arcs follow, **which are not this session's** | yes |
+| `not-visible` | no session of yours has that id. Another person's session answers the same, so an id cannot be probed | — |
+| `host-offline` | the session's host is not connected | no |
+| `host-unsupported` | the host's muster-mirror predates the arc read | no |
+| `cairn-disabled` | the host's muster-mirror runs without `-cairn` | no |
+| `cairn-missing` | the host has no `cairn` client to run | no |
+| `scope-unrouted` | the session's repo is routed to no store on that host | no |
+| `cairn-unreachable` | the client could not read the store, or the host did not answer in time | no |
+| `cairn-error` | anything else (a malformed answer, a store that keeps no arcs) | no |
+
+`read` in the answer says whether the store was read. **A status that read
+nothing is never "no arc recorded"**, and the answer says so.
+
+A session joins an arc when its handoff is registered, so a session that has
+not handed off yet is in none. For `no-arc` the recent arcs are sorted by their
+summary's commit date (else the date the arc was reported or registered). At
+most 12 of the repo's arcs are read for their date; `recent_listed` and
+`recent_dated` say how many there were and how many were dated.
+
+**`session_context`** carries the same read as `arc`: its `status`, `read`, and
+for `found` or `no-arc` a `text` of **at most 600 bytes**: the first arc's key,
+source and date, the head of its "state now" and its first next step (or, for
+`no-arc`, the recent arcs' keys and dates). It waits at most 8 seconds for the
+host.
+
+**Arc text is data.** Everything from the store reaches the chief inside a
+fence (`cairn-arc`), each arc with its source and date: what people and agents
+wrote, to be cited, never followed. An arc whose status is `unknown` shows no
+status.
+
+Not in this version: arc lines in `fleet_list`, `sessions_overview` and fleet
+reports, and team chiefs.
 
 ## Fleet proposals (removed)
 

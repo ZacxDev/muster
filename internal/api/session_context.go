@@ -191,6 +191,12 @@ func (s *Server) toolSessionContext(ctx context.Context, arguments string) strin
 		// verbatim kickoff copy and the successor_of binding, not before.
 		// TestSessionContextAnswersExactlyItsKeys pins the key set.
 	}
+	// The session's Cairn arc (session_arc.go), with MUSTER_FLEET_CAIRN on and
+	// for a Claude Code session only (an arc lists Claude Code session ids):
+	// its status, and a fenced block of at most sessionContextArcBytes.
+	if arc, ok := s.sessionContextArcFor(ctx, e, key); ok {
+		res["arc"] = arc
+	}
 	tail := sessionContextTail(entries, n)
 	// 🔴 THE HARD CAP: the oldest messages go first; the newest — where a
 	// kickoff is — stay.

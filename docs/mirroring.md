@@ -2295,6 +2295,45 @@ A `muster-mirror@<tenant>` unit also needs `-agent-spawn-tenant-server`
 ([above](#starting-agents-on-a-tenants-tmux-server)). To turn it off, drop either and
 restart: a window already running keeps running, with its worktree.
 
+## Reading a session's Cairn arc (`-cairn`)
+
+A host started with `-cairn` (`MUSTER_MIRROR_CAIRN`) lets your chief read
+which [Cairn](https://github.com/ZacxDev/cairn) work arc one of this host's
+Claude Code sessions belongs to (the chief's
+[`session_arc`](chief.md#a-sessions-cairn-arc-session_arc); the server also
+needs `MUSTER_FLEET_CAIRN=1`). It is off by default.
+
+| flag | env | default | |
+|---|---|---|---|
+| `-cairn` | `MUSTER_MIRROR_CAIRN` | off | turn it on. Off, the host answers `cairn-disabled` |
+| `-cairn-bin` | `MUSTER_MIRROR_CAIRN_BIN` | `cairn` on the daemon's `PATH` | the client to run: a path, or a name looked up on the daemon's `PATH` at each read. None found: `cairn-missing` |
+
+**What the host runs.** Only read verbs of the client, with arguments it
+builds itself, in the session's working directory (`--repo <cwd>`), as the
+user the mirror runs as:
+
+1. `cairn arc-memberships --session <id> --repo <cwd> --json`;
+2. when the session is in no arc, `cairn arcs --repo <cwd>`, then
+   `cairn arc-show --scope <home> --slug <slug> --outline` for up to 12 of the
+   listed arcs, for their dates.
+
+The client picks the scope and the store from its own routes table, exactly as
+for the session itself. An unrouted repo is the client's refusal (exit 11:
+`scope-unrouted`), never a guess. Each call has 5 seconds, a read 15, and the
+host runs at most 4 client processes at once. The client's stderr is
+discarded; its exit code decides: 0 the store answered, 3 nothing was read
+(`cairn-unreachable`), 11 `scope-unrouted`, anything else `cairn-error`.
+
+**What muster can ask.** Only for a session this host lists, and only for the
+Claude Code session that window runs now: a request naming another session id
+answers `not-visible`. A muster-mirror without `-cairn` still advertises the
+read, so muster can say `cairn-disabled` rather than `host-unsupported`.
+
+⚠ A service unit's `PATH` is usually narrower than your shell's. If `cairn` is
+in a directory the unit does not search, set `-cairn-bin` to its absolute path.
+Prefer the real client binary over a wrapper that records each call, or every
+read is recorded as a call of yours.
+
 ## Scheduled jobs (`-jobs-file`)
 
 A host can run fixed commands on a cron and post their output to a page:
