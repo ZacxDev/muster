@@ -1148,7 +1148,10 @@ does not change the job's outcome; what it removed is logged.
   failed `interrupted` by the reaper, which runs at boot and every minute and
   fails a job only once it is past its own deadline: a `running` job at
   `started_at` + `timeout_s` + 5 minutes, a `queued` one at `created_at` + 2h40m
-  (the longest a queued job can wait: 4 jobs × (2100 s + 5 minutes)). So a job
+  (the longest a queued job can wait: 4 jobs × (2100 s + 5 minutes)). Its
+  `error` says "nothing was sent to the agent" only for a job that never
+  started; a job an [account failover](#account-failover) re-queued after its
+  turn ran says the agent may have done the work. So a job
   can read `running` for up to that long after its server died, and a job the
   other server of a rolling update is still running is never failed by the new
   one. ⚠ **A crashed server's running job holds its agent until then**: nothing

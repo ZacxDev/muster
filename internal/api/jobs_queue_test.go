@@ -143,6 +143,52 @@ func TestAQueuedJobWhoseAgentWasDeletedIsFailedAtThePass(t *testing.T) {
 	}
 }
 
+// TestARequeuedJobWhoseAgentWasDeletedIsNotToldNothingWasSent: a job an
+// account failover re-queued (started_at kept) whose runner died, and whose
+// agent was then deleted, is an agent-less head once its hold runs out. Its
+// turn ran, so the pass must not tell it "nothing was sent".
+func TestARequeuedJobWhoseAgentWasDeletedIsNotToldNothingWasSent(t *testing.T) {
+	f := newJobFixture(t, testServiceToken)
+	ran := time.Now().Add(-2 * time.Hour)
+	j := f.store.putQueued(jobs.Job{Agent: "deleted-wren", Prompt: "p", TimeoutSeconds: 60,
+		CreatedAt: ran.Add(-time.Minute), StartedAt: ran,
+		Failovers: []jobs.Failover{{From: "alpha", To: "south", Reason: "rate_limited"}}})
+	f.s.reapJobsOnce(context.Background())
+	got := f.store.row(j.ID)
+	const want = `agent "deleted-wren" was deleted after the job ran on it and was re-queued by an account failover. ` +
+		"The agent may have done some or all of the work, so re-submit it only if repeating that is safe"
+	if got.Status != jobs.StatusFailed || got.Reason != jobs.ReasonAgentUnavailable || got.Error != want {
+		t.Fatalf("job = %s/%s %q, want failed/%s %q", got.Status, got.Reason, got.Error, jobs.ReasonAgentUnavailable, want)
+	}
+}
+
+// TestAShutdownLeavesATakenRequeuedJobQueued: this process took from the
+// queue a job an account failover re-queued after its turn ran elsewhere, and
+// shuts down before starting it. It must not fail it with "nothing was sent";
+// it is left queued for another server, as runJob's stopping check leaves it.
+// The control: a job this process accepted and never started IS failed, so the
+// zero is the skip's doing, not a shutdown that fails nothing.
+func TestAShutdownLeavesATakenRequeuedJobQueued(t *testing.T) {
+	f := newJobFixture(t, testServiceToken)
+	ran := time.Now().Add(-2 * time.Hour)
+	taken := f.store.putQueued(jobs.Job{AgentID: 7, Agent: "keen-wren", Prompt: "taken", TimeoutSeconds: 60,
+		CreatedAt: ran.Add(-time.Minute), StartedAt: ran,
+		Failovers: []jobs.Failover{{From: "alpha", To: "south", Reason: "rate_limited"}}})
+	f.s.ownJobs.adopt(taken.ID, serviceCtx())
+	mine := f.store.putQueued(jobs.Job{AgentID: 8, Agent: "calm-wren", Prompt: "mine", TimeoutSeconds: 60})
+	f.s.ownJobs.add(mine.ID, serviceCtx())
+
+	if n := f.s.FailOwnJobs(time.Second); n != 1 {
+		t.Fatalf("FailOwnJobs failed %d job(s), want 1 (the control only)", n)
+	}
+	if got := f.store.row(mine.ID); got.Status != jobs.StatusFailed || got.Error != jobs.ShutdownQueuedError {
+		t.Fatalf("control: the accepted, never-started job = %s %q; want failed with the queued message", got.Status, got.Error)
+	}
+	if got := f.store.row(taken.ID); got.Status != jobs.StatusQueued || got.Reason != "" || got.Error != "" {
+		t.Fatalf("the taken re-queued job after shutdown = %s/%s %q; want still queued", got.Status, got.Reason, got.Error)
+	}
+}
+
 // TestAShutdownLeavesAJobAnotherProcessStarted: this process accepted a job it
 // never started; another process's queue runner has since started it. The
 // graceful shutdown fails this process's jobs, but a job it never started only

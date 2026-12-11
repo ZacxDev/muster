@@ -227,9 +227,17 @@ func (s *Server) dispatchQueuedJobs(ctx context.Context) {
 			continue
 		}
 		jctx, fcancel := context.WithTimeout(s.jobPrincipal(context.WithoutCancel(ctx), h.OwnerID), jobFinishTimeout)
-		msg := "the job's agent was deleted before the job started; nothing was sent to it"
+		// 🔴 ONLY A JOB THAT NEVER STARTED WAS SENT NOTHING. A head can be one an
+		// account failover re-queued (started_at kept) whose agent was deleted
+		// once its hold ran out: its turn ran, so the agent may have done the work.
+		msg := "the job's agent was deleted, so the job cannot run"
 		if j, err := s.ext.Jobs.Get(jctx, h.ID); err == nil {
-			msg = fmt.Sprintf("agent %q was deleted before the job started; nothing was sent to it", j.Agent)
+			if j.StartedAt.IsZero() {
+				msg = fmt.Sprintf("agent %q was deleted before the job started; nothing was sent to it", j.Agent)
+			} else {
+				msg = fmt.Sprintf("agent %q was deleted after the job ran on it and was re-queued by an account failover. "+
+					"The agent may have done some or all of the work, so re-submit it only if repeating that is safe", j.Agent)
+			}
 		}
 		if _, err := s.ext.Jobs.FinishQueued(jctx, h.ID, jobs.Failed(jobs.ReasonAgentUnavailable, msg)); err != nil {
 			s.logger.Printf("jobs: %d: fail a job whose agent was deleted: %v", h.ID, err)
