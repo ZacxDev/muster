@@ -1770,7 +1770,7 @@ store rows stay.
 | GET | `/api/officers/defs/{officer}/schedules` | |
 | GET | `/api/officers/defs/{officer}/usage` | `?days=` (default 30, at most 90): the officer's model spend per UTC day, pool and instance (`officer_llm_usage`), newest first, with `total_cost_usd` and `prices_as_of` |
 | PUT / DELETE | `/api/officers/defs/{officer}/schedules/{name}` | PUT `{cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}` |
-| GET | `/api/officers/defs/{officer}/contacts` | `?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=` (`engaged_since` RFC 3339; `limit` at most 100) |
+| GET | `/api/officers/defs/{officer}/contacts` | `?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=` (newest engaged first; `engaged_since` inclusive and `engaged_before` exclusive, RFC 3339; `limit` at most 100 — page back by passing a page's last `last_engaged` as the next `engaged_before`) |
 | GET | `/api/officers/defs/{officer}/contacts/{venue}/{handle}` | the person and their newest events |
 | PUT | `/api/officers/defs/{officer}/contacts/{venue}/{handle}/flags` | `{dnc?, bot?, hostile?}`: the owner's marks (`dnc: true` records reason `owner`) |
 | DELETE | `/api/officers/defs/{officer}/contacts/{venue}/{handle}` | erases the person and their history |
@@ -1794,20 +1794,21 @@ muster token request --scope officer-relay --name zavria-inbox-relay \
 | route | answer |
 |---|---|
 | `GET /api/token-relay/items?status=&limit=` | the read officer's items: `GET /api/officers/defs/{officer}/items`' JSON |
-| `GET /api/token-relay/contacts?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=` | the read officer's people: `GET …/contacts`' JSON and filters (an item names a `contact_id`; this maps it to a venue and handle) |
+| `GET /api/token-relay/contacts?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=` | the read officer's people: `GET …/contacts`' JSON and filters (an item names a `contact_id`; this maps it to a venue and handle) |
 | `GET /api/token-relay/contacts/{venue}/{handle}` | one of the read officer's people and their events: the admin route's JSON |
-| `GET /api/token-relay/templates` | `{templates}`: the read officer's approved templates exactly as `officer_content_due` lists them, each with `used_today` — how many drafts that set's templates on that venue approved today (UTC), the same count its `max_per_day_per_venue` is checked against |
+| `GET /api/token-relay/templates` | `{templates}`: the read officer's approved templates of YOUR OWN sets (a team's set for an officer of the same id is not read) exactly as `officer_content_due` lists them, each with `used_today` — how many drafts that set's templates on that venue approved today (UTC), the same count its `max_per_day_per_venue` is checked against |
 | `POST /api/token-relay/queue` | `{kind, subject_key, payload?}` → 201 `{id, created: true}`, or 200 `{id, created: false}` for a live item of the same kind and subject |
-| `GET /api/token-relay/queue?status=&limit=` | the queue officer's items |
+| `GET /api/token-relay/queue?status=&limit=` | the items **this key** queued for the queue officer — none of that officer's other items (a plugin's, yours, another key's) |
 
 - 🔴 **The key is its two officers.** They are stored on the key when you
   approve it (different officers, both yours and existing then); no route
   takes an officer id, and a body that names one is refused (400, unknown
   field). Another key — yours or anyone's — reaches only its own pair.
 - **It queues `relay.*` items only**: `kind` starts with `relay.` (at most 100
-  characters), so a key never forges a `plugin.*` or `draft.*` item;
-  `subject_key` is 1 to 200 characters; `payload` one JSON object of at most
-  16 KiB. The item is judgement-tier and normal priority, and it is **not**
+  characters) and never ends in `.pr_fix` (the suffix that marks a
+  pull-request fix item), so a key never forges a `plugin.*`, `draft.*` or
+  fix item; `subject_key` is 1 to 200 characters; `payload` one JSON object
+  of at most 240 KiB (the body at most 256 KiB, the admin enqueue's limit). The item is judgement-tier and normal priority, and it is **not**
   your own item: a spent daily budget holds it back like a plugin's.
 - **At most 48 new items per key in any 24 hours** (429 past it, nothing
   queued): the cap bounds what a runaway job can make the queue officer

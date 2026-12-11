@@ -547,7 +547,13 @@ type OfficerTemplate struct {
 // approved, unexpired sets: the ones a DM may be filed from with a chance of
 // approval with no click. Read as ctx's principal (the officer's owner).
 func (s *PGStore) ApprovedTemplates(ctx context.Context, officer string, now time.Time) ([]OfficerTemplate, error) {
-	sets, err := s.ContentSets(ctx, officer, []string{ContentSetApproved}, 200)
+	return s.approvedTemplates(ctx, 0, officer, now)
+}
+
+// approvedTemplates is ApprovedTemplates, of owner's own sets only when
+// owner > 0.
+func (s *PGStore) approvedTemplates(ctx context.Context, owner int64, officer string, now time.Time) ([]OfficerTemplate, error) {
+	sets, err := s.contentSets(ctx, owner, officer, []string{ContentSetApproved}, 200)
 	if err != nil {
 		return nil, err
 	}
@@ -580,11 +586,11 @@ func (s *PGStore) ApprovedTemplates(ctx context.Context, officer string, now tim
 // count TemplateAutoApprovalRefusal receives as usedToday, and the one an
 // officer-relay key reads as a template's used_today. 🔴 ONE QUERY for both,
 // so the number a relay sees is the number the cap is checked against.
-func templateUsesToday(ctx context.Context, q rowQuerier, setID int64, venue string) (int, error) {
+func templateUsesToday(ctx context.Context, q rowQuerier, owner, setID int64, venue string) (int, error) {
 	var used int
 	err := q.QueryRow(ctx, `SELECT count(*) FROM plugin_content_template_uses u JOIN plugin_content_templates t ON t.id = u.template_id
-		WHERE t.set_id = $1 AND t.venue = $2 AND (u.used_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date`,
-		setID, venue).Scan(&used)
+		WHERE t.set_id = $1 AND t.venue = $2 AND t.owner_id = $3 AND (u.used_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date`,
+		setID, venue, owner).Scan(&used)
 	return used, err
 }
 
@@ -597,10 +603,15 @@ type RelayTemplate struct {
 	UsedToday int `json:"used_today"`
 }
 
-// ApprovedTemplatesWithUse is ApprovedTemplates with each template's
-// UsedToday. Read as ctx's principal (the officer's owner).
-func (s *PGStore) ApprovedTemplatesWithUse(ctx context.Context, officer string, now time.Time) ([]RelayTemplate, error) {
-	ts, err := s.ApprovedTemplates(ctx, officer, now)
+// ApprovedTemplatesWithUse is ApprovedTemplates of owner's OWN sets (an
+// explicit owner predicate: row-level security also admits the sets of the
+// reader's teams, and a team's officer may share the id) with each
+// template's UsedToday. Read as ctx's principal (owner).
+func (s *PGStore) ApprovedTemplatesWithUse(ctx context.Context, owner int64, officer string, now time.Time) ([]RelayTemplate, error) {
+	if owner <= 0 {
+		return nil, errors.New("plugins: ApprovedTemplatesWithUse needs its owner")
+	}
+	ts, err := s.approvedTemplates(ctx, owner, officer, now)
 	if err != nil {
 		return nil, err
 	}
@@ -614,7 +625,7 @@ func (s *PGStore) ApprovedTemplatesWithUse(ctx context.Context, officer string, 
 		k := setVenue{t.SetID, t.Venue}
 		n, ok := used[k]
 		if !ok {
-			if n, err = templateUsesToday(ctx, s.pool, t.SetID, t.Venue); err != nil {
+			if n, err = templateUsesToday(ctx, s.pool, owner, t.SetID, t.Venue); err != nil {
 				return nil, err
 			}
 			used[k] = n
@@ -737,7 +748,7 @@ func (s *PGStore) autoApproveTemplateTx(ctx context.Context, tx pgx.Tx, d Draft)
 	if err := json.Unmarshal(d.ContentTemplateVars, &vars); err != nil {
 		return d, "the draft's template values could not be read", nil
 	}
-	used, err := templateUsesToday(ctx, tx, cs.ID, t.Venue)
+	used, err := templateUsesToday(ctx, tx, cs.OwnerID, cs.ID, t.Venue)
 	if err != nil {
 		return d, "", err
 	}

@@ -1,6 +1,8 @@
 package db_test
 
 import (
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/db"
@@ -73,4 +75,41 @@ func TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers(t *testing.T) {
 			t.Errorf("%s: inserted; want refused by api_tokens_relay_officers", name)
 		}
 	}
+}
+
+// TestTheRelayKindCheckIsAddedNotValidThenValidated: 0231 adds
+// officer_items_relay_kind NOT VALID (no scan under ACCESS EXCLUSIVE) and
+// then VALIDATEs it (the scan under SHARE UPDATE EXCLUSIVE), so the
+// migration never holds the queue table's strongest lock for a scan — and
+// the constraint still ends up validated and enforced.
+func TestTheRelayKindCheckIsAddedNotValidThenValidated(t *testing.T) {
+	raw, err := os.ReadFile("migrations/0231_api_token_scope_officer_relay.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.Join(strings.Fields(stripSQLComments(string(raw))), " ")
+	add := "ALTER TABLE public.officer_items ADD CONSTRAINT officer_items_relay_kind CHECK (api_token_id IS NULL OR kind LIKE 'relay.%') NOT VALID;"
+	validate := "ALTER TABLE public.officer_items VALIDATE CONSTRAINT officer_items_relay_kind;"
+	ai, vi := strings.Index(sql, add), strings.Index(sql, validate)
+	if ai < 0 || vi < 0 || vi < ai || strings.Count(sql, "ADD CONSTRAINT officer_items_relay_kind") != 1 {
+		t.Fatalf("0231 does not add officer_items_relay_kind NOT VALID and then validate it (add at %d, validate at %d)", ai, vi)
+	}
+	f := newRLSFixture(t, "ms_0231_validated")
+	var validated bool
+	if err := f.pool.QueryRow(f.mig, `SELECT convalidated FROM pg_constraint WHERE conname = 'officer_items_relay_kind'`).Scan(&validated); err != nil || !validated {
+		t.Fatalf("officer_items_relay_kind validated: %v (%v); want true", validated, err)
+	}
+}
+
+// stripSQLComments drops each line's "--" comment.
+func stripSQLComments(s string) string {
+	var b strings.Builder
+	for _, l := range strings.Split(s, "\n") {
+		if i := strings.Index(l, "--"); i >= 0 {
+			l = l[:i]
+		}
+		b.WriteString(l)
+		b.WriteString("\n")
+	}
+	return b.String()
 }

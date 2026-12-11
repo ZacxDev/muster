@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 )
 
@@ -28,8 +30,13 @@ func TestAnOfficerRelayKeyReadsItsOfficersTemplatesWithTodaysUse(t *testing.T) {
 	for _, h := range []string{"ada", "ben"} {
 		w.engagement(h, "reply", "r-"+h, "how does it work?")
 	}
-	cs := w.approveSet(t, w.createTemplateSet(t, 5, openerTemplate()).ID)
-	tm := cs.Templates[0]
+	other := openerTemplate()
+	other["key"], other["venue"] = "opener-elsewhere", "example.elsewhere"
+	cs := w.approveSet(t, w.createTemplateSet(t, 5, openerTemplate(), other).ID)
+	var tm, tmOther = cs.Templates[0], cs.Templates[1]
+	if tm.Venue != outVenue {
+		tm, tmOther = tmOther, tm
+	}
 	for _, h := range []string{"ada", "ben"} {
 		id, out := w.dmFrom(h, "r-"+h, tm.ID, "Name")
 		if id == 0 {
@@ -39,6 +46,15 @@ func TestAnOfficerRelayKeyReadsItsOfficersTemplatesWithTodaysUse(t *testing.T) {
 			t.Fatalf("the opener to %s, checked: %s; want approved", h, st)
 		}
 	}
+	// Two uses that must NOT count toward the opener's used_today: one of
+	// the same template YESTERDAY (UTC), one today of the set's template on
+	// ANOTHER venue. Written past the use guard (session_replication_role),
+	// which is what lets a fixture place a use in the past.
+	dbtest.OwnerExec(t, dbtest.DSN(t), `SET session_replication_role = replica;
+		INSERT INTO plugin_content_template_uses (owner_id, template_id, draft_id, used_at, set_id, step, contact_id) VALUES
+			(1, `+strconv.FormatInt(tm.ID, 10)+`, 990000001, now() - interval '1 day', `+strconv.FormatInt(cs.ID, 10)+`, 1, 990000001),
+			(1, `+strconv.FormatInt(tmOther.ID, 10)+`, 990000002, now(), `+strconv.FormatInt(cs.ID, 10)+`, 1, 990000002);
+		SET session_replication_role = origin`)
 	mint := func(read, queue string) string {
 		tok, err := apitokens.New()
 		if err != nil {
@@ -61,22 +77,31 @@ func TestAnOfficerRelayKeyReadsItsOfficersTemplatesWithTodaysUse(t *testing.T) {
 	var got struct {
 		Templates []map[string]any `json:"templates"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Templates) != 1 {
-		t.Fatalf("templates: %s (%v); want one", rec.Body, err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || len(got.Templates) != 2 {
+		t.Fatalf("templates: %s (%v); want two", rec.Body, err)
 	}
-	if u, ok := got.Templates[0]["used_today"].(float64); !ok || u != 2 {
-		t.Fatalf("used_today: %v; want 2 (two openers approved today)", got.Templates[0]["used_today"])
+	used := map[float64]any{}
+	for _, g := range got.Templates {
+		used[g["template"].(float64)] = g["used_today"]
+	}
+	if u := used[float64(tm.ID)]; u != float64(2) {
+		t.Fatalf("the opener's used_today: %v; want 2 (two openers approved today; yesterday's and the other venue's do not count)", u)
+	}
+	if u := used[float64(tmOther.ID)]; u != float64(1) {
+		t.Fatalf("the other venue's used_today: %v; want 1", u)
 	}
 	// Everything else is officer_content_due's template, field for field.
 	var due struct {
 		Templates []map[string]any `json:"templates"`
 	}
-	if err := json.Unmarshal([]byte(w.call("officer_content_due", `{}`)), &due); err != nil || len(due.Templates) != 1 {
+	if err := json.Unmarshal([]byte(w.call("officer_content_due", `{}`)), &due); err != nil || len(due.Templates) != 2 {
 		t.Fatalf("officer_content_due: %v", err)
 	}
-	delete(got.Templates[0], "used_today")
-	if !reflect.DeepEqual(got.Templates[0], due.Templates[0]) {
-		t.Fatalf("the key's template differs from officer_content_due's:\n key: %v\n due: %v", got.Templates[0], due.Templates[0])
+	for i := range got.Templates {
+		delete(got.Templates[i], "used_today")
+	}
+	if !reflect.DeepEqual(got.Templates, due.Templates) {
+		t.Fatalf("the key's templates differ from officer_content_due's:\n key: %v\n due: %v", got.Templates, due.Templates)
 	}
 	// Bound the other way round: its read officer has no approved templates.
 	back := mint(judge, builtinOfficerID)

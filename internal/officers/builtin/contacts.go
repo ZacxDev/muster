@@ -767,6 +767,10 @@ type ContactFilter struct {
 	HandlePrefix string `json:"handle_prefix,omitempty"`
 	// EngagedSince keeps those who engaged at or after it.
 	EngagedSince *time.Time `json:"engaged_since,omitempty"`
+	// EngagedBefore keeps those who last engaged strictly before it: with
+	// the list's newest-engaged-first order, a page's last last_engaged is
+	// the next page's EngagedBefore.
+	EngagedBefore *time.Time `json:"engaged_before,omitempty"`
 	// Limit bounds the list (default and at most MaxContactsListed).
 	Limit int `json:"limit,omitempty"`
 }
@@ -807,6 +811,9 @@ func (s *Store) ContactsList(ctx context.Context, owner int64, officer string, f
 	}
 	if f.EngagedSince != nil {
 		add("last_engaged >= ?", *f.EngagedSince)
+	}
+	if f.EngagedBefore != nil {
+		add("last_engaged < ?", *f.EngagedBefore)
 	}
 	limit := f.Limit
 	if limit <= 0 || limit > MaxContactsListed {

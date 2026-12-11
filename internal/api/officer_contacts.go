@@ -298,7 +298,7 @@ func contactToolErr(name, venue, handle string, err error, s *Server, a agents.A
 // API (registerOfficerAdminRoutes' tier: the hook token, acting as the
 // caller):
 //
-//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=
+//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=
 //	GET /api/officers/defs/{officer}/contacts/{venue}/{handle}         the person and their newest events
 //	PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags   {dnc?, bot?, hostile?}
 //	DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}      the person and their history
@@ -324,7 +324,7 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 }
 
 // writeOfficerContacts answers owner's officer's contacts as
-// ?venue=&label=&flag=&handle_prefix=&engaged_since=&limit= ask (limit at
+// ?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit= ask (limit at
 // most builtin.MaxContactsListed; engaged_since RFC 3339): GET
 // …/defs/{officer}/contacts, and an officer-relay key's GET
 // /api/token-relay/contacts (token_relay.go) — ONE reader, so the key's JSON
@@ -341,12 +341,20 @@ func (s *Server) writeOfficerContacts(w http.ResponseWriter, r *http.Request, ow
 		f.Limit = n
 	}
 	if v := q.Get("engaged_since"); v != "" {
-		at, err := time.Parse(time.RFC3339, v)
+		at, err := time.Parse(time.RFC3339Nano, v)
 		if err != nil {
 			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "engaged_since is an RFC 3339 time"})
 			return
 		}
 		f.EngagedSince = &at
+	}
+	if v := q.Get("engaged_before"); v != "" {
+		at, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "engaged_before is an RFC 3339 time"})
+			return
+		}
+		f.EngagedBefore = &at
 	}
 	list, err := s.officerStore.ContactsList(r.Context(), owner, officer, f)
 	if err != nil {

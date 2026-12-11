@@ -12,7 +12,9 @@ import (
 
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/officership"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -35,7 +37,7 @@ import (
 //	GET  /api/token-relay/templates                      the READ officer's approved templates as officer_content_due
 //	                                                     lists them, each with used_today
 //	POST /api/token-relay/queue   {kind, subject_key, payload?}   201 {id, created: true} | 200 {id, created: false}
-//	GET  /api/token-relay/queue?status=&limit=           the QUEUE officer's items
+//	GET  /api/token-relay/queue?status=&limit=           the items THIS KEY queued for the QUEUE officer (no other of its items)
 //
 // 🔴 THE KEY IS BOUND TO TWO OFFICERS, AND NO ROUTE NAMES ONE. The read and
 // queue officers are stored on the token row when the owner approves the
@@ -83,10 +85,12 @@ const (
 	// characters (0118's columns allow 200 and 500).
 	relayKindMax    = 100
 	relaySubjectMax = 200
-	// relayPayloadMax bounds a payload's JSON, in bytes.
-	relayPayloadMax = 16 << 10
-	// relayQueueBodyMax bounds the request.
-	relayQueueBodyMax = relayPayloadMax + 4<<10
+	// relayQueueBodyMax bounds the request: the admin enqueue's own body
+	// limit (officerAdminBodyLimit), and relayPayloadMax its payload, with
+	// room for the JSON around it. One relay item carries a batch of
+	// judgement contexts (recent messages, whole template bodies).
+	relayQueueBodyMax = officerAdminBodyLimit
+	relayPayloadMax   = 240 << 10
 	// relayQueueCap items created by one key in any relayQueueWindow.
 	relayQueueCap    = 48
 	relayQueueWindow = 24 * time.Hour
@@ -94,10 +98,11 @@ const (
 
 // The queue's refusals.
 const (
-	TokenRelayKindRefusal    = "kind starts with " + relayKindPrefix + " and is at most 100 characters of plain text (a key never queues another kind)"
-	TokenRelaySubjectRefusal = "subject_key is 1 to 200 characters of plain text"
-	TokenRelayPayloadRefusal = "payload is one JSON object of at most 16 KiB"
-	TokenRelayCapRefusal     = "this key has queued 48 items in the last 24 hours, its cap: nothing was queued. " +
+	TokenRelayKindRefusal         = "kind starts with " + relayKindPrefix + " and is at most 100 characters of plain text (a key never queues another kind)"
+	TokenRelaySubjectRefusal      = "subject_key is 1 to 200 characters of plain text"
+	TokenRelayReservedKindRefusal = "kind must not end in " + officers.PRFixKindSuffix + ": that suffix marks a pull-request fix item, which a relay key never queues"
+	TokenRelayPayloadRefusal      = "payload is one JSON object of at most 240 KiB (245760 bytes)"
+	TokenRelayCapRefusal          = "this key has queued 48 items in the last 24 hours, its cap: nothing was queued. " +
 		"The cap bounds what one job can make an officer spend; it frees as its oldest item leaves the 24 hours"
 )
 
@@ -137,7 +142,7 @@ func (s *Server) handleTokenRelayItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.writeOfficerItems(w, r, owner, tok.RelayReadOfficer)
+	s.writeOfficerItems(w, r, owner, tok.RelayReadOfficer, 0)
 }
 
 func (s *Server) handleTokenRelayQueue(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +150,9 @@ func (s *Server) handleTokenRelayQueue(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.writeOfficerItems(w, r, owner, tok.RelayQueueOfficer)
+	// 🔴 ONLY THE ITEMS THIS KEY QUEUED: the queue officer's other items
+	// (a plugin's messages, the owner's own) are not the key's to read.
+	s.writeOfficerItems(w, r, owner, tok.RelayQueueOfficer, tok.ID)
 }
 
 func (s *Server) handleTokenRelayContacts(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +184,7 @@ func (s *Server) handleTokenRelayTemplates(w http.ResponseWriter, r *http.Reques
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "plugins are not configured on this server"})
 		return
 	}
-	list, err := ps.ApprovedTemplatesWithUse(r.Context(), tok.RelayReadOfficer, time.Now())
+	list, err := ps.ApprovedTemplatesWithUse(r.Context(), tok.UserID, tok.RelayReadOfficer, time.Now())
 	if err != nil {
 		s.logger.Printf("token-relay: key %d: templates: %v", tok.ID, err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the approved templates could not be read"})
@@ -216,6 +223,12 @@ func (s *Server) handleTokenRelayEnqueue(w http.ResponseWriter, r *http.Request)
 	// 🔴 THE KIND PREFIX: a key queues relay.* items and nothing else.
 	if !strings.HasPrefix(in.Kind, relayKindPrefix) || len(in.Kind) == len(relayKindPrefix) || !relayPlainText(in.Kind, relayKindMax) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": TokenRelayKindRefusal})
+		return
+	}
+	// 🔴 NOR A KIND OTHER CODE RECOGNISES BY ITS SUFFIX: a ".pr_fix" kind
+	// unlocks a draft officer's pull-request fix powers (officership.IsPRFix).
+	if officership.IsPRFix(in.Kind) {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": TokenRelayReservedKindRefusal})
 		return
 	}
 	if !relayPlainText(in.SubjectKey, relaySubjectMax) {

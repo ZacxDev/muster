@@ -166,6 +166,22 @@ func TestAnOfficerRelayKeyReadsOneOfficerAndQueuesForAnother(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"handle":"h-a-x"`) {
 		t.Errorf("engaged since an hour ago: %d %s; want X's person", rec.Code, rec.Body)
 	}
+	// engaged_before pages back: an exclusive upper bound on last_engaged.
+	var engaged time.Time
+	if err := w.pool.QueryRow(w.sys, `SELECT last_engaged FROM officer_contacts WHERE owner_id = $1 AND officer = $2`, w.a.uid, w.x).Scan(&engaged); err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/contacts?engaged_before="+engaged.UTC().Format(time.RFC3339Nano), "", key); rec.Code != http.StatusOK ||
+		rec.Body.String() != `{"contacts":[]}`+"\n" {
+		t.Errorf("engaged before the person's own last engagement (exclusive): %d %q; want none", rec.Code, rec.Body.String())
+	}
+	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/contacts?engaged_before="+engaged.Add(time.Microsecond).UTC().Format(time.RFC3339Nano), "", key); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"handle":"h-a-x"`) {
+		t.Errorf("engaged before a microsecond after it: %d %s; want X's person", rec.Code, rec.Body)
+	}
+	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/contacts?engaged_before=yesterday", "", key); rec.Code != http.StatusBadRequest {
+		t.Errorf("a bad engaged_before: %d; want 400", rec.Code)
+	}
 	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/contacts?engaged_since="+time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "", key); rec.Code != http.StatusOK ||
 		rec.Body.String() != `{"contacts":[]}`+"\n" {
 		t.Errorf("engaged since an hour from now: %d %q; want none", rec.Code, rec.Body.String())
@@ -194,12 +210,21 @@ func TestAnOfficerRelayKeyReadsOneOfficerAndQueuesForAnother(t *testing.T) {
 	if rec.Code != http.StatusOK || tokenAskID(t, rec.Body.Bytes()) != id || !strings.Contains(rec.Body.String(), `"created":false`) {
 		t.Fatalf("a repeat: %d %s; want 200, the same id %d", rec.Code, rec.Body, id)
 	}
+	// The queue read is THIS KEY's items only: not Y's plugin item, not an
+	// item the owner queued into Y (canary), not another key's.
+	if rec := w.apiJSON(http.MethodPost, "/api/officers/defs/"+w.y+"/items", `{"kind":"relay.owner","subject_key":"owner-canary"}`, full); rec.Code != http.StatusCreated {
+		t.Fatalf("the owner queues a canary into Y: %d %s", rec.Code, rec.Body)
+	}
+	sibling, _ := w.mintRelay(t, w.a, w.x, w.y)
+	if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", `{"kind":"relay.judge","subject_key":"sibling-canary"}`, sibling); rec.Code != http.StatusCreated {
+		t.Fatalf("a sibling key queues: %d %s", rec.Code, rec.Body)
+	}
 	rec = w.apiJSON(http.MethodGet, "/api/token-relay/queue", "", key)
-	if got := relayItems(t, rec.Body.Bytes()); rec.Code != http.StatusOK || strings.Join(got, ",") != "wa:h-a-x:1,msg-a-"+w.y {
-		t.Fatalf("the queue: %d %v", rec.Code, got)
+	if got := relayItems(t, rec.Body.Bytes()); rec.Code != http.StatusOK || strings.Join(got, ",") != "wa:h-a-x:1" {
+		t.Fatalf("the key's queue read: %d %v; want only the item it queued", rec.Code, got)
 	}
 	for _, o := range []string{w.x, w.z} {
-		if all, relayed := w.itemCount(t, w.a.uid, o); all != 1 || relayed != 0 {
+		if all, relayed := w.itemCount(t, w.a.uid, o); all != 1 || relayed != 0 { // Y now holds the canaries too
 			t.Errorf("A's officer %s: %d items, %d relayed; want its one own", o, all, relayed)
 		}
 	}
@@ -219,14 +244,15 @@ func TestARelayKeysQueueIsRelayKindsOnly(t *testing.T) {
 	w := newRelayWorld(t)
 	key, _ := w.mintRelay(t, w.a, w.x, w.y)
 	for name, c := range map[string]struct{ body, want string }{
-		"a plugin kind":      {`{"kind":"plugin.message","subject_key":"s"}`, "kind starts with relay."},
-		"a draft kind":       {`{"kind":"draft.refused","subject_key":"s"}`, "kind starts with relay."},
-		"relay. alone":       {`{"kind":"relay.","subject_key":"s"}`, "kind starts with relay."},
-		"a prefix-like kind": {`{"kind":"relayx.judge","subject_key":"s"}`, "kind starts with relay."},
-		"an officer field":   {`{"kind":"relay.judge","subject_key":"s","officer":"` + w.x + `"}`, "unknown field"},
-		"a tier field":       {`{"kind":"relay.judge","subject_key":"s","tier":"routine"}`, "unknown field"},
-		"an array payload":   {`{"kind":"relay.judge","subject_key":"s","payload":[1]}`, "payload is one JSON object"},
-		"no subject":         {`{"kind":"relay.judge","subject_key":""}`, "subject_key is 1 to 200 characters"},
+		"a plugin kind":           {`{"kind":"plugin.message","subject_key":"s"}`, "kind starts with relay."},
+		"a draft kind":            {`{"kind":"draft.refused","subject_key":"s"}`, "kind starts with relay."},
+		"relay. alone":            {`{"kind":"relay.","subject_key":"s"}`, "kind starts with relay."},
+		"a prefix-like kind":      {`{"kind":"relayx.judge","subject_key":"s"}`, "kind starts with relay."},
+		"a pull-request fix kind": {`{"kind":"relay.x.pr_fix","subject_key":"s"}`, "kind must not end in .pr_fix"},
+		"an officer field":        {`{"kind":"relay.judge","subject_key":"s","officer":"` + w.x + `"}`, "unknown field"},
+		"a tier field":            {`{"kind":"relay.judge","subject_key":"s","tier":"routine"}`, "unknown field"},
+		"an array payload":        {`{"kind":"relay.judge","subject_key":"s","payload":[1]}`, "payload is one JSON object"},
+		"no subject":              {`{"kind":"relay.judge","subject_key":""}`, "subject_key is 1 to 200 characters"},
 	} {
 		if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", c.body, key); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), c.want) {
 			t.Errorf("%s: %d %s; want 400 saying %q", name, rec.Code, rec.Body, c.want)
@@ -342,8 +368,8 @@ func TestARelayKeyNeverReachesAnotherKeysOfficers(t *testing.T) {
 	if err := w.pool.QueryRow(w.sys, `SELECT subject_key FROM officer_items WHERE owner_id = $1 AND officer = $2 AND api_token_id IS NOT NULL`, w.a.uid, w.x).Scan(&sub); err != nil || sub != "from-K2" {
 		t.Fatalf("the relay item in A's X: %q (%v); want K2's", sub, err)
 	}
-	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/queue", "", k1); strings.Join(relayItems(t, rec.Body.Bytes()), ",") != "from-K1,msg-a-"+w.y {
-		t.Fatalf("K1's queue: %s; want A's Y", rec.Body)
+	if rec := w.apiJSON(http.MethodGet, "/api/token-relay/queue", "", k1); strings.Join(relayItems(t, rec.Body.Bytes()), ",") != "from-K1" {
+		t.Fatalf("K1's queue: %s; want only K1's own item in A's Y", rec.Body)
 	}
 }
 
@@ -378,5 +404,29 @@ func TestARelayKeyQueuesAtMost48ADay(t *testing.T) {
 	}
 	if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", `{"kind":"relay.judge","subject_key":"s49"}`, key); rec.Code != http.StatusCreated {
 		t.Fatalf("after the oldest left the window: %d %s; want 201", rec.Code, rec.Body)
+	}
+}
+
+// TestARelayPayloadIsBoundedAt240KiB: one relay item carries a batch of
+// judgement contexts. A payload of exactly 240 KiB (245760 bytes) is queued;
+// one byte more is 400 naming the bound, and nothing is queued.
+func TestARelayPayloadIsBoundedAt240KiB(t *testing.T) {
+	w := newRelayWorld(t)
+	key, _ := w.mintRelay(t, w.a, w.x, w.y)
+	payload := func(n int) string { // a JSON object of exactly n bytes
+		return `{"p":"` + strings.Repeat("a", n-len(`{"p":""}`)) + `"}`
+	}
+	body := func(n int, subject string) string {
+		return `{"kind":"relay.batch","subject_key":"` + subject + `","payload":` + payload(n) + `}`
+	}
+	if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", body(245760, "at"), key); rec.Code != http.StatusCreated {
+		t.Fatalf("a 245760-byte payload: %d %.300s; want 201", rec.Code, rec.Body)
+	}
+	if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", body(245761, "over"), key); rec.Code != http.StatusBadRequest ||
+		!strings.Contains(rec.Body.String(), "payload is one JSON object of at most 240 KiB (245760 bytes)") {
+		t.Fatalf("a 245761-byte payload: %d %.300s; want 400 naming the bound", rec.Code, rec.Body)
+	}
+	if _, relayed := w.itemCount(t, w.a.uid, w.y); relayed != 1 {
+		t.Fatalf("%d relayed items; want 1", relayed)
 	}
 }
