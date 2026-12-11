@@ -110,7 +110,7 @@ go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck
 vulnerability database over the network: it is CI's `govulncheck` job).
 
 🔴 **The Go toolchain is pinned by `go.mod`'s `go` directive**, which carries the
-patch (e.g. `go 1.26.11`), so an older toolchain refuses to build the module. Three
+patch (e.g. `go 1.26.12`), so an older toolchain refuses to build the module. Three
 other places must name the same Go minor: every Dockerfile's `FROM golang:<version>`,
 `flake.nix`'s `buildGo1NNModule`/`go_1_NN` (with `flake.lock` new enough to carry
 the directive's patch), and CI's `setup-go`, which follows `go.mod` through
