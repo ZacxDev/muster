@@ -71,13 +71,35 @@ func Fold(s string) string {
 
 func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
-// Tier is how well label matches query; see the package doc.
+// The several-words rule's bounds (wordsTier): a query longer than
+// MaxQueryBytes (folded, in UTF-8 bytes) or of more than MaxQueryWords words is
+// no model or picker search anyone types, and gets no words match — only the
+// whole-query tiers. Without them a long query cost one comparison per word
+// per label: measured on GET /api/openrouter/models, 20,000 words took 3.98s
+// where the whole-query tiers alone took 0.16s. The browser's copy is held to
+// the same two numbers (rankJS splices them).
+const (
+	MaxQueryWords = 8
+	MaxQueryBytes = 200
+)
+
+// Tier is how well label matches query; see the package doc. Each side is
+// folded ONCE, here.
 func Tier(label, query string) int {
 	q := []rune(Fold(query))
 	if len(q) == 0 {
 		return 0
 	}
 	l := []rune(Fold(label))
+	if t := tierFolded(l, q); t >= 0 {
+		return t
+	}
+	return wordsTier(l, q)
+}
+
+// tierFolded is tiers 0-3 of folded query q (non-empty) in folded label l, by
+// the whole query; -1 when none matches.
+func tierFolded(l, q []rune) int {
 	at := func(i int) bool { // q occurs at rune i of l
 		if i+len(q) > len(l) {
 			return false
@@ -113,22 +135,27 @@ func Tier(label, query string) int {
 	if k == len(q) {
 		return 3
 	}
-	return wordsTier(l, q)
+	return -1
 }
 
 // wordsTier is tier 3's second way in: a query of SEVERAL words (split on
 // white space) matches when EACH word matches the label on its own, at any
 // tier, in any order — "gpt 6 luna" finds "openai/gpt-6-luna", whose letters
-// hold no space for the whole query to match in order. -1 otherwise, and for
-// a one-word query (the letters-in-order test above already answered it).
+// hold no space for the whole query to match in order. -1 otherwise, for a
+// one-word query (the whole-query tiers already answered it), and for a query
+// past MaxQueryBytes or MaxQueryWords. l and q are folded already: no word
+// folds the label again.
 func wordsTier(l, q []rune) int {
-	words := strings.Fields(string(q))
-	if len(words) < 2 {
+	qs := string(q)
+	if len(qs) > MaxQueryBytes {
 		return -1
 	}
-	label := string(l)
+	words := strings.Fields(qs)
+	if len(words) < 2 || len(words) > MaxQueryWords {
+		return -1
+	}
 	for _, w := range words {
-		if Tier(label, w) < 0 {
+		if tierFolded(l, []rune(w)) < 0 {
 			return -1
 		}
 	}

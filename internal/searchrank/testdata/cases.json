@@ -204,6 +204,30 @@
    "q": "docs swe",
    "tier": 0,
    "why": "a several-word query that is the label's start is still a prefix"
+  },
+  {
+   "label": "a1-b2-c3-d4-e5-f6-g7-h8",
+   "q": "h8 g7 f6 e5 d4 c3 b2 a1",
+   "tier": 3,
+   "why": "eight words, the most the several-words rule takes (MaxQueryWords)"
+  },
+  {
+   "label": "a1-b2-c3-d4-e5-f6-g7-h8-i9",
+   "q": "i9 h8 g7 f6 e5 d4 c3 b2 a1",
+   "tier": -1,
+   "why": "nine words: past MaxQueryWords, so no several-words match"
+  },
+  {
+   "label": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "tier": 3,
+   "why": "199 bytes, inside MaxQueryBytes"
+  },
+  {
+   "label": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "tier": -1,
+   "why": "203 bytes: past MaxQueryBytes, so no several-words match"
   }
  ]
 }
