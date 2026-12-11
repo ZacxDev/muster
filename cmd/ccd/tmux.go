@@ -75,9 +75,6 @@ type tmuxTerminal struct {
 	env []string
 }
 
-// envArgs is env as tmux `-e` flags.
-func (t tmuxTerminal) envArgs() []string { return t.envArgsWith(nil) }
-
 // envArgsWith is env, then extra, as tmux `-e` flags.
 func (t tmuxTerminal) envArgsWith(extra []string) []string {
 	var out []string

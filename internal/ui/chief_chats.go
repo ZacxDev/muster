@@ -900,7 +900,7 @@ const ChiefNewSessionLabel = "New session"
 
 // chiefNewChatChip is the sessions dropdown's "+ New session": a new side chat (or the newest one,
 // reused while it is still empty and on the same model: internal/api
-// openSideChat). Its answer moves the view to that chat, with the cursor in its
+// openSideChatOn). Its answer moves the view to that chat, with the cursor in its
 // message box (the route's answer asks for it: ComposerFocusParam).
 //
 // 🔴 WHERE A MODEL MAY BE PICKED (b.NewChatModels), "+" OPENS A SMALL MENU, NOT

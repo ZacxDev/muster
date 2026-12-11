@@ -6,7 +6,7 @@ import (
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
-// The success wire is internal/podagent's (WriteResponse): the OpenAI-Responses
+// The success wire is internal/podagent's (WriteResponseUsage): the OpenAI-Responses
 // SSE muster's client parses. Its rules — response.completed
 // is the load-bearing event, and nothing streams during a turn because the
 // status is decided before the first byte — are stated there. ccd's own part is

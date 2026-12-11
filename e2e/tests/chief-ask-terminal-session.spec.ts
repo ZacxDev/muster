@@ -35,7 +35,7 @@ import { openSessions, sessionsTab } from '../lib/chief-sessions';
 // paths muster routes them to (/v1/responses for a claude-code lane, carrying
 // X-Muster-CC-Session; /v1/opencode/responses for an opencode one, carrying
 // X-Muster-OC-Session) in ccd's own wire format (internal/podagent
-// WriteResponse: the tool call is a native_tool_call item). The chief's pod is a
+// WriteResponseUsage: the tool call is a native_tool_call item). The chief's pod is a
 // fixture row; the terminal is the e2eterm build's fake.
 
 const origin = `http://localhost:${chiefAskTermPort}`;

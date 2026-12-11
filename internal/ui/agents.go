@@ -703,25 +703,23 @@ func modelFieldForDisplay(selected, note, displayOverride string) g.Node {
 	)
 }
 
-// lazyCombobox is a type-to-filter combobox whose option list lazy-loads from
-// optionsURL (hx-trigger load) into an animated skeleton — so the modal renders
-// instantly and never blocks on the GitHub API / DB. A hidden input (hiddenName)
-// carries the submitted value (full name for repos, note id for tasks). When
-// recentsKey is non-empty, recently-picked values float to the top (localStorage,
-// wired in appScript). Behaviour is delegated in appScript via data-combobox*.
-func lazyCombobox(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey string) g.Node {
-	return lazyComboboxPreselect(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, "", "")
-}
-
-// lazyComboboxPreselect is lazyCombobox with an optional pre-selected value. When
-// presetValue is non-empty the hidden input is pre-filled with presetValue and the
-// visible input shows presetLabel — these are SIBLINGS of the lazy <ul>, so they
+// lazyComboboxPreselect is a type-to-filter combobox whose option list
+// lazy-loads from optionsURL (hx-trigger load) into an animated skeleton — so
+// the modal renders instantly and never blocks on the GitHub API / DB. A hidden
+// input (hiddenName) carries the submitted value (full name for repos, note id
+// for tasks). When recentsKey is non-empty, recently-picked values float to the
+// top (localStorage, wired in appScript). Behaviour is delegated in appScript
+// via data-combobox*.
+//
+// It takes an optional pre-selected value. When presetValue is non-empty the
+// hidden input is pre-filled with presetValue and the visible input shows
+// presetLabel — these are SIBLINGS of the lazy <ul>, so they
 // survive the options swap and an unchanged submit re-posts the selection. A
 // SEEDED quick-pick option (data-combobox-seed) for the same value is also rendered
 // at the top of the list so the pick is visible immediately on open (the lazy
 // hx-get later swaps the <ul> with the real task list, which includes this task as
-// a normal option). When presetValue is empty it renders EXACTLY like the plain
-// lazyCombobox (the task-less path stays byte-for-byte unchanged).
+// a normal option). When presetValue is empty it renders the plain combobox
+// (the task-less path stays byte-for-byte unchanged).
 func lazyComboboxPreselect(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, presetValue, presetLabel string) g.Node {
 	return lazyComboboxFollowing(fieldName, label, placeholder, hiddenName, optionsURL, recentsKey, presetValue, presetLabel, "")
 }

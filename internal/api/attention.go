@@ -385,7 +385,7 @@ type attentionItem struct {
 	dictateOff bool
 	// systemAsk: an ask muster raised itself (attention.Asker.System) — a task
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
-	// nudge's is found through its decision (nudgeSessionPath).
+	// nudge's is found through its decision (nudgeSessionPathIn).
 	systemAsk bool
 	// ask is the ask this item was made from (askItem), nil for any other
 	// item: its notification asks askAnswersByTap of it (push_kinds.go).

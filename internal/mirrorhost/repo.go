@@ -13,7 +13,7 @@ import (
 // THE REPO OF A WINDOW (muster's repo chip, mirror/repos.go): the git top-level
 // directory's name for the window's Claude Code working directory, else that
 // directory's own name — and, beside it, the GitHub repository that checkout's
-// origin names (originGitHubRepo).
+// origin names (originGitHubRepoIn).
 //
 // 🔴 NO git PROCESS, AND NOT EVEN A stat PER WINDOW PER TICK. The top level is
 // found the way git itself finds it — the nearest directory, from the cwd up,
@@ -51,7 +51,7 @@ const deletedSuffix = " (deleted)"
 type repoNamer struct {
 	// stat is os.Stat; a test counts its calls.
 	stat func(string) (os.FileInfo, error)
-	// readFile is os.ReadFile (the git config read, originGitHubRepo).
+	// readFile is os.ReadFile (the git config read, originGitHubRepoIn).
 	readFile func(string) ([]byte, error)
 	// now is time.Now; a test moves it.
 	now func() time.Time
@@ -70,7 +70,7 @@ type repoEntry struct {
 }
 
 // repoFound is one cwd's answer: its repo name (repoName), the GitHub
-// <owner>/<name> its checkout's origin names (originGitHubRepo, "" for none),
+// <owner>/<name> its checkout's origin names (originGitHubRepoIn, "" for none),
 // and the MAIN working tree of its checkout's repository (mainTreeOf, "" for
 // none): the clone a worktree belongs to, which agent-clones marks live
 // (clones.go).
@@ -231,15 +231,6 @@ func repoTop(cwd string, stat func(string) (os.FileInfo, error)) (string, string
 // gitConfigMax bounds the config file read.
 const gitConfigMax = 1 << 20
 
-// originGitHubRepo is the GitHub <owner>/<name> the remote.origin.url of the
-// repository at top names (githubRepoOf, lowercased), "" for none. top is a
-// top level repoTop found: its .git is a directory, or a worktree's (or a
-// submodule's) `gitdir:` file, whose git dir may name a common dir
-// (`commondir`) — where the repository's config lives.
-func originGitHubRepo(top string, readFile func(string) ([]byte, error)) string {
-	return originGitHubRepoIn(commonGitDir(top, readFile), readFile)
-}
-
 // commonGitDir is the git dir holding the repository's config for the top
 // level top: top/.git when it is a directory, else the `gitdir:` file's git
 // dir — or, when that names a common dir (`commondir`, a worktree's), that.
@@ -281,8 +272,10 @@ func mainTreeOf(common string) string {
 	return filepath.Dir(common)
 }
 
-// originGitHubRepoIn is the GitHub <owner>/<name> of the config in git dir
-// gitDir ("" for none, or no gitDir).
+// originGitHubRepoIn is the GitHub <owner>/<name> the remote.origin.url of the
+// config in git dir gitDir names (githubRepoOf, lowercased), "" for none or no
+// gitDir. A window's gitDir is commonGitDir of its top level: where the
+// repository's config lives, for a worktree or a submodule too.
 func originGitHubRepoIn(gitDir string, readFile func(string) ([]byte, error)) string {
 	if gitDir == "" {
 		return ""
@@ -346,7 +339,7 @@ func (r *repoNamer) windowRepos(windows []WindowInfo) map[string]string {
 	return r.windowField(windows, func(f repoFound) string { return f.name })
 }
 
-// windowGitHubRepos is every window's GitHub repository (originGitHubRepo), by
+// windowGitHubRepos is every window's GitHub repository (originGitHubRepoIn), by
 // window id, from the same cache as windowRepos: what a v2 per-window host
 // sends beside the names (Msg.GitHubRepos, on the same repos message).
 func (r *repoNamer) windowGitHubRepos(windows []WindowInfo) map[string]string {

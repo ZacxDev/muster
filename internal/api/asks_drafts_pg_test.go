@@ -88,7 +88,7 @@ func panelHidden(t *testing.T, page, id string) bool {
 }
 
 // archivedShown reports whether the Drafts tab's archived list is shown on
-// page (draftsPanel's "Show archived": its section not hidden, its toggle
+// page (draftsPanelWith's "Show archived": its section not hidden, its toggle
 // expanded — both, or the test fails).
 func archivedShown(t *testing.T, page string) bool {
 	t.Helper()

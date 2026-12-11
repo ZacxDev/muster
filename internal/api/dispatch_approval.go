@@ -239,16 +239,11 @@ func (r approvalRequest) repoChangeable() bool {
 // task is on the owner's board whole, and the card binds all of it.
 const handoffCardBodyRunes = 1500
 
-// approvalQuestion is the card's text: the request in full, the brief last
-// and whole. ok false when it does not fit attention.MaxQuestionRunes (the
-// refusal then says by how much): a brief is never cut on the card, because
-// the brief is what the agent is told.
-func approvalQuestion(r approvalRequest, repoBlank bool) (string, string) {
-	return approvalQuestionFor(r, repoBlank, false)
-}
-
-// approvalQuestionFor is approvalQuestion, the clone a choice below when
-// cloneBlank (the clone card).
+// approvalQuestionFor is the card's text: the request in full, the brief last
+// and whole, and the clone a choice below when cloneBlank (the clone card).
+// ok false when it does not fit attention.MaxQuestionRunes (the refusal then
+// says by how much): a brief is never cut on the card, because the brief is
+// what the agent is told.
 func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string, string) {
 	one := func(v string) string { return fence.Sanitize(strings.TrimSpace(v)) }
 	var b strings.Builder

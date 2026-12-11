@@ -134,10 +134,6 @@ func musterGET(ctx context.Context, base, token, path string, out any) error {
 	return podagent.MusterGET(ctx, base, token, path, out)
 }
 
-func musterPOST(ctx context.Context, base, token, path string, body any) error {
-	return podagent.MusterPOST(ctx, base, token, path, body)
-}
-
 // --- keeping git's routing in step with the grants ------------------------------
 //
 // 🔴 THE ROUTING FOLLOWS THE GRANT WITHOUT THE AGENT DOING ANYTHING. `ccd serve`

@@ -195,9 +195,9 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 	return ""
 }
 
-// nudgeSessionPath is the page of the session a chief nudge's ask (askID) is
-// about, "" when askID is no nudge's ask of owner's or the session cannot be
-// named now.
+// nudgeSessionPathIn is the page of the session a chief nudge's ask (askID) is
+// about, over hosts (attentionSessionPathIn), "" when askID is no nudge's ask
+// of owner's or the session cannot be named now.
 //
 // A nudge's ask is raised as muster's OWN (attention.Asker{System: true},
 // chief_nudge.go actAsk), so the ask names no session; the session is on the
@@ -213,11 +213,6 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 // 🔴 OWNER-SCOPED TWICE, as askingAgentHref is: ByAsk reads under row-level
 // security, and the explicit check holds with it rolled back — another
 // owner's decision that names this ask id never becomes a link.
-func (s *Server) nudgeSessionPath(ctx context.Context, owner, askID int64) string {
-	return s.nudgeSessionPathIn(ctx, owner, askID, s.liveHosts(ctx))
-}
-
-// nudgeSessionPathIn is nudgeSessionPath over hosts (attentionSessionPathIn).
 func (s *Server) nudgeSessionPathIn(ctx context.Context, owner, askID int64, hosts func() []mirror.HostView) string {
 	if s.ext.ChiefNudges == nil {
 		return ""
@@ -273,6 +268,6 @@ func (s *Server) askingAgentHref(ctx context.Context, owner, id, session int64) 
 	// The BARE page for an agent's own ask, on purpose (#237): the tap is
 	// resolved when tapped, and the bare URL resolves the agent's latest session
 	// at that moment too. A chief nudge's ask names the conversation it is about
-	// (nudgeSessionPath), which need not be the latest.
+	// (nudgeSessionPathIn), which need not be the latest.
 	return ui.AgentSessionHref(a.Name, session)
 }

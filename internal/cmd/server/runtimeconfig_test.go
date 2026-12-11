@@ -228,7 +228,7 @@ func TestTheBundleReachesTheSpecThroughThisBinarysOwnMapping(t *testing.T) {
 			bearer = s.Value
 		}
 	}
-	// Pinned against the SCHEME's own function, which is also what buildGateway
+	// Pinned against the SCHEME's own function, which is also what buildGatewayWith
 	// hands the gateway — so a mapping that reached for a different derivation
 	// moves this assertion rather than being invisible.
 	want := agentgateway.HooksSHA256().Bearer(a.HooksToken)

@@ -302,7 +302,7 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
 
   // Default first: the specs above leave an EMPTY sonnet chat behind, and "+"
   // reuses the newest side chat while it is empty and on the same model
-  // (internal/api openSideChat). A Default chat is on another model than any
+  // (internal/api openSideChatOn). A Default chat is on another model than any
   // of theirs, so it is new, untagged, and makes the Sonnet pick below a new
   // chat too.
   let before = await chipIds();

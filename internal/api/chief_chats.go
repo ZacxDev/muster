@@ -129,20 +129,16 @@ func (s *Server) sideChatModel(ctx context.Context, a agents.Agent, runtime, mod
 	return s.runtimeSessionModel(ctx, a, agents.SessionRuntimeClaudeCode, model)
 }
 
-// openSideChat opens a new side chat of chief a on model (sideChatModel; ""
-// the chief's own): its own session key, and on a claude-code chief its own
-// lane, started with --model when model is set.
+// openSideChatOn opens a new side chat of chief a on runtime
+// (sideChatRuntime's, or opencode for the "+" menu's OpenRouter pick:
+// sideChatModel checked it) and model (sideChatModel; "" the chief's own): its
+// own session key, and on a claude-code chief its own lane, started with
+// --model when model is set.
 //
 // ⚠ THE NEWEST SIDE CHAT IS REUSED WHILE IT IS EMPTY, as POST
 // /agents/{id}/sessions reuses an empty latest one: a double tap opens one chat.
 // Only on the same runtime AND model: both are fixed for a chat's life, so an
 // empty chat on another model is not what was picked.
-func (s *Server) openSideChat(ctx context.Context, a agents.Agent, model string) (agents.ChatSession, error) {
-	return s.openSideChatOn(ctx, a, sideChatRuntime(a), model)
-}
-
-// openSideChatOn is openSideChat on runtime: sideChatRuntime's, or opencode
-// for the "+" menu's OpenRouter pick (sideChatModel checked it).
 func (s *Server) openSideChatOn(ctx context.Context, a agents.Agent, runtime, model string) (agents.ChatSession, error) {
 	if cs, ok := s.chiefChatStore(); ok {
 		if list, err := cs.ListChats(ctx, a.ID); err == nil {

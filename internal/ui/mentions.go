@@ -23,7 +23,7 @@ import (
 //
 // What counts as a mention (mdMention applies it, on already-escaped inline
 // text, AFTER code spans, markdown links and bare URLs are vaulted, so none of
-// those is ever looked inside; fenced code never reaches mdInline at all):
+// those is ever looked inside; fenced code never reaches mdInlineOpts at all):
 //
 //   - A TOKEN is a maximal run of [A-Za-z0-9_.:/@#-]. It must start at a
 //     boundary — the start of the text, white space, one of mentionLeft (an

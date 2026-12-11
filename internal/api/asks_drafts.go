@@ -547,21 +547,16 @@ func draftIDs(cards []plugins.DraftCard) string {
 	return strings.Join(ids, ",")
 }
 
-// draftsPanel is the Drafts tab's panel: ONE list — the drafts awaiting a
+// draftsPanelWith is the Drafts tab's panel: ONE list — the drafts awaiting a
 // decision — and under it a "Show archived" toggle over the decided ones
 // (round 0 of #768: no second tab strip inside the swipe area). sub
 // asksTabArchived (?tab=archived, where a decision lands: draftDecidedLink)
 // draws it with the archived list shown; the page's script keeps ?tab= in
 // step with the toggle and opens it for a #draft-<id> inside it.
 //
-// p is the place the cards are drawn in (the Asks page's, its microphone
-// set: Server.withDictation).
-func draftsPanel(pending, archived []plugins.DraftCard, sub string, p cardPlace) g.Node {
-	return draftsPanelWith("", pending, archived, sub, p)
-}
-
-// draftsPanelWith is draftsPanel with content (the content-set cards) above
-// the pending list: its own list, which the live refresh leaves alone.
+// content ("" for none) is the content-set cards, above the pending list: its
+// own list, which the live refresh leaves alone. p is the place the cards are
+// drawn in (the Asks page's, its microphone set: Server.withDictation).
 func draftsPanelWith(content string, pending, archived []plugins.DraftCard, sub string, p cardPlace) g.Node {
 	// No intro prose (the design pass): each pending card's reply box says
 	// what approving sends, and an approved card's Withdraw is its own offer.
@@ -804,7 +799,7 @@ const asksPageScript = `<script>
     if (e.target && e.target.closest && e.target.closest('[role="tab"]')) setTimeout(syncURL, 0);
   });
   root.addEventListener('keydown', function () { setTimeout(syncURL, 0); });
-  // The Drafts tab's "Show archived" (draftsPanel): shows or hides the
+  // The Drafts tab's "Show archived" (draftsPanelWith): shows or hides the
   // decided drafts, and the address says which (?tab=archived / drafts).
   function showArchived(on) {
     var sec = document.getElementById('asks-drafts-archived-section'), b = document.getElementById('asks-drafts-archived-toggle');

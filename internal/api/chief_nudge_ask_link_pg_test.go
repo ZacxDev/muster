@@ -13,7 +13,7 @@ import (
 )
 
 // A CHIEF NUDGE'S NOTICE LINKS THE SESSION IT IS ABOUT, on a real Postgres
-// under row-level security (nudgeSessionPath): the notice is muster's own
+// under row-level security (nudgeSessionPathIn): the notice is muster's own
 // (Asker.System), and its session is found through the decision that raised
 // it. Both pages draw it — the notice's page "View in session" and the Asks
 // list's card — and neither has an answer box (so no mic), even with

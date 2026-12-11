@@ -226,7 +226,7 @@ func buildAgentPlaneWith(cfg config, store agents.Store, pool *ccpool.Pool, plan
 	// 🔴 OFF THE OBJECT, NOT OFF THE CONFIG, FOR THE SAME REASON THE BANNER READS
 	// gw.Runtime() RATHER THAN cfg.agentGateway(): `gw != nil` is what the api
 	// wrappers and api.Extensions.Gateway will branch on, so it is the only claim
-	// that cannot disagree with the deployment's actual behaviour. A buildGateway
+	// that cannot disagree with the deployment's actual behaviour. A buildGatewayWith
 	// that mapped a named runtime to nil would otherwise leave the adapter believing
 	// a kickoff was deliverable and restore the silent-strand behaviour exactly.
 	//
@@ -389,7 +389,7 @@ func buildStatusPromoter(cfg config, store agents.Store, prov *agentprovision.Ad
 	})
 }
 
-// buildGateway builds the agent chat gateway named by cfg over an
+// buildGatewayWith builds the agent chat gateway named by cfg over an
 // already-constructed driver, or (nil, nil) when the configuration names none.
 //
 // 🔴 THE RUNTIME IS NAMED BY CONFIGURATION AND HAS NO DEFAULT, WHICH IS THE WHOLE
@@ -399,14 +399,10 @@ func buildStatusPromoter(cfg config, store agents.Store, prov *agentprovision.Ad
 // kubernetes driver can run any image, and the noop driver can record a spec for
 // one. A deployment that names a driver is saying where instances live; naming a
 // runtime is saying what protocol the thing inside speaks.
-func buildGateway(cfg config, driver provision.Provisioner) (*agentgateway.Gateway, error) {
-	return buildGatewayWith(cfg, driver, nil, nil)
-}
-
-// buildGatewayWith is buildGateway with the claude-code account pool as the
-// gateway's failure marker. A nil pool leaves Accounts nil — NOT a typed nil
-// inside the interface, which would make the gateway's nil check pass and call
-// a method on a nil *Pool.
+//
+// pool is the claude-code account pool, the gateway's failure marker. A nil
+// pool leaves Accounts nil — NOT a typed nil inside the interface, which would
+// make the gateway's nil check pass and call a method on a nil *Pool.
 //
 // store is the agents store, wired as the gateway's Kickoff so a completed turn
 // clears a stale "kickoff failed" record (agentgateway.Gateway.noteSuccess), and
@@ -440,7 +436,7 @@ func buildGatewayWith(cfg config, driver provision.Provisioner, pool *ccpool.Poo
 //
 // 🔴 IT IS ONE FUNCTION BECAUSE THERE ARE NOW TWO CONSUMERS AND THEY MUST NOT
 // DISAGREE — the same argument oneOf and agents.ResolveNamespacePrefix already
-// won in this repository. buildGateway needs the scheme to talk to an instance;
+// won in this repository. buildGatewayWith needs the scheme to talk to an instance;
 // agentSpecConfig needs the SAME scheme's Bearer to tell the instance what
 // credential to accept. Two switches holding the same mapping is how one of them
 // comes to hold a different case, and the observable of that drift is the
