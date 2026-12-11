@@ -77,11 +77,12 @@ func TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers(t *testing.T) {
 	}
 }
 
-// TestTheRelayKindCheckIsAddedNotValidThenValidated: 0231 adds
-// officer_items_relay_kind NOT VALID (no scan under ACCESS EXCLUSIVE) and
-// then VALIDATEs it (the scan under SHARE UPDATE EXCLUSIVE), so the
-// migration never holds the queue table's strongest lock for a scan — and
-// the constraint still ends up validated and enforced.
+// TestTheRelayKindCheckIsAddedNotValidThenValidated is an INVARIANT GUARD,
+// not a lock-time test: it pins that 0231 adds officer_items_relay_kind
+// NOT VALID and then VALIDATEs it, and that the constraint ends up
+// validated. Inside the runner's one transaction the ADD COLUMN before it
+// already holds ACCESS EXCLUSIVE until commit, so the split does not shorten
+// the lock (the migration's header says so); nothing here measures a lock.
 func TestTheRelayKindCheckIsAddedNotValidThenValidated(t *testing.T) {
 	raw, err := os.ReadFile("migrations/0231_api_token_scope_officer_relay.sql")
 	if err != nil {

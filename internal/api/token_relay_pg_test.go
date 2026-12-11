@@ -430,3 +430,64 @@ func TestARelayPayloadIsBoundedAt240KiB(t *testing.T) {
 		t.Fatalf("%d relayed items; want 1", relayed)
 	}
 }
+
+// TestARelayKeyNeverDedupesOntoAnotherKeysItem: a repeat dedupes only onto
+// the key's OWN live item. K2 posting K1's live subject, or the owner's, is
+// 409 with nothing queued and no id; K1's own repeat is 200 created:false
+// with its id.
+func TestARelayKeyNeverDedupesOntoAnotherKeysItem(t *testing.T) {
+	w := newRelayWorld(t)
+	k1, _ := w.mintRelay(t, w.a, w.x, w.y)
+	k2, _ := w.mintRelay(t, w.a, w.x, w.y)
+	full := w.apiTokens[w.a.uid]
+	body := `{"kind":"relay.judge","subject_key":"wa:shared"}`
+	rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", body, k1)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("K1 queues: %d %s", rec.Code, rec.Body)
+	}
+	id := tokenAskID(t, rec.Body.Bytes())
+	if rec := w.apiJSON(http.MethodPost, "/api/officers/defs/"+w.y+"/items", `{"kind":"relay.judge","subject_key":"wa:owners"}`, full); rec.Code != http.StatusCreated {
+		t.Fatalf("the owner queues: %d %s", rec.Code, rec.Body)
+	}
+	for name, b := range map[string]string{"K1's live subject": body, "the owner's live subject": `{"kind":"relay.judge","subject_key":"wa:owners"}`} {
+		rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", b, k2)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "exists that this key did not queue") || strings.Contains(rec.Body.String(), `"id"`) {
+			t.Errorf("K2 posts %s: %d %s; want 409 naming no id", name, rec.Code, rec.Body)
+		}
+	}
+	if rec := w.apiJSON(http.MethodPost, "/api/token-relay/queue", body, k1); rec.Code != http.StatusOK || tokenAskID(t, rec.Body.Bytes()) != id ||
+		!strings.Contains(rec.Body.String(), `"created":false`) {
+		t.Fatalf("K1's own repeat: %d %s; want 200, created:false, id %d", rec.Code, rec.Body, id)
+	}
+	if all, relayed := w.itemCount(t, w.a.uid, w.y); all != 3 || relayed != 1 {
+		t.Fatalf("Y: %d items, %d relayed; want 3 (its own, K1's, the owner's) and 1", all, relayed)
+	}
+}
+
+// TestARelayKeysReadsAreClampedAt100: the items and queue reads answer at
+// most 100 items whatever limit asks (a larger limit is clamped, not
+// refused); a smaller limit is honoured.
+func TestARelayKeysReadsAreClampedAt100(t *testing.T) {
+	w := newRelayWorld(t)
+	key, keyID := w.mintRelay(t, w.a, w.x, w.y)
+	if _, err := w.pool.Exec(w.sys, `INSERT INTO officer_items (owner_id, officer, kind, subject_key)
+		SELECT $1, $2, 'plugin.message', 'bulk-' || g FROM generate_series(1, 120) g`, w.a.uid, w.x); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.pool.Exec(w.sys, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, api_token_id)
+		SELECT $1, $2, 'relay.judge', 'bulk-' || g, $3 FROM generate_series(1, 120) g`, w.a.uid, w.y, keyID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		path string
+		want int
+	}{
+		{"/api/token-relay/items?limit=500", 100}, {"/api/token-relay/items", 100}, {"/api/token-relay/items?limit=5", 5},
+		{"/api/token-relay/queue?limit=200", 100}, {"/api/token-relay/queue", 100}, {"/api/token-relay/queue?limit=7", 7},
+	} {
+		rec := w.apiJSON(http.MethodGet, c.path, "", key)
+		if got := len(relayItems(t, rec.Body.Bytes())); rec.Code != http.StatusOK || got != c.want {
+			t.Errorf("%s: %d, %d items; want 200 and %d", c.path, rec.Code, got, c.want)
+		}
+	}
+}

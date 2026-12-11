@@ -329,6 +329,13 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 // …/defs/{officer}/contacts, and an officer-relay key's GET
 // /api/token-relay/contacts (token_relay.go) — ONE reader, so the key's JSON
 // and filters are the admin route's.
+//
+// ⚠ PAGING BY engaged_before HAS TWO GAPS. (1) Contacts are listed newest
+// last_engaged first; people whose last_engaged EQUALS a page's last one and
+// did not fit on that page are skipped by the next page's engaged_before
+// (exclusive). (2) A contact that never engaged (last_engaged NULL, listed
+// last) matches no engaged_before at all, so past the first page it is
+// reachable only by another filter (venue, handle_prefix, label, flag).
 func (s *Server) writeOfficerContacts(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
 	q := r.URL.Query()
 	f := builtin.ContactFilter{Venue: q.Get("venue"), Label: q.Get("label"), Flag: q.Get("flag"), HandlePrefix: q.Get("handle_prefix")}

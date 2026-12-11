@@ -242,13 +242,20 @@ func (s *Store) enqueueTx(ctx context.Context, tx pgx.Tx, owner int64, n NewItem
 // rolling window (EnqueueRelay).
 var ErrRelayCap = errors.New("builtin: this key has queued its cap of items")
 
+// ErrRelayNotKeys: the live item of that kind and subject was not queued by
+// this relay key (another key's, the owner's, a plugin's) — EnqueueRelay
+// neither creates one nor names it.
+var ErrRelayNotKeys = errors.New("builtin: a live item of this kind and subject exists that this key did not queue")
+
 // EnqueueRelay is officer-relay key relayKey's enqueue of n for owner: the
 // item records the key (officer_items.api_token_id, whose CHECK keeps its
 // kind under relay.), and the key may have created at most max items whose
 // created_at is within window before now — past that, ErrRelayCap and
-// nothing is written. A live item of the same kind and subject is returned,
-// not created (the contract's dedupe), and counts nothing. An officer owner
-// does not define is ErrNotFound.
+// nothing is written. A live item of the same kind and subject that THIS key
+// queued is returned, not created (the contract's dedupe), and counts
+// nothing; one it did not queue is ErrRelayNotKeys (the key never learns
+// its id, and cannot wait on an item its queue read never shows). An
+// officer owner does not define is ErrNotFound.
 //
 // 🔴 THE COUNT AND THE INSERT ARE ONE CRITICAL SECTION: a transaction-scoped
 // advisory lock on the key serialises its enqueues, so racing calls cannot
@@ -276,6 +283,16 @@ func (s *Store) EnqueueRelay(ctx context.Context, owner, relayKey int64, n NewIt
 	id, created, err := s.enqueueTx(ctx, tx, owner, n, now, relayKey)
 	if err != nil {
 		return 0, false, err
+	}
+	if !created {
+		var mine bool
+		if err := tx.QueryRow(ctx, `SELECT api_token_id IS NOT DISTINCT FROM $2 FROM officer_items WHERE id = $1 AND owner_id = $3`,
+			id, relayKey, owner).Scan(&mine); err != nil {
+			return 0, false, err
+		}
+		if !mine {
+			return 0, false, ErrRelayNotKeys
+		}
 	}
 	return id, created, tx.Commit(ctx)
 }

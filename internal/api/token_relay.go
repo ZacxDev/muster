@@ -28,8 +28,9 @@ import (
 // needs exactly that from muster. Before this it had to hold the owner's
 // full-access key.
 //
-//	GET  /api/token-relay/items?status=&limit=           the READ officer's items (GET …/defs/{officer}/items' JSON)
-//	GET  /api/token-relay/contacts?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=
+//	GET  /api/token-relay/items?status=&limit=           the READ officer's items (GET …/defs/{officer}/items' JSON;
+//	                                                     limit clamped to relayListMax)
+//	GET  /api/token-relay/contacts?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=
 //	                                                     the READ officer's contacts (GET …/defs/{officer}/contacts' JSON
 //	                                                     and filters): an item's payload names a contact_id, this maps it
 //	                                                     to the venue and handle the next route reads
@@ -94,6 +95,10 @@ const (
 	// relayQueueCap items created by one key in any relayQueueWindow.
 	relayQueueCap    = 48
 	relayQueueWindow = 24 * time.Hour
+	// relayListMax bounds the items and queue reads (a larger limit, or
+	// none, is clamped to it): one item's payload may be 240 KiB, so a read
+	// is at most about 100 × 240 KiB ≈ 24 MiB of payloads.
+	relayListMax = 100
 )
 
 // The queue's refusals.
@@ -102,7 +107,9 @@ const (
 	TokenRelaySubjectRefusal      = "subject_key is 1 to 200 characters of plain text"
 	TokenRelayReservedKindRefusal = "kind must not end in " + officers.PRFixKindSuffix + ": that suffix marks a pull-request fix item, which a relay key never queues"
 	TokenRelayPayloadRefusal      = "payload is one JSON object of at most 240 KiB (245760 bytes)"
-	TokenRelayCapRefusal          = "this key has queued 48 items in the last 24 hours, its cap: nothing was queued. " +
+	TokenRelayNotKeysRefusal      = "a live item of this kind and subject_key exists that this key did not queue: nothing was queued. " +
+		"Use another subject_key (a key reads back and dedupes only its own items)"
+	TokenRelayCapRefusal = "this key has queued 48 items in the last 24 hours, its cap: nothing was queued. " +
 		"The cap bounds what one job can make an officer spend; it frees as its oldest item leaves the 24 hours"
 )
 
@@ -142,7 +149,7 @@ func (s *Server) handleTokenRelayItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.writeOfficerItems(w, r, owner, tok.RelayReadOfficer, 0)
+	s.writeOfficerItems(w, r, owner, tok.RelayReadOfficer, 0, relayListMax)
 }
 
 func (s *Server) handleTokenRelayQueue(w http.ResponseWriter, r *http.Request) {
@@ -152,7 +159,7 @@ func (s *Server) handleTokenRelayQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	// 🔴 ONLY THE ITEMS THIS KEY QUEUED: the queue officer's other items
 	// (a plugin's messages, the owner's own) are not the key's to read.
-	s.writeOfficerItems(w, r, owner, tok.RelayQueueOfficer, tok.ID)
+	s.writeOfficerItems(w, r, owner, tok.RelayQueueOfficer, tok.ID, relayListMax)
 }
 
 func (s *Server) handleTokenRelayContacts(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +255,9 @@ func (s *Server) handleTokenRelayEnqueue(w http.ResponseWriter, r *http.Request)
 	switch {
 	case errors.Is(err, builtin.ErrRelayCap):
 		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": TokenRelayCapRefusal})
+		return
+	case errors.Is(err, builtin.ErrRelayNotKeys):
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": TokenRelayNotKeysRefusal})
 		return
 	case err != nil:
 		s.adminStoreErr(w, "officer", err)

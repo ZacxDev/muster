@@ -68,13 +68,15 @@ ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_relay_officers
 ALTER TABLE public.officer_items ADD COLUMN IF NOT EXISTS api_token_id BIGINT
     REFERENCES public.api_tokens (id) ON DELETE SET NULL;
 ALTER TABLE public.officer_items DROP CONSTRAINT IF EXISTS officer_items_relay_kind;
--- NOT VALID, then VALIDATE: the ADD takes its ACCESS EXCLUSIVE lock only for
--- the catalog change (no scan; new rows are checked from here on), and the
--- VALIDATE scans the existing rows under SHARE UPDATE EXCLUSIVE, which lets
--- reads and writes go on. Every existing row has api_token_id NULL (the
--- column is new), so the scan cannot fail. officer_items holds each
--- officer's queue — finished items are kept — so it is expected in the tens
--- of thousands of rows on a busy deployment, not millions.
+-- NOT VALID, then VALIDATE. ⚠ This does NOT shorten the lock here: the
+-- runner applies each migration in ONE transaction, and the ADD COLUMN above
+-- already holds ACCESS EXCLUSIVE on officer_items until it commits. What
+-- keeps the migration short is that the scan is cheap: api_token_id is NULL
+-- in every existing row (the column is new and has no default), so every
+-- row passes at once. officer_items holds each officer's queue (finished
+-- items are kept), expected in the tens of thousands of rows on a busy
+-- deployment, not millions. The two steps are kept as the shape a later,
+-- non-transactional split would need.
 ALTER TABLE public.officer_items ADD CONSTRAINT officer_items_relay_kind
     CHECK (api_token_id IS NULL OR kind LIKE 'relay.%') NOT VALID;
 ALTER TABLE public.officer_items VALIDATE CONSTRAINT officer_items_relay_kind;
