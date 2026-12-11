@@ -251,14 +251,17 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 	got := goCallers(t, []string{".", "../api"}, "ChatMessageHTML", "ChatStreamHTML", "ChatStreamEndHTML", "chatMessageBody")
 	want := []string{ // sorted
 		"ChatMessageHTML <- api.wsSentEcho",
+		// The preview chat's frame (preview_chat.go): the same client, so the
+		// same three renders, by the same renderer (its stored bubbles are
+		// chatBubble's).
+		"ChatMessageHTML <- ui.PreviewChatEchoHTML",
 		"ChatStreamEndHTML <- api.wsChatStream.endBubbleLocked",
+		"ChatStreamEndHTML <- ui.PreviewChatEndHTML",
 		"ChatStreamHTML <- api.wsChatStream.sendHTMLLocked",
-		// The preview chat's frame (preview_chat.go): the same renderer.
 		"ChatStreamHTML <- ui.PreviewChatStreamHTML",
 		"chatMessageBody <- ui.ChatMessageHTML",
 		"chatMessageBody <- ui.ChatStreamEndHTML",
 		"chatMessageBody <- ui.ChatStreamHTML",
-		"chatMessageBody <- ui.PreviewChatBubbleHTML",
 		"chatMessageBody <- ui.chatBubbleUnfolded",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

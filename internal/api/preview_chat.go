@@ -52,10 +52,11 @@ const (
 	previewChatTokensPath = pluginAPIPrefix + "/preview-chat/tokens"
 	previewChatClosePath  = pluginAPIPrefix + "/preview-chat/close"
 	PreviewChatFramePath  = "/embed/preview-chat"
-	previewChatOpenPath   = PreviewChatFramePath + "/api/open"
-	previewChatTurnPath   = PreviewChatFramePath + "/api/turn"
-	previewChatModelPath  = PreviewChatFramePath + "/api/model"
-	previewChatImagePath  = PreviewChatFramePath + "/api/read-image"
+	// The preview door: the frame's script names these (ui.PreviewChat*Path).
+	previewChatOpenPath  = ui.PreviewChatOpenPath
+	previewChatTurnPath  = ui.PreviewChatTurnPath
+	previewChatModelPath = ui.PreviewChatModelPath
+	previewChatImagePath = ui.PreviewChatImagePath
 )
 
 // PreviewChatStore is what the doors need of previewchat.PGStore.
@@ -620,27 +621,29 @@ func (s *Server) handlePreviewChatTurn(w http.ResponseWriter, r *http.Request) {
 	defer func() { send("spend", map[string]any{"html": s.previewChatSpendHTML(r.Context(), t.Preview)}) }()
 	var last time.Time
 	rt.engine.Turn(r.Context(), c, model, in.TurnIn, func(e previewchat.Event) {
+		// What muster's chat client draws (the frame's transport hands each on
+		// as the agent socket's message): a sent message's echo and the reply's
+		// body, rendered here by the agent chat's renderer; the tool calls as
+		// data, which the client draws as it draws any tool's.
 		switch e.Kind {
 		case "user":
-			send("user", map[string]any{"html": ui.PreviewChatBubbleHTML("user", e.Text)})
+			send("user", map[string]any{"html": ui.PreviewChatEchoHTML(e.Text)})
 		case "delta":
 			// At most every 100 ms, as the agent chat's stream (chat_stream.go).
 			if n := time.Now(); n.Sub(last) >= 100*time.Millisecond {
 				last = n
-				send("delta", map[string]any{"bubble": ui.PreviewChatBubbleHTML("assistant", ""), "html": ui.PreviewChatStreamHTML(e.Text)})
+				send("delta", map[string]any{"html": ui.PreviewChatStreamHTML(e.Text)})
 			}
 		case "message":
 			b := ""
 			if strings.TrimSpace(e.Text) != "" {
-				b = ui.PreviewChatBubbleHTML("assistant", e.Text)
+				b = ui.PreviewChatEndHTML(e.Text)
 			}
-			send("message", map[string]any{"bubble": b})
+			send("message", map[string]any{"html": b})
 		case "tool_calls":
 			calls := make([]map[string]any, 0, len(e.Calls))
 			for _, c := range e.Calls {
-				in, _ := json.Marshal(c.Input)
-				calls = append(calls, map[string]any{"id": c.ID, "name": c.Name, "input": c.Input,
-					"html": ui.PreviewChatToolHTML(ui.PreviewChatLine{ToolID: c.ID, ToolName: c.Name, ToolInput: string(in)})})
+				calls = append(calls, map[string]any{"id": c.ID, "name": c.Name, "input": c.Input})
 			}
 			send("tool_calls", map[string]any{"calls": calls})
 		case "error":

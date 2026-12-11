@@ -1253,6 +1253,17 @@ only messages from the origin it was served for and from its parent, and sends
 only to it. muster also refuses a token whose bound origin is not the frame's
 (`403 wrong_origin`), so preview Y's token does nothing in preview X's frame.
 
+The frame's chat is muster's own chat client (the agent chat's script, in a
+preview mode) with its socket replaced by a transport to the four token routes
+(`/embed/preview-chat/api/open`, `turn`, `model`, `read-image`) and a tool hook
+that hands the model's calls to the page. The frame is muster's origin, so a
+request it made to any other muster route would carry the session cookie of a
+viewer signed in to muster: the preview mode therefore leaves out every request
+the agent page makes beside its socket (cards, read marks, presence, the form
+post), and a test holds the frame page to exactly one network call, the
+transport's, with `credentials: 'omit'`. The routes read the token and nothing
+else; a session cookie opens none of them.
+
 ### Documents stay in the page; tools run there
 
 Each turn carries the page's instructions (8 KiB at most), its document
