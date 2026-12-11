@@ -57,7 +57,11 @@ func TestNoWriterPutsTheKickoffInTheAsk(t *testing.T) {
 	// dispatch's own arguments: no succession, so no kickoff.
 	assertCallers(t, ".", "raiseProposalCard", []string{"chief_proposal.go:fileProposal", "routing_rules.go:toolRoutingRulePropose"})
 	assertCallers(t, ".", "raiseHeldCard", []string{"host_dispatch.go:fileHeldDispatch"})
-	assertCallers(t, ".", "raiseCard", []string{"owner_ask.go:raiseHeldCard", "owner_ask.go:raiseOwnerCard", "owner_ask.go:raiseProposalCard"})
+	// ask_owner raises its card with what it proposes (ask_answer_authority.go):
+	// its question is proposalLine over the stored proposal, then the chief's
+	// own question — no succession, so no kickoff.
+	assertCallers(t, ".", "raiseCard", []string{"owner_ask.go:raiseHeldCard", "owner_ask.go:raiseOwnerCard", "owner_ask.go:raiseProposalCard",
+		"owner_ask.go:toolAskOwner"})
 
 	pkg := typedAPI(t)
 	tainted := pkg.kickoffTaint()

@@ -345,6 +345,14 @@ type Ask struct {
 	// (headline.go).
 	Headline        string `json:"headline,omitempty"`
 	HeadlineSummary string `json:"-"`
+	// Proposes is the route an owner card proposes and the option approving
+	// it (New.Proposes, migration 0230; proposes.go), nil for none.
+	Proposes *Proposal `json:"-"`
+	// ProposalOutcome is what muster's one use of an approved proposal did
+	// (ClaimProposal, SettleProposal; migration 0230): "" when unused,
+	// ProposalRouting while routing, then "routed:<route id>" or
+	// "refused:<why>".
+	ProposalOutcome string `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -467,6 +475,11 @@ type New struct {
 	// the key's read-back and cancel (GetByToken, CancelByToken) to its own
 	// asks. Clean requires muster's own asker and a question.
 	APITokenID int64
+	// Proposes is the one route an agent's owner card proposes — a session
+	// and the exact text — and the option that approves it (migration 0230;
+	// proposes.go), nil for none. Set ONLY by internal/api's ask_owner, from
+	// the asker's structured arguments; Clean checks the card can carry it.
+	Proposes *Proposal
 }
 
 // WithAudit is New.With: the audit row's action and object, and its detail
@@ -542,6 +555,9 @@ func Clean(n New) (New, error) {
 	}
 	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
 		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if n.Proposes, err = cleanProposal(n); err != nil {
+		return n, err
 	}
 	if n.APITokenID > 0 && (!n.Asker.System || n.Notice || n.StepUp != nil || n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.OwnerCard) {
 		return n, fmt.Errorf("%w: a key's ask is muster's own question to its owner, and nothing else", ErrInvalid)
@@ -820,11 +836,11 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, '')`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp, refs []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
@@ -832,7 +848,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -878,6 +894,11 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(refs) > 0 {
 		if err := json.Unmarshal(refs, &a.Refs); err != nil {
 			return Ask{}, fmt.Errorf("attention: references of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(proposes) > 0 {
+		if err := json.Unmarshal(proposes, &a.Proposes); err != nil {
+			return Ask{}, fmt.Errorf("attention: proposal of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -1034,11 +1055,19 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	if n.APITokenID > 0 {
 		apiToken = n.APITokenID
 	}
+	var proposes any
+	if n.Proposes != nil {
+		raw, err := json.Marshal(n.Proposes)
+		if err != nil {
+			return Ask{}, err
+		}
+		proposes = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes))
 	if err != nil {
 		return Ask{}, err
 	}

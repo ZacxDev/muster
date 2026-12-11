@@ -513,9 +513,17 @@ var agentReadCallers = map[string]string{
 		"never finds a team's start), and a.OwnerID == n.OwnerID",
 	"Get Server.autostartStopForAnswer": "own: AutostartByAsk reads the auto-start ledger for p.UserID (a person's " +
 		"plugins only), and ag.OwnerID == a.Owner on the ask's own task",
-	"Get Server.awaitChiefRunning":            "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
-	"Get Server.quiesceChief":                 "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
-	"Get Server.deliverAnswer":                "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
+	"Get Server.awaitChiefRunning": "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
+	"Get Server.quiesceChief":      "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
+	"Get Server.deliverAnswer":     "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
+	// The route a proposing card asked for (ask_answer_authority.go): read as
+	// the CARD'S owner (attentionPrincipal: a team card's is the team itself,
+	// no member's memberships), kept only when chief.OwnerID == a.Owner, and
+	// reached only after the approving answer passed proposalAnswerer (the
+	// owner, or an operator or manager of the team now) and, for a member, a
+	// fresh sign-in on that same request — a member's typed line's rule. It
+	// routes as that chief, for that owner; it starts and stops nothing.
+	"Get Server.makeProposedRoute":            "machine: attentionPrincipal (the card's owner); chief.OwnerID == a.Owner, after the owner's (or a fresh team operator's or manager's) approval",
 	"Get Server.agentTail":                    "visible: a conversation's last messages (read)",
 	"Get Server.askLogAttentionOpened":        "visible: the asking agent's repo for the ask log (read)",
 	"Get Server.dispatchCardFor":              "visible: a dispatched agent's card (read)",
