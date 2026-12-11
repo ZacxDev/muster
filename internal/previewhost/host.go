@@ -243,6 +243,11 @@ func (h *Host) poll(ctx context.Context) {
 // reload re-reads previews.json. A change is applied at once: a bad file turns
 // previews off (every open preview closes), and a port that left the list
 // loses its previews and its live connections.
+//
+// The file is read outside h.mu and applied under it, so two reloads running
+// at once could apply an older read last. poll's goroutine is the only
+// caller, which keeps reads and applies in order; a second caller needs its
+// own serialisation.
 func (h *Host) reload() {
 	if h.hc.File == "" {
 		return

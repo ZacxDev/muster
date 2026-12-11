@@ -1071,6 +1071,13 @@ func TestRepeatedBootIDsDoNotGrowPending(t *testing.T) {
 // spliced (the dial is where the test removes it): the re-check under the
 // reload's lock refuses with port_not_allowed instead of splicing a port no
 // longer allowed.
+//
+// DETERMINISTIC: the poll never ticks (Poll is an hour), so the test's own
+// reload is the only one. With the default 50 ms poll a tick that read the
+// OLD two-port file just before the dial hook rewrote it could apply that
+// stale list after the hook's reload, and the re-check then rightly allowed
+// the port (200). Production has one reloader, the poll goroutine, so its
+// loads apply in order and that interleaving cannot happen there.
 func TestAPortLeavingTheListBetweenCheckAndDialIsRefused(t *testing.T) {
 	a, _ := echoServer(t, "127.0.0.1:0")
 	gw := newFakeGateway(t, "b1")
@@ -1082,7 +1089,7 @@ func TestAPortLeavingTheListBetweenCheckAndDialIsRefused(t *testing.T) {
 		rig.h.reload()
 		return dialLoopback(ctx, port)
 	}
-	rig = startHost(t, portsJSON(a, 5173), HostConfig{dial: dial}, TunnelConfig{URLs: []string{gw.url}})
+	rig = startHost(t, portsJSON(a, 5173), HostConfig{dial: dial, Poll: time.Hour}, TunnelConfig{URLs: []string{gw.url}})
 	close(ready)
 	gt := gw.next(5 * time.Second)
 	if st, reason, rw := gt.connectRaw(wire.ConnectAuthority(a)); st != 403 || reason != wire.ReasonPortNotAllowed {
