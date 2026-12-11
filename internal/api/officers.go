@@ -2125,6 +2125,9 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.dispatchShipTool(ctx, a, o, name, arguments), true
 	}
 	c := s.officerRT.hq.Backend(o)
+	if officers.IsOwnStateTool(name) {
+		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
+	}
 	switch name {
 	case officers.ToolKubeRead:
 		return s.officerKubeRead(ctx, a, o, c, arguments), true
@@ -2148,8 +2151,6 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerPostReadback(ctx, a, o, arguments), true // plugin_readbacks.go
 	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolEngagementByPost:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
-	case officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop:
-		return s.officerOwnStateTool(ctx, a, o, name, arguments), true // officer_own_state.go
 	case officers.ToolPagePublish:
 		return s.officerPagePublish(ctx, a, o, arguments), true // officer_page.go
 	case officers.ToolTaskCreate:
