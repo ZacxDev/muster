@@ -9,6 +9,8 @@ agent-spawn-skip-permissions
 agent-spawn-tenant-server
 allow-http
 attempt-code-file
+cairn
+cairn-bin
 catalog
 claude
 claude-path
