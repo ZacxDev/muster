@@ -72,7 +72,7 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// named explicitly because the sweep's context carries no principal.
 		"(*Server).ReleaseEndedClaims → broadcastTo(c.OwnerID)",
 		"(*Server).broadcastTaskLink → broadcast(ctx)",
-		"(*Server).decideConnectorGrant → broadcast(ctx)",
+		"(*Server).decideConnectorGrantTTL → broadcast(ctx)",
 		"(*Server).dismissTask → broadcast(ctx)",
 		// Files added to a task (task_attach.go): ctx is the writer's — the
 		// "Add file" route's signed-in operator or task_attach's agent or

@@ -31,8 +31,10 @@
 // grant or its standing grant is revoked, the connector is deleted (its grants
 // and standing grants go with it), or its grant is re-opened because the
 // connector's credential source (0033) or the agent's repository (0061)
-// changed (ReconcileGrant). There is no time-based expiry. A denial is final
-// for that request, and is never shared.
+// changed (ReconcileGrant), or its expiry passes (migration 0229: an approval
+// may carry one, Grant.ExpiresAt; ReconcileGrant marks the grant expired and
+// the agent asks again to renew). A grant with no expiry lasts as before. A
+// denial is final for that request, and is never shared.
 //
 // ⚠ HTTP, PLUS ONE DATABASE KIND THAT NEVER LEAVES muster-server. HTTPS APIs
 // and git's smart-HTTP protocol go through the proxy. A [SchemePostgres]
@@ -78,7 +80,35 @@ const (
 	StatusApproved = "approved"
 	StatusDenied   = "denied"
 	StatusRevoked  = "revoked"
+	// StatusExpired is an approved grant whose ExpiresAt passed (migration
+	// 0229). Like a revoked one it is history: the agent's next explicit
+	// request files a new pending grant (a renewal).
+	StatusExpired = "expired"
 )
+
+// Grant expiry bounds. An approval may name a time to live within them (the
+// approver's choice; an agent never sets one); none means the grant does not
+// expire.
+const (
+	MinGrantTTL = 5 * time.Minute
+	MaxGrantTTL = 30 * 24 * time.Hour
+)
+
+// ValidateGrantTTL refuses a time to live outside [MinGrantTTL, MaxGrantTTL].
+// Zero is valid and means "none".
+func ValidateGrantTTL(d time.Duration) error {
+	if d == 0 {
+		return nil
+	}
+	if d < MinGrantTTL || d > MaxGrantTTL {
+		return fmt.Errorf("%w: a grant's time to live must be between %s and %s (or none), not %s",
+			ErrInvalid, MinGrantTTL, MaxGrantTTL, d)
+	}
+	if d%time.Second != 0 {
+		return fmt.Errorf("%w: a grant's time to live is a whole number of seconds", ErrInvalid)
+	}
+	return nil
+}
 
 // ErrNotFound is returned when a connector or grant does not exist.
 var ErrNotFound = errors.New("connectors: not found")
@@ -173,6 +203,20 @@ type Grant struct {
 	// approval was made for (InternalHTTP.Destination, written by GrantScope),
 	// a fingerprint never shown to an agent. See ReconcileGrant.
 	Repo string `json:"-"`
+	// ExpiresAt is when an approval stops authorising use (migration 0229);
+	// nil for a grant that does not expire (every grant approved before 0229,
+	// and every approval made without a time to live). Set at approval, cleared
+	// when the grant is re-opened; kept on an expired or revoked row as history.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+}
+
+// ExpiredAt reports whether g carries an expiry that is not after now.
+//
+// 🔴 THE ONE PLACE THE EXPIRY RULE LIVES: Usable (every reader's gate) and
+// ReconcileGrant (which marks the row expired) both ask it, so they cannot
+// disagree about the instant a grant stops working.
+func (g Grant) ExpiredAt(now time.Time) bool {
+	return g.ExpiresAt != nil && !now.Before(*g.ExpiresAt)
 }
 
 // DecidedViaStanding is decided_via for a grant approved automatically by a
@@ -249,8 +293,10 @@ const (
 	SourceApp    = "app"
 )
 
-// Usable reports whether the grant currently authorises use: it is approved.
-func (g Grant) Usable() bool { return g.Status == StatusApproved }
+// Usable reports whether the grant currently authorises use: it is approved
+// and its expiry, if it has one, has not passed. An approved row whose expiry
+// passed is refused here even before ReconcileGrant has marked it expired.
+func (g Grant) Usable() bool { return g.Status == StatusApproved && !g.ExpiredAt(time.Now()) }
 
 // AuditEntry is one line of the audit trail. It carries no body and no header.
 type AuditEntry struct {
@@ -305,6 +351,15 @@ type Store interface {
 	// repository it was made for (repo, Grant.Repo; "" records none, which
 	// reads back as the agent row's own repository).
 	DecideGrantFrom(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource) (Grant, error)
+	// DecideGrantTTL is DecideGrantFrom with the approver's time to live
+	// (ValidateGrantTTL): an approval expires ttl after the decision, or never
+	// when ttl is 0. A denial ignores it.
+	DecideGrantTTL(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource, ttl time.Duration) (Grant, error)
+	// ExpireGrant marks approved grant id expired when its expiry is not after
+	// now — muster-server's clock, the one Grant.Usable reads, never the
+	// database's; expired is false when it was not (no longer approved, no
+	// expiry, or not yet due).
+	ExpireGrant(ctx context.Context, id int64, now time.Time) (g Grant, expired bool, err error)
 	// ReopenGrant puts an approved grant back to pending; reopened is false when
 	// it was no longer approved.
 	ReopenGrant(ctx context.Context, id int64) (g Grant, reopened bool, err error)
@@ -325,7 +380,8 @@ type Store interface {
 	// after the standing grant was created: that agent's own decision stands.
 	MatchStandingGrant(ctx context.Context, agentID int64, connector, source, repo string) (StandingGrant, error)
 	// ApproveFromStanding approves PENDING grant id from live standing grant sg
-	// (recording the standing grant's credential source); ErrNotPending when the
+	// (recording the standing grant's credential source; it does not expire);
+	// ErrNotPending when the
 	// grant is no longer pending or the standing grant is no longer live.
 	ApproveFromStanding(ctx context.Context, id, sg int64) (Grant, error)
 	// RevokeStandingGrant revokes a live standing grant AND every approved grant

@@ -160,19 +160,12 @@ var (
 // sentence, not the reference.
 const sessionCardTrail = `.,;:!?)]}"'’`
 
-// THE CHAT CARDS' SHARED LOOK: a session card's pill and an ask card
-// (ask_mention_card.go) are one shell, so a change to the one's outline
-// (another ring, another radius) is a change to both.
+// A session card's pill outline. The ask card used to share it; since the
+// inline ask card (ask_card.go) it draws its own.
 const (
 	// chatCardShellClass is a card's outline: phrasing content, in a sentence.
 	chatCardShellClass = "mx-0.5 inline-flex max-w-full items-center gap-0.5 rounded-xl bg-bg/60 align-middle ring-1 ring-inset ring-line"
 )
-
-// chatCardOpenClass is a card's tap target (the link that opens what it
-// names), minH tall.
-func chatCardOpenClass(minH string) string {
-	return "press inline-flex " + minH + " min-w-0 items-center gap-1.5 rounded-xl py-0.5 pl-2 pr-1 text-fg no-underline hover:bg-s2"
-}
 
 // sessionCardSeq numbers the cards' ⓘ sheets, process-wide, so two renders on
 // one page (the log and a streamed reply) never share an element id.

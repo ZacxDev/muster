@@ -113,6 +113,7 @@
     "tests/plugin-server-app.spec.ts": 90.0,
     "tests/plugins.spec.ts": 8.6,
     "tests/preview-composer.spec.ts": 16.1,
+    "tests/preview-chat.spec.ts": 40.0,
     "tests/previews.spec.ts": 4.7,
     "tests/provisioning-indicator.spec.ts": 25.9,
     "tests/push.spec.ts": 17.0,
@@ -124,6 +125,7 @@
     "tests/session-open.spec.ts": 90.0,
     "tests/session-routing.spec.ts": 2.9,
     "tests/session-wake.spec.ts": 20.0,
+    "tests/session-asks-inline.spec.ts": 60.0,
     "tests/session-tags.spec.ts": 16.3,
     "tests/share.spec.ts": 1.4,
     "tests/shortcuts.spec.ts": 0.6,
@@ -209,7 +211,8 @@
       "tests/task-claims.spec.ts",
       "tests/terminal-overflow.spec.ts",
       "tests/theme.spec.ts",
-      "tests/responsive-layout.spec.ts"
+      "tests/responsive-layout.spec.ts",
+      "tests/session-asks-inline.spec.ts"
     ],
     "2": [
       "tests/agent-cards-work.spec.ts",
@@ -242,6 +245,7 @@
       "tests/plugin-app.spec.ts",
       "tests/plugin-knock-push.spec.ts",
       "tests/plugin-server-app.spec.ts",
+      "tests/preview-chat.spec.ts",
       "tests/previews.spec.ts",
       "tests/recent-agents.spec.ts",
       "tests/reconnect.spec.ts",

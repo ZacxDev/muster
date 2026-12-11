@@ -2,8 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -22,16 +20,13 @@ import (
 // — and a read that fails — is no card, drawn as the same plain words as an
 // id that does not exist.
 //
-// 🔴 ANSWERED IN PLACE ONLY WHEN PLAIN (askAnswersInline). Everything else is
-// a card that OPENS the ask on the Attention view, where its own controls are.
+// 🔴 THE CARD IS EVERY CHAT'S (askCardOf, ask_cards.go): answered in place
+// only where askAnswersInline says so; every other card opens the ask.
 
 // askCardToolNote ends attention_list's description: how to name an ask to
 // the owner. The system prompt says the same (agentspec chiefLiveReads).
 const askCardToolNote = " To name one of these asks to your owner, write [[ask:<its ask_id>]] (or [[attention:<its key>]] for an ask's key): " +
-	"muster draws it as a card with its question, who asked, how long ago and whether it is open, answered or expired, which they tap to open it."
-
-// askMentionTitleRunes bounds an ask card's title: the question's first line.
-const askMentionTitleRunes = 160
+	"muster draws it as a card with its question, who asked, how long ago and whether it is open, answered or expired, which they can answer there or tap to open."
 
 // withChiefCards turns on every card a CHIEF's reply draws — session cards and
 // ask cards — read under ctx's principal. THE ONE PLACE both chief surfaces
@@ -39,34 +34,17 @@ const askMentionTitleRunes = 160
 // them from, so a reply draws the same cards while it streams and once stored.
 func (s *Server) withChiefCards(ctx context.Context, mx *ui.MentionIndex) *ui.MentionIndex {
 	return mx.WithSessionCards(func() map[string]ui.SessionCard { return s.sessionCards(ctx) }).
-		WithAskCards(func(id int64) (ui.AskMentionCard, bool) { return s.askMentionCard(ctx, id) })
+		WithAskCards(func(id int64) (ui.AskCard, bool) { return s.askMentionCard(ctx, id) })
 }
 
 // askMentionCard is ask id's card for ctx's principal, false when it is not
-// one of theirs (see above).
-func (s *Server) askMentionCard(ctx context.Context, id int64) (ui.AskMentionCard, bool) {
-	owner := requestOwner(ctx)
-	if owner <= 0 || id <= 0 || s.ext.Attention == nil {
-		return ui.AskMentionCard{}, false
+// one of theirs (see above): THE inline card (askCardOf).
+func (s *Server) askMentionCard(ctx context.Context, id int64) (ui.AskCard, bool) {
+	a, ok := s.readAskForCard(ctx, id)
+	if !ok {
+		return ui.AskCard{}, false
 	}
-	a, err := s.ext.Attention.Get(ctx, id)
-	if err != nil {
-		if !errors.Is(err, attention.ErrNotFound) {
-			s.logger.Printf("ask cards: ask %d: %v", id, err)
-		}
-		return ui.AskMentionCard{}, false
-	}
-	if !askHasPage(a, owner) || a.ID != id {
-		return ui.AskMentionCard{}, false
-	}
-	title, source := s.askMentionHead(ctx, a)
-	c := ui.AskMentionCard{ID: a.ID, Title: title, Source: source, Asked: a.CreatedAt, Now: s.now(),
-		Status: askMentionStatus(a.Status), Href: attentionOpenURL(attentionAskKey(a.ID))}
-	if askAnswersInline(a, owner) {
-		c.Options = append([]string(nil), a.Options...)
-		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
-	}
-	return c, true
+	return s.askCardOf(ctx, a, askCardOwn)
 }
 
 // askMentionHead is THE title and source an ask card says — the one place
@@ -98,8 +76,8 @@ func (s *Server) askMentionHead(ctx context.Context, a attention.Ask) (title, so
 	if i := strings.IndexByte(title, '\n'); i >= 0 {
 		title = strings.TrimSpace(title[:i])
 	}
-	if utf8.RuneCountInString(title) > askMentionTitleRunes {
-		title = string([]rune(title)[:askMentionTitleRunes-1]) + "…"
+	if utf8.RuneCountInString(title) > askCardTitleRunes {
+		title = string([]rune(title)[:askCardTitleRunes-1]) + "…"
 	}
 	return title, source
 }
@@ -108,31 +86,11 @@ func (s *Server) askMentionHead(ctx context.Context, a attention.Ask) (title, so
 func askMentionStatus(st attention.Status) string {
 	switch st {
 	case attention.Open:
-		return ui.AskMentionOpen
+		return ui.AskCardOpen
 	case attention.Answered, attention.AnsweredInSession:
-		return ui.AskMentionAnswered
+		return ui.AskCardAnswered
 	case attention.Expired:
-		return ui.AskMentionExpired
+		return ui.AskCardExpired
 	}
-	return ui.AskMentionCancelled
+	return ui.AskCardCancelled
 }
-
-// askAnswersInline is THE rule for whether an ask card draws its options as
-// buttons that answer it in place: a PLAIN open ask of the viewer's own — an
-// agent's or a session's question with one-pick options. Never a notice, a
-// multi-select ask, a step-up card (a content-set approval is one), anything
-// muster raised itself (a task's ask, an officer's card, a nudge), an owner
-// card (a chief's proposal, a dispatch approval, a rule card — the ones whose
-// answer starts something or needs a fresh sign-in), a task's ask (its Release
-// option), a team's ask or one put to the chief. Those open the ask only.
-//
-// The buttons post to the Attention view's own answer route, whose handler
-// checks every one of these again; this rule only decides what is DRAWN.
-func askAnswersInline(a attention.Ask, viewer int64) bool {
-	return viewer > 0 && a.Owner == viewer && a.Status == attention.Open && a.Kind == attention.KindAsk &&
-		len(a.Options) > 0 && !a.Multi && a.StepUp == nil && !a.Asker.System && !a.OwnerCard && !a.ToChief && a.TaskID == 0
-}
-
-// askAnswerPath is THE answer route of ask id (POST): the Asks page's card,
-// the ask page, a session page's asks block and an ask card all post here.
-func askAnswerPath(id string) string { return attentionPath + "/asks/" + id + "/answer" }

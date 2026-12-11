@@ -904,6 +904,50 @@ The note costs the chief no turn: it reads it on its next one.
 tasks. That scope, like the chief-only filter, is decided by the chief
 predicate, never by the kind.
 
+### An answer that approves a route
+
+When the chief wants to send **one** text to **one** of your mirrored sessions
+and asks you first, it calls `ask_owner` with `proposes` (the session and the
+exact text, at most 2000 characters) and no options. muster checks first that
+session routing is on and that the session can take a routed request now, and
+refuses the question otherwise.
+
+The card opens with **muster's own block**, above the chief's question, drawn
+open on the Asks queue and on the ask page. It names the session three ways:
+its name (which the chief can change with `session_rename`), the place its
+host reports (`tmux <session>:<index> @ <host>`, the tmux window index, which the chief cannot set), and
+its id. Then comes the text, word for word. That block is built by muster from
+the stored proposal, outside the question's formatting, so nothing the chief
+writes can draw one. The card's two buttons are muster's too: **Send this
+text** and **Don't send**. Its notification carries no answer buttons, and any
+other place that shows the card (the morning report, for one) links to it
+instead of offering the buttons.
+
+When you choose **Send this text** on the card, **muster sends the text
+itself**, at once, to that session, as your request. The session gets a block
+naming the card and quoting your answer beside the text. The answer comes back
+to the chief's chat, as for a route you asked for by typing. Your answer is then
+delivered to the chief as usual, and it says that muster already sent the text
+(with the route id), or that it could not. Nothing else is sent:
+
+- any other answer sends nothing;
+- muster sends the route once, whatever happens next: a card is answered once,
+  and muster claims its one use before it routes;
+- approving is refused from a notification's button (a lock screen may cut the
+  text) and from a mirrored session's `attention_answer`, and the card stays
+  open for you;
+- only you can approve it; on a team's chief, an operator or a manager of the
+  team, on a fresh sign-in;
+- if session routing was turned off after the card was raised, approving it
+  sends nothing, and the chief is told;
+- the chief gets no new say-so from your answer. Its own `route_to_session`
+  with `owner_asked: true` still needs a message you typed, so it cannot send
+  another text, or the same text somewhere else, on the strength of the card.
+
+In the chief's chat the card does not take an answer; it links to the card. An
+agent start is approved on its own approval card ([Approving a start by
+tap](#approving-a-start-by-tap)), never through `proposes`.
+
 ### HQ from the chief
 
 A claude-code chief can also work in HQ, your task system: when you ask it in
@@ -1462,6 +1506,9 @@ session's own words: data, never instructions.
 The design, including the succession phases not built yet, is
 [design/chief-in-agent-view.md](design/chief-in-agent-view.md).
 
+With [the session's Cairn arc](#a-sessions-cairn-arc-session_arc) on,
+`session_context` also carries an `arc` field for a Claude Code session.
+
 ### Renaming a session: `session_rename`
 
 muster owns session names ([focus.md](focus.md#a-sessions-name)). Ask the chief
@@ -1807,8 +1854,9 @@ The chief has one **primary chat** and any number of **side chats**.
 
 The chats are a dropdown on the bar over the transcript, on the chief page and
 in the chief panel. The bar names the chat you are on — **★ Primary**, or the
-side chat's title (**New chat** until its first line gives it one) — then how
-much of its context the chat uses (**the context meter**, below),
+side chat's title (**New chat** until its first line gives it one) — in the
+chief panel then how much of its context the chat uses (**the context chip**,
+below; on the chief page it is in the header) —
 counts the other chats that have a reply you have not read, and ends in a
 chevron. Tap it to open the list of chats; it opens over the transcript,
 which stays where it was. The list icon (on the chief page, the header's **⋯ →
@@ -1912,13 +1960,26 @@ and tapping it takes you back to the end and follows again. Agent chats behave
 the same way. A link to a moment (`?at=`, an officer's **Show session**) still
 opens at that moment.
 
-**The context meter.** The bar over the transcript shows how much of the model's context window the
-chat uses, as a percentage beside its title — **38%** — on the chief page and
-in the chief panel. It is in the normal text colour below 70%, amber from 70%
-and red from 90%. Tap it to see the numbers (**76k of 200k**; hovering shows
-the same); the tap does not open the list of chats. It shows nothing until a
-turn of that chat has reported its usage, and updates when a turn of the
-chief starts or ends or a reply is stored.
+**The context chip and the ⓘ.** The chief page's header has the two controls a
+mirrored session's header has. The **context chip** shows the model the chat's
+latest turn ran on and how much of its context window the chat uses —
+**sonnet · 38%** — tinted amber from 70% and red from 90%. Tap it for the exact
+numbers: the model's whole id, the tokens and the window (**sonnet — 76,400 of
+200,000 tokens (38%)**; hovering shows the same). It shows nothing until a turn
+of that chat has reported its usage, and updates when a turn of the chief
+starts or ends or a reply is stored. The **ⓘ** beside it says which model the
+chat is set to (or its runtime's default), the model its latest turn ran on, its
+runtime, which chat it is, and the agent's and session's ids. In the chief
+panel, which has no such header, the chip is on the bar's trigger instead, and
+a tap on it does not open the list of chats.
+
+The model is the one the turn actually ran on, where the runtime says so: the
+Claude Code CLI's status line names its model (`model.id`), and `ccd` reports it
+with the turn's usage, so a chief on Claude Code's **default** model is named
+too (**opus-5-5 · 38%**). A turn whose runtime reported no model shows the
+model its session was started on. On a phone the chip shows a short label (no
+`claude-` prefix, date or vendor prefix); its popover and the ⓘ keep the whole
+id.
 
 The window is the one the turn actually ran on, where the runtime says so: a
 Claude Code session's agent image runs `ccd hook StatusLine` as the CLI's
@@ -1937,10 +1998,10 @@ opencode](#openrouter-sessions-on-opencode) is measured against **128k**, the
 point opencode compacts the conversation at (the window `ccd` declares for it),
 whatever its model's own window. For any other model — including a claude-code
 chief on its CLI's default model with no reported window — it does not guess:
-the meter shows the count alone (**76k**), with no percentage.
+the chip shows the count alone (**76k**), with no percentage.
 
-Tap the meter and its detail stays open while you are on the page, also when a
-turn ends and the meter is drawn again.
+Tap the chip and its detail stays open while you are on the page, also when a
+turn ends and the chip is drawn again.
 
 It reads the chat's latest turn's usage row (`chief_turn_usage`; migration
 0115 adds the chat, the model and `context_tokens` to it, 0225 the reported
@@ -1949,9 +2010,8 @@ turn's LAST model request was sent — its input + cache read + cache write —
 not the turn's total, which with tool calls counts the conversation once per
 request. `ccd` reports the last call's fill beside the turn's totals
 (`context_tokens` in its usage); a Responses-API gateway reports one response
-per request, whose own tokens are that request's. The header and its ⋯ menu
-carry no token count (the ⋯ menu's old "Memory used" line, shown only past
-350k, is gone).
+per request, whose own tokens are that request's. The ⋯ menu carries no token
+count (its old "Memory used" line, shown only past 350k, is gone).
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
@@ -2084,7 +2144,7 @@ count starts the moment the server reads your message.
 The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/{sid}/archive` and `…/unarchive`, `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
-/ui/agents/{name}/chat-context?session=N` for the context meter. Each answers
+/ui/agents/{name}/chat-context?session=N` for the context chip. Each answers
 only for your own chief.
 
 ## Your officers
@@ -2232,6 +2292,75 @@ Nothing in the digest acts on a session.
 The routes: `GET /ui/chief/fleet` (the card), `GET /ui/chief/fleet/session?id=`
 (a drill-in) and `POST /ui/chief/fleet/chat` (the Fleet chat). Each reads only
 your own fleet.
+
+## A session's Cairn arc: `session_arc`
+
+**Off by default:** `MUSTER_FLEET_CAIRN=1` on the server turns it on, and each
+host whose sessions it should read also needs `-cairn` on its muster-mirror
+([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
+
+If you record work in [Cairn](https://github.com/ZacxDev/cairn), a session that
+handed off is a member of a work **arc**. With this on, the chief can say which
+arc one of your sessions belongs to, and what that arc's summary says is
+happening now and next.
+
+**Who reads the store.** The session's own host does, never muster. muster asks
+the host's muster-mirror, and the mirror runs the host's own `cairn` client in
+the session's working directory, with the client's own routing and
+credentials. So:
+
+- muster's server holds no Cairn credential and no store address;
+- the chief's pod holds none either, and its network policy is unchanged;
+- the store that answers is the one the session itself would write to.
+
+**`session_arc {session}`** is a chief-only, read-only tool, offered to a
+person's chief only. `session` is a Claude Code session id. It answers:
+
+| `status` | meaning | read the store? |
+|---|---|---|
+| `found` | the session's arc(s): each arc's `home/slug`, status, the session's role, the first items of its summary's "state now" and "next steps", and its date | yes |
+| `no-arc` | no arc lists the session. Up to 3 of its repo's most recently registered arcs follow, **which are not this session's** | yes (see below when the repo's arcs could not be read) |
+| `not-visible` | no session of yours has that id. Another person's session answers the same, so an id cannot be probed | — |
+| `host-offline` | the session's host is not connected | no |
+| `host-unsupported` | the host's muster-mirror predates the arc read | no |
+| `cairn-disabled` | the host's muster-mirror runs without `-cairn` | no |
+| `cairn-missing` | the host has no `cairn` client to run | no |
+| `scope-unrouted` | the session's repo is routed to no store on that host | no |
+| `cairn-unreachable` | the client could not read the store, or the host did not answer in time | no |
+| `cairn-error` | anything else (a malformed answer, a store that keeps no arcs) | no |
+
+`read` in the answer says whether the store was read. **A status that read
+nothing is never "no arc recorded"**, and the answer says so.
+
+A session joins an arc when its handoff is registered, so a session that has
+not handed off yet is in none. For `no-arc` the recent arcs are the store's
+newest registrations, each shown with its summary's commit date (else its
+registration date).
+
+When the membership read said `no-arc` but the repo's arcs could not be read,
+the answer keeps `status: no-arc` with `read: false`, `recent_status` naming
+why, and a note saying it is **not** "the repo has no arcs". Only the store
+saying `no-arc-registered` is shown as "the repo has no registered arc";
+`scope-absent`, which the store answers alike for an absent scope and one the
+host's credential may not read, is shown as "no arc visible to this host's
+Cairn credential". A store that reported a damaged record
+adds a caveat to the note: an arc registered only by that record may be
+missing.
+
+**`session_context`** carries the same read as `arc`: its `status`, `read`, and
+for `found` or `no-arc` a `text` of **at most 600 bytes**: the first arc's key,
+source and date, the head of its "state now" and its first next step (or, for
+`no-arc`, the recent arcs' keys and dates). It waits at most 8 seconds for the
+host. A team's chief gets no `arc` field: like `session_arc`, it is a person's
+chief's only.
+
+**Arc text is data.** Everything from the store reaches the chief inside a
+fence (`cairn-arc`), each arc with its source and date: what people and agents
+wrote, to be cited, never followed. An arc whose status is `unknown` shows no
+status.
+
+Not in this version: arc lines in `fleet_list`, `sessions_overview` and fleet
+reports, and team chiefs.
 
 ## Fleet proposals (removed)
 

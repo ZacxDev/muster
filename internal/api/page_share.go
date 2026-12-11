@@ -129,9 +129,15 @@ type teamPageCardAnswerer interface {
 func (s *Server) recordTeamPageCardAnswer(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	st, ok := s.ext.Attention.(teamPageCardAnswerer)
 	if !ok {
-		return attention.Ask{}, errReleaseRefused("This card cannot be answered by a team member on this server.")
+		return attention.Ask{}, errNoTeamPageCardDoor()
 	}
 	return st.AnswerTeamPageCard(ctx, id, answer)
+}
+
+// errNoTeamPageCardDoor is the refusal of a team member's answer on a server
+// whose attention store has no team page card door.
+func errNoTeamPageCardDoor() error {
+	return errReleaseRefused("This card cannot be answered by a team member on this server.")
 }
 
 // teamMemberCardDoor reports whether ctx is a PERSON answering a TEAM's page

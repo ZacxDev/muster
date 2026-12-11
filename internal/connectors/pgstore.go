@@ -306,7 +306,7 @@ func (s *PGStore) TouchConnector(ctx context.Context, name string) error {
 const grantCols = `g.id, g.agent_id, coalesce(a.name, ''), g.connector_name, g.status, g.reason, g.requested_at,
 	g.decided_at, g.decided_by, g.last_used_at, g.source,
 	coalesce(g.decided_via, ''), coalesce(g.decided_via_host, ''), coalesce(g.decided_via_session, ''),
-	coalesce(g.standing_grant_id, 0), coalesce(g.repo, a.repo, '')`
+	coalesce(g.standing_grant_id, 0), coalesce(g.repo, a.repo, ''), g.expires_at`
 
 const grantFrom = ` FROM connector_grants g LEFT JOIN agents a ON a.id = g.agent_id`
 
@@ -314,7 +314,8 @@ func scanGrant(row pgx.Row) (Grant, error) {
 	var g Grant
 	err := row.Scan(&g.ID, &g.AgentID, &g.AgentName, &g.Connector, &g.Status, &g.Reason, &g.RequestedAt,
 		&g.DecidedAt, &g.DecidedBy, &g.LastUsedAt, &g.Source,
-		&g.DecidedVia.Via, &g.DecidedVia.Host, &g.DecidedVia.Session, &g.StandingGrantID, &g.Repo)
+		&g.DecidedVia.Via, &g.DecidedVia.Host, &g.DecidedVia.Session, &g.StandingGrantID, &g.Repo,
+		&g.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Grant{}, ErrNotFound
 	}
@@ -425,6 +426,18 @@ func (s *PGStore) DecideGrant(ctx context.Context, id int64, approve bool, by, s
 // repo is the repository the decision is for (migration 0061), stored trimmed;
 // "" stores NULL, which reads back as the agent row's own repository.
 func (s *PGStore) DecideGrantFrom(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource) (Grant, error) {
+	return s.DecideGrantTTL(ctx, id, approve, by, source, repo, via, 0)
+}
+
+// DecideGrantTTL is DecideGrantFrom with the approver's time to live: an
+// approval's expires_at is muster-server's clock now plus ttl, or NULL (no
+// expiry) when ttl is 0. A denial writes NULL. ONE CLOCK: the expiry is set,
+// compared (Grant.ExpiredAt) and marked (ExpireGrant) against muster-server's
+// time, never the database's now().
+func (s *PGStore) DecideGrantTTL(ctx context.Context, id int64, approve bool, by, source, repo string, via DecisionSource, ttl time.Duration) (Grant, error) {
+	if err := ValidateGrantTTL(ttl); err != nil {
+		return Grant{}, err
+	}
 	status := StatusDenied
 	if approve {
 		status = StatusApproved
@@ -436,11 +449,16 @@ func (s *PGStore) DecideGrantFrom(ctx context.Context, id int64, approve bool, b
 	if via != (DecisionSource{}) {
 		v, host, sess = via.Via, via.Host, via.Session
 	}
+	var expires any
+	if approve && ttl > 0 {
+		expires = time.Now().Add(ttl)
+	}
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE connector_grants SET status=$2, decided_by=$3, decided_at=now(), source=$4,
 		  decided_via=$5::text, decided_via_host=$6::text, decided_via_session=$7::text, standing_grant_id=NULL,
-		  repo=nullif($8::text, '')
-		WHERE id=$1 AND status='pending'`, id, status, by, source, v, host, sess, strings.TrimSpace(repo))
+		  repo=nullif($8::text, ''),
+		  expires_at=$9::timestamptz
+		WHERE id=$1 AND status='pending'`, id, status, by, source, v, host, sess, strings.TrimSpace(repo), expires)
 	if err != nil {
 		return Grant{}, err
 	}
@@ -459,8 +477,30 @@ func (s *PGStore) DecideGrantFrom(ctx context.Context, id int64, approve bool, b
 func (s *PGStore) ReopenGrant(ctx context.Context, id int64) (Grant, bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE connector_grants SET status='pending', decided_by='', decided_at=NULL, source='stored',
-		  decided_via=NULL, decided_via_host=NULL, decided_via_session=NULL, standing_grant_id=NULL, repo=NULL
+		  decided_via=NULL, decided_via_host=NULL, decided_via_session=NULL, standing_grant_id=NULL, repo=NULL,
+		  expires_at=NULL
 		WHERE id=$1 AND status='approved'`, id)
+	if err != nil {
+		return Grant{}, false, err
+	}
+	g, err := s.GetGrant(ctx, id)
+	return g, tag.RowsAffected() == 1, err
+}
+
+// ExpireGrant marks an APPROVED grant whose expires_at is not after now as
+// expired (migration 0229). now is the caller's (muster-server's) clock — the
+// one Grant.ExpiredAt compared — so a grant Usable refuses is always marked,
+// whatever the database's clock says. It is conditional on both, so a grant
+// revoked, re-opened or never given an expiry is left alone (false, nil). The decision's
+// provenance is cleared as RevokeGrant clears it (0035/0043's CHECK admits it
+// only on an approved or denied row); decided_by, decided_at and expires_at
+// stay, so the row still says who approved it and until when. The audit line
+// is the caller's (ReconcileGrant's reason).
+func (s *PGStore) ExpireGrant(ctx context.Context, id int64, now time.Time) (Grant, bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE connector_grants SET status='expired',
+		  decided_via=NULL, decided_via_host=NULL, decided_via_session=NULL, standing_grant_id=NULL
+		WHERE id=$1 AND status='approved' AND expires_at IS NOT NULL AND expires_at <= $2`, id, now)
 	if err != nil {
 		return Grant{}, false, err
 	}

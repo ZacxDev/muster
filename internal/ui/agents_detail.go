@@ -219,6 +219,10 @@ type AgentDetailView struct {
 	// names no stored ask draws from the transcript alone (a server with no
 	// attention store).
 	OwnerCards map[string]OwnerCardState
+	// AskCards is each attention_ask call's ask, as its inline card (ask_card.go),
+	// by the call's tool id (internal/api askCardsForChat): drawn under the
+	// call, where it was asked. A call with none draws its plain row alone.
+	AskCards map[string]AskCard
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
 	// order given (sorted by Before). An officer chat's ask cards and the work
@@ -544,6 +548,11 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 				// (agentHeaderTools).
 				agentMenuSlotWith(v.Card, g.Group{chatSearchMenuItem(), agentModelItem()}),
 				agentModelControl(v),
+				// A gateway chief's chat: its ⓘ, then its context chip
+				// (chief_header_info.go), as a claude-code chief's one row has
+				// them — the chip LAST, so its arrival moves nothing in this
+				// start-packed row.
+				chiefHeaderInfo(v, "start"),
 			),
 			// The search bar the ⋯'s Search opens, closed.
 			g.If(v.Card.ID != 0, chatSearchBar("chat-log")),
@@ -1202,8 +1211,8 @@ func agentChatPane(v AgentDetailView) g.Node {
 		g.If(v.Surface == ChatSurfacePage, driftBanner(v.Drift)),
 		// 🔴 NO CHAT BAR IN A CHIEF'S CHAT PANE: its chats are the sessions
 		// dropdown on the bar over the pane (chiefCurrentChat), whose trigger
-		// names the chat on screen and carries its context meter
-		// (chief_chats.go).
+		// names the chat on screen (chief_chats.go); its context chip is the
+		// page header's (chief_header_info.go), the panel trigger's.
 		Div(
 			ID("chat-log"),
 			// 🔴 NO CARD AROUND THE TRANSCRIPT: the messages sit straight on the
@@ -1821,6 +1830,13 @@ func chatLogInner(v AgentDetailView) g.Node {
 			if pc, ok := v.PageCards[m.ToolID]; ok && result != nil && result.ToolOK {
 				items = append(items, logItem{node: PageCard(pc, PageCardID(m.ToolID))})
 			}
+			// An attention_ask call is followed by its ask's inline card
+			// (ask_card.go) — where it was asked, as the SERVER read the ask
+			// (AskCards), never as the result tells it — ending the run of rows
+			// like any card.
+			if c, ok := v.AskCards[m.ToolID]; ok && result != nil {
+				items = append(items, logItem{node: g.Raw(AskCardRow(c, AskCardRowID(c.ID)))})
+			}
 		case "tool_result":
 			if paired[i] {
 				continue // drawn with its call
@@ -2028,12 +2044,13 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		if result != nil && !result.ToolOK {
 			return nil, false
 		}
-		// ONE CARD PER ANSWER (#496), stored or not: one typed reply answers one
-		// card, so a second ask_owner since the owner last typed (two in one
-		// turn — a claude-code chief's CLI is not stopped call by call) is drawn
-		// as its plain row, never as a second card the same reply answers. The
-		// store agrees: that reply settles only the oldest open card
-		// (attention AnswerInSession); the other stays open on the Attention view.
+		// ONE CARD PER ANSWER (#496), stored or not: a second ask_owner since the
+		// owner last typed (two in one turn — a claude-code chief's CLI is not
+		// stopped call by call) is drawn as its plain row, never as a second
+		// card. A STORED card is settled only by the answer it sends itself,
+		// naming it (OwnerCardField; internal/api askerAddressedCard, "Chief:
+		// never close"): a line the owner merely types settles no card, and the
+		// other stays open on the Attention view.
 		for j := i - 1; j >= 0; j-- {
 			p := v.Messages[j]
 			if p.Role == "user" && p.Typed && p.Kind != "tool_result" {
@@ -3422,7 +3439,10 @@ func agentChatScript(name string) g.Node {
   // sendText sends text as the owner's next message WITHOUT touching the
   // composer's box or its draft (a question card's answer): send()'s socket
   // path minus the box, or a form post of its own (nativeSend's door).
-  function sendText(t) {
+  // card: the ask_owner card's ask id when the CARD sends t as its answer
+  // (OwnerCardField), so the server settles that card and no other.
+  function sendText(t, card) {
+    card = Number(card) > 0 ? Number(card) : 0;
     if (!ws || ws.readyState !== 1 || silent()) {
       var f = document.createElement('form');
       f.method = 'post';
@@ -3432,13 +3452,14 @@ func agentChatScript(name string) g.Node {
         var c = document.createElement('input'); c.type = 'hidden'; c.name = h.name; c.value = h.value; f.appendChild(c);
       });
       var tx = document.createElement('input'); tx.type = 'hidden'; tx.name = input.name || 'text'; tx.value = t; f.appendChild(tx);
+      if (card) { var oc = document.createElement('input'); oc.type = 'hidden'; oc.name = '` + OwnerCardField + `'; oc.value = String(card); f.appendChild(oc); }
       document.body.appendChild(f);
       HTMLFormElement.prototype.submit.call(f);
       return;
     }
     sentBubble(t);
     forceScroll();
-    ws.send(JSON.stringify({ type: 'message', text: t }));
+    ws.send(JSON.stringify(card ? { type: 'message', text: t, ` + OwnerCardField + `: card } : { type: 'message', text: t }));
     renewNonce();
     sendBtn.disabled = true;
     keepOrResetTurn();
@@ -3471,7 +3492,7 @@ func agentChatScript(name string) g.Node {
     if (!text || !card || card.getAttribute('data-owner-ask-state') !== 'waiting') return;
     card.setAttribute('data-owner-ask-state', 'sending');
     card.querySelectorAll('button, input, textarea').forEach(function (el) { el.disabled = true; });
-    sendText(text);
+    sendText(text, card.getAttribute('data-owner-ask-id'));
   };
   if (!logEl.__ownerAskBound) {
     logEl.__ownerAskBound = true;

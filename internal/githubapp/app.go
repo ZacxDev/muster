@@ -811,6 +811,100 @@ type PRState struct {
 	// Title is the pull request's title as GitHub has it: text its author
 	// wrote, so a reader escapes it and treats it as untrusted.
 	Title string
+	// HeadRef is the head's branch name (without refs/heads/), HeadRepo the
+	// owner/name of the repository that branch is on ("" when GitHub names
+	// none: a deleted fork), BaseRepo the pull request's own repository's
+	// owner/name. HeadRepo == BaseRepo (case-insensitively) is a pull request
+	// from a branch of the same repository. A job's worktree reads them when
+	// its pull ref lags (internal/agentprovision, "THE LAGGING PULL REF").
+	HeadRef, HeadRepo, BaseRepo string
+}
+
+// pullJSON is the part of GitHub's pull-request JSON (GET
+// /repos/{owner}/{name}/pulls/{n}) a PRState is read from (prState): the one
+// parser for both reads of it, the App's (PullRequestState) and the
+// unauthenticated one (PublicPullRequestState).
+type pullJSON struct {
+	State  string `json:"state"`
+	Merged bool   `json:"merged"`
+	Head   struct {
+		SHA  string `json:"sha"`
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Repo struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	} `json:"base"`
+	ClosedAt *time.Time `json:"closed_at"`
+	Title    string     `json:"title"`
+}
+
+// prState is r as a PRState, refusing a state other than open or closed.
+func prState(r pullJSON, repo string, n int64) (PRState, error) {
+	if r.State != "open" && r.State != "closed" {
+		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d has state %q", repo, n, r.State)
+	}
+	st := PRState{State: r.State, Merged: r.Merged, Title: r.Title, HeadRef: r.Head.Ref, BaseRepo: r.Base.Repo.FullName}
+	if r.Head.Repo != nil {
+		st.HeadRepo = r.Head.Repo.FullName
+	}
+	if validCommitSHA(r.Head.SHA) {
+		st.HeadSHA = r.Head.SHA
+	}
+	if r.ClosedAt != nil && r.State == "closed" {
+		st.ClosedAt = r.ClosedAt.UTC()
+	}
+	return st, nil
+}
+
+// splitPull splits repo into owner and name, refusing a malformed one or n <= 0.
+func splitPull(repo string, n int64) (owner, name string, err error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || n <= 0 {
+		return "", "", fmt.Errorf("%q #%d is not owner/name and a pull request number", repo, n)
+	}
+	return owner, name, nil
+}
+
+// pullURL is pull request n of owner/name under the API base.
+func pullURL(base, owner, name string, n int64) string {
+	return base + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/pulls/" + strconv.FormatInt(n, 10)
+}
+
+// PublicPullRequestState reads pull request n of repo from the API at base
+// with NO credential, through client, and parses it as PullRequestState does.
+// GitHub answers it for a PUBLIC repository only (rate-limited per address);
+// every failure is an error. A job's worktree falls back to it when there is no
+// App or the App cannot read the repository (internal/cmd/server
+// jobPullHeads).
+func PublicPullRequestState(ctx context.Context, client *http.Client, base, repo string, n int64) (PRState, error) {
+	owner, name, err := splitPull(repo, n)
+	if err != nil {
+		return PRState{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pullURL(strings.TrimRight(base, "/"), owner, name, n), nil)
+	if err != nil {
+		return PRState{}, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := client.Do(req)
+	if err != nil {
+		return PRState{}, fmt.Errorf("could not reach GitHub while reading %s pull request #%d: %v", repo, n, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return PRState{}, fmt.Errorf("GitHub answered %d reading %s pull request #%d without a credential", resp.StatusCode, repo, n)
+	}
+	var r pullJSON
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&r); err != nil {
+		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d is not the expected JSON: %v", repo, n, err)
+	}
+	return prState(r, repo, n)
 }
 
 // prReadMintRequest is the body of the token muster itself uses to read one
@@ -869,38 +963,20 @@ func (a *App) scopedReadToken(ctx context.Context, owner, name, prefix string, r
 // no allowlisted installation, a 404, a 5xx, ctx's deadline, a busy mint lock —
 // is an error, which the caller reads as "unknown".
 func (a *App) PullRequestState(ctx context.Context, repo string, n int64) (PRState, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" || strings.Contains(name, "/") || n <= 0 {
-		return PRState{}, fmt.Errorf("%q #%d is not owner/name and a pull request number", repo, n)
+	owner, name, err := splitPull(repo, n)
+	if err != nil {
+		return PRState{}, err
 	}
 	tok, err := a.prReadToken(ctx, owner, name)
 	if err != nil {
 		return PRState{}, err
 	}
-	var r struct {
-		State  string `json:"state"`
-		Merged bool   `json:"merged"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-		ClosedAt *time.Time `json:"closed_at"`
-		Title    string     `json:"title"`
-	}
-	if err := a.do(ctx, http.MethodGet, a.cfg.BaseURL+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name)+"/pulls/"+
-		strconv.FormatInt(n, 10), "token "+tok, nil, &r, "reading "+repo+" pull request #"+strconv.FormatInt(n, 10), owner); err != nil {
+	var r pullJSON
+	if err := a.do(ctx, http.MethodGet, pullURL(a.cfg.BaseURL, owner, name, n), "token "+tok, nil, &r,
+		"reading "+repo+" pull request #"+strconv.FormatInt(n, 10), owner); err != nil {
 		return PRState{}, err
 	}
-	if r.State != "open" && r.State != "closed" {
-		return PRState{}, fmt.Errorf("GitHub's answer for %s pull request #%d has state %q", repo, n, r.State)
-	}
-	st := PRState{State: r.State, Merged: r.Merged, Title: r.Title}
-	if validCommitSHA(r.Head.SHA) {
-		st.HeadSHA = r.Head.SHA
-	}
-	if r.ClosedAt != nil && r.State == "closed" {
-		st.ClosedAt = r.ClosedAt.UTC()
-	}
-	return st, nil
+	return prState(r, repo, n)
 }
 
 // validCommitSHA reports whether s is a full hex commit id (40 for SHA-1, 64

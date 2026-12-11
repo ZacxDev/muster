@@ -169,6 +169,10 @@ const (
 	// claude is when the tmux server's PATH does not reach it.
 	envAgentSpawnOfficerRate = "MUSTER_MIRROR_AGENT_SPAWN_OFFICER_RATE"
 	envClaudePath            = "MUSTER_MIRROR_CLAUDE_PATH"
+	// The chief's Cairn arc read (mirrorhost's cairnarc.go): off by default,
+	// and the client it runs.
+	envCairn    = "MUSTER_MIRROR_CAIRN"
+	envCairnBin = "MUSTER_MIRROR_CAIRN_BIN"
 	// envAgentSpawnSkipPermissions: -agent-spawn-skip-permissions, OFF unless
 	// set to a true value (what strconv.ParseBool reads as true: 1, t, T,
 	// TRUE, true, True); any other non-bool value stops the daemon.
@@ -309,6 +313,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	agentSpawnRepos := fs.String("agent-spawn-repos", getenv(envAgentSpawnRepos), "comma-separated <owner>/<repo> this host will spawn agents in. EMPTY BY DEFAULT: with none listed, -agent-spawn starts nothing ("+envAgentSpawnRepos+")")
 	agentSpawnRate := fs.String("agent-spawn-rate", or(getenv(envAgentSpawnRate), mirrorhost.DefaultAgentSpawnRate), "this host's own spawn rate limit, counted from the audit log ("+envAgentSpawnRate+")")
 	agentSpawnOfficerRate := fs.String("agent-spawn-officer-rate", or(getenv(envAgentSpawnOfficerRate), mirrorhost.DefaultAgentSpawnOfficerRate), "with -agent-spawn: this host's own ceiling on every OFFICER spawn together, counted from the audit log; -agent-spawn-rate is the chief's. muster limits each officer below it by its own poll and schedule ("+envAgentSpawnOfficerRate+")")
+	cairnOn := fs.Bool("cairn", envBool(envCairn), "let your chief read which recorded Cairn work arc a mirrored Claude Code session belongs to, by running this host's own Cairn client (read verbs only) in the session's working directory, with the client's own routing and credentials; muster never holds them. OFF by default: muster then answers cairn-disabled for this host ("+envCairn+")")
+	cairnBin := fs.String("cairn-bin", getenv(envCairnBin), "the Cairn client -cairn runs: a path, or a name looked up on this daemon's PATH (a service unit's PATH is usually narrower than your shell's); empty is `"+mirrorhost.DefaultCairnBin+"`. None found: muster answers cairn-missing ("+envCairnBin+")")
 	claudePath := fs.String("claude-path", getenv(envClaudePath), "the claude binary a spawned agent runs, as an absolute path; empty (the default) looks `claude` up on the tmux SERVER's PATH, which an install that put claude in ~/.local/bin may not reach. The hello tells muster whether claude was found and logged in ("+envClaudePath+")")
 	agentSpawnLog := fs.String("agent-spawn-log", or(getenv(envAgentSpawnLog), defaultAgentSpawnLog(getenv)), "the append-only spawn audit log (JSON lines, 0600): every request before any work starts, and its result; a spawn whose first line cannot be written is refused ("+envAgentSpawnLog+")")
 	// Previews (preview.go): off by default; in this release -preview only
@@ -564,6 +570,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		NoWork:        e2eNoWork != nil && e2eNoWork(),
 		Previews:      previews,
 		Refresh:       refreshOverride(),
+		Cairn:         &mirrorhost.CairnReader{On: *cairnOn, Bin: *cairnBin},
 		FakeSpawn:     e2eSpawn, FakeSpawnRuntimes: e2eSpawnRuntimes,
 		Jobs:          jobs, JobsError: jobsErr,
 	})

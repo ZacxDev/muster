@@ -432,6 +432,12 @@ type Extensions struct {
 	// False, the default, is exactly the build before it: no card slot, the
 	// routes answer 404, fleet_list's rows are as they were.
 	FleetDigest bool
+	// FleetCairn offers the chief session_arc and adds a session's arc to
+	// session_context (MUSTER_FLEET_CAIRN=1; session_arc.go). The read runs on
+	// the session's own host (its muster-mirror's Cairn client): the server
+	// holds no Cairn credential. False, the default, is the build before it:
+	// the tool is not listed and session_context adds nothing.
+	FleetCairn bool
 	// Fleet is the digest's marks (internal/fleet, migration 0147). nil (no
 	// database): the digest keeps no "since you last looked" baseline and no
 	// Fleet chat.
@@ -754,6 +760,16 @@ type GitHubApp interface {
 func (s *Server) UseExtensions(ext Extensions) {
 	s.extDefects = ext.defects()
 	ext.Notes = withSessionLiveness(ext.Notes, ext.SessionLiveness)
+	// The chief's own pool of open asks (attention.New.ChiefAskers): the store
+	// asks, for every ask it files, which of the owner's agents are chiefs
+	// (chiefAskerIDs, the one rule of whose asks are a chief's). Given to the
+	// store itself, never a wrapper: a wrapper would hide the store's optional
+	// interfaces (FollowedAsks, the team page card doors) from their callers.
+	if st, ok := ext.Attention.(interface {
+		UseChiefAskers(func(context.Context) []int64)
+	}); ok {
+		st.UseChiefAskers(s.chiefAskerIDs)
+	}
 	// The ask log (ask_log.go): its capture of attention asks is the store,
 	// wrapped, so every path that creates or settles one is seen.
 	s.askLog = nil

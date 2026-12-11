@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 )
@@ -54,24 +55,38 @@ func TestThePGStoreCountsActiveJobsAndFindsAKey(t *testing.T) {
 	if got, err := s.Get(as(1), withPR.ID); err != nil || got.PR != 7 || got.SHA != fullSHA {
 		t.Fatalf("a sha job read back with pr %d (sha %q), %v; want 7", got.PR, got.SHA, err)
 	}
-	if _, _, err := s.Create(as(1), NewJob{AgentID: c.ID, Agent: c.Name, Prompt: "p", PR: -1, TimeoutSeconds: 60}); err == nil ||
+	// Create's contract refuses a negative pr before Postgres; the CHECK behind
+	// it is reached past the contract with a direct UPDATE, so each is tested
+	// on its own and a migration loosening jobs_pr_check still fails here.
+	if _, _, err := s.Create(as(1), NewJob{AgentID: c.ID, Agent: c.Name, Prompt: "p", PR: -1, TimeoutSeconds: 60}); !errors.Is(err, ErrContract) ||
+		!strings.Contains(err.Error(), "new_job.pr_not_negative") {
+		t.Fatalf("pr -1: %v, want the new_job.pr_not_negative contract", err)
+	}
+	if _, err := pool.Exec(as(1), `UPDATE jobs SET pr = -1 WHERE id = $1`, withPR.ID); err == nil ||
 		!strings.Contains(err.Error(), "jobs_pr_check") {
-		t.Fatalf("pr -1: %v, want jobs_pr_check", err)
+		t.Fatalf("UPDATE pr = -1: %v, want jobs_pr_check", err)
 	}
 	mk(1, a, "", "")
 	a3 := mk(1, a, "", "")
 	b1 := mk(1, b, "", "")
 	mk(1, c, "", "")
 	mk(2, m, "count-m1", "")
+	var b1Held time.Time
 	for _, id := range []int64{a1.ID, b1.ID} {
-		if ok, err := s.Start(as(1), id, "alpha", 0); !ok || err != nil {
+		held, ok, err := s.Start(as(1), id, "alpha", 0)
+		if !ok || err != nil {
 			t.Fatalf("start %d: %v %v", id, ok, err)
 		}
-	}
-	for _, id := range []int64{a3.ID, b1.ID} {
-		if ok, err := s.Finish(as(1), id, Failed("x", "y")); !ok || err != nil {
-			t.Fatalf("finish %d: %v %v", id, ok, err)
+		if id == b1.ID {
+			b1Held = held
 		}
+	}
+	// a3 never started: it ends the way an unstarted job does.
+	if ok, err := s.FinishQueued(as(1), a3.ID, Failed("x", "y")); !ok || err != nil {
+		t.Fatalf("finish %d: %v %v", a3.ID, ok, err)
+	}
+	if ok, err := s.Finish(as(1), b1.ID, b1Held, Failed("x", "y")); !ok || err != nil {
+		t.Fatalf("finish %d: %v %v", b1.ID, ok, err)
 	}
 	got := countsSeen(t, s, 1, []int64{a.ID, b.ID, m.ID})
 	// (c's jobs, the pr one included, are not asked about.)

@@ -71,8 +71,8 @@ func TestTheChiefChatHasNoChatBar(t *testing.T) {
 // has the page's sessions dropdown — a row switches with an hx-get of the panel
 // body (never a navigation), the "+" and the open row's ⋯ actions post with
 // ?surface=chief-panel into #chief-panel-body — and its title bar carries no
-// context slot (the meter is on the dropdown's trigger, with the panel's own
-// id).
+// context slot (the context chip is on the dropdown's trigger, with the
+// panel's own ids: the panel has no header to hold it).
 func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 	for _, c := range chiefKinds {
 		chat := chiefChatView(ChatSurfaceChiefPanel, c.bar, chiefSheetSessions(c.bar.SessionID))
@@ -116,8 +116,10 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 		if !strings.Contains(strip, `popovertarget="chief-panel-chat-menu-`+strconv.FormatInt(c.bar.SessionID, 10)+`"`) || strings.Contains(strip, `"chief-chat-menu-`) {
 			t.Errorf("%s: the panel's menus are not its own ids", c.kind)
 		}
-		if !strings.Contains(strip, `<span id="chief-panel-context-meter"`) || strings.Contains(strip, `id="chief-context-meter"`) {
-			t.Errorf("%s: the panel's trigger has no context meter slot of its own id", c.kind)
+		// The chip's slot on the trigger; its popover beside the dropdown.
+		if !strings.Contains(strip, `<span id="chief-panel-context"`) || !strings.Contains(body, `<div id="chief-panel-context-detail" popover="auto"`) ||
+			strings.Contains(body, `id="chief-context"`) || strings.Contains(body, `id="chief-context-detail"`) {
+			t.Errorf("%s: the panel's trigger has no context chip slot and popover of its own ids", c.kind)
 		}
 		// The menus are placed: the shell the panel lives in has no
 		// floatingMenuScript of its own.
@@ -396,50 +398,6 @@ func TestASharedRoomsStripOnlySwitches(t *testing.T) {
 	}
 }
 
-// TestTheContextMeterIsOnTheBarNotTheMenu: the chief page's header carries
-// no context slot at all — the ⋯ menu's "Memory used" line is gone, outside the
-// menu and in it — and the bar under it (chiefPageStrip) holds the meter's
-// slot on the dropdown's trigger: loading its own chat's meter, refreshed when
-// a turn of the chief starts or ends or a reply is stored, its own target,
-// hidden while empty. Claude-code (folded) and gateway chiefs alike. A
-// worker's page has none. RED at the base: the slot was the ⋯ menu's
-// (id "chief-context"), and the bar had none.
-func TestTheContextMeterIsOnTheBarNotTheMenu(t *testing.T) {
-	for _, kind := range []string{"claude-code", "gateway"} {
-		for _, c := range chiefKinds {
-			v := chiefChatView(ChatSurfacePage, c.bar, []SessionView{{ID: c.bar.SessionID, Active: true}})
-			v.Kind = kind
-			v.Card = AgentCardView{ID: 42, Name: "chiefy", IsChief: true}
-			head := renderString(t, agentDetailHeader(v))
-			if !strings.HasPrefix(head, "<header") {
-				t.Fatalf("%s: not a header: %.80s", kind, head)
-			}
-			for _, banned := range []string{"/chat-context", `id="chief-context"`, "data-chief-memory", "data-chief-context-row", "chief-context-chip"} {
-				if strings.Contains(head, banned) {
-					t.Errorf("%s %s: the header carries %s", kind, c.kind, banned)
-				}
-			}
-			trig := chiefTrigger(t, "page", renderString(t, chiefPageStrip(v)))
-			slot := byID(trig, "chief-context-meter")
-			if slot == nil {
-				t.Errorf("%s %s: no context meter slot on the bar's trigger", kind, c.kind)
-				continue
-			}
-			got := htmlOf(t, slot)
-			for _, want := range []string{`hx-get="` + ChiefContextPath("chiefy", c.bar.SessionID) + `"`, `hx-target="this"`, `hx-swap="innerHTML"`,
-				`sse:chat.turn[JSON.parse(detail.data).id===`, `sse:chat.reply[JSON.parse(detail.data).id===`, `load, `, "empty:hidden"} {
-				if !strings.Contains(got, want) {
-					t.Errorf("%s %s: the slot lacks %s: %s", kind, c.kind, want, got)
-				}
-			}
-		}
-		w := renderString(t, AgentDetailPage(AgentDetailView{ID: 3, Name: "w", Kind: kind, Card: AgentCardView{ID: 3, Name: "w"}}, Features{}))
-		if strings.Contains(w, "/chat-context") || strings.Contains(w, "chief-context-meter") {
-			t.Errorf("%s: a worker's page has the chief's context meter", kind)
-		}
-	}
-}
-
 // TestTheChiefSwitcherListsThePrimaryFirstWithUnreadDots: the sessions dropdown, on
 // both surfaces, draws the chats in the order given — the server's
 // agents.SwitcherOrder — with the primary marked on the primary, an unread dot
@@ -499,74 +457,6 @@ func TestTheComposerIsFocusedOnlyWhenTheServerAsks(t *testing.T) {
 				t.Errorf("%s focus=%v: drops the focus parameter from the address %v", surface, focus, drop)
 			}
 		}
-	}
-}
-
-// TestTheContextMeterShowsTheShareOfTheWindow: the meter is the share of the
-// model's window, rounded DOWN, in the neutral colour below 70%, the warning
-// colour from 70% and the error colour from 90% — the boundaries pinned on
-// both sides on a 200k window (139,999 is 69%, 140,000 is 70%; 179,999 is
-// 89%, 180,000 is 90%) — and its detail is "<used> of <window>", in thousands
-// (rounded) or millions. A model whose window is not known (0) gets the
-// absolute count alone: no share, no detail to tap. RED at the base: there was
-// no meter (the ⋯ menu's line said "Memory used" past 350k only).
-func TestTheContextMeterShowsTheShareOfTheWindow(t *testing.T) {
-	for _, c := range []struct {
-		tokens, window int64
-		pct, level     string
-		colour         string
-		detail         string
-	}{
-		{76_400, 200_000, "38%", "ok", "text-fg2", "76k of 200k"},
-		{139_999, 200_000, "69%", "ok", "text-fg2", "140k of 200k"},
-		{140_000, 200_000, "70%", "warn", "text-st-warning-fg", "140k of 200k"},
-		{179_999, 200_000, "89%", "warn", "text-st-warning-fg", "180k of 200k"},
-		{180_000, 200_000, "90%", "high", "text-st-error-fg", "180k of 200k"},
-		{212_345, 200_000, "106%", "high", "text-st-error-fg", "212k of 200k"},
-		{372_600, 1_000_000, "37%", "ok", "text-fg2", "373k of 1M"},
-		{48_100, 131_072, "36%", "ok", "text-fg2", "48k of 131k"},
-	} {
-		var b bytes.Buffer
-		if err := RenderChiefContextMeter(&b, c.tokens, c.window); err != nil {
-			t.Fatal(err)
-		}
-		n := findAttr(parseFragment(t, b.String()), ChiefContextLevelAttr)
-		if n == nil || n.Data != "button" || attrOf(n, "type") != "button" {
-			t.Fatalf("%d of %d: the meter is not a button: %s", c.tokens, c.window, b.String())
-		}
-		if got := attrOf(n, ChiefContextLevelAttr); got != c.level {
-			t.Errorf("%d of %d: level %q, want %q", c.tokens, c.window, got, c.level)
-		}
-		if got := attrOf(n, chiefContextMeterAttr); got != strconv.FormatInt(c.tokens, 10) {
-			t.Errorf("%d of %d: the meter carries %q tokens", c.tokens, c.window, got)
-		}
-		for _, colour := range []string{"text-fg2", "text-st-warning-fg", "text-st-error-fg"} {
-			if nodeHasClass(n, colour) != (colour == c.colour) {
-				t.Errorf("%d of %d: colour %s is %v, want only %s", c.tokens, c.window, colour, nodeHasClass(n, colour), c.colour)
-			}
-		}
-		if got, want := focusNodeText(n), "Context used: "+c.pct+"· "+c.detail; got != want {
-			t.Errorf("%d of %d: the meter reads %q, want %q", c.tokens, c.window, got, want)
-		}
-		d := findAttr(n, "data-chief-context-detail")
-		if d == nil || !nodeHasClass(d, "hidden") || attrOf(n, "aria-expanded") != "false" {
-			t.Errorf("%d of %d: the detail is not hidden until a tap", c.tokens, c.window)
-		}
-		if got := attrOf(n, "title"); got != "Context used: "+c.detail {
-			t.Errorf("%d of %d: title %q, want %q", c.tokens, c.window, got, "Context used: "+c.detail)
-		}
-	}
-	// An unknown window: the absolute count, no share, nothing to tap.
-	var b bytes.Buffer
-	if err := RenderChiefContextMeter(&b, 76_400, 0); err != nil {
-		t.Fatal(err)
-	}
-	n := findAttr(parseFragment(t, b.String()), ChiefContextLevelAttr)
-	if n == nil || n.Data != "span" || attrOf(n, ChiefContextLevelAttr) != "unknown" || focusNodeText(n) != "Context used: 76k" {
-		t.Errorf("an unknown window's meter: %s", b.String())
-	}
-	if strings.Contains(b.String(), "%") || strings.Contains(b.String(), " of ") || strings.Contains(b.String(), "<button") {
-		t.Errorf("an unknown window's meter guesses a share: %s", b.String())
 	}
 }
 

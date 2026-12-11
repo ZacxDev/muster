@@ -611,7 +611,7 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 		Attachments: files, Why: s.askWhyFor(ctx, c, in.Context)})
 	switch {
 	case err == nil:
-	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany):
+	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany), errors.Is(err, attention.ErrTooManyForChief):
 		return toolErr("%s", strings.TrimPrefix(strings.TrimPrefix(err.Error(), attention.ErrInvalid.Error()+": "), "attention: "))
 	default:
 		s.logger.Printf("attention: ask by %s: %v", c.asker.Label, err)

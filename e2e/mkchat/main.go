@@ -56,8 +56,12 @@
 //
 // MUSTER_E2E_USAGE=<session id>:<context tokens>:<model> instead records one
 // chief turn's usage row for that session of the EXISTING agent
-// MUSTER_E2E_AGENT (chiefusage.RecordTurn, as the operator): what the chat
-// bar's context meter reads, without a runtime to answer a turn.
+// MUSTER_E2E_AGENT (chiefusage.RecordTurn, as the operator): what the chief
+// chat's context chip reads, without a runtime to answer a turn.
+//
+// MUSTER_E2E_USAGE_CLEAR=<session id> instead deletes every chief turn usage
+// row of that session of the EXISTING agent MUSTER_E2E_AGENT: a chat with no
+// turn reported yet, for a spec that runs its case more than once.
 //
 // 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_e2e" (e2edb.Check).
 //
@@ -160,6 +164,16 @@ func run() error {
 		}
 		return chiefusage.NewPG(pool).RecordTurn(ctx, chiefusage.Turn{Chief: sess.AgentID, Trigger: chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat},
 			Known: true, Tokens: chiefusage.Tokens{Input: tokens}, ContextTokens: tokens, SessionID: sess.ID, Model: parts[2]})
+	}
+	if v := os.Getenv("MUSTER_E2E_USAGE_CLEAR"); v != "" {
+		sess, err := agentSession(ctx, as, name, v)
+		if err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, `DELETE FROM chief_turn_usage WHERE session_id = $1`, sess.ID); err != nil {
+			return fmt.Errorf("clear usage: %w", err)
+		}
+		return nil
 	}
 
 	if os.Getenv("MUSTER_E2E_APPEND") == "1" {

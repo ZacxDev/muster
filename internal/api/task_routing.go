@@ -563,7 +563,7 @@ func (s *Server) toolTaskForward(ctx context.Context, a agents.Agent, taskID int
 		}
 		return toolErr("no running agent works task %d: use agent_dispatch or task_route_attention", taskID)
 	}
-	// 🔴 NOT askerAddressed: only the OWNER's own message answers an agent's
+	// 🔴 NOT askerAddressedCard: only the OWNER's own message answers an agent's
 	// open asks (docs/attention.md#answering); a forward is the chief's.
 	started, err := s.forwardToTaskAgent(ctx, *target, renderTaskForward(n, note, forwardByChief))
 	if errors.Is(err, errForwardOverLimit) {

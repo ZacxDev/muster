@@ -41,6 +41,26 @@ func TestEachSecretShapeIsRedacted(t *testing.T) {
 	}
 }
 
+// TestFlagRightAfterABareShortFlagIsRedacted: a secret flag that comes right
+// after a bare -u or -p (one with no value of its own) has its value redacted
+// too. The flag pattern once took the second flag as the first one's value,
+// and the match consumed it, so the value after it was never looked at.
+func TestFlagRightAfterABareShortFlagIsRedacted(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{`tool -u --token t0kval9 -v`, `tool -u --token «redacted» -v`},
+		{`mysql -p --password pw4val -h db`, `mysql -p --password «redacted» -h db`},
+		{`mysql -u -p s3cret -h db`, `mysql -u -p «redacted» -h db`},
+		{`tool -U --API-KEY k3yval7`, `tool -U --API-KEY «redacted»`},
+		// Controls that were already redacted: a word between the flags.
+		{`tool -u admin --token t0kval9 -v`, `tool -u admin --token «redacted» -v`},
+		{`mysql -u app -p s3cret -h db`, `mysql -u app -p «redacted» -h db`},
+	} {
+		if got := Secrets(c.in); got != c.want {
+			t.Errorf("Secrets(%q)\n got %q\nwant %q", c.in, got, c.want)
+		}
+	}
+}
+
 // shapeCorpus is every input TestEachSecretShapeIsRedacted pins, and a few
 // spellings only the patterns' case folding matches.
 var shapeCorpus = []string{

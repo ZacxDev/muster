@@ -54,22 +54,26 @@ var stepUpChannels = map[string]stepUpChannel{
 	"attention_opencode.go:handleAttentionOpenCodeAnswer": {how: "form", proof: "TestTheOpenCodeRelayFormConfirmsInPlace"},
 	"end_session.go:teamEndCardRefusal":                   {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"},
 	"team_dispatch.go:teamCardRefusal":                    {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"},
-	"outreach_batch.go:handleOutreachBatchDecide":         {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"}, // the Asks page's dialog, drawn with plugins off too
-	"content_sets_ui.go:handleContentSetDecide":           {how: "form", proof: "TestTheContentSetFormsConfirmInPlace"},
-	"plugin_drafts.go:decideDraft":                        {how: "form", proof: "e2e/tests/plugins.spec.ts"},
-	"session_wake.go:wakeRetryStale":                      {how: "form", proof: "TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn"},
-	"officer_operator_chat.go:handleOfficerChatCard":      {how: "form", proof: "TestAConfirmCardApprovalNeedsARecentSignIn"}, // the officer page draws draftStepUpHTML with an open card
-	"officer_daily_limit.go:handleOfficerDailyLimit":      {how: "form", proof: "TestRaisingTheDailyLimitNeedsAFreshSignIn"},  // a raise or no limit only; the officer page draws the dialog with the limit's Edit
-	"signin_app.go:handleAppSignInDecide":                 {how: "form", proof: "TestAppSignInApprovalNeedsAFreshSignIn"},
-	"plugin_pairing.go:decidePairForm":                    {how: "form", proof: "TestThePluginsPagePairingApproveConfirmsInPlace"},
-	"team_admin.go:handleAgentRotateCredentials":          {how: "form", proof: "TestTheAgentPageOffersRotateCredentialsToThoseWhoMayRotate"},
-	"team_connectors.go:decideTeamConnector":              {how: "form", proof: "TestTheTeamConnectorsPageConfirmsInPlace"},
-	"admin_apps.go:adminAppStale":                         {how: "form", proof: "TestAdminAppsIsAnAdminsAndInstallAndRotateNeedAFreshSignIn"},
-	"team_connectors.go:handleTeamStandingRevoke":         {how: "form", proof: "TestTheTeamConnectorsPageConfirmsInPlace"},
-	"team_hosts_page.go:teamHostsFresh":                   {how: "form", proof: "TestTheTeamHostsPageConfirmsInPlace"},
-	"team_plugins_page.go:teamPluginsFresh":               {how: "form", proof: "TestTheTeamPluginsPageConfirmsInPlace"},
-	"team_agents.go:teamAgentGate":                        {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator", reads: attachReads},
-	"mirror.go:handleMirrorTerminalWS":                    {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts", reads: attachReads},
+	// A team chief's card that proposes a route (ask_answer_authority.go): a
+	// member's approval on a stale sign-in is refused, and the card's form is
+	// drawn data-step-up-form (teamCardStepUpWhy) so the member confirms first.
+	"ask_answer_authority.go:proposalAnswerRefusal":  {how: "form", proof: "TestATeamMembersApprovalNeedsAnOperatorOnAFreshSignIn"},
+	"outreach_batch.go:handleOutreachBatchDecide":    {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"}, // the Asks page's dialog, drawn with plugins off too
+	"content_sets_ui.go:handleContentSetDecide":      {how: "form", proof: "TestTheContentSetFormsConfirmInPlace"},
+	"plugin_drafts.go:decideDraft":                   {how: "form", proof: "e2e/tests/plugins.spec.ts"},
+	"session_wake.go:wakeRetryStale":                 {how: "form", proof: "TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn"},
+	"officer_operator_chat.go:handleOfficerChatCard": {how: "form", proof: "TestAConfirmCardApprovalNeedsARecentSignIn"}, // the officer page draws draftStepUpHTML with an open card
+	"officer_daily_limit.go:handleOfficerDailyLimit": {how: "form", proof: "TestRaisingTheDailyLimitNeedsAFreshSignIn"},  // a raise or no limit only; the officer page draws the dialog with the limit's Edit
+	"signin_app.go:handleAppSignInDecide":            {how: "form", proof: "TestAppSignInApprovalNeedsAFreshSignIn"},
+	"plugin_pairing.go:decidePairForm":               {how: "form", proof: "TestThePluginsPagePairingApproveConfirmsInPlace"},
+	"team_admin.go:handleAgentRotateCredentials":     {how: "form", proof: "TestTheAgentPageOffersRotateCredentialsToThoseWhoMayRotate"},
+	"team_connectors.go:decideTeamConnector":         {how: "form", proof: "TestTheTeamConnectorsPageConfirmsInPlace"},
+	"admin_apps.go:adminAppStale":                    {how: "form", proof: "TestAdminAppsIsAnAdminsAndInstallAndRotateNeedAFreshSignIn"},
+	"team_connectors.go:handleTeamStandingRevoke":    {how: "form", proof: "TestTheTeamConnectorsPageConfirmsInPlace"},
+	"team_hosts_page.go:teamHostsFresh":              {how: "form", proof: "TestTheTeamHostsPageConfirmsInPlace"},
+	"team_plugins_page.go:teamPluginsFresh":          {how: "form", proof: "TestTheTeamPluginsPageConfirmsInPlace"},
+	"team_agents.go:teamAgentGate":                   {how: "terminal", proof: "TestATeamAgentsPagesConfirmInPlaceForAnOperator", reads: attachReads},
+	"mirror.go:handleMirrorTerminalWS":               {how: "terminal", proof: "e2e/tests/mirror-stepup.spec.ts", reads: attachReads},
 	// A shared session's page draws its screen with live keys only on a fresh
 	// sign-in; else read-only, and its composer's script asks (mirrorSend).
 	"session_guest.go:handleSharedSession":       {how: "none"},

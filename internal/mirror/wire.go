@@ -249,6 +249,13 @@ type Msg struct {
 	// Catalog (cataloged) is the answer to catalog request ID; nil with Error
 	// set when the host refused it.
 	Catalog *Catalog `json:"catalog,omitempty"`
+	// CairnReport (hello) is the host ADVERTISING that it answers an arc read
+	// (TypeCairnArc, cairnarc.go). Only a v2 host sets it. Backward-compatible
+	// both ways, like CatalogReport.
+	CairnReport bool `json:"cairnReport,omitempty"`
+	// CairnArc (cairn-arced) is the answer to arc read ID; nil with Error set
+	// when the host refused it.
+	CairnArc *CairnArc `json:"cairnArc,omitempty"`
 	// ID names one terminal stream (open, resize, close, closed).
 	ID uint32 `json:"id,omitempty"`
 	// Session is the tmux session an open attaches to.

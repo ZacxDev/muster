@@ -75,10 +75,13 @@ card's actions. An ask's or notice's **View in session** (where muster can open
 the session) and task link (where the ask is about a task) are chips of its
 source row, under the head ([the ask card](#the-ask-card)); any other card's
 footer holds them. **Dismiss** — a
-small ✕ button (named *Dismiss* or *Dismiss without answering* for a screen
-reader) — ends the footer when the footer has links, and otherwise ends the
-answer row; never the head, and never a footer of its own. (A notice with
-nothing to link says **Dismiss** in words.) The microphone is drawn only while
+small button that says **Dismiss** (named *Dismiss without answering* for a
+screen reader) — ends the footer when the footer has links, and otherwise ends
+the answer row; never the head, and never a footer of its own. It is never the
+close mark (✕) alone, which reads as "leave this". Opening, viewing or leaving
+an ask (Back, a tap outside, closing the sidebar) never answers, dismisses or
+removes it. (A notice
+with nothing to link says **Dismiss** too.) The microphone is drawn only while
 dictation is on. An ask's options sit two to a row when there are two to four
 short ones (each at most 18 characters), one to a row otherwise. The question
 is cut to three lines until the card is expanded.
@@ -395,17 +398,9 @@ exists. Session and ask markers follow one rule: alone in a code span a
 marker is still a card; inside longer code or a fenced block it stays as
 written.
 
-**Answering from the card.** Only a plain open question draws its options as
-buttons on the card: an agent's or a session's ask, with options, one pick.
-A press posts that option to this view's own route,
-`POST /attention/asks/{id}/answer`, with every check an answer here has
-(signed in, same origin, your own ask, still open); the first press turns the
-card's buttons off and, once accepted, the card says **answered** and offers
-nothing more. A second press — or a second post — is refused, so the asker
-gets one answer. Everything else is a card that only OPENS the ask, never acts
-in place: a step-up confirmation card (a content-set approval is one), a
-chief's proposal or dispatch approval, a task's ask, a multi-select ask, a
-notice, and any ask that is not open.
+**Answering from the card.** It is the same card every chat draws an ask with
+([Asks in the chat](#asks-in-the-chat)), and it answers in place under the
+same rule.
 
 ### Searching your asks
 
@@ -934,6 +929,61 @@ session page until the panel is opened.
 
 Routes: `GET /ui/mirror/session-asks?host=&session=&window=` and
 `GET /ui/agents/{name}/session-asks` (`internal/api/session_asks.go`).
+
+### Asks in the chat
+
+**A session's ask is also in its own chat.** Every ask a session raises waits
+in this queue as before, and is ALSO drawn in that session's conversation,
+where it was asked, so you can answer it without leaving the chat:
+
+- **an agent's chat** (a dispatched agent's, and the chief's own): under the
+  `attention_ask` call that raised it. A runtime that stores a call's result
+  empty (an opencode session) is matched to the ask the agent filed while the
+  call ran;
+- **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
+  whole as the call's result arrives (nothing on screen moves when it
+  appears);
+- **an officer's Chat tab**, where the officer asked;
+- **the chief's reply** naming an ask ([above](#asks-the-chief-names)).
+
+It is one card everywhere: the question, who asked, how long ago and its state
+(**open**, **answered**, **expired** or **cancelled**). An open one you may
+answer here offers its options as buttons (one tap answers), boxes to tick for
+a multi-select ask, and a box for an answer in your own words with **Send**. An
+answered one shows the answer and who gave it.
+
+**One answer path.** The card posts to the ask's own route,
+`POST /attention/asks/{id}/answer` — the ask page's and this view's — with every
+check an answer here has: signed in, same origin, your own ask, the step-up a
+card needs, still open. The first answer wins; a second one, from the card or
+anywhere else, is refused with the same sentence this view gives, and the card
+then shows how the ask stands.
+
+**Live both ways.** Answered on the card, the ask is answered here too (and
+leaves the Open tab). Answered, dismissed or expired here — or from a phone —
+the card in the chat flips to its new state without a reload, on the same event
+this view refreshes on (`GET /ui/ask-cards?id=…` reads the cards again). An
+answer being typed into an open card is kept.
+
+**What is not answered on the card**, and why — each is drawn read-only, with
+**Open** (its place on this view) or a button to its own page:
+
+- a step-up confirmation card, or a card that needs **Confirm it's you**: the
+  card offers that button, which opens the ask's page, where the fresh sign-in
+  (a passkey, or your phone) runs;
+- a chief's proposal, a dispatch approval or a rule card (its answer starts
+  something), and a task's ask (its Release option): **Open**. In the chief's
+  chat a chief's own `ask_owner` question keeps its own card, answered as your
+  next message;
+- an ask with files attached: the card cannot show them, so **Open**;
+- a Claude Code session's own question picker (`AskUserQuestion`) is not an
+  Attention ask: the Rendered view draws it as its own card, answered by typing
+  into the terminal's picker ([mirroring.md](mirroring.md)).
+
+**Who sees it.** Only your own asks are drawn, and only in the chat of the
+agent or session that raised it — a call's result naming another session's ask
+draws nothing. A team's ask stays in this queue. On a session share link the
+holder watches: the card is read-only, with no answer control and no link.
 
 ### Suggested replies to an ask
 
@@ -1947,8 +1997,9 @@ mirrored dispatch, [design](design/chief-dispatch.md#28-mirrored-dispatch-choosi
 Whether an answer picked one of the ask's options is read from the row: the
 answer must be exactly one of its stored options (`attention.Ask.ChosenOption`).
 A chief's `ask_owner` card is marked as one (`owner_card`, 0092): it is
-answered only through your own doors, so `attention_answer` is refused for it,
-and a message you type to the chief settles only its oldest open card.
+answered only through your own doors, so `attention_answer` is refused for it.
+Its option (or Other answer) tapped in the chief's chat is sent as your next
+message to the chief, naming the card, and settles that card alone.
 
 **Or in the session.** Writing to the asker directly answers it too: a message
 you send into a mirrored session's Claude Code pane (the rendered view's Send —
@@ -1968,6 +2019,25 @@ message. Only your own messages count: a message routed by the chief, the
 chief's hand-back turn, a message over the machine door
 (`POST /api/agents/{name}/messages`) and anything an agent sends do not. A
 reply draft decided outside muster is not cleared by this (it is not an ask).
+
+**Never the chief's.** A message you type to the chief — in its chat, its
+panel, or from a session's view — answers none of the chief's asks: you talk
+to the chief about everything, so a line to it is not an answer to whatever it
+asked (an earlier rule closed every open chief ask, task-release gates
+included, with the next line typed to it). A chief's ask closes only when it is
+answered on its card (in the chat, here or on its page), dismissed, or
+expires. The one message that does settle a chief's ask is the one its own
+`ask_owner` card sends when you tap an option there: it names that card and
+settles it alone. The rule is the asker's — the chief — never the message's
+words; dispatched agents and mirrored sessions keep answered-in-session.
+
+**The chief's own pool.** Since a chief's asks stay open until answered, they
+are counted apart: a chief has at most 50 open asks of its own (its next is
+refused, "you already have 50 open asks waiting on your owner"), and they never
+count toward your cap of 50 open questions, so a chief asking a lot can never
+refuse another session's or agent's question. Which asks are a chief's is one
+rule: the chief, an agent with a reserved chief name, or any agent labelled
+"chief" (any case, spaces around it).
 
 ## The summary API
 

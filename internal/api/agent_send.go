@@ -165,7 +165,7 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 	// The operator wrote to the agent: its open asks are answered here — or,
 	// for a member on a team agent, once the turn passes its fresh role check
 	// and the runtime takes it (addressAsker).
-	ctx = s.addressAsker(ctx, a, text)
+	ctx = s.addressAsker(ctx, a, text, ownerCardParam(r.PostFormValue(ui.OwnerCardField)))
 	s.startAgentTurn(ctx, a, session, text, ownerTypedBy(ctx), nil)
 	s.logger.Printf("agents: sent a message to %s (session %d)", a.Name, session.ID)
 	sent()
@@ -218,4 +218,14 @@ const AgentTurnFailedPrefix = "⚠ This message was not answered: "
 // wait, chat_busy.go) — two copies are how the socket door came to store none.
 func turnFailedParts(err error) []agents.TurnPart {
 	return []agents.TurnPart{{Kind: "text", Content: AgentTurnFailedPrefix + err.Error()}}
+}
+
+// ownerCardParam is a chat post's ui.OwnerCardField: the ask_owner card the
+// message answers, 0 for none or a value that is not an id.
+func ownerCardParam(v string) int64 {
+	n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }

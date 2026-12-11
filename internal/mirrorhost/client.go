@@ -117,6 +117,9 @@ type Config struct {
 	// FOR THE BROWSER SUITE'S OLDER-HOST CASE ONLY (internal/cmd/host's
 	// e2emirror build); no flag sets it.
 	NoCatalog bool
+	// Cairn answers the chief's arc reads (cairnarc.go); nil is off
+	// (MUSTER_MIRROR_CAIRN unset): every read answers cairn-disabled.
+	Cairn *CairnReader
 	// NoSubagents makes this host behave as one that predates the subagent
 	// cards (mirror.Msg.SubagentReport): no summaries on a view's stream, none
 	// advertised, no tail request answered. FOR THE OLDER-HOST TESTS ONLY
@@ -240,6 +243,8 @@ type Client struct {
 	log *log.Logger
 	// catalog outlives each connection, so its cache does too.
 	catalog *CatalogScanner
+	// cairn answers arc reads (cfg.Cairn, or an off reader).
+	cairn *CairnReader
 	// repos names each window's repository (repo.go); its per-cwd cache
 	// outlives each connection too.
 	repos *repoNamer
@@ -357,7 +362,11 @@ func New(cfg Config) (*Client, error) {
 			}
 		}
 	}
-	c := &Client{cfg: cfg, url: u, log: cfg.Logger, catalog: cat, repos: &repoNamer{}}
+	cr := cfg.Cairn
+	if cr == nil {
+		cr = &CairnReader{}
+	}
+	c := &Client{cfg: cfg, url: u, log: cfg.Logger, catalog: cat, cairn: cr, repos: &repoNamer{}}
 	c.tunnelTr = tunnelTransport(&c.wire)
 	// 🔴 NO REDIRECTS: the token rides every connect's Authorization header,
 	// which net/http would re-send to a Location on this hostname or a
@@ -537,6 +546,9 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	hello.AskCancel = conn.askCancel(hello.AskAnswer)
 	hello.StatusReport = reportsStatus(c.cfg.Backend)
 	hello.CatalogReport = version >= 2 && !c.cfg.NoCatalog
+	// Advertised whether or not the read is on: off, it answers
+	// cairn-disabled, which says more than an older host's silence.
+	hello.CairnReport = version >= 2
 	hello.SubagentReport = conn.subagentReport()
 	hello.OpenCodeAnswer = conn.openCodeAnswer()
 	// The same gate: the whole form is sent to a muster that can answer it.
@@ -642,6 +654,9 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 			return err
 		}
 	}
+	// A frame muster sent that this loop cannot use is logged once per reason
+	// on muster-mirror's output (mirror.FrameDrops) — never skipped silently.
+	drops := mirror.NewFrameDrops("muster ("+c.url+")", c.log.Printf, nil)
 	for {
 		typ, data, err := ws.Read(ctx)
 		if err != nil {
@@ -650,12 +665,15 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		switch typ {
 		case websocket.MessageBinary:
 			id, p, err := mirror.DecodeData(data)
-			if err == nil {
-				conn.input(id, p)
+			if err != nil {
+				drops.Drop(mirror.DropShortData, len(data), "")
+				continue
 			}
+			conn.input(id, p)
 		case websocket.MessageText:
 			var m mirror.Msg
 			if json.Unmarshal(data, &m) != nil {
+				drops.Drop(mirror.DropNotJSON, len(data), "")
 				continue
 			}
 			switch m.Type {
@@ -694,6 +712,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 				if conn.version >= 2 && !c.cfg.NoCatalog {
 					go traced(m, conn.catalog)
 				}
+			case mirror.TypeCairnArc:
+				if conn.version >= 2 {
+					go traced(m, conn.cairnArc)
+				}
 			case mirror.TypeOpenCodeForm:
 				if conn.version >= 2 {
 					go traced(m, conn.openCodeForm)
@@ -724,6 +746,8 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 				if conn.version >= 2 {
 					conn.jobRun(data)
 				}
+			default:
+				drops.Drop(mirror.DropUnknownType, len(data), m.Type)
 			}
 		}
 	}

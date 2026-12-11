@@ -737,6 +737,22 @@ func (s *Service) CatalogWindow(ctx context.Context, host, session, window strin
 	return s.hub.CatalogWindow(ctx, o, host, session, window)
 }
 
+// CairnArc is the Cairn arc read of the Claude Code session claudeSession in
+// one window of one of the caller's OWN host sessions (window == "" is the
+// session's active window). See Hub.CairnArc.
+//
+// 🔴 OWN HOSTS ONLY, NEVER A TEAM'S: it binds owner, not access, so a
+// principal aimed at a team (ForOwner) still reads only its own hosts — the
+// rule the chief's fleet reads follow (Hosts). A team host's arcs are its own
+// chief's, a later decision.
+func (s *Service) CairnArc(ctx context.Context, host, session, window, claudeSession string) (CairnArc, error) {
+	o, err := owner(ctx)
+	if err != nil {
+		return CairnArc{}, err
+	}
+	return s.hub.CairnArc(ctx, o, host, session, window, claudeSession)
+}
+
 // IsAttachRefusal reports whether err is one of the plugin's own refusals,
 // whose text is written for the operator and is passed to the browser as is.
 func IsAttachRefusal(err error) bool {

@@ -169,6 +169,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		Fleet:         struct{ fleet.Store }{},
 		FleetPRStates: stubFleetPRStates{},
 		FleetDigest:   true,
+		FleetCairn:    true,
 		SessionWakes:  struct{ sessionwake.Store }{},
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},

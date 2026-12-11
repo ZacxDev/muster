@@ -128,6 +128,9 @@ async function script(body: { input?: { type?: string; content?: string; call_id
       return { call: { id: 'call_ask_target', name: 'ask_owner', args: { question: 'Where should I run it: Claude, or an OpenRouter model?', options } } };
     }
     if (o.call_id.startsWith('call_dispatch')) return { text: o.output.includes('"agent_id"') ? 'Started it.' : 'It was refused.' };
+    // The chief's own attention_ask came back with its ask: it says so and
+    // ends the turn (the answer is delivered to it later).
+    if (o.call_id.startsWith('call_attn')) return { text: o.output.includes('"id"') ? 'ATTN-ASKED: it waits on you.' : 'ATTN-REFUSED: ' + o.output.slice(0, 200) };
     return { text: 'ok' };
   }
 
@@ -143,13 +146,21 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   // teach it: muster draws it as a session card (ui/session_card.go).
   // A reply naming one of the owner's ASKS by its marker: muster draws it as
   // an ask card (ui/ask_mention_card.go).
+  // The chief asking its owner itself, through attention_ask (the Asks queue's
+  // tool): its question and two options, from the owner's words.
+  const attn = /ATTN-ASK-ME (\S+)/.exec(first);
+  if (attn) {
+    return {
+      call: { id: 'call_attn_' + requests.length, name: 'attention_ask', args: { question: `Which week should the launch be (${attn[1]})?`, headline: 'Launch week', options: ['This week', 'Next week'] } },
+    };
+  }
   const askNamed = /ASKCARD-ME (\d+)/.exec(first);
   if (askNamed) return { text: `Please answer [[ask:${askNamed[1]}]] when you can.` };
   const named = /CARD-ME agent:(\d+)/.exec(first);
   if (named) return { text: `Ask [[session:agent:${named[1]}]] about the retry logging.` };
   if (first.includes('SIDE-USAGE')) {
     // 330,000 + 30,000 + 2,345 = 362,345 in context (output is not counted):
-    // the count the bar's context meter shows (this fake model's window is
+    // the count the header's context chip shows (this fake model's window is
     // not known, so no share).
     return {
       text: 'GOT: ' + first.slice(-200),
@@ -842,24 +853,27 @@ for (const vp of [
       await noSheet(page);
 
       // 3. Once it has a line, + makes a NEW chat. The turn reports its tokens:
-      // the bar's context meter shows them when it ends, no reload.
+      // the header's context chip shows them when it ends, no reload.
       await expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
-      // No context slot in the header, nor a memory line in its ⋯ menu.
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, header #chief-context, [data-chief-memory]')).toHaveCount(0);
-      const meter = trigger(page, 'page').locator('[data-chief-context-meter]');
-      await expect(meter, 'no meter before a turn reported its tokens').toHaveCount(0);
+      // The chip's slot is the header's; none on the sessions bar, and no
+      // memory line in the ⋯ menu.
+      await expect(page.locator('header #chief-context')).toHaveCount(1);
+      await expect(trigger(page, 'page').locator('[data-chief-context-slot]'), 'no readout on the sessions bar').toHaveCount(0);
+      await expect(page.locator('[data-chief-memory]')).toHaveCount(0);
+      const chip = page.locator('header #chief-context-chip');
+      await expect(chip, 'no chip before a turn reported its tokens').toHaveCount(0);
       // A turn in the side chat that reports 362,345 tokens of context: the
-      // meter on the bar shows it when the turn ends, no reload. This chief's
+      // header's chip shows it when the turn ends, no reload. This chief's
       // model has no window muster knows (a fake gateway model), so it is the
       // absolute count, never a guessed share.
       await sendOnPage(page, `side question SIDE-USAGE (${vp.name})`);
       await expect(pageLog(page)).toContainText(`GOT: side question SIDE-USAGE (${vp.name})`, { timeout: 20_000 });
-      await expect(meter).toHaveCount(1, { timeout: 10_000 });
-      await expect(meter).toBeVisible();
-      await expect(meter).toHaveAttribute('data-chief-context-meter', '362345');
-      await expect(meter).toHaveAttribute('data-chief-context-level', 'unknown');
-      await expect(meter).toHaveText('Context used: 362k');
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, [data-chief-memory]')).toHaveCount(0);
+      await expect(chip).toHaveCount(1, { timeout: 10_000 });
+      await expect(chip).toBeVisible();
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('362k');
+      await expect(chip).not.toHaveAttribute('data-level', /./);
+      await expect(page.locator('#chief-context-detail [data-ctx-detail]')).toContainText('362,345 tokens');
+      await expect(page.locator('[data-chief-memory]')).toHaveCount(0);
       await openSessions(chats(page), vp.use.hasTouch);
       await tap(plus);
       await page.waitForURL((u) => sessionOf(u.toString()) !== s1);
@@ -1227,3 +1241,88 @@ test.describe('an ask the chief names, at 360px', () => {
     await expect(redrawn.locator('[data-ask-card-option]')).toHaveCount(0);
   });
 });
+
+// THE CHIEF'S OWN ASK, IN ITS CHAT (ui/ask_card.go): the chief asks its owner
+// through attention_ask, the Asks queue's tool, and the question is drawn in
+// the chief's chat under the call that raised it — answerable there, through
+// the ask's own answer route — and stays in the Asks queue, where it then
+// reads answered.
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the chief's own ask on a ${vp.name}`, () => {
+    test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
+
+    test('is in its chat where it was asked, answered there, and the queue shows it answered', async ({ page }) => {
+      test.setTimeout(120_000);
+      const tag = `${vp.name}-${stamp}`;
+      const question = `Which week should the launch be (${tag})?`;
+      await openChiefPage(page);
+      await sendOnPage(page, `ATTN-ASK-ME ${tag}`);
+      const reply = pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: 'ATTN-ASKED' }).last();
+      await expect(reply).toBeVisible({ timeout: 20_000 });
+      const card = pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
+      await expect(card, 'the ask is drawn in the chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
+      const id = Number(await card.getAttribute('data-ask-card-id'));
+      // Where it was asked: before the chief's reply that followed the call.
+      const order = await page.evaluate(([id]) => {
+        const log = document.getElementById('chat-log')!;
+        const c = log.querySelector(`[data-ask-card-row="${id}"]`)!;
+        const said = Array.from(log.querySelectorAll('[data-bubble="assistant"]'))
+          .filter((b) => (b.textContent || '').includes('ATTN-ASKED'))
+          .pop()!;
+        return !!(c.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }, [String(id)]);
+      expect(order, 'the card comes before the reply that followed the call').toBe(true);
+
+      const option = card.locator('[data-ask-card-option]', { hasText: 'Next week' });
+      expect((await option.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
+      if (vp.use.hasTouch) await option.tap();
+      else await option.click();
+      const settled = pageLog(page).locator(`[data-ask-card-id="${id}"]`).first();
+      await expect(settled).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+      await expect(settled.locator('[data-ask-card-answer-text]')).toHaveText('Next week');
+
+      await page.goto(origin + '/attention?tab=done');
+      await expect(page.locator(`#answered-${id}`)).toContainText('Next week');
+    });
+
+    // CHIEF: NEVER CLOSE (internal/api askerAddressedCard): a line the owner
+    // types to the chief about something else is not an answer — the chief's
+    // open ask stays in the queue and in its chat; answering it on its card is
+    // what takes it out.
+    test('a line typed to the chief leaves its ask open, in the queue and in its chat; its card answers it', async ({ page }) => {
+      test.setTimeout(120_000);
+      const tag = `${vp.name}-keep-${stamp}`;
+      const question = `Which week should the launch be (${tag})?`;
+      await openChiefPage(page);
+      await sendOnPage(page, `ATTN-ASK-ME ${tag}`);
+      await expect(pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: 'ATTN-ASKED' }).last()).toBeVisible({ timeout: 20_000 });
+      const card = () => pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
+      await expect(card()).toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
+      const id = Number(await card().getAttribute('data-ask-card-id'));
+
+      // Something unrelated, typed to the chief.
+      const unrelated = `Unrelated: what is on my plate today? (${tag})`;
+      await sendOnPage(page, unrelated);
+      await expect(pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: `GOT: ${unrelated}` }).last()).toBeVisible({ timeout: 20_000 });
+
+      // Read again from the server: still open in its chat, and in the queue.
+      await page.reload();
+      await expect(card(), 'still open in the chief\'s chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
+      const queue = await page.context().newPage();
+      await queue.goto(origin + '/attention');
+      await expect(queue.locator(`#ask-${id}`), 'still in the Asks queue').toBeVisible();
+
+      // Answered on its card: out of the queue.
+      const option = card().locator('[data-ask-card-option]', { hasText: 'This week' });
+      if (vp.use.hasTouch) await option.tap();
+      else await option.click();
+      await expect(pageLog(page).locator(`[data-ask-card-id="${id}"]`).first()).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+      await queue.reload();
+      await expect(queue.locator(`#ask-${id}`), 'answered, it leaves the queue').toHaveCount(0);
+      await queue.close();
+    });
+  });
+}

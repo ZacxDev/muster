@@ -45,7 +45,10 @@ const askOwnerDescription = "Ask your owner a question with choices, in your cha
 	"choice you put to your owner — which runtime or model to use, which of several tasks, whether to go ahead — never a " +
 	"list of options written in your reply. Calling it ENDS YOUR TURN: write your question into `question`, put nothing " +
 	"after the call, and wait for their answer. multi: true lets them pick several (their answer then lists the labels, " +
-	"separated by \"; \"). Keep labels short; put detail in an option's description."
+	"separated by \"; \"). Keep labels short; put detail in an option's description. When the question asks your " +
+	"owner whether to send ONE text to ONE of their mirrored sessions, pass proposes ({tool: \"route_to_session\", " +
+	"subject, text}) and no options: muster shows them the session and the text whole, with its own two buttons, and if " +
+	"they approve it there, muster sends exactly that text to that session itself, as their request, and tells you."
 
 // askOwnerToolDef is ask_owner's listing.
 func askOwnerToolDef() agents.ToolDef {
@@ -67,12 +70,32 @@ func askOwnerToolDef() agents.ToolDef {
 				},
 			},
 			"multi": map[string]any{"type": "boolean", "description": "true to let your owner pick more than one option."},
-		}, "question", "options")}
+			"proposes": map[string]any{
+				"type": "object",
+				"description": "The one route this question asks your owner to approve: the session and the exact text. " +
+					"muster shows both whole on the card with its own two buttons, and makes the route itself when they " +
+					"approve. Not with options or multi.",
+				"properties": map[string]any{
+					"tool":    map[string]any{"type": "string", "enum": []string{routeToSessionToolName}},
+					"subject": map[string]any{"type": "string", "description": "The session, \"mirror:<claude session id>\"."},
+					"text": map[string]any{"type": "string", "maxLength": attention.MaxProposalTextRunes,
+						"description": "The exact text to send: what your owner reads and approves."},
+				},
+				"required":             []string{"tool", "subject", "text"},
+				"additionalProperties": false,
+			},
+		}, "question")}
 }
 
 // askOwnerNext is ask_owner's result: what the model reads once it has asked.
 const askOwnerNext = "Asked: the question is on your owner's screen as a card with your options. END YOUR TURN NOW — " +
 	"write nothing more and call no other tool. Their answer arrives as their next message."
+
+// askOwnerNextProposing is ask_owner's result for a stored question that
+// proposes a route (ask_answer_authority.go).
+const askOwnerNextProposing = "Asked: your question is on your owner's screen with muster's own block showing the session " +
+	"and the text you proposed whole, and muster's two buttons. END YOUR TURN NOW — write nothing more and call no other " +
+	"tool. If they approve it, muster sends that text itself and its note of their answer says so: do not route it again."
 
 // toolAskOwner runs ask_owner for chief a (the chief-only gate is
 // dispatchAgentTool's): it checks the question, files it as the owner's STORED
@@ -84,9 +107,11 @@ const askOwnerNext = "Asked: the question is on your owner's screen as a card wi
 // through (attention.Answer stamps it), and an answer given there is delivered
 // to the chief as a turn, in the session it asked in (attention_delivery.go).
 // The chat draws the same row (chiefToolCard, by the result's ask_id). A tap in
-// the chat stays what it was in #496 — the owner's next typed message — and
-// that message settles the card in session (askerAddressed: the oldest open
-// card only), so every surface reads one state.
+// the chat is sent as the owner's next message, as in #496, and that message
+// names its card (ui.OwnerCardField) and settles THAT card in session,
+// whichever of the chief's open cards it is (askerAddressedCard →
+// chiefCardAnswered; never a line the owner merely typed — "Chief: never
+// close"), so every surface reads one state.
 //
 // 🔴 A REFUSED RAISE STILL ASKS (the attention store's cap, MaxOpenPerOwner, or
 // a database error): the result then names no ask_id and the chat draws the
@@ -97,18 +122,39 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 	if err != nil {
 		return toolErr("%s", err.Error())
 	}
-	out := map[string]any{"asked": true, "options": len(ask.Options), "next": askOwnerNext}
+	// What the question proposes (ask_answer_authority.go): refused here,
+	// before anything is asked. A proposing card's question is the chief's
+	// own, stored as written; the proposal is stored beside it, and its two
+	// buttons are muster's (proposalOptions).
+	proposes, why := s.proposalFor(ctx, ask.Proposes)
+	if why != "" {
+		return toolErr("%s", why)
+	}
 	labels := make([]string, 0, len(ask.Options))
 	for _, o := range ask.Options {
 		labels = append(labels, o.Label)
 	}
+	if proposes != nil {
+		labels = proposalOptions(proposes)
+	}
+	question := ask.Question
+	out := map[string]any{"asked": true, "options": len(labels), "next": askOwnerNext}
 	// The question remembers the session of the owner's view line it was
 	// raised in the turn of (chiefAskSubject), so the proposal that answers it
 	// withdraws it (withdrawAnsweredAsks).
-	if stored, err := s.raiseOwnerCard(ctx, a, ask.Question, labels, s.chiefAskSubject(ctx, a)); err != nil {
+	// 🔴 A PROPOSING CARD'S PUSH CARRIES NO ANSWER CHIPS (proposalCardFiled):
+	// its route is approved only on the card, where the text is whole.
+	if stored, err := s.raiseCard(ctx, a, question, labels, proposes != nil, s.chiefAskSubject(ctx, a), 0, nil, proposes); err != nil {
+		if proposes != nil {
+			return toolErr("the question could not be put in front of your owner (%s); nothing was asked", ownerCardRefusal(err))
+		}
 		s.logger.Printf("ask_owner: chief %s: not stored (%s), asked in the chat only: %v", a.Name, ownerCardRefusal(err), err)
 	} else {
 		out[ui.OwnerCardAskIDKey] = stored.ID
+		if proposes != nil {
+			s.proposalCardFiled(stored)
+			out["next"] = askOwnerNextProposing
+		}
 	}
 	agents.EndTurn(ctx)
 	return toolJSON(out)
@@ -127,7 +173,7 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 // none — muster's own cards.
 func (s *Server) raiseOwnerCard(ctx context.Context, chief agents.Agent, question string, options []string, about string,
 	wait ...time.Duration) (attention.Ask, error) {
-	return s.raiseCard(ctx, chief, question, options, false, about, firstWait(wait), nil)
+	return s.raiseCard(ctx, chief, question, options, false, about, firstWait(wait), nil, nil)
 }
 
 // firstWait is a card's optional wait (attention.New.Timeout; 0 = the
@@ -155,7 +201,7 @@ const holdCardWait = plugins.CardHoldTTL + plugins.CardAskOutlives
 // reaches the owner's phone; its card is cancelled.
 func (s *Server) raiseProposalCard(ctx context.Context, chief agents.Agent, question string, options []string,
 	wait ...time.Duration) (attention.Ask, error) {
-	return s.raiseCard(ctx, chief, question, options, true, "", firstWait(wait), nil)
+	return s.raiseCard(ctx, chief, question, options, true, "", firstWait(wait), nil, nil)
 }
 
 // raiseHeldCard is the card of an agent_dispatch HOLD (fileHeldDispatch): an
@@ -169,12 +215,13 @@ func (s *Server) raiseProposalCard(ctx context.Context, chief agents.Agent, ques
 // landed, "not a dispatch card", and an answer then skipped every team check.
 func (s *Server) raiseHeldCard(ctx context.Context, chief agents.Agent, question string, options []string, proposal bool,
 	hold *attention.WithAudit) (attention.Ask, error) {
-	return s.raiseCard(ctx, chief, question, options, proposal, "", holdCardWait, hold)
+	return s.raiseCard(ctx, chief, question, options, proposal, "", holdCardWait, hold, nil)
 }
 
-// raiseCard is raiseOwnerCard and raiseProposalCard.
+// raiseCard is raiseOwnerCard and raiseProposalCard; proposes is what an
+// ask_owner card proposes (ask_answer_authority.go), nil for none.
 func (s *Server) raiseCard(ctx context.Context, chief agents.Agent, question string, options []string, proposal bool, about string,
-	timeout time.Duration, with *attention.WithAudit) (attention.Ask, error) {
+	timeout time.Duration, with *attention.WithAudit, proposes *attention.Proposal) (attention.Ask, error) {
 	// Only a test fixture runs with no attention store (muster-server always
 	// wires one); ask_owner is still offered there (round 0 D1), and the call
 	// then takes the same chat-only path as any refused raise.
@@ -182,7 +229,7 @@ func (s *Server) raiseCard(ctx context.Context, chief agents.Agent, question str
 		return attention.Ask{}, errors.New("no attention store")
 	}
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: callerOfAgent(chief).asker, Question: question, Options: options,
-		OwnerCard: true, AskedSession: s.turnSessionOf(ctx, chief.ID), SubjectKey: about, Timeout: timeout, With: with})
+		OwnerCard: true, AskedSession: s.turnSessionOf(ctx, chief.ID), SubjectKey: about, Timeout: timeout, With: with, Proposes: proposes})
 	if err != nil {
 		return attention.Ask{}, err
 	}

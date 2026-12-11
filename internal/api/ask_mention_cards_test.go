@@ -133,7 +133,7 @@ func TestAnAskMarkerResolvesOnlyTheOwnersOwn(t *testing.T) {
 	for _, want := range []string{
 		`data-ask-card="open" data-ask-card-id="501"`, `data-ask-card="answered" data-ask-card-id="502"`,
 		`data-ask-card="expired" data-ask-card-id="503"`, `data-ask-card="cancelled" data-ask-card-id="504"`,
-		`>Ship the retry fix?</span>`, `<span data-ask-card-source="">fix-login</span>`, `>10 min ago</time>`,
+		`>Ship the retry fix?</a>`, `>It touches the billing path.</span>`, `<span data-ask-card-source="">fix-login</span>`, `>10 min ago</time>`,
 		`href="/attention/open/ask-501"`,
 		"; theirs an ask; team an ask; chief an ask; ghost an ask; key <span",
 	} {
@@ -141,7 +141,7 @@ func TestAnAskMarkerResolvesOnlyTheOwnersOwn(t *testing.T) {
 			t.Errorf("the log lacks %s:\n%s", want, html)
 		}
 	}
-	for _, leak := range []string{"Owner two", "Team shared", "Chief only", "It touches", "505", "507", "508", "999999", "[[ask:"} {
+	for _, leak := range []string{"Owner two", "Team shared", "Chief only", "505", "507", "508", "999999", "[[ask:"} {
 		if strings.Contains(html, leak) {
 			t.Errorf("the log draws %q:\n%s", leak, html)
 		}
@@ -166,11 +166,11 @@ func TestAnotherOwnersAskDrawsExactlyWhatAnUnknownIdDraws(t *testing.T) {
 }
 
 // TestOnlyAPlainOpenAskAnswersInPlace: of every kind of ask the owner has,
-// ONLY the plain open one with one-pick options draws buttons, and its form
-// posts to EXACTLY the action the Attention view's own answer form posts to.
-// A step-up card (a content-set approval), an owner card, a task's ask, a
-// multi-select ask, a notice, an ask with no options and every closed one is
-// a card that only opens it.
+// ONLY an open question of a session's or an agent's — with options, several
+// to tick, or none (typed) — draws controls, and its form posts to EXACTLY the
+// action the Attention view's own answer form posts to. A step-up card (a
+// content-set approval: "Confirm it's you" instead), an owner card, a task's
+// ask, a notice and every closed one is a card that only opens it.
 func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	s, now := mentionServer(t)
 	rows := mentionAskRows(now)
@@ -186,8 +186,8 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 			t.Errorf("ask %d draws no card for its owner", id)
 			continue
 		}
-		wantInline := id == askPlain || id == askTheirs || id == askTeam
-		if got := c.AnswerPath != "" && len(c.Options) > 0; got != wantInline {
+		wantInline := id == askPlain || id == askTheirs || id == askTeam || id == askMulti || id == askNoOptions
+		if got := c.AnswerPath != ""; got != wantInline {
 			t.Errorf("ask %d answers in place: %v, want %v (%+v)", id, got, wantInline, c)
 		}
 	}
@@ -197,11 +197,17 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	if action == nil || action[1] != c.AnswerPath || c.AnswerPath != "/attention/asks/501/answer" {
 		t.Fatalf("the card posts to %q, the Attention view's form to %v", c.AnswerPath, action)
 	}
+	if c, _ := s.askMentionCard(cardsAs(1), askMulti); !c.Multi || len(c.Options) != 2 {
+		t.Errorf("the multi-select card is not drawn with its boxes: %+v", c)
+	}
 	html := chiefLog(t, s, cardsAs(1), askMarker(askStepUp)+" "+askMarker(askOwnerCard))
-	if strings.Contains(html, "<button") || strings.Contains(html, "<form") {
+	if strings.Contains(html, "<button") || strings.Contains(html, "<form") || strings.Contains(html, "<textarea") {
 		t.Errorf("a step-up or owner card draws an answer control:\n%s", html)
 	}
-	if !strings.Contains(html, `>Approve a content set?</span>`) || !strings.Contains(html, `<span data-ask-card-source="">muster</span>`) {
+	if !strings.Contains(html, `href="/attention/asks/506" hx-boost="false" data-ask-card-stepup=""`) {
+		t.Errorf("the step-up card does not offer its sign-in on its own page:\n%s", html)
+	}
+	if !strings.Contains(html, `>Approve a content set?</a>`) || !strings.Contains(html, `<span data-ask-card-source="">muster</span>`) {
 		t.Errorf("the step-up card is not titled by its own title and source:\n%s", html)
 	}
 }
@@ -216,8 +222,6 @@ func TestAskAnswersInlineSaysNoToEachKind(t *testing.T) {
 	for name, f := range map[string]func(*attention.Ask){
 		"not open":       func(a *attention.Ask) { a.Status = attention.Expired },
 		"a notice":       func(a *attention.Ask) { a.Kind = attention.KindNotice },
-		"no options":     func(a *attention.Ask) { a.Options = nil },
-		"multi":          func(a *attention.Ask) { a.Multi = true },
 		"step-up":        func(a *attention.Ask) { a.StepUp = &attention.StepUpCard{Title: "x"} },
 		"system":         func(a *attention.Ask) { a.Asker = attention.Asker{System: true} },
 		"owner card":     func(a *attention.Ask) { a.OwnerCard = true },
@@ -244,7 +248,7 @@ func TestAskAnswersInlineSaysNoToEachKind(t *testing.T) {
 // ask ids and keys — ends with the note, word for word.
 func TestTheChiefIsToldTheAskMarker(t *testing.T) {
 	const want = " To name one of these asks to your owner, write [[ask:<its ask_id>]] (or [[attention:<its key>]] for an ask's key): " +
-		"muster draws it as a card with its question, who asked, how long ago and whether it is open, answered or expired, which they tap to open it."
+		"muster draws it as a card with its question, who asked, how long ago and whether it is open, answered or expired, which they can answer there or tap to open."
 	if askCardToolNote != want {
 		t.Fatalf("the note changed:\n%s", askCardToolNote)
 	}

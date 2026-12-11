@@ -155,3 +155,31 @@ func TestAConnectorRequestCardCarriesItsPushAnchor(t *testing.T) {
 		t.Errorf("the Connectors panel does not follow the fragment after its lazy swap: %s", p.String())
 	}
 }
+
+// TestTheRequestCardOffersAnExpiryAndGrantRowsShowIt: an existing connector's
+// request card carries the expiry select inside its Approve form (the api
+// package reads it as "ttl"), defaulting to no expiry; a grant row shows
+// "until …" before its expiry and "expired" after it.
+func TestTheRequestCardOffersAnExpiryAndGrantRowsShowIt(t *testing.T) {
+	until := time.Date(2001, 2, 3, 4, 5, 0, 0, time.UTC)
+	out := renderConnectorView(t, func(b *bytes.Buffer) error {
+		return RenderConnectors(b, ConnectorsContent{
+			Requests: []ConnectorRequestView{{ID: 7, AgentName: "a", Connector: "svc", Exists: true}},
+			Connectors: []ConnectorView{{Name: "svc", Platform: "custom", Hosts: []string{"api.example.com"}, Scheme: "bearer",
+				Grants: []ConnectorGrantView{
+					{ID: 3, AgentName: "live", Status: "approved", ExpiresAt: &until},
+					{ID: 4, AgentName: "gone", Status: "approved", ExpiresAt: &until, Expired: true},
+				}}},
+		})
+	})
+	for _, want := range []string{`name="ttl"`, `data-approve-ttl="7"`, `<option value="">No expiry</option>`,
+		`<option value="3600">Expires after 1 hour (not shared)</option>`, `<option value="2592000">Expires after 30 days (not shared)</option>`,
+		`data-grant-expires="2001-02-03T04:05:00Z"`, "until 3 Feb 2001, 4:05 am UTC", `data-grant-status="expired"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the panel lacks %s", want)
+		}
+	}
+	if strings.Count(out, "data-grant-expires=") != 1 {
+		t.Errorf("an expired grant row still shows its 'until'")
+	}
+}

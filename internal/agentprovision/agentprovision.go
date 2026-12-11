@@ -429,6 +429,11 @@ type Adapter struct {
 	// pluginSections reads an owner's approved plugin instruction sections
 	// (UseChiefPluginSections). nil = none for anyone.
 	pluginSections func(ctx context.Context, owner int64) ([]agentspec.PluginSection, error)
+	// pullHeads reads a pull request's head from GitHub's API (UsePullHeads),
+	// asked only when a job's pull ref does not reach its commit
+	// (jobworkspace.go, "THE LAGGING PULL REF"). nil = never asked: such a job
+	// is refused as it always was.
+	pullHeads PullHeadReader
 	// lifecycle serialises Start, Stop, Destroy and Rebind per agent in this
 	// process (lockAgent), so an account failover cannot race a Stop or a
 	// Destroy into bringing a stopped agent back or re-creating a deleted one.
@@ -489,6 +494,13 @@ func (a *Adapter) UseTeamOwner(f func(ctx context.Context, owner int64) (name st
 // (agentspec.PluginSectionsBlock). Call it before the adapter serves.
 func (a *Adapter) UseChiefPluginSections(f func(ctx context.Context, owner int64) ([]agentspec.PluginSection, error)) {
 	a.pluginSections = f
+}
+
+// UsePullHeads wires the GitHub API read a job's worktree asks when its pull
+// request's refs/pull/<n>/head lags the pull request (jobworkspace.go, "THE
+// LAGGING PULL REF"). Without it such a job is refused, as before.
+func (a *Adapter) UsePullHeads(f PullHeadReader) {
+	a.pullHeads = f
 }
 
 // UseGitHubGrants wires the lookup jobBypassVeto asks. Call it before the

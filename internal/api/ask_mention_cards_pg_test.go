@@ -28,7 +28,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 	id := f.ask(t, f.opTok, "Ship the card fix?", "ship", "hold")
 
 	c, ok := f.srv.askMentionCard(owner, id)
-	if !ok || c.Status != ui.AskMentionOpen || strings.Join(c.Options, ",") != "ship,hold" ||
+	if !ok || c.Status != ui.AskCardOpen || strings.Join(c.Options, ",") != "ship,hold" ||
 		c.AnswerPath != "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer" || c.Href != attentionOpenURL(attentionAskKey(id)) ||
 		c.Title != "Ship the card fix?" {
 		t.Fatalf("the open ask's card: %v %+v", ok, c)
@@ -59,7 +59,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 	if got := f.askStatus(t, id); got.Answer != "ship" {
 		t.Fatalf("the second press changed the answer: %+v", got)
 	}
-	if c, ok := f.srv.askMentionCard(owner, id); !ok || c.Status != ui.AskMentionAnswered || len(c.Options) != 0 || c.AnswerPath != "" {
+	if c, ok := f.srv.askMentionCard(owner, id); !ok || c.Status != ui.AskCardAnswered || len(c.Options) != 0 || c.AnswerPath != "" {
 		t.Fatalf("the answered ask's card: %v %+v", ok, c)
 	}
 
@@ -77,7 +77,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 minute' WHERE id = $1`, expired); err != nil {
 		t.Fatal(err)
 	}
-	if c, ok := f.srv.askMentionCard(owner, expired); !ok || c.Status != ui.AskMentionExpired || c.AnswerPath != "" {
+	if c, ok := f.srv.askMentionCard(owner, expired); !ok || c.Status != ui.AskCardExpired || c.AnswerPath != "" {
 		t.Fatalf("the expired ask's card: %v %+v", ok, c)
 	}
 	dismissed := f.ask(t, f.opTok, "Dismissed card question?", "y")
@@ -85,7 +85,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(dismissed, 10)+"/cancel", rd, merge(f.operator(), ct)); w.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
 	}
-	if c, ok := f.srv.askMentionCard(owner, dismissed); !ok || c.Status != ui.AskMentionCancelled || c.AnswerPath != "" {
+	if c, ok := f.srv.askMentionCard(owner, dismissed); !ok || c.Status != ui.AskCardCancelled || c.AnswerPath != "" {
 		t.Fatalf("the dismissed ask's card: %v %+v", ok, c)
 	}
 }

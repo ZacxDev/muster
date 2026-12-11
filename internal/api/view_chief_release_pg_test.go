@@ -139,8 +139,9 @@ func TestAViewTurnReleasesNothing(t *testing.T) {
 }
 
 // TestAViewLineAnswersNoneOfTheChiefsAsks: an open ask the chief raised stays
-// open after a line typed from a session's view (its turn finished), and is
-// answered in session by the next line typed in the chief's own chat.
+// open after a line typed from a session's view (its turn finished) — and,
+// since "Chief: never close", after a line typed in the chief's own chat too;
+// it closes when answered on its card (the queue's own answer route).
 func TestAViewLineAnswersNoneOfTheChiefsAsks(t *testing.T) {
 	f, gw, chief := newViewReleaseFixture(t)
 	ask := f.askAs(t, attention.Asker{AgentID: chief.ID}, "Which branch should the release go out from?")
@@ -150,11 +151,19 @@ func TestAViewLineAnswersNoneOfTheChiefsAsks(t *testing.T) {
 	if got := f.askStatus(t, ask.ID); got.Status != attention.Open {
 		t.Fatalf("after a view line the chief's ask is %q (%q); want it still open — a view line answers nothing", got.Status, got.Answer)
 	}
-	// Control: the chief's own chat settles it.
+	// Nor does a line typed in the chief's own chat.
 	const fromChat = "ASKS-FROM-CHAT: use main"
 	chatPost(t, f, chief, fromChat)
 	gw.refusalFor(t, fromChat)
-	if got := f.askStatus(t, ask.ID); got.Status != attention.AnsweredInSession {
-		t.Errorf("control: after a chief-chat line the ask is %q; want %q", got.Status, attention.AnsweredInSession)
+	if got := f.askStatus(t, ask.ID); got.Status != attention.Open {
+		t.Errorf("after a chief-chat line the ask is %q (%q); want it still open", got.Status, got.Answer)
+	}
+	// Control: answered on its card, it closes.
+	rd, hdr := form(url.Values{"answer": {"use main"}})
+	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(ask.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+		t.Fatalf("control: the card's answer: %d", w.Code)
+	}
+	if got := f.askStatus(t, ask.ID); got.Status != attention.Answered {
+		t.Errorf("control: after its card's answer the ask is %q; want %q", got.Status, attention.Answered)
 	}
 }

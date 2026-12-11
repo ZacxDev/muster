@@ -36,6 +36,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -337,13 +338,17 @@ type Store interface {
 	// ByIdempotencyKey is the caller's job recorded with key, or ErrNotFound.
 	ByIdempotencyKey(ctx context.Context, key string) (Job, error)
 	// Start moves a queued job to running, recording the Claude account and the
-	// chat session the turn runs on. It reports false when the job was not
-	// queued any more (the reaper failed it), and then the caller must not run
-	// it.
-	Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (bool, error)
-	// Finish moves a queued or running job to o's terminal status. It reports
-	// false when the job had already finished, and changes nothing then.
-	Finish(ctx context.Context, id int64, o Outcome) (bool, error)
+	// chat session the turn runs on, and returns the started_at it wrote: the
+	// caller's hold on the job, which its Finish names. It reports false when
+	// the job was not queued any more (the reaper failed it, or another runner
+	// started it), and then the caller must not run it.
+	Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (startedAt time.Time, ok bool, err error)
+	// Finish moves a job the caller holds to o's terminal status: queued or
+	// running, and last started by the Start that returned startedAt. It
+	// reports false, and changes nothing, when the job has finished or has been
+	// started again since (by another runner, after an account failover
+	// re-queued it and its hold ran out).
+	Finish(ctx context.Context, id int64, startedAt time.Time, o Outcome) (bool, error)
 	// ReapOverdue fails, with ReasonInterrupted and across every owner, each
 	// job that is past its own deadline at now: running with started_at +
 	// timeout_s + ReapSlack before now, or queued with created_at +
@@ -436,22 +441,38 @@ func normalize(o Outcome) Outcome {
 		if strings.ContainsRune(o.Result, 0) {
 			return Failed(ReasonInternal, "the result contains a NUL byte, which cannot be stored as text")
 		}
+		// A result is returned verbatim, so text Postgres cannot store fails the
+		// job here rather than failing the write (readJobResult in internal/api
+		// refuses a non-UTF-8 result file first; a reply is decoded JSON).
+		if !utf8.ValidString(o.Result) {
+			return Failed(ReasonInternal, "the result is not valid UTF-8, which cannot be stored as text")
+		}
 		// A succeeded job carries no reason, but may carry an error: a note
 		// about something that went wrong after the result was in hand (its
 		// result file could not be deleted), which does not unmake the result.
-		return Outcome{Status: StatusSucceeded, Result: o.Result, Error: truncateUTF8(strings.ReplaceAll(o.Error, "\x00", ""), MaxErrorBytes)}
+		return Outcome{Status: StatusSucceeded, Result: o.Result, Error: storable(o.Error, MaxErrorBytes)}
 	case StatusFailed, StatusTimedOut:
+		// ⚠ THE REASON IS CUT LIKE THE ERROR, NOT BY BYTE INDEX. It was
+		// o.Reason[:64], which splits a multi-byte rune at byte 64 into invalid
+		// UTF-8, and it kept a NUL — both text Postgres refuses, so the write
+		// failed and the job stayed running until the reaper. A reason is a
+		// runtime's typed failure token (Classify), which is not ours to trust.
+		o.Reason = storable(o.Reason, 64)
 		if o.Reason == "" {
 			o.Reason = ReasonInternal
 		}
-		if len(o.Reason) > 64 {
-			o.Reason = o.Reason[:64]
-		}
-		o.Error = truncateUTF8(strings.ReplaceAll(o.Error, "\x00", ""), MaxErrorBytes)
+		o.Error = storable(o.Error, MaxErrorBytes)
 		o.Result = ""
 		return o
 	}
 	return Failed(ReasonInternal, fmt.Sprintf("a job cannot finish with status %q", o.Status))
+}
+
+// storable is s as text Postgres can store, at most n bytes: NULs dropped,
+// invalid UTF-8 replaced, cut without splitting a rune. For an error or a
+// reason, which describe a failure and need not be verbatim.
+func storable(s string, n int) string {
+	return truncateUTF8(strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", ""), "\uFFFD"), n)
 }
 
 // truncateUTF8 cuts s to at most n bytes without splitting a rune.
@@ -510,6 +531,9 @@ func scanJob(row pgx.Row) (Job, error) {
 // MaxQueueWait is derived from the cap, so a cap that could be overshot would
 // let the reaper fail a job that was legitimately still waiting.
 func (s *PGStore) Create(ctx context.Context, n NewJob) (Job, bool, error) {
+	if err := checkNewJob("create", n); err != nil {
+		return Job{}, false, err
+	}
 	return s.create(ctx, n, []int64{n.AgentID}, nil)
 }
 
@@ -527,7 +551,7 @@ func (s *PGStore) Create(ctx context.Context, n NewJob) (Job, bool, error) {
 // cannot deadlock, and a named submission takes only one.
 func (s *PGStore) CreateChosen(ctx context.Context, n NewJob, candidates []int64, choose ChooseFunc) (Job, bool, error) {
 	if choose == nil || len(candidates) == 0 {
-		return Job{}, false, errors.New("jobs: create chosen: no candidates or no choice")
+		return Job{}, false, pre("create chosen", "candidates_and_choice", "%d candidates, choice given %v", len(candidates), choose != nil)
 	}
 	return s.create(ctx, n, candidates, choose)
 }
@@ -552,6 +576,10 @@ func lockKeys(agentIDs []int64) []int32 {
 // idempotency answer, then (with choose) the choice, then the cap and the
 // insert.
 func (s *PGStore) create(ctx context.Context, n NewJob, lockIDs []int64, choose ChooseFunc) (Job, bool, error) {
+	op := "create"
+	if choose != nil {
+		op = "create chosen"
+	}
 	var key *string
 	if n.IdempotencyKey != "" {
 		key = &n.IdempotencyKey
@@ -572,6 +600,9 @@ func (s *PGStore) create(ctx context.Context, n NewJob, lockIDs []int64, choose 
 	if key != nil {
 		j, err := scanJob(tx.QueryRow(ctx, `SELECT `+jobColumns+` FROM jobs WHERE idempotency_key = $1`, *key))
 		if err == nil {
+			if err := checkCreated(op, n, j, false); err != nil {
+				return Job{}, false, err
+			}
 			return j, false, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
@@ -587,9 +618,11 @@ func (s *PGStore) create(ctx context.Context, n NewJob, lockIDs []int64, choose 
 		if err != nil {
 			return Job{}, false, err
 		}
-		if !slices.Contains(lockIDs, chosen.AgentID) || chosen.IdempotencyKey != n.IdempotencyKey {
-			return Job{}, false, fmt.Errorf("jobs: create chosen: the choice (agent %d, key %q) is not one of the candidates "+
-				"locked for it, or changed the idempotency key", chosen.AgentID, chosen.IdempotencyKey)
+		if err := checkChoice(lockIDs, n, chosen); err != nil {
+			return Job{}, false, err
+		}
+		if err := checkNewJob(op, chosen); err != nil {
+			return Job{}, false, err
 		}
 		n = chosen
 	}
@@ -614,6 +647,9 @@ func (s *PGStore) create(ctx context.Context, n NewJob, lockIDs []int64, choose 
 		RETURNING `+jobColumns,
 		agentID, n.Agent, n.WorkerPool, n.Prompt, n.Repo, n.SHA, n.PR, n.ResultPath, n.TimeoutSeconds, key, n.RequestedBy, n.Model, n.ConfigRef, n.BaseSHA))
 	if err == nil {
+		if err := checkCreated(op, n, j, true); err != nil {
+			return Job{}, false, err
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return Job{}, false, fmt.Errorf("jobs: create: commit: %w", err)
 		}
@@ -627,6 +663,9 @@ func (s *PGStore) create(ctx context.Context, n NewJob, lockIDs []int64, choose 
 	j, err = scanJob(tx.QueryRow(ctx, `SELECT `+jobColumns+` FROM jobs WHERE idempotency_key = $1`, *key))
 	if err != nil {
 		return Job{}, false, fmt.Errorf("jobs: read job for idempotency key: %w", err)
+	}
+	if err := checkCreated(op, n, j, false); err != nil {
+		return Job{}, false, err
 	}
 	return j, false, nil
 }
@@ -719,18 +758,31 @@ func activeCounts(ctx context.Context, tx querier, agentIDs []int64) (map[int64]
 	return out, rows.Err()
 }
 
-// Start moves a queued job to running.
-func (s *PGStore) Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (bool, error) {
+// Start moves a queued job to running, and returns the started_at it wrote.
+func (s *PGStore) Start(ctx context.Context, id int64, ccAccount string, sessionID int64) (time.Time, bool, error) {
+	if err := requireID("start", id); err != nil {
+		return time.Time{}, false, err
+	}
+	if sessionID < 0 {
+		return time.Time{}, false, pre("start", "session_id_not_negative", "job %d: session id %d", id, sessionID)
+	}
+	if len(ccAccount) > 128 {
+		return time.Time{}, false, pre("start", "cc_account_cap", "job %d: account name of %d bytes, want at most 128", id, len(ccAccount))
+	}
 	var sess *int64
 	if sessionID != 0 {
 		sess = &sessionID
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE jobs SET status = 'running', started_at = now(), cc_account = $2, session_id = $3
-		WHERE id = $1 AND status = 'queued'`, id, ccAccount, sess)
-	if err != nil {
-		return false, fmt.Errorf("jobs: start %d: %w", id, err)
+	var startedAt time.Time
+	err := s.pool.QueryRow(ctx, `UPDATE jobs SET status = 'running', started_at = now(), cc_account = $2, session_id = $3
+		WHERE id = $1 AND status = 'queued' RETURNING started_at`, id, ccAccount, sess).Scan(&startedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, false, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("jobs: start %d: %w", id, err)
+	}
+	return startedAt, true, nil
 }
 
 // Requeue implements [Requeuer].
@@ -739,6 +791,9 @@ func (s *PGStore) Start(ctx context.Context, id int64, ccAccount string, session
 // one more. So a job is re-queued at most once per account it failed on, and a
 // runner racing the reaper (or a shutdown) never re-queues a finished job.
 func (s *PGStore) Requeue(ctx context.Context, id int64, f Failover) (bool, error) {
+	if err := requireID("requeue", id); err != nil {
+		return false, err
+	}
 	if f.At.IsZero() {
 		f.At = time.Now()
 	}
@@ -753,7 +808,7 @@ func (s *PGStore) Requeue(ctx context.Context, id int64, f Failover) (bool, erro
 	if err != nil {
 		return false, fmt.Errorf("jobs: requeue %d: %w", id, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return checkOneRow("requeue", id, tag.RowsAffected())
 }
 
 var _ Requeuer = (*PGStore)(nil)
@@ -807,10 +862,16 @@ func (s *PGStore) Heads(ctx context.Context, agentID int64, now time.Time) ([]He
 
 // FinishQueued implements [Store].FinishQueued.
 func (s *PGStore) FinishQueued(ctx context.Context, id int64, o Outcome) (bool, error) {
+	if err := requireID("finish queued", id); err != nil {
+		return false, err
+	}
 	o = normalize(o)
+	if err := checkOutcome("finish queued", o); err != nil {
+		return false, err
+	}
 	if o.Status != StatusFailed {
 		// jobs_started_check: only a failed job may end without having started.
-		return false, fmt.Errorf("jobs: finish queued %d: a job that never started can only fail, not end %s", id, o.Status)
+		return false, pre("finish queued", "outcome.failed_only", "job %d: a job that never started can only fail, not end %s", id, o.Status)
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE jobs SET status = $2, result = NULL, reason = $3, error = $4, finished_at = now()
 		WHERE id = $1 AND status = 'queued'
@@ -819,24 +880,46 @@ func (s *PGStore) FinishQueued(ctx context.Context, id int64, o Outcome) (bool, 
 	if err != nil {
 		return false, fmt.Errorf("jobs: finish queued %d: %w", id, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return checkOneRow("finish queued", id, tag.RowsAffected())
 }
 
 var _ Store = (*PGStore)(nil)
 
-// Finish moves a queued or running job to o's terminal status.
-func (s *PGStore) Finish(ctx context.Context, id int64, o Outcome) (bool, error) {
+// Finish moves a job the caller holds to o's terminal status.
+//
+// 🔴 FENCED ON started_at, THE HOLD Start RETURNED. An account failover
+// re-queues a running job and its runner starts it again once the worker's
+// new pod is up; if that takes past the hold (started_at + timeout_s +
+// ReapSlack), the job is a queue head again and another server may start it.
+// Without the fence the first runner's outcome then ended the second run and
+// that run's real result was dropped. Every Start writes started_at, this
+// binary's and any older one's alike, so it needs no new column, and while old
+// and new processes run side by side (a rolling update) a new process's Finish
+// is refused after a restart by a process of either version. An old process's
+// own Finish is unfenced until that process is replaced.
+// Two Starts of one job do not share a started_at: a second one succeeds only
+// on the row a re-queue committed after the first Start committed, so its
+// transaction began later and its now() is later (unless the database's own
+// clock steps back).
+func (s *PGStore) Finish(ctx context.Context, id int64, startedAt time.Time, o Outcome) (bool, error) {
+	if err := requireID("finish", id); err != nil {
+		return false, err
+	}
 	o = normalize(o)
+	if err := checkOutcome("finish", o); err != nil {
+		return false, err
+	}
 	var result *string
 	if o.Status == StatusSucceeded {
 		result = &o.Result
 	}
 	tag, err := s.pool.Exec(ctx, `UPDATE jobs SET status = $2, result = $3, reason = $4, error = $5, finished_at = now()
-		WHERE id = $1 AND status IN ('queued', 'running')`, id, o.Status, result, o.Reason, o.Error)
+		WHERE id = $1 AND status IN ('queued', 'running') AND started_at = $6`,
+		id, o.Status, result, o.Reason, o.Error, startedAt)
 	if err != nil {
 		return false, fmt.Errorf("jobs: finish %d: %w", id, err)
 	}
-	return tag.RowsAffected() == 1, nil
+	return checkOneRow("finish", id, tag.RowsAffected())
 }
 
 // sys is ctx under the system principal: the reaper's one UPDATE, which spans

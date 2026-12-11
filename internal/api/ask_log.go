@@ -931,6 +931,25 @@ func (w askLoggingAttention) Create(ctx context.Context, n attention.New) (atten
 	return a, err
 }
 
+// ClaimProposal and SettleProposal pass a proposing card's one use
+// (ask_answer_authority.go) to the store it wraps: an embedded interface
+// promotes only its own methods.
+func (w askLoggingAttention) ClaimProposal(ctx context.Context, id int64) (bool, error) {
+	st, ok := w.Store.(routeProposalStore)
+	if !ok {
+		return false, errors.New("attention: this store records no proposal")
+	}
+	return st.ClaimProposal(ctx, id)
+}
+
+func (w askLoggingAttention) SettleProposal(ctx context.Context, id int64, outcome string) error {
+	st, ok := w.Store.(routeProposalStore)
+	if !ok {
+		return errors.New("attention: this store records no proposal")
+	}
+	return st.SettleProposal(ctx, id, outcome)
+}
+
 func (w askLoggingAttention) Answer(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	a, err := w.Store.Answer(ctx, id, answer)
 	w.settled(a, err)
@@ -972,6 +991,12 @@ func (w askLoggingAttention) AnswerInSession(ctx context.Context, asker attentio
 	return as, err
 }
 
+func (w askLoggingAttention) AnswerCardInSession(ctx context.Context, asker attention.Asker, id int64, message string) (attention.Ask, error) {
+	a, err := w.Store.AnswerCardInSession(ctx, asker, id, message)
+	w.settled(a, err)
+	return a, err
+}
+
 func (w askLoggingAttention) ExpireDue(ctx context.Context) ([]attention.Ask, error) {
 	as, err := w.Store.ExpireDue(ctx)
 	for _, a := range as {
@@ -985,6 +1010,45 @@ func (w askLoggingAttention) settled(a attention.Ask, err error) {
 		return
 	}
 	w.s.askLogAttentionSettled(a)
+}
+
+// 🔴 THE STORE'S OPTIONAL DOORS, FORWARDED. Embedding attention.Store gives
+// the wrapper only that interface's methods, so every optional interface a
+// caller asserts on s.ext.Attention (followedAskReader, teamPageCardAnswerer,
+// teamPageCardCanceller) would be invisible behind it: with the log on, the
+// "Follows ask #N" chip never drew and a team member's answer to a team's
+// page share card was refused. Each is forwarded here; a settling one goes
+// through settled, as Answer and Cancel do. When the store has no such door
+// (a test's fake), each answers as its caller does for a store without it.
+// TestTheAskLogWrapperForwardsEveryMethodBeyondTheStore holds the set: every
+// attention.PGStore method beyond attention.Store is forwarded here.
+
+func (w askLoggingAttention) FollowedAsks(ctx context.Context, ids []int64) (map[int64]attention.FollowedAsk, error) {
+	rd, ok := w.Store.(followedAskReader)
+	if !ok {
+		return nil, nil
+	}
+	return rd.FollowedAsks(ctx, ids)
+}
+
+func (w askLoggingAttention) AnswerTeamPageCard(ctx context.Context, id int64, answer string) (attention.Ask, error) {
+	st, ok := w.Store.(teamPageCardAnswerer)
+	if !ok {
+		return attention.Ask{}, errNoTeamPageCardDoor()
+	}
+	a, err := st.AnswerTeamPageCard(ctx, id, answer)
+	w.settled(a, err)
+	return a, err
+}
+
+func (w askLoggingAttention) CancelTeamPageCard(ctx context.Context, id int64) (attention.Ask, error) {
+	st, ok := w.Store.(teamPageCardCanceller)
+	if !ok {
+		return attention.Ask{}, attention.ErrNotFound
+	}
+	a, err := st.CancelTeamPageCard(ctx, id)
+	w.settled(a, err)
+	return a, err
 }
 
 // askLogAttentionOpened queues the capture of attention ask a.
