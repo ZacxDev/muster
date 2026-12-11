@@ -139,6 +139,9 @@ func (s *Server) raiseUnroutedAsk(ctx context.Context, m plugins.Message) error 
 // front of the owner, and the caller must not say otherwise.
 var errNoOpenAsk = errors.New("the message's last ask is past its expiry and not yet closed")
 
+// errMessageSettled: the message is settled, so no ask is raised for it.
+var errMessageSettled = errors.New("the message is already settled")
+
 // openAskReader reads whether a message has an ask open to its owner now
 // (plugins.PGStore.OpenAskForMessage).
 type openAskReader interface {
@@ -153,6 +156,12 @@ type openAskReader interface {
 // Its answer settles the message (settleAnsweredMessage); the unrouted-message
 // sweep closes it once the message is acted on.
 func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, question string) error {
+	// A settled message needs nothing more: an ask raised for it would be
+	// cancelled by the next unrouted sweep (its message is dispositioned), a
+	// stray push to the owner.
+	if m.SettleReason != nil {
+		return errMessageSettled
+	}
 	ask, err := s.ext.Attention.Create(octx, attention.New{
 		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
 		Question:        question,

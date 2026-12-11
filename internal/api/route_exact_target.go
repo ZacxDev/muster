@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -64,6 +65,8 @@ const (
 const (
 	unresolvedSurfaced    = "muster has put it in front of your owner to decide: do nothing more with it (do not route it, file it or raise it again)."
 	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
+	// unresolvedSettled: a settled message, for which no ask is raised.
+	unresolvedSettled = "nothing was raised: the message is already settled, so it needs nothing more; nothing more to do."
 )
 
 // arcTagPrefix begins a task tag naming a cairn arc.
@@ -149,26 +152,38 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 // for routing, claimedNow being whether l's session holds a claim on the task
 // now (notes.Claims). From what task_sessions records:
 //
-//   - a link whose session CLAIMED the task once (claim_host recorded, by its
-//     own pickup or as a linked upstream claimant) or whose upstream claim was
-//     released (upstream_released_rev), and that holds no claim now, RELEASED
-//     the task: it dropped it, so it is not its owner. The links only ever
-//     move up (notes.UpgradeRole), so the role alone cannot say so;
+//   - a claim the session ENDED BY COMPLETING the task (claimed_at cleared,
+//     claimed_by kept: notes.CompleteClaims) is no drop: the session that
+//     finished the task stays its owner, for a reopen or a follow-up;
+//   - a link whose session DROPPED the task holds no claim now and has either
+//     an upstream claim released (upstream_released_rev) or a claim of its
+//     own released with its name cleared (claim_host still recorded,
+//     claimed_by cleared: notes.ReleaseClaims on an unclaim, or
+//     ReleaseSessionClaim when the session ended). Releasing never clears
+//     claim_host, so it is the trace that a claim was made. Such a link is not
+//     the owner. The roles only ever move up (notes.UpgradeRole), so the role
+//     alone cannot say so;
 //   - WORKED (commented on it or changed its status) owns it;
-//   - CREATED owns it only while it holds a claim: a session that filed a
-//     task, often to hand it off, is not the one working it. created is the
-//     terminal role, so a creator that also worked the task reads as created
-//     too: without a claim it goes to the owner, the conservative side;
+//   - CREATED owns it only while it holds a claim, or after it completed one:
+//     a session that filed a task, often to hand it off, is not the one
+//     working it. created is the terminal role, so a creator that also worked
+//     the task reads as created too: without a claim it goes to the owner,
+//     the conservative side;
 //   - READ never does.
+//
+// ⚠ A claim recorded with NO host (an empty claim_host) and then dropped leaves no
+// trace once its name is cleared: its link reads like one that never claimed,
+// and a worked one still owns the task.
 func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
-	if (l.ClaimHost != "" || l.UpstreamReleasedRev != "") && !claimedNow {
+	completed := l.ClaimedAt == nil && l.ClaimedBy != ""
+	if !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !completed)) {
 		return false
 	}
 	switch l.Role {
 	case notes.RoleWorked:
 		return true
 	case notes.RoleCreated:
-		return claimedNow
+		return claimedNow || completed
 	}
 	return false
 }
@@ -250,7 +265,9 @@ func unresolvedRouteWhy(x exactTargets) string {
 // It returns the refusal's last sentence, which says what is TRUE now:
 // unresolvedSurfaced only when a card or ask about the item is open to the
 // owner; for a task its upstream or a session has claimed, that no card was
-// raised and why (someone is on it); otherwise unresolvedNotSurfaced, which
+// raised and why (someone is on it); for a settled message, that nothing was
+// raised because it needs nothing more (unresolvedSettled); otherwise
+// unresolvedNotSurfaced, which
 // tells the chief to tell its owner.
 func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) string {
 	if s.ext.Attention == nil {
@@ -273,7 +290,10 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 		return unresolvedSurfaced
 	}
 	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
-	if err := s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)); err != nil {
+	switch err := s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)); {
+	case errors.Is(err, errMessageSettled):
+		return unresolvedSettled
+	case err != nil:
 		return unresolvedNotSurfaced
 	}
 	return unresolvedSurfaced

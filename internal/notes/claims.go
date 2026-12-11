@@ -220,8 +220,26 @@ func (s *PGStore) ReleaseSessionClaim(ctx context.Context, noteID int64, session
 	return tag.RowsAffected() > 0, nil
 }
 
+// CompleteClaims ends every session claim on task noteID because the task was
+// COMPLETED, and reports how many it ended: claimed_at is cleared, so nobody
+// claims the task any more (Claims), and claimed_by is KEPT, which is what
+// tells a claim ended by completing the task from one DROPPED (ReleaseClaims,
+// ReleaseSessionClaim: both clear the name). internal/api's route resolver
+// reads it so (taskLinkOwns): the session that finished the task stays its
+// owner for a reopen or a follow-up.
+func (s *PGStore) CompleteClaims(ctx context.Context, noteID int64) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE task_sessions SET claimed_at = NULL
+		WHERE note_id = $1 AND claimed_at IS NOT NULL`, noteID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
+}
+
 // ReleaseClaims clears every session claim on task noteID and reports how
-// many it cleared. The links themselves stay (they record work).
+// many it cleared — the claim and the name it was made under: the claimant
+// dropped the task (CompleteClaims is the completion's). The links themselves
+// stay (they record work).
 func (s *PGStore) ReleaseClaims(ctx context.Context, noteID int64) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE task_sessions SET claimed_at = NULL, claimed_by = ''
 		WHERE note_id = $1 AND claimed_at IS NOT NULL`, noteID)
