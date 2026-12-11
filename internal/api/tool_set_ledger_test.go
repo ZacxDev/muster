@@ -20,8 +20,11 @@ import (
 // (ownStateToolDefs, chiefOfficerToolDefs). Each ledger pins the RELATIONSHIP
 // to literal names: the definitions offered, the set, and what the predicate
 // accepts across every tool muster serves are one and the same set, so a tool
-// added to one side alone — offered but never routed, or routed but never
-// offered — fails here.
+// added to one side alone — offered but not accepted by the predicate, or
+// accepted but never offered — fails here. It does not reach the handlers
+// behind the predicate (officerOwnStateTool's and dispatchChiefOfficerTool's
+// switches): a tool in all three sets with no handler case is green here and
+// answers "unknown tool" at runtime.
 
 // defNames is the sorted names of defs.
 func defNames(defs []agents.ToolDef) []string {
