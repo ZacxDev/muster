@@ -25,8 +25,8 @@ func TestTheDispatchModelListIsReadOrTheServerStops(t *testing.T) {
 		v    string
 		want []string
 	}{
-		{"", []string{"qwen/qwen3-coder", "moonshotai/kimi-k2-0905", "z-ai/glm-4.6", "deepseek/deepseek-v3.2"}},
-		{"  ", []string{"qwen/qwen3-coder", "moonshotai/kimi-k2-0905", "z-ai/glm-4.6", "deepseek/deepseek-v3.2"}},
+		{"", []string{"deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"}},
+		{"  ", []string{"deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"}},
 		{"none", []string{}},
 		{" example/model-b , example/model-a:free ", []string{"example/model-b", "example/model-a:free"}},
 	} {

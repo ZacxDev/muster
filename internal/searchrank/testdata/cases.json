@@ -168,6 +168,66 @@
    "q": "bc",
    "tier": 2,
    "why": "a letter outside the BMP that NFKD leaves alone is still one letter (two UTF-16 units in the browser)"
+  },
+  {
+   "label": "openai/gpt-6-luna",
+   "q": "gpt 6 luna",
+   "tier": 3,
+   "why": "each word of a several-word query is in the label, though the space is not"
+  },
+  {
+   "label": "DeepSeek: DeepSeek V4.1 Flash",
+   "q": "flash deepseek",
+   "tier": 3,
+   "why": "the words in any order"
+  },
+  {
+   "label": "deepseek/deepseek-v4.1-flash",
+   "q": "deepseek 4.1 flash",
+   "tier": 3,
+   "why": "a word inside another (4.1 in v4.1)"
+  },
+  {
+   "label": "deepseek/deepseek-v4.1-flash",
+   "q": "dsflash",
+   "tier": 3,
+   "why": "an abbreviation of a model id"
+  },
+  {
+   "label": "openai/gpt-6-luna",
+   "q": "gpt 7 luna",
+   "tier": -1,
+   "why": "one word of several is in no place in the label"
+  },
+  {
+   "label": "docs sweeper",
+   "q": "docs swe",
+   "tier": 0,
+   "why": "a several-word query that is the label's start is still a prefix"
+  },
+  {
+   "label": "a1-b2-c3-d4-e5-f6-g7-h8",
+   "q": "h8 g7 f6 e5 d4 c3 b2 a1",
+   "tier": 3,
+   "why": "eight words, the most the several-words rule takes (MaxQueryWords)"
+  },
+  {
+   "label": "a1-b2-c3-d4-e5-f6-g7-h8-i9",
+   "q": "i9 h8 g7 f6 e5 d4 c3 b2 a1",
+   "tier": -1,
+   "why": "nine words: past MaxQueryWords, so no several-words match"
+  },
+  {
+   "label": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "tier": 3,
+   "why": "199 bytes, inside MaxQueryBytes"
+  },
+  {
+   "label": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "q": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "tier": -1,
+   "why": "203 bytes: past MaxQueryBytes, so no several-words match"
   }
  ]
 }

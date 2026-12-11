@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -131,7 +132,7 @@ func TestAgentDispatchRequiresATargetAndListsTheTargets(t *testing.T) {
 		args map[string]any
 		want string
 	}{
-		{"no target, no task", map[string]any{"prompt": "do it", "request_key": "k1", "owner_asked": true}, agentDispatchNoTarget},
+		{"no target, no task (no request_key: no card)", map[string]any{"prompt": "do it", "owner_asked": true}, agentDispatchNoTarget},
 		{"no target, on a task", map[string]any{"task_id": n.ID}, agentDispatchNoTarget},
 		{"blank target", map[string]any{"target": "  ", "task_id": n.ID}, agentDispatchNoTarget},
 		{"unknown pod kind", map[string]any{"target": "pod/robot", "task_id": n.ID}, `target "pod/robot" is not one of: pod/claude-code, pod/gateway, mirrored, host/<host>/claude, host/<host>/opencode`},
@@ -494,17 +495,39 @@ func TestTheOldNameAnswersTheRedirect(t *testing.T) {
 	}
 }
 
-// TestAgentDispatchTakesAModelOnlyOnAGatewayPod: model on pod/claude-code is
-// refused with its sentence; on pod/gateway it is the agent's model.
+// TestAgentDispatchTakesAModelOnlyOnAGatewayPod: on pod/gateway the model is
+// the agent's OpenRouter model. On pod/claude-code only an allowed Claude model
+// (agents.DispatchClaudeModel) is taken — the Claude pool choice's Opus 5.5 id
+// is CARRIED onto the agent, whose pod is pinned to it — and anything else is
+// refused naming what is allowed; with no model the agent carries none (the
+// account's default, as before). RED at main: every model on claude-code was
+// refused, and a start never carried one.
 func TestAgentDispatchTakesAModelOnlyOnAGatewayPod(t *testing.T) {
 	f := newTaskRouteFixture(t, true, true, withKinds("pool-acct-a"))
 	n := f.task(t, "model")
-	f.mustRefuse(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID,
-		"model": "openrouter/example/model-b"}), agentDispatchModel, n.ID)
+	for _, off := range []string{"openrouter/example/model-b", "claude-opus-4-1", "Opus 5.5"} {
+		text := f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID, "model": off})
+		f.mustRefuse(t, text, "is not one a claude-code agent may be pinned to", n.ID)
+		if got, want := errorText(t, text), fmt.Sprintf(`model %q is not one a claude-code agent may be pinned to: leave it unset `+
+			"for the account's default, or use one of opus, sonnet, haiku, claude-opus-5-5", off); got != want {
+			t.Errorf("refusal %q\nwant %q", got, want)
+		}
+	}
 	got := f.startedOne(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/gateway", "task_id": n.ID,
 		"model": "openrouter/example/model-b"}), n.ID)
 	if got.Kind != agents.KindGateway || got.Model != "openrouter/example/model-b" {
 		t.Errorf("agent kind %q model %q: want a gateway agent on the model passed", got.Kind, got.Model)
+	}
+	for _, c := range []struct{ title, model string }{{"opus pinned", "claude-opus-5-5"}, {"account default", ""}} {
+		m := f.task(t, c.title)
+		call := map[string]any{"target": "pod/claude-code", "task_id": m.ID}
+		if c.model != "" {
+			call["model"] = c.model
+		}
+		got := f.startedOne(t, f.callRaw(f.chief, agentDispatchTool, call), m.ID)
+		if got.Kind != agents.KindClaudeCode || got.Model != c.model {
+			t.Errorf("%s: agent kind %q model %q, want a claude-code agent carrying %q", c.title, got.Kind, got.Model, c.model)
+		}
 	}
 }
 
@@ -984,30 +1007,37 @@ func TestTheOwnersTaskStartsAreUnchangedByAgentDispatch(t *testing.T) {
 }
 
 // TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords (owner decision 1, as
-// amended): a call with no target — the owner named no model — is refused with
-// the sentence that tells the chief to ASK with ask_owner, and the refusal lists
-// every target the deployment can start now as a choice in the owner's words:
-// "Claude Code (your Claude account)" and "Gateway (OpenRouter model: <model>)",
-// never only the raw pod/ names. Nothing is reserved and no agent starts —
-// there is no default target to fall back on.
+// amended): a call with no target and NO request_key — the owner named no
+// model, and no card can be raised without a key — is refused with the
+// sentence that sends the chief to muster's card (call again with a
+// request_key), and the refusal lists every target the deployment can start
+// now as a choice in the owner's words: "Claude Code (your Claude account)" and
+// "Gateway (OpenRouter model: <model>)", never only the raw pod/ names. The
+// choices carry NO model: the models are muster's card's
+// (TestTheClusterModelCardIsBuiltByMuster). Nothing is reserved and no agent
+// starts — there is no default target to fall back on.
+//
+// RED at main: the sentence told the chief to ask with ask_owner and "offer two
+// or three sensible ones", its own.
 func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 	f := newTaskRouteFixture(t, true, true, func(ext *Extensions) { ext.Kinds = stubKinds{pick: "pool-acct-a"} })
 	n := f.task(t, "no model named")
 	for _, args := range []map[string]any{
-		{"prompt": "do it", "request_key": "k-nomodel", "owner_asked": true},
+		{"prompt": "do it", "owner_asked": true},
 		{"task_id": n.ID},
 	} {
 		text := f.callRaw(f.chief, agentDispatchTool, args)
 		f.refusedNothingReserved(t, text, "", 0, 0)
-		const want = "target is required and has no default, and your owner named no model: ask them with ask_owner " +
-			"which to use — Claude, or an OpenRouter model (offer two or three sensible ones) — using the labels in choices below, " +
-			"then call again with the target and model their answer names. Never choose one they did not name."
+		const want = "target is required and has no default, and your owner named no model: call agent_dispatch again " +
+			"with no target and a request_key you mint (owner_asked: true when your owner typed this request), and muster asks " +
+			"them on a card with the models this deployment offers; then call with the target and model they chose. Never " +
+			"choose or offer one yourself."
 		if got := errorText(t, text); got != want {
 			t.Fatalf("error %q\nwant exactly %q", got, want)
 		}
 		var out struct {
 			Targets struct {
-				Choices []dispatchChoice `json:"choices"`
+				Choices []map[string]any `json:"choices"`
 			} `json:"targets"`
 		}
 		if err := json.Unmarshal([]byte(text), &out); err != nil {
@@ -1015,13 +1045,16 @@ func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 		}
 		got := map[string]string{}
 		for _, c := range out.Targets.Choices {
-			got[c.Target] = c.Label
+			if _, has := c["model"]; has {
+				t.Errorf("choice %v carries a model: the models are muster's card's", c)
+			}
+			got[c["target"].(string)] = c["label"].(string)
 		}
 		wantChoices := map[string]string{
 			"pod/claude-code": "Claude Code (your Claude account)",
 			"pod/gateway":     "Gateway (OpenRouter model: <model>)",
 		}
-		if len(got) != len(wantChoices) {
+		if len(got) != len(wantChoices) || len(out.Targets.Choices) != len(wantChoices) {
 			t.Fatalf("choices %+v, want exactly %v", out.Targets.Choices, wantChoices)
 		}
 		for target, label := range wantChoices {

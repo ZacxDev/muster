@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -62,14 +63,19 @@ const (
 	// carry a field outside agent_dispatch's table (DisallowUnknownFields).
 	agentDispatchArgs = "arguments are {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}"
 
-	// 🔴 THE NO-TARGET REFUSAL TELLS THE CHIEF HOW TO ASK, NOT ONLY THAT IT MUST
-	// (owner decision 1 as amended, docs/design/chief-dispatch.md): with ask_owner,
-	// offering the choices below in the owner's words. An operator was asked
-	// "gateway or claude code?" in free text, which named neither choice in words
-	// they use.
-	agentDispatchNoTarget = "target is required and has no default, and your owner named no model: ask them with ask_owner " +
-		"which to use — Claude, or an OpenRouter model (offer two or three sensible ones) — using the labels in choices below, " +
-		"then call again with the target and model their answer names. Never choose one they did not name."
+	// 🔴 THE NO-TARGET REFUSAL (a call with no request_key) SENDS THE CHIEF TO
+	// MUSTER'S CARD, NEVER TO ITS OWN LIST: the models are asked on the pod
+	// model card muster builds from this deployment's configuration
+	// (pod_model_card.go). It used to tell the chief to ask with ask_owner and
+	// "offer two or three sensible ones", and the chief offered models its
+	// training remembered, long retired.
+	agentDispatchNoTarget = "target is required and has no default, and your owner named no model: call agent_dispatch again " +
+		"with no target and a request_key you mint (owner_asked: true when your owner typed this request), and muster asks " +
+		"them on a card with the models this deployment offers; then call with the target and model they chose. Never " +
+		"choose or offer one yourself."
+	// agentDispatchNoTargetTeam: a team's chief starts Claude Code only.
+	agentDispatchNoTargetTeam = "target is required and has no default: a team's agents run on Claude Code, so call again " +
+		"with target pod/claude-code"
 	// agentDispatchMirroredSoon refuses a MIRRORED target: an agent in one of the
 	// owner's own tmux sessions. It is not offered yet (it is the next change on
 	// this tool), and a mirrored request must never quietly start a cluster agent.
@@ -135,7 +141,8 @@ const chiefDispatchPromptCap = "prompt is over 8 KiB: shorten it"
 // target: the targets are data too, in the refusal of a call without one.
 const agentDispatchDescription = "Start a new agent, only with your owner's opt-in: on one of your owner's open tasks (task_id), " +
 	"or from a prompt alone. target is REQUIRED and has no default: you never pick one your owner did not name. Map their " +
-	"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku) → the Claude Code target, with no model; any " +
+	"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku, claude-opus-5-5) → the Claude Code target, with the Claude " +
+	"model they named as model (none for the account's default); any " +
 	"other model they name → the gateway target with that model: give its OpenRouter model id or name; muster resolves it; \"mirrored\" → a host: " +
 	"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
 	"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude or " +
@@ -143,8 +150,9 @@ const agentDispatchDescription = "Start a new agent, only with your owner's opt-
 	"a request_key and owner_asked: true; a blank host or model makes muster ask your owner with a card and start nothing — when their " +
 	"answer arrives call again with the same request_key and arguments and exactly the target they chose. Never start a cluster agent " +
 	"in place of a mirrored one. If they named no model, do not guess: " +
-	"call without a target, and the refusal lists the choices that exist right now, each with its label in your owner's " +
-	"words; ask them with ask_owner, offering those. " +
+	"call without a target, with a request_key (and owner_asked: true in their typed turn): muster asks your owner on a card " +
+	"with the models this deployment offers and starts nothing; never offer models yourself. When their answer arrives call " +
+	"again with the same request_key and arguments and the target and model they chose. " +
 	"A dispatch with no task needs owner_asked: true — in your answer to a message your owner typed in your chat — and a " +
 	"request_key you mint for that request and reuse on every retry of it (a retry with the same key answers with the first " +
 	"start; the same key with anything changed is refused). owner_asked: true is always checked: muster verifies that the turn " +
@@ -175,8 +183,9 @@ func agentDispatchToolDef() agents.ToolDef {
 			"base": strProp("The branch to start from. Omit it for the repository's default branch."),
 			"model": strProp("The model your owner named, for the gateway target: give its OpenRouter model id or name; " +
 				"muster resolves it (an unknown one is refused with the closest ids). For host/<host>/opencode: REQUIRED, its " +
-				"OpenRouter id exactly (<vendor>/<model>); the host refuses one its opencode does not list. Refused for any other " +
-				"target (a Claude model means the Claude Code target, which takes none)."),
+				"OpenRouter id exactly (<vendor>/<model>); the host refuses one its opencode does not list. For pod/claude-code: the " +
+				"Claude model your owner named (opus, sonnet, haiku or claude-opus-5-5), pinned for that agent only; none runs the " +
+				"account's default. Refused for any other target."),
 			"owner_asked": map[string]any{"type": "boolean",
 				"description": "true only when your owner — typing in your muster chat, in the message you are answering now — " +
 					"asked for this. Always verified: a plugin message, a relayed answer, muster's own note or a turn you started " +
@@ -265,7 +274,9 @@ func dispatchTargetLabel(target string) string {
 func dispatchTargetWhen(target string) string {
 	switch target {
 	case "pod/claude-code":
-		return "your owner said Claude, or named a Claude model; pass no model"
+		return "your owner said Claude, or named a Claude model; pass the Claude model they named as model (" +
+			strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", ") +
+			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default"
 	case "pod/gateway":
 		return "your owner named any other model; pass it as model: its OpenRouter model id or name; muster resolves it"
 	}
@@ -644,6 +655,18 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		}
 		return s.toolHostDispatch(ctx, a, in, t)
 	}
+	// NO TARGET: the owner named no model. With a request_key muster asks them
+	// on a card it builds from this deployment's models (pod_model_card.go) —
+	// never on options the chief writes. A team's chief starts Claude Code
+	// only, so it is told to name that target.
+	if in.Target == "" {
+		if teamOwned {
+			return s.targetRefusal(ctx, agentDispatchNoTargetTeam)
+		}
+		if in.RequestKey != "" {
+			return s.toolPodModelCard(ctx, a, in)
+		}
+	}
 	// 🔴 FROM HERE ON EVERY ANSWER CARRIES THE CHIEF'S CURRENT BUDGET.
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	if in.Clone != "" {
@@ -672,15 +695,28 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			return refuse(fmt.Sprintf(agentDispatchPoolName, in.WorkerPool))
 		}
 	}
-	if in.Model != "" && kindArg != agents.KindGateway {
+	// THE MODEL: on pod/gateway an OpenRouter one, checked against the catalogue;
+	// on pod/claude-code a Claude one the owner named, pinned on that agent's pod
+	// only (claudeCodeModelRefusal: the allowed ids, never a guess) — none keeps
+	// the account's default; refused on any other target.
+	var model modelResolution
+	switch {
+	case kindArg == agents.KindClaudeCode:
+		if why := claudeCodeModelRefusal(in.Model); why != "" {
+			return refuse(why)
+		}
+		model = modelResolution{Input: in.Model, Model: in.Model}
+	case in.Model != "" && kindArg != agents.KindGateway:
 		return refuse(agentDispatchModel)
-	}
-	// 🔴 THE MODEL IS CHECKED AGAINST THE CATALOGUE BEFORE ANYTHING IS RESERVED
-	// (model_validate.go): a display name resolves to its id; an unknown value is
-	// refused with the closest ids, for the chief to ask its owner.
-	model := s.resolveDispatchModel(ctx, kindArg, in.Model)
-	if model.Refusal != "" {
-		return dispatchModelRefusal(model, s.chiefBudgetNow(ctx))
+	default:
+		// 🔴 THE MODEL IS CHECKED AGAINST THE CATALOGUE BEFORE ANYTHING IS
+		// RESERVED (model_validate.go): a display name resolves to its id; an
+		// unknown value is refused with the closest ids, for the chief to ask
+		// its owner.
+		model = s.resolveDispatchModel(ctx, kindArg, in.Model)
+		if model.Refusal != "" {
+			return dispatchModelRefusal(model, s.chiefBudgetNow(ctx))
+		}
 	}
 	in.Model = model.Model
 	onTask := in.TaskID > 0
@@ -711,7 +747,14 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		_, why := s.dispatchTurnFor(ctx, a)
 		typed = why == ""
 	}
-	var comp heldCompletion
+	var (
+		comp heldCompletion
+		// pickTyped: this call carries the owner's tap on a pod model card
+		// raised in their typed turn — their say-so, as that turn was
+		// (pod_model_card.go). A tap on one raised in any other turn fills
+		// the model only; the approval card follows, as for any untyped start.
+		pickTyped bool
+	)
 	if !typed {
 		// A pod's repository is optional: a blank one is a blank only to a
 		// repo card ("Change repo"), which the call fills with repo.
@@ -722,6 +765,9 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		comp = s.completeHeld(ctx, in, nil, callBlanks, strings.TrimSpace(in.Repo), prompt)
 		if comp.refusal != "" {
 			return refuse(comp.refusal)
+		}
+		if _, pickTyped = podModelTap(comp); pickTyped {
+			typed = true
 		}
 		if comp.changeRepo {
 			// "Change repo" tapped: the repo card in the approval card's place.
@@ -758,7 +804,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	// reservation: no unit is spent. WITH owner_asked, ownerTurnFor below must
 	// pass instead, and the prompt is then the chief's relay of that message.
 	var source attention.Ask
-	if onTask && prompt != "" && !in.OwnerAsked && !byTap {
+	if onTask && prompt != "" && !in.OwnerAsked && !byTap && !pickTyped {
 		var why string
 		if source, why = s.ownerAnswer(ctx, owner, in.TaskID, raw); why != "" {
 			if in.RequestKey == "" {
@@ -867,6 +913,12 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	if !teamOwned {
 		detail[DetailRequestedByUser] = owner
 	}
+	if pickTyped {
+		// The hold this start consumes (single use), the model card the owner
+		// chose on, and the typed message that card was raised in.
+		detail[plugins.DetailHeld], detail[detailPodModelCard] = comp.hold.ID, comp.detail.AskID
+		detail["owner_message"] = comp.detail.OwnerMessage
+	}
 	if byTap {
 		// The hold this start consumes (single use), and the card the owner
 		// approved the whole request on.
@@ -877,7 +929,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	}
 	if prompt != "" {
 		detail["instructions"] = prompt
-		if !in.OwnerAsked && !byTap {
+		if !in.OwnerAsked && !byTap && !pickTyped {
 			detail["instructions_ask"] = source.ID
 			if source.AnsweredVia.ViaSession() {
 				detail["instructions_via"], detail["instructions_from"] = source.AnsweredVia.Via, source.AnsweredVia.String()
@@ -924,7 +976,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		// now (and, for a gate release, on the message verifyGateRelease read) —
 		// or, for a start the owner approved on a card, the hold re-read: open
 		// and unconsumed (SINGLE USE: the reservation naming it consumes it).
-		if byTap {
+		if byTap || pickTyped {
 			h, err := s.hostDispatches().CardHoldByKey(ctx, in.RequestKey)
 			if err != nil || h.ID != comp.hold.ID || !h.Open() {
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
@@ -1074,8 +1126,10 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	}
 	p.NoteText = kickoff
 	if kind == agents.KindClaudeCode {
-		// A claude-code agent has no per-agent model (claudeCodeNoModel).
-		p.Model = ""
+		// A claude-code agent runs the Claude model the call named (allowed
+		// above), or the account's default — never a task's model, which is an
+		// OpenRouter one.
+		p.Model = in.Model
 	}
 	st := s.startReserved(ctx, object, res.ReservationID, p)
 	switch {

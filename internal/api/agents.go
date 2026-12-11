@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -809,8 +810,26 @@ type dispatchParams struct {
 	TrackOutcome bool
 }
 
-// claudeCodeNoModel is the one sentence both model writes refuse with.
+// claudeCodeNoModel is the sentence a model write on a claude-code agent is
+// refused with: changing an existing agent's model (handleAgentModel), and a
+// create naming a model outside agents.DispatchClaudeModel (claudeCodeModelRefusal).
 const claudeCodeNoModel = "a claude-code agent has no per-agent model (the CLI's own settings choose it); leave the model unset"
+
+// claudeCodeModelRefusal is a create's model check on a claude-code agent: ""
+// for none (the account's default) or an allowed Claude model
+// (agents.DispatchClaudeModel: ClaudeCodeModels or ClaudePoolDispatchModel,
+// pinned on the agent's pod through podagent.EnvModel), else the refusal.
+//
+// 🔴 ONLY THE ALLOWED IDS, NEVER "ANY CLAUDE-SHAPED STRING": the model is argv
+// to the CLI and spends the pool's accounts, so a guess the chief makes is
+// refused, naming what is allowed.
+func claudeCodeModelRefusal(model string) string {
+	if model == "" || agents.DispatchClaudeModel(model) {
+		return ""
+	}
+	return fmt.Sprintf("model %q is not one a claude-code agent may be pinned to: leave it unset for the account's default, "+
+		"or use one of %s", model, strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", "))
+}
 
 // ErrDispatchRefused marks a dispatch refused before anything was created: a
 // kind this deployment does not enable, an account pin for a kind that has none,
@@ -867,7 +886,8 @@ func (s *Server) resolveKindAccount(ctx context.Context, p dispatchParams) (kind
 // resolveAccount is resolveKindAccount's account half, for an already-resolved
 // kind: the Claude account a new agent of kind runs on — pin when it names one
 // of the caller's accounts, else the pool's choice — or the refusal. A pin on
-// any other kind is refused, and so is a model on claude-code. It reads and
+// any other kind is refused, and so is a model on claude-code outside
+// agents.DispatchClaudeModel (claudeCodeModelRefusal). It reads and
 // writes nothing but the account pool's own read (SelectClaudeAccount), so a
 // door that must refuse BEFORE it holds anything (dispatch_request) asks it
 // too: one rule, the one POST /api/agents applies at the create.
@@ -878,10 +898,10 @@ func (s *Server) resolveAccount(ctx context.Context, kind, pin, model string) (s
 		}
 		return "", nil
 	}
-	if model != "" {
-		return "", fmt.Errorf("%w: %s", ErrDispatchRefused, claudeCodeNoModel)
+	if why := claudeCodeModelRefusal(model); why != "" {
+		return "", fmt.Errorf("%w: %s", ErrDispatchRefused, why)
 	}
-	// A repository IS taken (unlike a model): ccd checks it out before it starts
+	// A repository IS taken: ccd checks it out before it starts
 	// the CLI and runs the CLI in the checkout (agentspec.podRepo,
 	// cmd/ccd/checkout.go).
 	if s.ext.Kinds == nil {
@@ -991,7 +1011,9 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// display name the runtime would read as a model of its default provider,
 	// failing every turn while the agent read `running`. A name that maps to one
 	// model is resolved to its id here; anything else is refused before the row.
-	if p.Model != "" {
+	// A claude-code agent's model is a Claude one resolveKindAccount already
+	// allowed (claudeCodeModelRefusal), never an OpenRouter catalogue id.
+	if p.Model != "" && kind != agents.KindClaudeCode {
 		model, err := s.checkAgentModel(ctx, p.Model)
 		if err != nil {
 			return agents.Agent{}, err

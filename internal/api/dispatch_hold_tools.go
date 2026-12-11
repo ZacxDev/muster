@@ -101,7 +101,8 @@ const (
 	dispatchApproveArgs    = "arguments are {hold_id}"
 
 	dispatchRequestOptOut   = "your owner has not opted in to muster starting agents for them (MUSTER_CHIEF_DISPATCH_OWNERS): nothing was held"
-	dispatchRequestNoTarget = "target is required and has no default: pod/claude-code (Claude Code, no model) or pod/gateway " +
+	dispatchRequestNoTarget = "target is required and has no default: pod/claude-code (Claude Code; a Claude model your owner " +
+		"named, or none) or pod/gateway " +
 		"(with model, an OpenRouter id openrouter/<provider>/<model>). Use the one your owner named; never choose one for them"
 	dispatchRequestMirrored = "mirrored dispatch (an agent in one of your owner's own tmux sessions) is not available yet: nothing " +
 		"was held, and no cluster agent was held in its place. Tell your owner so"
@@ -110,7 +111,7 @@ const (
 	dispatchRequestPoolPrompt = "a worker_pool agent takes no prompt from a session: it needs none (it starts with no first turn " +
 		"and serves its pool's machine jobs), and a session may not give a pool's worker instructions of its own. Omit prompt: " +
 		"nothing was held"
-	dispatchRequestModel    = "model is only for pod/gateway: a claude-code agent takes its model from its own configuration"
+	dispatchRequestModel    = "model is only for pod/gateway and pod/claude-code"
 	dispatchRequestTaskRepo = "task %d already names its repository (%s): omit repo"
 	dispatchRequestLiveCap  = "your owner already has the most live agents muster may start for them (budget: live has reached " +
 		"live_cap; live_agents lists them): nothing was held"
@@ -133,7 +134,8 @@ func dispatchRequestToolDef() agents.ToolDef {
 		Description: "Ask muster to start a new agent ON YOUR OWNER'S BEHALF — only when your owner asked you to. It checks everything " +
 			"(the target, the model, the prompt, the task, the repository, your owner's agent budget) and HOLDS the start: nothing runs " +
 			"until dispatch_approve is called with the returned hold_id, within 15 minutes, once. target: pod/claude-code (Claude " +
-			"Code; when your owner said Claude or named a Claude model; no model) or pod/gateway (any other model your owner named, " +
+			"Code; when your owner said Claude or named a Claude model: as model the Claude model they named — opus, sonnet, haiku or " +
+			"claude-opus-5-5, pinned for that agent only — or none for the account's default) or pod/gateway (any other model your owner named, " +
 			"as model: its OpenRouter model id or name, which muster resolves). Never choose a target or model your owner did not name. " +
 			"With worker_pool (pod/claude-code only, no task_id) the agent is a machine-job worker in that pool: it serves the pool's " +
 			"jobs, takes NO prompt (a request with one is refused: it starts with no first turn, waits for jobs, and a session may " +
@@ -145,8 +147,9 @@ func dispatchRequestToolDef() agents.ToolDef {
 			"prompt": map[string]any{"type": "string", "maxLength": chiefPromptMax,
 				"description": "The work, in your owner's words, at most 8 KiB. Required without task_id; refused with worker_pool " +
 					"(a pool worker takes no prompt). The agent receives it marked as relayed from your owner's session."},
-			"model": strProp("For pod/gateway only: the model your owner named — its OpenRouter model id or name; muster resolves it " +
-				"(an unknown one is refused with the closest ids)."),
+			"model": strProp("For pod/gateway: the model your owner named — its OpenRouter model id or name; muster resolves it " +
+				"(an unknown one is refused with the closest ids). For pod/claude-code: the Claude model your owner named (opus, " +
+				"sonnet, haiku or claude-opus-5-5), or none for the account's default; any other is refused."),
 			"repo": strProp("The repository to work in (owner/name): one of your owner's connected GitHub repositories. On a task, " +
 				"only when the task names none."),
 			"base":    strProp("The branch to start from. Omit it for the repository's default branch."),
@@ -402,16 +405,28 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	if why != "" {
 		return refuse(why)
 	}
-	if in.Model != "" && kindArg != agents.KindGateway {
+	// THE MODEL, BY THE SAME RULES AS agent_dispatch: on pod/claude-code a
+	// Claude model the owner named, pinned on that agent's pod only
+	// (claudeCodeModelRefusal, the one rule both doors ask), or none for the
+	// account's default; on any other pod but gateway, none.
+	var mr modelResolution
+	switch {
+	case kindArg == agents.KindClaudeCode:
+		if why := claudeCodeModelRefusal(in.Model); why != "" {
+			return refuse(why)
+		}
+		mr = modelResolution{Input: in.Model, Model: in.Model}
+	case in.Model != "" && kindArg != agents.KindGateway:
 		return refuse(dispatchRequestModel)
-	}
-	// THE model check every dispatch door shares (resolveDispatchModel,
-	// model_validate.go): a catalogue id or a display name naming exactly one
-	// model resolves to its route form, openrouter/<id>; anything else is
-	// refused with the closest ids, and nothing is held.
-	mr := s.resolveDispatchModel(ctx, kindArg, in.Model)
-	if mr.Refusal != "" {
-		return dispatchModelRefusal(mr, s.chiefBudgetNow(ctx))
+	default:
+		// THE model check every dispatch door shares (resolveDispatchModel,
+		// model_validate.go): a catalogue id or a display name naming exactly
+		// one model resolves to its route form, openrouter/<id>; anything else
+		// is refused with the closest ids, and nothing is held.
+		mr = s.resolveDispatchModel(ctx, kindArg, in.Model)
+		if mr.Refusal != "" {
+			return dispatchModelRefusal(mr, s.chiefBudgetNow(ctx))
+		}
 	}
 	model := mr.Model
 	// A pool worker serves machine jobs: no task (agent_dispatch's rule and
@@ -764,7 +779,9 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		p.Kickoff, p.StartWithoutKickoff = false, true
 	}
 	if kind == agents.KindClaudeCode {
-		p.Model = "" // claudeCodeNoModel
+		// The Claude model held (allowed at the request), or the account's
+		// default — never a task's model, which is an OpenRouter one.
+		p.Model = h.Model
 	}
 	st := s.startReserved(ctx, object, res.ReservationID, p)
 	switch {

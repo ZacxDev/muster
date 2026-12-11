@@ -287,7 +287,10 @@ func TestDispatchRequestValidatesLikeAgentDispatch(t *testing.T) {
 		{"a host target", base(map[string]any{"target": "host/box-a/claude"}), `host "box-a" cannot start agents now`},
 		{"unknown target", base(map[string]any{"target": "pod/robot"}), `target "pod/robot" is not one of:`},
 		{"a request_key (the request has none)", base(map[string]any{"request_key": "k-1"}), dispatchRequestArgs},
-		{"model on claude-code", base(map[string]any{"model": "openrouter/vendor-a/coder-7"}), dispatchRequestModel},
+		{"an OpenRouter model on claude-code", base(map[string]any{"model": "openrouter/vendor-a/coder-7"}),
+			`model "openrouter/vendor-a/coder-7" is not one a claude-code agent may be pinned to`},
+		{"an unlisted Claude model on claude-code", base(map[string]any{"model": "claude-opus-4-1"}),
+			`model "claude-opus-4-1" is not one a claude-code agent may be pinned to`},
 		{"a display name no model has", base(map[string]any{"target": "pod/gateway", "model": "Acme v4.1 flash"}),
 			`model "Acme v4.1 flash" is not in the model catalogue (by id or by name)`},
 		{"no prompt and no task", base(map[string]any{"prompt": nil}), dispatchRequestPrompt},
@@ -307,6 +310,42 @@ func TestDispatchRequestValidatesLikeAgentDispatch(t *testing.T) {
 		t.Errorf("%d hold rows after refusals, want none", n)
 	}
 	h.nothingStarted(t)
+}
+
+// TestDispatchRequestPinsAnAllowedClaudeModel: dispatch_request agrees with
+// agent_dispatch on a claude-code model (claudeCodeModelRefusal, the one
+// rule): an allowed Claude model — the Claude pool's claude-opus-5-5 — is
+// held and the approved agent carries it (its pod's CCD_MODEL, agentprovision);
+// with none the agent carries none, the account's default. Off-list models are
+// refused in TestDispatchRequestValidatesLikeAgentDispatch.
+//
+// RED before the fix: dispatch_request refused every model on pod/claude-code
+// (dispatchRequestModel) while agent_dispatch took the allowed ones.
+func TestDispatchRequestPinsAnAllowedClaudeModel(t *testing.T) {
+	h := newHoldFixture(t)
+	for _, model := range []string{"claude-opus-5-5", ""} {
+		args := map[string]any{"target": "pod/claude-code", "prompt": "do the thing"}
+		if model != "" {
+			args["model"] = model
+		}
+		held := h.request(t, args)
+		if held.Model != model {
+			t.Fatalf("model %q held as %q", model, held.Model)
+		}
+		if text, isErr, _ := h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": held.HoldID}); isErr {
+			t.Fatalf("approval of model %q: %s", model, text)
+		}
+	}
+	got := map[string]int{}
+	for _, a := range h.ownersAgents(t) {
+		if a.Kind != agents.KindClaudeCode {
+			t.Errorf("agent %s is %s, want claude-code", a.Name, a.Kind)
+		}
+		got[a.Model]++
+	}
+	if len(got) != 2 || got["claude-opus-5-5"] != 1 || got[""] != 1 {
+		t.Fatalf("the started agents' models %v, want one on claude-opus-5-5 and one on the account's default", got)
+	}
 }
 
 // TestDispatchRequestResolvesAModelByName: a gateway request naming the model
