@@ -1116,6 +1116,14 @@ func (s *Server) FailOwnJobs(timeout time.Duration) int {
 	s.ownJobs.mu.Lock()
 	var list []pending
 	for id, j := range s.ownJobs.m {
+		// 🔴 A JOB TAKEN FROM THE QUEUE AND NOT STARTED HERE IS LEFT QUEUED for
+		// another server, as runJob's stopping check leaves it: it was not
+		// accepted here, and it may be one an account failover re-queued after
+		// its turn ran elsewhere, which ShutdownQueuedError ("nothing was sent")
+		// would misdescribe.
+		if j.adopted && !j.started {
+			continue
+		}
 		list = append(list, pending{id, j.ctx, j.started, j.hold})
 	}
 	s.ownJobs.mu.Unlock()
