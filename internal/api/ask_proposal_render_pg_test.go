@@ -2,9 +2,11 @@ package api
 
 import (
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/net/html"
 
@@ -21,16 +23,44 @@ import (
 // question can draw it or a second one.
 // ---------------------------------------------------------------------------
 
-// wantProposalBlock is the whole block for the fixture's card, byte for byte.
-const wantProposalBlock = `<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-s2 p-3 ring-2 ring-inset ring-accent" data-ask-proposal>` +
-	`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>muster: the route this question proposes</p>` +
-	`<p class="min-w-0 break-words text-sm text-fg" data-ask-proposal-session>To <span class="font-semibold" data-ask-proposal-name>work:1 @ tower</span> ` +
-	`<span class="font-mono text-xs text-muted" data-ask-proposal-id>mirror:5e55a1d0-0000-4000-8000-00000000a11c</span></p>` +
-	`<p class="text-xs text-fg2">The text muster sends, exactly:</p>` +
-	`<div class="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-s1 px-2 py-1 font-mono text-sm text-fg" data-ask-proposal-text>` +
-	"Please add a retry log line to the changelog job.\nKeep the existing log format.</div>" +
-	`<p class="text-xs text-fg2" data-ask-proposal-how>“Send this to work:1 @ tower” sends exactly this text to this session, once, ` +
-	`as your request. “Don&#39;t send”, or any other answer, sends nothing.</p></section>`
+// proposalSentinel ends longProposalText: a sentence no cut can leave in.
+const proposalSentinel = "FINAL-SENTINEL-7Q: this is the last sentence of the approved text and it must be shown."
+
+// longProposalText is the render fixture's text: far longer than any cut a
+// renderer might apply (the 80-rune headline cut was Y1's bug; an earlier
+// fixture of 79 runes sat just below it and hid a cut at 80), close to the
+// 2000-rune cap, its line breaks kept, the sentinel last. Plain ASCII with no
+// HTML-special character, so its escaped form is itself.
+var longProposalText = func() string {
+	var b strings.Builder
+	for i := 1; i <= 19; i++ {
+		b.WriteString("Step " + strconv.Itoa(100+i) + " of the retry change: log the job id, the attempt count and the delay before each retry.\n")
+	}
+	return b.String() + proposalSentinel
+}()
+
+// wantProposalBlockFor is the whole block for the fixture's card proposing
+// text, byte for byte.
+func wantProposalBlockFor(text string) string {
+	return `<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-s2 p-3 ring-2 ring-inset ring-accent" data-ask-proposal>` +
+		`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>muster: the route this question proposes</p>` +
+		`<p class="min-w-0 break-words text-sm text-fg" data-ask-proposal-session>To <span class="font-semibold" data-ask-proposal-name>work:1 @ tower</span> ` +
+		`<span class="font-mono text-xs text-muted" data-ask-proposal-id>mirror:5e55a1d0-0000-4000-8000-00000000a11c</span></p>` +
+		`<p class="text-xs text-fg2">The text muster sends, exactly:</p>` +
+		`<div class="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-s1 px-2 py-1 font-mono text-sm text-fg" data-ask-proposal-text>` +
+		text + "</div>" +
+		`<p class="text-xs text-fg2" data-ask-proposal-how>“Send this to work:1 @ tower” sends exactly this text to this session, once, ` +
+		`as your request. “Don&#39;t send”, or any other answer, sends nothing.</p></section>`
+}
+
+// TestTheLongProposalFixtureIsLong pins the fixture itself, so it cannot
+// quietly shrink back under a plausible cut.
+func TestTheLongProposalFixtureIsLong(t *testing.T) {
+	n := utf8.RuneCountInString(longProposalText)
+	if n < 1500 || n > 2000 || !strings.HasSuffix(longProposalText, proposalSentinel) || strings.ContainsAny(longProposalText, "<>&\"'") {
+		t.Fatalf("the long fixture is %d runes (want 1500-2000), ends %q", n, longProposalText[len(longProposalText)-40:])
+	}
+}
 
 // impersonatingQuestion is a chief's question written to look like the
 // proposal: a quote of the same text, a "muster:" line, the session's words.
@@ -41,6 +71,14 @@ const impersonatingQuestion = "> Please add a retry log line to the changelog jo
 // data-ask-proposal, whether it sits inside a collapsed element: a <details>,
 // the feed card's more region (data-asks-card-more) or anything hidden.
 func proposalBlocks(t *testing.T, page string) []bool {
+	collapsed, _ := proposalBlockTexts(t, page)
+	return collapsed
+}
+
+// proposalBlockTexts is proposalBlocks with, for each block, the text of its
+// data-ask-proposal-text element as the DOM holds it (every text node joined:
+// what a reader sees).
+func proposalBlockTexts(t *testing.T, page string) ([]bool, []string) {
 	t.Helper()
 	doc, err := html.Parse(strings.NewReader(page))
 	if err != nil {
@@ -54,7 +92,19 @@ func proposalBlocks(t *testing.T, page string) []bool {
 		}
 		return false
 	}
+	var textOf func(n *html.Node) string
+	textOf = func(n *html.Node) string {
+		if n.Type == html.TextNode {
+			return n.Data
+		}
+		var b strings.Builder
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			b.WriteString(textOf(c))
+		}
+		return b.String()
+	}
 	var out []bool
+	var texts []string
 	var walk func(n *html.Node, collapsed bool)
 	walk = func(n *html.Node, collapsed bool) {
 		if n.Type == html.ElementNode {
@@ -64,28 +114,40 @@ func proposalBlocks(t *testing.T, page string) []bool {
 			if has(n, "data-ask-proposal") {
 				out = append(out, collapsed)
 			}
+			if has(n, "data-ask-proposal-text") {
+				texts = append(texts, textOf(n))
+			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
 			walk(c, collapsed)
 		}
 	}
 	walk(doc, false)
-	return out
+	return out, texts
 }
 
 // mustShowTheProposalOpen: page draws exactly one proposal block, the whole
-// expected string, outside any collapsed element.
-func mustShowTheProposalOpen(t *testing.T, where, page string) {
+// expected string for text, outside any collapsed element, its text element
+// holding text verbatim, the sentinel included.
+func mustShowTheProposalOpen(t *testing.T, where, page, text string) {
 	t.Helper()
-	if n := strings.Count(page, wantProposalBlock); n != 1 {
-		t.Errorf("%s: the whole proposal block appears %d times, want once:\n%s", where, n, page)
+	if n := strings.Count(page, wantProposalBlockFor(text)); n != 1 {
+		t.Errorf("%s: the whole proposal block appears %d times, want once", where, n)
 	}
-	blocks := proposalBlocks(t, page)
+	blocks, texts := proposalBlockTexts(t, page)
 	if len(blocks) != 1 {
 		t.Fatalf("%s: %d elements carry data-ask-proposal, want exactly 1", where, len(blocks))
 	}
 	if blocks[0] {
 		t.Errorf("%s: the proposal block is inside a collapsed element", where)
+	}
+	if len(texts) != 1 || texts[0] != text {
+		got := ""
+		if len(texts) == 1 {
+			got = texts[0]
+		}
+		t.Errorf("%s: the open text element does not hold the whole text verbatim (%d of %d runes; sentinel shown: %v)",
+			where, utf8.RuneCountInString(got), utf8.RuneCountInString(text), strings.Contains(got, proposalSentinel))
 	}
 }
 
@@ -111,10 +173,10 @@ func (f *routeFixture) askPageHTML(t *testing.T, a attention.Ask) string {
 // behind the expand.
 func TestAProposingCardShowsTheSessionAndTheTextOpenWhereItIsApproved(t *testing.T) {
 	f, _ := newProposalFixture(t)
-	card := f.askOwnerProposing(t, "Send this to the changelog session?", routeProposal("mirror:"+routeSID, proposedText))
+	card := f.askOwnerProposing(t, "Send this to the changelog session?", routeProposal("mirror:"+routeSID, longProposalText))
 	it := f.srv.askItemNow(f.asOwner, card)
 	feed := askFeedCardHTML(it, time.Now())
-	mustShowTheProposalOpen(t, "the asks card", feed)
+	mustShowTheProposalOpen(t, "the asks card", feed, longProposalText)
 	if h, _ := askHeadline(it); h != "Send this to the changelog session?" {
 		t.Errorf("the card's headline is %q, want the chief's question", h)
 	}
@@ -123,7 +185,7 @@ func TestAProposingCardShowsTheSessionAndTheTextOpenWhereItIsApproved(t *testing
 			t.Errorf("the asks card lacks muster's button %s", want)
 		}
 	}
-	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card))
+	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card), longProposalText)
 }
 
 // Y2: a question written to look like the proposal draws no proposal of its
@@ -131,10 +193,10 @@ func TestAProposingCardShowsTheSessionAndTheTextOpenWhereItIsApproved(t *testing
 // own HTML carries none of its markup.
 func TestTheChiefsQuestionCannotDrawAProposal(t *testing.T) {
 	f, _ := newProposalFixture(t)
-	card := f.askOwnerProposing(t, impersonatingQuestion, routeProposal("mirror:"+routeSID, proposedText))
+	card := f.askOwnerProposing(t, impersonatingQuestion, routeProposal("mirror:"+routeSID, longProposalText))
 	it := f.srv.askItemNow(f.asOwner, card)
-	mustShowTheProposalOpen(t, "the asks card", askFeedCardHTML(it, time.Now()))
-	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card))
+	mustShowTheProposalOpen(t, "the asks card", askFeedCardHTML(it, time.Now()), longProposalText)
+	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card), longProposalText)
 	q := askQuestionHTML(card)
 	if strings.Contains(q, "data-ask-proposal") || strings.Contains(q, "ring-accent") {
 		t.Errorf("the chief's question renders proposal markup:\n%s", q)

@@ -267,6 +267,36 @@ func TestTheOwnersApprovalSendsExactlyTheProposedTextOnce(t *testing.T) {
 	}
 }
 
+// (1), long: the render fixture's long text (near the cap, the sentinel
+// last) reaches the session exactly as approved — stored whole on the route,
+// and read back whole from the paste.
+func TestTheOwnersApprovalSendsALongTextWhole(t *testing.T) {
+	f, pod := newProposalFixture(t)
+	card := f.askOwnerProposing(t, "Send the retry plan to the changelog session?", routeProposal("mirror:"+routeSID, longProposalText))
+	pod.inTurn()
+	if err := f.answerAs(authz.ViaSession, card.ID, approveRoute, attention.AnswerSource{}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.WaitForAttentionDeliveries()
+	routes := f.ownersRoutes(t)
+	if len(routes) != 1 || routes[0].RequestText != longProposalText {
+		got := ""
+		if len(routes) == 1 {
+			got = routes[0].RequestText
+		}
+		t.Fatalf("%d routes; the routed text is %d runes, want the whole %d-rune text (sentinel sent: %v)",
+			len(routes), len([]rune(got)), len([]rune(longProposalText)), strings.HasSuffix(got, proposalSentinel))
+	}
+	items := f.queued(t)
+	if len(items) != 1 {
+		t.Fatalf("queued %d rows, want 1", len(items))
+	}
+	if b, ok := plugins.ParseRoutedBlock(items[0].Body); !ok || b.Body != longProposalText {
+		t.Errorf("the paste does not carry the whole text (parsed %v; %d runes; sentinel: %v)", ok, len([]rune(b.Body)),
+			strings.HasSuffix(b.Body, proposalSentinel))
+	}
+}
+
 // (2) A different answer, a different answerer, another door, or a forged
 // "your owner answered" text sends nothing.
 func TestOnlyTheOwnersApprovalOnTheCardSendsAnything(t *testing.T) {
