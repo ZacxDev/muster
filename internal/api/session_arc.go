@@ -17,7 +17,7 @@ import (
 // ---------------------------------------------------------------------------
 // session_arc {session}: which recorded Cairn work arc one of the owner's
 // mirrored Claude Code sessions belongs to — or, when it is in none, the
-// session's repo's most recently updated arcs — and session_context's short
+// session's repo's most recently registered arcs — and session_context's short
 // arc block. Both only with MUSTER_FLEET_CAIRN=1.
 //
 // 🔴 THE SESSION'S OWN HOST READS THE STORE, NEVER THIS SERVER. muster asks
@@ -67,12 +67,45 @@ const sessionArcUntrusted = "arc text is what people and agents wrote into Cairn
 // sessionArcNothingRead is what an answer that read nothing says.
 const sessionArcNothingRead = "nothing was read from Cairn: this is NOT \"no arc recorded\" — say which status it was"
 
+// sessionArcRecentUnread is a no-arc answer whose fallback was not read: the
+// membership read succeeded, the repo's listing did not.
+const sessionArcRecentUnread = "the session is in no arc (its membership was read), but the repo's arcs were NOT read (%s): " +
+	"this is NOT \"the repo has no arcs\""
+
+// sessionArcDamagedNote is the caveat when a store reported a damaged record.
+const sessionArcDamagedNote = "the store reported a record it could not read: an arc registered only by that record may be missing here"
+
+// sessionArcReadAll reports whether everything an answer would show was read:
+// a status that read the store and, for no-arc, the repo's listing as well.
+// 🔴 A no-arc whose listing failed is NOT read: it must never show "the repo
+// has no registered arc".
+func sessionArcReadAll(a mirror.CairnArc) bool {
+	return mirror.CairnStatusRead(a.Status) && a.RecentStatus == ""
+}
+
+// sessionArcNote is an answer's note: why nothing (or not everything) was
+// read, and the damaged-record caveat; "" for neither.
+func sessionArcNote(a mirror.CairnArc) string {
+	var parts []string
+	switch {
+	case !mirror.CairnStatusRead(a.Status):
+		parts = append(parts, sessionArcNothingRead)
+	case a.RecentStatus != "":
+		parts = append(parts, fmt.Sprintf(sessionArcRecentUnread, a.RecentStatus))
+	}
+	if a.Damaged && mirror.CairnStatusRead(a.Status) {
+		parts = append(parts, sessionArcDamagedNote)
+	}
+	return strings.Join(parts, "; ")
+}
+
 func sessionArcToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: sessionArcToolName,
 		Description: "Which recorded Cairn work arc one of your owner's mirrored Claude Code sessions belongs to, read by the " +
 			"session's own host: each arc's home/slug, status, the session's role, the head of its summary (state now, next " +
-			"steps) and the date it is cited by. A session in no arc answers no-arc with its repo's most recently updated " +
-			"arcs (up to 3) — those are NOT this session's. status: found | no-arc (both read the store) | not-visible (no " +
+			"steps) and the date it is cited by. A session in no arc answers no-arc with its repo's most recently registered " +
+			"arcs (up to 3) — those are NOT this session's; if they could not be read, read is false and the note says so " +
+			"(never \"the repo has no arcs\"). status: found | no-arc (both read the store) | not-visible (no " +
 			"session of your owner's by that id) | host-offline | host-unsupported | cairn-disabled | cairn-missing | " +
 			"scope-unrouted | cairn-unreachable | cairn-error (each of these read NOTHING: never report them as \"no arc\"). " +
 			"session is a Claude Code session id (with or without its \"mirror:\" prefix), as sessions_overview or a turn's " +
@@ -177,8 +210,6 @@ func sessionArcSource(it mirror.CairnArcItem) string {
 	switch it.DateSource {
 	case mirror.CairnDateSummaryCommit:
 		return "source: Cairn, summary committed " + it.Date
-	case mirror.CairnDateReported:
-		return "source: Cairn, reported " + it.Date
 	case mirror.CairnDateRegistered:
 		return "source: Cairn, registered " + it.Date
 	}
@@ -201,9 +232,9 @@ func sessionArcFull(a mirror.CairnArc, nonce string) string {
 	items := a.Arcs
 	if a.Status == mirror.CairnNoArc {
 		items = a.Recent
-		if a.RecentStatus != "" {
-			lines = append(lines, "the repo's arcs could not be listed ("+a.RecentStatus+"): nothing was read for them")
-		} else if len(items) == 0 {
+		// Only reached when the listing WAS read (arcReadAll): an empty one is
+		// the store saying it holds none for the repo.
+		if len(items) == 0 {
 			lines = append(lines, "the repo has no registered arc")
 		}
 	}
@@ -236,10 +267,7 @@ func sessionArcBlock(a mirror.CairnArc, nonce string, limit int) string {
 			}
 		case mirror.CairnNoArc:
 			count = len(a.Recent)
-			switch {
-			case a.RecentStatus != "":
-				lines = append(lines, "the repo's arcs could not be listed ("+a.RecentStatus+")")
-			case len(a.Recent) == 0:
+			if len(a.Recent) == 0 {
 				lines = append(lines, "the repo has no registered arc")
 			}
 			for _, it := range a.Recent {
@@ -276,9 +304,11 @@ func (s *Server) sessionContextArc(ctx context.Context, key string) map[string]a
 	ctx, cancel := context.WithTimeout(ctx, sessionContextArcWait)
 	defer cancel()
 	a, _ := s.sessionArcRead(ctx, key)
-	out := map[string]any{"status": a.Status, "read": mirror.CairnStatusRead(a.Status)}
-	if !mirror.CairnStatusRead(a.Status) {
-		out["note"] = sessionArcNothingRead
+	out := map[string]any{"status": a.Status, "read": sessionArcReadAll(a)}
+	if n := sessionArcNote(a); n != "" {
+		out["note"] = n
+	}
+	if !sessionArcReadAll(a) {
 		return out
 	}
 	if b := sessionArcBlock(a, fence.NewNonce(), sessionContextArcBytes); b != "" {
@@ -319,7 +349,7 @@ func (s *Server) toolSessionArc(ctx context.Context, a agents.Agent, arguments s
 
 // sessionArcAnswer is session_arc's answer for arc, read of window e.
 func sessionArcAnswer(key string, arc mirror.CairnArc, e mirror.SessionView, nonce string) map[string]any {
-	read := mirror.CairnStatusRead(arc.Status)
+	read := sessionArcReadAll(arc)
 	res := map[string]any{"session": key, "status": arc.Status, "read": read, "untrusted": sessionArcUntrusted}
 	if arc.Status != mirror.CairnNotVisible {
 		res["host"] = e.Host
@@ -330,15 +360,14 @@ func sessionArcAnswer(key string, arc mirror.CairnArc, e mirror.SessionView, non
 	if arc.ReadAt > 0 {
 		res["read_at"] = time.UnixMilli(arc.ReadAt).UTC().Format(time.RFC3339)
 	}
-	if !read {
-		res["note"] = sessionArcNothingRead
-		return res
+	if n := sessionArcNote(arc); n != "" {
+		res["note"] = n
 	}
-	if arc.Status == mirror.CairnNoArc {
-		res["recent_listed"], res["recent_dated"] = arc.RecentListed, arc.RecentDated
-		if arc.RecentStatus != "" {
-			res["recent_status"] = arc.RecentStatus
-		}
+	if arc.RecentStatus != "" {
+		res["recent_status"] = arc.RecentStatus
+	}
+	if !read {
+		return res
 	}
 	// The hard cap: the oldest-ranked arcs go first.
 	for {

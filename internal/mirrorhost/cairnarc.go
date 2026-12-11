@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -31,9 +30,9 @@ import (
 // 🔴 READ VERBS ONLY, FROM A FIXED LIST, NO FREE-FORM ARGV. The request
 // carries a session id the host checks against the window's own pane (it must
 // be the session that window runs now), and everything else is derived here:
-// `arc-memberships`, `arcs` and `arc-show --outline`, each with arguments this
-// code builds. A scope or slug read back from the store is passed on only
-// when it is a plain path component (mirror.ValidCairnName).
+// `arc-memberships --json` and, for a session in no arc, `arcs --json`, each
+// with arguments this code builds. Both answers are JSON documents parsed with
+// unknown fields ignored; no prose is parsed.
 //
 // 🔴 THE EXIT CODE DECIDES, NEVER PROSE. The memberships read's legend:
 // 0 the store answered (read `status`), 2 usage, 3 nothing was read
@@ -70,9 +69,6 @@ const (
 	// cairnReadTimeout bounds one whole read (its calls together), inside
 	// the hub's wait.
 	cairnReadTimeout = 15 * time.Second
-	// cairnRecentProbes bounds how many of the repo's arcs are read for their
-	// date in the no-arc fallback; the answer says how many were.
-	cairnRecentProbes = 12
 	// cairnConcurrency bounds the client processes this host runs at once,
 	// across every read.
 	cairnConcurrency = 4
@@ -209,8 +205,9 @@ func byExit(verb string, code int) mirror.CairnArc {
 // membershipsDoc is the part of `cairn arc-memberships --json` this reader
 // relies on. Unknown fields are ignored, so the client may add any.
 type membershipsDoc struct {
-	Status string `json:"status"`
-	Arcs   []struct {
+	Status  string `json:"status"`
+	Damaged bool   `json:"damaged"`
+	Arcs    []struct {
 		Home    string `json:"home"`
 		Slug    string `json:"slug"`
 		Status  string `json:"status"`
@@ -276,7 +273,7 @@ func (r *CairnReader) Read(ctx context.Context, sessionID, cwd string) mirror.Ca
 	}
 	switch doc.Status {
 	case cairnMemberOf:
-		a := mirror.CairnArc{Status: mirror.CairnFound}
+		a := mirror.CairnArc{Status: mirror.CairnFound, Damaged: doc.Damaged}
 		for _, m := range doc.Arcs {
 			it := mirror.CairnArcItem{Home: m.Home, Slug: m.Slug, Status: m.Status, Role: m.Role}
 			if s := m.Summary; s != nil {
@@ -301,7 +298,7 @@ func (r *CairnReader) Read(ctx context.Context, sessionID, cwd string) mirror.Ca
 		}
 		return a
 	case cairnNoMembership:
-		a := mirror.CairnArc{Status: mirror.CairnNoArc}
+		a := mirror.CairnArc{Status: mirror.CairnNoArc, Damaged: doc.Damaged}
 		r.recent(ctx, bin, cwd, &a)
 		return a
 	case cairnRegistrationsUnconfigured:
@@ -326,22 +323,41 @@ func newer(a, b string) bool {
 	return a > b
 }
 
-// The lines of the client's `arcs` and `arc-show --outline` answers this reader
-// reads (the only text it parses — the listing has no JSON form). A line that
-// does not match is skipped; a listing whose head line is missing is an error.
-var (
-	arcsHeadRE     = regexp.MustCompile(`^cairn-arcs: status=([a-z-]+) `)
-	arcsListRE     = regexp.MustCompile(`^arcs: [0-9]+, `)
-	arcsRowRE      = regexp.MustCompile(`^- ([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+) · .*· status ([a-z-]+) · `)
-	arcRegisterRE  = regexp.MustCompile(`^registered: (\S+) by .* · reported by the tool at (.+)$`)
-	arcSummaryRE   = regexp.MustCompile(`^summary: .* at commit (\S+) \(committed (\S+)\)$`)
-	arcsListedWord = "arcs-listed"
+// arcsDoc is the part of `cairn arcs --json` (schema 1) this reader relies on.
+// Unknown fields are ignored. The store sorts `arcs` newest registration
+// first; this reader keeps that order and takes the head.
+type arcsDoc struct {
+	Schema  int    `json:"schema"`
+	Status  string `json:"status"`
+	Damaged bool   `json:"damaged"`
+	Arcs    []struct {
+		Home         string `json:"home"`
+		Slug         string `json:"slug"`
+		Status       string `json:"status"`
+		RegisteredAt string `json:"registered_at"`
+		Summary      *struct {
+			CommittedAt string `json:"committed_at"`
+		} `json:"summary"`
+	} `json:"arcs"`
+}
+
+// The listing's own statuses (exit 0).
+const (
+	cairnArcsListed      = "arcs-listed"
+	cairnNoArcRegistered = "no-arc-registered"
+	cairnScopeAbsent     = "scope-absent"
 )
 
-// recent fills a's fallback: the session's repo's arcs, read for their dates,
-// newest first, at most mirror.MaxCairnRecent of them.
+// recent fills a's fallback with ONE structured call: the session's repo's
+// arcs, newest registration first, at most mirror.MaxCairnRecent of them.
+//
+// 🔴 ONLY no-arc-registered OR scope-absent ON EXIT 0 MAY SAY "NONE". Every
+// other outcome — a non-zero exit (3 nothing read, 5 malformed or a store
+// that predates the JSON listing, 11 unrouted), an answer that is not the
+// document, registrations-unconfigured, or arcs-listed naming no arc — sets
+// RecentStatus, which says the repo's arcs were NOT read.
 func (r *CairnReader) recent(ctx context.Context, bin, cwd string, a *mirror.CairnArc) {
-	out, code, err := r.call(ctx, bin, cwd, "arcs", "--repo", cwd)
+	out, code, err := r.call(ctx, bin, cwd, "arcs", "--repo", cwd, "--json")
 	if err != nil {
 		a.RecentStatus = failed(err).Status
 		return
@@ -350,88 +366,34 @@ func (r *CairnReader) recent(ctx context.Context, bin, cwd string, a *mirror.Cai
 		a.RecentStatus = byExit("arcs", code).Status
 		return
 	}
-	var listed []mirror.CairnArcItem
-	head, inList := "", false
-	for _, line := range strings.Split(string(out), "\n") {
-		if m := arcsHeadRE.FindStringSubmatch(line); m != nil && head == "" {
-			head = m[1]
-			continue
-		}
-		if arcsListRE.MatchString(line) {
-			inList = true
-			continue
-		}
-		if !inList {
-			continue
-		}
-		if m := arcsRowRE.FindStringSubmatch(line); m != nil {
-			listed = append(listed, mirror.CairnArcItem{Home: m[1], Slug: m[2], Status: m[3]})
-		}
-	}
-	if head == "" {
+	var doc arcsDoc
+	if err := json.Unmarshal(out, &doc); err != nil || doc.Schema != 1 {
 		a.RecentStatus = mirror.CairnError
 		return
 	}
-	if head != arcsListedWord {
-		// The store answered and lists none (no arc registered for the repo).
+	a.Damaged = a.Damaged || doc.Damaged
+	switch doc.Status {
+	case cairnNoArcRegistered, cairnScopeAbsent:
 		return
-	}
-	a.RecentListed = len(listed)
-	probe := listed[:min(len(listed), cairnRecentProbes)]
-	var wg sync.WaitGroup
-	for i := range probe {
-		if !mirror.ValidCairnName(probe[i].Home) || !mirror.ValidCairnName(probe[i].Slug) ||
-			strings.HasPrefix(probe[i].Home, "-") || strings.HasPrefix(probe[i].Slug, "-") {
-			continue
-		}
-		wg.Add(1)
-		go func(it *mirror.CairnArcItem) {
-			defer wg.Done()
-			out, code, err := r.call(ctx, bin, cwd, "arc-show", "--scope", it.Home, "--slug", it.Slug, "--outline")
-			if err != nil || code != cairnExitOK {
-				return
-			}
-			dateOutline(it, out)
-		}(&probe[i])
-	}
-	wg.Wait()
-	var dated []mirror.CairnArcItem
-	for _, it := range probe {
-		if it.Date != "" {
-			dated = append(dated, it)
-		}
-	}
-	a.RecentDated = len(dated)
-	sort.SliceStable(dated, func(i, j int) bool { return newer(dated[i].Date, dated[j].Date) })
-	a.Recent = dated[:min(len(dated), mirror.MaxCairnRecent)]
-}
-
-// dateOutline sets it's date from an `arc-show --outline` answer: the summary's
-// commit date when it has one, else the date the registering tool reported,
-// else when the store recorded the registration.
-func dateOutline(it *mirror.CairnArcItem, out []byte) {
-	var reported, registered string
-	for _, line := range strings.Split(string(out), "\n") {
-		if m := arcSummaryRE.FindStringSubmatch(line); m != nil {
-			it.Commit, it.Date, it.DateSource = m[1], m[2], mirror.CairnDateSummaryCommit
+	case cairnArcsListed:
+		if len(doc.Arcs) == 0 {
+			a.RecentStatus = mirror.CairnError
 			return
 		}
-		if m := arcRegisterRE.FindStringSubmatch(line); m != nil {
-			registered, reported = m[1], m[2]
+	default:
+		a.RecentStatus = mirror.CairnError
+		return
+	}
+	for _, x := range doc.Arcs[:min(len(doc.Arcs), mirror.MaxCairnRecent)] {
+		it := mirror.CairnArcItem{Home: x.Home, Slug: x.Slug, Status: x.Status}
+		switch {
+		case x.Summary != nil && x.Summary.CommittedAt != "":
+			it.Date, it.DateSource = x.Summary.CommittedAt, mirror.CairnDateSummaryCommit
+		case x.RegisteredAt != "":
+			it.Date, it.DateSource = x.RegisteredAt, mirror.CairnDateRegistered
 		}
+		a.Recent = append(a.Recent, it)
 	}
-	// "an unstated time" is what the store prints for a tool that stated none.
-	switch {
-	case isRFC3339(reported):
-		it.Date, it.DateSource = reported, mirror.CairnDateReported
-	case isRFC3339(registered):
-		it.Date, it.DateSource = registered, mirror.CairnDateRegistered
-	}
-}
-
-func isRFC3339(s string) bool {
-	_, err := time.Parse(time.RFC3339, s)
-	return err == nil
 }
 
 // cairnArc answers an arc read: the arc(s) of the Claude Code session m.Gen,

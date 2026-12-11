@@ -2313,16 +2313,20 @@ builds itself, in the session's working directory (`--repo <cwd>`), as the
 user the mirror runs as:
 
 1. `cairn arc-memberships --session <id> --repo <cwd> --json`;
-2. when the session is in no arc, `cairn arcs --repo <cwd>`, then
-   `cairn arc-show --scope <home> --slug <slug> --outline` for up to 12 of the
-   listed arcs, for their dates.
+2. when the session is in no arc, `cairn arcs --repo <cwd> --json`: the repo's
+   arcs, newest registration first, of which the first 3 are kept.
+
+Both answers are JSON documents, read with unknown fields ignored.
 
 The client picks the scope and the store from its own routes table, exactly as
 for the session itself. An unrouted repo is the client's refusal (exit 11:
 `scope-unrouted`), never a guess. Each call has 5 seconds, a read 15, and the
 host runs at most 4 client processes at once. The client's stderr is
 discarded; its exit code decides: 0 the store answered, 3 nothing was read
-(`cairn-unreachable`), 11 `scope-unrouted`, anything else `cairn-error`.
+(`cairn-unreachable`), 11 `scope-unrouted`, anything else `cairn-error` (5 is
+also a store too old for the JSON listing). Only the store saying it holds no
+arc for the repo (`no-arc-registered` or `scope-absent`, exit 0) is reported
+as none; any other outcome of the listing says it was not read.
 
 **What muster can ask.** Only for a session this host lists, and only for the
 Claude Code session that window runs now: a request naming another session id

@@ -117,8 +117,6 @@ const (
 	// CairnDateSummaryCommit: the arc summary's own commit date — the date a
 	// claim in it is cited by.
 	CairnDateSummaryCommit = "summary-commit"
-	// CairnDateReported: when the registering tool says it measured the arc.
-	CairnDateReported = "reported"
 	// CairnDateRegistered: when the store recorded the latest registration.
 	CairnDateRegistered = "registered"
 )
@@ -155,17 +153,16 @@ type CairnArc struct {
 	Detail string `json:"detail,omitempty"`
 	// Arcs are the session's arcs (CairnFound).
 	Arcs []CairnArcItem `json:"arcs,omitempty"`
-	// Recent are the session's repo's most recently updated arcs, newest first
-	// (CairnNoArc only).
+	// Recent are the session's repo's most recently registered arcs, newest
+	// first, as the store ordered them (CairnNoArc only).
 	Recent []CairnArcItem `json:"recent,omitempty"`
-	// RecentStatus is "" when the repo's arcs were listed, else the status of
-	// that listing (a no-arc answer whose fallback could not be read says so,
-	// rather than showing an empty list).
+	// RecentStatus is "" when the repo's arcs were read — listed, or the store
+	// said it holds none for the repo — else why they were NOT read. Only an
+	// empty RecentStatus lets an empty Recent mean "no registered arc".
 	RecentStatus string `json:"recentStatus,omitempty"`
-	// RecentListed is how many arcs the repo's listing named; RecentDated how
-	// many of them were read for their date (the recency order covers those).
-	RecentListed int `json:"recentListed,omitempty"`
-	RecentDated  int `json:"recentDated,omitempty"`
+	// Damaged: a store said a record could not be read, so an arc registered
+	// only by it may be missing from what was listed.
+	Damaged bool `json:"damaged,omitempty"`
 	// ReadAt is when the host read it (Unix milliseconds).
 	ReadAt int64 `json:"readAt,omitempty"`
 }
@@ -178,7 +175,7 @@ type CairnArc struct {
 //   - every text field is CleanText'd and bounded, the lists capped;
 //   - Arcs is kept only for CairnFound, Recent only for CairnNoArc.
 func NormalizeCairnArc(a CairnArc) CairnArc {
-	out := CairnArc{Status: a.Status, ReadAt: max(a.ReadAt, 0)}
+	out := CairnArc{Status: a.Status, ReadAt: max(a.ReadAt, 0), Damaged: a.Damaged}
 	if !slices.Contains(CairnStatuses, out.Status) {
 		out.Status = CairnError
 	}
@@ -199,8 +196,6 @@ func NormalizeCairnArc(a CairnArc) CairnArc {
 			}
 			out.Recent = nil
 		}
-		out.RecentListed = max(a.RecentListed, 0)
-		out.RecentDated = min(max(a.RecentDated, 0), out.RecentListed)
 	}
 	return out
 }
@@ -223,7 +218,7 @@ func normalizeCairnItems(in []CairnArcItem, limit int, member bool) []CairnArcIt
 		n.StateNowCount = max(it.StateNowCount, len(n.StateNow))
 		n.NextStepsCount = max(it.NextStepsCount, len(n.NextSteps))
 		switch it.DateSource {
-		case CairnDateSummaryCommit, CairnDateReported, CairnDateRegistered:
+		case CairnDateSummaryCommit, CairnDateRegistered:
 			if cairnDatePattern.MatchString(it.Date) {
 				n.Date, n.DateSource = it.Date, it.DateSource
 			}

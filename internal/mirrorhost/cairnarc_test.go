@@ -17,14 +17,13 @@ import (
 // alone; the fields the reader relies on; and the no-arc fallback's recency
 // order. The fixtures are the client's own output shapes.
 
-// fakeCairn answers each verb (args[0]) with a canned (stdout, exit, err),
-// keyed further by the arc slug for arc-show, and records every call.
+// fakeCairn answers each verb (args[0]) with a canned (stdout, exit, err) and
+// records every call.
 type fakeCairn struct {
 	mu    sync.Mutex
 	calls [][]string
 	dirs  []string
 	verbs map[string]fakeCairnAnswer
-	shows map[string]fakeCairnAnswer
 }
 
 type fakeCairnAnswer struct {
@@ -39,13 +38,6 @@ func (f *fakeCairn) run(_ context.Context, bin string, args []string, dir string
 	f.calls = append(f.calls, append([]string{bin}, args...))
 	f.dirs = append(f.dirs, dir)
 	a, ok := f.verbs[args[0]]
-	if args[0] == "arc-show" {
-		for i, x := range args {
-			if x == "--slug" && i+1 < len(args) {
-				a, ok = f.shows[args[i+1]]
-			}
-		}
-	}
 	if !ok {
 		return nil, 99, nil
 	}
@@ -106,7 +98,7 @@ func TestTheArcReadMapsEveryExitToItsStatus(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": c.answer,
-				"arcs": {out: "cairn-arcs: status=no-arc-registered scope=gadget\n"}}}
+				"arcs": {out: arcsNoneJSON}}}
 			got := f.reader().Read(context.Background(), arcTestSID, arcTestCwd)
 			if got.Status != c.want {
 				t.Fatalf("status %q (detail %q), want %q", got.Status, got.Detail, c.want)
@@ -129,7 +121,7 @@ func TestTheArcReadMapsEveryExitToItsStatus(t *testing.T) {
 // a store that was not read answers cairn-unreachable, with no recent arcs,
 // whatever the listing would have said.
 func TestExit3IsNeverNoArc(t *testing.T) {
-	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {exit: 3}, "arcs": {out: arcsListing}}}
+	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {exit: 3}, "arcs": {out: arcsListingJSON}}}
 	got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd))
 	if got.Status != mirror.CairnUnreachable || mirror.CairnStatusRead(got.Status) || got.Recent != nil || got.Arcs != nil {
 		t.Fatalf("exit 3 answered %+v", got)
@@ -155,95 +147,97 @@ func TestAFoundAnswerCarriesTheReliedOnFieldsInRoleOrder(t *testing.T) {
 	}
 }
 
-// arcsListing is `cairn arcs --repo` as the client prints it: an instance line,
-// the store's freshness paragraph (whose prose holds a "- " nowhere at column
-// 0), the header lines, and five arcs.
-const arcsListing = `cairn: instance=a
-🔴 SNAPSHOT, NOT THE SOURCE — seeded=2000-01-09T00:00:00Z. UNSTAMPED/UNREADABLE/NONE each mean the stated fact could not be established.
+// arcsListingJSON is `cairn arcs --repo <cwd> --json` (schema 1): newest
+// registration first, as the store sorts it, with fields this reader ignores.
+// Each arc's dates are distinct; the summary commit dates are deliberately in
+// a DIFFERENT order from the registrations, so a reader that re-sorted by the
+// shown date would put a different arc first.
+const arcsListingJSON = `{"schema": 1, "status": "arcs-listed", "scope": "gadget", "damaged": false, "future": [1],
+  "arcs": [
+    {"home": "gadget", "slug": "dd-newest", "status": "unknown", "registered_at": "2000-01-09T00:00:00Z", "summary": null},
+    {"home": "gadget", "slug": "cc-second", "status": "open", "registered_at": "2000-01-08T00:00:00Z",
+     "summary": {"committed_at": "2000-01-02T00:00:00Z", "commit": "ignored"}},
+    {"home": "other-scope", "slug": "bb-third", "status": "closed", "registered_at": "2000-01-07T00:00:00Z",
+     "summary": {"committed_at": "2000-01-06T00:00:00Z"}},
+    {"home": "gadget", "slug": "aa-fourth", "status": "unknown", "registered_at": "2000-01-05T00:00:00Z", "summary": null}
+  ]}`
 
-cairn-arcs: status=arcs-listed scope=gadget
-  coverage: writes measured from entry trailers · reads NOT recorded
-  statuses: open 1 · closed 0 · unknown 4
+// arcsNoneJSON is the store saying it holds no arc for the repo.
+const arcsNoneJSON = `{"schema": 1, "status": "no-arc-registered", "scope": "gadget", "damaged": false, "arcs": []}`
 
-arcs: 5, ordered by home scope then slug
-- gadget/aa-oldest · declared · status unknown · closing check · 2 members
-- gadget/bb-summary · declared · status unknown · closing check · 1 member
-- gadget/cc-reported · declared · status open · closing check · 3 members
-- other-scope/dd-registered · inferred · status unknown · closing pr · 1 member
-- gadget/ee-unreadable · declared · status unknown · closing check · 1 member`
-
-// outline is an arc-show --outline answer with the given registered/reported
-// dates and, when commit is set, a summary line.
-func outline(home, slug, registered, reported, commit, committed string) fakeCairnAnswer {
-	s := "cairn-arc: status=arc-found home=" + home + " slug=" + slug + " view=outline\n\nstatus: unknown\nclosing condition: check\n" +
-		"registered: " + registered + " by tooling · reported by the tool at " + reported + "\n\n"
-	if commit != "" {
-		s += "summary: the registering tool's own word, read from notes/handoff.md at commit " + commit + " (committed " + committed + ")\n"
-	} else {
-		s += "summary: none registered\n"
-	}
-	return fakeCairnAnswer{out: s + "state_now: 2 items, 80 B\n"}
-}
-
-// TestTheNoArcFallbackIsTheReposMostRecentArcs: the repo's arcs, each dated by
-// its summary's commit, else the reported date, else the registration —
-// sorted newest first, three kept, and the counts say how many were listed and
-// dated. Every date is distinct, and the newest of all is a REPORTED one, so an
-// order that read only summary dates would put a different arc first.
-func TestTheNoArcFallbackIsTheReposMostRecentArcs(t *testing.T) {
+// TestTheNoArcFallbackIsOneStructuredCall: the repo's arcs come from ONE call,
+// `arcs --repo <cwd> --json`, kept in the store's order, the first three; each
+// dated by its summary's commit, else its registration.
+func TestTheNoArcFallbackIsOneStructuredCall(t *testing.T) {
 	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{
 		"arc-memberships": {out: noMembershipJSON},
-		"arcs":            {out: arcsListing},
-	}, shows: map[string]fakeCairnAnswer{
-		"aa-oldest":     outline("gadget", "aa-oldest", "2000-01-01T00:00:00Z", "2000-01-01T00:00:00Z", "a01", "2000-01-01T12:00:00Z"),
-		"bb-summary":    outline("gadget", "bb-summary", "2000-01-08T00:00:00Z", "2000-01-08T00:00:00Z", "b02", "2000-01-05T00:00:00Z"),
-		"cc-reported":   outline("gadget", "cc-reported", "2000-01-02T00:00:00Z", "2000-01-07T00:00:00Z", "", ""),
-		"dd-registered": outline("other-scope", "dd-registered", "2000-01-04T00:00:00Z", "an unstated time", "", ""),
-		"ee-unreadable": {exit: 3},
+		"arcs":            {out: arcsListingJSON},
 	}}
 	got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd))
 	want := []mirror.CairnArcItem{
-		{Home: "gadget", Slug: "cc-reported", Status: "open", Date: "2000-01-07T00:00:00Z", DateSource: mirror.CairnDateReported},
-		{Home: "gadget", Slug: "bb-summary", Status: "unknown", Commit: "b02", Date: "2000-01-05T00:00:00Z", DateSource: mirror.CairnDateSummaryCommit},
-		{Home: "other-scope", Slug: "dd-registered", Status: "unknown", Date: "2000-01-04T00:00:00Z", DateSource: mirror.CairnDateRegistered},
+		{Home: "gadget", Slug: "dd-newest", Status: "unknown", Date: "2000-01-09T00:00:00Z", DateSource: mirror.CairnDateRegistered},
+		{Home: "gadget", Slug: "cc-second", Status: "open", Date: "2000-01-02T00:00:00Z", DateSource: mirror.CairnDateSummaryCommit},
+		{Home: "other-scope", Slug: "bb-third", Status: "closed", Date: "2000-01-06T00:00:00Z", DateSource: mirror.CairnDateSummaryCommit},
 	}
-	if got.Status != mirror.CairnNoArc || got.RecentStatus != "" || got.RecentListed != 5 || got.RecentDated != 4 {
-		t.Fatalf("got status %q recentStatus %q listed %d dated %d", got.Status, got.RecentStatus, got.RecentListed, got.RecentDated)
+	if got.Status != mirror.CairnNoArc || got.RecentStatus != "" || got.Damaged || !reflect.DeepEqual(got.Recent, want) {
+		t.Fatalf("got %+v\nwant recent %+v", got, want)
 	}
-	if !reflect.DeepEqual(got.Recent, want) {
-		t.Fatalf("recent %+v\nwant %+v", got.Recent, want)
+	wantCalls := [][]string{
+		{"/opt/bin/cairn", "arc-memberships", "--session", arcTestSID, "--repo", arcTestCwd, "--json"},
+		{"/opt/bin/cairn", "arcs", "--repo", arcTestCwd, "--json"},
 	}
-	// Each arc is read by its OWN home, with fixed verbs only.
-	var shows []string
-	for _, c := range f.calls {
-		if c[1] == "arc-show" {
-			shows = append(shows, strings.Join(c[1:], " "))
-		}
-	}
-	if !contains(shows, "arc-show --scope other-scope --slug dd-registered --outline") || len(shows) != 5 {
-		t.Fatalf("arc-show calls %v", shows)
+	if !reflect.DeepEqual(f.calls, wantCalls) {
+		t.Fatalf("calls %v, want %v", f.calls, wantCalls)
 	}
 }
 
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
+// TestOnlyTheStoreSayingNoneMeansNone: exit 0 with no-arc-registered or
+// scope-absent is the one way to an empty, READ listing; every other outcome
+// of the listing — one per exit code, a non-document, registrations
+// unconfigured, a listed status naming nothing — says it was NOT read.
+func TestOnlyTheStoreSayingNoneMeansNone(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		answer fakeCairnAnswer
+		want   string // RecentStatus; "" = read, and none registered
+	}{
+		{"exit 0, no-arc-registered", fakeCairnAnswer{out: arcsNoneJSON}, ""},
+		{"exit 0, scope-absent", fakeCairnAnswer{out: `{"schema":1,"status":"scope-absent","scope":"gadget","damaged":false,"arcs":[]}`}, ""},
+		{"exit 0, registrations-unconfigured", fakeCairnAnswer{out: `{"schema":1,"status":"registrations-unconfigured","arcs":[]}`}, mirror.CairnError},
+		{"exit 0, arcs-listed naming none", fakeCairnAnswer{out: `{"schema":1,"status":"arcs-listed","arcs":[]}`}, mirror.CairnError},
+		{"exit 0, an unknown status", fakeCairnAnswer{out: `{"schema":1,"status":"maybe","arcs":[]}`}, mirror.CairnError},
+		{"exit 0, another schema", fakeCairnAnswer{out: `{"schema":2,"status":"no-arc-registered","arcs":[]}`}, mirror.CairnError},
+		{"exit 0, text (a store before the JSON listing)", fakeCairnAnswer{out: "cairn-arcs: status=no-arc-registered scope=gadget\n"}, mirror.CairnError},
+		{"exit 2 (usage)", fakeCairnAnswer{exit: 2}, mirror.CairnError},
+		{"exit 3 (nothing read)", fakeCairnAnswer{exit: 3}, mirror.CairnUnreachable},
+		{"exit 5 (malformed, or too old for the JSON listing)", fakeCairnAnswer{exit: 5}, mirror.CairnError},
+		{"exit 11 (unrouted)", fakeCairnAnswer{exit: 11}, mirror.CairnScopeUnrouted},
+		{"the client timed out", fakeCairnAnswer{err: context.DeadlineExceeded}, mirror.CairnUnreachable},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: noMembershipJSON}, "arcs": c.answer}}
+			got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd))
+			if got.Status != mirror.CairnNoArc || got.RecentStatus != c.want || got.Recent != nil {
+				t.Fatalf("%+v, want status no-arc, recentStatus %q, no recent arcs", got, c.want)
+			}
+		})
 	}
-	return false
 }
 
-// TestANoArcWhoseListingFailedSaysSo: the store was read (no-arc), the
-// listing was not — RecentStatus names why, and Recent is empty rather than a
-// confident "no arcs".
-func TestANoArcWhoseListingFailedSaysSo(t *testing.T) {
-	for exit, want := range map[int]string{3: mirror.CairnUnreachable, 11: mirror.CairnScopeUnrouted, 2: mirror.CairnError} {
-		f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: noMembershipJSON}, "arcs": {exit: exit}}}
-		got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd))
-		if got.Status != mirror.CairnNoArc || got.RecentStatus != want || got.Recent != nil {
-			t.Fatalf("listing exit %d: %+v, want recentStatus %q", exit, got, want)
+// TestADamagedStoreIsCarried: either answer's damaged flag reaches the wire.
+func TestADamagedStoreIsCarried(t *testing.T) {
+	for name, verbs := range map[string]map[string]fakeCairnAnswer{
+		"memberships": {"arc-memberships": {out: strings.Replace(memberOfJSON, `"damaged": false`, `"damaged": true`, 1)}},
+		"arcs":        {"arc-memberships": {out: noMembershipJSON}, "arcs": {out: strings.Replace(arcsListingJSON, `"damaged": false`, `"damaged": true`, 1)}},
+	} {
+		f := &fakeCairn{verbs: verbs}
+		if got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd)); !got.Damaged {
+			t.Fatalf("%s: damaged not carried: %+v", name, got)
 		}
+	}
+	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: memberOfJSON}}}
+	if got := f.reader().Read(context.Background(), arcTestSID, arcTestCwd); got.Damaged {
+		t.Fatalf("an undamaged store reads as damaged: %+v", got)
 	}
 }
 

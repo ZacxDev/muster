@@ -2235,7 +2235,7 @@ person's chief only. `session` is a Claude Code session id. It answers:
 | `status` | meaning | read the store? |
 |---|---|---|
 | `found` | the session's arc(s): each arc's `home/slug`, status, the session's role, the first items of its summary's "state now" and "next steps", and its date | yes |
-| `no-arc` | no arc lists the session. Up to 3 of its repo's most recently updated arcs follow, **which are not this session's** | yes |
+| `no-arc` | no arc lists the session. Up to 3 of its repo's most recently registered arcs follow, **which are not this session's** | yes (see below when the repo's arcs could not be read) |
 | `not-visible` | no session of yours has that id. Another person's session answers the same, so an id cannot be probed | — |
 | `host-offline` | the session's host is not connected | no |
 | `host-unsupported` | the host's muster-mirror predates the arc read | no |
@@ -2249,10 +2249,16 @@ person's chief only. `session` is a Claude Code session id. It answers:
 nothing is never "no arc recorded"**, and the answer says so.
 
 A session joins an arc when its handoff is registered, so a session that has
-not handed off yet is in none. For `no-arc` the recent arcs are sorted by their
-summary's commit date (else the date the arc was reported or registered). At
-most 12 of the repo's arcs are read for their date; `recent_listed` and
-`recent_dated` say how many there were and how many were dated.
+not handed off yet is in none. For `no-arc` the recent arcs are the store's
+newest registrations, each shown with its summary's commit date (else its
+registration date).
+
+When the membership read said `no-arc` but the repo's arcs could not be read,
+the answer keeps `status: no-arc` with `read: false`, `recent_status` naming
+why, and a note saying it is **not** "the repo has no arcs". Only the store
+saying it holds none is shown as none. A store that reported a damaged record
+adds a caveat to the note: an arc registered only by that record may be
+missing.
 
 **`session_context`** carries the same read as `arc`: its `status`, `read`, and
 for `found` or `no-arc` a `text` of **at most 600 bytes**: the first arc's key,
