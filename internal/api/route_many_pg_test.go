@@ -160,7 +160,11 @@ func TestRouteManyAtTheDeadlineTheDigestMarksTheRestNoReply(t *testing.T) {
 	if !f.sweepUntil(t, func() bool { return len(pod.taken()) > 0 }) {
 		t.Fatal("the digest never reached the chief at the deadline")
 	}
+	// As above: wait for the digest's turn to settle, and for any turn the
+	// sweeps started to reach the runtime, before the turns are counted.
+	f.srv.WaitForAttentionDeliveries()
 	f.sweeps(t, 4)
+	f.srv.WaitForAttentionDeliveries()
 	turns := pod.taken()
 	if len(turns) != 1 {
 		t.Fatalf("%d chief turns at the deadline, want one digest: %q", len(turns), turns)
