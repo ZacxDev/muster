@@ -652,6 +652,12 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 				continue
 			}
 		}
+		// The fleet-wide reads say they carry arc lines only under the
+		// predicate the lines themselves are shown by (fleet_arc.go:
+		// fleetArcsOn — the flag on, and not a team's principal).
+		if fleetArcsToolDescribed[t.def.Name] && s.ext.Mirror != nil && s.fleetArcsOn(ctx) {
+			t.def = withFleetArcsNote(t.def)
+		}
 		out = append(out, t)
 	}
 	return out

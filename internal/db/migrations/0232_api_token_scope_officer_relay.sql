@@ -1,4 +1,4 @@
--- muster 0231 — THE 'officer-relay' PERSONAL API TOKEN SCOPE
+-- muster 0232 — THE 'officer-relay' PERSONAL API TOKEN SCOPE
 -- (internal/apitokens ScopeOfficerRelay; internal/api token_relay.go;
 -- docs/auth.md "Token scopes", docs/officers-builtin.md "A relay key").
 --
@@ -26,7 +26,7 @@
 --
 -- No row-level security change: api_tokens and officer_items keep their
 -- owner policies, and the key acts as its owner. Every statement is
--- idempotent. Must apply after its predecessor, 0230 (the contiguity test
+-- idempotent. Must apply after its predecessor, 0231 (the contiguity test
 -- refuses a gap). 🔴 RENUMBER IT at merge if main moved (and
 -- officerRelayScopeMigrationVersion in internal/db/rollback.go with it).
 --
@@ -43,7 +43,7 @@
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_approved_scope CHECK (approved_for IS NULL OR scope IN ('task-delivery', 'owner-asks'));
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks'));
---   DELETE FROM schema_migrations WHERE version = 231;
+--   DELETE FROM schema_migrations WHERE version = 232;
 
 SET LOCAL lock_timeout = '3s';
 

@@ -41,7 +41,10 @@ const fcSentinel = "zq sentinel"
 // is forbidden until it is listed here — and if it is of a kind fcFill cannot
 // sentinel, the test FAILS until someone decides deliberately.
 var fcMailAllowed = map[string]bool{"Subject": true, "Title": true, "Repo": true, "State": true, "FirstAt": true,
-	"LastAt": true, "Titles": true, "TitlesOmitted": true, "PRs": true}
+	"LastAt": true, "Titles": true, "TitlesOmitted": true, "PRs": true,
+	// Arc: with MUSTER_FLEET_CAIRN on (operator decision) a described session's
+	// arc line leaves muster too, screened (fleet_arc.go).
+	"Arc": true}
 
 // fcFill puts a sentinel naming path into every string reachable from v:
 // a string, each element of a (one-element) slice, each field of a struct,

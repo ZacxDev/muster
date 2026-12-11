@@ -92,7 +92,7 @@ const (
 	// them.
 	ScopeOwnerAsks = "owner-asks"
 	// ScopeOfficerRelay reaches the officer-relay routes and nothing else
-	// (migration 0231, internal/api token_relay.go): read the items,
+	// (migration 0232, internal/api token_relay.go): read the items,
 	// contacts and approved templates of ONE of the owner's built-in
 	// officers (Token.RelayReadOfficer) and queue relay.* items for ONE other
 	// (Token.RelayQueueOfficer), both bound when the key is requested. What a
@@ -111,7 +111,7 @@ const (
 // owner-asks and officer-relay; a full-access key is never minted this way, and neither is
 // any scope not named here (an allowlist: a scope added later is refused
 // until someone writes it in). The database's api_tokens_approved_scope CHECK
-// (0219, widened by 0226 and 0231) is the wall behind it.
+// (0219, widened by 0226 and 0232) is the wall behind it.
 func PhoneApprovable(scope string) bool {
 	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks || scope == ScopeOfficerRelay
 }
@@ -155,7 +155,7 @@ var (
 	ErrRelayOfficers = errors.New("apitokens: an officer-relay key names a read officer and a different queue officer; no other key names officers")
 )
 
-// MaxOfficerLen bounds an officer id an officer-relay key names (0231's CHECK).
+// MaxOfficerLen bounds an officer id an officer-relay key names (0232's CHECK).
 const MaxOfficerLen = 200
 
 // RelayOfficersRefusal is ErrRelayOfficers when read and queue are not two
@@ -192,7 +192,7 @@ type Token struct {
 	// requested it was (migration 0219's trigger).
 	RevokedWithMachine bool `json:"revokedWithMachine,omitempty"`
 	// RelayReadOfficer and RelayQueueOfficer are the two built-in officers an
-	// officer-relay key is bound to (migration 0231): the one whose items,
+	// officer-relay key is bound to (migration 0232): the one whose items,
 	// contacts and approved templates it reads, and the one it queues items
 	// for. Both set iff Scope is ScopeOfficerRelay, never the same officer
 	// (api_tokens_relay_officers); "" for every other key.

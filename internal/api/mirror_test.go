@@ -134,6 +134,9 @@ type fakeMirror struct {
 	work map[string]mirror.WindowWork
 	// previews is HostView.Previews (plugin_chip_test.go); nil = none.
 	previews map[string]mirror.WindowPreviews
+	// cairnArcs is HostView.CairnArcs, the host's pushed arcs
+	// (fleet_arc_test.go); nil = none pushed.
+	cairnArcs map[string]mirror.WindowArc
 	// noHosts: Hosts lists nothing — a hub that has not seen the host (a
 	// fresh process before the host reconnects).
 	noHosts bool
@@ -223,6 +226,9 @@ func (f *fakeMirror) Hosts(ctx context.Context) []mirror.HostView {
 	hv.PaneScroll = f.online && f.interactive && f.scroll
 	hv.Work = f.work
 	hv.Previews = f.previews
+	if f.online {
+		hv.CairnArcs = f.cairnArcs
+	}
 	if f.windows != nil {
 		// A per-window host: its per-session view is derived from its windows,
 		// exactly as the hub derives it.

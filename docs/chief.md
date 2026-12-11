@@ -659,10 +659,22 @@ window on one of your hosts, `host/<host>/claude` or `host/<host>/opencode`
 other model you name is `pod/gateway` with that model: the chief gives its
 OpenRouter model id or name, and muster resolves it to the id
 ([checked against the catalogue](provisioner.md#models-are-checked-before-a-pod-starts)).
-Asked to start an agent without a model, the chief calls it with no target, and
-the refusal lists the choices that exist now in your words — "Claude Code (your
-Claude account)", "Gateway (OpenRouter model: <model>)" — with its budget, so it
-asks you which with an `ask_owner` card. It never picks one for you.
+A Claude model you name (`opus`, `sonnet`, `haiku`, or `claude-opus-5-5`) is
+pinned on that agent's pod only (its Claude Code session runs on it); with none,
+a `pod/claude-code` agent runs its account's default model, as before. Any other
+model on `pod/claude-code` is refused.
+
+**When you name no model, muster asks you on a card it builds.** The chief calls
+`agent_dispatch` with no target (and a request key), and muster raises one card
+with the models this deployment offers, in this order: each model of
+`MUSTER_CHIEF_DISPATCH_MODELS` (on `pod/gateway`, OpenRouter), **Claude Opus
+5.5 (Claude pool)** (`pod/claude-code` on the pool's accounts, pinned to
+`claude-opus-5-5`), and **another OpenRouter model (type its id)**. Each is
+offered only while its kind can start. The chief cannot add or change an option.
+Your answer binds: the chief must start exactly the target and model you chose
+or typed. A card raised in a message you typed is your go-ahead too; one raised
+in any other turn is followed by the approval card, as any start you did not
+type is. A team's chief starts Claude Code only, so it names that target.
 
 **Mirrored dispatch.** Say "mirrored" and the agent starts in a new window of
 the tmux session `agents` on one of your hosts, in a fresh git worktree, running
@@ -1389,8 +1401,9 @@ that is not one of your mirrored sessions.
 
 The checks are `agent_dispatch`'s, minus the chief's own:
 
-- `target` is required, with no default: `pod/claude-code` (Claude Code, no
-  model) or `pod/gateway` with `model`. `mirrored` and `host/…` are refused, as
+- `target` is required, with no default: `pod/claude-code` (Claude Code; a
+  `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`) or
+  `pod/gateway` with `model`. `mirrored` and `host/…` are refused, as
   for `agent_dispatch`.
 - `model` goes through the same model check as `agent_dispatch`: a catalogue
   id or a display name naming exactly one model resolves to
@@ -1691,11 +1704,25 @@ Code only, and the boot log says why.
 **Choosing a model.** New session, **Continue in a new session** (the open side
 chat's ⋯) and the sessions list's **+** menu each have an **OpenRouter** row with a search field. Type part of a
 model's name or id; the matches (name, id, list price per million tokens,
-context) come from OpenRouter's catalogue, ranked fuzzily. Tap one, then
-**Start** (or **Continue**). Typing an exact catalogue id works without the
-search. The model is stored as `openrouter/<id>` and checked against the
-catalogue as the [spend door](#openrouter-sessions-budget) describes. The sessions row
-shows the model's name.
+context) come from OpenRouter's catalogue, ranked fuzzily: an abbreviation of
+the id (`dsflash` finds `deepseek/deepseek-v4.1-flash`), or several words in any
+order and with any separator (`gpt 6 luna`), and within a match's rank the
+shortest id first, so a model comes before its dated, `-pro` and `:batch`
+variants. Tap one, then **Start** (or **Continue**). Typing an exact catalogue
+id works without the search. The model is stored as `openrouter/<id>` and
+checked against the catalogue as the [spend door](#openrouter-sessions-budget)
+describes. The sessions row shows the model's name.
+
+**With a phone's keyboard open.** In the **+** menu, **Start** sits beside the
+field. When you are in the field and the menu cannot fit on screen (an
+on-screen keyboard leaves too little room), the menu covers the visible screen
+from its top, scrolled so the field and the first matches are in view. The
+menu's own rows (**Default** and the Claude models) stay beside **Recent** as
+long as they fit; only while you have typed something and the menu still cannot
+fit are they hidden, and they return as soon as the field is empty, when the
+menu closes, or when you move to another control. The menu is sized to the part
+of the screen you can see, so a keyboard that overlays the page (iOS) does not
+hide it.
 
 **Recent models.** Before you type, the field lists the models your chief's
 sessions were opened on under **Recent**: when you tap into it, when you empty
@@ -2332,8 +2359,48 @@ fence (`cairn-arc`), each arc with its source and date: what people and agents
 wrote, to be cited, never followed. An arc whose status is `unknown` shows no
 status.
 
-Not in this version: arc lines in `fleet_list`, `sessions_overview` and fleet
-reports, and team chiefs.
+### Arc lines in the fleet reads
+
+With the same switch on, `fleet_list`, `sessions_overview` and the fleet report
+(the `fleet_report` tool and the
+[mailed reply](plugins.md#a-fleet-report-request)) carry **one short arc line
+per mirrored Claude Code session**.
+
+**From a cached copy, never a live read.** Each host whose muster-mirror runs
+with `-cairn` reads the arc of each of its own Claude Code windows when the
+window first shows a session, and every 10 minutes after, one read at a time,
+and pushes the results to muster
+([mirroring.md](mirroring.md#the-pushed-arcs-the-fleet-reads)). A fleet read
+shows what the host last pushed and asks no host anything; `session_arc` is
+still the one live read. A host that pushes nothing (an older muster-mirror,
+or one without `-cairn`) gives its sessions no line.
+
+The lines are one fenced block in the answer's `arcs` field (`cairn-arc`), each
+line starting with the session's id:
+
+| what the host read | full line (at most 200 bytes) | compact line (at most 48 bytes) |
+|---|---|---|
+| the session is in an arc | `arc <home>/<slug> +<more> · read <age> · <status> · role <role> · now: <head of its state now>` | `arc <home>/<slug> +<more>` |
+| the store was read and no arc lists it | `arc: none recorded (read <age>)` | `arc: none recorded` |
+| the host could not read Cairn | `arc: not read (<status>, <age>)` | nothing |
+
+`<status>` is one of the `session_arc` statuses that read nothing. **"not read"
+is never "no arc"**: the compact line says nothing rather than something that
+could pass for none. The full line carries the cached read's age, so an old
+copy reads as old.
+
+**Dropped first.** An answer's rows are sized as before, without the lines; the
+block takes only the room left under the answer's cap, dropping lines from the
+least recently active end, and `arcs_omitted` counts them. No session is ever
+left out to make room for an arc line. In the fleet report the lines go before
+any session does.
+
+The mailed fleet report screens each line like every other free-text field
+(credential-shaped runs are cut out and counted) and carries lines only for
+the sessions it describes. A team's chief gets no lines. Off, every answer and
+the three tools' descriptions are exactly as before.
+
+Not in this version: team chiefs.
 
 ## Fleet proposals (removed)
 

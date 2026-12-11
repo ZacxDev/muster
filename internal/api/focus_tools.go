@@ -9,6 +9,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -322,6 +323,20 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 		shownRows = append(shownRows, r)
 	}
 	out["sessions"] = shownRows
+	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, only in the
+	// room the rows left, from each host's cached copy.
+	if s.fleetArcsOn(ctx) {
+		var arcs []fleetArcEntry
+		for _, sub := range page[:len(shownRows)] {
+			if sub.kind != chiefnudge.KindMirror {
+				continue
+			}
+			if l := fleetArcLine(sub.view.Arc, now, view == viewCompact); l != "" {
+				arcs = append(arcs, fleetArcEntry{id: sub.row.ID, line: l})
+			}
+		}
+		fitFleetArcs(out, size, fleetListMaxBytes-overviewMarkerRoom, arcs, fence.NewNonce())
+	}
 	if shown := start + len(shownRows); shown < len(subs) {
 		next := nextPageCursor(fleetListToolName, keys[shown-1], view, cur, now)
 		out["next_cursor"] = next

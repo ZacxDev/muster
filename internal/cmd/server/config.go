@@ -1767,11 +1767,13 @@ func splitList(v string) []string {
 // lane is meant to be small.
 const maxOfficerLaneCap = 100
 
-// defaultDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS when it is unset: four
-// coding models, each in OpenRouter's public model list when the design was
-// written. Configuration, not a recommendation: the host still checks each one
-// against its own opencode's list at the spawn (bad_model).
-var defaultDispatchModels = []string{"qwen/qwen3-coder", "moonshotai/kimi-k2-0905", "z-ai/glm-4.6", "deepseek/deepseek-v3.2"}
+// defaultDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS when it is unset: the
+// two OpenRouter models the operator chose to be offered (the earlier four
+// had aged out of use), each in OpenRouter's public model list when it was
+// set. Configuration, not a recommendation: the host still checks each one
+// against its own opencode's list at the spawn (bad_model), and the chief's
+// model fields list only those still in the catalogue.
+var defaultDispatchModels = []string{"deepseek/deepseek-v4.1-flash", "openai/gpt-6-luna"}
 
 // maxDispatchModels bounds the list: the card holds Claude, the list and the
 // typed-id option, at most attention.MaxOptions (10) together.

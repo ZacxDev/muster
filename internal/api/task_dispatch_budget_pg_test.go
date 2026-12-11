@@ -33,7 +33,8 @@ import (
 func TestAgentDispatchDescriptionCarriesNoCapNumbers(t *testing.T) {
 	const want = "Start a new agent, only with your owner's opt-in: on one of your owner's open tasks (task_id), " +
 		"or from a prompt alone. target is REQUIRED and has no default: you never pick one your owner did not name. Map their " +
-		"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku) → the Claude Code target, with no model; any " +
+		"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku, claude-opus-5-5) → the Claude Code target, with the Claude " +
+		"model they named as model (none for the account's default); any " +
 		"other model they name → the gateway target with that model: give its OpenRouter model id or name; muster resolves it; \"mirrored\" → a host: " +
 		"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
 		"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude or " +
@@ -41,8 +42,9 @@ func TestAgentDispatchDescriptionCarriesNoCapNumbers(t *testing.T) {
 		"a request_key and owner_asked: true; a blank host or model makes muster ask your owner with a card and start nothing — when their " +
 		"answer arrives call again with the same request_key and arguments and exactly the target they chose. Never start a cluster agent " +
 		"in place of a mirrored one. If they named no model, do not guess: " +
-		"call without a target, and the refusal lists the choices that exist right now, each with its label in your owner's " +
-		"words; ask them with ask_owner, offering those. " +
+		"call without a target, with a request_key (and owner_asked: true in their typed turn): muster asks your owner on a card " +
+		"with the models this deployment offers and starts nothing; never offer models yourself. When their answer arrives call " +
+		"again with the same request_key and arguments and the target and model they chose. " +
 		"A dispatch with no task needs owner_asked: true — in your answer to a message your owner typed in your chat — and a " +
 		"request_key you mint for that request and reuse on every retry of it (a retry with the same key answers with the first " +
 		"start; the same key with anything changed is refused). owner_asked: true is always checked: muster verifies that the turn " +

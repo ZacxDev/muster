@@ -517,7 +517,7 @@ func TestAHandBackDuringTheOwnersTurnIsDeliveredAfterIt(t *testing.T) {
 	said := f.typed(t, f.owner, "Ask the changelog session something.")
 	id := f.relayAsOwner(t, 1, "Your owner asks: anything new?")
 	pod.setBusy(true)
-	if _, err := f.pool.Exec(authzSystem(), `UPDATE session_routes SET timeout_at = now() - interval '1 second' WHERE route_id = $1`, id); err != nil {
+	if _, err := f.pool.Exec(authzSystem(), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second' WHERE route_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {

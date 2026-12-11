@@ -100,7 +100,14 @@ func (s *Server) releaseClaimsOnStatus(ctx context.Context, writer statusWriter,
 	if !claimReleasedBy(writer, status, queued) {
 		return false
 	}
-	n, err := s.ext.Notes.ReleaseClaims(ctx, id)
+	// A completion ends the claims keeping their names (CompleteClaims); any
+	// other release is a drop (ReleaseClaims). The route resolver tells the
+	// two apart by that name (taskLinkOwns).
+	release := s.ext.Notes.ReleaseClaims
+	if status == notes.StatusComplete {
+		release = s.ext.Notes.CompleteClaims
+	}
+	n, err := release(ctx, id)
 	if err != nil {
 		s.logger.Printf("task claims: task %d: release on %s by %s: %v", id, status, writer, err)
 		return false

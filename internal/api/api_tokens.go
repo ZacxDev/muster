@@ -258,7 +258,7 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// the owner, read back and cancel the key's own asks, create and update
 	// the key's own pages. ONLY this scope reaches them (explicitScopeRoutes).
 	apitokens.ScopeOwnerAsks: ownerAsksRoutes,
-	// The officer-relay scope (migration 0231, token_relay.go): read the
+	// The officer-relay scope (migration 0232, token_relay.go): read the
 	// key's read officer's items, contacts and approved templates, queue
 	// relay.* items for its queue officer and read them back. ONLY this
 	// scope reaches them (explicitScopeRoutes).

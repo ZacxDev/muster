@@ -614,8 +614,11 @@ func catalogSlug(id string) string {
 }
 
 // rankCatalog is the models matching q at searchrank tier maxTier or better,
-// best tier first, ties in the catalogue's (id) order: the picker search's
-// ranking (handleChiefSessionModels), never a model check.
+// best tier first; within a tier the model whose id is SHORTEST first (the
+// closest to what was typed: "luna" lists openai/gpt-6-luna before its -pro
+// and :batch variants, "dsflash" deepseek-v4.1-flash before -flash-1017),
+// then the catalogue's order: the picker search's ranking
+// (handleChiefSessionModels), never a model check.
 func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 	type hit struct {
 		m    CatalogModel
@@ -636,7 +639,12 @@ func rankCatalog(q string, cat []CatalogModel, maxTier int) []CatalogModel {
 			hits = append(hits, hit{m, best})
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].tier < hits[j].tier })
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].tier != hits[j].tier {
+			return hits[i].tier < hits[j].tier
+		}
+		return len(hits[i].m.ID) < len(hits[j].m.ID)
+	})
 	out := make([]CatalogModel, len(hits))
 	for i, h := range hits {
 		out[i] = h.m

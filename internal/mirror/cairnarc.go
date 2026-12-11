@@ -21,8 +21,8 @@ import (
 //
 // 🔴 A REQUEST, NOT A FIELD OF THE WINDOW LIST (catalog.go's reason): muster
 // asks for ONE window's arc when a chief reads a session (TypeCairnArc) and the
-// host answers that request alone (TypeCairnArced). A host-pushed per-window
-// map (for the fleet-wide reads) is a later phase; nothing here caches.
+// host answers that request alone (TypeCairnArced). The fleet-wide reads use a
+// host-pushed per-window map instead (cairnarcs.go); nothing here caches.
 //
 // 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS, like Msg.CatalogReport: a
 // host ADVERTISES it (Msg.CairnReport). An older host never does, so muster

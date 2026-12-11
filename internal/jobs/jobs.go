@@ -933,9 +933,16 @@ const (
 	AbandonedRunningError = "nothing recorded this job's outcome by its deadline (timeout_s plus a grace period): " +
 		"the server running it stopped, crashed or could not record the outcome. The agent may have done some " +
 		"or all of the work, so re-submit it only if repeating that is safe"
-	// AbandonedQueuedError is a queued job's.
+	// AbandonedQueuedError is a queued job's that never started.
 	AbandonedQueuedError = "this job never started within the longest a queued job can wait: nothing ran it in " +
 		"that time (its agent stayed busy, or no server was running jobs). Nothing was sent to the agent for it"
+	// AbandonedRequeuedError is a queued job's that started before: an account
+	// failover re-queued it after its turn ran, so the agent may have done the
+	// work, and "nothing was sent" would tell its caller a re-submission is
+	// safe when it may not be.
+	AbandonedRequeuedError = "this job ran on its agent, was re-queued by an account failover, and did not start again " +
+		"within the longest a queued job can wait. The agent may have done some or all of the work, so " +
+		"re-submit it only if repeating that is safe"
 )
 
 // The errors a graceful shutdown records on the jobs the stopping process held
@@ -950,13 +957,17 @@ const (
 
 // ReapOverdue fails every job past its own deadline at now, across every
 // owner, under the system principal (sys) whatever ctx carries.
+//
+// 🔴 A QUEUED JOB WITH A started_at RAN. Only a job that never started may be
+// told "nothing was sent to the agent": one an account failover re-queued
+// (Requeue keeps started_at) had its turn, so it gets AbandonedRequeuedError.
 func (s *PGStore) ReapOverdue(ctx context.Context, now time.Time) (int64, error) {
 	tag, err := s.pool.Exec(sys(ctx), `UPDATE jobs SET status = 'failed', reason = $1, finished_at = now(),
-		error = CASE WHEN status = 'running' THEN $2 ELSE $3 END
+		error = CASE WHEN status = 'running' THEN $2 WHEN started_at IS NULL THEN $3 ELSE $7 END
 		WHERE (status = 'running' AND started_at + make_interval(secs => timeout_s + $4::double precision) < $5)
 		   OR (status = 'queued' AND created_at + make_interval(secs => $6::double precision) < $5)`,
 		ReasonInterrupted, AbandonedRunningError, AbandonedQueuedError,
-		ReapSlack.Seconds(), now, MaxQueueWait.Seconds())
+		ReapSlack.Seconds(), now, MaxQueueWait.Seconds(), AbandonedRequeuedError)
 	if err != nil {
 		return 0, fmt.Errorf("jobs: reap overdue: %w", err)
 	}

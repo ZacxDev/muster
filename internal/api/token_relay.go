@@ -19,7 +19,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE OFFICER-RELAY KEY (scope officer-relay, migration 0231; docs/auth.md
+// THE OFFICER-RELAY KEY (scope officer-relay, migration 0232; docs/auth.md
 // "Token scopes", docs/officers-builtin.md "A relay key").
 //
 // A scheduled job that triages one officer's inbox deterministically — read
@@ -52,7 +52,7 @@ import (
 // mirrors, plugins and devices before that.
 //
 // 🔴 A QUEUED ITEM IS NEVER ANOTHER KIND'S. Its kind starts relayKindPrefix,
-// so a key can never forge a plugin.* or draft.* item, and 0231's
+// so a key can never forge a plugin.* or draft.* item, and 0232's
 // officer_items_relay_kind CHECK holds the same for any row that records a
 // key. It is a judgement-tier, normal-priority item NOT of the owner's origin
 // (a spent daily budget holds it back like a plugin's), and the key creates

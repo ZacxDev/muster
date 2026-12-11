@@ -951,7 +951,10 @@ func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 	menu := chiefPopoverMenu(id, chiefNewChatMenuAttr, "New side chat on", items)
 	if b.OpenRouter {
 		// Any OpenRouter model: a search field and Start, posting the opencode
-		// runtime and the picked model to the same route.
+		// runtime and the picked model to the same route. Start sits beside the
+		// field, above its matches, so a long list never pushes it out of
+		// reach; typed into on a screen too short for the menu, the menu fills
+		// the visible height with the search alone (openRouterPickScript).
 		items = append(items,
 			Div(Class("my-1 border-t border-line")),
 			Form(
@@ -960,10 +963,9 @@ func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 				Class("flex flex-col gap-1.5 px-1 pb-1"),
 				Input(Type("hidden"), Name("runtime"), Value(OpenRouterRuntime)),
 				Span(Class("px-1 text-xs font-semibold text-fg2"), g.Text("OpenRouter model")),
-				openRouterModelField(id+"-or"),
-				Button(Type("submit"),
-					Class("press min-h-[40px] rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent transition hover:bg-accent/90 disabled:opacity-60"),
-					g.Text("Start")),
+				openRouterModelFieldWith(id+"-or", "", Button(Type("submit"),
+					Class("press min-h-[40px] shrink-0 rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent transition hover:bg-accent/90 disabled:opacity-60"),
+					g.Text("Start"))),
 			),
 		)
 		menu = chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New side chat on", "w-80", items)

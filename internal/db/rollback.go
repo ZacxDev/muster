@@ -456,36 +456,36 @@ const taskDeliveryScopeMigrationVersion = 217
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const ownerAsksScopeMigrationVersion = 226
 
-// officerRelayScopeMigrationVersion is 0231: api_tokens_scope_check widened
+// officerRelayScopeMigrationVersion is 0232: api_tokens_scope_check widened
 // again, to 'officer-relay'. The same hazard as 0217's and 0226's: on a
-// schema that recorded 0231, RLSOn re-applies 0199 with its scope list
-// widened to 0231's, or an rls-off/rls-on round trip drops officer-relay
+// schema that recorded 0232, RLSOn re-applies 0199 with its scope list
+// widened to 0232's, or an rls-off/rls-on round trip drops officer-relay
 // from the CHECK (and fails validation once such a key exists).
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const officerRelayScopeMigrationVersion = 231
+const officerRelayScopeMigrationVersion = 232
 
 // apiTokenScopes0199, apiTokenScopes0217, apiTokenScopes0226 and
-// apiTokenScopes0231 are the scope list of api_tokens_scope_check as 0199
-// writes it and as 0217, 0226 and 0231 widened it.
+// apiTokenScopes0232 are the scope list of api_tokens_scope_check as 0199
+// writes it and as 0217, 0226 and 0232 widened it.
 const (
 	apiTokenScopes0199 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets'));"
 	apiTokenScopes0217 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery'));"
 	apiTokenScopes0226 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks'));"
-	apiTokenScopes0231 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay'));"
+	apiTokenScopes0232 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay'));"
 )
 
 // rlsOnSQL is migration m's body as RLSOn re-applies it: as written, except
 // 0132's on a schema that recorded 0195, whose media bound is widened to
 // 0195's (outboundMediaTenMigrationVersion), and 0199's on a schema that
 // recorded 0217, whose token scope list is widened to the widest list the
-// schema recorded (0217's, 0226's or 0231's). Each replacement must happen exactly
+// schema recorded (0217's, 0226's or 0232's). Each replacement must happen exactly
 // once, or RLSOn refuses rather than guess.
 func rlsOnSQL(m migration, widened, taskDelivery, ownerAsks, officerRelay bool) (string, error) {
 	if m.version == contentSetsMigrationVersion && (taskDelivery || ownerAsks || officerRelay) {
 		to, which := apiTokenScopes0217, "0217's"
 		switch {
 		case officerRelay:
-			to, which = apiTokenScopes0231, "0231's"
+			to, which = apiTokenScopes0232, "0232's"
 		case ownerAsks:
 			to, which = apiTokenScopes0226, "0226's"
 		}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -11,9 +12,11 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/prroute"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 )
 
@@ -139,7 +142,27 @@ func TestAClaudeCodeChiefCallsEveryChiefToolOverMCP(t *testing.T) {
 	}
 	ok("reply_draft", map[string]any{"message_id": m.ID, "body": "Thanks, we will look at it."})
 	// route_to_session hands a (separately) delivered message to a mirrored session.
-	m2 := f.deliveredMessage(t, f.owner, f.chief.ID, "cc-chief-2")
+	// It names a pull request routeSID authored: the exact identifier the
+	// route resolves its session by (route_exact_target.go).
+	f.srv.ext.PRSessions = f.plugins
+	if _, err := f.plugins.RecordPRSession(f.asOwner, routeSID, "tower", prroute.Signal{Kind: prroute.KindPRCreate,
+		Repo: routeFixtureRepo, PR: routeFixturePR}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM session_prs WHERE owner_id = $1`, f.owner)
+	})
+	m2, _, err := f.plugins.Submit(f.asOwner, m.PluginID, plugins.MessageIn{ExternalID: "cc-chief-2", Sender: "someone@example.test",
+		Subject: "about " + routeFixtureRef, Body: "please do a thing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.plugins.BeginDelivery(f.asOwner, m2.ID, f.chief.ID); err != nil || !ok {
+		t.Fatalf("begin delivery: %v %v", ok, err)
+	}
+	if ok, err := f.plugins.RecordDelivery(f.asOwner, m2.ID, f.chief.ID, plugins.StatusDelivered); err != nil || !ok {
+		t.Fatalf("record delivery: %v %v", ok, err)
+	}
 	var routed struct{ State string }
 	if err := json.Unmarshal([]byte(ok("route_to_session", json.RawMessage(routeArgs(m2, "mirror:"+routeSID)))), &routed); err != nil || routed.State != "routed" {
 		t.Fatalf("route_to_session: %+v %v", routed, err)

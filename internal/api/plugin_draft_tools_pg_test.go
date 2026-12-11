@@ -202,7 +202,7 @@ func TestAMirroredSessionListsAndApprovesAReplyDraft(t *testing.T) {
 	}
 	if mine["body"] != body || mine["body_sha256"] != sha(body) || mine["characters"] != float64(16) ||
 		mine["sender"] != "Ada <ada@example.invalid> "+plugins.UnverifiedSenderMark || mine["sender_verified"] != false ||
-		mine["message"] != "please do a thing" || mine["subject"] != "hello" || mine["plugin"] != "Example inbox" || mine["route"] != nil {
+		mine["message"] != "please do a thing" || mine["subject"] != "hello about "+routeFixtureRef || mine["plugin"] != "Example inbox" || mine["route"] != nil {
 		t.Fatalf("the listed draft: %v", mine)
 	}
 	if c := listedByID(ds, ctl); c["sender"] != "Bob <bob@example.invalid>" || c["sender_verified"] != true {

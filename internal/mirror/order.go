@@ -103,6 +103,10 @@ type SessionView struct {
 	// Color is the entry's tmux identity colour, lowercase #rrggbb
 	// (HostView.Colors, work.go), "" when its host did not say.
 	Color string
+	// Arc is the arc the entry's host last pushed for the Claude Code session
+	// it runs (HostView.CairnArcs, cairnarcs.go); nil when its host pushed
+	// none for that session. A CACHED copy: its Arc.ReadAt says how old.
+	Arc *WindowArc
 	// Status and StatusSince are the window's Window.Status / StatusSince —
 	// only from a host that advertised StatusReport (the wire's rule: no other
 	// host is believed about status); "" and 0 otherwise, and always for a
@@ -595,6 +599,9 @@ func (h HostView) Entries() []SessionView {
 			e.Repo, e.GitHubRepo = h.Repos[w.ID], h.GitHubRepos[w.ID]
 			e.Work, e.Color = h.Work[w.ID], h.Colors[w.ID]
 			e.Previews = h.Previews[w.ID]
+			if a, ok := h.CairnArcs[w.ID]; ok && w.ClaudeSession != "" && a.Session == w.ClaudeSession {
+				e.Arc = &a
+			}
 			if h.StatusReport {
 				e.Status, e.StatusSince = w.Status, w.StatusSince
 			}

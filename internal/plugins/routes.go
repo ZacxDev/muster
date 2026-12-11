@@ -552,6 +552,40 @@ func (s *PGStore) CreateRouteFrom(ctx context.Context, chiefID, ownerID, message
 	return r, err
 }
 
+// openRouteStates is the states of an OPEN route: 0021's session_routes_one_open
+// and 0053's session_routes_one_open_task predicates, the ones that make
+// insertRouteTx answer ErrAlreadyRouted.
+const openRouteStates = `state IN ('routed', 'answered')`
+
+// RouteBlocked reports, WITHOUT writing or locking anything, why a route of
+// message messageID (or, with taskID > 0, of that task) would be refused as
+// already handled: ErrAlreadyRouted for an open route, ErrReplyInFlight for a
+// message whose reply is approved and on its way; nil when neither. A read
+// ahead of the chief's route (internal/api route_to_session), so a message or
+// task already handled elsewhere is refused for THAT before muster resolves a
+// target or puts anything in front of the owner. The route's own create
+// re-checks under its lock (CreateRouteFrom, CreateTaskRouteFrom).
+func (s *PGStore) RouteBlocked(ctx context.Context, messageID, taskID int64) error {
+	var open, inFlight bool
+	var err error
+	if taskID > 0 {
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_routes WHERE task_id = $1 AND `+openRouteStates+`)`,
+			taskID).Scan(&open)
+	} else {
+		err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_routes WHERE plugin_message_id = $1 AND `+openRouteStates+`),
+			EXISTS (SELECT 1 FROM plugin_reply_drafts WHERE message_id = $1 AND `+replyInFlight+`)`, messageID).Scan(&open, &inFlight)
+	}
+	switch {
+	case err != nil:
+		return err
+	case open:
+		return ErrAlreadyRouted
+	case inFlight:
+		return ErrReplyInFlight
+	}
+	return nil
+}
+
 // CreateTaskRouteFrom: see RouteStore. The task must be one ownerID can see
 // (row-level security) and owns (0053's session_routes_task_is_owners); a
 // task that is neither is ErrNotFound, one already routed ErrAlreadyRouted.
@@ -1053,6 +1087,10 @@ func (s *PGStore) RelayRoute(ctx context.Context, routeID, agentName string, app
 // TimedOutUndelivered re-words it once the message is known never to have
 // reached the session.
 //
+// 🔴 A ROUTE WHOSE PASTE HAS NOT HAD ITS CHANCE IS NOT TIMED OUT: its
+// deadline moves instead (waitForPaste) while the paste waits in the queue for
+// a busy session, up to RouteQueueGiveUp.
+//
 // 🔴 EXCEPT A PULL-REQUEST REVIEW THE SESSION HAS (Route.IsPRReview, its paste
 // SENT): that route is HANDLED, not lost. The review is of the session's own
 // pull request, which it acts on in its work; route_reply is optional for it
@@ -1080,6 +1118,12 @@ func (s *PGStore) TimeOutRoute(ctx context.Context, routeID string) (r Route, ti
 		if cur.State != RouteRouted || !due {
 			return nil
 		}
+		if waited, err := waitForPaste(ctx, tx, cur); err != nil || waited.RouteID != "" {
+			if waited.RouteID != "" {
+				r = waited
+			}
+			return err
+		}
 		delivered, err := prReviewPasteSent(ctx, tx, cur)
 		if err != nil {
 			return err
@@ -1106,6 +1150,87 @@ func (s *PGStore) TimeOutRoute(ctx context.Context, routeID string) (r Route, ti
 			"timeout_at": cur.TimeoutAt.UTC().Format(time.RFC3339)})
 	})
 	return r, timedOut, err
+}
+
+// A ROUTE TO A BUSY SESSION WAITS FOR IT (waitForPaste). A route's paste
+// goes through the window's send queue, which pastes only once the session
+// has been idle a while; a session that keeps working never goes idle. The
+// deadline used to cancel that still-queued paste and hand the item back
+// "never delivered", so a task routed to the session already on it was lost
+// whenever that session stayed busy for the route's 30 minutes.
+const (
+	// RouteQueueGiveUp is how long, from the route's creation, a paste still
+	// queued for a busy session keeps its route open: past it the route times
+	// out as before (the paste cancelled, "never delivered"). A day, as a
+	// session wake's own give-up.
+	RouteQueueGiveUp = 24 * time.Hour
+	// RouteWaitStep is how far each due check moves the deadline of a route
+	// whose paste is still queued, and the least time a session has to
+	// answer once a waiting route's paste was sent.
+	RouteWaitStep = 30 * time.Minute
+)
+
+// routeWaitingAudit is the audit action of a deadline moved by waitForPaste:
+// what marks a route as one that waited, for the answer window after its paste.
+const routeWaitingAudit = "session_route.waiting"
+
+// waitForPaste moves due route cur's deadline instead of timing it out, and
+// returns it as updated, when its paste has not had its chance:
+//
+//   - the paste is still QUEUED (never claimed, so never pasted) or being
+//     SENT right now (claimed, its outcome not yet recorded), and the route is
+//     younger than RouteQueueGiveUp: the deadline moves to RouteWaitStep from
+//     now, never past the give-up. Timing out a route whose paste is mid-send
+//     would hand back a message the session is receiving;
+//   - the route waited before and its paste was SENT less than RouteWaitStep
+//     ago: the deadline moves to RouteWaitStep after the paste, so a paste
+//     made just before a moved deadline is not handed back unanswered at once.
+//
+// A route_many batch member (BatchID) is never moved: its deadline is the
+// batch's, which answers in one digest. Every other case returns the zero
+// Route, and the caller times the route out as before. Moving a deadline is
+// always safe against a concurrent claim of the row: the route stays routed.
+func waitForPaste(ctx context.Context, tx pgx.Tx, cur Route) (Route, error) {
+	if cur.SendQueueID == nil || cur.BatchID != "" {
+		return Route{}, nil
+	}
+	var state string
+	var finished *time.Time
+	err := tx.QueryRow(ctx, `SELECT state, finished_at FROM send_queue WHERE id = $1`, *cur.SendQueueID).Scan(&state, &finished)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, nil
+	}
+	if err != nil {
+		return Route{}, err
+	}
+	var row pgx.Row
+	switch state {
+	case "queued", "sending": // sendqueue.Queued and Sending, spelled in SQL as prReviewPasteSent spells "sent"
+		row = tx.QueryRow(ctx, `UPDATE session_routes
+			SET timeout_at = LEAST(now() + make_interval(secs => $2), created_at + make_interval(secs => $3))
+			WHERE route_id = $1 AND created_at + make_interval(secs => $3) > now() RETURNING `+routeCols,
+			cur.RouteID, RouteWaitStep.Seconds(), RouteQueueGiveUp.Seconds())
+	case "sent":
+		var waited bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_log WHERE action = $1 AND object = $2)`,
+			routeWaitingAudit, RouteObject(cur.RouteID)).Scan(&waited); err != nil || !waited || finished == nil {
+			return Route{}, err
+		}
+		row = tx.QueryRow(ctx, `UPDATE session_routes SET timeout_at = $3::timestamptz + make_interval(secs => $2)
+			WHERE route_id = $1 AND $3::timestamptz + make_interval(secs => $2) > now() RETURNING `+routeCols,
+			cur.RouteID, RouteWaitStep.Seconds(), *finished)
+	default:
+		return Route{}, nil
+	}
+	r, err := scanRoute(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, nil // past the give-up, or the answer window after the paste is over
+	}
+	if err != nil {
+		return Route{}, err
+	}
+	return r, audit(ctx, tx, routeWaitingAudit, RouteObject(cur.RouteID), map[string]any{"paste": state,
+		"timeout_at": cur.TimeoutAt.UTC().Format(time.RFC3339), "moved_to": r.TimeoutAt.UTC().Format(time.RFC3339)})
 }
 
 // RoutePRDeliveredError is the error of a pull-request review route that timed

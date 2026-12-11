@@ -13,7 +13,7 @@ import (
 )
 
 // A machine's request for an OFFICER-RELAY key (token_request.go, migration
-// 0231): bound at request time to two of the owner's built-in officers. Every
+// 0232): bound at request time to two of the owner's built-in officers. Every
 // expected value is a literal.
 
 const (

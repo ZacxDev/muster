@@ -10,13 +10,13 @@ import (
 
 // TestRLSOnKeepsTheOfficerRelayScope: --rls-on re-applies 0199, whose body
 // re-creates api_tokens_scope_check with the five scopes before 0217, 0226
-// and 0231. With an officer-relay key stored, that re-application must
+// and 0232. With an officer-relay key stored, that re-application must
 // neither fail (its ADD CONSTRAINT would not validate) nor narrow the CHECK:
 // after an rls-off/rls-on round trip the key is still there and a new one
 // inserts — and an owner-asks one too (0226's widening is kept). CONTROL: a
 // scope no migration names is still refused.
 func TestRLSOnKeepsTheOfficerRelayScope(t *testing.T) {
-	f := newRLSFixture(t, "ms_0231_rls_on")
+	f := newRLSFixture(t, "ms_0232_rls_on")
 	relay := func(hash string) error {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope, relay_read_officer, relay_queue_officer)
 			VALUES (1, 'relay', sha256($1::bytea), 'officer-relay', 'inbox:a', 'inbox-judge:a')`, []byte(hash))
@@ -26,7 +26,7 @@ func TestRLSOnKeepsTheOfficerRelayScope(t *testing.T) {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope) VALUES (1, 'k', sha256($1::bytea), $2)`, []byte(hash), scope)
 		return err
 	}
-	if err := relay("h-0231-a"); err != nil {
+	if err := relay("h-0232-a"); err != nil {
 		t.Fatalf("control: an officer-relay key after migrating: %v", err)
 	}
 	if err := db.RLSOff(f.base, f.pool); err != nil {
@@ -35,23 +35,23 @@ func TestRLSOnKeepsTheOfficerRelayScope(t *testing.T) {
 	if err := db.RLSOn(f.base, f.pool); err != nil {
 		t.Fatalf("--rls-on with an officer-relay key stored: %v", err)
 	}
-	if err := relay("h-0231-b"); err != nil {
+	if err := relay("h-0232-b"); err != nil {
 		t.Fatalf("after --rls-off and --rls-on an officer-relay key is refused: %v", err)
 	}
-	if err := insert("h-0231-c", "owner-asks"); err != nil {
+	if err := insert("h-0232-c", "owner-asks"); err != nil {
 		t.Fatalf("after --rls-off and --rls-on an owner-asks key is refused: %v", err)
 	}
-	if err := insert("h-0231-d", "no-such-scope"); err == nil {
+	if err := insert("h-0232-d", "no-such-scope"); err == nil {
 		t.Error("after --rls-on a key of an unknown scope inserts")
 	}
 }
 
-// TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers: 0231's
+// TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers: 0232's
 // api_tokens_relay_officers. An officer-relay key names both officers and
 // never the same one twice; no other scope names any. CONTROL: a bound key
 // of two different officers inserts.
 func TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers(t *testing.T) {
-	f := newRLSFixture(t, "ms_0231_bound")
+	f := newRLSFixture(t, "ms_0232_bound")
 	ins := func(hash, scope string, read, queue any) error {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope, relay_read_officer, relay_queue_officer)
 			VALUES (1, 'k', sha256($1::bytea), $2, $3, $4)`, []byte(hash), scope, read, queue)
@@ -78,13 +78,13 @@ func TestAnOfficerRelayKeyIsBoundToTwoDifferentOfficers(t *testing.T) {
 }
 
 // TestTheRelayKindCheckIsAddedNotValidThenValidated is an INVARIANT GUARD,
-// not a lock-time test: it pins that 0231 adds officer_items_relay_kind
+// not a lock-time test: it pins that 0232 adds officer_items_relay_kind
 // NOT VALID and then VALIDATEs it, and that the constraint ends up
 // validated. Inside the runner's one transaction the ADD COLUMN before it
 // already holds ACCESS EXCLUSIVE until commit, so the split does not shorten
 // the lock (the migration's header says so); nothing here measures a lock.
 func TestTheRelayKindCheckIsAddedNotValidThenValidated(t *testing.T) {
-	raw, err := os.ReadFile("migrations/0231_api_token_scope_officer_relay.sql")
+	raw, err := os.ReadFile("migrations/0232_api_token_scope_officer_relay.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +93,9 @@ func TestTheRelayKindCheckIsAddedNotValidThenValidated(t *testing.T) {
 	validate := "ALTER TABLE public.officer_items VALIDATE CONSTRAINT officer_items_relay_kind;"
 	ai, vi := strings.Index(sql, add), strings.Index(sql, validate)
 	if ai < 0 || vi < 0 || vi < ai || strings.Count(sql, "ADD CONSTRAINT officer_items_relay_kind") != 1 {
-		t.Fatalf("0231 does not add officer_items_relay_kind NOT VALID and then validate it (add at %d, validate at %d)", ai, vi)
+		t.Fatalf("0232 does not add officer_items_relay_kind NOT VALID and then validate it (add at %d, validate at %d)", ai, vi)
 	}
-	f := newRLSFixture(t, "ms_0231_validated")
+	f := newRLSFixture(t, "ms_0232_validated")
 	var validated bool
 	if err := f.pool.QueryRow(f.mig, `SELECT convalidated FROM pg_constraint WHERE conname = 'officer_items_relay_kind'`).Scan(&validated); err != nil || !validated {
 		t.Fatalf("officer_items_relay_kind validated: %v (%v); want true", validated, err)
