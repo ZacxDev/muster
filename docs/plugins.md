@@ -4696,6 +4696,13 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    a store that did not answer, titles beyond 20 per session,
    secret-shaped strings removed). Every character outside ASCII is written
    as a JSON `\u` escape.
+
+   With `MUSTER_FLEET_CAIRN` on, the reply may also carry `arcs` — one fenced
+   block (`cairn-arc`) with a short [Cairn arc line](chief.md#arc-lines-in-the-fleet-reads)
+   per described session that has one, each starting with the session's `id`
+   — and `arcs_omitted`, how many of the described sessions' lines the cap
+   left out. Both are absent otherwise. The arc lines are left out before any
+   session is.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 
@@ -4736,7 +4743,9 @@ there, to whatever model reads it. So, unlike the chief's tool:
   **secret-shaped** runs (a credential-shaped string, a long token-shaped
   string) are cut out, replaced by `[removed]`, and counted.
 - Focus **titles** only: never a focus description, transcript text, a
-  command or tool output.
+  command or tool output — except, with `MUSTER_FLEET_CAIRN` on, each
+  described session's one arc line (its arc's key, status, role, the head of
+  its "state now" and the read's age), screened like the titles.
 
 🔴 **Accepted risk: a listed sender reads your work sessions' titles.** Anyone
 who can send mail as a listed address that a `trusted_senders` plugin

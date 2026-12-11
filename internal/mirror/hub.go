@@ -192,6 +192,14 @@ type HostView struct {
 	// it sent none. Kept offline, like Repos: it is the window's identity, not
 	// its state.
 	Colors map[string]string
+	// CairnArcs is the arc per WINDOW ID the host last pushed (TypeCairnArcs,
+	// cairnarcs.go), restricted to its windows when it arrived; nil when it
+	// pushed none (an older muster-mirror, or one without
+	// MUSTER_MIRROR_CAIRN). Entries copies each onto its SessionView.Arc only
+	// while the window runs the session it was read for. 🔴 NEVER KEPT FOR AN
+	// OFFLINE HOST, like Work. 🔴 THE CHIEF'S FLEET READS ONLY: no card draws
+	// it.
+	CairnArcs map[string]WindowArc
 	// OfflineSince is when an offline host disconnected; zero while Online.
 	// Its Windows keep the Status they last reported only when it reported
 	// status (StatusReport) — the attention queue keeps such a host's waiting
@@ -500,7 +508,10 @@ type hostConn struct {
 	// outcomes is the host's last TypeOutcomes map (NormalizeOutcomes over
 	// windows, re-restricted at every listing: outcomesApplied).
 	outcomes map[string]WindowOutcome
-	streams  map[uint32]*stream
+	// fleetArcs is the host's last TypeCairnArcs map (NormalizeCairnArcs over
+	// windows; cairnarcs.go).
+	fleetArcs map[string]WindowArc
+	streams   map[uint32]*stream
 	watches  map[uint32]*watch
 	pastes   map[uint32]chan error
 	// scrolls are the scroll requests waiting for the host's scrolled, by id
@@ -577,7 +588,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 		}
 		hc.mu.Lock()
 		out = append(out, HostView{Owner: owner, Host: k.host, Sessions: append([]string(nil), hc.sessions...), Windows: slices.Clone(hc.windows),
-			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
+			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), CairnArcs: maps.Clone(hc.fleetArcs), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
@@ -1197,6 +1208,16 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 					hc.outcomes = NormalizeOutcomes(m.Outcomes, hc.windows)
 					hc.mu.Unlock()
 					h.outcomesApplied(hc)
+				}
+			case TypeCairnArcs:
+				// The host's pushed arcs (cairnarcs.go), restricted to the
+				// windows it lists now, each to the session it was read for.
+				// Nothing a card draws: only the chief's fleet reads show them,
+				// so no view is nudged.
+				if hc.version >= 2 {
+					hc.mu.Lock()
+					hc.fleetArcs = NormalizeCairnArcs(m.CairnArcs, hc.windows)
+					hc.mu.Unlock()
 				}
 			case TypeEvents:
 				if hc.version >= 2 {

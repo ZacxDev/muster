@@ -2344,6 +2344,36 @@ in a directory the unit does not search, set `-cairn-bin` to its absolute path.
 Prefer the real client binary over a wrapper that records each call, or every
 read is recorded as a call of yours.
 
+### The pushed arcs (the fleet reads)
+
+With `-cairn` on, the host also reads the arc of **each of its own Claude Code
+windows** on its own schedule and pushes the results to muster, for the
+chief's [fleet-wide arc lines](chief.md#arc-lines-in-the-fleet-reads). muster
+never asks for these reads.
+
+- **When.** A window is read when it first shows a Claude Code session (or a
+  new one). Every window is read again on a 10-minute timer: it starts when
+  the connection's first round ends, and restarts each time a timed round
+  ends (a round for a new window does not restart it).
+- **How much.** One read at a time, each with the same bounds as a single read
+  above (5 seconds a call, 15 a read, its own process group), so the push never
+  holds more than one of the host's 4 client slots. Each read is the
+  memberships call alone: for a session in no arc the push never lists the
+  repo's arcs (only `session_arc` does). At most 256 windows are read, the
+  first in listing order.
+- **What is sent.** One `cairn-arcs` message with the whole map, after the
+  window list and only when it changed: per window, the session it was read for
+  and only what a line shows (the status, when it was read, and for a session
+  in an arc the first arc's key, status, role and the head of its "state
+  now"). Never the rest of the summary.
+- **Reconnects.** The host keeps what it last read across connections: a
+  reconnect sends it at once (each entry with its read time) and reads only
+  the windows it holds nothing for.
+
+muster keeps the latest map per host in memory, and shows an entry only while
+its window still runs the session it was read for. Without `-cairn` nothing is
+read or sent; an older muster ignores the message.
+
 ## Scheduled jobs (`-jobs-file`)
 
 A host can run fixed commands on a cron and post their output to a page:

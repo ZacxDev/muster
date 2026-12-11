@@ -436,7 +436,10 @@ type Extensions struct {
 	// session_context (MUSTER_FLEET_CAIRN=1; session_arc.go). The read runs on
 	// the session's own host (its muster-mirror's Cairn client): the server
 	// holds no Cairn credential. False, the default, is the build before it:
-	// the tool is not listed and session_context adds nothing.
+	// the tool is not listed and session_context adds nothing. On, fleet_list,
+	// sessions_overview and the fleet report also carry an arc line per
+	// session from each host's PUSHED, cached copy (fleet_arc.go), never read
+	// live.
 	FleetCairn bool
 	// Fleet is the digest's marks (internal/fleet, migration 0147). nil (no
 	// database): the digest keeps no "since you last looked" baseline and no

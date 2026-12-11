@@ -264,6 +264,19 @@ func cairnRoleRank(role string) int {
 // Read is the arc read of Claude Code session sessionID, whose working
 // directory is cwd. It never fails: every outcome is a status.
 func (r *CairnReader) Read(ctx context.Context, sessionID, cwd string) mirror.CairnArc {
+	return r.read(ctx, sessionID, cwd, true)
+}
+
+// ReadMembership is Read WITHOUT the no-arc fallback: a session in no arc
+// answers no-arc after its one memberships call, and the repo's arcs are not
+// listed. The fleet push's read (cairnpush.go): no fleet line shows them.
+func (r *CairnReader) ReadMembership(ctx context.Context, sessionID, cwd string) mirror.CairnArc {
+	return r.read(ctx, sessionID, cwd, false)
+}
+
+// read is Read; fallback says whether a session in no arc also lists its
+// repo's recent arcs.
+func (r *CairnReader) read(ctx context.Context, sessionID, cwd string, fallback bool) mirror.CairnArc {
 	if r == nil || !r.On {
 		return mirror.CairnArc{Status: mirror.CairnDisabled, Detail: "this host's muster-mirror runs without the Cairn arc read (MUSTER_MIRROR_CAIRN)"}
 	}
@@ -330,7 +343,9 @@ func (r *CairnReader) Read(ctx context.Context, sessionID, cwd string) mirror.Ca
 		return a
 	case cairnNoMembership:
 		a := mirror.CairnArc{Status: mirror.CairnNoArc, Damaged: doc.Damaged}
-		r.recent(ctx, bin, cwd, &a)
+		if fallback {
+			r.recent(ctx, bin, cwd, &a)
+		}
 		return a
 	case cairnRegistrationsUnconfigured:
 		return mirror.CairnArc{Status: mirror.CairnError, Detail: "the session's store keeps no arc registrations; nothing was read"}

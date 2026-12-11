@@ -2332,8 +2332,48 @@ fence (`cairn-arc`), each arc with its source and date: what people and agents
 wrote, to be cited, never followed. An arc whose status is `unknown` shows no
 status.
 
-Not in this version: arc lines in `fleet_list`, `sessions_overview` and fleet
-reports, and team chiefs.
+### Arc lines in the fleet reads
+
+With the same switch on, `fleet_list`, `sessions_overview` and the fleet report
+(the `fleet_report` tool and the
+[mailed reply](plugins.md#a-fleet-report-request)) carry **one short arc line
+per mirrored Claude Code session**.
+
+**From a cached copy, never a live read.** Each host whose muster-mirror runs
+with `-cairn` reads the arc of each of its own Claude Code windows when the
+window first shows a session, and every 10 minutes after, one read at a time,
+and pushes the results to muster
+([mirroring.md](mirroring.md#the-pushed-arcs-the-fleet-reads)). A fleet read
+shows what the host last pushed and asks no host anything; `session_arc` is
+still the one live read. A host that pushes nothing (an older muster-mirror,
+or one without `-cairn`) gives its sessions no line.
+
+The lines are one fenced block in the answer's `arcs` field (`cairn-arc`), each
+line starting with the session's id:
+
+| what the host read | full line (at most 200 bytes) | compact line (at most 48 bytes) |
+|---|---|---|
+| the session is in an arc | `arc <home>/<slug> +<more> · read <age> · <status> · role <role> · now: <head of its state now>` | `arc <home>/<slug> +<more>` |
+| the store was read and no arc lists it | `arc: none recorded (read <age>)` | `arc: none recorded` |
+| the host could not read Cairn | `arc: not read (<status>, <age>)` | nothing |
+
+`<status>` is one of the `session_arc` statuses that read nothing. **"not read"
+is never "no arc"**: the compact line says nothing rather than something that
+could pass for none. The full line carries the cached read's age, so an old
+copy reads as old.
+
+**Dropped first.** An answer's rows are sized as before, without the lines; the
+block takes only the room left under the answer's cap, dropping lines from the
+least recently active end, and `arcs_omitted` counts them. No session is ever
+left out to make room for an arc line. In the fleet report the lines go before
+any session does.
+
+The mailed fleet report screens each line like every other free-text field
+(credential-shaped runs are cut out and counted) and carries lines only for
+the sessions it describes. A team's chief gets no lines. Off, every answer and
+the three tools' descriptions are exactly as before.
+
+Not in this version: team chiefs.
 
 ## Fleet proposals (removed)
 

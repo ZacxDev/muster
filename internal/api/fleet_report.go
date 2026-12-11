@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -66,7 +67,9 @@ import (
 //     counted gap, unnamed. The other free-text fields come from the focus
 //     summarizer (titles) and the host's repo chip (a directory's basename).
 //   - Focus titles only: no description, transcript text, command or tool
-//     output.
+//     output — and, with MUSTER_FLEET_CAIRN on (operator decision), each
+//     described session's one arc line (fleet_arc.go), screened like every
+//     other free-text field.
 // The chief's TOOL shows the owner everything, hosts included, unfiltered: its
 // answer never leaves muster.
 // ---------------------------------------------------------------------------
@@ -170,7 +173,13 @@ type fleetReport struct {
 	Window      fleetWindow    `json:"window"`
 	Coverage    fleetCoverage  `json:"coverage"`
 	Sessions    []fleetSession `json:"sessions"`
-	Untrusted   string         `json:"untrusted,omitempty"`
+	// Arcs is the sessions' arc lines, one fenced block (fleet_arc.go), and
+	// ArcsOmitted how many of the listed sessions' lines the size cap left
+	// out. Both absent without MUSTER_FLEET_CAIRN, and when no listed session
+	// has one.
+	Arcs        string `json:"arcs,omitempty"`
+	ArcsOmitted int    `json:"arcs_omitted,omitempty"`
+	Untrusted   string `json:"untrusted,omitempty"`
 }
 
 // fleetError is an error reply: no data.
@@ -227,6 +236,9 @@ type fleetFact struct {
 	// Cwd is the working directory stored with its focus, as stored (raw;
 	// focus.CleanCwd decides whether it is known). "" unknown.
 	Cwd string
+	// Arc is a listed online window's cached arc (SessionView.Arc), set only
+	// with the arc lines on (fleetArcsOn); nil otherwise.
+	Arc *mirror.WindowArc
 }
 
 // fleetOffline is a mirror host that is offline, and since when (zero:
@@ -256,6 +268,9 @@ type fleetCollected struct {
 	MirrorOff    bool
 	PRsUnread    string
 	CwdUnread    bool
+	// ArcNonce is the arcs block's fence nonce, drawn by collectFleet with
+	// the arc lines on ("" off: no fact carries an arc then).
+	ArcNonce string
 }
 
 // collectFleet is ctx's principal's sessions with focus activity in [since,
@@ -318,6 +333,10 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 	}
 
 	pending := s.pendingBySubject(ctx)
+	arcsOn := s.fleetArcsOn(ctx)
+	if arcsOn {
+		c.ArcNonce = fence.NewNonce()
+	}
 
 	var mirrorKeys []string
 	for _, w := range wr.Subjects {
@@ -376,6 +395,9 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 				}
 				if e.Online {
 					f.State = "active"
+					if arcsOn {
+						f.Arc = e.Arc
+					}
 				}
 			}
 			f.PRs = prs[w.Subject.Key]
@@ -472,6 +494,12 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		return v
 	}
 	rows := []fleetSession{}
+	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index.
+	type arcAt struct {
+		row int
+		e   fleetArcEntry
+	}
+	var arcs []arcAt
 	for _, f := range c.Facts {
 		if mail != nil {
 			// 🔴 FAIL CLOSED: no stored directory, or one that is not well
@@ -510,6 +538,12 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 			row.Focus = append(row.Focus, fleetFocus{Title: field(t.Title), At: t.At.UTC().Format(time.RFC3339)})
 		}
 		titlesLeft += f.TitlesOmitted
+		if l := fleetArcLine(f.Arc, now, false); l != "" {
+			// The mail door screens it like every other free-text field.
+			if l = field(l); l != "" {
+				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}})
+			}
+		}
 		rows = append(rows, row)
 	}
 	omitted := c.Omitted
@@ -527,7 +561,24 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	rep := fleetReport{Type: fleetReportType, V: fleetReportVersion, RequestID: requestID,
 		GeneratedAt: now.UTC().Format(time.RFC3339), Window: window, Sessions: rows}
+	// keepArcs is how many arc lines are shown: the size cap takes them first.
+	keepArcs := len(arcs)
 	finish := func(omitted int) string {
+		var shown []fleetArcEntry
+		listed := 0
+		for _, a := range arcs {
+			if a.row >= len(rep.Sessions) {
+				break
+			}
+			listed++
+			if len(shown) < keepArcs {
+				shown = append(shown, a.e)
+			}
+		}
+		rep.Arcs, rep.ArcsOmitted = "", listed-len(shown)
+		if len(shown) > 0 {
+			rep.Arcs = fleetArcsBlock(shown, c.ArcNonce)
+		}
 		g := append([]string(nil), gaps...)
 		if titlesLeft > 0 {
 			g = append(g, fmt.Sprintf("%d older focus title(s) left out (at most %d per session)", titlesLeft, focus.MaxWindowTitles))
@@ -550,9 +601,14 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
 		return asciiJSON(rep)
 	}
-	// 🔴 THE HARD CAP: sessions are dropped from the oldest-active end until
-	// the whole encoding fits, and each dropped one is counted.
+	// 🔴 THE HARD CAP: the arc lines go first, from the oldest-active end;
+	// then sessions are dropped from that end until the whole encoding fits,
+	// and each dropped one is counted.
 	out := finish(omitted)
+	for len(out) > maxBytes && keepArcs > 0 {
+		keepArcs--
+		out = finish(omitted)
+	}
 	for len(out) > maxBytes && len(rep.Sessions) > 0 {
 		rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
 		omitted++
