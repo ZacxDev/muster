@@ -232,6 +232,7 @@ func openRouterPickScript() g.Node {
   window.__musterOpenRouterPick = true;
   var FIELD = '[` + openRouterSearchAttr + `]', RESULTS = '[` + openRouterResultsAttr + `]';
   var FILL = '` + MenuFillAttr + `', HID = 'data-menu-fill-hid';
+` + keyboardViewportJS + `
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest && e.target.closest('button[` + OpenRouterPickAttr + `]');
     if (!b) return;
@@ -309,7 +310,13 @@ func openRouterPickScript() g.Node {
   document.addEventListener('input', soon);
   document.addEventListener('htmx:afterSettle', soon);
   window.addEventListener('resize', soon);
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', soon);
+  // The keyboard's window: the top one inside the view switch's frame
+  // (keyboardViewportJS), as the menu's own placement reads it.
+  var kv = kbWin().visualViewport;
+  if (kv) {
+    kv.addEventListener('resize', soon);
+    kv.addEventListener('scroll', soon);
+  }
   // Only a focus that moves to ANOTHER control outside the menu ends it: a tap
   // on a match blurs the field with no new focus on a phone (a button takes
   // none in Safari), and ending it then would move the match from under the

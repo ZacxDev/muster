@@ -3,10 +3,11 @@ package ui
 // keyboardViewportJS is THE ONE reading of how much of the screen a soft
 // keyboard covers, spliced into each script that needs it (each runs in its
 // own function scope, so each gets its own copy of the two functions, from
-// this one text) — five of them: the Rendered view's pinned composer
+// this one text) — six of them: the Rendered view's pinned composer
 // (composerPinScript), the bar's keyboard mark (switcherKeyboardJS), the
-// switcher dock (dockJS), the command palette (paletteJS) and the floating
-// menus' placement (floatingMenuScriptSrc).
+// switcher dock (dockJS), the command palette (paletteJS), the floating
+// menus' placement (floatingMenuScriptSrc) and the model search's fill
+// (openRouterPickScript), which listens on kbWin()'s visual viewport.
 //
 //   - kbWin() is the window whose viewport a keyboard shrinks: the TOP window
 //     inside the view switch's frame (view_swap.go). The frame is laid over the

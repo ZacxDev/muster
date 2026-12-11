@@ -30,6 +30,14 @@ import (
 // in any other turn is followed by the approval card, as any untyped start is.
 // ---------------------------------------------------------------------------
 
+// agentDispatchNoTargetGated refuses a no-target call on a GATED task: no card
+// can release a gate, so the chief asks its owner and calls with the target
+// they name, in their typed turn.
+const agentDispatchNoTargetGated = "this task is gated, and a gate is released only by a call that names its target in " +
+	"your owner's typed turn: ask your owner which model to run it with (with ask_owner, offering no model of your own), " +
+	"then, in their typed turn, call agent_dispatch with the target and model they name and owner_asked: true. Do not " +
+	"repeat this call without a target."
+
 // blankPodModel is the pod model card's blank.
 const blankPodModel = "pod-model"
 
@@ -118,9 +126,11 @@ func (s *Server) toolPodModelCard(ctx context.Context, a agents.Agent, in agentD
 			return refuse(chiefDispatchNoTask)
 		}
 		// A gate is released only by the owner's typed turn on a call that
-		// names its target (verifyGateRelease): no card for it.
+		// names its target (verifyGateRelease): no card for it — and its
+		// own sentence, never agentDispatchNoTarget, whose "call again with no
+		// target and a request_key" is this very call (a loop).
 		if notes.IsGated(n.Tags) {
-			return s.targetRefusal(ctx, agentDispatchNoTarget)
+			return s.targetRefusal(ctx, agentDispatchNoTargetGated)
 		}
 		officer = isOfficerTask(n)
 	}

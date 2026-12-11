@@ -116,6 +116,32 @@ func TestTheClusterModelCardIsBuiltByMuster(t *testing.T) {
 	}
 }
 
+// TestAGatedTaskWithNoTargetIsToldToAskNotToRepeat: on a GATED task a call
+// with no target and a request_key raises no card (a card never releases a
+// gate) — and its refusal must not send the chief back to the same call,
+// which would loop: it says to ask the owner which model and then call with
+// the target they name, in their typed turn. Nothing is held or started.
+//
+// RED before the fix: the refusal was agentDispatchNoTarget, whose sentence
+// tells the chief to call again with no target and a request_key — the very
+// call it had just made.
+func TestAGatedTaskWithNoTargetIsToldToAskNotToRepeat(t *testing.T) {
+	f := newPodCardFixture(t)
+	n := f.fileGated(t, "rotate the staging keys")
+	f.ownerTurn(t, f.chief, f.owner, "Start an agent on the staging keys task.")
+	text := f.callRaw(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID, "request_key": "pod-card-gated", "owner_asked": true})
+	const want = "this task is gated, and a gate is released only by a call that names its target in your owner's typed turn: " +
+		"ask your owner which model to run it with (with ask_owner, offering no model of your own), then, in their typed turn, " +
+		"call agent_dispatch with the " +
+		"target and model they name and owner_asked: true. Do not repeat this call without a target."
+	if got := errorText(t, text); got != want {
+		t.Fatalf("refusal %q\nwant %q", got, want)
+	}
+	if len(f.cards(t)) != 0 || f.holds(t) != 0 || len(f.ownersAgents(t)) != 0 {
+		t.Fatalf("a gated task's no-target call raised %d card(s), %d hold(s), %d agent(s)", len(f.cards(t)), f.holds(t), len(f.ownersAgents(t)))
+	}
+}
+
 // TestAClusterModelCardOutsideTheOwnersTurnIsFollowedByTheApprovalCard: a
 // no-target call on the owner's task with NO owner_asked (not their typed turn)
 // still gets muster's model card; its tap fills the model only, so the

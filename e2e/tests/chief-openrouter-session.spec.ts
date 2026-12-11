@@ -320,7 +320,7 @@ test('New session with the keyboard laid OVER the page (iOS: only the visual vie
     const fake = new EventTarget() as any;
     for (const k of ['width', 'offsetLeft', 'pageLeft', 'pageTop', 'scale']) Object.defineProperty(fake, k, { get: () => (real as any)[k] });
     Object.defineProperty(fake, 'height', { get: () => (window as any).__vvH ?? real.height });
-    Object.defineProperty(fake, 'offsetTop', { get: () => 0 });
+    Object.defineProperty(fake, 'offsetTop', { get: () => (window as any).__vvTop ?? 0 });
     real.addEventListener('resize', () => fake.dispatchEvent(new Event('resize')));
     Object.defineProperty(window, 'visualViewport', { value: fake, configurable: true });
   });
@@ -357,6 +357,18 @@ test('New session with the keyboard laid OVER the page (iOS: only the visual vie
   const pick = oc.locator('button[data-openrouter-model-pick]').first();
   await expect(pick).toHaveAttribute('data-openrouter-model-pick', 'openrouter/openai/gpt-6-luna', { timeout: 10_000 });
   await usable(oc, 480, 'typed "gpt 6 luna"');
+  // iOS SCROLLS the visual viewport to keep the field in view (offsetTop > 0):
+  // the visible band is then [100, 580] of the layout viewport, and the filled
+  // menu is placed from its top (floatingMenuScript's seen().top), never from
+  // the layout viewport's 0, which is above the screen now.
+  await page.evaluate(() => { (window as any).__vvTop = 100; window.visualViewport!.dispatchEvent(new Event('scroll')); });
+  await expect.poll(async () => Math.round((await box(menu)).top), { message: 'the filled menu starts inside the scrolled band' }).toBe(108);
+  for (const [name, el] of [['the field', field], ['Start', oc.getByRole('button', { name: 'Start' })], ['the first match', pick]] as const) {
+    const b = await box(el);
+    expect(b.top >= 100 && b.bottom <= 580 + 0.5, `scrolled band: ${name} is inside [100, 580] (${b.top}-${b.bottom})`).toBe(true);
+    expect(b.seen, `scrolled band: ${name} is not covered`).toBe(true);
+  }
+  await page.evaluate(() => { delete (window as any).__vvTop; window.visualViewport!.dispatchEvent(new Event('scroll')); });
   // The menu closing gives every row back for the next opening.
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
