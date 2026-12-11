@@ -104,7 +104,37 @@ func TestCcdsLastCallFillIsTheContext(t *testing.T) {
 	}
 }
 
-// TestTheWindowARuntimeReportedIsKept: ccd names the context window its CLI
+// TestTheModelARuntimeReportedIsKept: ccd names the model its CLI's status
+// line reported (model, cmd/ccd statusline.go); the sink keeps it, and a
+// response without one — an older ccd, a Responses-API gateway — or with a
+// blank one leaves it "", so muster records the session's configured model.
+func TestTheModelARuntimeReportedIsKept(t *testing.T) {
+	for _, c := range []struct {
+		name, usage string
+		want        string
+	}{
+		{"reported", `{"input_tokens":6,"output_tokens":9,"context_tokens":15,"model":"claude-opus-5-5[1m]"}`, "claude-opus-5-5[1m]"},
+		{"another reading", `{"input_tokens":6,"output_tokens":9,"model":"claude-haiku-4-5-20251001"}`, "claude-haiku-4-5-20251001"},
+		{"none", `{"input_tokens":6,"output_tokens":9,"context_tokens":15}`, ""},
+		{"blank", `{"input_tokens":6,"output_tokens":9,"model":"  "}`, ""},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, completedWith(c.usage))
+		}))
+		ctx, sink := WithTurnUsage(context.Background())
+		if _, err := streamResponses(ctx, srv.Client(), srv.URL+"/v1/responses", "", "", responsesRequest{}, nil); err != nil {
+			srv.Close()
+			t.Fatal(err)
+		}
+		srv.Close()
+		if got := sink.Model(); got != c.want {
+			t.Errorf("%s: model = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestTheWindowARuntimeReportedIsKept:ccd names the context window its CLI
 // reported (context_window, cmd/ccd statusline.go); the sink keeps it, and a
 // response without one — an older ccd, a Responses-API gateway — leaves it 0,
 // never a default. 400,000 is no window in muster's own table, so a sink that

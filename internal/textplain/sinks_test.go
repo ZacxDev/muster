@@ -167,7 +167,7 @@ var uiExempt = map[string]exemption{
 	"settings.go SettingsTileNode t.Description":    {2, whyStatic},
 	"settings.go tileOf p.Title":                    {1, whyStatic},
 	"settings.go tileOf p.Description":              {1, whyStatic},
-	"mirror_ask.go askForm o.Description":     {2, whyOption},
+	"mirror_ask.go askForm o.Description":           {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.
 	"owner_ask.go ownerAskForm o.Label":                  {4, whyOption},
@@ -222,6 +222,10 @@ var uiExempt = map[string]exemption{
 	"fleet_digest.go fleetGroupDetails gr.Label": {1, whyStatic},
 	"fleet_digest.go fleetSheet gr.Label":        {2, whyStatic},
 	"fleet_digest.go fleetDrill p.Label":         {1, "a pull request named \"<owner/repo>#<n>\", built by internal/api from session_prs' repo and number: no author text"},
+	// The context chip's popover (contextChipDetail): ContextView.Title is how
+	// the count is derived — one of muster's own constants (ChiefContextTitle,
+	// ClaudeContextTitle, AgentContextTitle), never a session's title.
+	"mirror_view.go contextChipDetail c.Title": {1, "ContextView.Title is muster's own sentence for how the context count is derived (ChiefContextTitle and the like), never author text"},
 }
 
 // apiExempt: the same, for api's hand-written HTML.

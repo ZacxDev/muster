@@ -1,6 +1,9 @@
 package jobs
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestThePGStoreRoundTripsAJobsModelAndConfigRef: model and config_ref (0044)
 // are written and read back as given, by id and by idempotency key, and empty
@@ -32,19 +35,36 @@ func TestThePGStoreRoundTripsAJobsModelAndConfigRef(t *testing.T) {
 	if err != nil || plain.Model != "" || plain.ConfigRef != "" {
 		t.Fatalf("a job naming neither = model %q config_ref %q (%v), want both empty", plain.Model, plain.ConfigRef, err)
 	}
+	// Model has no Go contract, so Create reaches jobs_model_check. config_ref
+	// has one (new_job.config_ref_needs_sha), which refuses before Postgres;
+	// jobs_config_ref_check is reached past it with direct UPDATEs below.
 	for _, tc := range []struct {
 		name string
 		n    NewJob
+		want string
 	}{
-		{"model upper case", NewJob{Model: "Opus"}},
-		{"model with a space", NewJob{Model: "opus x"}},
-		{"config_ref abbreviated", NewJob{SHA: fullSHA, ConfigRef: cfg[:12]}},
-		{"config_ref without a sha", NewJob{ConfigRef: cfg}},
+		{"model upper case", NewJob{Model: "Opus"}, "jobs_model_check"},
+		{"model with a space", NewJob{Model: "opus x"}, "jobs_model_check"},
+		{"config_ref abbreviated", NewJob{SHA: fullSHA, ConfigRef: cfg[:12]}, "new_job.config_ref_needs_sha"},
+		{"config_ref without a sha", NewJob{ConfigRef: cfg}, "new_job.config_ref_needs_sha"},
 	} {
 		n := tc.n
 		n.AgentID, n.Agent, n.Prompt, n.TimeoutSeconds = a.ID, a.Name, "review", 90
-		if _, _, err := s.Create(ctx, n); err == nil {
-			t.Errorf("%s: recorded, want the CHECK to refuse it", tc.name)
+		if _, _, err := s.Create(ctx, n); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want a refusal naming %s", tc.name, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		id   int64
+		ref  string
+	}{
+		{"config_ref abbreviated", j.ID, cfg[:12]},
+		{"config_ref without a sha", plain.ID, cfg},
+	} {
+		if _, err := pool.Exec(ctx, `UPDATE jobs SET config_ref = $2 WHERE id = $1`, tc.id, tc.ref); err == nil ||
+			!strings.Contains(err.Error(), "jobs_config_ref_check") {
+			t.Errorf("UPDATE %s: %v, want jobs_config_ref_check", tc.name, err)
 		}
 	}
 	// Controls: one value away from a refusal each. Two more jobs: with the two

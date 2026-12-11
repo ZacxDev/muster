@@ -206,10 +206,13 @@ func (rt *officerRuntime) grantLock(officer string, grant int64) *sync.Mutex {
 }
 
 // settleGrantBlocks is THE rule for decided grant g's blocks of officer o:
-// approved, its escalated blocked items are re-run and every block it can
-// tell the end of is settled (rerunBlocked); denied or revoked, every block
-// is settled and none re-run (a re-run would be refused the same connector);
-// still pending, nothing — the grant's decision will come.
+// usable (approved and not past its expiry), its escalated blocked items are
+// re-run and every block it can tell the end of is settled (rerunBlocked);
+// denied, revoked or expired (migration 0229; an approval past its expiry not
+// yet marked included), every block is settled and none re-run (a re-run
+// would be refused the same connector — an expired grant is renewed by a NEW
+// request, whose own approval re-runs what blocks on it); still pending,
+// nothing — the grant's decision will come.
 //
 // 🔴 UNDER THE GRANT'S LOCK, READ INCLUDED. The approval's re-run, the
 // operator's re-run route and the block sweep can run at once for one grant;
@@ -225,10 +228,11 @@ func (s *Server) settleGrantBlocks(ctx context.Context, rt *officerRuntime, o of
 	mu := rt.grantLock(o.ID, g.ID)
 	mu.Lock()
 	defer mu.Unlock()
-	switch g.Status {
-	case connectors.StatusApproved:
+	switch {
+	case g.Usable():
 		return s.rerunBlocked(ctx, rt, o, g)
-	case connectors.StatusDenied, connectors.StatusRevoked:
+	case g.Status == connectors.StatusDenied, g.Status == connectors.StatusRevoked,
+		g.Status == connectors.StatusExpired, g.Status == connectors.StatusApproved:
 		n, err := rt.connectorBlocks().SettleBlocks(s.officerPrincipal(ctx, o.Owner), o.ID, g.ID, time.Time{}, rt.clock())
 		if err != nil {
 			return fmt.Errorf("settling the blocks: %w", err)
@@ -345,7 +349,7 @@ func (s *Server) sweepConnectorBlocks(ctx context.Context) {
 				s.logger.Printf("officers: block sweep: %s's grant %d could not be read, its blocks stay as they are: %v", o.ID, id, err)
 				continue
 			}
-			if g.Status == connectors.StatusApproved && rt.sweepBackedOff(o.ID, id) {
+			if g.Usable() && rt.sweepBackedOff(o.ID, id) {
 				continue
 			}
 			// A pending grant is left as it is: settleGrantBlocks' rule.
@@ -529,8 +533,12 @@ func (s *Server) handleConnectorGrantRerun(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "no such grant", http.StatusNotFound)
 		return
 	}
-	if g.Status != connectors.StatusApproved {
-		http.Error(w, "grant "+strconv.FormatInt(id, 10)+" is "+g.Status+": only an approved grant's blocked items are re-run", http.StatusConflict)
+	if !g.Usable() {
+		st := g.Status
+		if st == connectors.StatusApproved {
+			st = connectors.StatusExpired // past its expiry, not yet marked
+		}
+		http.Error(w, "grant "+strconv.FormatInt(id, 10)+" is "+st+": only an approved grant's blocked items are re-run", http.StatusConflict)
 		return
 	}
 	if s.officerRT == nil || s.ext.Agents == nil {

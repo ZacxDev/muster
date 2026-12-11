@@ -409,6 +409,16 @@ var (
 		Buckets: []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 40},
 	}, []string{"op", "reason"})
 
+	// MirrorFramesDropped counts frames a mirror host sent that the hub's
+	// read loop read and could not use, by reason (mirror.FrameDrop: short_data,
+	// not_json, unknown_type). The link stays up; the first drop of each reason
+	// on a link is also logged (mirror.FrameDrops). unknown_type is version
+	// skew between the host and the server: zero in a same-version pair.
+	MirrorFramesDropped = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "muster_mirror_frames_dropped_total",
+		Help: "Frames a mirror host sent that the hub could not use, by reason.",
+	}, []string{"reason"})
+
 	// ViewDisconnects counts a session view's socket ENDING, by view and
 	// reason (mirror.Reason's vocabulary, plus client_left when the browser
 	// went away first). It is the server's half of "the session

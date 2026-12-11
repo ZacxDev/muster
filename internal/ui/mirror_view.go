@@ -933,9 +933,18 @@ type ContextView struct {
 	// Name is the model without its provider prefix (contextModelName), ""
 	// with no model; the chip truncates it first.
 	Name string `json:"name,omitempty"`
+	// Short is the model's short label (contextModelShort), "" with no model:
+	// what the server-drawn chip shows below `sm` (contextChipButton). Not sent
+	// to the mirror view's script, which draws Name.
+	Short string `json:"-"`
 	// Count is "<tokens>/<window>" short ("29k/1M"), or "<tokens>" with no
 	// window known; the chip never truncates it.
 	Count string `json:"count"`
+	// Share is the rounded share of a known window ("38%"), "" with no window
+	// known. The chief chat's chip shows it in place of Count (chiefContextChip);
+	// it is the share Detail and Level are computed from. Not sent to the
+	// mirror view's script, which draws Count.
+	Share string `json:"-"`
 	// Detail is the exact readout the chip's popover and tooltip show: the
 	// whole model id and the exact counts, with the share of a known window.
 	Detail string `json:"detail"`
@@ -970,7 +979,7 @@ const ClaudeContextTitle = "Context used by the latest request: its input + cach
 // contextView is THE readout of tokens in context, of a window of limit (0:
 // unknown), on model ("" unknown).
 func contextView(tokens, limit int64, model, title string) *ContextView {
-	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Title: title}
+	v := &ContextView{Tokens: tokens, Limit: limit, Model: model, Name: contextModelName(model), Short: contextModelShort(model), Title: title}
 	v.Count = tokenCount(tokens)
 	exact := groupDigits(tokens)
 	if limit > 0 {
@@ -978,7 +987,8 @@ func contextView(tokens, limit int64, model, title string) *ContextView {
 		// One rounded share for the detail AND the tint, so the chip never
 		// says "(70%)" untinted or "(89%)" red.
 		pct := (tokens*100 + limit/2) / limit
-		exact += " of " + groupDigits(limit) + " tokens (" + strconv.FormatInt(pct, 10) + "%)"
+		v.Share = strconv.FormatInt(pct, 10) + "%"
+		exact += " of " + groupDigits(limit) + " tokens (" + v.Share + ")"
 		switch {
 		case pct >= ContextDangerPct:
 			v.Level = ContextLevelDanger
@@ -996,6 +1006,37 @@ func contextView(tokens, limit int64, model, title string) *ContextView {
 		v.Detail = model + " — " + exact
 	}
 	return v
+}
+
+// contextModelShort is model's SHORT label, for the chip on a phone (an
+// operator ask: the chief chat's chip names its model without truncating):
+// contextModelName (no provider prefix), then without a bracketed suffix
+// ("[1m]"), a date suffix ("-20251001", "@20251001") and a "claude-" prefix —
+// "claude-sonnet-5-5-20261001" → "sonnet-5-5", "openrouter/deepseek/
+// deepseek-v4.1-flash" → "deepseek-v4.1-flash". The full id stays in the
+// popover and the ⓘ. "" for "".
+func contextModelShort(model string) string {
+	s := contextModelName(strings.TrimSpace(model))
+	if i := strings.IndexByte(s, '['); i > 0 && strings.HasSuffix(s, "]") {
+		s = s[:i]
+	}
+	if i := strings.LastIndexAny(s, "-@"); i > 0 && len(s)-i-1 == 8 && allDigits(s[i+1:]) {
+		s = s[:i]
+	}
+	if len(s) > len("claude-") && strings.EqualFold(s[:len("claude-")], "claude-") {
+		s = s[len("claude-"):]
+	}
+	return s
+}
+
+// allDigits reports whether s is non-empty and only ASCII digits.
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // contextModelName is model without its provider prefix: what follows its
@@ -1049,34 +1090,94 @@ const (
 // long name runs under it at a phone's width, and the stale-page indicator
 // must stay seen (it is pointer-events-none, so a tap still reaches this).
 // The tint is data-level (ContextView.Level), on the warning and error tokens.
+//
+// 🔴 ONE CHIP, TWO FILLERS: the chief chat's header draws this same button and
+// popover (contextChipButton, contextChipPopover), filled by the server
+// instead of by this page's script (chiefContextChip).
 func mirrorContextChip() g.Node {
 	return g.Group{
-		Button(
-			ID(mirrorContextChipID),
-			Type("button"),
-			g.Attr("hidden", ""),
-			g.Attr("title", "Context used"),
-			g.Attr("popovertarget", mirrorContextPopoverID),
-			g.Attr("aria-haspopup", "dialog"),
-			g.Attr("aria-controls", mirrorContextPopoverID),
-			g.Attr("aria-expanded", "false"),
-			Class("press relative z-20 inline-flex min-w-0 max-w-[16rem] items-center gap-1 rounded-full bg-s2 px-2 py-0.5 text-[11px] tabular-nums text-fg2 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&[hidden]]:hidden "+
-				"data-[level=warn]:bg-st-warning-bg data-[level=warn]:text-st-warning-fg data-[level=warn]:ring-st-warning-fg/40 "+
-				"data-[level=danger]:bg-st-error-bg data-[level=danger]:text-st-error-fg data-[level=danger]:ring-st-error-fg/40"),
-			Span(g.Attr("data-ctx-name", ""), Class("min-w-0 truncate [&[hidden]]:hidden")),
-			Span(g.Attr("data-ctx-sep", ""), Class("shrink-0 [&[hidden]]:hidden")),
-			Span(g.Attr("data-ctx-count", ""), Class("shrink-0 whitespace-nowrap")),
-		),
-		Div(
-			ID(mirrorContextPopoverID),
-			g.Attr("popover", "auto"),
-			g.Attr("role", "dialog"),
-			g.Attr("aria-label", "Context used"),
-			g.Attr("data-floating-menu", ""),
-			Class(fullTitlePopoverClass),
-			Span(g.Attr("data-ctx-detail", ""), Class("[overflow-wrap:anywhere] text-sm font-semibold tabular-nums")),
-			Span(g.Attr("data-ctx-how", ""), Class("text-xs text-muted [&[hidden]]:hidden")),
-		),
+		contextChipButton(mirrorContextChipID, mirrorContextPopoverID, nil, "", ""),
+		contextChipPopover(mirrorContextPopoverID, nil),
+	}
+}
+
+// contextChipClass is the context chip's look (mirrorContextChip), before the
+// caller's width cap.
+const contextChipClass = "press relative z-20 inline-flex min-w-0 items-center gap-1 rounded-full bg-s2 px-2 py-0.5 text-[11px] tabular-nums text-fg2 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&[hidden]]:hidden " +
+	"data-[level=warn]:bg-st-warning-bg data-[level=warn]:text-st-warning-fg data-[level=warn]:ring-st-warning-fg/40 " +
+	"data-[level=danger]:bg-st-error-bg data-[level=danger]:text-st-error-fg data-[level=danger]:ring-st-error-fg/40"
+
+// contextChipButton is the context chip id, opening popover pop: drawn empty
+// and hidden with c nil (a page script fills it, mirrorViewScript's
+// setContext), else filled from c — its name (its short label below `sm`),
+// and count (c.Count when ""),
+// the readout's tint and its detail as the tooltip. maxW is the width cap
+// class ("" for the mirror view's max-w-[16rem]).
+func contextChipButton(id, pop string, c *ContextView, count, maxW string) g.Node {
+	if maxW == "" {
+		maxW = "max-w-[16rem]"
+	}
+	title, name, short, sep, level := "Context used", "", "", "", ""
+	if c != nil {
+		title, name, short, level = c.Detail, c.Name, c.Short, c.Level
+		if count == "" {
+			count = c.Count
+		}
+		if name != "" {
+			sep = contextSep
+		}
+	}
+	return Button(
+		ID(id),
+		Type("button"),
+		g.If(c == nil, g.Attr("hidden", "")),
+		g.Attr("title", title),
+		g.Attr("popovertarget", pop),
+		g.Attr("aria-haspopup", "dialog"),
+		g.Attr("aria-controls", pop),
+		g.Attr("aria-expanded", "false"),
+		g.If(level != "", g.Attr("data-level", level)),
+		Class(strings.Replace(contextChipClass, "min-w-0 ", "min-w-0 "+maxW+" ", 1)),
+		// A filled chip whose model has a shorter label (contextModelShort)
+		// shows that below `sm` and the name from `sm` up: one element per
+		// width, CSS only. The mirror view's (filled by its script) and a
+		// name that is its own short label keep the one name part.
+		g.If(short == "" || short == name,
+			Span(g.Attr("data-ctx-name", ""), g.If(c != nil && name == "", g.Attr("hidden", "")), Class("min-w-0 truncate [&[hidden]]:hidden"), g.Text(name))),
+		g.If(short != "" && short != name, g.Group{
+			Span(g.Attr("data-ctx-short", ""), Class("min-w-0 truncate sm:hidden"), g.Text(short)),
+			Span(g.Attr("data-ctx-name", ""), Class("min-w-0 truncate max-sm:hidden"), g.Text(name)),
+		}),
+		Span(g.Attr("data-ctx-sep", ""), g.If(c != nil && sep == "", g.Attr("hidden", "")), Class("shrink-0 [&[hidden]]:hidden"), g.Text(sep)),
+		Span(g.Attr("data-ctx-count", ""), Class("shrink-0 whitespace-nowrap"), g.Text(count)),
+	)
+}
+
+// contextChipPopover is the context chip's popover id: its parts empty with c
+// nil (filled by a page script), else c's detail and how it is derived
+// (contextChipDetail).
+func contextChipPopover(id string, c *ContextView) g.Node {
+	return Div(
+		ID(id),
+		g.Attr("popover", "auto"),
+		g.Attr("role", "dialog"),
+		g.Attr("aria-label", "Context used"),
+		g.Attr("data-floating-menu", ""),
+		Class(fullTitlePopoverClass),
+		contextChipDetail(c),
+	)
+}
+
+// contextChipDetail is the popover's parts: the exact readout and, under it,
+// how the number is derived (hidden when there is nothing to add).
+func contextChipDetail(c *ContextView) g.Node {
+	var detail, how string
+	if c != nil {
+		detail, how = c.Detail, c.Title
+	}
+	return g.Group{
+		Span(g.Attr("data-ctx-detail", ""), Class("[overflow-wrap:anywhere] text-sm font-semibold tabular-nums"), g.Text(detail)),
+		Span(g.Attr("data-ctx-how", ""), g.If(c != nil && how == "", g.Attr("hidden", "")), Class("text-xs text-muted [&[hidden]]:hidden"), g.Text(how)),
 	}
 }
 

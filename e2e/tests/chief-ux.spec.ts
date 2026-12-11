@@ -160,7 +160,7 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   if (named) return { text: `Ask [[session:agent:${named[1]}]] about the retry logging.` };
   if (first.includes('SIDE-USAGE')) {
     // 330,000 + 30,000 + 2,345 = 362,345 in context (output is not counted):
-    // the count the bar's context meter shows (this fake model's window is
+    // the count the header's context chip shows (this fake model's window is
     // not known, so no share).
     return {
       text: 'GOT: ' + first.slice(-200),
@@ -853,24 +853,27 @@ for (const vp of [
       await noSheet(page);
 
       // 3. Once it has a line, + makes a NEW chat. The turn reports its tokens:
-      // the bar's context meter shows them when it ends, no reload.
+      // the header's context chip shows them when it ends, no reload.
       await expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
-      // No context slot in the header, nor a memory line in its ⋯ menu.
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, header #chief-context, [data-chief-memory]')).toHaveCount(0);
-      const meter = trigger(page, 'page').locator('[data-chief-context-meter]');
-      await expect(meter, 'no meter before a turn reported its tokens').toHaveCount(0);
+      // The chip's slot is the header's; none on the sessions bar, and no
+      // memory line in the ⋯ menu.
+      await expect(page.locator('header #chief-context')).toHaveCount(1);
+      await expect(trigger(page, 'page').locator('[data-chief-context-slot]'), 'no readout on the sessions bar').toHaveCount(0);
+      await expect(page.locator('[data-chief-memory]')).toHaveCount(0);
+      const chip = page.locator('header #chief-context-chip');
+      await expect(chip, 'no chip before a turn reported its tokens').toHaveCount(0);
       // A turn in the side chat that reports 362,345 tokens of context: the
-      // meter on the bar shows it when the turn ends, no reload. This chief's
+      // header's chip shows it when the turn ends, no reload. This chief's
       // model has no window muster knows (a fake gateway model), so it is the
       // absolute count, never a guessed share.
       await sendOnPage(page, `side question SIDE-USAGE (${vp.name})`);
       await expect(pageLog(page)).toContainText(`GOT: side question SIDE-USAGE (${vp.name})`, { timeout: 20_000 });
-      await expect(meter).toHaveCount(1, { timeout: 10_000 });
-      await expect(meter).toBeVisible();
-      await expect(meter).toHaveAttribute('data-chief-context-meter', '362345');
-      await expect(meter).toHaveAttribute('data-chief-context-level', 'unknown');
-      await expect(meter).toHaveText('Context used: 362k');
-      await expect(page.locator('header [data-chief-context-row], header #chief-context-chip, [data-chief-memory]')).toHaveCount(0);
+      await expect(chip).toHaveCount(1, { timeout: 10_000 });
+      await expect(chip).toBeVisible();
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('362k');
+      await expect(chip).not.toHaveAttribute('data-level', /./);
+      await expect(page.locator('#chief-context-detail [data-ctx-detail]')).toContainText('362,345 tokens');
+      await expect(page.locator('[data-chief-memory]')).toHaveCount(0);
       await openSessions(chats(page), vp.use.hasTouch);
       await tap(plus);
       await page.waitForURL((u) => sessionOf(u.toString()) !== s1);

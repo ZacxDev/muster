@@ -107,6 +107,11 @@ type Usage struct {
 	// turn reported for its session (cmd/ccd statusline.go): what
 	// ContextTokens is a share of. nil: not known, and omitted on the wire.
 	ContextWindow *int64 `json:"context_window,omitempty"`
+	// Model is the model id the CLI that ran the turn reported for its session
+	// (cmd/ccd statusline.go: the status line's model.id) — the model a session
+	// on the CLI's default actually runs on. nil: not known, and omitted on the
+	// wire.
+	Model *string `json:"model,omitempty"`
 }
 
 // NativeToolItem is one tool call the agent ran itself during the turn,

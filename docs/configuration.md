@@ -805,7 +805,8 @@ except the last two, which the Compose smoke test sets and which say so.
 | `MUSTER_E2E_THREADS` | off | no | (`e2e/mkchat`) `1` reads several threads (title, age, messages) from stdin instead of one message list. |
 | `MUSTER_E2E_APPEND` | off | no | (`e2e/mkchat`) `1` appends stdin's messages to the latest session of the EXISTING agent instead of creating one (a message stored while a page is open). |
 | `MUSTER_E2E_SESSION_MODEL` | none | no | (`e2e/mkchat`) `<session id>`: prints that chat session's stored model (empty for the agent's own) instead of writing anything; the session must be the EXISTING agent's. The chief's sessions list draws no model, so a spec reads it here. |
-| `MUSTER_E2E_USAGE` | none | no | (`e2e/mkchat`) `<session id>:<context tokens>:<model>`: records one chief turn's usage row for that session of the EXISTING agent instead of writing a chat — what the chat bar's context meter reads, with no runtime answering a turn. |
+| `MUSTER_E2E_USAGE` | none | no | (`e2e/mkchat`) `<session id>:<context tokens>:<model>`: records one chief turn's usage row for that session of the EXISTING agent instead of writing a chat — what the chief chat's context chip reads, with no runtime answering a turn. |
+| `MUSTER_E2E_USAGE_CLEAR` | none | no | (`e2e/mkchat`) `<session id>`: deletes every chief turn usage row of that session of the EXISTING agent instead of writing a chat — the chat as before any turn reported, for a spec that runs its case more than once. |
 | `MUSTER_E2E_KIND` | the default kind | no | (`e2e/mkchat`) The agent's kind, e.g. `claude-code`. |
 | `MUSTER_E2E_REPO` | none | no | (`e2e/mkchat`) The agent's repository, `owner/name`. |
 | `MUSTER_E2E_CC_ACCOUNT` | none | no | (`e2e/mkchat`) The Claude account a `claude-code` agent names. Only a name: nothing is provisioned. |

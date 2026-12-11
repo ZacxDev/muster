@@ -1045,6 +1045,10 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		}
 	}()
 
+	// A frame the host sent and this loop cannot use is counted and logged
+	// once per reason (framedrop.go) — never skipped silently.
+	drops := NewFrameDrops(fmt.Sprintf("host %s (owner %d)", hc.key.host, hc.key.owner), h.logger.Printf,
+		func(r FrameDrop) { metrics.MirrorFramesDropped.WithLabelValues(string(r)).Inc() })
 	reads := 0
 	for {
 		if reads == 1 {
@@ -1063,12 +1067,14 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		case websocket.MessageBinary:
 			id, p, err := DecodeData(data)
 			if err != nil {
+				drops.Drop(DropShortData, len(data), "")
 				continue
 			}
 			hc.deliver(id, p)
 		case websocket.MessageText:
 			var m Msg
 			if json.Unmarshal(data, &m) != nil {
+				drops.Drop(DropNotJSON, len(data), "")
 				continue
 			}
 			switch m.Type {
@@ -1274,6 +1280,8 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 					why = fmt.Errorf("%w: %s", ErrHostEnded, m.Error)
 				}
 				hc.finish(m.ID, why)
+			default:
+				drops.Drop(DropUnknownType, len(data), m.Type)
 			}
 		}
 	}

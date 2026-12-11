@@ -1783,8 +1783,9 @@ The chief has one **primary chat** and any number of **side chats**.
 
 The chats are a dropdown on the bar over the transcript, on the chief page and
 in the chief panel. The bar names the chat you are on — **★ Primary**, or the
-side chat's title (**New chat** until its first line gives it one) — then how
-much of its context the chat uses (**the context meter**, below),
+side chat's title (**New chat** until its first line gives it one) — in the
+chief panel then how much of its context the chat uses (**the context chip**,
+below; on the chief page it is in the header) —
 counts the other chats that have a reply you have not read, and ends in a
 chevron. Tap it to open the list of chats; it opens over the transcript,
 which stays where it was. The list icon (on the chief page, the header's **⋯ →
@@ -1888,13 +1889,26 @@ and tapping it takes you back to the end and follows again. Agent chats behave
 the same way. A link to a moment (`?at=`, an officer's **Show session**) still
 opens at that moment.
 
-**The context meter.** The bar over the transcript shows how much of the model's context window the
-chat uses, as a percentage beside its title — **38%** — on the chief page and
-in the chief panel. It is in the normal text colour below 70%, amber from 70%
-and red from 90%. Tap it to see the numbers (**76k of 200k**; hovering shows
-the same); the tap does not open the list of chats. It shows nothing until a
-turn of that chat has reported its usage, and updates when a turn of the
-chief starts or ends or a reply is stored.
+**The context chip and the ⓘ.** The chief page's header has the two controls a
+mirrored session's header has. The **context chip** shows the model the chat's
+latest turn ran on and how much of its context window the chat uses —
+**sonnet · 38%** — tinted amber from 70% and red from 90%. Tap it for the exact
+numbers: the model's whole id, the tokens and the window (**sonnet — 76,400 of
+200,000 tokens (38%)**; hovering shows the same). It shows nothing until a turn
+of that chat has reported its usage, and updates when a turn of the chief
+starts or ends or a reply is stored. The **ⓘ** beside it says which model the
+chat is set to (or its runtime's default), the model its latest turn ran on, its
+runtime, which chat it is, and the agent's and session's ids. In the chief
+panel, which has no such header, the chip is on the bar's trigger instead, and
+a tap on it does not open the list of chats.
+
+The model is the one the turn actually ran on, where the runtime says so: the
+Claude Code CLI's status line names its model (`model.id`), and `ccd` reports it
+with the turn's usage, so a chief on Claude Code's **default** model is named
+too (**opus-5-5 · 38%**). A turn whose runtime reported no model shows the
+model its session was started on. On a phone the chip shows a short label (no
+`claude-` prefix, date or vendor prefix); its popover and the ⓘ keep the whole
+id.
 
 The window is the one the turn actually ran on, where the runtime says so: a
 Claude Code session's agent image runs `ccd hook StatusLine` as the CLI's
@@ -1913,10 +1927,10 @@ opencode](#openrouter-sessions-on-opencode) is measured against **128k**, the
 point opencode compacts the conversation at (the window `ccd` declares for it),
 whatever its model's own window. For any other model — including a claude-code
 chief on its CLI's default model with no reported window — it does not guess:
-the meter shows the count alone (**76k**), with no percentage.
+the chip shows the count alone (**76k**), with no percentage.
 
-Tap the meter and its detail stays open while you are on the page, also when a
-turn ends and the meter is drawn again.
+Tap the chip and its detail stays open while you are on the page, also when a
+turn ends and the chip is drawn again.
 
 It reads the chat's latest turn's usage row (`chief_turn_usage`; migration
 0115 adds the chat, the model and `context_tokens` to it, 0225 the reported
@@ -1925,9 +1939,8 @@ turn's LAST model request was sent — its input + cache read + cache write —
 not the turn's total, which with tool calls counts the conversation once per
 request. `ccd` reports the last call's fill beside the turn's totals
 (`context_tokens` in its usage); a Responses-API gateway reports one response
-per request, whose own tokens are that request's. The header and its ⋯ menu
-carry no token count (the ⋯ menu's old "Memory used" line, shown only past
-350k, is gone).
+per request, whose own tokens are that request's. The ⋯ menu carries no token
+count (its old "Memory used" line, shown only past 350k, is gone).
 
 **Sessions the chief names are cards.** When the chief names one of your
 sessions it writes a marker, `[[session:<id>]]`, with the session's id as its
@@ -2060,7 +2073,7 @@ count starts the moment the server reads your message.
 The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/{sid}/archive` and `…/unarchive`, `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
-/ui/agents/{name}/chat-context?session=N` for the context meter. Each answers
+/ui/agents/{name}/chat-context?session=N` for the context chip. Each answers
 only for your own chief.
 
 ## Your officers

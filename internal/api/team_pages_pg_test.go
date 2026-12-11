@@ -43,7 +43,7 @@ type teamPageFixture struct {
 	teamAgent                              agents.Agent
 }
 
-func newTeamPageFixture(t *testing.T) *teamPageFixture {
+func newTeamPageFixture(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *teamPageFixture {
 	t.Helper()
 	f := &teamPageFixture{pageFixture: &pageFixture{pushes: &pagePushes{}}}
 	f.connFixture = newConnFixtureWith(t, func(ext *Extensions, pool *pgxpool.Pool) {
@@ -60,6 +60,9 @@ func newTeamPageFixture(t *testing.T) *teamPageFixture {
 		ext.Attention = attention.NewPG(pool)
 		ext.PublicURL = pagesPublicURL
 		ext.Push = f.pushes
+		for _, m := range more {
+			m(ext, pool)
+		}
 	})
 	f.creator, f.viewer, f.both, f.onlyB, f.outsider = f.member(t, "creator"), f.member(t, "viewer"), f.member(t, "both"), f.member(t, "onlyb"), f.member(t, "outsider")
 	sys := authz.System(context.Background())

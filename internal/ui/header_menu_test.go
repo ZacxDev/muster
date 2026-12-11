@@ -37,9 +37,13 @@ func rowControl(n *html.Node) string {
 			return "nav"
 		case id == "preview-slot":
 			return "open"
-		case id == "mv-context":
-			// The mirrored view's context readout, in the title's status line.
+		case id == "mv-context" || id == "chief-context-chip":
+			// The context readout: the mirrored view's, in the title's status
+			// line; a chief chat's (once its answer has filled its slot).
 			return "context"
+		case id == MirrorPlaceSheetID+"-open" || id == chiefChatInfoID+"-open":
+			// The ⓘ: a mirrored session's place, a chief chat's model and ids.
+			return "info"
 		case id == AgentMenuID+"-open" || id == MirrorMenuID+"-open":
 			return "menu"
 		}
@@ -112,7 +116,11 @@ func foldedCase(t *testing.T, chief bool) headerCase {
 	v.FocusHistory = FocusHistoryPath("agent:7", "")
 	want := []string{HeaderEntrySearch, HeaderEntryNewChat, HeaderEntryHistory, HeaderEntryWorkedOn, HeaderEntryTerminal}
 	name := "a dispatched agent"
+	row := []string{"nav", "title", "asks", "open", "menu"}
 	if chief {
+		// A chief's chat: its ⓘ after the title (chief_header_info.go); its
+		// context chip is loaded into its slot after the page, so not here.
+		row = []string{"nav", "title", "info", "asks", "open", "menu"}
 		bar := ChiefChatBar{SessionID: 3, Primary: true, AgentID: 7, AgentName: "chief-cc"}
 		v.ChiefChat, v.Surface = &bar, ChatSurfacePage
 		v.Sessions = []SessionView{{ID: 3, Active: true}, {ID: 4, Unread: true}}
@@ -122,7 +130,7 @@ func foldedCase(t *testing.T, chief bool) headerCase {
 	doc := ccParse(t, renderString(t, AgentDetailPage(v, Features{})))
 	header := ccFirst(t, doc, "data-folded-header", "")
 	return headerCase{name: name, doc: doc, row: header.FirstChild, menu: ccFirst(t, doc, "id", AgentMenuID),
-		row_: []string{"nav", "title", "asks", "open", "menu"}, entries: want, status: "agent-status"}
+		row_: row, entries: want, status: "agent-status"}
 }
 
 func mirrorCase(t *testing.T) headerCase {

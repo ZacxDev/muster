@@ -1,6 +1,8 @@
 package api
 
 import (
+	"html"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,7 +15,7 @@ import (
 // whatever its model's own (catalogue) window — and any other session against
 // a Claude model's window from muster's table (200k, 1M with "[1m]"); 0, never
 // a guess, for any other model. The literal 128,000 here is the pin: the
-// shared constant moving moves the meter, and this says so.
+// shared constant moving moves the chip, and this says so.
 func TestTheContextMetersWindowIsKnownOrZero(t *testing.T) {
 	oc := agents.ChatSession{Runtime: agents.SessionRuntimeOpencode, Model: "openrouter/vendor-a/alpha-7b"}
 	cc := agents.ChatSession{Runtime: agents.SessionRuntimeClaudeCode}
@@ -39,29 +41,47 @@ func TestTheContextMetersWindowIsKnownOrZero(t *testing.T) {
 	}
 }
 
-// TestAnOpencodeSessionsMeterReadsAgainst128k: an opencode chat at 64,000
-// tokens reads 50% in the neutral colour, and at 120,000 it reads 93% in the
-// error colour — against the 128k compaction point, not the model's own
-// window. RED at the round-0 head, which measured an opencode session against
-// the catalogue's window (or none: no share at all).
-func TestAnOpencodeSessionsMeterReadsAgainst128k(t *testing.T) {
+// chipReading is what the context chip in body (ui.RenderChiefContextChip)
+// reads: its count part (the share of a known window, else the count), its
+// level ("" below the warning share) and its tooltip — "" each when body draws
+// no chip.
+func chipReading(body string) (count, level, title string) {
+	btn := regexp.MustCompile(`<button id="chief(?:-panel)?-context-chip"[^>]*>`).FindString(body)
+	if btn == "" {
+		return "", "", ""
+	}
+	if m := regexp.MustCompile(` data-level="([^"]*)"`).FindStringSubmatch(btn); m != nil {
+		level = m[1]
+	}
+	if m := regexp.MustCompile(` title="([^"]*)"`).FindStringSubmatch(btn); m != nil {
+		title = html.UnescapeString(m[1])
+	}
+	if m := regexp.MustCompile(`<span data-ctx-count=""[^>]*>([^<]*)</span>`).FindStringSubmatch(body); m != nil {
+		count = html.UnescapeString(m[1])
+	}
+	return count, level, title
+}
+
+// TestAnOpencodeSessionsChipReadsAgainst128k: an opencode chat at 64,000
+// tokens reads 50% untinted, and at 120,000 it reads 94% in the error tint —
+// against the 128k compaction point, not the model's own window. RED at the
+// round-0 head, which measured an opencode session against the catalogue's
+// window (or none: no share at all).
+func TestAnOpencodeSessionsChipReadsAgainst128k(t *testing.T) {
 	oc := agents.ChatSession{Runtime: agents.SessionRuntimeOpencode, Model: "openrouter/vendor-a/alpha-7b"}
 	for _, c := range []struct {
-		tokens     int64
-		pct, level string
-		title      string
+		tokens            int64
+		pct, level, title string
 	}{
-		{64_000, "50%", "ok", "Context used: 64k of 128k"},
-		{120_000, "93%", "high", "Context used: 120k of 128k"},
+		{64_000, "50%", "", "openrouter/vendor-a/alpha-7b — 64,000 of 128,000 tokens (50%)"},
+		{120_000, "94%", ui.ContextLevelDanger, "openrouter/vendor-a/alpha-7b — 120,000 of 128,000 tokens (94%)"},
 	} {
 		var b strings.Builder
-		if err := ui.RenderChiefContextMeter(&b, c.tokens, contextWindow(oc, oc.Model, 0)); err != nil {
+		if err := ui.RenderChiefContextChip(&b, ui.ChatSurfacePage, c.tokens, contextWindow(oc, oc.Model, 0), oc.Model); err != nil {
 			t.Fatal(err)
 		}
-		html := b.String()
-		if !strings.Contains(html, "<span>"+c.pct+"</span>") || !strings.Contains(html, ui.ChiefContextLevelAttr+`="`+c.level+`"`) ||
-			!strings.Contains(html, `title="`+c.title+`"`) {
-			t.Errorf("%d tokens on opencode: want %s (%s, %q) in %s", c.tokens, c.pct, c.level, c.title, html)
+		if count, level, title := chipReading(b.String()); count != c.pct || level != c.level || title != c.title {
+			t.Errorf("%d tokens on opencode: got %q %q %q, want %s (%q, %q) in %s", c.tokens, count, level, title, c.pct, c.level, c.title, b.String())
 		}
 	}
 }
