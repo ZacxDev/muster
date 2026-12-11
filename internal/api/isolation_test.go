@@ -399,6 +399,7 @@ var isolationClasses = map[string]routeClass{
 	"GET /ui/agents/{id}/status":               classParam,
 	"GET /ui/agents/{name}/chat-log":           classParam,
 	"GET /ui/dispatch-card":                    classParam,
+	"GET /ui/ask-cards":                        classParam, // by id, as the viewer (Attention.Get under RLS, then askHasPage)
 	"GET /ui/agents/{name}/task":               classParam,
 	"GET /ui/agents/{name}/open-button":        classParam, // by name, as the viewer (GetByName, then the pages store)
 	"GET /ui/agents/{name}/session-pages":      classParam,

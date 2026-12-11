@@ -324,11 +324,11 @@ func (s *Server) resolveTurnSession(ctx context.Context, a agents.Agent, session
 	return room, nil
 }
 
-// addressOnAcceptKey carries a member's deferred askerAddressed to chatTurn.
+// addressOnAcceptKey carries a member's deferred askerAddressedCard to chatTurn.
 type addressOnAcceptKey struct{}
 
 // addressAsker is "the person wrote to agent a: its open asks are answered"
-// (askerAddressed) for the two chat doors, returning the ctx the turn runs on.
+// (askerAddressedCard) for the two chat doors, returning the ctx the turn runs on.
 //
 // For the owner it answers them NOW, exactly as before. For a MEMBER on a team
 // agent it answers nothing here: the member's role is read again, fresh, when
@@ -336,15 +336,19 @@ type addressOnAcceptKey struct{}
 // viewer — while the message waited has it dropped. So the asks are answered
 // only once that check has passed AND the runtime has taken the text
 // (addressAskerOnAccept): a dropped message closes no asks. Once per message.
-func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string) context.Context {
+//
+// card is the ask_owner card the text answers when the card itself sent it
+// (its stored ask id), 0 for a message the person typed: the chief's asks
+// close for that alone (askerAddressedCard, "Chief: never close").
+func (s *Server) addressAsker(ctx context.Context, a agents.Agent, text string, card int64) context.Context {
 	if !memberOnTeamAgent(ctx, a) {
-		s.askerAddressed(ctx, attention.Asker{AgentID: a.ID}, text)
+		s.askerAddressedCard(ctx, attention.Asker{AgentID: a.ID}, text, card)
 		return ctx
 	}
 	door := ctx
 	var once sync.Once
 	return context.WithValue(ctx, addressOnAcceptKey{}, func() {
-		once.Do(func() { s.askerAddressed(door, attention.Asker{AgentID: a.ID}, text) })
+		once.Do(func() { s.askerAddressedCard(door, attention.Asker{AgentID: a.ID}, text, card) })
 	})
 }
 

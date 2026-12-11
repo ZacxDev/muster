@@ -83,7 +83,7 @@
 #
 # THIS FILE'S OWN COUNTS (re-derived, not copied from the plan)
 #
-# counts: muster=70 router=63 shared=14 total=147
+# counts: muster=71 router=63 shared=14 total=148
 #
 #   muster + router + shared = 70 + 63 + 14 = 147
 #   muster's projected post-carve registration count = 70 + 14 = 84
@@ -234,6 +234,7 @@ muster	agents.go:registerAgentRoutes	GET /ui/agents/{id}/rename
 muster	agents.go:registerAgentRoutes	GET /ui/agents/{id}/status
 muster	agents.go:registerAgentRoutes	GET /ui/agents/{name}/chat-log
 muster	agents.go:registerAgentRoutes	GET /ui/agents/{name}/task
+muster	agents.go:registerAgentRoutes	GET /ui/ask-cards
 router	attention.go:registerAttentionRoutes	GET /ui/attention
 router	server.go:registerRoutes	GET /ui/auto-approve-banner
 muster	server.go:registerRoutes	GET /ui/chief/panel

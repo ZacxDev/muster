@@ -592,19 +592,29 @@ func askOptionsShort(options []string) bool {
 	return true
 }
 
-// askDismissButton is an ask card's Dismiss: a small icon button joined by
-// form= to the card's separate /cancel form (so a dismissal never carries the
-// typed answer), named for a screen reader. attrs are the place's own markers
-// (the ask page's data-ask-dismiss). 🔴 THE ONE DISMISS OF AN ASK: the feed's
-// card, a list drawn with a return and the ask page all end the answer row
-// with it (UI audit B23: the ask page drew a text link instead).
+// askDismissButton is an ask card's Dismiss: a small button that SAYS
+// "Dismiss", joined by form= to the card's separate /cancel form (so a
+// dismissal never carries the typed answer), its full name (name: "Dismiss
+// without answering") for a screen reader and as its title. attrs are the
+// place's own markers (the ask page's data-ask-dismiss). 🔴 THE ONE DISMISS OF
+// AN ASK: the feed's card, a list drawn with a return and the ask page all end
+// the answer row with it (UI audit B23: the ask page drew a text link instead).
+//
+// 🔴 IN WORDS, NEVER THE CLOSE GLYPH (hardening): it was the app's close
+// mark, ✕, alone — the mark every sheet and dialog closes with — at the end of
+// the ask page's answer row, where a tap meant to LEAVE the ask would withdraw
+// it, at once and for good. Opening, viewing and leaving an ask settle nothing
+// (TestOpeningAnAskLeavesItOpen); a Dismiss says what it does.
 func askDismissButton(form, name string, attrs ...string) string {
 	extra := ""
 	for _, a := range attrs {
 		extra += " " + a
 	}
-	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksIconButtonClass + `" data-attention-dismiss` + extra + `>` + ui.AsksDismissIcon + `</button>`
+	return `<button type="submit" form="` + form + `" aria-label="` + name + `" title="` + name + `" class="` + ui.AsksSecondaryButtonClass + `" data-attention-dismiss` + extra + `>` + askDismissWord + `</button>`
 }
+
+// askDismissWord is what an ask's Dismiss says on screen.
+const askDismissWord = "Dismiss"
 
 // askFormPlace is where an ask's answer form is drawn, and what that place
 // adds to it: back (a session page's return field), attrs (the form's own

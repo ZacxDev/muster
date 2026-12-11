@@ -1763,6 +1763,8 @@ func queueToolDefs() []agents.ToolDef {
 			})},
 		{Type: "function", Name: officers.ToolClaim,
 			Description: "Claim one item so no other instance works it. With NO item_id, HQ picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. " +
+				"The answer's memory is what HQ recorded of your earlier work: history, open_threads (your escalations still open) and, when you have any, " +
+				"open_actions (the structured actions of those escalations still to confirm, least recently checked first: re-check them as your charter says). " +
 				"Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out.",
 			Parameters: objSchema(map[string]any{"item_id": strProp("Optional: the item's id, as officer_items or officer_brief returned it. Omit it to take the next item."), "lease_seconds": lease})},
 		{Type: "function", Name: officers.ToolHeartbeat,
@@ -1921,6 +1923,24 @@ func completeToolDef(o officers.Officer) agents.ToolDef {
 				"required": []string{"value", "label"}},
 			"description": "Optional, outcome escalated only: at most 4 {value, label}, the options your escalation offers, each a button " +
 				"(HQ adds Other… itself). Values distinct. muster checks HQ's limits before sending and passes them to HQ as you send them."}
+		// `actions` and `action_reports` are open for the same reason as
+		// `tickets`: HQ owns the kinds and target formats (civ-hq §5d "HQ
+		// resolves an escalation whose actions are reported done"). The
+		// charter of the officer type that takes them says when to send
+		// them, so the tool's description adds no sentence of its own (it
+		// reaches every HQ officer); the counts are HQ's bounds.
+		props["actions"] = map[string]any{"type": "array", "maxItems": 5, "items": map[string]any{"type": "object", "additionalProperties": true},
+			"description": "Optional, outcome escalated, a release.evaluate or release.post_report item: what a human must still do, at most 5 " +
+				"[{kind: migration_applied|index_valid|flipt_key_exists|manual, target, condition?}] (your charter gives each kind's target and condition). " +
+				"HQ validates it (an unknown kind or a badly formed target is a 400) and a refused complete leaves the item held."}
+		props["actions_cover_all"] = map[string]any{"type": "boolean",
+			"description": "Optional, only with actions: true says your actions list names EVERY action a human must take. " +
+				"Without it HQ never resolves the escalation on later reports; sent without actions, HQ refuses it with 400."}
+		props["action_reports"] = map[string]any{"type": "array", "maxItems": 20, "items": map[string]any{"type": "object", "additionalProperties": true},
+			"description": "Optional, any outcome but needs_judgement, a release.evaluate or release.post_report item: what you found when you re-checked " +
+				"the actions your claim's memory.open_actions lists, at most 20 [{item_id, index, status, evidence}]: status \"done\" or \"still_open\", " +
+				"evidence 1 to 300 characters, the check you ran and what it returned. " +
+				"Report done only when your check showed it. HQ validates it and may refuse with 400."}
 	}
 	if officers.CompleteTakesInvestigation(o) {
 		desc += " Escalating an item of an officer type that investigates needs `investigation`: HQ refuses the escalation without it, and its refusal names what to fix."
@@ -2215,6 +2235,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// officer_complete's choices, checked by officers.CheckChoices and
 		// forwarded unchanged (officers.Completion.ChoicesJSON).
 		Choices json.RawMessage `json:"choices"`
+		// officer_complete's structured actions and action reports, kept as
+		// sent and forwarded unchanged (officers.Completion.ActionsJSON and
+		// ActionReportsJSON): HQ owns their kinds and formats.
+		Actions         json.RawMessage `json:"actions"`
+		ActionsCoverAll json.RawMessage `json:"actions_cover_all"`
+		ActionReports   json.RawMessage `json:"action_reports"`
 		// officer_complete's hand-off, checked by completeHandoff.
 		Handoff json.RawMessage `json:"handoff"`
 		// officer_complete's escalation ask on a builtin officer: its why and
@@ -2386,9 +2412,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// 🔴 REFUSED, NEVER DROPPED, on a builtin officer: it is not offered
 		// them, and its backend would complete the item without them.
 		if !completeTakesHQFields(o) {
-			for f, raw := range map[string]json.RawMessage{"authors": in.Authors, "attributed_prs": in.AttributedPRs, "attribution": in.Attribution, "tickets": in.Tickets, "ask": in.Ask, "choices": in.Choices} {
+			for f, raw := range map[string]json.RawMessage{"authors": in.Authors, "attributed_prs": in.AttributedPRs, "attribution": in.Attribution, "tickets": in.Tickets, "ask": in.Ask, "choices": in.Choices,
+				"actions": in.Actions, "actions_cover_all": in.ActionsCoverAll, "action_reports": in.ActionReports} {
 				if len(bytes.TrimSpace(raw)) > 0 {
-					return toolErr("%s is not served by officer %s's builtin backend (it has no author mail, attribution, tickets, asks or decision buttons): complete without it", f, o.ID), true
+					return toolErr("%s is not served by officer %s's builtin backend (it has no author mail, attribution, tickets, asks, decision buttons or structured actions): complete without it", f, o.ID), true
 				}
 			}
 		}
@@ -2429,7 +2456,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// HQ's bound, never the instance's own text.
 		summary := s.officerRT.shadowSummary(o.ID, in.ItemID, in.Summary, officers.MaxSummaryChars)
 		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff, Escalation: escalation,
-			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices}
+			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices,
+			ActionsJSON: in.Actions, ActionsCoverAllJSON: in.ActionsCoverAll, ActionReportsJSON: in.ActionReports}
 		var refused *officers.HQError
 		body, refused, err = officers.CompleteDroppingCost(ctx, c, in.ItemID, instance, done)
 		if refused != nil {

@@ -388,7 +388,7 @@ type attentionItem struct {
 	// nudge's is found through its decision (nudgeSessionPath).
 	systemAsk bool
 	// ask is the ask this item was made from (askItem), nil for any other
-	// item: its notification asks askAnswersInline of it (push_kinds.go).
+	// item: its notification asks askAnswersByTap of it (push_kinds.go).
 	ask *attention.Ask
 	// officerAsk: an ask muster raised for a builtin officer
 	// (officerSystemAsk): its push opens officerDecisionCard's card.
@@ -3054,30 +3054,55 @@ func nonNilItems(items []attentionItem) []attentionItem {
 
 // --- answered in the session -------------------------------------------------
 
-// askerAddressed is the operator writing to an asker DIRECTLY — a message
+// askerAddressedCard is the operator writing to an asker DIRECTLY — a message
 // pasted into a mirrored session's window (mirrorDeliver), queued for it
 // (sendQueueAdd), or sent to a dispatched agent's chat (handleAgentSend,
-// handleAgentWS) — never a line typed to the chief from a session's view
-// (handleViewChief: the chief's asks are settled only from its own chat;
-// operator decision, PR #537 round 1): every ask that asker raised before the message that is still
-// open leaves the queue as
-// answered_in_session, the message (capped) its answer — its notification
-// cleared, its waiters woken (askSettled), so the asker's attention_wait
-// returns {status: "answered_in_session", answer}.
+// handleAgentWS): every ask that asker raised before the message that is still
+// open leaves the queue as answered_in_session, the message (capped) its
+// answer — its notification cleared, its waiters woken (askSettled), so the
+// asker's attention_wait returns {status: "answered_in_session", answer}.
+//
+// 🔴 NEVER THE CHIEF'S (operator decision "Chief: never close", replacing PR
+// #537 round 1's "the chief's asks are settled only from its own chat"). The
+// owner talks to the chief all day, about everything, so a line typed to it is
+// not an answer to whatever it asked: one such line closed every open chief
+// ask at once — task-release gates among them — and they vanished from the
+// queue unanswered. A chief's ask closes only when it is answered on its card
+// or in the queue, dismissed, or expires. The one exception is the chief's own
+// ask_owner card, whose option or Other answer is SENT as the owner's next
+// chat message by the card itself: that message names the card (card, its
+// ask id) and settles that card alone. Keyed on the asker
+// being the chief (agentIsChief), never on the message's text; a chief that
+// cannot be read is treated as the chief (nothing is closed).
 //
 // 🔴 ONLY THE OPERATOR'S OWN MESSAGES CALL THIS. A routed message (session
 // routing's send-queue rows), the chief's hand-back turn, a machine-token
 // message and anything an agent sends are not the operator answering, and
-// none of those paths call it. ctx is the operator's principal (row-level
-// security keeps it to their own asks).
-func (s *Server) askerAddressed(ctx context.Context, asker attention.Asker, message string) {
-	s.askerAddressedBy(ctx, asker, message, 0)
+// none of those paths call it. A line typed to the chief from a session's
+// view (handleViewChief) never did. ctx is the operator's principal
+// (row-level security keeps it to their own asks).
+//
+// card is the ask_owner card the message answers when the card itself sent it
+// (its ask id), 0 for a message the owner typed.
+func (s *Server) askerAddressedCard(ctx context.Context, asker attention.Asker, message string, card int64) {
+	s.askerAddressedBy(ctx, asker, message, 0, card)
 }
 
-// askerAddressedBy is askerAddressed, recording the send-queue row (queueID,
-// 0 = none) the message is, so that row can say it answered a question.
-func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, message string, queueID int64) {
+// askerAddressedBy is askerAddressedCard, recording the send-queue row (queueID,
+// 0 = none) the message is, so that row can say it answered a question; card
+// is the ask_owner card the message answers (askerAddressedCard), 0 for none.
+func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, message string, queueID, card int64) {
 	if s.ext.Attention == nil || asker.Valid() != nil {
+		return
+	}
+	bg := context.WithoutCancel(ctx)
+	// A chief's asks (chiefAsker; failing closed on an unreadable list).
+	if asker.AgentID > 0 && s.askerIsChief(bg, asker.AgentID) {
+		// Chief: never close (above) — but for the ask_owner card the message
+		// names, whichever of the chief's open cards it is.
+		if card > 0 {
+			s.chiefCardAnswered(bg, asker, card, message)
+		}
 		return
 	}
 	// 🔴 A TYPED LINE NEVER SETTLES A TEAM'S DISPATCH CARD (PR #682 round 1):
@@ -3085,9 +3110,8 @@ func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, me
 	// (teamCardRefusal), and a line typed into the team's room — by a stale
 	// or any other member — would close it as answered in the chat, leaving
 	// nothing to approve. It stays open (teamDispatchCardKept).
-	bg := context.WithoutCancel(ctx)
-	asks, err := s.ext.Attention.AnswerInSession(bg, asker, message, queueID,
-		func(a attention.Ask) bool { return s.teamDispatchCardKept(bg, a) })
+	keep := func(a attention.Ask) bool { return s.teamDispatchCardKept(bg, a) }
+	asks, err := s.ext.Attention.AnswerInSession(bg, asker, message, queueID, keep)
 	if err != nil {
 		s.logger.Printf("attention: answered in session by a message to %s: %v", askerName(asker), err)
 		return
@@ -3098,7 +3122,27 @@ func (s *Server) askerAddressedBy(ctx context.Context, asker attention.Asker, me
 	}
 }
 
-// mirrorAddressed is askerAddressed for a mirrored window's Claude Code
+// chiefCardAnswered settles the chief's ask_owner card id with message, the
+// answer that card itself sent — never a team's dispatch card (approved only on
+// the card, teamDispatchCardKept), and nothing when it is not an open owner
+// card of this chief's.
+func (s *Server) chiefCardAnswered(ctx context.Context, asker attention.Asker, id int64, message string) {
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerCard || a.Asker.AgentID != asker.AgentID || s.teamDispatchCardKept(ctx, a) {
+		return
+	}
+	a, err = s.ext.Attention.AnswerCardInSession(ctx, asker, id, message)
+	if err != nil {
+		if !errors.Is(err, attention.ErrNotOpen) {
+			s.logger.Printf("attention: the chief's card %d answered in its chat: %v", id, err)
+		}
+		return
+	}
+	s.logger.Printf("attention: ask %d answered in session (its card's answer, to %s)", a.ID, askerName(asker))
+	s.askSettled(a)
+}
+
+// mirrorAddressed is askerAddressedCard for a mirrored window's Claude Code
 // session — ONLY for a message pasted into that session's CLAUDE PANE
 // (mirror.PasteClaude: the rendered view's Send, a queued message). A Terminal
 // send goes to the window's ACTIVE pane, which may be a shell beside Claude
@@ -3108,7 +3152,7 @@ func (s *Server) mirrorAddressed(ctx context.Context, host string, e mirror.Sess
 	if target != mirror.PasteClaude || !e.Claude || e.ClaudeSession == "" {
 		return
 	}
-	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.ClaudeSession}, message, queueID)
+	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.ClaudeSession}, message, queueID, 0)
 }
 
 // askerName names an asker in the log: its ids, never its label.

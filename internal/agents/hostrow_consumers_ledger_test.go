@@ -76,6 +76,8 @@ var hostRowConsumers = map[string]string{
 	"internal/api/agent_outcome.go:outcomeTaskDone":       "reads: agents on a task; a host row has no note",
 	"internal/api/agents.go:agentPageCard":                "reads: the one agent a page shows, by id",
 	"internal/api/chief_agent.go:agentIsChief":            "reads: the chief by name",
+	"internal/api/chief_agent.go:askerIsChief":            "reads: whose asks are a chief's (chiefAsker) — a host chief's row is a chief's too, its asks never closed by a typed line",
+	"internal/api/chief_agent.go:chiefAskerIDs":           "reads: the chiefs whose asks are the chief's own pool (chiefAsker) — a host chief's row included",
 	"internal/api/chief_replace.go:replaceChief":          "reads: the chief by name",
 	"internal/api/chief_restart_tool.go:toolChiefRestart": "reads: the chief by name",
 	"internal/api/chief_toggle.go:accountChiefSection":    "reads: the chief by name",

@@ -361,6 +361,8 @@ var agentsListCallers = map[string]string{
 	"Server.sessionCards":           "own: ownedBy(list, requestOwner(ctx)) — a card only for the viewer's own agent",
 	"Server.actorIsAgent":           "visible: a team agent's name is an agent's",
 	"Server.agentIsChief":           "visible: chiefPredicate is per owner",
+	"Server.askerIsChief":           "visible: chiefAsker is per owner (chiefPredicate); a team chief's asks are a chief's too",
+	"Server.chiefAskerIDs":          "visible: the chief askers the store's pools name; the cap's own SQL keeps to the owner's asks",
 	"Server.agentIsDeleteProtected": "visible: deleteProtection is per owner",
 	"Server.agentPageCard":          "visible: chiefPredicate is per owner",
 	"Server.outcomeIsChief":         "visible: chiefPredicate is per owner (outcome watchdog, System)",

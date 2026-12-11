@@ -65,7 +65,7 @@ const (
 	// noticeNotYours: a team row someone else queued (sendQueueRowRefusal).
 	noticeNotYours = "not-yours"
 	// noticeCancelledAnswered: cancelled, but the message had already answered
-	// a question in the session (attention.go's askerAddressed) — that answer
+	// a question in the session (attention.go's askerAddressedBy) — that answer
 	// was delivered and stays.
 	noticeCancelledAnswered = "cancelled-answered"
 	noticeNotRetried        = "not-retried"

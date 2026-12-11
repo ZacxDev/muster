@@ -972,6 +972,12 @@ func (w askLoggingAttention) AnswerInSession(ctx context.Context, asker attentio
 	return as, err
 }
 
+func (w askLoggingAttention) AnswerCardInSession(ctx context.Context, asker attention.Asker, id int64, message string) (attention.Ask, error) {
+	a, err := w.Store.AnswerCardInSession(ctx, asker, id, message)
+	w.settled(a, err)
+	return a, err
+}
+
 func (w askLoggingAttention) ExpireDue(ctx context.Context) ([]attention.Ask, error) {
 	as, err := w.Store.ExpireDue(ctx)
 	for _, a := range as {
