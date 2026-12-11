@@ -959,6 +959,11 @@ func (s *PGStore) sweepDrafts(ctx context.Context, tx pgx.Tx) (retryEnded []Draf
 	return retryEnded, nil
 }
 
+// replyInFlight is THE predicate on a plugin_reply_drafts row for a reply
+// approved and on its way (ErrReplyInFlight): lockMessage's, and
+// RouteBlocked's read of it.
+const replyInFlight = `status = 'approved' AND (claimed_at IS NULL OR lease_until > now())`
+
 // lockMessage locks message id's row and answers ErrReplyInFlight when another
 // draft for it (not except) is approved and unsettled: not yet claimed, or
 // claimed within its lease. (A lapsed lease is unconfirmed, whether or not the
@@ -980,8 +985,7 @@ func lockMessage(ctx context.Context, tx pgx.Tx, id, except int64) (Message, err
 	}
 	var inFlight bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_reply_drafts
-		WHERE message_id = $1 AND status = 'approved' AND id <> $2
-		  AND (claimed_at IS NULL OR lease_until > now()))`, id, except).Scan(&inFlight); err != nil {
+		WHERE message_id = $1 AND id <> $2 AND `+replyInFlight+`)`, id, except).Scan(&inFlight); err != nil {
 		return Message{}, err
 	}
 	if inFlight {

@@ -125,7 +125,7 @@ type exactRefusal struct {
 }
 
 // exactSurfaced ends a no_exact_target refusal muster put in front of the owner.
-const exactSurfaced = " muster has put it in front of your owner to decide: do not route it, and do not raise it again."
+const exactSurfaced = " muster has put it in front of your owner to decide: do nothing more with it (do not route it, file it or raise it again)."
 
 // surfaced reports whether r says muster put the item in front of the owner.
 func (r exactRefusal) surfaced() bool { return strings.HasSuffix(r.Error, exactSurfaced) }
@@ -178,7 +178,7 @@ func TestAnAmbiguousTaskRouteIsRefusedAndPutInFrontOfTheOwner(t *testing.T) {
 	f := newExactRouteFixture(t)
 	n := f.taskWith(t, "Bump the widget client", "Bump it.")
 	f.linkTask(t, n, routeSID, notes.RoleWorked)
-	f.linkTask(t, n, otherRouteSID, notes.RoleCreated)
+	f.linkTask(t, n, otherRouteSID, notes.RoleWorked)
 	r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`))
 	if r.Refused != RefusedNoExactTarget || !r.surfaced() || len(r.Candidates) != 2 ||
 		r.Candidates[0] != "mirror:"+routeSID || r.Candidates[1] != "mirror:"+otherRouteSID {

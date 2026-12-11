@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
@@ -156,22 +155,6 @@ func (f *triageFixture) mustGetItsCard(t *testing.T, id int64, m plugins.Message
 	}
 	if h := f.handled(t, m); h != "task_board" {
 		t.Fatalf("handled by %q, want task_board", h)
-	}
-}
-
-// mustBeRoutedToItsWorker: task id's assignment m was not left alone as
-// claimed; routeSID, which muster linked as having WORKED the task (its
-// status write), is its one exact target, so the triage routed it there
-// (route_exact_target.go) rather than raising a card.
-func (f *triageFixture) mustBeRoutedToItsWorker(t *testing.T, id int64, m plugins.Message) {
-	t.Helper()
-	var target string
-	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT target_key FROM session_routes WHERE owner_id = $1 AND task_id = $2`,
-		f.owner, id).Scan(&target); err != nil || target != routeSID {
-		t.Fatalf("the released task's route: %q (%v); want %s", target, err, routeSID)
-	}
-	if h := f.handled(t, m); h != "task_route" {
-		t.Fatalf("handled by %q, want task_route", h)
 	}
 }
 
@@ -325,9 +308,7 @@ func TestASnapshotWithNoClaimantsFieldAndNoProgressGetsItsCard(t *testing.T) {
 
 // TestAnUnclaimReopensTheTask: a session's claim is released by the task set
 // back to open; an upstream claim by a snapshot without it. The next
-// assignment is then no longer left alone: the upstream's gets its card, the
-// session's goes to that session, which muster linked as having worked the
-// task (its one exact target, route_exact_target.go).
+// assignment then gets its card.
 func TestAnUnclaimReopensTheTask(t *testing.T) {
 	t.Run("the session's claim, released by open", func(t *testing.T) {
 		f := newTriageFixture(t, false)
@@ -346,7 +327,7 @@ func TestAnUnclaimReopensTheTask(t *testing.T) {
 			t.Fatalf("after the unclaim the task is still claimed by %q", got)
 		}
 		_, m := f.assignRef(t, key, claimSnap("open", "to do", nil))
-		f.mustBeRoutedToItsWorker(t, id, m)
+		f.mustGetItsCard(t, id, m)
 	})
 	t.Run("the upstream's claim, dropped by a later snapshot", func(t *testing.T) {
 		f := newTriageFixture(t, false)

@@ -60,8 +60,7 @@ func TestCompleteReleasesTheClaim(t *testing.T) {
 // TestAnUpstreamReopenReleasesTheSessionClaim (Y1): a session picked the
 // reference up and the upstream applied it (in progress); the upstream then
 // moves it back to not-started. The session's claim is released and the next
-// assignment is no longer left alone: it goes to that session, which muster
-// linked as having worked the task (route_exact_target.go). (A snapshot that only confirms the status the task
+// assignment gets its card. (A snapshot that only confirms the status the task
 // already had — the upstream refusing the session's in_progress — releases
 // nothing: TestAClaimSurvivesAnUpstreamThatRefusesInProgress.)
 func TestAnUpstreamReopenReleasesTheSessionClaim(t *testing.T) {
@@ -78,7 +77,7 @@ func TestAnUpstreamReopenReleasesTheSessionClaim(t *testing.T) {
 		t.Fatalf("after the upstream reopened the task it is still claimed by %q", got)
 	}
 	_, m := f.assignRef(t, key, claimSnap("open", "to do", nil))
-	f.mustBeRoutedToItsWorker(t, id, m)
+	f.mustGetItsCard(t, id, m)
 }
 
 // TestAClaimWhoseSessionEndedIsReleasedAtTheTriage (Y1): the claiming session's

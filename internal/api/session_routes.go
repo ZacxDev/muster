@@ -464,6 +464,18 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 			" is a task event: route its task instead, with task_id "+strconv.FormatInt(*it.msg.TaskID, 10))
 	}
 	if !it.isRequest() {
+		// 🔴 ALREADY HANDLED FIRST: a message or task with an open route, or a
+		// message whose reply is on its way, is refused for that before any
+		// target is resolved, so nothing is put in front of the owner for it.
+		if b, ok := s.ext.Routes.(routeBlocker); ok {
+			if err := b.RouteBlocked(ctx, it.msg.ID, it.task.ID); err != nil {
+				if refused := routeHandledRefusal(err, it); refused != "" {
+					return refused
+				}
+				s.logger.Printf("routes: agent %d: read whether the %s is already handled: %v", chief.ID, routeItemNoun(it), err)
+				return toolErr("the route could not be made")
+			}
+		}
 		// 🔴 BY AN EXACT IDENTIFIER ONLY (route_exact_target.go): never the
 		// session the chief judged closest by words.
 		var refused string
@@ -602,12 +614,8 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 		// Only the chief's own route takes a no_reply message (one-way); every
 		// other door still refuses it (plugins.PGStore.CreateRouteFrom).
 		return plugins.Route{}, t, routeRefusal(RefusedNoReply, "the message cannot be replied to (its plugin marked it no_reply), so there is nothing to route")
-	case errors.Is(err, plugins.ErrAlreadyRouted) && it.isTask():
-		return plugins.Route{}, t, routeRefusal(RefusedAlreadyRouted, "the task is already routed to a session and not yet answered")
-	case errors.Is(err, plugins.ErrAlreadyRouted):
-		return plugins.Route{}, t, routeRefusal(RefusedAlreadyRouted, "the message is already routed to a session and not yet answered")
-	case errors.Is(err, plugins.ErrReplyInFlight):
-		return plugins.Route{}, t, routeRefusal(RefusedReplyInFlight, "a reply to the message is already approved and on its way")
+	case routeHandledRefusal(err, it) != "":
+		return plugins.Route{}, t, routeHandledRefusal(err, it)
 	default:
 		s.logger.Printf("routes: agent %d: route %s: %v", chiefID, what, err)
 		return plugins.Route{}, t, toolErr("the route could not be made")
@@ -639,6 +647,28 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 		s.supersedePRRoutes(ctx, r, origin)
 	}
 	return r, t, ""
+}
+
+// routeBlocker reads whether a message or task is already handled
+// (plugins.PGStore.RouteBlocked).
+type routeBlocker interface {
+	RouteBlocked(ctx context.Context, messageID, taskID int64) error
+}
+
+// routeHandledRefusal is THE refusal of a route of it already handled — an
+// open route (ErrAlreadyRouted), a reply on its way (ErrReplyInFlight) — or ""
+// for any other err: the one wording the read ahead (RouteBlocked) and the
+// create (routeItem) both answer.
+func routeHandledRefusal(err error, it routedItem) string {
+	switch {
+	case errors.Is(err, plugins.ErrAlreadyRouted) && it.isTask():
+		return routeRefusal(RefusedAlreadyRouted, "the task is already routed to a session and not yet answered")
+	case errors.Is(err, plugins.ErrAlreadyRouted) && !it.isRequest():
+		return routeRefusal(RefusedAlreadyRouted, "the message is already routed to a session and not yet answered")
+	case errors.Is(err, plugins.ErrReplyInFlight):
+		return routeRefusal(RefusedReplyInFlight, "a reply to the message is already approved and on its way")
+	}
+	return ""
 }
 
 // prRouteSuperseded is plugins.PRRouteSuperseded: the error a review round's

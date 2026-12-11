@@ -587,8 +587,9 @@ may already be on this" and ` + "`focus_search`" + ` are context, never a target
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster
 tells your owner which session got it; you need not. When it refuses with
-no_exact_target, no session is named exactly and muster has already put it in front of
-your owner: do not pick a session yourself, and file feedback as below.
+no_exact_target, no session is named exactly: do not pick a session yourself. When the
+refusal says muster has put it in front of your owner, do nothing more with it: do not
+file it or raise it again. When it says muster could not, do what the refusal says.
 
 Some plugin messages are feedback: someone using your owner's work reports a bug,
 asks for a feature or says something confused them. Never leave one without a
@@ -891,8 +892,9 @@ may already be on this" and ` + "`mcp__muster__focus_search`" + ` are context, n
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster
 tells your owner which session got it; you need not. When it refuses with
-no_exact_target, no session is named exactly and muster has already put it in front of
-your owner: do not pick a session yourself, and file feedback as below.
+no_exact_target, no session is named exactly: do not pick a session yourself. When the
+refusal says muster has put it in front of your owner, do nothing more with it: do not
+file it or raise it again. When it says muster could not, do what the refusal says.
 
 Some plugin messages are feedback: someone using your owner's work reports a bug,
 asks for a feature or says something confused them. Never leave one without a

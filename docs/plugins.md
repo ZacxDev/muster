@@ -4038,15 +4038,27 @@ identifier names:
 - a pull request (`<owner>/<repo>#N`, or its URL) or a distinctive branch the
   message or task names, which a host's hook reported that session creating
   or pushing (`session_prs`);
-- for a task, a session muster linked to it as having worked it or created it
-  (`task_sessions`, the `linked_tasks` of `fleet_list`). A session that only
-  read the task is not linked for this.
+- for a task, a session muster linked to it as having worked it, or as having
+  created it while it claims it now (`task_sessions`, the `linked_tasks` of
+  `fleet_list`). A session that only read the task is not linked for this,
+  and neither is one that claimed the task and then released the claim (set it
+  back to open, or its upstream claim was released): it dropped the task. A
+  session that only filed a task, often to hand it off, is not its owner.
+
+Before it resolves anything, a message or task already routed and not yet
+answered, or a message whose reply is already on its way, is refused as
+`already_routed` / `reply_in_flight`, and nothing is put in front of you for it.
 
 The chief may omit `subject`; a `subject` naming any other session is refused
 (`not_exact_target`, naming the session muster resolved). When no identifier
 names a session, or several sessions are named, nothing is routed: the call is
 refused (`no_exact_target`) and muster puts the item in front of you itself, a
-task as its "Task #N needs you" card and a message as an ask. Focus titles,
+task as its "Task #N needs you" card (one open card per task: a second call
+while one is open raises none) and a message as an ask (one OPEN ask per
+message, migration `0231`: a message whose earlier ask expired or was answered
+gets a new one). The refusal says what is true: that it is in front of you,
+that a claimed task raised no card because someone is on it, or that nothing
+could be raised and the chief should tell you. Focus titles,
 repository names and other words are never a target. A task tagged
 `arc:<slug>` is resolved by the identifiers above only: the server has no
 client for the store that knows an arc's session, so such a task with no

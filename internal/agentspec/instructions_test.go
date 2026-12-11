@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "c76a8bcad2bdd723a491cb0dfc9f21fac3c73d6c7ac745360e49d0f6199175d9",
+			want: "774c6b0cb8f54b9ecc6240d53eac7d9f9faf0209abde392b4bf1ae11f9aedf4e",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "daf19c5dd612d6d1b98e70ebf5d37ce3c057391f26cc6afc2a8e2c304a71c32f",
+			want: "cd4a1222088d31e11470c2c1d12b9b0519da53b3a7406453355d5e8f72b0c7bd",
 			min:  1000,
 		},
 		{
@@ -918,7 +918,8 @@ func TestTheChiefRoutesFeedbackAndTasksFirst(t *testing.T) {
 			"focus_search` are context, never a target. A busy session gets it once it is idle. A message that cannot be " +
 			"answered goes too, as a one-way heads-up: the session's answer comes back to you, never to the sender. muster " +
 			"tells your owner which session got it; you need not. When it refuses with no_exact_target, no session is named " +
-			"exactly and muster has already put it in front of your owner: do not pick a session yourself, and file feedback as below."
+			"exactly: do not pick a session yourself. When the refusal says muster has put it in front of your owner, do nothing " +
+			"more with it: do not file it or raise it again. When it says muster could not, do what the refusal says."
 	}
 	for _, c := range []struct {
 		name, on, off, para string

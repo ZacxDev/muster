@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -29,8 +30,9 @@ import (
 //     sessions creating or pushing (session_prs; prHints, focus_search's
 //     "pull request or branch" match);
 //   - for a task, the online sessions muster linked to it as having WORKED
-//     it or CREATED it (task_sessions; fleet_list's linked_tasks). A session
-//     that only read the task is not linked for this.
+//     it, or CREATED it and claiming it now (task_sessions; fleet_list's
+//     linked_tasks), and that have not RELEASED a claim on it
+//     (taskLinkOwns). A session that only read the task is not linked for this.
 //
 // Exactly one distinct session: the route goes there (the chief may omit
 // subject; a subject naming any other session is refused). None, or more than
@@ -60,7 +62,7 @@ const (
 // The last sentence of a no_exact_target refusal: whether muster put the item
 // in front of the owner (surfaceUnresolvedRoute).
 const (
-	unresolvedSurfaced    = "muster has put it in front of your owner to decide: do not route it, and do not raise it again."
+	unresolvedSurfaced    = "muster has put it in front of your owner to decide: do nothing more with it (do not route it, file it or raise it again)."
 	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
 )
 
@@ -127,12 +129,48 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	for _, e := range s.mirrorClaudeEntries(ctx) {
 		online[e.ClaudeSession] = true
 	}
+	n := it.task
+	n.Sessions = links
+	claimed := map[string]bool{}
+	for _, c := range notes.Claims(n) {
+		if c.SessionID != "" {
+			claimed[c.SessionID] = true
+		}
+	}
 	for _, l := range links {
-		if (l.Role == notes.RoleWorked || l.Role == notes.RoleCreated) && online[l.SessionID] {
+		if online[l.SessionID] && taskLinkOwns(l, claimed[l.SessionID]) {
 			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(it.task.ID, 10)+" ("+l.Role+")")
 		}
 	}
 	return x
+}
+
+// taskLinkOwns is THE rule for whether task link l names its task's owner
+// for routing, claimedNow being whether l's session holds a claim on the task
+// now (notes.Claims). From what task_sessions records:
+//
+//   - a link whose session CLAIMED the task once (claim_host recorded, by its
+//     own pickup or as a linked upstream claimant) or whose upstream claim was
+//     released (upstream_released_rev), and that holds no claim now, RELEASED
+//     the task: it dropped it, so it is not its owner. The links only ever
+//     move up (notes.UpgradeRole), so the role alone cannot say so;
+//   - WORKED (commented on it or changed its status) owns it;
+//   - CREATED owns it only while it holds a claim: a session that filed a
+//     task, often to hand it off, is not the one working it. created is the
+//     terminal role, so a creator that also worked the task reads as created
+//     too: without a claim it goes to the owner, the conservative side;
+//   - READ never does.
+func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
+	if (l.ClaimHost != "" || l.UpstreamReleasedRev != "") && !claimedNow {
+		return false
+	}
+	switch l.Role {
+	case notes.RoleWorked:
+		return true
+	case notes.RoleCreated:
+		return claimedNow
+	}
+	return false
 }
 
 // exactRouteSubject is the session a chief's route of task or message it goes
@@ -162,11 +200,7 @@ func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it r
 	why := unresolvedRouteWhy(x)
 	msg := "no exact identifier names exactly one live session for this " + routeItemNoun(it) + " (" + why +
 		"), so muster routes it nowhere: focus titles, repo names and other words are never a target. "
-	if s.surfaceUnresolvedRoute(ctx, chief, it, why) {
-		msg += unresolvedSurfaced
-	} else {
-		msg += unresolvedNotSurfaced
-	}
+	msg += s.surfaceUnresolvedRoute(ctx, chief, it, why)
 	// Only isToolErr's keys, so MCP flags it an error.
 	out := map[string]any{"refused": RefusedNoExactTarget, "error": msg}
 	if len(x.targets) > 1 {
@@ -209,19 +243,40 @@ func unresolvedRouteWhy(x exactTargets) string {
 // surfaceUnresolvedRoute puts item it, which no exact identifier routes, in
 // front of the owner, reporting whether it did: a task through the chief's own
 // task_route_attention card ("Task #N needs you", with its actions); a message
-// as an ask linked to it (one per message, attention_asks_one_per_plugin_message),
+// as an ask linked to it (one OPEN per message, attention_asks_one_open_per_plugin_message),
 // which settles the message when answered and closes once the message is acted
 // on (the unrouted-message sweep).
-func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) bool {
+//
+// It returns the refusal's last sentence, which says what is TRUE now:
+// unresolvedSurfaced only when a card or ask about the item is open to the
+// owner; for a task its upstream or a session has claimed, that no card was
+// raised and why (someone is on it); otherwise unresolvedNotSurfaced, which
+// tells the chief to tell its owner.
+func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) string {
 	if s.ext.Attention == nil {
-		return false
+		return unresolvedNotSurfaced
 	}
 	if it.isTask() {
 		note := "muster could not tell which session is on this task: " + why + "."
-		return !toolRefused(s.toolTaskRouteAttention(ctx, chief, it.task.ID, note, ""))
+		out := s.toolTaskRouteAttention(ctx, chief, it.task.ID, note, "")
+		var res struct {
+			Claimed   bool          `json:"claimed"`
+			ClaimedBy []notes.Claim `json:"claimed_by"`
+		}
+		switch {
+		case toolRefused(out) || json.Unmarshal([]byte(out), &res) != nil:
+			return unresolvedNotSurfaced
+		case res.Claimed:
+			return "no card was raised: " + claimNames(res.ClaimedBy) + " already claimed this task, so someone is on it; " +
+				"nothing more to do."
+		}
+		return unresolvedSurfaced
 	}
 	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
-	return s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)) == nil
+	if err := s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)); err != nil {
+		return unresolvedNotSurfaced
+	}
+	return unresolvedSurfaced
 }
 
 // unresolvedRouteIntro starts the ask surfaceUnresolvedRoute raises for a message.
