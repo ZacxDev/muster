@@ -156,7 +156,7 @@ func featureCatalog() []features.Feature {
 			OneLine:     "An assistant that keeps track of your sessions and agents and hands out work.",
 			Description: "A fleet agent that reports on your sessions and agents, and routes work to them; each user chooses the machine it runs on under Account.",
 			Note:        chiefFeatureNote,
-			Settings:    []string{envChiefRuntime, envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel}},
+			Settings:    []string{envChiefRuntime, envChiefSpecDir, envChiefClaudeToken, envChiefLLMModel, envChiefPrimaryRolloverTokens}},
 		{ID: features.ChiefSessionRuntimes, Kubernetes: true, Name: "Chief session runtimes",
 			PlainName:   "Chief on Claude",
 			OneLine:     "Chat with the chief on Claude, with the model you choose.",

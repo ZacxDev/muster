@@ -142,7 +142,7 @@ func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	t := chiefusage.Turn{Chief: u.chief.ID, Trigger: u.trigger, Outcome: outcome, RuleProposed: proposed, Known: known,
 		Tokens:   chiefusage.Tokens{Input: in, Output: out, CacheRead: read, CacheCreation: create},
 		Duration: time.Since(u.start), SessionID: u.session, Model: turnModel(u.usage.Model(), u.model), ContextTokens: fill,
-		ContextWindow: u.usage.Window()}
+		ContextWindow: u.usage.Window(), ContextOverflow: chiefusage.IsContextOverflow(err)}
 	bctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if rerr := u.s.ext.ChiefUsage.RecordTurn(bctx, t); rerr != nil {

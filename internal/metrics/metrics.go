@@ -295,6 +295,17 @@ var (
 		Help: "Cross-process kickoff claim outcomes (won|lost|error|renew_lost|renew_error|shutdown_released|shutdown_release_failed|stale_swept).",
 	}, []string{"result"})
 
+	// ChiefPrimaryRollovers counts the automatic primary rollover's decisions
+	// on a chief whose primary chat is over its threshold
+	// (internal/api chief_primary_rollover.go): rolled (a fresh primary was
+	// made), not_idle (a turn, a delivery or another fresh primary was in the
+	// way; tried again next sweep) or failed (the switch errored). A primary
+	// under its threshold is not counted.
+	ChiefPrimaryRollovers = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "muster_chief_primary_rollovers_total",
+		Help: "Automatic chief primary rollovers of a primary over its threshold, by result (rolled|not_idle|failed).",
+	}, []string{"result"})
+
 	// TasksCreated counts tasks created through the HTTP API, by their derived
 	// producer source.
 	//

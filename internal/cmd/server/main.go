@@ -776,6 +776,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 				Classifier:   &chiefnudge.Classifier{Key: plane.OpenRouterKey, Missing: credentials.IsNoCredential}}
 		}
 	}
+	// The chief's automatic primary rollover (chief_primary_rollover.go): on by
+	// default, MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS=0 turns it off. Its sweep
+	// returns at once without the stores it needs.
+	ext.ChiefPrimaryRolloverTokens = cfg.ChiefPrimaryRolloverTokens
 	ccPool, err := buildClaudePool(cfg, plane, marks)
 	if err != nil {
 		a.Close()
@@ -1750,6 +1754,13 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunClaimSweep", func(ctx context.Context) { a.srv.RunClaimSweep(ctx, api.ClaimSweepInterval) })
 	// The chief's stall nudges (MUSTER_CHIEF_NUDGES=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunChiefNudgeSweep", func(ctx context.Context) { a.srv.RunChiefNudgeSweep(ctx, api.ChiefNudgeInterval) })
+	// The chief's automatic primary rollover (returns at once when off: no
+	// threshold, gateway or chat store). Unguarded at replicas > 1 like the
+	// sweeps around it: the switch is the store's one transaction under the
+	// primary row's lock (ErrFreshPrimaryBusy), so two pods roll a chief once.
+	a.loop(ctx, "a.srv.RunChiefPrimaryRollover", func(ctx context.Context) {
+		a.srv.RunChiefPrimaryRollover(ctx, api.ChiefPrimaryRolloverInterval)
+	})
 	// The morning report (MUSTER_MORNING_REPORT=1; returns at once when off).
 	// Unguarded at replicas > 1: a day's report is one row per owner (the
 	// primary key) and its push one conditional claim, so two pods send once.
@@ -2411,6 +2422,17 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("chief nudges: INERT — %s=1 but there is no database", envChiefNudges)
 	default:
 		l.Printf("chief nudges: OFF — %s is unset", envChiefNudges)
+	}
+	switch {
+	case ext.ChiefPrimaryRolloverTokens > 0 && ext.Gateway != nil && ext.ChiefUsage != nil:
+		l.Printf("chief primary rollover: ON (%s=%d) — every %s a chief whose primary chat's context is over that many tokens, "+
+			"or whose newest primary turn overflowed the model's context window, is given a fresh primary once it is idle",
+			envChiefPrimaryRolloverTokens, ext.ChiefPrimaryRolloverTokens, api.ChiefPrimaryRolloverInterval)
+	case ext.ChiefPrimaryRolloverTokens > 0:
+		l.Printf("chief primary rollover: INERT — %s=%d but there is no agent gateway or no database to read the chief's usage from",
+			envChiefPrimaryRolloverTokens, ext.ChiefPrimaryRolloverTokens)
+	default:
+		l.Printf("chief primary rollover: OFF — %s=0", envChiefPrimaryRolloverTokens)
 	}
 	switch {
 	case ext.Pages != nil:

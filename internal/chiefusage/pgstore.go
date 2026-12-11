@@ -70,12 +70,31 @@ func (s *PGStore) RecordTurn(ctx context.Context, t Turn) error {
 	}
 	_, err = s.pool.Exec(ctx, `INSERT INTO chief_turn_usage (owner_id, chief_agent, trigger, plugin_name, sender, plugin_message_id,
 		outcome, rule_proposed, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, usage_known, duration_ms,
-		session_id, model, context_tokens, context_window)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+		session_id, model, context_tokens, context_window, context_overflow)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)`,
 		o, t.Chief, kind, cut(t.Trigger.Plugin, 40), cut(t.Trigger.Sender, 320), nullID(t.Trigger.MessageID), outcome, t.RuleProposed,
 		max(t.Tokens.Input, 0), max(t.Tokens.Output, 0), max(t.Tokens.CacheRead, 0), max(t.Tokens.CacheCreation, 0), t.Known, ms,
-		nullID(t.SessionID), cut(t.Model, 200), contextArg(t), windowArg(t))
+		nullID(t.SessionID), cut(t.Model, 200), contextArg(t), windowArg(t), t.ContextOverflow && outcome == OutcomeFailed)
 	return err
+}
+
+var _ OverflowReader = (*PGStore)(nil)
+
+// LatestOverflowed implements OverflowReader: the session's newest row of any
+// outcome (a failed turn reports no usage, so LatestContext's usage_known
+// filter would skip exactly the row this asks about), under row-level
+// security — another owner's session reads as false.
+func (s *PGStore) LatestOverflowed(ctx context.Context, sessionID int64) (bool, error) {
+	if sessionID <= 0 {
+		return false, nil
+	}
+	var overflowed bool
+	err := s.pool.QueryRow(ctx, `SELECT context_overflow FROM chief_turn_usage WHERE session_id = $1 ORDER BY id DESC LIMIT 1`,
+		sessionID).Scan(&overflowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return overflowed, err
 }
 
 // windowArg is t's reported context window as stored: NULL when none was

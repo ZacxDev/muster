@@ -35,6 +35,7 @@ import (
 // Whatever the class, a panic is contained by api.Supervise.
 var backgroundLoops = map[string]string{
 	"a.srv.RunChiefNudgeSweep":       usersOwners,
+	"a.srv.RunChiefPrimaryRollover":  rowOwners,   // each labelled-chief agent row's owner, then that owner's own chief rule (chiefAgent)
 	"a.srv.RunMorningReportSweep":    usersOwners, // morning.PG.Owners: enabled persons (EnabledPersonIDs)
 	"a.srv.RunSessionStateSweep":     usersOwners,
 	"a.srv.RunFocusRefresh":          usersOwners,

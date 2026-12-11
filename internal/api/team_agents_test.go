@@ -368,6 +368,10 @@ var agentsListCallers = map[string]string{
 	"Server.outcomeIsChief":         "visible: chiefPredicate is per owner (outcome watchdog, System)",
 	"Server.handleAPIAgentList":     "machine: GET /api/agents, hook and API tokens",
 	"Server.AgentWatchdogPass":      "machine: System",
+
+	// The automatic primary rollover's sweep.
+	"Server.ChiefPrimaryRolloverPass": "machine: System, only to find the owners of chief-labelled rows; each is then resolved as its owner (chiefAgent)",
+
 	"Server.stallFacts":             "machine: chief nudge sweep, per person, no teams",
 	"Server.collectFleet":           "machine: the fleet report, an agent's tool",
 	"Server.createPoolJobOnce":      "machine: worker pool jobs, agent and API tokens",

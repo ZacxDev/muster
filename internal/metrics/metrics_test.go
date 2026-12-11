@@ -90,6 +90,7 @@ var wantMetrics = map[string][]string{
 	"muster_agent_provision_duration_seconds":         {},
 	"muster_agent_kickoff_resend_total":               {"result"},
 	"muster_agent_kickoff_claim_total":                {"result"},
+	"muster_chief_primary_rollovers_total":            {"result"},
 	"muster_tasks_created_total":                      {"source"},
 	"muster_task_routing_tags_total":                  {"namespace"},
 	"muster_task_session_links_total":                 {"role"},
@@ -133,6 +134,7 @@ func gather(t *testing.T) map[string][]string {
 	PushSuppressed.WithLabelValues("owner_kind_unread")
 	AgentKickoffResend.WithLabelValues("resent")
 	AgentKickoffClaim.WithLabelValues("won")
+	ChiefPrimaryRollovers.WithLabelValues("rolled")
 	TasksCreated.WithLabelValues("api")
 	RoutingTags.WithLabelValues("gate")
 	TaskSessionLinks.WithLabelValues("read")

@@ -25,6 +25,8 @@ package chiefusage
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -192,6 +194,62 @@ type Turn struct {
 	// turn ran on (agents.TurnUsage.Window): what ContextTokens is a share of.
 	// 0 when it reported none.
 	ContextWindow int64
+	// ContextOverflow: the turn FAILED because its request did not fit the
+	// model's context window (IsContextOverflow over the turn's error). Such a
+	// turn reports no usage, so it is the one record that the session is past
+	// its window: the chief's primary rollover reads it (internal/api
+	// chief_primary_rollover.go).
+	ContextOverflow bool
+}
+
+// contextOverflowPhrases are the provider sentences that say a request did not
+// fit the model's context window, lower-cased: what IsContextOverflow looks for
+// in a failed turn's error. Each is a provider's own wording, which reaches
+// muster inside the runtime's failure message (ccd's API error text, a gateway
+// stream's error event):
+//
+//   - "exceeds the context window": an OpenAI-compatible provider's 400 ("Your
+//     input exceeds the context window of this model");
+//   - "exceed context limit": the Anthropic API's 400 when input plus
+//     max_tokens is over the window ("input length and `max_tokens` exceed
+//     context limit");
+//   - "prompt is too long": the Anthropic API's 400 for an input over the
+//     window ("prompt is too long: N tokens > M maximum");
+//   - "maximum context length": the OpenAI-style 400 ("This model's maximum
+//     context length is N tokens");
+//   - "context_length_exceeded": the OpenAI-style error code.
+//
+// ⚠ A TEXT MATCH, BECAUSE THE FAILURE IS TEXT: no runtime types this failure
+// (ccd classifies it turn_failed, with the provider's words as its message).
+// Each phrase names the context WINDOW or LENGTH, never "context" alone, so
+// Go's "context deadline exceeded" and "context canceled" never match.
+var contextOverflowPhrases = []string{
+	"exceeds the context window",
+	"exceed context limit",
+	"prompt is too long",
+	"maximum context length",
+	"context_length_exceeded",
+}
+
+// IsContextOverflow reports whether err — a chief turn's failure — is the
+// provider refusing a request too large for the model's context window. nil is
+// not one.
+func IsContextOverflow(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	var rt *agents.RuntimeError
+	if errors.As(err, &rt) {
+		// The runtime's own sentence: Error() carries only a snippet of the body.
+		text += "\n" + strings.ToLower(rt.Message)
+	}
+	for _, p := range contextOverflowPhrases {
+		if strings.Contains(text, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // SessionContext is a chat session's context fill as its LATEST recorded turn
@@ -213,6 +271,15 @@ type ContextReader interface {
 	// LatestContext is session sessionID's latest turn that reported usage;
 	// ok false when it has none.
 	LatestContext(ctx context.Context, sessionID int64) (SessionContext, bool, error)
+}
+
+// OverflowReader reads whether a session's NEWEST recorded turn failed on the
+// model's context window (Turn.ContextOverflow). PGStore implements it; a
+// separate interface, as ContextReader is.
+type OverflowReader interface {
+	// LatestOverflowed is whether session sessionID's newest turn, whatever
+	// its outcome, was a context-window failure; false when it has none.
+	LatestOverflowed(ctx context.Context, sessionID int64) (bool, error)
 }
 
 // Handlers: who handled an inbound plugin message

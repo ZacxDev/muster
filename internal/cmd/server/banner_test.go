@@ -20,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/asklog"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -280,6 +281,9 @@ func normaliseBannerLine(s string) string {
 // exclusion instead of gesturing at a parenthesised handful in prose.
 var bannerLedger = []string{
 	envDatabase,
+	// The chief's automatic primary rollover: `chief primary rollover: ON
+	// (…=<tokens>) — …`, INERT without a gateway or the usage store, or OFF (0).
+	envChiefPrimaryRolloverTokens,
 	// The outcome watchdog: `agent watchdog: ON — …` with all three, or OFF.
 	envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval,
 	// The officer runtime: `officers: ON — n declared …` or `officers: OFF`.
@@ -1023,6 +1027,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		ChiefNudgeIdle:       15 * time.Minute,
 		ChiefNudgeHourlyCap:  4,
 		ChiefNudgeLiveOwners: map[int64]bool{1: true},
+		// The automatic primary rollover: the banner branches on
+		// ext.ChiefPrimaryRolloverTokens and ext.ChiefUsage (below).
+		ChiefPrimaryRolloverTokens: 200_000,
 		// Session state: the banner branches on ext.Episodes (below).
 		SessionState: true,
 		// The fleet digest: the banner branches on ext.FleetDigest (below).
@@ -1096,6 +1103,11 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
 		ChiefNudge:      &api.ChiefNudges{Idle: 15 * time.Minute, HourlyCap: 4, Live: map[int64]bool{1: true}},
+
+		// The automatic primary rollover: ON is a threshold and the usage store.
+		ChiefPrimaryRolloverTokens: on.ChiefPrimaryRolloverTokens,
+		ChiefUsage:                 chiefusage.NewPG(nil),
+
 		Episodes:        sessionstate.NewPG(nil),
 		FleetDigest:     true,
 		FleetCairn:      true,
