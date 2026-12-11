@@ -42,6 +42,7 @@ import (
 // missing entry, which is the failure.
 var wantMetrics = map[string][]string{
 	"muster_officer_error_slots":                      nil,
+	"muster_mirror_frames_dropped_total":              {"reason"},
 	"muster_officer_hq_faults":                        nil,
 	"muster_officer_auto_restarts_total":              {},
 	"muster_officer_auto_restarts_held_total":         {},
@@ -152,6 +153,7 @@ func gather(t *testing.T) map[string][]string {
 	OfficerLLMSpentToday.WithLabelValues("example:area", "routine")
 	OfficerLLMBudget.WithLabelValues("example:area", "routine")
 	OfficerLLMBookFailures.WithLabelValues("example:area")
+	MirrorFramesDropped.WithLabelValues("not_json")
 	ObserveHTTP("GET /api/tasks/{id}", "GET", 200, 0)
 
 	families, err := prometheus.DefaultGatherer.Gather()

@@ -96,18 +96,22 @@ priority, when its log is not enough.
 ```sh
 go build ./...                                        # build
 go vet ./...                                          # vet
-python3 tests/leakscan.py --self-test                 # the gate can REFUSE
-python3 tests/leakscan.py                             # the tree is clean
+make deadcode                                         # every unreachable function is in .github/deadcode-ledger.txt
+make leakscan                                         # the gate can REFUSE (self-test), then the tree is clean
 MUSTER_TEST_REQUIRE_DB=1 go test -race -cover ./...   # the suite
 make css-check                                        # the committed stylesheet is current
 make verb-ledger                                      # the built CLI has exactly its verbs
+make install-guide-test features-config-test          # INSTALL.md, the docs, the config and the front door agree
 go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json \
   && python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
                                                       # no REACHABLE known vulnerability
 ```
 
-`make check` is CI's full run of all but the last (govulncheck fetches the
-vulnerability database over the network: it is CI's `govulncheck` job).
+`make check` runs `vet deadcode test leakscan css-check verb-ledger
+install-guide-test features-config-test` (the Makefile's `check:` line is the
+authority). It does not run `go build ./...` (CI's `build` job does; `vet`
+compiles every package anyway) or govulncheck, which fetches the vulnerability
+database over the network and is CI's `govulncheck` job.
 
 🔴 **The Go toolchain is pinned by `go.mod`'s `go` directive**, which carries the
 patch (e.g. `go 1.26.12`), so an older toolchain refuses to build the module. Three
@@ -157,14 +161,20 @@ make leakscan                                                                   
 
 A whole package, its Postgres-backed tests included, is CI's run, not yours.
 
+🔴 **Read the `--- PASS` lines, not the exit code.** Run it with `-v` and count
+them: a `-run` pattern that matches nothing prints `[no tests to run]`, and a
+store test with no database prints `--- SKIP`, and both exit **0** having
+tested nothing.
+
 With `MUSTER_TEST_REQUIRE_DB=1` exported, a package whose store tests cannot
 reach the database fails instead of skipping (see above).
 
 ### How CI gates a pull request
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every pull
-request: build and vet, the Go suite against Postgres (sharded, and failing if
-any test skipped), the repository checks in `tests/`, the leak gate,
+request: build and vet, the dead-code ledger (`make deadcode`), the Go suite
+against Postgres (sharded, and failing if any test skipped), the repository
+checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
 comments give each job's command, for reading a red one.
 
@@ -301,9 +311,8 @@ A test runs on someone's workstation as well as on CI. It must not hammer the
 disk or the CPU there.
 
 - **Locally, run only the tests you changed, once, at low priority**, with
-  `-race` only on those:
-  `nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/`.
-  CI runs the rest.
+  `-race` only on those: the command in [While you
+  iterate](#while-you-iterate-the-tests-your-change-touches). CI runs the rest.
 - **No stress or repeat runs locally**: no `-count` above 1, no `-cpu` lists,
   no loops. A flaky test is diagnosed from CI's logs and the
   code, and fixed by removing its timing dependency, never by re-running it

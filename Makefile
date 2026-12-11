@@ -34,7 +34,7 @@ export MUSTER_TEST_PG_PORT
 # database, which is the specific failure that file's header is about.
 TEST_DSN := postgres://muster:muster@127.0.0.1:$(MUSTER_TEST_PG_PORT)/muster_test?sslmode=disable
 
-.PHONY: release-dry-run release-logic-test release-tooling-test changelog compose-check compose-up-test features-config-test install-guide-test build vet run image test test-db test-db-down test-liveclaude leakscan css css-check check help verb-ledger icons e2e screenshots docshots-check
+.PHONY: deadcode release-dry-run release-logic-test release-tooling-test changelog compose-check compose-up-test features-config-test install-guide-test build vet run image test test-db test-db-down test-liveclaude leakscan css css-check check help verb-ledger icons e2e screenshots docshots-check
 
 # The stylesheet the UI serves, and the classes that prove each Tailwind content
 # entry is still matching something. See css-check.
@@ -112,6 +112,7 @@ help:
 	@echo "  make run          the server, against \$$DATABASE_URL (see docs/development.md)"
 	@echo "  make image        the container image, css-check included"
 	@echo "  make vet          go vet ./..."
+	@echo "  make deadcode     every unreachable function is in .github/deadcode-ledger.txt (two-way)"
 	@echo "  make test-db      start the throwaway Postgres, migrate it, print the exports"
 	@echo "                    (MUSTER_TEST_PG_PORT=55433 make test-db for a second checkout)"
 	@echo "  make test         CI's full Go suite, database REQUIRED (CI runs it; locally run only the tests you changed)"
@@ -139,6 +140,27 @@ build:
 
 vet:
 	go vet ./...
+
+# 🔴 NO FUNCTION IS DEAD UNLESS THE LEDGER SAYS WHY. deadcode lists every
+# function no main and no test can reach, and EXITS 0 WHATEVER IT FINDS, so the
+# verdict is .github/scripts/deadgate.py against .github/deadcode-ledger.txt:
+# a dead function that is not listed fails (NEW), and so does a listed one that
+# is no longer reported (STALE). pipefail makes a scan that could not load the
+# module fail the target instead of feeding the verdict a short stream. CI's
+# `build` job runs this target, spelled the same way.
+#
+# ⚠ DEADCODE_TAGS IS EVERY OPT-IN BUILD TAG IN THE TREE, so a function only a
+# tag-gated test calls (tmuxit, chart, ...) is not reported dead.
+# tests/deadgate_test.py derives the set from the `//go:build` lines and fails
+# when this list and the tree disagree. The OS names and muster_client_only
+# are deliberately absent: each switches a build VARIANT, and turning one on
+# removes the files its negation guards.
+DEADCODE ?= go run golang.org/x/tools/cmd/deadcode@v0.52.0
+DEADCODE_TAGS := chart,e2emirror,e2eterm,liveclaude,liveenv,opencodereal,realcli,s3live,tmuxit
+
+deadcode:
+	python3 tests/deadgate_test.py
+	set -o pipefail; $(DEADCODE) -test -tags $(DEADCODE_TAGS) ./... | python3 .github/scripts/deadgate.py --ledger .github/deadcode-ledger.txt
 
 # Run the server. Every MUSTER_* name is spelled once, in
 # internal/cmd/server/config.go; DATABASE_URL is required and the binary says so.
@@ -435,13 +457,15 @@ install-guide-test:
 # docs/features.md's anchors, and deploy/.env.example, the compose file and the
 # server's variables agreeing (tests/features_config_test.py); the guides, their
 # index and docs/features.md agreeing (tests/docs_guides_test.py); the README,
-# the docs index and the community files (tests/repo_front_door_test.py). Static.
+# the docs index and the community files (tests/repo_front_door_test.py); and
+# AGENTS.md's size ceiling and CONTRIBUTING.md's `make check` list (tests/agents_md_test.py). Static.
 features-config-test:
 	python3 tests/features_config_test.py
 	python3 tests/docs_guides_test.py
 	python3 tests/repo_front_door_test.py
+	python3 tests/agents_md_test.py
 
-check: vet test leakscan css-check verb-ledger install-guide-test features-config-test
+check: vet deadcode test leakscan css-check verb-ledger install-guide-test features-config-test
 
 # The release pipeline, without a tag: the exact asset set the `release` job in
 # .github/workflows/ci.yml publishes, built and self-verified into dist/
