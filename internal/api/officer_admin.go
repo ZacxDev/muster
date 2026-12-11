@@ -32,7 +32,7 @@ import (
 //	GET    /api/officers/defs/{officer}/schedules    the officer's cron schedules
 //	PUT    /api/officers/defs/{officer}/schedules/{name}   {cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}
 //	DELETE /api/officers/defs/{officer}/schedules/{name}
-//	GET    /api/officers/defs/{officer}/contacts     ?venue=&label=&flag=&handle_prefix=&limit=
+//	GET    /api/officers/defs/{officer}/contacts     ?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=
 //	GET    /api/officers/defs/{officer}/contacts/{venue}/{handle}
 //	PUT    /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags   {dnc?, bot?, hostile?}
 //
@@ -265,13 +265,21 @@ func (s *Server) handleOfficerDefDelete(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleOfficerItems(w http.ResponseWriter, r *http.Request) {
+	s.writeOfficerItems(w, r, adminOwner(r), r.PathValue("officer"))
+}
+
+// writeOfficerItems answers owner's officer's items as ?status=&limit= ask:
+// GET …/defs/{officer}/items, and an officer-relay key's GET
+// /api/token-relay/items and /queue (token_relay.go) — ONE reader, so the
+// key's JSON is the admin route's.
+func (s *Server) writeOfficerItems(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	status := r.URL.Query().Get("status")
 	if status != "" && !validItemStatus(status) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "status must be one of " + strings.Join(officers.ItemStatuses, ", ")})
 		return
 	}
-	list, err := s.officerStore.ListItems(r.Context(), adminOwner(r), r.PathValue("officer"), status, limit)
+	list, err := s.officerStore.ListItems(r.Context(), owner, officer, status, limit)
 	if err != nil {
 		s.adminStoreErr(w, "officer", err)
 		return

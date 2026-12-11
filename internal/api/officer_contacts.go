@@ -298,7 +298,7 @@ func contactToolErr(name, venue, handle string, err error, s *Server, a agents.A
 // API (registerOfficerAdminRoutes' tier: the hook token, acting as the
 // caller):
 //
-//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&limit=
+//	GET /api/officers/defs/{officer}/contacts                          ?venue=&label=&flag=&handle_prefix=&engaged_since=&limit=
 //	GET /api/officers/defs/{officer}/contacts/{venue}/{handle}         the person and their newest events
 //	PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags   {dnc?, bot?, hostile?}
 //	DELETE /api/officers/defs/{officer}/contacts/{venue}/{handle}      the person and their history
@@ -320,6 +320,16 @@ func (s *Server) handleOfficerContactDelete(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
+	s.writeOfficerContacts(w, r, adminOwner(r), r.PathValue("officer"))
+}
+
+// writeOfficerContacts answers owner's officer's contacts as
+// ?venue=&label=&flag=&handle_prefix=&engaged_since=&limit= ask (limit at
+// most builtin.MaxContactsListed; engaged_since RFC 3339): GET
+// …/defs/{officer}/contacts, and an officer-relay key's GET
+// /api/token-relay/contacts (token_relay.go) — ONE reader, so the key's JSON
+// and filters are the admin route's.
+func (s *Server) writeOfficerContacts(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
 	q := r.URL.Query()
 	f := builtin.ContactFilter{Venue: q.Get("venue"), Label: q.Get("label"), Flag: q.Get("flag"), HandlePrefix: q.Get("handle_prefix")}
 	if v := q.Get("limit"); v != "" {
@@ -330,7 +340,15 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 		}
 		f.Limit = n
 	}
-	list, err := s.officerStore.ContactsList(r.Context(), adminOwner(r), r.PathValue("officer"), f)
+	if v := q.Get("engaged_since"); v != "" {
+		at, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "engaged_since is an RFC 3339 time"})
+			return
+		}
+		f.EngagedSince = &at
+	}
+	list, err := s.officerStore.ContactsList(r.Context(), owner, officer, f)
 	if err != nil {
 		s.adminStoreErr(w, "contact", err)
 		return
@@ -339,7 +357,15 @@ func (s *Server) handleOfficerContacts(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleOfficerContactGet(w http.ResponseWriter, r *http.Request) {
-	c, evs, err := s.officerStore.ContactGet(r.Context(), adminOwner(r), r.PathValue("officer"), r.PathValue("venue"), r.PathValue("handle"), 0)
+	s.writeOfficerContact(w, r, adminOwner(r), r.PathValue("officer"))
+}
+
+// writeOfficerContact answers owner's officer's contact {venue}/{handle} and
+// its newest events: GET …/defs/{officer}/contacts/{venue}/{handle}, and an
+// officer-relay key's GET /api/token-relay/contacts/{venue}/{handle}
+// (token_relay.go) — ONE reader, so the key's JSON is the admin route's.
+func (s *Server) writeOfficerContact(w http.ResponseWriter, r *http.Request, owner int64, officer string) {
+	c, evs, err := s.officerStore.ContactGet(r.Context(), owner, officer, r.PathValue("venue"), r.PathValue("handle"), 0)
 	if err != nil {
 		s.adminStoreErr(w, "contact", err)
 		return

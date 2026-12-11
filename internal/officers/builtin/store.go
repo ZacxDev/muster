@@ -196,13 +196,21 @@ func (s *Store) ShadowTx(ctx context.Context, tx pgx.Tx, owner int64, officer st
 // does not define is ErrNotFound — checked first, so the transaction is never
 // aborted by the foreign key.
 func (s *Store) EnqueueTx(ctx context.Context, tx pgx.Tx, owner int64, n NewItem, now time.Time) (int64, error) {
+	id, _, err := s.enqueueTx(ctx, tx, owner, n, now, 0)
+	return id, err
+}
+
+// enqueueTx is EnqueueTx, reporting whether the item is new, and recording
+// relayKey (an officer-relay key's id, 0 for none) as the item's
+// officer_items.api_token_id when it is.
+func (s *Store) enqueueTx(ctx context.Context, tx pgx.Tx, owner int64, n NewItem, now time.Time, relayKey int64) (int64, bool, error) {
 	var defined bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_defs WHERE owner_id = $1 AND officer = $2)`,
 		owner, n.Officer).Scan(&defined); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if !defined {
-		return 0, fmt.Errorf("%w: officer %s", ErrNotFound, n.Officer)
+		return 0, false, fmt.Errorf("%w: officer %s", ErrNotFound, n.Officer)
 	}
 	n = s.deferRoutine(owner, n, now)
 	payload := n.Payload
@@ -218,14 +226,58 @@ func (s *Store) EnqueueTx(ctx context.Context, tx pgx.Tx, owner int64, n NewItem
 	}
 	var id int64
 	var inserted bool
-	err := tx.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, not_before, created_at, updated_at, origin)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
-		`+enqueueConflict, owner, n.Officer, n.Kind, n.SubjectKey, payload, tier, prio, n.NotBefore, now, n.Origin).Scan(&id, &inserted)
+	err := tx.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, not_before, created_at, updated_at, origin,
+			api_token_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, nullif($11::bigint, 0))
+		`+enqueueConflict, owner, n.Officer, n.Kind, n.SubjectKey, payload, tier, prio, n.NotBefore, now, n.Origin, relayKey).Scan(&id, &inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
+		inserted = false
 		err = tx.QueryRow(ctx, `SELECT id FROM officer_items WHERE owner_id = $1 AND officer = $2 AND kind = $3 AND subject_key = $4
 			AND status IN ('open', 'claimed', 'waiting')`, owner, n.Officer, n.Kind, n.SubjectKey).Scan(&id)
 	}
-	return id, classify(err)
+	return id, inserted, classify(err)
+}
+
+// ErrRelayCap: an officer-relay key has queued its cap of items in the
+// rolling window (EnqueueRelay).
+var ErrRelayCap = errors.New("builtin: this key has queued its cap of items")
+
+// EnqueueRelay is officer-relay key relayKey's enqueue of n for owner: the
+// item records the key (officer_items.api_token_id, whose CHECK keeps its
+// kind under relay.), and the key may have created at most max items whose
+// created_at is within window before now — past that, ErrRelayCap and
+// nothing is written. A live item of the same kind and subject is returned,
+// not created (the contract's dedupe), and counts nothing. An officer owner
+// does not define is ErrNotFound.
+//
+// 🔴 THE COUNT AND THE INSERT ARE ONE CRITICAL SECTION: a transaction-scoped
+// advisory lock on the key serialises its enqueues, so racing calls cannot
+// pass the cap together.
+func (s *Store) EnqueueRelay(ctx context.Context, owner, relayKey int64, n NewItem, now time.Time, max int, window time.Duration) (int64, bool, error) {
+	if relayKey <= 0 {
+		return 0, false, fmt.Errorf("%w: no relay key", ErrInvalid)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('muster.officer_relay.key', $1::bigint))`, relayKey); err != nil {
+		return 0, false, err
+	}
+	var used int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM officer_items WHERE owner_id = $1 AND api_token_id = $2 AND created_at > $3`,
+		owner, relayKey, now.Add(-window)).Scan(&used); err != nil {
+		return 0, false, err
+	}
+	if used >= max {
+		return 0, false, ErrRelayCap
+	}
+	id, created, err := s.enqueueTx(ctx, tx, owner, n, now, relayKey)
+	if err != nil {
+		return 0, false, err
+	}
+	return id, created, tx.Commit(ctx)
 }
 
 // CapOutboundDrafts is the type capability that offers a builtin officer

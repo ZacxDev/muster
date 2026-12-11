@@ -47,7 +47,10 @@ const (
 	// only that scope reaches (ownerAsksRoutes) are walked with it, since a
 	// full key is refused them by design (explicitScopeRoutes).
 	pOwnerAsksToken = "mst_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
-	pAgentToken     = "principal-test-agent-own-token-0123456789"
+	// pOfficerRelayToken is the walk's officer-relay key, for the routes
+	// only that scope reaches (officerRelayRoutes).
+	pOfficerRelayToken = "mst_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+	pAgentToken        = "principal-test-agent-own-token-0123456789"
 	// pRunnerToken is shaped like a minted flow runner token
 	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
 	pRunnerToken = "mfr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -762,6 +765,14 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/token-asks/{id}/cancel",
 		"POST /api/token-pages",
 		"POST /api/token-pages/{id}/versions",
+		// An officer-relay key's reads and queue (token_relay.go): the same
+		// door, and ONLY that scope (explicitScopeRoutes).
+		"GET /api/token-relay/items",
+		"GET /api/token-relay/contacts",
+		"GET /api/token-relay/contacts/{venue}/{handle}",
+		"GET /api/token-relay/templates",
+		"POST /api/token-relay/queue",
+		"GET /api/token-relay/queue",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
@@ -1076,6 +1087,10 @@ func (principalAPITokens) Authenticate(_ context.Context, tok string) (apitokens
 	if tok == pOwnerAsksToken {
 		return apitokens.Token{ID: 4, UserID: authz.OperatorUserID, Name: "principal-test-asks", Scope: apitokens.ScopeOwnerAsks}, nil
 	}
+	if tok == pOfficerRelayToken {
+		return apitokens.Token{ID: 5, UserID: authz.OperatorUserID, Name: "principal-test-relay", Scope: apitokens.ScopeOfficerRelay,
+			RelayReadOfficer: "inbox:principal", RelayQueueOfficer: "inbox-judge:principal"}, nil
+	}
 	return apitokens.Token{}, apitokens.ErrBadToken
 }
 
@@ -1178,6 +1193,9 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 		tok := pAPIToken
 		if strings.HasPrefix(req.URL.Path, "/api/token-asks") || strings.HasPrefix(req.URL.Path, "/api/token-pages") {
 			tok = pOwnerAsksToken
+		}
+		if strings.HasPrefix(req.URL.Path, "/api/token-relay/") {
+			tok = pOfficerRelayToken
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	case authz.ViaRunner:

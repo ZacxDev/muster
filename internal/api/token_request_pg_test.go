@@ -323,7 +323,7 @@ func TestOnlyATaskDeliveryKeyCanBeRequested(t *testing.T) {
 	r := newTokReqRig(t)
 	for _, scope := range []string{"full", "", "summary", "agent-create", "account-usage", "content-sets", "no-such-scope"} {
 		w := r.file(r.mt, `{"scope":"`+scope+`"}`)
-		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only a task-delivery or an owner-asks key can be requested") {
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "only a task-delivery, an owner-asks or an officer-relay key can be requested") {
 			t.Errorf("scope %q: %d %s, want 400", scope, w.Code, w.Body)
 		}
 	}

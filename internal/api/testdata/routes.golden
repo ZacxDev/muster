@@ -121,6 +121,11 @@ GET /api/tags
 GET /api/tasks
 GET /api/tasks/{id}
 GET /api/token-asks/{id}
+GET /api/token-relay/contacts
+GET /api/token-relay/contacts/{venue}/{handle}
+GET /api/token-relay/items
+GET /api/token-relay/queue
+GET /api/token-relay/templates
 GET /api/tokens
 GET /api/whoami
 GET /apple-touch-icon-precomposed.png
@@ -386,6 +391,7 @@ POST /api/token-asks
 POST /api/token-asks/{id}/cancel
 POST /api/token-pages
 POST /api/token-pages/{id}/versions
+POST /api/token-relay/queue
 POST /attention/asks/{id}/answer
 POST /attention/asks/{id}/cancel
 POST /attention/asks/{id}/job

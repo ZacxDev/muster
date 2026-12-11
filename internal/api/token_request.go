@@ -134,29 +134,39 @@ const (
 // The route's refusals.
 const (
 	TokenRequestNotFound   = "no such key request for this machine (it expired, muster restarted, or the secret is wrong)"
-	TokenRequestScopeOnly  = "only a task-delivery or an owner-asks key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
+	TokenRequestScopeOnly  = "only a task-delivery, an owner-asks or an officer-relay key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
 	TokenRequestTeamHost   = "a team host cannot request a key: a team has no phone to approve it on"
 	TokenRequestNoApprover = "no phone with a confirmation key is paired to this account, and this server has no passkeys: pair the muster app first (Account, Devices)"
 	TokenRequestTooMany    = "too many key requests: answer or let the open ones expire first (at most 3 open and 6 an hour per machine, 6 open and 12 an hour per account)"
 	TokenRequestBadName    = "a key's name is one line of plain text: no line breaks or control or formatting characters"
+	// TokenRequestRelayOfficers: an officer-relay request names its two
+	// officers, and no other request names any.
+	TokenRequestRelayOfficers = "an officer-relay key names read_officer and a different queue_officer (one line of plain text each); " +
+		"no other key names officers"
+	// TokenRequestRelayNoOfficer: one of them is not one of the owner's
+	// built-in officers (or the store is off).
+	TokenRequestRelayNoOfficer = "read_officer and queue_officer must each be one of your built-in officers (`muster officer ls`)"
 )
 
 // tokenRequest is one machine's request for a key.
 type tokenRequest struct {
-	id         int64
-	owner      int64
-	mirrorTok  int64 // the mirror token row that filed it: the only one that collects it
-	host       string
-	session    string // the calling session's label, when the host lists it; else ""
-	name       string
-	scope      string
-	secretHash [sha256.Size]byte
-	card       int64
-	filed      time.Time
-	approvedAt time.Time
-	via        string // how the card was confirmed: apitokens.ApprovedViaPhone or ApprovedViaPasskey
-	state      string
-	released   bool // its card's pending decision was dropped (expired)
+	id        int64
+	owner     int64
+	mirrorTok int64 // the mirror token row that filed it: the only one that collects it
+	host      string
+	session   string // the calling session's label, when the host lists it; else ""
+	name      string
+	scope     string
+	// readOfficer and queueOfficer: an officer-relay key's two officers
+	// (both set iff scope is officer-relay).
+	readOfficer, queueOfficer string
+	secretHash                [sha256.Size]byte
+	card                      int64
+	filed                     time.Time
+	approvedAt                time.Time
+	via                       string // how the card was confirmed: apitokens.ApprovedViaPhone or ApprovedViaPasskey
+	state                     string
+	released                  bool // its card's pending decision was dropped (expired)
 }
 
 // expired reports whether r is past its window at now: a pending card's, or
@@ -413,12 +423,15 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in struct {
-		Scope string `json:"scope"`
-		Name  string `json:"name"`
+		Scope        string `json:"scope"`
+		Name         string `json:"name"`
+		ReadOfficer  string `json:"read_officer"`
+		QueueOfficer string `json:"queue_officer"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, tokenRequestBodyLimit)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery" | "owner-asks", "name": "…"}`})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery" | "owner-asks" | "officer-relay", "name": "…", ` +
+			`"read_officer"?, "queue_officer"?}`})
 		return
 	}
 	// 🔴 THE SCOPE ALLOWLIST, BEFORE ANY CARD: a full-access key (or any
@@ -444,6 +457,18 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	}
 	if name == "" {
 		name = "Task delivery on " + t.Host
+		if scope == apitokens.ScopeOfficerRelay {
+			name = "Officer relay on " + t.Host
+		}
+	}
+	// 🔴 AN OFFICER-RELAY KEY IS BOUND TO TWO OF THE OWNER'S OWN OFFICERS,
+	// named here, before any card: two different ids, each one line of plain
+	// text (the card shows them), each one the owner defines in the built-in
+	// store NOW (and again when the card is confirmed). No other scope names
+	// any.
+	if why := s.tokenRequestRelayRefusal(ctx, p.UserID, scope, in.ReadOfficer, in.QueueOfficer); why != "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": why})
+		return
 	}
 	// Someone must be able to answer the card: a phone with a step-up key, or
 	// a passkey in muster.
@@ -472,7 +497,7 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	req := &tokenRequest{owner: p.UserID, mirrorTok: t.ID, host: t.Host, session: session, name: name, scope: scope,
-		secretHash: sha256.Sum256([]byte(secret))}
+		readOfficer: in.ReadOfficer, queueOfficer: in.QueueOfficer, secretHash: sha256.Sum256([]byte(secret))}
 	s.releaseTokenRequestCards()
 	if !s.tokenRequests.reserve(req) {
 		s.writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": TokenRequestTooMany})
@@ -500,6 +525,16 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 			if dp, ok := authz.From(ctx); ok && stepUpDoor(ctx, dp, card) == stepUpDoorPasskey {
 				via = apitokens.ApprovedViaPasskey
 			}
+			// 🔴 THE TWO OFFICERS STILL EXIST WHEN THE OWNER CONFIRMS: one
+			// deleted since the request was filed refuses the request, and
+			// nothing is approved.
+			if why := s.tokenRequestRelayRefusal(ctx, p.UserID, scope, req.readOfficer, req.queueOfficer); why != "" {
+				if got, ok := s.tokenRequests.decide(id, false, ""); ok {
+					s.tokenRequestAudit(ctx, "api_token_request.refused", id, map[string]any{"host": got.host, "scope": got.scope, "card": got.card,
+						"why": "officer gone"})
+				}
+				return toolErr("%s: nothing was approved; the machine must ask again", why)
+			}
 			got, ok := s.tokenRequests.decide(id, true, via)
 			if !ok {
 				return toolErr("this key request expired or is gone, so nothing was approved; the machine must ask again")
@@ -513,8 +548,11 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 			}
 		}})
 	s.askFiled(ask)
-	s.tokenRequestAudit(ctx, "api_token_request.filed", id, map[string]any{"host": t.Host, "session": session, "scope": scope,
-		"name": name, "card": ask.ID})
+	filed := map[string]any{"host": t.Host, "session": session, "scope": scope, "name": name, "card": ask.ID}
+	if scope == apitokens.ScopeOfficerRelay {
+		filed["read_officer"], filed["queue_officer"] = req.readOfficer, req.queueOfficer
+	}
+	s.tokenRequestAudit(ctx, "api_token_request.filed", id, filed)
 	s.logger.Printf("token-request: host %s asked user %d for a %s key; card %d waits for the owner", t.Host, p.UserID, scope, ask.ID)
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusCreated, map[string]any{"id": id, "secret": secret, "status": tokenReqPending,
@@ -542,13 +580,50 @@ const tokenRequestOwnerAsksSentence = "It can ask you questions, read back and w
 
 // tokenRequestWords is a key request card's title, its one-line why (after
 // "<who> asks for a key that can only ") and its fixed first preview line,
-// for the requested scope. 🔴 ONE PLACE: a card never names what another
-// scope reaches.
-func tokenRequestWords(scope string) (title, can, sentence string) {
-	if scope == apitokens.ScopeOwnerAsks {
+// for request r's scope. 🔴 ONE PLACE: a card never names what another
+// scope reaches. An officer-relay card names its two officers, which the
+// request route admitted only as plain text (plainKeyName).
+func tokenRequestWords(r *tokenRequest) (title, can, sentence string) {
+	switch r.scope {
+	case apitokens.ScopeOwnerAsks:
 		return "Allow a key that asks you?", "ask you questions and keep its own pages", tokenRequestOwnerAsksSentence
+	case apitokens.ScopeOfficerRelay:
+		return "Allow an officer relay key?",
+			"read officer " + r.readOfficer + "'s items, contacts and approved templates, and queue items for officer " + r.queueOfficer,
+			"It can read officer " + r.readOfficer + "'s items, contacts and approved templates, and queue relay items (at most " +
+				strconv.Itoa(relayQueueCap) + " a day) for officer " + r.queueOfficer + ", and nothing else."
 	}
 	return "Allow a task delivery key?", "add files, comments and status to your tasks", tokenRequestScopeSentence
+}
+
+// tokenRequestRelayRefusal is why a key request of scope naming read and
+// queue officers is refused ("" when it is not): an officer-relay request
+// names two different officers, each one line of plain text and one the
+// owner defines in the built-in store now; any other scope names none.
+func (s *Server) tokenRequestRelayRefusal(ctx context.Context, owner int64, scope, read, queue string) string {
+	if scope != apitokens.ScopeOfficerRelay {
+		if read != "" || queue != "" {
+			return TokenRequestRelayOfficers
+		}
+		return ""
+	}
+	if apitokens.RelayOfficersRefusal(read, queue) != nil || !plainKeyName(read) || !plainKeyName(queue) {
+		return TokenRequestRelayOfficers
+	}
+	if s.officerStore == nil {
+		return TokenRequestRelayNoOfficer
+	}
+	for _, o := range []string{read, queue} {
+		ok, err := s.officerStore.Defined(s.officerPrincipal(ctx, owner), owner, o)
+		if err != nil {
+			s.logger.Printf("token-request: user %d: is officer %s defined: %v", owner, o, err)
+			return TokenRequestRelayNoOfficer
+		}
+		if !ok {
+			return TokenRequestRelayNoOfficer
+		}
+	}
+	return ""
 }
 
 // plainKeyName reports whether a requested key name is one line of plain
@@ -583,7 +658,7 @@ func tokenRequestCard(r *tokenRequest, ip string) *attention.StepUpCard {
 	}
 	details += " Confirming lets that machine collect one key, once, within " + strconv.Itoa(int(tokenCollectTTL/time.Minute)) +
 		" minutes; refusing mints nothing. Only this key's SHA-256 is kept."
-	title, can, sentence := tokenRequestWords(r.scope)
+	title, can, sentence := tokenRequestWords(r)
 	return &attention.StepUpCard{
 		Tool:  tokenRequestCardTool,
 		Title: title,
@@ -652,10 +727,10 @@ func (s *Server) handleTokenRequestCollect(w http.ResponseWriter, r *http.Reques
 	}
 	minter := s.ext.APITokens.(apitokens.ApprovedMinter)
 	tok, rec, err := minter.CreateApproved(ctx, apitokens.ApprovedMint{Name: got.name, Scope: got.scope, For: got.host,
-		MirrorToken: got.mirrorTok, Via: got.via, Request: got.id, ApprovedAt: got.approvedAt})
+		MirrorToken: got.mirrorTok, Via: got.via, Request: got.id, ApprovedAt: got.approvedAt, ReadOfficer: got.readOfficer, QueueOfficer: got.queueOfficer})
 	switch {
 	case errors.Is(err, apitokens.ErrUserDisabled), errors.Is(err, apitokens.ErrSessionEnded), errors.Is(err, apitokens.ErrNotPhoneApprovable),
-		errors.Is(err, apitokens.ErrMachineRevoked):
+		errors.Is(err, apitokens.ErrMachineRevoked), errors.Is(err, apitokens.ErrRelayOfficers):
 		s.tokenRequests.settle(id, tokenReqRefused)
 		s.logger.Printf("token-request: request %d of host %s not minted: %v", id, got.host, err)
 		s.writeJSON(w, http.StatusGone, map[string]any{"status": tokenReqRefused,

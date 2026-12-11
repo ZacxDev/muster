@@ -91,19 +91,29 @@ const (
 	// (explicitScopeRoutes): an ask and a page belong to the key that made
 	// them.
 	ScopeOwnerAsks = "owner-asks"
+	// ScopeOfficerRelay reaches the officer-relay routes and nothing else
+	// (migration 0231, internal/api token_relay.go): read the items,
+	// contacts and approved templates of ONE of the owner's built-in
+	// officers (Token.RelayReadOfficer) and queue relay.* items for ONE other
+	// (Token.RelayQueueOfficer), both bound when the key is requested. What a
+	// scheduled job that triages an officer's inbox holds instead of a full
+	// token. A full token does NOT reach those routes (explicitScopeRoutes).
+	// 🔴 ONLY A MACHINE'S REQUEST MINTS ONE (CreateApproved): the browser's
+	// Create names no officers, so CleanScope refuses this scope.
+	ScopeOfficerRelay = "officer-relay"
 )
 
 // PhoneApprovable reports whether a key of scope may be minted by a machine's
 // REQUEST approved on the owner's phone (internal/api token_request.go)
 // rather than in the browser. 🔴 THE ONE ALLOWLIST: the request route refuses
 // any other scope before it files a card, and CreateApproved refuses it again
-// before it inserts, both through this function. Today it is task-delivery
-// and owner-asks; a full-access key is never minted this way, and neither is
+// before it inserts, both through this function. Today it is task-delivery,
+// owner-asks and officer-relay; a full-access key is never minted this way, and neither is
 // any scope not named here (an allowlist: a scope added later is refused
 // until someone writes it in). The database's api_tokens_approved_scope CHECK
-// (0219, widened by 0226) is the wall behind it.
+// (0219, widened by 0226 and 0231) is the wall behind it.
 func PhoneApprovable(scope string) bool {
-	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks
+	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks || scope == ScopeOfficerRelay
 }
 
 // MaxNameLen bounds a token's label, in characters.
@@ -128,7 +138,9 @@ var (
 	// with the System principal, which is nobody's).
 	ErrNoUser = errors.New("apitokens: no user principal on this context")
 	// ErrBadScope: the scope is not ScopeFull, ScopeSummary, ScopeAgentCreate,
-	// ScopeAccountUsage, ScopeContentSets, ScopeTaskDelivery or ScopeOwnerAsks.
+	// ScopeAccountUsage, ScopeContentSets, ScopeTaskDelivery or
+	// ScopeOwnerAsks (ScopeOfficerRelay is minted only on a machine's
+	// request, CreateApproved, never by Create).
 	ErrBadScope = errors.New("apitokens: unknown token scope")
 	// ErrNameTooLong: the label is longer than MaxNameLen characters.
 	ErrNameTooLong = fmt.Errorf("apitokens: a token name is at most %d characters", MaxNameLen)
@@ -138,7 +150,23 @@ var (
 	// ErrMachineRevoked: the mirror token that requested a phone-approved key
 	// is revoked (or not the owner's), so the key is not minted.
 	ErrMachineRevoked = errors.New("apitokens: the machine that requested this key has been revoked")
+	// ErrRelayOfficers: an officer-relay key must name two different
+	// officers, and no other key names any.
+	ErrRelayOfficers = errors.New("apitokens: an officer-relay key names a read officer and a different queue officer; no other key names officers")
 )
+
+// MaxOfficerLen bounds an officer id an officer-relay key names (0231's CHECK).
+const MaxOfficerLen = 200
+
+// RelayOfficersRefusal is ErrRelayOfficers when read and queue are not two
+// different, non-empty officer ids of at most MaxOfficerLen bytes; nil when
+// they are. Whether the owner defines them is the caller's check.
+func RelayOfficersRefusal(read, queue string) error {
+	if read == "" || queue == "" || read == queue || len(read) > MaxOfficerLen || len(queue) > MaxOfficerLen {
+		return ErrRelayOfficers
+	}
+	return nil
+}
 
 // Token is one token's record. It never carries the token or its hash.
 type Token struct {
@@ -163,6 +191,13 @@ type Token struct {
 	// RevokedWithMachine: the key was revoked because the mirror token that
 	// requested it was (migration 0219's trigger).
 	RevokedWithMachine bool `json:"revokedWithMachine,omitempty"`
+	// RelayReadOfficer and RelayQueueOfficer are the two built-in officers an
+	// officer-relay key is bound to (migration 0231): the one whose items,
+	// contacts and approved templates it reads, and the one it queues items
+	// for. Both set iff Scope is ScopeOfficerRelay, never the same officer
+	// (api_tokens_relay_officers); "" for every other key.
+	RelayReadOfficer  string `json:"relayReadOfficer,omitempty"`
+	RelayQueueOfficer string `json:"relayQueueOfficer,omitempty"`
 }
 
 // How an approved key's card was confirmed (api_tokens.approved_via).
@@ -241,12 +276,12 @@ func NewPG(pool *pgxpool.Pool) *PGStore { return &PGStore{pool: pool, now: time.
 var _ Store = (*PGStore)(nil)
 
 const cols = `id, user_id, name, created_at, last_used_at, revoked_at, scope, coalesce(approved_for, ''),
-	coalesce(approved_via, ''), revoked_with_machine`
+	coalesce(approved_via, ''), revoked_with_machine, coalesce(relay_read_officer, ''), coalesce(relay_queue_officer, '')`
 
 func scan(row pgx.Row) (Token, error) {
 	var t Token
 	err := row.Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor,
-		&t.ApprovedVia, &t.RevokedWithMachine)
+		&t.ApprovedVia, &t.RevokedWithMachine, &t.RelayReadOfficer, &t.RelayQueueOfficer)
 	return t, err
 }
 
@@ -269,10 +304,12 @@ func (s *PGStore) Authenticate(ctx context.Context, token string) (Token, error)
 	var t Token
 	var disabled bool
 	err := s.pool.QueryRow(ctx, `SELECT t.id, t.user_id, t.name, t.created_at, t.last_used_at, t.revoked_at, t.scope,
-			coalesce(t.approved_for, ''), coalesce(t.approved_via, ''), t.revoked_with_machine, u.disabled_at IS NOT NULL
+			coalesce(t.approved_for, ''), coalesce(t.approved_via, ''), t.revoked_with_machine,
+			coalesce(t.relay_read_officer, ''), coalesce(t.relay_queue_officer, ''), u.disabled_at IS NOT NULL
 		FROM api_tokens t JOIN users u ON u.id = t.user_id
 		WHERE t.token_hash = $1 AND u.id IN (`+users.PersonIDs+`)`, Hash(token)).
-		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor, &t.ApprovedVia, &t.RevokedWithMachine, &disabled)
+		Scan(&t.ID, &t.UserID, &t.Name, &t.CreatedAt, &t.LastUsedAt, &t.RevokedAt, &t.Scope, &t.ApprovedFor, &t.ApprovedVia, &t.RevokedWithMachine,
+			&t.RelayReadOfficer, &t.RelayQueueOfficer, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Token{}, ErrBadToken
 	}
@@ -426,6 +463,10 @@ type ApprovedMint struct {
 	// owner's session cutoff (a Sign out everywhere, a password reset since)
 	// is refused ErrSessionEnded.
 	ApprovedAt time.Time
+	// ReadOfficer and QueueOfficer are an officer-relay key's two officers
+	// (both required, and different, for that scope; both empty for any
+	// other).
+	ReadOfficer, QueueOfficer string
 }
 
 // ApprovedMinter is the store's mint of a phone-approved key. It is not part
@@ -465,6 +506,17 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 	if host == "" || m.ApprovedAt.IsZero() || m.MirrorToken <= 0 || (m.Via != ApprovedViaPhone && m.Via != ApprovedViaPasskey) {
 		return "", Token{}, errors.New("apitokens: an approved key names its machine, its mirror token, how and when it was approved")
 	}
+	// 🔴 AN OFFICER-RELAY KEY NAMES ITS TWO OFFICERS, AND NO OTHER KEY NAMES
+	// ANY (api_tokens_relay_officers is the wall behind this).
+	var read, queue any
+	if m.Scope == ScopeOfficerRelay {
+		if err := RelayOfficersRefusal(m.ReadOfficer, m.QueueOfficer); err != nil {
+			return "", Token{}, err
+		}
+		read, queue = m.ReadOfficer, m.QueueOfficer
+	} else if m.ReadOfficer != "" || m.QueueOfficer != "" {
+		return "", Token{}, ErrRelayOfficers
+	}
 	tok, err := New()
 	if err != nil {
 		return "", Token{}, err
@@ -499,8 +551,9 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 		if err != nil {
 			return err
 		}
-		t, err = scan(tx.QueryRow(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope, approved_for, approved_via, approved_mirror_token_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+cols, p.UserID, name, Hash(tok), m.Scope, host, m.Via, m.MirrorToken))
+		t, err = scan(tx.QueryRow(ctx, `INSERT INTO api_tokens (user_id, name, token_hash, scope, approved_for, approved_via, approved_mirror_token_id,
+				relay_read_officer, relay_queue_officer)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+cols, p.UserID, name, Hash(tok), m.Scope, host, m.Via, m.MirrorToken, read, queue))
 		if err != nil {
 			return err
 		}

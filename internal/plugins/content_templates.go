@@ -575,6 +575,55 @@ func (s *PGStore) ApprovedTemplates(ctx context.Context, officer string, now tim
 	return out, nil
 }
 
+// templateUsesToday is how many drafts set setID's templates on venue have
+// already approved with no click today (UTC, by the database's clock): the
+// count TemplateAutoApprovalRefusal receives as usedToday, and the one an
+// officer-relay key reads as a template's used_today. 🔴 ONE QUERY for both,
+// so the number a relay sees is the number the cap is checked against.
+func templateUsesToday(ctx context.Context, q rowQuerier, setID int64, venue string) (int, error) {
+	var used int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM plugin_content_template_uses u JOIN plugin_content_templates t ON t.id = u.template_id
+		WHERE t.set_id = $1 AND t.venue = $2 AND (u.used_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date`,
+		setID, venue).Scan(&used)
+	return used, err
+}
+
+// RelayTemplate is one template as an officer-relay key reads it: exactly
+// what officer_content_due lists (OfficerTemplate), and UsedToday, how many
+// drafts its set's templates on its venue already approved today (UTC) —
+// the cap PerDay is checked against (templateUsesToday).
+type RelayTemplate struct {
+	OfficerTemplate
+	UsedToday int `json:"used_today"`
+}
+
+// ApprovedTemplatesWithUse is ApprovedTemplates with each template's
+// UsedToday. Read as ctx's principal (the officer's owner).
+func (s *PGStore) ApprovedTemplatesWithUse(ctx context.Context, officer string, now time.Time) ([]RelayTemplate, error) {
+	ts, err := s.ApprovedTemplates(ctx, officer, now)
+	if err != nil {
+		return nil, err
+	}
+	type setVenue struct {
+		set   int64
+		venue string
+	}
+	used := map[setVenue]int{}
+	out := make([]RelayTemplate, 0, len(ts))
+	for _, t := range ts {
+		k := setVenue{t.SetID, t.Venue}
+		n, ok := used[k]
+		if !ok {
+			if n, err = templateUsesToday(ctx, s.pool, t.SetID, t.Venue); err != nil {
+				return nil, err
+			}
+			used[k] = n
+		}
+		out = append(out, RelayTemplate{OfficerTemplate: t, UsedToday: n})
+	}
+	return out, nil
+}
+
 // templateHistoryTx reads the person's history for a DM of step `step` of
 // set setID (TemplateHistory), excluding draft self.
 //
@@ -688,10 +737,8 @@ func (s *PGStore) autoApproveTemplateTx(ctx context.Context, tx pgx.Tx, d Draft)
 	if err := json.Unmarshal(d.ContentTemplateVars, &vars); err != nil {
 		return d, "the draft's template values could not be read", nil
 	}
-	var used int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM plugin_content_template_uses u JOIN plugin_content_templates t ON t.id = u.template_id
-		WHERE t.set_id = $1 AND t.venue = $2 AND (u.used_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date`,
-		cs.ID, t.Venue).Scan(&used); err != nil {
+	used, err := templateUsesToday(ctx, tx, cs.ID, t.Venue)
+	if err != nil {
 		return d, "", err
 	}
 	if d.ContactID == nil {
