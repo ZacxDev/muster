@@ -3,9 +3,18 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # 🔴 TEMPORARY: THE GO COMPILER ONLY, FROM A PINNED nixpkgs MASTER COMMIT.
+    # go.mod's floor is `go 1.26.12` (the release that fixes the reachable
+    # net/http advisories), and no nixpkgs channel carried go_1_26 1.26.12
+    # yet; this commit does, and Hydra had built it. `goPinned` below is its
+    # ONLY reader: everything else, including `buildGoModule` itself, comes
+    # from `nixpkgs`. TO REMOVE IT once nixpkgs-unstable has go_1_26 >= the
+    # floor: delete this input and the `nixpkgs-go` argument, make `goPinned`
+    # return `pkgs.go_1_26`, and run `nix flake lock --update-input nixpkgs`.
+    nixpkgs-go.url = "github:NixOS/nixpkgs/5a36420d43379fb38815843d5049a4d0284fd962";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, nixpkgs-go }:
     let
       # Darwin is listed because everything here is pure Go and has no reason
       # not to build there. The IMAGE is Linux-only, and is exposed only on
@@ -195,13 +204,18 @@
       #
       # ⚠ `go_1_26` TRACKS A SERIES, NOT A PATCH RELEASE. This binding holds
       # the MINOR version; the PATCH floor is held by `go.mod`'s `go` directive
-      # (`go 1.26.11`), which makes a toolchain older than that refuse to build
+      # (`go 1.26.12`), which makes a toolchain older than that refuse to build
       # the module at all. So a `flake.lock` whose `go_1_26` is below the floor
       # fails loudly instead of building an unpatched binary — move the lock
       # forward, never the directive back.
       # `internal/modulegate/gotoolchain_test.go` pins that every Go build site
       # names the `go` directive's minor.
-      buildGoPinned = pkgs: pkgs.buildGo126Module;
+      #
+      # 🔴 TEMPORARY: the compiler comes from the `nixpkgs-go` input (see its
+      # comment in `inputs`); the builder stays `nixpkgs`' own, with only its
+      # `go` swapped. Removal: `goPinned = pkgs: pkgs.go_1_26;`.
+      goPinned = pkgs: nixpkgs-go.legacyPackages.${pkgs.stdenv.hostPlatform.system}.go_1_26;
+      buildGoPinned = pkgs: pkgs.buildGo126Module.override { go = goPinned pkgs; };
 
       # 🔴 ONE BINDING, READ BY EVERY GO DERIVATION, BECAUSE THERE IS ONE
       # MODULE. Several literals would be several chances for one to go stale,
@@ -224,7 +238,7 @@
       # here with the value nix printed for the first fetch that actually
       # succeeded, and the `nix` CI job added with this change is what will
       # contradict it next time.
-      goVendorHash = "sha256-pemfRTHNl153YEGKfhanXzxvdK5cLGmNV0xYhQmqeEw=";
+      goVendorHash = "sha256-Ya66AJV5ASiPq80wpipw3BoRan4hfk2eGQrva7PnpUg=";
 
       # goCheckPhase builds a check phase for one of this flake's Go
       # derivations. `testPaths` is the package pattern `go test` is given.
@@ -716,7 +730,7 @@
           packages = [
             # The same toolchain the package and the CI job use — see
             # `buildGoPinned` above for why it is pinned rather than inherited.
-            pkgs.go_1_26
+            (goPinned pkgs)
             pkgs.git
             pkgs.python3
             # For `make test-db` and the compose file.
