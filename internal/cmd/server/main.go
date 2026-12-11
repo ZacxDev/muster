@@ -2425,8 +2425,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.ChiefPrimaryRolloverTokens > 0 && ext.Gateway != nil && ext.ChiefUsage != nil:
-		l.Printf("chief primary rollover: ON (%s=%d) — every %s a chief whose primary chat's context is over that many tokens, "+
-			"or whose newest primary turn overflowed the model's context window, is given a fresh primary once it is idle",
+		l.Printf("chief primary rollover: ON (%s=%d) — every %s a chief whose primary chat's latest recorded context is over "+
+			"that many tokens is given a fresh primary once it is idle",
 			envChiefPrimaryRolloverTokens, ext.ChiefPrimaryRolloverTokens, api.ChiefPrimaryRolloverInterval)
 	case ext.ChiefPrimaryRolloverTokens > 0:
 		l.Printf("chief primary rollover: INERT — %s=%d but there is no agent gateway or no database to read the chief's usage from",

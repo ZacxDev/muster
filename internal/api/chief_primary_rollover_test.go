@@ -218,16 +218,15 @@ func (r *rollAgents) holder() string {
 }
 
 // rollUsage is the chief's usage rows: per session, its latest fill and
-// whether its newest turn overflowed; every recorded turn is kept.
+// every recorded turn is kept.
 type rollUsage struct {
-	mu       sync.Mutex
-	fill     map[int64]int64 // session -> latest context_tokens (absent: none recorded)
-	overflow map[int64]bool  // session -> newest turn failed on the window
-	turns    []chiefusage.Turn
+	mu    sync.Mutex
+	fill  map[int64]int64 // session -> latest context_tokens (absent: none recorded)
+	turns []chiefusage.Turn
 }
 
 func newRollUsage() *rollUsage {
-	return &rollUsage{fill: map[int64]int64{}, overflow: map[int64]bool{}}
+	return &rollUsage{fill: map[int64]int64{}}
 }
 
 func (u *rollUsage) RecordTurn(_ context.Context, t chiefusage.Turn) error {
@@ -246,18 +245,6 @@ func (u *rollUsage) LatestContext(_ context.Context, id int64) (chiefusage.Sessi
 	defer u.mu.Unlock()
 	n, ok := u.fill[id]
 	return chiefusage.SessionContext{Tokens: n}, ok, nil
-}
-
-func (u *rollUsage) LatestOverflowed(_ context.Context, id int64) (bool, error) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return u.overflow[id], nil
-}
-
-func (u *rollUsage) recorded() []chiefusage.Turn {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return append([]chiefusage.Turn(nil), u.turns...)
 }
 
 // rollPlugins is the owner's plugin queue: queued is how many messages wait.
@@ -370,32 +357,25 @@ func (f *rollFixture) pass(t *testing.T) int {
 }
 
 // TestRolloverDue pins the threshold rule, with a fill on each side of the
-// threshold and at it, an overflow with and without a fill, and the off
-// switch over a case that would otherwise roll.
+// threshold and at it, none recorded, and the off switch over a fill that
+// would otherwise roll.
 func TestRolloverDue(t *testing.T) {
 	for _, c := range []struct {
 		name              string
 		threshold, tokens int64
-		found, overflowed bool
-		wantDue           bool
-		wantSize          int64
+		found, want       bool
 	}{
-		{"above", 150_000, 918_000, true, false, true, 918_000},
-		{"just above", 150_000, 150_001, true, false, true, 150_001},
-		{"at the threshold", 150_000, 150_000, true, false, false, 0},
-		{"below", 150_000, 40_000, true, false, false, 0},
-		{"none recorded", 150_000, 0, false, false, false, 0},
-		{"overflowed, none recorded", 150_000, 0, false, true, true, -1},
-		{"overflowed under a fill below", 150_000, 90_000, true, true, true, -1},
-		{"overflowed over a fill above", 150_000, 918_000, true, true, true, 918_000},
-		{"off", 0, 918_000, true, true, false, 0},
-		{"negative is off", -5, 918_000, true, true, false, 0},
+		{"above", 150_000, 918_000, true, true},
+		{"just above", 150_000, 150_001, true, true},
+		{"at the threshold", 150_000, 150_000, true, false},
+		{"below", 150_000, 40_000, true, false},
+		{"none recorded", 150_000, 918_000, false, false},
+		{"off", 0, 918_000, true, false},
+		{"negative is off", -5, 918_000, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			due, size := rolloverDue(c.threshold, c.tokens, c.found, c.overflowed)
-			if due != c.wantDue || size != c.wantSize {
-				t.Errorf("rolloverDue(%d, %d, %v, %v) = %v, %d; want %v, %d", c.threshold, c.tokens, c.found, c.overflowed,
-					due, size, c.wantDue, c.wantSize)
+			if got := rolloverDue(c.threshold, c.tokens, c.found); got != c.want {
+				t.Errorf("rolloverDue(%d, %d, %v) = %v, want %v", c.threshold, c.tokens, c.found, got, c.want)
 			}
 		})
 	}
@@ -423,7 +403,7 @@ func TestTheHandoverPromptsAreTheirOwn(t *testing.T) {
 // TestTheSweepRollsAPrimaryOverItsThreshold: a primary whose latest fill is
 // over the threshold is rolled: a new primary, the old archived, the old chat's
 // last turn the ROLLOVER prompt (not the owner's), the new primary's first turn
-// the fenced handover, the delivery claim released, the rollover logged with
+// the fenced handover, the delivery claim never taken, the rollover logged with
 // the chief, both chats, the size and whether the handover was written.
 func TestTheSweepRollsAPrimaryOverItsThreshold(t *testing.T) {
 	f := newRollFixture(t, 150_000)
@@ -449,7 +429,7 @@ func TestTheSweepRollsAPrimaryOverItsThreshold(t *testing.T) {
 		t.Errorf("second turn %q in %q, want the fenced handover in the new primary", texts[1], keys[1])
 	}
 	if h := f.ag.holder(); h != "" {
-		t.Errorf("the delivery claim is still held by %q after the switch", h)
+		t.Errorf("the delivery claim is held by %q after the switch; the rollover takes none", h)
 	}
 	eventuallyAPI(t, "the handover's log line", func() bool { return strings.Contains(f.logs.String(), "handover written: true") })
 	logs := f.logs.String()
@@ -491,12 +471,12 @@ func TestTheSweepLeavesAPrimaryAtOrUnderItsThreshold(t *testing.T) {
 }
 
 // TestAZeroThresholdTurnsTheRolloverOff: with the threshold 0, a primary far
-// over any threshold and overflowed is not rolled, and the loop returns at
+// over any threshold is not rolled, and the loop returns at
 // once. Control: the same primary with a threshold is rolled.
 func TestAZeroThresholdTurnsTheRolloverOff(t *testing.T) {
 	f := newRollFixture(t, 0)
 	id := f.ag.primary().ID
-	f.usage.fill[id], f.usage.overflow[id] = 918_000, true
+	f.usage.fill[id] = 918_000
 	if n := f.pass(t); n != 0 || f.ag.freshCalls() != 0 {
 		t.Fatalf("off: rolled %d (switches %d), want none", n, f.ag.freshCalls())
 	}
@@ -516,9 +496,9 @@ func TestAZeroThresholdTurnsTheRolloverOff(t *testing.T) {
 // TestTheSweepWaitsForAnIdleChief: over its threshold, a primary is NOT rolled
 // while the chief is busy — a turn running on the chief, a turn in the primary
 // itself, a plugin message queued, a retry of them running, a delivery holding
-// the claim, another fresh primary being made, the chief not running — and
-// nothing is switched; another's claim is left where it was, and the sweep's
-// own claim never outlives the check. Once the obstacle is gone the next pass
+// another fresh primary being made, the chief not running — and nothing is
+// switched, and the delivery claim is left as it was. Once the obstacle is
+// gone the next pass
 // rolls it.
 func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 	for _, c := range []struct {
@@ -531,7 +511,8 @@ func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 			return func() { f.s.turns.leave(rollChiefID) }
 		}, rolloverTurnRunning},
 		{"a turn in the primary", func(f *rollFixture) func() {
-			return f.s.sessionTurns.begin(f.ag.primary().SessionKey)
+			_, end := f.s.sessionTurns.beginEdge(f.ag.primary().SessionKey)
+			return func() { end() }
 		}, rolloverTurnRunning},
 		{"a message queued", func(f *rollFixture) func() {
 			f.plug.queued = 1
@@ -541,10 +522,6 @@ func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 			f.s.pluginRetrying.Store(int64(rollOwner), true)
 			return func() { f.s.pluginRetrying.Delete(int64(rollOwner)) }
 		}, rolloverDeliveryQueued},
-		{"a delivery holding the claim", func(f *rollFixture) func() {
-			f.ag.claim = "host/plugins/abc"
-			return func() { f.ag.claim = "" }
-		}, rolloverDeliveryInFlight},
 		{"another fresh primary", func(f *rollFixture) func() {
 			f.s.freshPrimaries.Store(int64(rollChiefID), struct{}{})
 			return func() { f.s.freshPrimaries.Delete(int64(rollChiefID)) }
@@ -580,19 +557,20 @@ func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 	}
 }
 
-// TestAnOverflowedPrimaryIsRolledAndTheNewOneStarts: a primary whose newest
-// turn failed on the context window — no fill recorded at all — is rolled; its
-// handover turn fails the same way (stored, and recorded as an overflow by the
-// one recorder), and the new primary still starts, told no handover was
+// TestABrokenPrimaryOverItsFillIsRolledAndTheNewOneStarts is the incident's
+// shape: a primary whose last RECORDED fill is far over the threshold and
+// whose every turn since fails with the provider's context-window error. It is
+// rolled by the fill rule; its handover turn fails the same way and is stored
+// in the old chat, and the new primary still starts, told no handover was
 // written.
-func TestAnOverflowedPrimaryIsRolledAndTheNewOneStarts(t *testing.T) {
+func TestABrokenPrimaryOverItsFillIsRolledAndTheNewOneStarts(t *testing.T) {
 	f := newRollFixture(t, 150_000)
 	old := f.ag.primary()
-	f.usage.overflow[old.ID] = true
+	f.usage.fill[old.ID] = 918_000
 	f.gw.fail[old.SessionKey] = &agents.RuntimeError{Status: 502, Type: "turn_failed",
 		Message: "API Error: 400 Your input exceeds the context window of this model. Please adjust your input and try again."}
 	if n := f.pass(t); n != 1 {
-		t.Fatalf("an overflowed primary rolled %d, want 1", n)
+		t.Fatalf("a broken primary over its fill rolled %d, want 1", n)
 	}
 	fresh := f.ag.primary()
 	eventuallyAPI(t, "the handover's two turns", func() bool { k, _ := f.gw.turns(); return len(k) == 2 })
@@ -604,9 +582,6 @@ func TestAnOverflowedPrimaryIsRolledAndTheNewOneStarts(t *testing.T) {
 		t.Errorf("second turn %q in %q, want FreshPrimaryNoHandover in the new primary", texts[1], keys[1])
 	}
 	eventuallyAPI(t, "the handover's log line", func() bool { return strings.Contains(f.logs.String(), "handover written: false") })
-	if !strings.Contains(f.logs.String(), "its newest turn failed on the model's context window") {
-		t.Errorf("the log does not say the overflow triggered it:\n%s", f.logs.String())
-	}
 	msgs, _ := f.ag.ListRecentChatMessages(context.Background(), old.ID, 0)
 	stored := false
 	for _, m := range msgs {
@@ -615,67 +590,27 @@ func TestAnOverflowedPrimaryIsRolledAndTheNewOneStarts(t *testing.T) {
 	if !stored {
 		t.Errorf("the failed handover turn was not stored in the old primary: %+v", msgs)
 	}
-	var overflowed, clean int
-	for _, tu := range f.usage.recorded() {
-		switch {
-		case tu.SessionID == old.ID && tu.ContextOverflow:
-			overflowed++
-		case tu.SessionID == fresh.ID && !tu.ContextOverflow:
-			clean++
-		}
-	}
-	if overflowed != 1 || clean != 1 {
-		t.Errorf("recorded turns: %d overflowed in the old primary, %d clean in the new; want 1 and 1: %+v", overflowed, clean, f.usage.recorded())
-	}
 }
 
-// TestADeliveryDuringTheRolloverLandsInTheNewPrimary: a delivery arriving
-// while the switch runs does what every delivery does — take the chief's
-// delivery claim, then pick the primary under it — and LOSES the claim, so it
-// stays queued; its retry once the switch is done takes the claim and picks
-// the NEW primary. Control: the same delivery with the rollover's claim
-// removed takes the claim mid-switch, and would have picked the old primary.
-func TestADeliveryDuringTheRolloverLandsInTheNewPrimary(t *testing.T) {
-	deliver := func(f *rollFixture) (won bool, into agents.ChatSession) {
-		ctx := context.Background()
-		won, _ = f.ag.ClaimKickoffForDelivery(ctx, rollChiefID, "host/plugins/msg-9", time.Minute)
-		if !won {
-			return false, agents.ChatSession{}
-		}
-		defer func() { _ = f.ag.ReleaseKickoffClaim(ctx, rollChiefID, "host/plugins/msg-9") }()
-		into, _ = f.s.primarySession(ctx, f.ag.chief)
-		return true, into
-	}
-
+// TestTheSweepSwitchesAsTheOwnersFreshPrimaryDoes: the rollover's switch is
+// the store's ONE FreshPrimary call, made with nothing of the sweep's held —
+// a delivery reaching for the chief's claim while it runs gets it, exactly as
+// during the owner's Fresh primary — so the store's one-transaction rule is
+// the whole guarantee on both paths (over Postgres:
+// TestTheRolloverIsAtomicForAConcurrentDelivery).
+func TestTheSweepSwitchesAsTheOwnersFreshPrimaryDoes(t *testing.T) {
 	f := newRollFixture(t, 150_000)
-	old := f.ag.primary()
-	f.usage.fill[old.ID] = 400_000
+	f.usage.fill[f.ag.primary().ID] = 400_000
 	var midWon bool
-	var midInto agents.ChatSession
-	f.ag.duringSwitch = func() { midWon, midInto = deliver(f) }
-	if n := f.pass(t); n != 1 {
-		t.Fatalf("rolled %d, want 1", n)
+	f.ag.duringSwitch = func() {
+		midWon, _ = f.ag.ClaimKickoffForDelivery(context.Background(), rollChiefID, "host/plugins/msg-9", time.Minute)
+		_ = f.ag.ReleaseKickoffClaim(context.Background(), rollChiefID, "host/plugins/msg-9")
 	}
-	if midWon {
-		t.Fatalf("a delivery took the claim during the switch and picked chat %d", midInto.ID)
+	if n := f.pass(t); n != 1 || f.ag.freshCalls() != 1 {
+		t.Fatalf("rolled %d with %d switches, want one of each", n, f.ag.freshCalls())
 	}
-	won, into := deliver(f)
-	if fresh := f.ag.primary(); !won || into.ID != fresh.ID || into.ID == old.ID {
-		t.Fatalf("the retried delivery: won %v, into %d; want the new primary %d (old %d)", won, into.ID, fresh.ID, old.ID)
-	}
-
-	// Control: without the rollover's claim the mid-switch delivery gets in,
-	// into the chat being archived — what the claim is there to prevent.
-	c := newRollFixture(t, 150_000)
-	cOld := c.ag.primary()
-	c.ag.duringSwitch = func() {
-		_ = c.ag.ReleaseKickoffClaim(context.Background(), rollChiefID, chiefRolloverClaimPrefix+"71")
-		midWon, midInto = deliver(c)
-	}
-	c.usage.fill[cOld.ID] = 400_000
-	c.pass(t)
-	if !midWon || midInto.ID != cOld.ID {
-		t.Fatalf("control: without the claim the mid-switch delivery won %v into %d, want it in the old primary %d", midWon, midInto.ID, cOld.ID)
+	if !midWon {
+		t.Error("a delivery could not take the chief's claim during the rollover's switch: the sweep held something the owner's Fresh primary does not")
 	}
 }
 

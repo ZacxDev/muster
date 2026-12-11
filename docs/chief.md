@@ -2159,28 +2159,27 @@ model has, so the chat can reach the provider's real limit first. From then on
 every turn of it fails with the provider's context-window error, and
 `chief_restart` does not help: it resumes the same conversation.
 
-So muster rolls the primary over on its own. Every 10 minutes it looks at each
-chief's primary, and starts a **fresh primary** for one that is over
-`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (150,000 tokens unless set;
-[configuration.md](configuration.md); `0` turns it off):
+So muster rolls the primary over on its own. **It is on by default, for every
+chief:** every 10 minutes muster looks at each chief's primary, and starts a
+**fresh primary** for one whose latest recorded context — the number its
+context chip shows — is above `MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (150,000
+tokens unless set; `0` turns it off; [configuration.md](configuration.md)).
 
-- its latest recorded context — the number its context chip shows — is above
-  the threshold, or
-- its newest turn failed because the request did not fit the model's context
-  window (such a turn reports no usage, so its size cannot say so; the failure
-  is recorded with the turn, `chief_turn_usage.context_overflow`).
+A primary already broken this way is rolled by the same rule: its failing
+turns report no context at all, so the size read is the last one recorded
+before them, which is the large one.
 
 It is the same fresh primary as the button's, with one difference in the old
 chat's last turn: it says the rollover was automatic, because the context grew
 too large, rather than that you started it. A primary that is already broken
-by an overflow cannot write a handover; its failed turn is stored, and the new
-primary starts anyway, told that no handover was written.
+cannot write a handover; its failed turn is stored, and the new primary starts
+anyway, told that no handover was written.
 
 **Only when the chief is idle.** It is never rolled while a turn is running on
-the chief, a plugin message is queued for it or a delivery is in flight, or
-another fresh primary is being made; it is tried again at the next sweep. The
-chief's delivery claim is held across the switch, so a message that arrives
-during it waits, and is delivered to the new primary.
+the chief, a plugin message is queued for it, or another fresh primary is
+being made; it is tried again at the next sweep. The switch itself is exactly
+the button's: one transaction, so every delivery lands in exactly one of the
+two chats, and every one after the switch in the new primary.
 
 Each rollover is logged with the chief, the old and new chat, the size that
 triggered it and whether the old chat wrote a handover, and counted in

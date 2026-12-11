@@ -336,13 +336,11 @@ func (e freshPrimaryNotIdle) Error() string { return "the chief is not idle: " +
 // committed; the handover is still running.
 //
 // gate, when set, runs once this chief's fresh-primary hold is taken and
-// before the switch: why non-empty refuses (freshPrimaryNotIdle, nothing
-// switched); otherwise release is called right after the switch, whatever its
-// outcome. The rollover holds the chief's delivery claim across the switch
-// with it. done, when set, is called once the handover has ended, with the two
+// before the switch: a non-empty answer refuses (freshPrimaryNotIdle, nothing
+// switched). The rollover's idle check is its one use. done, when set, is called once the handover has ended, with the two
 // chats and whether the old chat wrote a handover.
 func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, handover string,
-	gate func() (release func(), why string), done func(old, fresh agents.ChatSession, wrote bool)) (old, fresh agents.ChatSession, err error) {
+	gate func() (why string), done func(old, fresh agents.ChatSession, wrote bool)) (old, fresh agents.ChatSession, err error) {
 	cs, ok := s.chiefChatStore()
 	if !ok {
 		return agents.ChatSession{}, agents.ChatSession{}, errNoPrimaryChatStore
@@ -362,13 +360,9 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, handover
 	}
 	release := func() { s.freshPrimaries.Delete(a.ID) }
 	if gate != nil {
-		ungate, why := gate()
-		if why != "" {
+		if why := gate(); why != "" {
 			release()
 			return agents.ChatSession{}, agents.ChatSession{}, freshPrimaryNotIdle{why: why}
-		}
-		if ungate != nil {
-			defer ungate()
 		}
 	}
 	old, fresh, err = cs.FreshPrimary(ctx, a.ID, a.Name, sideChatRuntime(a), "")

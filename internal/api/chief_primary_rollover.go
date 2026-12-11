@@ -9,7 +9,6 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
-	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/metrics"
 )
 
@@ -30,20 +29,21 @@ import (
 // ChiefPrimaryRolloverTokens, MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS) is rolled
 // to a fresh primary — through startFreshPrimary, the owner's own Fresh
 // primary, with FreshPrimaryRolloverHandoverPrompt as the old chat's last
-// prompt. Over the threshold is either:
+// prompt. Over the threshold is ONE rule: its latest RECORDED context fill
+// is above it (chatContext: the one reading the chat's context chip shows).
 //
-//   - its latest recorded context fill is above it (chatContext: the one
-//     reading the chat's context chip shows), or
-//   - its NEWEST turn failed on the model's context window
-//     (chiefusage.Turn.ContextOverflow): an overflowed chat reports no usage
-//     on its failing turns, so the fill alone could not say it is full.
+// ⚠ A PRIMARY ALREADY BROKEN BY AN OVERFLOW IS STILL ROLLED BY THAT RULE: its
+// failing turns report no usage, and the fill read is the newest turn that
+// DID (usage_known), so the large fill recorded before the failures is what
+// it reads. Its handover turn fails too; handOverPrimary stores that failure
+// and the new primary starts anyway.
 //
-// 🔴 ONLY WHEN IDLE (rolloverGate): never while a turn runs on the chief, a
-// delivery is queued for its owner or in flight, or another fresh primary is
-// being made; the sweep skips it and tries again next tick. The chief's
-// delivery claim is HELD ACROSS THE SWITCH, so a delivery that arrives during
-// it loses its claim and stays queued, and is delivered to the NEW primary
-// when it is retried (every delivery picks the primary under the claim).
+// 🔴 ONLY WHEN IDLE (rolloverGate): never while a turn runs on the chief or in
+// the primary, a plugin message is queued for its owner (or a retry of them
+// runs), the chief is not running, or another fresh primary is being made;
+// the sweep skips it and tries again next tick. The switch itself is the
+// owner's Fresh primary's, unchanged: the store's one transaction, so every
+// delivery lands in exactly one of the two chats.
 // ---------------------------------------------------------------------------
 
 // ChiefPrimaryRolloverInterval is how often the rollover sweep runs.
@@ -53,19 +53,11 @@ const ChiefPrimaryRolloverInterval = 10 * time.Minute
 // (MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS unset).
 const DefaultChiefPrimaryRolloverTokens int64 = 150_000
 
-// chiefRolloverClaimPrefix names the rollover on a chief's delivery claim.
-const chiefRolloverClaimPrefix = "chief-rollover/"
-
-// chiefRolloverClaimTTL bounds the claim the rollover holds across the switch
-// (a crash backstop: it is released as soon as the switch has committed).
-const chiefRolloverClaimTTL = time.Minute
-
 // Why a primary over its threshold was not rolled this tick (rolloverGate).
 const (
-	rolloverTurnRunning      = "turn_running"
-	rolloverDeliveryQueued   = "delivery_queued"
-	rolloverDeliveryInFlight = "delivery_in_flight"
-	rolloverChiefNotRunning  = "chief_not_running"
+	rolloverTurnRunning     = "turn_running"
+	rolloverDeliveryQueued  = "delivery_queued"
+	rolloverChiefNotRunning = "chief_not_running"
 )
 
 // chiefPrimaryRolloverOn reports whether the sweep runs: a threshold, a
@@ -146,37 +138,11 @@ func (s *Server) ChiefPrimaryRolloverPass(ctx context.Context) (int, error) {
 	return rolled, nil
 }
 
-// rolloverDue is THE threshold rule: whether a primary whose latest context
-// fill is tokens (found false: none recorded) and whose newest turn did
-// (overflowed) or did not fail on the context window is over threshold, and
-// the size that says so (the fill; -1 for an overflow with no fill above the
-// threshold). threshold <= 0: never.
-func rolloverDue(threshold, tokens int64, found, overflowed bool) (due bool, size int64) {
-	if threshold <= 0 {
-		return false, 0
-	}
-	if found && tokens > threshold {
-		return true, tokens
-	}
-	if overflowed {
-		return true, -1
-	}
-	return false, 0
-}
-
-// primaryOverflowed is whether session sess's newest recorded turn failed on
-// the model's context window; false with no reader or on a read error (logged).
-func (s *Server) primaryOverflowed(ctx context.Context, sess agents.ChatSession) bool {
-	rd, ok := s.ext.ChiefUsage.(chiefusage.OverflowReader)
-	if !ok {
-		return false
-	}
-	over, err := rd.LatestOverflowed(ctx, sess.ID)
-	if err != nil {
-		s.logger.Printf("chief rollover: overflow of session %d: %v", sess.ID, err)
-		return false
-	}
-	return over
+// rolloverDue is THE threshold rule: whether a primary whose latest recorded
+// context fill is tokens (found false: none recorded) is over threshold.
+// threshold <= 0: never.
+func rolloverDue(threshold, tokens int64, found bool) bool {
+	return threshold > 0 && found && tokens > threshold
 }
 
 // rollChiefPrimary rolls octx's owner's chief's primary when it is over the
@@ -190,20 +156,12 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 		return false
 	}
 	fill, found := s.chatContext(octx, primary)
-	overflowed := s.primaryOverflowed(octx, primary)
-	due, size := rolloverDue(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found, overflowed)
-	if !due {
+	if !rolloverDue(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found) {
 		return false
 	}
-	trigger := "context " + strconv.FormatInt(size, 10) + " tokens"
-	if size < 0 {
-		trigger = "its newest turn failed on the model's context window"
-		if found {
-			trigger += ", last recorded context " + strconv.FormatInt(fill.tokens, 10) + " tokens"
-		}
-	}
+	trigger := "context " + strconv.FormatInt(fill.tokens, 10) + " tokens"
 	old, fresh, err := s.startFreshPrimary(octx, chief, FreshPrimaryRolloverHandoverPrompt,
-		func() (func(), string) { return s.rolloverGate(octx, chief, primary) },
+		func() string { return s.rolloverGate(octx, chief, primary) },
 		func(old, fresh agents.ChatSession, wrote bool) {
 			s.logger.Printf("chief rollover: %s (chief %d): handover from primary %d to fresh primary %d ended (handover written: %v)",
 				chief.Name, chief.ID, old.ID, fresh.ID, wrote)
@@ -233,45 +191,23 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 }
 
 // rolloverGate is the rollover's IDLE check, run by startFreshPrimary once the
-// chief's fresh-primary hold is taken: why non-empty when chief is not idle,
-// else the release of the delivery claim it took, which startFreshPrimary
-// calls right after the switch.
-//
-// 🔴 THE DELIVERY CLAIM IS TAKEN FIRST AND HELD ACROSS THE SWITCH
-// (ClaimKickoffForDelivery: the claim every delivery into the chief's chat
-// takes — a plugin message, an answer, a session's question, a route's
-// hand-back — and which also loses while the owner's own typed turn is in
-// flight). Each of those picks the primary UNDER its claim, so one arriving
-// during the switch loses the claim, stays queued, and is retried into the new
-// primary: none lands in the chat being archived. The other checks run under
-// the claim, so nothing they saw idle can start before the switch.
-func (s *Server) rolloverGate(ctx context.Context, chief agents.Agent, primary agents.ChatSession) (func(), string) {
+// chief's fresh-primary hold is taken: why the chief is not idle, "" when it
+// is. It takes nothing: the switch that follows is the owner's Fresh
+// primary's, exactly.
+func (s *Server) rolloverGate(ctx context.Context, chief agents.Agent, primary agents.ChatSession) string {
 	if !agentCanBeSent(s.liveStatus(ctx, chief)) || agents.KickoffOwed(chief) {
 		// The handover could not run, and the new primary could not start.
-		return nil, rolloverChiefNotRunning
+		return rolloverChiefNotRunning
 	}
 	if s.ownerDeliveriesQueued(ctx, chief.OwnerID) {
-		return nil, rolloverDeliveryQueued
+		return rolloverDeliveryQueued
 	}
-	by := chiefRolloverClaimPrefix + strconv.FormatInt(chief.ID, 10)
-	won, err := s.ext.Agents.ClaimKickoffForDelivery(ctx, chief.ID, by, chiefRolloverClaimTTL)
-	if err != nil || !won {
-		return nil, rolloverDeliveryInFlight
-	}
-	release := func() {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
-		defer cancel()
-		if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, by); err != nil {
-			s.logger.Printf("chief rollover: %s: release the delivery claim: %v", chief.Name, err)
-		}
-	}
-	// A turn of the chief's (any chat: the owner's typed turn takes no claim)
-	// or one running in the primary itself.
+	// A turn of the chief's (any chat, a delivery's included) or one running
+	// in the primary itself.
 	if s.turns.busy(chief.ID) || s.sessionTurns.inFlight(primary.SessionKey) {
-		release()
-		return nil, rolloverTurnRunning
+		return rolloverTurnRunning
 	}
-	return release, ""
+	return ""
 }
 
 // ownerDeliveriesQueued reports whether owner has plugin messages queued for
