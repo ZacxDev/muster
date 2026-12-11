@@ -602,9 +602,11 @@ credentials: muster's server and the chief hold no Cairn credential.
   whose sessions it should read, the `cairn` client and `muster-mirror` started
   with `MUSTER_MIRROR_CAIRN=1` ([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
 - **Turn it on:** `MUSTER_FLEET_CAIRN=1` in `.env`. The chief is then offered
-  `session_arc`, and `session_context` carries a short arc block.
-- **Turning it off:** unset it. The tool is not offered and `session_context`
-  is as before.
+  `session_arc`, `session_context` carries a short arc block, and `fleet_list`,
+  `sessions_overview` and the fleet report carry an arc line per session from
+  each host's pushed, cached read ([chief.md](chief.md#arc-lines-in-the-fleet-reads)).
+- **Turning it off:** unset it. The tool is not offered, and `session_context`
+  and the fleet reads are as before.
 - **Check:** `fleet cairn: ON (MUSTER_FLEET_CAIRN=1) — …`; off, the line reads
   `fleet cairn: OFF — MUSTER_FLEET_CAIRN is unset`.
 

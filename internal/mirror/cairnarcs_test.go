@@ -111,7 +111,7 @@ func TestTheLargestCairnArcsMessageFitsOneFrame(t *testing.T) {
 		windows = append(windows, mirror.Window{Session: "s", ID: id, Index: i, Claude: true, ClaudeSession: sid})
 		in[id] = mirror.WindowArc{Session: sid, Count: mirror.MaxCairnArcs, Arc: mirror.CairnArc{Status: mirror.CairnFound, ReadAt: 1 << 50, Damaged: true,
 			Arcs: []mirror.CairnArcItem{{Home: name, Slug: name, Status: strings.Repeat("<", 32), Role: strings.Repeat("<", 32),
-				StateNow: []string{strings.Repeat("<", 400)}, StateNowCount: 1 << 30, Date: "2000-01-02T03:04:05.999999999+00:00",
+				StateNow: []string{strings.Repeat("<", mirror.MaxFleetArcItemRunes+1)}, StateNowCount: 1 << 30, Date: "2000-01-02T03:04:05.999999999+00:00",
 				DateSource: mirror.CairnDateSummaryCommit}}}}
 	}
 	nw := mirror.NormalizeWindows(windows, 0)

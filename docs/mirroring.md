@@ -2344,6 +2344,32 @@ in a directory the unit does not search, set `-cairn-bin` to its absolute path.
 Prefer the real client binary over a wrapper that records each call, or every
 read is recorded as a call of yours.
 
+### The pushed arcs (the fleet reads)
+
+With `-cairn` on, the host also reads the arc of **each of its own Claude Code
+windows** on its own schedule and pushes the results to muster, for the
+chief's [fleet-wide arc lines](chief.md#arc-lines-in-the-fleet-reads). muster
+never asks for these reads.
+
+- **When.** A window is read when it first shows a Claude Code session (or a
+  new one), and every window again 10 minutes after the last round ended.
+- **How much.** One read at a time, each with the same bounds as a single read
+  above (5 seconds a call, 15 a read, its own process group), so the push never
+  holds more than one of the host's 4 client slots. At most 256 windows are
+  read, the first in listing order.
+- **What is sent.** One `cairn-arcs` message with the whole map, after the
+  window list and only when it changed: per window, the session it was read for
+  and only what a line shows (the status, when it was read, and for a session
+  in an arc the first arc's key, status, role, date and the head of its "state
+  now"). Never the rest of the summary.
+- **Reconnects.** The host keeps what it last read across connections: a
+  reconnect sends it at once (each entry with its read time) and reads only
+  the windows it holds nothing for.
+
+muster keeps the latest map per host in memory, and shows an entry only while
+its window still runs the session it was read for. Without `-cairn` nothing is
+read or sent; an older muster ignores the message.
+
 ## Scheduled jobs (`-jobs-file`)
 
 A host can run fixed commands on a cron and post their output to a page:
