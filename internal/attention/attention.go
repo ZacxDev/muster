@@ -346,10 +346,10 @@ type Ask struct {
 	Headline        string `json:"headline,omitempty"`
 	HeadlineSummary string `json:"-"`
 	// Proposes is the route an owner card proposes and the option approving
-	// it (New.Proposes, migration 0229; proposes.go), nil for none.
+	// it (New.Proposes, migration 0230; proposes.go), nil for none.
 	Proposes *Proposal `json:"-"`
 	// ProposalOutcome is what muster's one use of an approved proposal did
-	// (ClaimProposal, SettleProposal; migration 0229): "" when unused,
+	// (ClaimProposal, SettleProposal; migration 0230): "" when unused,
 	// ProposalRouting while routing, then "routed:<route id>" or
 	// "refused:<why>".
 	ProposalOutcome string `json:"-"`
@@ -476,7 +476,7 @@ type New struct {
 	// asks. Clean requires muster's own asker and a question.
 	APITokenID int64
 	// Proposes is the one route an agent's owner card proposes — a session
-	// and the exact text — and the option that approves it (migration 0229;
+	// and the exact text — and the option that approves it (migration 0230;
 	// proposes.go), nil for none. Set ONLY by internal/api's ask_owner, from
 	// the asker's structured arguments; Clean checks the card can carry it.
 	Proposes *Proposal

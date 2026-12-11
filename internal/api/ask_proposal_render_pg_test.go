@@ -47,11 +47,8 @@ const (
 	fixtureWhere = "tmux work:1 @ tower"
 )
 
-// wantProposalBlockFor is the whole block for the fixture's card proposing
-// text, byte for byte.
-func wantProposalBlockFor(text string) string { return wantProposalBlockNamed(fixtureName, text) }
-
-// wantProposalBlockNamed is wantProposalBlockFor for a session named name.
+// wantProposalBlockNamed is the whole block, byte for byte, for the
+// fixture's card proposing text to a session named name.
 func wantProposalBlockNamed(name, text string) string {
 	return `<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-s2 p-3 ring-2 ring-inset ring-accent" data-ask-proposal>` +
 		`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>muster: the route this question proposes</p>` +

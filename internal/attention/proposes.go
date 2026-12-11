@@ -8,7 +8,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE ROUTE AN OWNER CARD PROPOSES (migration 0229; internal/api
+// THE ROUTE AN OWNER CARD PROPOSES (migration 0230; internal/api
 // ask_answer_authority.go).
 //
 // A chief's ask_owner card may propose ONE route: a session and the exact
@@ -103,7 +103,7 @@ func (a Ask) Approved() bool {
 // ProposalRouting is ProposalOutcome while muster is making the route.
 const ProposalRouting = "routing"
 
-// MaxProposalOutcomeRunes bounds ProposalOutcome (0229's CHECK).
+// MaxProposalOutcomeRunes bounds ProposalOutcome (0230's CHECK).
 const MaxProposalOutcomeRunes = 600
 
 // ClaimProposal takes card id's ONE use: it moves proposal_outcome from NULL

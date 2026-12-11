@@ -19,7 +19,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // THE OWNER'S ANSWER TO A CARD THAT PROPOSED A ROUTE: MUSTER MAKES THE ROUTE
-// (migration 0229; docs/chief.md#an-answer-that-approves-a-route).
+// (migration 0230; docs/chief.md#an-answer-that-approves-a-route).
 //
 // Before this, a chief that asked "send this to session X?" with ask_owner got
 // the owner's "Yes" from the Attention view as muster's note of the answer —
@@ -249,7 +249,7 @@ func (s *Server) routeApprovedProposal(ctx context.Context, a *attention.Ask) {
 }
 
 // routeProposalStore is the attention store's one-use record of a proposal
-// (migration 0229); found by assertion. A store without it routes nothing.
+// (migration 0230); found by assertion. A store without it routes nothing.
 type routeProposalStore interface {
 	ClaimProposal(ctx context.Context, id int64) (bool, error)
 	SettleProposal(ctx context.Context, id int64, outcome string) error

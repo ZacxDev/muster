@@ -1,4 +1,4 @@
--- muster 0229 — A CARD THAT PROPOSES A ROUTE, MADE BY MUSTER ON THE OWNER'S
+-- muster 0230 — A CARD THAT PROPOSES A ROUTE, MADE BY MUSTER ON THE OWNER'S
 -- ANSWER (internal/api ask_answer_authority.go;
 -- docs/chief.md#an-answer-that-approves-a-route).
 --
@@ -27,7 +27,7 @@
 --   ALTER TABLE public.attention_asks DROP CONSTRAINT IF EXISTS attention_asks_proposes_shape,
 --     DROP CONSTRAINT IF EXISTS attention_asks_proposal_outcome_shape;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS proposes, DROP COLUMN IF EXISTS proposal_outcome;
---   DELETE FROM schema_migrations WHERE version = 229;
+--   DELETE FROM schema_migrations WHERE version = 230;
 
 SET LOCAL lock_timeout = '3s';
 
