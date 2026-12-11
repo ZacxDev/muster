@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
-# check-fast — the local loop for ONE package: gofmt, vet, its tests, and a
-# verdict that cannot be green over nothing.
+# check-fast — the local loop for ONE package: vet, its tests, and a verdict
+# that cannot be green over nothing.
 #
 #     scripts/check-fast [-race] [--db] PKG [-run REGEX]
 #     scripts/check-fast -race ./internal/redact -run '^TestName$'
 #     scripts/check-fast --db ./internal/recents -run '^TestARecentDiesWithItsAgent$'
 #
-# 🔴 WHY: a bare `go test -run X ./pkg` exits 0 having tested nothing in two
-# ways — a -run pattern that matches no test prints `ok … [no tests to run]`,
-# and a store test with no database prints `--- SKIP` (internal/dbtest) and then
-# `ok`. So the test tier is `go test -json` piped into tests/verdict.py, which
-# refuses a skip and a run with zero verdicts, under `pipefail` so go's own
-# failure is not swallowed by the pipe.
+# 🔴 WHY: a bare `go test -run X ./pkg` exits 0 having tested nothing in three
+# measured ways — a -run pattern that matches no test (`ok … [no tests to
+# run]`); a -run whose PARENT matches but whose subtest part matches nothing
+# (`-run 'TestParent/nosuchcase'`: the parent PASSES, so even a count of
+# verdicts is 1); and a store test with no database (`--- SKIP` from
+# internal/dbtest, then `ok`). So the test tier is `go test -json` piped into
+# `tests/verdict.py --local`, which refuses every skip, zero verdicts, and a
+# package for which go printed `testing: warning: no tests to run`. go test's
+# own exit status is read from PIPESTATUS, so go failing over a stream the
+# verdict accepted still fails.
 #
-# Tiers, in order (all three always run, so one report shows every red):
-#   fmt   gofmt -l on the .go files changed against HEAD, untracked ones included
+# Tiers (both always run, so one report shows every red):
 #   vet   go vet PKG
-#   test  go test -count=1 -json [-race] [-run REGEX] PKG | tests/verdict.py
+#   test  go test -count=1 -json [-race] [-run REGEX] PKG | tests/verdict.py --local
 #
-# Without --db, a test skipped by dbtest's no-database skip is let through and
-# counted LOUDLY (verdict.py --allow-skip-db: `SKIPPED-NEEDS-PG: N (CI runs
-# these)`); any other skip still fails, and so do zero verdicts. With --db the
-# test tier runs inside scripts/with-test-pg.sh (a throwaway Postgres from the
-# dev shell's binaries) with MUSTER_TEST_REQUIRE_DB=1, so a store test RUNS, and
-# every skip fails.
+# Every skip fails. A skip that is internal/dbtest's no-database skip is named
+# as needing Postgres, with the hint to rerun with --db. --db runs the test tier
+# inside scripts/with-test-pg.sh (a throwaway Postgres from the dev shell's
+# binaries) with MUSTER_TEST_REQUIRE_DB=1, so a store test RUNS.
 #
 # It runs at low priority (nice 19, ionice idle where available, `go -p 2`):
 # CONTRIBUTING.md, "Tests that do not load the machine".
@@ -31,7 +32,10 @@
 # PKG is a package path as `go` takes it, relative to the repository root
 # (the script runs from there). ONE package: `./...` is CI's run, not this one.
 #
-# Exit codes: 0 every tier passed AND at least one test produced a verdict ·
+# Written for bash 3.2 too (macOS's /bin/bash): no mapfile, no associative
+# arrays, no ${var,,}.
+#
+# Exit codes: 0 both tiers passed AND at least one test produced a verdict ·
 # 1 a tier failed · 2 usage.
 set -euo pipefail
 
@@ -71,20 +75,6 @@ if command -v ionice >/dev/null 2>&1; then low+=(ionice -c3); fi
 log=$(mktemp "${TMPDIR:-/tmp}/check-fast.XXXXXX")
 section() { printf '\n===== %s =====\n' "$*" >>"$log"; }
 
-# --- fmt ---------------------------------------------------------------------
-section "fmt: gofmt -l on changed .go files"
-mapfile -t changed < <(
-  { git diff --name-only --diff-filter=d HEAD -- '*.go'
-    git ls-files --others --exclude-standard -- '*.go'; } | sort -u)
-fmt_rc=0
-unformatted=""
-if [ "${#changed[@]}" -gt 0 ]; then
-  if ! unformatted=$(gofmt -l -- "${changed[@]}" 2>>"$log"); then fmt_rc=1; fi
-  [ -z "$unformatted" ] || fmt_rc=1
-  printf '%s\n' "${changed[@]}" >>"$log"
-  [ -z "$unformatted" ] || printf 'NOT gofmt-clean:\n%s\n' "$unformatted" >>"$log"
-fi
-
 # --- vet ---------------------------------------------------------------------
 section "vet: go vet $pkg"
 vet_rc=0
@@ -95,12 +85,10 @@ gotest=(go test -p 2 -count=1 -json)
 [ -z "$race" ] || gotest+=("$race")
 [ -z "$run" ] || gotest+=(-run "$run")
 gotest+=("$pkg")
-verdict=(python3 tests/verdict.py --echo summary)
+verdict=(python3 tests/verdict.py --echo summary --local)
 if [ "$db" = 1 ]; then
   export MUSTER_TEST_REQUIRE_DB=1
   gotest=(scripts/with-test-pg.sh "${gotest[@]}")
-else
-  verdict+=(--allow-skip-db)
 fi
 section "test: ${gotest[*]} | ${verdict[*]}"
 # pipefail (set above) makes the pipeline's status non-zero if EITHER side is;
@@ -118,11 +106,14 @@ count() { grep -E "^$1" "$log" | tail -n 1 | grep -oE '[0-9]+' | head -n 1 || tr
 n_verdicts=$(count 'tests that produced a verdict:')
 n_failed=$(count 'tests that FAILED:')
 n_skipped=$(count 'tests that SKIPPED:')
-n_needs_pg=$(count 'SKIPPED-NEEDS-PG:')
+n_needs_pg=$(count 'skips that need Postgres:')
+n_no_tests=$(count 'packages that ran NO tests:')
 
 test_rc=0
 [ "$go_rc" = 0 ] && [ "$verdict_rc" = 0 ] || test_rc=1
 [ -n "$n_verdicts" ] && [ "$n_verdicts" -ge 1 ] || test_rc=1
+# The `--local` counts are how this script knows the no-tests guard ran at all.
+[ -n "$n_no_tests" ] && [ -n "$n_needs_pg" ] || test_rc=1
 
 # --- report ------------------------------------------------------------------
 pf() { if [ "$1" = 0 ]; then echo PASS; else echo FAIL; fi; }
@@ -131,43 +122,46 @@ if [ "$test_rc" != 0 ] || [ "$vet_rc" != 0 ]; then
   # The first failing test, in the order go reported it (a failing subtest's
   # line comes before its parent's); else vet's first finding (go test runs vet
   # too, so a vet error also fails the test build: vet's line is the cause);
-  # else the first build/package failure.
+  # else the first build/package failure; else what verdict.py refused.
   first=$(grep -m1 -E '^ *--- FAIL: ' "$log" | sed -E 's/^ *//' || true)
   if [ -z "$first" ] && [ "$vet_rc" != 0 ]; then
     first="vet: $(sed -n '/^===== vet:/,/^===== test:/p' "$log" | grep -m1 -vE '^(=====|#|$)' || true)"
   fi
   [ -n "$first" ] || first=$(grep -m1 -E '^  FAILED (BUILD|PACKAGE) ' "$log" | sed -E 's/^ *//' || true)
+  if [ -z "$first" ] && [ "${n_no_tests:-0}" -gt 0 ]; then
+    first="go printed 'testing: warning: no tests to run': -run matched no test, or only a parent whose subtests it filtered out"
+  fi
+  [ -n "$first" ] || first=$(grep -m1 -E '^  SKIPPED  ' "$log" | sed -E 's/^ *//' || true)
   if [ -z "$first" ] && [ "${n_verdicts:-}" = 0 ]; then
-    first="zero tests produced a verdict (a -run that matches nothing, or every test skipped)"
+    first="zero tests produced a verdict (a -run that matches nothing)"
   fi
-  if [ -z "$first" ] && [ "$go_rc" != 0 ]; then
-    first="go test exited $go_rc over a stream verdict.py did not refuse (see the log)"
+  if [ -z "$first" ] && [ "$verdict_rc" = 2 ]; then
+    first="verdict.py could not read go test's output (verdict exit 2, go test exit $go_rc; see the log)"
+  elif [ -z "$first" ] && { [ -z "$n_no_tests" ] || [ -z "$n_needs_pg" ]; }; then
+    first="verdict.py printed no --local counts, so the no-tests check cannot be shown to have run (see the log)"
+  elif [ -z "$first" ] && [ "$go_rc" != 0 ] && [ "$verdict_rc" = 0 ]; then
+    first="go test exited $go_rc over a stream verdict.py accepted (see the log)"
+  elif [ -z "$first" ]; then
+    first="go test exit $go_rc, verdict exit $verdict_rc (see the log)"
   fi
-  [ -z "$first" ] || echo "FIRST FAILURE: $first"
+  echo "FIRST FAILURE: $first"
 fi
 
 flags="${race:+ $race}"
 [ "$db" = 1 ] && flags+=" --db"
 echo "check-fast$flags $pkg${run:+ -run $run}"
-if [ "${#changed[@]}" = 0 ]; then
-  echo "  fmt   $(pf "$fmt_rc")  (no changed .go files)"
-else
-  echo "  fmt   $(pf "$fmt_rc")  (${#changed[@]} changed .go file(s)$([ -n "$unformatted" ] && printf ', not gofmt-clean: %s' "$(echo "$unformatted" | tr '\n' ' ')"))"
-fi
 echo "  vet   $(pf "$vet_rc")"
-needs_pg=""
-[ "$db" = 1 ] || needs_pg=", SKIPPED-NEEDS-PG: ${n_needs_pg:-?} (CI runs these)"
-echo "  test  $(pf "$test_rc")  (verdicts: ${n_verdicts:-?}, failed: ${n_failed:-?}, skipped: ${n_skipped:-?}${needs_pg}; go test exit $go_rc, verdict exit $verdict_rc)"
-if [ "$db" != 1 ] && [ "${n_needs_pg:-0}" -gt 0 ] && [ "${n_verdicts:-0}" = 0 ]; then
-  echo "        every test here needs Postgres: rerun with --db"
+echo "  test  $(pf "$test_rc")  (verdicts: ${n_verdicts:-?}, failed: ${n_failed:-?}, skipped: ${n_skipped:-?}, of them needing Postgres: ${n_needs_pg:-?}; go test exit $go_rc, verdict exit $verdict_rc)"
+if [ "${n_needs_pg:-0}" -gt 0 ]; then
+  echo "        ${n_needs_pg} skipped test(s) need Postgres: rerun with --db"
 fi
 echo "  log   $log"
 gaps="packages that import $pkg"
-[ "$db" = 1 ] || gaps+="; Postgres-backed tests (no --db)"
+[ "$db" = 1 ] || gaps+="; Postgres-backed tests (no --db: they skip, and the skip fails)"
 [ -n "$race" ] || gaps+="; -race (not asked)"
-echo "  NOT covered (CI's): $gaps; leakscan (make leakscan); css; e2e; nix; helm"
+echo "  NOT covered (CI's): $gaps; leakscan (make leakscan); css; e2e; nix; helm. Nor gofmt, which no gate checks"
 
-if [ "$fmt_rc" = 0 ] && [ "$vet_rc" = 0 ] && [ "$test_rc" = 0 ]; then
+if [ "$vet_rc" = 0 ] && [ "$test_rc" = 0 ]; then
   echo "check-fast: PASS"
   exit 0
 fi

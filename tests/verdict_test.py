@@ -53,9 +53,9 @@ BUILD_FAIL = json.dumps({"ImportPath": f"{PKG}.test", "Action": "build-fail"})
 
 
 def run(lines: list[str], echo: str = "summary", require: list[str] | None = None,
-        allow_skip_db: bool = False) -> tuple[int, str]:
+        local: bool = False) -> tuple[int, str]:
     out = io.StringIO()
-    rc = verdict.main(iter(lines), echo, out=out, require=require, allow_skip_db=allow_skip_db)
+    rc = verdict.main(iter(lines), echo, out=out, require=require, local=local)
     return rc, out.getvalue()
 
 
@@ -69,7 +69,7 @@ def skipped_with(name: str, message: str) -> list[str]:
 # dbtest.Base's skip, as `go test -json` carried it from a real store test.
 DB_SKIP = skipped_with("TestStore", "set MUSTER_TEST_DATABASE_URL to run the Postgres-backed "
                        "tests (or MUSTER_TEST_REQUIRE_DB=1 to make their absence a failure)")
-# A skip for a reason of its own: what --allow-skip-db must NOT let through.
+# A skip for a reason of its own: --local must not call it a Postgres skip.
 OTHER_SKIP = skipped_with("TestTmux", "tmux not on PATH")
 
 
@@ -158,52 +158,75 @@ class Verdict(unittest.TestCase):
         self.assertEqual(rc, 1, text)
         self.assertIn("REQUIRED  TestB", text)
 
-    # --- --allow-skip-db: the local loop's one tolerated skip ---------------
+    # --- --local: scripts/check-fast's mode. Refuses MORE, words it locally ---
 
-    def test_allow_skip_db_lets_a_db_skip_through_loudly(self):
-        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")), allow_skip_db=True)
-        self.assertEqual(rc, 0, text)
-        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
-        self.assertIn(f"NEEDS-PG  {PKG}.TestStore", text)
-        self.assertIn("tests that produced a verdict: 1", text)
-        self.assertNotIn("FAIL: tests skipped", text)
+    HINT = "of the skipped tests need Postgres: rerun with `scripts/check-fast --db`"
 
-    def test_allow_skip_db_still_refuses_any_other_skip(self):
-        rc, text = run(with_tests(DB_SKIP + OTHER_SKIP, ("TestA", "pass")), allow_skip_db=True)
+    def test_local_refuses_a_db_skip_and_says_rerun_with_db(self):
+        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")), local=True)
         self.assertEqual(rc, 1, text)
-        self.assertIn("FAIL: tests skipped", text)
-        self.assertIn(f"SKIPPED  {PKG}.TestTmux", text)
-        self.assertNotIn(f"SKIPPED  {PKG}.TestStore", text)
-        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestStore  (needs Postgres)", text)
+        self.assertIn("1 " + self.HINT, text)
+        self.assertNotIn("MUSTER_TEST_REQUIRE_DB did not reach", text)
 
-    def test_allow_skip_db_still_refuses_zero_verdicts(self):
-        # Every test needed Postgres: nothing was tested, flag or no flag.
-        rc, text = run(with_tests(DB_SKIP), allow_skip_db=True)
+    def test_local_names_another_skip_without_the_db_diagnosis(self):
+        # The audit's case: a "curl not available" skip must not be pointed at
+        # MUSTER_TEST_REQUIRE_DB and DSN plumbing, nor told to rerun with --db.
+        curl = skipped_with("TestCurl", "curl not available")
+        rc, text = run(with_tests(curl, ("TestA", "pass")), local=True)
         self.assertEqual(rc, 1, text)
-        self.assertIn("FAIL: zero tests produced a verdict", text)
-        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
-        self.assertNotIn("FAIL: tests skipped", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestCurl  (skipped for a reason of its own", text)
+        self.assertNotIn(self.HINT, text)
+        self.assertNotIn("MUSTER_TEST_REQUIRE_DB", text)
+        self.assertNotIn("dbtest.Base", text)
 
-    def test_without_the_flag_a_db_skip_is_refused(self):
-        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")))
+    def test_local_gives_the_hint_when_only_some_skips_need_postgres(self):
+        rc, text = run(with_tests(DB_SKIP + OTHER_SKIP, ("TestA", "pass")), local=True)
         self.assertEqual(rc, 1, text)
-        self.assertIn("FAIL: tests skipped", text)
-        self.assertIn(f"SKIPPED  {PKG}.TestStore", text)
-        self.assertNotIn("SKIPPED-NEEDS-PG", text)
+        self.assertIn("1 " + self.HINT, text)
+        self.assertIn(f"SKIPPED  {PKG}.TestTmux  (skipped for a reason of its own", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestStore  (needs Postgres)", text)
 
-    def test_allow_skip_db_needs_the_message_at_the_start_of_the_log_line(self):
-        # The sentence quoted mid-message is not dbtest's skip.
+    def test_local_a_sentence_quoted_mid_line_is_not_the_db_skip(self):
         quoted = skipped_with("TestQuote", "flaky: set MUSTER_TEST_DATABASE_URL to run the "
                               "Postgres-backed tests")
-        rc, text = run(with_tests(quoted, ("TestA", "pass")), allow_skip_db=True)
+        rc, text = run(with_tests(quoted, ("TestA", "pass")), local=True)
         self.assertEqual(rc, 1, text)
-        self.assertIn(f"SKIPPED  {PKG}.TestQuote", text)
-        self.assertIn("SKIPPED-NEEDS-PG: 0 (CI runs these)", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestQuote  (skipped for a reason of its own", text)
+        self.assertNotIn(self.HINT, text)
+
+    def test_local_refuses_a_parent_whose_subtests_were_all_filtered_out(self):
+        # MEASURED shape of `-run 'TestParent/nosuchcase'`: the parent PASSES (one
+        # verdict, so the zero guard is silent) and the PACKAGE prints the warning.
+        lines = stream(("TestParent", "pass"))
+        lines = lines[:-2] + [ev("output", output="testing: warning: no tests to run\n")] + lines[-2:]
+        rc, text = run(lines, local=True)
+        self.assertEqual(rc, 1, text)
+        self.assertIn(f"NO TESTS RUN    {PKG}", text)
+        self.assertIn("tests that produced a verdict: 1", text)
+        self.assertNotIn("zero tests produced a verdict", text)
+        # CI's mode (no --local) is unchanged: the same stream is accepted.
+        rc, text = run(lines)
+        self.assertEqual(rc, 0, text)
+        self.assertNotIn("NO TESTS RUN", text)
+
+    def test_local_accepts_a_clean_run(self):
+        rc, text = run(GREEN, local=True)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("skips that need Postgres:      0", text)
+        self.assertIn("packages that ran NO tests:    0", text)
+
+    def test_without_local_a_db_skip_keeps_cis_message(self):
+        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")))
+        self.assertEqual(rc, 1, text)
+        self.assertIn("FAIL: tests skipped in a run that was told to require a database", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestStore\n", text)
+        self.assertNotIn(self.HINT, text)
 
     def test_db_skip_message_is_what_dbtest_base_prints(self):
         # SEAM: verdict.py's constant against the Go source that produces the skip.
-        # A reworded t.Skipf in dbtest.go must redden here, not silently turn every
-        # db skip into an "other" skip that check-fast refuses.
+        # A reworded t.Skipf in dbtest.go must redden here, not silently drop
+        # check-fast's "rerun with --db" hint.
         src = (ROOT / "internal/dbtest/dbtest.go").read_text()
         env = re.findall(r'^const EnvVar = "([^"]+)"', src, re.M)
         self.assertEqual(len(env), 1, "dbtest.go: want exactly one `const EnvVar = \"…\"`")

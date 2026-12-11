@@ -42,14 +42,20 @@ how a gate test is made REQUIRED rather than merely present: the accounts
 isolation walk (internal/api/isolation_test.go) is named in ci.yml, so the job
 fails if that walk ever stops running, not only if it goes red.
 
-`--allow-skip-db` lets ONE kind of skip through: a test whose own output carries
-internal/dbtest's no-database skip message (DB_SKIP_MESSAGE below, which is
-dbtest.Base's t.Skipf text with EnvVar filled in). Those are counted and printed
-LOUDLY as `SKIPPED-NEEDS-PG: N (CI runs these)` and do not fail the run. Every
-other skip still fails, and so do zero verdicts: a run whose every test needed
-Postgres is still a claim about nothing. It is for the LOCAL loop
-(scripts/check-fast without --db); CI never passes it, because CI has the
-database and MUSTER_TEST_REQUIRE_DB makes such a skip impossible there.
+`--local` is scripts/check-fast's mode (CI never passes it). It REFUSES MORE,
+never less — every skip still fails — and words the refusals for a person
+running one package:
+  * a package whose output carries go's `testing: warning: no tests to run` is
+    refused. 🔴 THE ZERO-VERDICT GUARD CANNOT SEE THIS ONE: MEASURED with
+    `-run 'TestParent/nosuchcase'`, the PARENT runs, filters out every subtest,
+    and PASSES — one verdict, `ok … [no tests to run]`, exit 0. Counting only
+    leaf tests would not help either: a parent with its subtests filtered out IS
+    a leaf. The warning is the one signal go gives.
+  * a skip that is internal/dbtest's no-database skip (DB_SKIP_MESSAGE below:
+    dbtest.Base's t.Skipf text with EnvVar filled in) is named as needing
+    Postgres, with the hint to rerun with `scripts/check-fast --db`; any other
+    skip is named as skipping for its own reason. Neither is told about
+    MUSTER_TEST_REQUIRE_DB or DSN plumbing, which is CI's diagnosis, not theirs.
 
 `--echo` (required) re-renders the human-readable log that `-json` replaced:
   summary  what plain `go test` prints: package lines (ok/FAIL/coverage), build
@@ -77,7 +83,8 @@ import sys
 # calls t.Skipf("set %s to run the Postgres-backed tests (or ...)", EnvVar, ...)
 # with EnvVar = "MUSTER_TEST_DATABASE_URL". verdict_test.py reads that Go source
 # and fails if this prefix stops being what it prints, so a reworded skip cannot
-# silently turn every db skip into an "other" skip (or the reverse).
+# silently drop `--local`'s "needs Postgres: rerun with --db" hint. (It decides
+# only the WORDING: under --local every skip fails, db skip or not.)
 DB_SKIP_MESSAGE = "set MUSTER_TEST_DATABASE_URL to run the Postgres-backed tests"
 
 # `go test -json` carries the message as t.Skipf printed it: indented, after the
@@ -86,18 +93,24 @@ DB_SKIP_MESSAGE = "set MUSTER_TEST_DATABASE_URL to run the Postgres-backed tests
 _DB_SKIP_LINE = re.compile(r"^\s*[\w.-]+\.go:\d+: " + re.escape(DB_SKIP_MESSAGE))
 
 
+# What the testing package prints, at PACKAGE level, when no test matched -run —
+# including a -run whose parent matched and whose every subtest was filtered out.
+NO_TESTS_WARNING = "testing: warning: no tests to run"
+
+
 def is_db_skip(output: list[str]) -> bool:
     """Whether a skipped test's own output is dbtest's no-database skip."""
     return any(_DB_SKIP_LINE.match(line) for line in "".join(output).splitlines())
 
 
 def main(stream, echo: str, out=None, require: list[str] | None = None,
-         allow_skip_db: bool = False) -> int:
+         local: bool = False) -> int:
     out = out if out is not None else sys.stdout
     verdicts: list[str] = []
     failed: list[str] = []
     skipped: list[str] = []
     db_skipped: list[str] = []
+    no_tests_pkgs: list[str] = []
     failed_pkgs: list[str] = []
     failed_builds: list[str] = []
     buffered: dict[str, list[str]] = {}
@@ -137,6 +150,8 @@ def main(stream, echo: str, out=None, require: list[str] | None = None,
             # A package-level event. See the note in the docstring.
             if action == "output":
                 out.write(e.get("Output", ""))
+                if e.get("Output", "").strip() == NO_TESTS_WARNING and pkg not in no_tests_pkgs:
+                    no_tests_pkgs.append(pkg)
             elif action == "fail":
                 failed_pkgs.append(pkg)
             continue
@@ -150,10 +165,9 @@ def main(stream, echo: str, out=None, require: list[str] | None = None,
         elif action in ("pass", "fail", "skip"):
             text = buffered.pop(name, [])
             if action == "skip":
-                if allow_skip_db and is_db_skip(text):
+                skipped.append(name)
+                if is_db_skip(text):
                     db_skipped.append(name)
-                else:
-                    skipped.append(name)
             else:
                 verdicts.append(name)
                 if action == "fail":
@@ -181,10 +195,9 @@ def main(stream, echo: str, out=None, require: list[str] | None = None,
     print(f"tests that SKIPPED:            {len(skipped)}", file=out)
     print(f"packages that FAILED:          {len(failed_pkgs)}", file=out)
     print(f"builds that FAILED:            {len(failed_builds)}", file=out)
-    if allow_skip_db:
-        print(f"SKIPPED-NEEDS-PG: {len(db_skipped)} (CI runs these)", file=out)
-        for n in sorted(db_skipped):
-            print(f"  NEEDS-PG  {n}", file=out)
+    if local:
+        print(f"skips that need Postgres:      {len(db_skipped)}", file=out)
+        print(f"packages that ran NO tests:    {len(no_tests_pkgs)}", file=out)
 
     refused = False
 
@@ -207,7 +220,30 @@ def main(stream, echo: str, out=None, require: list[str] | None = None,
         print("FAIL: zero tests produced a verdict. Whatever the exit code of the run "
               "was, it is a claim about nothing.", file=out)
 
-    if skipped:
+    if local and no_tests_pkgs:
+        refused = True
+        print(file=out)
+        print(f"FAIL: go reported `{NO_TESTS_WARNING}`: -run matched no test, or matched "
+              "only a parent whose every subtest it filtered out (that parent's PASS is a "
+              "claim about nothing). Check the pattern, subtest part included:", file=out)
+        for p in sorted(no_tests_pkgs):
+            print(f"  NO TESTS RUN    {p}", file=out)
+
+    if skipped and local:
+        refused = True
+        print(file=out)
+        print("FAIL: tests skipped. A skip is a test nobody ran, so this run proves "
+              "nothing about it:", file=out)
+        for n in sorted(skipped):
+            why = ("needs Postgres" if n in db_skipped
+                   else "skipped for a reason of its own: its output is above")
+            print(f"  SKIPPED  {n}  ({why})", file=out)
+        if db_skipped:
+            print(file=out)
+            print(f"{len(db_skipped)} of the skipped tests need Postgres: rerun with "
+                  "`scripts/check-fast --db` (a throwaway Postgres; see "
+                  "scripts/with-test-pg.sh).", file=out)
+    elif skipped:
         refused = True
         print(file=out)
         print("FAIL: tests skipped in a run that was told to require a database.", file=out)
@@ -244,11 +280,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--echo", choices=("summary", "all"), required=True,
                     help="how much of the human-readable log to re-render")
-    ap.add_argument("--allow-skip-db", action="store_true",
-                    help="let internal/dbtest's no-database skip through, counted as "
-                         "SKIPPED-NEEDS-PG (any other skip still fails)")
+    ap.add_argument("--local", dest="local_loop", action="store_true",
+                    help="scripts/check-fast's mode: also refuse `no tests to run`, and "
+                         "word skip refusals for the local loop (every skip still fails)")
     ap.add_argument("--require", action="append", default=[], metavar="TEST",
                     help="a test name that must be in the run and pass (repeatable)")
     args = ap.parse_args()
     raise SystemExit(main(sys.stdin, args.echo, require=args.require,
-                         allow_skip_db=args.allow_skip_db))
+                         local=args.local_loop))

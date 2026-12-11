@@ -159,20 +159,20 @@ python3 tests/<name>_test.py                                      # one reposito
 make leakscan                                                     # before every push
 ```
 
-`scripts/check-fast` runs `gofmt -l` on your changed `.go` files, `go vet` on
-the package, then its tests at low priority, and prints one PASS/FAIL line per
-tier with the first failing test on top (the full log goes to a temp file it
-names). 🔴 **Use it rather than a bare `go test -run`**, which exits **0**
-having tested nothing in two cases: a `-run` pattern that matches nothing
-prints `[no tests to run]`, and a store test with no database prints
-`--- SKIP`. check-fast pipes the run through `tests/verdict.py`, so zero
-verdicts or a skip is a failure. The one skip it lets through is
-`internal/dbtest`'s no-database skip, counted on its own line as
-`SKIPPED-NEEDS-PG: N (CI runs these)`. `--db` runs a store test you changed
-against a throwaway Postgres (`scripts/with-test-pg.sh`, from the dev shell)
-with `MUSTER_TEST_REQUIRE_DB=1`, so it runs rather than skips. It prints what
-it does not cover (the packages that import yours, and the rest of CI); a
-whole package's Postgres-backed tests are CI's run, not yours.
+`scripts/check-fast` runs `go vet` on the package, then its tests at low
+priority, and prints one PASS/FAIL line per tier with the first failure on top
+(the full log goes to a temp file it names). 🔴 **Use it rather than a bare
+`go test -run`**, which exits **0** having tested nothing in three cases: a
+`-run` pattern that matches nothing (`[no tests to run]`), a `-run` whose
+parent test matches but whose subtest part matches nothing (the parent
+passes), and a store test with no database (`--- SKIP`). check-fast pipes the
+run through `tests/verdict.py --local`, so each of these fails: every skip,
+zero verdicts, and go's `no tests to run` warning. A store test's skip is
+named as needing Postgres: `--db` runs it against a throwaway Postgres
+(`scripts/with-test-pg.sh`, from the dev shell) with
+`MUSTER_TEST_REQUIRE_DB=1`, so it runs rather than skips. check-fast prints
+what it does not cover (the packages that import yours, and the rest of CI);
+a whole package's Postgres-backed tests are CI's run, not yours.
 
 ### How CI gates a pull request
 

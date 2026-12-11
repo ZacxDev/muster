@@ -747,7 +747,7 @@
           shellHook = ''
             echo "muster dev shell."
             echo
-            echo "while you iterate, the tests your change touches (fmt, vet, test; red on a skip or zero tests):"
+            echo "while you iterate, the tests your change touches (vet, test; red on any skip or on no tests run):"
             echo "    scripts/check-fast -race ./internal/<package> -run '^TestName\$'"
             echo "start the test database (prints the two exports you need):"
             echo "    make test-db"
