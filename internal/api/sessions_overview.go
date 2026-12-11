@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -122,6 +123,9 @@ type liveSession struct {
 	repo, githubRepo string
 	status           string
 	activeAt         time.Time
+	// arc is a mirrored session's cached arc (SessionView.Arc, fleet_arc.go);
+	// nil for an agent or when its host pushed none.
+	arc *mirror.WindowArc
 }
 
 // liveSessions is ctx's principal's live sessions, newest-active first, minus
@@ -176,7 +180,7 @@ func (s *Server) liveSessions(ctx context.Context, exclude int64) []liveSession 
 			status = "unknown"
 		}
 		ls := liveSession{sub: focus.MirrorSubject(key), kind: "mirror", name: codeName(fi.mirrorName(e), e),
-			host: e.Host, where: e.Where(), repo: e.Repo, githubRepo: e.GitHubRepo, status: status, activeAt: at}
+			host: e.Host, where: e.Where(), repo: e.Repo, githubRepo: e.GitHubRepo, status: status, activeAt: at, arc: e.Arc}
 		if rt, ok := e.Spec(); ok {
 			ls.runtime = rt.Name
 		}
@@ -615,6 +619,17 @@ func (s *Server) toolSessionsOverview(ctx context.Context, caller agents.Agent, 
 		out = append(out, row)
 	}
 	res["sessions"] = out
+	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, only in the
+	// room the rows left, from each host's cached copy.
+	if s.fleetArcsOn(ctx) {
+		var arcs []fleetArcEntry
+		for _, ls := range page[:len(out)] {
+			if l := fleetArcLine(ls.arc, now, view == viewCompact); l != "" {
+				arcs = append(arcs, fleetArcEntry{id: ls.sub.String(), line: l})
+			}
+		}
+		fitFleetArcs(res, size, overviewMaxBytes-overviewMarkerRoom, arcs, fence.NewNonce())
+	}
 	if shown := start + len(out); shown < len(all) {
 		next := nextPageCursor(sessionsOverviewToolName, keys[shown-1], view, cur, now)
 		res["next_cursor"] = next

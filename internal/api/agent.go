@@ -470,6 +470,13 @@ func (s *Server) agentTools() []agentTool {
 		// a window, ended ones included. Chief-only and on MCP for the same
 		// reasons; it reads the owner's whole fleet.
 		tools = append(tools, agentTool{def: fleetReportToolDef(), mcp: true, chiefOnly: true})
+		// With MUSTER_FLEET_CAIRN on, the fleet-wide reads say they carry arc
+		// lines (fleet_arc.go); off, their descriptions are as they were.
+		if s.ext.FleetCairn && s.ext.Mirror != nil {
+			for i := range tools {
+				tools[i].def = withFleetArcsNote(tools[i].def)
+			}
+		}
 	}
 	// session_arc (session_arc.go), only with MUSTER_FLEET_CAIRN on: which
 	// recorded Cairn arc one of the owner's sessions belongs to, read by the

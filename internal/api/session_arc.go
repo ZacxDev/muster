@@ -44,9 +44,10 @@ import (
 // block is capped at sessionContextArcBytes: the chief may run on a paid
 // model, and the arc is one field of a larger answer.
 //
-// ⚠ PHASE 2'S SEAM: fleet_list / sessions_overview / fleet report lines need a
-// host-pushed, cached arc per window; sessionArcRead is the one read, and
-// sessionArcBlock the one short rendering, for them to reuse.
+// PHASE 2 (fleet_arc.go): fleet_list / sessions_overview / the fleet report
+// carry one short line per session from a HOST-PUSHED, CACHED arc per window
+// (mirror/cairnarcs.go) — never this live read, which stays the one a single
+// session's tools make.
 // ---------------------------------------------------------------------------
 
 const (

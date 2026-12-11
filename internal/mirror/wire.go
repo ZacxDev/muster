@@ -256,6 +256,10 @@ type Msg struct {
 	// CairnArc (cairn-arced) is the answer to arc read ID; nil with Error set
 	// when the host refused it.
 	CairnArc *CairnArc `json:"cairnArc,omitempty"`
+	// CairnArcs (cairn-arcs) is, per window id, the arc the host last read
+	// for the Claude Code session that window runs — the WHOLE map each time
+	// (cairnarcs.go).
+	CairnArcs map[string]WindowArc `json:"cairnArcs,omitempty"`
 	// ID names one terminal stream (open, resize, close, closed).
 	ID uint32 `json:"id,omitempty"`
 	// Session is the tmux session an open attaches to.

@@ -245,6 +245,9 @@ type Client struct {
 	catalog *CatalogScanner
 	// cairn answers arc reads (cfg.Cairn, or an off reader).
 	cairn *CairnReader
+	// arcs is the arcs this host last read for its windows (cairnpush.go);
+	// it outlives each connection.
+	arcs *arcCache
 	// repos names each window's repository (repo.go); its per-cwd cache
 	// outlives each connection too.
 	repos *repoNamer
@@ -366,7 +369,7 @@ func New(cfg Config) (*Client, error) {
 	if cr == nil {
 		cr = &CairnReader{}
 	}
-	c := &Client{cfg: cfg, url: u, log: cfg.Logger, catalog: cat, cairn: cr, repos: &repoNamer{}}
+	c := &Client{cfg: cfg, url: u, log: cfg.Logger, catalog: cat, cairn: cr, arcs: &arcCache{}, repos: &repoNamer{}}
 	c.tunnelTr = tunnelTransport(&c.wire)
 	// 🔴 NO REDIRECTS: the token rides every connect's Authorization header,
 	// which net/http would re-send to a Location on this hostname or a
@@ -634,6 +637,12 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	if beforeRefreshHook != nil {
 		beforeRefreshHook(conn)
 	}
+	// The arc push (cairnpush.go): only with the reader on, on a per-window
+	// v2 connection. Its channel is set BEFORE the refresh goroutine starts.
+	if version >= 2 && c.cairn.On && first.windows != nil {
+		conn.arcWindows = make(chan []mirror.Window, 1)
+		go conn.pushArcs(first.windows)
+	}
 	go conn.refresh(first)
 	go conn.keepalive(cancel)
 	go conn.watchSpawnReady(hello.SpawnReady, conn.send)
@@ -812,6 +821,9 @@ type hostSide struct {
 	// kick asks the refresh goroutine for a read-and-send now
 	// (Client.RefreshNow); it closes the channel it receives when done.
 	kick chan chan struct{}
+	// arcWindows hands the arc pusher each new window list (cairnpush.go);
+	// nil when the pusher does not run.
+	arcWindows chan []mirror.Window
 	// want is the ONE-SLOT "a listing is owed" flag nudge sets (hostSide.nudge):
 	// held until the refresh goroutine takes it, or the connection ends.
 	want chan struct{}
@@ -1335,6 +1347,11 @@ func (h *hostSide) refreshOnce(last *listing) bool {
 		if err := h.send(mirror.Msg{Type: mirror.TypePreviews, Previews: now.previews}); err != nil {
 			return false
 		}
+	}
+	// A new listing to the arc pusher (cairnpush.go), which reads the windows
+	// new in it; never blocks.
+	if h.arcWindows != nil && now.windows != nil && !slices.EqualFunc(now.windows, last.windows, mirror.Window.Equal) {
+		offerArcWindows(h.arcWindows, now.windows)
 	}
 	*last = now
 	return true
