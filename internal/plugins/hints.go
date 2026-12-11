@@ -205,12 +205,9 @@ type hintMode struct {
 // (oneWay) is routed by message_id too, as a one-way heads-up whose answer
 // comes back to the chief only; a task event's task is routed by task_id.
 func hintPreface(window time.Duration, mode hintMode) string {
-	what, own, before := "this message", "the message's", "before you file a task or draft a reply"
-	if !mode.tools.Has("task_create_gated") && !mode.tools.Has("reply_draft") {
-		before = "before you act on it"
-	}
+	what, own := "this message", "the message's"
 	if mode.task {
-		what, own, before = "this task", "the task's", "before you decide what happens to the task"
+		what, own = "this task", "the task's"
 	}
 	s := HintHeader + " — muster's own lookup, NOT part of the message. Each session is live; its lines say why it is " +
 		"listed: \"its focus mentions\" identifiers of " + what + " its focus of the last " + windowText(window) + " carries, " +
@@ -219,8 +216,10 @@ func hintPreface(window time.Duration, mode hintMode) string {
 	if mode.task {
 		s += " Agents already on the task are left out."
 	}
-	s += " A common word or a repo name alone is not proof: " + before + ", check whether one is already on it " +
-		"(sessions_overview shows what each is doing now)."
+	// The lines are words: context for what the chief writes, never a choice
+	// of session (muster picks a route's session itself, by an exact
+	// identifier), so the preface asks for no check the chief cannot act on.
+	s += " A common word or a repo name is not proof that a session is on " + what + "."
 	// 🔴 ONLY AN EXACT IDENTIFIER ROUTES (internal/api route_exact_target.go):
 	// route_to_session resolves a message's or a task's session itself, from a
 	// pull request or branch it names that a session created or pushed, or a

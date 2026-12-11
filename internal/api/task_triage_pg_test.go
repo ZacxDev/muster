@@ -174,6 +174,35 @@ func TestAnAssignmentNobodyIsOnGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 	}
 }
 
+// TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn (REGRESSION): routeSID's
+// focus shares the task's words and the window's repository is named in it,
+// but no pull request, branch or task link names any session. Words are never
+// a target, so the chief's turn could only end in the owner's card: muster
+// raises that card itself, and no chief turn is spent.
+func TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn(t *testing.T) {
+	f := newTriageFixture(t, false)
+	if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "rotating the gizmo-9x signing key in probe-42",
+		Source: focus.SourceSummarizer}); err != nil {
+		t.Fatal(err)
+	}
+	id, m := f.assign(t, "Rotate the gizmo-9x signing key in probe-42", "Rotate it before the release.", false, 0)
+	if n := f.turns.count(); n != 0 {
+		t.Fatalf("the chief took %d turn(s) for a word-only match; the owner's card needs none", n)
+	}
+	asks := f.asksAbout(t, id)
+	if len(asks) != 1 || !strings.HasPrefix(asks[0].Question, "Task #"+strconv.FormatInt(id, 10)+" needs you: Rotate the gizmo-9x signing key in probe-42") {
+		t.Fatalf("the owner's card: %+v", asks)
+	}
+	if h := f.handled(t, m); h != "task_board" {
+		t.Fatalf("handled by %q, want task_board", h)
+	}
+	var routes int
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM session_routes WHERE owner_id = $1 AND task_id = $2`,
+		f.owner, id).Scan(&routes); err != nil || routes != 0 {
+		t.Fatalf("a word-only match was routed: %d (%v)", routes, err)
+	}
+}
+
 // TestTheBoardAsksOptionsAreTheChiefsOwn: muster's board ask is the chief's
 // task_route_attention ask for the same task — the same question and the same
 // options — on an open task and on a gated one, with dispatch on (the options
