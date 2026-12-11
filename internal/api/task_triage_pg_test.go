@@ -207,6 +207,8 @@ func TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 // task_route_attention ask for the same task — the same question and the same
 // options — on an open task and on a gated one, with dispatch on (the options
 // the chief's call would offer are whatever it offers then: the SAME call).
+// While muster's card is open the chief's call raises no second one (one open
+// card per task from a chief), so the comparison call follows its cancel.
 func TestTheBoardAsksOptionsAreTheChiefsOwn(t *testing.T) {
 	for _, gated := range []bool{false, true} {
 		f := newTriageFixture(t, true)
@@ -215,21 +217,26 @@ func TestTheBoardAsksOptionsAreTheChiefsOwn(t *testing.T) {
 		if len(mine) != 1 || f.turns.count() != 0 {
 			t.Fatalf("gated %v: muster's board ask: %+v, %d turns", gated, mine, f.turns.count())
 		}
-		// The chief's own call on the same task, for comparison.
 		out := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": triageBoardNote})
+		if toolRefused(out) || !strings.Contains(out, `"already_open":true`) {
+			t.Fatalf("gated %v: the chief's task_route_attention with muster's card open: %s", gated, out)
+		}
+		if asks := f.asksAbout(t, id); len(asks) != 1 || asks[0].ID != mine[0].ID {
+			t.Fatalf("gated %v: asks after the chief's call with muster's card open: %+v, want only ask %d", gated, asks, mine[0].ID)
+		}
+		// The chief's own call on the same task once muster's card is gone, for comparison.
+		if _, err := f.srv.ext.Attention.Cancel(f.asOwner, mine[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		out = f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": triageBoardNote})
 		if toolRefused(out) {
 			t.Fatalf("gated %v: the chief's task_route_attention: %s", gated, out)
 		}
 		asks := f.asksAbout(t, id)
-		if len(asks) != 2 {
-			t.Fatalf("gated %v: %d asks after the chief's call, want 2", gated, len(asks))
+		if len(asks) != 1 || asks[0].ID == mine[0].ID {
+			t.Fatalf("gated %v: asks after the chief's call: %+v, want one new ask", gated, asks)
 		}
-		var chiefs attention.Ask
-		for _, a := range asks {
-			if a.ID != mine[0].ID {
-				chiefs = a
-			}
-		}
+		chiefs := asks[0]
 		if !slices.Equal(mine[0].Options, chiefs.Options) || mine[0].Question != chiefs.Question || mine[0].Asker != chiefs.Asker {
 			t.Fatalf("gated %v: muster's ask %q %v %+v\nthe chief's %q %v %+v\nwant the same", gated, mine[0].Question, mine[0].Options,
 				mine[0].Asker, chiefs.Question, chiefs.Options, chiefs.Asker)
