@@ -593,6 +593,14 @@ preview, it says "Chat works when this page is opened as a muster preview."
    to the element, which runs your `run`, and posts the results as the next
    turn. A question may take at most 8 model calls.
 
+**The chat in the frame is muster's own chat**, the same client an agent's
+chat page runs: the streamed answer drawn by muster's markdown renderer, the
+tool rows, the "working…" row, following the newest message with a "New
+messages" button when you have scrolled up, and reconnecting after a dropped
+connection. Only its connection differs: it reaches muster through the
+preview chat's own routes (`/embed/preview-chat/api/*`) with the chat token,
+never with a muster sign-in, and it makes no other request to muster.
+
 **The model, and today's spend.** The chat's header has muster's model
 picker, limited to the server's `MUSTER_PREVIEW_CHAT_MODELS` (inexpensive
 models; any viewer may pick, and muster refuses any other model), and the

@@ -280,7 +280,9 @@ var agentPageBuilders = map[string]bool{
 
 // agentJSLedger: every "'/agents/' +" in inline JavaScript — sockets, not links.
 var agentJSLedger = map[string]int{
-	"internal/ui/agents_detail.go:agentChatScript:/ws":          1,
+	// The agent chat's socket, in the chat client (agentChatScript's body;
+	// its preview mode, previewChatClientScript, opens no socket).
+	"internal/ui/agents_detail.go:chatClientJS:/ws":             1,
 	"internal/ui/terminal.go:agentTerminalScript:/terminal/ws?": 1,
 }
 

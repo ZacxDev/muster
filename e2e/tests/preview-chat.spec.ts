@@ -411,11 +411,34 @@ const chatHeightInit = `(() => {
   if (document.documentElement) start(); else document.addEventListener('readystatechange', start, { once: true });
 })();`;
 
+// The frame's chat is muster's own chat client (agentChatScript in its
+// preview mode): its composer is the agent chat's, by the agent chat's ids.
 async function ask(f: Frame, q: string) {
-  await expect(f.locator('#pc-input')).toBeEnabled();
-  await f.locator('#pc-input').fill(q);
-  await f.locator('#pc-send').click();
+  await expect(f.locator('#chat-input')).toBeEnabled();
+  await f.locator('#chat-input').fill(q);
+  await f.locator('#chat-send').click();
 }
+
+// streamWatch records, in the chat frame, the text of muster's client's
+// streamed turn ([data-chat-turn]) at every change, so a reply that arrived
+// in pieces shows as more than one length before its end.
+async function streamWatch(f: Frame) {
+  await f.evaluate(() => {
+    const w = window as unknown as { __streamed: number[] };
+    w.__streamed = [];
+    const log = document.getElementById('chat-log')!;
+    new MutationObserver(() => {
+      // The turn's reply bubble (the client's ensureText), not its tool rows.
+      const bs = log.querySelectorAll('[data-chat-turn] > div.rounded-2xl');
+      const t = bs[bs.length - 1];
+      if (t) w.__streamed.push((t.textContent ?? '').length);
+    }).observe(log, { subtree: true, childList: true, characterData: true });
+  });
+}
+
+// The only requests muster's chat frame may make once it is loaded: the
+// preview door's four routes (internal/ui preview_chat.go).
+const DOOR = /^\/embed\/preview-chat\/api\/(open|turn|model|read-image)$/;
 
 const viewports = [
   { name: 'phone', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
@@ -430,6 +453,29 @@ test('the owner reads the sample documents in the example app and asks about the
       await ctx.addInitScript(clsInit);
       await ctx.addInitScript(chatHeightInit);
       seen.images.length = 0; // this viewport's reads only
+      // Every request and socket muster's chat frame makes (the page's own
+      // load aside), for the door check at the end.
+      const frameReqs: Promise<{ path: string; auth: string; cookie: string }>[] = [];
+      const sockets: string[] = [];
+      ctx.on('request', (req) => {
+        let fr: Frame;
+        try {
+          fr = req.frame();
+        } catch {
+          return;
+        }
+        if (!fr.url().startsWith(origin + '/embed/preview-chat') || !['fetch', 'xhr', 'eventsource', 'other'].includes(req.resourceType())) return;
+        frameReqs.push(req.allHeaders().then((h) => ({ path: new URL(req.url()).pathname, auth: h['authorization'] ?? '', cookie: h['cookie'] ?? '' })));
+      });
+      // Sockets of the PREVIEW's tab only (its frames, the chat's among
+      // them): muster's own tab, the mirrored view, has a socket of its own.
+      const anySockets: string[] = [];
+      ctx.on('page', (p) =>
+        p.on('websocket', (ws) => {
+          anySockets.push(ws.url());
+          if (previewHost.test(p.url())) sockets.push(ws.url());
+        }),
+      );
       const page = await ctx.newPage();
       await ready(page);
       const framed = await sessionPage(page);
@@ -477,12 +523,23 @@ test('the owner reads the sample documents in the example app and asks about the
       // A QUESTION THAT NEEDS A TOOL: the model calls the page's
       // search_documents, the page answers it, and the answer cites the hit.
       const f = await chatFrame(app);
+      // The chat is muster's own client: the agent chat's log, composer and
+      // "working…" row, in the frame.
+      await expect(f.locator('#chat-log #chat-working')).toHaveCount(1);
+      await expect(f.locator('#chat-form #chat-input')).toHaveCount(1);
+      const spentBefore = Number(await f.locator('#pc-spend [data-pc-spent]').getAttribute('data-pc-spent'));
+      await streamWatch(f);
       const callsBefore = seen.calls.length;
       await ask(f, 'What is the total of the Brightfield invoice?');
       await expect(f.locator('[data-bubble="user"]').last()).toContainText('Brightfield invoice');
+      // The page's tool, drawn by the client as any tool row: running, then
+      // answered by the page.
       await expect(f.locator('[data-tool-row]').last()).toHaveAttribute('data-tool-status', 'ok', { timeout: 20_000 });
       await expect(f.locator('[data-tool-row] [data-tool-name]').last()).toHaveText('search_documents');
       await expect(f.locator('[data-bubble="assistant"]').last()).toHaveText(TOOL_CITE, { timeout: 20_000 });
+      // STREAMED: the client drew the answer in pieces before its end.
+      const streamed = await f.evaluate(() => (window as unknown as { __streamed: number[] }).__streamed);
+      expect(new Set(streamed.filter((n) => n > 0)).size, `[${vp.name}] the streamed turn's lengths ${JSON.stringify(streamed)}`).toBeGreaterThan(1);
       const calls = seen.calls.slice(callsBefore);
       expect(calls.length, 'one call that asked for the tool, one that answered').toBe(2);
       for (const c of calls) {
@@ -494,6 +551,8 @@ test('the owner reads the sample documents in the example app and asks about the
       // TODAY'S SPEND, in the chat's header: what the ledger booked.
       await expect(f.locator('#pc-spend')).toHaveText(/^Today \$0\.0\d{3} of \$1\.00$/);
       expect(Number(await f.locator('#pc-spend [data-pc-spent]').getAttribute('data-pc-spent'))).toBeGreaterThan(0);
+      // ...and it moved with the question's two calls.
+      await expect.poll(async () => Number(await f.locator('#pc-spend [data-pc-spent]').getAttribute('data-pc-spent'))).toBeGreaterThan(spentBefore);
 
       // MUSTER'S MODEL PICKER, limited to the allowlist: a pick runs the next
       // question on it.
@@ -505,6 +564,23 @@ test('the owner reads the sample documents in the example app and asks about the
       await ask(f, 'Which documents are loaded?');
       await expect(f.locator('[data-bubble="assistant"]').last()).toContainText(CITE, { timeout: 20_000 });
       expect(seen.calls.slice(before2).map((c) => c.model)).toEqual([CATALOGUE[2]]);
+
+      // THE FRAME REACHED ITS DOOR ONLY: every request it made is one of the
+      // preview door's routes, on the chat token, with no cookie; and it opened
+      // no socket. CONTROL: each of the four routes was seen (the recorder
+      // sees the frame's requests).
+      const reqs = await Promise.all(frameReqs);
+      for (const r of reqs) {
+        expect(r.path, `[${vp.name}] a request of the chat frame`).toMatch(DOOR);
+        expect(r.auth, `[${vp.name}] ${r.path} carries the chat token`).toMatch(/^Bearer mpc_[A-Z2-7]{52}$/);
+        expect(r.cookie, `[${vp.name}] ${r.path} carries no cookie`).toBe('');
+      }
+      expect([...new Set(reqs.map((r) => r.path))].sort(), `[${vp.name}] CONTROL: the door's routes were seen`).toEqual(
+        ['/embed/preview-chat/api/model', '/embed/preview-chat/api/open', '/embed/preview-chat/api/read-image', '/embed/preview-chat/api/turn'],
+      );
+      expect(sockets.filter((u) => u.startsWith(origin.replace(/^http/, 'ws'))), `[${vp.name}] sockets to muster from the preview's tab`).toEqual([]);
+      // CONTROL: the recorder sees sockets (muster's own tab opens one).
+      expect(anySockets.length, `[${vp.name}] CONTROL: a socket was recorded`).toBeGreaterThan(0);
     } finally {
       await ctx.close();
     }

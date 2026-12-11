@@ -552,7 +552,7 @@ func TestADeclaredToolRoundTripsThroughThePage(t *testing.T) {
 		t.Fatalf("the tool call: %v", call)
 	}
 	evs, rec = f.turn(ct, pcOriginOf(pcPreviewX), chat, `{"tool_results":[{"id":"toolu_1","ok":true,"content":"invoice-example.pdf p.1: TOTAL 412.50 USD"}],`+tools+`}`)
-	if rec.Code != http.StatusOK || kinds(evs) != "delta,message,done" || !strings.Contains(fmt.Sprint(evs[len(evs)-3].Data["bubble"]), "[invoice-example.pdf, p. 1]") {
+	if rec.Code != http.StatusOK || kinds(evs) != "delta,message,done" || !strings.Contains(fmt.Sprint(evs[len(evs)-3].Data["html"]), "[invoice-example.pdf, p. 1]") {
 		t.Fatalf("second turn: %d %s %v", rec.Code, kinds(evs), evs)
 	}
 	f.or.mu.Lock()

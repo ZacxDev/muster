@@ -2006,18 +2006,24 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// reloaded mid-turn lost it while the turn ran on — the reply then appeared
 		// from nowhere. The refetch chat.reply asks for once the reply is stored
 		// draws it from the server again, hidden by then.
-		Div(
-			ID("chat-working"),
-			g.If(v.TurnInFlight, g.Attr("data-turn-in-flight", "")),
-			// The SAME row a mirrored session draws (#mv-working): one line of
-			// small muted pulsing text, not a bubble with bouncing dots — a bubble
-			// reads as a message the agent sent.
-			Class(workingClass(v.TurnInFlight)+" items-center self-start text-xs text-muted"),
-			g.Attr("role", "status"),
-			g.Attr("aria-live", "polite"),
-			Span(Class("animate-pulse motion-reduce:animate-none"), g.Attr("data-working-label", ""), g.Text("working…")),
-		),
+		chatWorkingRow(v.TurnInFlight),
 	}
+}
+
+// chatWorkingRow is #chat-working: the agent chat's, and a preview chat
+// frame's (preview_chat.go), which the same script shows and hides.
+func chatWorkingRow(inFlight bool) g.Node {
+	return Div(
+		ID("chat-working"),
+		g.If(inFlight, g.Attr("data-turn-in-flight", "")),
+		// The SAME row a mirrored session draws (#mv-working): one line of
+		// small muted pulsing text, not a bubble with bouncing dots — a bubble
+		// reads as a message the agent sent.
+		Class(workingClass(inFlight)+" items-center self-start text-xs text-muted"),
+		g.Attr("role", "status"),
+		g.Attr("aria-live", "polite"),
+		Span(Class("animate-pulse motion-reduce:animate-none"), g.Attr("data-working-label", ""), g.Text("working…")),
+	)
 }
 
 // workingClass is #chat-working's display class: the script's own pair
@@ -2480,6 +2486,12 @@ func chatToolChip(call ChatLine, result *ChatLine) g.Node { return toolChip(call
 // name with no prefix may be one of muster's own (the chief's chat only;
 // MusterToolBase).
 func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.Node) g.Node {
+	return toolChipIn(call, result, id, namingOf(bare), extra...)
+}
+
+// toolChipIn is toolChip under naming (tool_labels.go toolNaming): a preview
+// page's rows are drawn namingNeverMuster.
+func toolChipIn(call ChatLine, result *ChatLine, id string, naming toolNaming, extra ...g.Node) g.Node {
 	name := call.ToolName
 	if name == "" && result != nil {
 		name = result.ToolName
@@ -2488,7 +2500,7 @@ func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.
 		name = "tool"
 	}
 	// One of muster's own tools never draws an id as its target (ToolRowTarget).
-	target := ToolRowTarget(name, call.Content, call.ToolTarget, bare)
+	target := toolRowTargetIn(name, call.Content, call.ToolTarget, naming)
 	state := toolChipState(result)
 	status, statusClass := "…", "ml-auto shrink-0 text-muted"
 	switch state {
@@ -2501,7 +2513,7 @@ func toolChip(call ChatLine, result *ChatLine, id string, bare bool, extra ...g.
 	// One of muster's own tools is drawn by its plain label (tool_labels.go),
 	// and its raw name is in the row's ⓘ — inside the row's body, since an ⓘ
 	// is never a child of a toggle (info_sheet.go) and the summary is one.
-	label, mine := MusterToolLabel(name, call.Content, bare, toolChipState(result))
+	label, mine := musterToolLabelIn(name, call.Content, naming, toolChipState(result))
 	if sheet, ok := toolNameSheet(call.ToolID, id, name); mine && ok {
 		body = append(body, sheet)
 	}
@@ -2602,8 +2614,52 @@ func toolPre(label, txt string) g.Node {
 // its own container so thinking / tool chips / text group visually and interleave
 // in arrival order. A "working…" indicator shows from send until done/error.
 // Auto-scroll and WS auto-reconnect are preserved.
-func agentChatScript(name string) g.Node {
-	return Script(g.Raw(`
+func agentChatScript(name string) g.Node { return Script(g.Raw(chatClientJS(name, false))) }
+
+// previewChatClientScript is THE SAME CLIENT in a preview's chat frame
+// (preview_chat.go): the transcript, the streamed reply, the tool rows, the
+// follow and "New messages", the reconnect — every line below — with the
+// socket replaced by the frame's preview transport (ChatTransportVar) and the
+// agent page's side doors left out.
+//
+// 🔴 PREVIEW MODE EMITS NO REQUEST OF ITS OWN. Every request the agent page's
+// copy makes beside its socket — the "working…" redraw from #chat-log's
+// partial, a dispatched agent's card, a page's card, a session's read mark,
+// the presence pings, the form post that stands in for a socket — is to a
+// route a muster session opens, and a preview's frame is muster's origin, so
+// such a request would carry the session cookie of a viewer who has one. They
+// are not switched off at run time: preview mode does not contain them
+// (TestThePreviewChatFrameReachesOnlyItsDoor holds the frame to a ledger of
+// the requests it can make). The transport's are to the preview door only,
+// with the chat token, never a cookie.
+func previewChatClientScript() g.Node { return Script(g.Raw(chatClientJS("", true))) }
+
+// ChatTransportVar is the window property a page sets, BEFORE the client's
+// script, to the transport the client opens in place of the agent socket
+// (preview mode only): {open()} answering an object with a WebSocket's shape
+// (readyState, send(string), close(), onopen, onmessage({data}), onclose).
+const ChatTransportVar = "__musterChatTransport"
+
+// chatClientJS is muster's chat client: the agent chat's (preview false,
+// talking to /agents/{name}/ws) or a preview frame's (preview true; see
+// previewChatClientScript). Preview mode only drops or replaces code: the
+// agent page's script is the same bytes it always was.
+func chatClientJS(name string, preview bool) string {
+	// agent is s on the agent page and nothing in a preview frame.
+	agent := func(s string) string {
+		if preview {
+			return ""
+		}
+		return s
+	}
+	// either is a on the agent page and p in a preview frame.
+	either := func(a, p string) string {
+		if preview {
+			return p
+		}
+		return a
+	}
+	return `
 (function () {
   var AGENT = '` + name + `';
 
@@ -2622,7 +2678,7 @@ func agentChatScript(name string) g.Node {
   // BOTH DOMContentLoaded and htmx:load, and dispose any previous connection
   // first. A single global htmx:beforeSwap listener (guarded) disposes on
   // navigate-away. window.__cgChat holds the live session.
-` + ChatPresenceJS + `
+` + agent(ChatPresenceJS) + `
   function disposeChat() {
     var c = window.__cgChat;
     if (!c) return;
@@ -2677,9 +2733,9 @@ func agentChatScript(name string) g.Node {
   // trailing chat.reply fired after 'done' then refreshes to canonical state.
   var session = { ws: null, disposed: false, streaming: false };
   window.__cgChat = session;
-  // A chief's chat tells the server while it is on screen (chat_presence.go).
+` + agent(`  // A chief's chat tells the server while it is on screen (chat_presence.go).
   session.presence = window.__cgChatPresence(form, logEl);
-
+`) + `
   function scheme() { return location.protocol === 'https:' ? 'wss:' : 'ws:'; }
   var ws = null;
 ` + liveRetryJS + `
@@ -2851,7 +2907,7 @@ func agentChatScript(name string) g.Node {
   // bubble of its own to fill (e2e agent-chat-markdown "after a reconnect…").
   // The partial is read as TEXT, never parsed into the page: no HTML from it is
   // drawn here (TestAgentChatHTMLComesOnlyFromTheServer).
-  function workingFromServer() {
+` + either(`  function workingFromServer() {
     var src = logEl.getAttribute('hx-get');
     if (!src || !window.fetch) return;
     fetch(src, { credentials: 'include', cache: 'no-store' }).then(function (res) {
@@ -2872,7 +2928,9 @@ func agentChatScript(name string) g.Node {
       }
     }).catch(function () {});
   }
-  function hideWorking() {
+`, `  // A preview's chat has no partial to read: its transport runs every turn.
+  function workingFromServer() {}
+`) + `  function hideWorking() {
     var working = workingEl();
     if (!working) return;
     working.classList.add('hidden');
@@ -2931,7 +2989,11 @@ func agentChatScript(name string) g.Node {
       ensureTurn();
       text = document.createElement('div');
       text.className = 'break-words rounded-2xl bg-s2 px-3 py-2 text-sm text-fg';
-      turn.appendChild(text);
+` + either("", `      // A preview's reply stays as streamed (nothing redraws it from the
+      // server), so it is marked a reply as a stored bubble is; the frame has
+      // no bubble clamp for the mark to trigger.
+      text.setAttribute('data-bubble', 'assistant');
+`) + `      turn.appendChild(text);
     }
     return text;
   }
@@ -2973,7 +3035,8 @@ func agentChatScript(name string) g.Node {
     var icon = document.createElement('span'); icon.textContent = '🔧';
     // One of muster's own tools by its plain label, its raw name in the
     // row's ⓘ (ui.toolChip's rule, from the same table: toolLabelsJS).
-    var plain = label || musterToolLabel(nm);
+` + either(`    var plain = label || musterToolLabel(nm);`, `    // A preview page's own tool: never drawn as one of muster's.
+    var plain = '';`) + `
     var nameEl = document.createElement('span'); nameEl.setAttribute('data-tool-name', '');
     if (plain) { nameEl.className = 'min-w-0 max-w-[60%] shrink-0 truncate text-fg'; nameEl.setAttribute('data-tool-label', ''); nameEl.textContent = plain; }
     else { nameEl.className = 'shrink-0 font-mono text-st-review-fg'; nameEl.textContent = nm || 'tool'; }
@@ -3030,16 +3093,18 @@ func agentChatScript(name string) g.Node {
   // end resets as always.
   function keepOrResetTurn() { if (!session.streaming) resetTurn(); }
 
-  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
+` + either(`  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
   // htmx:beforeRequest note): the turn is over, so the stored transcript is
-  // drawn now. ` + ChatLogRefetchEvent + ` is one of chatLogTrigger's arms.
+  // drawn now. `+ChatLogRefetchEvent+` is one of chatLogTrigger's arms.
   function owedRefetch() {
     if (!session.refetchOwed) return;
     session.refetchOwed = false;
-    if (window.htmx) window.htmx.trigger(logEl, ` + strconv.Quote(ChatLogRefetchEvent) + `);
+    if (window.htmx) window.htmx.trigger(logEl, `+strconv.Quote(ChatLogRefetchEvent)+`);
   }
-
-  // cardTool: which of the chief's carded tools a call is ('' for none), in
+`, `  // A preview's log has no partial to refetch, and no refetch is ever owed.
+  function owedRefetch() {}
+`) + `
+` + either(`  // cardTool: which of the chief's carded tools a call is ('' for none), in
   // any runtime's spelling (ui.MusterToolIs: bare, mcp__muster__, muster_).
   function cardTool(nm) {
     nm = String(nm || '').replace(/^(?:mcp__muster__|muster_)/, '');
@@ -3086,7 +3151,12 @@ func agentChatScript(name string) g.Node {
       anchor.parentNode.insertBefore(card, anchor.nextSibling);
     }).catch(function () {});
   }
-
+`, `  // A preview page's tools are the page's: none is one of muster's carded
+  // tools, and no card is fetched for any (each card is a session route).
+  function cardTool() { return ''; }
+  function dispatchCard() {}
+  function pageCard() {}
+`) + `
   // The stream renderer for the user-turn WebSocket's {type, content/id/name/args/
   // ok/output} messages: delta/thinking/tool_call/tool_result/user/error/done.
   //
@@ -3199,14 +3269,14 @@ func agentChatScript(name string) g.Node {
         session.streaming = false;
         sendBtn.disabled = false;
         owedRefetch();
-        // Mark this session read: a reply we just watched shouldn't linger as
+` + agent(`        // Mark this session read: a reply we just watched shouldn't linger as
         // "unread" in the notification FAB. Best-effort; ignore errors.
         if (sessionId) {
           try {
             fetch('/agents/sessions/' + sessionId + '/read', { method: 'POST', credentials: 'include' }).catch(function () {});
           } catch (e) {}
         }
-        break;
+`) + `        break;
     }
   }
 
@@ -3238,7 +3308,7 @@ func agentChatScript(name string) g.Node {
     // text (the chat log's refetch redraws it), and no echo on this socket may
     // land in it.
     pendingSent = [];
-    var url = scheme() + '//' + location.host + '/agents/' + agent + '/ws';
+` + either(`    var url = scheme() + '//' + location.host + '/agents/' + agent + '/ws';
     if (sessionId) url += '?session=' + encodeURIComponent(sessionId);
     if (window.musterOpen) {
       opening = window.musterOpen.begin('agent', why ? { reconnect: true, reconnect_reason: why } : undefined);
@@ -3246,7 +3316,8 @@ func agentChatScript(name string) g.Node {
     }
     var tp = opening ? opening.tp() : '';
     if (tp) url += (url.indexOf('?') < 0 ? '?' : '&') + 'tp=' + encodeURIComponent(tp);
-    var sock = ws = new WebSocket(url);
+    var sock = ws = new WebSocket(url);`, `    // The page's transport, in the socket's place (ChatTransportVar).
+    var sock = ws = window.`+ChatTransportVar+`.open();`) + `
     session.ws = ws;
     madeAt = lastAt = Date.now(); beat = false;
     sock.onopen = function () {
@@ -3301,11 +3372,11 @@ func agentChatScript(name string) g.Node {
     if (beat && now - lastAt > staleMs) connect(why === 'tick' ? 'stale' : why);
   }
   connect();
-  // Back and Forward (restore.go): the socket is closed as the page is hidden
+` + agent(`  // Back and Forward (restore.go): the socket is closed as the page is hidden
   // and opened again, at once, when it is restored. Caught up is the chat
   // log's refetch, which the restore's reopened event stream starts
   // (chatLogTrigger's htmx:sseOpen arm).
-  ` + restoreJoinJS(`{
+  `+restoreJoinJS(`{
     alive: function () { return !session.disposed; },
     hide: function () { clearTimeout(retryTimer); retryTimer = 0; drop(); },
     wake: wake,
@@ -3321,8 +3392,8 @@ func agentChatScript(name string) g.Node {
         document.body.addEventListener('htmx:afterRequest', done);
       });
     }
-  }`) + `
-  // The interim observer of window.__cgLayoutLog, when it ran for THIS log:
+  }`)+`
+`) + `  // The interim observer of window.__cgLayoutLog, when it ran for THIS log:
   // torn down, and a reader who scrolled away meanwhile stays where they are.
   // ⚠ NOT NAMED pre: start() already has a function pre() (the tool chip's
   // <pre> blocks), and a var of that name, hoisted, replaced it — every tool
@@ -3361,7 +3432,7 @@ func agentChatScript(name string) g.Node {
   // (attach.go): it is posted in a hidden field of the box's name, and the box
   // keeps only what was typed — its draft too — so the signed link is never
   // put where it is seen.
-  function nativeSend(composed) {
+` + either(`  function nativeSend(composed) {
     // The draft (composer_draft.go) is cleared by the page this comes back to,
     // if it says the message went.
     if (window.musterDraft) window.musterDraft.pending(input);
@@ -3374,7 +3445,12 @@ func agentChatScript(name string) g.Node {
       form.appendChild(h);
     }
     HTMLFormElement.prototype.submit.call(form);
-  }
+  }`, `  // A preview's chat has no form door: a message sent while its transport
+  // is not open waits in the transport, which sends it (sendText) once it is.
+  function nativeSend(composed) {
+    var t = composed != null ? composed : input.value.trim();
+    if (t && window.`+ChatTransportVar+`.later(t)) { input.value = ''; if (window.musterComposerFit) window.musterComposerFit(input); }
+  }`) + `
   function renewNonce() {
     var n = document.getElementById('chat-nonce');
     if (!n) return;
@@ -3444,7 +3520,7 @@ func agentChatScript(name string) g.Node {
   function sendText(t, card) {
     card = Number(card) > 0 ? Number(card) : 0;
     if (!ws || ws.readyState !== 1 || silent()) {
-      var f = document.createElement('form');
+` + either(`      var f = document.createElement('form');
       f.method = 'post';
       f.action = form.getAttribute('action') || '';
       f.style.display = 'none';
@@ -3452,10 +3528,11 @@ func agentChatScript(name string) g.Node {
         var c = document.createElement('input'); c.type = 'hidden'; c.name = h.name; c.value = h.value; f.appendChild(c);
       });
       var tx = document.createElement('input'); tx.type = 'hidden'; tx.name = input.name || 'text'; tx.value = t; f.appendChild(tx);
-      if (card) { var oc = document.createElement('input'); oc.type = 'hidden'; oc.name = '` + OwnerCardField + `'; oc.value = String(card); f.appendChild(oc); }
+      if (card) { var oc = document.createElement('input'); oc.type = 'hidden'; oc.name = '`+OwnerCardField+`'; oc.value = String(card); f.appendChild(oc); }
       document.body.appendChild(f);
       HTMLFormElement.prototype.submit.call(f);
-      return;
+`, `      window.`+ChatTransportVar+`.later(t);
+`) + `      return;
     }
     sentBubble(t);
     forceScroll();
@@ -3466,13 +3543,16 @@ func agentChatScript(name string) g.Node {
     session.streaming = true;
     showWorking();
   }
-  // preventDefault only once send() has taken the message: if it throws, the
+` + either("", `  // The frame's bridge sends the page's ask(text) through here (preview_chat.go).
+  session.sendText = sendText;
+`) + either(`  // preventDefault only once send() has taken the message: if it throws, the
   // event is left alone and the browser submits the form.
-  form.addEventListener('submit', function (e) { send(); e.preventDefault(); });
+  form.addEventListener('submit', function (e) { send(); e.preventDefault(); });`, `  // A preview's form is never sent by the browser: it has no door.
+  form.addEventListener('submit', function (e) { e.preventDefault(); send(); });`) + `
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-
+` + agent(`
   // THE CHIEF'S QUESTION CARDS (ui/owner_ask.go): a tapped option, the picks
   // of a multi-select card, or an "Other" answer is sent as the owner's next
   // message — through send(), so by the socket or, without one, the form post,
@@ -3531,8 +3611,8 @@ func agentChatScript(name string) g.Node {
       history.replaceState(history.state, '', here.pathname + here.search + here.hash);
     }
   } catch (e) {}
-  } // end start
-
+`) + `  } // end start
+`+agent(`
   // 🔴 THE TRANSCRIPT IS LAID OUT BEFORE ITS FIRST PAINT, NOT AT start().
   // start() waits for DOMContentLoaded, and DOMContentLoaded waits for the
   // DEFERRED vendor scripts (htmx, sse.js in <head>). When they arrive after the
@@ -3694,7 +3774,7 @@ func agentChatScript(name string) g.Node {
       }
     });
   }
-
+`) + `
   // Arrival on a non-boosted (real) load: this <script> re-executes as part of
   // the page body, so just start once the DOM is ready.
   if (document.readyState === 'loading') {
@@ -3703,7 +3783,7 @@ func agentChatScript(name string) g.Node {
     start();
   }
 })();
-`))
+`
 }
 
 // composerFocusScript puts the cursor in #chat-input, after the pane is laid

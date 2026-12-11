@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,6 +112,115 @@ func TestAPreviewChatTokenIsRefusedOnEveryOtherRoute(t *testing.T) {
 	}
 }
 
+// TestAMusterSessionAloneDoesNotOpenThePreviewDoor: the preview door's routes
+// (the frame's transport's, ui.PreviewChat*Path) read the chat token and
+// nothing else. A muster session cookie — which a preview's frame, being
+// muster's origin, can carry for a viewer signed in to muster — reaches none of
+// them: each answers 401 bad_token before any handler or lookup, with the
+// session, with the session and a forged mpc_ token, and with the session and
+// some other muster bearer. CONTROL: the chat token alone reaches each one's
+// handler, as the preview's owner.
+func TestAMusterSessionAloneDoesNotOpenThePreviewDoor(t *testing.T) {
+	s, h, seen := newPrincipalTestServer(t)
+	routes := routeVias[authz.ViaPreviewChat]
+	if len(routes) != 4 {
+		t.Fatalf("the preview door is %v; want its four routes", routes)
+	}
+	for _, pattern := range routes {
+		method, path := concretePath(pattern)
+		for name, extra := range map[string]string{
+			"a session cookie alone":              "",
+			"a session and a forged chat token":   "Bearer mpc_" + strings.Repeat("F", 52),
+			"a session and an API token's bearer": "Bearer " + pAPIToken,
+		} {
+			*seen = nil
+			req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+			credential(s, req, authz.ViaSession)
+			if extra != "" {
+				req.Header.Set("Authorization", extra)
+			}
+			rec := httptest.NewRecorder()
+			aborted := false
+			func() {
+				defer func() { aborted = recover() == errProbeAbort }() //nolint:errorlint
+				h.ServeHTTP(rec, req)
+			}()
+			if aborted || len(*seen) != 0 {
+				t.Errorf("%s with %s reached its handler as %v", pattern, name, *seen)
+				continue
+			}
+			want := "bad_token"
+			if strings.HasPrefix(extra, "Bearer mpc_") {
+				want = "token_expired" // well-shaped, so it is looked up, and unknown
+			}
+			if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"`+want+`"`) {
+				t.Errorf("%s with %s: %d %s; want 401 %s", pattern, name, rec.Code, rec.Body.String(), want)
+			}
+		}
+		// CONTROL: the chat token alone.
+		*seen = nil
+		req := httptest.NewRequest(method, path, strings.NewReader("{}"))
+		credential(s, req, authz.ViaPreviewChat)
+		if aborted, code := serve(t, h, req); !aborted || len(*seen) != 1 || (*seen)[0].Via != authz.ViaPreviewChat {
+			t.Fatalf("CONTROL: %s with its chat token: aborted=%v %v (status %d)", pattern, aborted, *seen, code)
+		}
+	}
+}
+
+// TestAPreviewChatTokenReachesNoChatRoute: the frame runs muster's own chat
+// client, so the routes its AGENT copy talks to are named here, each one: the
+// agent chat's socket and send, its log, presence, read mark and the two
+// cards it fetches, and the officers' and the fleet's chats. A preview chat
+// token reaches none of their handlers, alone or riding on a muster session
+// (admit's refusal answers then, naming the preview door). The routes must
+// all be in the route table under another door, so a renamed route fails
+// here instead of leaving a check of nothing.
+func TestAPreviewChatTokenReachesNoChatRoute(t *testing.T) {
+	s, h, seen := newPrincipalTestServer(t)
+	chatRoutes := []string{
+		"GET /agents/{name}/ws",
+		"POST /agents/{name}/send",
+		"GET /ui/agents/{name}/chat-log",
+		"POST /ui/agents/{name}/chat-presence",
+		"POST /agents/sessions/{sid}/read",
+		"GET " + ui.DispatchCardPath,
+		"GET /pages/{id}/card",
+		"POST /officers/{officer}/chat",
+		"POST /ui/chief/fleet/chat",
+	}
+	for _, pattern := range chatRoutes {
+		listed := false
+		for via, routes := range routeVias {
+			if via != authz.ViaPreviewChat && slices.Contains(routes, pattern) {
+				listed = true
+			}
+		}
+		if !listed {
+			t.Fatalf("%s is not a route of another door in routeVias", pattern)
+		}
+		method, path := concretePath(pattern)
+		*seen = nil
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+pPreviewChatToken)
+		if aborted, code := serve(t, h, req); aborted || len(*seen) != 0 {
+			t.Errorf("%s with a preview chat token reached its handler as %v (status %d)", pattern, *seen, code)
+		}
+		*seen = nil
+		req = httptest.NewRequest(method, path, nil)
+		credential(s, req, authz.ViaSession)
+		req.Header.Set("Authorization", "Bearer "+pPreviewChatToken)
+		rec := httptest.NewRecorder()
+		aborted := false
+		func() {
+			defer func() { aborted = recover() == errProbeAbort }() //nolint:errorlint
+			h.ServeHTTP(rec, req)
+		}()
+		if aborted || len(*seen) != 0 || rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "a preview chat token opens") {
+			t.Errorf("%s with a session and a preview chat token: reached=%v %d %s; want admit's 401", pattern, aborted, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 // previewChatFrameServer is a server with viewer plugins on (zone
 // preview.example.net) and preview chats set up or not.
 func previewChatFrameServer(t *testing.T, setUp bool) http.Handler {
@@ -176,7 +286,7 @@ func TestTheChatFrameIsFramedOnlyByItsPreviewOrigin(t *testing.T) {
 
 // TestWithNoManagementKeyTheChatSaysItIsNotSetUp: a server with no management
 // key (no runtime) serves the frame saying "Chat isn't set up on this server",
-// with no composer and a script that only reports that state; its API
+// with no composer, no chat client, and a script that only reports that state; its API
 // answers not_set_up whatever the credential, before any lookup.
 func TestWithNoManagementKeyTheChatSaysItIsNotSetUp(t *testing.T) {
 	h := previewChatFrameServer(t, false)
@@ -185,7 +295,7 @@ func TestWithNoManagementKeyTheChatSaysItIsNotSetUp(t *testing.T) {
 	h.ServeHTTP(rec, r)
 	b := rec.Body.String()
 	if rec.Code != http.StatusOK || !strings.Contains(b, `id="pc-not-set-up"`) || !strings.Contains(b, "Chat isn&#39;t set up on this server") ||
-		strings.Contains(b, `id="pc-form"`) || !strings.Contains(b, `"setUp":false`) {
+		strings.Contains(b, `id="chat-form"`) || strings.Contains(b, ui.ChatTransportVar+".open()") || !strings.Contains(b, `"setUp":false`) {
 		t.Fatalf("frame with no key: %d; want the not-set-up page with no composer:\n%s", rec.Code, b)
 	}
 	for _, p := range []string{previewChatOpenPath, previewChatTurnPath} {
