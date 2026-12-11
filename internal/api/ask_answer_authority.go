@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -26,11 +27,14 @@ import (
 // true was refused, so the owner had to type the approval again.
 //
 // Now the card itself carries the route: ask_owner's proposes names the
-// session and the EXACT text, stored (attention_asks.proposes) with the
-// session's name and the card's two option labels, all three muster's own
-// ("Send this to <name>", "Don't send"). The asks queue and the ask page draw
-// the proposal as muster's own block, open, outside the markdown the chief's
-// question is drawn with (ui.AskProposalHTML, askProposalHTML). When the
+// session and the EXACT text, stored (attention_asks.proposes) with what
+// muster reads for the session — its name (which the chief can set with
+// session_rename) and its host's place ("tmux work:1 @ tower", which it
+// cannot) — and the card's two option labels, muster's own ("Send this
+// text", "Don't send"). Every surface that answers the card draws the
+// proposal as muster's own block, open and ABOVE the question, outside the
+// markdown the chief's question is drawn with (ui.AskProposalHTML,
+// askProposalHTML); every other surface gets a link (see WHERE). When the
 // owner's approving answer is RECORDED, muster sends that text to that session
 // as the owner's request — itself, at once, in the answer path
 // (routeApprovedProposal). The chief's owner_asked is untouched: it still
@@ -44,8 +48,13 @@ import (
 //     typerSpeaksForOwner marks a member's line only on a fresh sign-in),
 //     checked on the request before the answer is recorded and on the stored
 //     row after.
-//  2. WHERE: the card itself, in a signed-in browser: the asks queue and the
-//     ask page, which draw the proposal open. NEVER the phone's notification
+//  2. WHERE: the card itself, in a signed-in browser, on a surface that draws
+//     the proposal open above the question: today the asks queue and the ask
+//     page. THE answer form refuses to draw itself for a proposing card
+//     whose caller did not draw the block (askAnswerFormHTML, askFormPlace.
+//     drawnProposal): every other surface that shows the card — the morning
+//     report, any future one — shows a link to the ask page instead.
+//     NEVER the phone's notification
 //     action, whose lock screen may cut the text (approvalSurfaceRefusal's
 //     precedent, #546) — and a proposing card's push carries no answer chips
 //     at all (proposalCardFiled). Never a mirrored session's attention_answer.
@@ -68,12 +77,12 @@ const (
 	proposalTargetDown   = "proposes.subject cannot take a routed request now: "
 )
 
-// The proposing card's two buttons: muster's words, never the chief's.
+// The proposing card's two buttons: muster's words, never the chief's — and
+// naming nothing the chief can set (the session is named in the block, by
+// the host's place beside its name).
 const (
-	proposalApprovePrefix = "Send this to "
-	proposalDontSend      = "Don't send"
-	// proposalNameRunes bounds the session's name in the approve label.
-	proposalNameRunes = 80
+	proposalApprove  = "Send this text"
+	proposalDontSend = "Don't send"
 )
 
 // proposalRefusedRoutingOff is the outcome of a card approved while routing is
@@ -122,7 +131,8 @@ func (s *Server) proposalFor(ctx context.Context, p *ui.OwnerAskProposal) (*atte
 		return nil, proposalTargetDown + firstNonBlank(why.Error, "it is not one of your owner's sessions")
 	}
 	out.Subject, out.Text, out.SubjectName = sub.String(), text, t.label
-	out.Approve = proposalApprovePrefix + cutRunes(firstNonBlank(t.label, out.Subject), proposalNameRunes)
+	out.SubjectWhere = t.window.WhereTarget()
+	out.Approve = proposalApprove
 	return &out, ""
 }
 
@@ -131,16 +141,34 @@ func proposalOptions(p *attention.Proposal) []string {
 	return []string{p.Approve, proposalDontSend}
 }
 
-// askProposalHTML is ask it's proposal block (ui.AskProposalHTML) for the
-// asks queue's card and the ask page, "" for an ask with none: drawn from the
-// STORED proposal, never from the question.
+// askProposalHTML is the proposal block of ask it (ui.AskProposalHTML), ""
+// for an ask with none: drawn from the STORED proposal, never from the
+// question. A surface that answers the card draws it ABOVE the question and
+// hands the same string to its answer form (askFormPlace.drawnProposal).
 func askProposalHTML(it attentionItem) string {
 	if it.ask == nil || it.ask.Proposes == nil {
 		return ""
 	}
 	p := it.ask.Proposes
 	return ui.AskProposalHTML(ui.AskProposal{Approve: p.Approve, Decline: proposalDontSend, SubjectName: p.SubjectName,
-		Subject: p.Subject, Text: p.Text}) + "\n"
+		SubjectWhere: p.SubjectWhere, Subject: p.Subject, Text: p.Text}) + "\n"
+}
+
+// proposalFormRefused reports whether the answer form of ask it must not be drawn
+// with p: it is a proposing card and p's caller did not draw its block.
+// THE one rule behind "no approval without the text on the same card".
+func proposalFormRefused(it attentionItem, p askFormPlace) bool {
+	want := askProposalHTML(it)
+	return want != "" && p.drawnProposal != want
+}
+
+// proposalOpenItHTML stands in for a proposing card's answer form where the
+// block is not drawn: a link to the ask page, which draws it, and the row's
+// Dismiss.
+func proposalOpenItHTML(it attentionItem, dismiss string) string {
+	return `<div class="flex min-w-0 items-center gap-2" data-ask-proposal-elsewhere><p class="min-w-0 flex-1 break-words text-sm text-fg2">` +
+		`This question proposes sending a text to one of your sessions. <a class="font-semibold text-accent" href="` +
+		html.EscapeString(askPagePath(it.AskID)) + `">Open it to see the text and decide</a></p>` + dismiss + "</div>\n"
 }
 
 // proposalAnswerer reports whether person speaks for owner on a proposing

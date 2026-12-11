@@ -35,8 +35,13 @@ type Proposal struct {
 	// Subject is the session ("mirror:<claude session id>").
 	Subject string `json:"subject"`
 	// SubjectName is the session's name as muster named it when the card was
-	// raised (the name the sessions list shows).
+	// raised (the name the sessions list shows). The chief can set it
+	// (session_rename), so it is never the only thing that names the session.
 	SubjectName string `json:"subject_name"`
+	// SubjectWhere is the session's place as its HOST reports it when the
+	// card was raised — "tmux <session>:<index> @ <host>" (mirror.WhereTarget):
+	// a name no muster tool lets the chief set.
+	SubjectWhere string `json:"subject_where"`
 	// Text is the exact text muster sends, drawn whole on the card.
 	Text string `json:"text"`
 }
@@ -58,7 +63,7 @@ func cleanProposal(n New) (*Proposal, error) {
 	}
 	c := *p
 	c.Approve, c.Tool, c.Subject = strings.TrimSpace(c.Approve), strings.TrimSpace(c.Tool), strings.TrimSpace(c.Subject)
-	c.SubjectName = strings.TrimSpace(c.SubjectName)
+	c.SubjectName, c.SubjectWhere = strings.TrimSpace(c.SubjectName), strings.TrimSpace(c.SubjectWhere)
 	c.Text = strings.TrimSpace(c.Text)
 	switch {
 	case !n.OwnerCard || n.Asker.AgentID <= 0 || n.Asker.System || n.Notice || n.ToChief:
@@ -70,7 +75,7 @@ func cleanProposal(n New) (*Proposal, error) {
 	case utf8.RuneCountInString(c.Text) > MaxProposalTextRunes:
 		return nil, fmt.Errorf("%w: a proposal's text is longer than %d characters", ErrInvalid, MaxProposalTextRunes)
 	}
-	for _, f := range []string{c.Approve, c.Tool, c.Subject, c.SubjectName} {
+	for _, f := range []string{c.Approve, c.Tool, c.Subject, c.SubjectName, c.SubjectWhere} {
 		if utf8.RuneCountInString(f) > MaxProposalFieldRunes {
 			return nil, fmt.Errorf("%w: a proposal's field is longer than %d characters", ErrInvalid, MaxProposalFieldRunes)
 		}

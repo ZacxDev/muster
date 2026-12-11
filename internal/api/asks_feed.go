@@ -304,6 +304,12 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		info = ""
 	}
 	b.WriteString(askSourceRowHTML(sources, ""))
+	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
+	// the session and the exact text, OPEN and ABOVE the chief's question —
+	// so nothing the chief writes sits above it — and handed to the answer
+	// form below, which draws itself only with it.
+	proposal := askProposalHTML(it)
+	b.WriteString(proposal)
 	// THE QUESTION (what a waiting session waits on: its pending call). An
 	// ask draws its HEADLINE instead, then the more region — the full
 	// question first — right under it: the card's OWN expand (its chevron, a
@@ -318,10 +324,6 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	} else {
 		b.WriteString(askCardQuestionHTML(it, text))
 	}
-	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
-	// the session and the exact text, OPEN — outside the expand above, where
-	// the answer buttons below approve it.
-	b.WriteString(askProposalHTML(it))
 	b.WriteString(asksCardContextRow(inner, info))
 	b.WriteString(asksCardMediaSlot(it))
 	// THE REFERENCE CARDS (ask_refs.go): what the ask names, as it is now.
@@ -384,7 +386,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		if inRow {
 			rowDismiss = dismiss
 		}
-		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true}))
+		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true, drawnProposal: proposal}))
 	case it.openCode != nil:
 		b.WriteString(`<div data-asks-controls>` + openCodeAskHTML(it) + `</div>
 `)
@@ -638,6 +640,10 @@ type askFormPlace struct {
 	chips                bool
 	ids                  askFormIDs
 	micOff               bool
+	// drawnProposal is the proposal block (askProposalHTML) the caller drew
+	// above the question on the same card. For a proposing card the form is
+	// drawn only when it is exactly that block (proposalFormRefused).
+	drawnProposal string
 }
 
 // askFormIDs are an answer form's ids: the form's own ("" for none), the
@@ -692,6 +698,11 @@ func askSendGated(it attentionItem) bool { return !it.multi }
 // box at the caret; its ↑ fills it and clicks THIS Answer (its id), so Answer
 // is still the only send (ui/dictate.go).
 func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
+	// 🔴 A PROPOSING CARD IS ANSWERED ONLY WHERE ITS TEXT IS DRAWN
+	// (ask_answer_authority.go): no form unless the caller drew the block.
+	if proposalFormRefused(it, p) {
+		return proposalOpenItHTML(it, p.dismiss)
+	}
 	esc := html.EscapeString
 	var b strings.Builder
 	action := askAnswerPath(id)

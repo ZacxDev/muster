@@ -349,19 +349,20 @@ func askPageQuestionHTML(a attention.Ask, it attentionItem) string {
 		return hostJobCardHTML(it.hostJob)
 	}
 	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
-	// the session and the exact text, OPEN under the question — never behind
-	// its Read more.
+	// the session and the exact text, OPEN and ABOVE the question — never
+	// behind its Read more, and with nothing the chief wrote above it. The
+	// page's answer form gets the same block (askPageAnswerHTML).
 	proposal := askProposalHTML(it)
 	// A question that is its own headline (nothing behind Read more) is
 	// drawn as it always was: the question, large.
 	if !askHeadlined(it) || a.StepUp != nil || !askHasMore(it) {
-		return askQuestionHTML(a) + proposal
+		return proposal + askQuestionHTML(a)
 	}
-	out := askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
+	out := proposal + askHeadlineHTML(it, ui.AskPageHeadlineClass) + "\n"
 	if askHasMore(it) {
 		out += ui.AskPageReadMoreHTML(askQuestionHTML(a)) + "\n"
 	}
-	return out + proposal
+	return out
 }
 
 // The ask page's own words and classes.
@@ -525,6 +526,8 @@ func askPageAnswerHTML(r *http.Request, it attentionItem, live, dismiss string) 
 		dismiss: dismiss,
 		ids:     askPageFormIDs,
 		micOff: true,
+		// The page drew the block above the question (askPageQuestionHTML).
+		drawnProposal: askProposalHTML(it),
 	})
 	return `<div class="flex min-w-0 flex-col gap-2" data-ask-answer-area>
 <p id="ask-note" role="status" aria-live="polite" class="px-1 text-sm text-fg"` + noteAttrs + `>` + esc(note) + `</p>

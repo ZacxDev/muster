@@ -28,9 +28,8 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	// muster's two buttons on a proposing card, for the fixture's session
-	// (routeMirror names it work:1 @ tower).
-	approveRoute = "Send this to work:1 @ tower"
+	// muster's two buttons on a proposing card: words the chief cannot set.
+	approveRoute = "Send this text"
 	askDecline   = "Don't send"
 	// The text the chief proposes: two lines, so "whole" is measured.
 	proposedText = "Please add a retry log line to the changelog job.\nKeep the existing log format."

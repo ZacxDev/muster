@@ -39,17 +39,29 @@ var longProposalText = func() string {
 	return b.String() + proposalSentinel
 }()
 
+// fixtureName and fixtureWhere name the fixture's session on the card: the
+// name (which the chief can set) and the HOST's place for it, which it
+// cannot.
+const (
+	fixtureName  = "work:1 @ tower"
+	fixtureWhere = "tmux work:1 @ tower"
+)
+
 // wantProposalBlockFor is the whole block for the fixture's card proposing
 // text, byte for byte.
-func wantProposalBlockFor(text string) string {
+func wantProposalBlockFor(text string) string { return wantProposalBlockNamed(fixtureName, text) }
+
+// wantProposalBlockNamed is wantProposalBlockFor for a session named name.
+func wantProposalBlockNamed(name, text string) string {
 	return `<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-s2 p-3 ring-2 ring-inset ring-accent" data-ask-proposal>` +
 		`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>muster: the route this question proposes</p>` +
-		`<p class="min-w-0 break-words text-sm text-fg" data-ask-proposal-session>To <span class="font-semibold" data-ask-proposal-name>work:1 @ tower</span> ` +
+		`<p class="min-w-0 break-words text-sm text-fg" data-ask-proposal-session>To <span class="font-semibold" data-ask-proposal-name>` + name + `</span> ` +
+		`<span class="font-mono text-xs text-fg2" data-ask-proposal-where>` + fixtureWhere + `</span> ` +
 		`<span class="font-mono text-xs text-muted" data-ask-proposal-id>mirror:5e55a1d0-0000-4000-8000-00000000a11c</span></p>` +
 		`<p class="text-xs text-fg2">The text muster sends, exactly:</p>` +
 		`<div class="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-s1 px-2 py-1 font-mono text-sm text-fg" data-ask-proposal-text>` +
 		text + "</div>" +
-		`<p class="text-xs text-fg2" data-ask-proposal-how>“Send this to work:1 @ tower” sends exactly this text to this session, once, ` +
+		`<p class="text-xs text-fg2" data-ask-proposal-how>“Send this text” sends exactly this text to this session, once, ` +
 		`as your request. “Don&#39;t send”, or any other answer, sends nothing.</p></section>`
 }
 
@@ -131,7 +143,14 @@ func proposalBlockTexts(t *testing.T, page string) ([]bool, []string) {
 // holding text verbatim, the sentinel included.
 func mustShowTheProposalOpen(t *testing.T, where, page, text string) {
 	t.Helper()
-	if n := strings.Count(page, wantProposalBlockFor(text)); n != 1 {
+	mustShowTheProposalOpenNamed(t, where, page, fixtureName, text)
+}
+
+// mustShowTheProposalOpenNamed is mustShowTheProposalOpen for a session
+// named name.
+func mustShowTheProposalOpenNamed(t *testing.T, where, page, name, text string) {
+	t.Helper()
+	if n := strings.Count(page, wantProposalBlockNamed(name, text)); n != 1 {
 		t.Errorf("%s: the whole proposal block appears %d times, want once", where, n)
 	}
 	blocks, texts := proposalBlockTexts(t, page)
@@ -180,7 +199,7 @@ func TestAProposingCardShowsTheSessionAndTheTextOpenWhereItIsApproved(t *testing
 	if h, _ := askHeadline(it); h != "Send this to the changelog session?" {
 		t.Errorf("the card's headline is %q, want the chief's question", h)
 	}
-	for _, want := range []string{`value="` + "Send this to work:1 @ tower" + `"`, `value="Don&#39;t send"`} {
+	for _, want := range []string{`value="Send this text"`, `value="Don&#39;t send"`} {
 		if !strings.Contains(feed, want) {
 			t.Errorf("the asks card lacks muster's button %s", want)
 		}
@@ -195,8 +214,17 @@ func TestTheChiefsQuestionCannotDrawAProposal(t *testing.T) {
 	f, _ := newProposalFixture(t)
 	card := f.askOwnerProposing(t, impersonatingQuestion, routeProposal("mirror:"+routeSID, longProposalText))
 	it := f.srv.askItemNow(f.asOwner, card)
-	mustShowTheProposalOpen(t, "the asks card", askFeedCardHTML(it, time.Now()), longProposalText)
-	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card), longProposalText)
+	feed, page := askFeedCardHTML(it, time.Now()), f.askPageHTML(t, card)
+	mustShowTheProposalOpen(t, "the asks card", feed, longProposalText)
+	mustShowTheProposalOpen(t, "the ask page", page, longProposalText)
+	// R2-3: muster's block is ABOVE the chief's question on both, so nothing
+	// the chief writes sits above it.
+	for where, html := range map[string]string{"the asks card": feed, "the ask page": page} {
+		block, question := strings.Index(html, "data-ask-proposal>"), strings.Index(html, "Please add a retry log line")
+		if block < 0 || question < 0 || block > question {
+			t.Errorf("%s: the proposal block (at %d) is not above the chief's question (at %d)", where, block, question)
+		}
+	}
 	q := askQuestionHTML(card)
 	if strings.Contains(q, "data-ask-proposal") || strings.Contains(q, "ring-accent") {
 		t.Errorf("the chief's question renders proposal markup:\n%s", q)

@@ -900,14 +900,18 @@ exact text, at most 2000 characters) and no options. muster checks first that
 session routing is on and that the session can take a routed request now, and
 refuses the question otherwise.
 
-The card shows the chief's question as it wrote it. Under it is **muster's own
-block**, drawn open on the Asks queue and on the ask page: the session by its
-name and id, and the text, word for word. That block is built by muster from
+The card opens with **muster's own block**, above the chief's question, drawn
+open on the Asks queue and on the ask page. It names the session three ways:
+its name (which the chief can change with `session_rename`), the place its
+host reports (`tmux <session>:<window> @ <host>`, which the chief cannot), and
+its id. Then comes the text, word for word. That block is built by muster from
 the stored proposal, outside the question's formatting, so nothing the chief
-writes can draw one. The card's two buttons are muster's too: **Send this to
-<session>** and **Don't send**. Its notification carries no answer buttons.
+writes can draw one. The card's two buttons are muster's too: **Send this
+text** and **Don't send**. Its notification carries no answer buttons, and any
+other place that shows the card (the morning report, for one) links to it
+instead of offering the buttons.
 
-When you choose **Send this to <session>** on the card, **muster sends the text
+When you choose **Send this text** on the card, **muster sends the text
 itself**, at once, to that session, as your request. The session gets a block
 naming the card and quoting your answer beside the text. The answer comes back
 to the chief's chat, as for a route you asked for by typing. Your answer is then
