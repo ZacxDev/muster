@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ const arcWireSID = "0b1e5c2a-7777-4a4a-8b8b-00000000bb02"
 // arcWireRunner answers the memberships read with one member-of arc and
 // records that it ran.
 func arcWireRunner(ran *atomic.Int32) mirrorhost.CairnRunner {
-	return func(_ context.Context, _ string, args []string, _ string) ([]byte, int, error) {
+	return func(_ context.Context, _ string, args []string) ([]byte, int, error) {
 		ran.Add(1)
 		if args[0] != "arc-memberships" {
 			return nil, 3, nil
@@ -49,7 +50,8 @@ func connectArc(t *testing.T, r *rig, host, token string, b mirrorhost.Backend, 
 func arcBackend(gen string) cwdBackend {
 	b := newClaudeBackend("main")
 	b.setPane("main", mirrorhost.ClaudePane{Pane: "%3", PID: 42, Transcript: "/nonexistent/t.jsonl", Gen: gen})
-	return cwdBackend{b, "/work/gadget"}
+	// A directory that exists: the host checks the cwd before it runs anything.
+	return cwdBackend{b, os.TempDir()}
 }
 
 // TestARealHostAnswersItsSessionsArcToItsOwnerOnly: the owner's read of the

@@ -112,6 +112,13 @@ func ValidCairnName(s string) bool { return cairnNamePattern.MatchString(s) }
 // cairnDatePattern is the date a store states: RFC 3339, as written.
 var cairnDatePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9:.]+(Z|[+-][0-9]{2}:?[0-9]{2})?)?$`)
 
+// The reasons a read listing is empty (CairnArc.RecentNone), as the store
+// states them.
+const (
+	CairnNoneRegistered = "no-arc-registered"
+	CairnNoneVisible    = "scope-absent"
+)
+
 // The sources of a CairnArcItem's Date.
 const (
 	// CairnDateSummaryCommit: the arc summary's own commit date — the date a
@@ -160,6 +167,11 @@ type CairnArc struct {
 	// said it holds none for the repo — else why they were NOT read. Only an
 	// empty RecentStatus lets an empty Recent mean "no registered arc".
 	RecentStatus string `json:"recentStatus,omitempty"`
+	// RecentNone is why a READ listing is empty: CairnNoneRegistered (the
+	// store holds no arc for the repo) or CairnNoneVisible (the repo's scope
+	// is absent OR not readable with the host's credential — the store does
+	// not say which). "" otherwise.
+	RecentNone string `json:"recentNone,omitempty"`
 	// Damaged: a store said a record could not be read, so an arc registered
 	// only by it may be missing from what was listed.
 	Damaged bool `json:"damaged,omitempty"`
@@ -195,6 +207,9 @@ func NormalizeCairnArc(a CairnArc) CairnArc {
 				out.RecentStatus = CairnError
 			}
 			out.Recent = nil
+		}
+		if out.RecentStatus == "" && (a.RecentNone == CairnNoneRegistered || a.RecentNone == CairnNoneVisible) {
+			out.RecentNone, out.Recent = a.RecentNone, nil
 		}
 	}
 	return out

@@ -3,7 +3,9 @@ package mirrorhost
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -22,7 +24,6 @@ import (
 type fakeCairn struct {
 	mu    sync.Mutex
 	calls [][]string
-	dirs  []string
 	verbs map[string]fakeCairnAnswer
 }
 
@@ -32,11 +33,10 @@ type fakeCairnAnswer struct {
 	err  error
 }
 
-func (f *fakeCairn) run(_ context.Context, bin string, args []string, dir string) ([]byte, int, error) {
+func (f *fakeCairn) run(_ context.Context, bin string, args []string) ([]byte, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, append([]string{bin}, args...))
-	f.dirs = append(f.dirs, dir)
 	a, ok := f.verbs[args[0]]
 	if !ok {
 		return nil, 99, nil
@@ -45,7 +45,8 @@ func (f *fakeCairn) run(_ context.Context, bin string, args []string, dir string
 }
 
 func (f *fakeCairn) reader() *CairnReader {
-	return &CairnReader{On: true, Run: f.run, LookPath: func(name string) (string, error) { return "/opt/bin/" + name, nil }}
+	return &CairnReader{On: true, Run: f.run, LookPath: func(name string) (string, error) { return "/opt/bin/" + name, nil },
+		Stat: func(string) (os.FileInfo, error) { return dirInfo{}, nil }}
 }
 
 const (
@@ -105,8 +106,8 @@ func TestTheArcReadMapsEveryExitToItsStatus(t *testing.T) {
 			}
 			// The read is exactly the memberships verb, routed by the session's cwd.
 			want := []string{"/opt/bin/cairn", "arc-memberships", "--session", arcTestSID, "--repo", arcTestCwd, "--json"}
-			if len(f.calls) == 0 || !reflect.DeepEqual(f.calls[0], want) || f.dirs[0] != arcTestCwd {
-				t.Fatalf("first call %v in %q, want %v in %q", f.calls, f.dirs, want, arcTestCwd)
+			if len(f.calls) == 0 || !reflect.DeepEqual(f.calls[0], want) {
+				t.Fatalf("first call %v, want %v", f.calls, want)
 			}
 			// 🔴 Only no-membership runs the fallback: an unread store is never
 			// followed by "the repo's arcs", which would read as no-arc.
@@ -199,26 +200,27 @@ func TestOnlyTheStoreSayingNoneMeansNone(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		answer fakeCairnAnswer
-		want   string // RecentStatus; "" = read, and none registered
+		want   string // RecentStatus; "" = read, and empty
+		none   string // RecentNone when read and empty
 	}{
-		{"exit 0, no-arc-registered", fakeCairnAnswer{out: arcsNoneJSON}, ""},
-		{"exit 0, scope-absent", fakeCairnAnswer{out: `{"schema":1,"status":"scope-absent","scope":"gadget","damaged":false,"arcs":[]}`}, ""},
-		{"exit 0, registrations-unconfigured", fakeCairnAnswer{out: `{"schema":1,"status":"registrations-unconfigured","arcs":[]}`}, mirror.CairnError},
-		{"exit 0, arcs-listed naming none", fakeCairnAnswer{out: `{"schema":1,"status":"arcs-listed","arcs":[]}`}, mirror.CairnError},
-		{"exit 0, an unknown status", fakeCairnAnswer{out: `{"schema":1,"status":"maybe","arcs":[]}`}, mirror.CairnError},
-		{"exit 0, another schema", fakeCairnAnswer{out: `{"schema":2,"status":"no-arc-registered","arcs":[]}`}, mirror.CairnError},
-		{"exit 0, text (a store before the JSON listing)", fakeCairnAnswer{out: "cairn-arcs: status=no-arc-registered scope=gadget\n"}, mirror.CairnError},
-		{"exit 2 (usage)", fakeCairnAnswer{exit: 2}, mirror.CairnError},
-		{"exit 3 (nothing read)", fakeCairnAnswer{exit: 3}, mirror.CairnUnreachable},
-		{"exit 5 (malformed, or too old for the JSON listing)", fakeCairnAnswer{exit: 5}, mirror.CairnError},
-		{"exit 11 (unrouted)", fakeCairnAnswer{exit: 11}, mirror.CairnScopeUnrouted},
-		{"the client timed out", fakeCairnAnswer{err: context.DeadlineExceeded}, mirror.CairnUnreachable},
+		{"exit 0, no-arc-registered", fakeCairnAnswer{out: arcsNoneJSON}, "", mirror.CairnNoneRegistered},
+		{"exit 0, scope-absent", fakeCairnAnswer{out: `{"schema":1,"status":"scope-absent","scope":"gadget","damaged":false,"arcs":[]}`}, "", mirror.CairnNoneVisible},
+		{"exit 0, registrations-unconfigured", fakeCairnAnswer{out: `{"schema":1,"status":"registrations-unconfigured","arcs":[]}`}, mirror.CairnError, ""},
+		{"exit 0, arcs-listed naming none", fakeCairnAnswer{out: `{"schema":1,"status":"arcs-listed","arcs":[]}`}, mirror.CairnError, ""},
+		{"exit 0, an unknown status", fakeCairnAnswer{out: `{"schema":1,"status":"maybe","arcs":[]}`}, mirror.CairnError, ""},
+		{"exit 0, another schema", fakeCairnAnswer{out: `{"schema":2,"status":"no-arc-registered","arcs":[]}`}, mirror.CairnError, ""},
+		{"exit 0, text (a store before the JSON listing)", fakeCairnAnswer{out: "cairn-arcs: status=no-arc-registered scope=gadget\n"}, mirror.CairnError, ""},
+		{"exit 2 (usage)", fakeCairnAnswer{exit: 2}, mirror.CairnError, ""},
+		{"exit 3 (nothing read)", fakeCairnAnswer{exit: 3}, mirror.CairnUnreachable, ""},
+		{"exit 5 (malformed, or too old for the JSON listing)", fakeCairnAnswer{exit: 5}, mirror.CairnError, ""},
+		{"exit 11 (unrouted)", fakeCairnAnswer{exit: 11}, mirror.CairnScopeUnrouted, ""},
+		{"the client timed out", fakeCairnAnswer{err: context.DeadlineExceeded}, mirror.CairnUnreachable, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: noMembershipJSON}, "arcs": c.answer}}
 			got := mirror.NormalizeCairnArc(f.reader().Read(context.Background(), arcTestSID, arcTestCwd))
-			if got.Status != mirror.CairnNoArc || got.RecentStatus != c.want || got.Recent != nil {
-				t.Fatalf("%+v, want status no-arc, recentStatus %q, no recent arcs", got, c.want)
+			if got.Status != mirror.CairnNoArc || got.RecentStatus != c.want || got.RecentNone != c.none || got.Recent != nil {
+				t.Fatalf("%+v, want status no-arc, recentStatus %q, recentNone %q, no recent arcs", got, c.want, c.none)
 			}
 		})
 	}
@@ -270,6 +272,29 @@ func TestAnOffOrClientlessHostRunsNothing(t *testing.T) {
 }
 
 // TestTheConfiguredBinaryIsTheOneRun: -cairn-bin is resolved and run.
+// dirInfo is a directory's FileInfo, for a Stat that says the cwd exists.
+type dirInfo struct{ os.FileInfo }
+
+func (dirInfo) IsDir() bool { return true }
+
+// TestAGoneWorkingDirectoryIsNotAMissingClient: a session whose directory was
+// deleted answers cairn-error naming the directory — never cairn-missing —
+// and runs nothing; the real Stat is used.
+func TestAGoneWorkingDirectoryIsNotAMissingClient(t *testing.T) {
+	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: memberOfJSON}}}
+	r := f.reader()
+	r.Stat = nil
+	gone := filepath.Join(t.TempDir(), "deleted")
+	got := r.Read(context.Background(), arcTestSID, gone)
+	if got.Status != mirror.CairnError || !strings.HasPrefix(got.Detail, "cwd-missing:") || len(f.calls) != 0 {
+		t.Fatalf("a gone cwd: %+v, calls %v", got, f.calls)
+	}
+	// Positive control: an existing directory is read.
+	if got := r.Read(context.Background(), arcTestSID, t.TempDir()); got.Status != mirror.CairnFound {
+		t.Fatalf("an existing cwd: %+v", got)
+	}
+}
+
 func TestTheConfiguredBinaryIsTheOneRun(t *testing.T) {
 	f := &fakeCairn{verbs: map[string]fakeCairnAnswer{"arc-memberships": {out: memberOfJSON}}}
 	r := f.reader()

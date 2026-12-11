@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -76,11 +77,16 @@ const (
 	cairnStdoutMax = 1 << 20
 )
 
-// CairnRunner runs the Cairn client bin with args in dir, bounded by ctx. stdout
-// is what it printed (capped); exit is its exit code. err is non-nil only when
-// it did not run to an exit: it could not start (exec.ErrNotFound,
+// CairnRunner runs the Cairn client bin with args, bounded by ctx. stdout is
+// what it printed (capped); exit is its exit code. err is non-nil only when it
+// did not run to an exit: it could not start (exec.ErrNotFound,
 // os.ErrNotExist) or ctx ended it.
-type CairnRunner func(ctx context.Context, bin string, args []string, dir string) (stdout []byte, exit int, err error)
+//
+// 🔴 NO WORKING DIRECTORY IS SET: the session's directory reaches the client
+// as --repo only. A chdir into a directory that is gone fails with ENOENT,
+// which would read as "no client" (cairn-missing); the client reports a bad
+// --repo itself.
+type CairnRunner func(ctx context.Context, bin string, args []string) (stdout []byte, exit int, err error)
 
 // CairnReader answers arc reads on this host. The zero value is off.
 type CairnReader struct {
@@ -94,6 +100,8 @@ type CairnReader struct {
 	Run CairnRunner
 	// LookPath resolves Bin; nil is exec.LookPath.
 	LookPath func(string) (string, error)
+	// Stat checks the session's working directory; nil is os.Stat.
+	Stat func(string) (os.FileInfo, error)
 	// CallTimeout bounds one call; 0 is cairnCallTimeout.
 	CallTimeout time.Duration
 	// Now is time.Now; a test pins it.
@@ -112,7 +120,7 @@ func (r *CairnReader) now() time.Time {
 
 // call runs the client once with args, bounded by the call timeout and the
 // host-wide concurrency bound.
-func (r *CairnReader) call(ctx context.Context, bin, dir string, args ...string) ([]byte, int, error) {
+func (r *CairnReader) call(ctx context.Context, bin string, args ...string) ([]byte, int, error) {
 	r.once.Do(func() { r.sem = make(chan struct{}, cairnConcurrency) })
 	select {
 	case r.sem <- struct{}{}:
@@ -130,18 +138,32 @@ func (r *CairnReader) call(ctx context.Context, bin, dir string, args ...string)
 	if run == nil {
 		run = execCairn
 	}
-	out, code, err := run(cctx, bin, args, dir)
+	out, code, err := run(cctx, bin, args)
 	if err == nil && cctx.Err() != nil {
 		err = cctx.Err()
 	}
 	return out, code, err
 }
 
+// cairnStrippedEnv are the variables the client is NOT handed: a session id
+// the mirror's own environment may carry would attribute the client's reads
+// to an unrelated session's read ledger.
+var cairnStrippedEnv = []string{"CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID"}
+
 // execCairn is the real CairnRunner. The client's stderr is discarded: it may
 // name a store, and nothing of it is forwarded — the exit code is the answer.
-func execCairn(ctx context.Context, bin string, args []string, dir string) ([]byte, int, error) {
+// It runs in a process group of its own, so a timeout kills its children too.
+func execCairn(ctx context.Context, bin string, args []string) ([]byte, int, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Dir = dir
+	ownProcessGroup(cmd)
+	var env []string
+	for _, kv := range cmd.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if !slices.Contains(cairnStrippedEnv, name) {
+			env = append(env, kv)
+		}
+	}
+	cmd.Env = env
 	var out limitedBuffer
 	out.max = cairnStdoutMax
 	cmd.Stdout = &out
@@ -260,7 +282,16 @@ func (r *CairnReader) Read(ctx context.Context, sessionID, cwd string) mirror.Ca
 	if cwd == "" {
 		return mirror.CairnArc{Status: mirror.CairnError, Detail: "the session's working directory could not be read"}
 	}
-	out, code, err := r.call(ctx, bin, cwd, "arc-memberships", "--session", sessionID, "--repo", cwd, "--json")
+	// A directory that is gone is the SESSION's problem, not a missing client:
+	// said here, before anything runs.
+	stat := r.Stat
+	if stat == nil {
+		stat = os.Stat
+	}
+	if fi, err := stat(cwd); err != nil || !fi.IsDir() {
+		return mirror.CairnArc{Status: mirror.CairnError, Detail: "cwd-missing: the session's working directory no longer exists"}
+	}
+	out, code, err := r.call(ctx, bin, "arc-memberships", "--session", sessionID, "--repo", cwd, "--json")
 	if err != nil {
 		return failed(err)
 	}
@@ -357,7 +388,7 @@ const (
 // document, registrations-unconfigured, or arcs-listed naming no arc — sets
 // RecentStatus, which says the repo's arcs were NOT read.
 func (r *CairnReader) recent(ctx context.Context, bin, cwd string, a *mirror.CairnArc) {
-	out, code, err := r.call(ctx, bin, cwd, "arcs", "--repo", cwd, "--json")
+	out, code, err := r.call(ctx, bin, "arcs", "--repo", cwd, "--json")
 	if err != nil {
 		a.RecentStatus = failed(err).Status
 		return
@@ -374,6 +405,9 @@ func (r *CairnReader) recent(ctx context.Context, bin, cwd string, a *mirror.Cai
 	a.Damaged = a.Damaged || doc.Damaged
 	switch doc.Status {
 	case cairnNoArcRegistered, cairnScopeAbsent:
+		// Which of the two is kept: scope-absent cannot tell an absent scope
+		// from one this credential may not read, so it is not "none".
+		a.RecentNone = doc.Status
 		return
 	case cairnArcsListed:
 		if len(doc.Arcs) == 0 {

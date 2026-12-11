@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -74,6 +75,32 @@ const sessionArcRecentUnread = "the session is in no arc (its membership was rea
 
 // sessionArcDamagedNote is the caveat when a store reported a damaged record.
 const sessionArcDamagedNote = "the store reported a record it could not read: an arc registered only by that record may be missing here"
+
+// The two ways a READ listing is empty, as the session view and session_arc
+// say them.
+const (
+	sessionArcNoneRegistered = "the repo has no registered arc"
+	// 🔴 scope-absent is NOT "none": the store answers it alike for a scope
+	// that is absent, one this credential may not read, and one never made.
+	sessionArcNoneVisible = "no arc visible to this host's Cairn credential (the repo's scope is absent or not readable)"
+)
+
+// sessionArcEmptyLine is what an empty, read listing says: "no registered arc"
+// only when the store said exactly that, the cautious wording otherwise.
+func sessionArcEmptyLine(a mirror.CairnArc) string {
+	if a.RecentNone == mirror.CairnNoneRegistered {
+		return sessionArcNoneRegistered
+	}
+	return sessionArcNoneVisible
+}
+
+// sessionArcTeamCaller reports whether ctx's caller is a team's principal (or
+// carries none): Phase 1 reads a PERSON's own sessions' arcs only, and a
+// team host's arcs are a later decision. Fails closed.
+func sessionArcTeamCaller(ctx context.Context) bool {
+	p, ok := authz.From(ctx)
+	return !ok || p.All() || p.Team
+}
 
 // sessionArcReadAll reports whether everything an answer would show was read:
 // a status that read the store and, for no-arc, the repo's listing as well.
@@ -232,10 +259,9 @@ func sessionArcFull(a mirror.CairnArc, nonce string) string {
 	items := a.Arcs
 	if a.Status == mirror.CairnNoArc {
 		items = a.Recent
-		// Only reached when the listing WAS read (arcReadAll): an empty one is
-		// the store saying it holds none for the repo.
+		// Only reached when the listing WAS read (sessionArcReadAll).
 		if len(items) == 0 {
-			lines = append(lines, "the repo has no registered arc")
+			lines = append(lines, sessionArcEmptyLine(a))
 		}
 	}
 	for _, it := range items {
@@ -268,7 +294,7 @@ func sessionArcBlock(a mirror.CairnArc, nonce string, limit int) string {
 		case mirror.CairnNoArc:
 			count = len(a.Recent)
 			if len(a.Recent) == 0 {
-				lines = append(lines, "the repo has no registered arc")
+				lines = append(lines, sessionArcEmptyLine(a))
 			}
 			for _, it := range a.Recent {
 				lines = append(lines, fence.Sanitize("arc "+it.Home+"/"+it.Slug+" · "+sessionArcSource(it)))
@@ -293,6 +319,11 @@ func sessionArcBlock(a mirror.CairnArc, nonce string, limit int) string {
 // session_context is exactly what it was.
 func (s *Server) sessionContextArcFor(ctx context.Context, e mirror.SessionView, key string) (map[string]any, bool) {
 	if !s.ext.FleetCairn || !e.Claude || e.ClaudeSession != key {
+		return nil, false
+	}
+	// 🔴 session_context is offered to EVERY chief, a team's too; session_arc
+	// is not. The same refusal here, before any host is asked: no arc field.
+	if sessionArcTeamCaller(ctx) {
 		return nil, false
 	}
 	return s.sessionContextArc(ctx, key), true
@@ -330,7 +361,7 @@ func (s *Server) toolSessionArc(ctx context.Context, a agents.Agent, arguments s
 	if !s.ext.FleetCairn || s.ext.Mirror == nil {
 		return toolErr("unknown tool %q", sessionArcToolName)
 	}
-	if s.ownerIsTeam(ctx, agentOwnerID(a)) {
+	if s.ownerIsTeam(ctx, agentOwnerID(a)) || sessionArcTeamCaller(ctx) {
 		return toolErr("%s", sessionArcTeam)
 	}
 	var in struct {

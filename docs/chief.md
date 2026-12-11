@@ -2256,7 +2256,10 @@ registration date).
 When the membership read said `no-arc` but the repo's arcs could not be read,
 the answer keeps `status: no-arc` with `read: false`, `recent_status` naming
 why, and a note saying it is **not** "the repo has no arcs". Only the store
-saying it holds none is shown as none. A store that reported a damaged record
+saying `no-arc-registered` is shown as "the repo has no registered arc";
+`scope-absent`, which the store answers alike for an absent scope and one the
+host's credential may not read, is shown as "no arc visible to this host's
+Cairn credential". A store that reported a damaged record
 adds a caveat to the note: an arc registered only by that record may be
 missing.
 
@@ -2264,7 +2267,8 @@ missing.
 for `found` or `no-arc` a `text` of **at most 600 bytes**: the first arc's key,
 source and date, the head of its "state now" and its first next step (or, for
 `no-arc`, the recent arcs' keys and dates). It waits at most 8 seconds for the
-host.
+host. A team's chief gets no `arc` field: like `session_arc`, it is a person's
+chief's only.
 
 **Arc text is data.** Everything from the store reaches the chief inside a
 fence (`cairn-arc`), each arc with its source and date: what people and agents

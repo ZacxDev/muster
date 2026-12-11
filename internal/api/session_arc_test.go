@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -226,7 +227,7 @@ func TestTheNoArcAnswerNamesTheReposRecentArcsAsNotThisSessions(t *testing.T) {
 		t.Fatalf("answer: %v", res)
 	}
 	// The store saying it holds none IS read, and only then says so.
-	none := mirror.CairnArc{Status: mirror.CairnNoArc}
+	none := mirror.CairnArc{Status: mirror.CairnNoArc, RecentNone: mirror.CairnNoneRegistered}
 	if b := sessionArcBlock(none, arcNonce, 600); !strings.Contains(b, "| the repo has no registered arc\n") {
 		t.Fatalf("a read, empty listing:\n%s", b)
 	}
@@ -335,5 +336,56 @@ func TestTheSessionViewAddsTheArcOnlyWithTheFlag(t *testing.T) {
 	arc, _ = on.sessionContextArcFor(asUser(1), e, arcSID)
 	if arc["status"] != "cairn-unreachable" || arc["read"] != false || arc["text"] != nil {
 		t.Fatalf("a host that did not answer: %v", arc)
+	}
+}
+
+// teamCtx is a TEAM's principal, as a team chief's tool call carries it.
+func teamCtx(id int64) context.Context {
+	return authz.WithPrincipal(context.Background(), teamActingPrincipal(id, authz.ViaConnect))
+}
+
+// TestATeamChiefReadsNoArcThroughEitherTool: session_arc refuses a team's
+// chief, and session_context — offered to every chief — adds no arc field
+// for one; neither asks a host. The fake answers user 1 whatever its kind,
+// so only the refusal keeps the read from happening.
+func TestATeamChiefReadsNoArcThroughEitherTool(t *testing.T) {
+	m := &arcMirror{fakeMirror: arcFake(true), arc: arcFound}
+	s := arcServer(t, m, true)
+	if got := arcAnswer(t, s.toolSessionArc(teamCtx(1), agents.Agent{ID: 9, OwnerID: 1}, `{"session":"`+arcSID+`"}`)); got["error"] != sessionArcTeam {
+		t.Fatalf("session_arc for a team: %v", got)
+	}
+	e := mirror.SessionView{Host: "ws", Session: "main", Window: "@1", Claude: true, ClaudeSession: arcSID, Online: true}
+	if arc, ok := s.sessionContextArcFor(teamCtx(1), e, arcSID); ok || arc != nil {
+		t.Fatalf("session_context for a team: %v", arc)
+	}
+	if len(m.asked) != 0 {
+		t.Fatalf("a team chief's call asked a host: %v", m.asked)
+	}
+	// Positive control: the same calls as the person read.
+	if arc, ok := s.sessionContextArcFor(asUser(1), e, arcSID); !ok || arc["status"] != "found" || len(m.asked) != 1 {
+		t.Fatalf("the person's session view: %v (asked %v)", arc, m.asked)
+	}
+}
+
+// TestScopeAbsentIsNotNone: the store saying no-arc-registered reads "the repo
+// has no registered arc"; scope-absent — absent, refused or never made, which
+// the store does not tell apart — reads as not visible, in both tools.
+func TestScopeAbsentIsNotNone(t *testing.T) {
+	for none, want := range map[string]string{
+		mirror.CairnNoneRegistered: "the repo has no registered arc",
+		mirror.CairnNoneVisible:    "no arc visible to this host's Cairn credential (the repo's scope is absent or not readable)",
+	} {
+		arc := mirror.CairnArc{Status: mirror.CairnNoArc, RecentNone: none}
+		line := "| " + want + "\n"
+		if b := sessionArcBlock(arc, arcNonce, 600); !strings.Contains(b, line) {
+			t.Fatalf("%s, session view:\n%s", none, b)
+		}
+		res := sessionArcAnswer(arcSID, arc, mirror.SessionView{Host: "ws"}, arcNonce)
+		if full, _ := res["arcs"].(string); !strings.Contains(full, line) || res["read"] != true {
+			t.Fatalf("%s, session_arc: %v", none, res)
+		}
+		if none == mirror.CairnNoneVisible && strings.Contains(toolJSON(res)+sessionArcBlock(arc, arcNonce, 600), "no registered arc") {
+			t.Fatalf("scope-absent says none: %v", res)
+		}
 	}
 }

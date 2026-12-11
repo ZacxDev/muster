@@ -2309,8 +2309,12 @@ needs `MUSTER_FLEET_CAIRN=1`). It is off by default.
 | `-cairn-bin` | `MUSTER_MIRROR_CAIRN_BIN` | `cairn` on the daemon's `PATH` | the client to run: a path, or a name looked up on the daemon's `PATH` at each read. None found: `cairn-missing` |
 
 **What the host runs.** Only read verbs of the client, with arguments it
-builds itself, in the session's working directory (`--repo <cwd>`), as the
-user the mirror runs as:
+builds itself, naming the session's working directory as `--repo <cwd>`, as
+the user the mirror runs as. A working directory that no longer exists answers
+`cairn-error` (`cwd-missing`) and runs nothing, so it never reads as a missing
+client. The client runs in a process group of its own (a timeout kills its
+children too), without the mirror's `CLAUDE_CODE_SESSION_ID` or
+`OPENCODE_SESSION_ID`:
 
 1. `cairn arc-memberships --session <id> --repo <cwd> --json`;
 2. when the session is in no arc, `cairn arcs --repo <cwd> --json`: the repo's
@@ -2324,9 +2328,11 @@ for the session itself. An unrouted repo is the client's refusal (exit 11:
 host runs at most 4 client processes at once. The client's stderr is
 discarded; its exit code decides: 0 the store answered, 3 nothing was read
 (`cairn-unreachable`), 11 `scope-unrouted`, anything else `cairn-error` (5 is
-also a store too old for the JSON listing). Only the store saying it holds no
-arc for the repo (`no-arc-registered` or `scope-absent`, exit 0) is reported
-as none; any other outcome of the listing says it was not read.
+also a store too old for the JSON listing). Only `no-arc-registered` (exit 0)
+is reported as "no registered arc". `scope-absent` (exit 0) is reported as no
+arc visible to this host's credential, since the store answers it alike for
+a scope that is absent and one it may not read. Any other outcome of the
+listing says it was not read.
 
 **What muster can ask.** Only for a session this host lists, and only for the
 Claude Code session that window runs now: a request naming another session id
