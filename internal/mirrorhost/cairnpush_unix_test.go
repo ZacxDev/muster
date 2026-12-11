@@ -93,6 +93,66 @@ func TestAHostWithCairnOnPushesItsWindowsArcs(t *testing.T) {
 	}
 }
 
+// fakeNoArcClient answers a session in NO arc, and a listing of the repo's
+// arcs if asked — which the push must never do.
+const fakeNoArcClient = `#!/bin/sh
+echo "$@" >> "$CALLS"
+case "$1" in
+arc-memberships) printf '{"schema":1,"status":"no-membership","damaged":false,"arcs":[]}'; exit 0 ;;
+arcs) printf '{"schema":1,"status":"arcs-listed","damaged":false,"arcs":[{"home":"alpha","slug":"not-this-sessions","registered_at":"2000-01-01T00:00:00Z"}]}'; exit 0 ;;
+esac
+exit 9
+`
+
+// TestThePushNeverReadsTheRepoArcsFallback: a session in no arc is pushed as
+// no-arc after ONE client call (its memberships); the repo-arcs listing
+// Phase 1's session_arc reads for such a session is never run by the push,
+// since no fleet line shows it. Control: the same client, read the way
+// session_arc reads, DOES run it.
+func TestThePushNeverReadsTheRepoArcsFallback(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "cairn")
+	if err := os.WriteFile(bin, []byte(fakeNoArcClient), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("CALLS", calls)
+	d := newDrivenMuster(t)
+	b := cwdWindows{windowsBackend: &windowsBackend{windows: []WindowInfo{
+		{Session: "work", ID: "@7", Index: 1, Active: true, Pane: "%21", PanePID: 2, Command: "claude", Claude: &ClaudePane{Pane: "%21", Gen: "g7"}},
+	}}, dir: dir}
+	c, err := New(Config{URL: d.srv.URL, Token: mirror.TokenPrefix + "t", Host: "laptop", Backend: NoShrink(b),
+		AllowHTTP: true, Refresh: 10 * time.Millisecond, Logger: log.New(io.Discard, "", 0),
+		Cairn: &CairnReader{On: true, Bin: bin}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = c.RunOnce(ctx) }()
+	waitUntil(t, "the cairn-arcs message", func() bool { return len(d.of(mirror.TypeCairnArcs)) == 1 })
+	if a := d.of(mirror.TypeCairnArcs)[0].CairnArcs["@7"]; a.Arc.Status != mirror.CairnNoArc {
+		t.Fatalf("pushed %+v, want no-arc", a)
+	}
+	time.Sleep(50 * time.Millisecond)
+	raw, _ := os.ReadFile(calls)
+	if n := strings.Count(string(raw), "arcs --repo"); n != 0 {
+		t.Fatalf("the push ran the repo-arcs fallback %d time(s):\n%s", n, raw)
+	}
+	if n := strings.Count(string(raw), "arc-memberships --session g7"); n != 1 {
+		t.Fatalf("instrument check: %d memberships reads, want 1:\n%s", n, raw)
+	}
+	// Control: session_arc's read of the same session runs the fallback.
+	if err := os.WriteFile(calls, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	full := (&CairnReader{On: true, Bin: bin}).Read(context.Background(), "g7", dir)
+	raw, _ = os.ReadFile(calls)
+	if full.Status != mirror.CairnNoArc || len(full.Recent) != 1 || strings.Count(string(raw), "arcs --repo") != 1 {
+		t.Fatalf("control: session_arc's read %+v, calls:\n%s", full, raw)
+	}
+}
+
 func TestAHostWithCairnOffNeverRunsTheClientOrPushes(t *testing.T) {
 	d, calls := runPushHost(t, false)
 	// Long enough for many refreshes and an on-host's first push (the test

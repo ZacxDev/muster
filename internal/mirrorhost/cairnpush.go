@@ -58,7 +58,8 @@ func (c *arcCache) set(m map[string]mirror.WindowArc) {
 
 // arcPusher reads and pushes one connection's arcs.
 type arcPusher struct {
-	// read is the arc read of a session in a directory (CairnReader.Read).
+	// read is the arc read of a session in a directory
+	// (CairnReader.ReadMembership: no repo-arcs fallback).
 	read func(ctx context.Context, sessionID, cwd string) mirror.CairnArc
 	// cwd is a window's working directory, "" when it cannot be read.
 	cwd func(ctx context.Context, session, window string) string
@@ -216,7 +217,9 @@ func (h *hostSide) pushArcs(first []mirror.Window) {
 		}
 		return d
 	}
-	p := &arcPusher{read: h.c.cairn.Read, cwd: cwd, send: h.send, cache: h.c.arcs, every: cairnPushEvery,
+	// ReadMembership: the push never lists a no-arc session's repo arcs
+	// (session_arc's fallback), which no fleet line shows.
+	p := &arcPusher{read: h.c.cairn.ReadMembership, cwd: cwd, send: h.send, cache: h.c.arcs, every: cairnPushEvery,
 		readTimeout: cairnReadTimeout, now: h.c.cairn.now}
 	p.run(h.ctx, append([]mirror.Window(nil), first...), h.arcWindows)
 }
