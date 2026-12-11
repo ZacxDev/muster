@@ -253,12 +253,22 @@ export function chatModel(agent: string, sid: string): string {
 }
 
 // chatUsage records one chief turn's usage for chat session sid of agent
-// (e2e/mkchat MUSTER_E2E_USAGE): tokens of context, on model — what the chat
-// bar's context meter reads, with no runtime answering a turn.
+// (e2e/mkchat MUSTER_E2E_USAGE): tokens of context, on model — what the chief
+// chat's context chip reads, with no runtime answering a turn.
 export function chatUsage(agent: string, sid: string, tokens: number, model: string): void {
   execFileSync('go', ['run', './e2e/mkchat'], {
     cwd: repoRoot,
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_USAGE: `${sid}:${tokens}:${model}` },
+    input: '',
+  });
+}
+
+// clearChatUsage deletes every usage row of chat session sid of agent
+// (e2e/mkchat MUSTER_E2E_USAGE_CLEAR): the chat as before any turn reported.
+export function clearChatUsage(agent: string, sid: string): void {
+  execFileSync('go', ['run', './e2e/mkchat'], {
+    cwd: repoRoot,
+    env: { ...process.env, DATABASE_URL: dsn, MUSTER_E2E_AGENT: agent, MUSTER_E2E_USAGE_CLEAR: sid },
     input: '',
   });
 }

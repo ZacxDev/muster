@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -39,6 +40,9 @@ type responsesUsage struct {
 	// turn ran on (ccd: the Claude Code CLI's own, from its status line); nil
 	// when it reported none.
 	ContextWindow *int64 `json:"context_window"`
+	// Model: the model id the runtime reported the turn ran on (ccd: the
+	// Claude Code CLI's own, from its status line); nil when it reported none.
+	Model *string `json:"model"`
 }
 
 // split is u as input (uncached), output, cache read and cache creation.
@@ -69,6 +73,9 @@ type TurnUsage struct {
 	// window is the context window the runtime last reported (Window), 0
 	// when none did.
 	window int64
+	// model is the model id the runtime last reported (Model), "" when none
+	// did.
+	model string
 }
 
 // Snapshot is the tokens so far and whether any request reported usage.
@@ -105,6 +112,19 @@ func (t *TurnUsage) Window() int64 {
 	return t.window
 }
 
+// Model is the model id the runtime reported the turn ran on — the CLI's own
+// reading, which names the model of a session on the CLI's default — and ""
+// when it reported none: muster then records the model it started the session
+// on (internal/api chiefTurnUsage).
+func (t *TurnUsage) Model() string {
+	if t == nil {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.model
+}
+
 type turnUsageKey struct{}
 
 // WithTurnUsage returns ctx carrying a fresh sink every request made under it
@@ -137,5 +157,8 @@ func addTurnUsage(ctx context.Context, u *responsesUsage) {
 	}
 	if u.ContextWindow != nil && *u.ContextWindow > 0 {
 		t.window = *u.ContextWindow
+	}
+	if u.Model != nil && strings.TrimSpace(*u.Model) != "" {
+		t.model = strings.TrimSpace(*u.Model)
 	}
 }

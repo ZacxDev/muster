@@ -104,7 +104,7 @@ func ClaudeContextWindow(model string) int64 {
 // session's one model is declared with in the config ccd generates for it
 // (cmd/ccd opencode.go): opencode compacts the conversation there, whatever
 // the model's own window. THE ONE HOME of the number: ccd declares it, and the
-// chief chat's context meter measures an opencode session against it
+// chief chat's context chip measures an opencode session against it
 // (internal/api contextWindow).
 const OpencodeContextWindow int64 = 128_000
 

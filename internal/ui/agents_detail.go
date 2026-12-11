@@ -548,6 +548,11 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 				// (agentHeaderTools).
 				agentMenuSlotWith(v.Card, g.Group{chatSearchMenuItem(), agentModelItem()}),
 				agentModelControl(v),
+				// A gateway chief's chat: its ⓘ, then its context chip
+				// (chief_header_info.go), as a claude-code chief's one row has
+				// them — the chip LAST, so its arrival moves nothing in this
+				// start-packed row.
+				chiefHeaderInfo(v, "start"),
 			),
 			// The search bar the ⋯'s Search opens, closed.
 			g.If(v.Card.ID != 0, chatSearchBar("chat-log")),
@@ -1206,8 +1211,8 @@ func agentChatPane(v AgentDetailView) g.Node {
 		g.If(v.Surface == ChatSurfacePage, driftBanner(v.Drift)),
 		// 🔴 NO CHAT BAR IN A CHIEF'S CHAT PANE: its chats are the sessions
 		// dropdown on the bar over the pane (chiefCurrentChat), whose trigger
-		// names the chat on screen and carries its context meter
-		// (chief_chats.go).
+		// names the chat on screen (chief_chats.go); its context chip is the
+		// page header's (chief_header_info.go), the panel trigger's.
 		Div(
 			ID("chat-log"),
 			// 🔴 NO CARD AROUND THE TRANSCRIPT: the messages sit straight on the

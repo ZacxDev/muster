@@ -324,27 +324,19 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   expect(chatModel(chief, sid)).toBe('sonnet');
 });
 
-// THE CONTEXT METER'S TAP (internal/ui chiefContextMeter), on a model whose
-// window muster knows: a sonnet chat (200k) whose latest turn sent 150,000
-// tokens reads 75% in the warning level; a tap on it shows "· 150k of 200k" and
-// does NOT open the sessions list (the meter sits in the list's <summary>). The
-// turn's usage row is written by the fixture: no runtime answers turns on this
-// server.
+
+// THE HEADER'S CONTEXT CHIP (internal/ui chief_header_info.go), on a model
+// whose window muster knows: a sonnet chat (200k) whose latest turn sent
+// 150,000 tokens reads "sonnet · 75%" in the warning tint; a tap opens its
+// popover, which names the model and the exact tokens and window, and leaves
+// the sessions list shut. The turn's usage row is written by the fixture: no
+// runtime answers turns on this server.
 //
-// ⚠ "THE LIST STAYS SHUT" IS AN INVARIANT GUARD, NOT REGRESSION COVERAGE FOR
-// THE SCRIPT'S preventDefault. A click inside a <button> activates the button,
-// never the <summary> around it (the DOM's activation target), so the list
-// stays shut with or without that preventDefault — measured in headless
-// Chromium: a click on a span inside a button inside a summary left the
-// <details> shut, with and without a preventDefault, while a span directly in
-// the summary opened it. What this check DOES catch is the meter ceasing to
-// be a <button> (a span with a click handler would open the list).
-//
-// Then the open detail SURVIVES A REFRESH of its slot: a turn's event re-draws
-// the meter (the real trigger, sse:chat.turn for this chief, dispatched on the
-// body), with a new reading, and the detail is still shown. Before the script
-// remembered it, every refresh drew the meter shut, so this step fails there.
-test('the context meter: a tap shows its detail, leaves the sessions list shut, and stays open across a refresh', async ({ page }) => {
+// Then the open popover SURVIVES A REFRESH of the chip: a turn's event re-draws
+// the chip (the real trigger, sse:chat.turn for this chief, dispatched on the
+// body) with a new reading, and the popover is still open, reading the new one
+// — the popover is drawn with the page and only its content is swapped.
+test('the header\'s context chip: a tap opens its popover naming the model, and it stays open across a refresh', async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/agents/' + chief);
   const tab = sessionsTab(page, 'page');
@@ -358,42 +350,70 @@ test('the context meter: a tap shows its detail, leaves the sessions list shut, 
   await page.waitForURL((u) => u.toString() !== url0);
   const sid = new URL(page.url()).searchParams.get('session')!;
   expect(chatModel(chief, sid)).toBe('sonnet');
-  const meter = trigger(page, 'page').locator('[data-chief-context-meter]');
-  await expect(meter, 'nothing before a turn reported its usage').toHaveCount(0);
+  const chip = page.locator('header #chief-context-chip');
+  await expect(chip, 'nothing before a turn reported its usage').toHaveCount(0);
+  await expect(bar(page, 'page').locator('[data-chief-context-slot]'), 'no readout on the sessions bar').toHaveCount(0);
 
   chatUsage(chief, sid, 150_000, 'sonnet');
   await page.reload();
-  await expect(meter).toBeVisible({ timeout: 10_000 });
-  await expect(meter).toHaveAttribute('data-chief-context-level', 'warn');
-  await expect(meter).toContainText('75%');
-  const detail = meter.locator('[data-chief-context-detail]');
-  await expect(detail).toBeHidden();
-  await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'false');
+  await expect(chip).toBeVisible({ timeout: 10_000 });
+  await expect(chip).toHaveAttribute('data-level', 'warn');
+  await expect(chip.locator('[data-ctx-name]')).toHaveText('sonnet');
+  await expect(chip.locator('[data-ctx-count]')).toHaveText('75%');
+  const pop = page.locator('#chief-context-detail');
+  await expect(pop).toBeHidden();
 
-  await meter.tap();
-  await expect(detail).toBeVisible();
-  await expect(detail).toHaveText('· 150k of 200k');
-  await expect(meter).toHaveAttribute('aria-expanded', 'true');
+  await chip.tap();
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('[data-ctx-detail]')).toHaveText('sonnet — 150,000 of 200,000 tokens (75%)');
+  await expect(chip).toHaveAttribute('aria-expanded', 'true');
   await page.waitForTimeout(300);
   await expect(picker(page, 'page'), 'the tap does not open the sessions list').not.toHaveAttribute('open', '');
-  await expect(trigger(page, 'page')).toHaveAttribute('aria-expanded', 'false');
   await expect(tab).toBeHidden();
 
-  // A turn ends: the slot is drawn again, with the new reading, and the
-  // detail the operator opened is still open.
+  // A turn ends: the chip is drawn again, with the new reading, and the
+  // popover the operator opened is still open, reading it.
   chatUsage(chief, sid, 160_000, 'sonnet');
   const redrawn = page.waitForResponse((r) => r.url().includes('/chat-context?session=' + sid));
   await page.evaluate((name) => {
     document.body.dispatchEvent(new CustomEvent('sse:chat.turn', { detail: { data: JSON.stringify({ id: name }) } }));
   }, chief);
   await redrawn;
-  await expect(meter).toContainText('80%');
-  await expect(detail).toHaveText('· 160k of 200k');
-  await expect(detail).toBeVisible();
-  await expect(meter).toHaveAttribute('aria-expanded', 'true');
+  await expect(chip.locator('[data-ctx-count]')).toHaveText('80%');
+  await expect(pop.locator('[data-ctx-detail]')).toHaveText('sonnet — 160,000 of 200,000 tokens (80%)');
+  await expect(pop).toBeVisible();
 
-  // A second tap hides the detail again; the list stays shut.
-  await meter.tap();
-  await expect(detail).toBeHidden();
-  await expect(tab).toBeHidden();
+  // The ⓘ names the chat's model and the one its latest turn ran on.
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  await page.locator('#chief-chat-info-open').tap();
+  const info = page.locator('#chief-chat-info');
+  await expect(info).toBeVisible();
+  await expect(info.locator('[data-chief-info-model]')).toHaveAttribute('data-chief-info-model', 'sonnet');
+  await expect(info.locator('[data-chief-info-ran]')).toHaveAttribute('data-chief-info-ran', 'sonnet');
+  await expect(info.locator('[data-chief-info-session]')).toHaveAttribute('data-chief-info-session', sid);
+  await page.keyboard.press('Escape');
+
+  // The chief PANEL has no such header: its chip is on its sessions bar's
+  // trigger, and a tap on it opens its popover, not the list of chats.
+  await page.goto(origin + '/tasks');
+  await page.evaluate(() => {
+    const b = document.createElement('button');
+    b.setAttribute('data-chief-panel-toggle', '');
+    b.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(b);
+    b.click();
+  });
+  await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
+  const panelTrigger = trigger(page, 'panel');
+  await expect(panelTrigger).toHaveAttribute('data-chief-current-chat', sid, { timeout: 15_000 });
+  const panelChip = panelTrigger.locator('#chief-panel-context-chip');
+  await expect(panelChip).toBeVisible({ timeout: 10_000 });
+  await expect(panelChip.locator('[data-ctx-count]')).toHaveText('80%');
+  await panelChip.tap();
+  const panelPop = page.locator('#chief-panel-context-detail');
+  await expect(panelPop).toBeVisible();
+  await expect(panelPop.locator('[data-ctx-detail]')).toHaveText('sonnet — 160,000 of 200,000 tokens (80%)');
+  await page.waitForTimeout(300);
+  await expect(picker(page, 'panel'), 'the tap does not open the panel\'s sessions list').not.toHaveAttribute('open', '');
 });

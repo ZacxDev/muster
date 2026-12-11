@@ -114,9 +114,9 @@ type server struct {
 	sessionID      string
 	transcriptPath string // the session's transcript, as the last hook named it
 	busy           bool   // a prompt was submitted (by anyone) and has not stopped
-	// windows is the context window each CLI session's status line last
-	// reported, by session id (statusline.go).
-	windows map[string]int64
+	// readings are the context window and model each CLI session's status
+	// line last reported, by session id (statusline.go).
+	readings map[string]statusReading
 	// awaitingApproval: the TUI showed a permission prompt (Notification
 	// permission_prompt) and no later hook says the session moved on. See
 	// blocked.go.
@@ -1056,15 +1056,20 @@ waitSubmit:
 		return turnOutcome{}, &failure{Status: http.StatusBadGateway, Type: failTranscript, Message: err.Error()}
 	}
 	out := turnOutcome{turnResult: res, promptID: submitted.PromptID}
-	// The window the turn's fill is measured against: the CLI's own, from its
-	// status line (statusline.go), for the session the turn ran in.
+	// The window the turn's fill is measured against, and the model it ran on:
+	// the CLI's own, from its status line (statusline.go), for the session the
+	// turn ran in.
 	if out.Usage != nil {
 		sid := stop.SessionID
 		if sid == "" {
 			sid = submitted.SessionID
 		}
-		if w := s.contextWindowOf(sid); w > 0 {
+		w, m := s.statusOf(sid)
+		if w > 0 {
 			out.Usage.ContextWindow = &w
+		}
+		if m != "" {
+			out.Usage.Model = &m
 		}
 	}
 
