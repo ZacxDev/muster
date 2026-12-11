@@ -48,7 +48,7 @@ func TestAMessageWhoseEarlierAskExpiredGetsAnOpenAsk(t *testing.T) {
 	if n := f.openAsksFor(t, m.ID); n != 0 {
 		t.Fatalf("control: %d open asks after the expiry, want 0", n)
 	}
-	r := parseRefusal(t, f.routeCall(t, routeArgs(m, "")))
+	r := parseRefusal(t, f.chiefRoute(t, routeArgs(m, "")))
 	if r.Refused != RefusedNoExactTarget {
 		t.Fatalf("refusal: %+v", r)
 	}
@@ -56,9 +56,32 @@ func TestAMessageWhoseEarlierAskExpiredGetsAnOpenAsk(t *testing.T) {
 		t.Fatalf("after the refusal: %d open asks, surfaced=%v (%q); want 1 open ask and the refusal saying so", n, r.surfaced(), r.Error)
 	}
 	// Once more: still exactly one open ask, and still truthfully surfaced.
-	r = parseRefusal(t, f.routeCall(t, routeArgs(m, "")))
+	r = parseRefusal(t, f.chiefRoute(t, routeArgs(m, "")))
 	if n := f.openAsksFor(t, m.ID); n != 1 || !r.surfaced() {
 		t.Fatalf("a second refusal: %d open asks, surfaced=%v; want 1 and surfaced", n, r.surfaced())
+	}
+}
+
+// TestAnAskPastItsExpiryIsNotCalledSurfaced (F3): the message's ask is still
+// open in its row but past its expiry (the expiry sweep has not run), so the
+// owner no longer sees it and no new one can be raised beside it. The refusal
+// must say nothing was put in front of the owner, and tell the chief to.
+func TestAnAskPastItsExpiryIsNotCalledSurfaced(t *testing.T) {
+	f := newExactRouteFixture(t)
+	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-ask-past-expiry")
+	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 minute'
+		WHERE plugin_message_id = $1`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := parseRefusal(t, f.chiefRoute(t, routeArgs(m, "")))
+	want := "no exact identifier names exactly one live session for this message (no pull request, branch or task link names a " +
+		"live session), so muster routes it nowhere: focus titles, repo names and other words are never a target. muster " +
+		"could not put it in front of your owner: tell your owner, naming it."
+	if r.Refused != RefusedNoExactTarget || r.Error != want {
+		t.Fatalf("refusal:\n got %q\nwant %q", r.Error, want)
 	}
 }
 
@@ -72,7 +95,7 @@ func TestAClaimedTaskWithNoExactTargetIsNotCalledSurfaced(t *testing.T) {
 	if _, err := f.notes.ClaimByLink(f.asOwner, n.ID, notes.SessionLink{SessionID: "0ff11e00-0000-4000-8000-0000000000c1"}, "Archive bot", false); err != nil {
 		t.Fatal(err)
 	}
-	r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
+	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
 	want := "no exact identifier names exactly one live session for this task (no pull request, branch or task link names a " +
 		"live session), so muster routes it nowhere: focus titles, repo names and other words are never a target. no card was " +
 		"raised: Archive bot already claimed this task, so someone is on it; nothing more to do."
@@ -112,7 +135,7 @@ func TestANoPRMessageRefusedTwiceRaisesOneAsk(t *testing.T) {
 	f := newExactRouteFixture(t)
 	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-no-pr-twice")
 	for i := 0; i < 2; i++ {
-		if r := parseRefusal(t, f.routeCall(t, routeArgs(m, ""))); r.Refused != RefusedNoExactTarget || !r.surfaced() {
+		if r := parseRefusal(t, f.chiefRoute(t, routeArgs(m, ""))); r.Refused != RefusedNoExactTarget || !r.surfaced() {
 			t.Fatalf("refusal %d: %+v", i, r)
 		}
 	}
@@ -132,7 +155,7 @@ func TestAMessageAlreadyRoutedIsRefusedForThatAndRaisesNoAsk(t *testing.T) {
 	if _, err := f.pool.Exec(authz.System(context.Background()), `DELETE FROM session_prs WHERE owner_id = $1`, f.owner); err != nil {
 		t.Fatal(err)
 	}
-	text := f.routeCall(t, routeArgs(m, ""))
+	text := f.chiefRoute(t, routeArgs(m, ""))
 	if got := refusedAs(text); got != RefusedAlreadyRouted {
 		t.Fatalf("a second route of a routed message: %s; want %s", text, RefusedAlreadyRouted)
 	}
@@ -148,7 +171,7 @@ func TestASessionThatOnlyFiledATaskIsNotItsOwner(t *testing.T) {
 	f := newExactRouteFixture(t)
 	n := f.taskWith(t, "Hand this off", "For whoever picks it up.")
 	f.linkTask(t, n, routeSID, notes.RoleCreated)
-	if r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`)); r.Refused != RefusedNoExactTarget {
+	if r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`)); r.Refused != RefusedNoExactTarget {
 		t.Fatalf("a task only filed by routeSID: %+v; want no_exact_target", r)
 	}
 	if got := f.routeTargets(t); len(got) != 0 {
@@ -165,7 +188,7 @@ func TestASessionThatReleasedItsClaimIsNotItsOwner(t *testing.T) {
 	if _, err := f.notes.ClaimByLink(f.asOwner, n.ID, notes.SessionLink{SessionID: routeSID, ClaimHost: "tower"}, "the widget session", false); err != nil {
 		t.Fatal(err)
 	}
-	if text := f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`); refusedAs(text) != "" {
+	if text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`); refusedAs(text) != "" {
 		t.Fatalf("control: while it holds the claim the task routes to it: %s", text)
 	}
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE session_routes SET state = 'failed', finished_at = now()
@@ -175,7 +198,7 @@ func TestASessionThatReleasedItsClaimIsNotItsOwner(t *testing.T) {
 	if _, err := f.notes.ReleaseClaims(f.asOwner, n.ID); err != nil {
 		t.Fatal(err)
 	}
-	if r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`)); r.Refused != RefusedNoExactTarget {
+	if r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`)); r.Refused != RefusedNoExactTarget {
 		t.Fatalf("after the release: %+v; want no_exact_target", r)
 	}
 }
@@ -187,7 +210,7 @@ func TestARoutePasteMidSendIsNotTimedOut(t *testing.T) {
 	f := newExactRouteFixture(t)
 	n := f.taskWith(t, "Rebuild the search index", "It is stale.")
 	f.linkTask(t, n, routeSID, notes.RoleWorked)
-	text := f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
+	text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
 	var res struct {
 		RouteID string `json:"route_id"`
 	}

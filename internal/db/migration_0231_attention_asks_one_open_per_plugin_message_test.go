@@ -30,7 +30,7 @@ func TestMigration0231AllowsANewAskOnceTheLastIsClosed(t *testing.T) {
 	if _, err := pool.Exec(ctx, ask, msg); err == nil || !strings.Contains(err.Error(), "attention_asks_one_open_per_plugin_message") {
 		t.Fatalf("after 0231 a second OPEN ask for one message was not refused: %v", err)
 	}
-	mustExec(ctx, t, pool, `UPDATE attention_asks SET status = 'answered', resolved_at = now() WHERE id = $1`, second)
+	mustExec(ctx, t, pool, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now() WHERE id = $1`, second)
 	third := scanID(ctx, t, pool, ask, msg)
 
 	// Idempotent: the body applies a second time over itself.

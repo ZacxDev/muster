@@ -78,8 +78,8 @@ func (f *routeFixture) taskWith(t *testing.T, title, body string, tags ...string
 	return n
 }
 
-// routeCall is route_to_session through the chief's own dispatch.
-func (f *routeFixture) routeCall(t *testing.T, args string) string {
+// chiefRoute is route_to_session through the chief's own dispatch.
+func (f *routeFixture) chiefRoute(t *testing.T, args string) string {
 	t.Helper()
 	return f.srv.AgentToolDispatch(f.asOwner, f.chief)("route_to_session", args)
 }
@@ -154,7 +154,7 @@ func TestAWordOnlyTaskRouteIsRefusedAndPutInFrontOfTheOwner(t *testing.T) {
 		"the chief's pick": `{"task_id":` + id + `,"subject":"mirror:` + routeSID + `"}`,
 		"no subject":       `{"task_id":` + id + `}`,
 	} {
-		text := f.routeCall(t, args)
+		text := f.chiefRoute(t, args)
 		r := parseRefusal(t, text)
 		if r.Refused != RefusedNoExactTarget || r.Error != wantErr || !isToolErr(text) {
 			t.Errorf("%s: %+v", name, r)
@@ -179,7 +179,7 @@ func TestAnAmbiguousTaskRouteIsRefusedAndPutInFrontOfTheOwner(t *testing.T) {
 	n := f.taskWith(t, "Bump the widget client", "Bump it.")
 	f.linkTask(t, n, routeSID, notes.RoleWorked)
 	f.linkTask(t, n, otherRouteSID, notes.RoleWorked)
-	r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`))
+	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`))
 	if r.Refused != RefusedNoExactTarget || !r.surfaced() || len(r.Candidates) != 2 ||
 		r.Candidates[0] != "mirror:"+routeSID || r.Candidates[1] != "mirror:"+otherRouteSID {
 		t.Fatalf("refusal: %+v", r)
@@ -204,7 +204,7 @@ func TestAPullRequestTaskGoesToItsAuthorNotTheChiefsWordPick(t *testing.T) {
 	n := f.taskWith(t, "Review follow-up for "+exRepo+"#"+strconv.FormatInt(exPRTarget, 10),
 		"Address the widget-api review comments on "+exRepo+"#"+strconv.FormatInt(exPRTarget, 10)+".")
 	id := strconv.FormatInt(n.ID, 10)
-	r := parseRefusal(t, f.routeCall(t, `{"task_id":`+id+`,"subject":"mirror:`+routeSID+`"}`))
+	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+id+`,"subject":"mirror:`+routeSID+`"}`))
 	want := "muster resolves this task to mirror:" + otherRouteSID + " (pull request or branch " + exRepo + "#" +
 		strconv.FormatInt(exPRTarget, 10) + "), not mirror:" + routeSID + ": route it there, or omit subject"
 	if r.Refused != RefusedNotExactTarget || len(r.Candidates) != 1 || r.Candidates[0] != "mirror:"+otherRouteSID || r.Error != want {
@@ -213,7 +213,7 @@ func TestAPullRequestTaskGoesToItsAuthorNotTheChiefsWordPick(t *testing.T) {
 	if got := f.routeTargets(t); len(got) != 0 {
 		t.Fatalf("the word pick was routed to %v", got)
 	}
-	text := f.routeCall(t, `{"task_id":`+id+`}`)
+	text := f.chiefRoute(t, `{"task_id":`+id+`}`)
 	if refusedAs(text) != "" {
 		t.Fatalf("no subject: %s", text)
 	}
@@ -230,7 +230,7 @@ func TestALinkedTaskGoesToTheSessionThatWorkedIt(t *testing.T) {
 	n := f.taskWith(t, "Renew the staging certificate", "It expires soon.")
 	f.linkTask(t, n, routeSID, notes.RoleWorked)
 	f.linkTask(t, n, otherRouteSID, notes.RoleRead)
-	if text := f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`); refusedAs(text) != "" {
+	if text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`); refusedAs(text) != "" {
 		t.Fatalf("route: %s", text)
 	}
 	if got := f.routeTargets(t); len(got) != 1 || got[0] != routeSID {
@@ -243,7 +243,7 @@ func TestALinkedTaskGoesToTheSessionThatWorkedIt(t *testing.T) {
 func TestAnArcTaggedTaskThatNothingElseNamesAsksTheOwner(t *testing.T) {
 	f := newExactRouteFixture(t)
 	n := f.taskWith(t, "Rotate the desktop wallpaper hourly", "Pick a new wallpaper every hour.", "arc:wallpaper-rotation")
-	r := parseRefusal(t, f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
+	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
 	want := "no exact identifier names exactly one live session for this task (no pull request, branch or task link names a " +
 		"live session; its arc:wallpaper-rotation cannot be resolved here (muster's server has no cairn client)), so muster " +
 		"routes it nowhere: focus titles, repo names and other words are never a target." + exactSurfaced
@@ -261,7 +261,7 @@ func TestAnArcTaggedTaskThatNothingElseNamesAsksTheOwner(t *testing.T) {
 func TestAWordOnlyMessageRouteIsRefusedAndAsked(t *testing.T) {
 	f := newExactRouteFixture(t)
 	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-word-only")
-	r := parseRefusal(t, f.routeCall(t, routeArgs(m, "mirror:"+routeSID)))
+	r := parseRefusal(t, f.chiefRoute(t, routeArgs(m, "mirror:"+routeSID)))
 	if r.Refused != RefusedNoExactTarget || !r.surfaced() {
 		t.Fatalf("refusal: %+v", r)
 	}
@@ -288,7 +288,7 @@ func TestAMessageNamingAPullRequestGoesToItsAuthor(t *testing.T) {
 	f.authored(t, routeSID, exPROther)
 	f.authored(t, otherRouteSID, exPRTarget)
 	_, m := f.pluginMessageWith(t, "exact-pr-message", "Re: "+exRepo+"#"+strconv.FormatInt(exPRTarget, 10), "Looks good, one nit.")
-	if text := f.routeCall(t, `{"message_id":`+strconv.FormatInt(m.ID, 10)+`}`); refusedAs(text) != "" {
+	if text := f.chiefRoute(t, `{"message_id":`+strconv.FormatInt(m.ID, 10)+`}`); refusedAs(text) != "" {
 		t.Fatalf("route: %s", text)
 	}
 	if got := f.routeTargets(t); len(got) != 1 || got[0] != otherRouteSID {
@@ -332,7 +332,7 @@ func TestARouteToABusySessionWaitsAndIsDeliveredWhenItFrees(t *testing.T) {
 	f.mirror.set(func(m *routeMirror) {
 		m.state = &mirror.AgentState{Status: mirror.StatusBusy, Since: 1000, Observed: now}
 	})
-	text := f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
+	text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
 	var res struct {
 		RouteID string `json:"route_id"`
 	}
@@ -394,7 +394,7 @@ func TestARouteStillQueuedAtTheGiveUpTimesOutUndelivered(t *testing.T) {
 	f := newExactRouteFixture(t)
 	n := f.taskWith(t, "Rebuild the search index", "It is stale.")
 	f.linkTask(t, n, routeSID, notes.RoleWorked)
-	text := f.routeCall(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
+	text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`,"subject":"mirror:`+routeSID+`"}`)
 	var res struct {
 		RouteID string `json:"route_id"`
 	}
