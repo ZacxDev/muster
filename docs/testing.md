@@ -37,7 +37,7 @@ with the command's own code. TCP only (no Unix socket), so a long `$TMPDIR` is
 fine. It cannot run as root, because `initdb` refuses to.
 
 ```sh
-nix develop -c scripts/with-test-pg.sh nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # one store test you changed
+nix develop -c scripts/check-fast -race --db ./internal/<package> -run '^TestName$'   # one store test you changed (--db runs it through this helper)
 nix develop -c python3 tests/with_test_pg_test.py    # the helper's own tests
 ```
 

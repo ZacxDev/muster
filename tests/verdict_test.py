@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -21,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import verdict  # noqa: E402
 
 PKG = "example.test/pkg"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def ev(action: str, test: str | None = None, output: str | None = None) -> str:
@@ -50,9 +52,31 @@ BUILD_OUTPUT = json.dumps({"ImportPath": f"{PKG}.test", "Action": "build-output"
 BUILD_FAIL = json.dumps({"ImportPath": f"{PKG}.test", "Action": "build-fail"})
 
 
-def run(lines: list[str], echo: str = "summary", require: list[str] | None = None) -> tuple[int, str]:
+def run(lines: list[str], echo: str = "summary", require: list[str] | None = None,
+        allow_skip_db: bool = False) -> tuple[int, str]:
     out = io.StringIO()
-    return verdict.main(iter(lines), echo, out=out, require=require), out.getvalue()
+    rc = verdict.main(iter(lines), echo, out=out, require=require, allow_skip_db=allow_skip_db)
+    return rc, out.getvalue()
+
+
+def skipped_with(name: str, message: str) -> list[str]:
+    """One test that logs `message` the way t.Skipf does, then skips."""
+    return [ev("run", name), ev("output", name, f"=== RUN   {name}\n"),
+            ev("output", name, f"    x_pg_test.go:12: {message}\n"),
+            ev("output", name, f"--- SKIP: {name} (0.00s)\n"), ev("skip", name)]
+
+
+# dbtest.Base's skip, as `go test -json` carried it from a real store test.
+DB_SKIP = skipped_with("TestStore", "set MUSTER_TEST_DATABASE_URL to run the Postgres-backed "
+                       "tests (or MUSTER_TEST_REQUIRE_DB=1 to make their absence a failure)")
+# A skip for a reason of its own: what --allow-skip-db must NOT let through.
+OTHER_SKIP = skipped_with("TestTmux", "tmux not on PATH")
+
+
+def with_tests(extra: list[str], *tests: tuple[str, str]) -> list[str]:
+    """stream(*tests) with `extra` events spliced in before the package's end."""
+    lines = stream(*tests)
+    return lines[:-2] + extra + lines[-2:]
 
 
 class Verdict(unittest.TestCase):
@@ -133,6 +157,62 @@ class Verdict(unittest.TestCase):
         rc, text = run(stream(("TestA", "pass"), ("TestB", "fail")), require=["TestB"])
         self.assertEqual(rc, 1, text)
         self.assertIn("REQUIRED  TestB", text)
+
+    # --- --allow-skip-db: the local loop's one tolerated skip ---------------
+
+    def test_allow_skip_db_lets_a_db_skip_through_loudly(self):
+        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")), allow_skip_db=True)
+        self.assertEqual(rc, 0, text)
+        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
+        self.assertIn(f"NEEDS-PG  {PKG}.TestStore", text)
+        self.assertIn("tests that produced a verdict: 1", text)
+        self.assertNotIn("FAIL: tests skipped", text)
+
+    def test_allow_skip_db_still_refuses_any_other_skip(self):
+        rc, text = run(with_tests(DB_SKIP + OTHER_SKIP, ("TestA", "pass")), allow_skip_db=True)
+        self.assertEqual(rc, 1, text)
+        self.assertIn("FAIL: tests skipped", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestTmux", text)
+        self.assertNotIn(f"SKIPPED  {PKG}.TestStore", text)
+        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
+
+    def test_allow_skip_db_still_refuses_zero_verdicts(self):
+        # Every test needed Postgres: nothing was tested, flag or no flag.
+        rc, text = run(with_tests(DB_SKIP), allow_skip_db=True)
+        self.assertEqual(rc, 1, text)
+        self.assertIn("FAIL: zero tests produced a verdict", text)
+        self.assertIn("SKIPPED-NEEDS-PG: 1 (CI runs these)", text)
+        self.assertNotIn("FAIL: tests skipped", text)
+
+    def test_without_the_flag_a_db_skip_is_refused(self):
+        rc, text = run(with_tests(DB_SKIP, ("TestA", "pass")))
+        self.assertEqual(rc, 1, text)
+        self.assertIn("FAIL: tests skipped", text)
+        self.assertIn(f"SKIPPED  {PKG}.TestStore", text)
+        self.assertNotIn("SKIPPED-NEEDS-PG", text)
+
+    def test_allow_skip_db_needs_the_message_at_the_start_of_the_log_line(self):
+        # The sentence quoted mid-message is not dbtest's skip.
+        quoted = skipped_with("TestQuote", "flaky: set MUSTER_TEST_DATABASE_URL to run the "
+                              "Postgres-backed tests")
+        rc, text = run(with_tests(quoted, ("TestA", "pass")), allow_skip_db=True)
+        self.assertEqual(rc, 1, text)
+        self.assertIn(f"SKIPPED  {PKG}.TestQuote", text)
+        self.assertIn("SKIPPED-NEEDS-PG: 0 (CI runs these)", text)
+
+    def test_db_skip_message_is_what_dbtest_base_prints(self):
+        # SEAM: verdict.py's constant against the Go source that produces the skip.
+        # A reworded t.Skipf in dbtest.go must redden here, not silently turn every
+        # db skip into an "other" skip that check-fast refuses.
+        src = (ROOT / "internal/dbtest/dbtest.go").read_text()
+        env = re.findall(r'^const EnvVar = "([^"]+)"', src, re.M)
+        self.assertEqual(len(env), 1, "dbtest.go: want exactly one `const EnvVar = \"…\"`")
+        skips = re.findall(r't\.Skipf\("([^"]*)",\s*EnvVar\b', src)
+        self.assertEqual(len(skips), 1, "dbtest.go: want exactly one t.Skipf(\"…\", EnvVar, …)")
+        printed = skips[0].replace("%s", env[0], 1)
+        self.assertTrue(printed.startswith(verdict.DB_SKIP_MESSAGE),
+                        f"dbtest prints {printed!r}; verdict.DB_SKIP_MESSAGE is "
+                        f"{verdict.DB_SKIP_MESSAGE!r}")
 
     def test_echo_all_shows_every_line(self):
         _, text = run(GREEN, echo="all")

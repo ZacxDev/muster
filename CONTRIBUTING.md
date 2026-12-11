@@ -154,20 +154,25 @@ without loading the machine ([Tests that do not load the
 machine](#tests-that-do-not-load-the-machine)):
 
 ```sh
-nice -n19 ionice -c3 go test -count=1 -race -run '^TestName$' ./internal/<package>/   # the tests you changed
-python3 tests/<name>_test.py                                                         # one repository check
-make leakscan                                                                        # before every push
+scripts/check-fast -race ./internal/<package> -run '^TestName$'   # the tests you changed
+python3 tests/<name>_test.py                                      # one repository check
+make leakscan                                                     # before every push
 ```
 
-A whole package, its Postgres-backed tests included, is CI's run, not yours.
-
-🔴 **Read the `--- PASS` lines, not the exit code.** Run it with `-v` and count
-them: a `-run` pattern that matches nothing prints `[no tests to run]`, and a
-store test with no database prints `--- SKIP`, and both exit **0** having
-tested nothing.
-
-With `MUSTER_TEST_REQUIRE_DB=1` exported, a package whose store tests cannot
-reach the database fails instead of skipping (see above).
+`scripts/check-fast` runs `gofmt -l` on your changed `.go` files, `go vet` on
+the package, then its tests at low priority, and prints one PASS/FAIL line per
+tier with the first failing test on top (the full log goes to a temp file it
+names). 🔴 **Use it rather than a bare `go test -run`**, which exits **0**
+having tested nothing in two cases: a `-run` pattern that matches nothing
+prints `[no tests to run]`, and a store test with no database prints
+`--- SKIP`. check-fast pipes the run through `tests/verdict.py`, so zero
+verdicts or a skip is a failure. The one skip it lets through is
+`internal/dbtest`'s no-database skip, counted on its own line as
+`SKIPPED-NEEDS-PG: N (CI runs these)`. `--db` runs a store test you changed
+against a throwaway Postgres (`scripts/with-test-pg.sh`, from the dev shell)
+with `MUSTER_TEST_REQUIRE_DB=1`, so it runs rather than skips. It prints what
+it does not cover (the packages that import yours, and the rest of CI); a
+whole package's Postgres-backed tests are CI's run, not yours.
 
 ### How CI gates a pull request
 

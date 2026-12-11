@@ -42,6 +42,15 @@ how a gate test is made REQUIRED rather than merely present: the accounts
 isolation walk (internal/api/isolation_test.go) is named in ci.yml, so the job
 fails if that walk ever stops running, not only if it goes red.
 
+`--allow-skip-db` lets ONE kind of skip through: a test whose own output carries
+internal/dbtest's no-database skip message (DB_SKIP_MESSAGE below, which is
+dbtest.Base's t.Skipf text with EnvVar filled in). Those are counted and printed
+LOUDLY as `SKIPPED-NEEDS-PG: N (CI runs these)` and do not fail the run. Every
+other skip still fails, and so do zero verdicts: a run whose every test needed
+Postgres is still a claim about nothing. It is for the LOCAL loop
+(scripts/check-fast without --db); CI never passes it, because CI has the
+database and MUSTER_TEST_REQUIRE_DB makes such a skip impossible there.
+
 `--echo` (required) re-renders the human-readable log that `-json` replaced:
   summary  what plain `go test` prints: package lines (ok/FAIL/coverage), build
            output, and the full output of every test that did not pass
@@ -61,14 +70,34 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 
+# 🔴 THE TEXT OF dbtest.Base's SKIP, NOT A GUESS AT IT: internal/dbtest/dbtest.go
+# calls t.Skipf("set %s to run the Postgres-backed tests (or ...)", EnvVar, ...)
+# with EnvVar = "MUSTER_TEST_DATABASE_URL". verdict_test.py reads that Go source
+# and fails if this prefix stops being what it prints, so a reworded skip cannot
+# silently turn every db skip into an "other" skip (or the reverse).
+DB_SKIP_MESSAGE = "set MUSTER_TEST_DATABASE_URL to run the Postgres-backed tests"
 
-def main(stream, echo: str, out=None, require: list[str] | None = None) -> int:
+# `go test -json` carries the message as t.Skipf printed it: indented, after the
+# caller's `file.go:LINE: ` (dbtest.Base calls t.Helper, so it is the test's own
+# file). Anchored, so a test that merely LOGS the sentence mid-line is not it.
+_DB_SKIP_LINE = re.compile(r"^\s*[\w.-]+\.go:\d+: " + re.escape(DB_SKIP_MESSAGE))
+
+
+def is_db_skip(output: list[str]) -> bool:
+    """Whether a skipped test's own output is dbtest's no-database skip."""
+    return any(_DB_SKIP_LINE.match(line) for line in "".join(output).splitlines())
+
+
+def main(stream, echo: str, out=None, require: list[str] | None = None,
+         allow_skip_db: bool = False) -> int:
     out = out if out is not None else sys.stdout
     verdicts: list[str] = []
     failed: list[str] = []
     skipped: list[str] = []
+    db_skipped: list[str] = []
     failed_pkgs: list[str] = []
     failed_builds: list[str] = []
     buffered: dict[str, list[str]] = {}
@@ -119,13 +148,16 @@ def main(stream, echo: str, out=None, require: list[str] | None = None) -> int:
             else:
                 buffered.setdefault(name, []).append(e.get("Output", ""))
         elif action in ("pass", "fail", "skip"):
+            text = buffered.pop(name, [])
             if action == "skip":
-                skipped.append(name)
+                if allow_skip_db and is_db_skip(text):
+                    db_skipped.append(name)
+                else:
+                    skipped.append(name)
             else:
                 verdicts.append(name)
                 if action == "fail":
                     failed.append(name)
-            text = buffered.pop(name, [])
             if action != "pass":
                 out.write("".join(text))
 
@@ -149,6 +181,10 @@ def main(stream, echo: str, out=None, require: list[str] | None = None) -> int:
     print(f"tests that SKIPPED:            {len(skipped)}", file=out)
     print(f"packages that FAILED:          {len(failed_pkgs)}", file=out)
     print(f"builds that FAILED:            {len(failed_builds)}", file=out)
+    if allow_skip_db:
+        print(f"SKIPPED-NEEDS-PG: {len(db_skipped)} (CI runs these)", file=out)
+        for n in sorted(db_skipped):
+            print(f"  NEEDS-PG  {n}", file=out)
 
     refused = False
 
@@ -208,7 +244,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--echo", choices=("summary", "all"), required=True,
                     help="how much of the human-readable log to re-render")
+    ap.add_argument("--allow-skip-db", action="store_true",
+                    help="let internal/dbtest's no-database skip through, counted as "
+                         "SKIPPED-NEEDS-PG (any other skip still fails)")
     ap.add_argument("--require", action="append", default=[], metavar="TEST",
                     help="a test name that must be in the run and pass (repeatable)")
     args = ap.parse_args()
-    raise SystemExit(main(sys.stdin, args.echo, require=args.require))
+    raise SystemExit(main(sys.stdin, args.echo, require=args.require,
+                         allow_skip_db=args.allow_skip_db))
