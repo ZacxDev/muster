@@ -256,7 +256,7 @@ func TestTheStoreSectionIsPinnedWholeRatherThanByKeyword(t *testing.T) {
 	// ⚠ THE LENGTH CHECK THAT USED TO SIT BESIDE THIS IS GONE: a sha256 subsumes it
 	// entirely — there is no edit a length can catch that the digest does not — and
 	// carrying a second number only meant two things to recompute.
-	const wantSHA256 = "4f542f67763fe75b3cd3b92df121232a53ce092be94778de11c4e227363a022f"
+	const wantSHA256 = "d604fb83e597990dc0ba0459894819562219643a5120fb84f4646a5114c3d8ad"
 
 	normalised := norm(chiefCairnSection)
 
@@ -687,42 +687,69 @@ func TestTheSupervisorProseTellsTheAgentItsEmptyTaskIsExpected(t *testing.T) {
 	}
 }
 
-// TestTheCanonicalWriteCheckStaysAttributedToTheOperator pins the one claim about
-// this prose that nothing else in the repository owns.
+// TestTheStoreSectionDescribesTheClientThePinInstalls is the guard that would have
+// caught the drift it was written after.
 //
-// 🔴 THE FORBIDDEN-LITERAL LOOP THAT USED TO LEAD THIS TEST IS GONE, AND THE REASON
-// RECORDED HERE FOR REMOVING IT WAS FALSE. The loop listed four case-sensitive
-// strings — a private repository's name, a filename, a directory, and one spelling of
-// a dated measurement. The half that stands: a guard on WORDS is walkable by any
-// other shape (a different private path, a different case, a date written another
-// way), and it was duplicated twice over. The half that was measured FALSE: this
-// comment claimed tests/leakscan.py and
-// TestTheStoreSectionIsPinnedWholeRatherThanByKeyword's digest "own" those four
-// strings between them. Neither does — leakscan produces no finding for three of the
-// four, and the digest covers chiefCairnSection only. So removing the loop removed
-// coverage. What replaced it is not the loop but
-// TestNoTextReachesTheSupervisorPromptWithoutAPin, which pins the WHOLE rendered
-// prompt and carries that measurement.
+// 🔴 THE PROSE IS A CLAIM ABOUT ONE CLIENT AT ONE REVISION, AND IT OUTLIVED THAT
+// CLIENT. The section used to tell the supervisor that a wrong command "costs you
+// an argparse error" and that the post-write check was a separate `cairn-validate`
+// binary it could not run, and to leave that check to the operator ("running it is
+// his step, not yours"). All three were facts about the Python client, which was
+// deleted upstream while [cairnRev] still pinned it; the Go client the pin now
+// builds has no argparse, ships its post-write check as `cairn validate`, and adds
+// two write rules the old prose never mentioned — a closed set of bullet KINDS and
+// a freeze on `OPEN:`/`RESOLVED` markers. An agent following the old prose would
+// write kind-less bullets and new `OPEN:` items, and have the second refused.
 //
-// ⚠ WHAT REMAINS IS A REAL AND UNDUPLICATED ASSERTION, which is why the test stayed
-// rather than going with the loop. The upstream text cited the canonical write
-// protocol by a path inside the operator's own private configuration repository. The
-// port replaced the path with an ATTRIBUTION, and attribution is the load-bearing
-// half: an agent that reads its own weaker check as the whole protocol reports a
-// write as validated when nothing validated it. A digest notices that sentence
-// moving; only this test says why it must not.
-func TestTheCanonicalWriteCheckStaysAttributedToTheOperator(t *testing.T) {
-	out := ChiefInstructions(true, false)
-	if !strings.Contains(out, "running it is his step, not yours") {
-		t.Error("the prose no longer says whose step the canonical write check is, so an agent " +
-			"reads its own weaker check as the whole protocol and reports a write as validated " +
-			"when nothing validated it")
+// So this pins both directions, spelled as literals rather than read from the
+// constant: what the client at [cairnRev] requires the agent to know is PRESENT,
+// and what was true only of the deleted client is ABSENT. The store section's
+// digest notices ANY edit; only this test says which facts must survive one.
+//
+// ⚠ THE PRESENT HALF IS A LIST OF THE CLIENT'S OWN SPELLINGS (each was run against
+// the client at [cairnRev] — see chiefCairnSection's comment), so a reword of the
+// prose around them does not fail it; renaming a kind or a flag does, which is
+// the point. Red at the parent of the change that added it: the old section
+// carries no kind and no `validate --file`, and does carry `argparse` and
+// `cairn-validate`.
+func TestTheStoreSectionDescribesTheClientThePinInstalls(t *testing.T) {
+	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	with := norm(ChiefInstructions(true, false))
+	without := norm(ChiefInstructions(false, false))
+
+	for _, want := range []string{
+		// The closed kind vocabulary, exact case, each with its colon.
+		"`conclusion:`", "`decision:`", "`gotcha:`", "`pointer:`",
+		// The freeze, and what to do instead.
+		"NEVER add an `OPEN:` or `RESOLVED` bullet",
+		"`RESOLVED <sha>:`",
+		// How to check a draft before sending it, and the exit codes the agent sees.
+		"cairn validate --file <draft> --scope <scope> --ref <entry>",
+		"exits 5",
+		"(exit 6)",
+		"cairn validate --scope <scope>",
+	} {
+		if !strings.Contains(with, want) {
+			t.Errorf("the store section does not carry %q, which the client at the pinned "+
+				"revision requires a writer to know", want)
+		}
+		// Control: each must be absent from the unconfigured prose, or the positive
+		// assertion is running against text that is not the store section.
+		if strings.Contains(without, want) {
+			t.Errorf("the UNCONFIGURED prose carries %q, so the store section is leaking", want)
+		}
 	}
-	// Control: the positive assertion above must be running against the section that
-	// contains the claim, not against the unconfigured prose where it never appears.
-	if strings.Contains(ChiefInstructions(false, false), "running it is his step, not yours") {
-		t.Error("the unconfigured prose attributes the canonical write check, which means the " +
-			"store section is leaking into the build with no credential configured")
+	for _, stale := range []string{
+		"argparse",
+		"cairn-validate",
+		"python",
+		"Python",
+		"his step, not yours",
+	} {
+		if strings.Contains(with, stale) {
+			t.Errorf("the store section still says %q, a fact about the deleted Python client "+
+				"that is false of the client the pin builds", stale)
+		}
 	}
 }
 
