@@ -2352,7 +2352,9 @@ chief's [fleet-wide arc lines](chief.md#arc-lines-in-the-fleet-reads). muster
 never asks for these reads.
 
 - **When.** A window is read when it first shows a Claude Code session (or a
-  new one), and every window again 10 minutes after the last round ended.
+  new one). Every window is read again on a 10-minute timer: it starts when
+  the connection's first round ends, and restarts each time a timed round
+  ends (a round for a new window does not restart it).
 - **How much.** One read at a time, each with the same bounds as a single read
   above (5 seconds a call, 15 a read, its own process group), so the push never
   holds more than one of the host's 4 client slots. Each read is the

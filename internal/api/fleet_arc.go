@@ -182,7 +182,8 @@ func fleetArcsBlock(entries []fleetArcEntry, nonce string) string {
 // fitFleetArcs adds entries' block to out, keeping the answer (whose size so
 // far is size, in toolJSON bytes) within limit: lines are dropped from the
 // end until it fits, and out["arcs_omitted"] counts them; no block at all
-// when none fits. It never touches anything else in out.
+// when none fits, and then the count only when IT fits (its bytes count
+// too). It never touches anything else in out.
 func fitFleetArcs(out map[string]any, size, limit int, entries []fleetArcEntry, nonce string) {
 	if len(entries) == 0 {
 		return
@@ -201,5 +202,7 @@ func fitFleetArcs(out map[string]any, size, limit int, entries []fleetArcEntry, 
 			return
 		}
 	}
-	out["arcs_omitted"] = len(entries)
+	if size+fleetArcsOmittedRoom <= limit {
+		out["arcs_omitted"] = len(entries)
+	}
 }

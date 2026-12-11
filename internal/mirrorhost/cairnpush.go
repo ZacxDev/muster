@@ -25,8 +25,9 @@ import (
 // call timeout, process group and host-wide concurrency bound — so the push
 // never holds more than one of the reader's slots, and the chief's live reads
 // keep the rest. A window is read when it first shows a Claude Code session
-// (or a new one), and every window again every cairnPushEvery after the last
-// round ended. At most mirror.MaxCairnArcWindows windows are read, the first
+// (or a new one), and every window again on a cairnPushEvery timer that
+// starts when the connection's first round ends and restarts only when a
+// TIMED round ends (a new window's round does not move it). At most mirror.MaxCairnArcWindows windows are read, the first
 // in listing order.
 //
 // 🔴 THE CACHE OUTLIVES A CONNECTION: a reconnect sends what this host last

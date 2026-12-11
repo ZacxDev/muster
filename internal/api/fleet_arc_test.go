@@ -188,7 +188,8 @@ func TestTheArcsBlockFencesEveryLine(t *testing.T) {
 
 // TestTheArcLinesGoBeforeAnythingElse: fitFleetArcs takes only the room left
 // — dropping lines from the end, counting them — and never touches another
-// field; with no room for even one line there is no block at all.
+// field; with no room for even one line there is no block at all, and the
+// count only when it fits.
 func TestTheArcLinesGoBeforeAnythingElse(t *testing.T) {
 	var entries []fleetArcEntry
 	for _, id := range []string{"mirror:a", "mirror:b", "mirror:c"} {
@@ -203,7 +204,8 @@ func TestTheArcLinesGoBeforeAnythingElse(t *testing.T) {
 		{1000 + whole - 1, 2, 1},
 		{1000 + two, 2, 1},
 		{1000 + two - 1, 1, 2},
-		{1000, 0, 3},
+		{1000 + fleetArcsOmittedRoom, 0, 3},
+		{1000, 0, 0}, // not even the count fits (TestTheArcsOmittedCountKeepsTheCap)
 	} {
 		out := map[string]any{"sessions": "untouched"}
 		fitFleetArcs(out, 1000, c.limit, entries, arcNonce)
@@ -381,9 +383,9 @@ func TestAFleetReadNeverReadsCairnLive(t *testing.T) {
 }
 
 // TestWithFleetCairnOffTheFleetReadsAreUnchanged: with MUSTER_FLEET_CAIRN off,
-// a host that pushed arcs changes no byte of any fleet read, nor of the tools'
-// descriptions; on, the descriptions say so. And a team's principal reads no
-// arc even with it on.
+// a host that pushed arcs changes no byte of any fleet read. And a team's
+// principal reads no arc even with it on. (The descriptions:
+// TestTheArcNoteGoesOnlyToAChiefThatGetsTheLines.)
 func TestWithFleetCairnOffTheFleetReadsAreUnchanged(t *testing.T) {
 	offPushed, _ := arcFleetServer(t, false, true)
 	offBare, _ := arcFleetServer(t, false, false)
@@ -401,30 +403,130 @@ func TestWithFleetCairnOffTheFleetReadsAreUnchanged(t *testing.T) {
 	if c := fleetReads(t, on); c["fleet_list full"] == a["fleet_list full"] {
 		t.Fatal("control: the flag on changed nothing, so this test cannot see a difference")
 	}
-	descs := func(s *Server) map[string]string {
-		out := map[string]string{}
-		for _, x := range s.agentTools() {
-			if fleetArcsToolDescribed[x.def.Name] {
-				out[x.def.Name] = x.def.Description
-			}
-		}
-		return out
+	// A team's principal: no arc line, the flag on or not.
+	team := authz.WithPrincipal(context.Background(), teamActingPrincipal(1, authz.ViaAttention))
+	if on.fleetArcsOn(team) || !on.fleetArcsOn(on.attentionPrincipal(context.Background(), 1)) {
+		t.Fatal("fleetArcsOn: a team's principal reads arcs, or a person's does not")
 	}
-	off, onD := descs(offPushed), descs(on)
-	if len(off) != 3 {
-		t.Fatalf("instrument check: %d of the three tools listed", len(off))
+}
+
+// arcNoteDescs is the three fleet reads' descriptions as toolsFor lists them
+// to the operator's chief under ctx, with MUSTER_FLEET_CAIRN as on says.
+func arcNoteDescs(t *testing.T, ctx context.Context, on bool) map[string]string {
+	t.Helper()
+	w := newChiefWorld(t, true, false)
+	ext := w.s.ext
+	ext.Mirror, ext.FleetCairn, ext.Attention = &fakeMirror{}, on, stubAttention{}
+	ext.Focus = &memFocus{rows: map[focus.Subject]focus.Focus{}}
+	w.s.UseExtensions(ext)
+	var chief agents.Agent
+	for _, a := range w.store.rows {
+		if a.ID == homeChiefID {
+			chief = a
+		}
+	}
+	out := map[string]string{}
+	for _, x := range w.s.toolsFor(ctx, chief) {
+		if fleetArcsToolDescribed[x.def.Name] {
+			out[x.def.Name] = x.def.Description
+		}
+	}
+	return out
+}
+
+// TestTheArcNoteGoesOnlyToAChiefThatGetsTheLines: the three fleet reads'
+// descriptions mention the arc lines only as toolsFor lists them to a chief
+// whose answers carry them — the flag on and a person's principal — and are
+// exactly as before off. A team's principal, whose answers carry no line, is
+// told nothing about them either.
+func TestTheArcNoteGoesOnlyToAChiefThatGetsTheLines(t *testing.T) {
+	off, on := arcNoteDescs(t, opCtx, false), arcNoteDescs(t, opCtx, true)
+	if len(off) != 3 || len(on) != 3 {
+		t.Fatalf("instrument check: %d / %d of the three tools listed to the chief", len(off), len(on))
 	}
 	for name, d := range off {
 		if strings.Contains(d, "Cairn") {
 			t.Errorf("%s's description mentions Cairn with the flag off", name)
 		}
-		if onD[name] != d+fleetArcsToolNote {
-			t.Errorf("%s's description with the flag on: %q", name, onD[name])
+		if on[name] != d+fleetArcsToolNote {
+			t.Errorf("%s's description with the flag on: %q", name, on[name])
 		}
 	}
-	// A team's principal: no arc line, the flag on or not.
-	team := authz.WithPrincipal(context.Background(), teamActingPrincipal(1, authz.ViaAttention))
-	if on.fleetArcsOn(team) || !on.fleetArcsOn(on.attentionPrincipal(context.Background(), 1)) {
-		t.Fatal("fleetArcsOn: a team's principal reads arcs, or a person's does not")
+	team := authz.WithPrincipal(context.Background(), teamActingPrincipal(authz.OperatorUserID, authz.ViaAttention))
+	teamOn := arcNoteDescs(t, team, true)
+	if len(teamOn) == 0 {
+		t.Fatal("instrument check: the team's principal is listed none of the three tools")
+	}
+	for name, d := range teamOn {
+		if strings.Contains(d, fleetArcsToolNote) {
+			t.Errorf("%s: a team's chief is told about arc lines it never gets", name)
+		}
+	}
+}
+
+// TestTheArcsOmittedCountKeepsTheCap: when not even one line fits, the count
+// is written only when its own bytes fit, so the answer never passes the cap.
+func TestTheArcsOmittedCountKeepsTheCap(t *testing.T) {
+	entries := []fleetArcEntry{{id: "mirror:a", line: fleetArcLine(foundArc(), arcLineNow, false)}}
+	for _, room := range []int{0, 5, len(`,"arcs_omitted":1`) - 1, fleetArcsOmittedRoom} {
+		out := map[string]any{"pad": strings.Repeat("x", 500)}
+		size := len(toolJSON(out))
+		fitFleetArcs(out, size, size+room, entries, arcNonce)
+		if got := len(toolJSON(out)); got > size+room {
+			t.Errorf("room %d: the answer is %d bytes, over its cap %d", room, got, size+room)
+		}
+		if _, ok := out["arcs"]; ok {
+			t.Fatalf("instrument check: room %d fit a whole block", room)
+		}
+		if _, ok := out["arcs_omitted"]; ok != (room >= fleetArcsOmittedRoom) {
+			t.Errorf("room %d: arcs_omitted present %v", room, ok)
+		}
+	}
+}
+
+// arcCutServer is arcFleetServer with a focus title on each session so long
+// that the answer's cap cuts the page to its first row.
+func arcCutServer(t *testing.T) *Server {
+	t.Helper()
+	s, _ := arcFleetServer(t, true, true)
+	rows := map[focus.Subject]focus.Focus{}
+	for _, sid := range []string{whereLabelledSID, whereUnlabelledSID} {
+		sub := focus.MirrorSubject(sid)
+		rows[sub] = focus.Focus{Subject: sub, Owner: 1, Title: strings.Repeat("t", 20_000)}
+	}
+	ext := s.ext
+	ext.Focus = arcHistoryFocus{&memFocus{rows: rows}}
+	s.UseExtensions(ext)
+	return s
+}
+
+// TestACutPageCarriesNoArcLineForACutSession: fleet_list and
+// sessions_overview whose size cap cut the page to one row carry arc lines
+// only for the row shown — never for a session the cap left out.
+func TestACutPageCarriesNoArcLineForACutSession(t *testing.T) {
+	s := arcCutServer(t)
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	for name, out := range map[string]string{
+		"fleet_list":        s.toolFleetList(ctx, `{"view":"full"}`),
+		"sessions_overview": s.toolSessionsOverview(ctx, agents.Agent{ID: 999, OwnerID: 1}, `{"view":"full"}`),
+	} {
+		var ans struct {
+			Sessions []struct {
+				ID string `json:"id"`
+			} `json:"sessions"`
+			Truncated any `json:"truncated"`
+		}
+		if err := json.Unmarshal([]byte(out), &ans); err != nil || len(ans.Sessions) != 1 || ans.Truncated == nil {
+			t.Fatalf("%s: instrument check: want one row shown and the rest cut, got %d rows (%v)", name, len(ans.Sessions), err)
+		}
+		lines := arcsOf(t, out)
+		if len(lines) == 0 {
+			t.Fatalf("%s: instrument check: the shown row has no arc line", name)
+		}
+		for _, l := range lines {
+			if !strings.HasPrefix(l, ans.Sessions[0].ID+" ") {
+				t.Errorf("%s: an arc line names a session the cap cut: %q", name, l)
+			}
+		}
 	}
 }
