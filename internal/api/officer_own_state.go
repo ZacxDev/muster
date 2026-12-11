@@ -28,6 +28,10 @@ import (
 //	officer_refusal_refile  ACT: the officer page's Re-file of a refusal
 //	officer_refusal_drop    ACT: the officer page's Drop of a refusal
 //
+// The set is officers.OwnStateTools, and officers.IsOwnStateTool is the one
+// test of it: ToolOffered, ToolCapability and dispatchOfficerTool all route
+// through it (TestTheOwnStateToolSetIsOneSet pins it to ownStateToolDefs).
+//
 // 🔴 SCOPED BY CONSTRUCTION. Each runs for the CALLER's officer
 // (dispatchOfficerTool: officerOf binds the calling agent to its officer, and
 // a call naming another officer is refused before it gets here). Every read
@@ -107,10 +111,9 @@ func officerDeciderRefusal(ctx context.Context) string {
 	return ""
 }
 
-// isOwnStateTool reports whether name is one of the own-state tools.
-func isOwnStateTool(name string) bool { return slices.Contains(officers.OwnStateTools, name) }
-
-// ownStateToolDefs are the own-state tools' definitions.
+// ownStateToolDefs are the own-state tools' definitions: one per name in
+// officers.OwnStateTools, the set officers.IsOwnStateTool tests (pinned
+// together by TestTheOwnStateToolSetIsOneSet).
 func ownStateToolDefs() []agents.ToolDef {
 	return []agents.ToolDef{
 		{Type: "function", Name: officers.ToolMyState,
