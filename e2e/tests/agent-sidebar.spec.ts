@@ -171,6 +171,30 @@ test.describe('phone', () => {
     await expect(page.locator('#panel-tasks')).toBeVisible();
   });
 
+  // 🔴 REGRESSION TEST: the menu is drawn before the script that binds it runs
+  // (initPage, on DOMContentLoaded), and a tap in between used to do nothing.
+  // The test above tapped it as soon as the agent's URL changed, which under
+  // load is before that page's DOMContentLoaded, so it failed now and then.
+  // Here app.js is held until the tap has landed, so the tap is always early.
+  test('a tap on the menu before the page has bound it still opens the drawer', async ({ page }) => {
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(/\/static\/js\/app\.js/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`/agents/${ASKER}`, { waitUntil: 'commit' });
+    const open = page.locator('#sidebar-open');
+    await expect(open).toBeVisible();
+    expect(await open.getAttribute('data-cg-bound'), 'the tap lands before initPage binds the button').toBeNull();
+    await open.click();
+    release();
+    await expect(open, 'initPage has run').toHaveAttribute('data-cg-bound', '1');
+    await expect(page.locator('#sidebar-root')).toHaveAttribute('data-open', 'true');
+    await expect(page.locator('#sidebar')).toBeInViewport({ ratio: 0.99 });
+    await expect(rowOf(page, ASKER)).toHaveAttribute('aria-current', 'true');
+  });
+
   for (const width of [360, 390]) {
     test(`nothing scrolls sideways at ${width}px, and every entry is a 44px target`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });

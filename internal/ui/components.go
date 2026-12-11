@@ -776,6 +776,24 @@ func sidebarOpenButton() g.Node { return navOpenButton(false, nil, false) }
 // count; poll: nothing else on the page refreshes the badge (navWaitingSlot).
 func overlayOpenButton(s *Switcher, poll bool) g.Node { return navOpenButton(true, s, poll) }
 
+// navEarlyTapAttr marks a #sidebar-open tapped before appScript's initPage bound
+// it, which initPage then opens the sidebar for.
+//
+// 🔴 THE BUTTON IS ON SCREEN BEFORE ITS HANDLER EXISTS. It is in the header, so
+// it is drawn as soon as the parser reaches it, but initPage binds it only on
+// DOMContentLoaded: after the rest of a page that can run to hundreds of KB and
+// the body's synchronous scripts (app.js among them). A tap in between ran no
+// handler at all, and the menu stayed shut. That is a dead tap on a slow phone,
+// and it was the agent-sidebar spec's occasional failure: it taps the menu as
+// soon as the URL of the agent it opened has changed, and under load that is
+// before the new page's DOMContentLoaded.
+const navEarlyTapAttr = "data-nav-early-tap"
+
+// navEarlyTapJS is #sidebar-open's inline handler, which runs from the moment
+// the button is parsed: before initPage has bound it (no data-cg-bound), it
+// records the tap; after, it does nothing and initPage's listener opens.
+const navEarlyTapJS = "this.hasAttribute('data-cg-bound')||this.setAttribute('" + navEarlyTapAttr + "','')"
+
 func navOpenButton(overlay bool, s *Switcher, poll bool) g.Node {
 	display := " lg:hidden"
 	if overlay {
@@ -789,6 +807,9 @@ func navOpenButton(overlay bool, s *Switcher, poll bool) g.Node {
 		g.Attr("aria-expanded", "false"),
 		// The waiting badge's words are the button's description (nav_agents.go).
 		g.Attr("aria-describedby", NavWaitingBadgeID),
+		// A tap before appScript's initPage has bound the button is kept, not
+		// dropped: see navEarlyTapAttr.
+		g.Attr("onclick", navEarlyTapJS),
 		// ≥44x44 tap target (measured at 36x36 by an automated accessibility
 		// audit). Only
 		// the hit area grows — the icon stays h-5 w-5 — so the compact top bar's
@@ -1698,7 +1719,18 @@ var appScriptSrc = staticJS("app", `
     var openBtn = document.getElementById('sidebar-open');
     var closeBtn = document.getElementById('sidebar-close');
     var backdrop = document.getElementById('sidebar-backdrop');
-    if (openBtn && !openBtn.hasAttribute('data-cg-bound')) { openBtn.setAttribute('data-cg-bound','1'); openBtn.addEventListener('click', function () { setOpen(true); }); }
+    if (openBtn && !openBtn.hasAttribute('data-cg-bound')) {
+      openBtn.setAttribute('data-cg-bound','1');
+      openBtn.addEventListener('click', function () { setOpen(true); });
+      // A tap made before this bind (navEarlyTapAttr) opens now. After a turn of
+      // the event loop, so every DOMContentLoaded listener (htmx's processing of
+      // the list's triggers among them) has run first: NavOpenEvent is heard,
+      // and an overlay page's list, which loads on nothing else, loads.
+      if (openBtn.hasAttribute('`+navEarlyTapAttr+`')) {
+        openBtn.removeAttribute('`+navEarlyTapAttr+`');
+        setTimeout(function () { setOpen(true); }, 0);
+      }
+    }
     if (closeBtn && !closeBtn.hasAttribute('data-cg-bound')) { closeBtn.setAttribute('data-cg-bound','1'); closeBtn.addEventListener('click', function () { setOpen(false); }); }
     if (backdrop && !backdrop.hasAttribute('data-cg-bound')) { backdrop.setAttribute('data-cg-bound','1'); backdrop.addEventListener('click', function () { setOpen(false); }); }
 
