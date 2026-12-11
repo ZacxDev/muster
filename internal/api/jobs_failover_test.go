@@ -150,6 +150,9 @@ type accountGateway struct {
 	// order (a nil entry answers reply); past its end every turn answers.
 	script []*agents.RuntimeError
 	reply  string
+	// before, when set, runs at the start of each turn with the account it is
+	// on, outside the lock (a test blocks a turn in it).
+	before func(account string)
 	mu     sync.Mutex
 	onAcct []string
 }
@@ -158,6 +161,9 @@ func (g *accountGateway) Chat(ctx context.Context, a agents.Agent, key, msg stri
 	g.mu.Lock()
 	g.onAcct = append(g.onAcct, a.CCAccount)
 	g.mu.Unlock()
+	if g.before != nil {
+		g.before(a.CCAccount)
+	}
 	route, _ := agents.TurnRouteFrom(ctx)
 	_ = route
 	g.mu.Lock()

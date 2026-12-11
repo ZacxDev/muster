@@ -166,9 +166,10 @@ func (m *memJobs) Start(_ context.Context, id int64, acct string, sess int64) (t
 }
 
 // Finish is the PG store's fenced Finish: only a job last started by the Start
-// that returned startedAt.
+// that returned startedAt. A zero hold matches nothing, as `started_at = $6`
+// never matches a NULL started_at in Postgres.
 func (m *memJobs) Finish(_ context.Context, id int64, startedAt time.Time, o jobs.Outcome) (bool, error) {
-	return m.finish(id, func(j jobs.Job) bool { return j.StartedAt.Equal(startedAt) }, o)
+	return m.finish(id, func(j jobs.Job) bool { return !startedAt.IsZero() && j.StartedAt.Equal(startedAt) }, o)
 }
 
 // finish ends job id with o when it is not terminal and holds says so.

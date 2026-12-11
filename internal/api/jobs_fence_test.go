@@ -118,3 +118,61 @@ func TestAShutdownLeavesAJobAnotherServerStartedAgain(t *testing.T) {
 		t.Fatalf("the other server's run after this shutdown = %+v; want it untouched", got)
 	}
 }
+
+// TestAShutdownAfterTheRunnersOwnFailoverReStartFailsTheJob: this process ran
+// a job's turn, an account failover re-queued it, and this same runner started
+// it again on the worker's new account. A graceful shutdown during that second
+// turn must fail the job: the hold it fences on is the re-Start's, not the
+// first Start's, or this process's own run is refused as if another server
+// held it.
+func TestAShutdownAfterTheRunnersOwnFailoverReStartFailsTheJob(t *testing.T) {
+	r := newFailoverRig(t, map[string]string{"north": "south"}, map[string]bool{"north": true}, "rate_limited")
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.gw.before = func(account string) {
+		if account == "south" {
+			close(entered)
+			<-release
+		}
+	}
+	id := r.submit(t, map[string]any{"agent": "keen-wren", "prompt": "review"})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("instrument check FAILED: the turn on the new account never started (row %+v)", r.store.row(id))
+	}
+	defer close(release)
+	if got := r.store.row(id); got.Status != jobs.StatusRunning || got.CCAccount != "south" || len(got.Failovers) != 1 {
+		t.Fatalf("instrument check FAILED: before the shutdown the job = %s on %q with %d failover(s); want running on south after 1",
+			got.Status, got.CCAccount, len(got.Failovers))
+	}
+
+	if n := r.s.FailOwnJobs(time.Second); n != 1 {
+		t.Fatalf("FailOwnJobs failed %d job(s), want 1 (this runner's own re-started job)", n)
+	}
+	if got := r.store.row(id); got.Status != jobs.StatusFailed || got.Reason != jobs.ReasonInterrupted ||
+		got.Error != jobs.ShutdownRunningError {
+		t.Fatalf("the job after shutdown = %s/%s %q; want failed/interrupted with the running message",
+			got.Status, got.Reason, got.Error)
+	}
+}
+
+// TestAShutdownFailsAJobWhoseStartIsInFlight: this process marked a job
+// started but its Start has not returned (no hold yet), and the row still
+// reads queued. The shutdown fails it through FinishQueued, the only write
+// that can end a row with no started_at: a fenced Finish with no hold matches
+// nothing, as in Postgres.
+func TestAShutdownFailsAJobWhoseStartIsInFlight(t *testing.T) {
+	f := newJobFixture(t, testServiceToken)
+	j := f.store.putQueued(jobs.Job{AgentID: 7, Agent: "keen-wren", Prompt: "in flight", TimeoutSeconds: 60})
+	f.s.ownJobs.add(j.ID, serviceCtx())
+	f.s.ownJobs.markStarted(j.ID)
+
+	if n := f.s.FailOwnJobs(time.Second); n != 1 {
+		t.Fatalf("FailOwnJobs failed %d job(s), want 1 (the job whose Start is in flight)", n)
+	}
+	if got := f.store.row(j.ID); got.Status != jobs.StatusFailed || got.Reason != jobs.ReasonInterrupted ||
+		got.Error != jobs.ShutdownRunningError {
+		t.Fatalf("the job after shutdown = %s/%s %q; want failed/interrupted with the running message",
+			got.Status, got.Reason, got.Error)
+	}
+}
