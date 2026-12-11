@@ -204,7 +204,14 @@ func TestAProposingCardShowsTheSessionAndTheTextOpenWhereItIsApproved(t *testing
 			t.Errorf("the asks card lacks muster's button %s", want)
 		}
 	}
-	mustShowTheProposalOpen(t, "the ask page", f.askPageHTML(t, card), longProposalText)
+	page := f.askPageHTML(t, card)
+	mustShowTheProposalOpen(t, "the ask page", page, longProposalText)
+	// The ask page approves it too: muster's button, posting to the answer route.
+	for _, want := range []string{`value="Send this text"`, `action="` + askAnswerPath(strconv.FormatInt(card.ID, 10)) + `"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the ask page lacks %s: it draws the proposal but offers no way to approve it", want)
+		}
+	}
 }
 
 // Y2: a question written to look like the proposal draws no proposal of its

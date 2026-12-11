@@ -903,7 +903,7 @@ refuses the question otherwise.
 The card opens with **muster's own block**, above the chief's question, drawn
 open on the Asks queue and on the ask page. It names the session three ways:
 its name (which the chief can change with `session_rename`), the place its
-host reports (`tmux <session>:<window> @ <host>`, which the chief cannot), and
+host reports (`tmux <session>:<index> @ <host>`, the tmux window index, which the chief cannot set), and
 its id. Then comes the text, word for word. That block is built by muster from
 the stored proposal, outside the question's formatting, so nothing the chief
 writes can draw one. The card's two buttons are muster's too: **Send this
