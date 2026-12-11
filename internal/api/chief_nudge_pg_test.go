@@ -928,23 +928,6 @@ func (f *nudgeFixture) stallAgent(t *testing.T, a agents.Agent, owner int64) (ag
 	return sess, quote
 }
 
-// sessionMessages is chat session id's message texts of role, oldest first.
-func (f *nudgeFixture) sessionMessages(t *testing.T, id int64, role string) []string {
-	t.Helper()
-	rows, err := f.pool.Query(authz.System(context.Background()), `SELECT content FROM chat_messages WHERE session_id = $1 AND role = $2 ORDER BY id`, id, role)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var c string
-		_ = rows.Scan(&c)
-		out = append(out, c)
-	}
-	return out
-}
-
 // TestChiefNudgeAnOldHostsUntimedMessagesAuthoriseNothing: a muster-mirror
 // that sends no prompt times (PromptAt 0) leaves no owner message a nudge can
 // quote, so the chief's "nudge" becomes an ask, and the decision says why.

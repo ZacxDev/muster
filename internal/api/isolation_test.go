@@ -3333,12 +3333,6 @@ func (r *isoRouter) reset() {
 	r.mu.Unlock()
 }
 
-func (r *isoRouter) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.got)
-}
-
 func (r *isoRouter) snapshot() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

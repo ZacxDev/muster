@@ -90,14 +90,6 @@ func TestAFailedDecidingRowSaysWhatItTried(t *testing.T) {
 	}
 }
 
-func mapValues(m map[string]string) []string {
-	var out []string
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
-}
-
 // TestAMusterToolRowsTargetIsWordsNeverAnID: a muster tool's target comes
 // only from a field holding words — never a subject, a route or a task id,
 // and never the host's generic reading; any other tool keeps its own rule.

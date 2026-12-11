@@ -191,16 +191,6 @@ func TestTheChiefHeaderHasTheChatIndexButtonOnly(t *testing.T) {
 	}
 }
 
-// chiefPage renders a chief's whole page with sessions, on chat bar, of kind
-// (a claude-code chief's folded header, or a gateway chief's two rows).
-func chiefPage(t *testing.T, kind string, bar ChiefChatBar, sessions []SessionView) string {
-	t.Helper()
-	v := chiefChatView(ChatSurfacePage, bar, sessions)
-	v.Kind = kind
-	v.FocusHistory = "/ui/focus/history?agent=42"
-	return renderString(t, AgentDetailPage(v, Features{}))
-}
-
 // chiefSheetSessions are a chief's chats: the primary, two side chats (one
 // unread, one the deployment may make primary), and one archived.
 func chiefSheetSessions(active int64) []SessionView {

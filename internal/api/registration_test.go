@@ -433,14 +433,6 @@ func (stubRouter) SessionMeta(context.Context, string) (SessionMeta, bool, error
 	return SessionMeta{}, false, nil
 }
 
-type stubGate struct{}
-
-func (stubGate) MintGate(context.Context, GateSpec) (string, error) { return "id", nil }
-func (stubGate) ReadGate(context.Context, string) (GateDecision, error) {
-	return GateDecision{State: GateStatePending}, nil
-}
-func (stubGate) ClearGate(context.Context, string) error { return nil }
-
 type stubProvisioner struct{}
 
 func (stubProvisioner) Dispatch(context.Context, int64, bool) error { return nil }
@@ -492,12 +484,11 @@ type (
 )
 
 // Compile-time proof each stub satisfies what Extensions asks for, and that the
-// two ports are satisfiable at all.
+// router port is satisfiable at all.
 var (
 	_ notes.Store  = stubNotesStore{}
 	_ agents.Store = stubAgentsStore{}
 	_ RouterPort   = stubRouter{}
-	_ GatePort     = stubGate{}
 )
 
 // reflectValueOfExtensions reports, per field name, whether that field is at

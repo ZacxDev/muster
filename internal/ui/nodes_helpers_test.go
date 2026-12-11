@@ -101,27 +101,6 @@ func openTag(t *testing.T, html, attr string) string {
 	return html[start : i+end+1]
 }
 
-// parseArticle is markup's one <article>.
-func parseArticle(t *testing.T, markup string) *html.Node {
-	t.Helper()
-	doc, err := html.Parse(strings.NewReader(markup))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var art *html.Node
-	walkNodes(doc, func(n *html.Node) bool {
-		if n.Type == html.ElementNode && n.Data == "article" {
-			art = n
-			return false
-		}
-		return true
-	})
-	if art == nil {
-		t.Fatal("instrument check FAILED: no <article>")
-	}
-	return art
-}
-
 func pinAttr(n *html.Node, k string) (string, bool) {
 	for _, a := range n.Attr {
 		if a.Key == k {
@@ -162,17 +141,11 @@ func pinParse(t *testing.T, s string) *html.Node {
 	return doc
 }
 
-// realisticAgent / realisticMirror are a card of each kind as the list really
-// draws them: an agent with a repo, a kind and both footer times; a window
-// with a kind, a label and a reported activity. Their times are distinct.
+// realisticAgent is an agent card as the list really draws it: with a repo
+// and both footer times, the two distinct.
 func realisticAgent() AgentCardView {
 	return AgentCardView{ID: 7, Name: "worker-7", DisplayName: "Worker seven", Repo: "acme/widgets", Status: "running",
 		CreatedAt: fixedNow.Add(-3 * time.Hour), LastActiveAt: fixedNow.Add(-4 * time.Minute)}
-}
-
-func realisticMirror() MirrorCardView {
-	return MirrorCardView{Host: "tower", Session: "work", Window: "@3", Label: "mango:1", Kind: "opencode",
-		Online: true, Interactive: true, ActiveAt: fixedNow.Add(-9 * time.Minute)}
 }
 
 // walkNodes visits n's subtree in document order; f returning false stops

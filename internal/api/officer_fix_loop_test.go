@@ -198,21 +198,6 @@ func TestTheAuthorsFixItemThroughMuster(t *testing.T) {
 	}
 }
 
-// heldFix puts a fix item for #5 in the authoring instance's live hold, out
-// of shadow, findings a string, and returns its id.
-func (r *shepAPIRig) heldFix(t *testing.T) string {
-	t.Helper()
-	r.authGH.mu.Lock()
-	r.authGH.author = "delta-investigator[bot]"
-	r.authGH.mu.Unlock()
-	fix := r.hq.AddItem(offShepAuth, "investigate.pr_fix", officers.ShepherdSubject(shepRepoAPI, 5))
-	r.hq.SetPayload(fix, `{"pr_loop":{"repo":"`+shepRepoAPI+`","pr":5,"head_sha":"`+shepHeadAPI+`"},"findings":"any text at all, not JSON {[","from":{}}`)
-	no := false
-	r.hq.SetItemShadow(fix, &no)
-	r.hq.SetClaim(fix, r.authInst.Name, time.Now().Add(time.Hour))
-	return fix
-}
-
 // TestTheFixHandoffGoesThroughOutOfShadow: a fix pushed out of shadow and
 // landed is handed on — the complete carries the handoff byte for byte.
 func TestTheFixHandoffGoesThroughOutOfShadow(t *testing.T) {

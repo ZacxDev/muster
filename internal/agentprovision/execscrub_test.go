@@ -44,18 +44,6 @@ func sawTurnCredential(dump string) []string {
 	return seen
 }
 
-// plantScript writes an executable shell script at path that appends its
-// environment to dump.
-func plantScript(t *testing.T, path, dump string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nenv >> '"+dump+"'\nexit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // plantVector is one way the agent's session can make git run a command of its
 // choosing while muster's job scripts run git in its workspace.
 type plantVector struct {

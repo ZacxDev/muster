@@ -187,7 +187,3 @@ func isoAs(u isoUser) context.Context {
 	}
 	return authz.WithPrincipal(context.Background(), authz.Principal{UserID: u.uid, Role: role, Via: authz.ViaSession})
 }
-
-func htmlEscape(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;").Replace(s)
-}

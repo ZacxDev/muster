@@ -60,12 +60,6 @@ type spawnHostMirror struct {
 	spawn bool
 }
 
-func (m *spawnHostMirror) setSpawn(on bool) {
-	m.mu.Lock()
-	m.spawn = on
-	m.mu.Unlock()
-}
-
 func (m *spawnHostMirror) Hosts(ctx context.Context) []mirror.HostView {
 	hs := m.fakeMirror.Hosts(ctx)
 	m.mu.Lock()

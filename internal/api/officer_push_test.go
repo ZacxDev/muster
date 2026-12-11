@@ -51,18 +51,6 @@ func (r *officerRig) sent(p *payloadPusher) []push.Payload {
 	return p.to(officerPushEP)
 }
 
-// officerPushControl is the positive control: officer offA's outreach batch
-// for day 2000-01-02 (a decision) IS observed on the device, at its card.
-func officerPushControl(t *testing.T, r *officerRig, p *payloadPusher) {
-	t.Helper()
-	before := len(r.sent(p))
-	r.s.notifyBatchAwaiting(1, officerBatchDraft(offA))
-	got := r.sent(p)
-	if len(got) != before+1 || got[len(got)-1].Data["url"] != "/attention?tab=drafts#outreach-1-release-alpha-web-2000-01-02" {
-		t.Fatalf("positive control: a decision push was not observed (%d → %+v): this test's zero would be vacuous", before, got)
-	}
-}
-
 func officerStr(s string) *string { return &s }
 
 // officerBatchDraft is a follow officer o filed on 2000-01-02.
@@ -177,7 +165,7 @@ func TestAnOfficersDraftPushesItsCardAndNamesTheOfficer(t *testing.T) {
 }
 
 // TestAnOfficersOutreachBatchPushesItsCard: the batch push opens the batch's
-// card (the control helper asserts it for offA; offB's day differs).
+// card, the officer's and the day's.
 func TestAnOfficersOutreachBatchPushesItsCard(t *testing.T) {
 	r, p := officerPushRig(t)
 	d := officerBatchDraft(offB)
