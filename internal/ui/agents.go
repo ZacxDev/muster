@@ -578,16 +578,6 @@ func modelName(slug string) string {
 	return slug
 }
 
-// agentModelLabel is the short display label for an agent's configured model:
-// the slug with its leading "openrouter/" prefix trimmed, or "default" when unset
-// (cluster default wins).
-func agentModelLabel(slug string) string {
-	if strings.TrimSpace(slug) == "" {
-		return "default"
-	}
-	return shortModelLabel(slug)
-}
-
 // modelField is the LLM model selector: ONE consolidated searchable combobox
 // (the 0.8.0 component). It shows the curated quick-picks as initial options,
 // filters them as you type, AND searches any OpenRouter slug live (proxied via

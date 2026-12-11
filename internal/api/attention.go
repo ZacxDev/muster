@@ -2909,7 +2909,7 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 }
 
 // settledReturn is where an answer or a dismissal posted as a plain form
-// lands: the page it named (attentionReturn), or — the Asks page itself —
+// lands: the page it named (attentionReturnPage), or — the Asks page itself —
 // the page with the ask drawn settled in its old spot (settledLink).
 func settledReturn(r *http.Request, a attention.Ask) string {
 	if v, ok := attentionReturnPage(r); ok {

@@ -158,23 +158,6 @@ type ChiefPanelView struct {
 	Prefill string
 }
 
-// ChiefPanelToggle is the launcher, rendered by the tmux panel body.
-//
-// ⚠ IT IS RENDERED INSIDE A SWAP TARGET AND THAT IS FINE. It is a plain
-// <button> carrying a data attribute; the handler is delegated on `document`, so
-// a button destroyed and rebuilt on every panel refresh keeps working without a
-// rebind. That is the whole reason constraint 3 is worth obeying.
-func ChiefPanelToggle() g.Node {
-	return Button(
-		Type("button"),
-		g.Attr(chiefPanelToggleAttr, ""),
-		g.Attr("aria-controls", chiefPanelID),
-		g.Attr("aria-expanded", "false"),
-		Class("press min-h-[44px] inline-flex items-center gap-1 rounded-md border border-edge bg-s1 px-2 py-1 text-[11px] font-medium text-fg2 transition hover:bg-s2 hover:text-fg"),
-		g.Text("Ask chief"),
-	)
-}
-
 // ChiefPanelSubtitle is the line under "Chief" in its panel's header: what
 // the chief does, in words (the jargon audit's F045; it said "the fleet's
 // orchestrator").

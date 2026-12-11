@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -373,14 +372,4 @@ func CSS(t Tokens) string {
 func ETag(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])[:16]
-}
-
-// Names lists the preset names, sorted (for an error message).
-func Names() []string {
-	var out []string
-	for _, p := range Presets {
-		out = append(out, p.Name)
-	}
-	sort.Strings(out)
-	return out
 }

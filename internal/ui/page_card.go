@@ -126,9 +126,6 @@ func pageToolBase(name string) string {
 	return ""
 }
 
-// IsPageTool reports whether name is a tool a page card is drawn for.
-func IsPageTool(name string) bool { return pageToolBase(name) != "" }
-
 // PageCardKind is the card kind of a page tool's result: tool is the tool's
 // base name, status the share request's ("live" or "pending").
 func PageCardKind(tool, status string) string {

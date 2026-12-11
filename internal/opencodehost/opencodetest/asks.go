@@ -15,8 +15,8 @@ import (
 // in a scratch home with no credentials) sent on GET /api/event while a
 // session was given a question-tool form and a ruleset that asks, and each was
 // answered, rejected or cancelled through the API — its location directory
-// replaced with /srv/fixture, nothing else changed. Frames (FixtureFrames)
-// hands those frames to a test, which may substitute the ids; EmitFrame sends
+// replaced with /srv/fixture, nothing else changed. FixtureFrame hands one
+// of those frames to a test, which may substitute the ids; EmitFrame sends
 // one verbatim and keeps the pending lists in step with it, so the list and
 // reply routes agree with the stream as the real server's do:
 //
@@ -95,9 +95,6 @@ type Frame struct {
 	Type string
 	JSON string
 }
-
-// FixtureFrames is every frame of the fixture, in the order it was sent.
-func FixtureFrames() []Frame { return framesOf(fixtureSSE) }
 
 func framesOf(sse string) []Frame {
 	var out []Frame

@@ -126,13 +126,6 @@ func (f *Fake) SetClock(clock func() time.Time) {
 	f.clock = clock
 }
 
-// Advance moves the clock.
-func (f *Fake) Advance(d time.Duration) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.now = f.now.Add(d)
-}
-
 // AddUser adds (or replaces) an account.
 func (f *Fake) AddUser(u User) {
 	f.mu.Lock()
@@ -178,13 +171,6 @@ func (f *Fake) FailNext(path string, n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failNext[path] = n
-}
-
-// Calls is how many requests path has had.
-func (f *Fake) Calls(path string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.calls[path]
 }
 
 // LiveRefreshTokens is how many refresh tokens of sub the provider would

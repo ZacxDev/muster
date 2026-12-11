@@ -158,14 +158,6 @@ func (s *Server) SetVersion(v string) {
 	s.version = v
 }
 
-// SetCommands replaces the slash commands GET /api/command lists (for a
-// request naming a directory).
-func (s *Server) SetCommands(cmds []map[string]string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.commands = cmds
-}
-
 // sessionKnown reports whether sid is a session; s.mu is held.
 func (s *Server) sessionKnownLocked(sid string) (json.RawMessage, bool) {
 	for _, raw := range s.sessions {

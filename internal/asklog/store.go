@@ -184,8 +184,9 @@ func (p *PG) Open(ctx context.Context, a Ask) (int64, bool, error) {
 //
 // 🔴 ONE END PER ASK, EXCEPT A SOFT ONE: a row that ended is not moved again
 // — unless it ended softly (moved on, expired, superseded, gone) and this is
-// an answer, which replaces it (see soft). answered_at is set only for an
-// answer; the answer's text is written only while the row's text is held.
+// an answer, which replaces it (the soft list is resolveArgs's $8, unknown
+// included). answered_at is set only for an answer; the answer's text is
+// written only while the row's text is held.
 const resolveSet = `SET outcome = $2,
 		answer = CASE WHEN text_purged_at IS NULL THEN $3 ELSE '' END,
 		answered_by = $4, answer_provenance = $5,

@@ -21,40 +21,22 @@ cmd/ccd/connect.go musterPOST                                     default-argume
 cmd/ccd/tmux.go tmuxTerminal.envArgs                              default-argument wrapper of envArgsWith: delete, and retarget comments that name it
 internal/agentstatus/agentstatus.go Promoter.Done                 owner decision: nobody waits on the lifecycle channel (shutdown-ordering gap, or surplus?)
 internal/api/asks_drafts.go draftsPanel                           default-argument wrapper of draftsPanelWith: delete, and retarget comments that name it
-internal/api/attention_asker.go askerOf.only                      no caller: delete
-internal/api/attention_asker.go attentionReturn                   no caller: delete
 internal/api/attention_push_target.go Server.nudgeSessionPath     default-argument wrapper of nudgeSessionPathIn: delete, and retarget comments that name it
 internal/api/chief_agent.go Server.recapSessionKey                owner decision: the only production caller of recapSessionName; does the recap conversation still exist?
 internal/api/chief_chats.go Server.openSideChat                   default-argument wrapper of openSideChatOn: delete, and retarget comments that name it
 internal/api/dispatch_approval.go approvalQuestion                default-argument wrapper of approvalQuestionFor: delete, and retarget comments that name it
-internal/api/openrouter.go fetchOpenRouterModels                  no caller: delete
 internal/api/session_turns.go sessionTurnCount.begin              default-argument wrapper of beginEdge: delete, and retarget comments that name it
-internal/asklog/asklog.go soft                                    no caller: delete
-internal/cmd/host/hookconfig.go homePath                          no caller: delete
-internal/cmd/host/hookconfig.go hookConfigPathRaw                 no caller: delete
 internal/cmd/server/provisioner.go buildGateway                   default-argument wrapper of buildGatewayWith: delete, and retarget comments that name it
 internal/mirrorhost/repo.go originGitHubRepo                      default-argument wrapper of originGitHubRepoIn: delete, and retarget comments that name it
-internal/officers/declared_db.go TypeOf                           no caller: delete
-internal/oidc/oidctest/fake.go Fake.Advance                       test-support API with no caller: delete
-internal/oidc/oidctest/fake.go Fake.Calls                         test-support API with no caller: delete
-internal/opencodehost/opencodetest/asks.go FixtureFrames          test-support API with no caller: delete
-internal/opencodehost/opencodetest/send.go Server.SetCommands     test-support API with no caller: delete
-internal/pages/asset.go AssetTypes                                no caller: delete
-internal/plugins/dispatch_hold.go HoldTTL                         no caller: delete
 internal/podagent/wire.go WriteResponse                           default-argument wrapper of WriteResponseUsage: delete, and retarget comments that name it
 internal/previewgw/auth.go Gateway.spendEntryCode                 owner decision: applies a share==0 restriction its live sibling does not; confirm the live path did not lose it
 internal/previewgw/gateway.go Gateway.Registry                    owner decision: are the preview gateway metrics served anywhere?
 internal/telemetry/http.go Annotate                               owner decision: public tracing helper with no caller; keep as API or delete
-internal/theme/theme.go Names                                     no caller: delete
 internal/ui/agent_actions.go AgentRotateWhy                       owner decision: the rotate dialog likely shows the generic step-up sentence; wire this in or delete it
-internal/ui/agents.go agentModelLabel                             no caller: delete
 internal/ui/agents.go lazyCombobox                                default-argument wrapper of lazyComboboxPreselect: delete, and retarget comments that name it
-internal/ui/chief_panel.go ChiefPanelToggle                       no caller: delete
 internal/ui/live.go liveMargin                                    owner decision: check the live JS for its own copy of the staleness rule first
 internal/ui/live.go LiveStale                                     owner decision: check the live JS for its own copy of the staleness rule first
 internal/ui/live.go LiveWakeStale                                 owner decision: check the live JS for its own copy of the staleness rule first
 internal/ui/markdown.go mdInline                                  default-argument wrapper of mdInlineOpts: delete, and retarget comments that name it
 internal/ui/mirror.go mirrorSessionTitle                          default-argument wrapper of mirrorEntryTitle (also drop its two rows in internal/textplain/sinks_test.go): delete, and retarget comments that name it
-internal/ui/page_card.go IsPageTool                               no caller: delete
-internal/usageping/usageping.go Bands                             no caller: delete
 internal/users/identities.go IdentityObject                       owner decision: identity link/unlink may be missing from the audit log
