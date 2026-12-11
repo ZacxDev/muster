@@ -146,8 +146,9 @@ func retrySentence(m Message, r Retry, tools ChiefTools) string {
 // than answer it. Muster's own words, outside the fence. A no_reply message
 // gets NoReplySentence and OneWayRoutingSentence instead: there is no answer
 // to route back to the sender.
-const RoutingSentence = "If one of your user's sessions is better placed to answer it, find that session with " +
-	"focus_search and hand the message to it with route_to_session(message_id, subject): the session's answer " +
+const RoutingSentence = "If one of your user's sessions is better placed to answer it, hand the message over with " +
+	"route_to_session(message_id) and no subject: muster picks the session by a pull request or branch the message " +
+	"names, never by words, and otherwise itself raises it with your user. The session's answer " +
 	"comes back as the reply, and only the stored message is passed on, fenced as untrusted. When the message " +
 	"also asks your user to decide something, add heads_up: true: the session gets it as a one-way heads-up, and " +
 	"its answer comes back to you, never to the sender."
@@ -157,7 +158,8 @@ const RoutingSentence = "If one of your user's sessions is better placed to answ
 // still go to the session already on it, as a ONE-WAY heads-up
 // (internal/plugins/routes.go, Route.OneWay).
 const OneWayRoutingSentence = "If one of your user's sessions is already on what it is about, you may still hand it to that " +
-	"session as a one-way heads-up with route_to_session(message_id, subject): the session's answer comes back to you, " +
+	"session as a one-way heads-up with route_to_session(message_id) and no subject (muster picks the session by a pull " +
+	"request or branch it names, never by words): the session's answer comes back to you, " +
 	"never to the sender, and only the stored message is passed on, fenced as untrusted."
 
 // NoReplySentence is what the chief's turn says about a no_reply message.

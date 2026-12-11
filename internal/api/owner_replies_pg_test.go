@@ -59,7 +59,8 @@ func (f *ownerAnsweredFixture) mintPlugin(t *testing.T, owner int64, name string
 // take.
 func (f *ownerAnsweredFixture) message(t *testing.T, tok, external string, extra map[string]any) plugins.Message {
 	t.Helper()
-	in := map[string]any{"external_id": external, "sender": "Someone (Example DM 1)", "subject": "Example DM: 1 message",
+	f.routeFixtureAuthored(t)
+	in := map[string]any{"external_id": external, "sender": "Someone (Example DM 1)", "subject": "Example DM: 1 message about " + routeFixtureRef,
 		"body": "can you look at this?", "thread": "dm-" + external}
 	for k, v := range extra {
 		if v == nil {
@@ -206,7 +207,7 @@ func TestAStampOnARouteThatIsNotWaitingChangesNothing(t *testing.T) {
 
 	timedOut := f.message(t, f.tok, "stamp-not-1", nil)
 	tid := f.route(t, timedOut)
-	ageRoute(t, tid, 31*time.Minute)
+	ageRoute(t, tid, 25*time.Hour) // past the give-up of a paste still queued (plugins.RouteQueueGiveUp)
 	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +266,7 @@ func TestAStampSettlesTheMessagesLatestRoute(t *testing.T) {
 	f := newOwnerAnsweredFixture(t)
 	m := f.message(t, f.tok, "stamp-latest-1", nil)
 	first := f.route(t, m)
-	ageRoute(t, first, 31*time.Minute)
+	ageRoute(t, first, 25*time.Hour) // past the give-up of a paste still queued (plugins.RouteQueueGiveUp)
 	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}

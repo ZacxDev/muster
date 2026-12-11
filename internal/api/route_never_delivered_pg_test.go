@@ -50,7 +50,7 @@ func timeOutRouteFixture(t *testing.T, f *routeFixture, external string) (string
 // pastDeadline moves route id's deadline a minute into the past.
 func pastDeadline(t *testing.T, id string) {
 	t.Helper()
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 }
 
 // handBackNote is the one note the chief's session holds.

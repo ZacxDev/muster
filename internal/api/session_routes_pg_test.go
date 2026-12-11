@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/prroute"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 )
 
@@ -30,6 +31,15 @@ import (
 // /api/routes/{id}/reply (the allowlist split, idempotency), and the deadline.
 
 const routeSID = "5e55a1d0-0000-4000-8000-00000000a11c"
+
+// The pull request the route fixture records routeSID authoring, and its
+// messages name: the exact identifier the chief's route_to_session resolves
+// a message's session by (route_exact_target.go).
+const (
+	routeFixtureRepo = "acme-labs/route-fixture"
+	routeFixturePR   = 1
+	routeFixtureRef  = "acme-labs/route-fixture#1"
+)
 
 // routeMirror is one owner-agnostic mirrored host whose window @4 runs Claude
 // Code with session routeSID. Its knobs flip what the routing gates read.
@@ -141,6 +151,8 @@ func newRouteFixtureWith(t *testing.T, extra ...func(ext *Extensions)) *routeFix
 		// The chief's telemetry (chief_usage.go): who handled each message
 		// (handledBy reads it back).
 		ext.ChiefUsage = chiefusage.NewPG(pool)
+		// Pull-request authorship: routeSID authored routeFixtureRef (below).
+		ext.PRSessions = g.plugins
 		for _, e := range extra {
 			e(ext)
 		}
@@ -158,11 +170,67 @@ func newRouteFixtureWith(t *testing.T, extra ...func(ext *Extensions)) *routeFix
 	f.token = tok
 	t.Cleanup(func() {
 		sys := authz.System(context.Background())
-		for _, q := range []string{`DELETE FROM send_queue WHERE owner_id = $1`, `DELETE FROM api_tokens WHERE user_id = $1`} {
+		for _, q := range []string{`DELETE FROM send_queue WHERE owner_id = $1`, `DELETE FROM api_tokens WHERE user_id = $1`,
+			`DELETE FROM session_prs WHERE owner_id = $1`} {
 			_, _ = g.pool.Exec(sys, q, g.owner)
 		}
 	})
 	return f
+}
+
+// routeFixtureAuthored records routeSID authoring routeFixtureRef (once per
+// owner: the store upserts), so a message naming it routes to routeSID. The
+// fixture's message helpers call it; a test that counts session_prs rows and
+// makes no such message sees none of it.
+func (f *routeFixture) routeFixtureAuthored(t *testing.T) {
+	t.Helper()
+	if _, err := f.plugins.RecordPRSession(f.asOwner, routeSID, "tower", prroute.Signal{Kind: prroute.KindPRCreate,
+		Repo: routeFixtureRepo, PR: routeFixturePR}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// deliveredMessage is gatedFixture's, its subject naming routeFixtureRef: the
+// exact identifier that routes it to routeSID (route_exact_target.go).
+func (f *routeFixture) deliveredMessage(t *testing.T, owner, agentID int64, external string) plugins.Message {
+	t.Helper()
+	m := f.deliveringMessage(t, owner, agentID, external)
+	if agentID != 0 {
+		if ok, err := f.plugins.RecordDelivery(f.as(owner), m.ID, agentID, plugins.StatusDelivered); err != nil || !ok {
+			t.Fatalf("record delivery: %v %v", ok, err)
+		}
+	}
+	return m
+}
+
+// deliveringMessage is gatedFixture's, its subject naming routeFixtureRef.
+func (f *routeFixture) deliveringMessage(t *testing.T, owner, agentID int64, external string) plugins.Message {
+	t.Helper()
+	if owner == f.owner {
+		f.routeFixtureAuthored(t)
+	}
+	ctx := f.as(owner)
+	ps, err := f.plugins.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p plugins.Plugin
+	if len(ps) > 0 {
+		p = ps[0]
+	} else if _, p, err = f.plugins.Create(ctx, "example-inbox", "Example inbox", "example-inbox-data"); err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := f.plugins.Submit(ctx, p.ID, plugins.MessageIn{ExternalID: external, Sender: "someone@example.test",
+		Subject: "about " + routeFixtureRef, Body: "please do a thing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agentID != 0 {
+		if ok, err := f.plugins.BeginDelivery(ctx, m.ID, agentID); err != nil || !ok {
+			t.Fatalf("begin delivery: %v %v", ok, err)
+		}
+	}
+	return m
 }
 
 // routeArgs is route_to_session's arguments for message m and subject sub.
@@ -209,6 +277,7 @@ func (f *routeFixture) queued(t *testing.T) []sendqueue.Item {
 // as delivered to the chief.
 func (f *routeFixture) pluginMessage(t *testing.T, name, external, sender string, verified bool) (plugins.Plugin, plugins.Message) {
 	t.Helper()
+	f.routeFixtureAuthored(t)
 	ctx := f.as(f.owner)
 	ps, err := f.plugins.List(ctx)
 	if err != nil {
@@ -225,7 +294,7 @@ func (f *routeFixture) pluginMessage(t *testing.T, name, external, sender string
 			t.Fatal(err)
 		}
 	}
-	m, _, err := f.plugins.Submit(ctx, p.ID, plugins.MessageIn{ExternalID: external, Sender: sender, Subject: "hello",
+	m, _, err := f.plugins.Submit(ctx, p.ID, plugins.MessageIn{ExternalID: external, Sender: sender, Subject: "hello about " + routeFixtureRef,
 		Body: "please do a thing", SenderVerified: verified})
 	if err != nil {
 		t.Fatal(err)
@@ -331,8 +400,10 @@ func TestRouteToSessionRefusesWithAReason(t *testing.T) {
 		name, args, refused string
 		flip                func()
 	}{
-		{"a window no host shows", routeArgs(m, "mirror:nosuchsession"), RefusedWindowGone, nil},
-		{"a dispatched agent", routeArgs(m, "agent:"+strconv.FormatInt(f.worker.ID, 10)), RefusedUnsupported, nil},
+		// A subject that is not the message's exact target (routeSID, by
+		// routeFixtureRef) is refused before any window is looked at.
+		{"a window no host shows", routeArgs(m, "mirror:nosuchsession"), RefusedNotExactTarget, nil},
+		{"a dispatched agent", routeArgs(m, "agent:"+strconv.FormatInt(f.worker.ID, 10)), RefusedNotExactTarget, nil},
 		{"a message not delivered to this chief", routeArgs(notMine, "mirror:"+routeSID), RefusedMessageNotFound, nil},
 		{"a bad subject", routeArgs(m, "pod:1"), RefusedBadArguments, nil},
 		// A window muster started for the chief (its listing carries a
@@ -474,7 +545,7 @@ func TestATimedOutRouteCancelsItsInjectionAndGoesBackToTheChief(t *testing.T) {
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 0 {
 		t.Fatalf("before the deadline: %d timed out (%v)", n, err)
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", n, err)
 	}

@@ -2903,7 +2903,7 @@ it. The flow:
 
 | tool | does | refused when |
 |---|---|---|
-| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/attention` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, *"agent_dispatch on pod/claude-code: start a new agent on it"*, since the tool has no default target), returned to the chief as `actions_offered`. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id, subject}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
+| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/attention` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, *"agent_dispatch on pod/claude-code: start a new agent on it"*, since the tool has no default target), returned to the chief as `actions_offered`. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
 | `task_forward {task_id, note}` | Sends the agent already working the task (the newest running one) a message from muster naming the task, with the chief's note fenced as data. The agent re-reads the task itself. | the task is not yours; no running agent works it |
 | `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
 
@@ -3884,7 +3884,8 @@ A **task event** gets the block too, matched on the task's own title and
 body (as muster stores them) and its change line, never on the event's JSON,
 and **leaving out the agents bound to the task** — those the event records and
 those bound since. Its routing line hands the task over with
-`route_to_session(task_id, subject)`. A `no_reply` message's routing line says
+`route_to_session(task_id)` and no subject: muster picks the session
+([by an exact identifier](#routing-by-an-exact-identifier)). A `no_reply` message's routing line says
 it goes as a [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
 
 The block is muster's own, not the message's. It follows the message's
@@ -4024,9 +4025,46 @@ With `MUSTER_SESSION_ROUTING=1` and plugins on, your chief can hand a plugin
 message to the session best placed to answer it, instead of drafting the reply
 itself. (Session routing alone, without plugins, routes
 [your own typed requests](#routing-your-own-request-to-a-session) and
-[tasks](#routing-a-task-to-a-session).) It finds the session by [focus](focus.md) (`focus_search`,
-`fleet_list`) and calls `route_to_session(message_id, subject)`. The chief's
-turn for each message says when to do this.
+[tasks](#routing-a-task-to-a-session).) It calls `route_to_session(message_id)`, and muster picks the session
+[by an exact identifier](#routing-by-an-exact-identifier), never by words. The
+chief's turn for each message says when to do this.
+
+### Routing by an exact identifier
+
+The chief chooses WHETHER a message or a task goes to a session; muster
+chooses WHICH. The target is the one online mirrored session that an exact
+identifier names:
+
+- a pull request (`<owner>/<repo>#N`, or its URL) or a distinctive branch the
+  message or task names, which a host's hook reported that session creating
+  or pushing (`session_prs`);
+- for a task, a session muster linked to it as having worked it, or as having
+  created it while it claims it now (`task_sessions`, the `linked_tasks` of
+  `fleet_list`). A session that only read the task is not linked for this,
+  and neither is one that claimed the task and then released the claim (set it
+  back to open, or its upstream claim was released): it dropped the task. A
+  session that only filed a task, often to hand it off, is not its owner.
+
+Before it resolves anything, a message or task already routed and not yet
+answered, or a message whose reply is already on its way, is refused as
+`already_routed` / `reply_in_flight`, and nothing is put in front of you for it.
+
+The chief may omit `subject`; a `subject` naming any other session is refused
+(`not_exact_target`, naming the session muster resolved). When no identifier
+names a session, or several sessions are named, nothing is routed: the call is
+refused (`no_exact_target`) and muster puts the item in front of you itself, a
+task as its "Task #N needs you" card (one open card per task: a second call
+while one is open raises none) and a message as an ask (one OPEN ask per
+message, migration `0231`: a message whose earlier ask expired or was answered
+gets a new one). The refusal says what is true: that it is in front of you,
+that a claimed task raised no card because someone is on it, or that nothing
+could be raised and the chief should tell you. Focus titles,
+repository names and other words are never a target. A task tagged
+`arc:<slug>` is resolved by the identifiers above only: the server has no
+client for the store that knows an arc's session, so such a task with no
+other identifier comes to you, and the card says the arc could not be
+resolved. A route of your own typed request goes to the session you named, as
+before.
 
 1. **The route.** muster records a route (`session_routes`, migration `0021`):
    the message, the chief, the target and a deadline 30 minutes away (4 hours
@@ -4035,7 +4073,10 @@ turn for each message says when to do this.
    in a conversation, whose answer is often yours to give, and for
    [your own typed request](#routing-your-own-request-to-a-session); every other
    route, the chief's, yours and a route by thread, has 30 minutes). A still-queued paste has no deadline of its own: it waits as long
-   as its route does. The
+   as its route does, and a route whose paste is still queued at its deadline
+   (the session stayed busy) is not timed out: its deadline moves 30 minutes at
+   a time, up to a day after the route was made, and once its paste goes in the
+   session has at least 30 minutes to answer. The
    message must be one delivered to that chief, not already routed, and with
    no reply already approved and on its way. A message its plugin marked
    `no_reply` is routed [one-way](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
@@ -4770,7 +4811,8 @@ sender and session.
 ### Routing a task to a session
 
 The chief can hand one of your **tasks** to a mirrored session the same way:
-`route_to_session {task_id, subject}`, with exactly one of `message_id`,
+`route_to_session {task_id}` (the session is muster's to pick,
+[by an exact identifier](#routing-by-an-exact-identifier)), with exactly one of `message_id`,
 `task_id` and `text` (two, or none, is refused as `bad_arguments`). It needs
 session routing only, not plugins. It is the same
 route (`session_routes.task_id`, migration `0053`) and the same path after it:

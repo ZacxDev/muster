@@ -330,6 +330,25 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 			"next": "No card was raised: " + claimNames(claims) + " already claimed this task, so it is not your owner's to pick up. " +
 				"To ask your owner something about it, call task_route_attention again with a question."})
 	}
+	// 🔴 ONE OPEN CARD PER TASK FROM THIS CHIEF: a second "needs you" card
+	// for a task the owner already has in front of them is a duplicate push,
+	// not news (muster's own no_exact_target card, then the chief's call
+	// after the refusal, raised two). A QUESTION is its own ask.
+	if question == "" {
+		open, err := s.ext.Attention.OpenForTask(ctx, n.ID)
+		if err != nil {
+			s.logger.Printf("task routing: the open asks on task %d: %v", taskID, err)
+			return toolErr("the task could not be put in front of your owner")
+		}
+		for _, x := range open {
+			if x.Asker.AgentID == a.ID {
+				s.recordTaskRouted(ctx, n, taskRouteAttentionTool)
+				return toolJSON(map[string]any{"id": x.ID, "task_id": n.ID, "status": "pending", "already_open": true,
+					"next": "Your owner already has this task in front of them (ask " + strconv.FormatInt(x.ID, 10) +
+						"): no second card was raised. Nothing more to do; their answer will be delivered to you."})
+			}
+		}
+	}
 	acts, budget, withheld, err := s.chiefTaskActions(ctx, a, n)
 	if err != nil {
 		s.logger.Printf("task routing: the actions on task %d: %v", taskID, err)

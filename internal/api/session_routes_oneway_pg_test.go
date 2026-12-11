@@ -29,7 +29,7 @@ import (
 
 // oneWaySubject is the subject of the no_reply message the tests route: a
 // bug report.
-const oneWaySubject = "Bug: the export button does nothing"
+const oneWaySubject = "Bug: the export button does nothing (" + routeFixtureRef + ")"
 
 // withPush gives the fixture a push service with one device of the owner's,
 // and returns the fake that records what reached it and the device.
@@ -60,6 +60,7 @@ func routePushes(f *routeFixture, p *payloadPusher, dev string) []push.Payload {
 // it as delivered to the chief.
 func (f *routeFixture) noReplyMessage(t *testing.T, external, sender string, verified bool) (plugins.Plugin, plugins.Message) {
 	t.Helper()
+	f.routeFixtureAuthored(t)
 	ctx := f.asOwner
 	ps, err := f.plugins.List(ctx)
 	if err != nil {
@@ -240,7 +241,7 @@ func TestATimedOutOneWayRouteComesBackWithoutAReplyChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := f.route(t, m)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 minute' WHERE route_id = '`+id+`'`)
 	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("past the deadline: %d timed out (%v)", n, err)
 	}
@@ -309,9 +310,9 @@ func TestTheOwnerIsToldOnceOfEachRouteTheChiefMakes(t *testing.T) {
 	gw := f.srv.AgentToolDispatch(f.asOwner, f.chief)
 	where := "tmux work:1 @ tower"
 
-	// A refusal (a window no host shows) sends nothing.
+	// A refusal (a subject that is not the message's exact target) sends nothing.
 	two := f.deliveredMessage(t, f.owner, f.chief.ID, "notify-two-way")
-	if text := gw(routeToSessionToolName, routeArgs(two, "mirror:nosuchsession")); !strings.Contains(text, RefusedWindowGone) {
+	if text := gw(routeToSessionToolName, routeArgs(two, "mirror:nosuchsession")); !strings.Contains(text, RefusedNotExactTarget) {
 		t.Fatalf("control: %s", text)
 	}
 	if got := routePushes(f, pusher, dev); len(got) != 0 {
@@ -322,7 +323,7 @@ func TestTheOwnerIsToldOnceOfEachRouteTheChiefMakes(t *testing.T) {
 		name, body string
 		route      func() string
 	}{
-		{"two-way message", "Example inbox: (no subject)", func() string { return f.route(t, two) }},
+		{"two-way message", "Example inbox: about " + routeFixtureRef, func() string { return f.route(t, two) }},
 		{"one-way message", "Example feedback: " + oneWaySubject + " (no reply possible: a heads-up)", func() string {
 			_, m := f.noReplyMessage(t, "notify-one-way", "reporter@example.test", false)
 			return f.route(t, m)

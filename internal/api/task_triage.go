@@ -26,31 +26,35 @@ import (
 // Release & dispatch buttons on a gated task). muster does exactly that, with
 // the SAME calls — toolTaskForward, toolRouteToSession, toolTaskRouteAttention,
 // as the chief — so the result is the chief's own route, forward or ask,
-// byte for byte; and with the SAME evidence the chief's turn would be shown —
-// the agents bound to the task (forwardTargets) and the turn's session hint
-// (pluginSessionHints).
+// byte for byte; with the agents bound to the task (forwardTargets) and the
+// sessions an exact identifier names (exactRouteTargets). The turn's session
+// hint (pluginSessionHints) is words, never a target, so the triage does not
+// read it.
 //
 // 🔴 STRONG, DETERMINISTICALLY AND CONSERVATIVELY (decideTaskTriage):
 //
 //   - FORWARD: exactly one agent task_forward can reach is bound to the task,
-//     no other live agent is, and the hint names no session at all;
-//   - ROUTE: no agent is bound, and the hint names exactly one session, by a
-//     STRONG link — a pull request or branch the task names that muster
-//     recorded that session creating or pushing (session_prs), or the task
-//     naming the repository only that one online session reports — and names
-//     no other session, strong or weak (a focus-title match is weak);
+//     no other live agent is, and no exact identifier names a session;
+//   - ROUTE: no agent is bound, and an EXACT identifier names exactly one
+//     online session (exactRouteTargets, route_exact_target.go): a pull
+//     request or branch the task names that muster recorded that session
+//     creating or pushing (session_prs), or a session muster linked to the
+//     task as working or creating it. A word match — a focus title, a
+//     repository whose name the task's words cover — is never a target;
 //   - CLAIMED: a session or the task's upstream has CLAIMED the task
 //     (notes.Claims: a session's explicit pickup, or a reference whose
 //     snapshot names a claimant: agent, agent_session) and the forward above does
 //     not apply: nothing is placed — no "needs you" card, no chief turn —
 //     because someone is already on it;
-//   - BOARD: no agent is bound and the hint names no session at all.
+//   - BOARD: no agent is bound and no exact identifier names a session —
+//     whatever words the task shares with a session: the chief could not route
+//     on them, so its turn could only end in this same card.
 //
-// Everything else is the chief's, exactly as before: two candidates, a weak
-// match, a live agent that cannot be sent to, a gated task with a candidate
-// (only its owner can release it), no chief, a chief turned off, or any of the
-// three calls refusing. A session the task merely links (task_sessions: one
-// that read it) is NOT strong and is not consulted.
+// Everything else is the chief's, exactly as before: two exact candidates, a
+// live agent that cannot be sent to, a gated task with a candidate (only its
+// owner can release it), no chief, a chief turned off, or any of the three
+// calls refusing. A session that merely READ the task
+// (task_sessions role read) is not linked for this.
 //
 // The event is then settled by muster ("muster: task triage — …") and logged
 // in the chief's chat with muster's note (Deliverer.Handed): the chief holds it
@@ -61,7 +65,7 @@ import (
 // The notes muster's triage passes where the chief passes its own: fixed,
 // muster's words, so the card and the forward say who placed the task.
 const (
-	triageBoardNote   = "muster placed this itself: no agent or session is on this task, so it is yours to decide."
+	triageBoardNote   = "muster placed this itself: no agent is on this task and no pull request, branch or task link names a session on it, so it is yours to decide."
 	triageForwardNote = "muster passed this on itself: the task was assigned upstream, and you are the agent working it."
 	// triageClaimTTL bounds the chief's session claim the triage holds: its
 	// three calls are server-side and short.
@@ -79,11 +83,13 @@ const (
 
 // triageFacts is what a task triage decides on: the gate, the agents bound to
 // the task (forward: ones task_forward can reach; stuck: live ones it cannot),
-// and the session hint the chief's turn would carry.
+// and the sessions an exact identifier names.
 type triageFacts struct {
 	gated          bool
 	forward, stuck int
-	hints          []plugins.SessionHint
+	// exact is the sessions an exact identifier names (exactRouteTargets):
+	// the only ones a route may go to.
+	exact []string
 	// claims is who claimed the task (notes.Claims); empty when nobody has.
 	claims []notes.Claim
 }
@@ -93,19 +99,18 @@ type triageDecision struct {
 	kind, subject string
 }
 
-// strongHint reports whether h names its session by a STRONG link: a mirrored
-// session listed by a pull request or branch it was recorded creating or
-// pushing, or by its repository's name. A session listed by focus titles only
-// is weak.
-func strongHint(h plugins.SessionHint) bool {
-	return strings.HasPrefix(h.ID, "mirror:") && (len(h.PRs) > 0 || h.ByRepo)
-}
-
 // decideTaskTriage is THE triage rule (see the banner): pure, so its cases are
 // pinned one by one.
+//
+// 🔴 A ROUTE GOES ONLY TO THE ONE SESSION AN EXACT IDENTIFIER NAMES (f.exact,
+// exactRouteTargets: a pull request or branch it created or pushed, or a
+// session linked to the task as working or creating it) — the same rule
+// route_to_session enforces. A word match (a focus title, a repository whose
+// name the task's words cover) neither routes nor holds the task for the
+// chief: with no exact identifier the task goes to the owner's board.
 func decideTaskTriage(f triageFacts) triageDecision {
 	chief := triageDecision{kind: triageChief}
-	if f.forward == 1 && f.stuck == 0 && len(f.hints) == 0 && !f.gated {
+	if f.forward == 1 && f.stuck == 0 && len(f.exact) == 0 && !f.gated {
 		return triageDecision{kind: triageForward}
 	}
 	// A claimed task needs no placing: someone is on it. Ahead of every case
@@ -118,18 +123,11 @@ func decideTaskTriage(f triageFacts) triageDecision {
 	if f.stuck > 0 || f.forward > 0 {
 		return chief
 	}
-	var strong []plugins.SessionHint
-	for _, h := range f.hints {
-		if !strongHint(h) {
-			return chief // a weak match: the chief judges it
-		}
-		strong = append(strong, h)
-	}
 	switch {
-	case len(strong) == 0:
+	case len(f.exact) == 1 && !f.gated:
+		return triageDecision{kind: triageRoute, subject: f.exact[0]}
+	case len(f.exact) == 0:
 		return triageDecision{kind: triageBoard}
-	case len(strong) == 1 && !f.gated:
-		return triageDecision{kind: triageRoute, subject: strong[0].ID}
 	}
 	return chief
 }
@@ -201,7 +199,7 @@ func (s *Server) triageAssignedTask(ctx context.Context, p plugins.Plugin, n not
 		did = "left it alone: it is already claimed by " + claimNames(facts.claims)
 	default:
 		out, handler = s.toolTaskRouteAttention(ctx, chief, n.ID, triageBoardNote, ""), chiefusage.HandlerTaskBoard
-		did = "put it in front of your owner (no session or agent is on it)"
+		did = "put it in front of your owner (no agent is on it, and nothing exact names a session)"
 	}
 	if toolRefused(out) {
 		// The call refused (a window gone between the hint and the route, the
@@ -261,8 +259,12 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 			f.stuck++
 		}
 	}
-	if hint := s.pluginHints(s.ext); hint != nil {
-		f.hints = hint(ctx, chief, m).Sessions
+	x := s.exactRouteTargets(ctx, routedItem{task: cur})
+	if x.failed {
+		return f, false
+	}
+	for _, t := range x.targets {
+		f.exact = append(f.exact, t.subject)
 	}
 	return f, true
 }

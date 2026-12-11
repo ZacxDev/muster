@@ -554,6 +554,9 @@ type Store interface {
 	// claim on the task. See Claims for what a claim does.
 	ClaimByLink(ctx context.Context, noteID int64, l SessionLink, by string, detailSeen bool) (bool, error)
 	ReleaseClaims(ctx context.Context, noteID int64) (int64, error)
+	// CompleteClaims ends every session claim on a task that was completed,
+	// keeping each claim's name (claims.go).
+	CompleteClaims(ctx context.Context, noteID int64) (int64, error)
 	// ClaimedSessions and ReleaseSessionClaim are the ended-session sweep's
 	// read (every owner's, system scope) and release (one session's claim).
 	ClaimedSessions(ctx context.Context, limit int) ([]ClaimedSession, error)
