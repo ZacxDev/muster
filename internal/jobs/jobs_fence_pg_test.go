@@ -5,8 +5,9 @@ import (
 	"time"
 )
 
-// TestAFinishFromARunnerThatNoLongerHoldsTheJobChangesNothing (4.1's B1,
-// NoClobber). Runner one starts the job and an account failover re-queues it.
+// TestAFinishFromARunnerThatNoLongerHoldsTheJobChangesNothing: a Finish from
+// a runner that no longer holds the job must not overwrite another run's
+// result. Runner one starts the job and an account failover re-queues it.
 // Its hold (started_at + timeout_s + ReapSlack) runs out before it can start
 // the job again, so the job is a queue head once more and runner two, on
 // another server, starts it. Runner one then records its own outcome. That

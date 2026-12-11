@@ -11,10 +11,11 @@ import (
 	"github.com/ZacxDev/muster/internal/jobs"
 )
 
-// TestARunnerThatNoLongerHoldsItsJobLeavesTheNewRunAloneAndSaysSo (4.1's B1,
-// 5.2's J1), through the real runner. While this runner's turn is in flight
-// the job is re-queued and started again by another server, as a failover
-// whose hold ran out leaves it. When the turn returns, the runner's outcome
+// TestARunnerThatNoLongerHoldsItsJobLeavesTheNewRunAloneAndSaysSo: a runner's
+// Finish is fenced on its own start, and a refused write is logged rather
+// than dropped silently. Through the real runner: while this runner's turn is
+// in flight the job is re-queued and started again by another server, as a
+// failover whose hold ran out leaves it. When the turn returns, the runner's outcome
 // must not land: the job stays the other server's run, untouched. And the
 // runner says so, once, naming the job and the outcome's status and reason,
 // never the outcome's text.
@@ -71,8 +72,8 @@ func TestARunnerThatNoLongerHoldsItsJobLeavesTheNewRunAloneAndSaysSo(t *testing.
 	}
 }
 
-// TestAShutdownLeavesAJobAnotherServerStartedAgain (4.1's B1, the shutdown
-// path): this process started a job, an account failover re-queued it, and
+// TestAShutdownLeavesAJobAnotherServerStartedAgain: the same fence on the
+// graceful-shutdown path. This process started a job, an account failover re-queued it, and
 // another server started it again. This process's graceful shutdown must not
 // fail that run. The control is a job whose last start is still this
 // process's own: the same shutdown fails it, so the zero above is the fence's
