@@ -224,3 +224,20 @@ func TestTokenCollectReadsTheSecretFromStdin(t *testing.T) {
 		t.Fatalf("collect: exit %d stdout %q stderr %q", got.code, got.stdout, got.stderr)
 	}
 }
+
+// TestTokenRequestNamesAnOfficerRelayKeysTwoOfficers: --read-officer and
+// --queue-officer go into the request body as read_officer and
+// queue_officer, each the officer its flag names (never swapped).
+func TestTokenRequestNamesAnOfficerRelayKeysTwoOfficers(t *testing.T) {
+	h := newHarness(t)
+	h.json("POST /mirror/token-requests", http.StatusCreated, `{"id":3,"secret":"`+testRequestSecret+`","status":"pending","card":41}`)
+	got := h.runCLI("token", "request", "--scope", "officer-relay", "--name", "k", "--read-officer", "inbox:zavria",
+		"--queue-officer", "inbox-judge:zavria", "--token", testMirrorToken)
+	if got.code != exitAwaitingConfirmation {
+		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	reqs := h.nonHealthRequests()
+	if len(reqs) != 1 || reqs[0].body != `{"name":"k","queue_officer":"inbox-judge:zavria","read_officer":"inbox:zavria","scope":"officer-relay"}` {
+		t.Fatalf("the request: %+v", reqs)
+	}
+}

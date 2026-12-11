@@ -294,7 +294,9 @@ func TestTheAccessKeysPageIsPlain(t *testing.T) {
 		"Start agents only: POST /api/agents\nRead Claude usage only: GET /api/cc-accounts/usage\n" +
 			"Content sets only: POST /api/plugins/{plugin}/content-sets, POST /api/content-entries/{id}/media and GET /api/content-sets\n" +
 			"Task files, comments and status only: POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status\n" +
-			"Ask you and keep its own pages only: POST /api/token-asks, GET /api/token-asks/{id}, POST /api/token-asks/{id}/cancel, POST /api/token-pages and POST /api/token-pages/{id}/versions</code>",
+			"Ask you and keep its own pages only: POST /api/token-asks, GET /api/token-asks/{id}, POST /api/token-asks/{id}/cancel, POST /api/token-pages and POST /api/token-pages/{id}/versions\n" +
+			"Relay between two officers only (requested by a machine, never minted here): GET /api/token-relay/items, GET /api/token-relay/contacts, GET /api/token-relay/contacts/{venue}/{handle}, " +
+			"GET /api/token-relay/templates, POST /api/token-relay/queue and GET /api/token-relay/queue</code>",
 		"\nContent sets only</label>",
 		"\nTask files, comments and status only</label>",
 	} {

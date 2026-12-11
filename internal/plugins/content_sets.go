@@ -563,6 +563,13 @@ func (s *PGStore) ContentSet(ctx context.Context, id int64) (ContentSet, error) 
 // named), newest first, at most limit, each with its entries; with officer
 // set, that officer's only.
 func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []string, limit int) ([]ContentSet, error) {
+	return s.contentSets(ctx, 0, officer, statuses, limit)
+}
+
+// contentSets is ContentSets, and only owner's sets when owner > 0 — an
+// explicit owner predicate, so a set row-level security admits for another
+// reason (a team of the reader's, team_read) is not read as owner's.
+func (s *PGStore) contentSets(ctx context.Context, owner int64, officer string, statuses []string, limit int) ([]ContentSet, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
@@ -570,8 +577,8 @@ func (s *PGStore) ContentSets(ctx context.Context, officer string, statuses []st
 		statuses = []string{}
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+contentSetCols+` FROM plugin_content_sets
-		WHERE (cardinality($1::text[]) = 0 OR status = ANY ($1)) AND ($2 = '' OR officer = $2)
-		ORDER BY id DESC LIMIT $3`, statuses, officer, limit)
+		WHERE (cardinality($1::text[]) = 0 OR status = ANY ($1)) AND ($2 = '' OR officer = $2) AND ($4::bigint = 0 OR owner_id = $4)
+		ORDER BY id DESC LIMIT $3`, statuses, officer, limit, owner)
 	if err != nil {
 		return nil, err
 	}
