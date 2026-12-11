@@ -32,11 +32,12 @@ func connectorToolDefs() []agents.ToolDef {
 	}
 	return []agents.ToolDef{
 		fn("connectors_list", "List the platform connectors muster holds (e.g. github) and this agent's access to each "+
-			"(none, pending, approved, denied, revoked). Credentials are never shown: an approved connector is used "+
-			"through muster's proxy, as each entry's `usage` explains.", objSchema(map[string]any{})),
+			"(none, pending, approved, denied, revoked, expired). Credentials are never shown: an approved connector is used "+
+			"through muster's proxy, as each entry's `usage` explains. An approval may expire (`expiresAt`).", objSchema(map[string]any{})),
 		fn("connector_request", "Ask the operator for access to a connector by name (lowercase letters, digits, '-'). "+
 			"If it does not exist yet, the operator is prompted to enter the credential. Returns the request's status; "+
-			"poll connector_status until it is approved or denied. A denial is final for that request.",
+			"poll connector_status until it is approved or denied. A denial is final for that request. An EXPIRED grant "+
+			"is renewed by asking again.",
 			objSchema(map[string]any{
 				"name":   strProp("The connector name, e.g. github."),
 				"reason": strProp("Why access is needed — shown to the operator."),

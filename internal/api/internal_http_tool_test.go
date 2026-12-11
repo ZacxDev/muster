@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -37,13 +38,25 @@ type ihGrantStore struct {
 	mu       sync.Mutex
 	standing []string
 	reopened int
+	// expiresAt is the grant's expiry (migration 0229); nil for none.
+	expiresAt *time.Time
 }
 
 func (s *ihGrantStore) LatestGrant(_ context.Context, agent int64, name string) (connectors.Grant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return connectors.Grant{ID: 1, AgentID: agent, Connector: name, Status: s.status, Source: connectors.SourceApp,
-		Repo: s.repo}, nil
+		Repo: s.repo, ExpiresAt: s.expiresAt}, nil
+}
+func (s *ihGrantStore) ExpireGrant(_ context.Context, id int64, now time.Time) (connectors.Grant, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	marked := s.status == connectors.StatusApproved && s.expiresAt != nil && !now.Before(*s.expiresAt)
+	if marked {
+		s.status = connectors.StatusExpired
+	}
+	return connectors.Grant{ID: id, AgentID: 3, Connector: "app-driver", Status: s.status, Source: connectors.SourceApp,
+		Repo: s.repo, ExpiresAt: s.expiresAt}, marked, nil
 }
 func (s *ihGrantStore) GetGrant(ctx context.Context, id int64) (connectors.Grant, error) {
 	g, err := s.LatestGrant(ctx, 3, "app-driver")
@@ -211,5 +224,31 @@ func TestAnInternalHTTPApprovalIsNeverShared(t *testing.T) {
 	}
 	if strings.Join(f.gs.standing, ",") != "svc" {
 		t.Fatalf("standing grants created for %v, want only svc", f.gs.standing)
+	}
+}
+
+// TestTheToolRefusesAnExpiredGrant (migration 0229): an approval past its
+// expiry is refused like any unusable grant — the grant named expired, how to
+// ask again, and no request sent. CONTROL: the same approval an hour before
+// its expiry reaches the service.
+func TestTheToolRefusesAnExpiredGrant(t *testing.T) {
+	f := newIHToolFixture(t, connectors.StatusApproved)
+	future := time.Now().Add(time.Hour)
+	f.gs.expiresAt = &future
+	if out := f.call(`{"connector":"app-driver","method":"GET","path":"/v1/x"}`); out["status"] != float64(200) {
+		t.Fatalf("control: an approval an hour before its expiry: %v", out)
+	}
+	hits := f.hits.Load()
+	past := time.Now().Add(-time.Minute)
+	f.gs.mu.Lock()
+	f.gs.expiresAt = &past
+	f.gs.mu.Unlock()
+	out := f.call(`{"connector":"app-driver","method":"GET","path":"/v1/x"}`)
+	if e, _ := out["error"].(string); !strings.Contains(e, "no approved grant") || !strings.Contains(e, "grant: expired") ||
+		!strings.Contains(e, "connector_request") {
+		t.Fatalf("an expired grant: %v, want the refusal naming the expiry and how to ask again", out)
+	}
+	if n := f.hits.Load(); n != hits {
+		t.Fatalf("an expired grant reached the service (%d requests, want %d)", n, hits)
 	}
 }
