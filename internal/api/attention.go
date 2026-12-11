@@ -1985,15 +1985,15 @@ func (s *Server) renderAttentionPage(w http.ResponseWriter, r *http.Request, cod
 // and Reply drafts tabs (asks_drafts.go); without, the Ask list alone. focus
 // (0 for none) is a draft drawn whatever the views' cut (readDraftViews).
 func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int, problem, tab string, focus int64) {
-	// THE SEARCH (asks_search.go): ?q= on the page itself. Submitted (Enter,
-	// or a link), an id that finds exactly one thing goes straight to it;
-	// anything else lists its results where the tabs would be. (The box's
-	// live request never reaches here: handleAttentionPage answers it.)
 	// THE STREAM'S MARK, read BEFORE any list below: the live script re-reads
 	// the list when its stream's hello says an event was published since
 	// (ui.AttentionLiveScript). Read after, an ask filed in between would be
 	// missing from the page AND match the hello.
 	mark := s.streamMark(r.Context())
+	// THE SEARCH (asks_search.go): ?q= on the page itself. Submitted (Enter,
+	// or a link), an id that finds exactly one thing goes straight to it;
+	// anything else lists its results where the tabs would be. (The box's
+	// live request never reaches here: handleAttentionPage answers it.)
 	searchRaw, search, searching := asksSearchRequest(r)
 	var found asksSearchResult
 	if searching && r.URL.Path == attentionPath {

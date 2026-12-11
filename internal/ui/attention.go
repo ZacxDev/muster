@@ -86,6 +86,14 @@ const askBusyFunc = `function (list) {
     return false;
   }`
 
+// attentionHelloWaitMs is how long a just-opened stream may stay silent before
+// AttentionLiveScript catches up without its hello (resyncScript's 3 s).
+const attentionHelloWaitMs = 3000
+
+// attentionCatchUpMs is the window AttentionLiveScript's catch-ups are
+// throttled to: at most one list fetch per window from hellos.
+const attentionCatchUpMs = 2000
+
 // AttentionLiveScript keeps the element listID live: on the queue's SSE event
 // (event: internal/api's EventAttentionChanged) it re-fetches src into it —
 // unless the owner is typing an answer (askBusyFunc), in which case it waits
@@ -109,6 +117,12 @@ const askBusyFunc = `function (list) {
 // reconnect always catches up. "" (no mark) catches up on every hello. A
 // refresh issued before the new stream subscribed (a wake's, as this did)
 // would have the same gap, so the hello is the one place a reconnect catches up.
+//
+// ⚠ A stream that opens but sends no hello within attentionHelloWaitMs
+// catches up all the same, as the board does (resyncScript). The catch-ups
+// are throttled to one per attentionCatchUpMs, trailing: a stream that keeps
+// reconnecting costs at most one list fetch per window, and the last catch-up
+// of a burst always runs.
 func AttentionLiveScript(listID, src, event, mark string) string {
 	return `<script>
 (function () {
@@ -147,26 +161,44 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   // Every stream catches up on its hello (see the Go doc): what changed
   // before it subscribed was not heard.
   var es = null, lastAt = 0, beat = false, gone = false;
+  // The catch-ups, throttled: at most one per CATCH_MS, the first at once
+  // and a later one at the end of the window — never dropped — so a stream
+  // that keeps reconnecting cannot fetch the list every few seconds.
+  var CATCH_MS = ` + strconv.Itoa(attentionCatchUpMs) + `, caughtAt = 0, catchHeld = null;
+  function catchUp() {
+    var wait = caughtAt + CATCH_MS - Date.now();
+    if (wait <= 0) { caughtAt = Date.now(); refresh(); return; }
+    if (!catchHeld) catchHeld = setTimeout(function () { catchHeld = null; caughtAt = Date.now(); refresh(); }, wait);
+  }
+  // A stream that opens but says no hello within HELLO_MS catches up all the
+  // same (the board's own bound, resyncScript), the mark consumed.
+  var HELLO_MS = ` + strconv.Itoa(attentionHelloWaitMs) + `, helloWait = null;
+  function heard(fresh) {
+    if (helloWait) { clearTimeout(helloWait); helloWait = null; }
+    mark = '';
+    if (!fresh) catchUp();
+  }
   function open() {
     if (es) { try { es.close(); } catch (e) {} }
+    if (helloWait) { clearTimeout(helloWait); helloWait = null; }
     try { es = new EventSource('/events'); } catch (e) { es = null; return; }
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
     es.addEventListener(` + strconv.Quote(StreamHelloEvent) + `, function (ev) {
       hear();
-      var drawn = mark, m = '';
-      mark = '';
+      var m = '';
       try { m = JSON.parse(ev.data).mark || ''; } catch (e) {}
-      if (drawn === '' || m !== drawn) refresh();
+      heard(mark !== '' && m === mark);
     });
+    helloWait = setTimeout(function () { helloWait = null; heard(false); }, HELLO_MS);
     es.addEventListener(` + strconv.Quote(LivePingEvent) + `, function () { beat = true; hear(); });
     es.addEventListener(` + strconv.Quote(event) + `, function () { hear(); refresh(); });
   }
   open();
   if (!es) return;
   ` + restoreJoinJS(`{
-    hide: function () { gone = true; if (es) { try { es.close(); } catch (e) {} } },
+    hide: function () { gone = true; if (helloWait) { clearTimeout(helloWait); helloWait = null; } if (es) { try { es.close(); } catch (e) {} } },
     show: function () { gone = false; open(); },
     wake: function (why, staleMs) {
       if (gone || !es) return;

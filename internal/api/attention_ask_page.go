@@ -58,6 +58,9 @@ func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
+	// The stream's mark, read BEFORE the ask (renderAskPageAt): read after, a
+	// change in between would be missing from the page AND match the hello.
+	mark := s.streamMark(r.Context())
 	a, err := s.ext.Attention.Get(r.Context(), id)
 	// Another owner's ask reads as a missing one (row-level security), and the
 	// explicit owner check holds with it rolled back.
@@ -68,7 +71,7 @@ func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
-	s.renderAskPage(w, r, a)
+	s.renderAskPageAt(w, r, a, mark)
 }
 
 // askHasPage is THE rule for whether ask a has a page viewer may open: their
@@ -101,8 +104,16 @@ func (s *Server) askShowsSuggestions(ctx context.Context, a attention.Ask) bool 
 	return len(a.Suggestions) > 0 && s.ext.Suggest != nil && s.ext.Suggest.Enabled(ctx, a.Owner) == ""
 }
 
-// renderAskPage writes ask a's page (or, for ?part=live, its live region).
+// renderAskPage writes ask a's page (or, for ?part=live, its live region)
+// with no stream mark: its live region re-reads on the stream's first hello.
 func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attention.Ask) {
+	s.renderAskPageAt(w, r, a, "")
+}
+
+// renderAskPageAt is renderAskPage drawn at the stream's mark, read BEFORE a
+// was (handleAskPage): an equal hello then skips the live region's re-read
+// (ui.AttentionLiveScript).
+func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a attention.Ask, mark string) {
 	it := s.askItemNow(r.Context(), a)
 	it.proposalCard = s.isProposalCard(r.Context(), a)
 	// A chief proposal's card: its body (the kickoff) from the proposal row;
@@ -284,7 +295,7 @@ func (s *Server) renderAskPage(w http.ResponseWriter, r *http.Request, a attenti
 	b.WriteString(`</article>
 </section>
 `)
-	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, ""))
+	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, mark))
 	b.WriteString(askPageScript)
 	if a.Status == attention.Open && isStepUpCard(a) {
 		// A step-up card's Confirm and Refuse behind a passkey (it may be

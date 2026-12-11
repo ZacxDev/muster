@@ -171,7 +171,7 @@ var restoreJS = `
         var hear = function () { st.lastAt = Date.now(); };
         try {
           src.addEventListener('open', hear);
-          src.addEventListener('muster.hello', hear);
+          src.addEventListener('` + StreamHelloEvent + `', hear);
           src.addEventListener('` + LivePingEvent + `', function () { st.beat = true; hear(); });
         } catch (e) {}
       }
