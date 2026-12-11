@@ -57,6 +57,7 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 		return []agents.ToolDef{routingRuleProposeToolDef()}
 	},
 	"sessionContextToolDef":    func() []agents.ToolDef { return []agents.ToolDef{sessionContextToolDef()} },
+	"sessionArcToolDef":        func() []agents.ToolDef { return []agents.ToolDef{sessionArcToolDef()} },
 	"sessionRenameToolDef":     func() []agents.ToolDef { return []agents.ToolDef{sessionRenameToolDef()} },
 	"userMessagesToolDef":      func() []agents.ToolDef { return []agents.ToolDef{userMessagesToolDef()} },
 	"sessionsOverviewToolDef":  func() []agents.ToolDef { return []agents.ToolDef{sessionsOverviewToolDef()} },

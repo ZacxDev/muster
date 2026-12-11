@@ -432,6 +432,12 @@ type Extensions struct {
 	// False, the default, is exactly the build before it: no card slot, the
 	// routes answer 404, fleet_list's rows are as they were.
 	FleetDigest bool
+	// FleetCairn offers the chief session_arc and adds a session's arc to
+	// session_context (MUSTER_FLEET_CAIRN=1; session_arc.go). The read runs on
+	// the session's own host (its muster-mirror's Cairn client): the server
+	// holds no Cairn credential. False, the default, is the build before it:
+	// the tool is not listed and session_context adds nothing.
+	FleetCairn bool
 	// Fleet is the digest's marks (internal/fleet, migration 0147). nil (no
 	// database): the digest keeps no "since you last looked" baseline and no
 	// Fleet chat.

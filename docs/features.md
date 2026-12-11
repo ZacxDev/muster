@@ -50,6 +50,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Ask cards](#ask-cards) | Claude Code's multiple-choice questions answered from muster | a Claude Code hook per machine | off | per machine |
 | [Session state](#session-state) | one push per stop; stalled / waiting rows on the Asks page | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
 | [Fleet digest](#fleet-digest) | a card at the top of the chief panel grouping every one of your sessions by what it needs, with a drill-in per session | session state, the chief; for the pull-request groups, session routing + PR mail routing and the GitHub App | off | 1 line |
+| [Fleet Cairn](#fleet-cairn) | the chief can say which recorded Cairn work arc one of your sessions belongs to, and what its summary says is next | the chief, the mirror, and on each host the `cairn` client with `MUSTER_MIRROR_CAIRN=1` | off | 1 line + per machine |
 | [Morning report](#morning-report) | one notification each morning, on days something happened overnight, opening a page of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
 | [Ask log](#ask-log) | every question an agent asks you, with your answer and how long it took, recorded for review — read it on the Asks page's **Log** tab or with `muster asks log` / `summary` | nothing | off | 1 line |
 | [Pages](#pages) | agents publish pages — showcases, questions, forms, uploads, their own script in a sandbox — and share them with a link anyone can open (live at once by default, and you are told; you can turn on asking first) | `MUSTER_PUBLIC_URL`; attachments for uploads | off | 1 line |
@@ -588,6 +589,24 @@ model and no chief turn: muster draws it from what it already knows.
   404 and `fleet_list` is as before.
 - **Check:** `fleet digest: ON (MUSTER_FLEET_DIGEST=1) — …`; off, the line
   reads `fleet digest: OFF — MUSTER_FLEET_DIGEST is unset`.
+
+### Fleet Cairn
+
+If you record work in [Cairn](https://github.com/ZacxDev/cairn), the chief can
+say which work arc one of your Claude Code sessions belongs to, and what that
+arc's summary says is happening now and next ([chief.md](chief.md#a-sessions-cairn-arc-session_arc)).
+Each session's own host reads the store, with its own `cairn` client and
+credentials: muster's server and the chief hold no Cairn credential.
+
+- **Needs:** the [chief](#chief) and the [mirror](#mirror); on each machine
+  whose sessions it should read, the `cairn` client and `muster-mirror` started
+  with `MUSTER_MIRROR_CAIRN=1` ([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
+- **Turn it on:** `MUSTER_FLEET_CAIRN=1` in `.env`. The chief is then offered
+  `session_arc`, and `session_context` carries a short arc block.
+- **Turning it off:** unset it. The tool is not offered and `session_context`
+  is as before.
+- **Check:** `fleet cairn: ON (MUSTER_FLEET_CAIRN=1) — …`; off, the line reads
+  `fleet cairn: OFF — MUSTER_FLEET_CAIRN is unset`.
 
 ### Morning report
 

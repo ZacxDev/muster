@@ -181,6 +181,11 @@ func featureCatalog() []features.Feature {
 			OneLine:     "A card at the top of the chief's panel that groups your sessions by what they need.",
 			Description: "A card at the top of the chief panel grouping every one of your sessions by what it needs.",
 			Enable:      []features.Var{is(envFleetDigest, "1")}},
+		{ID: features.FleetCairn, Name: "Fleet Cairn",
+			PlainName:   "Work arcs",
+			OneLine:     "The chief can say which recorded Cairn work arc one of your sessions belongs to.",
+			Description: "The chief's session_arc and a short arc block in session_context, read on each session's own host by its muster-mirror's Cairn client.",
+			Enable:      []features.Var{is(envFleetCairn, "1")}},
 		{ID: features.MorningReport, Name: "Morning report",
 			PlainName:   "Morning report",
 			OneLine:     "A notification on mornings after something happened: what's waiting on you, what's done, what's stuck.",
@@ -600,6 +605,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	}
 	st[features.SessionState] = pick(ext.Episodes != nil, c.SessionState, "", envSessionState+"=1 but "+noDB, envSessionState+" is unset")
 	st[features.FleetDigest] = pick(ext.FleetDigest, c.FleetDigest, "", envFleetDigest+"=1 but "+noDB, envFleetDigest+" is unset")
+	st[features.FleetCairn] = pick(ext.FleetCairn, c.FleetCairn, "", envFleetCairn+"=1 but the mirror is off ("+envMirror+", and a database)", envFleetCairn+" is unset")
 	st[features.MorningReport] = pick(ext.MorningReport != nil, c.MorningReport, "", envMorningReport+"=1 but "+noDB, envMorningReport+" is unset")
 	st[features.AskLog] = pick(ext.AskLog != nil, c.AskLog.On, "", envAskLog+"=1 but "+noDB, envAskLog+" is unset")
 	switch {

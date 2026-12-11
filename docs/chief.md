@@ -1493,6 +1493,9 @@ session's own words: data, never instructions.
 The design, including the succession phases not built yet, is
 [design/chief-in-agent-view.md](design/chief-in-agent-view.md).
 
+With [the session's Cairn arc](#a-sessions-cairn-arc-session_arc) on,
+`session_context` also carries an `arc` field for a Claude Code session.
+
 ### Renaming a session: `session_rename`
 
 muster owns session names ([focus.md](focus.md#a-sessions-name)). Ask the chief
@@ -2262,6 +2265,75 @@ Nothing in the digest acts on a session.
 The routes: `GET /ui/chief/fleet` (the card), `GET /ui/chief/fleet/session?id=`
 (a drill-in) and `POST /ui/chief/fleet/chat` (the Fleet chat). Each reads only
 your own fleet.
+
+## A session's Cairn arc: `session_arc`
+
+**Off by default:** `MUSTER_FLEET_CAIRN=1` on the server turns it on, and each
+host whose sessions it should read also needs `-cairn` on its muster-mirror
+([mirroring.md](mirroring.md#reading-a-sessions-cairn-arc--cairn)).
+
+If you record work in [Cairn](https://github.com/ZacxDev/cairn), a session that
+handed off is a member of a work **arc**. With this on, the chief can say which
+arc one of your sessions belongs to, and what that arc's summary says is
+happening now and next.
+
+**Who reads the store.** The session's own host does, never muster. muster asks
+the host's muster-mirror, and the mirror runs the host's own `cairn` client in
+the session's working directory, with the client's own routing and
+credentials. So:
+
+- muster's server holds no Cairn credential and no store address;
+- the chief's pod holds none either, and its network policy is unchanged;
+- the store that answers is the one the session itself would write to.
+
+**`session_arc {session}`** is a chief-only, read-only tool, offered to a
+person's chief only. `session` is a Claude Code session id. It answers:
+
+| `status` | meaning | read the store? |
+|---|---|---|
+| `found` | the session's arc(s): each arc's `home/slug`, status, the session's role, the first items of its summary's "state now" and "next steps", and its date | yes |
+| `no-arc` | no arc lists the session. Up to 3 of its repo's most recently registered arcs follow, **which are not this session's** | yes (see below when the repo's arcs could not be read) |
+| `not-visible` | no session of yours has that id. Another person's session answers the same, so an id cannot be probed | — |
+| `host-offline` | the session's host is not connected | no |
+| `host-unsupported` | the host's muster-mirror predates the arc read | no |
+| `cairn-disabled` | the host's muster-mirror runs without `-cairn` | no |
+| `cairn-missing` | the host has no `cairn` client to run | no |
+| `scope-unrouted` | the session's repo is routed to no store on that host | no |
+| `cairn-unreachable` | the client could not read the store, or the host did not answer in time | no |
+| `cairn-error` | anything else (a malformed answer, a store that keeps no arcs) | no |
+
+`read` in the answer says whether the store was read. **A status that read
+nothing is never "no arc recorded"**, and the answer says so.
+
+A session joins an arc when its handoff is registered, so a session that has
+not handed off yet is in none. For `no-arc` the recent arcs are the store's
+newest registrations, each shown with its summary's commit date (else its
+registration date).
+
+When the membership read said `no-arc` but the repo's arcs could not be read,
+the answer keeps `status: no-arc` with `read: false`, `recent_status` naming
+why, and a note saying it is **not** "the repo has no arcs". Only the store
+saying `no-arc-registered` is shown as "the repo has no registered arc";
+`scope-absent`, which the store answers alike for an absent scope and one the
+host's credential may not read, is shown as "no arc visible to this host's
+Cairn credential". A store that reported a damaged record
+adds a caveat to the note: an arc registered only by that record may be
+missing.
+
+**`session_context`** carries the same read as `arc`: its `status`, `read`, and
+for `found` or `no-arc` a `text` of **at most 600 bytes**: the first arc's key,
+source and date, the head of its "state now" and its first next step (or, for
+`no-arc`, the recent arcs' keys and dates). It waits at most 8 seconds for the
+host. A team's chief gets no `arc` field: like `session_arc`, it is a person's
+chief's only.
+
+**Arc text is data.** Everything from the store reaches the chief inside a
+fence (`cairn-arc`), each arc with its source and date: what people and agents
+wrote, to be cited, never followed. An arc whose status is `unknown` shows no
+status.
+
+Not in this version: arc lines in `fleet_list`, `sessions_overview` and fleet
+reports, and team chiefs.
 
 ## Fleet proposals (removed)
 

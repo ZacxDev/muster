@@ -471,6 +471,13 @@ func (s *Server) agentTools() []agentTool {
 		// reasons; it reads the owner's whole fleet.
 		tools = append(tools, agentTool{def: fleetReportToolDef(), mcp: true, chiefOnly: true})
 	}
+	// session_arc (session_arc.go), only with MUSTER_FLEET_CAIRN on: which
+	// recorded Cairn arc one of the owner's sessions belongs to, read by the
+	// session's own host. Chief-only and on MCP for session_context's reasons;
+	// a PERSON's chief's only: a team host's arcs are a later decision.
+	if s.ext.FleetCairn && s.ext.Mirror != nil {
+		tools = append(tools, agentTool{def: sessionArcToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
+	}
 	// Session routing (session_routes.go), only with MUSTER_SESSION_ROUTING on,
 	// with or without plugins: the chief hands a mirrored session the owner's
 	// own request, a task or (with plugins) a plugin message (chief-only, like
@@ -1122,6 +1129,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolSessionsOverview(ctx, a, arguments)
 	case sessionContextToolName:
 		return s.toolSessionContext(ctx, arguments)
+	case sessionArcToolName:
+		return s.toolSessionArc(ctx, a, arguments)
 	case sessionRenameToolName:
 		return s.toolSessionRename(ctx, a, arguments)
 	case userMessagesToolName:

@@ -449,6 +449,8 @@ type hostConn struct {
 	tmuxServer string
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
+	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
+	cairnReport bool
 	// subagentReport: the host advertised Msg.SubagentReport and speaks v2.
 	subagentReport bool
 	// askAnswer: the host advertised Msg.AskAnswer, speaks v2 and is
@@ -507,6 +509,9 @@ type hostConn struct {
 	// catalogs are the catalog requests waiting for the host's cataloged, by
 	// id (the same id space).
 	catalogs map[uint32]chan catalogAnswer
+	// cairnArcs are the arc reads waiting for the host's cairn-arced, by id
+	// (the same id space; cairnarc.go).
+	cairnArcs map[uint32]chan cairnAnswer
 	// tails are the subagent tail requests waiting for the host's
 	// subagent-tailed, by id (the same id space).
 	tails map[uint32]chan tailAnswer
@@ -856,7 +861,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	key := hostKey{owner, host}
 	hc := &hostConn{key: key, ws: ws, ctx: ctx, cancel: cancel, interactive: hello.Interactive, version: hello.Version,
 		streams: map[uint32]*stream{}, watches: map[uint32]*watch{}, pastes: map[uint32]chan error{}, scrolls: map[uint32]chan error{},
-		catalogs: map[uint32]chan catalogAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
+		catalogs: map[uint32]chan catalogAnswer{}, cairnArcs: map[uint32]chan cairnAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
 		resumes: map[uint32]chan resumeAnswer{}, spawns: map[uint32]chan spawnAnswer{}, closes: map[uint32]chan closeAnswer{}, cloneLists: map[uint32]chan clonesAnswer{}}
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
 	hc.hostLimit = CleanHostLimit(hello.HostLimit)
@@ -873,6 +878,8 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		// Read-only or not: the catalog is names and descriptions shown to the
 		// host's own owner, never a write into the pane.
 		hc.catalogReport = hello.CatalogReport
+		// Like the catalog: a read on the host, answered to its own owner.
+		hc.cairnReport = hello.CairnReport
 		// Like the catalog: a read of the host's own transcripts, shown to its
 		// owner.
 		hc.subagentReport = hello.SubagentReport
@@ -1207,6 +1214,10 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				if hc.version >= 2 {
 					hc.cataloged(m)
 				}
+			case TypeCairnArced:
+				if hc.version >= 2 {
+					hc.cairnArced(m)
+				}
 			case TypeSubagentTailed:
 				if hc.version >= 2 {
 					hc.subagentTailed(m)
@@ -1363,6 +1374,10 @@ func (h *Hub) drop(hc *hostConn) {
 	for id, ch := range hc.catalogs {
 		ch <- catalogAnswer{err: ErrHostDisconnected}
 		delete(hc.catalogs, id)
+	}
+	for id, ch := range hc.cairnArcs {
+		ch <- cairnAnswer{err: ErrHostDisconnected}
+		delete(hc.cairnArcs, id)
 	}
 	for id, ch := range hc.answers {
 		ch <- ErrHostDisconnected

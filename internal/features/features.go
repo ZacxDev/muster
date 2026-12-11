@@ -55,6 +55,7 @@ const (
 	SessionState         = "session-state"
 	AskLog               = "ask-log"
 	FleetDigest          = "fleet-digest"
+	FleetCairn           = "fleet-cairn"
 	MorningReport        = "morning-report"
 	Plugins              = "plugins"
 	PluginTasks          = "plugin-tasks"

@@ -74,6 +74,7 @@ var musterToolLabels = map[string]string{
 	"focus_search":        "Looked up what sessions are working on",
 	"sessions_overview":   "Checked what your sessions are doing",
 	"session_context":     "Looked at a session",
+	"session_arc":         "Looked up a session's work arc",
 	"session_rename":      "Renamed a session",
 	"user_messages":       "Checked what you sent your sessions",
 	"agents_list":         "Looked at your agents",
