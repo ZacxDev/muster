@@ -35,9 +35,12 @@ import (
 // 🔴 ONE ANSWER PATH. The controls post to THE ask's answer route (internal/api
 // askAnswerPath, POST /attention/asks/{id}/answer): the ask page's and the
 // Asks queue's own handler, with its session, same-origin, ownership, step-up
-// and once-only checks — the card decides nothing but what it DRAWS. The
+// and once-only checks — the card decides nothing but what it DRAWS. The one
+// exception is the chief's own ask_owner card drawn in the chat it was asked
+// in (AskCard.InChat): there its answer is the owner's next message naming the
+// card, what the question card's own buttons send (agentChatScript). The
 // server sets AnswerPath only when the viewer may answer it here (internal/api
-// askAnswersInline); every other card is read-only, with Open (its place on
+// askAnswersInline, ownerCardAnswersInline); every other card is read-only, with Open (its place on
 // the Attention view) or, for a card that needs a fresh sign-in, "Confirm it's
 // you" (its own page, where the step-up runs).
 //
@@ -76,6 +79,15 @@ type AskCard struct {
 	AnswerPath string
 	Options    []string
 	Multi      bool
+	// InChat: the card is the chief's own ask_owner card (an owner card),
+	// drawn in the very chat it was asked in. Its answer is then sent as the
+	// owner's NEXT MESSAGE in that chat, naming the card (OwnerCardField) —
+	// what the ask_owner card's own buttons send — by the chat's script
+	// (agentChatScript), so the chief reads it as it reads anything typed and
+	// it settles that card alone (internal/api askerAddressedCard). The form
+	// still posts to AnswerPath wherever no chat claims it. Set only with
+	// AnswerPath.
+	InChat bool
 	// StepUpHref is set on an open card answered only after a fresh sign-in
 	// (a step-up card, a card that needs "Confirm it's you"): its own page,
 	// where that runs. The card then draws that button and no other control.
@@ -166,6 +178,11 @@ const AskCardsPath = "/ui/ask-cards"
 // AskCardsMax bounds one AskCardsPath read.
 const AskCardsMax = 32
 
+// AskCardInChatAttr marks an InChat card's answer form: the chief's chat
+// (agentChatScript) sends its answer as the owner's next message naming the
+// card, and askCardJS leaves it to that chat.
+const AskCardInChatAttr = "data-ask-card-in-chat"
+
 // askCardFormID is ask id's answer form's element id. 🔴 STABLE, NOT A
 // PER-RENDER SEQUENCE: an agent's chat log is versioned by its bytes
 // (chatLogVersionOf), so an id that moved on every render made every refetch
@@ -210,8 +227,12 @@ func AskCardHTML(c AskCard) (inline, form string) {
 	if c.Return != "" {
 		ret = `<input type="hidden" name="return" value="` + html.EscapeString(c.Return) + `">`
 	}
+	inChat := ""
+	if c.InChat {
+		inChat = ` ` + AskCardInChatAttr + `=""`
+	}
 	form = `<form id="` + formID + `" method="post" action="` + html.EscapeString(c.AnswerPath) +
-		`" hidden hx-boost="false" data-ask-card-form="` + strconv.FormatInt(c.ID, 10) + `">` + ret + `</form>`
+		`" hidden hx-boost="false" data-ask-card-form="` + strconv.FormatInt(c.ID, 10) + `"` + inChat + `>` + ret + `</form>`
 	return b.String(), form
 }
 

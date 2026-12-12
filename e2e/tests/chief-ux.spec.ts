@@ -172,6 +172,16 @@ async function script(body: { input?: { type?: string; content?: string; call_id
     await gate(hold[1]).wait();
     return { text: 'HELD-REPLY-' + hold[1] };
   }
+  const ocard = /OWNERCARD-ME (\S+)/.exec(first);
+  if (ocard) {
+    return {
+      call: {
+        id: 'call_ask_oc_' + requests.length,
+        name: 'ask_owner',
+        args: { question: `Which build should ship (${ocard[1]})?`, options: [{ label: 'Stable' }, { label: 'Beta' }, { label: 'Hold it' }] },
+      },
+    };
+  }
   if (first.includes('ASK-ME')) {
     return {
       call: {
@@ -1324,5 +1334,97 @@ for (const vp of [
       await expect(queue.locator(`#ask-${id}`), 'answered, it leaves the queue').toHaveCount(0);
       await queue.close();
     });
+  });
+}
+
+// THE CHIEF'S OWN QUESTION CARD, ANSWERED IN THE CHAT (an operator report: a
+// question of the chief's came up in its chat as a card they had to open, and
+// they answered it on the ask page). The chief asks with ask_owner — three
+// options — and in a later reply names that card ([[ask:<id>]], the ask card
+// every chat draws). On the chief page and in the chief panel, at 390px and
+// 1280px, as the reply lands and after a reload, the named card carries the
+// options in place; a tap answers THAT ask in the chat — sent as the owner's
+// next message naming the card, what the question card's own buttons send —
+// so it settles in session (answered_in_session, with no answered_via: never
+// the ask page's "browser" door). The card flips to answered live, the
+// question card it names does too, the Asks queue drops it, and the page never
+// navigates. RED at origin/main: the named card drew Open only.
+const askState = (id: string) => fix('askstate', '1', id);
+
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the chief's question card in its chat on a ${vp.name}`, () => {
+    test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
+
+    for (const surface of ['page', 'panel'] as const) {
+      for (const mode of ['live', 'after a reload', 'typed'] as const) {
+        if (mode === 'typed' && surface === 'page') continue; // one free-text case per viewport
+        test(`on the chief ${surface}, ${mode}: the named card is answered in place, in the chat`, async ({ page }) => {
+          test.setTimeout(120_000);
+          const tag = `${vp.name}-${surface}-${mode.replace(/\W+/g, '-')}-${stamp}`;
+          const question = `Which build should ship (${tag})?`;
+          const chat = surface === 'page' ? pageLog(page) : log(page);
+          const busy = surface === 'page' ? pageWorking(page) : working(page);
+          const say = (t: string) => (surface === 'page' ? sendOnPage(page, t) : send(page, t));
+          if (surface === 'page') await openChiefPage(page);
+          else await openChief(page);
+
+          await say(`OWNERCARD-ME ${tag}`);
+          const asked = chat.locator('[data-owner-ask]').filter({ hasText: question });
+          await expect(asked).toHaveAttribute('data-owner-ask-state', 'waiting', { timeout: 20_000 });
+          const id = (await asked.getAttribute('data-owner-ask-id')) ?? '';
+          expect(id, 'the question card names its stored ask').toMatch(/^\d+$/);
+          await say(`which one? ASKCARD-ME ${id}`);
+          await expect(chat.locator('[data-bubble="assistant"]').filter({ hasText: 'when you can' }).last()).toBeVisible({ timeout: 20_000 });
+          await expect(busy).toBeHidden({ timeout: 20_000 });
+          if (mode === 'after a reload') {
+            await page.reload();
+            if (surface === 'panel') await openChiefPanel(page);
+            else await expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
+          }
+          const card = () => chat.locator(`[data-bubble="assistant"] [data-ask-card-id="${id}"]`).last();
+          await expect(card()).toHaveAttribute('data-ask-card', 'open');
+          await expect(card().locator('[data-ask-card-option]'), 'the options, in place').toHaveText(['Stable', 'Beta', 'Hold it']);
+          await expect(card().locator('[data-ask-card-open-link]'), 'not Open alone').toHaveCount(0);
+          expect(askState(id), 'open before the tap').toBe('open||');
+          // The positive control of the queue check below: in the queue now.
+          const queue = await page.context().newPage();
+          await queue.goto(origin + '/attention');
+          await expect(queue.locator(`#ask-${id}`), 'in the Asks queue').toBeVisible();
+
+          const url = page.url();
+          const navs: string[] = [];
+          page.on('framenavigated', (f) => {
+            if (f === page.mainFrame()) navs.push(f.url());
+          });
+          const before = requests.length;
+          let answer = 'Beta';
+          if (mode === 'typed') {
+            answer = `Ship the beta to half the fleet (${tag})`;
+            await card().locator('[data-ask-card-text]').fill(answer);
+            await card().locator('[data-ask-card-send]').click();
+          } else {
+            const beta = card().locator('[data-ask-card-option]', { hasText: 'Beta' });
+            expect((await beta.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
+            if (vp.use.hasTouch) await beta.tap();
+            else await beta.click();
+          }
+          // Sent as the owner's next message: the chief's runtime got it as a turn.
+          await expect.poll(() => requests.slice(before).some((r) => r.first === answer), { timeout: 15_000 }).toBe(true);
+          await expect(card(), 'the card flips to answered').toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+          await expect(card().locator('[data-ask-card-answer-text]')).toHaveText(answer);
+          await expect(asked, 'the question card it names is answered too').toHaveAttribute('data-owner-ask-state', 'answered', { timeout: 20_000 });
+          // Settled in the chat, not through the ask page's door.
+          await expect.poll(() => askState(id), { timeout: 10_000 }).toBe(`answered_in_session||${answer}`);
+          await queue.reload();
+          await expect(queue.locator(`#ask-${id}`), 'answered, it leaves the queue').toHaveCount(0);
+          await queue.close();
+          expect(page.url(), 'the page never left the chat').toBe(url);
+          expect(navs, 'no navigation').toEqual([]);
+        });
+      }
+    }
   });
 }

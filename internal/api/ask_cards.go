@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -29,11 +30,15 @@ import (
 //     naming an ask (ask_mention_cards.go): the same card.
 //
 // 🔴 ONE CARD, ONE RULE, ONE ANSWER PATH. askCardOf composes every card;
-// askAnswersInline decides which of them carry answer controls; and those
-// controls post to askAnswerPath — the ask page's and the Asks queue's own
-// handler (handleAttentionAnswerForm → answerAsk), whose session, same-origin,
-// ownership, step-up and once-only checks stand for an inline answer exactly
-// as for theirs. Nothing here records an answer.
+// askAnswersInline (and, for the chief's own question card,
+// ownerCardAnswersInline) decides which of them carry answer controls; and
+// those controls post to askAnswerPath — the ask page's and the Asks queue's
+// own handler (handleAttentionAnswerForm → answerAsk), whose session,
+// same-origin, ownership, step-up and once-only checks stand for an inline
+// answer exactly as for theirs. The one exception: the chief's question card
+// in the chat it was asked in (ui.AskCard.InChat) is answered as the owner's
+// next message naming it, the door its own question card answers by
+// (askerAddressedCard → chiefCardAnswered). Nothing here records an answer.
 //
 // 🔴 THE CALL'S RESULT NAMES THE ASK; THE ASK DECIDES THE CARD. The id is read
 // from the result muster wrote for the call ({"id": N}), and it is a KEY only:
@@ -101,8 +106,65 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		who == askCardOfficer && askKindAnswersInline(a, true) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+	case who == askCardOwn && s.ownerCardAnswersInline(ctx, a, viewer):
+		// The chief's own question (ask_owner): answered on its card like any
+		// plain ask — in the chat it was asked in, as the owner's next message
+		// naming it (InChat), what the ask_owner card's own buttons send.
+		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
+		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+		c.InChat = askedInThisChat(ctx, a)
 	}
 	return c, true
+}
+
+// ownerCardAnswersInline is THE rule for which of the chief's OWNER CARDS an
+// inline card answers in place: the viewer's own (askHasPage) open question
+// the chief put to them with ask_owner — no step-up, no files (askCardOf's
+// earlier cases), proposing nothing. A card whose answer STARTS something
+// muster must show whole first is opened on its own page, as before: a route
+// ask_owner proposes (Proposes: its session and text), a chief proposal or a
+// routing rule's card (isProposalCard) and a page share's card (pageAskOpen,
+// "Open the page"). The answer route checks every one of these again.
+//
+// 🔴 AN OPERATOR REPORT: the chief's ask_owner card, named in its reply with
+// [[ask:<id>]], was drawn with Open only (askKindAnswersInline leaves every
+// owner card out), so the owner answered it on the ask page instead of in the
+// chat where it was asked.
+func (s *Server) ownerCardAnswersInline(ctx context.Context, a attention.Ask, viewer int64) bool {
+	if !a.OwnerCard || a.Status != attention.Open || a.Kind != attention.KindAsk || a.StepUp != nil || a.Proposes != nil ||
+		a.ToChief || a.TaskID != 0 || a.Asker.AgentID <= 0 || len(a.Attachments) > 0 || !askHasPage(a, viewer) {
+		return false
+	}
+	return !s.isProposalCard(ctx, a) && s.pageAskOpen(ctx, a.ID) == ""
+}
+
+// askCardChatKey carries the chat a card is drawn in (withAskCardChat).
+type askCardChatKey struct{}
+
+// askCardChat is a chat a card is drawn in: its agent and session key.
+type askCardChat struct {
+	agentID    int64
+	sessionKey string
+}
+
+// withAskCardChat is ctx drawing session's chat: an owner card asked IN it is
+// answered there as the owner's next message (askedInThisChat). Set by the two
+// renderers of a chief's chat (withChatLogLive, the streamed reply).
+func withAskCardChat(ctx context.Context, session agents.ChatSession) context.Context {
+	if session.AgentID <= 0 || session.SessionKey == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, askCardChatKey{}, askCardChat{agentID: session.AgentID, sessionKey: session.SessionKey})
+}
+
+// askedInThisChat reports whether owner card a was asked in the chat ctx
+// draws (withAskCardChat): its chief's, in that very session. Anywhere else —
+// another of the chief's chats, a page drawing no chat — its card answers
+// through the answer route, and muster's note of the answer reaches the chief
+// in the session it asked in (attention_delivery.go).
+func askedInThisChat(ctx context.Context, a attention.Ask) bool {
+	ch, ok := ctx.Value(askCardChatKey{}).(askCardChat)
+	return ok && a.OwnerCard && a.AskedSession != "" && a.AskedSession == ch.sessionKey && a.Asker.AgentID == ch.agentID
 }
 
 // askCardBody is the question past its first line (the card's title), capped.
@@ -140,7 +202,8 @@ func (s *Server) askAnswererWords(ctx context.Context, a attention.Ask) string {
 // askKindAnswersInline is THE rule for which KINDS of ask are answered in
 // place, away from the ask's own page: an open question (KindAsk) that is NOT
 // a step-up card, an owner card (a chief's proposal, a dispatch approval, a
-// rule card: their answer starts something), a task's ask (its Release
+// rule card: their answer starts something; the chief's own question card has
+// a rule of its own, ownerCardAnswersInline), a task's ask (its Release
 // option) or one put to the chief. system: muster's own asks may be answered
 // too (an officer's question, verified by its caller); otherwise only a
 // session's or an agent's.

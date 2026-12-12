@@ -2071,15 +2071,16 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		// the transcript's. One that EXPIRED unanswered is drawn as #496 drew
 		// every card, from the transcript (below): the owner's next typed reply
 		// still answers it in the chat, as it did before cards were stored.
+		// A result stored EMPTY (an opencode chief's: internal/api
+		// ownerCardsFor) names no ask; the server's OwnerCards still does, read
+		// from the chief's own card filed while the call ran.
 		if result != nil {
-			if id, ok := ReadOwnerCardResult(result.Content); ok {
-				st, have := v.OwnerCards[m.ToolID]
-				if !have {
-					st = OwnerCardState{AskID: id, Status: OwnerCardOpen}
-				}
-				if !st.Expired {
-					return storedOwnerAskCard(m.ToolID, ask, st), true
-				}
+			st, have := v.OwnerCards[m.ToolID]
+			if id, ok := ReadOwnerCardResult(result.Content); ok && !have {
+				st, have = OwnerCardState{AskID: id, Status: OwnerCardOpen}, true
+			}
+			if have && !st.Expired {
+				return storedOwnerAskCard(m.ToolID, ask, st), true
 			}
 		}
 		// Answered by the next line a person TYPED in the conversation, if any: a
@@ -3574,6 +3575,19 @@ func chatClientJS(name string, preview bool) string {
     card.querySelectorAll('button, input, textarea').forEach(function (el) { el.disabled = true; });
     sendText(text, card.getAttribute('data-owner-ask-id'));
   };
+  // THE SAME CARD, DRAWN AS AN INLINE ASK CARD (ask_card.go, AskCard.InChat):
+  // the chief's own ask_owner card named in its reply ([[ask:<id>]]) in the
+  // chat it was asked in. Its answer is sent as the owner's next message
+  // naming the card — what the card's own buttons send (above) — never through
+  // the composer, and once: its controls go off. The card flips to answered
+  // when the queue changes (askCardJS's live read), and the stored log's
+  // refetch draws it so. f is its answer form, text the answer.
+  logEl.__askCardInChatSend = function (f, text) {
+    if (f.getAttribute('data-ask-card-sent')) return;
+    f.setAttribute('data-ask-card-sent', '1');
+    document.querySelectorAll('[form="' + f.id + '"]').forEach(function (el) { el.disabled = true; el.setAttribute('aria-disabled', 'true'); });
+    sendText(text, f.getAttribute('data-ask-card-form'));
+  };
   if (!logEl.__ownerAskBound) {
     logEl.__ownerAskBound = true;
     logEl.addEventListener('click', function (e) {
@@ -3583,6 +3597,23 @@ func chatClientJS(name string, preview bool) string {
       logEl.__ownerAskSend(b.closest('[data-owner-ask]'), b.getAttribute('data-owner-ask-pick'));
     });
     logEl.addEventListener('submit', function (e) {
+      var af = e.target;
+      if (af && af.hasAttribute && af.hasAttribute('` + AskCardInChatAttr + `') && af.id) {
+        // The option pressed; else every box ticked and the text typed. An
+        // empty answer is left to askCardJS, which says what is missing.
+        var s = e.submitter, picks = [], typed = '';
+        if (s && s.name === 'option') picks.push(s.value);
+        else document.querySelectorAll('[form="' + af.id + '"]').forEach(function (c) {
+          if (c.type === 'checkbox' && c.checked) picks.push(c.value);
+          if (c.tagName === 'TEXTAREA' && c.value.trim()) typed = c.value.trim();
+        });
+        if (typed) picks.push(typed);
+        if (!picks.length) return;
+        e.preventDefault();
+        e.stopPropagation(); // the card's answer is this chat's, not askCardJS's post
+        logEl.__askCardInChatSend(af, picks.join(` + strconv.Quote(OwnerAskMultiSep) + `));
+        return;
+      }
       var f = e.target && e.target.closest ? e.target.closest('[data-owner-ask-form]') : null;
       if (!f) return;
       e.preventDefault();

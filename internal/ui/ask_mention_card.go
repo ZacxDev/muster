@@ -32,8 +32,10 @@ import (
 //     exists.
 //
 // What the card may answer in place is the server's rule (internal/api
-// askAnswersInline), the same for every chat; its controls post to the ask's
-// own answer route.
+// askAnswersInline, and ownerCardAnswersInline for the chief's own ask_owner
+// card), the same for every chat; its controls post to the ask's own answer
+// route, or — the chief's card in the chat it was asked in (AskCard.InChat) —
+// send the answer as the owner's next message there.
 
 // askMentionUnknown is what a marker no card answers for draws: one phrase
 // for every reason (unknown, another owner's, gone, malformed).

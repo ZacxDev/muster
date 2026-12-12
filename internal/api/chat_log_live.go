@@ -84,11 +84,14 @@ func relayOf(m agents.ChatMessage) *ui.ChatRelay {
 // the view strip all link mentions alike. The index is lazy: a log that names
 // nothing reads nothing.
 func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, session agents.ChatSession) {
+	// Every card below is drawn IN this chat: an owner card asked in it is
+	// answered here (askedInThisChat).
+	ctx = withAskCardChat(ctx, session)
 	v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
 	v.DispatchCards = s.dispatchCardsFor(ctx, v.Messages)
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
 	v.RouteAnswers = s.routeAnswerCardsFor(ctx, session.AgentID, v.Messages)
-	v.OwnerCards = s.ownerCardsFor(ctx, v.Messages)
+	v.OwnerCards = s.ownerCardsFor(ctx, session.AgentID, v.Messages)
 	// Each ask the agent raised, under the call that raised it (ask_cards.go).
 	v.AskCards = s.askCardsForChat(ctx, session.AgentID, v.Messages)
 	// The chief's chat: its replies draw session cards (session_cards.go) and
@@ -108,23 +111,47 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	}
 }
 
-// ownerCardsFor reads the stored ask of every ask_owner call in lines whose
-// result names one, by the call's tool id; nil when there is none. The read is
-// the viewer's principal's: another owner's ask is not found, and draws as an
-// open card that names nothing.
-func (s *Server) ownerCardsFor(ctx context.Context, lines []ui.ChatLine) map[string]ui.OwnerCardState {
+// ownerCardsFor reads the stored ask of every ask_owner call in lines (agent
+// agentID's chat) whose result names one, by the call's tool id; nil when
+// there is none. The read is the viewer's principal's: another owner's ask is
+// not found, and draws as an open card that names nothing.
+//
+// 🔴 AN ask_owner RESULT STORED EMPTY NAMES ITS CARD BY WHEN IT WAS FILED. An
+// opencode-runtime chief's turn records every tool call with NO output (ccd's
+// ocTurnOutcome; askCardsForChat's note), so its ask_owner result never names
+// the card muster stored for it, and the chat drew the call as a card of the
+// transcript's: its tap was sent as a line with no card named, which settles
+// nothing for the chief ("Chief: never close"), so the stored card stayed open
+// in the queue and was answered on its page. Such a call's card is the chief's
+// own owner card filed while it ran (askAtCall, the rule attention_ask's empty
+// results are matched by), so it is drawn — and answered — as that card.
+func (s *Server) ownerCardsFor(ctx context.Context, agentID int64, lines []ui.ChatLine) map[string]ui.OwnerCardState {
 	if s.ext.Attention == nil {
 		return nil
 	}
 	var out map[string]ui.OwnerCardState
+	calls := map[string]time.Time{}
+	var unnamed []ui.ChatLine
+	used := map[int64]bool{}
 	for _, l := range lines {
-		if l.Kind != "tool_result" || l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
+		if l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
+			continue
+		}
+		if l.Kind == "tool_call" {
+			calls[l.ToolID] = l.At
+			continue
+		}
+		if l.Kind != "tool_result" {
 			continue
 		}
 		id, ok := ui.ReadOwnerCardResult(l.Content)
 		if !ok {
+			if l.ToolOK && strings.TrimSpace(l.Content) == "" && ui.MusterToolIs(l.ToolName, askOwnerTool) {
+				unnamed = append(unnamed, l)
+			}
 			continue
 		}
+		used[id] = true
 		a, err := s.ext.Attention.Get(ctx, id)
 		if err != nil {
 			if !errors.Is(err, attention.ErrNotFound) {
@@ -132,6 +159,30 @@ func (s *Server) ownerCardsFor(ctx context.Context, lines []ui.ChatLine) map[str
 			}
 			continue
 		}
+		if out == nil {
+			out = map[string]ui.OwnerCardState{}
+		}
+		out[l.ToolID] = ownerCardState(a)
+	}
+	if len(unnamed) == 0 || agentID <= 0 {
+		return out
+	}
+	var cards []attention.Ask
+	for _, a := range s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: agentID}) {
+		if a.OwnerCard && a.Asker.AgentID == agentID {
+			cards = append(cards, a)
+		}
+	}
+	for _, l := range unnamed {
+		at, ok := calls[l.ToolID]
+		if !ok {
+			at = l.At
+		}
+		a, ok := askAtCall(cards, used, at, l.At)
+		if !ok {
+			continue
+		}
+		used[a.ID] = true
 		if out == nil {
 			out = map[string]ui.OwnerCardState{}
 		}
