@@ -41,7 +41,8 @@ func TestTheMailedReportScreensItsArcLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _, ok := fence.Parse(rep.Arcs)
-	want := "mirror:" + whereLabelledSID + " arc alpha/gadget-rollout +2 · read 37m ago · open · role originated · now: rotated [removed] today"
+	// One session described: its key is its id's first group.
+	want := whereLabelledSID[:8] + " arc alpha/gadget-rollout +2 · read 37m ago · open · role originated · now: rotated [removed] today"
 	if !ok || len(b.Lines) != 1 || b.Lines[0] != want {
 		t.Fatalf("mailed arcs %q, want the one described session's line, screened:\n%s", rep.Arcs, want)
 	}
@@ -221,48 +222,6 @@ func TestTheArcLinesGoBeforeAnythingElse(t *testing.T) {
 	}
 }
 
-// TestTheFleetReportDropsArcLinesBeforeSessions: a report whose arc lines do
-// not fit keeps EVERY session and drops the lines (counted); one that does
-// not fit even without them then drops sessions as before.
-func TestTheFleetReportDropsArcLinesBeforeSessions(t *testing.T) {
-	c := fleetCollected{ArcNonce: arcNonce}
-	for _, sid := range []string{whereLabelledSID, whereUnlabelledSID} {
-		c.Facts = append(c.Facts, fleetFact{Subject: focus.MirrorSubject(sid), Name: "s", State: "active",
-			FirstAt: arcLineNow.Add(-time.Hour), LastAt: arcLineNow, Arc: foundArc()})
-	}
-	w := fleetWindow{Since: "x", Until: "y"}
-	roomy, err := encodeFleetReport(c, w, nil, arcLineNow, nil, 1<<20)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rep fleetReport
-	if json.Unmarshal([]byte(roomy), &rep) != nil || len(rep.Sessions) != 2 || rep.ArcsOmitted != 0 {
-		t.Fatalf("control: %s", roomy)
-	}
-	if b, _, ok := fence.Parse(rep.Arcs); !ok || len(b.Lines) != 2 {
-		t.Fatalf("control: the arcs block %q", rep.Arcs)
-	}
-	bare := c
-	bare.Facts = append([]fleetFact(nil), c.Facts...)
-	for i := range bare.Facts {
-		bare.Facts[i].Arc = nil
-	}
-	without, _ := encodeFleetReport(bare, w, nil, arcLineNow, nil, 1<<20)
-	tight, err := encodeFleetReport(c, w, nil, arcLineNow, nil, len(without)+len(`,"arcs_omitted":2`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rep = fleetReport{}
-	if json.Unmarshal([]byte(tight), &rep) != nil || len(rep.Sessions) != 2 || rep.Coverage.Omitted != 0 || rep.Arcs != "" || rep.ArcsOmitted != 2 {
-		t.Fatalf("no room for the lines: %s", tight)
-	}
-	rep = fleetReport{}
-	smaller, _ := encodeFleetReport(c, w, nil, arcLineNow, nil, len(without)-1)
-	if json.Unmarshal([]byte(smaller), &rep) != nil || len(rep.Sessions) != 1 || rep.Coverage.Omitted != 1 || rep.Arcs != "" {
-		t.Fatalf("no room for a session either: %s", smaller)
-	}
-}
-
 // noLiveArcMirror is fakeMirror plus Phase 1's live arc read, which it
 // RECORDS: a fleet read must never make it.
 type noLiveArcMirror struct {
@@ -360,8 +319,9 @@ func fleetReads(t *testing.T, s *Server) map[string]string {
 // the one live read, IS seen by the same fake.
 func TestAFleetReadNeverReadsCairnLive(t *testing.T) {
 	s, m := arcFleetServer(t, true, true)
-	found := "mirror:" + whereLabelledSID + " arc alpha/gadget-rollout +2"
-	unread := "mirror:" + whereUnlabelledSID + " arc: not read (cairn-unreachable, 37m ago)"
+	// The two ids share "5a1b2c3d-": each key runs one character past it.
+	found := whereLabelledSID[:10] + " arc alpha/gadget-rollout +2"
+	unread := whereUnlabelledSID[:10] + " arc: not read (cairn-unreachable, 37m ago)"
 	for name, out := range fleetReads(t, s) {
 		lines := arcsOf(t, out)
 		compact := strings.HasSuffix(name, "compact")
@@ -524,7 +484,8 @@ func TestACutPageCarriesNoArcLineForACutSession(t *testing.T) {
 			t.Fatalf("%s: instrument check: the shown row has no arc line", name)
 		}
 		for _, l := range lines {
-			if !strings.HasPrefix(l, ans.Sessions[0].ID+" ") {
+			key, _, _ := strings.Cut(l, " ")
+			if arcKeyRows(key, map[string]bool{ans.Sessions[0].ID: true}) != 1 {
 				t.Errorf("%s: an arc line names a session the cap cut: %q", name, l)
 			}
 		}

@@ -477,27 +477,86 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 	}
 
 	withheld, secrets, titlesLeft, prsLeft, unknownCwd := 0, 0, 0, 0, 0
-	field := func(v string) string {
+	// screen is THE screen of a free-text field, the one every field and
+	// both forms of an arc line pass: normalised; withheld whole when it holds
+	// a character nobody could see; on the mail door, every secret-shaped run
+	// cut out. cut reports that it withheld or cut anything; count, that the
+	// coverage gaps count it.
+	screen := func(v string, count bool) (out string, cut bool) {
 		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
 		if v == "" {
-			return v
+			return v, false
 		}
 		if textscreen.HiddenCharRefusal(v) != "" {
-			withheld++
-			return fleetWithheld
+			if count {
+				withheld++
+			}
+			return fleetWithheld, true
 		}
 		if mail != nil {
 			var n int
 			v, n = textscreen.StripSecretShaped(v)
-			secrets += n
+			if count {
+				secrets += n
+			}
+			return v, n > 0
 		}
-		return v
+		return v, false
+	}
+	field := func(v string) string {
+		out, _ := screen(v, true)
+		return out
+	}
+	// screenArc is a session's two arc lines, built from its arc's text
+	// screened PART BY PART — home, slug, status, role, the state-now head —
+	// never as the joined line: "home/slug" joins two names into one run of
+	// token characters, which the secret screen would read as a token. Each
+	// part is counted. 🔴 A part that holds an invisible character withholds
+	// the whole line; a session any part of which the screen changed gets NO
+	// compact line (the compact form cuts its parts short, so the full line
+	// is the only form whose cut parts the screen saw whole).
+	screenArc := func(a *mirror.WindowArc) (full, compact string) {
+		if a == nil {
+			return "", ""
+		}
+		sa := *a
+		cut, hidden := false, false
+		part := func(v string) string {
+			if v == "" {
+				return v
+			}
+			out, c := screen(v, true)
+			cut = cut || c
+			hidden = hidden || out == fleetWithheld
+			return out
+		}
+		if len(a.Arc.Arcs) > 0 {
+			it := a.Arc.Arcs[0]
+			it.Home, it.Slug, it.Status, it.Role = part(it.Home), part(it.Slug), part(it.Status), part(it.Role)
+			if len(it.StateNow) > 0 {
+				it.StateNow = []string{part(it.StateNow[0])}
+			}
+			sa.Arc.Arcs = append([]mirror.CairnArcItem{it}, a.Arc.Arcs[1:]...)
+		}
+		full = fleetArcLine(&sa, now, false)
+		switch {
+		case full == "":
+			return "", ""
+		case hidden:
+			return fleetWithheld, ""
+		case cut:
+			return full, ""
+		}
+		return full, fleetArcLine(&sa, now, true)
 	}
 	rows := []fleetSession{}
-	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index.
+	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index:
+	// e its full line, compact its compact one ("" for none: a status that
+	// read nothing has no compact line).
 	type arcAt struct {
-		row int
-		e   fleetArcEntry
+		row     int
+		e       fleetArcEntry
+		compact string
 	}
 	var arcs []arcAt
 	for _, f := range c.Facts {
@@ -538,11 +597,9 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 			row.Focus = append(row.Focus, fleetFocus{Title: field(t.Title), At: t.At.UTC().Format(time.RFC3339)})
 		}
 		titlesLeft += f.TitlesOmitted
-		if l := fleetArcLine(f.Arc, now, false); l != "" {
-			// The mail door screens it like every other free-text field.
-			if l = field(l); l != "" {
-				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}})
-			}
+		// Screened like every other free-text field, part by part (screenArc).
+		if l, compact := screenArc(f.Arc); l != "" {
+			arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}, compact: compact})
 		}
 		rows = append(rows, row)
 	}
@@ -561,61 +618,132 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	rep := fleetReport{Type: fleetReportType, V: fleetReportVersion, RequestID: requestID,
 		GeneratedAt: now.UTC().Format(time.RFC3339), Window: window, Sessions: rows}
-	// keepArcs is how many arc lines are shown: the size cap takes them first.
-	keepArcs := len(arcs)
-	finish := func(omitted int) string {
-		var shown []fleetArcEntry
-		listed := 0
+	// arcBytes is what an arcs block takes in the encoding.
+	arcBytes := func(block string) int { return len(`,"arcs":`) + len(asciiJSON(block)) }
+	// fillArcs is the shown sessions' arcs block within budget bytes, in the
+	// report's session order: as many FULL lines as fit with every later
+	// session on its COMPACT line, the most full lines that do; when even all
+	// compact lines do not fit, lines are left out from the end. omitted counts
+	// the shown sessions with a line that carries none (a status that read
+	// nothing has no compact line, so falling back leaves it out too).
+	fillArcs := func(budget int) (block string, omitted int) {
+		var listed []arcAt
 		for _, a := range arcs {
-			if a.row >= len(rep.Sessions) {
-				break
-			}
-			listed++
-			if len(shown) < keepArcs {
-				shown = append(shown, a.e)
+			if a.row < len(rep.Sessions) {
+				listed = append(listed, a)
 			}
 		}
-		rep.Arcs, rep.ArcsOmitted = "", listed-len(shown)
-		if len(shown) > 0 {
-			rep.Arcs = fleetArcsBlock(shown, c.ArcNonce)
+		if len(listed) == 0 {
+			return "", 0
 		}
-		g := append([]string(nil), gaps...)
-		if titlesLeft > 0 {
-			g = append(g, fmt.Sprintf("%d older focus title(s) left out (at most %d per session)", titlesLeft, focus.MaxWindowTitles))
+		ids := make([]string, len(rep.Sessions))
+		for i, r := range rep.Sessions {
+			ids[i] = r.ID
 		}
-		if withheld > 0 {
-			g = append(g, fmt.Sprintf("%d field(s) withheld (an invisible character)", withheld))
+		// The keys, cut once among the shown sessions (fleetArcKeys).
+		keys := fleetArcKeys(ids)
+		// mixed is the first full lines full, the rest compact, the first
+		// keep of them kept, each under its key.
+		mixed := func(full, keep int) []fleetArcEntry {
+			var out []fleetArcEntry
+			for i, a := range listed[:keep] {
+				e := a.e
+				e.key = keys[e.id]
+				if i >= full {
+					if a.compact == "" {
+						continue
+					}
+					e.line = a.compact
+				}
+				out = append(out, e)
+			}
+			return out
 		}
-		if secrets > 0 {
-			g = append(g, fmt.Sprintf("%d secret-shaped string(s) removed", secrets))
+		fits := func(es []fleetArcEntry) bool {
+			return len(es) == 0 || arcBytes(fleetArcsBlock(es, c.ArcNonce)) <= budget
 		}
-		if prsLeft > 0 {
-			g = append(g, fmt.Sprintf("%d pull request(s) left out (at most %d per session)", prsLeft, fleetMaxPRs))
+		pick := func(es []fleetArcEntry) (string, int) {
+			if len(es) == 0 {
+				return "", len(listed)
+			}
+			return fleetArcsBlock(es, c.ArcNonce), len(listed) - len(es)
 		}
-		if unknownCwd > 0 {
-			g = append(g, fmt.Sprintf("%d session(s) whose working directory muster does not know were left out", unknownCwd))
+		n := len(listed)
+		if fits(mixed(n, n)) {
+			return pick(mixed(n, n))
 		}
-		if g == nil {
-			g = []string{}
+		if fits(mixed(0, n)) {
+			// The most full lines that fit: more full lines, more bytes.
+			lo, hi := 0, n // mixed(lo, n) fits; mixed(hi, n) does not
+			for hi-lo > 1 {
+				mid := (lo + hi) / 2
+				if fits(mixed(mid, n)) {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			return pick(mixed(lo, n))
 		}
-		rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
-		return asciiJSON(rep)
+		// Not even every compact line: the most compact lines that fit.
+		lo, hi := 0, n
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if fits(mixed(0, mid)) {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return pick(mixed(0, lo))
 	}
-	// 🔴 THE HARD CAP: the arc lines go first, from the oldest-active end;
-	// then sessions are dropped from that end until the whole encoding fits,
-	// and each dropped one is counted.
+	finish := func(omitted int) string {
+		rep.Arcs, rep.ArcsOmitted = "", 0
+		encode := func() string {
+			g := append([]string(nil), gaps...)
+			if titlesLeft > 0 {
+				g = append(g, fmt.Sprintf("%d older focus title(s) left out (at most %d per session)", titlesLeft, focus.MaxWindowTitles))
+			}
+			if withheld > 0 {
+				g = append(g, fmt.Sprintf("%d field(s) withheld (an invisible character)", withheld))
+			}
+			if secrets > 0 {
+				g = append(g, fmt.Sprintf("%d secret-shaped string(s) removed", secrets))
+			}
+			if prsLeft > 0 {
+				g = append(g, fmt.Sprintf("%d pull request(s) left out (at most %d per session)", prsLeft, fleetMaxPRs))
+			}
+			if unknownCwd > 0 {
+				g = append(g, fmt.Sprintf("%d session(s) whose working directory muster does not know were left out", unknownCwd))
+			}
+			if g == nil {
+				g = []string{}
+			}
+			rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
+			return asciiJSON(rep)
+		}
+		// The arc lines get their slice (fleetArcReserveBytes), or all the
+		// room the sessions leave when that is more.
+		base := encode()
+		rep.Arcs, rep.ArcsOmitted = fillArcs(max(fleetArcReserveBytes, maxBytes-len(base)-fleetArcsOmittedRoom))
+		if rep.Arcs == "" && rep.ArcsOmitted == 0 {
+			return base
+		}
+		return encode()
+	}
+	// 🔴 THE HARD CAP, with a slice held for the arc lines
+	// (fleetArcReserveBytes, filled by fillArcs): sessions are dropped from
+	// the oldest-active end, each counted, and their lines with them, until
+	// the whole encoding fits. With no session left there is no arc line
+	// either, so what still does not fit cannot be made to.
 	out := finish(omitted)
-	for len(out) > maxBytes && keepArcs > 0 {
-		keepArcs--
-		out = finish(omitted)
-	}
-	for len(out) > maxBytes && len(rep.Sessions) > 0 {
+	for len(out) > maxBytes {
+		if len(rep.Sessions) == 0 {
+			return "", errFleetReport("the report does not fit a reply even with no sessions in it")
+		}
 		rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
 		omitted++
 		out = finish(omitted)
-	}
-	if len(out) > maxBytes {
-		return "", errFleetReport("the report does not fit a reply even with no sessions in it")
 	}
 	return out, nil
 }

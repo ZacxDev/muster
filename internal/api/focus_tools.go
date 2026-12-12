@@ -311,31 +311,30 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 		}
 	}
 	size := len(toolJSON(out)) + len(`,"sessions":[]`)
-	shownRows := []any{}
-	for _, r := range rows {
-		n := len(toolJSON(r)) + 1
-		// 🔴 THE HARD CAP, with room for the marker; at least one row, so a
-		// page is never empty while sessions remain.
-		if len(shownRows) > 0 && size+n > fleetListMaxBytes-overviewMarkerRoom {
-			break
-		}
-		size += n
-		shownRows = append(shownRows, r)
+	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, from each
+	// host's cached copy, with room held for them while rows are admitted.
+	arcsOn, nonce := s.fleetArcsOn(ctx), ""
+	lines, ids := make([]fleetArcEntry, len(rows)), make([]string, len(rows))
+	for i, sub := range page {
+		ids[i] = sub.row.ID
 	}
-	out["sessions"] = shownRows
-	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, only in the
-	// room the rows left, from each host's cached copy.
-	if s.fleetArcsOn(ctx) {
-		var arcs []fleetArcEntry
-		for _, sub := range page[:len(shownRows)] {
+	if arcsOn {
+		nonce = fence.NewNonce()
+		for i, sub := range page {
 			if sub.kind != chiefnudge.KindMirror {
 				continue
 			}
 			if l := fleetArcLine(sub.view.Arc, now, view == viewCompact); l != "" {
-				arcs = append(arcs, fleetArcEntry{id: sub.row.ID, line: l})
+				lines[i] = fleetArcEntry{id: sub.row.ID, line: l}
 			}
 		}
-		fitFleetArcs(out, size, fleetListMaxBytes-overviewMarkerRoom, arcs, fence.NewNonce())
+	}
+	// 🔴 THE HARD CAP, with room for the marker (and the arc lines' slice);
+	// at least one row, so a page is never empty while sessions remain.
+	shownRows, arcs, size := admitFleetRows(rows, ids, lines, size, fleetListMaxBytes-overviewMarkerRoom, nonce)
+	out["sessions"] = shownRows
+	if arcsOn {
+		fitFleetArcs(out, size, fleetListMaxBytes-overviewMarkerRoom, arcs, nonce)
 	}
 	if shown := start + len(shownRows); shown < len(subs) {
 		next := nextPageCursor(fleetListToolName, keys[shown-1], view, cur, now)

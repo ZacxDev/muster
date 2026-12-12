@@ -4699,10 +4699,20 @@ directories whose sessions a reply may describe ([configuration](configuration.m
 
    With `MUSTER_FLEET_CAIRN` on, the reply may also carry `arcs` — one fenced
    block (`cairn-arc`) with a short [Cairn arc line](chief.md#arc-lines-in-the-fleet-reads)
-   per described session that has one, each starting with the session's `id`
-   — and `arcs_omitted`, how many of the described sessions' lines the cap
-   left out. Both are absent otherwise. The arc lines are left out before any
-   session is.
+   per described session that has one, each starting with a key: the
+   shortest start of the session's `id` after `mirror:` that no other
+   described session shares (at least 8 characters; the full `id` when none
+   does) — and `arcs_omitted`, how many of the described sessions' lines the cap
+   left out. Both are absent otherwise. Up to 4 KiB of the reply's 16 KiB
+   is held for the block (whatever it needs less of goes to sessions). It is
+   filled with full lines first, in session order, then each later described
+   session's compact line; only lines that still do not fit are left out
+   (counted), never a session to make room for them. Both forms are built
+   from the arc's text screened part by part (home, slug, status, role,
+   the "state now" head), each like every other field, so a `home/slug`
+   joined into a long name is not read as a token. A part holding an
+   invisible character withholds the line, and a session any part of
+   which the screen changed gets no compact line.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 

@@ -606,29 +606,28 @@ func (s *Server) toolSessionsOverview(ctx context.Context, caller agents.Agent, 
 			rows = append(rows, row)
 		}
 	}
-	out := []any{}
-	for _, row := range rows {
-		n := len(toolJSON(row)) + 1
-		// 🔴 THE HARD CAP: room is kept for the truncation marker itself. At
-		// least one row is always shown, so a page can never be empty while
-		// sessions remain (a cursor that never moves).
-		if len(out) > 0 && size+n > overviewMaxBytes-overviewMarkerRoom {
-			break
-		}
-		size += n
-		out = append(out, row)
+	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, from each
+	// host's cached copy, with room held for them while rows are admitted.
+	arcsOn, nonce := s.fleetArcsOn(ctx), ""
+	lines, ids := make([]fleetArcEntry, len(rows)), make([]string, len(rows))
+	for i, ls := range page {
+		ids[i] = ls.sub.String()
 	}
-	res["sessions"] = out
-	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, only in the
-	// room the rows left, from each host's cached copy.
-	if s.fleetArcsOn(ctx) {
-		var arcs []fleetArcEntry
-		for _, ls := range page[:len(out)] {
+	if arcsOn {
+		nonce = fence.NewNonce()
+		for i, ls := range page {
 			if l := fleetArcLine(ls.arc, now, view == viewCompact); l != "" {
-				arcs = append(arcs, fleetArcEntry{id: ls.sub.String(), line: l})
+				lines[i] = fleetArcEntry{id: ls.sub.String(), line: l}
 			}
 		}
-		fitFleetArcs(res, size, overviewMaxBytes-overviewMarkerRoom, arcs, fence.NewNonce())
+	}
+	// 🔴 THE HARD CAP: room is kept for the truncation marker itself (and the
+	// arc lines' slice). At least one row is always shown, so a page can never
+	// be empty while sessions remain (a cursor that never moves).
+	out, arcs, size := admitFleetRows(rows, ids, lines, size, overviewMaxBytes-overviewMarkerRoom, nonce)
+	res["sessions"] = out
+	if arcsOn {
+		fitFleetArcs(res, size, overviewMaxBytes-overviewMarkerRoom, arcs, nonce)
 	}
 	if shown := start + len(out); shown < len(all) {
 		next := nextPageCursor(sessionsOverviewToolName, keys[shown-1], view, cur, now)
