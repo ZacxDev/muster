@@ -47,6 +47,10 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// (countSessionTurn): the agent's owner, whose open chats draw it.
 		"(*Server).countSessionTurn → broadcastTo(a.OwnerID)",
 		"(*Server).countSessionTurn → broadcastTo(a.OwnerID)", // its start and its end
+		// A turn of a person's chat with an officer started or ended
+		// (officer_operator_chat.go): to that PERSON (the turn's uid, whose chat
+		// it is — a team officer's chat included), whose open Chat tabs re-read.
+		"(*Server).officerChatTurnMoved → broadcastTo(uid)",
 		// The machine message door stored its turn's reply (machine_agents.go):
 		// chat.reply to the agent's owner, whose open chats refetch on it — the
 		// door's principal is a machine token's, not the chats' viewer.

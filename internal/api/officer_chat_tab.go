@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
@@ -32,16 +33,25 @@ import (
 // officer — the person must manage it (sc.Manage), exactly as the chat's POST
 // is — and draws the same partial from the same renderer.
 //
-// LIVE WITHOUT A RELOAD: the log re-reads itself every few seconds while a
-// turn is answering (it carries data-chat-working) and slowly otherwise while
-// the tab is on screen, so a reply, a chief's message or a new card appears
-// with no reload. Sending still posts the form to POST /officers/{id}/chat —
-// the officer's own chat lane (runOperatorChat), never the agent page's
-// socket — and lands back on this tab (chat-sent).
+// LIVE WITHOUT A RELOAD, AND NO POLLING WHILE IDLE: the log re-reads itself
+// on its chat's turn event (officerChatTurnMoved: EventChatTurn, sent when a
+// turn starts and when it ends), on the composer's own send (mv-sent), on an
+// ask answered or raised anywhere (EventAttentionChanged), and when the event
+// stream (re)connects. Only while it shows work in flight (data-chat-working:
+// a turn on another replica, the work after your answer) does it also re-read
+// every few seconds. Sending goes through THE composer (ui.OfficerChatComposer:
+// the agent views' box, its draft and Enter to send) to POST
+// /officers/{id}/chat — the officer's own chat lane (runOperatorChat), never
+// the agent page's socket — without leaving the page; without script the
+// browser posts the same form and lands back on this tab (chat-sent).
 // ---------------------------------------------------------------------------
 
 // officerChatLogID is the Chat tab's log container.
 const officerChatLogID = "officer-chat-log"
+
+// officerChatInputID is the Chat tab composer's message box (the composer's
+// own id: ui.OfficerChatComposer draws THE composer).
+const officerChatInputID = "mv-input"
 
 // officerChatAvailable reports whether the viewer may chat with officer v
 // here: they manage it, and it is a builtin officer (whether it can answer
@@ -86,14 +96,7 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		return b.String()
 	}
 	src := esc(officerChatLogPath(sc, v.ID))
-	// Re-read every 3 s while it answers (or works an item after your answer:
-	// officer_chat_asks.go), every 20 s otherwise while this tab is on
-	// screen, and as soon as an ask is answered or raised anywhere (the
-	// page's event stream); never while the page is hidden.
-	trigger := `every 3s [document.visibilityState==='visible' && !this.closest('[hidden]') && !!this.querySelector('[data-chat-working]')], ` +
-		`every 20s [document.visibilityState==='visible' && !this.closest('[hidden]')], ` +
-		`sse:` + EventAttentionChanged + `[document.visibilityState==='visible' && !this.closest('[hidden]')] from:body delay:500ms`
-	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(trigger) +
+	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(officerChatLogTrigger(o)) +
 		`" hx-swap="innerHTML" data-officer-chat-log="` + src + `">`)
 	b.WriteString(s.officerChatLogHTML(r.Context(), sc, v, o))
 	b.WriteString(`</div>`)
@@ -101,11 +104,49 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	// a tap's date and time (ui chat_time.go): this is a chat view too.
 	b.WriteString(ui.ChatTimeScriptHTML())
 	name := ui.OfficerPlainName(v.Name, v.ID)
-	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/chat") + `" class="flex flex-col gap-2" data-chat-form>` + sc.ownerField() + `
-<label for="officer-chat-message" class="sr-only">Message to ` + esc(name) + `</label>
-<textarea id="officer-chat-message" name="message" rows="3" maxlength="` + strconv.Itoa(operatorChatMaxRunes) + `" class="` + adminInput + `" placeholder="Message ` + esc(name) + `"></textarea>
-<button type="submit" class="` + adminButton + ` ` + ui.OfficerRowButtonClass + `">Send</button></form></section>`)
+	cv := ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
+		DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)}
+	if sc.Team {
+		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
+	}
+	if r.URL.Query().Get("notice") == "chat-sent" {
+		// The browser's own send landed here: the box's draft lets it go
+		// (composer_draft.go settles a hand-off by an OK notice).
+		cv.Notice, cv.NoticeOK = officerChatSentWords, true
+	}
+	var c strings.Builder
+	_ = ui.OfficerChatComposer(cv).Render(&c)
+	b.WriteString(`<div data-officer-chat-composer>` + c.String() + `</div></section>`)
 	return b.String()
+}
+
+// officerChatPath is officer id's chat route (POST: a message to it).
+func officerChatPath(id string) string { return officersPagePath + "/" + url.PathEscape(id) + "/chat" }
+
+// officerChatSentWords is what a message the browser sent itself lands with.
+const officerChatSentWords = "Sent. It answers below in a moment."
+
+// officerChatEventID is the id EventChatTurn carries for the person's chat
+// with officer o (officerChatTurnMoved): it names the officer by owner and id,
+// and a "/" no agent name holds, so an agent page's own chat.turn filter
+// (ui chatLogTrigger) never matches it.
+func officerChatEventID(o officers.Officer) string {
+	return "officer-chat/" + strconv.FormatInt(o.Owner, 10) + "/" + o.ID
+}
+
+// officerChatLogTrigger is the Chat tab log's hx-trigger: its chat's turn
+// event, the composer's own send, an ask answered or raised anywhere, the
+// event stream (re)connecting — and, only while the log shows work in flight
+// (data-chat-working), every few seconds. 🔴 NO POLLING WHILE IDLE: an idle
+// chat is re-read only on an event. None while the page or the tab is hidden.
+func officerChatLogTrigger(o officers.Officer) string {
+	shown := `document.visibilityState==='visible' && !this.closest('[hidden]')`
+	quoted, _ := json.Marshal(officerChatEventID(o))
+	return `sse:` + EventChatTurn + `[JSON.parse(detail.data).id===` + string(quoted) + `] from:body, ` +
+		`mv-sent from:document, ` +
+		`sse:` + EventAttentionChanged + `[` + shown + `] from:body delay:500ms, ` +
+		`htmx:sseOpen from:body, ` +
+		`every 3s [` + shown + ` && !!this.querySelector('[data-chat-working]')]`
 }
 
 // officerChatLogHTML is the Chat tab's log for the viewer and officer o (v
@@ -140,6 +181,11 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		rows = kept
 	}
 	lv.Inserts = chatInserts(msgs, rows)
+	if len(msgs) == 0 {
+		// Its type's starter prompts, in its empty chat: a tap fills the
+		// composer's box (#mv-input), the person sends.
+		lv.Starters, lv.StarterTarget = s.officerStarterPrompts(ctx, sc.Owner, v.ID), officerChatInputID
+	}
 	var b strings.Builder
 	body, _, err := ui.ChatLogBody(lv)
 	if err != nil {

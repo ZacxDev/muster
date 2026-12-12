@@ -10,6 +10,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
@@ -602,58 +604,237 @@ func contentReviewKey(id int64, es []plugins.ContentEntry) string {
 
 const officerContentID = "officer-content"
 
-// officerContentHTML is the officer page's Content tab: each of the
-// officer's sets (its owner's) as a group — its title, its state and Suspend
-// on an approved set — of its entries as CARDS (contentEntryCardHTML), each
-// opening its detail (GET /plugins/content-entries/{id}). Its empty state when
-// it has no set.
-func (s *Server) officerContentHTML(ctx context.Context, sc officerScope, officer string) string {
+// THE CONTENT TAB IS FOR AN OFFICER THAT POSTS. It is drawn only for one bound
+// to a posting plugin (a live plugin of its owner's whose deliver_to names
+// it), or that has content sets, or that posted (officerContentShown); any
+// other officer's page has no Content tab at all, and ?tab=content falls back
+// to the Overview (officerTabsHTML). When drawn it has two sections:
+//
+//   - Coming up: its sets (each with Suspend while approved, and its opening
+//     DM templates) of the entries still to go out, as cards
+//     (contentEntryCardHTML) — and, closed beneath, the planned posts that did
+//     not go out (vetoed, missed, failed, withdrawn, expired, unconfirmed);
+//   - Posted: what it sent as a post or a reply, newest first — where, when
+//     and a link to see it where muster can build one — from its SENT DRAFTS
+//     (officerSentDrafts: every post, a content entry's and any other), paged
+//     by ?posted_before=.
+//
+// An entry that went out is drawn once, under Posted, as the draft that sent
+// it.
+
+// officerPostedPageSize is how many posts the Posted section draws a page.
+const officerPostedPageSize = 20
+
+// officerPostedBeforeParam pages the Posted section: the sent time of the
+// last post of the page before (RFC 3339).
+const officerPostedBeforeParam = "posted_before"
+
+// officerContentShown is THE rule for whether an officer's page has a Content
+// tab: it is bound to a posting plugin, has a content set, or posted.
+func officerContentShown(bound bool, sets, posted int) bool {
+	return bound || sets > 0 || posted > 0
+}
+
+// upcomingEntryStates are the entry states Coming up draws: the ones still to
+// go out. A posted entry is Posted's (as its draft); the rest did not go out.
+var upcomingEntryStates = map[string]bool{
+	plugins.ContentStatePending: true, plugins.ContentStateScheduled: true, plugins.ContentStateWaitingMedia: true,
+	plugins.ContentStateInVeto: true, plugins.ContentStateDue: true, plugins.ContentStateApproved: true,
+}
+
+// officerBoundToPlugin reports whether one of the viewer's live plugins
+// delivers to their officer (deliver_to "officer:<id>"): it posts through it.
+// The plugin list is the principal's own (the store's owner filter), and a
+// plugin binds only its owner's officers, so a team's officer is answered by
+// its content alone (false here).
+func (s *Server) officerBoundToPlugin(ctx context.Context, sc officerScope, officer string) bool {
+	if s.ext.Plugins == nil || sc.Team {
+		return false
+	}
+	all, err := s.ext.Plugins.List(ctx)
+	if err != nil {
+		s.logger.Printf("officers: list plugins for %s's content: %v", officer, err)
+		return false
+	}
+	for _, p := range all {
+		if p.RevokedAt == nil && p.DeliverTo != nil && *p.DeliverTo == plugins.DeliverToOfficerPrefix+officer {
+			return true
+		}
+	}
+	return false
+}
+
+// officerPostedPage is officer's posts and replies sent before before (zero:
+// the newest), newest first, at most officerPostedPageSize of them — every
+// draft sent at the last one's instant too, so a tie never splits — and the
+// next page's cursor (zero when there is none).
+func (s *Server) officerPostedPage(ctx context.Context, sc officerScope, officer string, before time.Time) ([]plugins.Draft, time.Time, error) {
+	if before.IsZero() {
+		before = feedNoCursor
+	}
+	raw, err := s.officerSentDrafts(ctx, sc, officer, before, 4*officerPostedPageSize)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	var all []plugins.Draft
+	for _, d := range raw {
+		if d.Status != plugins.DraftSent {
+			continue
+		}
+		if k := d.Target().Kind; k != plugins.TargetPost && k != plugins.TargetReply {
+			continue
+		}
+		all = append(all, d)
+	}
+	sort.SliceStable(all, func(i, j int) bool { return sentAt(all[i]).After(sentAt(all[j])) })
+	if len(all) <= officerPostedPageSize {
+		return all, time.Time{}, nil
+	}
+	keep := officerPostedPageSize
+	last := sentAt(all[keep-1])
+	for keep < len(all) && sentAt(all[keep]).Equal(last) {
+		keep++
+	}
+	var next time.Time
+	if keep < len(all) {
+		next = last
+	}
+	return all[:keep], next, nil
+}
+
+// postedBeforeOf is r's Posted page cursor (zero for the first page).
+func postedBeforeOf(r *http.Request) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get(officerPostedBeforeParam))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// officerContentHTML is the officer page's Content tab for r, and whether the
+// page has one (officerContentShown): Coming up, then Posted.
+func (s *Server) officerContentHTML(ctx context.Context, r *http.Request, sc officerScope, officer string) (string, bool) {
 	ps, ok := s.contentStore()
 	if !ok {
-		return `<p class="text-sm text-fg2" id="officer-content-none">Content sets need plugins, which this server does not run.</p>`
+		return "", false
 	}
+	esc := html.EscapeString
 	sets, err := ps.ContentSets(ctx, officer, nil, 20)
 	if err != nil {
+		// Drawn, saying so: a read that failed is no reason to hide the tab.
 		s.logger.Printf("officers: read %s's content sets: %v", officer, err)
 		return `<section class="` + adminCard + `" id="` + officerContentID + `"><h2 class="text-base font-semibold text-fg">Content</h2>` +
-			`<p class="text-sm text-fg2">Its content sets could not be read just now.</p></section>`
+			`<p class="text-sm text-fg2">Its content could not be read just now.</p></section>`, true
+	}
+	var own []plugins.ContentSet
+	for _, cs := range sets {
+		if cs.OwnerID == sc.Owner {
+			own = append(own, cs)
+		}
+	}
+	before := postedBeforeOf(r)
+	posted, next, perr := s.officerPostedPage(ctx, sc, officer, before)
+	if perr != nil {
+		s.logger.Printf("officers: read %s's posts: %v", officer, perr)
+	}
+	if !officerContentShown(s.officerBoundToPlugin(ctx, sc, officer), len(own), len(posted)) && before.IsZero() && perr == nil {
+		return "", false
 	}
 	scheds, err := s.officerStore.ListSchedules(ctx, sc.Owner, officer)
 	if err != nil {
 		s.logger.Printf("officers: read %s's schedules for its content: %v", officer, err)
 	}
-	esc := html.EscapeString
-	back := officerHref(sc, officer, "")
+	back := officerHref(sc, officer, "") + joinQuery(sc, officerTabParam+"="+officerTabContent)
 	now := time.Now()
-	var b strings.Builder
-	n := 0
-	for _, cs := range sets {
-		if cs.OwnerID != sc.Owner {
+	var up, ended strings.Builder
+	nEnded := 0
+	for _, cs := range own {
+		var cards strings.Builder
+		for _, e := range cs.Entries {
+			switch st := plugins.EntryState(cs, e, now); {
+			case upcomingEntryStates[st]:
+				cards.WriteString(contentEntryCardHTML(cs, e, scheds, now))
+			case st != plugins.ContentStatePosted:
+				ended.WriteString(contentEntryCardHTML(cs, e, scheds, now))
+				nEnded++
+			}
+		}
+		live := cs.Status == plugins.ContentSetPending || cs.Status == plugins.ContentSetApproved
+		if cards.Len() == 0 && !(live && len(cs.Templates) > 0) {
 			continue
 		}
-		n++
 		id := strconv.FormatInt(cs.ID, 10)
-		b.WriteString(`<section class="` + adminCard + `" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
-<div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</h2><span class="` + ui.AsksPillClass + `">` + esc(contentSetStatusWords(cs.Status)) + `</span>`)
+		up.WriteString(`<section class="` + adminCard + `" data-officer-content-set="` + id + `" data-content-status="` + esc(cs.Status) + `">
+<div class="flex flex-wrap items-center gap-2"><h3 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(textplain.Title(cs.Title)) + `</h3><span class="` + ui.AsksPillClass + `">` + esc(contentSetStatusWords(cs.Status)) + `</span>`)
 		if cs.Status == plugins.ContentSetApproved && sc.Manage {
-			b.WriteString(`<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/suspend"><input type="hidden" name="return" value="` + esc(back) + `">` +
+			up.WriteString(`<form method="POST" action="` + contentSetsDecidePath + `/` + id + `/suspend"><input type="hidden" name="return" value="` + esc(back) + `">` +
 				`<button type="submit" class="` + adminQuiet + `" data-content-suspend>Suspend</button></form>`)
 		}
-		b.WriteString(`</div><ul class="` + ui.OfficerCardGridClass + `">`)
-		for _, e := range cs.Entries {
-			b.WriteString(contentEntryCardHTML(cs, e, scheds, now))
+		up.WriteString(`</div>`)
+		if cards.Len() > 0 {
+			up.WriteString(`<ul class="` + ui.OfficerCardGridClass + `">` + cards.String() + `</ul>`)
+		}
+		for _, t := range cs.Templates {
+			up.WriteString(officerTemplateRowHTML(t, back, live && sc.Manage))
+		}
+		up.WriteString(`</section>`)
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">`)
+	// ---- Coming up ----
+	b.WriteString(`<section class="flex min-w-0 flex-col gap-3" data-content-section="upcoming" aria-labelledby="officer-content-upcoming"><h2 class="text-base font-semibold text-fg" id="officer-content-upcoming">Coming up</h2>`)
+	if up.Len() == 0 {
+		b.WriteString(`<p class="text-sm text-fg2 ` + ui.ProseWidthClass + `" id="officer-content-none">Nothing planned right now. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`)
+	} else {
+		b.WriteString(up.String())
+	}
+	if nEnded > 0 {
+		b.WriteString(`<details class="` + adminCard + `" data-content-ended><summary class="cursor-pointer text-sm font-semibold text-fg">Planned posts that did not go out (` + strconv.Itoa(nEnded) + `)</summary>` +
+			`<ul class="mt-3 ` + ui.OfficerCardGridClass + `">` + ended.String() + `</ul></details>`)
+	}
+	b.WriteString(`</section>`)
+	// ---- Posted ----
+	b.WriteString(`<section class="flex min-w-0 flex-col gap-3" data-content-section="posted" aria-labelledby="officer-content-posted"><h2 class="text-base font-semibold text-fg" id="officer-content-posted">Posted</h2>`)
+	switch {
+	case perr != nil:
+		b.WriteString(`<p class="text-sm text-fg2">What it posted could not be read just now.</p>`)
+	case len(posted) == 0 && before.IsZero():
+		b.WriteString(`<p class="text-sm text-fg2" data-content-posted-none>Nothing posted yet.</p>`)
+	case len(posted) == 0:
+		b.WriteString(`<p class="text-sm text-fg2" data-content-posted-none>Nothing older.</p>`)
+	default:
+		b.WriteString(`<ul class="` + ui.OfficerCardGridClass + `">`)
+		for _, d := range posted {
+			b.WriteString(postedCardHTML(d))
 		}
 		b.WriteString(`</ul>`)
-		live := cs.Status == plugins.ContentSetPending || cs.Status == plugins.ContentSetApproved
-		for _, t := range cs.Templates {
-			b.WriteString(officerTemplateRowHTML(t, back, live && sc.Manage))
-		}
-		b.WriteString(`</section>`)
 	}
-	if n == 0 {
-		return `<p class="text-sm text-fg2 ` + ui.ProseWidthClass + `" id="officer-content-none">No content sets yet. When it plans posts ahead, each set waits for your approval on the Asks page and then shows here.</p>`
+	if !before.IsZero() {
+		b.WriteString(`<a href="` + esc(back) + `" class="text-sm text-fg underline underline-offset-2" data-content-posted-newest>Back to the newest</a>`)
 	}
-	return `<div class="flex min-w-0 flex-col gap-4" id="` + officerContentID + `">` + b.String() + `</div>`
+	if !next.IsZero() {
+		more := back + "&" + officerPostedBeforeParam + "=" + url.QueryEscape(next.UTC().Format(time.RFC3339Nano))
+		b.WriteString(`<a href="` + esc(more) + `" class="text-sm text-fg underline underline-offset-2" data-content-posted-more>Show older posts</a>`)
+	}
+	b.WriteString(`</section></div>`)
+	return b.String(), true
+}
+
+// postedCardHTML is one sent post as a Posted card: what it did and where
+// ("Posted on X"), when, its text, and a link to see it where muster can build
+// one (postURL). Its ids are not drawn: the Activity tab's ⓘ has them.
+func postedCardHTML(d plugins.Draft) string {
+	esc := html.EscapeString
+	at := sentAt(d)
+	link := ""
+	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
+		link = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="self-start text-sm text-fg underline underline-offset-2" data-content-post-link>See the post</a>`
+	}
+	return `<li class="min-w-0" data-content-posted="` + strconv.FormatInt(d.ID, 10) + `"><div class="flex w-full min-w-0 flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge">` +
+		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `">` + esc(venueWords(d.VenueText())) + `</span>` +
+		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + at.UTC().Format(time.RFC3339) + `" data-content-posted-at>` + esc(fmtTime(at)) + `</time></span>` +
+		`<span class="text-xs font-medium text-fg" data-content-posted-what>` + esc(sentWords(d)) + `</span>` +
+		`<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + esc(textscreen.VisibleEscape(d.Body)) + `</span>` + link + `</div></li>`
 }
 
 // officerTemplateRowHTML is one template on the officer page's Content tab:

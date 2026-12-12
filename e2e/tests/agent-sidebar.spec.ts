@@ -352,7 +352,7 @@ test.describe('the Officers tab', () => {
     const r = await fetch(`${origin}/api/officers/declared`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name, charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow', ...extra }),
+      body: JSON.stringify({ id, name, policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow', ...extra }),
     });
     const body = await r.json();
     expect(r.status, `officer ${id} is declared: ${JSON.stringify(body)}`).toBe(201);

@@ -20,6 +20,8 @@ import (
 //   - A dispatched agent's Terminal view: posts to AgentSendPath, which hands
 //     the text to the agent as a chat turn (the agent's own chat page keeps its
 //     streaming form, in the same clothes: composerInputClass / composerSendIconClass).
+//   - An officer's chat on its page (OfficerChatComposer): posts to the
+//     officer's chat route, which runs the turn on the officer's own chat lane.
 //
 // 🔴 ONE FORM AND ONE SCRIPT (mirrorComposer, mirrorComposerScript). The views
 // differ in a route, the hidden fields that address what is sent to, and a
@@ -176,6 +178,19 @@ type ComposerView struct {
 	// it is drawn whether or not the agent composer is Disabled — the chief is
 	// a write to the chief's chat, not to the pane.
 	Chief *ComposerChief
+}
+
+// OfficerChatComposer is an officer's chat box on its page: THE composer
+// (mirrorComposer: the box that grows, Enter to send and Shift+Enter for a
+// new line, the draft kept per officer, the same look) and its script
+// (mirrorComposerScript), which posts the message to v.SendPath without
+// leaving the page and settles it by the answer — or, without script, the
+// browser's own submit of the same form. It has no conversation of its own
+// to draw a pending message in (the chat log is the officer page's, which
+// re-reads itself on the turn's event), so it says "Sending…" in its status
+// line, as a Terminal view's does; a refusal's words come back there.
+func OfficerChatComposer(v ComposerView) g.Node {
+	return g.Group{mirrorComposer(v), mirrorComposerScript()}
 }
 
 // MirrorComposerView is ComposerView under the name it had while only mirrored

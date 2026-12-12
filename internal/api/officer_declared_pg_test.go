@@ -208,7 +208,7 @@ func (r *declRig) agentNamed(name string) (agents.Agent, bool) {
 	return a, err == nil
 }
 
-const declPodBody = `{"id":"` + declID + `","name":"Scout","charter":"Scan the queue; never post.","runtime":"pod"}`
+const declPodBody = `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","name":"Scout","charter":"Scan the queue; never post.","runtime":"pod"}`
 
 // TestADeclaredOfficerStartsWithNoRestart: an officer created through the API
 // — the type, the def and the runtime declaration in one write — is in the
@@ -472,7 +472,7 @@ func TestAnEnvOfficerIsReadOnlyAndWinsAClash(t *testing.T) {
 // created — the flag reads the live roster, not the boot one.
 func TestADeclaredOfficersDefReadsDeclaredAtOnce(t *testing.T) {
 	r := newDeclRig(t, declRigOpts{pods: true})
-	body := `{"id":"other:one","charter":"c","runtime":"pod"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"other:one","charter":"c","runtime":"pod"}`
 	if rec := r.as(declOther, r.s.personalDeclared(r.s.declaredCreate), http.MethodPost, "/api/officers/declared", body, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -538,7 +538,7 @@ func TestCreateRefusesPerFieldWithTheDeclarationChecks(t *testing.T) {
 	// fits a namespace under the deployment's prefix (the server allocates
 	// it, so the user's id need not).
 	long := strings.Repeat("a", 30) + ":" + strings.Repeat("b", 30)
-	rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"`+long+`","runtime":"pod","max_instances":8}`)
+	rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"`+long+`","runtime":"pod","max_instances":8}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("a long id: %d %s", rec.Code, rec.Body.String())
 	}
@@ -565,7 +565,7 @@ func TestTheStepUpGateFollowsDeclaredHostOfficers(t *testing.T) {
 	if got := r.s.hostOfficersOnMachine(ctx, hostOffOwner, hostOffHost); len(got) != 0 {
 		t.Fatalf("control: the machine is gated before any officer: %v", got)
 	}
-	body := `{"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated || !decodeView(t, rec).Running {
 		t.Fatalf("create a host officer: %d %s", rec.Code, rec.Body.String())
 	}
@@ -633,7 +633,7 @@ func TestRuntimeAutoDetection(t *testing.T) {
 	good := spawnableHost(hostOffHost, true)
 	good.AgentClose = true
 	noClose := spawnableHost(hostOffOther, true) // spawns, never closes
-	auto := `{"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
+	auto := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
 	for _, c := range []struct {
 		name                  string
 		opts                  declRigOpts
@@ -705,7 +705,7 @@ func TestTeamOfficerRules(t *testing.T) {
 		}
 	})
 	path := "/teams/" + strconv.FormatInt(team, 10) + "/officers/declared"
-	if rec := w.do(w.h, http.MethodPost, path, `{"id":"tm:pod","charter":"c","runtime":"pod"}`, cred{sessionUser: w.a.uid}); rec.Code != http.StatusNotFound {
+	if rec := w.do(w.h, http.MethodPost, path, `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"tm:pod","charter":"c","runtime":"pod"}`, cred{sessionUser: w.a.uid}); rec.Code != http.StatusNotFound {
 		t.Fatalf("the team door (deferred to O-C): %d %s; want 404", rec.Code, rec.Body.String())
 	}
 	for _, q := range []string{
@@ -767,7 +767,7 @@ func TestATeamAutoOfficerIsPlacedOnTheTeamsHost(t *testing.T) {
 		t.Fatalf("a team's auto officer with connectors, placed on a host: %+v; want not running, refused by G3", stc)
 	}
 	r.m.owner = 1
-	body := `{"id":"pauto:x","charter":"c","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"pauto:x","charter":"c","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated || decodeView(t, rec).RunsOnHost != hostOffHost {
 		t.Fatalf("control: a person's auto officer: %d %s; want it on %s", rec.Code, rec.Body.String(), hostOffHost)
 	}
@@ -803,7 +803,7 @@ func TestTheRegistrySwapIsRaceFreeUnderTheWakeLoop(t *testing.T) {
 	}()
 	for i := 0; i < 15; i++ {
 		id := "race:o" + strconv.Itoa(i)
-		if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"`+id+`","charter":"c","runtime":"pod"}`); rec.Code != http.StatusCreated {
+		if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"`+id+`","charter":"c","runtime":"pod"}`); rec.Code != http.StatusCreated {
 			t.Fatalf("create %s: %d %s", id, rec.Code, rec.Body.String())
 		}
 		r.enqueue(t, 1, id, "x")

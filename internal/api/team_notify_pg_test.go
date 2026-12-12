@@ -255,7 +255,7 @@ func TestEachTeamActionWritesItsAuditRow(t *testing.T) {
 	if rows := w.auditRows(t, team, "officer.type.put", "officer.def.put"); len(rows) != 0 {
 		t.Fatalf("a refused edit wrote audit rows %v", rows)
 	}
-	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c1"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
+	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c1"}, "starter_prompts": {tStarterLines}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("the manager's type edit: %d", rec.Code)
 	}
 	if rec := w.do(w.h, "POST", page+"/defs/mk:a", url.Values{"mode": {"live"}, "enabled": {"1"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {

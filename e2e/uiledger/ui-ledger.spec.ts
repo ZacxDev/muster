@@ -752,7 +752,7 @@ test.describe('ui-ledger capture', () => {
     const or = await fetch(`${P}/api/officers/declared`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: officerId, name: 'Ledger Officer', charter: 'Summarise the queue. Never post.', runtime: 'auto', mode: 'shadow' }),
+      body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id: officerId, name: 'Ledger Officer', charter: 'Summarise the queue. Never post.', runtime: 'auto', mode: 'shadow' }),
     });
     expect(or.status, `declare officer: ${(await or.text()).slice(0, 200)}`).toBe(201);
     morningDate = gorun('./e2e/morningfix', 'seed', '1');

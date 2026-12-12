@@ -21,7 +21,7 @@ import (
 //
 //	GET    /api/officers/types                       the caller's types (no charters)
 //	GET    /api/officers/types/{key}                 one type, charter included
-//	PUT    /api/officers/types/{key}                 {name, charter, policy?} create or replace
+//	PUT    /api/officers/types/{key}                 {name, charter, policy} create or replace (policy.starter_prompts required)
 //	DELETE /api/officers/types/{key}                 409 while an officer names it
 //	GET    /api/officers/defs                        the caller's officers
 //	PUT    /api/officers/defs/{officer}              {enabled?, mode?, escalate_to?} create or replace
@@ -157,6 +157,12 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 		Policy  json.RawMessage `json:"policy"`
 	}
 	if !s.decodeAdmin(w, r, &in) {
+		return
+	}
+	// A type is never created or replaced without its starter prompts
+	// (builtin.CheckStarterPrompts): a type stored before them still runs.
+	if err := builtin.CheckStarterPrompts(in.Policy); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": builtin.PolicyStarterPrompts})
 		return
 	}
 	t, err := s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy})

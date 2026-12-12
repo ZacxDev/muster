@@ -26,7 +26,7 @@ import (
 // docs/officers-builtin.md "Declared in the database")
 //
 //	GET    /api/officers/declared                    the caller's officers: DB-declared, and env ones (read-only)
-//	POST   /api/officers/declared                    create: the type, the def and the runtime declaration, in one transaction
+//	POST   /api/officers/declared                    create: the type, the def and the runtime declaration, in one transaction (policy.starter_prompts required)
 //	GET    /api/officers/declared/{officer}
 //	PUT    /api/officers/declared/{officer}          replace (env-declared: 409, read-only)
 //	DELETE /api/officers/declared/{officer}          delete it, its queue, schedules and contacts; tear its instances down
@@ -851,6 +851,23 @@ func minderTeamRefusal(team bool, policy json.RawMessage) error {
 	return fieldError("policy", "a team's officer cannot mind sessions: only a person's stopped sessions are minded (the session_minder permission does nothing on a team officer)")
 }
 
+// starterPromptsRefusal refuses a declared officer's policy without its
+// starter prompts (builtin.CheckStarterPrompts), as a field error of
+// builtin.PolicyStarterPrompts. A create always writes its type's policy, so
+// it always needs them; a replace only when it carries a policy — one without
+// keeps the stored policy (putTypeTx), and a type stored before starter
+// prompts existed keeps running. Every door that writes a declared officer
+// asks this (createDeclared, updateDeclared).
+func starterPromptsRefusal(policy json.RawMessage, create bool) error {
+	if !create && len(policy) == 0 {
+		return nil
+	}
+	if err := builtin.CheckStarterPrompts(policy); err != nil {
+		return fieldError(builtin.PolicyStarterPrompts, err.Error())
+	}
+	return nil
+}
+
 // declaration is in as owner's declaration of id with slug (the durations
 // parsed, the runtime defaulted to auto), or the field it refuses.
 func (in declaredIn) declaration(owner int64, id, slug string) (officers.Declaration, error) {
@@ -1303,6 +1320,9 @@ func (s *Server) createDeclared(ctx context.Context, owner int64, team bool, in 
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
 		return builtin.DeclaredRow{}, declaredInvalid{err}
 	}
+	if err := starterPromptsRefusal(in.Policy, true); err != nil {
+		return builtin.DeclaredRow{}, declaredInvalid{err}
+	}
 	row, err := s.officerStore.CreateDeclared(ctx, owner, s.declaredWriteOf(in, d), slugs)
 	if err != nil {
 		return builtin.DeclaredRow{}, err
@@ -1391,6 +1411,9 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 		return refused(err)
 	}
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
+		return declaredInvalid{err}
+	}
+	if err := starterPromptsRefusal(in.Policy, false); err != nil {
 		return declaredInvalid{err}
 	}
 	before, _ := s.officerRT.declaredView(owner, id)

@@ -28,6 +28,7 @@ import (
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
+	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
@@ -153,6 +154,9 @@ type outboundFixture struct {
 	// notes, when set, gives the server the tasks store
 	// (officer_task_create_pg_test: an officer's own tasks).
 	notes bool
+	// bus, when set, is the server's event bus (from New, so nothing races
+	// its assignment): a test subscribes to read what was broadcast.
+	bus *sse.Broadcaster
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -200,7 +204,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	store := builtin.NewStore(f.pool)
 	ps := plugins.NewPG(f.pool).WithAgentDenyWords(fx.denyWords)
 	objs := &uploadstest.Objects{}
-	srv := New(nil, AuthConfig{HookToken: connTestHookToken, ServiceToken: connTestServiceToken, UIPassword: connTestPassword}, log.New(io.Discard, "", 0))
+	srv := New(fx.bus, AuthConfig{HookToken: connTestHookToken, ServiceToken: connTestServiceToken, UIPassword: connTestPassword}, log.New(io.Discard, "", 0))
 	ext := Extensions{Agents: agents.NewPG(f.pool), Connectors: f.store, Provisioner: stubProvisioner{}, Kinds: stubKinds{pick: "acct-one"},
 		Attention: attention.NewPG(f.pool), Plugins: ps, Users: users.NewPG(f.pool),
 		Uploads: &uploads.Service{Objects: objs}, APITokens: apitokens.NewPG(f.pool)}

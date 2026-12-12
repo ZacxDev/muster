@@ -67,10 +67,14 @@ const (
 	// package (18 other uses in components.go).
 	chiefPanelActionsID = "chief-panel-actions"
 
-	// chiefQuickActionAttr carries a quick action's prompt text. The attribute IS
-	// the payload: the delegated handler reads it off the element it was clicked
+	// QuickActionAttr carries a quick action's prompt text — the chief panel's
+	// and an officer's starter prompts (QuickActions). The attribute IS the
+	// payload: the delegated handler reads it off the element it was clicked
 	// on, so a button rebuilt by a swap needs no rebind (constraint 3).
-	chiefQuickActionAttr = "data-chief-quick-action"
+	QuickActionAttr = "data-quick-action"
+	// QuickActionTargetAttr names the message box a quick action fills (its
+	// id); absent, the chief's own #chat-input.
+	QuickActionTargetAttr = "data-quick-action-target"
 	// chiefIntroAttr marks the zero-message intro block.
 	chiefIntroAttr = "data-chief-intro"
 	// chiefActiveSessionAttr carries the session id the SERVER just answered with
@@ -414,21 +418,37 @@ func chiefNewThreadButton(agentID int64) g.Node {
 // such a claim, and nothing binds the prose to the ledger — which is how the same
 // sentence has already rotted elsewhere. Do not re-add it.
 func chiefIntro() g.Node {
-	actions := make([]g.Node, 0, len(chiefQuickActions))
-	for _, a := range chiefQuickActions {
+	return Div(
+		g.Attr(chiefIntroAttr, ""),
+		QuickActions(chiefQuickActions, ""),
+	)
+}
+
+// QuickActions is THE quick-action block: one button per prompt, plus the one
+// line saying what tapping one does — the chief panel's opener (chiefIntro)
+// and an officer's empty chat (its starter prompts: AgentDetailView.Starters).
+// target is the id of the message box a tap fills ("" for the chief's
+// #chat-input); chiefPanelScript's delegated handler does the filling, for
+// both: it fills and focuses, it NEVER sends, and it never destroys a draft
+// (see chiefQuickActions).
+func QuickActions(prompts []string, target string) g.Node {
+	actions := make([]g.Node, 0, len(prompts))
+	for _, a := range prompts {
 		actions = append(actions, Button(
-			// 🔴 type="button", NOT submit. The quick actions sit inside #chat-log,
-			// which is a sibling of #chat-form rather than a descendant — so a submit
-			// here would not post today either. Spelling it is what keeps that true if
-			// the two are ever nested: the operator must always press Send themselves.
+			// 🔴 type="button", NOT submit. The quick actions sit inside a chat
+			// log, which is a sibling of its form rather than a descendant — so a
+			// submit here would not post today either. Spelling it is what keeps
+			// that true if the two are ever nested: the person must always press
+			// Send themselves.
 			Type("button"),
-			g.Attr(chiefQuickActionAttr, a),
+			g.Attr(QuickActionAttr, a),
+			g.If(target != "", g.Attr(QuickActionTargetAttr, target)),
 			Class("press inline-flex min-h-[36px] items-center rounded-lg bg-s2/80 px-3 py-1.5 text-left text-xs text-fg ring-1 ring-inset ring-edge transition hover:bg-s3 hover:text-fg"),
 			g.Text(a),
 		))
 	}
 	return Div(
-		g.Attr(chiefIntroAttr, ""),
+		g.Attr("data-quick-actions", ""),
 		Class("flex flex-col gap-3 rounded-xl bg-s1/60 p-3 ring-1 ring-inset ring-line"),
 		Div(
 			Class("flex flex-wrap gap-2"),
@@ -436,10 +456,13 @@ func chiefIntro() g.Node {
 		),
 		P(
 			Class("text-[10px] text-muted"),
-			g.Text("Tapping one fills the box below — you send it."),
+			g.Text(QuickActionsNote),
 		),
 	)
 }
+
+// QuickActionsNote is the quick actions' one line: what a tap does.
+const QuickActionsNote = "Tapping one fills the box below — you send it."
 
 // chiefPanelScript owns the panel's open/closed state and its width.
 //
@@ -519,8 +542,8 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   // a line of its own (a whitespace-only box counts as empty). The quick
   // actions and the fleet digest's "Ask the chief about this" both fill the
   // box through here; #chat-form's Send stays the only way a message leaves.
-  function fillInput(text) {
-    var input = document.getElementById('chat-input');
+  function fillInput(text, target) {
+    var input = document.getElementById(target || 'chat-input');
     if (!input) return false;
     var draft = input.value || '';
     // The newline is safe in this control: #chat-input is a <textarea> whose
@@ -788,9 +811,11 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       //
       // ⚠ A WHITESPACE-ONLY BOX COUNTS AS EMPTY. It carries no words to lose, and
       // treating it as a draft would leave a blank line above every prefill for ever.
-      var qa = t.closest('[` + chiefQuickActionAttr + `]');
+      // The same handler serves an officer's starter prompts: their button
+      // names the box it fills (QuickActionTargetAttr), else it is #chat-input.
+      var qa = t.closest('[` + QuickActionAttr + `]');
       if (qa) {
-        fillInput(qa.getAttribute('` + chiefQuickActionAttr + `') || '');
+        fillInput(qa.getAttribute('` + QuickActionAttr + `') || '', qa.getAttribute('` + QuickActionTargetAttr + `'));
         return;
       }
       // The fleet digest's chips and sheets (phone): a chip opens its group's

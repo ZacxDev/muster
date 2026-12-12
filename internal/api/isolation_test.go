@@ -2055,7 +2055,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		case strings.HasSuffix(path, "/items"):
 			return method, path, `{"kind":"iso-write","subject_key":"iso-` + strconv.FormatInt(actor.uid, 10) + `"}`
 		case strings.Contains(path, "/types/"):
-			return method, path, `{"name":"iso","charter":"iso-write"}`
+			return method, path, `{"name":"iso","charter":"iso-write","policy":{"starter_prompts":` + tStartersJSON + `}}`
 		case strings.HasSuffix(path, "/flags"):
 			return method, path, `{"bot":true}`
 		case strings.Contains(path, "/schedules/"):
@@ -2243,7 +2243,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// The Officers pages' forms: a body each write accepts for its owner
 		// (a whole wizard answer, a mode, the delete's confirmation), so a
 		// refusal is about whose officer, not a missing field.
-		return method, path, url.Values{"template": {"blank"}, "name": {"iso-write"}, "charter": {"iso-write"}, "runtime": {"auto"},
+		return method, path, url.Values{"template": {"blank"}, "name": {"iso-write"}, "charter": {"iso-write"}, "starter_prompts": {tStarterLines}, "runtime": {"auto"},
 			"wake": {"manual"}, "mode": {"shadow"}, "confirm": {isoOfficerName}, "schedule_preset": {"hourly"}}.Encode()
 	}
 	if strings.HasPrefix(path, "/officers/spawns/") {
@@ -2268,7 +2268,9 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 	f := url.Values{
 		"title": {"iso-write"}, "body": {"iso-write"}, "status": {"in_progress"}, "tags": {"isowrite"},
 		"name": {"iso-name"}, "model": {""}, "secret": {"iso-rotated-secret-0123456789"},
-		"note_text": {"iso"}, "directory": {"/tmp"}, "answer": {"iso-write"},
+		// A team's officer type form needs its starter prompts.
+		"starter_prompts": {tStarterLines},
+		"note_text":       {"iso"}, "directory": {"/tmp"}, "answer": {"iso-write"},
 		// Cross-user links attempted through FORM fields, not the path: the
 		// actor's own task wins a merge whose loser is o's task, and a dispatch
 		// names o's task.

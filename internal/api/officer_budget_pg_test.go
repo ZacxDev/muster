@@ -47,7 +47,7 @@ func TestTheOwnersItemsAreMarkedAndARoutineItemWaitsForTheDailyWake(t *testing.T
 	f := newConnFixture(t)
 	srv, store := builtinOfficerServer(t, f, budgetedDecl, &bytes.Buffer{})
 	h := srv.Handler()
-	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft."}`); code != 200 {
+	if code, out := adminCall(t, h, "PUT", "/api/officers/types/marketing", `{"name":"Marketing","charter":"Draft.","policy":{"starter_prompts":`+tStartersJSON+`}}`); code != 200 {
 		t.Fatalf("put type: %d %v", code, out)
 	}
 	if code, out := adminCall(t, h, "PUT", "/api/officers/defs/"+builtinOfficerID, `{}`); code != 200 {

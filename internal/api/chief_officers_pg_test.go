@@ -610,7 +610,13 @@ func TestAChiefMessageIsItsOwnersChatTurnCountedNeverHeld(t *testing.T) {
 			t.Errorf("the chat lacks %q\n%.1500s", want, chat)
 		}
 	}
-	if strings.Count(chat, `data-bubble="user"`) != strings.Count(chat, ">Your chief</div>") || strings.Contains(chat, "[muster] Your owner's chief") {
+	// The log's bubbles only: the composer below it (ui.OfficerChatComposer)
+	// carries its script, which names the user bubble too.
+	log := chat
+	if i := strings.Index(log, "data-officer-chat-composer"); i > 0 {
+		log = log[:i]
+	}
+	if strings.Count(log, `data-bubble="user"`) != strings.Count(log, ">Your chief</div>") || strings.Contains(chat, "[muster] Your owner's chief") {
 		t.Errorf("the chat draws the chief's message as the person's, or its mark:\n%.1500s", chat)
 	}
 	var reqs int64

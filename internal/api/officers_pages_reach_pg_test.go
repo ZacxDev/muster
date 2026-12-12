@@ -193,7 +193,7 @@ func TestEscalationsReachOnlyPeopleWhoSeeTheOfficer(t *testing.T) {
 		}
 	}
 	jsonBody := func(esc int64) string {
-		return `{"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","mode":"shadow","paused":false,"escalate_to":[` + strconv.FormatInt(esc, 10) + `]}`
+		return `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","mode":"shadow","paused":false,"escalate_to":[` + strconv.FormatInt(esc, 10) + `]}`
 	}
 	if err := r.store.PutType(sys, declTeam, builtin.Type{Key: "mk", Name: "Marketing", Charter: "c"}); err != nil {
 		t.Fatal(err)
@@ -256,7 +256,7 @@ func TestEscalationsReachOnlyPeopleWhoSeeTheOfficer(t *testing.T) {
 		t.Fatalf("seed: %d %.400s", rec.Code, rec.Body.String())
 	}
 	edit := func(esc int64) (int, string) {
-		rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", url.Values{"name": {"Scout"}, "charter": {"c"}, "runtime": {"auto"}, "mode": {"shadow"},
+		rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", url.Values{"name": {"Scout"}, "charter": {"c"}, "starter_prompts": {tStarterLines}, "runtime": {"auto"}, "mode": {"shadow"},
 			"escalate_to": {strconv.FormatInt(esc, 10)}})
 		return rec.Code, rec.Body.String()
 	}
@@ -516,7 +516,7 @@ func TestAnEditKeepsAnOfflineHostOfficersMachine(t *testing.T) {
 			}
 			wantHost("the edit saved as drawn")
 			for _, drop := range []string{"runtime", "host"} {
-				g := url.Values{"name": {"Scout"}, "charter": {"again"}, "mode": {"shadow"}, "runtime": {"host"}, "host": {hostOffHost}}
+				g := url.Values{"name": {"Scout"}, "charter": {"again"}, "starter_prompts": {tStarterLines}, "mode": {"shadow"}, "runtime": {"host"}, "host": {hostOffHost}}
 				g.Del(drop)
 				if drop == "runtime" {
 					g.Del("host")
@@ -719,7 +719,7 @@ func TestTheOfficerPagesSmallFixes(t *testing.T) {
 	hf.Set("runtime", "host")
 	hf.Set("host", hostOffHost)
 	page := r.page(t, 1, http.MethodPost, "/officers/new", hf)
-	api := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"hosted:main","name":"Hosted","charter":"c","runtime":"host","host":"`+hostOffHost+`"}`)
+	api := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"hosted:main","name":"Hosted","charter":"c","runtime":"host","host":"`+hostOffHost+`"}`)
 	for name, rec := range map[string]struct {
 		code int
 		body string

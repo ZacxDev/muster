@@ -120,11 +120,13 @@ func TestATabIsChosenByTheURLAndARedirectLandsOnIt(t *testing.T) {
 	}{
 		{"/officers/tabs:alpha", officerTabOverview, false},
 		{"/officers/tabs:alpha?tab=chat", officerTabChat, true},
-		{"/officers/tabs:alpha?tab=content", officerTabContent, true},
+		// tabs:alpha posts nothing (no plugin, no set, no post), so it has no
+		// Content tab: a link to it opens the Overview (officerTabsHTML).
+		{"/officers/tabs:alpha?tab=content", officerTabOverview, true},
 		{"/officers/tabs:alpha?tab=nonsense", officerTabOverview, false},
 		{"/officers/tabs:alpha?activity_kind=sent", officerTabActivity, true},
 		{"/officers/tabs:alpha?notice=chat-sent", officerTabChat, true},
-		{"/officers/tabs:alpha?notice=content-entry-vetoed", officerTabContent, true},
+		{"/officers/tabs:alpha?notice=content-entry-vetoed", officerTabOverview, true},
 		{"/officers/tabs:alpha?notice=charter-saved", officerTabOverview, true},
 	} {
 		tab, pinned := selected(r.page(t, 1, http.MethodGet, c.path, nil).Body.String())

@@ -229,6 +229,13 @@ type AgentDetailView struct {
 	// that followed them (internal/api officer_chat_asks.go). The HTML is the
 	// caller's own, escaped there. nil on every other log.
 	Inserts []ChatInsert
+	// Starters are an officer's starter prompts (its type's: internal/officers/
+	// builtin PolicyStarterPrompts), drawn as quick actions (QuickActions) in
+	// its EMPTY chat, each filling the box StarterTarget names (its id) —
+	// never sending. ChatSurfaceOfficer only; nil draws none (a type written
+	// before they were required).
+	Starters      []string
+	StarterTarget string
 
 	// Source task (Task 6): when this agent was dispatched from a Task, NoteID is
 	// its task id and TaskStatus its current lifecycle status. Both are populated
@@ -1974,6 +1981,10 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// An officer's chat with nothing in it yet: what to ask it.
 		g.If(v.Surface == ChatSurfaceOfficer && len(msgs) == 0,
 			P(g.Attr("data-chat-empty", ""), Class("text-sm text-fg2"), g.Text(OfficerChatEmpty))),
+		// …and its type's starter prompts, the chief's quick actions (a tap
+		// fills its box; the person sends).
+		g.If(v.Surface == ChatSurfaceOfficer && len(msgs) == 0 && len(v.Starters) > 0,
+			Div(g.Attr("data-officer-starters", ""), QuickActions(v.Starters, v.StarterTarget))),
 		// The view's chief strip with nothing in it yet: one line, not the
 		// page's tall empty state.
 		g.If(v.Surface == ChatSurfaceViewStrip && len(msgs) == 0,

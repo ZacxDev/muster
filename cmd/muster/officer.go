@@ -91,7 +91,7 @@ func newOfficerDeclaredCmds(a *app) []*cobra.Command {
 		},
 	}
 	var name, charterFile, runtime, host, repo, idle, poll, model string
-	var connectors, readRepos []string
+	var connectors, readRepos, starters []string
 	var maxInstances int
 	var paused bool
 	create := &cobra.Command{
@@ -116,6 +116,9 @@ scratch directory); an older muster-mirror needs --repo.`,
 				}
 				body["charter"] = string(data)
 			}
+			if len(starters) > 0 {
+				body["policy"] = map[string]any{starterPromptsKey: starters}
+			}
 			return a.officerCall(cmd, http.MethodPost, officerDeclaredRoute, nil, nil, body)
 		},
 	}
@@ -132,6 +135,7 @@ scratch directory); an older muster-mirror needs --repo.`,
 	f.StringVar(&poll, "poll", "", "how often its queue is read (default 1m, at least 10s)")
 	f.StringVar(&model, "model", "", "its pods' model (default: the account's)")
 	f.BoolVar(&paused, "paused", false, "create it switched off")
+	f.StringArrayVar(&starters, "starter", nil, starterFlagHelp)
 	switchCmd := func(verb, route, short string) *cobra.Command {
 		return &cobra.Command{
 			Use: verb + " <type>:<area>", Short: "POST " + route + " — " + short, Args: cobra.ExactArgs(1),
@@ -164,6 +168,39 @@ func (a *app) officerCall(cmd *cobra.Command, method, tmpl string, params map[st
 	return a.emit(raw)
 }
 
+// starterPromptsKey is the policy key of a type's starter prompts, which the
+// server requires on every create and replace of a type: 3 to 5 plain lines
+// of at most 120 characters (internal/officers/builtin, CheckStarterPrompts).
+const starterPromptsKey = "starter_prompts"
+
+const starterFlagHelp = "a starter prompt its empty chat offers (repeatable; 3 to 5 lines of at most 120 characters, required)"
+
+// policyWithStarters is --policy (a JSON object, "" for none) with
+// --starter's prompts set under starterPromptsKey: nil when neither is given.
+// Both naming the prompts is a usage error: one place says them.
+func policyWithStarters(policy string, starters []string) (json.RawMessage, error) {
+	m := map[string]any{}
+	if strings.TrimSpace(policy) != "" {
+		if err := json.Unmarshal([]byte(policy), &m); err != nil || m == nil {
+			return nil, failf(exitUsage, "--policy is not a JSON object")
+		}
+	}
+	if len(starters) > 0 {
+		if _, ok := m[starterPromptsKey]; ok {
+			return nil, failf(exitUsage, "give the starter prompts once: with --starter or in --policy, not both")
+		}
+		m[starterPromptsKey] = starters
+	}
+	if strings.TrimSpace(policy) == "" && len(starters) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
 func newOfficerTypeCmd(a *app) *cobra.Command {
 	cmd := &cobra.Command{Use: "type", Short: "Officer types: a key, a name and a charter (versioned)"}
 	ls := &cobra.Command{
@@ -179,6 +216,7 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 		},
 	}
 	var name, charterFile, policy string
+	var starters []string
 	put := &cobra.Command{
 		Use:   "put <key>",
 		Short: "PUT " + officerTypeRoute + " — create or replace a type (a changed charter bumps its version)",
@@ -192,18 +230,20 @@ func newOfficerTypeCmd(a *app) *cobra.Command {
 				return err
 			}
 			body := map[string]any{"name": name, "charter": string(data)}
-			if strings.TrimSpace(policy) != "" {
-				if !json.Valid([]byte(policy)) {
-					return failf(exitUsage, "--policy is not JSON")
-				}
-				body["policy"] = json.RawMessage(policy)
+			pol, err := policyWithStarters(policy, starters)
+			if err != nil {
+				return err
+			}
+			if pol != nil {
+				body["policy"] = pol
 			}
 			return a.officerCall(cmd, http.MethodPut, officerTypeRoute, map[string]string{"key": args[0]}, nil, body)
 		},
 	}
 	put.Flags().StringVar(&name, "name", "", "the type's display name")
 	put.Flags().StringVar(&charterFile, "charter-file", "", "read the charter from this file, or - for stdin (required)")
-	put.Flags().StringVar(&policy, "policy", "", "the type's policy, a JSON object (default {})")
+	put.Flags().StringVar(&policy, "policy", "", "the type's policy, a JSON object (default {}); it must carry "+starterPromptsKey+" unless --starter gives them")
+	put.Flags().StringArrayVar(&starters, "starter", nil, starterFlagHelp)
 	del := &cobra.Command{
 		Use: "delete <key>", Short: "DELETE " + officerTypeRoute + " — refused while an officer names it", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
