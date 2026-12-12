@@ -4707,10 +4707,12 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    is held for the block (whatever it needs less of goes to sessions). It is
    filled with full lines first, in session order, then each later described
    session's compact line; only lines that still do not fit are left out
-   (counted), never a session to make room for them. Both forms pass the
-   same screen as every other field, and a session whose full line the
-   screen changed (withheld, or a secret-shaped run cut) gets no compact
-   line.
+   (counted), never a session to make room for them. Both forms are built
+   from the arc's text screened part by part (home, slug, status, role,
+   the "state now" head), each like every other field, so a `home/slug`
+   joined into a long name is not read as a token. A part holding an
+   invisible character withholds the line, and a session any part of
+   which the screen changed gets no compact line.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 

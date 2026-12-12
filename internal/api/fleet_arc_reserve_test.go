@@ -602,3 +602,41 @@ func TestACompactLineIsScreenedLikeItsFullLine(t *testing.T) {
 		t.Fatal("instrument check: no compact line")
 	}
 }
+
+// TestALongSlugIsNotATokenOnTheMailDoor: an ordinary arc whose home/slug
+// joins into 32 token characters ("muster/fleet-arc-reserve-compact") is no
+// secret: the screen sees each part on its own, so on the mail door every
+// shown session of a fleet past the cap keeps its line, none reading
+// [removed], and the later ones their compact lines.
+func TestALongSlugIsNotATokenOnTheMailDoor(t *testing.T) {
+	id := "req-long-slug"
+	out, err := encodeFleetReport(reportFactsTitled(200, "t", func(int) *mirror.WindowArc {
+		a := foundArc()
+		a.Arc.Arcs[0].Home, a.Arc.Arcs[0].Slug = "muster", "fleet-arc-reserve-compact"
+		return a
+	}), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, &fleetMail{paths: plugins.FleetReportPaths{"/srv/cw"}}, plugins.MaxDraftBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, lines, omitted := reportArcLines(t, out)
+	if len(lines) != len(ids) || omitted != 0 {
+		t.Fatalf("%d lines for %d shown sessions, %d omitted: want one each", len(lines), len(ids), omitted)
+	}
+	compact := 0
+	for _, l := range lines {
+		if strings.Contains(l, "[removed]") || !strings.Contains(l, "arc muster/fleet-arc-reserve-compact") {
+			t.Errorf("a line lost its arc to the screen: %q", l)
+		}
+		if !isFullArcLine(l) {
+			compact++
+		}
+	}
+	if compact == 0 {
+		t.Fatal("instrument check: no compact line")
+	}
+	var rep fleetReport
+	_ = json.Unmarshal([]byte(out), &rep)
+	if g := strings.Join(rep.Coverage.Gaps, "\n"); strings.Contains(g, "secret-shaped") {
+		t.Errorf("gaps count a secret that is not one: %q", g)
+	}
+}

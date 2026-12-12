@@ -507,22 +507,47 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		out, _ := screen(v, true)
 		return out
 	}
-	// screenArc is a session's two arc lines through screen. The full line
-	// is counted; the compact one, sent only in its place, is not. 🔴 A
-	// session whose full line the screen changed gets NO compact line: the
-	// compact form is cut to its byte cap before any screen could see the
-	// whole of a run, so a token cut below the pattern's length, or a hidden
-	// character the full line's withholding hid, would otherwise ship in it.
-	screenArc := func(full, compact string) (string, string) {
-		f, cut := screen(full, true)
-		if cut || compact == "" {
-			return f, ""
+	// screenArc is a session's two arc lines, built from its arc's text
+	// screened PART BY PART — home, slug, status, role, the state-now head —
+	// never as the joined line: "home/slug" joins two names into one run of
+	// token characters, which the secret screen would read as a token. Each
+	// part is counted. 🔴 A part that holds an invisible character withholds
+	// the whole line; a session any part of which the screen changed gets NO
+	// compact line (the compact form cuts its parts short, so the full line
+	// is the only form whose cut parts the screen saw whole).
+	screenArc := func(a *mirror.WindowArc) (full, compact string) {
+		if a == nil {
+			return "", ""
 		}
-		c, cut := screen(compact, false)
-		if cut {
-			return f, ""
+		sa := *a
+		cut, hidden := false, false
+		part := func(v string) string {
+			if v == "" {
+				return v
+			}
+			out, c := screen(v, true)
+			cut = cut || c
+			hidden = hidden || out == fleetWithheld
+			return out
 		}
-		return f, c
+		if len(a.Arc.Arcs) > 0 {
+			it := a.Arc.Arcs[0]
+			it.Home, it.Slug, it.Status, it.Role = part(it.Home), part(it.Slug), part(it.Status), part(it.Role)
+			if len(it.StateNow) > 0 {
+				it.StateNow = []string{part(it.StateNow[0])}
+			}
+			sa.Arc.Arcs = append([]mirror.CairnArcItem{it}, a.Arc.Arcs[1:]...)
+		}
+		full = fleetArcLine(&sa, now, false)
+		switch {
+		case full == "":
+			return "", ""
+		case hidden:
+			return fleetWithheld, ""
+		case cut:
+			return full, ""
+		}
+		return full, fleetArcLine(&sa, now, true)
 	}
 	rows := []fleetSession{}
 	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index:
@@ -572,11 +597,9 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 			row.Focus = append(row.Focus, fleetFocus{Title: field(t.Title), At: t.At.UTC().Format(time.RFC3339)})
 		}
 		titlesLeft += f.TitlesOmitted
-		if l := fleetArcLine(f.Arc, now, false); l != "" {
-			// Screened like every other free-text field (screenArc).
-			if l, compact := screenArc(l, fleetArcLine(f.Arc, now, true)); l != "" {
-				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}, compact: compact})
-			}
+		// Screened like every other free-text field, part by part (screenArc).
+		if l, compact := screenArc(f.Arc); l != "" {
+			arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}, compact: compact})
 		}
 		rows = append(rows, row)
 	}
