@@ -175,9 +175,9 @@ An officer's page is where you deal with it. It uses the full width of the
 screen, as an agent's page does (on a phone, the screen less a 16px margin
 each side, and nothing scrolls the page sideways), and it has four tabs:
 
-- **Overview** — its head card, then **Its page** (once it has published
-  one: its title, when it was updated, **Open**, and the newest version
-  framed), **Needs you**, **How it runs**, its instances, **Technical
+- **Overview** — its head card, then **Needs you**, then **Its page** (once
+  it has published one: its title, when it was updated, **Open**, and the
+  newest version framed), **How it runs**, its instances, **Technical
   details** and **Delete**.
 - **Content** — its content sets, each entry a card ([below](#content)).
 - **Activity** — everything it did, each row a card ([below](#activity)).
@@ -490,7 +490,10 @@ retries with one. A headline of more than one line or over 80 characters, a
 section over 600, and a link, code (a backtick) or an invisible character in
 any of them are refused with a sentence naming the field — never cut. With
 `needs_judgement` none is taken (the work is not finished). An HQ officer is
-not offered them and is refused them. They are kept on the item
+not offered them and is refused them. Whatever finishes or re-opens the item
+other than its officer — your answer re-opening an escalation or dropping it,
+a post its draft sent, a draft's end — drops the report, so the row falls
+back to its schedule's or kind's words under its new outcome. They are kept on the item
 (`officer_items.headline`, `report_*`, migration 0234); the summary stays the
 full report.
 

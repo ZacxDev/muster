@@ -53,6 +53,16 @@ type ActivityItem struct {
 	Headline, Checked, Did, Proposes, NeedsYou string
 }
 
+// clearItemReport is THE SQL that drops an item's report (its headline and
+// sections, 0234) — set in every UPDATE that moves a finished item to another
+// state without its officer: an answered escalation re-opened, dropped, or
+// settled by its draft, and a draft's end finishing or escalating its item.
+// The report is the officer's account of how the item ENDED; once it ends
+// otherwise (or is open again) that account is stale, and the row falls back
+// to its schedule's or kind's words under its new outcome. Only Complete
+// writes a report.
+const clearItemReport = `headline = NULL, report_checked = NULL, report_did = NULL, report_proposes = NULL, report_needs_you = NULL`
+
 // The outcome filters of ActivityItemsWhere: which item events a page of an
 // officer's activity keeps, by how each ended (or waits).
 const (

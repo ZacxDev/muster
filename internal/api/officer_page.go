@@ -103,8 +103,8 @@ func (s *Server) officerPagePublish(ctx context.Context, a agents.Agent, o offic
 		"note": "Your owner sees this version on your screen in muster. Nobody was notified. Publish the whole page again on your next run."}, blocks))
 }
 
-// officerPageHTML is the Overview's FIRST section once the officer has
-// published its page: the page's own title, when it last published, an Open
+// officerPageHTML is the Overview's section right after Needs you (above How
+// it runs and the rest) once the officer has published its page: the page's own title, when it last published, an Open
 // button to the full view (where its versions are), and the newest version
 // framed as a session's panel frames a page (ui.SessionPageEmbedPath, the
 // owner's own view with ?embed=1, in ui.SessionPageSandbox). "" when the

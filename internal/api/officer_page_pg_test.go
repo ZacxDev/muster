@@ -283,14 +283,14 @@ func officerSection(page string) string {
 }
 
 // TestTheOfficerScreenEmbedsItsPage (f): with no page, the screen draws no
-// "Its page" section; once the officer publishes, the Overview draws it
-// FIRST — right under the head card (after the Instructions it holds), above
-// Needs you and How it runs — titled by the page's own title, saying when it
-// was updated, with an Open button to the page's own view and the newest
-// version framed (the owner view, embedded) in the session panel's sandbox.
+// "Its page" section; once the officer publishes, the Overview draws it right
+// after Needs you (decisions first) and above How it runs and its instances —
+// titled by the page's own title, saying when it was updated, with an Open
+// button to the page's own view and the newest version framed (the owner
+// view, embedded) in the session panel's sandbox.
 //
-// 🔴 RED at origin/main: the section came after Needs you and How it runs,
-// headed "Its page" with no title of its own.
+// 🔴 RED at origin/main: the section came after How it runs, headed "Its
+// page" with no title of its own.
 func TestTheOfficerScreenEmbedsItsPage(t *testing.T) {
 	w := officerPageWorld(t, outboundFixture{})
 	if s := officerSection(w.officerPage()); s != "" {
@@ -316,13 +316,17 @@ func TestTheOfficerScreenEmbedsItsPage(t *testing.T) {
 		t.Errorf("the page section (at %d) is not after the Instructions (at %d)", its, ins)
 	}
 	its := strings.Index(page, `id="officer-page"`)
-	for _, next := range []string{`id="officer-needs-you"`, `id="officer-schedules"`, `id="officer-instances"`} {
-		if at := strings.Index(page, next); at >= 0 && at < its {
+	needs := strings.Index(page, `id="officer-needs-you"`)
+	if needs < 0 || needs > its {
+		t.Errorf("Needs you (at %d) is not above the officer's page (at %d)", needs, its)
+	}
+	for _, next := range []string{`id="officer-schedules"`, `id="officer-instances"`} {
+		at := strings.Index(page, next)
+		if at < 0 {
+			t.Errorf("control: no %s to order against", next)
+		} else if at < its {
 			t.Errorf("%s (at %d) is drawn above the officer's page (at %d)", next, at, its)
 		}
-	}
-	if at := strings.Index(page, `id="officer-needs-you"`); at < 0 {
-		t.Error("control: no Needs you section to order against")
 	}
 	// The frame's address serves the page to the owner, embedded.
 	rec := w.do("GET", "/pages/"+id+"/view?embed=1", "", func(r *http.Request) {
