@@ -167,10 +167,11 @@ func TestAnotherOwnersAskDrawsExactlyWhatAnUnknownIdDraws(t *testing.T) {
 
 // TestOnlyAPlainOpenAskAnswersInPlace: of every kind of ask the owner has,
 // ONLY an open question of a session's or an agent's — with options, several
-// to tick, or none (typed) — draws controls, and its form posts to EXACTLY the
+// to tick, or none (typed) — or the chief's own question card (an owner card,
+// ownerCardAnswersInline) draws controls, and its form posts to EXACTLY the
 // action the Attention view's own answer form posts to. A step-up card (a
-// content-set approval: "Confirm it's you" instead), an owner card, a task's
-// ask, a notice and every closed one is a card that only opens it.
+// content-set approval: "Confirm it's you" instead), a task's ask, a notice
+// and every closed one is a card that only opens it.
 func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	s, now := mentionServer(t)
 	rows := mentionAskRows(now)
@@ -186,7 +187,7 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 			t.Errorf("ask %d draws no card for its owner", id)
 			continue
 		}
-		wantInline := id == askPlain || id == askTheirs || id == askTeam || id == askMulti || id == askNoOptions
+		wantInline := id == askPlain || id == askTheirs || id == askTeam || id == askMulti || id == askNoOptions || id == askOwnerCard
 		if got := c.AnswerPath != ""; got != wantInline {
 			t.Errorf("ask %d answers in place: %v, want %v (%+v)", id, got, wantInline, c)
 		}
@@ -200,9 +201,9 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	if c, _ := s.askMentionCard(cardsAs(1), askMulti); !c.Multi || len(c.Options) != 2 {
 		t.Errorf("the multi-select card is not drawn with its boxes: %+v", c)
 	}
-	html := chiefLog(t, s, cardsAs(1), askMarker(askStepUp)+" "+askMarker(askOwnerCard))
+	html := chiefLog(t, s, cardsAs(1), askMarker(askStepUp))
 	if strings.Contains(html, "<button") || strings.Contains(html, "<form") || strings.Contains(html, "<textarea") {
-		t.Errorf("a step-up or owner card draws an answer control:\n%s", html)
+		t.Errorf("a step-up card draws an answer control:\n%s", html)
 	}
 	if !strings.Contains(html, `href="/attention/asks/506" hx-boost="false" data-ask-card-stepup=""`) {
 		t.Errorf("the step-up card does not offer its sign-in on its own page:\n%s", html)

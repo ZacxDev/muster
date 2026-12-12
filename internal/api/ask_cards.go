@@ -6,9 +6,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
+	"sync"
 	"unicode/utf8"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -29,11 +30,15 @@ import (
 //     naming an ask (ask_mention_cards.go): the same card.
 //
 // 🔴 ONE CARD, ONE RULE, ONE ANSWER PATH. askCardOf composes every card;
-// askAnswersInline decides which of them carry answer controls; and those
-// controls post to askAnswerPath — the ask page's and the Asks queue's own
-// handler (handleAttentionAnswerForm → answerAsk), whose session, same-origin,
-// ownership, step-up and once-only checks stand for an inline answer exactly
-// as for theirs. Nothing here records an answer.
+// askAnswersInline (and, for the chief's own question card,
+// ownerCardAnswersInline) decides which of them carry answer controls; and
+// those controls post to askAnswerPath — the ask page's and the Asks queue's
+// own handler (handleAttentionAnswerForm → answerAsk), whose session,
+// same-origin, ownership, step-up and once-only checks stand for an inline
+// answer exactly as for theirs. The one exception: the chief's question card
+// in the chat it was asked in (ui.AskCard.InChat) is answered as the owner's
+// next message naming it, the door its own question card answers by
+// (askerAddressedCard → chiefCardAnswered). Nothing here records an answer.
 //
 // 🔴 THE CALL'S RESULT NAMES THE ASK; THE ASK DECIDES THE CARD. The id is read
 // from the result muster wrote for the call ({"id": N}), and it is a KEY only:
@@ -101,8 +106,125 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		who == askCardOfficer && askKindAnswersInline(a, true) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+	case who == askCardOwn && s.ownerCardAnswersInline(ctx, a, viewer):
+		// The chief's own question (ask_owner): answered on its card like any
+		// plain ask — in the chat it was asked in, as the owner's next message
+		// naming it (InChat), what the ask_owner card's own buttons send.
+		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
+		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+		c.InChat = askedInThisChat(ctx, a)
 	}
 	return c, true
+}
+
+// ownerCardAnswersInline is THE rule for which of the chief's OWNER CARDS an
+// inline card answers in place: the viewer's own (askHasPage) open question
+// the chief put to them with ask_owner — no step-up, no files (askCardOf's
+// earlier cases), proposing nothing. A card whose answer STARTS something
+// muster must show whole first is opened on its own page, as before: a route
+// ask_owner proposes (Proposes: its session and text), a chief proposal or a
+// routing rule's card (isProposalCard) and a page share's card (pageAskOpen,
+// "Open the page"). The answer route checks every one of these again.
+//
+// 🔴 AN OPERATOR REPORT: the chief's ask_owner card, named in its reply with
+// [[ask:<id>]], was drawn with Open only (askKindAnswersInline leaves every
+// owner card out), so the owner answered it on the ask page instead of in the
+// chat where it was asked.
+func (s *Server) ownerCardAnswersInline(ctx context.Context, a attention.Ask, viewer int64) bool {
+	if !a.OwnerCard || a.Status != attention.Open || a.Kind != attention.KindAsk || a.StepUp != nil || a.Proposes != nil ||
+		a.ToChief || a.TaskID != 0 || a.Asker.AgentID <= 0 || len(a.Attachments) > 0 || !askHasPage(a, viewer) {
+		return false
+	}
+	return !s.isProposalCard(ctx, a) && s.pageAskOpen(ctx, a.ID) == ""
+}
+
+// askCardChatKey carries the chat a card is drawn in (withAskCardChat).
+type askCardChatKey struct{}
+
+// askCardChat is a chat a card is drawn in: its agent and session key, and
+// the asks of the chief's question cards it draws WITH BUTTONS (#496's one
+// card per answer, ui.OwnerAskCardsDrawn) — set by its renderer (drawnFrom),
+// or read once from the session's stored rows (load, the streamed reply).
+type askCardChat struct {
+	agentID    int64
+	sessionKey string
+	once       sync.Once
+	drawn      map[int64]bool
+	load       func() map[int64]bool
+}
+
+// drawnFrom sets the chat's drawn cards from its rows and their stored cards.
+func (c *askCardChat) drawnFrom(lines []ui.ChatLine, cards map[string]ui.OwnerCardState) {
+	if c == nil {
+		return
+	}
+	d := ownerCardsDrawn(lines, cards)
+	c.once.Do(func() { c.drawn = d })
+}
+
+// isDrawn reports whether ask id's question card is drawn with buttons here.
+func (c *askCardChat) isDrawn(id int64) bool {
+	c.once.Do(func() {
+		if c.load != nil {
+			c.drawn = c.load()
+		}
+	})
+	return c.drawn[id]
+}
+
+// ownerCardsDrawn is the asks of lines' question cards drawn with buttons:
+// the ask_owner calls #496's rule draws as a card (ui.OwnerAskCardsDrawn),
+// whose stored card (cards) is open.
+func ownerCardsDrawn(lines []ui.ChatLine, cards map[string]ui.OwnerCardState) map[int64]bool {
+	out := map[int64]bool{}
+	for tool := range ui.OwnerAskCardsDrawn(lines) {
+		if st, ok := cards[tool]; ok && st.AskID > 0 && st.Status == ui.OwnerCardOpen {
+			out[st.AskID] = true
+		}
+	}
+	return out
+}
+
+// storedOwnerCardsDrawn is ownerCardsDrawn over session's stored rows (none
+// on a read that fails: every card then answers through the route).
+func (s *Server) storedOwnerCardsDrawn(ctx context.Context, session agents.ChatSession) map[int64]bool {
+	if s.ext.Agents == nil {
+		return nil
+	}
+	msgs, err := s.ext.Agents.ListChatMessages(ctx, session.ID)
+	if err != nil {
+		s.logger.Printf("ask cards: session %d's rows: %v", session.ID, err)
+		return nil
+	}
+	lines := chatLinesOf(msgs)
+	return ownerCardsDrawn(lines, s.ownerCardsFor(ctx, session, lines))
+}
+
+// withAskCardChat is ctx drawing session's chat: an owner card asked IN it,
+// and drawn there with buttons, is answered there as the owner's next message
+// (askedInThisChat). Set by the two renderers of a chief's chat
+// (withChatLogLive, the streamed reply), each of which says which cards it
+// draws (askCardChat). nil chat for a session naming no chat.
+func withAskCardChat(ctx context.Context, session agents.ChatSession) (context.Context, *askCardChat) {
+	if session.AgentID <= 0 || session.SessionKey == "" {
+		return ctx, nil
+	}
+	c := &askCardChat{agentID: session.AgentID, sessionKey: session.SessionKey}
+	return context.WithValue(ctx, askCardChatKey{}, c), c
+}
+
+// askedInThisChat reports whether owner card a is answered in the chat ctx
+// draws (withAskCardChat) as the owner's next message: its chief's, asked in
+// that very session, and the card #496's rule draws there with buttons — the
+// one card a bare answer in that chat can only be read as answering. Anywhere
+// else — another of the chief's chats, a second question since the owner last
+// typed, a page drawing no chat — its card answers through the answer route,
+// and muster's note of the answer, naming the question, reaches the chief in
+// the session it asked in (attention_delivery.go).
+func askedInThisChat(ctx context.Context, a attention.Ask) bool {
+	ch, ok := ctx.Value(askCardChatKey{}).(*askCardChat)
+	return ok && ch != nil && a.OwnerCard && a.AskedSession != "" && a.AskedSession == ch.sessionKey &&
+		a.Asker.AgentID == ch.agentID && ch.isDrawn(a.ID)
 }
 
 // askCardBody is the question past its first line (the card's title), capped.
@@ -140,7 +262,8 @@ func (s *Server) askAnswererWords(ctx context.Context, a attention.Ask) string {
 // askKindAnswersInline is THE rule for which KINDS of ask are answered in
 // place, away from the ask's own page: an open question (KindAsk) that is NOT
 // a step-up card, an owner card (a chief's proposal, a dispatch approval, a
-// rule card: their answer starts something), a task's ask (its Release
+// rule card: their answer starts something; the chief's own question card has
+// a rule of its own, ownerCardAnswersInline), a task's ask (its Release
 // option) or one put to the chief. system: muster's own asks may be answered
 // too (an officer's question, verified by its caller); otherwise only a
 // session's or an agent's.
@@ -173,11 +296,11 @@ func askAnswersByTap(a attention.Ask, viewer int64) bool {
 // the ask page and every inline ask card post here.
 func askAnswerPath(id string) string { return attentionPath + "/asks/" + id + "/answer" }
 
-// askCardsForChat is each attention_ask call's card in lines — agent agentID's
+// askCardsForChat is each attention_ask call's card in lines — session's
 // chat — by the call's tool id; nil when there is none. The ask is the one the
-// call's result names; a result that names none is matched to the agent's own
-// ask filed between the call and its result (askAtCall). Only an ask agentID
-// raised is drawn.
+// call's result names; a result stored EMPTY names none, and is matched to its
+// ask by what the call asked (matchAskCalls, ask_call_match.go). Only an ask
+// the session's agent raised is drawn.
 //
 // ⚠ THE EMPTY RESULT IS A REAL WRITER'S, NOT A GUESS: an opencode-runtime
 // agent's turn is settled by ccd's ocTurnOutcome, which records every tool call
@@ -186,20 +309,14 @@ func askAnswerPath(id string) string { return attentionPath + "/asks/" + id + "/
 // stored attention_ask result is "" (an opencode chief session's rows, as
 // ui/chief_opencode_ask_test.go records them). Writing the result there instead
 // would let this fallback go — for rows written after that change only.
-func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.ChatLine) map[string]ui.AskCard {
+func (s *Server) askCardsForChat(ctx context.Context, session agents.ChatSession, lines []ui.ChatLine) map[string]ui.AskCard {
+	agentID := session.AgentID
 	if s.ext.Attention == nil || agentID <= 0 {
 		return nil
 	}
-	calls := map[string]time.Time{}
 	var results []ui.ChatLine
 	for _, l := range lines {
-		if !ui.MusterToolIs(l.ToolName, ui.AttentionAskTool) || l.ToolID == "" {
-			continue
-		}
-		switch l.Kind {
-		case "tool_call":
-			calls[l.ToolID] = l.At
-		case "tool_result":
+		if ui.MusterToolIs(l.ToolName, ui.AttentionAskTool) && l.ToolID != "" && l.Kind == "tool_result" {
 			results = append(results, l)
 		}
 	}
@@ -209,15 +326,13 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 		results = results[len(results)-askCardsPerChat:]
 	}
 	var out map[string]ui.AskCard
-	var unnamed []ui.ChatLine
+	used := map[int64]bool{}
 	for _, l := range results {
 		id, ok := ui.ReadAskToolResult(l.Content)
 		if !ok {
-			if l.ToolOK && strings.TrimSpace(l.Content) == "" {
-				unnamed = append(unnamed, l)
-			}
 			continue
 		}
+		used[id] = true
 		if c, ok := s.chatAskCard(ctx, agentID, id); ok {
 			if out == nil {
 				out = map[string]ui.AskCard{}
@@ -225,29 +340,22 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 			out[l.ToolID] = c
 		}
 	}
-	if len(unnamed) == 0 {
+	calls := unnamedAskCalls(lines, ui.AttentionAskTool, attentionAskCallKey)
+	if len(calls) == 0 {
 		return out
 	}
-	asks := s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: agentID})
-	used := map[int64]bool{}
-	for _, c := range out {
-		used[c.ID] = true
+	// The agent's own questions: never an owner card (its ask_owner's), one
+	// put to the chief, or one asked in another of its chats.
+	keep := func(a attention.Ask) bool {
+		return a.Asker.AgentID == agentID && a.Kind == attention.KindAsk && !a.OwnerCard && !a.ToChief &&
+			(a.AskedSession == "" || a.AskedSession == session.SessionKey)
 	}
-	for _, l := range unnamed {
-		at, ok := calls[l.ToolID]
-		if !ok {
-			at = l.At
-		}
-		a, ok := askAtCall(asks, used, at, l.At)
-		if !ok {
-			continue
-		}
-		used[a.ID] = true
-		if c, ok := s.askCardOf(ctx, a, askCardOwn); ok && a.Asker.AgentID == agentID {
+	for tool, a := range matchAskCalls(calls, s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: agentID}), used, keep) {
+		if c, ok := s.askCardOf(ctx, a, askCardOwn); ok {
 			if out == nil {
 				out = map[string]ui.AskCard{}
 			}
-			out[l.ToolID] = c
+			out[tool] = c
 		}
 	}
 	return out
@@ -255,38 +363,6 @@ func (s *Server) askCardsForChat(ctx context.Context, agentID int64, lines []ui.
 
 // askCardsPerChat bounds the attention_ask calls one drawn chat reads asks for.
 const askCardsPerChat = ui.AskCardsMax
-
-// askCallSlack is how far outside its call and result an ask's filing may be
-// read as that call's: the two rows' clocks are the store's, the ask's too,
-// but a row is written after the call returns.
-const askCallSlack = 2 * time.Second
-
-// askAtCall is the ask of asks (one agent's) filed while a call ran — from
-// called to answered, askCallSlack either side — that no other call took; the
-// one nearest the call when several were. ok false for none.
-func askAtCall(asks []attention.Ask, used map[int64]bool, called, answered time.Time) (attention.Ask, bool) {
-	if called.IsZero() || answered.IsZero() {
-		return attention.Ask{}, false
-	}
-	if answered.Before(called) {
-		called, answered = answered, called
-	}
-	var best attention.Ask
-	var bestGap time.Duration = -1
-	for _, a := range asks {
-		if used[a.ID] || a.CreatedAt.Before(called.Add(-askCallSlack)) || a.CreatedAt.After(answered.Add(askCallSlack)) {
-			continue
-		}
-		gap := a.CreatedAt.Sub(called)
-		if gap < 0 {
-			gap = -gap
-		}
-		if bestGap < 0 || gap < bestGap {
-			best, bestGap = a, gap
-		}
-	}
-	return best, bestGap >= 0
-}
 
 // chatAskCard is ask id's card in agent agentID's chat: drawn only when that
 // agent raised it.

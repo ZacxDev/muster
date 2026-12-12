@@ -2319,7 +2319,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// The chief's reply draws its session and ask cards while it streams,
 		// as the stored reply does (chatMentionIndex, withChiefCards).
 		if s.isChiefAgent(ctx, a) {
-			s.withChiefCards(ctx, stream.mentions)
+			cctx, chat := withAskCardChat(ctx, session)
+			if chat != nil {
+				// The cards this chat draws with buttons, from its stored rows,
+				// read only when the reply names one of the chief's cards.
+				chat.load = func() map[int64]bool { return s.storedOwnerCardsDrawn(cctx, session) }
+			}
+			s.withChiefCards(cctx, stream.mentions)
 		}
 		parts, err := func() ([]agents.TurnPart, error) {
 			defer endCount() // a panic must not leave the count up (end is idempotent)
