@@ -477,36 +477,54 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 	}
 
 	withheld, secrets, titlesLeft, prsLeft, unknownCwd := 0, 0, 0, 0, 0
-	field := func(v string) string {
+	// screen is THE screen of a free-text field, the one every field and
+	// both forms of an arc line pass: normalised; withheld whole when it holds
+	// a character nobody could see; on the mail door, every secret-shaped run
+	// cut out. cut reports that it withheld or cut anything; count, that the
+	// coverage gaps count it.
+	screen := func(v string, count bool) (out string, cut bool) {
 		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
 		if v == "" {
-			return v
+			return v, false
 		}
 		if textscreen.HiddenCharRefusal(v) != "" {
-			withheld++
-			return fleetWithheld
+			if count {
+				withheld++
+			}
+			return fleetWithheld, true
 		}
 		if mail != nil {
 			var n int
 			v, n = textscreen.StripSecretShaped(v)
-			secrets += n
+			if count {
+				secrets += n
+			}
+			return v, n > 0
 		}
-		return v
+		return v, false
+	}
+	field := func(v string) string {
+		out, _ := screen(v, true)
+		return out
+	}
+	// screenArc is a session's two arc lines through screen. The full line
+	// is counted; the compact one, sent only in its place, is not. 🔴 A
+	// session whose full line the screen changed gets NO compact line: the
+	// compact form is cut to its byte cap before any screen could see the
+	// whole of a run, so a token cut below the pattern's length, or a hidden
+	// character the full line's withholding hid, would otherwise ship in it.
+	screenArc := func(full, compact string) (string, string) {
+		f, cut := screen(full, true)
+		if cut || compact == "" {
+			return f, ""
+		}
+		c, cut := screen(compact, false)
+		if cut {
+			return f, ""
+		}
+		return f, c
 	}
 	rows := []fleetSession{}
-	// quiet is field without its counts: a session's COMPACT arc line, sent
-	// only in place of its full one (whose screen already counted), so a cut
-	// is never counted twice.
-	quiet := func(v string) string {
-		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
-		if v == "" || textscreen.HiddenCharRefusal(v) != "" {
-			return v
-		}
-		if mail != nil {
-			v, _ = textscreen.StripSecretShaped(v)
-		}
-		return v
-	}
 	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index:
 	// e its full line, compact its compact one ("" for none: a status that
 	// read nothing has no compact line).
@@ -555,10 +573,9 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		}
 		titlesLeft += f.TitlesOmitted
 		if l := fleetArcLine(f.Arc, now, false); l != "" {
-			// The mail door screens it like every other free-text field.
-			if l = field(l); l != "" {
-				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l},
-					compact: quiet(fleetArcLine(f.Arc, now, true))})
+			// Screened like every other free-text field (screenArc).
+			if l, compact := screenArc(l, fleetArcLine(f.Arc, now, true)); l != "" {
+				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}, compact: compact})
 			}
 		}
 		rows = append(rows, row)
@@ -600,12 +617,15 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		for i, r := range rep.Sessions {
 			ids[i] = r.ID
 		}
+		// The keys, cut once among the shown sessions (fleetArcKeys).
+		keys := fleetArcKeys(ids)
 		// mixed is the first full lines full, the rest compact, the first
-		// keep of them kept.
+		// keep of them kept, each under its key.
 		mixed := func(full, keep int) []fleetArcEntry {
 			var out []fleetArcEntry
 			for i, a := range listed[:keep] {
 				e := a.e
+				e.key = keys[e.id]
 				if i >= full {
 					if a.compact == "" {
 						continue
@@ -617,13 +637,13 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 			return out
 		}
 		fits := func(es []fleetArcEntry) bool {
-			return len(es) == 0 || arcBytes(fleetArcsBlock(withArcKeys(es, ids), c.ArcNonce)) <= budget
+			return len(es) == 0 || arcBytes(fleetArcsBlock(es, c.ArcNonce)) <= budget
 		}
 		pick := func(es []fleetArcEntry) (string, int) {
 			if len(es) == 0 {
 				return "", len(listed)
 			}
-			return fleetArcsBlock(withArcKeys(es, ids), c.ArcNonce), len(listed) - len(es)
+			return fleetArcsBlock(es, c.ArcNonce), len(listed) - len(es)
 		}
 		n := len(listed)
 		if fits(mixed(n, n)) {

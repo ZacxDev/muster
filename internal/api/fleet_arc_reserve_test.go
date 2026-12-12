@@ -246,11 +246,16 @@ func TestWithArcsOffABigFleetFillsThePlainCap(t *testing.T) {
 // reportFacts is n described sessions, each with a 400-byte focus title,
 // arcFor(i) their arcs.
 func reportFacts(n int, arcFor func(int) *mirror.WindowArc) fleetCollected {
+	return reportFactsTitled(n, strings.Repeat("t", 400), arcFor)
+}
+
+// reportFactsTitled is reportFacts with each session's one focus title.
+func reportFactsTitled(n int, title string, arcFor func(int) *mirror.WindowArc) fleetCollected {
 	c := fleetCollected{ArcNonce: arcNonce}
 	for i := 0; i < n; i++ {
 		c.Facts = append(c.Facts, fleetFact{Subject: focus.MirrorSubject(arcFleetSID(i)), Title: "s", Name: "s", State: "active",
 			FirstAt: arcLineNow, LastAt: arcLineNow, Cwd: "/srv/cw/app", Arc: arcFor(i),
-			Titles: []focus.TitleAt{{Title: strings.Repeat("t", 400), At: arcLineNow}}})
+			Titles: []focus.TitleAt{{Title: title, At: arcLineNow}}})
 	}
 	return c
 }
@@ -481,5 +486,119 @@ func TestAReportThatCannotFitEvenEmptyIsRefused(t *testing.T) {
 	// Control: a cap that fits one session answers.
 	if _, err := encodeFleetReport(reportFacts(3, everyFound), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, nil, 4000); err != nil {
 		t.Fatalf("control: %v", err)
+	}
+}
+
+// The poisoned arcs: an invisible character in the home, a credential-shaped
+// slug, and a 38-character token-shaped slug — which a compact line cuts
+// below the token pattern's 32 characters if it is cut before it is screened.
+const (
+	poisonHidden = "a\u1680b"
+	poisonCred   = "ghp_ABCDEFGH12345678"
+	poisonToken  = "abcdefghijklmnopqrstuvwxyz0123456789AB"
+)
+
+func poisonedArc(i int) *mirror.WindowArc {
+	a := foundArc()
+	switch i % 3 {
+	case 0:
+		a.Arc.Arcs[0].Home = poisonHidden
+	case 1:
+		a.Arc.Arcs[0].Slug = poisonCred
+	case 2:
+		// A home whose last run is short and a long one before it, so a
+		// compact line cut BEFORE its screen keeps fewer than the token
+		// pattern's 32 characters of the run "x/<slug>".
+		a.Arc.Arcs[0].Home, a.Arc.Arcs[0].Slug = "alpha.notes.x", poisonToken
+	}
+	return a
+}
+
+// TestNoArcLineCarriesWhatTheScreenWithholds: at fleet scale, where the
+// report gives later sessions their compact line, no line — full or compact
+// — carries the invisible character on either door, nor on the mail door any
+// part of a credential- or token-shaped run; the mail's gap counts are the
+// screen's own (one withheld per poisoned home, one removed per poisoned
+// slug, over every described session: 67 and 133); and a session whose full line the
+// screen changed gets no compact line at all.
+func TestNoArcLineCarriesWhatTheScreenWithholds(t *testing.T) {
+	id := "req-poison"
+	for _, door := range []struct {
+		name  string
+		mail  *fleetMail
+		limit int
+	}{{"tool", nil, overviewMaxBytes}, {"mail", &fleetMail{paths: plugins.FleetReportPaths{"/srv/cw"}}, plugins.MaxDraftBytes}} {
+		// Short titles: many sessions shown, so the fill reaches compact lines.
+		out, err := encodeFleetReport(reportFactsTitled(200, "t", poisonedArc), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, door.mail, door.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, lines, _ := reportArcLines(t, out)
+		compact := 0
+		for _, l := range lines {
+			_, body, _ := strings.Cut(l, " ")
+			if strings.HasPrefix(body, "arc ") && !strings.Contains(body, " · ") {
+				compact++ // a compact found line: "arc <home>/<slug> +N"
+			}
+			if strings.ContainsRune(l, '\u1680') {
+				t.Errorf("%s: a line carries the invisible character: %q", door.name, l)
+			}
+			if door.mail == nil {
+				continue // the tool shows the owner tokens, as in every other field
+			}
+			for _, part := range []string{"ghp_", poisonToken[:16], poisonToken[16:32]} {
+				if strings.Contains(l, part) {
+					t.Errorf("%s: a line carries part of a token (%q): %q", door.name, part, l)
+				}
+			}
+		}
+		// On the mail door every session's full line was changed by the
+		// screen (withheld or cut), so none may have a compact line.
+		if door.mail == nil && compact == 0 {
+			t.Fatalf("%s: instrument check: the fill never reached compact lines", door.name)
+		}
+		if door.mail != nil && compact != 0 {
+			t.Errorf("%s: %d compact lines for sessions whose full line the screen changed", door.name, compact)
+		}
+		if door.mail != nil {
+			var rep fleetReport
+			_ = json.Unmarshal([]byte(out), &rep)
+			gaps := strings.Join(rep.Coverage.Gaps, "\n")
+			for _, want := range []string{"67 field(s) withheld (an invisible character)", "133 secret-shaped string(s) removed"} {
+				if !strings.Contains(gaps, want) {
+					t.Errorf("%s: gaps %q, want %q", door.name, gaps, want)
+				}
+			}
+		}
+		t.Logf("%s: %d lines, %d compact", door.name, len(lines), compact)
+	}
+}
+
+// TestACompactLineIsScreenedLikeItsFullLine: a compact line passes the same
+// screen as its full one — here its normalisation, on the tool door, where a
+// slug spelled in full-width letters is clean and so keeps its compact line:
+// that line, like the full one, reads the folded letters.
+func TestACompactLineIsScreenedLikeItsFullLine(t *testing.T) {
+	id := "req-fold"
+	out, err := encodeFleetReport(reportFacts(200, func(int) *mirror.WindowArc {
+		a := foundArc()
+		a.Arc.Arcs[0].Slug = "\uff27\uff21\uff24-rollout" // "ＧＡＤ-rollout"
+		return a
+	}), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lines, _ := reportArcLines(t, out)
+	compact := 0
+	for _, l := range lines {
+		if !isFullArcLine(l) {
+			compact++
+		}
+		if !strings.Contains(l, "/GAD-rollout") || strings.ContainsRune(l, '\uff27') {
+			t.Errorf("a line not screened like its full one: %q", l)
+		}
+	}
+	if compact == 0 {
+		t.Fatal("instrument check: no compact line")
 	}
 }

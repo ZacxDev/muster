@@ -4707,7 +4707,10 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    is held for the block (whatever it needs less of goes to sessions). It is
    filled with full lines first, in session order, then each later described
    session's compact line; only lines that still do not fit are left out
-   (counted), never a session to make room for them.
+   (counted), never a session to make room for them. Both forms pass the
+   same screen as every other field, and a session whose full line the
+   screen changed (withheld, or a secret-shaped run cut) gets no compact
+   line.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 
