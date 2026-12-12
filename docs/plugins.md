@@ -4704,8 +4704,10 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    described session shares (at least 8 characters; the full `id` when none
    does) — and `arcs_omitted`, how many of the described sessions' lines the cap
    left out. Both are absent otherwise. Up to 4 KiB of the reply's 16 KiB
-   is held for the block (whatever it needs less of goes to sessions); past
-   that, lines are left out before any session is.
+   is held for the block (whatever it needs less of goes to sessions). It is
+   filled with full lines first, in session order, then each later described
+   session's compact line; only lines that still do not fit are left out
+   (counted), never a session to make room for them.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 

@@ -494,10 +494,26 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		return v
 	}
 	rows := []fleetSession{}
-	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index.
+	// quiet is field without its counts: a session's COMPACT arc line, sent
+	// only in place of its full one (whose screen already counted), so a cut
+	// is never counted twice.
+	quiet := func(v string) string {
+		v = textscreen.NormalizeAgentText(strings.TrimSpace(v))
+		if v == "" || textscreen.HiddenCharRefusal(v) != "" {
+			return v
+		}
+		if mail != nil {
+			v, _ = textscreen.StripSecretShaped(v)
+		}
+		return v
+	}
+	// arcs is the rows' arc lines (fleet_arc.go), each with its row's index:
+	// e its full line, compact its compact one ("" for none: a status that
+	// read nothing has no compact line).
 	type arcAt struct {
-		row int
-		e   fleetArcEntry
+		row     int
+		e       fleetArcEntry
+		compact string
 	}
 	var arcs []arcAt
 	for _, f := range c.Facts {
@@ -541,7 +557,8 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		if l := fleetArcLine(f.Arc, now, false); l != "" {
 			// The mail door screens it like every other free-text field.
 			if l = field(l); l != "" {
-				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l}})
+				arcs = append(arcs, arcAt{row: len(rows), e: fleetArcEntry{id: row.ID, line: l},
+					compact: quiet(fleetArcLine(f.Arc, now, true))})
 			}
 		}
 		rows = append(rows, row)
@@ -561,81 +578,129 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	rep := fleetReport{Type: fleetReportType, V: fleetReportVersion, RequestID: requestID,
 		GeneratedAt: now.UTC().Format(time.RFC3339), Window: window, Sessions: rows}
-	// keepArcs is how many arc lines are shown: the size cap takes them down
-	// to their reserve before any session (see the cap below).
-	keepArcs := len(arcs)
-	finish := func(omitted int) string {
-		var shown []fleetArcEntry
-		listed := 0
+	// arcBytes is what an arcs block takes in the encoding.
+	arcBytes := func(block string) int { return len(`,"arcs":`) + len(asciiJSON(block)) }
+	// fillArcs is the shown sessions' arcs block within budget bytes, in the
+	// report's session order: as many FULL lines as fit with every later
+	// session on its COMPACT line, the most full lines that do; when even all
+	// compact lines do not fit, lines are left out from the end. omitted counts
+	// the shown sessions with a line that carries none (a status that read
+	// nothing has no compact line, so falling back leaves it out too).
+	fillArcs := func(budget int) (block string, omitted int) {
+		var listed []arcAt
 		for _, a := range arcs {
-			if a.row >= len(rep.Sessions) {
-				break
-			}
-			listed++
-			if len(shown) < keepArcs {
-				shown = append(shown, a.e)
+			if a.row < len(rep.Sessions) {
+				listed = append(listed, a)
 			}
 		}
-		rep.Arcs, rep.ArcsOmitted = "", listed-len(shown)
-		if len(shown) > 0 {
-			ids := make([]string, len(rep.Sessions))
-			for i, r := range rep.Sessions {
-				ids[i] = r.ID
+		if len(listed) == 0 {
+			return "", 0
+		}
+		ids := make([]string, len(rep.Sessions))
+		for i, r := range rep.Sessions {
+			ids[i] = r.ID
+		}
+		// mixed is the first full lines full, the rest compact, the first
+		// keep of them kept.
+		mixed := func(full, keep int) []fleetArcEntry {
+			var out []fleetArcEntry
+			for i, a := range listed[:keep] {
+				e := a.e
+				if i >= full {
+					if a.compact == "" {
+						continue
+					}
+					e.line = a.compact
+				}
+				out = append(out, e)
 			}
-			rep.Arcs = fleetArcsBlock(withArcKeys(shown, ids), c.ArcNonce)
+			return out
 		}
-		g := append([]string(nil), gaps...)
-		if titlesLeft > 0 {
-			g = append(g, fmt.Sprintf("%d older focus title(s) left out (at most %d per session)", titlesLeft, focus.MaxWindowTitles))
+		fits := func(es []fleetArcEntry) bool {
+			return len(es) == 0 || arcBytes(fleetArcsBlock(withArcKeys(es, ids), c.ArcNonce)) <= budget
 		}
-		if withheld > 0 {
-			g = append(g, fmt.Sprintf("%d field(s) withheld (an invisible character)", withheld))
+		pick := func(es []fleetArcEntry) (string, int) {
+			if len(es) == 0 {
+				return "", len(listed)
+			}
+			return fleetArcsBlock(withArcKeys(es, ids), c.ArcNonce), len(listed) - len(es)
 		}
-		if secrets > 0 {
-			g = append(g, fmt.Sprintf("%d secret-shaped string(s) removed", secrets))
+		n := len(listed)
+		if fits(mixed(n, n)) {
+			return pick(mixed(n, n))
 		}
-		if prsLeft > 0 {
-			g = append(g, fmt.Sprintf("%d pull request(s) left out (at most %d per session)", prsLeft, fleetMaxPRs))
+		if fits(mixed(0, n)) {
+			// The most full lines that fit: more full lines, more bytes.
+			lo, hi := 0, n // mixed(lo, n) fits; mixed(hi, n) does not
+			for hi-lo > 1 {
+				mid := (lo + hi) / 2
+				if fits(mixed(mid, n)) {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			return pick(mixed(lo, n))
 		}
-		if unknownCwd > 0 {
-			g = append(g, fmt.Sprintf("%d session(s) whose working directory muster does not know were left out", unknownCwd))
+		// Not even every compact line: the most compact lines that fit.
+		lo, hi := 0, n
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if fits(mixed(0, mid)) {
+				lo = mid
+			} else {
+				hi = mid
+			}
 		}
-		if g == nil {
-			g = []string{}
-		}
-		rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
-		return asciiJSON(rep)
+		return pick(mixed(0, lo))
 	}
-	// arcBytes is what the arcs block takes in the encoding now.
-	arcBytes := func() int {
-		if rep.Arcs == "" {
-			return 0
+	finish := func(omitted int) string {
+		rep.Arcs, rep.ArcsOmitted = "", 0
+		encode := func() string {
+			g := append([]string(nil), gaps...)
+			if titlesLeft > 0 {
+				g = append(g, fmt.Sprintf("%d older focus title(s) left out (at most %d per session)", titlesLeft, focus.MaxWindowTitles))
+			}
+			if withheld > 0 {
+				g = append(g, fmt.Sprintf("%d field(s) withheld (an invisible character)", withheld))
+			}
+			if secrets > 0 {
+				g = append(g, fmt.Sprintf("%d secret-shaped string(s) removed", secrets))
+			}
+			if prsLeft > 0 {
+				g = append(g, fmt.Sprintf("%d pull request(s) left out (at most %d per session)", prsLeft, fleetMaxPRs))
+			}
+			if unknownCwd > 0 {
+				g = append(g, fmt.Sprintf("%d session(s) whose working directory muster does not know were left out", unknownCwd))
+			}
+			if g == nil {
+				g = []string{}
+			}
+			rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
+			return asciiJSON(rep)
 		}
-		return len(`,"arcs":`) + len(asciiJSON(rep.Arcs))
+		// The arc lines get their slice (fleetArcReserveBytes), or all the
+		// room the sessions leave when that is more.
+		base := encode()
+		rep.Arcs, rep.ArcsOmitted = fillArcs(max(fleetArcReserveBytes, maxBytes-len(base)-fleetArcsOmittedRoom))
+		if rep.Arcs == "" && rep.ArcsOmitted == 0 {
+			return base
+		}
+		return encode()
 	}
 	// 🔴 THE HARD CAP, with a slice held for the arc lines
-	// (fleetArcReserveBytes): while the block is larger than its slice, arc
-	// lines go first, from the oldest-active end; then sessions are dropped
-	// from that end, each counted, and their lines with them. A block smaller
-	// than its slice leaves the rest to sessions. Only with no session left
-	// does the block shrink below its slice.
+	// (fleetArcReserveBytes, filled by fillArcs): sessions are dropped from
+	// the oldest-active end, each counted, and their lines with them, until
+	// the whole encoding fits. With no session left there is no arc line
+	// either, so what still does not fit cannot be made to.
 	out := finish(omitted)
 	for len(out) > maxBytes {
-		switch {
-		case keepArcs > 0 && arcBytes() > fleetArcReserveBytes:
-			keepArcs--
-		case len(rep.Sessions) > 0:
-			rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
-			omitted++
-		case keepArcs > 0:
-			keepArcs--
-		default:
+		if len(rep.Sessions) == 0 {
 			return "", errFleetReport("the report does not fit a reply even with no sessions in it")
 		}
+		rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
+		omitted++
 		out = finish(omitted)
-	}
-	if len(out) > maxBytes {
-		return "", errFleetReport("the report does not fit a reply even with no sessions in it")
 	}
 	return out, nil
 }

@@ -42,7 +42,8 @@ import (
 // scale the rows alone fill an answer's cap, so an arcs block that took only
 // what the rows left never appeared. Rows are admitted with room held for the
 // arc lines of the rows admitted so far, at most the slice (admitFleetRows;
-// the report's cap loop is the same rule), so lines the slice does not need
+// the report fills its slice with full lines first, then compact ones, and
+// drops sessions only past it: encodeFleetReport), so lines the slice does not need
 // go back to rows and with no line nothing is held. Past the slice, lines are
 // dropped from the least recently active end and arcs_omitted counts them.
 // Every line names a shown row.

@@ -2466,8 +2466,12 @@ least recently active end and `arcs_omitted` counts them; the block may also
 use room under one row that no further row could take. Every line names a
 session whose row is shown, and the answer's "not shown" counts (`truncated`,
 the report's `omitted`) are as before. Each view keeps its own form: compact
-lines in a compact page, full lines in a full page and the report. With
-8-character keys the slice holds about 88 compact or 30 full lines.
+lines in a compact page, full lines in a full page. The fleet report fills
+the slice with full lines first, in its session order, and gives every later
+shown session its compact line, so each shown session carries a line when the
+compact lines fit (a session whose host could not read Cairn has no compact
+line, and is counted in `arcs_omitted` there). Short keys let the slice hold
+many more compact lines than full ones.
 
 The mailed fleet report screens each line like every other free-text field
 (credential-shaped runs are cut out and counted) and carries lines only for

@@ -359,3 +359,127 @@ func TestTheArcSliceHoldsAFleetOfCompactLines(t *testing.T) {
 		t.Fatalf("the slice holds %d compact lines, want at least 60", compact)
 	}
 }
+
+// reportArcLines is a report's shown session ids in order, its arc lines,
+// and arcs_omitted.
+func reportArcLines(t *testing.T, out string) (ids []string, lines []string, omitted int) {
+	t.Helper()
+	var rep fleetReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rep.Sessions {
+		ids = append(ids, r.ID)
+	}
+	if rep.Arcs != "" {
+		b, _, ok := fence.Parse(rep.Arcs)
+		if !ok {
+			t.Fatal("the arcs field is not one fence")
+		}
+		lines = b.Lines
+	}
+	return ids, lines, rep.ArcsOmitted
+}
+
+// isFullArcLine reports whether an arc line is the full form (it carries its
+// read's age; a compact line never does).
+func isFullArcLine(l string) bool { return strings.Contains(l, " · read ") }
+
+// TestTheFleetReportGivesEveryShownSessionALine: at fleet scale both doors
+// fill the slice with FULL lines first and give every later shown session its
+// COMPACT line, in the report's session order — so every shown session has a
+// line, the first N full and the rest compact, none omitted.
+func TestTheFleetReportGivesEveryShownSessionALine(t *testing.T) {
+	id := "req-mixed"
+	for _, door := range []struct {
+		name  string
+		mail  *fleetMail
+		limit int
+	}{{"tool", nil, overviewMaxBytes}, {"mail", &fleetMail{paths: plugins.FleetReportPaths{"/srv/cw"}}, plugins.MaxDraftBytes}} {
+		out, err := encodeFleetReport(reportFacts(200, everyFound), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, door.mail, door.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkArcSlice(t, door.name, shapeOf(t, out, door.limit, true), door.limit)
+		ids, lines, omitted := reportArcLines(t, out)
+		if len(lines) != len(ids) || omitted != 0 {
+			t.Fatalf("%s: %d lines for %d shown sessions, %d omitted: want one each", door.name, len(lines), len(ids), omitted)
+		}
+		full := 0
+		for full < len(lines) && isFullArcLine(lines[full]) {
+			full++
+		}
+		for i, l := range lines {
+			key, _, _ := strings.Cut(l, " ")
+			if u := strings.TrimPrefix(ids[i], "mirror:"); !strings.HasPrefix(u, key) {
+				t.Errorf("%s: line %d (%q) is not session %d's, out of the report's order", door.name, i, key, i)
+			}
+			if i >= full && isFullArcLine(l) {
+				t.Errorf("%s: line %d is full after a compact one", door.name, i)
+			}
+		}
+		if full == 0 || full == len(lines) {
+			t.Fatalf("%s: %d of %d lines full: want full lines first, then compact", door.name, full, len(lines))
+		}
+		t.Logf("%s: %d sessions shown, %d full + %d compact arc lines", door.name, len(ids), full, len(lines)-full)
+	}
+}
+
+// TestTheFleetReportCountsTheLinesItCannotShow: a session whose host could
+// not read Cairn has no compact line, so where the report falls back to
+// compact lines it carries none — and arcs_omitted counts exactly those.
+func TestTheFleetReportCountsTheLinesItCannotShow(t *testing.T) {
+	id := "req-unread"
+	unread := map[int]bool{}
+	out, err := encodeFleetReport(reportFacts(200, func(i int) *mirror.WindowArc {
+		if i%5 == 4 {
+			unread[i] = true
+			return unreadArc()
+		}
+		return foundArc()
+	}), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, lines, omitted := reportArcLines(t, out)
+	full := 0
+	for full < len(lines) && (isFullArcLine(lines[full]) || strings.Contains(lines[full], "not read")) {
+		full++
+	}
+	// The shown sessions past the full lines that read nothing: no line.
+	want := 0
+	for i := range ids {
+		if i >= full && strings.HasSuffix(ids[i], "-4000-8000-000000000000") && unread[fleetSIDIndex(ids[i])] {
+			want++
+		}
+	}
+	if want == 0 {
+		t.Fatal("instrument check: no unread session fell into the compact part")
+	}
+	if omitted != want || len(lines)+omitted != len(ids) {
+		t.Fatalf("%d lines, %d omitted for %d shown sessions; want %d omitted (the unread past the full lines)", len(lines), omitted, len(ids), want)
+	}
+}
+
+// fleetSIDIndex is arcFleetSID's i for one of its ids (mirror: prefixed).
+func fleetSIDIndex(id string) int {
+	var x uint32
+	var i int
+	_, _ = fmt.Sscanf(strings.TrimPrefix(id, "mirror:"), "%08x-%04d", &x, &i)
+	return i
+}
+
+// TestAReportThatCannotFitEvenEmptyIsRefused: when not even a report with no
+// session fits, the encoder says so rather than looping or answering over
+// its cap.
+func TestAReportThatCannotFitEvenEmptyIsRefused(t *testing.T) {
+	id := "req-tiny"
+	_, err := encodeFleetReport(reportFacts(3, everyFound), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, nil, 64)
+	if err == nil || err.Error() != "the report does not fit a reply even with no sessions in it" {
+		t.Fatalf("err %v, want the does-not-fit refusal", err)
+	}
+	// Control: a cap that fits one session answers.
+	if _, err := encodeFleetReport(reportFacts(3, everyFound), fleetWindow{Since: "S", Until: "U"}, &id, arcLineNow, nil, 4000); err != nil {
+		t.Fatalf("control: %v", err)
+	}
+}
