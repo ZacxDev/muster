@@ -441,6 +441,11 @@ type Server struct {
 	// freshPrimaries holds each chief (by id) a fresh primary is being made
 	// for, switch and handover (chief_chats.go handleChiefFreshPrimary).
 	freshPrimaries sync.Map
+	// replacedPrimaries holds each chat (by session id) a fresh primary
+	// archived in this process, with the primary that replaced it: an owner's
+	// line typed into it from a page still showing it is refused
+	// (refuseReplacedPrimary), never run in the archived conversation.
+	replacedPrimaries sync.Map
 	// continuing holds each SOURCE chat (by session id) being continued in a
 	// new session, handover included (chief_continue.go handleChiefContinue).
 	continuing sync.Map

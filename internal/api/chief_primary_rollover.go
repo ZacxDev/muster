@@ -40,10 +40,23 @@ import (
 //
 // 🔴 ONLY WHEN IDLE (rolloverGate): never while a turn runs on the chief or in
 // the primary, a plugin message is queued for its owner (or a retry of them
-// runs), the chief is not running, or another fresh primary is being made;
-// the sweep skips it and tries again next tick. The switch itself is the
-// owner's Fresh primary's, unchanged: the store's one transaction, so every
-// delivery lands in exactly one of the two chats.
+// runs), the chief is not running, another fresh primary is being made, the
+// owner TYPED into the primary in the last ChiefRolloverOwnerQuiet, or a page
+// of the owner's is showing the primary now (the chat-presence report); the
+// sweep skips it and tries again next tick. The switch itself is the owner's
+// Fresh primary's, unchanged: the store's one transaction, so every delivery
+// lands in exactly one of the two chats — and it names the primary it judged,
+// so a primary another replica replaced meanwhile is never replaced again
+// (agents.ErrPrimaryMoved).
+//
+// 🔴 NEVER IN A LOOP: a primary younger than ChiefRolloverMinAge is not
+// rolled, whatever its fill and whatever the threshold (whose bounds the
+// server's configuration enforces too), so at most one rollover per chief per
+// ChiefRolloverMinAge can happen.
+//
+// A chief on a host has no gateway turn and no primary to roll: chiefAgent
+// skips its row (ErrChiefOnHost), and rollChiefPrimary refuses any row that is
+// not provisioned besides.
 // ---------------------------------------------------------------------------
 
 // ChiefPrimaryRolloverInterval is how often the rollover sweep runs.
@@ -58,7 +71,18 @@ const (
 	rolloverTurnRunning     = "turn_running"
 	rolloverDeliveryQueued  = "delivery_queued"
 	rolloverChiefNotRunning = "chief_not_running"
+	rolloverTooNew          = "primary_too_new"
+	rolloverOwnerRecent     = "owner_typed_recently"
+	rolloverChatOpen        = "chat_open"
 )
+
+// ChiefRolloverMinAge is how old a primary must be before the sweep may roll
+// it: the loop guard (the fresh primary it makes is never rolled within it).
+const ChiefRolloverMinAge = time.Hour
+
+// ChiefRolloverOwnerQuiet is how long since the owner last typed into a
+// primary before the sweep may roll it: a conversation under way is not cut.
+const ChiefRolloverOwnerQuiet = 15 * time.Minute
 
 // chiefPrimaryRolloverOn reports whether the sweep runs: a threshold, a
 // gateway to run the handover with, and the stores it reads and writes.
@@ -150,6 +174,10 @@ func rolloverDue(threshold, tokens int64, found bool) bool {
 // a primary over its threshold is logged and counted
 // (metrics.ChiefPrimaryRollovers); one under it is neither.
 func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool {
+	if !chief.Provisioned() {
+		// A chief on a host: chiefAgent never returns one; stated here too.
+		return false
+	}
 	primary, err := s.primarySession(octx, chief)
 	if err != nil {
 		s.logger.Printf("chief rollover: %s: read the primary: %v", chief.Name, err)
@@ -160,7 +188,7 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 		return false
 	}
 	trigger := "context " + strconv.FormatInt(fill.tokens, 10) + " tokens"
-	old, fresh, err := s.startFreshPrimary(octx, chief, FreshPrimaryRolloverHandoverPrompt,
+	old, fresh, err := s.startFreshPrimary(octx, chief, primary.ID, FreshPrimaryRolloverHandoverPrompt,
 		func() string { return s.rolloverGate(octx, chief, primary) },
 		func(old, fresh agents.ChatSession, wrote bool) {
 			s.logger.Printf("chief rollover: %s (chief %d): handover from primary %d to fresh primary %d ended (handover written: %v)",
@@ -173,9 +201,9 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 			chief.Name, primary.ID, trigger, notIdle.why)
 		metrics.ChiefPrimaryRollovers.WithLabelValues("not_idle").Inc()
 		return false
-	case errors.Is(err, agents.ErrFreshPrimaryBusy):
-		s.logger.Printf("chief rollover: %s: primary %d is over the threshold (%s) but a fresh primary is already being made",
-			chief.Name, primary.ID, trigger)
+	case errors.Is(err, agents.ErrFreshPrimaryBusy), errors.Is(err, agents.ErrPrimaryMoved):
+		s.logger.Printf("chief rollover: %s: primary %d is over the threshold (%s) but it is being or was already replaced: %v",
+			chief.Name, primary.ID, trigger, err)
 		metrics.ChiefPrimaryRollovers.WithLabelValues("not_idle").Inc()
 		return false
 	case err != nil:
@@ -195,6 +223,16 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 // is. It takes nothing: the switch that follows is the owner's Fresh
 // primary's, exactly.
 func (s *Server) rolloverGate(ctx context.Context, chief agents.Agent, primary agents.ChatSession) string {
+	now := s.now()
+	if now.Sub(primary.CreatedAt) < ChiefRolloverMinAge {
+		return rolloverTooNew
+	}
+	if s.ownerTypedSince(ctx, primary, now.Add(-ChiefRolloverOwnerQuiet)) {
+		return rolloverOwnerRecent
+	}
+	if s.chiefReply.viewing(chief.ID, primary.ID, now) {
+		return rolloverChatOpen
+	}
 	if !agentCanBeSent(s.liveStatus(ctx, chief)) || agents.KickoffOwed(chief) {
 		// The handover could not run, and the new primary could not start.
 		return rolloverChiefNotRunning
@@ -227,4 +265,21 @@ func (s *Server) ownerDeliveriesQueued(ctx context.Context, owner int64) bool {
 		return true
 	}
 	return len(msgs) > 0
+}
+
+// ownerTypedSince reports whether a person typed a line into primary at or
+// after since (agents.TypedTurnReader: chat_messages.typed_by, the one record
+// of a typed line). A store without the reader, or a read error, counts as
+// typed (fail toward not rolling; the next sweep reads again).
+func (s *Server) ownerTypedSince(ctx context.Context, primary agents.ChatSession, since time.Time) bool {
+	rd, ok := s.ext.Agents.(agents.TypedTurnReader)
+	if !ok {
+		return true
+	}
+	at, found, err := rd.LastTypedAt(ctx, primary.ID)
+	if err != nil {
+		s.logger.Printf("chief rollover: the last typed line of session %d: %v", primary.ID, err)
+		return true
+	}
+	return found && !at.Before(since)
 }

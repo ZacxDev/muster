@@ -676,7 +676,7 @@ func TestAFreshPrimaryIsAtomicForAConcurrentDelivery(t *testing.T) {
 		}(w)
 	}
 	time.Sleep(5 * time.Millisecond)
-	oldGot, fresh, err := cs.FreshPrimary(ctx, f.chief.ID, f.chief.Name, "", "")
+	oldGot, fresh, err := cs.FreshPrimary(ctx, f.chief.ID, 0, f.chief.Name, "", "")
 	mu.Lock()
 	switchDone = true
 	mu.Unlock()

@@ -59,6 +59,11 @@ var hostRowConsumers = map[string]string{
 	"internal/api/sessions_overview.go:liveSessions":        "skips: the chief's live sessions overview",
 	"internal/api/fleet_report.go:collectFleet":             "skips: the fleet report's agents",
 	"internal/api/morning_report.go:morningStuck":           "skips: the morning report's failed agents (ProvisionedOnly)",
+	// The chief's automatic primary rollover: it lists every agent only to find
+	// the owners of provisioned chief-labelled rows (ProvisionedOnly), resolves
+	// each owner's chief with chiefAgent (which refuses a host row:
+	// ErrChiefOnHost) and refuses an unprovisioned row again before rolling.
+	"internal/api/chief_primary_rollover.go:ChiefPrimaryRolloverPass": "skips: rolls a chief's primary chat (ProvisionedOnly, chiefAgent, and Provisioned in rollChiefPrimary)",
 	// THE CHIEF ON A HOST (api chief_host.go) has a host row too, named with
 	// the reserved chief slug. PR 5b: resolveOwnChief is chiefAgent's and
 	// turnChief's one read. It returns the owner's chief whatever it runs on,

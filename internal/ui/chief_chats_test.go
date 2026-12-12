@@ -100,7 +100,7 @@ func TestThePanelsSessionsDropdownIsAnsweredIntoItsBody(t *testing.T) {
 		}
 		cur := "&amp;current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		wants := map[string][]string{
-			ChiefChatKindPrimary: {`hx-post="/agents/42/sessions/fresh-primary?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
+			ChiefChatKindPrimary: {`hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
 			ChiefChatKindSide: {`hx-post="/agents/42/sessions/6/default?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`,
 				`hx-post="/agents/42/sessions/6/archive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
 			ChiefChatKindArchived: {`hx-post="/agents/42/sessions/7/unarchive?surface=chief-panel` + cur + `" hx-target="#chief-panel-body"`},
@@ -281,7 +281,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		// The menus.
 		cur := "?current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		menus := map[string][]string{
-			"5": {`hx-post="/agents/42/sessions/fresh-primary` + cur + `" hx-swap="none" hx-confirm="` + FreshPrimaryConfirm + `"`},
+			"5": {`hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" hx-confirm="` + FreshPrimaryConfirm + `"`},
 			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`},
 			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`},
 		}

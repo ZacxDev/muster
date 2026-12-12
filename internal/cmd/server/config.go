@@ -3918,25 +3918,33 @@ func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 	return morning.In(loc), nil
 }
 
-// maxChiefPrimaryRolloverTokens bounds MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS:
-// ten times the largest context window muster's own table knows
-// (agents.ClaudeContextWindow, 1M), so a value above it is taken for a typo
-// (an extra zero) and refused rather than silently never reached.
-const maxChiefPrimaryRolloverTokens = 10_000_000
+// The bounds of MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS other than 0 (off).
+//
+// minChiefPrimaryRolloverTokens: below it a chief's primary would be rolled
+// after only a few deliveries (its own instructions and tools are tens of
+// thousands of tokens before any conversation), which is churn, not a guard.
+// maxChiefPrimaryRolloverTokens: the largest context window muster's own
+// table knows (agents.ClaudeContextWindow, 1M); a threshold above it could
+// never be reached, so it is refused as the typo it most likely is (an extra
+// zero) rather than silently doing nothing.
+const (
+	minChiefPrimaryRolloverTokens = 50_000
+	maxChiefPrimaryRolloverTokens = 1_000_000
+)
 
 // parseChiefPrimaryRollover reads MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS: unset
 // is api.DefaultChiefPrimaryRolloverTokens, 0 turns the rollover off, and
-// anything but a whole number from 0 to maxChiefPrimaryRolloverTokens refuses
-// to boot.
+// anything but 0 or a whole number from minChiefPrimaryRolloverTokens to
+// maxChiefPrimaryRolloverTokens refuses to boot.
 func parseChiefPrimaryRollover(getenv func(string) string) (int64, error) {
 	v := strings.TrimSpace(getenv(envChiefPrimaryRolloverTokens))
 	if v == "" {
 		return api.DefaultChiefPrimaryRolloverTokens, nil
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil || n < 0 || n > maxChiefPrimaryRolloverTokens {
-		return 0, fmt.Errorf("invalid %s %q: want a whole number of tokens from 0 (off) to %d", envChiefPrimaryRolloverTokens, v,
-			maxChiefPrimaryRolloverTokens)
+	if err != nil || (n != 0 && (n < minChiefPrimaryRolloverTokens || n > maxChiefPrimaryRolloverTokens)) {
+		return 0, fmt.Errorf("invalid %s %q: want 0 (off) or a whole number of tokens from %d to %d", envChiefPrimaryRolloverTokens, v,
+			minChiefPrimaryRolloverTokens, maxChiefPrimaryRolloverTokens)
 	}
 	return n, nil
 }

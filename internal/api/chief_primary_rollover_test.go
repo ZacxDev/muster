@@ -7,6 +7,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -135,26 +137,83 @@ func (r *rollAgents) SetArchived(context.Context, int64, int64, bool) (agents.Ch
 	return agents.ChatSession{}, errors.New("rollAgents: not archived here")
 }
 
-// FreshPrimary is the store's switch: the old default archived, a new one made.
-func (r *rollAgents) FreshPrimary(_ context.Context, agentID int64, name, runtime, _ string) (agents.ChatSession, agents.ChatSession, error) {
+// FreshPrimary is the store's switch: the old default archived, a new one
+// made — refused (agents.ErrPrimaryMoved) when expectOld names another chat
+// than the default, as the store's compare under the row's lock does.
+func (r *rollAgents) FreshPrimary(_ context.Context, agentID, expectOld int64, name, runtime, _ string) (agents.ChatSession, agents.ChatSession, error) {
 	if hook := r.duringSwitch; hook != nil {
 		hook()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.fresh++
+	return r.switchLocked(agentID, expectOld, name, runtime)
+}
+
+func (r *rollAgents) switchLocked(agentID, expectOld int64, name, runtime string) (agents.ChatSession, agents.ChatSession, error) {
 	now := time.Now()
-	var old agents.ChatSession
+	idx := -1
 	for i := range r.sessions {
 		if r.sessions[i].IsDefault {
-			r.sessions[i].IsDefault, r.sessions[i].ArchivedAt = false, &now
-			old = r.sessions[i]
+			idx = i
 		}
 	}
+	if idx < 0 {
+		return agents.ChatSession{}, agents.ChatSession{}, agents.ErrFreshPrimaryBusy
+	}
+	if expectOld > 0 && r.sessions[idx].ID != expectOld {
+		return agents.ChatSession{}, agents.ChatSession{}, agents.ErrPrimaryMoved
+	}
+	r.fresh++
+	r.sessions[idx].IsDefault, r.sessions[idx].ArchivedAt = false, &now
+	old := r.sessions[idx]
 	fresh := agents.ChatSession{ID: int64(500 + len(r.sessions)), AgentID: agentID, IsDefault: true, Runtime: runtime,
-		SessionKey: fmt.Sprintf("%s-fresh-%d", name, len(r.sessions))}
+		SessionKey: fmt.Sprintf("%s-fresh-%d", name, len(r.sessions)), CreatedAt: now}
 	r.sessions = append(r.sessions, fresh)
 	return old, fresh, nil
+}
+
+// switchElsewhere is another process replacing the primary (another
+// replica's sweep, a tap on another server): the store's switch, from outside.
+func (r *rollAgents) switchElsewhere() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, _, _ = r.switchLocked(rollChiefID, 0, "elsewhere", "")
+}
+
+// setPrimaryCreated sets when the current primary was created.
+func (r *rollAgents) setPrimaryCreated(at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.sessions {
+		if r.sessions[i].IsDefault {
+			r.sessions[i].CreatedAt = at
+		}
+	}
+}
+
+// LastTypedAt is agents.TypedTurnReader over the stored rows.
+func (r *rollAgents) LastTypedAt(_ context.Context, sessionID int64) (time.Time, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var at time.Time
+	found := false
+	for _, m := range r.msgs {
+		if m.SessionID == sessionID && m.Role == "user" && m.TypedBy > 0 && (!found || m.CreatedAt.After(at)) {
+			at, found = m.CreatedAt, true
+		}
+	}
+	return at, found, nil
+}
+
+// typedAgo restamps every typed line as written ago.
+func (r *rollAgents) typedAgo(ago time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.msgs {
+		if r.msgs[i].TypedBy > 0 {
+			r.msgs[i].CreatedAt = time.Now().Add(-ago)
+		}
+	}
 }
 
 func (r *rollAgents) freshCalls() int {
@@ -167,6 +226,9 @@ func (r *rollAgents) AddChatMessage(_ context.Context, m agents.ChatMessage) (ag
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	m.ID = int64(len(r.msgs) + 1)
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now()
+	}
 	r.msgs = append(r.msgs, m)
 	return m, nil
 }
@@ -223,6 +285,11 @@ type rollUsage struct {
 	mu    sync.Mutex
 	fill  map[int64]int64 // session -> latest context_tokens (absent: none recorded)
 	turns []chiefusage.Turn
+	// every, when > 0, is the fill of every session the map does not name.
+	every int64
+	// onRead, when set, runs at each LatestContext (after the sweep picked the
+	// primary it measures).
+	onRead func()
 }
 
 func newRollUsage() *rollUsage {
@@ -243,7 +310,15 @@ func (u *rollUsage) Report(context.Context, time.Time) (chiefusage.Report, error
 func (u *rollUsage) LatestContext(_ context.Context, id int64) (chiefusage.SessionContext, bool, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.onRead != nil {
+		u.mu.Unlock()
+		u.onRead()
+		u.mu.Lock()
+	}
 	n, ok := u.fill[id]
+	if !ok && u.every > 0 {
+		n, ok = u.every, true
+	}
 	return chiefusage.SessionContext{Tokens: n}, ok, nil
 }
 
@@ -526,6 +601,21 @@ func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 			f.s.freshPrimaries.Store(int64(rollChiefID), struct{}{})
 			return func() { f.s.freshPrimaries.Delete(int64(rollChiefID)) }
 		}, "a fresh primary is already being made"},
+		{"the owner typed into it recently", func(f *rollFixture) func() {
+			_, _ = f.ag.AddChatMessage(context.Background(), agents.ChatMessage{AgentID: rollChiefID, SessionID: f.ag.primary().ID,
+				Role: "user", Content: "are you there?", TypedBy: rollOwner, CreatedAt: time.Now().Add(-14 * time.Minute)})
+			return func() { f.ag.typedAgo(16 * time.Minute) }
+		}, rolloverOwnerRecent},
+		{"its chat is open on a page", func(f *rollFixture) func() {
+			f.s.chiefReply.setPresence(presenceChat{agent: rollChiefID, session: f.ag.primary().ID}, "tab-1", 1, true, f.s.now())
+			return func() {
+				f.s.chiefReply.setPresence(presenceChat{agent: rollChiefID, session: f.ag.primary().ID}, "tab-1", 2, false, f.s.now())
+			}
+		}, rolloverChatOpen},
+		{"the primary is under an hour old", func(f *rollFixture) func() {
+			f.ag.setPrimaryCreated(time.Now().Add(-59 * time.Minute))
+			return func() { f.ag.setPrimaryCreated(time.Now().Add(-61 * time.Minute)) }
+		}, rolloverTooNew},
 		{"the chief not running", func(f *rollFixture) func() {
 			f.ag.chief.Status = agents.StatusStopped
 			return func() { f.ag.chief.Status = agents.StatusRunning }
@@ -648,4 +738,160 @@ func TestTheOwnersFreshPrimaryRunsThroughTheSharedSwitch(t *testing.T) {
 		_, held := f.s.freshPrimaries.Load(int64(rollChiefID))
 		return !held
 	})
+}
+
+// TestNoConfigurationRollsAChiefInALoop: at the lowest threshold the server
+// accepts, with EVERY chat — the fresh primary included — reading a fill far
+// over it, the sweep rolls once and then leaves the new primary alone: it is
+// under ChiefRolloverMinAge old.
+func TestNoConfigurationRollsAChiefInALoop(t *testing.T) {
+	f := newRollFixture(t, 50_000)
+	f.usage.every = 900_000
+	if n := f.pass(t); n != 1 {
+		t.Fatalf("first pass rolled %d, want 1", n)
+	}
+	for i := 0; i < 3; i++ {
+		if n := f.pass(t); n != 0 {
+			t.Fatalf("pass %d rolled the fresh primary again (%d)", i+2, n)
+		}
+	}
+	if f.ag.freshCalls() != 1 {
+		t.Errorf("%d switches, want 1", f.ag.freshCalls())
+	}
+	if !strings.Contains(f.logs.String(), rolloverTooNew) {
+		t.Errorf("the log does not say why the fresh primary was left:\n%s", f.logs.String())
+	}
+}
+
+// TestTheSweepNeverReplacesAPrimaryAnotherProcessReplaced: the sweep measured
+// primary P over its threshold, and right after its measurement — before the
+// shared switch reads the primary again — another process (a second
+// replica's sweep, a tap served elsewhere) replaced P with Q. The sweep's
+// switch names P, so the store refuses it (agents.ErrPrimaryMoved): Q — new,
+// nothing measured — is not replaced too. A second case moves it later, inside
+// the switch.
+func TestTheSweepNeverReplacesAPrimaryAnotherProcessReplaced(t *testing.T) {
+	t.Run("after the measurement", func(t *testing.T) {
+		f := newRollFixture(t, 150_000)
+		f.usage.fill[f.ag.primary().ID] = 900_000
+		var once sync.Once
+		f.usage.onRead = func() { once.Do(f.ag.switchElsewhere) }
+		if n := f.pass(t); n != 0 || f.ag.freshCalls() != 1 {
+			t.Fatalf("rolled %d with %d switches; want 0 and only the other process's 1", n, f.ag.freshCalls())
+		}
+	})
+	f := newRollFixture(t, 150_000)
+	f.usage.fill[f.ag.primary().ID] = 900_000
+	var once sync.Once
+	f.ag.duringSwitch = func() { once.Do(f.ag.switchElsewhere) }
+	if n := f.pass(t); n != 0 {
+		t.Fatalf("the sweep rolled %d after another process replaced the primary, want 0", n)
+	}
+	if f.ag.freshCalls() != 1 {
+		t.Errorf("%d switches, want only the other process's 1", f.ag.freshCalls())
+	}
+	if k, _ := f.gw.turns(); len(k) != 0 {
+		t.Errorf("the sweep ran a handover: %v", k)
+	}
+}
+
+// postAs is an owner's form POST to path, answered as an XHR.
+func (f *rollFixture) postAs(t *testing.T, path string, form url.Values) int {
+	t.Helper()
+	ts := httptest.NewServer(f.s.Handler())
+	defer ts.Close()
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Cookie", sessionCookieFor(f.s))
+	req.Header.Set("Origin", ts.URL)
+	req.Header.Set("X-Requested-With", "XMLHttpRequest")
+	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestTheButtonReplacesOnlyThePrimaryItWasDrawnFor: Fresh primary names the
+// primary it was drawn for (ui.ChiefFreshPrimaryPathFor); a page still showing
+// a primary that has since been replaced gets 409 and nothing changes; the
+// current one's is served.
+func TestTheButtonReplacesOnlyThePrimaryItWasDrawnFor(t *testing.T) {
+	f := newRollFixture(t, 150_000)
+	stale := f.ag.primary()
+	f.ag.switchElsewhere()
+	current := f.ag.primary()
+	if code := f.postAs(t, ui.ChiefFreshPrimaryPathFor(rollChiefID, stale.ID), nil); code != http.StatusConflict {
+		t.Fatalf("Fresh primary drawn for a replaced primary: %d, want 409", code)
+	}
+	if f.ag.primary().ID != current.ID || f.ag.freshCalls() != 1 {
+		t.Fatalf("the stale tap switched: primary %d (was %d), %d switches", f.ag.primary().ID, current.ID, f.ag.freshCalls())
+	}
+	if code := f.postAs(t, ui.ChiefFreshPrimaryPathFor(rollChiefID, current.ID), nil); code != http.StatusOK || f.ag.primary().ID == current.ID {
+		t.Fatalf("Fresh primary drawn for the current primary: %d, primary %d", code, f.ag.primary().ID)
+	}
+	eventuallyAPI(t, "the fresh-primary hold to be released", func() bool {
+		_, held := f.s.freshPrimaries.Load(int64(rollChiefID))
+		return !held
+	})
+}
+
+// TestALineTypedIntoARolledPrimaryIsRefused: after the rollover the owner's
+// page still shows the old primary; a line sent from it naming that chat is
+// refused with ErrPrimaryReplaced — never sent to the runtime in the archived
+// conversation, and the owner is told (the refusal is the chat's reply).
+// Control: the rollover's own last turn in that chat (muster's, untyped) ran.
+func TestALineTypedIntoARolledPrimaryIsRefused(t *testing.T) {
+	f := newRollFixture(t, 150_000)
+	old := f.ag.primary()
+	f.usage.fill[old.ID] = 900_000
+	if n := f.pass(t); n != 1 {
+		t.Fatalf("rolled %d, want 1", n)
+	}
+	eventuallyAPI(t, "the handover's two turns", func() bool { k, _ := f.gw.turns(); return len(k) == 2 })
+	if code := f.postAs(t, ui.AgentSendPath(f.ag.chief.Name), url.Values{"text": {"still there?"}, "session": {strconv.FormatInt(old.ID, 10)}}); code >= 400 {
+		t.Fatalf("the send answered %d", code)
+	}
+	eventuallyAPI(t, "the refusal in the old chat", func() bool {
+		msgs, _ := f.ag.ListRecentChatMessages(context.Background(), old.ID, 0)
+		for _, m := range msgs {
+			if m.Role == "assistant" && strings.Contains(m.Content, ErrPrimaryReplaced.Error()) {
+				return true
+			}
+		}
+		return false
+	})
+	keys, texts := f.gw.turns()
+	for i := range keys {
+		if strings.Contains(texts[i], "still there?") {
+			t.Fatalf("the typed line ran as a turn in %q", keys[i])
+		}
+	}
+	if keys[0] != old.SessionKey {
+		t.Fatalf("control: the rollover's own last turn did not run in the old chat (%v)", keys)
+	}
+	msgs, _ := f.ag.ListRecentChatMessages(context.Background(), old.ID, 0)
+	for _, m := range msgs {
+		if m.Role == "user" && m.Content == "still there?" {
+			t.Errorf("the refused line was stored in the archived chat")
+		}
+	}
+}
+
+// TestAChiefOnAHostIsNeverRolled: a chief whose row runs on a host (no
+// gateway turn, nothing provisioned) is not rolled however full, and nothing
+// is switched or sent. Control: the same chief provisioned is rolled.
+func TestAChiefOnAHostIsNeverRolled(t *testing.T) {
+	f := newRollFixture(t, 150_000)
+	f.usage.fill[f.ag.primary().ID] = 900_000
+	f.ag.chief.RunsOnHost = "host-a"
+	if n := f.pass(t); n != 0 || f.ag.freshCalls() != 0 {
+		t.Fatalf("a host chief rolled %d (switches %d), want none", n, f.ag.freshCalls())
+	}
+	f.ag.chief.RunsOnHost = ""
+	if n := f.pass(t); n != 1 {
+		t.Fatalf("control: the provisioned chief rolled %d, want 1", n)
+	}
 }

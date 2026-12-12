@@ -2438,6 +2438,9 @@ func ownerTurnTyper(typedBy int64, about *chatSubject) int64 {
 // (chief_chat_quotes.go) never include it. TestOnlyTheViewDoorBindsASubject
 // pins who passes what.
 func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, text string, typedBy int64, emit agents.StreamEmit, about *chatSubject) ([]agents.TurnPart, error) {
+	if err := s.refuseReplacedPrimary(session, typedBy); err != nil {
+		return nil, err
+	}
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
 		TypedBy: typedBy, AboutKey: about.key()})

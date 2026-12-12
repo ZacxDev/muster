@@ -296,7 +296,10 @@ func (s *Server) handleChiefFreshPrimary(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	_, fresh, err := s.startFreshPrimary(ctx, a, FreshPrimaryHandoverPrompt, nil, nil)
+	// The primary the button was drawn for (ui.ChiefFreshPrimaryParam): only
+	// that chat is replaced. None named: the primary as read now.
+	expect, _ := strconv.ParseInt(r.URL.Query().Get(ui.ChiefFreshPrimaryParam), 10, 64)
+	_, fresh, err := s.startFreshPrimary(ctx, a, expect, FreshPrimaryHandoverPrompt, nil, nil)
 	switch {
 	case errors.Is(err, errNoPrimaryChatStore):
 		http.Error(w, "this deployment's store has no primary chat", http.StatusNotImplemented)
@@ -306,6 +309,9 @@ func (s *Server) handleChiefFreshPrimary(w http.ResponseWriter, r *http.Request)
 		return
 	case errors.Is(err, agents.ErrFreshPrimaryBusy):
 		http.Error(w, agents.ErrFreshPrimaryBusy.Error(), http.StatusConflict)
+		return
+	case errors.Is(err, agents.ErrPrimaryMoved):
+		http.Error(w, agents.ErrPrimaryMoved.Error(), http.StatusConflict)
 		return
 	case err != nil:
 		http.Error(w, "could not start a fresh primary chat", http.StatusInternalServerError)
@@ -335,19 +341,28 @@ func (e freshPrimaryNotIdle) Error() string { return "the chief is not idle: " +
 // prompt (handOverPrimary). It returns the two chats once the switch has
 // committed; the handover is still running.
 //
+// expect, when > 0, is the primary the caller judged (the button's drawn
+// chat, the sweep's measured one): another one in its place is
+// agents.ErrPrimaryMoved and nothing changes — across processes too, since
+// the store compares under the row's lock. 0: the primary as read here.
+//
 // gate, when set, runs once this chief's fresh-primary hold is taken and
 // before the switch: a non-empty answer refuses (freshPrimaryNotIdle, nothing
 // switched). The rollover's idle check is its one use. done, when set, is called once the handover has ended, with the two
 // chats and whether the old chat wrote a handover.
-func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, handover string,
+func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, expect int64, handover string,
 	gate func() (why string), done func(old, fresh agents.ChatSession, wrote bool)) (old, fresh agents.ChatSession, err error) {
 	cs, ok := s.chiefChatStore()
 	if !ok {
 		return agents.ChatSession{}, agents.ChatSession{}, errNoPrimaryChatStore
 	}
-	if _, err := s.primarySession(ctx, a); err != nil {
+	current, err := s.primarySession(ctx, a)
+	if err != nil {
 		s.logger.Printf("chief chats: primary of %d: %v", a.ID, err)
 		return agents.ChatSession{}, agents.ChatSession{}, errPrimaryUnreadable
+	}
+	if expect <= 0 {
+		expect = current.ID
 	}
 	// 🔴 ONE FRESH PRIMARY PER CHIEF AT A TIME, HANDOVER INCLUDED: held from
 	// here until the handover's last turn ends, so a second tap (another tab,
@@ -365,15 +380,16 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, handover
 			return agents.ChatSession{}, agents.ChatSession{}, freshPrimaryNotIdle{why: why}
 		}
 	}
-	old, fresh, err = cs.FreshPrimary(ctx, a.ID, a.Name, sideChatRuntime(a), "")
+	old, fresh, err = cs.FreshPrimary(ctx, a.ID, expect, a.Name, sideChatRuntime(a), "")
 	if err != nil {
 		release()
-		if !errors.Is(err, agents.ErrFreshPrimaryBusy) {
+		if !errors.Is(err, agents.ErrFreshPrimaryBusy) && !errors.Is(err, agents.ErrPrimaryMoved) {
 			s.logger.Printf("chief chats: fresh primary of %d: %v", a.ID, err)
 		}
 		return agents.ChatSession{}, agents.ChatSession{}, err
 	}
 	s.logger.Printf("chief chats: %s: fresh primary %d (old primary %d archived)", a.Name, fresh.ID, old.ID)
+	s.replacedPrimaries.Store(old.ID, fresh.ID)
 	s.handOverPrimary(ctx, a, old, fresh, handover, func(wrote bool) {
 		release()
 		if done != nil {
@@ -381,6 +397,32 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, handover
 		}
 	})
 	return old, fresh, nil
+}
+
+// ErrPrimaryReplaced refuses a line the owner typed into a primary chat a
+// fresh primary has replaced (refuseReplacedPrimary).
+var ErrPrimaryReplaced = errors.New("this chat was replaced by a fresh primary chat and is archived, so this message was not sent; " +
+	"reload the page to continue in the new primary chat")
+
+// refuseReplacedPrimary is ErrPrimaryReplaced for a line a person TYPED
+// (typedBy > 0) into a chat a fresh primary archived in this process
+// (replacedPrimaries) — the page it was typed on still shows the old primary,
+// typically after the automatic rollover. Refused BEFORE anything is stored
+// or sent: it never runs in the archived conversation, which may be the one
+// too large for its model. muster's own turns (the handover's last turn,
+// typedBy 0) are not refused.
+//
+// ⚠ IN-PROCESS, like the turn gate: after a restart a line typed into an old
+// primary runs there as before this existed (a chat archived by Fresh primary
+// is not marked in the store).
+func (s *Server) refuseReplacedPrimary(session agents.ChatSession, typedBy int64) error {
+	if typedBy <= 0 {
+		return nil
+	}
+	if _, replaced := s.replacedPrimaries.Load(session.ID); replaced {
+		return ErrPrimaryReplaced
+	}
+	return nil
 }
 
 // FreshPrimaryHandoverPrompt is the final turn muster sends in the OLD primary

@@ -219,6 +219,17 @@ func ChiefFreshPrimaryPath(agentID int64) string {
 	return agentSessionsPath(agentID) + "/fresh-primary"
 }
 
+// ChiefFreshPrimaryParam names the primary the Fresh primary action was drawn
+// for: the route replaces that chat only, never one that took its place since
+// (internal/agents ErrPrimaryMoved).
+const ChiefFreshPrimaryParam = "primary"
+
+// ChiefFreshPrimaryPathFor is ChiefFreshPrimaryPath naming the primary it
+// replaces (ChiefFreshPrimaryParam).
+func ChiefFreshPrimaryPathFor(agentID, primaryID int64) string {
+	return ChiefFreshPrimaryPath(agentID) + "?" + ChiefFreshPrimaryParam + "=" + strconv.FormatInt(primaryID, 10)
+}
+
 // ChiefArchivePath is the archive (archived true) or unarchive route of chat sid.
 func ChiefArchivePath(agentID, sid int64, archived bool) string {
 	verb := "/unarchive"
@@ -840,7 +851,7 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	width := "w-48"
 	switch kind {
 	case ChiefChatKindPrimary:
-		items = append(items, action(ChiefFreshPrimaryPath(b.AgentID), chiefFreshPrimaryAttr, "Fresh primary", FreshPrimaryConfirm))
+		items = append(items, action(ChiefFreshPrimaryPathFor(b.AgentID, sess.ID), chiefFreshPrimaryAttr, "Fresh primary", FreshPrimaryConfirm))
 	case ChiefChatKindArchived:
 		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, false), chiefUnarchiveAttr, "Unarchive", ""))
 	default:

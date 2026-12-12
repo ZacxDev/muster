@@ -2160,10 +2160,12 @@ every turn of it fails with the provider's context-window error, and
 `chief_restart` does not help: it resumes the same conversation.
 
 So muster rolls the primary over on its own. **It is on by default, for every
-chief:** every 10 minutes muster looks at each chief's primary, and starts a
+chief:** every 10 minutes (the first time 10 minutes after the server starts)
+muster looks at each chief's primary, and starts a
 **fresh primary** for one whose latest recorded context — the number its
 context chip shows — is above `MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (150,000
-tokens unless set; `0` turns it off; [configuration.md](configuration.md)).
+tokens unless set; `0` turns it off; otherwise 50,000 to 1,000,000;
+[configuration.md](configuration.md)).
 
 A primary already broken this way is rolled by the same rule: its failing
 turns report no context at all, so the size read is the last one recorded
@@ -2175,11 +2177,25 @@ too large, rather than that you started it. A primary that is already broken
 cannot write a handover; its failed turn is stored, and the new primary starts
 anyway, told that no handover was written.
 
-**Only when the chief is idle.** It is never rolled while a turn is running on
-the chief, a plugin message is queued for it, or another fresh primary is
-being made; it is tried again at the next sweep. The switch itself is exactly
-the button's: one transaction, so every delivery lands in exactly one of the
-two chats, and every one after the switch in the new primary.
+**Only when the chief is idle, and never mid-conversation.** It is never
+rolled while a turn is running on the chief, a plugin message is queued for
+it, another fresh primary is being made, you typed into that chat in the last
+15 minutes, or the chat is open on one of your pages; it is tried again at the
+next sweep. **Never in a loop:** a primary under an hour old is never rolled,
+so at most one rollover per chief per hour can happen. The switch itself is
+exactly the button's: one transaction, so every delivery lands in exactly one
+of the two chats, and every one after the switch in the new primary. It names
+the primary it measured: if another server replaced that chat meanwhile,
+nothing more happens. **Fresh primary** does the same with the chat it was
+drawn for: tapped on a page that still shows a replaced primary, it answers
+"the primary chat changed since it was read" and changes nothing.
+
+**A line typed into the old chat is not sent there.** A page left open on the
+old primary still has its message box; a line sent from it is refused with
+"this chat was replaced by a fresh primary chat … reload the page", shown as
+the chat's reply, and never reaches the old conversation. (This holds until
+the server restarts; afterwards a line typed into an old primary runs there,
+as it always did.)
 
 Each rollover is logged with the chief, the old and new chat, the size that
 triggered it and whether the old chat wrote a handover, and counted in

@@ -450,6 +450,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "primaryRolloverTokens": {
+          "type": "string"
+        },
         "dispatchOwners": {
           "type": "array",
           "items": {
