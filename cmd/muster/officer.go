@@ -252,12 +252,27 @@ default (--enabled=true, --mode live, no escalation recipients besides you).
 	put.Flags().BoolVar(&enabled, "enabled", true, "the officer's switch")
 	put.Flags().StringVar(&mode, "mode", "live", "live, or shadow (escalations recorded, never notified)")
 	put.Flags().StringVar(&escalate, "escalate-to", "", "comma-separated user ids its escalations also reach")
+	var withHistory bool
 	del := &cobra.Command{
-		Use: "delete <type>:<area>", Short: "DELETE " + officerDefRoute + " — refused while it has items or schedules", Args: cobra.ExactArgs(1),
+		Use: "delete <type>:<area>", Short: "DELETE " + officerDefRoute + " — refused while it has items or schedules",
+		Long: `Delete an officer. Refused while it has items or schedules: they are its
+history, and a plain delete never takes them.
+
+--with-history asks to delete a RETIRED officer (switched off, not named by
+MUSTER_OFFICERS, no unfinished items) together with its whole history. That
+cannot be undone, so it needs its owner, recently signed in, in the browser:
+the server refuses it from any token and names the officer's page, where
+"Delete, including its history" does it.`,
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.officerCall(cmd, http.MethodDelete, officerDefRoute, map[string]string{"officer": args[0]}, nil, nil)
+			var q url.Values
+			if withHistory {
+				q = url.Values{"with_history": {"true"}}
+			}
+			return a.officerCall(cmd, http.MethodDelete, officerDefRoute, map[string]string{"officer": args[0]}, q, nil)
 		},
 	}
+	del.Flags().BoolVar(&withHistory, "with-history", false, "delete a retired officer with its history (answered with the officer's page: it needs a fresh sign-in there)")
 	cmd.AddCommand(ls, put, del)
 	return cmd
 }

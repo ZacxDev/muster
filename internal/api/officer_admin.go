@@ -26,6 +26,8 @@ import (
 //	GET    /api/officers/defs                        the caller's officers
 //	PUT    /api/officers/defs/{officer}              {enabled?, mode?, escalate_to?} create or replace
 //	DELETE /api/officers/defs/{officer}              409 while it has items or schedules
+//	                                                 ?with_history=true: 403, naming the officer's page (a
+//	                                                 token is never a fresh sign-in; officer_delete_history.go)
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
@@ -256,6 +258,10 @@ func (s *Server) handleOfficerDefPut(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOfficerDefDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("officer")
+	if withHistory, _ := strconv.ParseBool(r.URL.Query().Get(officerDeleteHistoryField)); withHistory {
+		s.refuseHistoryDeleteOffPage(w, id) // officer_delete_history.go
+		return
+	}
 	if err := s.officerStore.DeleteDef(r.Context(), adminOwner(r), id); err != nil {
 		s.adminStoreErr(w, "officer", err)
 		return

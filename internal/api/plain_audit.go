@@ -45,6 +45,7 @@ var auditActionWords = map[string]string{
 	"team.plugin.handoff":       "Preview opened",
 	"officer.create":            "Officer created",
 	"officer.delete":            "Officer deleted",
+	"officer.delete.history":    "Officer deleted with its history",
 	"officer.def.put":           "Officer changed",
 	"officer.mode":              "Officer mode changed",
 	"officer.replace":           "Officer replaced",
