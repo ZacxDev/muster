@@ -270,6 +270,15 @@ func TestTheComposersSendStaysOnThePageAndRunsOnTheOfficerLane(t *testing.T) {
 	if len(sent) != 1 || sent[0].sessionKey != tOperatorLane || !strings.HasSuffix(sent[0].text, msg) {
 		t.Fatalf("turns: %+v; want one on the person's chat lane (%s)", sent, tOperatorLane)
 	}
+	// The same message again (its answer lost, the browser re-posting it
+	// under its nonce) is answered as sent and starts no second turn.
+	if res := xhr(url.Values{"text": {msg}, "nonce": {"0123456789abcdef"}}); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("the repeat: %d; want 204 as sent", res.StatusCode)
+	}
+	w.srv.WaitForOfficerChats()
+	if n := len(gw.sent()); n != 1 {
+		t.Fatalf("a repeat of one message under its nonce ran %d turns; want 1", n)
+	}
 	var reqs int64
 	if err := w.f.pool.QueryRow(authz.System(w.ctx), `SELECT coalesce(sum(requests), 0) FROM officer_llm_usage WHERE officer = $1 AND instance = 1 AND day = $2`,
 		builtinOfficerID, today).Scan(&reqs); err != nil {
@@ -292,6 +301,14 @@ func TestTheComposersSendStaysOnThePageAndRunsOnTheOfficerLane(t *testing.T) {
 	}
 	if turns != 2 {
 		t.Fatalf("the person's stream heard %d chat.turn events for the chat; want its start and its end", turns)
+	}
+	// CONTROL: the same words as a NEW message (a new nonce) are a new turn.
+	if res := xhr(url.Values{"text": {msg}, "nonce": {"fedcba9876543210"}}); res.StatusCode != http.StatusNoContent {
+		t.Fatalf("a new message: %d", res.StatusCode)
+	}
+	w.srv.WaitForOfficerChats()
+	if n := len(gw.sent()); n != 2 {
+		t.Fatalf("a new message of the same words ran %d turns in all; want 2", n)
 	}
 }
 
@@ -421,4 +438,58 @@ func mustPolicy(t *testing.T, list []string) json.RawMessage {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// TestPostedPagesOnlyRealPostsHoweverManyOtherDraftsAreNewer: 90 shadow posts
+// (would-have-sent drafts), all newer than its 25 real posts, do not hide them: the
+// tab is drawn, Posted's first page is the newest 20 real posts with Show
+// older posts, and that link's page is the other 5, with none. REGRESSION
+// (audit 🟡2): the page read the newest 80 drafts of every kind and kept the
+// posts among them, so here it said "Nothing posted yet." and hid the tab.
+func TestPostedPagesOnlyRealPostsHoweverManyOtherDraftsAreNewer(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	sess := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	if _, _, err := w.ps.SetDeliverTo(sess, w.plugin.ID, ""); err != nil {
+		t.Fatal(err) // unbound: only "has posted" can draw the tab
+	}
+	first := sentDraftOf(t, w, 1, "Real post 0")
+	sys := authz.System(context.Background())
+	t.Cleanup(func() {
+		_, _ = w.f.pool.Exec(sys, `DELETE FROM plugin_reply_drafts WHERE officer = $1 AND body LIKE 'bulk %'`, builtinOfficerID)
+	})
+	// The fixture's columns, copied from the one sent post: n rows of status
+	// st and kind k, each finished hours before now (i hours more for row i).
+	bulk := func(n int, st, k, body string, hours int) {
+		t.Helper()
+		if _, err := w.f.pool.Exec(sys, `INSERT INTO plugin_reply_drafts (owner_id, agent_id, agent_name, body, expires_at, plugin_id, venue, target_kind, target_ref, officer,
+				status, decided_at, approved_at, claimed_at, lease_until, finished_at, external_ref, approved_body_sha256, approved_media_sha256)
+			SELECT d.owner_id, d.agent_id, d.agent_name, $2 || ' ' || g, d.expires_at, d.plugin_id, d.venue, $4, d.target_ref, d.officer,
+				$3, d.decided_at, d.approved_at, CASE WHEN $3 = 'sent' THEN d.claimed_at END, CASE WHEN $3 = 'sent' THEN d.lease_until END, now() - make_interval(hours => $5 + g), CASE WHEN $3 = 'sent' THEN d.external_ref ELSE '' END,
+				encode(sha256(convert_to($2 || ' ' || g, 'UTF8')), 'hex'), '{}'
+			FROM plugin_reply_drafts d, generate_series(1, $6) g WHERE d.id = $1`, first, body, st, k, hours, n); err != nil {
+			t.Fatalf("insert %d %s %s drafts: %v", n, st, k, err)
+		}
+	}
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_reply_drafts SET finished_at = now() - interval '1000 hours' WHERE id = `+strconv.FormatInt(first, 10))
+	bulk(24, "sent", "post", "bulk post", 1000) // the real posts: 25 with the first
+	bulk(90, "shadow", "post", "bulk shadow", 0)
+	count := func(page string) int { return strings.Count(page, `data-content-posted="`) }
+	_, page := w.officerPageAt("")
+	if contentTab(page) == "" {
+		t.Fatal("an officer with 25 real posts under 90 newer shadow drafts has no Content tab")
+	}
+	posted := section(page, "officer-content-posted", `data-officer-panel="`+officerTabActivity+`"`)
+	if n := count(posted); n != officerPostedPageSize || strings.Contains(posted, "bulk shadow") {
+		t.Fatalf("Posted's first page draws %d posts (want %d, none a shadow draft)", n, officerPostedPageSize)
+	}
+	i := strings.Index(page, `data-content-posted-more`)
+	if i < 0 {
+		t.Fatal("25 posts and no Show older posts")
+	}
+	href := page[strings.LastIndex(page[:i], `href="`)+len(`href="`):]
+	href = strings.ReplaceAll(href[:strings.Index(href, `"`)], "&amp;", "&")
+	_, older := w.officerPageAt(strings.TrimPrefix(href, tOfficerBack))
+	if n := count(older); n != 25-officerPostedPageSize || strings.Contains(older, "data-content-posted-more") || !strings.Contains(older, "bulk post 24") || strings.Contains(older, "Real post 0") {
+		t.Fatalf("the older page draws %d posts (want %d, the oldest among them and not the newest, and no further link)", n, 25-officerPostedPageSize)
+	}
 }

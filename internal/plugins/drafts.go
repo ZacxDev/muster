@@ -1116,6 +1116,28 @@ func (s *PGStore) SentByOfficer(ctx context.Context, owner int64, officer string
 	return out, err
 }
 
+// PostedByOfficer is owner's officer's SENT posts and replies (target kinds
+// TargetPost and TargetReply; no shadow draft, DM, follow or like) finished
+// before before, newest first, at most limit (1..200; else 50): the officer
+// page's Posted section, filtered here so a page of it is exact however many
+// other drafts are newer.
+func (s *PGStore) PostedByOfficer(ctx context.Context, owner int64, officer string, before time.Time, limit int) ([]Draft, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
+		WHERE owner_id = $1 AND officer = $2 AND status = 'sent' AND target_kind IN ($5, $6) AND coalesce(finished_at, created_at) < $3
+		ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $4`, owner, officer, before, limit, TargetPost, TargetReply)
+	if err != nil {
+		return nil, err
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Draft, error) { return scanDraft(r) })
+	if out == nil {
+		out = []Draft{}
+	}
+	return out, err
+}
+
 // supersededAttempt is true of a draft d that a later attempt of its retry
 // chain follows (draft_retry.go): the lists show a chain as its latest.
 const supersededAttempt = `EXISTS (SELECT 1 FROM plugin_reply_drafts n

@@ -223,9 +223,20 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 		refuse(sc, id, http.StatusBadRequest, fmt.Sprintf("That message is too long: at most %d characters.", operatorChatMaxRunes))
 		return
 	}
-	if _, ok := s.startOperatorChat(r.Context(), o, authz.MustFrom(r.Context()).UserID, text); !ok {
-		refuse(sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
-		return
+	// 🔴 ONE MESSAGE, ONE TURN: the composer names each message (its nonce),
+	// and hands a send whose answer was lost to the browser's own submit with
+	// the same one. A repeat of a message already taken is answered as sent
+	// and starts nothing (s.sends, the agent send's own table: the person,
+	// the nonce and the officer and words together).
+	uid := authz.MustFrom(r.Context()).UserID
+	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+text)
+	if !repeat {
+		_, ok := s.startOperatorChat(r.Context(), o, uid, text)
+		finish(ok)
+		if !ok {
+			refuse(sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
+			return
+		}
 	}
 	if xhr {
 		w.WriteHeader(http.StatusNoContent)

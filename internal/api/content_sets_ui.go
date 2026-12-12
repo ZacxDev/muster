@@ -669,10 +669,21 @@ func (s *Server) officerBoundToPlugin(ctx context.Context, sc officerScope, offi
 // draft sent at the last one's instant too, so a tie never splits — and the
 // next page's cursor (zero when there is none).
 func (s *Server) officerPostedPage(ctx context.Context, sc officerScope, officer string, before time.Time) ([]plugins.Draft, time.Time, error) {
+	if s.ext.Plugins == nil {
+		return nil, time.Time{}, nil
+	}
 	if before.IsZero() {
 		before = feedNoCursor
 	}
-	raw, err := s.officerSentDrafts(ctx, sc, officer, before, 4*officerPostedPageSize)
+	var raw []plugins.Draft
+	var err error
+	if rd, ok := s.ext.Plugins.(postedByOfficerReader); ok {
+		// Filtered in SQL (sent posts and replies only), so the page is exact
+		// however many shadow drafts or DMs are newer.
+		raw, err = rd.PostedByOfficer(ctx, sc.Owner, officer, before, 4*officerPostedPageSize)
+	} else {
+		raw, err = s.officerSentDrafts(ctx, sc, officer, before, 4*officerPostedPageSize)
+	}
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -700,6 +711,12 @@ func (s *Server) officerPostedPage(ctx context.Context, sc officerScope, officer
 		next = last
 	}
 	return all[:keep], next, nil
+}
+
+// postedByOfficerReader is the plugin store's read of an officer's sent posts
+// and replies alone (plugins.PGStore.PostedByOfficer).
+type postedByOfficerReader interface {
+	PostedByOfficer(ctx context.Context, owner int64, officer string, before time.Time, limit int) ([]plugins.Draft, error)
 }
 
 // postedBeforeOf is r's Posted page cursor (zero for the first page).
