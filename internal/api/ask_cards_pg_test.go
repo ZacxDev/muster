@@ -94,11 +94,16 @@ func TestTheChiefsOwnAskIsInItsChat(t *testing.T) {
 	for _, stored := range []string{"as written", "empty"} {
 		t.Run(stored, func(t *testing.T) {
 			f := newAttnFixture(t)
+			// As muster writes a turn: the owner's line as it begins, then
+			// the ask, then the turn's own rows when it ends.
+			rows := askChatRowsFor("")
+			addRows(t, f.pool, f.member, f.chief, rows[0])
 			text, id := f.askToolText(t, f.chiefTok)
 			if stored == "empty" {
 				text = ""
 			}
-			sess := addRows(t, f.pool, f.member, f.chief, askChatRowsFor(text)...)
+			rows = askChatRowsFor(text)
+			sess := addRows(t, f.pool, f.member, f.chief, rows[1:]...)
 			ctx := asUser(f.member)
 			msgs, err := agents.NewPG(f.pool).ListChatMessages(ctx, sess.ID)
 			if err != nil {

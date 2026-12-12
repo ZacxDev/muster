@@ -7,6 +7,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -65,10 +66,19 @@ func emptyCall(tool, toolID, args string) []agents.ChatMessage {
 	}
 }
 
+// begin starts the turn: the owner's typed line, stored as the turn begins
+// (runEnteredTurn stores it first), a minute ago.
+func (f *matchFixture) begin(t *testing.T) {
+	t.Helper()
+	addRows(t, f.pool, f.member, f.chief, agents.ChatMessage{Role: "user", Content: "Two things to settle", TypedBy: f.member})
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE chat_messages SET created_at = created_at - interval '60 seconds' WHERE session_id = $1`, f.sess.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // drawn stores rows as the turn's end writes them and composes the chat.
 func (f *matchFixture) drawn(t *testing.T, rows ...agents.ChatMessage) ui.AgentDetailView {
 	t.Helper()
-	rows = append([]agents.ChatMessage{{Role: "user", Content: "Two things to settle", TypedBy: f.member}}, rows...)
 	sess := addRows(t, f.pool, f.member, f.chief, rows...)
 	ctx := asUser(f.member)
 	msgs, err := agents.NewPG(f.pool).ListChatMessages(ctx, sess.ID)
@@ -90,6 +100,7 @@ const (
 // swapped — so a tap on A's card settles A.
 func TestTwoQuestionsOfOneTurnKeepTheirOwnCards(t *testing.T) {
 	f := newMatchFixture(t)
+	f.begin(t)
 	a := f.raise(t, true, "Which build should ship?", "Stable", "Beta")
 	b := f.raise(t, true, "Which region should host it?", "east", "west")
 	v := f.drawn(t, append(emptyCall(askOwnerTool, "c_build", mBuildArgs), emptyCall(askOwnerTool, "c_region", mRegionArgs)...)...)
@@ -107,6 +118,7 @@ func TestTwoQuestionsOfOneTurnKeepTheirOwnCards(t *testing.T) {
 // transcript's card, bound to no ask.
 func TestARefusedQuestionTakesNoOtherCard(t *testing.T) {
 	f := newMatchFixture(t)
+	f.begin(t)
 	approval := f.raise(t, true, "Approve dispatch?", "Start", "Don't start")
 	v := f.drawn(t, emptyCall(askOwnerTool, "c_refused", mBuildArgs)...)
 	if st, ok := v.OwnerCards["c_refused"]; ok {
@@ -118,6 +130,7 @@ func TestARefusedQuestionTakesNoOtherCard(t *testing.T) {
 // minute before the turn ended and its rows were stored: still its call's.
 func TestACardFiledEarlyInALongTurnIsItsCall(t *testing.T) {
 	f := newMatchFixture(t)
+	f.begin(t)
 	a := f.raise(t, true, "Which build should ship?", "Stable", "Beta")
 	f.backdate(t, a, 30)
 	v := f.drawn(t, emptyCall(askOwnerTool, "c_build", mBuildArgs)...)
@@ -132,6 +145,7 @@ func TestACardFiledEarlyInALongTurnIsItsCall(t *testing.T) {
 // matches.
 func TestAnAttentionAskWithAnEmptyResultIsItsOwnAsk(t *testing.T) {
 	f := newMatchFixture(t)
+	f.begin(t)
 	x := f.raise(t, false, "Which week is the launch?", "This week", "Next week")
 	f.backdate(t, x, 30)
 	y := f.raise(t, false, "Which venue should we book?", "Hall", "Roof")
@@ -150,5 +164,76 @@ func TestAnAttentionAskWithAnEmptyResultIsItsOwnAsk(t *testing.T) {
 	}
 	if got := v.AskCards["c_venue"].ID; got != y {
 		t.Errorf("the venue question's card is ask %d, want %d", got, y)
+	}
+}
+
+// TestAnotherChatsAskWithTheSameQuestionIsNotThisCalls: attention_ask stores
+// no chat, so an ask the agent filed in ANOTHER chat earlier (open, or
+// answered) is a candidate by question alone. This chat's later call asks the
+// same and its own raise was refused (no ask): it binds nothing — the other
+// chat's ask was filed before this turn began. RED at 3de447b: it took it.
+func TestAnotherChatsAskWithTheSameQuestionIsNotThisCalls(t *testing.T) {
+	f := newMatchFixture(t)
+	other := f.raise(t, false, "Which week is the launch?", "This week", "Next week")
+	f.backdate(t, other, 120)
+	f.begin(t)
+	v := f.drawn(t, emptyCall(attentionAskTool, "c_week", `{"question":"Which week is the launch?","options":["This week","Next week"]}`)...)
+	if c, ok := v.AskCards["c_week"]; ok {
+		t.Errorf("the call took ask %d, filed before its turn began (another chat's)", c.ID)
+	}
+	// The control: the same ask filed WITHIN the turn is the call's.
+	f2 := newMatchFixture(t)
+	f2.begin(t)
+	own := f2.raise(t, false, "Which week is the launch?", "This week", "Next week")
+	v2 := f2.drawn(t, emptyCall(attentionAskTool, "c_week", `{"question":"Which week is the launch?","options":["This week","Next week"]}`)...)
+	if got := v2.AskCards["c_week"].ID; got != own {
+		t.Errorf("the turn's own ask: %d, want %d", got, own)
+	}
+}
+
+// TestAnEarlierTurnsCardOutOfTheWindowIsNotThisCalls: the chief asked the same
+// question in this chat before, in a turn whose rows have fallen out of the
+// chat's window (chatHistoryCap), so that call is not there to take its card.
+// This turn's call — its own raise refused — binds nothing: the earlier card
+// was filed before the turn began. RED at 3de447b: it took the earlier card.
+func TestAnEarlierTurnsCardOutOfTheWindowIsNotThisCalls(t *testing.T) {
+	f := newMatchFixture(t)
+	earlier := f.raise(t, true, "Which build should ship?", "Stable", "Beta")
+	f.backdate(t, earlier, 120)
+	f.begin(t)
+	v := f.drawn(t, emptyCall(askOwnerTool, "c_build", mBuildArgs)...)
+	if st, ok := v.OwnerCards["c_build"]; ok {
+		t.Errorf("the call took card %d, filed in an earlier turn", st.AskID)
+	}
+}
+
+// TestAHeldDispatchCardIsNeverAQuestionsCard: an agent_dispatch hold's card
+// (a real hold, CardHoldByAsk finds it) with exactly the question and options
+// an empty ask_owner call asked is not that call's card: its answer starts an
+// agent, and it is answered on its own card (startsSomething). RED with
+// startsSomething removed from ownerCardsFor's filter.
+func TestAHeldDispatchCardIsNeverAQuestionsCard(t *testing.T) {
+	f := newMatchFixture(t)
+	f.srv.ext.ChiefDispatch = f.plugins
+	f.begin(t)
+	hold, err := plugins.NewHoldObject()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := f.attn.Create(asUser(f.member), attention.New{Asker: callerOfAgent(f.chief).asker,
+		Question: "Which build should ship?", Options: []string{"Stable", "Beta"}, OwnerCard: true, AskedSession: f.sess.SessionKey,
+		With: &attention.WithAudit{Action: plugins.ActionDispatchHeld, Object: hold, Detail: func(id int64) map[string]any {
+			return map[string]any{"door": plugins.CardHoldDoor, "ask_id": id}
+		}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The positive control: the hold is there, and names the card.
+	if _, err := f.plugins.CardHoldByAsk(asUser(f.member), a.ID); err != nil {
+		t.Fatalf("the card's hold is not read: %v", err)
+	}
+	v := f.drawn(t, emptyCall(askOwnerTool, "c_build", mBuildArgs)...)
+	if st, ok := v.OwnerCards["c_build"]; ok {
+		t.Errorf("the question's call took the held dispatch card %d", st.AskID)
 	}
 }

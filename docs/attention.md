@@ -939,9 +939,9 @@ where it was asked, so you can answer it without leaving the chat:
 - **an agent's chat** (a dispatched agent's, and the chief's own): under the
   `attention_ask` call that raised it. When a runtime stores a call's result
   empty (an opencode session), the call is matched to the agent's own ask
-  with exactly the call's question and options, and only when exactly one
-  call asked it and exactly one such ask exists; anything ambiguous draws no
-  card. A chief's `ask_owner` question card is matched the same way, among
+  with exactly the call's question and options, filed within the call's turn,
+  and only when exactly one call asked it and exactly one such ask exists;
+  anything ambiguous draws no card. A chief's `ask_owner` question card is matched the same way, among
   its question cards asked in that chat;
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
