@@ -1041,6 +1041,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		a.Close()
 		return nil, err
 	}
+	// Approved content sets keep their media under plugin-content/ (outside
+	// the uploads/ rule's expiry): a lifecycle rule expiring them, or a key
+	// that cannot write there, refuses the boot (checkContentMediaStore).
+	if err := checkContentMediaStore(ctx, ext.Plugins != nil, ext.Uploads, logger); err != nil {
+		a.Close()
+		return nil, err
+	}
 	ext.PagesUploadBytes = cfg.PagesUploadBytes
 
 	srv := api.New(bus, cfg.authConfig(), logger)
@@ -1708,6 +1715,12 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 		a.loop(ctx, "a.usagePing.Run", func(ctx context.Context) { a.usagePing.Run(ctx) })
 	}
 	a.loop(ctx, "a.srv.RunTaskRetention", func(ctx context.Context) { a.srv.RunTaskRetention(ctx, retentionInterval) })
+	// Approved content sets' media no post can need any more (vetoed, posted,
+	// or the set rejected, suspended or expired) are deleted: no lifecycle
+	// rule may expire them (returns at once without plugins or attachments).
+	// Unguarded at replicas > 1: a delete twice is a no-op and the mark is
+	// conditional on the binding it listed.
+	a.loop(ctx, "a.srv.RunContentMediaSweep", func(ctx context.Context) { a.srv.RunContentMediaSweep(ctx, api.ContentMediaSweepInterval) })
 	// 🔴 ITS OWN LOOP, ON ITS OWN INTERVAL, NOT THE DAILY ONE. A ticker's first
 	// tick lands a full interval in, so on a 24h ticker a pod had to survive a
 	// day to reap even once — upstream, across 11 pod lifetimes, only 2 did, and

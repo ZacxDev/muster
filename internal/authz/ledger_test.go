@@ -94,6 +94,11 @@ var (
 		"internal/agentstatus.(*Promoter).Run",
 		"internal/api.(*Server).RunTaskReap",
 		"internal/api.(*Server).RunTaskRetention",
+		// The content-media sweep (content_media_sweep.go): one System read
+		// of the content entries, across owners, whose bound media no post
+		// can need any more (plugins ContentMediaToPurge), then each one's
+		// objects deleted and its row marked. Nothing read is handed on.
+		"internal/api.(*Server).sweepContentMedia",
 		"internal/api.(*Server).agentByToken",
 		"internal/api.(*Server).agentOwner",
 		"internal/api.(*Server).notifyAgentRunning",

@@ -61,6 +61,7 @@ var backgroundLoops = map[string]string{
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,
 	"a.srv.RunTaskRetention":         noOwner,
+	"a.srv.RunContentMediaSweep":     noOwner, // content entries whose media no post can need, as System; it deletes objects and marks the row, nothing read is handed on
 	"a.srv.RunFocusRetention":        usersOwners,
 	"a.srv.RunAskLogSweep":           noOwner,
 	"a.srv.RunOIDCRecheck":           rowOwners, // each due single sign-on link's user (users.IdentitiesDue: persons, enabled)

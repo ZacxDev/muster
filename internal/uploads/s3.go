@@ -65,6 +65,11 @@ type LifecycleCoverage struct {
 	// start with, or one under pages/. Every one of them is a mistake — those
 	// files are kept until their page is deleted.
 	PagesExpire int
+	// ContentExpire counts the enabled rules that would EXPIRE an approved
+	// content set's media (ContentMediaPrefix), by the same reading as
+	// PagesExpire. Every one of them is a mistake: those media wait up to the
+	// set's 180 days for their post, and muster deletes them itself.
+	ContentExpire int
 }
 
 // ErrLifecycleUnreadable is a lifecycle configuration the credential may not
@@ -315,8 +320,11 @@ func Coverage(cfg *lifecycle.Configuration) LifecycleCoverage {
 		} else if r.RuleFilter.And.Prefix != "" {
 			prefix = r.RuleFilter.And.Prefix
 		}
-		if !r.Expiration.IsNull() && (strings.HasPrefix(PagePrefix, prefix) || strings.HasPrefix(prefix, PagePrefix)) {
+		if !r.Expiration.IsNull() && overlaps(prefix, PagePrefix) {
 			out.PagesExpire++
+		}
+		if !r.Expiration.IsNull() && overlaps(prefix, ContentMediaPrefix) {
+			out.ContentExpire++
 		}
 		if !strings.HasPrefix(objectKeyPrefix, prefix) {
 			continue
@@ -329,4 +337,10 @@ func Coverage(cfg *lifecycle.Configuration) LifecycleCoverage {
 		}
 	}
 	return out
+}
+
+// overlaps reports whether a rule on prefix (none: the whole bucket) reaches
+// any object under keys: keys start with it, or it lies under keys.
+func overlaps(prefix, keys string) bool {
+	return strings.HasPrefix(keys, prefix) || strings.HasPrefix(prefix, keys)
 }

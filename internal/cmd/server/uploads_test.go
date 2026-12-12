@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"strings"
 	"testing"
@@ -208,5 +209,51 @@ func TestTheBootRefusesPagesWhoseStoreCannotWritePages(t *testing.T) {
 	}
 	if err := probePagesStore(context.Background(), true, nil); err != nil {
 		t.Errorf("no attachments probed: %v", err)
+	}
+}
+
+// TestTheBootRefusesARuleThatExpiresContentMedia: with plugins and
+// attachments on, a lifecycle rule that would expire objects under
+// plugin-content/ (Coverage counts a rule with no prefix too) REFUSES the
+// boot, naming the prefix and the fix — such a rule is what deleted every
+// medium of a set bound more than 8 days before its posts. A
+// credential that cannot write or delete there refuses it too, naming the
+// grant. A lifecycle that cannot be read is a WARNING, never a refusal;
+// plugins off or no attachments check nothing; a clean bucket is no error.
+func TestTheBootRefusesARuleThatExpiresContentMedia(t *testing.T) {
+	svc := func(o *uploadstest.Objects) *uploads.Service {
+		return &uploads.Service{Store: &uploadstest.Store{}, Objects: o, MaxBytes: 1 << 20}
+	}
+	quiet := log.New(io.Discard, "", 0)
+	if err := checkContentMediaStore(context.Background(), true, svc(&uploadstest.Objects{Coverage: uploads.LifecycleCoverage{Expire: 1}}), quiet); err != nil {
+		t.Fatalf("control: an uploads/ rule only, a credential that can: %v", err)
+	}
+	err := checkContentMediaStore(context.Background(), true, svc(&uploadstest.Objects{Coverage: uploads.LifecycleCoverage{Expire: 1, ContentExpire: 2}}), quiet)
+	if err == nil || !strings.Contains(err.Error(), "2 lifecycle rule(s)") || !strings.Contains(err.Error(), "expire objects under plugin-content/") ||
+		!strings.Contains(err.Error(), "Narrow the rule to uploads/") {
+		t.Errorf("a rule expiring plugin-content/: %v; want the boot refused naming it", err)
+	}
+	for name, o := range map[string]*uploadstest.Objects{
+		"cannot write":  {FailPut: errors.New("AccessDenied")},
+		"cannot delete": {FailDelete: errors.New("AccessDenied")},
+	} {
+		err := checkContentMediaStore(context.Background(), true, svc(o), quiet)
+		if err == nil || !strings.Contains(err.Error(), "arn:aws:s3:::<bucket>/plugin-content/*") || !strings.Contains(err.Error(), envPlugins) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	var buf bytes.Buffer
+	if err := checkContentMediaStore(context.Background(), true, svc(&uploadstest.Objects{RulesErr: uploads.ErrLifecycleUnreadable}), log.New(&buf, "", 0)); err != nil {
+		t.Errorf("an unreadable lifecycle refused the boot: %v", err)
+	}
+	if !strings.Contains(buf.String(), "UNKNOWN") || !strings.Contains(buf.String(), "plugin-content/") {
+		t.Errorf("an unreadable lifecycle logged %q; want a warning naming plugin-content/", buf.String())
+	}
+	bad := &uploadstest.Objects{Coverage: uploads.LifecycleCoverage{ContentExpire: 1}, FailPut: errors.New("AccessDenied")}
+	if err := checkContentMediaStore(context.Background(), false, svc(bad), quiet); err != nil {
+		t.Errorf("plugins off checked: %v", err)
+	}
+	if err := checkContentMediaStore(context.Background(), true, nil, quiet); err != nil {
+		t.Errorf("no attachments checked: %v", err)
 	}
 }

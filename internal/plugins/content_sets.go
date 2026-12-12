@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // APPROVED CONTENT SETS (migration 0199, docs/plugins.md "Approved content
@@ -81,13 +83,32 @@ const (
 	MaxContentMedia = 10
 	// MaxContentTitleRunes bounds a set's title.
 	MaxContentTitleRunes = 200
-	// ContentMediaKeyPrefix begins every bound medium's object key: under
-	// internal/uploads' "uploads/" prefix, so the bucket's lifecycle rule
-	// covers it (docs/uploads.md: it must keep them at least 30 days, since
-	// a medium is bound about a week before its post and the owner reviews
-	// it in its veto window).
-	ContentMediaKeyPrefix = "uploads/plugin-content/"
+	// ContentMediaKeyPrefix begins every NEWLY bound medium's object key:
+	// uploads.ContentMediaPrefix, OUTSIDE the "uploads/" prefix the bucket's
+	// lifecycle rule expires. 🔴 It used to be "uploads/plugin-content/", and
+	// that rule (8 days) deleted every medium of a set bound longer ago
+	// before its posts went out (the plugin's read was then a 502 and
+	// nothing posted). A set lives up to MaxContentSetDays, so NO fixed
+	// expiry is right for its media: muster deletes them itself
+	// (ContentMediaToPurge), and a boot that finds a lifecycle rule expiring
+	// this prefix is refused.
+	ContentMediaKeyPrefix = uploads.ContentMediaPrefix
+	// LegacyContentMediaKeyPrefix is where media bound before the move were
+	// written. Rows naming such keys still validate, serve and are deleted;
+	// nothing new is written there and nothing is moved.
+	LegacyContentMediaKeyPrefix = uploads.LegacyContentMediaPrefix
 )
+
+// IsContentMediaKey reports whether key is one of muster's content-set media
+// keys: under ContentMediaKeyPrefix, or the legacy prefix rows may still name.
+func IsContentMediaKey(key string) bool {
+	for _, p := range []string{ContentMediaKeyPrefix, LegacyContentMediaKeyPrefix} {
+		if strings.HasPrefix(key, p) && len(key) > len(p) {
+			return true
+		}
+	}
+	return false
+}
 
 // Errors of content sets.
 var (
@@ -162,6 +183,10 @@ type ContentEntry struct {
 	ConsumedDraftID *int64         `json:"consumed_draft_id,omitempty"`
 	ConsumedAt      *time.Time     `json:"consumed_at,omitempty"`
 	ExternalRef     *string        `json:"external_ref,omitempty"`
+	// MediaPurgedAt is when muster deleted the entry's media objects
+	// (MarkContentMediaPurged, 0233): Media still names them, as the record
+	// of what was bound, but their bytes are gone.
+	MediaPurgedAt *time.Time `json:"media_purged_at,omitempty"`
 	// ConsumedDraftStatus is the status of the latest attempt of the draft
 	// that consumed it (contentEntriesOf); "" when not consumed or not read.
 	ConsumedDraftStatus DraftStatus `json:"consumed_draft_status,omitempty"`
@@ -369,7 +394,7 @@ func scanContentSet(row pgx.Row) (ContentSet, error) {
 }
 
 const contentEntryCols = `id, owner_id, set_id, key, venue, target_kind, body, body_sha256, post_on, tz, media_sha256, media_pinned, media,
-	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref`
+	media_bound_at, media_bound_by, vetoed_at, veto_reason, consumed_draft_id, consumed_at, external_ref, media_purged_at`
 
 func scanContentEntry(row pgx.Row) (ContentEntry, error) { return scanContentEntryWith(row) }
 
@@ -380,7 +405,7 @@ func scanContentEntryWith(row pgx.Row, extra ...any) (ContentEntry, error) {
 	var media []byte
 	err := row.Scan(append([]any{&e.ID, &e.OwnerID, &e.SetID, &e.Key, &e.Venue, &e.TargetKind, &e.Body, &e.BodySHA256, &e.PostOn, &e.TZ,
 		&e.MediaSHA256, &e.MediaPinned, &media, &e.MediaBoundAt, &e.MediaBoundBy, &e.VetoedAt, &e.VetoReason,
-		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef}, extra...)...)
+		&e.ConsumedDraftID, &e.ConsumedAt, &e.ExternalRef, &e.MediaPurgedAt}, extra...)...)
 	if err == nil && len(media) > 0 {
 		err = json.Unmarshal(media, &e.Media)
 	}
@@ -775,7 +800,7 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 		if max, ok := MediaTypes[m.ContentType]; !ok || m.Size <= 0 || m.Size > max {
 			return ContentEntry{}, nil, invalid("a medium is PNG, JPEG or WebP up to 5 MiB, or MP4 up to 100 MiB")
 		}
-		if !strings.HasPrefix(m.Key, ContentMediaKeyPrefix) {
+		if !IsContentMediaKey(m.Key) {
 			return ContentEntry{}, nil, invalid("a medium's object key is muster's")
 		}
 		if slices.Contains(hashes, m.SHA256) {
@@ -797,7 +822,7 @@ func (s *PGStore) BindContentMedia(ctx context.Context, id int64, media []Conten
 		}
 		e = cur
 		switch {
-		case cur.VetoedAt != nil || cur.ConsumedDraftID != nil:
+		case cur.VetoedAt != nil || cur.ConsumedDraftID != nil || cur.MediaPurgedAt != nil:
 			return ErrContentState
 		case cs.Status != ContentSetPending && cs.Status != ContentSetApproved:
 			return ErrContentState
@@ -966,6 +991,8 @@ func (s *PGStore) ContentMediaForPlugin(ctx context.Context, pluginID, id int64,
 		return ContentMedia{}, "the entry was vetoed", nil
 	case e.MediaBoundAt == nil:
 		return ContentMedia{}, "the entry's media are not bound yet", nil
+	case e.MediaPurgedAt != nil:
+		return ContentMedia{}, "the entry's media were deleted: it can no longer be posted", nil
 	case n < 1 || n > len(e.Media):
 		return ContentMedia{}, "", ErrNotFound
 	}
@@ -1127,4 +1154,76 @@ func contentSentTx(ctx context.Context, tx pgx.Tx, d Draft, ref string) error {
 	_, err := tx.Exec(ctx, `UPDATE plugin_content_entries SET external_ref = left($2, 200)
 		WHERE consumed_draft_id = $1 AND external_ref IS NULL`, d.ChainRoot(), ref)
 	return err
+}
+
+// PurgeableContentMedia is one entry whose media objects no post can need
+// any more (ContentMediaToPurge).
+type PurgeableContentMedia struct {
+	EntryID int64
+	// BoundAt is the binding these keys are (MarkContentMediaPurged marks
+	// only that binding).
+	BoundAt time.Time
+	Keys    []string
+}
+
+// ContentMediaToPurge is up to limit entries, across every owner (call it as
+// authz.System), whose bound media objects are still in the store but can no
+// longer be posted, so muster deletes them (internal/api
+// RunContentMediaSweep):
+//
+//   - the entry was vetoed (final), or
+//   - it was POSTED: it has the post's reference, or the latest attempt of
+//     its draft's retry chain was sent (EntryState's "posted"), or
+//   - its set was rejected or suspended (both final), or
+//   - its set has expired (ContentMediaForPlugin serves nothing past it).
+//
+// 🔴 AN ENTRY STILL SCHEDULED, DUE, IN ITS VETO WINDOW, OR CONSUMED BY A
+// DRAFT THAT HAS NOT GONE OUT IS NEVER LISTED: its plugin may still read its
+// media (a failed draft is retried by re-reading them). Those wait for the
+// post or for the set's expiry. Only terminal states are listed, so nothing
+// listed can become postable again.
+func (s *PGStore) ContentMediaToPurge(ctx context.Context, now time.Time, limit int) ([]PurgeableContentMedia, error) {
+	rows, err := s.pool.Query(ctx, `SELECT e.id, e.media_bound_at, e.media
+		FROM plugin_content_entries e JOIN plugin_content_sets cs ON cs.id = e.set_id
+		WHERE e.media_bound_at IS NOT NULL AND e.media_purged_at IS NULL
+		  AND (e.vetoed_at IS NOT NULL
+		    OR e.external_ref IS NOT NULL
+		    OR (e.consumed_draft_id IS NOT NULL AND coalesce((SELECT d.status FROM plugin_reply_drafts d
+		           WHERE d.id = e.consumed_draft_id OR d.retry_of = e.consumed_draft_id
+		           ORDER BY d.id DESC LIMIT 1), '') = 'sent')
+		    OR cs.status IN ('rejected', 'suspended')
+		    OR cs.expires_at <= $1)
+		ORDER BY e.id LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (PurgeableContentMedia, error) {
+		var p PurgeableContentMedia
+		var blob []byte
+		if err := r.Scan(&p.EntryID, &p.BoundAt, &blob); err != nil {
+			return p, err
+		}
+		var media []ContentMedia
+		if err := json.Unmarshal(blob, &media); err != nil {
+			return p, err
+		}
+		for _, m := range media {
+			p.Keys = append(p.Keys, m.Key)
+		}
+		return p, nil
+	})
+}
+
+// MarkContentMediaPurged records that entry id's media objects of the binding
+// made at boundAt were deleted (call it as authz.System, AFTER the deletes:
+// a mark that fails leaves the entry listed, and deleting again is a no-op).
+// It reports whether it marked: a binding that changed since it was listed is
+// left for the next pass, which lists the new one.
+func (s *PGStore) MarkContentMediaPurged(ctx context.Context, id int64, boundAt time.Time) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE plugin_content_entries SET media_purged_at = now()
+		WHERE id = $1 AND media_purged_at IS NULL AND media_bound_at = $2`, id, boundAt)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

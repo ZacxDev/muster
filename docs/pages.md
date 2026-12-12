@@ -1540,7 +1540,9 @@ deleted, the page is kept and Delete can be pressed again).
 
 - 🔴 **Do not add a lifecycle rule on `pages/`.** It would delete files a page
   still shows. With pages on, the boot check warns about any rule that would
-  expire objects there, a rule with no prefix included.
+  expire objects there, a rule with no prefix included. (Content-set media
+  under `plugin-content/` are kept the same way, and a rule expiring them
+  refuses the boot: [uploads.md](uploads.md#content-set-media).)
 - With pages and attachments on, muster writes and deletes one object under
   `pages/` at boot, and refuses to boot when the key cannot.
 - Deleting a page first revokes its links (so no upload is recorded through
