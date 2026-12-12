@@ -56,8 +56,9 @@ kept, until their page is deleted. Give it no lifecycle rule.
 
 `plugin-content/*` is where the media of an [approved content
 set](#content-set-media) are kept, until muster deletes them. Give it no
-lifecycle rule either: with plugins on, a boot that finds one is refused, and
-so is a key that cannot write and delete there.
+lifecycle rule either: with plugins on, a boot that finds one is refused (a key
+that cannot write and delete there is only a boot WARNING, and content-set
+binds fail until it can).
 
 `s3:AbortMultipartUpload` and `s3:ListBucketMultipartUploads` are what let a
 failed upload be cleaned up. A file over 5 MiB is written as a multipart
@@ -234,10 +235,14 @@ the example above) deleted every medium of a set bound longer ago than that:
 the plugin's read of the medium was then a 502 and nothing posted. With
 plugins on, muster reads the bucket's lifecycle at boot and **refuses to
 boot** when an enabled rule would expire objects under `plugin-content/` (a
-rule with no prefix counts); it also writes and deletes one object there and
-refuses to boot when the key cannot ([the policy above](#configuration)). A
-lifecycle it cannot read is a WARNING, not a refusal. The `uploads/` rule may
-keep its short expiry.
+rule with no prefix counts) — the one refusal, because that is a known hazard.
+Everything else is a loud WARNING and the server boots: a lifecycle it cannot
+read, a bucket that does not answer, and a key that cannot write and delete
+one object there ([the policy above](#configuration)); binding a content
+entry's media then fails with a 502 until the store takes it. (Shareable
+pages refuse the boot on a failed write — but only with `MUSTER_PAGES=1`, an
+explicit opt-in; content sets are on whenever plugins are.) The `uploads/`
+rule may keep its short expiry.
 
 **muster deletes them itself**, about hourly, once no post can need them:
 the entry was vetoed or posted, or its set was rejected, suspended or has

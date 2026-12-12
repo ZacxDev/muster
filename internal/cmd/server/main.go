@@ -1042,8 +1042,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		return nil, err
 	}
 	// Approved content sets keep their media under plugin-content/ (outside
-	// the uploads/ rule's expiry): a lifecycle rule expiring them, or a key
-	// that cannot write there, refuses the boot (checkContentMediaStore).
+	// the uploads/ rule's expiry): a lifecycle rule READ from the bucket that
+	// expires them refuses the boot; an unreachable store or a key that cannot
+	// write there is only a warning (checkContentMediaStore).
 	if err := checkContentMediaStore(ctx, ext.Plugins != nil, ext.Uploads, logger); err != nil {
 		a.Close()
 		return nil, err

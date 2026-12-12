@@ -594,7 +594,8 @@ func (s *Server) bindContentMedia(w http.ResponseWriter, r *http.Request) {
 		if err := s.ext.Uploads.Objects.Put(r.Context(), key, bytes.NewReader(body), int64(len(body)), ctype); err != nil {
 			cleanup(media)
 			s.logger.Printf("plugins: content entry %d: object store: %v", id, err)
-			s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the object store did not take the media"})
+			s.writeJSON(w, http.StatusBadGateway, map[string]any{"error": "the object store did not take the media (under " +
+				plugins.ContentMediaKeyPrefix + ": the server's log says why; its access key must be able to write there)"})
 			return
 		}
 		cm := plugins.ContentMedia{SHA256: hex.EncodeToString(sum[:]), ContentType: ctype, Size: int64(len(body)), Key: key}
