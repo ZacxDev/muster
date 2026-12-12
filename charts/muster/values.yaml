@@ -319,6 +319,11 @@ chief:
   dispatchOwners: []
   # MUSTER_TASK_ROUTING (needs plugins). DOCS/plugins.md#routing-a-task-to-the-chief
   taskRouting: false
+  # MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS, a string: a chief whose primary
+  # chat's recorded context is over this many tokens gets a fresh primary when
+  # idle (DOCS/chief.md#automatic-primary-rollover). "" = the server's default,
+  # 150000 (ON for every chief); "0" turns it off; else 50000 to 1000000.
+  primaryRolloverTokens: ""
   # MUSTER_CHIEF_LLM=openrouter and MUSTER_CHIEF_LLM_MODEL: the admin's
   # claude-code chief on the OpenRouter key (DOCS/chief.md#the-chief-on-openrouter).
   openrouter:

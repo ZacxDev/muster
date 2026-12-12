@@ -96,6 +96,7 @@ cluster. */}}
 - name: MUSTER_CHIEF_DISPATCH_OWNERS
   value: {{ join "," $v.chief.dispatchOwners | quote }}
 {{- end }}
+{{- include "muster.env" (dict "name" "MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS" "value" $v.chief.primaryRolloverTokens) }}
 {{- if $v.chief.openrouter.enabled }}
 - name: MUSTER_CHIEF_LLM
   value: openrouter

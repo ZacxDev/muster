@@ -232,6 +232,36 @@ const EnvClaudeDisableNonessentialTraffic = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TR
 // ClaudeCodeSession.MaxSessions only.
 const EnvCCDMaxSessions = "CCD_MAX_SESSIONS"
 
+// EnvClaudeAutoCompactWindow is the Claude Code CLI's own override of the
+// window it auto-compacts a conversation against, in tokens; set to
+// LLMRouteAutoCompactWindow on a pod on the LLM route only.
+//
+// 🔴 WHY, AND ONLY THERE. On the LLM route the CLI believes it is on a Claude
+// model and compacts only near the window it believes that model has, while
+// the provider behind muster's proxy counts tokens its own way and reserves
+// room for the reply: the conversation can reach the provider's real limit
+// first, and every turn after fails with its context-window error. This is the
+// CLI-side backstop; the server-side fix is the chief's automatic primary
+// rollover (internal/api chief_primary_rollover.go). A pod on a Claude account
+// does not carry it: its spec is exactly what it was without it.
+//
+// READ FROM THE CLI'S OWN BUNDLE, the image's pinned 2.1.296 (its native
+// binary, statically): the resolver of the auto-compact window reads this
+// variable FIRST, before settings, as a token count — refused unless a
+// positive number, raised to at least 100000 and capped at 1000000 — and the
+// window it yields is min(the model's window, the value), source "env". Only
+// a window of source "auto" defers to the API's own prompt-too-long instead of
+// compacting at a threshold, so with it set the CLI compacts at the
+// threshold whatever it believes about the model; that threshold is the window
+// minus min(the model's max output, 20000) minus 13000. Read, not run: no pod
+// has been measured with it.
+const EnvClaudeAutoCompactWindow = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// LLMRouteAutoCompactWindow is EnvClaudeAutoCompactWindow's value on the LLM
+// route: a 300000-token window, so the CLI compacts at about 267000 tokens —
+// a quarter or so of a 1M window — well before a provider's limit.
+const LLMRouteAutoCompactWindow = "300000"
+
 // EnvClaudeDisableAutoMemory is the Claude Code CLI's switch for its
 // auto-memory (ClaudeCodeSession.DisableAutoMemory). Read from the CLI's own
 // bundle — 2.1.289, and statically the image's 2.1.296, where the function
@@ -744,7 +774,8 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvHQMCP, Value: "1"})
 	}
 	if route {
-		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvLLMRoute, Value: LLMRouteMuster})
+		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvLLMRoute, Value: LLMRouteMuster},
+			provision.EnvVar{Name: EnvClaudeAutoCompactWindow, Value: LLMRouteAutoCompactWindow})
 	}
 	if opts.ClaudeCodeSession.DisableAutoMemory {
 		spec.Env = append(spec.Env, provision.EnvVar{Name: EnvClaudeDisableAutoMemory, Value: "1"},

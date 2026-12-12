@@ -1437,6 +1437,31 @@ func (s *PGStore) OwnerTypedChatMessages(ctx context.Context, agentID, by int64,
 	return out, nil
 }
 
+// TypedTurnReader reads when a person last TYPED a line into a chat session
+// (chat_messages.typed_by, migration 0081: the one record that a person typed
+// a line, which only the owner's chat doors write). PGStore implements it; a
+// separate interface so the many Store fakes need not.
+type TypedTurnReader interface {
+	// LastTypedAt is the newest typed USER line of session sessionID; ok
+	// false when it has none.
+	LastTypedAt(ctx context.Context, sessionID int64) (at time.Time, ok bool, err error)
+}
+
+var _ TypedTurnReader = (*PGStore)(nil)
+
+// LastTypedAt implements TypedTurnReader.
+func (s *PGStore) LastTypedAt(ctx context.Context, sessionID int64) (time.Time, bool, error) {
+	var at *time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT max(created_at) FROM chat_messages
+		WHERE session_id = $1 AND role = 'user' AND typed_by IS NOT NULL`, sessionID).Scan(&at); err != nil {
+		return time.Time{}, false, err
+	}
+	if at == nil {
+		return time.Time{}, false, nil
+	}
+	return *at, true, nil
+}
+
 func (s *PGStore) ListChatMessages(ctx context.Context, sessionID int64) ([]ChatMessage, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+chatMessageCols+` FROM chat_messages

@@ -94,7 +94,12 @@ type ChatStore interface {
 	// and archives the old primary, in ONE transaction: a reader of the default
 	// sees the old one or the new one, never both and never neither. It returns
 	// both. The agent must have a default already (DefaultSession elects one).
-	FreshPrimary(ctx context.Context, agentID int64, agentName, runtime, model string) (old, fresh ChatSession, err error)
+	//
+	// expectOld, when > 0, is the primary the caller judged: when the default
+	// is no longer that session (another process, or another replica, already
+	// replaced it) nothing is changed and the answer is ErrPrimaryMoved — so a
+	// decision taken on one primary is never applied to its successor.
+	FreshPrimary(ctx context.Context, agentID, expectOld int64, agentName, runtime, model string) (old, fresh ChatSession, err error)
 }
 
 // ListChats implements ChatStore.
@@ -156,6 +161,10 @@ func (s *PGStore) SetArchived(ctx context.Context, agentID, sessionID int64, arc
 // primary right now; nothing was changed.
 var ErrFreshPrimaryBusy = errors.New("a fresh primary is already being made")
 
+// ErrPrimaryMoved: FreshPrimary was told which primary to replace, and the
+// agent's primary is another one now; nothing was changed.
+var ErrPrimaryMoved = errors.New("the primary chat changed since it was read; nothing was changed (reload to see the current one)")
+
 // freshPrimaryLockWait bounds FreshPrimary's wait for the primary row's lock:
 // long enough for any chat write holding it, short of a request timeout.
 const freshPrimaryLockWait = 5 * time.Second
@@ -176,7 +185,7 @@ const freshPrimaryLockWait = 5 * time.Second
 // reads no row — ErrFreshPrimaryBusy, changing nothing. So does a wait that
 // runs out (55P03). One call wins, never two primaries; the partial unique
 // index (chat_sessions_one_default) is the backstop.
-func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, runtime, model string) (ChatSession, ChatSession, error) {
+func (s *PGStore) FreshPrimary(ctx context.Context, agentID, expectOld int64, agentName, runtime, model string) (ChatSession, ChatSession, error) {
 	if runtime != SessionRuntimeLegacy {
 		m, err := ValidateSessionRuntime(runtime, model)
 		if err != nil {
@@ -204,6 +213,11 @@ func (s *PGStore) FreshPrimary(ctx context.Context, agentID int64, agentName, ru
 		return ChatSession{}, ChatSession{}, ErrFreshPrimaryBusy
 	case err != nil:
 		return ChatSession{}, ChatSession{}, fmt.Errorf("read the primary: %w", err)
+	}
+	// Under the row's lock, in the same transaction as the switch: the primary
+	// read here is the one replaced, so it is the one compared.
+	if expectOld > 0 && old.ID != expectOld {
+		return ChatSession{}, ChatSession{}, ErrPrimaryMoved
 	}
 	old, err = scanSession(tx.QueryRow(ctx,
 		`UPDATE chat_sessions SET is_default = false, archived_at = now() WHERE id = $1 RETURNING `+sessionCols, old.ID))

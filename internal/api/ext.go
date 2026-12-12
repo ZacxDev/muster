@@ -420,6 +420,14 @@ type Extensions struct {
 	ChiefNudge  *ChiefNudges
 	ChiefNudges chiefnudge.Store
 
+	// ChiefPrimaryRolloverTokens is the automatic primary rollover's threshold
+	// (MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS, chief_primary_rollover.go;
+	// docs/chief.md#automatic-primary-rollover): a chief whose primary chat's
+	// latest context fill is above it is given a fresh primary when idle. 0
+	// (the zero value; the server's default is
+	// DefaultChiefPrimaryRolloverTokens): the sweep does not run.
+	ChiefPrimaryRolloverTokens int64
+
 	// Episodes is session state's store (internal/sessionstate, migration
 	// 0073; session_state.go): one row per stop of one of an owner's
 	// sessions. nil (no database): no state pass runs. It does NOT depend on

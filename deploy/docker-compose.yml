@@ -466,6 +466,7 @@ services:
       MUSTER_CHIEF_RUNTIME: ${MUSTER_CHIEF_RUNTIME:-}
       MUSTER_CHIEF_CLAUDE_TOKEN: ${MUSTER_CHIEF_CLAUDE_TOKEN:-}
       MUSTER_CHIEF_LLM_MODEL: ${MUSTER_CHIEF_LLM_MODEL:-}
+      MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS: ${MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS:-}
 
       # Officers (docs/features.md#officers): in this stack a builtin officer
       # with "runtime": "host" runs each instance as a host-spawned Claude Code

@@ -52,6 +52,7 @@ agents:
     # The opt-in wide layout (least-privilege, the default, is least-privilege.yaml).
     layout: cluster-wide
 chief:
+  primaryRolloverTokens: "200000"
   dispatchOwners: [1]
   taskRouting: true
   openrouter:

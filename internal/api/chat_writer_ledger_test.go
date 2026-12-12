@@ -124,6 +124,10 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/agents/pgstore.go (*PGStore).AddChatMessage → sql typed_by`:         chatOwnerTyped,
 		`internal/agents/pgstore.go (*PGStore).OwnerTypedChatMessages → sql typed_by`: chatOwnerTyped,
 		`internal/agents/pgstore.go chatMessageCols → sql typed_by`:                   chatOwnerTyped,
+		// The chief's primary rollover's "the owner is talking" read
+		// (TypedTurnReader.LastTypedAt): when a typed line was last written to
+		// a chat, a time only — no row, no content, never a write.
+		`internal/agents/pgstore.go (*PGStore).LastTypedAt → sql typed_by`: chatOwnerTyped,
 	}
 	got := chatWriterSites(t)
 	var wantSites []string

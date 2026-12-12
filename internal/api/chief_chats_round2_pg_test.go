@@ -39,7 +39,7 @@ func TestAFreshPrimaryWaitsForAChatWriteInFlight(t *testing.T) {
 		committed <- tx.Commit(sys)
 	}()
 	start := time.Now()
-	old, fresh, err := f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, f.chief.Name, "", "")
+	old, fresh, err := f.srv.ext.Agents.(agents.ChatStore).FreshPrimary(ctx, f.chief.ID, 0, f.chief.Name, "", "")
 	if cerr := <-committed; cerr != nil {
 		t.Fatal(cerr)
 	}

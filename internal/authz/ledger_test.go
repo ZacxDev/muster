@@ -102,6 +102,12 @@ var (
 		// from the kickoff deliverer alike — and its sweep (agent_watchdog.go) acts
 		// for every owner. Nothing read under System is returned to a caller.
 		"internal/api.(*Server).AgentWatchdogPass",
+		// The chief's automatic primary rollover (chief_primary_rollover.go):
+		// one System read of every agent, kept to the owners of the rows
+		// labelled chief. Each owner's chief is then resolved and rolled AS
+		// THAT OWNER (attentionPrincipal, chiefAgent); nothing read under
+		// System is returned to a caller.
+		"internal/api.(*Server).ChiefPrimaryRolloverPass",
 		"internal/api.outcomeCtx",
 		// The chief on a host's sweep (chief_host_turns.go, three components
 		// PR 5b; MUSTER_CHIEF_RUNTIME=host only): one read of which owners

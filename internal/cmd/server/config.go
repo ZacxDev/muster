@@ -333,6 +333,10 @@ const (
 	envFleetCairn = "MUSTER_FLEET_CAIRN"
 	// (MUSTER_FLEET_ORCHESTRATION, fleet proposals, was removed: it is no
 	// longer read and, like any unknown MUSTER_* name, is ignored.)
+	// envChiefPrimaryRolloverTokens: the chief's automatic primary rollover
+	// threshold (internal/api chief_primary_rollover.go); 0 turns it off.
+	envChiefPrimaryRolloverTokens = "MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS"
+
 	envChiefNudgeIdle       = "MUSTER_CHIEF_NUDGE_IDLE"
 	envChiefNudgeHourlyCap  = "MUSTER_CHIEF_NUDGE_HOURLY_CAP"
 	envChiefNudgeLiveOwners = "MUSTER_CHIEF_NUDGE_LIVE_OWNERS"
@@ -1055,6 +1059,10 @@ type config struct {
 	// ChiefDispatchModels is MUSTER_CHIEF_DISPATCH_MODELS, parsed
 	// (parseDispatchModels): the model card's OpenRouter models.
 	ChiefDispatchModels []string
+	// ChiefPrimaryRolloverTokens is MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS
+	// (default api.DefaultChiefPrimaryRolloverTokens; 0: the rollover is off).
+	ChiefPrimaryRolloverTokens int64
+
 	// ChiefNudges is MUSTER_CHIEF_NUDGES=1; ChiefNudgeIdle, ChiefNudgeHourlyCap
 	// and ChiefNudgeLiveOwners its settings (loadConfig refuses a value that
 	// does not parse).
@@ -2356,6 +2364,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	if c.CCUsage, err = parseCCUsage(getenv); err != nil {
+		return config{}, err
+	}
+	if c.ChiefPrimaryRolloverTokens, err = parseChiefPrimaryRollover(getenv); err != nil {
 		return config{}, err
 	}
 	c.ChiefNudgeIdle = chiefnudge.DefaultIdle
@@ -3905,4 +3916,35 @@ func parseMorningReportTZ(tz string) (morning.Schedule, error) {
 		return morning.Schedule{}, fmt.Errorf("invalid %s %q: want an IANA time zone such as Europe/Berlin", envMorningReportTZ, tz)
 	}
 	return morning.In(loc), nil
+}
+
+// The bounds of MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS other than 0 (off).
+//
+// minChiefPrimaryRolloverTokens: below it a chief's primary would be rolled
+// after only a few deliveries (its own instructions and tools are tens of
+// thousands of tokens before any conversation), which is churn, not a guard.
+// maxChiefPrimaryRolloverTokens: the largest context window muster's own
+// table knows (agents.ClaudeContextWindow, 1M); a threshold above it could
+// never be reached, so it is refused as the typo it most likely is (an extra
+// zero) rather than silently doing nothing.
+const (
+	minChiefPrimaryRolloverTokens = 50_000
+	maxChiefPrimaryRolloverTokens = 1_000_000
+)
+
+// parseChiefPrimaryRollover reads MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS: unset
+// is api.DefaultChiefPrimaryRolloverTokens, 0 turns the rollover off, and
+// anything but 0 or a whole number from minChiefPrimaryRolloverTokens to
+// maxChiefPrimaryRolloverTokens refuses to boot.
+func parseChiefPrimaryRollover(getenv func(string) string) (int64, error) {
+	v := strings.TrimSpace(getenv(envChiefPrimaryRolloverTokens))
+	if v == "" {
+		return api.DefaultChiefPrimaryRolloverTokens, nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || (n != 0 && (n < minChiefPrimaryRolloverTokens || n > maxChiefPrimaryRolloverTokens)) {
+		return 0, fmt.Errorf("invalid %s %q: want 0 (off) or a whole number of tokens from %d to %d", envChiefPrimaryRolloverTokens, v,
+			minChiefPrimaryRolloverTokens, maxChiefPrimaryRolloverTokens)
+	}
+	return n, nil
 }

@@ -2076,7 +2076,9 @@ one:
 The new primary runs on the same kind of conversation a side chat does (a lane
 of its own on a `claude-code` chief, pinned — see above). One fresh primary
 runs at a time, handover included: a second request meanwhile (another tab, a
-double tap) is answered 409, "a fresh primary is already being made".
+double tap) is answered 409, "a fresh primary is already being made". muster
+also starts one on its own when the primary grows too large: the
+[automatic primary rollover](#automatic-primary-rollover).
 
 **Continue in a new session (recon → work).** A side chat can be continued in a
 NEW side chat on another model. The use it is built for: do the reading around
@@ -2146,6 +2148,66 @@ The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
 /ui/agents/{name}/chat-context?session=N` for the context chip. Each answers
 only for your own chief.
+
+### Automatic primary rollover
+
+The primary mostly processes deliveries and needs no long-running context, but
+it grows with every one of them. The chief's runtime is meant to compact it and
+may not: a Claude Code CLI on a provider that counts tokens differently (and
+reserves room for the reply) compacts only near the window it believes the
+model has, so the chat can reach the provider's real limit first. From then on
+every turn of it fails with the provider's context-window error, and
+`chief_restart` does not help: it resumes the same conversation.
+
+So muster rolls the primary over on its own. **It is on by default, for every
+chief:** every 10 minutes (the first time 10 minutes after the server starts)
+muster looks at each chief's primary, and starts a
+**fresh primary** for one whose latest recorded context — the number its
+context chip shows — is above `MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (150,000
+tokens unless set; `0` turns it off; otherwise 50,000 to 1,000,000;
+[configuration.md](configuration.md)).
+
+A primary already broken this way is rolled by the same rule: its failing
+turns report no context at all, so the size read is the last one recorded
+before them, which is the large one.
+
+It is the same fresh primary as the button's, with one difference in the old
+chat's last turn: it says the rollover was automatic, because the context grew
+too large, rather than that you started it. A primary that is already broken
+cannot write a handover; its failed turn is stored, and the new primary starts
+anyway, told that no handover was written.
+
+**Only when the chief is idle, and never mid-conversation.** It is never
+rolled while a turn is running on the chief, a plugin message is queued for
+it, another fresh primary is being made, you typed into that chat in the last
+15 minutes, or the chat is open on one of your pages; it is tried again at the
+next sweep. **Never in a loop:** a primary under an hour old is never rolled,
+so at most one rollover per chief per hour can happen. The switch itself is
+exactly the button's: one transaction, so every delivery lands in exactly one
+of the two chats, and every one after the switch in the new primary. It names
+the primary it measured: if another server replaced that chat meanwhile,
+nothing more happens. **Fresh primary** does the same with the chat it was
+drawn for: tapped on a page that still shows a replaced primary, it answers
+"the primary chat changed since it was read" and changes nothing.
+
+**A line typed into the old chat is not sent there.** A page left open on the
+old primary still has its message box; a line sent from it is refused with
+"this chat was replaced by a fresh primary chat … reload the page", shown as
+the chat's reply, and never reaches the old conversation. (This holds until
+the server restarts; afterwards a line typed into an old primary runs there,
+as it always did.)
+
+Each rollover is logged with the chief, the old and new chat, the size that
+triggered it and whether the old chat wrote a handover, and counted in
+`muster_chief_primary_rollovers_total{result}` (`rolled`, `not_idle`,
+`failed`).
+
+**On OpenRouter** ([the chief on OpenRouter](#the-chief-on-openrouter)), the
+chief's pod also sets the Claude Code CLI's own
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `300000`, so the CLI compacts its own
+conversation at about 267,000 tokens instead of near the model's whole window:
+a backstop for the case the rollover exists for. A pod on its Claude account is
+built exactly as before.
 
 ## Your officers
 

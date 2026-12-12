@@ -509,5 +509,22 @@ class ReleaseBuildUsageExit(unittest.TestCase):
             self.assertEqual(p.returncode, 2, p.stderr)
 
 
+
+class ChiefPrimaryRollover(unittest.TestCase):
+    """chief.primaryRolloverTokens reaches the server as
+    MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS, "0" (off) included; unset renders no
+    variable (the server's default, on for every chief)."""
+
+    def test_set_renders_its_value(self):
+        for v in ("200000", "0"):
+            env = server_env(render(self, strings=[f"chief.primaryRolloverTokens={v}"]))
+            self.assertIn("MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS", env, f"set to {v!r}")
+            self.assertEqual(env["MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS"]["value"], v)
+
+    def test_unset_renders_nothing(self):
+        env = server_env(render(self))
+        self.assertNotIn("MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS", env)
+        self.assertIn("MUSTER_BROWSER_PORT", env, "instrument check: the server's env was read")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
