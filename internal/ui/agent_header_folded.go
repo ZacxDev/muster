@@ -65,7 +65,7 @@ func headerFolded(v AgentDetailView) bool {
 // foldedHeader is a claude-code agent's page header: one row (see above).
 //
 // ⚠ IT KEEPS THE PAGE HEADER'S FRAME — sticky, the sidebar offset, the column's
-// width ladder (contentMaxW) — so from `sm` up its left edge is the chat
+// width ladder (chatColumnMaxW) — so from `sm` up its left edge is the chat
 // column's, as agentDetailHeader's is.
 //
 // 🔴 BELOW `sm` ITS GUTTER IS px-2 AND ITS GAPS gap-1, AND THAT IS MEASURED
@@ -83,7 +83,7 @@ func foldedHeader(v AgentDetailView) g.Node {
 			// py-1.5: a mirrored session's header's (MirrorViewPage) — the row is
 			// its 44px controls, so the two headers are one height.
 			// gap-1 below `sm` (headerPhoneTools: the row's room at 390px).
-			Class(contentMaxW()+" flex items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-4"),
+			Class(chatColumnMaxW()+" flex items-center gap-1 px-2 py-1.5 sm:gap-2 sm:px-4"),
 			sidebarOpenButton(),
 			// The status dot (and any badge the strip carries), live: the same
 			// strip the second row drew, refreshing itself (agentStrip).
@@ -106,7 +106,7 @@ func foldedHeader(v AgentDetailView) g.Node {
 		),
 		// The search bar the ⋯'s Search opens (chat_search.go), closed: under
 		// the row, in the header, so it stays in view over the transcript.
-		Div(Class(contentMaxW()+" px-2 sm:px-4"), chatSearchBar("chat-log")),
+		Div(Class(chatColumnMaxW()+" px-2 sm:px-4"), chatSearchBar("chat-log")),
 		// The Terminal item is a view-swap link (viewToggle's): the script that
 		// opens it in the kept frame travels with whatever draws such a link.
 		viewFrameScript(),

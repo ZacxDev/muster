@@ -777,6 +777,9 @@ export const previewChatOpenRouterPort = port + 856;
 // (+861), clear of the blocks above.
 export const sessionAsksInlinePort = port + 860;
 export const sessionAsksInlineMirrorMCPPort = port + 861;
+// tests/chief-chat-width.spec.ts: the chief's chat beside a dispatched agent's,
+// its own password-mode server (+870), clear of the blocks above.
+export const chiefChatWidthPort = port + 870;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
