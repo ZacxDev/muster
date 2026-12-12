@@ -135,5 +135,7 @@ func (s *Server) handleOfficerRaiseCap(w http.ResponseWriter, r *http.Request) {
 	if s.officerRT != nil && s.officerRT.rec != nil {
 		s.officerRT.rec.Due(o.Key())
 	}
+	// Raised on its page: the phone's "+50% today" goes (phone_decisions.go).
+	s.settlePhoneDecisions(ctx, sc.Owner, id, phoneDecideBudget)
 	s.officerActionDone(w, r, sc, id, "cap-raised", nil)
 }

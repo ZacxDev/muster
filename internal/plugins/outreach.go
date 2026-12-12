@@ -315,7 +315,7 @@ func (s *PGStore) DecideOutreachBatch(ctx context.Context, id string, dec BatchD
 		return BatchDecided{}, invalid("batch_sha256 is the batch's, 64 lower-case hex digits, as the card or plugin_outbound_batch_get showed it")
 	}
 	switch dec.Via.Via {
-	case "", DraftViaBrowser:
+	case "", DraftViaBrowser, DraftViaPhone:
 		if dec.Via.Host != "" || dec.Via.Session != "" {
 			return BatchDecided{}, invalid("only an MCP decision names a host and session")
 		}

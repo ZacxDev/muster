@@ -54,6 +54,10 @@ func (s *Server) officerBudgetNotice(o officers.Officer, a officers.BudgetAlert)
 	if !s.officerPushSends(kind, o.Owner, tag) {
 		return
 	}
+	// Reached: its buttons on the phone (phone_decisions.go).
+	if kind == officerPushBudget && s.fileBudgetCard(o, title, budgetBody(a), a.ResetAt) {
+		return
+	}
 	s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
 		Title: title, Body: budgetBody(a),
 		Data: map[string]string{"url": officerDecisionCard(kind, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)

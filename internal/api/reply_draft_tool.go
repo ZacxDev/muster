@@ -133,6 +133,10 @@ func (s *Server) notifyDraftAwaitingNoting(ctx context.Context, owner int64, d p
 		if !s.officerPushSends(officerPushDraft, owner, draftTag(d.ID)) {
 			return
 		}
+		// Its buttons on the phone: a phone decision card (phone_decisions.go).
+		if s.fileDraftCard(owner, d, note) {
+			return
+		}
 		title, body = OfficerDraftPushTitle, officerDraftPushBody(*d.Officer)+note
 		url = officerDecisionCard(officerPushDraft, officerCardRef{ID: id})
 	}

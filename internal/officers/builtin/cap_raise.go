@@ -58,6 +58,18 @@ type CapRaise struct {
 // row naming them (via) in the same transaction. A raise past
 // MaxCapRaisesPerDay is ErrInvalid; an officer with no budget ErrNoBudget.
 func (s *Store) RaiseCapToday(ctx context.Context, o officers.Officer, via string, now time.Time) (CapRaise, error) {
+	return s.RaiseCapTodayBy(ctx, o, via, now, 1)
+}
+
+// RaiseCapTodayBy is RaiseCapToday by share of one day's worth: 1 is the
+// page's raise, 0.5 the phone's "+50% today" (internal/api
+// phone_decisions.go). The bound is the same (MaxCapRaisesPerDay days'
+// worth on top of the limit), whatever the share; a share outside (0, 1] is
+// ErrInvalid.
+func (s *Store) RaiseCapTodayBy(ctx context.Context, o officers.Officer, via string, now time.Time, share float64) (CapRaise, error) {
+	if !(share > 0 && share <= 1) {
+		return CapRaise{}, fmt.Errorf("%w: a raise is a share of one day's budget, above 0 and at most 1", ErrInvalid)
+	}
 	until := officers.CapResetAt(now)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -73,16 +85,17 @@ func (s *Store) RaiseCapToday(ctx context.Context, o officers.Officer, via strin
 		return CapRaise{}, ErrNoBudget
 	}
 	// Atomic under concurrent raises: the upsert adds to whatever is there.
+	add := step * share
 	var raised float64
-	if err := tx.QueryRow(ctx, `INSERT INTO officer_cap_raises (owner_id, officer, day, daily_usd, raised_at) VALUES ($1, $2, $3::date, $4::float8 * 2, $5)
-		ON CONFLICT (owner_id, officer, day) DO UPDATE SET daily_usd = greatest(officer_cap_raises.daily_usd, $4::float8) + $4::float8, raised_at = EXCLUDED.raised_at
-		RETURNING daily_usd`, o.Owner, o.ID, spendDay(now), step, now).Scan(&raised); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO officer_cap_raises (owner_id, officer, day, daily_usd, raised_at) VALUES ($1, $2, $3::date, $4::float8 + $6::float8, $5)
+		ON CONFLICT (owner_id, officer, day) DO UPDATE SET daily_usd = greatest(officer_cap_raises.daily_usd, $4::float8) + $6::float8, raised_at = EXCLUDED.raised_at
+		RETURNING daily_usd`, o.Owner, o.ID, spendDay(now), step, now, add).Scan(&raised); err != nil {
 		return CapRaise{}, classify(err)
 	}
 	if raised > step*float64(1+MaxCapRaisesPerDay)+1e-9 {
 		return CapRaise{}, fmt.Errorf("%w: today's budget was already raised %d times; it resets at %s", ErrInvalid, MaxCapRaisesPerDay, until.Format("15:04 UTC"))
 	}
-	r := CapRaise{Old: raised - step, New: raised, Until: until}
+	r := CapRaise{Old: raised - add, New: raised, Until: until}
 	detail, _ := json.Marshal(map[string]any{"officer": o.ID, "officer_owner": o.Owner, "old_daily_usd": r.Old, "new_daily_usd": r.New,
 		"declared_daily_usd": step, "day": spendDay(now), "until": until.UTC().Format(time.RFC3339)})
 	if _, err := tx.Exec(ctx, `INSERT INTO audit_log (user_id, via, action, object, detail) VALUES ($1, $2, $3, $4, $5::jsonb)`,

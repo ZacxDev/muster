@@ -65,9 +65,16 @@ func (s *Server) draftRetryScheduled(p plugins.Plugin, d plugins.Draft) {
 	if !s.officerPushSends(officerPushDraftRetrying, messagesOwner(p), draftTag(next.ChainRoot())) {
 		return
 	}
+	body := draftRetryPushBody(p.Label, "could not send it "+timesText(d.Attempt)+"; it keeps trying on its own, up to "+strconv.Itoa(plugins.MaxAutoAttempts)+" times.", d.Detail)
+	// Its button on the phone (phone_decisions.go): the chain's live attempt.
+	live := d
+	live.ID, live.Status, live.ExpiresAt = next.ID, plugins.DraftApproved, d.ExpiresAt
+	if s.fileRetryingCard(messagesOwner(p), DraftRetryingPushTitle, body, live) {
+		return
+	}
 	s.goNotify(messagesOwner(p), push.EventPlugin, RouterNotification{
 		Type: "plugin", ID: strconv.FormatInt(next.ID, 10), Title: DraftRetryingPushTitle,
-		Body: draftRetryPushBody(p.Label, "could not send it "+timesText(d.Attempt)+"; it keeps trying on its own, up to "+strconv.Itoa(plugins.MaxAutoAttempts)+" times.", d.Detail),
+		Body: body,
 		Tag:  draftTag(next.ChainRoot()), Data: map[string]string{"url": draftLink(next.ID)},
 	}, nil)
 }
@@ -89,9 +96,14 @@ func (s *Server) notifyRetryChainEnded(owner int64, label string, d plugins.Draf
 	if last == "" {
 		last = d.RetryLastDetail
 	}
+	body := draftRetryPushBody(label, "tried it "+timesText(d.Attempt)+" "+why, last)
+	// Its button on the phone (phone_decisions.go), while it can be retried.
+	if s.fileRetryEndedCard(owner, DraftRetryEndedPushTitle, body, d) {
+		return
+	}
 	s.goNotify(owner, push.EventPlugin, RouterNotification{
 		Type: "plugin", ID: strconv.FormatInt(d.ID, 10), Title: DraftRetryEndedPushTitle,
-		Body: draftRetryPushBody(label, "tried it "+timesText(d.Attempt)+" "+why, last),
+		Body: body,
 		Tag:  draftTag(d.ChainRoot()), Data: map[string]string{"url": draftLink(d.ID)},
 	}, nil)
 }
@@ -170,6 +182,8 @@ func (s *Server) retryAs(ctx context.Context, id int64, via plugins.DraftDecisio
 		owner = requestOwner(ctx)
 	}
 	s.draftStatusMoved(owner, d.ID)
+	// Retried on any door: the phone's "Retry now" on the ended attempt goes.
+	s.settlePhoneDecisions(ctx, owner, strconv.FormatInt(id, 10), phoneDecideRetryEnded)
 	return d, nil
 }
 
