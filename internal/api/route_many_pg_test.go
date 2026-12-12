@@ -108,7 +108,15 @@ func TestRouteManyWhenEveryoneAnswersTheChiefGetsOneDigest(t *testing.T) {
 	if !f.sweepUntil(t, func() bool { return len(pod.taken()) > 0 }) {
 		t.Fatal("the digest never reached the chief's runtime")
 	}
+	// The runtime holding the digest is not the digest delivered: the turn's
+	// goroutine (startRouteTurn) stores the reply and only then clears the
+	// members' hand-backs (FinishBatchDigest), after the runtime has
+	// returned. Wait for that goroutine, not for a clock, before reading
+	// what it settles; and again after the sweeps, so a second turn one of
+	// them started has reached the runtime before the turns are counted.
+	f.srv.WaitForAttentionDeliveries()
 	f.sweeps(t, 4)
+	f.srv.WaitForAttentionDeliveries()
 	turns := pod.taken()
 	if len(turns) != 1 {
 		t.Fatalf("%d chief turns, want exactly the one digest: %q", len(turns), turns)
@@ -152,7 +160,11 @@ func TestRouteManyAtTheDeadlineTheDigestMarksTheRestNoReply(t *testing.T) {
 	if !f.sweepUntil(t, func() bool { return len(pod.taken()) > 0 }) {
 		t.Fatal("the digest never reached the chief at the deadline")
 	}
+	// As above: wait for the digest's turn to settle, and for any turn the
+	// sweeps started to reach the runtime, before the turns are counted.
+	f.srv.WaitForAttentionDeliveries()
 	f.sweeps(t, 4)
+	f.srv.WaitForAttentionDeliveries()
 	turns := pod.taken()
 	if len(turns) != 1 {
 		t.Fatalf("%d chief turns at the deadline, want one digest: %q", len(turns), turns)
