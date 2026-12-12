@@ -20,7 +20,8 @@ import (
 // transaction, once nothing of it is still in flight.
 //
 // 🔴 WHAT IT REMOVES AND WHAT IT KEEPS, TABLE BY TABLE (the rule lives in
-// officerOwnRows; DeleteDeclared deletes the same rows):
+// officerOwnRows; DeleteDeclared takes only its items, schedules, contacts
+// and def):
 //
 //   removed — the officer's own state and history inside muster:
 //     officer_items              its queue and every past item (the history)
@@ -81,25 +82,43 @@ const HistoryDeleteAuditAction = "officer.delete.history"
 
 // officerOwnRows is every statement that removes the rows that are only
 // owner's officer's ($1, $2), children before the def. ONE LIST, read by
-// DeleteDeclared and DeleteDefWithHistory, so the two deletes cannot drift
-// apart on what an officer leaves behind.
-var officerOwnRows = []struct{ table, sql string }{
-	{"officer_schedules", `DELETE FROM officer_schedules WHERE owner_id = $1 AND officer = $2`},
-	{"officer_items", `DELETE FROM officer_items WHERE owner_id = $1 AND officer = $2`},
-	{"officer_contacts", `DELETE FROM officer_contacts WHERE owner_id = $1 AND officer = $2`},
-	{"officer_judgement_sessions", `DELETE FROM officer_judgement_sessions WHERE owner_id = $1 AND officer = $2`},
-	{"officer_cap_raises", `DELETE FROM officer_cap_raises WHERE owner_id = $1 AND officer = $2`},
-	{"officer_auto_restarts", `DELETE FROM officer_auto_restarts WHERE owner_id = $1 AND officer = $2`},
-	{"officer_connector_blocks", `DELETE FROM officer_connector_blocks WHERE owner_id = $1 AND officer = $2`},
-	{"officer_task_handoffs", `DELETE FROM officer_task_handoffs WHERE owner_id = $1 AND officer = $2`},
-	{"officer_defs", `DELETE FROM officer_defs WHERE owner_id = $1 AND officer = $2`},
+// DeleteDefWithHistory (every row) and DeleteDeclared (only the rows marked
+// declared), so which delete takes what is decided here, per table.
+//
+// 🔴 THE DECLARED DELETE KEEPS THE PER-DAY BOOKKEEPING (declared false): it
+// sits behind the hook token with no step-up, and a delete then a re-create
+// of the same id must not reset today's judgement-session cap (0082, 0127:
+// "a restart resets nothing"), a cap raise, the auto-restart hold or a
+// hand-off not yet put. Only the owner's delete WITH HISTORY — a fresh
+// sign-in, an officer already retired — clears them.
+var officerOwnRows = []struct {
+	table, sql string
+	declared   bool
+}{
+	{"officer_schedules", `DELETE FROM officer_schedules WHERE owner_id = $1 AND officer = $2`, true},
+	{"officer_items", `DELETE FROM officer_items WHERE owner_id = $1 AND officer = $2`, true},
+	{"officer_contacts", `DELETE FROM officer_contacts WHERE owner_id = $1 AND officer = $2`, true},
+	{"officer_judgement_sessions", `DELETE FROM officer_judgement_sessions WHERE owner_id = $1 AND officer = $2`, false},
+	{"officer_cap_raises", `DELETE FROM officer_cap_raises WHERE owner_id = $1 AND officer = $2`, false},
+	{"officer_auto_restarts", `DELETE FROM officer_auto_restarts WHERE owner_id = $1 AND officer = $2`, false},
+	{"officer_connector_blocks", `DELETE FROM officer_connector_blocks WHERE owner_id = $1 AND officer = $2`, false},
+	{"officer_task_handoffs", `DELETE FROM officer_task_handoffs WHERE owner_id = $1 AND officer = $2`, false},
+	{"officer_defs", `DELETE FROM officer_defs WHERE owner_id = $1 AND officer = $2`, true},
 }
 
-// deleteOfficerOwnRows runs officerOwnRows in tx, answering how many rows each
-// table lost.
-func deleteOfficerOwnRows(ctx context.Context, tx pgx.Tx, owner int64, officer string) (map[string]int64, error) {
+// deleteOfficerOwnRows runs officerOwnRows in tx — only the rows marked
+// declared when declaredOnly — answering how many rows each table lost.
+//
+// 🔴 ctx MUST ACT AS THE OFFICER'S OWNER (its own user, or a team's acting
+// principal): several of these tables admit a write only by the owner itself
+// (owner_isolation; 0127 gives officer_judgement_sessions no team write), so
+// a team MANAGER's principal would silently delete 0 rows of them.
+func deleteOfficerOwnRows(ctx context.Context, tx pgx.Tx, owner int64, officer string, declaredOnly bool) (map[string]int64, error) {
 	out := make(map[string]int64, len(officerOwnRows))
 	for _, q := range officerOwnRows {
+		if declaredOnly && !q.declared {
+			continue
+		}
 		tag, err := tx.Exec(ctx, q.sql, owner, officer)
 		if err != nil {
 			return nil, classify(err)
@@ -171,7 +190,7 @@ func (s *Store) DeleteDefWithHistory(ctx context.Context, owner int64, officer s
 	if live > 0 {
 		return HistoryDeleted{}, fmt.Errorf("%w: %d", ErrLiveItems, live)
 	}
-	removed, err := deleteOfficerOwnRows(ctx, tx, owner, officer)
+	removed, err := deleteOfficerOwnRows(ctx, tx, owner, officer, false)
 	if err != nil {
 		return HistoryDeleted{}, err
 	}

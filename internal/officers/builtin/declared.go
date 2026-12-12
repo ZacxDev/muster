@@ -394,9 +394,9 @@ func (s *Store) SetDeclaredMode(ctx context.Context, owner int64, officer, mode 
 }
 
 // DeleteDeclared removes owner's DB-declared officer and everything that is
-// only its (officerOwnRows: its schedules, items, contacts — their events
-// cascade — its per-day bookkeeping, and the def) and its type when no other
-// officer of owner's names it, in one transaction. It answers the row as it
+// only its — its schedules, items, contacts (their events cascade) and the
+// def: officerOwnRows' declared rows; its per-day bookkeeping stays — and its
+// type when no other officer of owner's names it, in one transaction. It answers the row as it
 // was (its slug, for the caller's instance teardown).
 func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string) (DeclaredRow, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -408,7 +408,7 @@ func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string)
 	if err != nil {
 		return DeclaredRow{}, err
 	}
-	if _, err := deleteOfficerOwnRows(ctx, tx, owner, officer); err != nil {
+	if _, err := deleteOfficerOwnRows(ctx, tx, owner, officer, true); err != nil {
 		return DeclaredRow{}, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM officer_types t WHERE t.owner_id = $1 AND t.key = $2

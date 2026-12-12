@@ -196,7 +196,17 @@ func (s *Server) handleOfficerDeleteWithHistory(w http.ResponseWriter, r *http.R
 		return
 	}
 	p := authz.MustFrom(ctx)
-	res, err := s.officerStore.DeleteDefWithHistory(ctx, sc.Owner, id, r.FormValue(officerDeleteTypeField) == "1", string(p.Via), !sc.Team)
+	// 🔴 A TEAM'S OFFICER IS DELETED AS THE TEAM (officerPrincipal: the team
+	// acting principal, never scope all), once its manager is admitted above:
+	// its cap raises, restart counts and hand-offs admit a write only by
+	// their owner, and its session counts no team write at all (0127), so the
+	// manager's own principal would leave them, silently. A person's officer
+	// is deleted as the person, whose door (session) its audit row names.
+	dctx := ctx
+	if sc.Team {
+		dctx = s.officerPrincipal(ctx, sc.Owner)
+	}
+	res, err := s.officerStore.DeleteDefWithHistory(dctx, sc.Owner, id, r.FormValue(officerDeleteTypeField) == "1", string(p.Via), !sc.Team)
 	if err != nil {
 		code, msg := http.StatusInternalServerError, "It could not be deleted. Try again in a moment."
 		switch {
