@@ -1493,39 +1493,93 @@ test.describe("the chief's question card answered elsewhere", () => {
     await expect(pageLog(page), 'the note landed in A').toContainText(`DELIVERED-${id}`, { timeout: 20_000 });
   });
 
-  // A STALE CARD SENDS NOTHING: the card on screen is open, but the ask was
-  // answered meanwhile and the page heard no change. A tap then sends no
-  // message and starts no turn: the card is redrawn as it stands and says so.
-  // RED at f14e1d6: the tap sent its answer as a new turn.
-  test('a tap on a card whose ask is no longer open sends nothing', async ({ page }) => {
+  // answerOnRoute answers ask id as the ask page does, away from this chat.
+  async function answerOnRoute(page: Page, id: string, option: string) {
+    const r = await page.request.post(`${origin}/attention/asks/${id}/answer`, {
+      form: { option },
+      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    });
+    expect(r.status(), 'answered on its route').toBeLessThan(300);
+  }
+
+  // LIVE: answered elsewhere, the named card on screen flips to answered by
+  // itself (#1343's live card: the queue's change re-reads it) — no reload, no
+  // tap, the page never leaves the chat. The control the stale test below
+  // blocks on purpose.
+  test('a card answered elsewhere flips to answered live', async ({ page }) => {
     test.setTimeout(120_000);
-    const tag = `stale-${stamp}`;
-    // The page hears no change of the card: its live reads answer nothing
-    // until the tap (the live read the tap itself makes is let through).
-    let quiet = true;
-    await page.route('**/ui/ask-cards?**', (route) => (quiet ? route.fulfill({ status: 200, contentType: 'text/html', body: '' }) : route.continue()));
+    const tag = `live-${stamp}`;
     await openChiefPage(page);
     const id = await askAndName(page, tag);
     await nameIt(page, id);
     await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'open');
-    // Answered elsewhere (the ask page's route).
-    const r = await page.request.post(`${origin}/attention/asks/${id}/answer`, {
-      form: { option: 'Stable' },
-      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    const url = page.url();
+    await answerOnRoute(page, id, 'Stable');
+    await expect(namedCard(page, id), 'the card flips live').toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+    await expect(namedCard(page, id).locator('[data-ask-card-answer-text]')).toHaveText('Stable');
+    await expect(namedCard(page, id).locator('[data-ask-card-option]'), 'nothing more to press').toHaveCount(0);
+    expect(page.url(), 'no reload, no navigation').toBe(url);
+  });
+
+  // A STALE CARD SENDS NOTHING: the card on screen is open, but the ask was
+  // answered meanwhile and the page heard no change. A tap then sends no
+  // message and starts no turn: the card is redrawn as it stands and says so.
+  // RED at f14e1d6: the tap sent its answer as a new turn.
+  //
+  // 🔴 DETERMINISTIC, NO SLEEPS. The page's two live paths that would flip the
+  // card before the tap are blocked from just before the answer:
+  //   - the cards' live read (askCardJS, GET /ui/ask-cards): every read is
+  //     swallowed until the option is clicked — including one a change heard
+  //     BEFORE the block had already scheduled (its 300 ms debounce), the race
+  //     an earlier version of this test lost on CI. The swallowed reads are
+  //     fetched from the server first, so the test waits until one of them
+  //     WOULD have flipped the card (the page heard the answer, provably),
+  //     not for a time;
+  //   - the chat log's refetch (GET …/chat-log, which draws the card from the
+  //     server), answered 204 — htmx's "nothing new": no swap — to the end.
+  // The tap's own re-read is let through: a capturing click listener marks
+  // the tap before the chat's handler fetches.
+  test('a tap on a card whose ask is no longer open sends nothing', async ({ page }) => {
+    test.setTimeout(120_000);
+    const tag = `stale-${stamp}`;
+    let id = '';
+    let block = false;
+    let wouldFlip = 0; // swallowed live reads that would have drawn the card answered
+    await page.route(`**/ui/agents/${chiefName}/chat-log**`, (route) => (block ? route.fulfill({ status: 204 }) : route.continue()));
+    await page.route('**/ui/ask-cards?**', async (route) => {
+      if (!block || (await page.evaluate(() => !!(window as any).__staleTapped).catch(() => false))) return route.continue();
+      const real = await route.fetch();
+      if ((await real.text()).includes(`data-ask-card="answered" data-ask-card-id="${id}"`)) wouldFlip++;
+      return route.fulfill({ status: 200, contentType: 'text/html', body: '' });
     });
-    expect(r.status(), 'answered on its route').toBeLessThan(300);
-    await page.waitForTimeout(1_500);
+    // Every frame the chat's socket sends, to show the tap sent none.
+    const frames: string[] = [];
+    page.on('websocket', (ws) => ws.on('framesent', (f) => frames.push(String(f.payload))));
+    await openChiefPage(page);
+    id = await askAndName(page, tag);
+    await nameIt(page, id);
+    await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'open');
+    await page.evaluate(() => {
+      document.addEventListener('click', (e) => {
+        if ((e.target as Element | null)?.closest?.('[data-ask-card-option]')) (window as any).__staleTapped = true;
+      }, true);
+    });
+
+    block = true;
+    await answerOnRoute(page, id, 'Stable');
+    await expect.poll(() => wouldFlip, { timeout: 20_000, message: 'the page heard the answer: a live read would have flipped the card' }).toBeGreaterThan(0);
     await expect(namedCard(page, id), 'the card on screen is stale').toHaveAttribute('data-ask-card', 'open');
-    quiet = false;
+    expect(askState(id), 'answered elsewhere').toBe('answered|browser|Stable');
+
     const before = requests.length;
-    const betas = pageLog(page).locator('[data-bubble="user"]').filter({ hasText: /^\s*Beta\s*$/ });
-    const saidBefore = await betas.count(); // the thread is shared: earlier tests' answers
+    const sentBefore = frames.length;
     await namedCard(page, id).locator('[data-ask-card-option]', { hasText: 'Beta' }).click();
-    await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'answered', { timeout: 10_000 });
     await expect(namedCard(page, id).locator('[data-ask-card-error]')).toHaveText('This question is no longer open, so nothing was sent.');
-    await page.waitForTimeout(3_000);
+    await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'answered');
+    // The sentence is drawn on the branch that sends nothing: whatever the
+    // tap was going to send, it has been decided by now.
+    expect(frames.slice(sentBefore).filter((f) => f.includes('Beta')), 'no message went over the socket').toEqual([]);
     expect(requests.slice(before).some((q) => q.first === 'Beta'), 'no turn was started').toBe(false);
-    await expect(betas, 'no message was sent').toHaveCount(saidBefore);
     expect(askState(id), 'the answer stands').toBe('answered|browser|Stable');
   });
 });
