@@ -394,10 +394,10 @@ func (s *Store) SetDeclaredMode(ctx context.Context, owner int64, officer, mode 
 }
 
 // DeleteDeclared removes owner's DB-declared officer and everything that is
-// only its — its schedules, items, contacts (their events cascade) and the
-// def — and its type when no other officer of owner's names it, in one
-// transaction. It answers the row as it was (its slug, for the caller's
-// instance teardown).
+// only its (officerOwnRows: its schedules, items, contacts — their events
+// cascade — its per-day bookkeeping, and the def) and its type when no other
+// officer of owner's names it, in one transaction. It answers the row as it
+// was (its slug, for the caller's instance teardown).
 func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string) (DeclaredRow, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -408,15 +408,8 @@ func (s *Store) DeleteDeclared(ctx context.Context, owner int64, officer string)
 	if err != nil {
 		return DeclaredRow{}, err
 	}
-	for _, q := range []string{
-		`DELETE FROM officer_schedules WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_items WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_contacts WHERE owner_id = $1 AND officer = $2`,
-		`DELETE FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
-	} {
-		if _, err := tx.Exec(ctx, q, owner, officer); err != nil {
-			return DeclaredRow{}, classify(err)
-		}
+	if _, err := deleteOfficerOwnRows(ctx, tx, owner, officer); err != nil {
+		return DeclaredRow{}, err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM officer_types t WHERE t.owner_id = $1 AND t.key = $2
 		AND NOT EXISTS (SELECT 1 FROM officer_defs d WHERE d.owner_id = t.owner_id AND d.type_key = t.key)`, owner, d.TypeKey); err != nil {
