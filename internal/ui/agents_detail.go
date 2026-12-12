@@ -415,10 +415,10 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				//
 				// The shell (components.go Page) already had the right shape and this
 				// page was the odd one out: the sidebar offset goes on an OUTER column,
-				// and the width ladder — contentWidth(), the app's ONE horizontal
-				// measure — goes on the element inside it. Using the helper rather than
-				// re-spelling a ladder here is what stops this page drifting away from
-				// the shell a second time.
+				// and the width ladder — chatColumnWidth(), contentWidth()'s ladder
+				// without its 576px base step (components.go) — goes on the element
+				// inside it. Using the helper rather than re-spelling a ladder here is
+				// what stops this page drifting away from the shell a second time.
 				//
 				// The flex chain is preserved through BOTH elements (flex-1 + min-h-0 on
 				// each): body is `h-dvh flex flex-col overflow-hidden`, and #chat-log is
@@ -434,7 +434,7 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 						// pb-3 (not pb-28): the input bar is an IN-FLOW flex child at the
 						// bottom of the chat pane, so #chat-log fills right down to it — no
 						// reserved-space gap between the transcript and the input.
-						Class(contentWidth()+" flex flex-1 flex-col gap-4 pb-3 pt-4 min-h-0"),
+						Class(chatColumnWidth()+" flex flex-1 flex-col gap-4 pb-3 pt-4 min-h-0"),
 						agentChatPane(v),
 					),
 				),
@@ -493,11 +493,11 @@ func agentDetailHeader(v AgentDetailView) g.Node {
 		// column); on mobile the sidebar is a slide-out overlay so no offset.
 		Class(StickyHeaderClass+" lg:pl-72"),
 		Div(
-			// contentWidth() — the SAME helper the <main> below it uses, so the
+			// chatColumnWidth() — the SAME helper the <main> below it uses, so the
 			// header's left edge and the chat column's left edge cannot drift apart.
 			// This used to be its own `max-w-xl` spelling, which is exactly how the
 			// two ended up disagreeing with the shell.
-			Class(contentWidth()+" flex flex-col gap-1.5 py-2"),
+			Class(chatColumnWidth()+" flex flex-col gap-1.5 py-2"),
 			Div(
 				// gap-2 below `sm` (headerPhoneTools: the row's room at 390px).
 				Class("flex items-center gap-2 sm:gap-3"),
@@ -1345,7 +1345,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 			// bottom-0 + a pb-28 spacer, which left a dead gap). Now #chat-log (flex-1)
 			// fills down to it with no gap; h-dvh + the dynamic viewport handle the
 			// mobile keyboard (the shell shrinks, keeping the input visible). It sits
-			// inside Main (already contentWidth() inside the lg:pl-72 column), so no
+			// inside Main (already chatColumnWidth() inside the lg:pl-72 column), so no
 			// width/offset classes here.
 			// No divider above it: the transcript is not a card (see #chat-log),
 			// so there is no box for a rule to close.

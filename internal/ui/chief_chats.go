@@ -1284,7 +1284,7 @@ func chiefPageStrip(v AgentDetailView) g.Node {
 	return Div(
 		g.Attr("data-chief-strip-row", ""),
 		Class("flex-none border-b border-line bg-bg lg:pl-72"),
-		Div(Class(contentMaxW()), chiefCurrentChat(v)),
+		Div(Class(chatColumnMaxW()), chiefCurrentChat(v)),
 	)
 }
 

@@ -166,7 +166,8 @@
     "tests/terminal-back.spec.ts": 30.0,
     "tests/chief-chat-attach.spec.ts": 30.0,
     "tests/sidebar-tabs.spec.ts": 95.0,
-    "tests/chief-failed-notice.spec.ts": 25.0
+    "tests/chief-failed-notice.spec.ts": 25.0,
+    "tests/chief-chat-width.spec.ts": 20.0
   },
   "legs": {
     "1": [
@@ -276,6 +277,7 @@
       "tests/branding.spec.ts",
       "tests/chat-queued-preview.spec.ts",
       "tests/chat-search.spec.ts",
+      "tests/chief-chat-width.spec.ts",
       "tests/chief-in-view.spec.ts",
       "tests/chief-reply-push.spec.ts",
       "tests/chief-sessions-tab.spec.ts",

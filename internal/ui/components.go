@@ -675,10 +675,36 @@ func contentWidth() string {
 }
 
 // contentMaxW is contentWidth's ladder without its gutter: the column's box,
-// for a box that pads itself (the retired Agents list's switcher dock was one;
-// contentWidth is its only caller now).
+// for a box that pads itself (the nav document column is one). It is
+// chatColumnMaxW's ladder plus the base step, max-w-xl, below lg.
 func contentMaxW() string {
-	return "mx-auto w-full max-w-xl lg:max-w-5xl xl:max-w-6xl 2xl:max-w-[110rem] min-[2560px]:max-w-[150rem]"
+	return chatColumnMaxW() + " max-w-xl"
+}
+
+// chatColumnWidth is the agent page's measure (a dispatched agent's and the
+// chief's: AgentDetailPage): its header row and its chat column, with the
+// shell's px-4 gutter. chatColumnMaxW is the same box for a row that pads
+// itself (the folded header, its search bar, the chief's strip).
+//
+// 🔴 IT IS contentWidth WITHOUT THE BASE STEP, max-w-xl, AND ONLY THAT. Below
+// lg there is no persistent sidebar, and a mirrored session's Rendered view
+// (MirrorViewPage) fills the window there; a chat capped at 576px did not.
+// Measured in a 749px window: the chief's chat log was 544px wide, a mirrored
+// session's about 725. From lg up the two ladders are the same steps, so the
+// sidebar and the wide-screen caps are unchanged.
+//
+// It is not contentWidth itself because that is shared beyond the chat: the
+// shell's tab column (Page), the task page (task_detail.go), the task-not-found
+// page and the nav documents (NavDocumentColumnClass) keep max-w-xl below lg.
+// e2e/tests/chief-chat-width.spec.ts measures the chat against a mirrored view.
+func chatColumnWidth() string {
+	return chatColumnMaxW() + " px-4"
+}
+
+// chatColumnMaxW is the width ladder from lg up, shared by contentMaxW (which
+// adds its base step) and the agent page's chat column (chatColumnWidth).
+func chatColumnMaxW() string {
+	return "mx-auto w-full lg:max-w-5xl xl:max-w-6xl 2xl:max-w-[110rem] min-[2560px]:max-w-[150rem]"
 }
 
 // proseWidth caps a block of SENTENCES at a readable measure, independently of
