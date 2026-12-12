@@ -12,19 +12,28 @@
 // after any character that is not a letter or a number. An empty query (after
 // Fold) matches everything at tier 0.
 //
+// A LIST IS SORTED BY Key, not by Tier alone: within a tier, a label in which
+// every word of the query is a WHOLE word comes first — "gpt 6 luna" lists
+// openai/gpt-6-luna before openai/gpt-5.6-luna, whose "6" is part of the
+// number 5.6 (see Key). Past that the caller keeps its own order.
+//
 // 🔴 TIER 3 IS KEPT ON PURPOSE. The pickers matched letters-in-order before
 // they were ranked, and an operator who types "g4o" or "mstr" expects the entry
 // they always found that way. Dropped, those entries would simply vanish; kept
 // LAST, they cannot push a better match down.
 //
-// 🔴 THE BROWSER HAS THE SAME RULE (appScript's window.musterRank), and
-// testdata/cases.json is the ONE table both are held to: this package's test
-// reads it, and e2e/tests/pickers.spec.ts runs the browser's copy over the same
-// file. WHICH SURFACES ARE HELD TO IT:
+// 🔴 THE BROWSER HAS THE SAME RULE (appScript's window.musterRank for Tier,
+// window.musterKey for Key), and testdata/cases.json is the ONE table both are
+// held to: this package's tests read its tier rows ("cases") and its order rows
+// ("orders"), and e2e/tests/pickers.spec.ts runs the browser's copy over the
+// same file. WHICH SURFACES ARE HELD TO IT:
 //
-//   - the dispatch dialog's task, repo and model pickers and the directory
-//     picker (window.musterRank), and the model search's server-side cut
-//     (this package) — all of them, through the table;
+//   - the new-task sheet's repo, model and directory pickers (they sort by
+//     window.musterKey: cbArrange), the model search's server-side cut
+//     (handleOpenRouterModels) and the chief model picker (rankCatalog), both
+//     sorting by Key — all of them, through the table;
+//   - the composer's / and : menu, by window.musterRank (tier, then the
+//     command's name length) — through the tier rows only;
 //   - NOT the chief thread search, which ranks in SQL (agents.PGStore
 //     .SearchSessions: ILIKE and a regexp, case-insensitive by Postgres's own
 //     rules, with no Fold). It agrees with the table on ASCII; outside it the
@@ -71,6 +80,83 @@ func Fold(s string) string {
 
 func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsNumber(r) }
 
+// Key is the order a list of labels matching query is sorted in, ascending:
+// 2×Tier, plus 1 when some word of the query (split on white space; the whole
+// query when it is one word, or past MaxQueryWords or MaxQueryBytes) is a whole
+// word of the label NOWHERE; -1 for no match. So within a tier the labels that
+// hold each typed word whole come first, and ties keep the caller's order (the
+// model search's: alphabetical).
+//
+// A WHOLE word is an occurrence with no letter or number on either side, and
+// that does not continue a number after its dot: the "6" in "gpt-6-luna" is
+// whole, the "6" in "gpt-5.6-luna" is not, and "ai" in "x.ai" is. A number's
+// LEADING part is whole: "sonnet 5" finds claude-sonnet-5.5 as it finds
+// claude-sonnet-5 (the 5.x line), not claude-sonnet-4.5. Each side is folded ONCE, here; the browser's copy is
+// window.musterKey, held to the order rows of testdata/cases.json.
+func Key(label, query string) int {
+	q := []rune(Fold(query))
+	if len(q) == 0 {
+		return 0
+	}
+	l := []rune(Fold(label))
+	t := tierOf(l, q)
+	if t < 0 {
+		return -1
+	}
+	if allWhole(l, q) {
+		return 2 * t
+	}
+	return 2*t + 1
+}
+
+// allWhole is whether each word of folded query q is a whole word of folded
+// label l (Key's rule), the words split as wordsTier splits them — or q whole,
+// as one word, when wordsTier would take no words from it.
+func allWhole(l, q []rune) bool {
+	qs := string(q)
+	words := []string{qs}
+	if len(qs) <= MaxQueryBytes {
+		if ws := strings.Fields(qs); len(ws) <= MaxQueryWords {
+			words = ws
+		}
+	}
+	for _, w := range words {
+		if !wholeIn(l, []rune(w)) {
+			return false
+		}
+	}
+	return true
+}
+
+// wholeIn is whether w (non-empty) occurs in l as a whole word: no letter or
+// number just before or after it, and not after a number's dot — a digit, then
+// the dot, then w starting with a digit. A dot AFTER w is a boundary like any
+// other: the 5 of "5.5" leads its number.
+func wholeIn(l, w []rune) bool {
+	num := unicode.IsNumber
+	for i := 0; i+len(w) <= len(l); i++ {
+		match := true
+		for j, r := range w {
+			if l[i+j] != r {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		e := i + len(w)
+		if i > 0 && (isWord(l[i-1]) || l[i-1] == '.' && i > 1 && num(l[i-2]) && num(w[0])) {
+			continue
+		}
+		if e < len(l) && isWord(l[e]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 // The several-words rule's bounds (wordsTier): a query longer than
 // MaxQueryBytes (folded, in UTF-8 bytes) or of more than MaxQueryWords words is
 // no model or picker search anyone types, and gets no words match — only the
@@ -90,7 +176,11 @@ func Tier(label, query string) int {
 	if len(q) == 0 {
 		return 0
 	}
-	l := []rune(Fold(label))
+	return tierOf([]rune(Fold(label)), q)
+}
+
+// tierOf is Tier of folded label l and folded query q (non-empty).
+func tierOf(l, q []rune) int {
 	if t := tierFolded(l, q); t >= 0 {
 		return t
 	}

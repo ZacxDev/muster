@@ -157,21 +157,23 @@ func fetchOpenRouterCatalog(ctx context.Context) ([]CatalogModel, error) {
 // the name the picker shows (the slug without "openrouter/"). Capping first, in
 // alphabetical order, answered a common query with a page of substrings and cut
 // the model whose name STARTS with it — and the picker can only rank what it was
-// sent. Ties keep the alphabetical order.
+// sent. Sorted by searchrank.Key — within a tier, the ids that hold each typed
+// word whole first ("gpt 6 luna": openai/gpt-6-luna before openai/gpt-5.6-luna)
+// — and ties keep the alphabetical order.
 func (s *Server) handleOpenRouterModels(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	all := orCache.models(r.Context())
 	type hit struct {
-		id   string
-		tier int
+		id  string
+		key int
 	}
 	hits := make([]hit, 0, len(all))
 	for _, id := range all {
-		if t := searchrank.Tier(strings.TrimPrefix(id, "openrouter/"), q); t >= 0 {
-			hits = append(hits, hit{id, t})
+		if k := searchrank.Key(strings.TrimPrefix(id, "openrouter/"), q); k >= 0 {
+			hits = append(hits, hit{id, k})
 		}
 	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].tier < hits[j].tier })
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].key < hits[j].key })
 	out := make([]string, 0, openRouterMaxResult)
 	for _, h := range hits {
 		if len(out) >= openRouterMaxResult {

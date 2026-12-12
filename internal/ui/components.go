@@ -2217,8 +2217,9 @@ var appScriptSrc = staticJS("app", `
     arr.unshift(val); arr = arr.slice(0, 8);
     try { localStorage.setItem(k, JSON.stringify(arr)); } catch (e) {}
   }
-  // cbArrange puts the list in order. With a query: by rank (musterRank), and
-  // within a rank recently-picked first, then the order the options arrived in
+  // cbArrange puts the list in order. With a query: by musterKey (the rank,
+  // then each typed word whole before not: "gpt 6 luna" puts gpt-6-luna before
+  // gpt-5.6-luna), and within one key recently-picked first, then the order the options arrived in
   // (seeds before a search's results). Without one: recently-picked first, then
   // arrival order — what the list showed before it was ranked. A remote
   // result the rule does not match at all (the other side matched it by its own
@@ -2234,8 +2235,8 @@ var appScriptSrc = staticJS("app", `
       if (!o.hasAttribute('data-cb-seq')) { box.__cbSeq = (box.__cbSeq || 0) + 1; o.setAttribute('data-cb-seq', String(box.__cbSeq)); }
     });
     function key(o) {
-      var t = q ? window.musterRank(o.getAttribute('data-label') || '', q) : 0;
-      if (t < 0) t = remote && !o.hasAttribute('data-combobox-seed') ? 4 : 5;
+      var t = q ? window.musterKey(o.getAttribute('data-label') || '', q) : 0;
+      if (t < 0) t = remote && !o.hasAttribute('data-combobox-seed') ? 8 : 9;
       var r = recents.indexOf(o.getAttribute('data-value') || '');
       return [t, r < 0 ? 1e6 : r, +o.getAttribute('data-cb-seq')];
     }

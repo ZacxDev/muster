@@ -50,6 +50,21 @@ func TestTheWordsRuleIsBounded(t *testing.T) {
 		if n > bound {
 			t.Errorf("%s: %.0f allocations per Tier call, want at most %d", c.name, n, bound)
 		}
+		if got := Key(boundLabel, c.q); got != -1 {
+			t.Fatalf("%s: key %d, want -1", c.name, got)
+		}
+		n = testing.AllocsPerRun(20, func() { Key(boundLabel, c.q) })
+		if n > bound {
+			t.Errorf("%s: %.0f allocations per Key call, want at most %d", c.name, n, bound)
+		}
+	}
+	// A MATCH at the cap, so Key's whole-word check runs over every word.
+	hit := strings.TrimSuffix(manyWords(MaxQueryWords), " zzq")
+	if got := Key(boundLabel, hit); got != 6 {
+		t.Fatalf("Key of %d whole words = %d, want 6 (tier 3, each whole)", MaxQueryWords, got)
+	}
+	if n := testing.AllocsPerRun(20, func() { Key(boundLabel, hit) }); n > bound {
+		t.Errorf("a match at the cap: %.0f allocations per Key call, want at most %d", n, bound)
 	}
 }
 
