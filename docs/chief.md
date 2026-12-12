@@ -2438,7 +2438,12 @@ still the one live read. A host that pushes nothing (an older muster-mirror,
 or one without `-cairn`) gives its sessions no line.
 
 The lines are one fenced block in the answer's `arcs` field (`cairn-arc`), each
-line starting with the session's id:
+line starting with a **key**: the shortest start of the session's id (after
+`mirror:`) that no other session shown in that answer shares, at least 8
+characters, so a key names exactly one row. An id that is not a Claude Code
+session id, or one no prefix sets apart, is written in full. The block says
+so, and tells the chief to give a tool the row's full id, never the key (the
+tools take full ids only):
 
 | what the host read | full line (at most 200 bytes) | compact line (at most 48 bytes) |
 |---|---|---|
@@ -2461,8 +2466,8 @@ least recently active end and `arcs_omitted` counts them; the block may also
 use room under one row that no further row could take. Every line names a
 session whose row is shown, and the answer's "not shown" counts (`truncated`,
 the report's `omitted`) are as before. Each view keeps its own form: compact
-lines in a compact page, full lines in a full page and the report, so about
-twice as many compact lines fit the slice.
+lines in a compact page, full lines in a full page and the report. With
+8-character keys the slice holds about 88 compact or 30 full lines.
 
 The mailed fleet report screens each line like every other free-text field
 (credential-shaped runs are cut out and counted) and carries lines only for

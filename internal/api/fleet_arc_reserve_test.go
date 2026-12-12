@@ -23,8 +23,26 @@ import (
 // within the slice, and any of the slice the lines do not use given back to
 // rows. Off, the rows fill the plain cap exactly as before.
 
-// arcFleetSID is the i-th big-fleet session id: every id the same length.
-func arcFleetSID(i int) string { return fmt.Sprintf("5a1b2c3d-%04d-4000-8000-000000000000", i) }
+// arcFleetSID is the i-th big-fleet session id: every id the same length,
+// their first groups spread as real session ids' are (an odd multiplier is a
+// bijection mod 2^32, so no two share their first eight characters).
+func arcFleetSID(i int) string {
+	return fmt.Sprintf("%08x-%04d-4000-8000-000000000000", uint32(i+1)*0x9e3779b1, i)
+}
+
+// arcKeyRows is how many of ids (an answer's shown row ids) the arc-line key
+// names, by the rule the block's preface states: a row whose id, after
+// "mirror:", starts with it — or whose id is the key itself (a full-id key).
+func arcKeyRows(key string, ids map[string]bool) int {
+	n := 0
+	for id := range ids {
+		u, ok := strings.CutPrefix(id, "mirror:")
+		if id == key || (ok && strings.HasPrefix(u, key)) {
+			n++
+		}
+	}
+	return n
+}
 
 // bigFleetServer is one host with n Claude Code windows, each session's
 // focus title `title` runes of "<" — six bytes each in an answer, so rows past
@@ -128,10 +146,22 @@ func checkArcSlice(t *testing.T, name string, sh arcShape, cap int) {
 	if sh.blockBytes > fleetArcReserveBytes+sh.maxRow {
 		t.Errorf("%s: the arcs block takes %d bytes, past its slice of %d and a row's %d", name, sh.blockBytes, fleetArcReserveBytes, sh.maxRow)
 	}
+	keys := map[string]bool{}
 	for _, l := range sh.lines {
-		id, _, _ := strings.Cut(l, " ")
-		if !sh.ids[id] {
-			t.Errorf("%s: an arc line names a session whose row is not shown: %q", name, l)
+		key, _, _ := strings.Cut(l, " ")
+		if n := arcKeyRows(key, sh.ids); n != 1 {
+			t.Errorf("%s: an arc line's key names %d shown rows, want exactly one: %q", name, n, l)
+		}
+		if keys[key] {
+			t.Errorf("%s: the key %q is on two lines", name, key)
+		}
+		keys[key] = true
+		if len(key) < fleetArcKeyMin {
+			t.Errorf("%s: the key %q is shorter than %d", name, key, fleetArcKeyMin)
+		}
+		// Every fixture id is mirror:<uuid>, so none falls back to a full id.
+		if strings.HasPrefix(key, "mirror:") {
+			t.Errorf("%s: a full id where a short key was due: %q", name, key)
 		}
 	}
 	if sh.total > cap {
@@ -166,8 +196,16 @@ func TestAFleetPastTheCapStillCarriesItsArcLines(t *testing.T) {
 // the rows take everything but that small block — no more of the cap unused
 // than one row and one line, never the whole slice.
 func TestUnusedArcReserveGoesBackToRows(t *testing.T) {
+	// The arc goes to the session listed first (the rows tie on activity,
+	// so they are listed by id).
+	first := 0
+	for i := 1; i < 120; i++ {
+		if arcFleetSID(i) < arcFleetSID(first) {
+			first = i
+		}
+	}
 	s := bigFleetServer(t, 120, 400, true, func(i int) *mirror.WindowArc {
-		if i == 0 {
+		if i == first {
 			return foundArc()
 		}
 		return nil
@@ -249,5 +287,75 @@ func TestTheFleetReportHoldsItsArcSlice(t *testing.T) {
 		if bs := shapeOf(t, bare, door.limit, true); strings.Contains(bare, `"arcs`) || bs.slack >= bs.maxRow {
 			t.Errorf("%s: with no arcs, %d bytes unused (row %d), or an arcs field", door.name, bs.slack, bs.maxRow)
 		}
+	}
+}
+
+// TestEachArcKeyIsTheShortestUniqueStartOfItsID: distinct first groups give
+// eight-character keys; two ids sharing more than that are both lengthened
+// until they part; an id that is not mirror:<uuid>, and one shown twice, keep
+// their full id.
+func TestEachArcKeyIsTheShortestUniqueStartOfItsID(t *testing.T) {
+	ids := []string{
+		"mirror:0b1e5c2a-7777-4a4a-8b8b-00000000aa01",
+		"mirror:aaaa1111-2222-4333-8444-000000000001",
+		"mirror:aaaa1111-2299-4333-8444-000000000002", // shares "aaaa1111-22" with the one above
+		"mirror:not-a-session-uuid",
+		"agent:7",
+		"mirror:cccc0000-0000-4000-8000-000000000003",
+		"mirror:cccc0000-0000-4000-8000-000000000003", // the same id twice
+	}
+	got := fleetArcKeys(ids)
+	want := map[string]string{
+		ids[0]: "0b1e5c2a",
+		ids[1]: "aaaa1111-222",
+		ids[2]: "aaaa1111-229",
+		ids[3]: "mirror:not-a-session-uuid",
+		ids[4]: "agent:7",
+		ids[5]: ids[5],
+	}
+	for id, k := range want {
+		if got[id] != k {
+			t.Errorf("%s: key %q, want %q", id, got[id], k)
+		}
+	}
+}
+
+// TestAnArcKeyIsUniqueAmongEveryShownRow: the key is cut against every row the
+// answer shows, not only the rows that have an arc line — a shown row with no
+// line that shares the first group still lengthens it.
+func TestAnArcKeyIsUniqueAmongEveryShownRow(t *testing.T) {
+	withLine := "mirror:dddd2222-0000-4000-8000-000000000001"
+	noLine := "mirror:dddd2222-1111-4000-8000-000000000002"
+	got := withArcKeys([]fleetArcEntry{{id: withLine, line: "arc: none recorded"}}, []string{withLine, noLine})
+	if got[0].key != "dddd2222-0" || arcKeyRows(got[0].key, map[string]bool{withLine: true, noLine: true}) != 1 {
+		t.Fatalf("key %q, want dddd2222-0 (naming one row)", got[0].key)
+	}
+	b, _, _ := fence.Parse(fleetArcsBlock(got, arcNonce))
+	if len(b.Lines) != 1 || b.Lines[0] != "dddd2222-0 arc: none recorded" {
+		t.Fatalf("the block writes %q", b.Lines)
+	}
+}
+
+// TestTheArcSliceHoldsAFleetOfCompactLines: with eight-character keys the
+// slice holds at least 60 compact found lines (the operator's sizing); the
+// full lines it holds are logged for the record.
+func TestTheArcSliceHoldsAFleetOfCompactLines(t *testing.T) {
+	fit := func(compact bool) int {
+		var ids []string
+		var entries []fleetArcEntry
+		for i := 0; i < 400; i++ {
+			id := "mirror:" + arcFleetSID(i)
+			ids = append(ids, id)
+			entries = append(entries, fleetArcEntry{id: id, line: fleetArcLine(foundArc(), arcLineNow, compact)})
+			if fleetArcNeed(withArcKeys(entries, ids), arcNonce) >= fleetArcReserveBytes {
+				return i
+			}
+		}
+		return 400
+	}
+	compact, full := fit(true), fit(false)
+	t.Logf("the %d-byte slice holds %d compact and %d full found lines", fleetArcReserveBytes, compact, full)
+	if compact < 60 {
+		t.Fatalf("the slice holds %d compact lines, want at least 60", compact)
 	}
 }

@@ -4699,8 +4699,10 @@ directories whose sessions a reply may describe ([configuration](configuration.m
 
    With `MUSTER_FLEET_CAIRN` on, the reply may also carry `arcs` — one fenced
    block (`cairn-arc`) with a short [Cairn arc line](chief.md#arc-lines-in-the-fleet-reads)
-   per described session that has one, each starting with the session's `id`
-   — and `arcs_omitted`, how many of the described sessions' lines the cap
+   per described session that has one, each starting with a key: the
+   shortest start of the session's `id` after `mirror:` that no other
+   described session shares (at least 8 characters; the full `id` when none
+   does) — and `arcs_omitted`, how many of the described sessions' lines the cap
    left out. Both are absent otherwise. Up to 4 KiB of the reply's 16 KiB
    is held for the block (whatever it needs less of goes to sessions); past
    that, lines are left out before any session is.

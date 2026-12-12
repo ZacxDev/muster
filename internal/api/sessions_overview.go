@@ -609,7 +609,10 @@ func (s *Server) toolSessionsOverview(ctx context.Context, caller agents.Agent, 
 	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, from each
 	// host's cached copy, with room held for them while rows are admitted.
 	arcsOn, nonce := s.fleetArcsOn(ctx), ""
-	lines := make([]fleetArcEntry, len(rows))
+	lines, ids := make([]fleetArcEntry, len(rows)), make([]string, len(rows))
+	for i, ls := range page {
+		ids[i] = ls.sub.String()
+	}
 	if arcsOn {
 		nonce = fence.NewNonce()
 		for i, ls := range page {
@@ -621,7 +624,7 @@ func (s *Server) toolSessionsOverview(ctx context.Context, caller agents.Agent, 
 	// 🔴 THE HARD CAP: room is kept for the truncation marker itself (and the
 	// arc lines' slice). At least one row is always shown, so a page can never
 	// be empty while sessions remain (a cursor that never moves).
-	out, arcs, size := admitFleetRows(rows, lines, size, overviewMaxBytes-overviewMarkerRoom, nonce)
+	out, arcs, size := admitFleetRows(rows, ids, lines, size, overviewMaxBytes-overviewMarkerRoom, nonce)
 	res["sessions"] = out
 	if arcsOn {
 		fitFleetArcs(res, size, overviewMaxBytes-overviewMarkerRoom, arcs, nonce)

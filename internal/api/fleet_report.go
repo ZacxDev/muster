@@ -578,7 +578,11 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		}
 		rep.Arcs, rep.ArcsOmitted = "", listed-len(shown)
 		if len(shown) > 0 {
-			rep.Arcs = fleetArcsBlock(shown, c.ArcNonce)
+			ids := make([]string, len(rep.Sessions))
+			for i, r := range rep.Sessions {
+				ids[i] = r.ID
+			}
+			rep.Arcs = fleetArcsBlock(withArcKeys(shown, ids), c.ArcNonce)
 		}
 		g := append([]string(nil), gaps...)
 		if titlesLeft > 0 {

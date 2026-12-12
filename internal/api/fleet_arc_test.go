@@ -41,7 +41,8 @@ func TestTheMailedReportScreensItsArcLines(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _, ok := fence.Parse(rep.Arcs)
-	want := "mirror:" + whereLabelledSID + " arc alpha/gadget-rollout +2 · read 37m ago · open · role originated · now: rotated [removed] today"
+	// One session described: its key is its id's first group.
+	want := whereLabelledSID[:8] + " arc alpha/gadget-rollout +2 · read 37m ago · open · role originated · now: rotated [removed] today"
 	if !ok || len(b.Lines) != 1 || b.Lines[0] != want {
 		t.Fatalf("mailed arcs %q, want the one described session's line, screened:\n%s", rep.Arcs, want)
 	}
@@ -318,8 +319,9 @@ func fleetReads(t *testing.T, s *Server) map[string]string {
 // the one live read, IS seen by the same fake.
 func TestAFleetReadNeverReadsCairnLive(t *testing.T) {
 	s, m := arcFleetServer(t, true, true)
-	found := "mirror:" + whereLabelledSID + " arc alpha/gadget-rollout +2"
-	unread := "mirror:" + whereUnlabelledSID + " arc: not read (cairn-unreachable, 37m ago)"
+	// The two ids share "5a1b2c3d-": each key runs one character past it.
+	found := whereLabelledSID[:10] + " arc alpha/gadget-rollout +2"
+	unread := whereUnlabelledSID[:10] + " arc: not read (cairn-unreachable, 37m ago)"
 	for name, out := range fleetReads(t, s) {
 		lines := arcsOf(t, out)
 		compact := strings.HasSuffix(name, "compact")
@@ -482,7 +484,8 @@ func TestACutPageCarriesNoArcLineForACutSession(t *testing.T) {
 			t.Fatalf("%s: instrument check: the shown row has no arc line", name)
 		}
 		for _, l := range lines {
-			if !strings.HasPrefix(l, ans.Sessions[0].ID+" ") {
+			key, _, _ := strings.Cut(l, " ")
+			if arcKeyRows(key, map[string]bool{ans.Sessions[0].ID: true}) != 1 {
 				t.Errorf("%s: an arc line names a session the cap cut: %q", name, l)
 			}
 		}

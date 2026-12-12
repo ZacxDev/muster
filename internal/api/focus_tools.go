@@ -314,7 +314,10 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 	// The arc lines (fleet_arc.go): only with MUSTER_FLEET_CAIRN, from each
 	// host's cached copy, with room held for them while rows are admitted.
 	arcsOn, nonce := s.fleetArcsOn(ctx), ""
-	lines := make([]fleetArcEntry, len(rows))
+	lines, ids := make([]fleetArcEntry, len(rows)), make([]string, len(rows))
+	for i, sub := range page {
+		ids[i] = sub.row.ID
+	}
 	if arcsOn {
 		nonce = fence.NewNonce()
 		for i, sub := range page {
@@ -328,7 +331,7 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 	}
 	// 🔴 THE HARD CAP, with room for the marker (and the arc lines' slice);
 	// at least one row, so a page is never empty while sessions remain.
-	shownRows, arcs, size := admitFleetRows(rows, lines, size, fleetListMaxBytes-overviewMarkerRoom, nonce)
+	shownRows, arcs, size := admitFleetRows(rows, ids, lines, size, fleetListMaxBytes-overviewMarkerRoom, nonce)
 	out["sessions"] = shownRows
 	if arcsOn {
 		fitFleetArcs(out, size, fleetListMaxBytes-overviewMarkerRoom, arcs, nonce)
