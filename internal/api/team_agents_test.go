@@ -481,6 +481,8 @@ var agentReadCallers = map[string]string{
 	// PR 5b: the restart reads the owner's own reserved slug as that owner
 	// (the record's), and starts nothing unless a.OwnerID == owner.
 	"GetByName Server.restartHostChief": "own: ChiefNameFor(owner) read as owner (hostDispatchPrincipal), a.OwnerID == owner, a chief_preferences row a team never has",
+	// The phone's Continue on a held officer instance (phone_decisions.go).
+	"GetByName Server.phoneRestart": "own: the held instance's name from the owner's own phone decision card, a.OwnerID == the card's owner (else refused); a team principal never answers such a card",
 
 	// An officer's Needs-you "Show session" (officer_origin.go): a team
 	// officer's instance is the team's agent, linked for a member who reads

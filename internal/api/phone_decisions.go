@@ -547,6 +547,7 @@ func (s *Server) phoneRaiseCap(ctx context.Context, owner int64, id string) erro
 // stop and start (lifecycleRestart, with the same refusal), run in the
 // background as the page's is.
 func (s *Server) phoneRestart(ctx context.Context, owner int64, name string) error {
+	// A lifecycle step, never a dispatch: a provisioner is enough.
 	if s.ext.Agents == nil || s.ext.Provisioner == nil || name == "" {
 		return phoneRefusal{"muster cannot restart it from here. Open its officer's page."}
 	}
@@ -559,10 +560,19 @@ func (s *Server) phoneRestart(ctx context.Context, owner int64, name string) err
 	}
 	s.clearAgentWork(a.ID)
 	op := context.WithoutCancel(ctx)
+	// runLifecycleStep's restart, its provisioner calls in THIS function so
+	// they sit under the nil check above (the provisioner seam's guard is
+	// read per function).
 	safeGo(s.logger, "phone restart", func() {
-		if err := s.runLifecycleStep(op, a.ID, lifecycleRestart); err != nil {
-			s.logger.Printf("officers: phone restart of %s (agent %d): %v", name, a.ID, err)
+		err := s.ext.Provisioner.Stop(op, a.ID)
+		if err == nil {
+			err = s.ext.Provisioner.Start(op, a.ID)
 		}
+		if err != nil {
+			s.logger.Printf("officers: phone restart of %s (agent %d): %v", name, a.ID, err)
+			return
+		}
+		s.outcomeRestarted(op, a.ID)
 	})
 	return nil
 }
