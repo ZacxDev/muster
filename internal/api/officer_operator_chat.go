@@ -228,7 +228,6 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if xhr {
-		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -264,7 +263,6 @@ func plainRefusal(w http.ResponseWriter, code int, why string) {
 		code = http.StatusInternalServerError
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_, _ = w.Write([]byte(why))
 }
