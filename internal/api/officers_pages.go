@@ -2094,6 +2094,10 @@ func officerDeleteHTML(sc officerScope, v declaredOfficerView, open bool) string
 }
 
 func (s *Server) handleOfficerDeletePage(w http.ResponseWriter, r *http.Request) {
+	if r.FormValue(officerDeleteHistoryField) == "1" { // a retired officer's (officer_delete_history.go)
+		s.handleOfficerDeleteWithHistory(w, r)
+		return
+	}
 	sc, row, ok := s.editableRow(w, r)
 	if !ok {
 		return
@@ -2369,6 +2373,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	if writable {
 		b.WriteString(officerDeleteHTML(sc, v, problem == officerDeleteRefused))
 	}
+	b.WriteString(s.officerHistoryDeleteHTML(ctx, sc, v, problem)) // a retired officer's (officer_delete_history.go)
 	b.WriteString(`</div>`)
 
 	// ---- Content ----

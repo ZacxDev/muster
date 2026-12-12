@@ -1796,6 +1796,37 @@ instances and starts none, whatever its queue holds, until it is switched on
 again. Removing it from `MUSTER_OFFICERS` also stops muster running it; its
 store rows stay.
 
+### Deleting a retired officer with its history
+
+A plain `DELETE /api/officers/defs/{officer}` (`muster officer def delete`)
+refuses an officer that still has items: they are its history. An officer
+that is **retired** — switched off, not named by `MUSTER_OFFICERS`, with no
+runtime declared in the database — shows **Delete, including its history**
+on its page. It says how many past items go with it, asks for its name, and,
+because it cannot be undone, needs a recent sign-in ("Confirm it's you"), by
+its owner or a manager of its team in their own browser.
+
+It deletes, in one transaction: its items, schedules and people (their
+events with them), its per-day bookkeeping (session counts, cap raises,
+restart counts, connector blocks, chief hand-offs), the def, and — with
+**Also delete its instructions** ticked — its type when no other officer
+names it. It keeps, with the officer's id as plain text: its drafts (a sent
+one is the record of what went out), read-backs, content sets, spending
+(`officer_llm_usage`), pull-request and branch records, host-session
+records, its published page, any relay key bound to it, and each person's own
+"last looked" marks and chat cards. The full table-by-table list is in
+`internal/officers/builtin/history_delete.go`.
+
+It is refused, writing nothing, while `MUSTER_OFFICERS` names the officer
+(remove it there and restart first), while it is switched on, and while it
+has an open, claimed or waiting item. A personal officer's delete is in
+`audit_log` (`officer.delete.history`); a team's, in the team's audit log.
+
+`DELETE /api/officers/defs/{officer}?with_history=true` (`muster officer
+def delete <id> --with-history`) answers 403 with `step_up: true` and the
+officer's page in `page`: every caller of the admin API is a token, and a
+token is never a fresh sign-in.
+
 ### The admin API
 
 | method | path | body / query |
@@ -1803,7 +1834,7 @@ store rows stay.
 | GET | `/api/officers/types` | |
 | GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy?}` |
 | GET | `/api/officers/defs` | |
-| PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}` |
+| PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}`; DELETE `?with_history=true` is 403, naming the page ([Deleting a retired officer](#deleting-a-retired-officer-with-its-history)) |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |
 | POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}` |
 | GET | `/api/officers/defs/{officer}/schedules` | |

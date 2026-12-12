@@ -111,6 +111,10 @@ var stepUpChannels = map[string]stepUpChannel{
 	// (dispatchTurnFor reads it; the chief then files the card).
 	"dispatch_approval.go:approvalSurfaceRefusal": {how: "form", proof: "TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn"},
 	"chief_owner_release.go:markOwnerTurn":        {how: "none"},
+
+	// A retired officer's "Delete, including its history" (irreversible): its
+	// form is data-step-up-form on the officer's page, which draws the dialog.
+	"officer_delete_history.go:handleOfficerDeleteWithHistory": {how: "form", proof: "TestDeletingWithHistoryNeedsAFreshSignInAndTheOwnersBrowser"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every
