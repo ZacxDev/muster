@@ -86,14 +86,17 @@ func relayOf(m agents.ChatMessage) *ui.ChatRelay {
 func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, session agents.ChatSession) {
 	// Every card below is drawn IN this chat: an owner card asked in it is
 	// answered here (askedInThisChat).
-	ctx = withAskCardChat(ctx, session)
+	ctx, chat := withAskCardChat(ctx, session)
 	v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
 	v.DispatchCards = s.dispatchCardsFor(ctx, v.Messages)
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
 	v.RouteAnswers = s.routeAnswerCardsFor(ctx, session.AgentID, v.Messages)
-	v.OwnerCards = s.ownerCardsFor(ctx, session.AgentID, v.Messages)
+	v.OwnerCards = s.ownerCardsFor(ctx, session, v.Messages)
+	// The chief's question cards this chat draws with buttons (#496's one card
+	// per answer): only those are answered here as the owner's next message.
+	chat.drawnFrom(v.Messages, v.OwnerCards)
 	// Each ask the agent raised, under the call that raised it (ask_cards.go).
-	v.AskCards = s.askCardsForChat(ctx, session.AgentID, v.Messages)
+	v.AskCards = s.askCardsForChat(ctx, session, v.Messages)
 	// The chief's chat: its replies draw session cards (session_cards.go) and
 	// its newest reply is never folded (ui.AgentDetailView.UnfoldNewest).
 	a, chief, err := s.agentIsChief(ctx, session.AgentID)
@@ -111,44 +114,36 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	}
 }
 
-// ownerCardsFor reads the stored ask of every ask_owner call in lines (agent
-// agentID's chat) whose result names one, by the call's tool id; nil when
+// ownerCardsFor reads the stored ask of every ask_owner call in lines
+// (session's chat) whose result names one, by the call's tool id; nil when
 // there is none. The read is the viewer's principal's: another owner's ask is
 // not found, and draws as an open card that names nothing.
 //
-// 🔴 AN ask_owner RESULT STORED EMPTY NAMES ITS CARD BY WHEN IT WAS FILED. An
+// 🔴 AN ask_owner RESULT STORED EMPTY IS MATCHED BY WHAT IT ASKED. An
 // opencode-runtime chief's turn records every tool call with NO output (ccd's
 // ocTurnOutcome; askCardsForChat's note), so its ask_owner result never names
 // the card muster stored for it, and the chat drew the call as a card of the
-// transcript's: its tap was sent as a line with no card named, which settles
+// transcript's: its tap was sent as a line naming no card, which settles
 // nothing for the chief ("Chief: never close"), so the stored card stayed open
 // in the queue and was answered on its page. Such a call's card is the chief's
-// own owner card filed while it ran (askAtCall, the rule attention_ask's empty
-// results are matched by), so it is drawn — and answered — as that card.
-func (s *Server) ownerCardsFor(ctx context.Context, agentID int64, lines []ui.ChatLine) map[string]ui.OwnerCardState {
+// own owner card asked in THIS chat with exactly the call's question and
+// options (matchAskCalls, the rule attention_ask's empty results are matched
+// by too) — never a card that starts something (startsSomething). A call no
+// card matches, or one that matches ambiguously, keeps the transcript's card,
+// bound to no ask: as a refused raise is drawn ("A REFUSED RAISE STILL ASKS",
+// owner_ask.go), its answer is the owner's next message.
+func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, lines []ui.ChatLine) map[string]ui.OwnerCardState {
 	if s.ext.Attention == nil {
 		return nil
 	}
 	var out map[string]ui.OwnerCardState
-	calls := map[string]time.Time{}
-	var unnamed []ui.ChatLine
 	used := map[int64]bool{}
 	for _, l := range lines {
-		if l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
-			continue
-		}
-		if l.Kind == "tool_call" {
-			calls[l.ToolID] = l.At
-			continue
-		}
-		if l.Kind != "tool_result" {
+		if l.Kind != "tool_result" || l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
 			continue
 		}
 		id, ok := ui.ReadOwnerCardResult(l.Content)
 		if !ok {
-			if l.ToolOK && strings.TrimSpace(l.Content) == "" && ui.MusterToolIs(l.ToolName, askOwnerTool) {
-				unnamed = append(unnamed, l)
-			}
 			continue
 		}
 		used[id] = true
@@ -164,31 +159,39 @@ func (s *Server) ownerCardsFor(ctx context.Context, agentID int64, lines []ui.Ch
 		}
 		out[l.ToolID] = ownerCardState(a)
 	}
-	if len(unnamed) == 0 || agentID <= 0 {
+	agentID := session.AgentID
+	calls := unnamedAskCalls(lines, askOwnerTool, ownerAskCallKey)
+	if len(calls) == 0 || agentID <= 0 || session.SessionKey == "" {
 		return out
 	}
-	var cards []attention.Ask
-	for _, a := range s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: agentID}) {
-		if a.OwnerCard && a.Asker.AgentID == agentID {
-			cards = append(cards, a)
-		}
+	keep := func(a attention.Ask) bool {
+		return a.OwnerCard && a.Kind == attention.KindAsk && a.Asker.AgentID == agentID && a.Proposes == nil &&
+			a.AskedSession == session.SessionKey && !s.startsSomething(ctx, a)
 	}
-	for _, l := range unnamed {
-		at, ok := calls[l.ToolID]
-		if !ok {
-			at = l.At
-		}
-		a, ok := askAtCall(cards, used, at, l.At)
-		if !ok {
-			continue
-		}
-		used[a.ID] = true
+	for tool, a := range matchAskCalls(calls, s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: agentID}), used, keep) {
 		if out == nil {
 			out = map[string]ui.OwnerCardState{}
 		}
-		out[l.ToolID] = ownerCardState(a)
+		out[tool] = ownerCardState(a)
 	}
 	return out
+}
+
+// startsSomething reports whether owner card a is one whose answer starts
+// something muster shows whole on its own page: a chief proposal's or a
+// routing rule's card (isProposalCard), a page share's (pageAskOpen), or an
+// agent_dispatch hold's card (its hold names it; a hold that cannot be read
+// counts as one — fail closed).
+func (s *Server) startsSomething(ctx context.Context, a attention.Ask) bool {
+	if s.isProposalCard(ctx, a) || s.pageAskOpen(ctx, a.ID) != "" {
+		return true
+	}
+	st := s.hostDispatches()
+	if st == nil {
+		return false
+	}
+	_, err := st.CardHoldByAsk(ctx, a.ID)
+	return !errors.Is(err, plugins.ErrHoldNotFound)
 }
 
 // ownerCardState is ask a as its card draws it.

@@ -34,7 +34,8 @@ func askChatRowsFor(result string) []agents.ChatMessage {
 	return []agents.ChatMessage{
 		{Role: "user", Content: "Fix the flaky login test", TypedBy: 1},
 		{Role: "assistant", Content: "Before I change the retry, one question."},
-		{Role: "assistant", Kind: "tool_call", ToolID: "call_inline_q", ToolName: attentionAskTool, Content: `{"question":"` + tInlineQuestion + `"}`},
+		{Role: "assistant", Kind: "tool_call", ToolID: "call_inline_q", ToolName: attentionAskTool,
+			Content: `{"question":"` + tInlineQuestion + `","options":["` + tInlineShip + `","` + tInlineHold + `"]}`},
 		{Role: "assistant", Kind: "tool_result", ToolID: "call_inline_q", ToolName: attentionAskTool, ToolOK: true, Content: result},
 		{Role: "assistant", Content: "I have asked; carrying on with the docs meanwhile."},
 	}

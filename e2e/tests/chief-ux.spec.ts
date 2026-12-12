@@ -172,6 +172,10 @@ async function script(body: { input?: { type?: string; content?: string; call_id
     await gate(hold[1]).wait();
     return { text: 'HELD-REPLY-' + hold[1] };
   }
+  // muster's note of an answer given on the ask's route, delivered as a turn
+  // in the chat the question was asked in (attention_delivery.go).
+  const delivered = /your owner answered attention #(\d+)/.exec(first);
+  if (delivered) return { text: `DELIVERED-${delivered[1]}` };
   const ocard = /OWNERCARD-ME (\S+)/.exec(first);
   if (ocard) {
     return {
@@ -1374,8 +1378,11 @@ for (const vp of [
           await say(`OWNERCARD-ME ${tag}`);
           const asked = chat.locator('[data-owner-ask]').filter({ hasText: question });
           await expect(asked).toHaveAttribute('data-owner-ask-state', 'waiting', { timeout: 20_000 });
+          // A refetch landing while the turn's rows are being stored can draw
+          // the call before its result (a card naming no ask yet); the next
+          // one names it.
+          await expect(asked, 'the question card names its stored ask').toHaveAttribute('data-owner-ask-id', /^\d+$/, { timeout: 20_000 });
           const id = (await asked.getAttribute('data-owner-ask-id')) ?? '';
-          expect(id, 'the question card names its stored ask').toMatch(/^\d+$/);
           await say(`which one? ASKCARD-ME ${id}`);
           await expect(chat.locator('[data-bubble="assistant"]').filter({ hasText: 'when you can' }).last()).toBeVisible({ timeout: 20_000 });
           await expect(busy).toBeHidden({ timeout: 20_000 });
@@ -1428,3 +1435,97 @@ for (const vp of [
     }
   });
 }
+
+test.describe("the chief's question card answered elsewhere", () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false, storageState: { cookies: [], origins: [] } });
+
+  // askAndName has the chief ask with ask_owner in the chat on screen, then
+  // name the card in its reply; the card's ask id.
+  async function askAndName(page: Page, tag: string): Promise<string> {
+    await sendOnPage(page, `OWNERCARD-ME ${tag}`);
+    const asked = pageLog(page).locator('[data-owner-ask]').filter({ hasText: `Which build should ship (${tag})?` });
+    await expect(asked).toHaveAttribute('data-owner-ask-state', 'waiting', { timeout: 20_000 });
+    await expect(asked).toHaveAttribute('data-owner-ask-id', /^\d+$/, { timeout: 20_000 });
+    return (await asked.getAttribute('data-owner-ask-id')) ?? '';
+  }
+  async function nameIt(page: Page, id: string) {
+    await sendOnPage(page, `which one? ASKCARD-ME ${id}`);
+    await expect(pageLog(page).locator('[data-bubble="assistant"]').filter({ hasText: 'when you can' }).last()).toBeVisible({ timeout: 20_000 });
+    await expect(pageWorking(page)).toBeHidden({ timeout: 20_000 });
+  }
+  const namedCard = (page: Page, id: string) => pageLog(page).locator(`[data-bubble="assistant"] [data-ask-card-id="${id}"]`).last();
+  const deliveries = (id: string) => requests.filter((r) => r.first.includes(`your owner answered attention #${id}`)).length;
+
+  // ACROSS CHATS: the chief asked in chat A; its card is answered from chat B.
+  // B is not where it asked, so the card posts to the ask's route — no message
+  // is sent in B — and muster's note of the answer is delivered ONCE, as a
+  // turn in A. An invariant guard (round 1 asked for it): f14e1d6 already
+  // answered a card in another chat through the route.
+  test('a card asked in one chat and answered in another reaches the chief in the chat it asked in, once', async ({ page }) => {
+    test.setTimeout(150_000);
+    const tag = `cross-${stamp}`;
+    await openChiefPage(page);
+    const a = await currentId(chats(page));
+    const id = await askAndName(page, tag);
+    // A second chat: the dropdown's +.
+    await openSessions(chats(page), false);
+    const url0 = page.url();
+    await chats(page).locator('button[data-chief-side-chat]').click();
+    await page.waitForURL((u) => u.toString() !== url0);
+    const b = sessionOf(page.url())!;
+    expect(b, 'a chat other than the one it asked in').not.toBe(a);
+    await expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
+    await nameIt(page, id);
+    const card = () => namedCard(page, id);
+    await expect(card().locator('[data-ask-card-option]')).toHaveText(['Stable', 'Beta', 'Hold it']);
+    const before = requests.length;
+    await card().locator('[data-ask-card-option]', { hasText: 'Beta' }).click();
+    await expect(card(), 'the card flips to answered').toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+    await expect.poll(() => askState(id), { timeout: 10_000 }).toBe('answered|browser|Beta');
+    // Delivered once, as a turn in A.
+    await expect.poll(() => deliveries(id), { timeout: 45_000 }).toBe(1);
+    await page.waitForTimeout(8_000); // a second delivery would have landed by now (the sweep's grace is 6 s)
+    expect(deliveries(id), 'delivered exactly once').toBe(1);
+    expect(requests.slice(before).some((r) => r.first === 'Beta'), 'no message was sent for it').toBe(false);
+    await expect(pageLog(page).locator('[data-bubble="user"]').filter({ hasText: /^\s*Beta\s*$/ }), 'nothing was said in B').toHaveCount(0);
+    await expect(pageLog(page)).not.toContainText(`DELIVERED-${id}`);
+    await page.goto(`${origin}/agents/${chiefName}?session=${a}`);
+    await expect(pageLog(page), 'the note landed in A').toContainText(`DELIVERED-${id}`, { timeout: 20_000 });
+  });
+
+  // A STALE CARD SENDS NOTHING: the card on screen is open, but the ask was
+  // answered meanwhile and the page heard no change. A tap then sends no
+  // message and starts no turn: the card is redrawn as it stands and says so.
+  // RED at f14e1d6: the tap sent its answer as a new turn.
+  test('a tap on a card whose ask is no longer open sends nothing', async ({ page }) => {
+    test.setTimeout(120_000);
+    const tag = `stale-${stamp}`;
+    // The page hears no change of the card: its live reads answer nothing
+    // until the tap (the live read the tap itself makes is let through).
+    let quiet = true;
+    await page.route('**/ui/ask-cards?**', (route) => (quiet ? route.fulfill({ status: 200, contentType: 'text/html', body: '' }) : route.continue()));
+    await openChiefPage(page);
+    const id = await askAndName(page, tag);
+    await nameIt(page, id);
+    await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'open');
+    // Answered elsewhere (the ask page's route).
+    const r = await page.request.post(`${origin}/attention/asks/${id}/answer`, {
+      form: { option: 'Stable' },
+      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    });
+    expect(r.status(), 'answered on its route').toBeLessThan(300);
+    await page.waitForTimeout(1_500);
+    await expect(namedCard(page, id), 'the card on screen is stale').toHaveAttribute('data-ask-card', 'open');
+    quiet = false;
+    const before = requests.length;
+    const betas = pageLog(page).locator('[data-bubble="user"]').filter({ hasText: /^\s*Beta\s*$/ });
+    const saidBefore = await betas.count(); // the thread is shared: earlier tests' answers
+    await namedCard(page, id).locator('[data-ask-card-option]', { hasText: 'Beta' }).click();
+    await expect(namedCard(page, id)).toHaveAttribute('data-ask-card', 'answered', { timeout: 10_000 });
+    await expect(namedCard(page, id).locator('[data-ask-card-error]')).toHaveText('This question is no longer open, so nothing was sent.');
+    await page.waitForTimeout(3_000);
+    expect(requests.slice(before).some((q) => q.first === 'Beta'), 'no turn was started').toBe(false);
+    await expect(betas, 'no message was sent').toHaveCount(saidBefore);
+    expect(askState(id), 'the answer stands').toBe('answered|browser|Stable');
+  });
+});

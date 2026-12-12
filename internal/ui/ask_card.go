@@ -183,6 +183,10 @@ const AskCardsMax = 32
 // card, and askCardJS leaves it to that chat.
 const AskCardInChatAttr = "data-ask-card-in-chat"
 
+// AskCardStaleWords is what an InChat card says when the ask it answers is no
+// longer open by the time it is tapped: nothing was sent (agentChatScript).
+const AskCardStaleWords = "This question is no longer open, so nothing was sent."
+
 // askCardFormID is ask id's answer form's element id. 🔴 STABLE, NOT A
 // PER-RENDER SEQUENCE: an agent's chat log is versioned by its bytes
 // (chatLogVersionOf), so an id that moved on every render made every refetch

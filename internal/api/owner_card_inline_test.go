@@ -29,6 +29,7 @@ const (
 	ocOther   = int64(732) // the same chief's older card, another chat
 	ocAgents  = int64(733) // another agent's owner card
 	ocPlainQ  = int64(734) // the chief's attention_ask (no owner card)
+	ocCard2   = int64(735) // a second card, asked after ocCard with no typed line between
 	ocSession = "ck-a"
 )
 
@@ -67,6 +68,7 @@ func ownerCardRows(at time.Time) map[int64]attention.Ask {
 		ocOther:  card(ocOther, 40, "Rename the staging bucket?", "ck-old", at.Add(-time.Hour), "Rename", "Keep"),
 		ocAgents: card(ocAgents, 41, "Another agent's card?", ocSession, at.Add(400*time.Millisecond), "Yes"),
 		ocPlainQ: card(ocPlainQ, 40, "A plain question of the chief's?", ocSession, at.Add(100*time.Millisecond), "Fine"),
+		ocCard2:  card(ocCard2, 40, "Which region should host it?", ocSession, at.Add(600*time.Millisecond), "east", "west"),
 	}
 	p := rows[ocPlainQ]
 	p.OwnerCard = false
@@ -117,7 +119,9 @@ func cardOptions(html string) []string {
 // cards out).
 func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 	s := ownerCardServer(t, time.Now())
-	reply := []ui.ChatLine{{ID: 1, Role: "assistant", Content: "Pick one: " + askMarker(ocCard)}}
+	reply := append(askedRows("call_a", ocCard, ocCardArgs),
+		ui.ChatLine{ID: 10, Role: "user", Content: "which one?", Typed: true},
+		ui.ChatLine{ID: 11, Role: "assistant", Content: "Pick one: " + askMarker(ocCard)})
 	id := strconv.FormatInt(ocCard, 10)
 	form := `<form id="akf-` + id + `" method="post" action="/attention/asks/` + id + `/answer" hidden hx-boost="false" data-ask-card-form="` + id + `"`
 
@@ -150,8 +154,52 @@ func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 	}
 	// Another agent's owner card, asked in a session of the same key: never
 	// the chief's chat's to answer as its message.
-	if c, ok := s.askCardOf(withAskCardChat(cardsAs(1), agents.ChatSession{AgentID: 40, SessionKey: ocSession}), ownerCardRows(time.Now())[ocAgents], askCardOwn); !ok || c.InChat {
+	// (The chat's drawn set names it, so only the asker check can refuse it.)
+	ctx, chat := withAskCardChat(cardsAs(1), agents.ChatSession{AgentID: 40, SessionKey: ocSession})
+	chat.once.Do(func() { chat.drawn = map[int64]bool{ocAgents: true} })
+	if c, ok := s.askCardOf(ctx, ownerCardRows(time.Now())[ocAgents], askCardOwn); !ok || c.InChat {
 		t.Errorf("another agent's card in the chief's chat: %+v %v", c, ok)
+	}
+}
+
+const (
+	ocCardArgs  = `{"question":"Which build should ship?","options":[{"label":"Stable"},{"label":"Beta"},{"label":"Hold it"}]}`
+	ocCard2Args = `{"question":"Which region should host it?","options":[{"label":"east"},{"label":"west"}]}`
+)
+
+// askedRows is an ask_owner call (tool) whose result names card id.
+func askedRows(tool string, id int64, args string) []ui.ChatLine {
+	return []ui.ChatLine{
+		{Role: "assistant", Kind: "tool_call", ToolID: tool, ToolName: "ask_owner", Content: args},
+		{Role: "assistant", Kind: "tool_result", ToolID: tool, ToolName: "ask_owner", ToolOK: true,
+			Content: `{"asked":true,"ask_id":` + strconv.FormatInt(id, 10) + `}`},
+	}
+}
+
+// TestOnlyTheCardTheChatDrawsIsAnsweredAsAMessage (#496's one card per
+// answer): two questions since the owner last typed — the chat draws the
+// first as its card and the second as its plain row, since one bare answer
+// cannot say which it answers. Named in the chief's reply, the first card is
+// answered in the chat as the owner's next message, the second through the
+// answer route, whose note to the chief names the question. RED at f14e1d6:
+// both cards were marked to send a bare message.
+func TestOnlyTheCardTheChatDrawsIsAnsweredAsAMessage(t *testing.T) {
+	s := ownerCardServer(t, time.Now())
+	lines := append(append(askedRows("call_a", ocCard, ocCardArgs), askedRows("call_b", ocCard2, ocCard2Args)...),
+		ui.ChatLine{ID: 11, Role: "assistant", Content: "Two questions: " + askMarker(ocCard) + " and " + askMarker(ocCard2)})
+	html := chiefChatLog(t, s, ocSession, lines)
+	form := func(id int64) string {
+		sid := strconv.FormatInt(id, 10)
+		return `<form id="akf-` + sid + `" method="post" action="/attention/asks/` + sid + `/answer" hidden hx-boost="false" data-ask-card-form="` + sid + `"`
+	}
+	if !strings.Contains(html, form(ocCard)+` `+ui.AskCardInChatAttr+`=""></form>`) {
+		t.Errorf("the card the chat draws is not answered as a message:\n%s", html)
+	}
+	if !strings.Contains(html, form(ocCard2)+`></form>`) {
+		t.Errorf("the second question, drawn as a row, is answered as a bare message:\n%s", html)
+	}
+	if n := strings.Count(html, `data-owner-ask-pick="`); n != 3 {
+		t.Errorf("%d question-card buttons, want the first card's 3 alone", n)
 	}
 }
 
@@ -217,20 +265,22 @@ func TestAnOwnerCardThatStartsSomethingIsOpenedOnItsPage(t *testing.T) {
 
 // TestAnOpencodeChiefsAskOwnerIsItsStoredCard: an opencode chief's ask_owner
 // result is stored EMPTY, so it names no card; the chat draws the call as the
-// chief's own owner card filed while the call ran — its ask id on the card, so
-// a tap settles THAT card — never an older card of the chief's, another
-// agent's or a plain ask of its own. RED at origin/main: the card named no ask
+// chief's own owner card asked in this chat with exactly the call's question
+// and options — its ask id on the card, so a tap settles THAT card — never
+// another of the chief's cards, another agent's, a plain ask of its own, or
+// one asked in another chat. RED at origin/main: the card named no ask
 // (data-owner-ask-id absent).
 func TestAnOpencodeChiefsAskOwnerIsItsStoredCard(t *testing.T) {
 	at := time.Now().Add(-time.Minute)
 	s := ownerCardServer(t, at)
+	end := at.Add(time.Second) // the turn's rows are stored when it ends
 	lines := []ui.ChatLine{
 		{ID: 1, Role: "user", Content: "Which build?", Typed: true, At: at.Add(-time.Second)},
-		{ID: 2, Role: "assistant", Kind: "tool_call", ToolID: "call_oc1", ToolName: "muster_ask_owner",
-			Content: `{"question":"Which build should ship?","options":[{"label":"Stable"},{"label":"Beta"},{"label":"Hold it"}]}`, At: at},
-		{ID: 3, Role: "assistant", Kind: "tool_result", ToolID: "call_oc1", ToolName: "muster_ask_owner", ToolOK: true, Content: "", At: at.Add(time.Second)},
+		{ID: 2, Role: "assistant", Kind: "tool_call", ToolID: "call_oc1", ToolName: "muster_ask_owner", Content: ocCardArgs, At: end},
+		{ID: 3, Role: "assistant", Kind: "tool_result", ToolID: "call_oc1", ToolName: "muster_ask_owner", ToolOK: true, Content: "", At: end},
 	}
-	got := s.ownerCardsFor(cardsAs(1), 40, lines)
+	chat := agents.ChatSession{AgentID: 40, SessionKey: ocSession}
+	got := s.ownerCardsFor(cardsAs(1), chat, lines)
 	if st, ok := got["call_oc1"]; !ok || st.AskID != ocCard || st.Status != ui.OwnerCardOpen {
 		t.Fatalf("the call's card: %+v (all: %+v)", st, got)
 	}
@@ -241,14 +291,18 @@ func TestAnOpencodeChiefsAskOwnerIsItsStoredCard(t *testing.T) {
 	// A result that names its card keeps naming it (the gateway chief's).
 	named := append([]ui.ChatLine(nil), lines...)
 	named[2].Content = `{"asked":true,"ask_id":` + strconv.FormatInt(ocOther, 10) + `}`
-	if st := s.ownerCardsFor(cardsAs(1), 40, named)["call_oc1"]; st.AskID != ocOther {
+	if st := s.ownerCardsFor(cardsAs(1), chat, named)["call_oc1"]; st.AskID != ocOther {
 		t.Errorf("a named result's card: %+v", st)
 	}
-	// No card filed while the call ran: none is taken (the older card is
-	// outside the window; the transcript's card is drawn, as before).
+	// Rows stored long after the card was filed: still that card.
 	late := append([]ui.ChatLine(nil), lines...)
-	late[1].At, late[2].At = at.Add(10*time.Minute), at.Add(10*time.Minute+time.Second)
-	if st, ok := s.ownerCardsFor(cardsAs(1), 40, late)["call_oc1"]; ok {
-		t.Errorf("a call with no card filed while it ran took %+v", st)
+	late[1].At, late[2].At = at.Add(10*time.Minute), at.Add(10*time.Minute)
+	if st := s.ownerCardsFor(cardsAs(1), chat, late)["call_oc1"]; st.AskID != ocCard {
+		t.Errorf("rows stored long after: %+v", st)
+	}
+	// The same question drawn in another chat of the chief's: its card is not
+	// that chat's (asked in ck-a); the transcript's card is drawn, bound to none.
+	if st, ok := s.ownerCardsFor(cardsAs(1), agents.ChatSession{AgentID: 40, SessionKey: "ck-b"}, lines)["call_oc1"]; ok {
+		t.Errorf("another chat took %+v", st)
 	}
 }

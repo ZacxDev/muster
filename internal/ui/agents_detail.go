@@ -2057,14 +2057,8 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		// naming it (OwnerCardField; internal/api askerAddressedCard, "Chief:
 		// never close"): a line the owner merely types settles no card, and the
 		// other stays open on the Attention view.
-		for j := i - 1; j >= 0; j-- {
-			p := v.Messages[j]
-			if p.Role == "user" && p.Typed && p.Kind != "tool_result" {
-				break
-			}
-			if p.Kind == "tool_call" && musterToolIs(p.ToolName, OwnerAskTool) && askCallOK(v.Messages, j) {
-				return nil, false
-			}
+		if ownerAskShadowed(v.Messages, i) {
+			return nil, false
 		}
 		// A STORED card (its result names its attention ask): its state is the
 		// ask's — answered here, on the Attention view or on the phone — never
@@ -2072,8 +2066,9 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		// every card, from the transcript (below): the owner's next typed reply
 		// still answers it in the chat, as it did before cards were stored.
 		// A result stored EMPTY (an opencode chief's: internal/api
-		// ownerCardsFor) names no ask; the server's OwnerCards still does, read
-		// from the chief's own card filed while the call ran.
+		// ownerCardsFor) names no ask; the server's OwnerCards still does: the
+		// chief's own card asked in this chat with exactly the call's question
+		// and options (internal/api matchAskCalls).
 		if result != nil {
 			st, have := v.OwnerCards[m.ToolID]
 			if id, ok := ReadOwnerCardResult(result.Content); ok && !have {
@@ -2105,6 +2100,39 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		}
 	}
 	return nil, false
+}
+
+// ownerAskShadowed is #496's ONE CARD PER ANSWER: the ask_owner call at index
+// i is drawn as its plain row when an earlier one was drawn as a card since
+// the owner last typed. THE one copy of the rule: chiefToolCard draws by it,
+// and OwnerAskCardsDrawn tells the server which cards it drew.
+func ownerAskShadowed(msgs []ChatLine, i int) bool {
+	for j := i - 1; j >= 0; j-- {
+		p := msgs[j]
+		if p.Role == "user" && p.Typed && p.Kind != "tool_result" {
+			return false
+		}
+		if p.Kind == "tool_call" && musterToolIs(p.ToolName, OwnerAskTool) && askCallOK(msgs, j) {
+			return true
+		}
+	}
+	return false
+}
+
+// OwnerAskCardsDrawn is the tool ids of msgs' ask_owner calls the chat draws
+// as a question card with its buttons (chiefToolCard's rule: arguments read,
+// a result that is no failure, not shadowed by #496). A bare answer the owner
+// sends in this chat can only be read as answering such a card; the server
+// sends an inline ask card's answer as a message only for one of these
+// (internal/api askedInThisChat).
+func OwnerAskCardsDrawn(msgs []ChatLine) map[string]bool {
+	out := map[string]bool{}
+	for i, m := range msgs {
+		if m.Kind == "tool_call" && m.ToolID != "" && musterToolIs(m.ToolName, OwnerAskTool) && askCallOK(msgs, i) && !ownerAskShadowed(msgs, i) {
+			out[m.ToolID] = true
+		}
+	}
+	return out
 }
 
 // askCallOK reports whether the ask_owner call at index i was drawn as a card:
@@ -3582,11 +3610,44 @@ func chatClientJS(name string, preview bool) string {
   // the composer, and once: its controls go off. The card flips to answered
   // when the queue changes (askCardJS's live read), and the stored log's
   // refetch draws it so. f is its answer form, text the answer.
+  //
+  // 🔴 A STALE CARD SENDS NOTHING. The card on screen may be older than the
+  // ask (answered on the phone, expired) while the page heard no change; a
+  // send would then start a turn with an answer to nothing. So the card is
+  // read again first (the cards' live read): only a card still open sends; any
+  // other is redrawn as it stands, with a sentence saying nothing was sent.
   logEl.__askCardInChatSend = function (f, text) {
     if (f.getAttribute('data-ask-card-sent')) return;
     f.setAttribute('data-ask-card-sent', '1');
-    document.querySelectorAll('[form="' + f.id + '"]').forEach(function (el) { el.disabled = true; el.setAttribute('aria-disabled', 'true'); });
-    sendText(text, f.getAttribute('data-ask-card-form'));
+    var id = f.getAttribute('data-ask-card-form');
+    var controls = document.querySelectorAll('[form="' + f.id + '"]');
+    function off(v) { controls.forEach(function (el) { el.disabled = v; if (v) el.setAttribute('aria-disabled', 'true'); else el.removeAttribute('aria-disabled'); }); }
+    function say(words) {
+      var card = document.querySelector('[data-ask-card-id="' + id + '"]:not([data-ask-card-row])');
+      var e = card && card.querySelector('[data-ask-card-error]');
+      if (!card) return;
+      if (!e) { e = document.createElement('span'); e.setAttribute('role', 'alert'); e.setAttribute('data-ask-card-error', ''); e.className = 'break-words text-xs text-st-error-fg'; card.appendChild(e); }
+      e.textContent = words; e.classList.remove('hidden');
+    }
+    off(true);
+    fetch(` + strconv.Quote(AskCardsPath+"?id=") + ` + encodeURIComponent(id), { credentials: 'same-origin', headers: { 'HX-Request': 'true' } }).then(function (r) {
+      return r.ok ? r.text() : null;
+    }).then(function (t) {
+      if (t === null) throw new Error('unread');
+      var doc = new DOMParser().parseFromString('<body>' + t + '</body>', 'text/html');
+      var fresh = doc.querySelector('[data-ask-card-id="' + id + '"]:not([data-ask-card-row])');
+      if (fresh && fresh.getAttribute('data-ask-card') === '` + AskCardOpen + `') { sendText(text, id); return; }
+      // No longer open (or no longer the viewer's): drawn as it stands.
+      document.querySelectorAll('[data-ask-card-id="' + id + '"]:not([data-ask-card-row])').forEach(function (old) {
+        if (fresh) old.replaceWith(fresh.cloneNode(true));
+      });
+      f.remove();
+      say('` + AskCardStaleWords + `');
+    }).catch(function () {
+      f.removeAttribute('data-ask-card-sent');
+      off(false);
+      say('That answer was not sent: no connection. Try again.');
+    });
   };
   if (!logEl.__ownerAskBound) {
     logEl.__ownerAskBound = true;

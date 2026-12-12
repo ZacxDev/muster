@@ -227,12 +227,16 @@ func TestAgentChatHTMLComesOnlyFromTheServer(t *testing.T) {
 		// own chip markup for each (POST /uploads answers it as "chip",
 		// ui.AttachmentChipHTML), never the file's name or link.
 		".innerHTML = chips.join('')",
+		// An in-chat ask card's re-read before it sends (ask_card.go InChat):
+		// the server's own card row (GET AskCardsPath, handleAskCards), parsed
+		// as an inert document — askCardJS's live read, the same route.
+		"DOMParser",
 	}
 	if strings.Join(gotSinks, "\n") != strings.Join(wantSinks, "\n") {
 		t.Errorf("agentChatScript's HTML sinks changed:\n got:\n  %s\nwant:\n  %s",
 			strings.Join(gotSinks, "\n  "), strings.Join(wantSinks, "\n  "))
 	}
-	if n := strings.Count(js, "innerHTML"); n != len(wantSinks) {
+	if n := strings.Count(js, "innerHTML") + strings.Count(js, "DOMParser"); n != len(wantSinks) {
 		t.Errorf("agentChatScript touches innerHTML %d times; the ledger above lists %d", n, len(wantSinks))
 	}
 	var calls []string
