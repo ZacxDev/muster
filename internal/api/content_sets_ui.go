@@ -197,6 +197,10 @@ func (s *Server) handleContentMediaServe(w http.ResponseWriter, r *http.Request)
 		http.NotFound(w, r)
 		return
 	}
+	if e.MediaPurgedAt != nil {
+		http.NotFound(w, r) // muster deleted them (RunContentMediaSweep): nothing to read
+		return
+	}
 	m := e.Media[n]
 	body, _, err := s.ext.Uploads.Objects.Get(r.Context(), m.Key)
 	if err != nil {
@@ -276,8 +280,12 @@ func contentCardsHTML(pending, review []plugins.ContentSet, now time.Time, p car
 	return b.String()
 }
 
-// contentThumbsHTML is entry e's thumbnails, or "media later".
+// contentThumbsHTML is entry e's thumbnails, "media later", or that muster
+// deleted them (no post could need them any more).
 func contentThumbsHTML(e plugins.ContentEntry) string {
+	if e.MediaPurgedAt != nil {
+		return `<span class="text-xs text-fg2" data-content-media-purged>media deleted: no longer needed</span>`
+	}
 	if len(e.Media) == 0 {
 		return `<span class="text-xs text-fg2" data-content-media-later>media later</span>`
 	}
@@ -700,6 +708,9 @@ func contentEntryCardHTML(cs plugins.ContentSet, e plugins.ContentEntry, scheds 
 // contentCardThumbsHTML is a card's images (no link: the card is one), or
 // "media later" / how many videos.
 func contentCardThumbsHTML(e plugins.ContentEntry) string {
+	if e.MediaPurgedAt != nil {
+		return `<span class="text-xs text-fg2" data-content-media-purged>media deleted: no longer needed</span>`
+	}
 	if len(e.Media) == 0 {
 		return `<span class="text-xs text-fg2" data-content-media-later>media later</span>`
 	}

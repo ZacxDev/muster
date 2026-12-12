@@ -2005,7 +2005,9 @@ be filed is refused then, naming its key.
    `muster content-set media <entry> <file>...`: the **owner's alone**, with
    their own personal token as above (no plugin, hook token or agent binds
    an entry's media), multipart, one `media` part per file in order. muster sniffs and hashes the bytes and keeps
-   them under `uploads/plugin-content/` for the owner's thumbnails
+   them under `plugin-content/` (outside the expiring `uploads/` prefix; no
+   lifecycle rule may name it) for the owner's thumbnails and the plugin's
+   read on the entry's day, and deletes them once no post can need them
    ([uploads.md](uploads.md#content-set-media)). **Each binding starts the
    entry's veto window again** and is audited with who bound it. While an
    approved set has entries in their veto window, it is an **Attention item**

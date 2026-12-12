@@ -101,7 +101,9 @@ func contentEntryDetailHTML(sc officerScope, cs plugins.ContentSet, e plugins.Co
 	// Capped at the prose measure (ui.ProseWidthClass): on a wide screen the
 	// page's card is wide, and a post at full width is unreadable.
 	b.WriteString(`<p class="` + ui.ProseWidthClass + ` whitespace-pre-wrap break-words text-sm text-fg" data-content-body>` + esc(e.Body) + `</p>`)
-	if len(e.Media) == 0 {
+	if e.MediaPurgedAt != nil {
+		b.WriteString(`<p class="text-xs text-fg2" data-content-media-purged>Its images were deleted once it could no longer be posted.</p>`)
+	} else if len(e.Media) == 0 {
 		b.WriteString(`<p class="text-xs text-fg2" data-content-media-later>Its images come later: you can veto it once they are added.</p>`)
 	} else {
 		b.WriteString(`<div class="flex flex-col gap-2" data-content-media>`)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"strings"
 	"testing"
@@ -209,4 +210,75 @@ func TestTheBootRefusesPagesWhoseStoreCannotWritePages(t *testing.T) {
 	if err := probePagesStore(context.Background(), true, nil); err != nil {
 		t.Errorf("no attachments probed: %v", err)
 	}
+}
+
+// TestTheBootRefusesARuleThatExpiresContentMedia: with plugins and
+// attachments on, a lifecycle rule READ from the bucket that would expire
+// objects under plugin-content/ (Coverage counts a rule with no prefix too)
+// REFUSES the boot, naming the prefix and the fix — such a rule is what
+// deleted every medium of a set bound more than 8 days before its posts.
+// Plugins off or no attachments check nothing; a clean bucket is no error.
+func TestTheBootRefusesARuleThatExpiresContentMedia(t *testing.T) {
+	quiet := log.New(io.Discard, "", 0)
+	if err := checkContentMediaStore(context.Background(), true, contentSvc(&uploadstest.Objects{Coverage: uploads.LifecycleCoverage{Expire: 1}}), quiet); err != nil {
+		t.Fatalf("control: an uploads/ rule only, a credential that can: %v", err)
+	}
+	err := checkContentMediaStore(context.Background(), true, contentSvc(&uploadstest.Objects{Coverage: uploads.LifecycleCoverage{Expire: 1, ContentExpire: 2}}), quiet)
+	if err == nil || !strings.Contains(err.Error(), "2 lifecycle rule(s)") || !strings.Contains(err.Error(), "expire objects under plugin-content/") ||
+		!strings.Contains(err.Error(), "Narrow the rule to uploads/") {
+		t.Errorf("a rule expiring plugin-content/: %v; want the boot refused naming it", err)
+	}
+	bad := &uploadstest.Objects{Coverage: uploads.LifecycleCoverage{ContentExpire: 1}, FailPut: errors.New("AccessDenied")}
+	if err := checkContentMediaStore(context.Background(), false, contentSvc(bad), quiet); err != nil {
+		t.Errorf("plugins off checked: %v", err)
+	}
+	if err := checkContentMediaStore(context.Background(), true, nil, quiet); err != nil {
+		t.Errorf("no attachments checked: %v", err)
+	}
+}
+
+// TestAStoreProblemAtBootIsAWarningNotARefusal: content sets are on whenever
+// plugins are, so a bucket that does not answer, a lifecycle the key may not
+// read, or a key that cannot write or delete under plugin-content/ must BOOT
+// (the uploads contract: a store problem turns a feature off, never the
+// server) — with a WARNING naming what is wrong and the grant to add. CI's
+// e2e fixture points at a store that refuses connections, and the earlier
+// refusal took that server down.
+func TestAStoreProblemAtBootIsAWarningNotARefusal(t *testing.T) {
+	refused := errors.New(`dial tcp 127.0.0.1:18572: connect: connection refused`)
+	for name, tc := range map[string]struct {
+		o    *uploadstest.Objects
+		want []string
+	}{
+		"unreachable": {&uploadstest.Objects{RulesErr: refused, FailPut: refused, FailDelete: refused},
+			[]string{"lifecycle could not be read at boot", "UNKNOWN", "plugin-content/"}},
+		"lifecycle unreadable": {&uploadstest.Objects{RulesErr: uploads.ErrLifecycleUnreadable},
+			[]string{"UNKNOWN", "plugin-content/"}},
+		"cannot write": {&uploadstest.Objects{FailPut: errors.New("AccessDenied")},
+			[]string{"could not write and delete there at boot", "arn:aws:s3:::<bucket>/plugin-content/*"}},
+		"cannot delete": {&uploadstest.Objects{FailDelete: errors.New("AccessDenied")},
+			[]string{"could not write and delete there at boot", "arn:aws:s3:::<bucket>/plugin-content/*"}},
+	} {
+		var buf bytes.Buffer
+		if err := checkContentMediaStore(context.Background(), true, contentSvc(tc.o), log.New(&buf, "", 0)); err != nil {
+			t.Errorf("%s: the boot was refused: %v", name, err)
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(buf.String(), w) {
+				t.Errorf("%s: logged %q; want %q", name, buf.String(), w)
+			}
+		}
+		if !strings.Contains(buf.String(), "WARNING") {
+			t.Errorf("%s: nothing logged as a WARNING: %q", name, buf.String())
+		}
+	}
+	// the control: a clean bucket logs nothing at all
+	var buf bytes.Buffer
+	if err := checkContentMediaStore(context.Background(), true, contentSvc(&uploadstest.Objects{}), log.New(&buf, "", 0)); err != nil || buf.Len() != 0 {
+		t.Errorf("a clean bucket: %v, logged %q", err, buf.String())
+	}
+}
+
+func contentSvc(o *uploadstest.Objects) *uploads.Service {
+	return &uploads.Service{Store: &uploadstest.Store{}, Objects: o, MaxBytes: 1 << 20}
 }

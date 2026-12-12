@@ -41,7 +41,8 @@ The access key needs only this, on the bucket (S3/MinIO policy):
   "Statement": [
     {"Effect": "Allow",
      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
-     "Resource": ["arn:aws:s3:::<bucket>/uploads/*", "arn:aws:s3:::<bucket>/pages/*"]},
+     "Resource": ["arn:aws:s3:::<bucket>/uploads/*", "arn:aws:s3:::<bucket>/pages/*",
+                  "arn:aws:s3:::<bucket>/plugin-content/*"]},
     {"Effect": "Allow",
      "Action": ["s3:ListBucket", "s3:GetBucketLocation", "s3:GetLifecycleConfiguration",
                 "s3:ListBucketMultipartUploads"],
@@ -53,6 +54,12 @@ The access key needs only this, on the bucket (S3/MinIO policy):
 `pages/*` is where files sent through a [shareable page](pages.md#files) are
 kept, until their page is deleted. Give it no lifecycle rule.
 
+`plugin-content/*` is where the media of an [approved content
+set](#content-set-media) are kept, until muster deletes them. Give it no
+lifecycle rule either: with plugins on, a boot that finds one is refused (a key
+that cannot write and delete there is only a boot WARNING, and content-set
+binds fail until it can).
+
 `s3:AbortMultipartUpload` and `s3:ListBucketMultipartUploads` are what let a
 failed upload be cleaned up. A file over 5 MiB is written as a multipart
 upload, and when the upload fails (the client goes away, the read deadline
@@ -61,7 +68,9 @@ left. Without these two permissions the parts stay in the bucket.
 (`s3:ListMultipartUploadParts` is not needed: measured against MinIO, cleanup
 works without it.)
 
-Give the bucket a lifecycle rule for `uploads/` that does both of these:
+Give the bucket a lifecycle rule for `uploads/` — **and only for `uploads/`**
+(a rule with no prefix also expires `pages/` and `plugin-content/`) — that
+does both of these:
 
 - **expires objects** after longer than the link lifetime. An expired link
   stops working, but its object stays in the bucket.
@@ -214,17 +223,39 @@ object is still in the bucket. The object itself lives as long as the
 
 An entry of an [approved content set](plugins.md#approved-content-sets) has
 its media bound before its day, so its owner can see them during its veto
-window. They are kept under `uploads/plugin-content/<entry>/<random id>` and
-served only to the owner (row-level security), on the Asks page's review card
-and the officer's page. A re-binding deletes the objects it replaced.
+window, and the set's plugin reads them from muster on the day it posts. They
+are kept under **`plugin-content/<entry>/<random id>`** — outside `uploads/`
+— and served only to the owner (row-level security), on the Asks page's review
+card and the officer's page, and to the set's own plugin.
 
-⚠ **The `uploads/` lifecycle rule must keep objects at least 30 days on a
-deployment that uses content sets.** A medium is typically bound about a week
-before its post and then waits out a veto window (3 days by default); a rule
-of 8 days, as in the example above, can expire the owner's copy before the
-post goes out. Expiry does not change what is approved: the approval binds
-the media's SHA-256s, and the plugin uploads its own bytes at its check, which
-must hash to them. It only removes the owner's thumbnails.
+🔴 **Give `plugin-content/` no lifecycle rule.** A set is scheduled up to 180
+days ahead, so no fixed expiry is right for its media. These media used to be
+kept under `uploads/plugin-content/`, where the `uploads/` rule (8 days, as in
+the example above) deleted every medium of a set bound longer ago than that:
+the plugin's read of the medium was then a 502 and nothing posted. With
+plugins on, muster reads the bucket's lifecycle at boot and **refuses to
+boot** when an enabled rule would expire objects under `plugin-content/` (a
+rule with no prefix counts) — the one refusal, because that is a known hazard.
+Everything else is a loud WARNING and the server boots: a lifecycle it cannot
+read, a bucket that does not answer, and a key that cannot write and delete
+one object there ([the policy above](#configuration)); binding a content
+entry's media then fails with a 502 until the store takes it. (Shareable
+pages refuse the boot on a failed write — but only with `MUSTER_PAGES=1`, an
+explicit opt-in; content sets are on whenever plugins are.) The `uploads/`
+rule may keep its short expiry.
+
+**muster deletes them itself**, about hourly, once no post can need them:
+the entry was vetoed or posted, or its set was rejected, suspended or has
+expired. An entry still scheduled, due, in its veto window, or consumed by a
+draft that has not gone out (a failed draft is retried by reading them again)
+keeps its media until it is posted or its set expires. A delete that fails is
+logged and tried again on the next pass. A re-binding deletes the objects it
+replaced at once, as before. Once deleted, the owner's view shows "media
+deleted" and the plugin's read answers 409.
+
+Media bound before this change keep their `uploads/plugin-content/` keys:
+they are still served and deleted as above, nothing moves them, and the
+`uploads/` rule may still expire them first — they age out with their sets.
 
 ## The chief's chat
 

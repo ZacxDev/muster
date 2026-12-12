@@ -212,12 +212,21 @@ func (s *Service) DeletePageFiles(ctx context.Context, pageID int64) (int, error
 // ProbePages writes one small object under PagePrefix and deletes it again:
 // that the credential may do both where a page's files go (the access key's
 // policy names prefixes, and uploads/ alone is not enough).
-func (s *Service) ProbePages(ctx context.Context) error {
+func (s *Service) ProbePages(ctx context.Context) error { return s.probe(ctx, PagePrefix) }
+
+// ProbeContentMedia is ProbePages for ContentMediaPrefix, where an approved
+// content set's media are kept.
+func (s *Service) ProbeContentMedia(ctx context.Context) error {
+	return s.probe(ctx, ContentMediaPrefix)
+}
+
+// probe writes one small object under prefix and deletes it again.
+func (s *Service) probe(ctx context.Context, prefix string) error {
 	id, err := NewPublicID()
 	if err != nil {
 		return err
 	}
-	key := PagePrefix + ".muster-probe-" + id
+	key := prefix + ".muster-probe-" + id
 	if err := s.Objects.Put(ctx, key, strings.NewReader("probe"), 5, "text/plain"); err != nil {
 		return fmt.Errorf("write %s: %w", key, err)
 	}
