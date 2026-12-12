@@ -561,7 +561,8 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 
 	rep := fleetReport{Type: fleetReportType, V: fleetReportVersion, RequestID: requestID,
 		GeneratedAt: now.UTC().Format(time.RFC3339), Window: window, Sessions: rows}
-	// keepArcs is how many arc lines are shown: the size cap takes them first.
+	// keepArcs is how many arc lines are shown: the size cap takes them down
+	// to their reserve before any session (see the cap below).
 	keepArcs := len(arcs)
 	finish := func(omitted int) string {
 		var shown []fleetArcEntry
@@ -601,17 +602,32 @@ func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, 
 		rep.Coverage = fleetCoverage{Sessions: len(rep.Sessions), Omitted: omitted, Hosts: hosts, Gaps: g}
 		return asciiJSON(rep)
 	}
-	// 🔴 THE HARD CAP: the arc lines go first, from the oldest-active end;
-	// then sessions are dropped from that end until the whole encoding fits,
-	// and each dropped one is counted.
-	out := finish(omitted)
-	for len(out) > maxBytes && keepArcs > 0 {
-		keepArcs--
-		out = finish(omitted)
+	// arcBytes is what the arcs block takes in the encoding now.
+	arcBytes := func() int {
+		if rep.Arcs == "" {
+			return 0
+		}
+		return len(`,"arcs":`) + len(asciiJSON(rep.Arcs))
 	}
-	for len(out) > maxBytes && len(rep.Sessions) > 0 {
-		rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
-		omitted++
+	// 🔴 THE HARD CAP, with a slice held for the arc lines
+	// (fleetArcReserveBytes): while the block is larger than its slice, arc
+	// lines go first, from the oldest-active end; then sessions are dropped
+	// from that end, each counted, and their lines with them. A block smaller
+	// than its slice leaves the rest to sessions. Only with no session left
+	// does the block shrink below its slice.
+	out := finish(omitted)
+	for len(out) > maxBytes {
+		switch {
+		case keepArcs > 0 && arcBytes() > fleetArcReserveBytes:
+			keepArcs--
+		case len(rep.Sessions) > 0:
+			rep.Sessions = rep.Sessions[:len(rep.Sessions)-1]
+			omitted++
+		case keepArcs > 0:
+			keepArcs--
+		default:
+			return "", errFleetReport("the report does not fit a reply even with no sessions in it")
+		}
 		out = finish(omitted)
 	}
 	if len(out) > maxBytes {

@@ -2451,11 +2451,18 @@ is never "no arc"**: the compact line says nothing rather than something that
 could pass for none. The full line carries the cached read's age, so an old
 copy reads as old.
 
-**Dropped first.** An answer's rows are sized as before, without the lines; the
-block takes only the room left under the answer's cap, dropping lines from the
-least recently active end, and `arcs_omitted` counts them. No session is ever
-left out to make room for an arc line. In the fleet report the lines go before
-any session does.
+**A slice of the cap is held for them.** At fleet scale the rows alone fill an
+answer's 32 KiB cap (16 KiB for the mailed report), so up to **4 KiB** of it is
+held for the arcs block while rows are taken: a row is shown only if it fits
+together with the room its and every earlier shown row's arc lines need, at
+most 4 KiB. Lines that need less than that give the rest back to rows, and
+with no arc line nothing is held. Past the slice, lines are dropped from the
+least recently active end and `arcs_omitted` counts them; the block may also
+use room under one row that no further row could take. Every line names a
+session whose row is shown, and the answer's "not shown" counts (`truncated`,
+the report's `omitted`) are as before. Each view keeps its own form: compact
+lines in a compact page, full lines in a full page and the report, so about
+twice as many compact lines fit the slice.
 
 The mailed fleet report screens each line like every other free-text field
 (credential-shaped runs are cut out and counted) and carries lines only for

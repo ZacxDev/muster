@@ -36,10 +36,14 @@ import (
 // a line per session, each prefixed by the session's id — never a line inside
 // a row.
 //
-// 🔴 THE ARC LINES GO FIRST. An answer's rows are capped as before, without
-// them; the block then takes only the room that is left, dropping lines from
-// the least recently active end, and says how many it dropped
-// (arcs_omitted). No row is ever left out to make room for an arc line.
+// 🔴 A SLICE OF THE CAP IS HELD FOR THEM (fleetArcReserveBytes). At fleet
+// scale the rows alone fill an answer's cap, so an arcs block that took only
+// what the rows left never appeared. Rows are admitted with room held for the
+// arc lines of the rows admitted so far, at most the slice (admitFleetRows;
+// the report's cap loop is the same rule), so lines the slice does not need
+// go back to rows and with no line nothing is held. Past the slice, lines are
+// dropped from the least recently active end and arcs_omitted counts them.
+// Every line names a shown row.
 //
 // Bounds: a full line is at most fleetArcFullBytes, a compact one
 // fleetArcCompactBytes — the line itself, not its "<id> " prefix. The full
@@ -177,6 +181,53 @@ func fleetArcsBlock(entries []fleetArcEntry, nonce string) string {
 		lines = append(lines, e.id+" "+e.line)
 	}
 	return fence.Block{Preface: fleetArcsPreface, Marker: sessionArcMarker, Count: len(entries), Lines: lines}.Render(nonce)
+}
+
+// fleetArcReserveBytes is the slice of an answer's cap held for its arcs
+// block while rows are admitted (admitFleetRows): at fleet scale the rows
+// alone fill the cap, and an arcs block that only took what they left would
+// never appear. Only what the shown rows' lines need is held, so a block
+// smaller than this gives the rest back to rows.
+const fleetArcReserveBytes = 4 << 10
+
+// fleetArcNeed is the room the arcs block of entries takes in an answer,
+// held at most fleetArcReserveBytes; 0 for none.
+func fleetArcNeed(entries []fleetArcEntry, nonce string) int {
+	if len(entries) == 0 {
+		return 0
+	}
+	return min(len(`,"arcs":`)+len(toolJSON(fleetArcsBlock(entries, nonce))), fleetArcReserveBytes)
+}
+
+// admitFleetRows is the rows of a page an answer shows, in order, and the arc
+// entries of exactly those rows: lines[i] is rows[i]'s entry (an empty id:
+// none). Starting at size bytes (toolJSON), a row is admitted while it fits
+// under limit together with the room its and every earlier admitted row's arc
+// lines need (fleetArcNeed: at most the reserve) — so arc lines are never
+// crowded out by rows, and a reserve they do not use goes to rows. At least
+// one row is admitted, so a page is never empty while sessions remain. With
+// no arc lines it is the plain row cap. newSize is size with the admitted
+// rows, before any arcs block.
+func admitFleetRows(rows []any, lines []fleetArcEntry, size, limit int, nonce string) (shown []any, arcs []fleetArcEntry, newSize int) {
+	shown = []any{}
+	need := 0
+	for i, r := range rows {
+		n := len(toolJSON(r)) + 1
+		next, nextNeed := arcs, need
+		if lines[i].id != "" {
+			next = append(arcs[:len(arcs):len(arcs)], lines[i])
+			if need < fleetArcReserveBytes {
+				nextNeed = fleetArcNeed(next, nonce)
+			}
+		}
+		// 🔴 THE HARD CAP, less the arc lines' held room.
+		if len(shown) > 0 && size+n+nextNeed > limit {
+			break
+		}
+		size += n
+		shown, arcs, need = append(shown, r), next, nextNeed
+	}
+	return shown, arcs, size
 }
 
 // fitFleetArcs adds entries' block to out, keeping the answer (whose size so

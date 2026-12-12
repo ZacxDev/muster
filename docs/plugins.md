@@ -4701,8 +4701,9 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    block (`cairn-arc`) with a short [Cairn arc line](chief.md#arc-lines-in-the-fleet-reads)
    per described session that has one, each starting with the session's `id`
    — and `arcs_omitted`, how many of the described sessions' lines the cap
-   left out. Both are absent otherwise. The arc lines are left out before any
-   session is.
+   left out. Both are absent otherwise. Up to 4 KiB of the reply's 16 KiB
+   is held for the block (whatever it needs less of goes to sessions); past
+   that, lines are left out before any session is.
 3. **An error** — a version other than 1, a malformed field, or a window that
    is empty or longer than 4 days — is the same reply with no data:
 
