@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // A DECISION PUSHES A BUTTON (phone_decisions.go): the ledger, pinned as
@@ -110,7 +112,11 @@ func TestADraftsTextIsShownWholeOrNotApprovable(t *testing.T) {
 	if pushShowsWhole("   ") {
 		t.Error("a blank text is shown whole")
 	}
-	if pushShowsWhole("Our key is ghp_0123456789abcdefghijABCDEFGHIJ0123456789 for now") {
+	secretShaped := "Our key is ghp_" + strings.Repeat("A1b2", 9) + " for now"
+	if redact.Secrets(secretShaped) == secretShaped {
+		t.Fatal("control: the fixture is not one the secret scan redacts")
+	}
+	if pushShowsWhole(secretShaped) {
 		t.Error("a text a secret scan redacts is shown whole: the phone would show another text than the one approved")
 	}
 }
