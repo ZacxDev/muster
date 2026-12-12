@@ -94,16 +94,6 @@ func TestAnUnrankedHostStillDrawsAnIconOfTheSet(t *testing.T) {
 
 var hostMarkRe = regexp.MustCompile(`<span data-host-icon="([a-z]+)" role="img" aria-label="Host: ([^"]+)" title="Host: ([^"]+)" class="inline-flex h-4 w-4 shrink-0 items-center justify-center text-fg2"><svg class="h-4 w-4 shrink-0"`)
 
-// headerOf is a card's header slot as rendered.
-func headerOf(t *testing.T, card string) string {
-	t.Helper()
-	i := strings.Index(card, `data-card-slot="header"`)
-	if i < 0 {
-		t.Fatalf("no header slot:\n%s", card)
-	}
-	return card[i:]
-}
-
 // TestAMirroredPageBadgeLeadsWithItsHostsIcon: the "On <host>" badge on
 // a window's own pages draws the icon its cards draw.
 func TestAMirroredPageBadgeLeadsWithItsHostsIcon(t *testing.T) {

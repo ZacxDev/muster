@@ -223,28 +223,6 @@ func (f *fakeStore) RenewKickoffClaim(_ context.Context, id int64, owner string,
 	return true, nil
 }
 
-// renewCount reports how many times a claim was successfully re-fenced.
-func (f *fakeStore) renewCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.renewals
-}
-
-// renewAttemptCount reports how many renewals were ATTEMPTED, successful or not.
-// This is the counter that can see a leaked ticker (see RenewKickoffClaim).
-func (f *fakeStore) renewAttemptCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.renewAttempts
-}
-
-// claimExpiry reports the current fence for an agent's claim (zero if unclaimed).
-func (f *fakeStore) claimExpiry(id int64) time.Time {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.claims[id].expires
-}
-
 func (f *fakeStore) ReleaseKickoffClaim(_ context.Context, id int64, owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -294,28 +272,6 @@ func (f *fakeStore) ClearKickoffFailure(_ context.Context, id int64) error {
 		f.agents[id] = a
 	}
 	return nil
-}
-
-func (f *fakeStore) kickedOff(id int64) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.agents[id].KickedOff
-}
-
-func (f *fakeStore) writeSet() map[int64]string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	m := make(map[int64]string, len(f.writes))
-	for _, w := range f.writes {
-		m[w.id] = w.status
-	}
-	return m
-}
-
-func (f *fakeStore) writeCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.writes)
 }
 
 // Remaining Store methods — present but minimal (unused by the reconciler).

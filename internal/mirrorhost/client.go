@@ -863,7 +863,7 @@ type listing struct {
 	// for it (mirror/repos.go).
 	repos map[string]string
 	// githubRepos is each window's GitHub <owner>/<name> by window id
-	// (originGitHubRepo), on the SAME repos message as repos.
+	// (originGitHubRepoIn), on the SAME repos message as repos.
 	githubRepos map[string]string
 	// work and colors are each window's live work counts and identity colour
 	// by window id (work.go), on messages of their own exactly like repos

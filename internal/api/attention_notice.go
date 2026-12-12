@@ -21,7 +21,7 @@ import (
 // session moves on (reconcileNudge, the same rule a nudge ask had).
 //
 // 🔴 WHERE IT POINTS IS JOINED WHEN DRAWN, NOT COPIED (the rule
-// nudgeSessionPath states): the decision that raised the notice
+// nudgeSessionPathIn states): the decision that raised the notice
 // (chief_nudges.ask_id) names the session, and a mirrored session's window is
 // resolved NOW over the owner's windows by its session key — so a window
 // renumbered since still resolves to its new index, and one that no longer
@@ -141,7 +141,7 @@ func (s *Server) noticeItemNow(ctx context.Context, a attention.Ask) attentionIt
 // noticeItem is notice a as an attention item: ds is the decisions behind the
 // owner's notices (noticeDecisions), hosts the owner's windows.
 //
-// 🔴 OWNER-CHECKED, as nudgeSessionPath is: a decision of another owner's that
+// 🔴 OWNER-CHECKED, as nudgeSessionPathIn is: a decision of another owner's that
 // names this ask id is ignored (row-level security reads none; the check holds
 // with it rolled back).
 func noticeItem(a attention.Ask, ds map[int64]chiefnudge.Decision, hosts []mirror.HostView) attentionItem {

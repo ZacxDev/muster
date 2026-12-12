@@ -171,18 +171,6 @@ func (k askerOf) from(it attentionItem, hosts func() []mirror.HostView) bool {
 	return ok && ref.Host == w.Host && ref.Session == w.Session && (w.Window == "" || ref.Window == w.Window)
 }
 
-// only is items without what is not k's (has).
-func (k askerOf) only(items []attentionItem, hosts []mirror.HostView) []attentionItem {
-	hs := func() []mirror.HostView { return hosts }
-	out := items[:0:0]
-	for _, it := range items {
-		if k.has(it, hs) {
-			out = append(out, it)
-		}
-	}
-	return out
-}
-
 // askerAsks is ctx's principal's open asks raised by r's asker, as the Asks
 // page builds them (attentionItemsWith: a question to the chief and a notice
 // are not asks waiting on the owner), and whether ANY open ask was raised by
@@ -279,23 +267,12 @@ func (s *Server) asksFilter(ctx context.Context, q url.Values, hosts []mirror.Ho
 	return s.resolveAsker(ctx, ref, func() []mirror.HostView { return hosts })
 }
 
-// attentionReturn is where an answer or a dismissal given on a page that
-// draws the answer form outside the Asks page sends the browser back to: the
-// form's `return`, when it is one of those pages (an ask's own page, an
-// officer's page) on this origin (safeReturnTo — never an open redirect);
-// otherwise the queue.
-func attentionReturn(r *http.Request) string {
-	if v, ok := attentionReturnPage(r); ok {
-		return v
-	}
-	return attentionPath
-}
-
-// attentionReturnPage is the form's `return` when it is such a page
-// (attentionReturn's rule), and whether it is. 🔴 A session page (an agent's,
-// a window's rendered view) is not one any more: it draws no answer form (see
-// NO BLOCK ON THE SESSION PAGE above), so a `return` naming one lands on the
-// queue.
+// attentionReturnPage is the form's `return` when it is a page that draws the
+// answer form outside the Asks page (an ask's own page, an officer's page) on
+// this origin (safeReturnTo — never an open redirect), and whether it is.
+// 🔴 A session page (an agent's, a window's rendered view) is not one any
+// more: it draws no answer form (see NO BLOCK ON THE SESSION PAGE above), so a
+// `return` naming one lands on the queue.
 func attentionReturnPage(r *http.Request) (string, bool) {
 	v := r.PostFormValue("return")
 	if v == "" || safeReturnTo(v) != v {

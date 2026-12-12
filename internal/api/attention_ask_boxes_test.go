@@ -18,7 +18,7 @@ import (
 
 // THE ASKS' ANSWER BOXES: the microphone on every one (ui.DictateControlHTML)
 // and the "View in session" link (attentionSessionPath), including a chief
-// nudge's ask, which names no session of its own (nudgeSessionPath).
+// nudge's ask, which names no session of its own (nudgeSessionPathIn).
 
 // boxNudges is a chief-nudge store holding exactly byAsk; ByAsk is the one
 // method the link reads (any other call panics on the nil Store). It answers

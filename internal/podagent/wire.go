@@ -158,15 +158,10 @@ func buildResponse(id string, items []ReplyItem) responseObject {
 	return resp
 }
 
-// WriteResponse writes a settled turn. The REPLY is the text segments (each its
-// own message item; muster joins items with a blank line); tool calls are
-// streamed as native tool items.
-func WriteResponse(w http.ResponseWriter, id string, items []ReplyItem, stream bool) {
-	WriteResponseUsage(w, id, items, nil, stream)
-}
-
-// WriteResponseUsage is WriteResponse with the turn's token usage on
-// response.completed's response (nil: none, as WriteResponse writes).
+// WriteResponseUsage writes a settled turn. The REPLY is the text segments
+// (each its own message item; muster joins items with a blank line); tool
+// calls are streamed as native tool items. usage is the turn's token usage on
+// response.completed's response (nil: none).
 func WriteResponseUsage(w http.ResponseWriter, id string, items []ReplyItem, usage *Usage, stream bool) {
 	resp := buildResponse(id, items)
 	resp.Usage = usage

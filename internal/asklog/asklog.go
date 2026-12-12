@@ -207,15 +207,6 @@ func Answered(outcome string) bool {
 	return outcome == OutcomeAnswered || outcome == OutcomeAnsweredInSession || outcome == OutcomeDeclined
 }
 
-// soft reports whether outcome may still be replaced by an answer: an ask that
-// looked expired, superseded, moved on or gone can have its answer recorded
-// later (a question store entry resolved after it expired; the host's next list
-// arriving before the answer route finished).
-func soft(outcome string) bool {
-	return outcome == OutcomeMovedOn || outcome == OutcomeExpired || outcome == OutcomeGone || outcome == OutcomeSuperseded ||
-		outcome == OutcomeUnknown
-}
-
 // StaleKinds are the kinds whose resolution lives only in the process that
 // opened them (a plain-text question's reply link; an opencode ask's leaving
 // the window): after a restart nothing can resolve them, so CloseStale closes

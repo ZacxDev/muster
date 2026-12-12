@@ -53,7 +53,7 @@ func TestNoWriterPutsTheKickoffInTheAsk(t *testing.T) {
 	// agent_dispatch's APPROVAL card (dispatch_approval.go) is raised by
 	// raiseHeldCard (PR #682 round 1: with its hold, in one transaction):
 	// unnotified like a proposal's, then notified with no answer actions
-	// (proposalCardFiled). Its question is approvalQuestion over the
+	// (proposalCardFiled). Its question is approvalQuestionFor over the
 	// dispatch's own arguments: no succession, so no kickoff.
 	assertCallers(t, ".", "raiseProposalCard", []string{"chief_proposal.go:fileProposal", "routing_rules.go:toolRoutingRulePropose"})
 	assertCallers(t, ".", "raiseHeldCard", []string{"host_dispatch.go:fileHeldDispatch"})

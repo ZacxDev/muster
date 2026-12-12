@@ -97,7 +97,7 @@ type AgentTerminalView struct {
 	// BadgeHost and BadgeHostIcon are the mirrored host the badge names and its
 	// icon key (HostIconFor): the badge leads with the icon its cards draw.
 	BadgeHost, BadgeHostIcon string
-	// RawName, when set, is the title's tooltip (mirrorSessionTitle): a
+	// RawName, when set, is the title's tooltip (mirrorEntryTitle): a
 	// mirrored session titled by its host's label ("mango:1") keeps its real
 	// tmux session name findable (no longer drawn beside it: the header's room
 	// is the tags'). "" = the title alone.

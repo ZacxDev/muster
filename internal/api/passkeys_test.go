@@ -362,19 +362,6 @@ func (w *invWorld) resetForm(sub, pw string, removePasskeys bool) url.Values {
 	return v
 }
 
-// adminPasskeyCalls counts the requests muster made to GoTrue's ADMIN passkey
-// API (GET /admin/users/{id}/passkeys, DELETE …/passkeys/{id}) — the API a
-// reset deletes through.
-func (w *invWorld) adminPasskeyCalls() int {
-	n := 0
-	for _, c := range w.fake.Calls() {
-		if strings.HasPrefix(c.Path, "/admin/users/") && strings.Contains(c.Path, "/passkeys") {
-			n++
-		}
-	}
-	return n
-}
-
 // TestAResetWithoutTheBoxKeepsThePasskeys: a reset with the "Also remove all
 // my passkeys" box left unticked (the default) sets the password, ends the
 // other sessions — and keeps every passkey, which still signs in, with its

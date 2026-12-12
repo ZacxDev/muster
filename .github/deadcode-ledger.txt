@@ -16,83 +16,13 @@
 # procsrc_darwin.go calls: they are live, and must never be "cleaned up".
 #
 # <file> <symbol>  <reason>
-cmd/ccd/approve.go approvalResponse                               default-argument wrapper of podagent.ApprovalResponse: delete, and retarget comments that name it
-cmd/ccd/connect.go musterPOST                                     default-argument wrapper of podagent.MusterPOST: delete, and retarget comments that name it
-cmd/ccd/tmux.go tmuxTerminal.envArgs                              default-argument wrapper of envArgsWith: delete, and retarget comments that name it
-internal/agentprovision/execscrub_test.go plantScript             test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.claimExpiry           test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.kickedOff             test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.renewAttemptCount     test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.renewCount            test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.writeCount            test helper with no caller: delete
-internal/agents/fakestore_test.go fakeStore.writeSet              test helper with no caller: delete
 internal/agentstatus/agentstatus.go Promoter.Done                 owner decision: nobody waits on the lifecycle channel (shutdown-ordering gap, or surplus?)
-internal/api/asks_drafts.go draftsPanel                           default-argument wrapper of draftsPanelWith: delete, and retarget comments that name it
-internal/api/attention_asker.go askerOf.only                      no caller: delete
-internal/api/attention_asker.go attentionReturn                   no caller: delete
-internal/api/attention_push_target.go Server.nudgeSessionPath     default-argument wrapper of nudgeSessionPathIn: delete, and retarget comments that name it
 internal/api/chief_agent.go Server.recapSessionKey                owner decision: the only production caller of recapSessionName; does the recap conversation still exist?
-internal/api/chief_chats.go Server.openSideChat                   default-argument wrapper of openSideChatOn: delete, and retarget comments that name it
-internal/api/chief_nudge_pg_test.go nudgeFixture.sessionMessages  test helper with no caller: delete
-internal/api/close_reason_handler_test.go streamServer            test helper with no caller: delete
-internal/api/dispatch_approval.go approvalQuestion                default-argument wrapper of approvalQuestionFor: delete, and retarget comments that name it
-internal/api/isolation_credentials_test.go htmlEscape             test helper with no caller: delete
-internal/api/isolation_test.go isoRouter.count                    test helper with no caller: delete
-internal/api/mirror_send_again_test.go joinUnconfirmed            test helper with no caller: delete
-internal/api/mirror_send_again_test.go unconfirmedErr.Error       test helper with no caller: delete
-internal/api/mirror_send_again_test.go unconfirmedErr.Unwrap      test helper with no caller: delete
-internal/api/officer_fix_loop_test.go shepAPIRig.heldFix          test helper with no caller: delete
-internal/api/officer_push_test.go officerPushControl              test helper with no caller: delete
-internal/api/openrouter.go fetchOpenRouterModels                  no caller: delete
-internal/api/passkeys_test.go invWorld.adminPasskeyCalls          test helper with no caller: delete
-internal/api/plugin_server_fixture_pg_test.go pushesTo            test helper with no caller: delete
-internal/api/registration_test.go stubGate.ClearGate              test helper with no caller: delete
-internal/api/registration_test.go stubGate.MintGate               test helper with no caller: delete
-internal/api/registration_test.go stubGate.ReadGate               test helper with no caller: delete
-internal/api/session_turns.go sessionTurnCount.begin              default-argument wrapper of beginEdge: delete, and retarget comments that name it
-internal/api/spawn_authority_pg_test.go spawnHostMirror.setSpawn  test helper with no caller: delete
-internal/api/stepup_test.go fresh                                 test helper with no caller: delete
-internal/asklog/asklog.go soft                                    no caller: delete
-internal/cmd/host/hookconfig.go homePath                          no caller: delete
-internal/cmd/host/hookconfig.go hookConfigPathRaw                 no caller: delete
-internal/cmd/server/features_test.go logLineFor                   test helper with no caller: delete
-internal/cmd/server/provisioner.go buildGateway                   default-argument wrapper of buildGatewayWith: delete, and retarget comments that name it
-internal/githubapp/fake_test.go fakeGitHub.pullReadCount          test helper with no caller: delete
-internal/mirrorhost/procsrc_parse_test.go fakeProcs.cwd           test helper with no caller: delete
-internal/mirrorhost/repo.go originGitHubRepo                      default-argument wrapper of originGitHubRepoIn: delete, and retarget comments that name it
-internal/mirror/wirehosts_test.go jsonHost.pasted                 test helper with no caller: delete
-internal/officers/declared_db.go TypeOf                           no caller: delete
-internal/oidc/oidctest/fake.go Fake.Advance                       test-support API with no caller: delete
-internal/oidc/oidctest/fake.go Fake.Calls                         test-support API with no caller: delete
-internal/opencodehost/opencodetest/asks.go FixtureFrames          test-support API with no caller: delete
-internal/opencodehost/opencodetest/send.go Server.SetCommands     test-support API with no caller: delete
-internal/pages/asset.go AssetTypes                                no caller: delete
-internal/plugins/dispatch_hold.go HoldTTL                         no caller: delete
-internal/podagent/wire.go WriteResponse                           default-argument wrapper of WriteResponseUsage: delete, and retarget comments that name it
 internal/previewgw/auth.go Gateway.spendEntryCode                 owner decision: applies a share==0 restriction its live sibling does not; confirm the live path did not lose it
 internal/previewgw/gateway.go Gateway.Registry                    owner decision: are the preview gateway metrics served anywhere?
 internal/telemetry/http.go Annotate                               owner decision: public tracing helper with no caller; keep as API or delete
-internal/theme/theme.go Names                                     no caller: delete
 internal/ui/agent_actions.go AgentRotateWhy                       owner decision: the rotate dialog likely shows the generic step-up sentence; wire this in or delete it
-internal/ui/agents.go agentModelLabel                             no caller: delete
-internal/ui/agents.go lazyCombobox                                default-argument wrapper of lazyComboboxPreselect: delete, and retarget comments that name it
-internal/ui/chief_chats_test.go chiefPage                         test helper with no caller: delete
-internal/ui/chief_panel.go ChiefPanelToggle                       no caller: delete
-internal/ui/documents_test.go allRenderables                      test helper with no caller: delete
-internal/ui/documents_test.go jsValueAfter                        test helper with no caller: delete
-internal/ui/documents_test.go listFragments                       test helper with no caller: delete
-internal/ui/documents_test.go sampleHeaderCard                    test helper with no caller: delete
-internal/ui/fixtures_test.go sampleAgentCards                     test helper with no caller: delete
-internal/ui/helpers_test.go renderCard                            test helper with no caller: delete
-internal/ui/host_icons_test.go headerOf                           test helper with no caller: delete
 internal/ui/live.go liveMargin                                    owner decision: check the live JS for its own copy of the staleness rule first
 internal/ui/live.go LiveStale                                     owner decision: check the live JS for its own copy of the staleness rule first
 internal/ui/live.go LiveWakeStale                                 owner decision: check the live JS for its own copy of the staleness rule first
-internal/ui/markdown.go mdInline                                  default-argument wrapper of mdInlineOpts: delete, and retarget comments that name it
-internal/ui/mirror.go mirrorSessionTitle                          default-argument wrapper of mirrorEntryTitle (also drop its two rows in internal/textplain/sinks_test.go): delete, and retarget comments that name it
-internal/ui/nodes_helpers_test.go parseArticle                    test helper with no caller: delete
-internal/ui/nodes_helpers_test.go realisticMirror                 test helper with no caller: delete
-internal/ui/page_card.go IsPageTool                               no caller: delete
-internal/ui/tool_labels_test.go mapValues                         test helper with no caller: delete
-internal/usageping/usageping.go Bands                             no caller: delete
 internal/users/identities.go IdentityObject                       owner decision: identity link/unlink may be missing from the audit log

@@ -105,19 +105,6 @@ func (c *modelCache) refreshLocked(ctx context.Context) error {
 	return nil
 }
 
-// fetchOpenRouterModels is the catalogue as agent-runtime slugs.
-func fetchOpenRouterModels(ctx context.Context) ([]string, error) {
-	entries, err := fetchOpenRouterCatalog(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(entries))
-	for _, m := range entries {
-		ids = append(ids, "openrouter/"+m.ID)
-	}
-	return ids, nil
-}
-
 // fetchOpenRouterCatalog reads OpenRouter's public model list: each model's id
 // and display name, sorted by id.
 func fetchOpenRouterCatalog(ctx context.Context) ([]CatalogModel, error) {

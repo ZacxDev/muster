@@ -156,7 +156,7 @@ func TestADispatchIsRefusedExactlyWhenNoGatewayIsNamed(t *testing.T) {
 		err = prov.Dispatch(context.Background(), store.agent.ID, true)
 		if err == nil {
 			t.Fatalf("a kickoff dispatch was ACCEPTED on a deployment with no gateway, so the "+
-				"adapter was told a kickoff is deliverable when buildGateway returned nil.\n"+
+				"adapter was told a kickoff is deliverable when buildGatewayWith returned nil.\n"+
 				"  transcript: %s", store.transcript())
 		}
 		if !errors.Is(err, agentprovision.ErrKickoffUndeliverable) {

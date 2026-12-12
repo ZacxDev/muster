@@ -487,8 +487,8 @@ for (const vp of viewports) {
       mkchief(false);
       try {
         // Opened: not a tap (a tap's shifts are excluded as input) but a click
-        // dispatched by script on a launcher — ChiefPanelToggle's markup, whose
-        // handler is delegated on document — so whatever the panel's loading
+        // dispatched by script on a launcher — a button carrying
+        // data-chief-panel-toggle, whose handler is delegated on document — so whatever the panel's loading
         // moves is counted.
         await measure(page, '/tasks');
         await resetCls(page);

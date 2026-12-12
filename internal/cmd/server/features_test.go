@@ -252,15 +252,6 @@ func bootLog(t *testing.T, cfg config) string {
 	return buf.String()
 }
 
-func logLineFor(out, prefix string) string {
-	for _, l := range strings.Split(out, "\n") {
-		if strings.HasPrefix(l, prefix) {
-			return l
-		}
-	}
-	return ""
-}
-
 // TestAKeylessInstallReportsSuggestAndFocusOffNotMisconfigured is the
 // regression for the ON-lie, as the operator settled it (#441 round 0, Q1):
 // with suggested replies on (the default) and no OpenRouter key, the boot log

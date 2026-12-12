@@ -2887,7 +2887,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 			// 🔴 AND THE NAME IS READ OFF THE CONSTRUCTED GATEWAY, NOT OFF THE CONFIG.
 			// An earlier revision printed a.cfg.agentGateway() while its own comment
 			// claimed the line said "which formula this process is using" — a readback
-			// of the REQUEST, not of the object, so a buildGateway that mapped a value
+			// of the REQUEST, not of the object, so a buildGatewayWith that mapped a value
 			// to the wrong Runtime would print the value the operator set and be wrong.
 			// The type assertion is what makes this the object's own answer.
 			//

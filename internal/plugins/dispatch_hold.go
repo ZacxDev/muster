@@ -74,18 +74,9 @@ const (
 // CardHoldDoor is the door agent_dispatch's card holds are filed with.
 const CardHoldDoor = "card"
 
-// HoldTTL is how long a hold filed through door can be approved: CardHoldTTL
-// for a card's, DispatchHoldTTL for any other. THE one rule: holdTTLSQL is the
-// same choice in SQL.
-func HoldTTL(door string) time.Duration {
-	if door == CardHoldDoor {
-		return CardHoldTTL
-	}
-	return DispatchHoldTTL
-}
-
-// holdTTLSQL is HoldTTL in SQL for the hold row h, the card TTL's seconds in
-// $card and the other's in $mcp.
+// holdTTLSQL is how long the hold row h can be approved, by the door it was
+// filed through: CardHoldTTL (its seconds in $card) for a card's
+// (CardHoldDoor), DispatchHoldTTL (its seconds in $mcp) for any other.
 func holdTTLSQL(card, mcp string) string {
 	return `(CASE WHEN h.detail->>'door' = '` + CardHoldDoor + `' THEN ` + card + `::double precision ELSE ` + mcp + `::double precision END)`
 }
@@ -123,7 +114,7 @@ type DispatchHold struct {
 	ID string
 	// RowID is its audit row.
 	RowID int64
-	// At is when it was filed; ExpiresAt is At + HoldTTL(its door).
+	// At is when it was filed; ExpiresAt is At + its door's TTL (holdTTLSQL).
 	At, ExpiresAt time.Time
 	// Expired: ExpiresAt is past, by the database's clock.
 	Expired bool

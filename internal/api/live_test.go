@@ -169,7 +169,7 @@ func stalledCount() int {
 // round 1, 🟡1).
 func TestATimedOutBeatIsForgottenWhenItsSocketEnds(t *testing.T) {
 	// A beat every millisecond to a page that never reads, over small socket
-	// buffers: the buffers fill and a beat times out (streamServer's 300 ms
+	// buffers: the buffers fill and a beat times out (streamServerWith's 300 ms
 	// write bound) — a real stall, not a forced error.
 	var noted atomic.Int64
 	s, ts, _ := streamServerWith(t, &fakeMirror{online: true}, &socketSettings{every: time.Millisecond, stallNoted: func() { noted.Add(1) }})

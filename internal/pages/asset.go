@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"strings"
 	"time"
 )
@@ -62,16 +61,6 @@ var assetTypes = map[string]string{
 // AssetTypeAllowed reports whether a file whose SNIFFED type is ct may be a
 // page asset.
 func AssetTypeAllowed(ct string) bool { return assetTypes[ct] != "" }
-
-// AssetTypes is the six types, sorted (for a refusal's words).
-func AssetTypes() []string {
-	out := make([]string, 0, len(assetTypes))
-	for t := range assetTypes {
-		out = append(out, t)
-	}
-	sort.Strings(out)
-	return out
-}
 
 // IsVideo reports whether an asset of type ct plays in a <video>.
 func IsVideo(ct string) bool { return assetTypes[ct] == "video" }

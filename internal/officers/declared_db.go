@@ -204,9 +204,3 @@ func SlugMaxFor(namespacePrefix string, maxInstances int) int {
 	}
 	return MaxInstanceNameLen(namespacePrefix) - len(InstanceNamePrefix) - 1 - len(strconv.Itoa(maxInstances))
 }
-
-// TypeOf is an officer id's type: the part before the colon.
-func TypeOf(id string) string {
-	t, _, _ := strings.Cut(id, ":")
-	return t
-}

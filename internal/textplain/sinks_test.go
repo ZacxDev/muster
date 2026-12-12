@@ -91,7 +91,6 @@ var apiLabelBuilders = map[string]bool{"pageSessionLink": true}
 var plainingHelpers = map[string]bool{
 	"mirrorEntryTitle":    true,
 	"mirrorDisplayName":   true,
-	"mirrorSessionTitle":  true,
 	"mirrorTerminalTitle": true,
 	// A session's name (session_name.go): its resolved name is already plain;
 	// the displayName it falls back to goes through plainOr.
@@ -115,7 +114,6 @@ var plainingHelpers = map[string]bool{
 var helperNameArgs = map[string][]int{
 	"mirrorEntryTitle":    {0, 1}, // label, title
 	"mirrorDisplayName":   {0, 1}, // label, title
-	"mirrorSessionTitle":  {0},    // label
 	"mirrorTerminalTitle": {0},    // title
 	"sessionTitle":        {1},    // displayName (the resolved name is plain already; name is the slug fallback)
 	"plainOr":             {0},    // s (the fallback is drawn as written)

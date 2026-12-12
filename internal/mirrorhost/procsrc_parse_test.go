@@ -190,13 +190,6 @@ func (f fakeProcs) table() (map[int]procInfo, map[int][]int, error) {
 	return f.procs, f.children, f.err
 }
 
-func (f fakeProcs) cwd(pid int) (string, error) {
-	if d, ok := f.cwd_[pid]; ok {
-		return d, nil
-	}
-	return "", os.ErrNotExist
-}
-
 func (f fakeProcs) cwds(pids []int) map[int]string {
 	out := map[int]string{}
 	for _, p := range pids {

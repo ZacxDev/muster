@@ -58,15 +58,6 @@ type hookConfig struct {
 	TmuxSocket string `json:"tmuxSocket,omitempty"`
 }
 
-// hookConfigPathRaw is MUSTER_MIRROR_HOOK_CONFIG, else defaultHookConfig,
-// unexpanded.
-func hookConfigPathRaw(getenv func(string) string) string {
-	if p := getenv(envHookConfig); p != "" {
-		return p
-	}
-	return defaultHookConfig
-}
-
 // hookConfigPath is where the hook config lives: MUSTER_MIRROR_HOOK_CONFIG,
 // else defaultHookConfig.
 func hookConfigPath(getenv func(string) string) string {
@@ -102,20 +93,6 @@ func readHookConfig(path string) (hookConfig, error) {
 		return c, fmt.Errorf("%s: %w", path, err)
 	}
 	return c, nil
-}
-
-// homePath expands a leading ~/ like expandHome, and says false when it
-// cannot: there is no home directory ($HOME unset). Never a literal "~"
-// path, which would land under the working directory.
-func homePath(p string) (string, bool) {
-	if rest, ok := strings.CutPrefix(p, "~/"); ok {
-		h, err := os.UserHomeDir()
-		if err != nil || h == "" {
-			return "", false
-		}
-		return filepath.Join(h, rest), true
-	}
-	return p, true
 }
 
 // expandHome expands a leading ~/ (a path from an environment variable or a

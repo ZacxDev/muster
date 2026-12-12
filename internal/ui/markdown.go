@@ -114,9 +114,9 @@ var (
 // text before any markup, so the renderer can never emit author-controlled tags.
 //
 // It also strips NUL, the vault delimiter (mdVaultSep). Doing it HERE rather than
-// in mdInline covers every path — including fenced code blocks, which do not go
-// through mdInline and so previously carried an author NUL straight into the
-// output. NUL is not renderable content, so dropping it loses nothing.
+// in mdInlineOpts covers every path — including fenced code blocks, which do
+// not go through mdInlineOpts and so previously carried an author NUL straight
+// into the output. NUL is not renderable content, so dropping it loses nothing.
 func mdEscape(s string) string {
 	s = strings.ReplaceAll(s, mdVaultSep, "")
 	s = strings.ReplaceAll(s, "&", "&amp;")
@@ -159,7 +159,7 @@ func (v *mdVault) stash(html string) string {
 // restore swaps every placeholder back for its HTML in a SINGLE pass.
 //
 // Not a ReplaceAll per item: markdownHTML gathers a whole paragraph block into one
-// mdInline call, so the vault scales with the block, and one scan of the (already
+// mdInlineOpts call, so the vault scales with the block, and one scan of the (already
 // expanding) output per vaulted item is quadratic. Measured on a body that fits
 // well inside maxTaskBodyLen: 195 KB with 50k code spans took 33.5s that way
 // versus 0.7s before this change — and internal/ui/notes.go renders every task's
@@ -189,17 +189,6 @@ func (v *mdVault) restore(s string) string {
 	})
 }
 
-// mdInline applies inline markup to an ALREADY-ESCAPED string: inline code,
-// links, bold, then italic.
-//
-// Each pass runs only over text the previous passes did NOT emit: generated
-// markup is stashed in a vault and restored at the end. Order still matters for
-// author text (code first, so markdown inside a code span stays literal; links
-// before emphasis so `*` in link text isn't eaten) — but correctness no longer
-// depends on later patterns failing to match earlier output, which is what made
-// two links in one paragraph corrupt each other.
-func mdInline(escaped string) string { return mdInlineOpts(escaped, mdOpts{}) }
-
 // mdOpts is how one render draws: its headings (doc), the mentions it links
 // (mc) and whether it is ASK TEXT (ask_text.go: flagged code points drawn as flags,
 // paragraphs left as text, a YouTube link's clip range after its anchor).
@@ -224,10 +213,20 @@ func (o mdOpts) esc(s string) string {
 	return mdEscape(s)
 }
 
-// mdInlineOpts is mdInline as render o draws it, linking the mentions o.mc
-// resolves (mentions.go). They are matched AFTER code spans, links and bare
-// URLs are vaulted, so none of those is looked inside, and BEFORE emphasis,
-// which then sees each link only as a placeholder. A nil o.mc links none.
+// mdInlineOpts applies inline markup to an ALREADY-ESCAPED string as render o
+// draws it: inline code, links, bold, then italic.
+//
+// Each pass runs only over text the previous passes did NOT emit: generated
+// markup is stashed in a vault and restored at the end. Order still matters for
+// author text (code first, so markdown inside a code span stays literal; links
+// before emphasis so `*` in link text isn't eaten) — but correctness no longer
+// depends on later patterns failing to match earlier output, which is what made
+// two links in one paragraph corrupt each other.
+//
+// It links the mentions o.mc resolves (mentions.go). They are matched AFTER
+// code spans, links and bare URLs are vaulted, so none of those is looked
+// inside, and BEFORE emphasis, which then sees each link only as a
+// placeholder. A nil o.mc links none.
 func mdInlineOpts(escaped string, o mdOpts) string {
 	html, _ := mdInlineParts(escaped, o)
 	return html
@@ -822,7 +821,7 @@ func markdownRenderOpts(src string, o mdOpts) string {
 		// bullet) and BEFORE the blank-line and
 		// paragraph branches, which would otherwise claim the header row.
 		//
-		// Cells run through mdInline(mdEscape(...)) like every other author text
+		// Cells run through mdInlineOpts(o.esc(...)) like every other author text
 		// in this function, so a cell containing `<b>` renders as characters and a
 		// cell containing `**x**` renders bold. The wrapper scrolls horizontally
 		// rather than forcing the card to: a six-column table on a 390px phone is

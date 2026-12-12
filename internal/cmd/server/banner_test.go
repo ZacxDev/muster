@@ -962,7 +962,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		// fixture carries it for the same reason it carries the sentinel: without it
 		// this is not a configuration the binary would boot on, and the CHAT: WIRED
 		// arm — the only place the bundle's state is reported — would be rendered
-		// from an invalid config. bannerGateway runs the real buildGateway over this
+		// from an invalid config. bannerGateway runs the real buildGatewayWith over this
 		// value, so an incomplete fixture is not merely unrealistic.
 		AgentRuntimeConfig:  fixtureRuntimeConfigTemplate,
 		AgentRuntimeInstall: fixtureRuntimeInstallScript,

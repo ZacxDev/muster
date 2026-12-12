@@ -250,22 +250,16 @@ func mirrorCardID(m MirrorCardView) string {
 	return "mirror-" + hex.EncodeToString(sum[:6])
 }
 
-// mirrorSessionTitle is a mirrored session's name as a page title: the
-// host's label when it sent one, with the raw tmux session name as its
-// tooltip; the session name alone otherwise.
+// mirrorEntryTitle is a mirrored entry's name as a page title: the host's
+// label when it sent one, with the raw tmux session name as its tooltip; else
+// title, what an entry with no label is called ("<session>:<window index>" for
+// a WINDOW; "" = the session name). A window with no label needs no tooltip —
+// its title already spells the session.
 //
 // 🔴 THE RAW NAME IS NO LONGER DRAWN BESIDE THE LABEL (operator ask: the
 // header's room goes to the session's tags, sessionTagsHead). It stays
 // findable: the tooltip, the Rendered view's full-title popover
 // (mirrorViewHeading), and the palette's words (switcherItems).
-func mirrorSessionTitle(label, session, class string) g.Node {
-	return mirrorEntryTitle(label, "", session, "", class)
-}
-
-// mirrorEntryTitle is mirrorSessionTitle for an entry that may be a WINDOW:
-// title is what an entry with no label is called ("<session>:<window index>";
-// "" = the session name). A window with no label needs no tooltip — its title
-// already spells the session.
 //
 // qualifier ("" = none) is what tells the entry apart from another listed
 // entry of the same name (mirror.SessionView.Qualifier). It is drawn AS PART

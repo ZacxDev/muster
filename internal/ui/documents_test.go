@@ -324,32 +324,6 @@ func sampleAppScreen() NavDocumentView {
 // whatever it gates from every document-level guard in this package.
 var featuresAllOn = Features{Connectors: true}
 
-// listFragments is every LIST/CARD partial the shell lazy-loads over htmx rather
-// than rendering inline. They are unreachable from Page() at ANY fixture — every
-// panel ships a skeleton and hx-gets its rows — so a page-only sweep can never
-// see a task card or an agent card.
-func listFragments() []namedDoc {
-	return []namedDoc{
-		// The agent page's status strip refresh (agent_actions.go): its strip,
-		// ⋯ menu and notices, for a card with every notice drawn.
-		{"agent-header", g.Group{agentStripBody(sampleHeaderCard()), agentActionsMenu(sampleHeaderCard()), agentNoticesBody(sampleHeaderCard())}},
-		{"tasks-list", NotesCards(sampleTasksView())},
-		{"notes-edit-modal", NotesEditModalBody(sampleNoteEditView())},
-		// The sidebar's agent list (nav_agents.go), one agent marked current.
-		{"nav-agents", NavAgentsList(sampleAgentCards(), navMirrorFixture(), "/agents/"+sampleAgentCards()[0].Name, time.Now())},
-	}
-}
-
-// allRenderables is allDocuments PLUS the lazy-loaded fragments. Use it for
-// every assertion about an ELEMENT; those rules do not care whether the markup
-// arrived as a full document or as an htmx swap body, and the fragments are
-// where most measured defects actually lived. Use allDocuments for assertions
-// about a DOCUMENT (exactly one <h1>, a body-attribute ledger): a fragment
-// legitimately has neither.
-func allRenderables() []namedDoc {
-	return append(allDocuments(), listFragments()...)
-}
-
 func sampleAgentDetailView() AgentDetailView {
 	return AgentDetailView{
 		ID:              7,
@@ -638,27 +612,6 @@ func drawnTabKeys(html string) map[string]bool {
 	return out
 }
 
-// jsValueAfter returns the text between a `var X =` and its terminating `;`.
-//
-// ⚠ A TEXT EXTRACT, NOT A JS PARSE. It is adequate because every value it reads
-// is emitted by navRegistryJS as a single-line JSON literal containing no
-// semicolon; a value that stops being emitted that way makes the extract short
-// or empty, and the caller's positive control fails rather than the assertions
-// silently passing against "".
-func jsValueAfter(t *testing.T, js, decl string) string {
-	t.Helper()
-	i := strings.Index(js, decl)
-	if i < 0 {
-		return ""
-	}
-	rest := js[i+len(decl):]
-	j := strings.Index(rest, ";")
-	if j < 0 {
-		return ""
-	}
-	return strings.TrimSpace(rest[:j])
-}
-
 // TestTheWordmarkIsTheLockup pins the WHOLE rendered wordmark: ONE element
 // (both sites hold it in an `inline-flex … gap-2` box, where anything but one
 // element is split by the gap on screen — the old two-node wordmark read
@@ -769,15 +722,4 @@ func TestTheShellCarriesNoPermissionRouterSurface(t *testing.T) {
 				"value that never changes.", s)
 		}
 	}
-}
-
-// sampleHeaderCard is an agent card with every line its page draws: the owed
-// badge is exclusive with the failed one, so this one has failed, awaits its
-// github grant, has a GitHub problem and has work running.
-func sampleHeaderCard() AgentCardView {
-	a := sampleAgentCards()[0]
-	a.KickoffFailed, a.KickoffFailure, a.Namespace = true, "the turn timed out", "ns-keen"
-	a.KickoffAwaitingGrant, a.GitHubProblem, a.AwaitingApproval = true, "the installation does not cover the repository", true
-	a.Work.Subagents = 2
-	return a
 }

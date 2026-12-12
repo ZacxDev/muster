@@ -385,7 +385,7 @@ type attentionItem struct {
 	dictateOff bool
 	// systemAsk: an ask muster raised itself (attention.Asker.System) — a task
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
-	// nudge's is found through its decision (nudgeSessionPath).
+	// nudge's is found through its decision (nudgeSessionPathIn).
 	systemAsk bool
 	// ask is the ask this item was made from (askItem), nil for any other
 	// item: its notification asks askAnswersByTap of it (push_kinds.go).
@@ -2909,7 +2909,7 @@ func (s *Server) handleAttentionAnswerForm(w http.ResponseWriter, r *http.Reques
 }
 
 // settledReturn is where an answer or a dismissal posted as a plain form
-// lands: the page it named (attentionReturn), or — the Asks page itself —
+// lands: the page it named (attentionReturnPage), or — the Asks page itself —
 // the page with the ask drawn settled in its old spot (settledLink).
 func settledReturn(r *http.Request, a attention.Ask) string {
 	if v, ok := attentionReturnPage(r); ok {
