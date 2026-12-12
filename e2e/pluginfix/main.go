@@ -430,6 +430,24 @@ func run(args []string) error {
 		if _, err := conn.Exec(ctx, `DELETE FROM session_prs WHERE owner_id = $1 AND starts_with(claude_session, $2)`, owner, args[2]); err != nil {
 			return err
 		}
+	case "askstate":
+		// An ask's status and the door its answer came through (answered_via,
+		// "" for none: one settled in session), "<status> <via>": what tells an
+		// answer given in the chat from one given on the ask page.
+		owner, err := num(1)
+		if err != nil || len(args) != 3 {
+			return fmt.Errorf("usage: askstate <owner-id> <ask-id>")
+		}
+		id, err := num(2)
+		if err != nil {
+			return err
+		}
+		var status, via, answer string
+		if err := conn.QueryRow(ctx, `SELECT status, coalesce(answered_via, ''), coalesce(answer, '') FROM attention_asks WHERE owner_id = $1 AND id = $2`,
+			owner, id).Scan(&status, &via, &answer); err != nil {
+			return fmt.Errorf("ask %d: %w", id, err)
+		}
+		fmt.Printf("%s|%s|%s\n", status, via, answer)
 	case "rmask":
 		owner, err := num(1)
 		if err != nil || len(args) != 3 {

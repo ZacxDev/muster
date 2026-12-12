@@ -937,9 +937,12 @@ in this queue as before, and is ALSO drawn in that session's conversation,
 where it was asked, so you can answer it without leaving the chat:
 
 - **an agent's chat** (a dispatched agent's, and the chief's own): under the
-  `attention_ask` call that raised it. A runtime that stores a call's result
-  empty (an opencode session) is matched to the ask the agent filed while the
-  call ran;
+  `attention_ask` call that raised it. When a runtime stores a call's result
+  empty (an opencode session), the call is matched to the agent's own ask
+  with exactly the call's question and options, filed within the call's turn,
+  and only when exactly one call asked it and exactly one such ask exists;
+  anything ambiguous draws no card. A chief's `ask_owner` question card is matched the same way, among
+  its question cards asked in that chat;
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
   appears);
@@ -971,14 +974,22 @@ answer being typed into an open card is kept.
 - a step-up confirmation card, or a card that needs **Confirm it's you**: the
   card offers that button, which opens the ask's page, where the fresh sign-in
   (a passkey, or your phone) runs;
-- a chief's proposal, a dispatch approval or a rule card (its answer starts
-  something), and a task's ask (its Release option): **Open**. In the chief's
-  chat a chief's own `ask_owner` question keeps its own card, answered as your
-  next message;
+- a chief's proposal, a dispatch approval, a rule card, an `ask_owner` card
+  that proposes a route or a page share's card (its answer starts something),
+  and a task's ask (its Release option): **Open**;
 - an ask with files attached: the card cannot show them, so **Open**;
 - a Claude Code session's own question picker (`AskUserQuestion`) is not an
   Attention ask: the Rendered view draws it as its own card, answered by typing
   into the terminal's picker ([mirroring.md](mirroring.md)).
+
+**The chief's own question.** A chief's `ask_owner` question is answered on
+the card wherever its chat draws it: its own question card, and the ask card
+the chief's reply draws when it names the question (`[[ask:<id>]]`). In the
+chat it was asked in, your answer is sent as your next message, naming the
+card, so the chief reads it as anything you type and the ask is settled in
+session. Anywhere else (another of the chief's chats) the card posts to the
+ask's route, and the chief gets muster's note of your answer in the chat it
+asked in.
 
 **Who sees it.** Only your own asks are drawn, and only in the chat of the
 agent or session that raised it — a call's result naming another session's ask

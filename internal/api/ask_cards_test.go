@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -120,7 +122,7 @@ func TestAForgedResultDrawsNoCard(t *testing.T) {
 			{Kind: "tool_result", ToolID: "c1", ToolName: "attention_ask", ToolOK: true, Content: `{"id":` + id + `,"status":"pending"}`},
 		}
 	}
-	if got := s.askCardsForChat(cardsAs(1), 41, row("501")); got["c1"].ID != askPlain {
+	if got := s.askCardsForChat(cardsAs(1), agents.ChatSession{AgentID: 41}, row("501")); got["c1"].ID != askPlain {
 		t.Fatalf("the agent's own ask: %+v", got)
 	}
 	for name, c := range map[string]struct {
@@ -134,7 +136,7 @@ func TestAForgedResultDrawsNoCard(t *testing.T) {
 		"another viewer":       {agent: 41, id: "501", as: 2},
 		"a question for chief": {agent: 41, id: "508", as: 1},
 	} {
-		if got := s.askCardsForChat(cardsAs(c.as), c.agent, row(c.id)); len(got) != 0 {
+		if got := s.askCardsForChat(cardsAs(c.as), agents.ChatSession{AgentID: c.agent}, row(c.id)); len(got) != 0 {
 			t.Errorf("%s: drew %+v", name, got)
 		}
 	}
@@ -152,7 +154,7 @@ func TestAChatReadsAsksForItsNewestCallsOnly(t *testing.T) {
 			ui.ChatLine{Kind: "tool_call", ToolID: id, ToolName: "attention_ask", Content: `{"question":"x"}`},
 			ui.ChatLine{Kind: "tool_result", ToolID: id, ToolName: "attention_ask", ToolOK: true, Content: `{"id":501}`})
 	}
-	got := s.askCardsForChat(cardsAs(1), 41, lines)
+	got := s.askCardsForChat(cardsAs(1), agents.ChatSession{AgentID: 41}, lines)
 	if len(got) != 32 {
 		t.Fatalf("%d cards, want 32", len(got))
 	}
@@ -190,24 +192,105 @@ func TestTheLiveReadDrawsOnlyWhatTheViewerSees(t *testing.T) {
 	}
 }
 
-// TestAskAtCallTakesTheAskFiledDuringTheCall: an opencode session stores its
-// tool results empty, so the call's ask is the agent's own filed while the
-// call ran — the nearest, never one taken by another call, never one filed
-// outside the call (by more than the slack).
-func TestAskAtCallTakesTheAskFiledDuringTheCall(t *testing.T) {
+// TestAnEmptyCallsTurnStartsWhereItsInputSays: a call's lower bound
+// (turnStartBound) is the row BEFORE its turn's input row — the previous
+// turn's, stored as that turn ended — or, with none in the window, a TYPED
+// input row's own time (stored as its turn begins). An untyped input row (a
+// delivered answer's, a relay's) is stored AFTER its turn, so alone it bounds
+// nothing: the asks its turn filed are earlier than it, and still match.
+func TestAnEmptyCallsTurnStartsWhereItsInputSays(t *testing.T) {
 	t0 := time.Date(2031, 3, 4, 12, 0, 0, 0, time.UTC)
-	asks := []attention.Ask{{ID: 1, CreatedAt: t0.Add(-time.Minute)}, {ID: 2, CreatedAt: t0.Add(300 * time.Millisecond)},
-		{ID: 3, CreatedAt: t0.Add(900 * time.Millisecond)}, {ID: 4, CreatedAt: t0.Add(time.Hour)}}
-	if a, ok := askAtCall(asks, map[int64]bool{}, t0, t0.Add(time.Second)); !ok || a.ID != 2 {
-		t.Errorf("the nearest: %+v %v", a, ok)
+	args := `{"question":"Which week?","options":["a","b"]}`
+	rows := func(input ui.ChatLine, before ...ui.ChatLine) []ui.ChatLine {
+		return append(before, input,
+			ui.ChatLine{Role: "assistant", Kind: "tool_call", ToolID: "c1", ToolName: "attention_ask", Content: args, At: t0.Add(3 * time.Minute)},
+			ui.ChatLine{Role: "assistant", Kind: "tool_result", ToolID: "c1", ToolName: "attention_ask", ToolOK: true, At: t0.Add(3 * time.Minute)})
 	}
-	if a, ok := askAtCall(asks, map[int64]bool{2: true}, t0, t0.Add(time.Second)); !ok || a.ID != 3 {
-		t.Errorf("one taken: %+v %v", a, ok)
+	prev := ui.ChatLine{Role: "assistant", Content: "earlier reply", At: t0}
+	typed := ui.ChatLine{Role: "user", Content: "go", Typed: true, At: t0.Add(time.Minute)}
+	delivered := ui.ChatLine{Role: "user", Content: "muster: your owner answered", At: t0.Add(3 * time.Minute)}
+	for name, c := range map[string]struct {
+		lines []ui.ChatLine
+		want  time.Time
+	}{
+		"the previous turn's row":            {rows(typed, prev), t0},
+		"a typed input row, first in window": {rows(typed), t0.Add(time.Minute)},
+		"a delivered input row after a row":  {rows(delivered, prev), t0},
+		"a delivered input row alone":        {rows(delivered), time.Time{}},
+	} {
+		calls := unnamedAskCalls(c.lines, ui.AttentionAskTool, attentionAskCallKey)
+		if len(calls) != 1 || !calls[0].from.Equal(c.want) {
+			t.Errorf("%s: %+v, want from %v", name, calls, c.want)
+		}
 	}
-	if _, ok := askAtCall(asks, map[int64]bool{2: true, 3: true}, t0, t0.Add(time.Second)); ok {
-		t.Error("an ask filed outside the call was taken")
+	// A delivered turn's own ask, filed during the turn (before its input row
+	// was stored), is its call's.
+	calls := unnamedAskCalls(rows(delivered, prev), ui.AttentionAskTool, attentionAskCallKey)
+	got := matchAskCalls(calls, []attention.Ask{{ID: 7, Question: "Which week?", Options: []string{"a", "b"}, CreatedAt: t0.Add(2 * time.Minute)}}, nil, nil)
+	if got["c1"].ID != 7 {
+		t.Errorf("a delivered turn's ask: %+v", got)
 	}
-	if _, ok := askAtCall(asks, map[int64]bool{}, time.Time{}, t0); ok {
-		t.Error("a call with no time took an ask")
+}
+
+// TestMatchAskCallsIsExactAndUnique: an opencode session stores its tool
+// results empty, so a call's ask is found by what it asked (matchAskCalls):
+// the ask whose stored question and options are exactly the call's, filed no
+// later than the call's result row, that keep admits and no named result took
+// — and nothing at all when the pairing is not unique, either way. Every
+// fixture's time is the END of the turn, as a turn's rows are stored.
+func TestMatchAskCallsIsExactAndUnique(t *testing.T) {
+	end := time.Date(2031, 3, 4, 12, 0, 0, 0, time.UTC)
+	ask := func(id int64, q string, ago time.Duration, opts ...string) attention.Ask {
+		return attention.Ask{ID: id, Question: q, Options: opts, CreatedAt: end.Add(-ago)}
+	}
+	call := func(tool, q string, opts ...string) askCall {
+		return askCall{toolID: tool, key: askShapeKey(q, opts), at: end}
+	}
+	cases := []struct {
+		name  string
+		calls []askCall
+		cands []attention.Ask
+		used  map[int64]bool
+		keep  func(attention.Ask) bool
+		want  map[string]int64
+	}{
+		{"two calls of one turn keep their own asks", []askCall{call("c1", "Which build?", "Stable", "Beta"), call("c2", "Which region?", "east", "west")},
+			[]attention.Ask{ask(11, "Which build?", 40*time.Second, "Stable", "Beta"), ask(12, "Which region?", time.Second, "east", "west")},
+			nil, nil, map[string]int64{"c1": 11, "c2": 12}},
+		{"filed long before the rows were stored", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", 10*time.Minute, "Stable")}, nil, nil, map[string]int64{"c1": 11}},
+		{"the store's cleaning: trimmed, blanks dropped", []askCall{call("c1", "  Which build? ", " Stable ", "", "Beta")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable", "Beta")}, nil, nil, map[string]int64{"c1": 11}},
+		{"a refused call takes no other card", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Approve dispatch?", 0, "Start", "Don't start")}, nil, nil, map[string]int64{}},
+		{"other options are another question", []askCall{call("c1", "Which build?", "Stable", "Beta")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable")}, nil, nil, map[string]int64{}},
+		{"the same question filed twice: ambiguous", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", time.Hour, "Stable"), ask(12, "Which build?", time.Second, "Stable")}, nil, nil, map[string]int64{}},
+		{"the same question asked twice: ambiguous", []askCall{call("c1", "Which build?", "Stable"), call("c2", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable")}, nil, nil, map[string]int64{}},
+		{"one a named result took", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable")}, map[int64]bool{11: true}, nil, map[string]int64{}},
+		{"filed before the turn began", []askCall{{toolID: "c1", key: askShapeKey("Which build?", []string{"Stable"}), from: end.Add(-time.Minute), at: end}},
+			[]attention.Ask{ask(11, "Which build?", 2*time.Minute, "Stable")}, nil, nil, map[string]int64{}},
+		{"filed at the turn's start", []askCall{{toolID: "c1", key: askShapeKey("Which build?", []string{"Stable"}), from: end.Add(-time.Minute), at: end}},
+			[]attention.Ask{ask(11, "Which build?", time.Minute, "Stable")}, nil, nil, map[string]int64{"c1": 11}},
+		{"filed after the rows were stored", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", -time.Minute, "Stable")}, nil, nil, map[string]int64{}},
+		{"one keep refuses", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable")}, nil, func(attention.Ask) bool { return false }, map[string]int64{}},
+		{"keep decides between two", []askCall{call("c1", "Which build?", "Stable")},
+			[]attention.Ask{ask(11, "Which build?", time.Second, "Stable"), ask(12, "Which build?", time.Second, "Stable")}, nil,
+			func(a attention.Ask) bool { return a.ID == 12 }, map[string]int64{"c1": 12}},
+	}
+	for _, c := range cases {
+		got := matchAskCalls(c.calls, c.cands, c.used, c.keep)
+		ids := map[string]int64{}
+		for k, a := range got {
+			ids[k] = a.ID
+		}
+		if fmt.Sprint(ids) != fmt.Sprint(c.want) {
+			t.Errorf("%s: %v, want %v", c.name, ids, c.want)
+		}
 	}
 }
