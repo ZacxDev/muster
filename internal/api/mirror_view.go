@@ -67,6 +67,10 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	op := s.openPhases(r, openViewMirror, openPartDocument, "host", q.Get("host"), "session", q.Get("session"), "window", q.Get("window"))
 	outcome := telemetry.ReasonOK
 	defer func() { op.finish(outcome) }()
+	// The stream's mark, read BEFORE the header's asks badge and the nav's
+	// counts are: the badge's live script skips its first re-read when the
+	// stream's hello matches it (ui.AttentionLiveScript).
+	asksMark := s.streamMark(r.Context())
 	h, e, _, redirect, ok := s.mirrorEntry(r.WithContext(op.begin("entry")), q.Get("host"), q.Get("session"), q.Get("window"))
 	if !ok {
 		outcome = "not_found"
@@ -196,6 +200,7 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	// The header's badge of the window's sessions' open attention asks,
 	// opening the Asks page filtered to them (attention_asker.go).
 	v.Asks, v.AsksSrc = s.askerAsksBadge(op.begin("asks"), askerRef{mirror: ui.MirrorRef{Host: h.Host, Session: e.Session, Window: e.Window}})
+	v.AsksMark = asksMark
 	v.Nav = ui.NavChrome{Feat: s.shellFeatures(op.begin("nav"))}
 	// The session switcher below the composer (ui/switcher.go).
 	v.Switcher = s.switcher(op.begin("switcher"), ui.SwitcherCurrent{Mirror: ui.MirrorRef{Host: h.Host, Session: e.Session, Window: e.Window}})

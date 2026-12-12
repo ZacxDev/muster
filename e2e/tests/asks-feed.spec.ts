@@ -707,6 +707,42 @@ for (const vp of [
       await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
     });
 
+    // 🔴 A CHANGE MADE WHILE THE PAGE LOADS IS CAUGHT UP ONCE ITS STREAM
+    // OPENS (ui.AttentionLiveScript's mark). The list is drawn before the
+    // page's /events stream subscribes, and an event published in between
+    // reached neither: the page kept the stale list until the minute's
+    // backstop (routing-rules.spec's phone variant, which opens /attention as
+    // the chief's proposal is filed, failed on it in CI). Here the stream is
+    // held in the network while the queue changes, then let through: the
+    // stream's hello names a later mark than the page was drawn at, and the
+    // list is re-read. RED before the fix: the dismissed card stayed.
+    test('a change made while the page loads is caught up once its stream opens', async ({ page }) => {
+      await signIn(page, origin);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      let held = 0;
+      await page.route((u) => u.pathname === '/events', async (route) => {
+        held++;
+        await gate;
+        await route.continue();
+      });
+      await page.goto(origin + '/attention');
+      await expect(page.locator(`#ask-${ids.notice}`), 'drawn before the change').toBeVisible();
+      await expect.poll(() => held, { message: 'the page asked for its stream, and it is held' }).toBe(1);
+      const dismissed = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      expect(dismissed.status(), await dismissed.text()).toBeLessThan(400);
+      // Bounded well inside the page's 60 s backstop, which would re-read the
+      // list with no catch-up at all.
+      const refreshed = page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+      }, { timeout: 15_000 });
+      release();
+      expect(await (await refreshed).text(), 'the catch-up no longer lists the dismissed card').not.toContain(`id="ask-${ids.notice}"`);
+      await expect(page.locator(`#ask-${ids.notice}`), 'the catch-up was applied').toHaveCount(0);
+      await expect(page.locator(`#ask-${ids.deploy}`), 'the rest of the list is still drawn').toBeVisible();
+    });
+
     test('reduced motion turns the card transitions off', async ({ page }) => {
       const durations = () =>
         page.evaluate(() => {
@@ -1096,3 +1132,137 @@ for (const vp of [
     });
   });
 }
+
+// THE CATCH-UP ON THE STREAM'S HELLO (ui.AttentionLiveScript), measured in the
+// page: every fetch of the live region and every hello of the page's stream,
+// each with its time. The hello is counted by a listener added when the
+// stream is made, so it runs BEFORE the page's own and records the hello's
+// time first; `hellos` moves a task later, once the page's own listener (and
+// any fetch it issues at once) has run. So when `hellos` reads n, every
+// catch-up the n-th hello issued at once has been counted.
+async function instrument(page: Page, live: string) {
+  await page.addInitScript((live) => {
+    const w = window as any;
+    w.__fetchAt = [] as number[];
+    w.__helloAt = [] as number[];
+    w.__hellos = 0;
+    w.__streams = [] as EventSource[];
+    const f = window.fetch;
+    window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href);
+      if (u.pathname + u.search === live) w.__fetchAt.push(performance.now());
+      return f.call(this, input, init);
+    } as typeof fetch;
+    const ES = window.EventSource;
+    const Wrapped = function (url: string | URL, cfg?: EventSourceInit) {
+      const es = new ES(url, cfg);
+      w.__streams.push(es);
+      es.addEventListener('muster.hello', () => {
+        w.__helloAt.push(performance.now());
+        setTimeout(() => (w.__hellos += 1), 0);
+      });
+      return es;
+    } as unknown as typeof EventSource;
+    Wrapped.prototype = ES.prototype;
+    w.EventSource = Wrapped;
+  }, live);
+  const read = () =>
+    page.evaluate(() => {
+      const w = window as any;
+      return { fetchAt: w.__fetchAt as number[], helloAt: w.__helloAt as number[], hellos: w.__hellos as number };
+    });
+  // reconnect closes the page's stream as a dropped connection would, and
+  // lets the page's wake reopen it (restore.go: an `online` wake reopens a
+  // closed stream).
+  const reconnect = async () => {
+    const n = (await read()).hellos;
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__streams[w.__streams.length - 1].close();
+      window.dispatchEvent(new Event('online'));
+    });
+    await expect.poll(async () => (await read()).hellos, { message: 'the reopened stream said hello' }).toBe(n + 1);
+  };
+  return { read, reconnect };
+}
+
+test.describe('the catch-up on the stream hello', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, storageState: { cookies: [], origins: [] } });
+
+  // 🔴 AN EQUAL MARK SKIPS THE RE-READ; A RECONNECT ALWAYS RE-READS. A load
+  // with nothing changed draws the list at the mark its stream then says
+  // hello with, so the hello fetches nothing; a later stream (a reconnect)
+  // may have missed anything, so its hello re-reads with nothing changed too.
+  // RED with a catch-up on every hello: the first hello fetched the list.
+  test('a load with no change fetches nothing on its hello; a reconnect with no change re-reads', async ({ page }) => {
+    const m = await instrument(page, '/attention/items');
+    await signIn(page, origin);
+    await page.goto(origin + '/attention');
+    await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
+    await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
+    expect((await m.read()).fetchAt, 'the first hello, at the drawn mark, fetched the list').toEqual([]);
+    await m.reconnect();
+    await expect.poll(async () => (await m.read()).fetchAt.length, { message: 'the reconnect re-read the list' }).toBe(1);
+  });
+
+  // The same on an ask's page: its live region is drawn at the mark read
+  // before the ask (handleAskPage), so a load with nothing changed does not
+  // swap #ask-live on its hello. RED with the page drawn at no mark.
+  test("an ask's page with no change does not re-read its live region on the hello", async ({ page }) => {
+    const m = await instrument(page, `/attention/asks/${ids.deploy}?part=live`);
+    await signIn(page, origin);
+    await page.goto(origin + `/attention/asks/${ids.deploy}`);
+    await expect(page.locator('#ask-live')).toHaveCount(1);
+    await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
+    expect((await m.read()).fetchAt, 'the first hello, at the drawn mark, fetched the live region').toEqual([]);
+    await m.reconnect();
+    await expect.poll(async () => (await m.read()).fetchAt.length, { message: 'the reconnect re-read the live region' }).toBe(1);
+  });
+
+  // A stream that opens and never says hello catches up all the same, past
+  // the 3 s the board waits for its hello too. RED without the bound: the
+  // list waited for the minute's backstop.
+  test('a stream that never says hello still catches up', async ({ page }) => {
+    const m = await instrument(page, '/attention/items');
+    await signIn(page, origin);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    await page.route((u) => u.pathname === '/events', async (route) => {
+      await gate;
+      await route.abort();
+    });
+    await page.goto(origin + '/attention');
+    await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
+    await expect.poll(async () => (await m.read()).fetchAt.length, { message: 'the list was re-read with no hello', timeout: 15_000 }).toBe(1);
+    expect((await m.read()).hellos, 'control: no hello reached the page').toBe(0);
+    release();
+  });
+
+  // 🔴 A FLAPPING STREAM CANNOT FAN OUT. Each reconnect's hello asks for a
+  // catch-up; they are throttled to one per 2 s window, and the last of a
+  // burst still runs. Asserted on the page's own clock, whatever the host's
+  // speed: no two catch-ups closer than the window (less a margin for timer
+  // slop), and one at or after the last hello. RED with a catch-up on every
+  // hello (two within milliseconds), and with a throttle that drops the
+  // burst's end (none after the last hello).
+  test('a stream that keeps reconnecting re-reads at most once per window, and the last time after its last hello', async ({ page }) => {
+    const m = await instrument(page, '/attention/items');
+    await signIn(page, origin);
+    await page.goto(origin + '/attention');
+    await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
+    await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
+    for (let i = 0; i < 4; i++) await m.reconnect();
+    await expect
+      .poll(async () => {
+        const { fetchAt, helloAt } = await m.read();
+        return fetchAt.length > 0 && fetchAt[fetchAt.length - 1] >= helloAt[helloAt.length - 1];
+      }, { message: 'a catch-up ran at or after the last hello', timeout: 10_000 })
+      .toBe(true);
+    const { fetchAt, helloAt } = await m.read();
+    expect(helloAt.length, 'control: five hellos, four of them reconnects').toBe(5);
+    expect(fetchAt.length, `control: the burst asked for catch-ups: ${JSON.stringify(fetchAt)}`).toBeGreaterThanOrEqual(2);
+    for (let i = 1; i < fetchAt.length; i++) {
+      expect(fetchAt[i] - fetchAt[i - 1], `catch-ups ${i - 1} and ${i}: ${JSON.stringify(fetchAt)}`).toBeGreaterThanOrEqual(1_900);
+    }
+  });
+});

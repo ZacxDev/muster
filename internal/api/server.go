@@ -1412,10 +1412,7 @@ func (s *Server) tasksShellData(ctx context.Context) ui.ShellData {
 	if s.ext.Notes == nil {
 		return ui.ShellData{}
 	}
-	mark := ""
-	if s.bus != nil {
-		mark = s.bus.Mark(streamOwners(ctx)...)
-	}
+	mark := s.streamMark(ctx)
 	within := s.boardWithinOverride
 	if within <= 0 {
 		within = shellBoardWithin
@@ -1526,6 +1523,18 @@ func MetricsHandler() http.Handler {
 
 // --- PWA assets: see pwa.go (the manifest, sw.js, /share, the badge count) ---
 
+// streamMark is the event mark of ctx's /events stream as it stands now
+// (sse.Broadcaster.Mark over streamOwners), "" when the server has no bus. A
+// document reads it BEFORE it reads what it draws; the stream's hello carries
+// the mark read after it subscribed, and equal marks mean nothing in between
+// was missed (ui.StreamHelloEvent).
+func (s *Server) streamMark(ctx context.Context) string {
+	if s.bus == nil {
+		return ""
+	}
+	return s.bus.Mark(streamOwners(ctx)...)
+}
+
 // handleEvents is muster's own SSE stream.
 //
 // 🔴 muster SERVES ITS OWN /events RATHER THAN PROXYING THE ROUTER'S, AND THE
@@ -1575,7 +1584,7 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// same mark skips its first-open resync (ui/tasks_list_ssr.go); see
 	// sse.Broadcaster.Mark for why the order of the two reads is the guarantee.
 	hello, _ := json.Marshal(map[string]string{"mark": s.bus.Mark(owners...)})
-	fmt.Fprintf(w, "event: muster.hello\ndata: %s\n\n", hello)
+	fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ui.StreamHelloEvent, hello)
 	flusher.Flush()
 
 	ctx, cancel := s.streamContext(r.Context())

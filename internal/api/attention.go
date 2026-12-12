@@ -1985,6 +1985,11 @@ func (s *Server) renderAttentionPage(w http.ResponseWriter, r *http.Request, cod
 // and Reply drafts tabs (asks_drafts.go); without, the Ask list alone. focus
 // (0 for none) is a draft drawn whatever the views' cut (readDraftViews).
 func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int, problem, tab string, focus int64) {
+	// THE STREAM'S MARK, read BEFORE any list below: the live script re-reads
+	// the list when its stream's hello says an event was published since
+	// (ui.AttentionLiveScript). Read after, an ask filed in between would be
+	// missing from the page AND match the hello.
+	mark := s.streamMark(r.Context())
 	// THE SEARCH (asks_search.go): ?q= on the page itself. Submitted (Enter,
 	// or a link), an id that finds exactly one thing goes straight to it;
 	// anything else lists its results where the tabs would be. (The box's
@@ -2147,9 +2152,9 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 `)
 	if flt.on() {
 		// The live lists keep the filter.
-		b.WriteString(ui.AttentionLiveScript("attention-items", "/attention/items?"+flt.query(), EventAttentionChanged))
+		b.WriteString(ui.AttentionLiveScript("attention-items", "/attention/items?"+flt.query(), EventAttentionChanged, mark))
 	} else {
-		b.WriteString(attentionPageScript)
+		b.WriteString(attentionPageScript(mark))
 	}
 	// The answer boxes' mic (once, after the list it reveals; the live
 	// refresh's new boxes are shown by ui.DictateRevealEvent).
@@ -2178,8 +2183,11 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String())
 }
 
-// attentionPageScript keeps the queue's list live (ui.AttentionLiveScript).
-var attentionPageScript = ui.AttentionLiveScript("attention-items", "/attention/items", EventAttentionChanged)
+// attentionPageScript keeps the queue's list live (ui.AttentionLiveScript),
+// drawn at the stream's mark.
+func attentionPageScript(mark string) string {
+	return ui.AttentionLiveScript("attention-items", "/attention/items", EventAttentionChanged, mark)
+}
 
 func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil && s.ext.Plugins == nil {

@@ -306,7 +306,7 @@ func TestTheStringFormsAreTheSameControl(t *testing.T) {
 // RED at origin/main: neither the event nor the mic state was there. The click
 // path is e2e/tests/dictation.spec.ts.
 func TestALiveRefreshRevealsTheMicsItDraws(t *testing.T) {
-	live := AttentionLiveScript("attention-items", "/attention/items", "attention_queue.changed")
+	live := AttentionLiveScript("attention-items", "/attention/items", "attention_queue.changed", "")
 	swap := strings.Index(live, "list.innerHTML = html;")
 	reveal := strings.Index(live, `list.dispatchEvent(new Event("`+DictateRevealEvent+`", { bubbles: true }))`)
 	if swap < 0 || reveal < swap {

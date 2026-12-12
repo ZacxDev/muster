@@ -2621,7 +2621,7 @@ var resyncScriptSrc = staticJS("resync", `
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
-      try { src.removeEventListener('muster.hello', onHello); } catch (e2) {}
+      try { src.removeEventListener('` + StreamHelloEvent + `', onHello); } catch (e2) {}
       if (!fresh) resync();
     }
     function onHello(ev) {
@@ -2629,7 +2629,7 @@ var resyncScriptSrc = staticJS("resync", `
       try { m = JSON.parse(ev.data).mark || ''; } catch (e3) {}
       settle(m === mark);
     }
-    src.addEventListener('muster.hello', onHello);
+    src.addEventListener('` + StreamHelloEvent + `', onHello);
     timer = setTimeout(function () { settle(false); }, 3000);
   }
   if (!window.__musterSSEOpenBound) {

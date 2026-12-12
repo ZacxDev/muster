@@ -144,6 +144,8 @@ type MirrorViewView struct {
 	// (AgentDetailView.Asks).
 	Asks    string
 	AsksSrc string
+	// AsksMark is the stream's mark read before Asks was (AskerAsksLive).
+	AsksMark string
 	// Nav is the navigation the page draws: an overlay sidebar (sidebarIn's
 	// overlay — this page is sized to the window) and its hamburger, framed
 	// by the view swap or not (nav_layout.go says why).
@@ -397,7 +399,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// The question cards' poll and submit (mirror_ask.go).
 				askScript(),
 				// The header's asks badge's live refresh.
-				AskerAsksLive(v.AsksSrc),
+				AskerAsksLive(v.AsksSrc, v.AsksMark),
 				// The tool groups' open/close animation (tool_groups.go).
 				toolGroupScript(),
 				bubbleClampScript(),
