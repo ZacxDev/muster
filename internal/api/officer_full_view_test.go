@@ -200,10 +200,10 @@ func TestSchedulePresetsReadAsTheirScheduleWill(t *testing.T) {
 }
 
 // TestAnActivityRowIsACardThatOpensItsDetail (f): a finished item is a card
-// (its kind, its title, its first lines) that opens a sheet holding the WHOLE
-// summary, where it came from and its ids behind the ⓘ; a sent post's sheet
-// holds the whole text and See the post. Texts are long enough that a card
-// could not hold them whole.
+// (its outcome, its title) that opens a sheet holding the WHOLE summary
+// (behind Full report), where it came from and its ids behind the ⓘ; a sent
+// post's card is Posted and its sheet holds the whole text and See the post.
+// Texts are long enough that a card could not hold them whole.
 func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	long := strings.Repeat("It read the queue and labelled one more item. ", 20) + "The last sentence only the detail shows."
 	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
@@ -217,7 +217,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	if sheet == "" {
 		t.Fatalf("the card's popovertarget %q names no sheet:\n%s", card[1], row)
 	}
-	for _, want := range []string{"Schedule", "data-timeline-new", "data-timeline-title", "line-clamp-3"} {
+	for _, want := range []string{"Did something", "data-timeline-new", "data-timeline-title"} {
 		if !strings.Contains(card[2], want) {
 			t.Errorf("the card lacks %q:\n%s", want, card[2])
 		}
@@ -231,7 +231,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	venue, kind := plugins.VenueX, plugins.TargetPost
 	sent := sentEntryHTML(plugins.Draft{ID: 77, Venue: &venue, TargetKind: &kind, Body: text, ExternalRef: "1234567890123", Status: plugins.DraftSent,
 		CreatedAt: at}, false, "")
-	for _, want := range []string{`data-timeline-card`, "Its closing line.</p>", "data-timeline-post-link", "See the post", "draft 77"} {
+	for _, want := range []string{`data-timeline-card`, ">Posted</span>", "Its closing line.</p>", "data-timeline-post-link", "See the post", "draft 77"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("the sent row lacks %q:\n%s", want, sent)
 		}

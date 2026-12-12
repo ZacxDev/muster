@@ -39,8 +39,22 @@ import (
 // one shown: a plain link to the page (?activity_before=), which htmx turns
 // into an in-place append (hx-select of the next page's rows).
 //
-// FILTERS are chips (?activity_kind=): one kind, or all. Each kind reads only
-// its own sources; Schedule is the work its schedules queued.
+// FILTERS are chips (?activity_kind=) BY OUTCOME, never by origin (an origin
+// chip set made every schedule-driven officer's chips the same list): Needs
+// you (an item it escalated, or one waiting on an answer), Did something (an
+// item it finished with outcome done), Nothing to do (no_action) and Posted
+// (what its plugin sent). All is every entry, its chief's acts and its
+// instructions' changes included — they have no outcome, and no chip of their
+// own. A chip that would show nothing for this officer is not drawn (the one
+// a link chose always is). The origin chips' old names (work, schedule,
+// chief, instructions, sent) still open the feed: sent is Posted, the rest
+// All (feedOldKinds).
+//
+// A ROW is titled by the officer's own HEADLINE (officer_complete's, 0234),
+// else by its schedule's words, else its kind's — never "A piece of work" —
+// with its outcome as a chip and at most one line of what it needs, proposes
+// or did. Its DETAIL leads with those sections; the summary, the whole report,
+// is behind a closed "Full report".
 //
 // The "new since last look" mark (officer_seen, MarkSeen) is kept, on what
 // it always marked — finished work, what it sent, its chief's acts: what the
@@ -52,22 +66,39 @@ import (
 // feedPageSize is how many entries one page of the feed draws.
 const feedPageSize = 20
 
-// The feed's kinds, as ?activity_kind= names them.
+// The feed's outcome filters, as ?activity_kind= names them.
 const (
-	feedWork     = "work"
-	feedSent     = "sent"
-	feedSchedule = "schedule"
-	feedChief    = "chief"
-	feedCharter  = "instructions"
+	feedNeedsYou = "needs_you"
+	feedDid      = "did"
+	feedNothing  = "nothing"
+	feedPosted   = "posted"
 )
 
 // feedKinds are the chips, in order, with their words.
 var feedKinds = []struct{ key, label string }{
-	{feedWork, "Work"},
-	{feedSent, "Sent"},
-	{feedSchedule, "Schedule"},
-	{feedChief, "Chief"},
-	{feedCharter, "Instructions"},
+	{feedNeedsYou, "Needs you"},
+	{feedDid, "Did something"},
+	{feedNothing, "Nothing to do"},
+	{feedPosted, "Posted"},
+}
+
+// feedOldKinds are the origin chips' names, which links made before the
+// outcome chips still carry, and the filter each now opens ("" is All).
+var feedOldKinds = map[string]string{
+	"work":         "",
+	"schedule":     "",
+	"chief":        "",
+	"instructions": "",
+	"sent":         feedPosted,
+}
+
+// feedItemOutcome is THE map from a chip to the store's outcome filter of
+// its items (builtin.ActivityItemsWhere); Posted reads no items.
+var feedItemOutcome = map[string]string{
+	"":           builtin.ActivityAll,
+	feedNeedsYou: builtin.ActivityNeedsYou,
+	feedDid:      builtin.ActivityDid,
+	feedNothing:  builtin.ActivityNothing,
 }
 
 // feedQuery is which page of the feed is asked for.
@@ -78,13 +109,18 @@ type feedQuery struct {
 	before time.Time
 }
 
-// feedQueryOf is r's feed query: an unknown kind is all, an unreadable
+// feedQueryOf is r's feed query: an old origin chip's name is the filter it
+// now opens (feedOldKinds), any other unknown kind is all, an unreadable
 // cursor the first page.
 func feedQueryOf(r *http.Request) feedQuery {
 	q := r.URL.Query()
 	var f feedQuery
+	kind := q.Get("activity_kind")
+	if k, ok := feedOldKinds[kind]; ok {
+		kind = k
+	}
 	for _, k := range feedKinds {
-		if q.Get("activity_kind") == k.key {
+		if kind == k.key {
 			f.kind = k.key
 		}
 	}
@@ -94,8 +130,8 @@ func feedQueryOf(r *http.Request) feedQuery {
 	return f
 }
 
-// wants reports whether f's page includes kind.
-func (f feedQuery) wants(kind string) bool { return f.kind == "" || f.kind == kind }
+// wantsAll reports whether f is the whole feed (no chip).
+func (f feedQuery) wantsAll() bool { return f.kind == "" }
 
 // href is the page for f, at the feed.
 func (f feedQuery) href(sc officerScope, id string) string {
@@ -173,7 +209,7 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 	// What it sent, first: an item a sent draft finished is drawn as the
 	// draft, not twice.
 	sentItems := map[int64]bool{}
-	if q.wants(feedSent) {
+	if q.wantsAll() || q.kind == feedPosted {
 		drafts, err := s.officerSentDrafts(ctx, sc, v.ID, before, n)
 		if err != nil {
 			return feedPage{}, err
@@ -186,12 +222,13 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			entries = append(entries, timelineEntry{at, sentEntryHTML(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0))})
 		}
 	}
-	// Its work: every item for All and Work; for Schedule, only the items a
-	// schedule queued (schedule_name), each drawn as its own entry with the
-	// schedule's name — a fire is not an entry of its own.
-	if q.wants(feedWork) || q.kind == feedSchedule {
-		items, err := s.officerStore.ActivityItems(ctx, sc.Owner, v.ID, []string{builtin.EventFinished, builtin.EventWorking},
-			q.kind == feedSchedule, before, n)
+	// Its work: every item for All; for an outcome chip, the items the
+	// store's filter of it keeps (feedItemOutcome) — a schedule's item is drawn
+	// as its own entry with the schedule's name; a fire is not an entry of its
+	// own.
+	if outcome, ok := feedItemOutcome[q.kind]; ok {
+		items, err := s.officerStore.ActivityItemsWhere(ctx, sc.Owner, v.ID, []string{builtin.EventFinished, builtin.EventWorking},
+			false, outcome, before, n)
 		if err != nil {
 			return feedPage{}, err
 		}
@@ -211,10 +248,10 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			}
 		}
 	}
-	if q.wants(feedChief) {
+	if q.wantsAll() {
 		entries = append(entries, s.chiefActionEntriesBefore(ctx, sc, v.ID, before, n, isNew)...)
 	}
-	if q.wants(feedCharter) {
+	if q.wantsAll() {
 		edits, err := s.officerStore.CharterEditsOf(ctx, sc.Owner, v.ID, before, n)
 		if err != nil {
 			return feedPage{}, err
@@ -325,7 +362,7 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 	if spent, ok := s.officerSpentToday(ctx, sc.Owner, v.ID, s.officerNow()); ok {
 		b.WriteString(`<p class="text-sm text-fg2" data-timeline-spend>Today it has spent ` + esc(fmt.Sprintf("$%.2f", spent)) + `.</p>`)
 	}
-	b.WriteString(feedChipsHTML(sc, v.ID, q.kind))
+	b.WriteString(feedChipsHTML(sc, v.ID, q.kind, s.feedChipsShown(ctx, sc, v.ID)))
 	page, err := s.officerFeed(ctx, sc, v, q, seen)
 	if err != nil {
 		s.logger.Printf("officers: read %s's activity: %v", v.ID, err)
@@ -355,9 +392,37 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 	return b.String()
 }
 
-// feedChipsHTML is the feed's filter chips: All, then each kind; the one
-// shown is marked current.
-func feedChipsHTML(sc officerScope, id, current string) string {
+// feedChipsShown is which outcome chips have anything to show for owner's
+// officer id: its items' outcomes (builtin.Store.ActivityOutcomes) and
+// whether it has posted anything. A read that fails shows every chip
+// (logged): a chip too many is better than one hidden wrongly.
+func (s *Server) feedChipsShown(ctx context.Context, sc officerScope, id string) map[string]bool {
+	shown := map[string]bool{}
+	outs, err := s.officerStore.ActivityOutcomes(ctx, sc.Owner, id)
+	if err != nil {
+		s.logger.Printf("officers: read which of %s's activity filters have anything: %v", id, err)
+		for _, k := range feedKinds {
+			shown[k.key] = true
+		}
+		return shown
+	}
+	for chip, outcome := range feedItemOutcome {
+		if chip != "" && outs[outcome] {
+			shown[chip] = true
+		}
+	}
+	sent, err := s.officerSentDrafts(ctx, sc, id, feedNoCursor, 1)
+	if err != nil {
+		s.logger.Printf("officers: read whether %s has posted: %v", id, err)
+	}
+	shown[feedPosted] = err != nil || len(sent) > 0
+	return shown
+}
+
+// feedChipsHTML is the feed's filter chips: All, then each outcome chip that
+// has anything to show (shown) or is the one shown; the one shown is marked
+// current. With no chip but All to draw, none is drawn.
+func feedChipsHTML(sc officerScope, id, current string, shown map[string]bool) string {
 	esc := html.EscapeString
 	chip := func(key, label string) string {
 		cls, cur := ui.AsksChipClass+" "+ui.AsksChipIdleClass, ""
@@ -366,14 +431,16 @@ func feedChipsHTML(sc officerScope, id, current string) string {
 		}
 		return `<a href="` + esc(feedQuery{kind: key}.href(sc, id)) + `" class="` + cls + `"` + cur + ` data-feed-chip="` + esc(key) + `">` + esc(label) + `</a>`
 	}
-	var b strings.Builder
-	b.WriteString(`<nav class="` + ui.AsksChipsClass + `" aria-label="Show only"><div class="` + ui.AsksChipsRowClass + `">`)
-	b.WriteString(chip("", "All"))
+	var chips strings.Builder
 	for _, k := range feedKinds {
-		b.WriteString(chip(k.key, k.label))
+		if shown[k.key] || k.key == current {
+			chips.WriteString(chip(k.key, k.label))
+		}
 	}
-	b.WriteString(`</div></nav>`)
-	return b.String()
+	if chips.Len() == 0 {
+		return ""
+	}
+	return `<nav class="` + ui.AsksChipsClass + `" aria-label="Show only"><div class="` + ui.AsksChipsRowClass + `">` + chip("", "All") + chips.String() + `</div></nav>`
 }
 
 // newMark is a feed entry's "new" mark.
@@ -391,11 +458,12 @@ type activityCard struct {
 	kind, title string
 	at          time.Time
 	fresh       bool
-	// summary is the card's first lines (plain text, "" for none); detail
-	// the sheet's body (HTML, escaped by the caller); foot its links (HTML),
-	// drawn beside the ⓘ (sheet).
-	summary, detail, foot string
-	sheet                 ui.InfoSheet
+	// summary is the card's first lines (plain text, "" for none) and hint
+	// its one line (plain text, "" for none: drawn instead of summary); lead
+	// the sheet's body above its time, detail below it (HTML, escaped by the
+	// caller); foot its links (HTML), drawn beside the ⓘ (sheet).
+	summary, hint, lead, detail, foot string
+	sheet                             ui.InfoSheet
 }
 
 // activityCardHTML is c as a card <li> and its detail sheet.
@@ -412,11 +480,14 @@ func activityCardHTML(c activityCard) string {
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `" data-timeline-kind-label>` + esc(c.kind) + `</span>` +
 		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time>` + n + `</span>` +
 		`<span class="break-words text-sm font-semibold text-fg" data-timeline-title>` + esc(c.title) + `</span>`)
-	if c.summary != "" {
+	switch {
+	case c.hint != "":
+		b.WriteString(`<span class="` + ui.OfficerCardHintClass + `" data-timeline-hint>` + esc(c.hint) + `</span>`)
+	case c.summary != "":
 		b.WriteString(`<span class="` + ui.OfficerCardTextClass + `" data-timeline-line>` + esc(c.summary) + `</span>`)
 	}
 	b.WriteString(`</button>`)
-	body := `<p class="text-xs text-fg2"><time datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time></p>` + c.detail +
+	body := c.lead + `<p class="text-xs text-fg2"><time datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time></p>` + c.detail +
 		`<div class="flex flex-wrap items-center justify-end gap-2">` + c.foot + ui.InfoSheetHTML(c.sheet) + `</div>`
 	b.WriteString(ui.OfficerCardSheetHTML(sheetID, c.title, body) + `</li>`)
 	return b.String()
@@ -428,12 +499,12 @@ func activityCardHTML(c activityCard) string {
 func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	esc := html.EscapeString
 	id := "draft-" + strconv.FormatInt(d.ID, 10)
-	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Sent",
+	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Posted",
 		title: sentWords(d), at: sentAt(d), fresh: fresh}
 	if d.Status == plugins.DraftShadow {
 		// shadow mode: what it WOULD have sent, never sent (DraftShadow)
 		c.attrs = `data-timeline-entry="shadow" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`
-		c.kind, c.title = "Would have sent", "Would have sent (shadow mode): "+sentWords(d)
+		c.kind, c.title = "Would have posted", "Would have sent (shadow mode): "+sentWords(d)
 	}
 	if body := strings.TrimSpace(d.Body); body != "" {
 		c.summary = textscreen.VisibleEscape(body)
@@ -454,17 +525,18 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 	return activityCardHTML(c)
 }
 
-// itemEntryHTML is a finished item's entry: its kind and how it ended in
-// words, the officer's own summary, and its ids behind an ⓘ.
+// itemEntryHTML is a finished item's entry: its title (itemTitle) and how it
+// ended as a chip, at most one line of what it needs, proposes or did; its
+// detail the officer's report (itemReportHTML), where it came from, and the
+// summary behind Full report; its ids behind an ⓘ.
 func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(it.ID, 10)
-	c := activityCard{id: "item-" + id, attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) + `"`, kind: feedKindWords(it),
-		title: itemKindWords(it.Kind) + ": " + itemOutcomeWords(it.Status, it.Outcome), at: it.At, fresh: fresh, summary: it.Summary}
-	c.detail = fromScheduleHTML(it)
-	if it.Summary != "" {
-		c.detail += `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-summary>` + esc(it.Summary) + `</p>`
-	}
+	outcome, words := itemOutcomeChip(it)
+	c := activityCard{id: "item-" + id, attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it)}
+	c.lead = itemReportHTML(it)
+	c.detail = fromScheduleHTML(it) + fullReportHTML(it)
 	c.sheet = itemSheet("timeline-item-"+id+"-info", it)
 	return activityCardHTML(c)
 }
@@ -473,21 +545,128 @@ func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 // answer or a decision; link is its instance's session.
 func workingEntryHTML(it builtin.ActivityItem, link string) string {
 	id := strconv.FormatInt(it.ID, 10)
-	title := "Working on it: " + lowerFirstWord(itemKindWords(it.Kind))
+	outcome, words := itemOutcomeChip(it)
+	hint := ""
 	if it.Status == officers.StatusWaiting {
-		title = "Waiting on an answer: " + lowerFirstWord(itemKindWords(it.Kind))
+		hint = "Waiting on an answer"
 	}
-	return activityCardHTML(activityCard{id: "working-" + id, attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) + `"`,
-		kind: "Now", title: title, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
+	return activityCardHTML(activityCard{id: "working-" + id, attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
 }
 
-// feedKindWords is a finished item's badge: Schedule for an item a schedule
-// queued, else Work.
-func feedKindWords(it builtin.ActivityItem) string {
-	if it.Schedule != "" {
-		return "Schedule"
+// itemOutcomeChip is THE outcome an item's row shows — its key (the row's
+// data-timeline-outcome) and its words — from the same status and outcome the
+// chips filter by (builtin.ActivityItemsWhere): escalated or waiting on an
+// answer is Needs you, held Working…, finished no_action Nothing to do, and
+// finished done Did something.
+func itemOutcomeChip(it builtin.ActivityItem) (key, words string) {
+	switch {
+	case it.Status == officers.StatusEscalated || it.Status == officers.StatusWaiting:
+		return feedNeedsYou, "Needs you"
+	case it.Event == builtin.EventWorking:
+		return "working", "Working…"
+	case it.Outcome == "no_action":
+		return feedNothing, "Nothing to do"
 	}
-	return "Work"
+	return feedDid, "Did something"
+}
+
+// itemTitle is an item row's title: the officer's own headline, else
+// itemFallbackTitle.
+func itemTitle(it builtin.ActivityItem) string {
+	if h := strings.TrimSpace(it.Headline); h != "" {
+		return h
+	}
+	return itemFallbackTitle(it)
+}
+
+// itemFallbackTitle is the title of an item its officer wrote no headline
+// for (one finished before 0234, or by muster itself): what its schedule does
+// (scheduleDoesWords) for an item a schedule queued, else its kind's own words
+// (officers.KnownItemKindWords), else its kind as words (humanKind).
+//
+// 🔴 NEVER "A piece of work" (ItemKindWords' fallback), which made every
+// schedule-defined kind's row read the same.
+func itemFallbackTitle(it builtin.ActivityItem) string {
+	if it.Schedule != "" {
+		return scheduleDoesWords(builtin.Schedule{Name: it.Schedule})
+	}
+	if w, ok := officers.KnownItemKindWords(it.Kind); ok {
+		return w
+	}
+	return humanKind(it.Kind)
+}
+
+// humanKind is an item kind as words: its parts ("acme.daily-check") joined by
+// spaces, the first capitalised ("Acme daily check"); "Its work" for none.
+func humanKind(kind string) string {
+	words := strings.Join(strings.FieldsFunc(kind, func(c rune) bool { return c == '-' || c == '_' || c == '.' || c == ':' || c == '/' }), " ")
+	if words == "" {
+		return "Its work"
+	}
+	return capFirst(words)
+}
+
+// itemHint is an item row's one line: the first line of what it needs from
+// its owner, else of what it proposes, else of what it did; "" for none.
+// Never the summary.
+func itemHint(it builtin.ActivityItem) string {
+	for _, v := range []string{it.NeedsYou, it.Proposes, it.Did} {
+		if v = strings.TrimSpace(v); v != "" {
+			line, _, _ := strings.Cut(v, "\n")
+			return line
+		}
+	}
+	return ""
+}
+
+// itemReportSections are an item report's sections in the order its detail
+// draws them, with their headings.
+var itemReportSections = []struct {
+	key, heading string
+	of           func(builtin.ActivityItem) string
+}{
+	{"needs_you", "Needs you", func(it builtin.ActivityItem) string { return it.NeedsYou }},
+	{"proposes", "Proposes", func(it builtin.ActivityItem) string { return it.Proposes }},
+	{"did", "Did", func(it builtin.ActivityItem) string { return it.Did }},
+	{"checked", "Checked", func(it builtin.ActivityItem) string { return it.Checked }},
+}
+
+// itemReportHTML is the head of an item's detail: each section of its report
+// the officer wrote, in itemReportSections' order, as a short block; "" for
+// none.
+func itemReportHTML(it builtin.ActivityItem) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	for _, sec := range itemReportSections {
+		v := strings.TrimSpace(sec.of(it))
+		if v == "" {
+			continue
+		}
+		b.WriteString(`<section class="flex flex-col gap-1" data-timeline-section="` + sec.key + `"><h3 class="text-sm font-semibold text-fg">` + esc(sec.heading) +
+			`</h3><p class="whitespace-pre-wrap break-words text-sm text-fg">` + esc(v) + `</p></section>`)
+	}
+	return b.String()
+}
+
+// fullReportHTML is an item's summary — the officer's whole report — behind
+// a closed "Full report" disclosure; an item with no report of its own (no
+// headline and no section: one finished before 0234) shows the summary's
+// first sentence above it. "" for an item with no summary.
+func fullReportHTML(it builtin.ActivityItem) string {
+	esc := html.EscapeString
+	sum := strings.TrimSpace(it.Summary)
+	if sum == "" {
+		return ""
+	}
+	first := ""
+	if strings.TrimSpace(it.Headline) == "" && itemReportHTML(it) == "" {
+		if f := firstSentence(sum); f != "" {
+			first = `<p class="break-words text-sm text-fg" data-timeline-first>` + esc(f) + `</p>`
+		}
+	}
+	return first + `<details class="flex min-w-0 flex-col gap-2" data-timeline-full-report><summary class="` + ui.OfficerFullReportSummaryClass + `">Full report</summary>` +
+		`<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-summary>` + esc(sum) + `</p></details>`
 }
 
 // fromScheduleHTML is an item entry's "From schedule <name>" line, "" for an

@@ -917,7 +917,7 @@ func TestAResultSettlesTheOfficersItem(t *testing.T) {
 		t.Fatalf("the item after filing: %s held by %q; want waiting with no holder", st, holder)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(item, 10)+
-		`","outcome":"done","summary":"filed the draft"}`); !isToolErr(out) || !strings.Contains(out, "waits on the outbound draft filed for it") {
+		`","headline":"Finished the item","outcome":"done","summary":"filed the draft"}`); !isToolErr(out) || !strings.Contains(out, "waits on the outbound draft filed for it") {
 		t.Fatalf("complete while its draft is out: %s; want refused naming the draft", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolRelease, `{"item_id":"`+strconv.FormatInt(item, 10)+`"}`); !isToolErr(out) {

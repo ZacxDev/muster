@@ -47,12 +47,46 @@ type ActivityItem struct {
 	// Schedule names the schedule whose fire queued it (schedule_name), ""
 	// for an item no schedule queued.
 	Schedule string
+	// Headline and the four sections are the officer's report on it
+	// (officers.ItemReport, migration 0234), "" where it wrote none — every
+	// item finished before 0234 and every one muster finished itself.
+	Headline, Checked, Did, Proposes, NeedsYou string
+}
+
+// The outcome filters of ActivityItemsWhere: which item events a page of an
+// officer's activity keeps, by how each ended (or waits).
+const (
+	// ActivityAll keeps every event asked for.
+	ActivityAll = ""
+	// ActivityNeedsYou keeps the items that wait on the owner: finished
+	// escalated, or held waiting on an answer.
+	ActivityNeedsYou = "needs_you"
+	// ActivityDid keeps the items finished with outcome done.
+	ActivityDid = "did"
+	// ActivityNothing keeps the items finished with outcome no_action.
+	ActivityNothing = "nothing"
+)
+
+// activityOutcomeSQL is THE predicate of each outcome filter, per event: the
+// finished part's and the working part's (false: that part reads nothing).
+// ActivityOutcomes asks the same predicates whether any item matches.
+var activityOutcomeSQL = map[string]struct{ finished, working string }{
+	ActivityNeedsYou: {`i.status = 'escalated'`, `i.status = 'waiting'`},
+	ActivityDid:      {`i.status = 'done' AND i.outcome = 'done'`, `false`},
+	ActivityNothing:  {`i.status = 'done' AND i.outcome = 'no_action'`, `false`},
 }
 
 // ActivityItems is owner's officer's item events of the kinds in events
 // (EventFinished, EventWorking) strictly before before, newest first, at most
 // limit; scheduledOnly keeps only the items a schedule queued.
 func (s *Store) ActivityItems(ctx context.Context, owner int64, officer string, events []string, scheduledOnly bool, before time.Time, limit int) ([]ActivityItem, error) {
+	return s.ActivityItemsWhere(ctx, owner, officer, events, scheduledOnly, ActivityAll, before, limit)
+}
+
+// ActivityItemsWhere is ActivityItems keeping only the events outcome (one of
+// the Activity* filters; an unknown one is ActivityAll) selects — in the
+// query, so a page of a filter is as full as the filter allows.
+func (s *Store) ActivityItemsWhere(ctx context.Context, owner int64, officer string, events []string, scheduledOnly bool, outcome string, before time.Time, limit int) ([]ActivityItem, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -60,20 +94,26 @@ func (s *Store) ActivityItems(ctx context.Context, owner int64, officer string, 
 	for _, e := range events {
 		want[e] = true
 	}
-	cols := `i.id, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), coalesce(i.summary, ''), coalesce(i.claimed_by, ''), i.origin, coalesce(i.schedule_name, '')`
+	cols := `i.id, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), coalesce(i.summary, ''), coalesce(i.claimed_by, ''), i.origin, coalesce(i.schedule_name, ''),
+		coalesce(i.headline, ''), coalesce(i.report_checked, ''), coalesce(i.report_did, ''), coalesce(i.report_proposes, ''), coalesce(i.report_needs_you, '')`
 	only := ""
 	if scheduledOnly {
 		only = ` AND i.schedule_name IS NOT NULL`
 	}
+	onlyFinished, onlyWorking := only, only
+	if p, ok := activityOutcomeSQL[outcome]; ok {
+		onlyFinished += ` AND ` + p.finished
+		onlyWorking += ` AND ` + p.working
+	}
 	var parts []string
 	if want[EventFinished] {
 		parts = append(parts, `(SELECT 'finished' AS ev, i.updated_at AS at, `+cols+` FROM officer_items i
-			WHERE i.owner_id = $1 AND i.officer = $2 AND i.status IN ('done', 'escalated') AND i.updated_at < $3`+only+`
+			WHERE i.owner_id = $1 AND i.officer = $2 AND i.status IN ('done', 'escalated') AND i.updated_at < $3`+onlyFinished+`
 			ORDER BY i.updated_at DESC, i.id DESC LIMIT $4)`)
 	}
 	if want[EventWorking] {
 		parts = append(parts, `(SELECT 'working' AS ev, coalesce(i.claimed_at, i.updated_at) AS at, `+cols+` FROM officer_items i
-			WHERE i.owner_id = $1 AND i.officer = $2 AND i.status IN ('claimed', 'waiting') AND coalesce(i.claimed_at, i.updated_at) < $3`+only+`
+			WHERE i.owner_id = $1 AND i.officer = $2 AND i.status IN ('claimed', 'waiting') AND coalesce(i.claimed_at, i.updated_at) < $3`+onlyWorking+`
 			ORDER BY 2 DESC, i.id DESC LIMIT $4)`)
 	}
 	if len(parts) == 0 {
@@ -86,13 +126,41 @@ func (s *Store) ActivityItems(ctx context.Context, owner int64, officer string, 
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ActivityItem, error) {
 		var a ActivityItem
-		err := r.Scan(&a.Event, &a.At, &a.ID, &a.Kind, &a.SubjectKey, &a.Status, &a.Outcome, &a.Summary, &a.ClaimedBy, &a.Origin, &a.Schedule)
+		err := r.Scan(&a.Event, &a.At, &a.ID, &a.Kind, &a.SubjectKey, &a.Status, &a.Outcome, &a.Summary, &a.ClaimedBy, &a.Origin, &a.Schedule,
+			&a.Headline, &a.Checked, &a.Did, &a.Proposes, &a.NeedsYou)
 		return a, err
 	})
 	if out == nil {
 		out = []ActivityItem{}
 	}
 	return out, err
+}
+
+// ActivityOutcomes is which of the outcome filters (ActivityNeedsYou,
+// ActivityDid, ActivityNothing) select any of owner's officer's items, at
+// any time: the Activity tab hides a filter that would show nothing. Each is
+// one EXISTS over the filter's own predicates (activityOutcomeSQL).
+func (s *Store) ActivityOutcomes(ctx context.Context, owner int64, officer string) (map[string]bool, error) {
+	keys := []string{ActivityNeedsYou, ActivityDid, ActivityNothing}
+	var parts []string
+	for _, k := range keys {
+		p := activityOutcomeSQL[k]
+		parts = append(parts, `EXISTS (SELECT 1 FROM officer_items i WHERE i.owner_id = $1 AND i.officer = $2 AND ((i.status IN ('done', 'escalated') AND `+p.finished+
+			`) OR (i.status IN ('claimed', 'waiting') AND `+p.working+`)))`)
+	}
+	got := make([]bool, len(keys))
+	dest := make([]any, len(keys))
+	for i := range got {
+		dest[i] = &got[i]
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT `+strings.Join(parts, ", "), owner, officer).Scan(dest...); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for i, k := range keys {
+		out[k] = got[i]
+	}
+	return out, nil
 }
 
 // ScheduleOf is the name of the schedule whose fire queued owner's officer's

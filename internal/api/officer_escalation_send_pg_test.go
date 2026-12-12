@@ -72,7 +72,7 @@ func escalateOne(t *testing.T, srv *Server, store *builtin.Store, inst agents.Ag
 	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolClaim, `{}`); isToolErr(out) || !strings.Contains(out, `"id":`+strconv.FormatInt(id, 10)) {
 		t.Fatalf("claim %s: %s", subject, out)
 	}
-	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(id, 10)+`","outcome":"escalated","summary":"`+summary+`","question":"Decide `+subject+`?","why":"The officer cannot."}`); isToolErr(out) {
+	if out := srv.dispatchAgentTool(ctx, inst, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(id, 10)+`","headline":"Finished the item","outcome":"escalated","summary":"`+summary+`","question":"Decide `+subject+`?","why":"The officer cannot."}`); isToolErr(out) {
 		t.Fatalf("complete %s: %s", subject, out)
 	}
 	return id

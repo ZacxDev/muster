@@ -2302,7 +2302,12 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
 	b.WriteString(`</section>`)
 
-	// Needs you (officer_needs_you.go), then How it runs and its page.
+	// ITS OWN PAGE FIRST: the newest version of the one page it publishes
+	// (officer_page.go), right under the head card, above every other
+	// section — nothing when it has published none.
+	b.WriteString(s.officerPageHTML(ctx, sc, v))
+
+	// Needs you (officer_needs_you.go), then How it runs.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
 	needs := s.officerNeedsOf(ctx, s.readNeeds(ctx), sc.Owner, v.ID, builtinBackend)
 	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
@@ -2316,9 +2321,6 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
 		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r)))
 	}
-	// Its page: the newest version of the one page it publishes
-	// (officer_page.go) — nothing when it has published none.
-	b.WriteString(s.officerPageHTML(ctx, sc, v))
 	// The instances.
 	b.WriteString(s.officerInstances(ctx, sc, v))
 

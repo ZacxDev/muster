@@ -504,6 +504,11 @@ type Completion struct {
 	// options and refs (CheckEscalationAsk), kept on the item for the ask its
 	// notices raise. Never sent to HQ; nil on every other complete.
 	Escalation *EscalationAsk `json:"-"`
+	// Report is a BUILTIN officer's finishing complete's headline and
+	// sections (CheckItemReport), kept on the item for its owner's activity
+	// feed. Never sent to HQ (HQ's decoder refuses unknown fields); nil on
+	// every other complete.
+	Report *ItemReport `json:"-"`
 }
 
 // Handoff is a completion's `handoff`: {"head_sha": <40 lower-case hex>},

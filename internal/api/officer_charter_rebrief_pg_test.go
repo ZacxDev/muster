@@ -156,7 +156,7 @@ func TestABuiltinInstanceCannotWorkOnAStaleCharter(t *testing.T) {
 
 	held := strconv.FormatInt(first, 10)
 	charterRefused(t, "complete of the item claimed under v1",
-		srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+held+`","outcome":"done","summary":"posted"}`), 2, 1)
+		srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+held+`","headline":"Finished the item","outcome":"done","summary":"posted"}`), 2, 1)
 	if st, holder, _ := itemState(t, f, first); st != officers.StatusClaimed || holder != a.Name {
 		t.Fatalf("after the refused complete item %d is %s held by %q, want still claimed by %s", first, st, holder, a.Name)
 	}
@@ -166,7 +166,7 @@ func TestABuiltinInstanceCannotWorkOnAStaleCharter(t *testing.T) {
 
 	// the re-brief hands it v2, and the same calls proceed
 	briefedWith(t, srv, a, charterV2, 2)
-	if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+held+`","outcome":"done","summary":"posted"}`); isToolErr(out) {
+	if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+held+`","headline":"Finished the item","outcome":"done","summary":"posted"}`); isToolErr(out) {
 		t.Fatalf("complete after the re-brief: %s", out)
 	}
 	if got := claimedID(srv.dispatchAgentTool(ctx, a, officers.ToolClaim, `{}`)); got != second {

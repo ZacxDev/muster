@@ -175,8 +175,10 @@ An officer's page is where you deal with it. It uses the full width of the
 screen, as an agent's page does (on a phone, the screen less a 16px margin
 each side, and nothing scrolls the page sideways), and it has four tabs:
 
-- **Overview** — its head card, then **Needs you**, **How it runs**, **Its
-  page**, its instances, **Technical details** and **Delete**.
+- **Overview** — its head card, then **Its page** (once it has published
+  one: its title, when it was updated, **Open**, and the newest version
+  framed), **Needs you**, **How it runs**, its instances, **Technical
+  details** and **Delete**.
 - **Content** — its content sets, each entry a card ([below](#content)).
 - **Activity** — everything it did, each row a card ([below](#activity)).
 - **Chat** — your chat with it ([Chat with it](#chat-with-it)).
@@ -435,28 +437,62 @@ that does not exist.
 #### Activity
 
 **Activity** — one feed, newest first, of everything it did and
-everything that happened to it: work it finished (each item's kind and how
-it ended, with the officer's own summary) and work it is on now; what it
-sent (*Posted on X*, the text, and **See the post** where muster can build
+everything that happened to it: work it finished and work it is on now; what
+it sent (*Posted on X*, the text, and **See the post** where muster can build
 the address — an X post's id); what your
 [chief](chief.md#your-officers) did to it (*Your chief paused it*, *Your
 chief sent it a message*, with the message); and each change of its
 instructions (*Its instructions changed: now version 3*, recorded by the
 database whatever made the change: the page, the admin API, the chief or the
-wizard). Work one of its schedules queued says *From schedule <name>*.
-Today's spend heads it. Chips filter it to **Work**, **Sent**, **Schedule**
-(the work its schedules queued), **Chief** or **Instructions**. It shows 20 entries at a time;
-**Show more** adds the next 20 in place (a plain link without JavaScript).
-What it sent, and work it is on now, have **Show session**, opening the
-conversation of the copy that did it. Work finished, sent, or done by your
-chief since your last visit is marked **new**; reading further back with Show
-more does not count as a visit. The ids muster keeps for an entry (item,
-draft, schedule, the post's reference) are behind its ⓘ. A type keeps its
-newest 50 instruction changes. Each entry is a card — its kind (*Work*,
-*Schedule*, *Sent*, *Chief*, *Instructions*, or *Now* for work it is on), when,
-one line and its first lines of text — and tapping it opens its detail: the
-whole text or summary, where it came from, **See the post** and **Show
-session**, and the ⓘ.
+wizard). Today's spend heads it.
+
+A piece of work is titled by the officer's own **headline** (below), with how
+it ended as a chip — **Needs you**, **Did something**, **Nothing to do** or
+**Working…** — and at most one line of what it needs from you, proposes or
+did. Work it wrote no headline for (finished before migration 0234, or
+finished by muster itself) is titled by what its schedule does (*Its morning
+run*), else by its kind in words; never by a generic phrase. Tapping a card
+opens its detail: the headline, then the sections it wrote — **Needs you**,
+**Proposes**, **Did**, **Checked** — then when it was and *From schedule
+<name>* for work a schedule queued, then the officer's whole summary behind a
+closed **Full report** (for work with no headline, the summary's first
+sentence shows above it), **See the post**, **Show session** and the ⓘ.
+
+Chips filter it by **outcome**: **Needs you** (work it escalated, or that
+waits on an answer), **Did something**, **Nothing to do** and **Posted** (what
+it sent). **All** also holds your chief's acts and its instructions' changes.
+A chip with nothing to show for this officer is not drawn. A link made with
+the older origin chips (`?activity_kind=work`, `schedule`, `chief`,
+`instructions`, `sent`) still opens the feed: `sent` is Posted, the rest All.
+It shows 20 entries at a time; **Show more** adds the next 20 in place (a
+plain link without JavaScript). What it sent, and work it is on now, have
+**Show session**, opening the conversation of the copy that did it. Work
+finished, sent, or done by your chief since your last visit is marked
+**new**; reading further back with Show more does not count as a visit. The
+ids muster keeps for an entry (item, draft, schedule, the post's reference)
+are behind its ⓘ. A type keeps its newest 50 instruction changes.
+
+**The headline and sections.** A builtin officer's `officer_complete` with
+outcome `done`, `no_action` or `escalated` takes:
+
+| field | | |
+|---|---|---|
+| `headline` | **required** | ONE plain line, at most 80 characters, saying what the work came to, for a person who has not read it. |
+| `checked` | optional | what it looked at. |
+| `did` | optional | what it changed or did. |
+| `proposes` | optional | what it suggests you decide. |
+| `needs_you` | optional | what it needs from you. |
+
+Each section is plain text of at most 600 characters. Without a headline the
+call is **refused** with one fixed message naming the field
+(`officers.ItemReportNeedsHeadline`), and the item stays held: the instance
+retries with one. A headline of more than one line or over 80 characters, a
+section over 600, and a link, code (a backtick) or an invisible character in
+any of them are refused with a sentence naming the field — never cut. With
+`needs_judgement` none is taken (the work is not finished). An HQ officer is
+not offered them and is refused them. They are kept on the item
+(`officer_items.headline`, `report_*`, migration 0234); the summary stays the
+full report.
 
 Below those: its instances (a machine instance's window opens its mirrored
 view) and its raw queue. The page does not

@@ -1989,6 +1989,25 @@ func completeEscalation(o officers.Officer, outcome, question, why string, optio
 	return officers.CheckEscalationAsk(question, why, options, refs)
 }
 
+// completeReport checks officer_complete's headline and sections (checked,
+// did, proposes, needs_you): on a BUILTIN officer's finishing complete the
+// headline is required and they become the item's report
+// (officers.CheckItemReport; the refusal of a missing headline is always
+// officers.ItemReportNeedsHeadline); on an HQ officer — whose items HQ
+// keeps, and whose decoder refuses fields it does not know — they are
+// refused, never dropped.
+func completeReport(o officers.Officer, outcome, headline, checked, did, proposes, needsYou string) (*officers.ItemReport, string) {
+	if !o.IsBuiltin() {
+		for _, v := range []string{headline, checked, did, proposes, needsYou} {
+			if strings.TrimSpace(v) != "" {
+				return nil, "headline, checked, did, proposes and needs_you are not served by officer " + o.ID + "'s HQ backend: complete without them (put them in the summary)"
+			}
+		}
+		return nil, ""
+	}
+	return officers.CheckItemReport(outcome, headline, checked, did, proposes, needsYou)
+}
+
 // completeHandoff checks officer_complete's `handoff` (raw as sent; absent or
 // null is none): {"head_sha": <40 lower-case hex>}, plus — a shepherd's only
 // (shepherd) — "to": "author"; and only on outcome done (HQ refuses it on any
@@ -2249,6 +2268,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// officers.CheckEscalationAsk.
 		Why  string          `json:"why"`
 		Refs json.RawMessage `json:"refs"`
+		// officer_complete's item report on a builtin officer: its sections
+		// (with Headline below), checked by officers.CheckItemReport.
+		Checked  string `json:"checked"`
+		Did      string `json:"did"`
+		Proposes string `json:"proposes"`
+		NeedsYou string `json:"needs_you"`
 		// officer_ask_person's.
 		To              string          `json:"to"`
 		Question        string          `json:"question"`
@@ -2445,6 +2470,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if refusal := charterRefusal(ctx, c, name, instance); refusal != "" {
 			return refusal, true
 		}
+		report, bad := completeReport(o, in.Outcome, in.Headline, in.Checked, in.Did, in.Proposes, in.NeedsYou)
+		if bad != "" {
+			return toolErr("%s", bad), true
+		}
 		// 🔴 THE COST NEVER FAILS A COMPLETE: an unknown one is not sent, and
 		// one HQ refuses is dropped and the complete sent again without it
 		// (CompleteDroppingCost). It is read here, before officerItemEnded
@@ -2456,7 +2485,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		// a shepherd's writes refused in shadow, under this item; cut to
 		// HQ's bound, never the instance's own text.
 		summary := s.officerRT.shadowSummary(o.ID, in.ItemID, in.Summary, officers.MaxSummaryChars)
-		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff, Escalation: escalation,
+		done := officers.Completion{Outcome: in.Outcome, Summary: summary, Links: in.Links, InvestigationJSON: inv, Cost: cost, Handoff: handoff, Escalation: escalation, Report: report,
 			AuthorsJSON: in.Authors, AttributedPRsJSON: in.AttributedPRs, AttributionJSON: in.Attribution, TicketsJSON: in.Tickets, AskJSON: in.Ask, ChoicesJSON: in.Choices,
 			ActionsJSON: in.Actions, ActionsCoverAllJSON: in.ActionsCoverAll, ActionReportsJSON: in.ActionReports}
 		var refused *officers.HQError

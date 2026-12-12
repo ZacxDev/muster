@@ -63,6 +63,12 @@ const (
 	OfficerFeedMoreClass = "col-span-full flex justify-center py-3"
 	// OfficerCardTextClass is a card's first lines of text, clamped.
 	OfficerCardTextClass = "line-clamp-3 whitespace-pre-wrap break-words text-sm text-fg2"
+	// OfficerCardHintClass is a card's one line of text (an activity row's
+	// "needs you", "proposes" or "did" line), clamped to one line.
+	OfficerCardHintClass = "line-clamp-1 break-words text-sm text-fg2"
+	// OfficerFullReportSummaryClass is the <summary> of an activity entry's
+	// "Full report" disclosure: a 44px tap target.
+	OfficerFullReportSummaryClass = "flex min-h-[44px] cursor-pointer items-center text-sm font-medium text-fg underline underline-offset-2"
 	// OfficerKindBadgeClass is a card's kind ("Sent", "Work", a venue).
 	OfficerKindBadgeClass = "inline-flex shrink-0 items-center rounded-full bg-s2 px-2 py-0.5 text-xs font-semibold text-fg2"
 	// OfficerPreviewClass is the instructions' preview on the head card: its

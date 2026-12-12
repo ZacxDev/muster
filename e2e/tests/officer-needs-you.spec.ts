@@ -153,14 +153,19 @@ for (const vp of [
       await expect(page.locator('#officer-needs-none')).toBeVisible();
 
       // 4. What it did, on the Activity tab: the sent post, with a link to
-      // it, and the finished item's summary — newest first, each a card whose
-      // detail holds the whole text and the link, ids behind the ⓘ only.
+      // it, and the finished item — each a card whose detail holds the whole
+      // text (an item's behind Full report) and the link, ids behind the ⓘ
+      // only.
       await page.locator('#officer-tabs-tab-activity').click();
       await expect(page).toHaveURL(/[?&]tab=activity/);
       const tl = page.locator('#officer-timeline');
       const sent = tl.locator(`[data-timeline-draft="${ids.sent}"]`);
       await expect(sent.locator('[data-timeline-title]')).toHaveText('Posted on X');
-      await expect(tl.locator('[data-timeline-line]', { hasText: DONE_SUMMARY })).toBeVisible();
+      // The finished item's summary is its Full report, not a line of its
+      // card (it wrote no headline: its first sentence leads the detail).
+      await expect(tl.locator('[data-timeline-full-report] [data-timeline-summary]', { hasText: DONE_SUMMARY })).toHaveCount(1);
+      await expect(tl.locator('[data-timeline-first]', { hasText: DONE_SUMMARY })).toHaveCount(1);
+      await expect(tl.locator('[data-timeline-card]', { hasText: DONE_SUMMARY })).toHaveCount(0);
       await expect(tl).not.toContainText(SENT_REF, { useInnerText: true });
       await sent.locator('[data-timeline-card]').click();
       const detail = page.locator('[data-officer-card-sheet]:popover-open');

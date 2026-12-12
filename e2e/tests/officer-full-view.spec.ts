@@ -17,15 +17,16 @@ import { startServer, Running } from '../lib/server';
 //     and the head then shows the NEW charter's summary;
 //   - How it runs lists its schedule in words ("Weekdays at 09:00 UTC");
 //   - Recent activity shows 20 entries and Show more appends the rest in
-//     place; the Schedule chip narrows it to the item its schedule queued
-//     ("From schedule morning").
+//     place; the Nothing to do chip (an outcome chip) narrows it to the one
+//     item that ended with nothing to do — the one its schedule queued
+//     ("From schedule morning", titled "Its morning run").
 //
 // The officer is MUSTER_OFFICERS's (a builtin pod officer), its type, def
 // and schedule put through the admin API; its history is the fixture's
 // (e2e/officerfix activity), because the harness runs no officer instance.
 //
 // 🔴 RED at origin/main: no #officer-summary, no [data-schedule-words], no
-// Show more and no chips.
+// Show more and no chips (and, before the outcome chips, no Nothing to do).
 
 const origin = `http://localhost:${officerFullViewPort}`;
 const stamp = Date.now().toString(36);
@@ -173,9 +174,19 @@ for (const vp of vps) {
       await expect(tl.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveText('From schedule morning');
       await expect(tl.locator(`[data-timeline-item="${ids.done[0]}"] [data-timeline-summary]`)).toHaveText('E2E note 0');
 
-      // The Schedule chip: only the item its schedule queued.
-      await tl.locator('[data-feed-chip="schedule"]').click();
-      await page.waitForURL((u) => u.searchParams.get('activity_kind') === 'schedule');
+      // Each row is titled in words — never "A piece of work" — and its
+      // summary is behind Full report, not on the card.
+      await expect(tl.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-title]`)).toHaveText('Its morning run');
+      await expect(tl.locator('[data-timeline-title]', { hasText: 'A piece of work' })).toHaveCount(0);
+      await expect(tl.locator(`[data-timeline-item="${ids.done[0]}"] [data-timeline-full-report] [data-timeline-summary]`)).toHaveCount(1);
+      // The chips are by outcome, and only those with anything to show: this
+      // officer has done and no_action items, nothing waiting and no posts.
+      await expect(tl.locator('[data-feed-chip="did"]')).toHaveCount(1);
+      await expect(tl.locator('[data-feed-chip="needs_you"]')).toHaveCount(0);
+      await expect(tl.locator('[data-feed-chip="posted"]')).toHaveCount(0);
+      // The Nothing to do chip: only the item that ended with nothing to do.
+      await tl.locator('[data-feed-chip="nothing"]').click();
+      await page.waitForURL((u) => u.searchParams.get('activity_kind') === 'nothing');
       await expect(page.locator('#officer-timeline [data-timeline] > li[data-timeline-entry]')).toHaveCount(1);
       await expect(page.locator(`#officer-timeline [data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveCount(1);
       await noSidewaysScroll(page);
