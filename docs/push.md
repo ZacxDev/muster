@@ -410,6 +410,52 @@ host step-up confirmation, and a host officer's window waiting at a prompt.
 Each dropped officer push logs one line, `push: officer <path> is information
 only: not pushed (owner <id>, tag <tag>)`.
 
+### Buttons on the phone
+
+A push that asks you to decide carries, on your paired phone, **at least one
+button that does something**, not only the tap that opens its card. One table
+(`officerPushButtons`, `internal/api/phone_decisions.go`) names each deciding
+path's buttons, or why it has none; a test holds it against every path in
+`officerPushes`, and another drives each path and reads the buttons the phone
+really got.
+
+| the decision | its buttons on the phone | fewer when |
+|---|---|---|
+| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text | the phone cannot show the whole draft (the text is cut, it has an image or a video, a medium is not uploaded, its plugin has not checked it): **Reject** alone, and the tap opens the draft to review it |
+| a day's follows and likes | **Approve all** | an entry waits on its plugin's check: none, the tap opens the batch |
+| the daily budget reached | **+50% today** (half a day's budget more, for today only), **Keep paused** | — |
+| an instance held in error | **Continue** (stop and start it, as its page does), **Keep held** | — |
+| a post still being retried | **Stop retrying** | — |
+| a post that was not sent | **Retry now** | it ended at its expiry: none |
+| a question, an escalation | its own options, **Dismiss** | — |
+| a connector request | **Approve**, **Deny** | it cannot be approved as it stands: **Deny** alone |
+| an officer's task's approval card | **Approve and start**, **Don't start** | a team's card: none (it is approved in a browser) |
+| the judgement pool held | none: nothing you do lifts it, muster retries it every pass | — |
+
+**How.** The phone app draws buttons for an ask's options, so for each
+decision that is not an ask muster files a **phone decision card** — an ask of
+its own, whose options are the buttons — and pushes it in place of the plain
+notification. It is not listed on the Asks page: the draft, the batch or the
+officer it is about already is, and you decide it there in a browser.
+
+- **Only your phone decides it.** A card is answered only by a tap your paired
+  phone signed with its step-up key. An answer from a browser, a session's
+  `attention_answer`, or any agent's or hook's credential is refused, and the
+  card stays open.
+- **The card's own path.** Each button does exactly what the same button on
+  its card does, with the same checks (`decideDraftAs`, `decideBatchAs`,
+  `retryAs`, the officer page's raise, the agent page's restart).
+- **Once.** The tap is recorded first and the decision made after, so a
+  double tap's second is refused (`not_open`) and decides nothing.
+- **Only what it showed.** A draft's **Approve** is bound to the text and media
+  its notification was built from, a batch's **Approve all** to the batch it
+  counted; the store refuses an approval of anything else.
+- **Withdrawn when decided elsewhere.** Deciding the draft or the batch on its
+  card, raising the budget on the officer's page, a retry, or the instance
+  recovering withdraws the card and its notification.
+- A **team's** officer's pushes carry no phone decision card: a manager
+  decides them in muster.
+
 ### Team notifications
 
 A notification owned by a [team](auth.md#teams) reaches the team's

@@ -187,6 +187,11 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 	switch {
 	case err == nil:
 		s.draftStatusMoved(messagesOwner(p), d.ID)
+		if fresh && d.RetryOf != nil {
+			// A retry chain's attempt is out of the claim's hands: the phone's
+			// "Stop retrying" on it would decide nothing (phone_decisions.go).
+			s.settlePhoneDecisions(r.Context(), messagesOwner(p), strconv.FormatInt(d.ID, 10), phoneDecideRetrying)
+		}
 		if fresh && d.Status == plugins.DraftFailed {
 			// Once, on the result that made it failed: a repeat changes nothing.
 			// 🔴 A FAILURE WITH A SUCCESSOR (plugin_draft_retry.go) is not a

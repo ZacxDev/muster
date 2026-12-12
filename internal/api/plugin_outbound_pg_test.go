@@ -75,6 +75,9 @@ type outboundWorld struct {
 	pusher *payloadPusher
 	// personal is user 1's own personal API token, once minted (ownerToken).
 	personal string
+	// phone records what user 1's paired phone was sent (payload v2), when
+	// the fixture asked for it (outboundFixture.phone).
+	phone *v2Pusher
 }
 
 // call runs an officer tool as the world's instance: through the agent door
@@ -143,6 +146,9 @@ type outboundFixture struct {
 	// (createAndDispatchAgent), so a test must never swap them after.
 	provisioner Provisioner
 	gateway     Gateway
+	// phone, when set, gives the server a push service and user 1 a paired
+	// PHONE (payload v2, recorded on the world's phone) — instead of pushes.
+	phone bool
 	// pushes, when set, gives the server a push service and user 1 a device
 	// (retryEP), recorded on the world's pusher — configured BEFORE anything
 	// starts: UseExtensions after the officer fleet started races its
@@ -168,7 +174,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	wipe := func() {
 		dbtest.OwnerExec(t, dsn, `TRUNCATE officer_contact_events, officer_contacts, officer_schedules, officer_items, officer_defs, officer_types RESTART IDENTITY`)
 		dbtest.OwnerExec(t, dsn, `DELETE FROM plugins WHERE name IN ('`+outboundPluginName+`', 'example-other', 'example-mint', 'example-paired', 'example-late')`)
-		dbtest.OwnerExec(t, dsn, `DELETE FROM attention_asks WHERE asker_label LIKE 'officer %'`)
+		dbtest.OwnerExec(t, dsn, `DELETE FROM attention_asks WHERE asker_label LIKE 'officer %' OR phone_decision IS NOT NULL`)
 		dbtest.OwnerExec(t, dsn, `TRUNCATE plugin_pair_requests, plugin_pair_decoys`)
 	}
 	wipe()
@@ -227,6 +233,13 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		claim(t, store, 1, retryEP)
 		ext.Push = push.NewService(store, pusher, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
 	}
+	var phone *v2Pusher
+	if fx.phone {
+		store := androidPush{&memPush{}}
+		phone = &v2Pusher{}
+		claim(t, store, 1, ep("phone-"+strconv.FormatInt(time.Now().UnixNano(), 36)))
+		ext.Push = push.NewService(store, phone, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
+	}
 	var hm *hostOfficerMirror
 	if onHost {
 		// The Compose shape: no provisioner, no kinds; a mirror hub.
@@ -256,7 +269,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		t.Fatal(err)
 	}
 	w := &outboundWorld{t: t, f: f, srv: srv, h: srv.Handler(), store: store, ps: ps, objects: objs, ctx: ctx, other: other, onHost: onHost, mirror: hm,
-		pusher: pusher}
+		pusher: pusher, phone: phone}
 	if onHost {
 		w.agent, w.spawn = startHostInstance(t, srv, hm, ocfg.HostSpawns.(*officers.MemHostSpawnStore), builtinOfficerID)
 	} else {
