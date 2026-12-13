@@ -764,10 +764,15 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 }
 
 // unpinnedLocked is how many running lanes count against maxLanes: every one
-// but the pinned — every opencode lane included (none is ever pinned).
+// but the pinned, of either kind (a Claude lane or an opencode one).
 // Caller holds l.mu.
 func (l *lanes) unpinnedLocked() int {
-	n := len(l.oc)
+	n := 0
+	for _, ln := range l.oc {
+		if !ln.pinned {
+			n++
+		}
+	}
 	for _, ln := range l.set {
 		if !ln.pinned {
 			n++
@@ -780,19 +785,49 @@ func (l *lanes) unpinnedLocked() int {
 // pin unpins every other lane (one pinned lane at a time). Caller holds l.mu.
 func (l *lanes) setPinnedLocked(ln *lane, pinned bool) {
 	unpinned := ln.pinned && !pinned
-	if pinned {
-		for _, o := range l.set {
-			if o != ln && o.pinned {
-				log.Printf("ccd: session %s (%s) is no longer pinned: %s (%s) is", o.id, o.key, ln.id, ln.key)
-				o.pinned = false
-				unpinned = true
-			}
-		}
+	if pinned && l.unpinOthersLocked(ln, nil, ln.id, ln.key) {
+		unpinned = true
 	}
 	ln.pinned = pinned
 	if unpinned {
 		l.trimLocked()
 	}
+}
+
+// setOCPinnedLocked is setPinnedLocked for an opencode lane (the chief's
+// primary on OpenRouter, headerOCPinned): ONE pinned lane of either kind at a
+// time. Caller holds l.mu.
+func (l *lanes) setOCPinnedLocked(ln *ocLane, pinned bool) {
+	unpinned := ln.pinned && !pinned
+	if pinned && l.unpinOthersLocked(nil, ln, ln.id, ln.key) {
+		unpinned = true
+	}
+	ln.pinned = pinned
+	if unpinned {
+		l.trimLocked()
+	}
+}
+
+// unpinOthersLocked unpins every pinned lane of either kind but cl or oc (the
+// one being pinned, id and key for the log line), reporting whether it
+// unpinned any. Caller holds l.mu.
+func (l *lanes) unpinOthersLocked(cl *lane, oc *ocLane, id, key string) bool {
+	did := false
+	for _, o := range l.set {
+		if o != cl && o.pinned {
+			log.Printf("ccd: session %s (%s) is no longer pinned: %s (%s) is", o.id, o.key, id, key)
+			o.pinned = false
+			did = true
+		}
+	}
+	for _, o := range l.oc {
+		if o != oc && o.pinned {
+			log.Printf("ccd: opencode session %s (%s) is no longer pinned: %s (%s) is", o.id, o.key, id, key)
+			o.pinned = false
+			did = true
+		}
+	}
+	return did
 }
 
 // trimLocked stops the least recently used idle unpinned lanes no turn holds

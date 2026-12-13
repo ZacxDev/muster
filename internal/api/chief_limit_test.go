@@ -367,5 +367,9 @@ func TestATransientRateLimitIsNotAUsageLimit(t *testing.T) {
 // (Postgres).
 func TestTheChiefLimitRecoveryHasOneDoor(t *testing.T) {
 	assertCallers(t, ".", "recoverChiefLimit", []string{"agents.go:runEnteredTurn"})
-	assertCallers(t, ".", "carryConversation", []string{"chief_limit.go:handleChiefFallback", "chief_limit.go:handleChiefSwitchBack"})
+	// The third: an OpenRouter primary the spend door no longer serves moved
+	// to Claude (chief_primary_model.go), which carries the conversation from
+	// the stored messages the same way, since that chat cannot write one.
+	assertCallers(t, ".", "carryConversation", []string{"chief_limit.go:handleChiefFallback", "chief_limit.go:handleChiefSwitchBack",
+		"chief_primary_model.go:fallBackPrimary"})
 }

@@ -27,7 +27,20 @@ import (
 
 // chiefSessionCapBefore is the card for sess's next turn when its budget is
 // spent; ok false for any session not on opencode, or with room.
+//
+// 🔴 NEVER FOR THE PRIMARY: a primary on OpenRouter whose budget is spent is
+// moved to Claude instead (chatTurn's refuseUnservedPrimary,
+// chief_primary_model.go), so the turn reaches the check that moves it rather
+// than a card that would leave every delivery on a chat that cannot answer.
 func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
+	if sess.Runtime != agents.SessionRuntimeOpencode || s.chiefSessions == nil || sess.IsDefault {
+		return nil, false
+	}
+	return s.chiefSessionCapCard(ctx, sess)
+}
+
+// chiefSessionCapCard is the card for sess when its budget is spent.
+func (s *Server) chiefSessionCapCard(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
 	if sess.Runtime != agents.SessionRuntimeOpencode || s.chiefSessions == nil {
 		return nil, false
 	}
@@ -43,12 +56,15 @@ func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSess
 }
 
 // chiefSessionCapAfter is the card for sess's turn that failed with err, when
-// the budget now reads as spent.
+// the budget now reads as spent. Never for the PRIMARY: chatTurn has already
+// moved it to Claude (refuseUnservedPrimary, before the turn, or its
+// after-check), and the turn's own error says so — the card's "Continue in a
+// new session" would offer a side chat for what is the primary.
 func (s *Server) chiefSessionCapAfter(ctx context.Context, sess agents.ChatSession, err error) ([]agents.TurnPart, bool) {
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || sess.IsDefault {
 		return nil, false
 	}
-	return s.chiefSessionCapBefore(ctx, sess)
+	return s.chiefSessionCapCard(ctx, sess)
 }
 
 // chiefSessionCapPart is the card's stored part: ui.SpendCapCard's fields as

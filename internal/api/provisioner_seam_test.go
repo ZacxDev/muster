@@ -175,6 +175,9 @@ var provisionerDeps = []provisionerDep{
 			// A fresh primary's handover (chief_chats.go handOverPrimary): two
 			// chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/fresh-primary",
+			// The primary's model, then a fresh primary on it
+			// (chief_primary_model.go): the same handover's two turns.
+			"POST /agents/{id}/sessions/primary-model",
 			// A side chat continued in a new session (chief_continue.go
 			// continueSession): two chief turns, runUserTurn → chatTurn.
 			"POST /agents/{id}/sessions/{sid}/continue",

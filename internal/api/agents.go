@@ -2671,6 +2671,22 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	if err != nil {
 		return "", err
 	}
+	// 🔴 A PRIMARY ON OPENROUTER THE SPEND DOOR WOULD NOT SERVE (its budget
+	// spent, the door off, a model not the owner's choice) IS MOVED TO CLAUDE
+	// AND THE TURN REFUSED AS NOT SENT, before anything is sent or counted
+	// (chief_primary_model.go): every unsolicited deliverer queues it again
+	// and delivers it to the Claude primary, instead of settling a delivery
+	// the door would have refused mid-turn.
+	// A turn of such a primary that FAILED — the budget cut it off mid-way —
+	// moves it the same way once it has ended (afterOpenRouterPrimaryTurn), so
+	// the next delivery goes to Claude.
+	orPrimary, err := s.refuseUnservedPrimary(ctx, a, sessionKey)
+	if err != nil {
+		return "", err
+	}
+	if orPrimary != nil {
+		defer func() { s.afterOpenRouterPrimaryTurn(ctx, a, *orPrimary, err) }()
+	}
 	// A member's message answers the agent's asks only now that the role check
 	// passed, and once the runtime takes it (team_agents.go addressAsker).
 	ctx, emit = addressAskerOnAccept(ctx, emit)

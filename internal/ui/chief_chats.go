@@ -200,6 +200,12 @@ const (
 	chiefNewChatModelAttr = "data-chief-new-chat-model"
 	// chiefNewChatOpenRouterAttr marks the "+" menu's OpenRouter form.
 	chiefNewChatOpenRouterAttr = "data-chief-new-chat-openrouter"
+	// chiefPrimaryModelAttr marks the primary ⋯'s Primary model section;
+	// chiefPrimaryModelEntryAttr each of its Claude entries (valued with the
+	// model, "" Default), chiefPrimaryModelOpenRouterAttr its OpenRouter form.
+	chiefPrimaryModelAttr           = "data-chief-primary-model"
+	chiefPrimaryModelEntryAttr      = "data-chief-primary-model-entry"
+	chiefPrimaryModelOpenRouterAttr = "data-chief-primary-model-openrouter"
 )
 
 // The kinds data-chief-chat-kind names, and what each is called.
@@ -852,6 +858,23 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	switch kind {
 	case ChiefChatKindPrimary:
 		items = append(items, action(ChiefFreshPrimaryPathFor(b.AgentID, sess.ID), chiefFreshPrimaryAttr, "Fresh primary", FreshPrimaryConfirm))
+		// "Primary model": the "+ New session" menu's own choices
+		// (chiefModelChoices), each storing the primary's model and starting a
+		// fresh primary on it, after the confirm. Where the "+" menu offers a
+		// model at all (b.NewChatModels, b.OpenRouter).
+		if len(b.NewChatModels) > 0 || b.OpenRouter {
+			post := chiefChatPost(surface, withCurrent(onSurface(surface, ChiefPrimaryModelPathFor(b.AgentID, sess.ID)), b.SessionID))
+			items = append(items, Div(Class("my-1 border-t border-line")),
+				Div(g.Attr(chiefPrimaryModelAttr, ""), Class("flex flex-col gap-1"),
+					Span(Class("px-3 pt-1 text-xs font-semibold text-fg2"), g.Text(ChiefPrimaryModelLabel)),
+					g.Group(chiefModelChoices(b, chiefModelChoice{post: post, fieldID: id + "-primary-or",
+						modelAttr: chiefPrimaryModelEntryAttr, openRouterAttr: chiefPrimaryModelOpenRouterAttr,
+						confirm: PrimaryModelConfirm, start: "Use"})),
+				))
+			if b.OpenRouter {
+				width = "w-80"
+			}
+		}
 	case ChiefChatKindArchived:
 		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, false), chiefUnarchiveAttr, "Unarchive", ""))
 	default:
@@ -945,42 +968,13 @@ func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 	if surface == ChatSurfaceChiefPanel {
 		id = "chief-panel-new-chat-menu"
 	}
-	entry := func(model, label string) g.Node {
-		return Form(
-			post,
-			Class("contents"),
-			g.If(model != "", Input(Type("hidden"), Name("model"), Value(model))),
-			Button(Type("submit"), g.Attr(chiefNewChatModelAttr, model), g.Attr("role", "menuitem"),
-				Class("press flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-				g.Text(label)),
-		)
-	}
-	items := []g.Node{entry("", "Default")}
-	for _, m := range b.NewChatModels {
-		items = append(items, entry(m, chiefModelLabel(m)))
-	}
-	menu := chiefPopoverMenu(id, chiefNewChatMenuAttr, "New side chat on", items)
+	items := chiefModelChoices(b, chiefModelChoice{post: post, fieldID: id + "-or",
+		modelAttr: chiefNewChatModelAttr, openRouterAttr: chiefNewChatOpenRouterAttr, start: "Start"})
+	width := "w-48"
 	if b.OpenRouter {
-		// Any OpenRouter model: a search field and Start, posting the opencode
-		// runtime and the picked model to the same route. Start sits beside the
-		// field, above its matches, so a long list never pushes it out of
-		// reach; typed into on a screen too short for the menu, the menu fills
-		// the visible height with the search alone (openRouterPickScript).
-		items = append(items,
-			Div(Class("my-1 border-t border-line")),
-			Form(
-				post,
-				g.Attr(chiefNewChatOpenRouterAttr, ""),
-				Class("flex flex-col gap-1.5 px-1 pb-1"),
-				Input(Type("hidden"), Name("runtime"), Value(OpenRouterRuntime)),
-				Span(Class("px-1 text-xs font-semibold text-fg2"), g.Text("OpenRouter model")),
-				openRouterModelFieldWith(id+"-or", "", Button(Type("submit"),
-					Class("press min-h-[40px] shrink-0 rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent transition hover:bg-accent/90 disabled:opacity-60"),
-					g.Text("Start"))),
-			),
-		)
-		menu = chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New side chat on", "w-80", items)
+		width = "w-80"
 	}
+	menu := chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New side chat on", width, items)
 	return g.Group{
 		Button(
 			Type("button"),
@@ -995,6 +989,90 @@ func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 		menu,
 	}
 }
+
+// chiefModelChoice is how one use of the model choices (chiefModelChoices)
+// posts and is marked.
+type chiefModelChoice struct {
+	// post is the forms' hx-post group (chiefChatPost).
+	post g.Node
+	// fieldID is the OpenRouter search field's element id (unique per menu).
+	fieldID string
+	// modelAttr marks each Claude entry (valued with its model, "" Default);
+	// openRouterAttr the OpenRouter form.
+	modelAttr, openRouterAttr string
+	// confirm, when set, is asked before any of them posts.
+	confirm string
+	// start is the OpenRouter form's button.
+	start string
+}
+
+// chiefModelChoices is THE MODEL PICKER of the chief's chats, for every use:
+// the "+ New session" menu (chiefNewChatChip) and the primary's Primary model
+// (chiefChipMenu). Default (the chief's own model), each of b.NewChatModels,
+// and — where b.OpenRouter — the OpenRouter search field with its Recent
+// models and Start, posting the opencode runtime and the picked model. One
+// picker, so the two can never offer different models; the route each posts
+// to checks the pick with the same predicate (internal/api sideChatModel).
+func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
+	entry := func(model, label string) g.Node {
+		return Form(
+			c.post,
+			g.If(c.confirm != "", hx("hx-confirm", c.confirm)),
+			Class("contents"),
+			g.If(model != "", Input(Type("hidden"), Name("model"), Value(model))),
+			Button(Type("submit"), g.Attr(c.modelAttr, model), g.Attr("role", "menuitem"),
+				Class("press flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+				g.Text(label)),
+		)
+	}
+	items := []g.Node{entry("", "Default")}
+	for _, m := range b.NewChatModels {
+		items = append(items, entry(m, chiefModelLabel(m)))
+	}
+	if b.OpenRouter {
+		// Any OpenRouter model: a search field and Start, posting the opencode
+		// runtime and the picked model to the same route. Start sits beside the
+		// field, above its matches, so a long list never pushes it out of
+		// reach; typed into on a screen too short for the menu, the menu fills
+		// the visible height with the search alone (openRouterPickScript).
+		items = append(items,
+			Div(Class("my-1 border-t border-line")),
+			Form(
+				c.post,
+				g.If(c.confirm != "", hx("hx-confirm", c.confirm)),
+				g.Attr(c.openRouterAttr, ""),
+				Class("flex flex-col gap-1.5 px-1 pb-1"),
+				Input(Type("hidden"), Name("runtime"), Value(OpenRouterRuntime)),
+				Span(Class("px-1 text-xs font-semibold text-fg2"), g.Text("OpenRouter model")),
+				openRouterModelFieldWith(c.fieldID, "", Button(Type("submit"),
+					Class("press min-h-[40px] shrink-0 rounded-lg bg-accent px-3 text-xs font-semibold text-on-accent transition hover:bg-accent/90 disabled:opacity-60"),
+					g.Text(c.start))),
+			),
+		)
+	}
+	return items
+}
+
+// ChiefPrimaryModelPath is the primary-model route: POST stores the primary's
+// model and starts a fresh primary on it (internal/api handleChiefPrimaryModel).
+func ChiefPrimaryModelPath(agentID int64) string {
+	return agentSessionsPath(agentID) + "/primary-model"
+}
+
+// ChiefPrimaryModelPathFor is ChiefPrimaryModelPath naming the primary it
+// replaces (ChiefFreshPrimaryParam), as Fresh primary's does.
+func ChiefPrimaryModelPathFor(agentID, primaryID int64) string {
+	return ChiefPrimaryModelPath(agentID) + "?" + ChiefFreshPrimaryParam + "=" + strconv.FormatInt(primaryID, 10)
+}
+
+// PrimaryModelConfirm is a Primary model pick's confirmation: it starts a
+// fresh primary, so it says what Fresh primary's does.
+const PrimaryModelConfirm = "Run your chief's primary chat on this model from now on? A fresh primary chat starts on it: " +
+	"this one is archived (its history is kept), the chief writes a short handover here and starts the new one with " +
+	"it, and every delivery goes to the new chat."
+
+// ChiefPrimaryModelLabel heads the primary's model choices in its ⋯.
+const ChiefPrimaryModelLabel = "Primary model"
 
 // chiefModelLabel is a "+" menu entry's label for model: an alias capitalised
 // ("sonnet" → "Sonnet"), any other model as it is.

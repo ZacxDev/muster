@@ -1,0 +1,553 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agentgateway"
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/ui"
+)
+
+// ---------------------------------------------------------------------------
+// THE CHIEF'S PRIMARY MODEL (chief_primary_model.go), in memory: the rollover
+// fixture's chief (a claude-code chief here) and its chats, with the 0238
+// choice, a store switch that records what it was asked to open, and a spend
+// book whose day is whatever the test says. The spend door's half is
+// chief_primary_model_pg_test.go.
+// ---------------------------------------------------------------------------
+
+const pmLuna = "openrouter/openai/gpt-6-luna"
+
+// pmAgents is rollAgents with the primary-model choice, a FreshPrimary that
+// records the (runtime, model) it opens and stores the model, and a
+// SetDefaultSession that moves the default.
+type pmAgents struct {
+	*rollAgents
+	pmu   sync.Mutex
+	pm    agents.PrimaryModel
+	opens [][2]string
+}
+
+func (p *pmAgents) ChiefPrimaryModel(context.Context, int64) (agents.PrimaryModel, error) {
+	p.pmu.Lock()
+	defer p.pmu.Unlock()
+	return p.pm, nil
+}
+
+func (p *pmAgents) SetChiefPrimaryModel(_ context.Context, _ int64, m agents.PrimaryModel) error {
+	p.pmu.Lock()
+	defer p.pmu.Unlock()
+	p.pm = m
+	return nil
+}
+
+func (p *pmAgents) choice() agents.PrimaryModel {
+	p.pmu.Lock()
+	defer p.pmu.Unlock()
+	return p.pm
+}
+
+func (p *pmAgents) FreshPrimary(ctx context.Context, agentID, expectOld int64, name, runtime, model string) (agents.ChatSession, agents.ChatSession, error) {
+	p.pmu.Lock()
+	p.opens = append(p.opens, [2]string{runtime, model})
+	p.pmu.Unlock()
+	old, fresh, err := p.rollAgents.FreshPrimary(ctx, agentID, expectOld, name, runtime, model)
+	if err != nil {
+		return old, fresh, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.sessions {
+		if p.sessions[i].ID == fresh.ID {
+			p.sessions[i].Model = model
+			fresh = p.sessions[i]
+		}
+	}
+	return old, fresh, nil
+}
+
+func (p *pmAgents) SetDefaultSession(_ context.Context, _ int64, sid int64) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.sessions {
+		p.sessions[i].IsDefault = p.sessions[i].ID == sid
+	}
+	return nil
+}
+
+func (p *pmAgents) opened() [][2]string {
+	p.pmu.Lock()
+	defer p.pmu.Unlock()
+	return append([][2]string(nil), p.opens...)
+}
+
+// setPrimary puts the current primary on (runtime, model).
+func (p *pmAgents) setPrimary(runtime, model string) agents.ChatSession {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range p.sessions {
+		if p.sessions[i].IsDefault {
+			p.sessions[i].Runtime, p.sessions[i].Model = runtime, model
+			return p.sessions[i]
+		}
+	}
+	return agents.ChatSession{}
+}
+
+// addChat adds a side chat on (runtime, model).
+func (p *pmAgents) addChat(id int64, runtime, model string) agents.ChatSession {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	s := agents.ChatSession{ID: id, AgentID: rollChiefID, SessionKey: "brisk-heron-side-" + strconv.FormatInt(id, 10),
+		Runtime: runtime, Model: model}
+	p.sessions = append(p.sessions, s)
+	return s
+}
+
+// pmSpend is the chief sessions' spend book: the day spent is days[i] on the
+// i-th read (the last one ever after).
+type pmSpend struct {
+	chiefusage.SessionLLMStore
+	mu   sync.Mutex
+	days []float64
+	n    int
+}
+
+func (s *pmSpend) Spend(context.Context, int64, time.Time) (chiefusage.SessionSpend, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.days[min(s.n, len(s.days)-1)]
+	s.n++
+	return chiefusage.SessionSpend{DaySpent: d}, nil
+}
+
+type pmFixture struct {
+	*rollFixture
+	pa    *pmAgents
+	spend *pmSpend
+}
+
+// newPMFixture is the rollover fixture on a claude-code chief, both session
+// runtimes offered, the spend door on ($20 a day, spent per daySpent), and
+// OpenRouter's catalogue holding gpt-6-luna.
+func newPMFixture(t *testing.T, threshold int64, daySpent ...float64) *pmFixture {
+	t.Helper()
+	if len(daySpent) == 0 {
+		daySpent = []float64{0}
+	}
+	rf := newRollFixture(t, threshold)
+	rf.ag.chief.Kind = agents.KindClaudeCode
+	pa := &pmAgents{rollAgents: rf.ag}
+	f := &pmFixture{rollFixture: rf, pa: pa, spend: &pmSpend{days: daySpent}}
+	f.s.UseExtensions(Extensions{
+		Notes:                      stubNotesStore{},
+		Agents:                     pa,
+		Gateway:                    rf.gw,
+		ChiefUsage:                 rf.usage,
+		Plugins:                    rf.plug,
+		ChiefPrimaryRolloverTokens: threshold,
+		SessionRuntimes:            []string{agents.SessionRuntimeClaudeCode, agents.SessionRuntimeOpencode},
+		ModelCatalog: agedCatalog{at: time.Now(), cat: []CatalogModel{
+			{ID: "openai/gpt-6-luna", Name: "OpenAI: GPT-6 Luna", Pricing: CatalogPricing{Prompt: "0.0000001", Completion: "0.0000004"}}}},
+	})
+	f.s.chiefSessions = &chiefSessionsRuntime{key: "test-sessions-key", dailyUSD: 20, store: f.spend, now: time.Now}
+	return f
+}
+
+func (f *pmFixture) ownerCtx() context.Context {
+	return f.s.attentionPrincipal(context.Background(), rollOwner)
+}
+
+// waitHold waits for the chief's fresh-primary hold (the handover) to end.
+func (f *pmFixture) waitHold(t *testing.T) {
+	t.Helper()
+	eventuallyAPI(t, "the fresh-primary hold to be released", func() bool {
+		_, held := f.s.freshPrimaries.Load(int64(rollChiefID))
+		return !held
+	})
+}
+
+// TestFreshPrimaryOpensOnTheStoredPrimaryModel: the owner's Fresh primary
+// opens the new primary on the stored choice; with none, on the chief's
+// default exactly as before (claude-code, no model); with a choice the chief
+// may no longer have (an OpenRouter model whose day is spent), on the default.
+func TestFreshPrimaryOpensOnTheStoredPrimaryModel(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		choice   agents.PrimaryModel
+		daySpent float64
+		want     [2]string
+	}{
+		{"no choice: the default, as before", agents.PrimaryModel{}, 0, [2]string{agents.SessionRuntimeClaudeCode, ""}},
+		{"a Claude model", agents.PrimaryModel{Runtime: agents.SessionRuntimeClaudeCode, Model: "opus"}, 0, [2]string{agents.SessionRuntimeClaudeCode, "opus"}},
+		{"an OpenRouter model", agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}, 0, [2]string{agents.SessionRuntimeOpencode, pmLuna}},
+		{"an OpenRouter model, budget spent: the default", agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}, 25, [2]string{agents.SessionRuntimeClaudeCode, ""}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, c.daySpent)
+			f.pa.pm = c.choice
+			_, fresh, err := f.s.startFreshPrimary(f.ownerCtx(), f.ag.chief, 0, FreshPrimaryHandoverPrompt, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.waitHold(t)
+			if got := f.pa.opened(); len(got) != 1 || got[0] != c.want {
+				t.Fatalf("FreshPrimary opened %v, want [%v]", got, c.want)
+			}
+			if fresh.Runtime != c.want[0] || fresh.Model != c.want[1] {
+				t.Errorf("the fresh primary is %s/%q, want %v", fresh.Runtime, fresh.Model, c.want)
+			}
+		})
+	}
+}
+
+// TestTheRolloverOpensOnTheStoredPrimaryModel: a primary on the owner's choice
+// that is over the threshold rolls over onto the same choice (not back to the
+// default); with no choice, onto the default as before.
+func TestTheRolloverOpensOnTheStoredPrimaryModel(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		choice agents.PrimaryModel
+		want   [2]string
+	}{
+		{"no choice", agents.PrimaryModel{}, [2]string{agents.SessionRuntimeClaudeCode, ""}},
+		{"opus", agents.PrimaryModel{Runtime: agents.SessionRuntimeClaudeCode, Model: "opus"}, [2]string{agents.SessionRuntimeClaudeCode, "opus"}},
+		{"gpt-6-luna", agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}, [2]string{agents.SessionRuntimeOpencode, pmLuna}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000)
+			f.pa.pm = c.choice
+			old := f.pa.setPrimary(c.want[0], c.want[1])
+			f.usage.fill[old.ID] = 918_000
+			if n := f.pass(t); n != 1 {
+				t.Fatalf("the pass rolled %d primaries, want 1", n)
+			}
+			if got := f.pa.opened(); len(got) != 1 || got[0] != c.want {
+				t.Fatalf("the rollover opened %v, want [%v]", got, c.want)
+			}
+			if !strings.Contains(f.logs.String(), "rolled over to fresh primary") {
+				t.Errorf("not logged as a rollover:\n%s", f.logs.String())
+			}
+		})
+	}
+}
+
+// TestThePrimaryMovesBackOntoItsModelOnceItCanRun: a primary on the default
+// while the owner's choice is gpt-6-luna (the fall back while the day was
+// spent) is moved back onto it by the sweep once the day has room — under
+// the rollover's gate, with its own handover prompt — and left alone while the
+// day is still spent, and with no choice at all.
+func TestThePrimaryMovesBackOntoItsModelOnceItCanRun(t *testing.T) {
+	luna := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	t.Run("the day has room: back", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 3)
+		f.pa.pm = luna
+		old := f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+		if n := f.pass(t); n != 1 {
+			t.Fatalf("the pass switched %d primaries, want 1", n)
+		}
+		if got := f.pa.opened(); len(got) != 1 || got[0] != [2]string{agents.SessionRuntimeOpencode, pmLuna} {
+			t.Fatalf("opened %v, want the choice", got)
+		}
+		keys, texts := f.gw.turns()
+		if len(keys) == 0 || keys[0] != old.SessionKey || texts[0] != FreshPrimaryReturnHandoverPrompt {
+			t.Errorf("the old primary's last turn: %q %q, want the return prompt", keys, texts)
+		}
+		if !strings.Contains(f.logs.String(), "moved back onto its primary model opencode \""+pmLuna+"\"") {
+			t.Errorf("not logged:\n%s", f.logs.String())
+		}
+	})
+	t.Run("the day is still spent: stays", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 25)
+		f.pa.pm = luna
+		f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+		if n := f.pass(t); n != 0 || len(f.pa.opened()) != 0 {
+			t.Fatalf("switched (%d, %v) while the day is spent", n, f.pa.opened())
+		}
+	})
+	t.Run("no choice: stays", func(t *testing.T) {
+		f := newPMFixture(t, 150_000)
+		f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+		if n := f.pass(t); n != 0 || len(f.pa.opened()) != 0 {
+			t.Fatalf("switched (%d, %v) with no choice", n, f.pa.opened())
+		}
+	})
+	t.Run("not idle: stays (the rollover's gate)", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 0)
+		f.pa.pm = luna
+		f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+		f.ag.setPrimaryCreated(time.Now())
+		if n := f.pass(t); n != 0 || len(f.pa.opened()) != 0 {
+			t.Fatalf("switched (%d, %v) a primary under an hour old", n, f.pa.opened())
+		}
+	})
+}
+
+// TestADeliveryToASpentOpenRouterPrimaryIsNotStranded: a turn to the
+// OpenRouter primary whose day is spent is NOT SENT (agentgateway.Unsent reads
+// it, so every deliverer queues it again), nothing reaches the old primary,
+// the primary moves to Claude with a note and the carried conversation, and
+// the next turn is delivered there. The control: with room, the turn is
+// served in the OpenRouter primary and nothing moves.
+func TestADeliveryToASpentOpenRouterPrimaryIsNotStranded(t *testing.T) {
+	luna := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	t.Run("spent", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 25)
+		f.pa.pm = luna
+		old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+		_, _ = f.pa.AddChatMessage(context.Background(), agents.ChatMessage{SessionID: old.ID, Role: "user", Content: "deploy the fix"})
+		_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+		if reason := agentgateway.Unsent(err); reason != agentgateway.UnsentNotReady {
+			t.Fatalf("the turn's error %v reads as unsent %q, want %q (queued again)", err, reason, agentgateway.UnsentNotReady)
+		}
+		if !strings.Contains(err.Error(), "today's OpenRouter budget is spent") {
+			t.Errorf("the refusal does not say why: %v", err)
+		}
+		f.waitHold(t)
+		fresh := f.ag.primary()
+		if fresh.ID == old.ID || fresh.Runtime != agents.SessionRuntimeClaudeCode || fresh.Model != "" {
+			t.Fatalf("the primary is %+v, want a fresh one on the chief's default", fresh)
+		}
+		keys, texts := f.gw.turns()
+		for _, k := range keys {
+			if k == old.SessionKey {
+				t.Fatalf("a turn was sent to the spent OpenRouter primary: %v", keys)
+			}
+		}
+		if len(keys) != 1 || keys[0] != fresh.SessionKey || !strings.HasPrefix(texts[0], fallBackPrimaryPreface) ||
+			!strings.Contains(texts[0], "deploy the fix") {
+			t.Fatalf("the carry turn: %q %q, want the old chat's messages carried to the Claude primary", keys, texts)
+		}
+		msgs, _ := f.pa.ListRecentChatMessages(context.Background(), fresh.ID, 50)
+		noted := false
+		for _, m := range msgs {
+			if m.Kind == ui.ChatKindAccountMoved && strings.Contains(m.Content, "Moved to Claude: today's OpenRouter budget is spent") {
+				noted = true
+			}
+		}
+		if !noted {
+			t.Errorf("no note in the Claude primary: %+v", msgs)
+		}
+		if f.pa.choice() != luna {
+			t.Errorf("the owner's choice changed to %+v; the fall back is muster's, not theirs", f.pa.choice())
+		}
+		// The delivery queued again now lands in the Claude primary.
+		if _, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, fresh.SessionKey, "[plugin mail]", nil); err != nil {
+			t.Fatalf("the redelivery to the Claude primary: %v", err)
+		}
+	})
+	t.Run("control: room", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 0)
+		f.pa.pm = luna
+		old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+		if _, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil); err != nil {
+			t.Fatalf("served turn: %v", err)
+		}
+		if keys, _ := f.gw.turns(); len(keys) != 1 || keys[0] != old.SessionKey {
+			t.Fatalf("turns %v, want one in the OpenRouter primary", keys)
+		}
+		if f.ag.primary().ID != old.ID || len(f.pa.opened()) != 0 {
+			t.Fatal("the primary moved though the door serves it")
+		}
+	})
+	t.Run("a primary that is not the owner's choice", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 0)
+		old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna) // made primary by hand, no choice stored
+		_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+		if agentgateway.Unsent(err) == "" {
+			t.Fatalf("err %v, want not sent", err)
+		}
+		f.waitHold(t)
+		if p := f.ag.primary(); p.ID == old.ID || p.Runtime != agents.SessionRuntimeClaudeCode {
+			t.Fatalf("the primary is %+v, want moved to Claude", p)
+		}
+	})
+	t.Run("a side chat is not the primary: untouched", func(t *testing.T) {
+		f := newPMFixture(t, 150_000, 25)
+		side := f.pa.addChat(900, agents.SessionRuntimeOpencode, pmLuna)
+		if _, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, side.SessionKey, "hi", nil); err != nil {
+			t.Fatalf("side chat turn: %v", err)
+		}
+		if len(f.pa.opened()) != 0 {
+			t.Fatal("a side chat's spent budget moved the primary")
+		}
+	})
+}
+
+// TestATurnTheBudgetCutsOffMovesThePrimary: the day had room when the turn
+// started and is spent when it fails (the door refused a later request): the
+// turn's failure is returned as it was (it may have acted, so it is not sent
+// again), and the primary moves to Claude for the next delivery.
+func TestATurnTheBudgetCutsOffMovesThePrimary(t *testing.T) {
+	f := newPMFixture(t, 150_000, 0, 25)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	cut := errors.New("responses HTTP 502: the opencode turn failed: muster llm proxy: today's cap")
+	f.gw.mu.Lock()
+	f.gw.fail[old.SessionKey] = cut
+	f.gw.mu.Unlock()
+	_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+	if !errors.Is(err, cut) || agentgateway.Unsent(err) != "" {
+		t.Fatalf("err %v, want the turn's own failure (not read as unsent)", err)
+	}
+	f.waitHold(t)
+	if p := f.ag.primary(); p.ID == old.ID || p.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", p)
+	}
+}
+
+// pmPost runs handleChiefPrimaryModel with form.
+func (f *pmFixture) pmPost(t *testing.T, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, ui.ChiefPrimaryModelPath(rollChiefID), strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.SetPathValue("id", strconv.Itoa(rollChiefID))
+	r = r.WithContext(f.ownerCtx())
+	w := httptest.NewRecorder()
+	f.s.handleChiefPrimaryModel(w, r)
+	return w
+}
+
+// TestThePrimaryModelPickIsCheckedStoredAndStartsAFreshPrimary: the route
+// takes the "+" menu's fields, checks them with the one model predicate
+// (sideChatModel → runtimeSessionModel), stores the choice and starts a fresh
+// primary on it; a refused pick stores nothing and switches nothing; a pick
+// the primary is already on switches nothing; Default clears.
+func TestThePrimaryModelPickIsCheckedStoredAndStartsAFreshPrimary(t *testing.T) {
+	f := newPMFixture(t, 150_000)
+	for _, bad := range []url.Values{
+		{"model": {"not a model!"}},
+		{"runtime": {agents.SessionRuntimeOpencode}, "model": {"openai/no-such-model"}},
+		{"runtime": {"legacy"}, "model": {"opus"}},
+	} {
+		if w := f.pmPost(t, bad); w.Code != http.StatusBadRequest {
+			t.Errorf("%v: %d %s, want 400", bad, w.Code, w.Body)
+		}
+	}
+	if f.pa.choice().Set() || len(f.pa.opened()) != 0 {
+		t.Fatalf("a refused pick stored %+v / switched %v", f.pa.choice(), f.pa.opened())
+	}
+	w := f.pmPost(t, url.Values{"runtime": {agents.SessionRuntimeOpencode}, "model": {"openai/gpt-6-luna"}})
+	if w.Code != http.StatusOK || w.Header().Get("HX-Redirect") == "" {
+		t.Fatalf("luna: %d %s", w.Code, w.Body)
+	}
+	f.waitHold(t)
+	if got := f.pa.choice(); got != (agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}) {
+		t.Errorf("stored %+v, want luna in its stored form", got)
+	}
+	if got := f.pa.opened(); len(got) != 1 || got[0] != [2]string{agents.SessionRuntimeOpencode, pmLuna} {
+		t.Fatalf("opened %v, want a fresh primary on luna", got)
+	}
+	// The same pick again: already there, nothing switched.
+	if w := f.pmPost(t, url.Values{"runtime": {agents.SessionRuntimeOpencode}, "model": {pmLuna}}); w.Code != http.StatusOK {
+		t.Fatalf("repeat: %d %s", w.Code, w.Body)
+	}
+	if n := len(f.pa.opened()); n != 1 {
+		t.Errorf("a pick the primary is already on switched it (%d fresh primaries)", n)
+	}
+	// Default: cleared, and a fresh primary on the default.
+	if w := f.pmPost(t, url.Values{}); w.Code != http.StatusOK {
+		t.Fatalf("default: %d %s", w.Code, w.Body)
+	}
+	f.waitHold(t)
+	if f.pa.choice().Set() {
+		t.Errorf("Default left %+v stored", f.pa.choice())
+	}
+	if got := f.pa.opened(); len(got) != 2 || got[1] != [2]string{agents.SessionRuntimeClaudeCode, ""} {
+		t.Fatalf("opened %v, want the default second", got)
+	}
+}
+
+// TestMakePrimaryRecordsAnOpenRouterChatsModel: "Make primary" on an
+// OpenRouter chat records its model as the choice (so the door serves it and
+// nothing falls back); on a Claude chat it clears a choice.
+func TestMakePrimaryRecordsAnOpenRouterChatsModel(t *testing.T) {
+	f := newPMFixture(t, 150_000)
+	side := f.pa.addChat(901, agents.SessionRuntimeOpencode, pmLuna)
+	post := func(sid int64) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/agents/x/sessions/y/default", nil)
+		r.SetPathValue("id", strconv.Itoa(rollChiefID))
+		r.SetPathValue("sid", strconv.FormatInt(sid, 10))
+		r = r.WithContext(f.ownerCtx())
+		w := httptest.NewRecorder()
+		f.s.handleAgentSessionDefault(w, r)
+		return w
+	}
+	if w := post(side.ID); w.Code != http.StatusOK {
+		t.Fatalf("make primary: %d %s", w.Code, w.Body)
+	}
+	if got := f.pa.choice(); got != (agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}) {
+		t.Fatalf("stored %+v, want the chat's model", got)
+	}
+	claude := f.pa.addChat(902, agents.SessionRuntimeClaudeCode, "sonnet")
+	if w := post(claude.ID); w.Code != http.StatusOK {
+		t.Fatalf("make primary: %d %s", w.Code, w.Body)
+	}
+	if f.pa.choice().Set() {
+		t.Fatalf("a Claude chat made primary left %+v stored", f.pa.choice())
+	}
+}
+
+// TestAnOpencodePrimaryTurnIsPinned: a turn of the PRIMARY on opencode
+// carries agents.HeaderOCPinned (ccd keeps its lane, as a Claude Code
+// primary's is kept); a side chat on opencode does not, and a check route
+// never does.
+func TestAnOpencodePrimaryTurnIsPinned(t *testing.T) {
+	a := agents.Agent{ID: rollChiefID, Name: "brisk-heron", Kind: agents.KindClaudeCode}
+	route := func(sess agents.ChatSession, check bool) http.Header {
+		r, ok := agents.TurnRouteFrom(withRoute(context.Background(), a, sess, check))
+		if !ok {
+			t.Fatalf("no route for %+v", sess)
+		}
+		return r.Header
+	}
+	primary := agents.ChatSession{SessionKey: "p", Runtime: agents.SessionRuntimeOpencode, Model: pmLuna, IsDefault: true}
+	if h := route(primary, false); h.Get(agents.HeaderOCPinned) != "1" || h.Get(agents.HeaderOCSession) != "p" {
+		t.Errorf("the opencode primary's route: %v, want pinned", h)
+	}
+	side := agents.ChatSession{SessionKey: "s", Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	if h := route(side, false); h.Get(agents.HeaderOCPinned) != "" {
+		t.Errorf("a side chat's route is pinned: %v", h)
+	}
+	if h := route(primary, true); h.Get(agents.HeaderOCPinned) != "" {
+		t.Errorf("a check's route is pinned: %v", h)
+	}
+}
+
+// TestATypedLineToASpentOpenRouterPrimaryMovesIt: the owner's own line (the
+// chat door, runUserTurn) to the OpenRouter primary whose day is spent is not
+// answered with the budget card — which would leave every delivery on a chat
+// that cannot answer — but moves the primary to Claude, says so, and carries
+// the line there. A side chat on OpenRouter still gets the card.
+func TestATypedLineToASpentOpenRouterPrimaryMovesIt(t *testing.T) {
+	f := newPMFixture(t, 150_000, 25)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	got, err := f.s.runUserTurn(f.ownerCtx(), f.ag.chief, old, "what is in flight?", nil)
+	if err == nil || !strings.Contains(err.Error(), "moved it to Claude") {
+		t.Fatalf("err %v (parts %+v), want the move said", err, got)
+	}
+	f.waitHold(t)
+	fresh := f.ag.primary()
+	if fresh.ID == old.ID || fresh.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", fresh)
+	}
+	if keys, texts := f.gw.turns(); len(keys) != 1 || keys[0] != fresh.SessionKey || !strings.Contains(texts[0], "what is in flight?") {
+		t.Fatalf("turns %q %q, want the typed line carried to the Claude primary", keys, texts)
+	}
+	side := f.pa.addChat(903, agents.SessionRuntimeOpencode, pmLuna)
+	parts, err := f.s.runUserTurn(f.ownerCtx(), f.ag.chief, side, "hi", nil)
+	if err != nil || len(parts) != 1 || parts[0].Kind != ui.ChatKindSpendCap {
+		t.Fatalf("a spent side chat: %+v %v, want the budget card", parts, err)
+	}
+}
