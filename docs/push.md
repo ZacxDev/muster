@@ -421,7 +421,7 @@ really got.
 
 | the decision | its buttons on the phone | fewer when |
 |---|---|---|
-| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text | the phone cannot show the whole draft (the text is cut, it has an image or a video, a medium is not uploaded, its plugin has not checked it): **Reject** alone, and the tap opens the draft to review it |
+| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text | the phone cannot show the whole draft (the text is longer than the phone shows, it has an image or a video, a medium is not uploaded, its plugin has not checked it): the **review fallback** — no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
 | a day's follows and likes | **Approve all** | an entry waits on its plugin's check: none, the tap opens the batch |
 | the daily budget reached | **+50% today** (half a day's budget more, for today only), **Keep paused** | — |
 | an instance held in error | **Continue** (stop and start it, as its page does), **Keep held** | — |
@@ -455,6 +455,15 @@ officer it is about already is, and you decide it there in a browser.
   recovering withdraws the card and its notification.
 - A **team's** officer's pushes carry no phone decision card: a manager
   decides them in muster.
+- **Why "Review" is the tap, not a button.** Every button the phone app draws
+  is a signed action (an ask's answer or Dismiss, a connector request's
+  Approve or Deny) behind its step-up prompt; it has no button that opens a
+  page. So a draft the phone cannot show whole is never offered a decision
+  there — not even Reject alone — and the notification's own tap, which opens
+  the draft's card, is how you review it. A later app release that draws a
+  draft's first image and its full text lets muster offer **Approve** on a
+  one-image post too (`phoneShownImages` becomes 1; the rule is already
+  tested at that setting).
 
 ### Team notifications
 

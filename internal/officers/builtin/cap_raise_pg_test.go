@@ -118,3 +118,30 @@ func TestARaiseIsBoundedAuditedAndTheOwnersOwn(t *testing.T) {
 		t.Fatalf("another user's DailyCapsOn of user 1 = %v, %v; want nothing (row-level security)", got, err)
 	}
 }
+
+// TestARefusedRaiseSaysHowFarInMoneyNotRaises: the bound is days' WORTH, so
+// the refusal names money, never a count of raises — which the phone's half
+// raises would make false. On a $10 budget: five half raises take it to $35;
+// the page's full raise is then refused; a sixth half raise takes it to $40
+// (3 more days' worth) and a seventh is refused, each saying where it stands.
+func TestARefusedRaiseSaysHowFarInMoneyNotRaises(t *testing.T) {
+	s := capRaiseStore(t)
+	now := time.Date(2000, 3, 4, 12, 0, 0, 0, time.UTC)
+	o := budgetOfficerDecl(t)
+	for i, want := range []float64{15, 20, 25, 30, 35} {
+		if r, err := s.RaiseCapTodayBy(ctxOp(), o, "device", now, 0.5); err != nil || r.New != want {
+			t.Fatalf("half raise %d: %+v, %v; want $%v", i+1, r, err, want)
+		}
+	}
+	_, err := s.RaiseCapToday(ctxOp(), o, "session", now)
+	if want := "builtin: invalid: raising it by $10.00 would take today's budget past $40.00, the most for one day (3 more days' worth on top of $10.00); it is $35.00 now and resets at 00:00 UTC"; err == nil || err.Error() != want {
+		t.Fatalf("a full raise at $35: %v; want %q", err, want)
+	}
+	if r, err := s.RaiseCapTodayBy(ctxOp(), o, "device", now, 0.5); err != nil || r.New != 40 {
+		t.Fatalf("the sixth half raise: %+v, %v; want $40", r, err)
+	}
+	_, err = s.RaiseCapTodayBy(ctxOp(), o, "device", now, 0.5)
+	if want := "builtin: invalid: raising it by $5.00 would take today's budget past $40.00, the most for one day (3 more days' worth on top of $10.00); it is $40.00 now and resets at 00:00 UTC"; err == nil || err.Error() != want {
+		t.Fatalf("a seventh half raise: %v; want %q", err, want)
+	}
+}

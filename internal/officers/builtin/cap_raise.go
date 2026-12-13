@@ -92,8 +92,12 @@ func (s *Store) RaiseCapTodayBy(ctx context.Context, o officers.Officer, via str
 		RETURNING daily_usd`, o.Owner, o.ID, spendDay(now), step, now, add).Scan(&raised); err != nil {
 		return CapRaise{}, classify(err)
 	}
-	if raised > step*float64(1+MaxCapRaisesPerDay)+1e-9 {
-		return CapRaise{}, fmt.Errorf("%w: today's budget was already raised %d times; it resets at %s", ErrInvalid, MaxCapRaisesPerDay, until.Format("15:04 UTC"))
+	if most := step * float64(1+MaxCapRaisesPerDay); raised > most+1e-9 {
+		// In money, not a count of raises: MaxCapRaisesPerDay bounds days'
+		// WORTH, and the phone's raise is half of one, so "raised 3 times"
+		// would be false after six of them (or two and a half).
+		return CapRaise{}, fmt.Errorf("%w: raising it by $%.2f would take today's budget past $%.2f, the most for one day (%d more days' worth on top of $%.2f); it is $%.2f now and resets at %s",
+			ErrInvalid, add, most, MaxCapRaisesPerDay, step, raised-add, until.Format("15:04 UTC"))
 	}
 	r := CapRaise{Old: raised - add, New: raised, Until: until}
 	detail, _ := json.Marshal(map[string]any{"officer": o.ID, "officer_owner": o.Owner, "old_daily_usd": r.Old, "new_daily_usd": r.New,

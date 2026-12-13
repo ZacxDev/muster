@@ -51,7 +51,7 @@ func capRaiseAllowed(ctx context.Context, sc officerScope) bool {
 // capRaiseFormHTML is the "Raise today's limit" button the spend bar draws
 // from spendNearShare of today's limit on (officerRunHTML), for its owner
 // only; "" for anyone else, an officer with no budget, or one
-// already raised MaxCapRaisesPerDay times today.
+// already raised MaxCapRaisesPerDay days' worth today.
 func (s *Server) capRaiseFormHTML(ctx context.Context, sc officerScope, id string) string {
 	if !capRaiseAllowed(ctx, sc) {
 		return ""

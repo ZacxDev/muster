@@ -202,11 +202,15 @@ func TestAStaleNotificationCannotApproveADraft(t *testing.T) {
 	}
 }
 
-// TestADraftWithMediaThePhoneCannotShowGetsRejectAlone: today's phone shows no
-// image, so a post with one image, and a post with an image and a video, are
-// pushed with Reject alone (their tap opens the card to look); Reject from the
-// phone rejects it. CONTROL, the same world: a text-only post gets Approve.
-func TestADraftWithMediaThePhoneCannotShowGetsRejectAlone(t *testing.T) {
+// TestADraftThePhoneCannotShowWholeGetsTheReviewFallback: today's phone shows
+// no image and cuts a body past its limit, so a post with one image, a post
+// with an image and a video, and a text-only post too long to show are pushed
+// with NO button (owner decision 2026-12-12: the review fallback, never a
+// Reject-only card) — no phone decision card is left open on them, and the
+// notification's own tap opens the draft's card, its body saying why to
+// review it. CONTROL, the same world and instrument: a short text-only post
+// gets Approve|Reject on a card.
+func TestADraftThePhoneCannotShowWholeGetsTheReviewFallback(t *testing.T) {
 	w := newPhoneWorld(t, outboundFixture{})
 	type m = struct {
 		ref, ct string
@@ -214,25 +218,44 @@ func TestADraftWithMediaThePhoneCannotShowGetsRejectAlone(t *testing.T) {
 	}
 	one := w.readyPost("A post with one image.", m{"launch/hero-1", "image/webp", outWebPBytes})
 	both := w.readyPost("A post with an image and a video.", m{"launch/hero-2", "image/png", outPNGBytes}, m{"launch/demo-3", "video/mp4", outMP4Bytes})
+	long := w.readyPost(strings.Repeat("A long post that goes on and on. ", 8))
 	plain := w.readyPost(phonePostB)
 	for _, c := range []struct {
-		id   int64
-		want string
-	}{{one, "Reject"}, {both, "Reject"}, {plain, "Approve|Reject"}} {
-		card := w.oneCard(strconv.FormatInt(c.id, 10))
-		if got := strings.Join(buttonsOf(t, pushFor(t, w.phone, card.ID)), "|"); got != c.want {
-			t.Fatalf("draft %d's buttons: %q; want %q", c.id, got, c.want)
+		id      int64
+		buttons string
+		body    string
+	}{
+		{one, "", "Tap to review it: it has 1 image. Officer marketing:example drafted it."},
+		{both, "", "Tap to review it: it has 1 image and 1 video. Officer marketing:example drafted it."},
+		{long, "", "Tap to review it: it is longer than your phone shows. Officer marketing:example drafted it."},
+	} {
+		p := newestOpening(t, w.phone, draftLink(c.id))
+		if got := strings.Join(buttonsOf(t, p), "|"); got != c.buttons || p.Ask != nil || len(p.Actions) != 0 {
+			t.Fatalf("draft %d's notification: buttons %q, ask %+v, %d action(s); want no button and no card (the review fallback)", c.id, got, p.Ask, len(p.Actions))
+		}
+		if p.Body != c.body {
+			t.Fatalf("draft %d's notification body %q; want %q", c.id, p.Body, c.body)
+		}
+		if left := w.openCardsOn(strconv.FormatInt(c.id, 10)); len(left) != 0 {
+			t.Fatalf("draft %d left %d phone card(s) open; want none (no Reject-only card)", c.id, len(left))
+		}
+		if d := w.draft(c.id); d.Status != plugins.DraftPending {
+			t.Fatalf("draft %d is %s; want pending, to be decided on its card", c.id, d.Status)
 		}
 	}
-	card := w.oneCard(strconv.FormatInt(both, 10))
-	if _, err := w.srv.answerAskFrom(w.phoneOf(1), card.ID, "Approve", attention.AnswerSource{}); err == nil {
-		t.Fatal("an Approve the card does not offer was taken")
+	card := w.oneCard(strconv.FormatInt(plain, 10))
+	if got := strings.Join(buttonsOf(t, pushFor(t, w.phone, card.ID)), "|"); got != "Approve|Reject" {
+		t.Fatalf("control: the short text-only post's buttons %q; want Approve|Reject", got)
 	}
-	if _, err := w.srv.answerAskFrom(w.phoneOf(1), card.ID, "Reject", attention.AnswerSource{}); err != nil {
-		t.Fatalf("the phone's Reject: %v", err)
+	// The newest push decides: a re-push of the same draft that falls back
+	// to review withdraws the card it had, so its Approve cannot outlive it.
+	again := w.draft(plain)
+	again.Body = strings.Repeat("A long post that goes on and on. ", 8)
+	if w.srv.fileDraftCard(1, again, "") {
+		t.Fatal("a draft the phone cannot show whole filed a card")
 	}
-	if d := w.draft(both); d.Status != plugins.DraftRejected {
-		t.Fatalf("after the phone's Reject the draft is %s; want rejected", d.Status)
+	if left := w.openCardsOn(strconv.FormatInt(plain, 10)); len(left) != 0 {
+		t.Fatalf("after the review fallback's re-push %d card(s) are still open on the draft; want its card withdrawn", len(left))
 	}
 }
 
