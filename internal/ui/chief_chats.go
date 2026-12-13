@@ -907,15 +907,11 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	}
 }
 
-// chiefPopoverMenu is the sessions dropdown's popover menu (a chip's ⋯, the "+" menu): in
-// the top layer, placed beside its popovertarget by floatingMenuScript, closed
-// by Escape and a tap outside (the browser's). attr marks it.
-func chiefPopoverMenu(id, attr, name string, items []g.Node) g.Node {
-	return chiefPopoverMenuWidth(id, attr, name, "w-48", items)
-}
-
-// chiefPopoverMenuWidth is chiefPopoverMenu at width class width (the "+"
-// menu with its OpenRouter search is wider).
+// chiefPopoverMenuWidth is the sessions dropdown's popover menu (a chip's ⋯,
+// the "+" menu) at width class width (w-48; w-80 with an OpenRouter search or
+// Continue in it): in the top layer, placed beside its popovertarget by
+// floatingMenuScript, closed by Escape and a tap outside (the browser's). attr
+// marks it.
 func chiefPopoverMenuWidth(id, attr, name, width string, items []g.Node) g.Node {
 	return Div(
 		ID(id),
