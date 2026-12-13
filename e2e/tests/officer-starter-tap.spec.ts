@@ -90,11 +90,14 @@ for (const vp of vps) {
       const d = await api('PUT', `/api/officers/defs/${encodeURIComponent(id)}`, { enabled: true });
       expect(d.status, `the def is put: ${await d.text()}`).toBeLessThan(300);
 
-      // Every POST to the officer's chat route: a send.
-      const chatPath = `/officers/${encodeURIComponent(id)}/chat`;
+      // Every POST to the officer's chat route: a send. Compared DECODED: the
+      // form's action spells the id's ':' raw (Go's url.PathEscape), the
+      // goto below spells it %3A — an encoded comparison saw no send at all
+      // (this spec's own Send control caught it).
+      const chatPath = `/officers/${id}/chat`;
       const sends: string[] = [];
       page.on('request', (r: Request) => {
-        if (r.method() === 'POST' && new URL(r.url()).pathname === chatPath) sends.push(r.postData() ?? '');
+        if (r.method() === 'POST' && decodeURIComponent(new URL(r.url()).pathname) === chatPath) sends.push(r.postData() ?? '');
       });
 
       await signIn(page, origin);
