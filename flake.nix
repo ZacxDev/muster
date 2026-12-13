@@ -3,18 +3,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    # 🔴 TEMPORARY: THE GO COMPILER ONLY, FROM A PINNED nixpkgs MASTER COMMIT.
-    # go.mod's floor is `go 1.26.12` (the release that fixes the reachable
-    # net/http advisories), and no nixpkgs channel carried go_1_26 1.26.12
-    # yet; this commit does, and Hydra had built it. `goPinned` below is its
-    # ONLY reader: everything else, including `buildGoModule` itself, comes
-    # from `nixpkgs`. TO REMOVE IT once nixpkgs-unstable has go_1_26 >= the
-    # floor: delete this input and the `nixpkgs-go` argument, make `goPinned`
-    # return `pkgs.go_1_26`, and run `nix flake lock --update-input nixpkgs`.
-    nixpkgs-go.url = "github:NixOS/nixpkgs/5a36420d43379fb38815843d5049a4d0284fd962";
   };
 
-  outputs = { self, nixpkgs, nixpkgs-go }:
+  outputs = { self, nixpkgs }:
     let
       # Darwin is listed because everything here is pure Go and has no reason
       # not to build there. The IMAGE is Linux-only, and is exposed only on
@@ -210,12 +201,7 @@
       # forward, never the directive back.
       # `internal/modulegate/gotoolchain_test.go` pins that every Go build site
       # names the `go` directive's minor.
-      #
-      # 🔴 TEMPORARY: the compiler comes from the `nixpkgs-go` input (see its
-      # comment in `inputs`); the builder stays `nixpkgs`' own, with only its
-      # `go` swapped. Removal: `goPinned = pkgs: pkgs.go_1_26;`.
-      goPinned = pkgs: nixpkgs-go.legacyPackages.${pkgs.stdenv.hostPlatform.system}.go_1_26;
-      buildGoPinned = pkgs: pkgs.buildGo126Module.override { go = goPinned pkgs; };
+      buildGoPinned = pkgs: pkgs.buildGo126Module;
 
       # 🔴 ONE BINDING, READ BY EVERY GO DERIVATION, BECAUSE THERE IS ONE
       # MODULE. Several literals would be several chances for one to go stale,
@@ -733,7 +719,7 @@
           packages = [
             # The same toolchain the package and the CI job use — see
             # `buildGoPinned` above for why it is pinned rather than inherited.
-            (goPinned pkgs)
+            pkgs.go_1_26
             pkgs.git
             pkgs.python3
             # For `make test-db` and the compose file.
