@@ -352,7 +352,7 @@ func TestTheArcSliceHoldsAFleetOfCompactLines(t *testing.T) {
 			id := "mirror:" + arcFleetSID(i)
 			ids = append(ids, id)
 			entries = append(entries, fleetArcEntry{id: id, line: fleetArcLine(foundArc(), arcLineNow, compact)})
-			if fleetArcNeed(withArcKeys(entries, ids), arcNonce) >= fleetArcReserveBytes {
+			if fleetArcNeed(newFleetArcSizer(arcNonce, toolJSONString), withArcKeys(entries, ids)) >= fleetArcReserveBytes {
 				return i
 			}
 		}

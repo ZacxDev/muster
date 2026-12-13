@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -205,6 +206,19 @@ func fleetArcEquivCases() []equivCase {
 	return out
 }
 
+// fleetArcEquivOracleCases is the cases of at most 80 sessions: the ones the
+// tests that also run the slow first form (or force extra renders) take, so
+// they stay quick. The digest test takes every case.
+func fleetArcEquivOracleCases() []equivCase {
+	var out []equivCase
+	for _, k := range fleetArcEquivCases() {
+		if len(k.c.Facts) <= 80 {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // fleetArcEquivTranscript is one case's output as the digest reads it.
 func fleetArcEquivTranscript(out string, err error) string {
 	if err != nil {
@@ -300,5 +314,424 @@ func TestTheFleetReportMatchesItsPinnedOutputs(t *testing.T) {
 		st.cases, st.refused, st.withBlock, st.omitted, st.onlyOmitted, st.mixed, st.compactOnly, st.nearSlice, st.longKey, st.fullKey, st.withheld)
 	if got != fleetArcEquivDigest {
 		t.Fatalf("the outputs' digest is %s, want %s", got, fleetArcEquivDigest)
+	}
+}
+
+// oldFillFleetArcs is fillFleetArcs as it was first written — every probe
+// renders and encodes its whole candidate block — kept here only, as the
+// oracle the per-line sizing must equal. Its plan's bytes are its chosen
+// block's, rendered and measured.
+func oldFillFleetArcs(listed []fleetArcAt, keys map[string]string, budget int, z *fleetArcSizer) fleetArcPlan {
+	arcBytes := func(block string) int { return len(`,"arcs":`) + len(asciiJSON(block)) }
+	mixed := func(full, keep int) []fleetArcEntry {
+		var out []fleetArcEntry
+		for i, a := range listed[:keep] {
+			e := a.e
+			e.key = keys[e.id]
+			if i >= full {
+				if a.compact == "" {
+					continue
+				}
+				e.line = a.compact
+			}
+			out = append(out, e)
+		}
+		return out
+	}
+	fits := func(es []fleetArcEntry) bool {
+		return len(es) == 0 || arcBytes(fleetArcsBlock(es, z.nonce)) <= budget
+	}
+	pick := func(es []fleetArcEntry) fleetArcPlan {
+		if len(es) == 0 {
+			return fleetArcPlan{omitted: len(listed)}
+		}
+		return fleetArcPlan{entries: es, omitted: len(listed) - len(es), bytes: arcBytes(fleetArcsBlock(es, z.nonce))}
+	}
+	n := len(listed)
+	if fits(mixed(n, n)) {
+		return pick(mixed(n, n))
+	}
+	if fits(mixed(0, n)) {
+		lo, hi := 0, n
+		for hi-lo > 1 {
+			mid := (lo + hi) / 2
+			if fits(mixed(mid, n)) {
+				lo = mid
+			} else {
+				hi = mid
+			}
+		}
+		return pick(mixed(lo, n))
+	}
+	lo, hi := 0, n
+	for hi-lo > 1 {
+		mid := (lo + hi) / 2
+		if fits(mixed(0, mid)) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return pick(mixed(0, lo))
+}
+
+// TestTheArcFillMatchesItsFirstForm: on every generated case the report with
+// the per-line fill is byte-identical to the report with the first form's
+// fill (oldFillFleetArcs), arcs_omitted and coverage included.
+func TestTheArcFillMatchesItsFirstForm(t *testing.T) {
+	id := "req-equiv"
+	w := fleetWindow{Since: "S", Until: "U", Zone: "UTC"}
+	differ := 0
+	cases := fleetArcEquivOracleCases()
+	for _, k := range cases {
+		got, gerr := encodeFleetReport(k.c, w, &id, arcLineNow, k.mail, k.limit)
+		want, werr := encodeFleetReportFill(k.c, w, &id, arcLineNow, k.mail, k.limit, oldFillFleetArcs)
+		if g, w := fleetArcEquivTranscript(got, gerr), fleetArcEquivTranscript(want, werr); g != w {
+			differ++
+			if differ <= 3 {
+				t.Errorf("%s: the per-line fill's report differs from the first form's:\n got %.300q\nwant %.300q", k.name, g, w)
+			}
+		}
+	}
+	if differ > 0 {
+		t.Fatalf("%d of %d cases differ", differ, len(cases))
+	}
+}
+
+// TestTheArcSizerIsTheRenderedBlocksSize: for random line sets — keyed and
+// unkeyed, every kind of generated text, the marker word and nonce inside —
+// the sizer's frame plus line bytes equals what the rendered block takes, in
+// both encodings an answer uses (asciiJSON, toolJSON), at every line count
+// from 0 past 100 (the count's digits are in the opening marker).
+func TestTheArcSizerIsTheRenderedBlocksSize(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	for _, enc := range []struct {
+		name string
+		f    func(string) string
+	}{{"ascii", func(v string) string { return asciiJSON(v) }}, {"tool", toolJSONString}} {
+		z := newFleetArcSizer(arcNonce, enc.f)
+		for i := 0; i < 400; i++ {
+			var es []fleetArcEntry
+			for j := r.Intn(130); j > 0; j-- {
+				e := fleetArcEntry{id: "mirror:" + equivSID(r, nil), line: equivText(r, 20, " ")}
+				if r.Intn(3) > 0 {
+					e.key = equivText(r, 2, "")
+				}
+				es = append(es, e)
+			}
+			got := z.frame(len(es))
+			for _, e := range es {
+				got += z.line(e)
+			}
+			if want := len(`,"arcs":`) + len(enc.f(fleetArcsBlock(es, arcNonce))); got != want {
+				t.Fatalf("%s: %d lines: the sizer says %d bytes, the rendered block takes %d", enc.name, len(es), got, want)
+			}
+		}
+	}
+}
+
+// TestTheReportCapHoldsOnTheRenderedBytes: a fill whose plans understate
+// their size (every plan says it takes no bytes) still yields a report
+// within its cap — the encoder re-checks the rendered bytes and drops
+// sessions on — and, since the first count of sessions whose rendered report
+// fits is what both find, the very same report.
+func TestTheReportCapHoldsOnTheRenderedBytes(t *testing.T) {
+	id := "req-equiv"
+	w := fleetWindow{Since: "S", Until: "U", Zone: "UTC"}
+	understated := func(listed []fleetArcAt, keys map[string]string, budget int, z *fleetArcSizer) fleetArcPlan {
+		p := fillFleetArcs(listed, keys, budget, z)
+		p.bytes = 0
+		return p
+	}
+	reached := 0
+	for _, k := range fleetArcEquivOracleCases() {
+		got, gerr := encodeFleetReportFill(k.c, w, &id, arcLineNow, k.mail, k.limit, understated)
+		want, werr := encodeFleetReport(k.c, w, &id, arcLineNow, k.mail, k.limit)
+		if g, w := fleetArcEquivTranscript(got, gerr), fleetArcEquivTranscript(want, werr); g != w {
+			t.Fatalf("%s: with understated plans the report differs:\n got %.300q\nwant %.300q", k.name, g, w)
+		}
+		if gerr == nil && len(got) > k.limit {
+			t.Fatalf("%s: %d bytes, over the cap %d", k.name, len(got), k.limit)
+		}
+		if strings.Contains(got, `"arcs":`) && !strings.Contains(got, `"omitted":0,`) {
+			reached++
+		}
+	}
+	// Positive control: cases where sessions were dropped with a block in
+	// the answer, where an understated plan is rendered and refused (that
+	// the refusal is what keeps the cap is the mutation check's: return the
+	// first rendered plan unchecked and this test fails).
+	if reached == 0 {
+		t.Fatal("instrument check: no case dropped sessions with an arcs block")
+	}
+}
+
+// oldFleetArcKeys is fleetArcKeys as it was first written — for each id and
+// each length from fleetArcKeyMin up, a count of the shown ids starting with
+// that prefix — kept here only, as the oracle the sorted form must equal.
+func oldFleetArcKeys(ids []string) map[string]string {
+	var suffixes []string
+	for _, id := range ids {
+		if u, ok := strings.CutPrefix(id, string(focus.KindMirror)+":"); ok {
+			suffixes = append(suffixes, u)
+		}
+	}
+	out := make(map[string]string, len(ids))
+	for _, id := range ids {
+		out[id] = id
+		u, ok := strings.CutPrefix(id, string(focus.KindMirror)+":")
+		if !ok || !fleetArcUUID.MatchString(u) {
+			continue
+		}
+		for k := fleetArcKeyMin; k <= len(u); k++ {
+			n := 0
+			for _, o := range suffixes {
+				if strings.HasPrefix(o, u[:k]) {
+					n++
+				}
+			}
+			if n == 1 {
+				out[id] = u[:k]
+				break
+			}
+		}
+	}
+	return out
+}
+
+// TestTheArcKeysMatchTheirFirstForm: on random shown sets — fresh ids, ids
+// sharing up to 35 characters, the same id twice, ids that are no UUID
+// (some a prefix of another), agents — every key is the first form's.
+func TestTheArcKeysMatchTheirFirstForm(t *testing.T) {
+	r := rand.New(rand.NewSource(9))
+	longer := 0
+	for i := 0; i < 3000; i++ {
+		var ids, sids []string
+		for j := r.Intn(60); j > 0; j-- {
+			switch r.Intn(15) {
+			case 0:
+				ids = append(ids, fmt.Sprintf("agent:%d", r.Intn(5)))
+			case 1:
+				if len(sids) > 0 {
+					// A start of a shown id, as an id that is no UUID.
+					p := sids[r.Intn(len(sids))]
+					ids = append(ids, "mirror:"+p[:r.Intn(len(p)+1)])
+					continue
+				}
+				fallthrough
+			default:
+				sid := equivSID(r, sids)
+				sids = append(sids, sid)
+				ids = append(ids, "mirror:"+sid)
+			}
+		}
+		got, want := fleetArcKeys(ids), oldFleetArcKeys(ids)
+		for _, id := range ids {
+			if got[id] != want[id] {
+				t.Fatalf("ids %q: %q is keyed %q, want %q", ids, id, got[id], want[id])
+			}
+			if k := want[id]; len(k) > fleetArcKeyMin && !strings.HasPrefix(k, "mirror:") {
+				longer++
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("ids %q: %d keys, want %d", ids, len(got), len(want))
+		}
+	}
+	if longer == 0 {
+		t.Fatal("instrument check: no key grew past the minimum")
+	}
+}
+
+// oldWithArcKeys, oldFleetArcNeed, oldAdmitFleetRows and oldFitFleetArcs are
+// fleet_list's and sessions_overview's arc sizing as first written — every
+// probe renders and encodes its whole candidate block, keyed by the first
+// form of the keys — kept here only, as the oracle.
+func oldWithArcKeys(entries []fleetArcEntry, shown []string) []fleetArcEntry {
+	keys := oldFleetArcKeys(shown)
+	out := make([]fleetArcEntry, len(entries))
+	for i, e := range entries {
+		e.key = keys[e.id]
+		out[i] = e
+	}
+	return out
+}
+
+func oldFleetArcNeed(entries []fleetArcEntry, nonce string) int {
+	if len(entries) == 0 {
+		return 0
+	}
+	return min(len(`,"arcs":`)+len(toolJSON(fleetArcsBlock(entries, nonce))), fleetArcReserveBytes)
+}
+
+func oldAdmitFleetRows(rows []any, ids []string, lines []fleetArcEntry, size, limit int, nonce string) (shown []any, arcs []fleetArcEntry, newSize int) {
+	shown = []any{}
+	need := 0
+	for i, r := range rows {
+		n := len(toolJSON(r)) + 1
+		next, nextNeed := arcs, need
+		if lines[i].id != "" {
+			next = append(arcs[:len(arcs):len(arcs)], lines[i])
+			if need < fleetArcReserveBytes {
+				nextNeed = oldFleetArcNeed(oldWithArcKeys(next, ids[:i+1]), nonce)
+			}
+		}
+		if len(shown) > 0 && size+n+nextNeed > limit {
+			break
+		}
+		size += n
+		shown, arcs, need = append(shown, r), next, nextNeed
+	}
+	return shown, oldWithArcKeys(arcs, ids[:len(shown)]), size
+}
+
+func oldFitFleetArcs(out map[string]any, size, limit int, entries []fleetArcEntry, nonce string) {
+	if len(entries) == 0 {
+		return
+	}
+	for keep := len(entries); keep > 0; keep-- {
+		block := fleetArcsBlock(entries[:keep], nonce)
+		room := 0
+		if keep < len(entries) {
+			room = fleetArcsOmittedRoom
+		}
+		if size+len(`,"arcs":`)+len(toolJSON(block))+room <= limit {
+			out["arcs"] = block
+			if keep < len(entries) {
+				out["arcs_omitted"] = len(entries) - keep
+			}
+			return
+		}
+	}
+	if size+fleetArcsOmittedRoom <= limit {
+		out["arcs_omitted"] = len(entries)
+	}
+}
+
+// TestTheRowArcSizingMatchesItsFirstForm: fleet_list's and
+// sessions_overview's admission (admitFleetRows) and fit (fitFleetArcs), on
+// random pages — compact and full rows, colliding and duplicate ids, rows
+// with no line, every kind of generated arc text — under random caps, admit
+// the same rows with the same keyed lines and the same size, and fit the
+// same block and arcs_omitted, as the first form.
+func TestTheRowArcSizingMatchesItsFirstForm(t *testing.T) {
+	r := rand.New(rand.NewSource(11))
+	var blocks, cut, none, truncated int
+	for i := 0; i < 700; i++ {
+		n := r.Intn(90)
+		if i%20 == 0 {
+			n = 90 + r.Intn(130)
+		}
+		var rows []any
+		var ids, sids []string
+		var lines []fleetArcEntry
+		for j := 0; j < n; j++ {
+			sid := equivSID(r, sids)
+			sids = append(sids, sid)
+			id := "mirror:" + sid
+			if r.Intn(2) == 0 {
+				rows = append(rows, id+" | "+equivText(r, 30, " "))
+			} else {
+				rows = append(rows, map[string]any{"id": id, "focus": equivText(r, 40, " ")})
+			}
+			ids = append(ids, id)
+			e := fleetArcEntry{}
+			if a := equivArc(r); a != nil {
+				if l := fleetArcLine(a, arcLineNow, r.Intn(2) == 0); l != "" {
+					e = fleetArcEntry{id: id, line: l}
+				}
+			}
+			lines = append(lines, e)
+		}
+		size, limit := 20+r.Intn(400), 1000+r.Intn(33000)
+		gotRows, gotArcs, gotSize := admitFleetRows(rows, ids, lines, size, limit, arcNonce)
+		wantRows, wantArcs, wantSize := oldAdmitFleetRows(rows, ids, lines, size, limit, arcNonce)
+		if toolJSON(gotRows) != toolJSON(wantRows) || gotSize != wantSize || !reflect.DeepEqual(gotArcs, wantArcs) {
+			t.Fatalf("case %d: admitted %d rows (size %d, %d lines), want %d (size %d, %d lines)", i, len(gotRows), gotSize,
+				len(gotArcs), len(wantRows), wantSize, len(wantArcs))
+		}
+		if len(gotRows) < len(rows) {
+			truncated++
+		}
+		// The fit, at the admitted size and at random tighter ones.
+		for _, sz := range []int{gotSize, gotSize + r.Intn(limit+1)} {
+			got, want := map[string]any{}, map[string]any{}
+			fitFleetArcs(got, sz, limit, gotArcs, arcNonce)
+			oldFitFleetArcs(want, sz, limit, wantArcs, arcNonce)
+			if toolJSON(got) != toolJSON(want) {
+				t.Fatalf("case %d at size %d: fitted %.300q, want %.300q", i, sz, toolJSON(got), toolJSON(want))
+			}
+			_, b := got["arcs"]
+			_, o := got["arcs_omitted"]
+			switch {
+			case b && o:
+				cut++
+			case b:
+				blocks++
+			case o:
+				none++
+			}
+		}
+	}
+	t.Logf("pages truncated %d; fits: %d whole blocks, %d cut blocks, %d with only a count", truncated, blocks, cut, none)
+	if truncated == 0 || blocks == 0 || cut == 0 || none == 0 {
+		t.Fatal("instrument check: a regime the cases never reached")
+	}
+}
+
+// TestTheArcFillMatchesItsFirstFormAtEveryBudget: the report's fill, at line
+// counts on both sides of a digit boundary of the opening marker's count
+// (9/10, 99/100) and elsewhere, under every budget where a choice can move —
+// each candidate block's exact size and a byte either side — plans the same
+// lines, with the same bytes, as the first form: so a size off by a byte
+// anywhere (a count's digit, a line, the frame) moves some budget's choice.
+func TestTheArcFillMatchesItsFirstFormAtEveryBudget(t *testing.T) {
+	r := rand.New(rand.NewSource(13))
+	for _, n := range []int{1, 2, 5, 9, 10, 11, 12, 20, 98, 99, 100, 101, 110} {
+		var listed []fleetArcAt
+		var ids []string
+		for i := 0; i < n; i++ {
+			id := "mirror:" + equivSID(r, nil)
+			ids = append(ids, id)
+			a := fleetArcAt{row: i, e: fleetArcEntry{id: id, line: "arc " + equivText(r, 8, " ")}}
+			if r.Intn(4) > 0 {
+				a.compact = "arc " + equivText(r, 2, "")
+			}
+			listed = append(listed, a)
+		}
+		keys := fleetArcKeys(ids)
+		z := newFleetArcSizer(arcNonce, func(v string) string { return asciiJSON(v) })
+		// The budgets where a choice can move: each candidate block's exact
+		// size (rendered), a byte under it and a byte over.
+		var budgets []int
+		block := func(full, keep int) {
+			var es []fleetArcEntry
+			for i, a := range listed[:keep] {
+				e := a.e
+				e.key = keys[e.id]
+				if i >= full {
+					if a.compact == "" {
+						continue
+					}
+					e.line = a.compact
+				}
+				es = append(es, e)
+			}
+			if len(es) > 0 {
+				b := len(`,"arcs":`) + len(asciiJSON(fleetArcsBlock(es, arcNonce)))
+				budgets = append(budgets, b-1, b, b+1)
+			}
+		}
+		for k := 0; k <= n; k++ {
+			block(k, n)
+			block(0, k)
+		}
+		for _, budget := range budgets {
+			got, want := fillFleetArcs(listed, keys, budget, z), oldFillFleetArcs(listed, keys, budget, z)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("%d lines, budget %d: planned %d lines (%d bytes, %d omitted), want %d (%d bytes, %d omitted)", n, budget,
+					len(got.entries), got.bytes, got.omitted, len(want.entries), want.bytes, want.omitted)
+			}
+		}
 	}
 }

@@ -66,17 +66,27 @@ func benchFleet(n int, seed int64) fleetCollected {
 	return c
 }
 
-// BenchmarkFleetReportArcs: the report at 200 and at 75 sessions, both doors.
+// BenchmarkFleetReportArcs: the report at 200 and at 75 sessions, both doors,
+// and the same fleets with no arc line (the -noarcs runs) for reference.
 func BenchmarkFleetReportArcs(b *testing.B) {
 	id := "req-bench"
 	mail := &fleetMail{paths: plugins.FleetReportPaths{"/srv/cw"}}
 	for _, n := range []int{75, 200} {
 		c := benchFleet(n, 1)
+		// bare is the same fleet with no arc line: the cost the arcs add to.
+		bare := c
+		bare.Facts = append([]fleetFact(nil), c.Facts...)
+		for i := range bare.Facts {
+			bare.Facts[i].Arc = nil
+		}
 		for _, door := range []struct {
 			name  string
+			c     fleetCollected
 			mail  *fleetMail
 			limit int
-		}{{"tool", nil, overviewMaxBytes}, {"mail", mail, plugins.MaxDraftBytes}} {
+		}{{"tool", c, nil, overviewMaxBytes}, {"mail", c, mail, plugins.MaxDraftBytes},
+			{"tool-noarcs", bare, nil, overviewMaxBytes}, {"mail-noarcs", bare, mail, plugins.MaxDraftBytes}} {
+			c := door.c
 			b.Run(fmt.Sprintf("%s/%d", door.name, n), func(b *testing.B) {
 				b.ReportAllocs()
 				for i := 0; i < b.N; i++ {
@@ -86,5 +96,39 @@ func BenchmarkFleetReportArcs(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+// benchRows is n fleet_list-shaped rows (compact lines of 100-200 bytes),
+// their ids, and each one's arc entry (benchArc's full line; none for no
+// line).
+func benchRows(n int, seed int64) (rows []any, ids []string, lines []fleetArcEntry) {
+	r := rand.New(rand.NewSource(seed))
+	for i := 0; i < n; i++ {
+		id := focus.MirrorSubject(arcFleetSID(i)).String()
+		rows = append(rows, id+" | "+benchWords(r, 15+r.Intn(15), " "))
+		ids = append(ids, id)
+		e := fleetArcEntry{}
+		if l := fleetArcLine(benchArc(r), arcLineNow, false); l != "" {
+			e = fleetArcEntry{id: id, line: l}
+		}
+		lines = append(lines, e)
+	}
+	return rows, ids, lines
+}
+
+// BenchmarkFleetArcRows: fleet_list's and sessions_overview's arc work — rows
+// admitted with the arcs' room held, then the block fitted — at 75 and 200
+// rows.
+func BenchmarkFleetArcRows(b *testing.B) {
+	for _, n := range []int{75, 200} {
+		rows, ids, lines := benchRows(n, 1)
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				_, arcs, size := admitFleetRows(rows, ids, lines, 200, overviewMaxBytes-overviewMarkerRoom, arcNonce)
+				fitFleetArcs(map[string]any{}, size, overviewMaxBytes-overviewMarkerRoom, arcs, arcNonce)
+			}
+		})
 	}
 }
