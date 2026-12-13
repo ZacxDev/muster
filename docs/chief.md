@@ -2281,20 +2281,34 @@ as your OpenRouter side chats. The door serves the primary only while its
 model is your choice.
 
 - **When the budget runs out, deliveries move to Claude.** Before every turn
-  to the primary, muster checks the door would serve it: the daily budget has
-  room, OpenRouter sessions are on, and the model is still your choice. When
-  it would not, nothing is sent there: muster starts a fresh primary on the
+  to the primary (every chat door's, and `muster chief ask`'s), muster checks
+  the door would serve it: OpenRouter sessions are on, the model is still your
+  choice, and the day's budget has room. The budget check is the door's own:
+  once the door has refused one of the primary's requests for the budget
+  today, the answer is no; before that, muster prices the primary's next
+  request the way the door does, at the model's own price, for a body the
+  size of the largest the primary has sent today (never below 128 KiB, since
+  a primary's requests carry its whole conversation). When the door would not
+  serve it, nothing is sent there: muster starts a fresh primary on the
   chief's own (Claude) model, writes a line in it saying why, and carries the
   old primary's last messages into it, as **Continue on OpenRouter** does (the
   old chat cannot write a handover: its turns are the ones refused). The turn
   is answered "not sent", so every delivery (plugin mail, answers, a route's
   note, a session's question) is queued again and delivered to the Claude
-  primary. A turn the budget cuts off midway ends with its error and is not
-  sent again (it may have acted); the next turn to the primary meets the same
-  check, so the primary moves then and that delivery lands on Claude.
+  primary. A turn whose requests the door refused before admitting any of
+  them reached no model, so it is answered the same way, and the primary
+  moves at once. A turn the door cut off after admitting a request ends with
+  its error and is not sent again (it may have acted); the primary moves at
+  once, and the next delivery lands on Claude. A message a route delivers
+  again on its own is not also copied into the carried messages. ⚠ The door's
+  refusals are remembered by the muster process that served them; with more
+  than one replica, a refusal another one served is seen only through the
+  price check.
 - **Back once it can run there again.** Your choice is kept. Every 10 minutes
   the automatic rollover's sweep looks for a primary that is not on your
-  choice while your choice could run: then (under the rollover's own rules:
+  choice while your choice could run — on OpenRouter, while the day has room
+  for a request of a full context window, so it never moves back onto a day
+  the first real request would be refused on: then (under the rollover's own rules:
   the chief idle, the primary at least an hour old) it starts a fresh primary
   on your model again, with a handover. With the rollover off
   (`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS=0`), the primary stays on Claude until

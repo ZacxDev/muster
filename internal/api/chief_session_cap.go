@@ -29,7 +29,7 @@ import (
 // spent; ok false for any session not on opencode, or with room.
 //
 // 🔴 NEVER FOR THE PRIMARY: a primary on OpenRouter whose budget is spent is
-// moved to Claude instead (chatTurn's refuseUnservedPrimary,
+// moved to Claude instead (chatTurn's guardPrimaryTurn,
 // chief_primary_model.go), so the turn reaches the check that moves it rather
 // than a card that would leave every delivery on a chat that cannot answer.
 func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
@@ -57,7 +57,7 @@ func (s *Server) chiefSessionCapCard(ctx context.Context, sess agents.ChatSessio
 
 // chiefSessionCapAfter is the card for sess's turn that failed with err, when
 // the budget now reads as spent. Never for the PRIMARY: its next turn moves it
-// to Claude (chatTurn's refuseUnservedPrimary) — the card's "Continue in a
+// to Claude (chatTurn's guardPrimaryTurn) — the card's "Continue in a
 // new session" would offer a side chat for what is the primary.
 func (s *Server) chiefSessionCapAfter(ctx context.Context, sess agents.ChatSession, err error) ([]agents.TurnPart, bool) {
 	if err == nil || ctx.Err() != nil || sess.IsDefault {

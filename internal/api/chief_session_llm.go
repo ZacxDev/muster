@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -134,6 +135,11 @@ type chiefSessionsRuntime struct {
 	now        func() time.Time
 	// fallbackModel is ChiefSessionsLLM.FallbackModel.
 	fallbackModel string
+	// primaries is what the door saw of each PRIMARY session today
+	// (recordPrimaryDoor, chief_primary_model.go), under primaryMu. In this
+	// process only.
+	primaryMu sync.Mutex
+	primaries map[int64]primaryDoorSeen
 }
 
 // EnableChiefSessionsLLM opens the spend door. Call it after UseExtensions.
@@ -432,6 +438,11 @@ func (l chiefSessionLedger) Admit(ctx context.Context, req llmproxy.LedgerReques
 	})
 	if err != nil {
 		return llmproxy.LedgerAdmission{}, fmt.Errorf("chief sessions: reserve: %w", err)
+	}
+	if l.session.IsDefault {
+		// The primary's budget check and its turn read what the door decided
+		// (chief_primary_model.go): the request's size, and a refusal.
+		cs.recordPrimaryDoor(l.session.ID, req.Day, req.BodyBytes, refusal, cs.now())
 	}
 	if refusal != "" {
 		return llmproxy.LedgerAdmission{Refusal: refusal}, nil

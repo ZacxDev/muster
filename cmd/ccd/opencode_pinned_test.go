@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -111,4 +112,76 @@ func TestThePinnedOpencodeLaneStartsAsThePrimary(t *testing.T) {
 	if !strings.Contains(side, "chief side sessions") || !strings.Contains(side, "recon session") {
 		t.Fatalf("a side lane's instructions open with:\n%s", side[:min(len(side), 600)])
 	}
+}
+
+// pinnedLanes is how many lanes of each kind are pinned now.
+func pinnedLanes(l *lanes) (claude, opencode int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, ln := range l.set {
+		if ln.pinned {
+			claude++
+		}
+	}
+	for _, ln := range l.oc {
+		if ln.pinned {
+			opencode++
+		}
+	}
+	return claude, opencode
+}
+
+// TestPinningAnOpencodePrimaryUnpinsAClaudeOne — one pinned lane of EITHER
+// kind: the primary moving from a Claude Code lane to an opencode one (a
+// Primary model pick) unpins the Claude lane, which then counts against the
+// cap like any other.
+func TestPinningAnOpencodePrimaryUnpinsAClaudeOne(t *testing.T) {
+	srv, _, _ := ocTestServer(t, 3)
+	cl, f := srv.lanes.acquireIn(context.Background(), "agent:chief:webchat:claude-primary", "", "", laneMode{pinned: true})
+	if f != nil {
+		t.Fatal(f)
+	}
+	srv.lanes.release(cl)
+	if c, o := pinnedLanes(srv.lanes); c != 1 || o != 0 {
+		t.Fatalf("precondition: %d Claude, %d opencode lanes pinned; want 1, 0", c, o)
+	}
+	ocPinnedTurn(t, srv, "agent:chief:webchat:oc-primary", true)
+	if c, o := pinnedLanes(srv.lanes); c != 0 || o != 1 {
+		t.Fatalf("after pinning the opencode primary: %d Claude, %d opencode lanes pinned; want 0, 1", c, o)
+	}
+}
+
+// TestPinningAClaudePrimaryUnpinsAnOpencodeOne — the other direction: the
+// primary moving back from OpenRouter to a Claude Code lane (the budget fall
+// back, Default) unpins the opencode lane.
+func TestPinningAClaudePrimaryUnpinsAnOpencodeOne(t *testing.T) {
+	srv, _, _ := ocTestServer(t, 3)
+	ocPinnedTurn(t, srv, "agent:chief:webchat:oc-primary", true)
+	if c, o := pinnedLanes(srv.lanes); c != 0 || o != 1 {
+		t.Fatalf("precondition: %d Claude, %d opencode lanes pinned; want 0, 1", c, o)
+	}
+	cl, f := srv.lanes.acquireIn(context.Background(), "agent:chief:webchat:claude-primary", "", "", laneMode{pinned: true})
+	if f != nil {
+		t.Fatal(f)
+	}
+	srv.lanes.release(cl)
+	if c, o := pinnedLanes(srv.lanes); c != 1 || o != 0 {
+		t.Fatalf("after pinning the Claude primary: %d Claude, %d opencode lanes pinned; want 1, 0", c, o)
+	}
+}
+
+// TestAPinnedOpencodePrimaryStartsIntoAFullSet: at a cap of one, the one
+// unpinned lane held by a turn (so it cannot be stopped), an ordinary new
+// lane is refused for capacity while the PINNED primary still starts.
+func TestAPinnedOpencodePrimaryStartsIntoAFullSet(t *testing.T) {
+	srv, _, _ := ocTestServer(t, 1)
+	held, f := srv.lanes.acquireOC("agent:chief:webchat:side", ocTestModel)
+	if f != nil {
+		t.Fatal(f)
+	}
+	defer srv.lanes.releaseOC(held)
+	if _, f := srv.lanes.acquireOC("agent:chief:webchat:other", ocTestModel); f == nil || f.Type != failCapacity {
+		t.Fatalf("precondition: an ordinary lane into the full set: %+v, want capacity", f)
+	}
+	ocPinnedTurn(t, srv, "agent:chief:webchat:primary", true)
 }

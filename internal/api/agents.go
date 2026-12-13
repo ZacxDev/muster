@@ -2679,9 +2679,11 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	// the door would have refused mid-turn. A turn the budget cuts off
 	// mid-way needs nothing more: the NEXT turn meets this check, which moves
 	// the primary and queues that turn again before anything is sent.
-	if err := s.refuseUnservedPrimary(ctx, a, sessionKey); err != nil {
+	finishPrimary, err := s.guardPrimaryTurn(ctx, a, sessionKey)
+	if err != nil {
 		return "", err
 	}
+	defer func() { err = finishPrimary(err) }()
 	// A member's message answers the agent's asks only now that the role check
 	// passed, and once the runtime takes it (team_agents.go addressAsker).
 	ctx, emit = addressAskerOnAccept(ctx, emit)

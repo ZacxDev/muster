@@ -14,7 +14,9 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -595,5 +597,189 @@ func TestATypedLineToASpentOpenRouterPrimaryMovesIt(t *testing.T) {
 	parts, err := f.s.runUserTurn(f.ownerCtx(), f.ag.chief, side, "hi", nil)
 	if err != nil || len(parts) != 1 || parts[0].Kind != ui.ChatKindSpendCap {
 		t.Fatalf("a spent side chat: %+v %v, want the budget card", parts, err)
+	}
+}
+
+// doorRefuses makes the fixture's runtime, on a turn of session key, reach the
+// spend door as a real one does: admitted requests first (admitFirst of them),
+// then one of bodyBytes the door's budget refuses — recorded exactly as
+// chiefSessionLedger.Admit records a PRIMARY's — and the turn fails as ccd
+// fails it.
+func (f *pmFixture) doorRefuses(key string, sessionID int64, admitFirst, bodyBytes int) {
+	cs := f.s.chiefSessions
+	f.gw.mu.Lock()
+	f.gw.fail[key] = errors.New("responses HTTP 502: the opencode turn failed: muster llm proxy: today's cap")
+	f.gw.mu.Unlock()
+	f.gw.onTurn = func(k string) {
+		if k != key {
+			return
+		}
+		now := cs.now()
+		for i := 0; i < admitFirst; i++ {
+			cs.recordPrimaryDoor(sessionID, llmproxy.Day(now), 40<<10, "", now)
+		}
+		cs.recordPrimaryDoor(sessionID, llmproxy.Day(now), bodyBytes, "your chief's OpenRouter sessions have spent ...", cs.now())
+	}
+}
+
+// TestADoorRefusalJustUnderTheCapMovesThePrimary — PR #1420 round 1 F1: at
+// $19.90 of a $20 day, the pre-turn estimate still admits (the floor body fits
+// the room), and the door refuses the primary's real 200 KB request. That
+// turn reached no model, so it is answered NOT SENT (queued again) and the
+// primary moves to Claude; the queued delivery then lands there. Before the
+// fix the turn failed as a turn — settled, never delivered — and the primary
+// stayed on OpenRouter, refusing every delivery until 00:00 UTC.
+func TestADoorRefusalJustUnderTheCapMovesThePrimary(t *testing.T) {
+	f := newPMFixture(t, 150_000, 19.90)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	f.doorRefuses(old.SessionKey, old.ID, 0, 200<<10)
+	_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+	if agentgateway.Unsent(err) != agentgateway.UnsentNotReady {
+		t.Fatalf("the refused turn: %v, want NOT SENT (queued again)", err)
+	}
+	f.waitHold(t)
+	fresh := f.ag.primary()
+	if fresh.ID == old.ID || fresh.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", fresh)
+	}
+	if _, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, fresh.SessionKey, "[plugin mail]", nil); err != nil {
+		t.Fatalf("the redelivery to the Claude primary: %v", err)
+	}
+}
+
+// TestADoorRefusalAfterAnAdmittedRequestKeepsTheTurnsError: the door admitted
+// a request of the turn before refusing one — the turn may have acted — so
+// its own error stands (not sent again), and the primary moves for the next
+// delivery, which the pre-turn check (the door's recorded refusal) answers.
+func TestADoorRefusalAfterAnAdmittedRequestKeepsTheTurnsError(t *testing.T) {
+	f := newPMFixture(t, 150_000, 19.90)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	f.doorRefuses(old.SessionKey, old.ID, 1, 200<<10)
+	_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+	if err == nil || agentgateway.Unsent(err) != "" {
+		t.Fatalf("err %v, want the turn's own failure", err)
+	}
+	f.waitHold(t)
+	if p := f.ag.primary(); p.ID == old.ID || p.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", p)
+	}
+}
+
+// TestThePreTurnCheckPricesTheSessionsRealRequest: with the door having seen
+// a 200 KB request of the primary today (admitted), $19.90 of $20 leaves no
+// room for the next one at the door's own arithmetic, so the pre-turn check
+// refuses; with a 40 KB request seen, the floor (128 KiB) still fits and the
+// turn goes on.
+func TestThePreTurnCheckPricesTheSessionsRealRequest(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		body   int
+		refuse bool
+	}{{"200 KB seen", 200 << 10, true}, {"40 KB seen: the floor", 40 << 10, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, 19.90)
+			p := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+			f.pa.pm = p
+			old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+			now := time.Now()
+			f.s.chiefSessions.recordPrimaryDoor(old.ID, llmproxy.Day(now), c.body, "", now)
+			why := f.s.openRouterPrimaryUnserved(f.ownerCtx(), f.ag.chief, p, old.ID)
+			if (why != "") != c.refuse {
+				t.Fatalf("unserved = %q, want refused %v", why, c.refuse)
+			}
+		})
+	}
+}
+
+// TestTheMoveBackNeedsRoomForAFullRequest: the rollover's move back (a primary
+// not opened yet, session 0) is priced at a full context window, so $19.80 of
+// $20 — room for small requests, not a full one — does not move the primary
+// back onto a door that would refuse its first real request; $5 does.
+func TestTheMoveBackNeedsRoomForAFullRequest(t *testing.T) {
+	luna := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	for _, c := range []struct {
+		spent float64
+		back  bool
+	}{{19.80, false}, {5, true}} {
+		f := newPMFixture(t, 150_000, c.spent)
+		f.pa.pm = luna
+		f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+		n := f.pass(t)
+		if (n == 1) != c.back {
+			t.Errorf("$%.2f spent: switched %d (%v), want back %v", c.spent, n, f.pa.opened(), c.back)
+		}
+	}
+}
+
+// TestMusterChiefAskMeetsTheSameCheck — round 1 F2: `muster chief ask`'s turn
+// (gatewayTurn, not chatTurn) to an OpenRouter primary whose day is spent is
+// refused NOT SENT and moves the primary, as every chat door's.
+func TestMusterChiefAskMeetsTheSameCheck(t *testing.T) {
+	f := newPMFixture(t, 150_000, 25)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	_, err := f.s.gatewayTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "what is in flight?", authz.ViaAgentMessage)
+	if agentgateway.Unsent(err) != agentgateway.UnsentNotReady {
+		t.Fatalf("chief ask: %v, want NOT SENT", err)
+	}
+	f.waitHold(t)
+	if p := f.ag.primary(); p.ID == old.ID || p.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", p)
+	}
+}
+
+// TestARequeuedRowIsNotCarriedTwice — round 1 F3: a route's note is stored in
+// the primary before its turn, and removed and delivered again when the turn
+// is not sent. The fall back's carry leaves THAT row out (it arrives again on
+// its own) and carries the rest; a typed line, which is not delivered again,
+// is carried (TestATypedLineToASpentOpenRouterPrimaryMovesIt).
+func TestARequeuedRowIsNotCarriedTwice(t *testing.T) {
+	f := newPMFixture(t, 150_000, 25)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	_, _ = f.pa.AddChatMessage(context.Background(), agents.ChatMessage{SessionID: old.ID, Role: "user", Content: "earlier: deploy the fix"})
+	row, _ := f.pa.AddChatMessage(context.Background(), agents.ChatMessage{SessionID: old.ID, Role: "user", Content: "[route note]"})
+	ctx := withTurnRowRequeued(withTurnInput(f.ownerCtx(), row.ID))
+	if _, err := f.s.chatTurn(ctx, f.ag.chief, old.SessionKey, "[route note]", nil); agentgateway.Unsent(err) == "" {
+		t.Fatalf("err %v, want not sent", err)
+	}
+	f.waitHold(t)
+	keys, texts := f.gw.turns()
+	if len(keys) != 1 || !strings.Contains(texts[0], "earlier: deploy the fix") || strings.Contains(texts[0], "[route note]") {
+		t.Fatalf("the carry %q, want the earlier line and not the route's own row", texts)
+	}
+}
+
+// TestTheMoveBackComparesTheModelToo — round 1 F6: a Claude-model choice
+// (sonnet) and a primary on the same runtime with the default model: the
+// sweep moves it onto sonnet.
+func TestTheMoveBackComparesTheModelToo(t *testing.T) {
+	f := newPMFixture(t, 150_000)
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeClaudeCode, Model: "sonnet"}
+	f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+	if n := f.pass(t); n != 1 {
+		t.Fatalf("the pass switched %d primaries, want 1", n)
+	}
+	if got := f.pa.opened(); len(got) != 1 || got[0] != [2]string{agents.SessionRuntimeClaudeCode, "sonnet"} {
+		t.Fatalf("opened %v, want sonnet", got)
+	}
+}
+
+// TestARefusedSwitchLeavesTheChoiceAsItWas — round 1 F7: a pick whose fresh
+// primary is refused (409: another one under way) puts the previous choice
+// back.
+func TestARefusedSwitchLeavesTheChoiceAsItWas(t *testing.T) {
+	f := newPMFixture(t, 150_000)
+	prev := agents.PrimaryModel{Runtime: agents.SessionRuntimeClaudeCode, Model: "opus"}
+	f.pa.pm = prev
+	f.s.freshPrimaries.Store(int64(rollChiefID), struct{}{})
+	defer f.s.freshPrimaries.Delete(int64(rollChiefID))
+	if w := f.pmPost(t, url.Values{"model": {"haiku"}}); w.Code != http.StatusConflict {
+		t.Fatalf("a pick during another fresh primary: %d %s, want 409", w.Code, w.Body)
+	}
+	if got := f.pa.choice(); got != prev {
+		t.Fatalf("the choice is %+v after a refused switch, want %+v", got, prev)
 	}
 }

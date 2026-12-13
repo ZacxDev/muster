@@ -988,6 +988,14 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	// `muster chief ask`'s turn too (countSessionTurn). Deferred before the
 	// telemetry, so it ends after the turn's usage row is written (chatTurn).
 	defer s.countSessionTurn(a, sessionKey)()
+	// The primary on OpenRouter: the same check as chatTurn's
+	// (guardPrimaryTurn, chief_primary_model.go), so `muster chief ask` is
+	// never sent where the spend door would refuse it either.
+	finishPrimary, err := s.guardPrimaryTurn(ctx, a, sessionKey)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = finishPrimary(err) }()
 	var emit agents.StreamEmit
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(nil)
