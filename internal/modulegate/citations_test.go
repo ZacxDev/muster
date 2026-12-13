@@ -144,7 +144,6 @@ var unportedCitations = map[string][]string{
 	"internal/ui/chief_panel.go": {
 		"TestHeaderAndContentShareOneWidth",
 		"TestRouteHeaderMatchesItsOwnContentColumn",
-		"TestTheChiefPanelObservesClicksWithoutSwallowingThem",
 		"TestTheChiefPanelTriggerAndTheDispatchedEventAreOneName",
 		"TestTheChiefQuickActionsAreTheLedgeredThree",
 		"TestTheTmuxChangedSeamIsWiredEndToEnd",

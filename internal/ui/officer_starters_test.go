@@ -2,6 +2,7 @@ package ui
 
 import (
 	"io/fs"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -67,18 +68,24 @@ func TestAnOfficersEmptyChatOffersItsStartersAsQuickActions(t *testing.T) {
 }
 
 // TestTheQuickActionHandlerFillsTheNamedBoxNeverSends: the one delegated
-// handler (chiefPanelScript) fills the box the button names, else
-// #chat-input, appending to a draft — and submits nothing.
+// handler (quickActionsScript) fills the box the button names, else
+// #chat-input, appending to a draft — and submits nothing, swallows nothing;
+// the chief panel's script carries no second copy of it, and fills its
+// prefill through the same fill.
 func TestTheQuickActionHandlerFillsTheNamedBoxNeverSends(t *testing.T) {
-	raw, err := fs.ReadFile(web.Files, strings.TrimPrefix(chiefPanelScriptSrc, "/"))
+	raw, err := fs.ReadFile(web.Files, strings.TrimPrefix(quickActionsScriptSrc, "/"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	src := string(raw)
+	src, err := stripJSComments(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
 		`document.getElementById(target || 'chat-input')`,
 		`fillInput(qa.getAttribute('` + QuickActionAttr + `') || '', qa.getAttribute('` + QuickActionTargetAttr + `'))`,
-		`draft.replace(/\s+$/, '') + '\n' + text`,
+		`draft.trim() === '' ? text : draft.replace(/\s+$/, '') + '\n' + text`,
+		`window.musterFillInput = fillInput;`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the quick-action handler lacks %q", want)
@@ -91,6 +98,80 @@ func TestTheQuickActionHandlerFillsTheNamedBoxNeverSends(t *testing.T) {
 		if strings.Contains(fill, sends) {
 			t.Errorf("fillInput sends (%q):\n%s", sends, fill)
 		}
+	}
+	// It observes clicks: nothing in it suppresses a default or a propagation.
+	for _, swallow := range []string{"preventDefault", "stopPropagation", "stopImmediatePropagation"} {
+		if strings.Contains(src, swallow) {
+			t.Errorf("the quick-action script swallows clicks (%s)", swallow)
+		}
+	}
+	chief, err := fs.ReadFile(web.Files, strings.TrimPrefix(chiefPanelScriptSrc, "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(chief), "function fillInput(") || strings.Contains(string(chief), "closest('["+QuickActionAttr+"]')") {
+		t.Error("the chief panel's script carries its own quick-action fill: two rules")
+	}
+	if !strings.Contains(string(chief), "window.musterFillInput(text)") {
+		t.Error("the chief panel's prefill does not fill through the one fill")
+	}
+}
+
+// quickActionHandlers is the <script src>s of document doc whose served file
+// binds the quick-action fill (a delegated closest() on the quick-action
+// attribute, filling from it) — read from the file each src names, not from
+// a symbol, so it says the same thing of any build.
+func quickActionHandlers(t *testing.T, doc string) []string {
+	t.Helper()
+	var found []string
+	for _, m := range regexp.MustCompile(`<script src="(/static/js/[^"?]+)(\?[^"]*)?"`).FindAllStringSubmatch(doc, -1) {
+		raw, err := fs.ReadFile(web.Files, strings.TrimPrefix(m[1], "/"))
+		if err != nil {
+			t.Fatalf("the document names %s, which is not served: %v", m[1], err)
+		}
+		js, err := stripJSComments(string(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(js, "closest('["+QuickActionAttr+"]')") && strings.Contains(js, "qa.getAttribute('"+QuickActionAttr+"')") {
+			found = append(found, m[1])
+		}
+	}
+	return found
+}
+
+// TestEveryDocumentThatDrawsQuickActionsLoadsTheirHandler: the documents
+// QuickActions renders on — the tabs shell (the chief panel's opener) and a
+// nav document (an officer's page: its Chat tab's starter prompts) — each
+// load exactly one script that handles a tap, and the agent page's and the
+// rest of appScripts' documents with them. Red before: only the tabs shell
+// did (its chief panel script), so an officer's starters were dead buttons.
+func TestEveryDocumentThatDrawsQuickActionsLoadsTheirHandler(t *testing.T) {
+	// The positive control: the tabs shell has always carried a handler, so
+	// the scan can see one.
+	if got := quickActionHandlers(t, nodeString(Page("tasks", navFeatures))); len(got) != 1 {
+		t.Fatalf("the tabs shell: want one quick-action handler, got %v", got)
+	}
+	if got := quickActionHandlers(t, nodeString(appScripts(Features{}))); len(got) != 1 {
+		t.Errorf("appScripts: want one quick-action handler, got %v", got)
+	}
+	for name, doc := range navDocuments() {
+		if got := quickActionHandlers(t, nodeString(doc)); len(got) != 1 {
+			t.Errorf("%s: want exactly one quick-action handler, got %v", name, got)
+		}
+	}
+	// The officer page's own layout: a nav document carrying an officer's
+	// empty chat with its starters, as internal/api draws it.
+	body, _, err := ChatLogBody(AgentDetailView{Status: "running", Surface: ChatSurfaceOfficer, Starters: []string{"What now?"}, StarterTarget: "mv-input"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := nodeString(NavDocument(NavDocumentView{Title: "Example officer", Entry: NavOfficers, Feat: navFeatures, Main: string(body)}))
+	if !strings.Contains(doc, QuickActionAttr+`="What now?"`) {
+		t.Fatalf("the officer document draws no starter:\n%.2000s", doc)
+	}
+	if got := quickActionHandlers(t, doc); len(got) != 1 {
+		t.Errorf("the officer page's document: want exactly one quick-action handler, got %v", got)
 	}
 }
 

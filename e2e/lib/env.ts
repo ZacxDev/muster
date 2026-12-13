@@ -780,6 +780,12 @@ export const sessionAsksInlineMirrorMCPPort = port + 861;
 // tests/chief-chat-width.spec.ts: the chief's chat beside a dispatched agent's,
 // its own password-mode server (+870), clear of the blocks above.
 export const chiefChatWidthPort = port + 870;
+// tests/officer-starter-tap.spec.ts: a tap on an officer's starter prompt
+// fills its Chat tab's box — its own password-mode server with a builtin
+// officer in MUSTER_OFFICERS (+884) and the connect listener a pod officer
+// needs (+885), clear of the blocks above.
+export const officerStarterTapPort = port + 884;
+export const officerStarterTapConnectPort = port + 885;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

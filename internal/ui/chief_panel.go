@@ -129,7 +129,7 @@ const (
 // half-typed message — on the one surface where the intro renders, an EMPTY thread,
 // with the three buttons sitting directly above the box at 390px. A non-empty draft
 // is therefore kept and the prompt appended to it; see the click handler in
-// chiefPanelScript.
+// quickActionsScript (quick_actions.go).
 //
 // The prefill goes into the EXISTING #chat-input and rides #chat-form's
 // existing WebSocket submit: the optimistic bubble, the mid-stream refresh guard
@@ -428,9 +428,10 @@ func chiefIntro() g.Node {
 // line saying what tapping one does — the chief panel's opener (chiefIntro)
 // and an officer's empty chat (its starter prompts: AgentDetailView.Starters).
 // target is the id of the message box a tap fills ("" for the chief's
-// #chat-input); chiefPanelScript's delegated handler does the filling, for
-// both: it fills and focuses, it NEVER sends, and it never destroys a draft
-// (see chiefQuickActions).
+// #chat-input); quickActionsScript's delegated handler (quick_actions.go,
+// in appScripts, so on every document that can draw this block) does the
+// filling, for both: it fills and focuses, it NEVER sends, and it never
+// destroys a draft (see chiefQuickActions).
 func QuickActions(prompts []string, target string) g.Node {
 	actions := make([]g.Node, 0, len(prompts))
 	for _, a := range prompts {
@@ -537,30 +538,10 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   }
   var PREFILL_ATTR = '` + ChiefPrefillAttr + `';
 
-  // fillInput puts text in #chat-input and focuses it — 🔴 NEVER SENDING, AND
-  // NEVER DESTROYING A DRAFT: a non-empty box is kept and text goes after it on
-  // a line of its own (a whitespace-only box counts as empty). The quick
-  // actions and the fleet digest's "Ask the chief about this" both fill the
-  // box through here; #chat-form's Send stays the only way a message leaves.
-  function fillInput(text, target) {
-    var input = document.getElementById(target || 'chat-input');
-    if (!input) return false;
-    var draft = input.value || '';
-    // The newline is safe in this control: #chat-input is a <textarea> whose
-    // Enter-to-send lives on a keydown handler, so text CONTAINING a newline
-    // sends nothing by itself.
-    input.value = draft.trim() === '' ? text : draft.replace(/\s+$/, '') + '\n' + text;
-    // An 'input' event so the box's listeners see the change — the composer's
-    // autosize fallback (composer_fit.go) and the draft keeper among them. A
-    // value assigned by script fires nothing on its own.
-    try { input.dispatchEvent(new Event('input', { bubbles: true })); } catch (err) {}
-    input.focus();
-    // Caret at the end, so a follow-on keystroke appends rather than replacing
-    // a fully-selected value.
-    try { input.setSelectionRange(input.value.length, input.value.length); } catch (err) {}
-    return true;
-  }
-
+  // The box is filled through THE quick-action fill (quick_actions.go,
+  // window.musterFillInput), which every document carries in appScripts:
+  // the quick actions' own click handler lives there too, not here, so a
+  // page without this panel (an officer's) still fills its box.
   // The fleet digest's phone sheets (fleet_digest.go fleetSheet).
   function fleetSlot() { return document.getElementById(FLEET_ID); }
   function closeSheets() {
@@ -786,38 +767,6 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var t = e.target;
       if (!t || !t.closest) return;
       if (t.closest('[` + chiefPanelCloseAttr + `]')) { setOpen(false); return; }
-      // 🔴 A QUICK ACTION PREFILLS AND FOCUSES. IT DOES NOT SEND, AND IT SUPPRESSES
-      // NO DEFAULT — the button is type=button, so there is nothing to suppress,
-      // and suppressing one here is exactly how this handler becomes the page-wide
-      // swallow its own header warns about. The text goes into the EXISTING
-      // #chat-input and the operator presses Send, so #chat-form's WebSocket path
-      // stays the only way a chat message leaves this panel.
-      // (TestTheChiefPanelObservesClicksWithoutSwallowingThem greps this handler's
-      // SOURCE for the suppressing call's name, comments included — so describe the
-      // property without spelling it.)
-      // 🔴 AND IT NEVER DESTROYS A HALF-TYPED DRAFT. The reason prefill was chosen
-      // over send-immediately is that a stray tap on a phone must not cost the
-      // operator something they cannot undo — and an unconditional write to the box
-      // costs them their draft, which is exactly that harm in a different currency.
-      // The three buttons sit DIRECTLY ABOVE the input at 390px, and the intro
-      // renders on an EMPTY thread, which is where the first message is being
-      // composed. So a non-empty draft is KEPT and the prompt is appended after it,
-      // on its own line: the tap still does something visible (no dead control), the
-      // words the operator typed are still there, and #chat-form's Send is still the
-      // only thing that puts either on the wire. Appending rather than inserting at
-      // the caret is deliberate — a caret parked at position 0 would jam the prompt
-      // in front of the draft, and selectionStart is not reliable across the focus
-      // this handler is about to take.
-      //
-      // ⚠ A WHITESPACE-ONLY BOX COUNTS AS EMPTY. It carries no words to lose, and
-      // treating it as a draft would leave a blank line above every prefill for ever.
-      // The same handler serves an officer's starter prompts: their button
-      // names the box it fills (QuickActionTargetAttr), else it is #chat-input.
-      var qa = t.closest('[` + QuickActionAttr + `]');
-      if (qa) {
-        fillInput(qa.getAttribute('` + QuickActionAttr + `') || '', qa.getAttribute('` + QuickActionTargetAttr + `'));
-        return;
-      }
       // The fleet digest's chips and sheets (phone): a chip opens its group's
       // sheet, the sheet's close button shuts it. Both are this card's buttons.
       var chip = t.closest('[` + fleetChipAttr + `]');
@@ -967,7 +916,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var text = mark.getAttribute(PREFILL_ATTR) || '';
       mark.removeAttribute(PREFILL_ATTR);
       closeSheets();
-      setTimeout(function () { fillInput(text); }, 0);
+      setTimeout(function () { if (window.musterFillInput) window.musterFillInput(text); }, 0);
     });
 
     // Re-apply after ANY htmx settle. The panel itself is body-level and is not
