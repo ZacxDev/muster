@@ -19,7 +19,7 @@ func TestAnotherUsersDraftReferenceRendersNothing(t *testing.T) {
 	theirs := sentDraftOf(t, w, w.other, "THEIR-PRIVATE-POST")
 	mine := sentDraftOf(t, w, 1, "MY-OWN-POST")
 	item := escalationClaim(t, w, "esc-d")
-	out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"s","question":"Which post goes first?","why":"Two drafts compete.",`+
+	out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"s","question":"Which post goes first?","why":"Two drafts compete.",`+
 		`"refs":[{"kind":"draft","id":`+strconv.FormatInt(theirs, 10)+`},{"kind":"draft","id":`+strconv.FormatInt(mine, 10)+`}]}`)
 	if isToolErr(out) {
 		t.Fatalf("complete: %s", out)

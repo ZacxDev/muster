@@ -121,7 +121,7 @@ func TestABuiltinEscalationNotifiesEachRecipientOnceAndNobodyInShadow(t *testing
 			t.Fatalf("%s: claim: %s", mode, out)
 		}
 		item := strconv.FormatInt(id, 10)
-		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"the draft names an unreleased feature",`+
+		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"the draft names an unreleased feature",`+
 			`"question":"Post the draft that names an unreleased feature?","why":"The feature is not out yet."}`); isToolErr(out) {
 			t.Fatalf("%s: complete: %s", mode, out)
 		}

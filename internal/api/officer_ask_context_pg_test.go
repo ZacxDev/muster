@@ -117,7 +117,7 @@ func TestAnOfficerEscalationOfAPluginItemShowsItsSourceMessage(t *testing.T) {
 		t.Fatalf("claim: %s", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete,
-		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
+		`{"item_id":"`+strconv.FormatInt(item, 10)+`","headline":"Finished the item","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())
@@ -165,7 +165,7 @@ func TestAnOfficerEscalationOfAnyOtherItemShowsNoSource(t *testing.T) {
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolClaim, `{}`); isToolErr(out) {
 		t.Fatalf("claim: %s", out)
 	}
-	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+item+`","outcome":"escalated","summary":"`+ctxNote+
+	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete, `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"`+ctxNote+
 		`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
@@ -273,7 +273,7 @@ func TestAnEscalateToRecipientDoesNotGetTheOwnersMessage(t *testing.T) {
 		t.Fatalf("claim: %s", out)
 	}
 	if out := w.srv.dispatchAgentTool(w.ctx, w.agent, officers.ToolComplete,
-		`{"item_id":"`+strconv.FormatInt(item, 10)+`","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
+		`{"item_id":"`+strconv.FormatInt(item, 10)+`","headline":"Finished the item","outcome":"escalated","summary":"`+ctxNote+`","question":"`+ctxQuestion+`","why":"`+ctxWhy+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	w.srv.SweepOfficerAttention(context.Background())

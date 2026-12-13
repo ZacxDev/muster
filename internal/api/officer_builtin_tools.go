@@ -73,6 +73,20 @@ const builtinEscalateHowTo = "An escalated item becomes a question on your offic
 	"Without question and why it is refused. Before escalating about a draft, check its current state: do not escalate about one already sent. " +
 	"Their answer comes back to you on the item."
 
+// builtinReportHowTo is how a builtin officer's officer_complete description
+// tells it to write its item report (officers.CheckItemReport).
+const builtinReportHowTo = "When you finish an item (done, no_action or escalated) send headline: ONE plain line of at most 80 characters saying what it came to, written for your owner, " +
+	"who reads it first on their activity list — without it the complete is refused. Add the short sections that apply (each at most 600 characters of plain words): " +
+	"checked (what you looked at), did (what you changed or did), proposes (what you suggest your owner decide) and needs_you (what you need from your owner). " +
+	"No ids, links, code or item kinds in any of them: the detail goes in the summary. "
+
+// reportSectionProp is an item report section's property: optional plain
+// text of at most officers.MaxItemSectionRunes, saying what.
+func reportSectionProp(what string) map[string]any {
+	return map[string]any{"type": "string", "maxLength": officers.MaxItemSectionRunes,
+		"description": "Optional, with outcome done, no_action or escalated: " + what + ". A few short plain sentences, at most 600 characters; no ids, links or code."}
+}
+
 // builtinCompleteToolDef is officer_complete for builtin officer o's pool: its
 // outcomes (needs_judgement for a routine pool only), the optional
 // investigation block (every pool but a routine one, as the built-in backend
@@ -83,12 +97,20 @@ func builtinCompleteToolDef(o officers.Officer) agents.ToolDef {
 		desc += ", or " + officers.OutcomeNeedsJudgement + " (hand a routine item to the judgement pool: muster makes it a judgement item, open again with your summary kept " +
 			"for the judgement instance that takes it, and your hold ends; its links are not kept — put them in the summary)"
 	}
-	desc += ", with a summary (at most 24,576 characters) and optional links. " + builtinEscalateHowTo
+	desc += ", with a summary (at most 24,576 characters) and optional links. " + builtinReportHowTo + builtinEscalateHowTo
 	props := map[string]any{
 		"item_id": strProp("The item's id, as officer_items or officer_brief returned it."),
 		"outcome": map[string]any{"type": "string", "enum": officers.CompleteOutcomes(o)},
-		"summary": strProp("What you found and did, at most 24,576 characters."),
+		"summary": strProp("Your full report: what you found and did, at most 24,576 characters. Your owner opens it behind \"Full report\"; the headline and the sections are what they read first."),
 		"links":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": officers.MaxLinks, "description": "Optional http(s) URLs (a PR, a dashboard, a report), at most 10."},
+		"headline": map[string]any{"type": "string", "maxLength": officers.MaxItemHeadlineRunes,
+			"description": "REQUIRED with outcome done, no_action or escalated (not sent with needs_judgement): ONE plain line, at most 80 characters, saying what this item came to, " +
+				"for a person who has not read it — e.g. \"Replied to two comments on the spring post\" or \"Checked the queue: nothing new\". It titles the item on your owner's activity list. " +
+				"No ids, links, code or item kinds."},
+		"checked":   reportSectionProp("what you looked at (e.g. \"The last day's comments and mentions\")"),
+		"did":       reportSectionProp("what you changed or did (e.g. \"Replied to two people and liked three posts\")"),
+		"proposes":  reportSectionProp("what you suggest your owner decide (e.g. \"Post the event photos on Friday\")"),
+		"needs_you": reportSectionProp("what you need from your owner (e.g. \"A photo of the new menu\")"),
 		"question": map[string]any{"type": "string", "maxLength": officers.MaxEscalationQuestionRunes,
 			"description": "Outcome escalated only, and REQUIRED for it: ONE plain-language question your owner answers, at most 200 characters. It is the card's headline and the phone notification: write it for a person who has not read the item (no ids, no item kinds)."},
 		"why": map[string]any{"type": "string", "maxLength": officers.MaxEscalationWhyRunes,

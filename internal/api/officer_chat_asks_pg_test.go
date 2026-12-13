@@ -206,7 +206,7 @@ func TestTheWorkAfterTheAnswerFollowsTheCardInTimeOrder(t *testing.T) {
 		!strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
 		t.Errorf("the claimed item does not read as being worked, live\n%.1500s", wk)
 	}
-	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","outcome":"done","summary":"`+tDoneSummary+`"}`); isToolErr(out) {
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","headline":"Finished the item","outcome":"done","summary":"`+tDoneSummary+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	send(later)
@@ -300,7 +300,7 @@ func TestTheChatDrawsAskTextAsWritten(t *testing.T) {
 	if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
 		t.Fatalf("claim after the answer: %s", out)
 	}
-	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","headline":"Finished the item","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	log := w.chatLog()

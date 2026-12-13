@@ -531,7 +531,7 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 		var rerr error
 		if esc.Drops(answerText) {
 			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
-				summary = $3, updated_at = $4 WHERE owner_id = $1 AND id = $2 AND status = 'escalated'`,
+				summary = $3, updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2 AND status = 'escalated'`,
 				owner, item, fmt.Sprintf("Closed with nothing done: %q was the answer to %q.", strings.TrimSpace(answerText), esc.QuestionOrFallback()), now)
 			if rerr == nil {
 				out = EscalationDropped
@@ -547,7 +547,7 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
 				notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb
 					THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord) FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)),
-				updated_at = $4 WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
+				updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
 			if rerr == nil {
 				out = EscalationReopened
 			}

@@ -187,8 +187,12 @@ func ItemKindWords(kind string) string {
 	case HandoffNotStartedKind:
 		return "A task it handed off did not start"
 	}
-	return "A piece of work"
+	return unknownItemKindWords
 }
+
+// unknownItemKindWords is ItemKindWords' words for a kind with none of its
+// own (KnownItemKindWords tells them apart).
+const unknownItemKindWords = "A piece of work"
 
 // The answers of the wall-time cap's escalation (OverrunEscalation), each
 // with its one effect: OverrunTryAgain sends the item back to the officer

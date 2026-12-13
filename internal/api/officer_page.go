@@ -6,6 +6,7 @@ import (
 	"errors"
 	"html"
 	"strconv"
+	"strings"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -102,11 +103,11 @@ func (s *Server) officerPagePublish(ctx context.Context, a agents.Agent, o offic
 		"note": "Your owner sees this version on your screen in muster. Nobody was notified. Publish the whole page again on your next run."}, blocks))
 }
 
-// officerPageHTML is the officer screen's "Its page" section: the newest
-// version of officer v's page (of owner sc.Owner), framed as a session's
-// panel frames a page (ui.SessionPageEmbedPath, the owner's own view with
-// ?embed=1, in ui.SessionPageSandbox), under a plain heading and an "Open
-// full page" link to the full view, where its versions are. "" when the
+// officerPageHTML is the Overview's section right after Needs you (above How
+// it runs and the rest) once the officer has published its page: the page's own title, when it last published, an Open
+// button to the full view (where its versions are), and the newest version
+// framed as a session's panel frames a page (ui.SessionPageEmbedPath, the
+// owner's own view with ?embed=1, in ui.SessionPageSandbox). "" when the
 // officer has published none, when pages are off, or when it cannot be read
 // (logged): nothing is drawn rather than a broken frame.
 //
@@ -126,11 +127,16 @@ func (s *Server) officerPageHTML(ctx context.Context, sc officerScope, v declare
 	}
 	esc := html.EscapeString
 	id := strconv.FormatInt(p.ID, 10)
-	return `<section class="` + adminCard + `" id="officer-page" data-officer-page="` + id + `">
-<div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Its page</h2>` +
-		`<a href="` + esc(ui.PageViewPath(p.ID)) + `" class="` + adminQuiet + ` inline-flex items-center" id="officer-page-open">Open full page</a></div>
-<p class="text-xs text-fg2" data-officer-page-updated>What it last published, ` + esc(ui.PlainWhen(p.UpdatedAt, s.now())) + `. Earlier versions are on the full page.</p>
-<iframe src="` + esc(ui.SessionPageEmbedPath(p.ID)) + `" sandbox="` + ui.SessionPageSandbox + `" title="` + esc(textplain.Title(p.Title)) + `" loading="lazy" ` +
-		`class="h-[70vh] min-h-[320px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>
+	title := textplain.Title(p.Title)
+	if strings.TrimSpace(title) == "" {
+		title = "Its page"
+	}
+	return `<section class="` + adminCard + ` ` + ui.OfficerSpanClass + `" id="officer-page" data-officer-page="` + id + `">
+<p class="text-xs font-semibold uppercase tracking-wide text-fg2">Its page</p>
+<div class="flex flex-wrap items-center gap-2"><h2 class="min-w-0 flex-1 break-words text-base font-semibold text-fg" data-officer-page-title>` + esc(title) + `</h2>` +
+		`<a href="` + esc(ui.PageViewPath(p.ID)) + `" class="` + adminButton + ` inline-flex items-center" id="officer-page-open">Open</a></div>
+<p class="text-xs text-fg2" data-officer-page-updated>Updated ` + esc(ui.PlainWhen(p.UpdatedAt, s.now())) + `. Earlier versions are on the full page.</p>
+<iframe src="` + esc(ui.SessionPageEmbedPath(p.ID)) + `" sandbox="` + ui.SessionPageSandbox + `" title="` + esc(title) + `" loading="lazy" ` +
+		`class="h-[50vh] min-h-[280px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>
 </section>`
 }

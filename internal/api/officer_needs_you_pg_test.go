@@ -356,7 +356,7 @@ func TestARefusalTheOfficerClosedIsRefiledAsNewWork(t *testing.T) {
 	if out := w.call(officers.ToolClaim, `{"item_id":"`+sr+`"}`); isToolErr(out) {
 		t.Fatalf("claim: %s", out)
 	}
-	if out := w.call(officers.ToolComplete, `{"item_id":"`+sr+`","outcome":"done","summary":"Cadence refusal is correct. Do not re-file now."}`); isToolErr(out) {
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+sr+`","headline":"Finished the item","outcome":"done","summary":"Cadence refusal is correct. Do not re-file now."}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
 	if !strings.Contains(needsYou(w.officerPage()), `data-refusal="`+sr+`"`) {
@@ -515,7 +515,7 @@ func TestWhatItDidReadsInPlainWordsNewestFirst(t *testing.T) {
 		if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
 			t.Fatalf("claim: %s", out)
 		}
-		if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
+		if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","headline":"Finished the item","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
 			t.Fatalf("complete: %s", out)
 		}
 		time.Sleep(15 * time.Millisecond)

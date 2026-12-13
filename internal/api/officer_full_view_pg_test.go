@@ -221,8 +221,8 @@ func moreHref(page string) string {
 // work (a schedule's item saying which schedule) and its instructions'
 // edits newest first; the first
 // page is 20 entries with Show more, whose page holds the rest with no
-// repeat and no Show more; the Schedule chip shows only a schedule's items, the
-// Instructions chip only edits; a Show more does not record a look.
+// repeat and no Show more; the old Schedule and Instructions chips' links open
+// All, Did something only the finished work; a Show more does not record a look.
 //
 // 🔴 RED at origin/main: no fires, no edits, no pages, no chips.
 func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
@@ -284,19 +284,31 @@ func TestRecentActivityMergesItsSourcesAPageAtATime(t *testing.T) {
 		t.Errorf("a Show more recorded a look: %v -> %v", seenBefore, after)
 	}
 
-	sched := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=schedule", nil).Body.String()
-	if got := feedEntries(sched); strings.Join(got, " ") != "item:"+strconv.FormatInt(fired, 10) || !strings.Contains(sched, `data-timeline-schedule="pass">From schedule pass</p>`) {
-		t.Fatalf("the Schedule chip: %v", got)
+	// The old Schedule and Instructions chips' links open All; the fire's
+	// entry still says which schedule queued it, and a look-alike does not.
+	for _, old := range []string{"schedule", "instructions"} {
+		pg := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind="+old, nil).Body.String()
+		if got := feedEntries(pg); strings.Join(got, " ") != strings.Join(feedEntries(first), " ") {
+			t.Fatalf("?activity_kind=%s: %v; want All's first page", old, got)
+		}
+	}
+	if !strings.Contains(second, `data-timeline-schedule="pass">From schedule pass</p>`) {
+		t.Fatal("the schedule's item does not say From schedule pass")
 	}
 	if strings.Contains(second, "Its schedule woke it") || strings.Count(second, "data-timeline-schedule=") != 1 {
 		t.Error("a fire is drawn as an entry of its own, or a look-alike says it came from a schedule")
 	}
-	if !strings.Contains(sched, `aria-current="true" data-feed-chip="schedule"`) {
-		t.Error("the Schedule chip is not marked current")
+	// Did something: the finished work only, never its instructions' edits.
+	did := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=did", nil).Body.String()
+	want = nil
+	for i := 22; i >= 3; i-- {
+		want = append(want, item(i))
 	}
-	instr := r.page(t, 1, http.MethodGet, "/officers/"+rdA+"?activity_kind=instructions", nil).Body.String()
-	if got := feedEntries(instr); strings.Join(got, " ") != "instructions:2 instructions:1" {
-		t.Fatalf("the Instructions chip: %v", got)
+	if got := feedEntries(did); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("the Did something chip:\n got %v\nwant %v", got, want)
+	}
+	if !strings.Contains(did, `aria-current="true" data-feed-chip="did"`) {
+		t.Error("the Did something chip is not marked current")
 	}
 	if top := visibleText(section(first, officerTimelineID, `id="officer-instances"`)); !strings.Contains(top, "Its instructions changed: now version 2") ||
 		!strings.Contains(top, "Recent activity") || strings.Contains(top, "plugin.note") {

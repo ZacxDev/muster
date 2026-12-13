@@ -61,7 +61,7 @@ func itemStatus(t *testing.T, w *outboundWorld, item string) (string, string) {
 func TestTheOfficerReadsTheEscalationsQuestionBesideItsAnswer(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	item := escalationClaim(t, w, "esc-y1")
-	if out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"About the launch thread.",`+
+	if out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"About the launch thread.",`+
 		`"question":"Post the launch thread again?","why":"It may not have gone out.","options":["Post it again","Leave it"]}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
@@ -79,7 +79,7 @@ func TestTheOfficerReadsTheEscalationsQuestionBesideItsAnswer(t *testing.T) {
 func TestAnItemEscalatedBeforeTheQuestionAsksTheFallback(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	item := escalationClaim(t, w, "esc-old")
-	if out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"Two drafts compete for Monday.\nThe detail.",`+
+	if out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"Two drafts compete for Monday.\nThe detail.",`+
 		`"question":"Q?","why":"W."}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
@@ -141,7 +141,7 @@ func TestTheWallTimeCapsAnswersEndToEnd(t *testing.T) {
 	capped := func(subject string) (string, attention.Ask) {
 		t.Helper()
 		item := escalationClaim(t, w, subject)
-		if out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"Stopped by muster at the wall-time cap.","question":"Q?","why":"W."}`); isToolErr(out) {
+		if out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"Stopped by muster at the wall-time cap.","question":"Q?","why":"W."}`); isToolErr(out) {
 			t.Fatalf("complete: %s", out)
 		}
 		// As the wake loop completes a capped item (Completion.Escalation).
@@ -179,7 +179,7 @@ func TestReferenceCardsRenderOnTheAsksFeedAndTheOfficersPage(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	draft := sentDraftOf(t, w, 1, "FEED-REF-POST")
 	item := escalationClaim(t, w, "esc-feed")
-	if out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"s","question":"Send it again?","why":"Unsure it went out.",`+
+	if out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"s","question":"Send it again?","why":"Unsure it went out.",`+
 		`"refs":[{"kind":"draft","id":`+strconv.FormatInt(draft, 10)+`}]}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}

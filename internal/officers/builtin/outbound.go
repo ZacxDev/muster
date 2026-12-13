@@ -310,14 +310,14 @@ func (s *Store) DraftEndedTx(ctx context.Context, tx pgx.Tx, owner int64, e Draf
 			return out, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $2, summary = $3,
-			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4, escalation = $5::jsonb WHERE id = $1`, it.ID, notices, summary, now, esc); err != nil {
+			claimed_by = NULL, lease_expires_at = NULL, updated_at = $4, escalation = $5::jsonb, `+clearItemReport+` WHERE id = $1`, it.ID, notices, summary, now, esc); err != nil {
 			return out, err
 		}
 		out.Item = officers.StatusEscalated
 		return out, nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', summary = $2,
-		claimed_by = NULL, lease_expires_at = NULL, updated_at = $3 WHERE id = $1`, it.ID, summary, now); err != nil {
+		claimed_by = NULL, lease_expires_at = NULL, updated_at = $3, `+clearItemReport+` WHERE id = $1`, it.ID, summary, now); err != nil {
 		return out, err
 	}
 	out.Item = officers.StatusDone
@@ -536,7 +536,7 @@ func (s *Store) DraftPosted(ctx context.Context, owner int64, officer string, id
 	// answer re-opens nothing (SettleEscalation re-opens only while
 	// escalated).
 	if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'done', summary = $2, claimed_by = NULL, lease_expires_at = NULL,
-		updated_at = $3 WHERE id = $1`, it.ID, summary, now); err != nil {
+		updated_at = $3, `+clearItemReport+` WHERE id = $1`, it.ID, summary, now); err != nil {
 		return false, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {

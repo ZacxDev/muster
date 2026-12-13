@@ -100,10 +100,10 @@ func TestAnEscalationWithoutAQuestionIsRefusedWithTheExactMessage(t *testing.T) 
 	w := newOutboundWorld(t, true)
 	item := escalationClaim(t, w, "esc-a")
 	for name, args := range map[string]string{
-		"summary only": `{"item_id":"` + item + `","outcome":"escalated","summary":"draft 576 may be a duplicate of item 740"}`,
-		"no why":       `{"item_id":"` + item + `","outcome":"escalated","summary":"s","question":"Post the launch thread again?"}`,
-		"no question":  `{"item_id":"` + item + `","outcome":"escalated","summary":"s","why":"It may be a duplicate."}`,
-		"blank":        `{"item_id":"` + item + `","outcome":"escalated","summary":"s","question":"  ","why":"\n"}`,
+		"summary only": `{"item_id":"` + item + `","headline":"Finished the item","outcome":"escalated","summary":"draft 576 may be a duplicate of item 740"}`,
+		"no why":       `{"item_id":"` + item + `","headline":"Finished the item","outcome":"escalated","summary":"s","question":"Post the launch thread again?"}`,
+		"no question":  `{"item_id":"` + item + `","headline":"Finished the item","outcome":"escalated","summary":"s","why":"It may be a duplicate."}`,
+		"blank":        `{"item_id":"` + item + `","headline":"Finished the item","outcome":"escalated","summary":"s","question":"  ","why":"\n"}`,
 	} {
 		out := w.call("officer_complete", args)
 		if got := toolError(out); got != escalationNeedsQuestionText {
@@ -115,7 +115,7 @@ func TestAnEscalationWithoutAQuestionIsRefusedWithTheExactMessage(t *testing.T) 
 	if status != "claimed" {
 		t.Fatalf("after the refusals the item is %q, want still claimed (nothing escalated)", status)
 	}
-	out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"A long account of drafts and items.",`+
+	out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"A long account of drafts and items.",`+
 		`"question":"Post the launch thread again?","why":"The first attempt may not have gone out.","options":["Post it again","Leave it"]}`)
 	if isToolErr(out) {
 		t.Fatalf("complete with question and why: %s", out)
@@ -139,7 +139,7 @@ func TestADraftReferenceRendersLiveAndSaysSentWhenTheDraftIsSent(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	draft := sentDraftOf(t, w, 1, "We shipped the launch thread.")
 	item := escalationClaim(t, w, "esc-c")
-	out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"About the launch thread.",`+
+	out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"About the launch thread.",`+
 		`"question":"Send the launch thread again?","why":"I could not confirm it went out.","refs":[{"kind":"draft","id":`+strconv.FormatInt(draft, 10)+`}]}`)
 	if isToolErr(out) {
 		t.Fatalf("complete: %s", out)
@@ -177,7 +177,7 @@ func TestADraftReferenceRendersLiveAndSaysSentWhenTheDraftIsSent(t *testing.T) {
 func TestAnEscalationsPushIsItsQuestionAndOptions(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	item := escalationClaim(t, w, "esc-e")
-	out := w.call("officer_complete", `{"item_id":"`+item+`","outcome":"escalated","summary":"A long account that must not reach the lock screen.",`+
+	out := w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"A long account that must not reach the lock screen.",`+
 		`"question":"Post the launch thread again?","why":"It may not have gone out.","options":["Post it again","Leave it"]}`)
 	if isToolErr(out) {
 		t.Fatalf("complete: %s", out)

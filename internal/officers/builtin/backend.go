@@ -377,6 +377,18 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 		}
 		escalation = raw
 	}
+	// The officer's headline and sections (officers.CheckItemReport, checked
+	// by the tool's dispatcher), kept for its owner's activity feed: written on
+	// every finishing complete, NULL for each one it did not send (a re-opened
+	// item finished again carries only its newest report).
+	var report [5]*string
+	if r := done.Report; r != nil && done.Outcome != officers.OutcomeNeedsJudgement {
+		for i, v := range []string{r.Headline, r.Checked, r.Did, r.Proposes, r.NeedsYou} {
+			if v != "" {
+				report[i] = &v
+			}
+		}
+	}
 	return b.tx(ctx, "complete", func(tx pgx.Tx) ([]byte, error) {
 		it, err := b.lockItem(ctx, tx, item)
 		if err != nil {
@@ -416,8 +428,10 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 			lease_expires_at = NULL, investigation = coalesce($6, investigation), cost_usd = coalesce($7, cost_usd),
 			cost_from = coalesce($8, cost_from), updated_at = $9,
 			notices = CASE WHEN $2 = 'escalated' THEN $10::jsonb ELSE notices END,
-			escalation = CASE WHEN $2 = 'escalated' THEN $11::jsonb ELSE NULL END
-			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices, escalation))
+			escalation = CASE WHEN $2 = 'escalated' THEN $11::jsonb ELSE NULL END,
+			headline = $12, report_checked = $13, report_did = $14, report_proposes = $15, report_needs_you = $16
+			WHERE id = $1 RETURNING `+itemCols, it.ID, status, done.Outcome, done.Summary, links, inv, costUSD, costFrom, now, notices, escalation,
+			report[0], report[1], report[2], report[3], report[4]))
 		if err != nil {
 			return nil, err
 		}
