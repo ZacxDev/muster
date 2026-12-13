@@ -122,10 +122,11 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{id}/sessions/{sid}/archive":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/unarchive":   teamAgentRefused,
 
-	// A row's Stop on the chief's slots card (chief_slots_card.go): the same
-	// stop through teamLifecycle, after the card (the reader's OWN, by owner)
-	// and its slot (the reader's own chief budget) were checked.
-	"POST /attention/chief-slots/{ask}/agents/{id}/stop": teamAgentManage,
+	// A row's Stop on the chief's slots card (chief_slots_card.go): the card
+	// is its owner's own (card.Owner == the reader) and lists its owner's own
+	// chief's agents, so it is no door to a team's agent: a team manager stops
+	// one from the agent's page (POST /agents/{id}/stop).
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": teamAgentRefused,
 }
 
 // TeamAgentViewerRefusal is what a team viewer is answered on a chat route.
