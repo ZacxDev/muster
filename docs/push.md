@@ -421,7 +421,7 @@ really got.
 
 | the decision | its buttons on the phone | fewer when |
 |---|---|---|
-| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text (and, on an app that [draws drafts](#a-phone-that-draws-the-draft), its image) | the phone cannot show the whole draft: on an older app the text is longer than the notification shows or it has any image; on an app that draws drafts it has more than one image or its text is longer than 898 characters; on either it has a video, a medium is not uploaded, or its plugin has not checked it — the **review fallback**: no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
+| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text (and, on an app that [draws drafts](#a-phone-that-draws-the-draft), its image) | the phone cannot show the whole draft: on an older app the text is longer than the notification shows or it has any image; on an app that draws drafts it has more than one image or its text is longer than 897 characters; on either it has a video, a medium is not uploaded, or its plugin has not checked it — the **review fallback**: no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
 | a day's follows and likes | **Approve all** | an entry waits on its plugin's check: none, the tap opens the batch |
 | the daily budget reached | **+50% today** (half a day's budget more, for today only), **Keep paused** | — |
 | an instance held in error | **Continue** (stop and start it, as its page does), **Keep held** | — |
@@ -472,7 +472,7 @@ officer it is about already is, and you decide it there in a browser.
 From muster-android 0.4.7 the app says, when it registers for push, that it
 **draws an officer's draft** (`capabilities: ["draft_media"]`, below). To such
 a phone muster offers **Approve** and **Reject** on a post with **one image**
-too, and on a text up to **898 characters** (the most the phone's confirmation
+too, and on a text up to **897 characters** (the most the phone's confirmation
 prompt shows whole, under the card's title), where an older app gets the
 review fallback:
 

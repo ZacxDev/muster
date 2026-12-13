@@ -140,9 +140,22 @@ var draftMediaPhone = phoneView{images: 1, full: true}
 // ⚠ RAISE BOTH TOGETHER.
 const phonePromptMax = 1000
 
+// draftCardTitleMax is the longest title a draft's card can have, in runes:
+// what draftCardTitle (truncate to push.MaxNativeTitle, which appends "…"
+// past it) returns for the longest input — MaxNativeTitle + 1. Measured from
+// truncate itself, so a change to it moves this limit with it.
+var draftCardTitleMax = utf8.RuneCountInString(truncate(strings.Repeat("x", push.MaxNativeTitle+1), push.MaxNativeTitle))
+
 // phoneFullTextMax is the longest draft text a draft_media phone is offered
-// Approve on: the prompt's limit less the longest title and the blank line.
-const phoneFullTextMax = phonePromptMax - push.MaxNativeTitle - 2
+// Approve on: the prompt's limit less the longest title and the blank line
+// between them (phoneCardQuestion), so the whole question fits the prompt.
+var phoneFullTextMax = phonePromptMax - draftCardTitleMax - len("\n\n")
+
+// draftCardTitle is the title of officer draft's card: who drafted it, the
+// question, and note (a lapsed check's), cut to the notification's title.
+func draftCardTitle(who, note string) string {
+	return truncate(who+" drafted this. Send it?"+note, push.MaxNativeTitle)
+}
 
 // ownerPhoneView is what owner's paired phones show: draftMediaPhone when
 // they have at least one and every one advertised push.CapDraftMedia,
@@ -512,12 +525,15 @@ func officerDraftReviewBody(officer, why string) string {
 // open card on it is withdrawn — and false: the caller pushes the review
 // fallback, whose tap opens the draft's card. note (a lapsed check's) follows
 // the title. false: push as before.
-func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string) bool {
+//
+// view is what the owner's phones show (ownerPhoneView), decided ONCE per
+// push by the caller, which judges the review fallback's text on the same
+// view: a card and a fallback never disagree about one draft.
+func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string, view phoneView) bool {
 	if d.Officer == nil || d.Status != plugins.DraftPending {
 		return false
 	}
 	subject := strconv.FormatInt(d.ID, 10)
-	view := s.ownerPhoneView(owner)
 	if draftReviewWhy(d, view) != "" {
 		// The newest notification is the one that decides: an older card's
 		// Approve must not outlive a push that says review it.
@@ -526,15 +542,10 @@ func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string) bool {
 	}
 	who := draftWho(plugins.DraftCard{Draft: d, OfficerDisplay: s.officerDisplayName(owner, *d.Officer)})
 	return s.fileDecisionCard(decisionCard{owner: owner, push: officerPushDraft, ref: officerCardRef{ID: subject},
-		title: truncate(who+" drafted this. Send it?"+note, push.MaxNativeTitle), text: d.Body, until: d.ExpiresAt,
+		title: draftCardTitle(who, note), text: d.Body, until: d.ExpiresAt,
 		options: []string{PhoneApprove, PhoneReject},
 		pd: attention.PhoneDecision{Kind: phoneDecideDraft, Subject: subject, Officer: *d.Officer, Verbs: []string{verbApprove, verbReject},
 			BodySHA256: sha256Hex(d.Body), MediaSHA256: d.MediaSHA256(), Shown: view.full}})
-}
-
-// draftReviewWhyFor is draftReviewWhy for owner's paired phones.
-func (s *Server) draftReviewWhyFor(owner int64, d plugins.Draft) string {
-	return draftReviewWhy(d, s.ownerPhoneView(owner))
 }
 
 // phoneDraftOf is card a's draft as a draft_media phone checks it (payload

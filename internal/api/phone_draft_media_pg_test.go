@@ -230,7 +230,7 @@ func TestThePhoneReadsTheDraftThroughItsOpenCard(t *testing.T) {
 	}
 	// A fresh card on the same draft, rejected from the phone.
 	again := w.draft(id)
-	if !w.srv.fileDraftCard(1, again, "") {
+	if !w.srv.fileDraftCard(1, again, "", w.srv.ownerPhoneView(1)) {
 		t.Fatal("the draft's card could not be filed again")
 	}
 	card = w.oneCard(strconv.FormatInt(id, 10))

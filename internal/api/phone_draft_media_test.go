@@ -58,8 +58,24 @@ func TestADraftMediaPhoneIsOfferedOneImageAndTheWholeText(t *testing.T) {
 			t.Errorf("%s on a draft_media app: review %q; want %q", c.what, got, c.mediaV)
 		}
 	}
-	if phoneFullTextMax != 898 {
-		t.Fatalf("phoneFullTextMax = %d; want 898: the prompt's 1000 less a 100-character title and the blank line", phoneFullTextMax)
+	if phoneFullTextMax != 897 {
+		t.Fatalf("phoneFullTextMax = %d; want 897: the prompt's 1000 less a 101-character title (100 and the cut's \"…\") and the blank line", phoneFullTextMax)
+	}
+}
+
+// TestTheLongestDraftCardQuestionFitsThePrompt: the card's question at its
+// longest — a title cut at its limit (truncate appends "…", so 101
+// characters) and a text at phoneFullTextMax — is at most the 1000
+// characters the phone's step-up prompt shows whole (muster-android
+// StepUpActivity.MAX_CARD), so the owner confirms an Approve on all of it.
+func TestTheLongestDraftCardQuestionFitsThePrompt(t *testing.T) {
+	title := draftCardTitle(strings.Repeat("W", 300), " (its check lapsed)")
+	if n := len([]rune(title)); n != 101 {
+		t.Fatalf("the longest card title is %d characters; want 101 (100 and the cut's ellipsis)", n)
+	}
+	q := phoneCardQuestion(title, strings.Repeat("y", phoneFullTextMax))
+	if n := len([]rune(q)); n > 1000 {
+		t.Fatalf("the longest draft card's question is %d characters; the phone's prompt shows 1000 whole", n)
 	}
 }
 

@@ -8,6 +8,16 @@
 --       merged: an app downgraded and registered again advertises less).
 --       Empty for a browser subscription and for an app that predates it.
 --
+-- 🔴 STALE CAPABILITIES PERSIST UNDER ANY OLDER IMAGE, INCLUDING AFTER A
+-- ROLLBACK of the image that keeps the column: no older image reads or writes
+-- it, so whatever a phone last advertised through a newer image stays in the
+-- row until a newer image handles that phone's next registration. That is
+-- fail-closed: an older image never reads the column, so it offers nothing
+-- on it; and a newer image that reads a stale `draft_media` for an app that
+-- can no longer draw drafts files a Shown card, whose Approve that app cannot
+-- sign with the hashes it drew (it never sends them), so it is refused and the
+-- draft waits on its card.
+--
 -- 🔴 SIDE BY SIDE WITH AN OLDER IMAGE (it never reads or writes the column):
 -- a NEW endpoint an older replica registers gets the default, empty (that
 -- phone gets the review fallback, as before), and its re-registration of an

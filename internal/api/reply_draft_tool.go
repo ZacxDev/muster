@@ -144,11 +144,14 @@ func (s *Server) notifyDraftAwaitingNoting(ctx context.Context, owner int64, d p
 			return
 		}
 		// Its buttons on the phone: a phone decision card (phone_decisions.go).
-		if s.fileDraftCard(owner, d, note) {
+		// What the owner's phones show, read once for the card and the
+		// fallback alike.
+		view := s.ownerPhoneView(owner)
+		if s.fileDraftCard(owner, d, note, view) {
 			return
 		}
 		title, body = OfficerDraftPushTitle, officerDraftPushBody(*d.Officer)+note
-		if why := s.draftReviewWhyFor(owner, d); why != "" {
+		if why := draftReviewWhy(d, view); why != "" {
 			// The review fallback: no button, its tap opens the card.
 			body = officerDraftReviewBody(*d.Officer, why) + note
 		}
