@@ -2676,16 +2676,11 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	// AND THE TURN REFUSED AS NOT SENT, before anything is sent or counted
 	// (chief_primary_model.go): every unsolicited deliverer queues it again
 	// and delivers it to the Claude primary, instead of settling a delivery
-	// the door would have refused mid-turn.
-	// A turn of such a primary that FAILED — the budget cut it off mid-way —
-	// moves it the same way once it has ended (afterOpenRouterPrimaryTurn), so
-	// the next delivery goes to Claude.
-	orPrimary, err := s.refuseUnservedPrimary(ctx, a, sessionKey)
-	if err != nil {
+	// the door would have refused mid-turn. A turn the budget cuts off
+	// mid-way needs nothing more: the NEXT turn meets this check, which moves
+	// the primary and queues that turn again before anything is sent.
+	if err := s.refuseUnservedPrimary(ctx, a, sessionKey); err != nil {
 		return "", err
-	}
-	if orPrimary != nil {
-		defer func() { s.afterOpenRouterPrimaryTurn(ctx, a, *orPrimary, err) }()
 	}
 	// A member's message answers the agent's asks only now that the role check
 	// passed, and once the runtime takes it (team_agents.go addressAsker).

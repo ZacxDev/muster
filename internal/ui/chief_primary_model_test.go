@@ -45,6 +45,16 @@ func TestThePrimarysMenuOffersThePrimaryModelWithTheNewSessionPicker(t *testing.
 	if out := renderString(t, chiefChipMenu(b, side, ChiefChatKindSide, "New chat", ChatSurfacePage)); strings.Contains(out, chiefPrimaryModelAttr) {
 		t.Error("a side chat's menu offers the primary model")
 	}
+	// Make primary: offered on a Claude side chat, not on an OpenRouter one
+	// (Primary model is the one way to put the primary on OpenRouter).
+	side.DefaultPath = "/agents/71/sessions/600/default"
+	if out := renderString(t, chiefChipMenu(b, side, ChiefChatKindSide, "New chat", ChatSurfacePage)); !strings.Contains(out, chiefMakePrimaryAttr) {
+		t.Error("control: a Claude side chat's menu has no Make primary")
+	}
+	side.Runtime = OpenRouterRuntime
+	if out := renderString(t, chiefChipMenu(b, side, ChiefChatKindSide, "New chat", ChatSurfacePage)); strings.Contains(out, chiefMakePrimaryAttr) {
+		t.Error("an OpenRouter side chat's menu offers Make primary")
+	}
 	none := &ChiefChatBar{AgentID: 71, SessionID: 500, Primary: true}
 	if out := renderString(t, chiefChipMenu(none, primary, ChiefChatKindPrimary, "Primary", ChatSurfacePage)); strings.Contains(out, chiefPrimaryModelAttr) {
 		t.Error("Primary model offered where no model is")

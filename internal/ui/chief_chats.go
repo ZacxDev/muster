@@ -878,7 +878,9 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	case ChiefChatKindArchived:
 		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, false), chiefUnarchiveAttr, "Unarchive", ""))
 	default:
-		if sess.DefaultPath != "" {
+		// Not on an OpenRouter chat: the primary's model is chosen only with
+		// Primary model (internal/api refuses Make primary there too).
+		if sess.DefaultPath != "" && sess.Runtime != OpenRouterRuntime {
 			items = append(items, action(sess.DefaultPath, chiefMakePrimaryAttr, "Make primary", ""))
 		}
 		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, true), chiefArchiveAttr, "Archive", ""))

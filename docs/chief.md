@@ -1952,7 +1952,7 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯, while you are on it | after a confirm, starts a new primary chat (below) |
 | the primary | **Primary model** | the primary row's ⋯, while you are on it (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
-| a side chat | **Make primary** | its row's ⋯, while you are on it | makes it the primary (you stay on it) |
+| a side chat | **Make primary** | its row's ⋯, while you are on it (not on an OpenRouter chat: use **Primary model**) | makes it the primary (you stay on it), and clears a chosen primary model |
 | a side chat | **Archive** | its row's ⋯, while you are on it | puts it behind **Archived (n)** and keeps its history, and takes you to the primary |
 | an archived chat | **Unarchive** | its row's ⋯, while you are on it (show it with **Archived (n)**, then open it) | puts it back among the side chats |
 | a side chat | **Continue in a new session** | its row's ⋯, while you are on it (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
@@ -2265,10 +2265,11 @@ tap a match, then **Use**) and confirm.
 - **It is checked like every model.** The same check as **New session**: a
   Claude model the deployment offers, or an exact OpenRouter catalogue model.
   A model that is refused saves nothing and replaces nothing.
-- **Make primary follows it.** **Make primary** on an OpenRouter side chat makes
-  that chat's model your choice (the same check first). **Make primary** on any
-  other chat clears an OpenRouter choice, so muster never moves the primary
-  back to a model you moved off.
+- **Primary model is the only way to set it.** **Make primary** is not offered
+  on an OpenRouter side chat, and is refused there if asked for by hand ("open
+  the primary chat's menu and choose Primary model"); nothing moves. **Make
+  primary** on any other chat moves the primary as before and clears your
+  choice, so muster never moves the primary back to a model you moved off.
 - The route is `POST /agents/{id}/sessions/primary-model` with the **New
   session** menu's `runtime` and `model` fields (none for Default); your own
   chief only, like Fresh primary.
@@ -2288,8 +2289,9 @@ model is your choice.
   old chat cannot write a handover: its turns are the ones refused). The turn
   is answered "not sent", so every delivery (plugin mail, answers, a route's
   note, a session's question) is queued again and delivered to the Claude
-  primary. A turn the budget cuts off midway is not sent again (it may have
-  acted), and the primary moves the same way for the next one.
+  primary. A turn the budget cuts off midway ends with its error and is not
+  sent again (it may have acted); the next turn to the primary meets the same
+  check, so the primary moves then and that delivery lands on Claude.
 - **Back once it can run there again.** Your choice is kept. Every 10 minutes
   the automatic rollover's sweep looks for a primary that is not on your
   choice while your choice could run: then (under the rollover's own rules:

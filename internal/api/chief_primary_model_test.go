@@ -384,25 +384,46 @@ func TestADeliveryToASpentOpenRouterPrimaryIsNotStranded(t *testing.T) {
 	})
 }
 
-// TestATurnTheBudgetCutsOffMovesThePrimary: the day had room when the turn
-// started and is spent when it fails (the door refused a later request): the
-// turn's failure is returned as it was (it may have acted, so it is not sent
-// again), and the primary moves to Claude for the next delivery.
-func TestATurnTheBudgetCutsOffMovesThePrimary(t *testing.T) {
+// TestAfterAMidTurnCapTheNextDeliveryLandsOnClaude: the day had room when
+// the turn started and is spent when it fails (the door refused a later
+// request). That turn's failure is returned as it was — not read as unsent,
+// so it is not sent again (it may have acted). The NEXT delivery to the
+// primary meets the pre-turn check: not sent there, the primary moved to
+// Claude, and the delivery, queued again, lands on the Claude primary.
+func TestAfterAMidTurnCapTheNextDeliveryLandsOnClaude(t *testing.T) {
 	f := newPMFixture(t, 150_000, 0, 25)
 	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
 	old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+	_, _ = f.pa.AddChatMessage(context.Background(), agents.ChatMessage{SessionID: old.ID, Role: "user", Content: "[plugin mail 1]"})
 	cut := errors.New("responses HTTP 502: the opencode turn failed: muster llm proxy: today's cap")
 	f.gw.mu.Lock()
 	f.gw.fail[old.SessionKey] = cut
 	f.gw.mu.Unlock()
-	_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+	_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail 1]", nil)
 	if !errors.Is(err, cut) || agentgateway.Unsent(err) != "" {
 		t.Fatalf("err %v, want the turn's own failure (not read as unsent)", err)
 	}
+	// The next delivery picks the primary (still the OpenRouter one) and is
+	// refused before anything is sent.
+	_, err = f.s.chatTurn(f.ownerCtx(), f.ag.chief, f.ag.primary().SessionKey, "[plugin mail 2]", nil)
+	if agentgateway.Unsent(err) != agentgateway.UnsentNotReady {
+		t.Fatalf("the next delivery: %v, want not sent (queued again)", err)
+	}
 	f.waitHold(t)
-	if p := f.ag.primary(); p.ID == old.ID || p.Runtime != agents.SessionRuntimeClaudeCode {
-		t.Fatalf("the primary is %+v, want moved to Claude", p)
+	fresh := f.ag.primary()
+	if fresh.ID == old.ID || fresh.Runtime != agents.SessionRuntimeClaudeCode {
+		t.Fatalf("the primary is %+v, want moved to Claude", fresh)
+	}
+	if keys, texts := f.gw.turns(); len(keys) != 2 || keys[0] != old.SessionKey || keys[1] != fresh.SessionKey ||
+		!strings.HasPrefix(texts[1], fallBackPrimaryPreface) || !strings.Contains(texts[1], "[plugin mail 1]") {
+		t.Fatalf("turns %q %.200q, want the cut turn in the old primary, then only the carry in the Claude one", keys, texts)
+	}
+	// Queued again, it is delivered to the Claude primary.
+	if _, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, f.ag.primary().SessionKey, "[plugin mail 2]", nil); err != nil {
+		t.Fatalf("the redelivery: %v", err)
+	}
+	if keys, texts := f.gw.turns(); keys[len(keys)-1] != fresh.SessionKey || texts[len(texts)-1] != "[plugin mail 2]" {
+		t.Fatalf("the redelivery went to %q (%q), want the Claude primary", keys[len(keys)-1], texts[len(texts)-1])
 	}
 }
 
@@ -486,11 +507,13 @@ func TestAnOpenRouterPickOnASpentDayIsStoredWithoutASwitch(t *testing.T) {
 	}
 }
 
-// TestMakePrimaryRecordsAnOpenRouterChatsModel: "Make primary" on an
-// OpenRouter chat records its model as the choice (so the door serves it and
-// nothing falls back); on a Claude chat it clears a choice.
-func TestMakePrimaryRecordsAnOpenRouterChatsModel(t *testing.T) {
+// TestThePrimaryModelPickIsTheOneWriterOfTheChoice: "Make primary" on an
+// OpenRouter chat is refused (400, pointing at Primary model) with nothing
+// moved and nothing stored; on a Claude chat it moves the primary and CLEARS
+// a stored choice, so the rollover does not pull the primary back.
+func TestThePrimaryModelPickIsTheOneWriterOfTheChoice(t *testing.T) {
 	f := newPMFixture(t, 150_000)
+	before := f.ag.primary()
 	side := f.pa.addChat(901, agents.SessionRuntimeOpencode, pmLuna)
 	post := func(sid int64) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, "/agents/x/sessions/y/default", nil)
@@ -501,15 +524,20 @@ func TestMakePrimaryRecordsAnOpenRouterChatsModel(t *testing.T) {
 		f.s.handleAgentSessionDefault(w, r)
 		return w
 	}
-	if w := post(side.ID); w.Code != http.StatusOK {
-		t.Fatalf("make primary: %d %s", w.Code, w.Body)
+	w := post(side.ID)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "choose Primary model") {
+		t.Fatalf("make primary on an OpenRouter chat: %d %s, want 400 pointing at Primary model", w.Code, w.Body)
 	}
-	if got := f.pa.choice(); got != (agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}) {
-		t.Fatalf("stored %+v, want the chat's model", got)
+	if f.ag.primary().ID != before.ID || f.pa.choice().Set() {
+		t.Fatalf("a refused Make primary moved the primary (%d) or stored %+v", f.ag.primary().ID, f.pa.choice())
 	}
+	f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
 	claude := f.pa.addChat(902, agents.SessionRuntimeClaudeCode, "sonnet")
 	if w := post(claude.ID); w.Code != http.StatusOK {
 		t.Fatalf("make primary: %d %s", w.Code, w.Body)
+	}
+	if f.ag.primary().ID != claude.ID {
+		t.Fatalf("the primary is %d, want %d", f.ag.primary().ID, claude.ID)
 	}
 	if f.pa.choice().Set() {
 		t.Fatalf("a Claude chat made primary left %+v stored", f.pa.choice())

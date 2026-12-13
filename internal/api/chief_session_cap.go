@@ -56,9 +56,8 @@ func (s *Server) chiefSessionCapCard(ctx context.Context, sess agents.ChatSessio
 }
 
 // chiefSessionCapAfter is the card for sess's turn that failed with err, when
-// the budget now reads as spent. Never for the PRIMARY: chatTurn has already
-// moved it to Claude (refuseUnservedPrimary, before the turn, or its
-// after-check), and the turn's own error says so — the card's "Continue in a
+// the budget now reads as spent. Never for the PRIMARY: its next turn moves it
+// to Claude (chatTurn's refuseUnservedPrimary) — the card's "Continue in a
 // new session" would offer a side chat for what is the primary.
 func (s *Server) chiefSessionCapAfter(ctx context.Context, sess agents.ChatSession, err error) ([]agents.TurnPart, bool) {
 	if err == nil || ctx.Err() != nil || sess.IsDefault {

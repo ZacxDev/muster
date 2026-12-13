@@ -32,8 +32,10 @@ import (
 //   - THE SPEND DOOR SERVES A PRIMARY ON OPENROUTER ONLY WHILE ITS MODEL IS THE
 //     OWNER'S CHOICE (openRouterPrimaryChosen, chiefSessionFor): an OpenRouter
 //     chat that became the primary any other way is refused, as every primary
-//     was before. "Make primary" on an OpenRouter chat records its model as the
-//     choice (it is the owner choosing it); on any other chat it clears it.
+//     was before. 🔴 THE PICK IS THE ONE WRITER OF THE CHOICE: "Make primary"
+//     refuses an OpenRouter chat (errMakePrimaryOpenRouter, pointing at
+//     Primary model), and on any other chat it CLEARS the choice, so the
+//     rollover never moves the primary back onto a model the owner moved off.
 //   - 🔴 A DELIVERY IS NEVER STRANDED ON A PRIMARY THE DOOR WILL NOT SERVE
 //     (refuseUnservedPrimary, in chatTurn — the one function every chat door's
 //     turn passes): before the turn is sent, a primary on OpenRouter whose
@@ -43,6 +45,8 @@ import (
 //     since the OpenRouter chat cannot spend to write a handover), and the turn
 //     is refused as NOT SENT (agentgateway.NotSent): every unsolicited
 //     deliverer queues it again, and it is delivered to the Claude primary.
+//     A turn the budget cuts off mid-way is not sent again; the next turn
+//     meets the same check.
 //   - BACK ONCE THE BUDGET RESETS: the rollover sweep (chief_primary_rollover.go)
 //     moves a primary that is not on the owner's choice back onto it once the
 //     choice can be served again, under the rollover's own idle gate.
@@ -240,38 +244,23 @@ func (s *Server) primaryOnTarget(a agents.Agent, sess agents.ChatSession, t prim
 	return sess.Runtime == t.runtime && sess.Model == t.model
 }
 
-// madePrimaryChoice is "Make primary"'s half of the choice, read BEFORE the
-// default moves: an OpenRouter chat made the primary is the owner choosing its
-// model (checked by runtimeSessionModel first: a refusal is the route's 400,
-// nothing moved); any other chat made the primary clears a choice (the zero
-// value), so neither the door nor the rollover takes the primary back to a
-// model the owner just moved off. It reports the choice to record and the
-// refusal; "" when the default may move.
-func (s *Server) madePrimaryChoice(ctx context.Context, a agents.Agent, sess agents.ChatSession) (agents.PrimaryModel, string) {
-	if sess.Runtime != agents.SessionRuntimeOpencode {
-		return agents.PrimaryModel{}, ""
-	}
-	model, err := s.runtimeSessionModel(ctx, a, sess.Runtime, sess.Model)
-	if err != nil {
-		return agents.PrimaryModel{}, "this chat cannot be the primary: " + err.Error()
-	}
-	return agents.PrimaryModel{Runtime: sess.Runtime, Model: model}, ""
-}
+// errMakePrimaryOpenRouter refuses "Make primary" on an OpenRouter chat: the
+// owner's Primary model pick is the one writer of the choice, so a primary on
+// OpenRouter is only ever made from there (handleAgentSessionDefault).
+var errMakePrimaryOpenRouter = errors.New("this chat runs on an OpenRouter model, so it cannot be made the primary here. " +
+	"To run the primary chat on an OpenRouter model, open the primary chat's menu and choose Primary model")
 
-// recordPrimaryModel stores choice p for chief a (Make primary's,
-// madePrimaryChoice), unless it is already the stored one. A write that fails
-// is logged: the door then refuses an OpenRouter primary and
-// refuseUnservedPrimary moves it to Claude, so nothing is stranded.
-func (s *Server) recordPrimaryModel(ctx context.Context, a agents.Agent, p agents.PrimaryModel) {
+// clearPrimaryModel clears chief a's choice once "Make primary" moved the
+// primary onto a chat that is not on OpenRouter, so the rollover sweep never
+// moves it back onto a model the owner just moved off. Nothing to clear: no
+// write. A write that fails is logged.
+func (s *Server) clearPrimaryModel(ctx context.Context, a agents.Agent) {
 	st, ok := s.primaryModelStore()
-	if !ok {
+	if !ok || !s.chiefPrimaryModel(ctx, a).Set() {
 		return
 	}
-	if cur := s.chiefPrimaryModel(ctx, a); cur == p {
-		return
-	}
-	if err := st.SetChiefPrimaryModel(ctx, a.ID, p); err != nil {
-		s.logger.Printf("chief chats: %s: record the primary model after Make primary: %v", a.Name, err)
+	if err := st.SetChiefPrimaryModel(ctx, a.ID, agents.PrimaryModel{}); err != nil {
+		s.logger.Printf("chief chats: %s: clear the primary model after Make primary: %v", a.Name, err)
 	}
 }
 
@@ -287,41 +276,30 @@ const primaryMovedToClaudeWhy = "the chief's primary chat could not run on OpenR
 // OpenRouter, and the spend door would not serve it (openRouterPrimaryUnserved),
 // the primary is moved to Claude (fallBackPrimary) and the turn refused as
 // not sent (agentgateway.NotSent), which every unsolicited deliverer queues
-// again. For a primary on OpenRouter the door serves, it returns that chat,
-// for afterOpenRouterPrimaryTurn; nil, nil for every other turn.
-func (s *Server) refuseUnservedPrimary(ctx context.Context, a agents.Agent, sessionKey string) (*agents.ChatSession, error) {
+// again. nil for every other turn.
+//
+// It is also what handles a turn the budget cut off MID-WAY: that turn's own
+// failure is returned as it is (it may have acted, so it is not sent again),
+// and the next turn to the primary meets this check, moves it, and is queued
+// again — so the next delivery lands on Claude.
+func (s *Server) refuseUnservedPrimary(ctx context.Context, a agents.Agent, sessionKey string) error {
 	if s.ext.Agents == nil || sessionKey == "" {
-		return nil, nil
+		return nil
 	}
 	st, ok := s.sessionRuntimeStore()
 	if !ok {
-		return nil, nil
+		return nil
 	}
 	sess, err := st.SessionByKey(ctx, a.ID, sessionKey)
 	if err != nil || !sess.IsDefault || sess.Runtime != agents.SessionRuntimeOpencode {
-		return nil, nil
+		return nil
 	}
 	why := s.openRouterPrimaryUnserved(ctx, a, agents.PrimaryModel{Runtime: sess.Runtime, Model: sess.Model}, sess.ID)
 	if why == "" {
-		return &sess, nil
+		return nil
 	}
 	s.fallBackPrimary(ctx, a, sess, why)
-	return nil, &agentgateway.NotSent{Reason: agentgateway.UnsentNotReady, Why: fmt.Sprintf(primaryMovedToClaudeWhy, why)}
-}
-
-// afterOpenRouterPrimaryTurn is the same check once a turn of the OpenRouter
-// primary sess has ENDED with err: a turn that failed while the door would no
-// longer serve the primary (the budget cut it off mid-way) moves the primary
-// to Claude, so the next delivery is not sent where it would be refused. The
-// failed turn itself is not sent again — it may have acted before the cut;
-// what it wrote is in the chat, and carried to Claude with the rest.
-func (s *Server) afterOpenRouterPrimaryTurn(ctx context.Context, a agents.Agent, sess agents.ChatSession, err error) {
-	if err == nil || ctx.Err() != nil {
-		return
-	}
-	if why := s.openRouterPrimaryUnserved(ctx, a, agents.PrimaryModel{Runtime: sess.Runtime, Model: sess.Model}, sess.ID); why != "" {
-		s.fallBackPrimary(ctx, a, sess, why)
-	}
+	return &agentgateway.NotSent{Reason: agentgateway.UnsentNotReady, Why: fmt.Sprintf(primaryMovedToClaudeWhy, why)}
 }
 
 // fallBackPrimaryPreface is the Claude primary's first turn's line, outside

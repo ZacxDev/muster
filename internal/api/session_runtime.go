@@ -263,28 +263,23 @@ func (s *Server) handleAgentSessionDefault(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
-	// The chief's primary model follows a chat made primary
-	// (chief_primary_model.go): an OpenRouter chat's model becomes the choice,
-	// checked first by the one model predicate (a refusal moves nothing); any
-	// other chat clears it. Recorded BEFORE the default moves, so no delivery
-	// meets an OpenRouter primary the spend door does not yet serve; put back
-	// if the move fails.
-	restore := func() {}
-	if s.isChiefAgent(ctx, a) {
-		choice, refusal := s.madePrimaryChoice(ctx, a, sess)
-		if refusal != "" {
-			http.Error(w, refusal, http.StatusBadRequest)
-			return
-		}
-		was := s.chiefPrimaryModel(ctx, a)
-		s.recordPrimaryModel(ctx, a, choice)
-		restore = func() { s.recordPrimaryModel(ctx, a, was) }
+	// 🔴 THE CHIEF'S PRIMARY MODEL HAS ONE WRITER, the owner's Primary model
+	// pick (chief_primary_model.go): an OpenRouter chat is refused here, with
+	// nothing moved, pointing at that pick. Any other chat made the primary
+	// clears the choice once it has moved (clearPrimaryModel), so the rollover
+	// never takes the primary back to a model the owner moved off.
+	chief := s.isChiefAgent(ctx, a)
+	if chief && sess.Runtime == agents.SessionRuntimeOpencode {
+		http.Error(w, errMakePrimaryOpenRouter.Error(), http.StatusBadRequest)
+		return
 	}
 	if err := st.SetDefaultSession(ctx, a.ID, sess.ID); err != nil {
-		restore()
 		s.logger.Printf("agents: set default session %d for %d: %v", sess.ID, a.ID, err)
 		http.Error(w, "could not set the default session", http.StatusInternalServerError)
 		return
+	}
+	if chief {
+		s.clearPrimaryModel(ctx, a)
 	}
 	// Made primary from a row of ANOTHER chat than the open one: stay on the
 	// open one (stayOnCurrent, chief_chats.go).

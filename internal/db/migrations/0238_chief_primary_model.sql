@@ -10,11 +10,11 @@
 --       migration: a fresh primary and the automatic rollover open the new
 --       primary on sideChatRuntime's runtime with no model.
 --
--- Written only by the owner's pick (agents.PGStore.SetChiefPrimaryModel, under
+-- Set only by the owner's pick (agents.PGStore.SetChiefPrimaryModel, under
 -- the owner's row security), after internal/api checked the pair with the one
--- model predicate every session door uses (runtimeSessionModel), and by
--- "Make primary", which records an OpenRouter chat's model and clears the
--- choice for any other chat.
+-- model predicate every session door uses (runtimeSessionModel). "Make
+-- primary" never sets it (it refuses an OpenRouter chat); on any other chat it
+-- clears it.
 --
 -- 🔴 WHAT READS IT: the fresh primary and the rollover (which runtime and model
 -- the new primary opens on), and the chief sessions' spend door, which serves
