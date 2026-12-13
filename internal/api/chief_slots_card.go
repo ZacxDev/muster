@@ -369,7 +369,7 @@ func (s *Server) chiefSlotRowOf(ctx context.Context, la plugins.ChiefLiveAgent) 
 			r.name, r.note = "Agent "+strconv.FormatInt(*la.ID, 10), "It could not be read now."
 			break
 		}
-		r.agentID, r.name, r.href, r.activity = ag.ID, s.agentLabel(ctx, ag), ui.AgentPath(ag.Name), ag.ActivityAt
+		r.agentID, r.name, r.href, r.activity = ag.ID, s.agentLabel(ctx, ag), ui.AgentSessionHref(ag.Name, 0), ag.ActivityAt
 		if !agentLive(ag.Status) {
 			// Stopped (from this card or anywhere else): listed, no button.
 			r.stopped = true
@@ -485,7 +485,8 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 // tapped (back): the ask's page, or the Asks feed at the card (still open,
 // the row now Stopped) — settled there once no agent it lists runs.
 func (s *Server) handleChiefSlotsStop(w http.ResponseWriter, r *http.Request) {
-	if !s.chiefSlotsOn() || s.ext.Provisioner == nil {
+	// The provisioner is the route's own wrapper's (requireLifecycleProvisioner).
+	if !s.chiefSlotsOn() {
 		http.NotFound(w, r)
 		return
 	}

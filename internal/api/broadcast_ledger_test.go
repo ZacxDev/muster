@@ -232,6 +232,9 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// auto-start ledger named for the ask's owner, checked ag.OwnerID ==
 		// a.Owner on the ask's own task, so it is theirs.
 		"(*Server).autostartStopForAnswer → agentChangedFor(ag.OwnerID)",
+		// A row's Stop on the chief's slots card (chief_slots_card.go): ag is
+		// the agent row read as the reader, listed on their own card.
+		"(*Server).handleChiefSlotsStop → agentChangedFor(ag.OwnerID)",
 		// The Account page's chief switch (chief_toggle.go): owner is the
 		// request's own principal, whose switch and chief it is.
 		"(*Server).handleAccountChief → agentChangedFor(owner)",

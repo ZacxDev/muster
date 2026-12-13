@@ -2684,6 +2684,10 @@ var sideEffectControlled = map[string]string{
 	// same route with the secret answers pending, then the token once; with
 	// none or a wrong one, that 404.
 	"GET /plugin/v1/pair/{request_id}": "a poll secret no walker holds; controlled in plugin_pairing_pg_test.go",
+
+	// A row's Stop on the chief's slots card (chief_slots_card.go).
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": "needs A's slots card and A's chief's slots; controlled in chief_slots_card_pg_test.go " +
+		"(TestTheSlotsCardStopsOnlyWhatItLists: another owner's Stop on the owner's card is not found and stops nothing)",
 }
 
 // controlMarkers: a route whose owner and ghost answers share a status, where
