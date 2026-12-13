@@ -137,7 +137,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, owner int64, prefix string) e
 		out.Agents, out.Tasks, out.Names = append(out.Agents, agent), append(out.Tasks, task), append(out.Names, name)
 	}
 	a, err := attention.NewPG(pool).Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: "Chief's slots"},
-		Question: "Chief's slots are nearly full: 3 of 5 live\nStop an agent here to free a slot for your chief.", Notice: true, ChiefSlots: true, ChiefSlotsAgents: out.Agents})
+		Question: "Chief's slots are nearly full\nStop an agent here to free a slot for your chief.", Notice: true, ChiefSlots: true, ChiefSlotsAgents: out.Agents})
 	if err != nil {
 		return fmt.Errorf("card: %w", err)
 	}

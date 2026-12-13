@@ -114,6 +114,12 @@ func (f *slotsFixture) slotsNotes(t *testing.T) []string {
 	return out
 }
 
+// capWords is "<live> of <cap>" with the cap full less freed: the live cap
+// as plugins pins it, so the expectations follow the constant, not the card.
+func capWords(freed int) string {
+	return strconv.Itoa(plugins.MaxChiefLiveAgents-freed) + " of " + strconv.Itoa(plugins.MaxChiefLiveAgents)
+}
+
 // TestALiveCapRefusalRaisesOneSlotsCard: at the live cap a refused start
 // raises exactly one open card on the owner's queue, and a second refused
 // start reuses it (no second card). The refusal names the card.
@@ -180,7 +186,7 @@ func TestTheSlotsCardListsTheOccupants(t *testing.T) {
 		t.Fatal("the owner's slots card draws no rows")
 	}
 	html := chiefSlotsCardHTML(v)
-	if !strings.Contains(html, "Chief&#39;s slots are full: 5 of 5 live") {
+	if !strings.Contains(html, "Chief&#39;s slots are full: "+capWords(0)+" live") {
 		t.Errorf("the card's headline is not the live count:\n%s", html)
 	}
 	rows := strings.Split(html, "<li ")[1:]
@@ -278,11 +284,11 @@ func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 			t.Errorf("row %d (agent %d, running) lost its Stop:\n%s", i, f.started[i].ID, row)
 		}
 	}
-	if !strings.Contains(html, "Chief&#39;s slots: 4 of 5 live") {
+	if !strings.Contains(html, "Chief&#39;s slots: "+capWords(1)+" live") {
 		t.Errorf("the headline is not the live count after the Stop:\n%s", html)
 	}
 	if ns := f.slotsNotes(t); len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(victim.ID, 10)+") from the slots card") ||
-		!strings.Contains(ns[0], "4 of 5 — a slot is free") || !strings.Contains(ns[0], "stays open") {
+		!strings.Contains(ns[0], capWords(1)+" — a slot is free") || !strings.Contains(ns[0], "stays open") {
 		t.Fatalf("the chief's notes about the stop: %q; want one saying a slot is free and the card stays open", ns)
 	}
 	// The stopped row stops nothing again.
@@ -366,8 +372,8 @@ func TestDismissClosesTheSlotsCard(t *testing.T) {
 }
 
 // TestALaterRefusalRefreshesTheOpenSlotsCard: a card raised with two
-// occupants, then a refusal at the cap after three more starts: the SAME card
-// now lists all five, in the order they were added, and no second card.
+// occupants, then a refusal at the cap after the starts that fill it: the SAME
+// card now lists all of them, in the order they were added, and no second card.
 func TestALaterRefusalRefreshesTheOpenSlotsCard(t *testing.T) {
 	f := newSlotsFixture(t)
 	first := []agents.Agent{f.dispatch(t, f.task(t, "early one")), f.dispatch(t, f.task(t, "early two"))}
@@ -381,7 +387,10 @@ func TestALaterRefusalRefreshesTheOpenSlotsCard(t *testing.T) {
 	if want := []int64{first[0].ID, first[1].ID}; !slices.Equal(a.ChiefSlotsAgents, want) {
 		t.Fatalf("the raised card lists %v, want %v", a.ChiefSlotsAgents, want)
 	}
-	later := []agents.Agent{f.dispatch(t, f.task(t, "later one")), f.dispatch(t, f.task(t, "later two")), f.dispatch(t, f.task(t, "later three"))}
+	var later []agents.Agent
+	for i := len(first); i < plugins.MaxChiefLiveAgents; i++ {
+		later = append(later, f.dispatch(t, f.task(t, "later "+strconv.Itoa(i))))
+	}
 	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
 	if !strings.Contains(text, `"slots_card":`+strconv.FormatInt(raised.SlotsCard, 10)) {
 		t.Fatalf("the refusal %s does not name the open card %d", text, raised.SlotsCard)
@@ -473,7 +482,7 @@ func TestTheChiefSlotsToolRaisesTheCardAndStopsNothing(t *testing.T) {
 		t.Fatalf("the tool's first answer: %+v %v; want a raised card with live 2", first, err)
 	}
 	a, err := f.srv.ext.Attention.Get(f.asOwner, first.SlotsCard)
-	if err != nil || !a.ChiefSlots || a.Kind != attention.KindNotice || !strings.HasPrefix(a.Question, "Chief's slots are nearly full: 2 of 5 live") {
+	if err != nil || !a.ChiefSlots || a.Kind != attention.KindNotice || !strings.HasPrefix(a.Question, "Chief's slots are nearly full: 2 of "+strconv.Itoa(plugins.MaxChiefLiveAgents)+" live") {
 		t.Fatalf("the raised card: %+v %v", a, err)
 	}
 	var second struct {
