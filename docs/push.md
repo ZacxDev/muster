@@ -421,7 +421,7 @@ really got.
 
 | the decision | its buttons on the phone | fewer when |
 |---|---|---|
-| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text | the phone cannot show the whole draft (the text is longer than the phone shows, it has an image or a video, a medium is not uploaded, its plugin has not checked it): the **review fallback** — no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
+| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text (and, on an app that [draws drafts](#a-phone-that-draws-the-draft), its image) | the phone cannot show the whole draft: on an older app the text is longer than the notification shows or it has any image; on an app that draws drafts it has more than one image or its text is longer than 898 characters; on either it has a video, a medium is not uploaded, or its plugin has not checked it — the **review fallback**: no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
 | a day's follows and likes | **Approve all** | an entry waits on its plugin's check: none, the tap opens the batch |
 | the daily budget reached | **+50% today** (half a day's budget more, for today only), **Keep paused** | — |
 | an instance held in error | **Continue** (stop and start it, as its page does), **Keep held** | — |
@@ -465,10 +465,41 @@ officer it is about already is, and you decide it there in a browser.
   Approve or Deny) behind its step-up prompt; it has no button that opens a
   page. So a draft the phone cannot show whole is never offered a decision
   there — not even Reject alone — and the notification's own tap, which opens
-  the draft's card, is how you review it. A later app release that draws a
-  draft's first image and its full text lets muster offer **Approve** on a
-  one-image post too (`phoneShownImages` becomes 1; the rule is already
-  tested at that setting).
+  the draft's card, is how you review it.
+
+#### A phone that draws the draft
+
+From muster-android 0.4.7 the app says, when it registers for push, that it
+**draws an officer's draft** (`capabilities: ["draft_media"]`, below). To such
+a phone muster offers **Approve** and **Reject** on a post with **one image**
+too, and on a text up to **898 characters** (the most the phone's confirmation
+prompt shows whole, under the card's title), where an older app gets the
+review fallback:
+
+- The card's push names what to draw: `draft`, the sha256 of the draft's text
+  and of its image ([payload v2](#paired-phones-payload-v2)). The text and the
+  image are not in the push (they would not fit one); the app reads them
+  through the card — `GET /api/device/decisions/{card}` and
+  `…/media/{sha256}` ([auth.md](auth.md#paired-devices)) — hashes what it got,
+  and draws the image and the whole text only when every hash is the push's.
+  Until then, and if anything does not match or cannot be read, the
+  notification has **no button**; its tap opens the card.
+- **Approve signs what was drawn.** The tap goes through the phone's step-up
+  prompt as every button does, and the key signs the answer together with the
+  two hashes the phone computed over what it drew
+  ([design/android.md](design/android.md#the-signed-ask-actions-as-built)).
+  muster takes such a card's Approve only with those hashes, and only when
+  they are the card's: an Approve without them (an older app) or of another
+  version is refused, nothing is recorded, and the card stays open. The draft
+  store then checks the same hashes again under its row lock.
+- **Every phone, or none.** All of an owner's phones are sent the same push,
+  so muster offers what the least able one shows: one phone on an older app
+  and the draft gets the review fallback on both.
+- The routes serve only an **open** card's draft, while it is still exactly
+  what the card binds (pending, the same text and media, every medium
+  uploaded), only to the card owner's paired phone, and only an image — never
+  a video — whose stored bytes hash to the card's sha256 again as they are
+  read.
 
 ### Team notifications
 
@@ -629,6 +660,15 @@ as **payload v2**:
   nothing is showing under the tag. From 0.4.4 it drops an `update` for a tag
   the user dismissed (until a non-update push or a withdrawal for it). An app
   older than v0.1.5 would alert once; nothing else changes for it.
+- An officer draft's [phone decision card](#a-phone-that-draws-the-draft),
+  pushed to an owner whose every phone draws drafts, adds `draft`:
+  `{"body_sha256": "<hex>", "media": ["<hex>", …]}`, the draft's text's and
+  media's sha256 in the draft's order. An app that does not know the field
+  ignores it (and is never sent such a card, since it advertised nothing).
+- A phone's `PUT /api/device/push` registration may carry `capabilities`, the
+  names of what its app can show; muster keeps the ones it knows (today only
+  `draft_media`) with the registration, replaces them at every registration,
+  and drops the rest.
 - An ask also carries `actions`, the notification's buttons: an `ask_answer`
   per option and per suggestion (naming its chip by index in `ask`, whose
   text is the answer it sends), an inline-reply

@@ -77,7 +77,7 @@ func TestClaimNativeNeverDeadlocksARevocation(t *testing.T) {
 					var sub Subscription
 					sub.Endpoint = fmt.Sprintf("https://ntfy.example.org/upDL%d-%d-%d", w, i, k)
 					sub.Keys.P256dh, sub.Keys.Auth = "k", "a"
-					err := s.ClaimNative(ctx, owner, id, sub, "stress")
+					err := s.ClaimNative(ctx, owner, id, sub, "stress", 0)
 					if note("claim", err) {
 						return
 					}
@@ -138,7 +138,7 @@ func TestClaimNativeLocksTheDeviceRowBeforeAnyPushRow(t *testing.T) {
 	var old, next Subscription
 	old.Endpoint, next.Endpoint = "https://ntfy.example.org/upOld", "https://ntfy.example.org/upNext"
 	old.Keys.P256dh, old.Keys.Auth, next.Keys.P256dh, next.Keys.Auth = "k", "a", "k", "a"
-	if err := s.ClaimNative(ctx, 2, id, old, "phone"); err != nil {
+	if err := s.ClaimNative(ctx, 2, id, old, "phone", 0); err != nil {
 		t.Fatal(err)
 	}
 	hold, err := pool.Begin(sys(ctx))
@@ -150,7 +150,7 @@ func TestClaimNativeLocksTheDeviceRowBeforeAnyPushRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- s.ClaimNative(ctx, 2, id, next, "phone") }()
+	go func() { done <- s.ClaimNative(ctx, 2, id, next, "phone", 0) }()
 	// Wait until the claim is blocked on a lock.
 	waiting := false
 	for i := 0; i < 100 && !waiting; i++ {

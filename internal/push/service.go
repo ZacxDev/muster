@@ -48,6 +48,10 @@ type Payload struct {
 	// Approve and Deny, ConnectorActions): payload v2 carries them as they
 	// are. Payload v2 only; never set together with Ask.
 	Actions []V2Action `json:"-"`
+	// Draft: the ask is a phone decision card on an officer's draft that a
+	// draft_media phone shows in full (V2Draft). Payload v2 only, and only
+	// with Ask.
+	Draft *V2Draft `json:"-"`
 	// Icon is the notification's icon URL: the instance logo's 192 px icon
 	// when one is set, muster's own otherwise (internal/api sendPush stamps
 	// it; docs/branding.md). The service worker draws it, falling back to
@@ -130,6 +134,24 @@ type PayloadV2 struct {
 	// Actions are the ask's signed actions (see above), or a connector
 	// request's Approve and Deny (ConnectorActions); none otherwise.
 	Actions []V2Action `json:"actions,omitempty"`
+	// Draft (an ask only): the card is an officer's draft for a phone that
+	// advertised CapDraftMedia — fetch it whole, check it against these
+	// hashes, draw it, and sign them with the answer (V2Draft). An app that
+	// does not know the field ignores it; no such card is filed for one.
+	Draft *V2Draft `json:"draft,omitempty"`
+}
+
+// V2Draft is what a draft_media phone checks before it offers an officer
+// draft's Approve: the sha256 of the draft's text and of each medium, in the
+// draft's order — the hashes the card binds (attention.PhoneDecision). The
+// text and the image are NOT in the push (they would not fit one record):
+// the app reads them from GET /api/device/decisions/{ask id} and
+// …/media/{sha256}, and draws them only when every hash matches the bytes it
+// got. Its Approve then signs these hashes (the answer's `shown`), so the
+// signature covers exactly what the phone drew.
+type V2Draft struct {
+	BodySHA256 string   `json:"body_sha256"`
+	Media      []string `json:"media"`
 }
 
 // The action wire ids payload v2 may name: the app's table, exact strings
@@ -322,6 +344,9 @@ func (p Payload) V2() PayloadV2 {
 	if p.Ask != nil {
 		v.Ask = &V2Ask{ID: p.Ask.ID, Options: chips(p.Ask.Options), Suggestions: chips(p.Ask.Suggestions)}
 		v.Actions = p.actionsFor(v.Ask)
+		if p.Draft != nil {
+			v.Draft = &V2Draft{BodySHA256: p.Draft.BodySHA256, Media: append([]string{}, p.Draft.Media...)}
+		}
 	} else if len(p.Actions) > 0 {
 		v.Actions = append([]V2Action(nil), p.Actions...)
 	}

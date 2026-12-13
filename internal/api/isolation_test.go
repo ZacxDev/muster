@@ -262,6 +262,11 @@ var isolationClasses = map[string]routeClass{
 	// The stale-notification sweep's device door (push_sweep.go): the tags
 	// are judged under the device owner's principal (row-level security).
 	"POST /api/device/push/stale-tags": classDevice,
+	// An officer's draft on its phone decision card, as a draft_media phone
+	// draws it (phone_draft_content.go): {id} names a card, read under the
+	// device owner's principal (row-level security), the draft through it.
+	"GET /api/device/decisions/{id}":                classDevice,
+	"GET /api/device/decisions/{id}/media/{sha256}": classDevice,
 	// The signed ask actions (device_actions.go): {id} names an ask, answered
 	// under the device owner's principal (row-level security), and nothing
 	// is done without a challenge THIS device asked for and signed.

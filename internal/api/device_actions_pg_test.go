@@ -36,12 +36,15 @@ type actionRig struct {
 	dev  int64
 }
 
-func newActionRig(t *testing.T) *actionRig {
+func newActionRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *actionRig {
 	t.Helper()
 	a := &actionRig{}
 	a.deviceRig = newDeviceRig(t, func(ext *Extensions, pool *pgxpool.Pool) {
 		a.attn = attention.NewPG(pool)
 		ext.Attention = a.attn
+		for _, m := range more {
+			m(ext, pool)
+		}
 	})
 	t.Cleanup(func() {
 		_, _ = a.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE owner_id = $1`, a.uid)

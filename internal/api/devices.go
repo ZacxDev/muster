@@ -132,6 +132,9 @@ func (s *Server) registerDeviceRoutes(mux Mux) {
 	mux.HandleFunc("POST "+deviceStaleTagsPath, s.requireDeviceToken(s.handlePushStaleTags))
 	// The signed actions (Phase 2, asks: device_actions.go).
 	s.registerDeviceActionRoutes(mux)
+	// An officer's draft on its phone decision card, as a draft_media phone
+	// draws it (phone_draft_content.go).
+	s.registerDeviceDecisionRoutes(mux)
 }
 
 // --- the device door ---------------------------------------------------------------
@@ -462,9 +465,17 @@ func (s *Server) handleDevicePushPut(w http.ResponseWriter, r *http.Request) {
 		Endpoint string `json:"endpoint"`
 		P256dh   string `json:"p256dh"`
 		Auth     string `json:"auth"`
+		// Capabilities is what the app can show (push.Caps): optional, and an
+		// app that predates it sends none. Unknown names are dropped.
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxDeviceBody)).Decode(&body); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"endpoint","p256dh","auth"}`})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"endpoint","p256dh","auth","capabilities"?}`})
+		return
+	}
+	caps, ok := push.ParseCaps(body.Capabilities)
+	if !ok {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": fmt.Sprintf("capabilities is a list of at most %d names", push.MaxCapabilities)})
 		return
 	}
 	var sub push.Subscription
@@ -496,7 +507,7 @@ func (s *Server) handleDevicePushPut(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "the push endpoint did not accept a test push (" + why + ")"})
 		return
 	}
-	err := s.ext.Push.Store().ClaimNative(r.Context(), d.OwnerID, d.ID, sub, "muster app: "+d.Name)
+	err := s.ext.Push.Store().ClaimNative(r.Context(), d.OwnerID, d.ID, sub, "muster app: "+d.Name, caps)
 	switch {
 	case err == nil:
 	case errors.Is(err, push.ErrBadSubscription), errors.Is(err, push.ErrPushServiceNotAllowed):

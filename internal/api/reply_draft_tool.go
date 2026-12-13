@@ -148,7 +148,7 @@ func (s *Server) notifyDraftAwaitingNoting(ctx context.Context, owner int64, d p
 			return
 		}
 		title, body = OfficerDraftPushTitle, officerDraftPushBody(*d.Officer)+note
-		if why := draftReviewWhy(d); why != "" {
+		if why := s.draftReviewWhyFor(owner, d); why != "" {
 			// The review fallback: no button, its tap opens the card.
 			body = officerDraftReviewBody(*d.Officer, why) + note
 		}

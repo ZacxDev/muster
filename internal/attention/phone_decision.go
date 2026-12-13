@@ -38,6 +38,14 @@ type PhoneDecision struct {
 	Approve     []int64 `json:"approve,omitempty"`
 	// Agent is a held instance's agent name (a restart's subject).
 	Agent string `json:"agent,omitempty"`
+	// Shown: a draft's card filed for an owner whose every paired phone
+	// shows a draft in full (push.CapDraftMedia; migration 0236). Its push
+	// names the hashes (payload v2 `draft`), and its Approve is taken only
+	// with the hashes the phone signed it drew — equal to BodySHA256 and
+	// MediaSHA256 (internal/api phone_decisions.go, shownRefusal). false: the
+	// card of a phone that shows only a short text, approved by its button
+	// alone, as before.
+	Shown bool `json:"shown,omitempty"`
 }
 
 // Verb is the decision option answer takes on card p with options opts: ""

@@ -75,6 +75,9 @@ func (s *Server) proposalCardFiled(a attention.Ask) {
 func (s *Server) askPushItem(ctx context.Context, a attention.Ask) attentionItem {
 	items := []attentionItem{s.askItemNow(ctx, a)}
 	s.withFocusAges(ctx, items)
+	// A phone decision card on a draft for a draft_media phone: read from the
+	// ask's own binding, so every push of it (a re-push too) names it.
+	items[0].phoneDraft = phoneDraftOf(a)
 	// A TEAM's dispatch card: no answer actions on any phone
 	// (teamDispatchCardPush, refuseTeamDispatchCardOnPhone's push half).
 	return s.teamDispatchCardPush(ctx, a, items[0])

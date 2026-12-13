@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -458,8 +459,19 @@ func (s *Server) handleDeviceAskAnswer(w http.ResponseWriter, r *http.Request) {
 		Nonce     string `json:"nonce"`
 		Signature string `json:"signature"`
 		Answer    string `json:"answer"`
+		// Shown: what a draft_media phone drew of an officer's draft, with
+		// its answer to the draft's phone decision card (phone_decisions.go
+		// ShownDraft). When present, the signed text is shownAnswerText —
+		// the answer AND these hashes — not the answer alone.
+		Shown *ShownDraft `json:"shown"`
 	}
-	id, c, ok := s.deviceAskAction(w, r, actionAskAnswer, &body, &body.Nonce, &body.Signature, func() []byte { return devices.TextHash(body.Answer) })
+	signed := func() []byte {
+		if body.Shown != nil {
+			return devices.TextHash(shownAnswerText(body.Answer, *body.Shown))
+		}
+		return devices.TextHash(body.Answer)
+	}
+	id, c, ok := s.deviceAskAction(w, r, actionAskAnswer, &body, &body.Nonce, &body.Signature, signed)
 	if !ok {
 		return
 	}
@@ -467,11 +479,24 @@ func (s *Server) handleDeviceAskAnswer(w http.ResponseWriter, r *http.Request) {
 		s.askActionResult(w, r, c, attention.Ask{}, err)
 		return
 	}
+	if body.Shown != nil && !s.isDraftPhoneCard(r.Context(), id) {
+		// Hashes of a drawn draft answer a draft's card and nothing else.
+		s.askActionResult(w, r, c, attention.Ask{}, fmt.Errorf("%w: only a draft's card on your phone is answered with what it showed", attention.ErrInvalid))
+		return
+	}
 	// 🔴 SIGNED AND VERIFIED (deviceAskAction): the decision's proof travels
-	// with it to its session wake, as a fresh sign-in at this moment.
-	ctx := withVerifiedDeviceAction(r.Context(), s.stepUpNow())
+	// with it to its session wake, as a fresh sign-in at this moment — and
+	// what the phone signed it drew, to the card's check (shownRefusal).
+	ctx := withShownDraft(withVerifiedDeviceAction(r.Context(), s.stepUpNow()), body.Shown)
 	a, err := s.answerAskFrom(ctx, id, body.Answer, attention.AnswerSource{})
 	s.askActionResult(w, r, c, a, err)
+}
+
+// isDraftPhoneCard reports whether ask id is a phone decision card on an
+// officer's draft, read under the caller's principal.
+func (s *Server) isDraftPhoneCard(ctx context.Context, id int64) bool {
+	a, err := s.ext.Attention.Get(ctx, id)
+	return err == nil && a.PhoneDecision != nil && a.PhoneDecision.Kind == phoneDecideDraft
 }
 
 // TeamAskPhoneNotOperator is why a paired phone's answer to — or dismissal

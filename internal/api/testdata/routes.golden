@@ -91,6 +91,8 @@ GET /api/chief/openrouter-models
 GET /api/chief/openrouter-models/options
 GET /api/content-sets
 GET /api/device/config
+GET /api/device/decisions/{id}
+GET /api/device/decisions/{id}/media/{sha256}
 GET /api/device/web
 GET /api/directories
 GET /api/doctor

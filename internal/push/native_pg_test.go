@@ -34,12 +34,12 @@ func TestAPhonesSubscriptionCannotBeTurnedIntoABrowsers(t *testing.T) {
 	var ntfy Subscription
 	ntfy.Endpoint = "https://ntfy.example.org/upPhone"
 	ntfy.Keys.P256dh, ntfy.Keys.Auth = "p256-phone", "auth-phone"
-	if err := s.ClaimNative(t.Context(), 2, id, ntfy, "muster app"); err != nil {
+	if err := s.ClaimNative(t.Context(), 2, id, ntfy, "muster app", 0); err != nil {
 		t.Fatalf("ClaimNative on the operator host: %v", err)
 	}
 	fcm := sub("phone-on-fcm")
 	id2 := device(t, s, 2, "phone2")
-	if err := s.ClaimNative(t.Context(), 2, id2, fcm, "muster app"); err != nil {
+	if err := s.ClaimNative(t.Context(), 2, id2, fcm, "muster app", 0); err != nil {
 		t.Fatalf("ClaimNative on a browser host: %v", err)
 	}
 	for _, who := range []int64{2, 3} {

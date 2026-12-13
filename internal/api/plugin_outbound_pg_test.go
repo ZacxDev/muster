@@ -149,6 +149,9 @@ type outboundFixture struct {
 	// phone, when set, gives the server a push service and user 1 a paired
 	// PHONE (payload v2, recorded on the world's phone) — instead of pushes.
 	phone bool
+	// phoneStore, when set with phone, wraps the phone's push store (what
+	// its devices advertise: phone_draft_media_pg_test.go).
+	phoneStore func(push.Store) push.Store
 	// pushes, when set, gives the server a push service and user 1 a device
 	// (retryEP), recorded on the world's pusher — configured BEFORE anything
 	// starts: UseExtensions after the officer fleet started races its
@@ -238,7 +241,11 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 		store := androidPush{&memPush{}}
 		phone = &v2Pusher{}
 		claim(t, store, 1, ep("phone-"+strconv.FormatInt(time.Now().UnixNano(), 36)))
-		ext.Push = push.NewService(store, phone, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
+		var st push.Store = store
+		if fx.phoneStore != nil {
+			st = fx.phoneStore(store)
+		}
+		ext.Push = push.NewService(st, phone, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
 	}
 	var hm *hostOfficerMirror
 	if onHost {

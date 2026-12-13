@@ -210,6 +210,10 @@ type attentionItem struct {
 	optionsOnly bool
 	// pushTitle, when set, is the notification's title (optionsOnly's card).
 	pushTitle string
+	// phoneDraft, when set, is a phone decision card's draft as a
+	// draft_media phone checks it (push.V2Draft, phoneDraftOf): payload v2's
+	// `draft`. Not serialised.
+	phoneDraft *push.V2Draft
 	// pushURL, when set, is where the notification's tap opens: a phone
 	// decision card's (phone_decisions.go) is its subject's own card, never
 	// the ask's page. Not serialised.
@@ -1269,6 +1273,9 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		n.AskActions = true
 		// An officer's task's dispatch card: its two buttons only.
 		n.AskOptionsOnly = it.optionsOnly
+		// An officer draft's card for a draft_media phone: what to fetch and
+		// check before it draws Approve.
+		n.Draft = it.phoneDraft
 	}
 	// Its kind and, for a plain ask, the ask its buttons may answer.
 	n.pushKind, n.inlineAsk = attentionPushKind(it)

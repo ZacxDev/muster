@@ -714,6 +714,9 @@ type RouterNotification struct {
 	// Actions: signed actions that are not an ask's (a connector request's
 	// Approve and Deny, push.ConnectorActions), for payload v2 only.
 	Actions []push.V2Action
+	// Draft: an officer draft's phone decision card for a draft_media phone
+	// (push.V2Draft, phone_decisions.go), for payload v2 only, with Ask.
+	Draft *push.V2Draft
 	// TitleKeep is a part of Title the title rule keeps verbatim
 	// (textplain.TitleKeeping): a mirrored window's tmux target. "" for none.
 	TitleKeep string
@@ -1984,7 +1987,7 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 				}
 				if drop == "" {
 					p := push.Payload{Type: m.Type, ID: m.ID, Title: m.Title, Body: m.Body, Tag: m.Tag, Data: m.Data,
-						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Silent: m.Silent}
+						Ask: m.Ask, Update: m.Update, AskActions: m.AskActions, AskOptionsOnly: m.AskOptionsOnly, Actions: m.Actions, Draft: m.Draft, Silent: m.Silent}
 					if p.Type != push.TypeResolved {
 						// Its kind's badge and buttons (push_kinds.go); a
 						// withdrawal shows nothing, and carries neither.
