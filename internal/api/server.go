@@ -469,6 +469,9 @@ type Server struct {
 	sendQueue   *sendqueue.Dispatcher
 	// sendQueueClock is the queue's clock; nil is time.Now (a test sets it).
 	sendQueueClock func() time.Time
+	// callInviteWaits is each call-invite paste's back-off while HQ cannot be
+	// reached (call_invite.go), on sendQueueClock.
+	callInviteWaits callInviteBackoff
 	// focusRefresher runs session focus refreshes (focus.go); built once, on
 	// first use, from the extensions.
 	focusOnce      sync.Once

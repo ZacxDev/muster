@@ -80,6 +80,10 @@ const (
 	noticeSendingAnother = "sending-another"
 	noticeSendNowFailed  = "send-now-failed"
 	noticeWaitingNow     = "waiting-now"
+	// noticeSendNowStillQueued: the delivery's gate pasted nothing and kept
+	// the row queued (sendqueue.Outcome.KeepQueued: a call invite HQ could
+	// not be asked about).
+	noticeSendNowStillQueued = "send-now-still-queued"
 	// The Claude prompt guard (mirror.PasteRefusalClaude*).
 	noticeClaudeWaiting = "claude-waiting"
 	noticeClaudePasted  = "claude-pasted"
@@ -189,6 +193,7 @@ var composerNotices = map[string]struct {
 	noticeClaudeBox:         {mirror.ClaudeBoxText, false},
 	noticeClaudePasted:      {"Pasted, not submitted: the text is in Claude Code's input box, and Enter was not pressed, because a dialog opened. Check the terminal.", false},
 	noticeSendNowFailed:     {"Not sent: the message could not be delivered. Its row in the queue says why.", false},
+	noticeSendNowStillQueued: {SendQueueCallInviteWait, false},
 	noticeUnconfirmed:        {MirrorSendUnconfirmed, false},
 	noticeUnconfirmedRepeat:  {MirrorSendUnconfirmedRepeat, false},
 	noticeSendNowUnconfirmed: {"May have been sent: check the conversation before sending again. Its row in the queue says more.", false},

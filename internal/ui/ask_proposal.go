@@ -46,7 +46,7 @@ func AskProposalHTML(p AskProposal) string {
 		"”, or any other answer, sends nothing."
 	if p.CallInvite {
 		head, textHead = "muster: the call invite this question proposes", "Why your chief wants this session in the call, in its words:"
-		how = "A teammate in your call asked for this, not you. “" + p.Approve + "” pastes muster's fixed call-invite prompt, " +
+		how = "HQ did not confirm that you asked for this in the call. “" + p.Approve + "” pastes muster's fixed call-invite prompt, " +
 			"with this reason quoted in it, into this session, once, after checking with HQ that the invite is still live. “" +
 			p.Decline + "”, or any other answer, sends nothing."
 	}

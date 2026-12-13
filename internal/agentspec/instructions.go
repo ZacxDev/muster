@@ -667,7 +667,8 @@ you are answering.
 ` + "`invite_id`" + ` and ` + "`invite_code`" + ` exactly as HQ answered them, and ` + "`reason`" + `: one line on
 why that session (what it worked on).
 4. Tell the call the result in one short sentence: queued (the session joins once it is
-idle), waiting for your owner's approval (a teammate asked), or refused and why.
+idle), waiting for your owner's approval (HQ did not confirm your owner asked), or refused
+and why.
 
 Never say the invite code in the call. muster checks the invite with HQ itself and pastes
 its own fixed prompt into the session; the session's answer comes back to you in this

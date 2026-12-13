@@ -12,7 +12,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -34,7 +36,10 @@ import (
 // reason}. muster then:
 //
 //  1. checks the arguments — a code that is not cai_ and 43 base64url
-//     characters is refused without asking HQ;
+//     characters, or a reason that is not one line, is refused without asking
+//     HQ — and refuses an invite that already has a route
+//     (invite_already_routed: an invite is single-use, and 0238's unique
+//     index backs this read);
 //  2. resolves the session with route_to_session's own checks
 //     (resolveRouteTarget: the owner's live, mirrored, interactive Claude Code
 //     session, not a window the chief started);
@@ -42,8 +47,10 @@ import (
 //     (checkCallInvite): it must be the owner's, live, and the code must hash
 //     to the invite's code_sha256. Who asked in the call (asker_is_owner) and
 //     whether the invite is live are HQ's answers, never the chief's;
-//  4. owner asked → the route at once (routeCallInvite); a teammate asked →
-//     an approval card for the owner first (raiseCallInviteCard), whose
+//  4. HQ confirms the owner asked → the route at once (routeCallInvite);
+//     otherwise (a teammate asked, no ask was named, or a later ask came
+//     between: asker_is_owner false says only "not confirmed") → an approval
+//     card for the owner first (raiseCallInviteCard), whose
 //     approval routes it as HQ vouched for it when the card was raised
 //     (makeApprovedCallInvite): no HQ check at approval, since the paste
 //     gate below asks HQ at the only moment that matters;
@@ -53,7 +60,8 @@ import (
 //     route — the idle wait, the paste-time gates, the owner's Cancel — and
 //     re-checked with HQ at the moment of the paste (callInvitePasteGate): a
 //     dead invite is never pasted, its route fails with the reason, and the
-//     chief is told.
+//     chief is told; an HQ that cannot be reached is asked again after a
+//     growing back-off (callInviteBackoff), the row kept queued meanwhile.
 //
 // 🔴 THE CHIEF NEVER WRITES THE INSTRUCTIONS. The paste is muster's template;
 // what the chief chose is only WHICH session and the reason, which the paste
@@ -63,7 +71,8 @@ import (
 // 🔴 THE INVITE CODE NEVER TRAVELS IN A URL AND IS NEVER LOGGED. HQ's verify
 // route takes the invite's id and answers the code's SHA-256; muster compares
 // the hashes itself. The code is stored only where it must be: the paste (the
-// send-queue row) and, while a teammate's card waits, the card's proposal.
+// send-queue row) and, while the owner's approval card waits, the card's
+// proposal.
 // ---------------------------------------------------------------------------
 
 const (
@@ -88,7 +97,10 @@ const (
 	callInviteApprove = "Invite to the call"
 	callInviteDecline = "Don't invite"
 	// callInviteCardQuestion is the call-invite card's question: muster's own.
-	callInviteCardQuestion = "A teammate in your HQ call asked your chief to pull one of your sessions into the call. Invite it?"
+	// asker_is_owner false is only "HQ did not confirm you asked": a teammate
+	// asked, the chief named no ask, or a later ask came between. So it says
+	// that, never who asked.
+	callInviteCardQuestion = "Not confirmed as asked by you: your chief wants to pull one of your sessions into the HQ call. Invite it?"
 )
 
 // callInviteCodeRE is an HQ call invite code's shape.
@@ -107,10 +119,20 @@ const (
 	// RefusedInviteNotLive is followed by ":" and HQ's state (expired, used,
 	// inviter_gone, …).
 	RefusedInviteNotLive = "invite_not_live"
-	// RefusedNoApprovalCard: a teammate asked, and the owner's card could not
-	// be raised.
+	// RefusedNoApprovalCard: HQ did not confirm the owner asked, and the
+	// owner's card could not be raised.
 	RefusedNoApprovalCard = "approval_unavailable"
+	// RefusedInviteAlreadyRouted: the invite already has a route (0238's
+	// session_routes_one_route_per_call_invite; plugins.ErrCallInviteRouted).
+	RefusedInviteAlreadyRouted = "invite_already_routed"
+	// RefusedHQTokenRefused: HQ answered 401 or 403 to the owner's hq
+	// connector token. Terminal: asking again with the same token cannot help.
+	RefusedHQTokenRefused = "hq_token_refused"
 )
+
+// callInviteAlreadyRoutedWhy is invite_already_routed's sentence.
+const callInviteAlreadyRoutedWhy = "that invite was already sent to a session (an invite works once): nothing more was sent; " +
+	"ask HQ for a new invite (call_agent_invite) to invite another session"
 
 // The call_invite statuses the chief says aloud.
 const (
@@ -120,7 +142,7 @@ const (
 
 // callInviteArgsRefusal is call_invite's refusal of arguments of the wrong shape.
 const callInviteArgsRefusal = `arguments are {session: "mirror:<claude session id>", invite_id: <integer>, invite_code: "cai_…", ` +
-	`reason: "<one line, 1 to 200 characters>"}, all four required`
+	`reason: "<one line, 1 to 200 characters, no line breaks or control characters>"}, all four required`
 
 // callInviteToolDef is call_invite as the chief is offered it.
 func callInviteToolDef() agents.ToolDef {
@@ -128,17 +150,18 @@ func callInviteToolDef() agents.ToolDef {
 		Description: "Pull one of your owner's MIRRORED Claude Code sessions into the HQ call you are in. First find the session " +
 			"(focus_search, fleet_list) and get an invite from HQ (the hq server's call_agent_invite, with the ask_id of the call " +
 			"question). muster checks the invite with HQ itself and puts its own fixed call-invite prompt, with your reason quoted, " +
-			"into that session through its send queue: a busy session gets it once idle. Answers status \"queued\" (your owner " +
-			"asked in the call), \"awaiting_approval\" (a teammate asked: your owner approves it on a card first), or a refusal " +
-			"(refused: invite_not_live:<state>, invite_mismatch, invite_unknown, no_hq_connector, hq_unavailable, or a session " +
-			"route_to_session would refuse). Never say the invite code in the call.",
+			"into that session through its send queue: a busy session gets it once idle. Answers status \"queued\" (HQ confirms " +
+			"your owner asked in the call), \"awaiting_approval\" (HQ does not confirm your owner asked: they approve it on a " +
+			"card first), or a refusal (refused: invite_not_live:<state>, invite_mismatch, invite_unknown, invite_already_routed, " +
+			"no_hq_connector, hq_token_refused, hq_unavailable, or a session route_to_session would refuse). Never say the " +
+			"invite code in the call.",
 		Parameters: objSchema(map[string]any{
 			"session": strProp(`The session to pull into the call, "mirror:<claude session id>" (from focus_search or fleet_list). ` +
 				"Never a session you guessed: when several could be meant, name them in the call and ask."),
 			"invite_id":   map[string]any{"type": "integer", "description": "The invite_id HQ's call_agent_invite answered."},
 			"invite_code": strProp("The invite_code HQ's call_agent_invite answered (cai_ and 43 characters). Never say it in the call."),
-			"reason": strProp("One line, at most 200 characters: why this session should join (what it worked on). The session " +
-				"reads it as your words, quoted."),
+			"reason": strProp("One line, at most 200 characters, with no line breaks or control characters: why this session " +
+				"should join (what it worked on). The session reads it as your words, quoted."),
 		}, "session", "invite_id", "invite_code", "reason")}
 }
 
@@ -151,11 +174,19 @@ type callInvite struct {
 	expires   time.Time
 }
 
-// cleanCallInviteReason is the chief's reason trimmed, ok only when it is 1
-// to callInviteReasonMaxRunes characters of valid UTF-8.
+// cleanCallInviteReason is the chief's reason trimmed of spaces, ok only when
+// it is 1 to callInviteReasonMaxRunes characters of valid UTF-8 on ONE line:
+// a raw reason holding a line break, a tab or any other control character
+// (unicode.IsControl, or a Unicode line or paragraph separator) anywhere,
+// even at an end, is refused rather than cleaned.
 func cleanCallInviteReason(raw string) (string, bool) {
+	if !utf8.ValidString(raw) || strings.ContainsFunc(raw, func(c rune) bool {
+		return unicode.IsControl(c) || unicode.In(c, unicode.Zl, unicode.Zp)
+	}) {
+		return "", false
+	}
 	r := strings.TrimSpace(raw)
-	if r == "" || !utf8.ValidString(r) || utf8.RuneCountInString(r) > callInviteReasonMaxRunes {
+	if r == "" || utf8.RuneCountInString(r) > callInviteReasonMaxRunes {
 		return "", false
 	}
 	return r, true
@@ -183,7 +214,8 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 	}
 	reason, ok := cleanCallInviteReason(*in.Reason)
 	if !ok {
-		return routeRefusal(RefusedBadArguments, "reason is one line of 1 to "+strconv.Itoa(callInviteReasonMaxRunes)+" characters")
+		return routeRefusal(RefusedBadArguments, "reason is one line of 1 to "+strconv.Itoa(callInviteReasonMaxRunes)+
+			" characters, with no line breaks, tabs or other control characters")
 	}
 	sub, err := focus.ParseSubject(strings.TrimSpace(in.Session))
 	if err != nil {
@@ -191,6 +223,17 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 	}
 	if !routesOn(s.ext) {
 		return routeRefusal(RefusedUnsupported, "session routing is off on this server, so muster cannot put an invite into a session")
+	}
+	// 🔴 ONE ROUTE PER INVITE, read before the target, HQ or a card: a
+	// second call with an invite already routed (an owner-confirmed one
+	// included) is refused, never routed or carded again. 0238's unique index
+	// refuses the insert of a race that gets past this read (routeItem).
+	if prev, routed, err := s.ext.Routes.CallInviteRoute(ctx, agentOwnerID(chief), in.InviteID); err != nil {
+		s.logger.Printf("call_invite: agent %d: read the routes of invite %d: %v", chief.ID, in.InviteID, err)
+		return toolErr("the invite's routes could not be read")
+	} else if routed {
+		s.logger.Printf("call_invite: agent %d: invite %d is already routed (%s)", chief.ID, in.InviteID, prev.RouteID)
+		return routeRefusal(RefusedInviteAlreadyRouted, callInviteAlreadyRoutedWhy)
 	}
 	// route_to_session's own checks, BEFORE HQ is asked anything.
 	t, refused := s.resolveRouteTarget(ctx, sub)
@@ -204,7 +247,8 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 	}
 	inv := callInvite{id: hq.InviteID, recording: hq.RecordingID, code: in.InviteCode, reason: reason, expires: hq.ExpiresAt}
 	if !hq.AskerIsOwner {
-		// 🔴 A TEAMMATE ASKED: NOTHING IS QUEUED until the owner approves it.
+		// 🔴 HQ DOES NOT CONFIRM THE OWNER ASKED: NOTHING IS QUEUED until the
+		// owner approves it.
 		card, refused := s.raiseCallInviteCard(ctx, chief, sub, t, inv)
 		if refused != "" {
 			return refused
@@ -226,13 +270,13 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 }
 
 // raiseCallInviteCard puts the owner's approval card for inv in front of them
-// (a teammate asked in the call): a proposing card (attention.Proposal, tool
+// (HQ did not confirm the owner asked in the call): a proposing card (attention.Proposal, tool
 // call_invite) with muster's question and two buttons, the session named as
 // route_to_session's proposal names it, and the chief's reason drawn whole.
 // Nothing is queued; the approval routes it (makeApprovedCallInvite).
 func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, sub focus.Subject, t routeTarget, inv callInvite) (attention.Ask, string) {
 	if s.ext.Attention == nil {
-		return attention.Ask{}, routeRefusal(RefusedNoApprovalCard, "a teammate asked, so your owner must approve this first, and "+
+		return attention.Ask{}, routeRefusal(RefusedNoApprovalCard, "HQ does not confirm your owner asked, so your owner must approve this first, and "+
 			"this server has no attention queue to ask them on: nothing was sent")
 	}
 	p := &attention.Proposal{Approve: callInviteApprove, Tool: callInviteToolName, Subject: sub.String(), SubjectName: t.label,
@@ -241,7 +285,7 @@ func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, su
 	stored, err := s.raiseCard(ctx, chief, callInviteCardQuestion, proposalOptions(p), true, "", 0, nil, p)
 	if err != nil {
 		s.logger.Printf("call_invite: agent %d: the owner's card for invite %d: %v", chief.ID, inv.id, err)
-		return attention.Ask{}, routeRefusal(RefusedNoApprovalCard, "a teammate asked, so your owner must approve this first, and "+
+		return attention.Ask{}, routeRefusal(RefusedNoApprovalCard, "HQ does not confirm your owner asked, so your owner must approve this first, and "+
 			"the card could not be put in front of them ("+ownerCardRefusal(err)+"): nothing was sent")
 	}
 	s.proposalCardFiled(stored)
@@ -254,8 +298,10 @@ func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, su
 // was raised (the proposal's invite, recording and expiry), with NO HQ check
 // here. The route goes to the send queue, and callInvitePasteGate asks HQ at
 // paste time: an invite that died while the card waited is dropped there,
-// never pasted (round 0 of the PR: one check, at the moment that matters).
-// "routed:<route id>" or "refused:<why>".
+// never pasted (one check, at the moment that matters). An invite routed
+// since the card was raised is refused here (routeItem maps 0238's unique
+// index to invite_already_routed): never a second route. "routed:<route id>"
+// or "refused:<why>".
 func (s *Server) makeApprovedCallInvite(ctx context.Context, chief agents.Agent, a attention.Ask) string {
 	p := a.Proposes
 	sub, err := focus.ParseSubject(p.Subject)
@@ -383,10 +429,12 @@ type hqCallInvite struct {
 }
 
 // errNoHQConnector: the owner has no `hq` connector muster can ask HQ with;
-// errHQInviteUnknown: HQ answered 404 (no such invite, or another member's).
+// errHQInviteUnknown: HQ answered 404 (no such invite, or another member's);
+// errHQTokenRefused: HQ answered 401 or 403 to the connector's token.
 var (
 	errNoHQConnector   = errors.New("no usable hq connector")
 	errHQInviteUnknown = errors.New("hq: no such invite")
+	errHQTokenRefused  = errors.New("hq: the connector's token is refused")
 )
 
 // checkCallInvite asks HQ about invite id and checks it, as ctx's principal
@@ -403,6 +451,9 @@ func (s *Server) checkCallInvite(ctx context.Context, agentID, id int64, code st
 			"Connectors tab), so muster cannot check the invite with HQ: nothing was sent"
 	case errors.Is(err, errHQInviteUnknown):
 		return inv, RefusedInviteUnknown, "HQ knows no such invite for your owner: nothing was sent; ask HQ for a new one"
+	case errors.Is(err, errHQTokenRefused):
+		return inv, RefusedHQTokenRefused, "HQ refused your owner's hq connector token (HTTP 401 or 403), so muster cannot check " +
+			"the invite: nothing was sent; your owner must renew the token on the Connectors tab"
 	case err != nil:
 		s.logger.Printf("call_invite: invite %d: ask HQ: %v", id, err)
 		return inv, RefusedHQUnavailable, "muster could not reach HQ to check the invite: nothing was sent; try again shortly"
@@ -482,6 +533,8 @@ func (s *Server) hqCallInvite(ctx context.Context, agentID, id int64) (hqCallInv
 		return hqCallInvite{}, errors.New("read HQ's answer")
 	case resp.StatusCode == http.StatusNotFound:
 		return hqCallInvite{}, errHQInviteUnknown
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return hqCallInvite{}, errHQTokenRefused
 	case resp.StatusCode != http.StatusOK:
 		return hqCallInvite{}, errors.New("HQ answered HTTP " + strconv.Itoa(resp.StatusCode))
 	case len(body) > callInviteHQMaxBody:
@@ -509,25 +562,37 @@ func (s *Server) auditCallInviteCheck(ctx context.Context, agentID int64, host, 
 // ---------------------------------------------------------------------------
 
 // SendQueueCallInviteWait is why a call-invite paste waits: HQ could not be
-// asked. The row goes back to queued (sendQueueDeliver), bounded by its
-// route's deadline.
-const SendQueueCallInviteWait = "Not sent yet: muster could not reach HQ to check the call invite; it tries again."
+// asked. The row goes back to queued (sendQueueDeliver; a person's Send now
+// too: sendqueue.Outcome.KeepQueued), and is asked about again after the
+// route's back-off (callInviteBackoff), bounded by its route's deadline.
+const SendQueueCallInviteWait = "Not sent yet: muster could not reach HQ to check the call invite; it stays queued and muster tries again."
+
+// SendQueueCallInviteBackoff is what the queue shows while a call-invite
+// paste waits out its back-off (sendQueueProbe): the dispatcher passes the row
+// by, asking HQ nothing, until the back-off ends.
+const SendQueueCallInviteBackoff = "waiting to check the call invite with HQ again (HQ could not be reached)"
 
 // callInvitePasteGate is call-invite route r's re-check at the moment of its
 // paste (sendQueueRoutedGate, once the route is routed and its window holds
 // the session): "" when HQ still calls the invite live;
-// SendQueueCallInviteWait when HQ could not be asked; otherwise the paste is
-// DROPPED — the route fails, owing the chief the reason, and the sweep that
-// tells it is woken — and the row's outcome says why. ctx is the row's owner.
+// SendQueueCallInviteWait when HQ could not be asked, starting or growing the
+// route's back-off; otherwise the paste is DROPPED — the route fails, owing
+// the chief the reason, and the sweep that tells it is woken — and the row's
+// outcome says why. HQ refusing the owner's token (hq_token_refused) is one
+// such terminal answer: the same token cannot do better on a later pass. ctx
+// is the row's owner.
 func (s *Server) callInvitePasteGate(ctx context.Context, r plugins.Route) string {
 	_, code, why := s.checkCallInvite(ctx, 0, r.CallInviteID, "")
 	switch code {
 	case "":
+		s.callInviteWaits.clear(r.RouteID)
 		return ""
 	case RefusedHQUnavailable:
-		s.logger.Printf("routes: %s: call invite %d: HQ could not be asked; the paste waits", r.RouteID, r.CallInviteID)
+		wait := s.callInviteWaits.fail(r.RouteID, s.sendQueueNow())
+		s.logger.Printf("routes: %s: call invite %d: HQ could not be asked; the paste waits, asking again in %s", r.RouteID, r.CallInviteID, wait)
 		return SendQueueCallInviteWait
 	}
+	s.callInviteWaits.clear(r.RouteID)
 	dead := callInviteDeadReason(code)
 	if _, err := s.ext.Routes.FailRoute(context.WithoutCancel(ctx), r.RouteID, dead, dead); err != nil {
 		s.logger.Printf("routes: %s: fail on a dead call invite: %v", r.RouteID, err)
@@ -547,8 +612,102 @@ func callInviteDeadReason(code string) string {
 		return "the call invite is no longer live (HQ knows no such invite)"
 	case code == RefusedNoHQConnector:
 		return "the call invite could not be checked with HQ (your owner's hq connector is gone)"
+	case code == RefusedHQTokenRefused:
+		return "the call invite could not be checked with HQ (the hq connector token is refused)"
 	}
 	return "the call invite could not be checked with HQ (" + code + ")"
+}
+
+// ---------------------------------------------------------------------------
+// The paste's back-off while HQ cannot be reached.
+// ---------------------------------------------------------------------------
+
+// The back-off's delays: the first callInviteBackoffFirst, doubling with each
+// further unreachable answer in a row, never more than callInviteBackoffMax —
+// 5 s, 10 s, 20 s, 40 s, 80 s, then every 2 minutes. Why these: the
+// dispatcher passes every 2 s (sendqueue.DefaultInterval) and one ask can
+// hold its serial pass for up to callInviteHQTimeout (10 s), so an ask every
+// pass would stall every other window's queue; 5 s still retries a blip (an
+// HQ restart) at once; and a 2-minute cap costs a down HQ one ask per
+// waiting invite every 2 minutes, while a window idle from the start still
+// gets up to 19 asks within the longest route deadline (callInviteMaxTimeout:
+// at 0, 5, 15, 35, 75 and 155 s, then every 2 minutes) and 5 within the
+// shortest (callInviteMinTimeout).
+const (
+	callInviteBackoffFirst = 5 * time.Second
+	callInviteBackoffMax   = 2 * time.Minute
+)
+
+// callInviteBackoffDelay is the delay after the n-th unreachable answer in a
+// row (n >= 1).
+func callInviteBackoffDelay(n int) time.Duration {
+	d := callInviteBackoffFirst
+	for i := 1; i < n && d < callInviteBackoffMax; i++ {
+		d *= 2
+	}
+	return min(d, callInviteBackoffMax)
+}
+
+// callInviteBackoff is, per call-invite route whose paste found HQ
+// unreachable, when its paste may ask HQ again. The dispatcher's probe
+// (sendQueueProbe) holds the row's window until then, so the row is neither
+// claimed nor asked about; a person's Send now asks at once regardless.
+//
+// In memory, per process: a restart forgets it (the next pass asks once and
+// starts again), and two replicas each keep their own (at most one ask per
+// back-off step each). Every entry belongs to a route that lives at most
+// callInviteMaxTimeout, so an entry not touched for longer than that is dropped
+// on the next failure. The zero value is ready.
+type callInviteBackoff struct {
+	mu   sync.Mutex
+	byID map[string]callInviteWait
+}
+
+// callInviteWait is one route's back-off: unreachable answers in a row, and
+// when the paste may ask again.
+type callInviteWait struct {
+	fails int
+	next  time.Time
+}
+
+// fail records an unreachable answer for routeID at now and answers the
+// delay before its paste asks HQ again.
+func (b *callInviteBackoff) fail(routeID string, now time.Time) time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.byID == nil {
+		b.byID = map[string]callInviteWait{}
+	}
+	for id, w := range b.byID {
+		if now.Sub(w.next) > callInviteMaxTimeout {
+			delete(b.byID, id)
+		}
+	}
+	w := b.byID[routeID]
+	w.fails++
+	d := callInviteBackoffDelay(w.fails)
+	w.next = now.Add(d)
+	b.byID[routeID] = w
+	return d
+}
+
+// clear forgets routeID's back-off: HQ answered.
+func (b *callInviteBackoff) clear(routeID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.byID, routeID)
+}
+
+// waiting reports whether routeID's paste is still waiting out its back-off
+// at now.
+func (b *callInviteBackoff) waiting(routeID string, now time.Time) bool {
+	if routeID == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	w, ok := b.byID[routeID]
+	return ok && now.Before(w.next)
 }
 
 // callInviteDeliveryLine is proposalDeliveryLine for a call-invite card:

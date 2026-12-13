@@ -1016,7 +1016,9 @@ session worked on this and pull them in". The chief:
 2. asks HQ for a single-use invite (`call_agent_invite`, with the ask id of the
    call question it is answering);
 3. calls muster's `call_invite` with the session (`mirror:<claude session id>`),
-   the invite's id and code, and a one-line reason (at most 200 characters);
+   the invite's id and code, and a one-line reason (at most 200 characters,
+   with no line breaks, tabs or other control characters: such a reason is
+   refused, not cleaned);
 4. tells the call the result in one short sentence: queued, waiting for your
    approval, or refused and why. It never says the invite code in the call.
 
@@ -1031,11 +1033,20 @@ instructions:
   the code the chief passed must hash to the invite's `code_sha256`. The code
   never travels in that URL. A code of the wrong shape (`cai_` and 43
   characters) is refused before HQ is asked. Refusals: `invite_not_live:<state>`,
-  `invite_mismatch`, `invite_unknown`, `no_hq_connector`, `hq_unavailable`.
-- **Who asked is HQ's answer, never the chief's.** When you asked the question
-  in the call (HQ's `asker_is_owner`), muster queues the invite at once. When a
-  teammate asked, you get an approval card first: muster's block names the
-  session and shows the chief's reason, with **Invite to the call** and
+  `invite_mismatch`, `invite_unknown`, `no_hq_connector`, `hq_token_refused`
+  (HQ answered 401 or 403 to your connector's token: renew it), `hq_unavailable`.
+- **An invite is routed once.** A second `call_invite` with an invite that
+  already has a route, in any state and to any session, is refused
+  `invite_already_routed` before HQ is asked, and so is an approval card for an
+  invite routed since the card was raised. The database enforces it too: one
+  route per invite per owner.
+- **Who asked is HQ's answer, never the chief's.** When HQ confirms you asked
+  the question in the call (HQ's `asker_is_owner`), muster queues the invite at
+  once. Otherwise you get an approval card first, which says only that HQ did
+  not confirm you asked: `asker_is_owner` is false when a teammate asked, when
+  the chief named no ask, or when a later ask came in between, and muster
+  cannot tell which. muster's block names the session and shows the chief's
+  reason, with **Invite to the call** and
   **Don't invite** (approved only on the card itself, as for [an answer that
   approves a route](#an-answer-that-approves-a-route)). On approval muster queues
   its prompt with no second HQ check there: the paste-time check below asks
@@ -1052,8 +1063,13 @@ instructions:
   it has been idle for a while, you see it in the window's queue and can cancel
   it there, and just before the paste muster asks HQ once more. An invite that is
   no longer live (expired, used, or the chief left the call) is never pasted:
-  its route fails and the chief is told why. If HQ cannot be reached at that
-  moment, the paste waits and tries again, until the invite's own expiry.
+  its route fails and the chief is told why; so is one whose check HQ refuses
+  for your token (401 or 403). If HQ cannot be reached at that moment, the
+  paste stays queued and muster asks HQ again after 5 s, then 10 s, 20 s and so
+  on, doubling up to every 2 minutes, until the invite's own expiry; meanwhile
+  the window's queue shows that it is waiting to check with HQ, and every other
+  window's queue goes on. **Send now** on it asks HQ at once; if HQ still
+  cannot be reached, the message stays queued.
 - The session answers the route in one line once `call_agent_join` has answered
   (joined, or why not), and that answer comes back to the chief's chat.
 

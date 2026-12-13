@@ -91,6 +91,10 @@ type RouteStore interface {
 	// take, each with its latest route (RoutableMessage), at most limit.
 	RoutableMessages(ctx context.Context, limit int) ([]RoutableMessage, error)
 	Route(ctx context.Context, routeID string) (Route, error)
+	// CallInviteRoute is owner's route carrying HQ call invite inviteID
+	// (0238), in any state, as the principal reads it; ok false when there is
+	// none.
+	CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (r Route, ok bool, err error)
 	SetRouteQueued(ctx context.Context, routeID string, sendQueueID int64, pasteSHA256 string) error
 	// FailRoute ends an open route as failed; handBack, when not "", is the
 	// reason it is owed back to the chief (TakeHandBack delivers it).
@@ -351,6 +355,10 @@ var (
 	ErrRouteClosed = errors.New("plugins: this route is no longer waiting for an answer")
 	// ErrRouteNotAnswered: a relay of a route with no answer.
 	ErrRouteNotAnswered = errors.New("plugins: this route has no answer to relay")
+	// ErrCallInviteRouted: the owner's HQ call invite already has a route, in
+	// whatever state (0238's session_routes_one_route_per_call_invite: an
+	// invite is single-use, so it is routed once).
+	ErrCallInviteRouted = errors.New("plugins: this call invite is already routed to a session")
 )
 
 // MaxRouteError bounds a route's recorded error (0021's cap).
@@ -651,6 +659,11 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 		pg.ConstraintName == "session_routes_one_open_task" || pg.ConstraintName == "session_routes_one_open_request") {
 		return Route{}, ErrAlreadyRouted
 	}
+	if errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "session_routes_one_route_per_call_invite" {
+		// A second route of one invite (two calls racing past the tool's own
+		// read, CallInviteRoute): the index decides, and the loser is told so.
+		return Route{}, ErrCallInviteRouted
+	}
 	if err != nil {
 		return Route{}, err
 	}
@@ -824,6 +837,23 @@ func (s *PGStore) Route(ctx context.Context, routeID string) (Route, error) {
 		return Route{}, ErrRouteNotFound
 	}
 	return r, err
+}
+
+// CallInviteRoute is owner's route carrying HQ call invite inviteID, in any
+// state (0238 keeps it to one per owner), under the principal's row-level
+// security; ok false when there is none.
+func (s *PGStore) CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (Route, bool, error) {
+	if inviteID <= 0 {
+		return Route{}, false, nil
+	}
+	r, err := scanRoute(s.pool.QueryRow(ctx, `SELECT `+routeCols+` FROM session_routes WHERE owner_id = $1 AND call_invite_id = $2`, ownerID, inviteID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Route{}, false, nil
+	}
+	if err != nil {
+		return Route{}, false, err
+	}
+	return r, true, nil
 }
 
 // SetRouteQueued records the send-queue row that carries routeID's message into

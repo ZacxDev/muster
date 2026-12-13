@@ -1005,8 +1005,20 @@ func (s *Server) sendQueueDecide(h sendqueue.Head, st sendqueue.AgentState) send
 
 // sendQueueProbe is what ctx's principal can see of h's window now: idle, and
 // since when (Claude Code's own statusUpdatedAt, as the host reports it), or
-// why not.
+// why not. A call-invite row waiting out its HQ back-off (callInviteBackoff)
+// reads as not sendable, with that reason and the window's session kept, so
+// the dispatcher passes it by without claiming it or asking HQ; a person's
+// Send now ignores it (it never decides on the state).
 func (s *Server) sendQueueProbe(ctx context.Context, h sendqueue.Head) sendqueue.AgentState {
+	st := s.sendQueueProbeWindow(ctx, h)
+	if s.callInviteWaits.waiting(h.RouteID, s.sendQueueNow()) {
+		return sendqueue.AgentState{Why: SendQueueCallInviteBackoff, Session: st.Session}
+	}
+	return st
+}
+
+// sendQueueProbeWindow is sendQueueProbe's read of h's window.
+func (s *Server) sendQueueProbeWindow(ctx context.Context, h sendqueue.Head) sendqueue.AgentState {
 	if s.ext.Mirror == nil {
 		return sendqueue.AgentState{Why: "mirrored sessions are off on this server"}
 	}
@@ -1147,9 +1159,11 @@ func (s *Server) sendQueueDeliver(ctx context.Context, it sendqueue.Item, opts .
 		why := s.sendQueueRoutedGate(ctx, it)
 		if why == SendQueueCallInviteWait {
 			// A call invite HQ could not be asked about: nothing reached the
-			// host, so the row goes back to queued for a later pass, bounded by
-			// its route's deadline (call_invite.go callInvitePasteGate).
-			return sendqueue.Outcome{Superseded: true, Detail: why}
+			// host, so the row goes back to queued for a pass after its
+			// back-off, bounded by its route's deadline (call_invite.go
+			// callInvitePasteGate) — a person's Send now's row too
+			// (KeepQueued), so that "it tries again" is true there as well.
+			return sendqueue.Outcome{Superseded: true, KeepQueued: true, Detail: why}
 		}
 		if why != "" {
 			return sendqueue.Outcome{Detail: why}

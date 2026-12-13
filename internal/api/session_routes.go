@@ -613,6 +613,8 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 	case err == nil:
 	case errors.Is(err, plugins.ErrNotFound) && it.isTask():
 		return plugins.Route{}, t, routeRefusal(RefusedTaskNotFound, "task_id "+strconv.FormatInt(it.task.ID, 10)+" is not one of your owner's tasks")
+	case errors.Is(err, plugins.ErrCallInviteRouted) && it.isRequest() && it.req.invite != nil:
+		return plugins.Route{}, t, routeRefusal(RefusedInviteAlreadyRouted, callInviteAlreadyRoutedWhy)
 	case errors.Is(err, plugins.ErrAlreadyRouted) && it.isRequest():
 		return plugins.Route{}, t, routeRefusal(RefusedAlreadyRouted, "your owner's request is already routed to that session and not yet answered")
 	case errors.Is(err, plugins.ErrNotFound):

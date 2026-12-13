@@ -133,13 +133,16 @@ func TestACallInviteRouteLastsUntilItsInviteExpires(t *testing.T) {
 
 // TestTheCallInviteCardShowsTheReasonAndNeverTheCode: a call-invite card's
 // block (askProposalHTML) is muster's call-invite block — its own head, the
-// chief's reason drawn whole, muster's two buttons, the teammate line — and
-// never draws the invite code it stores; a route proposal's block is
+// chief's reason drawn whole, muster's two buttons, the line that HQ did not
+// confirm the owner asked (never who did: no "teammate") — and never draws
+// the invite code it stores; a route proposal's block is
 // unchanged (control: the same function draws route_to_session's words).
 //
 // RED by mutation: askProposalHTML's CallInvite flag dropped (the card would
 // say "The text muster sends, exactly:" over the reason — refused below), or
-// proposalDecline answering "Don't send" for a call invite (the options).
+// proposalDecline answering "Don't send" for a call invite (the options); the
+// unconfirmed-asker line put back as "A teammate in your call asked" (the
+// literal, and the "teammate" refusal).
 func TestTheCallInviteCardShowsTheReasonAndNeverTheCode(t *testing.T) {
 	p := &attention.Proposal{Approve: callInviteApprove, Tool: callInviteToolName, Subject: "mirror:" + routeSID,
 		SubjectName: "changelog work", SubjectWhere: "tmux work:1 @ tower", Text: "It wrote the changelog job.",
@@ -149,13 +152,13 @@ func TestTheCallInviteCardShowsTheReasonAndNeverTheCode(t *testing.T) {
 	}
 	html := askProposalHTML(attentionItem{ask: &attention.Ask{Proposes: p}})
 	for _, w := range []string{"muster: the call invite this question proposes", "Why your chief wants this session in the call, in its words:",
-		"It wrote the changelog job.", "A teammate in your call asked for this, not you.", "Invite to the call", "Don&#39;t invite",
+		"It wrote the changelog job.", "HQ did not confirm that you asked for this in the call.", "Invite to the call", "Don&#39;t invite",
 		"changelog work", "tmux work:1 @ tower"} {
 		if !strings.Contains(html, w) {
 			t.Errorf("the call-invite block lacks %q:\n%s", w, html)
 		}
 	}
-	for _, bad := range []string{testInviteCode, "The text muster sends, exactly:", "Send this text"} {
+	for _, bad := range []string{testInviteCode, "The text muster sends, exactly:", "Send this text", "teammate", "Teammate"} {
 		if strings.Contains(html, bad) {
 			t.Errorf("the call-invite block draws %q:\n%s", bad, html)
 		}
@@ -183,6 +186,98 @@ func TestADeadInvitesReasonIsMustersWords(t *testing.T) {
 	} {
 		if got := callInviteDeadReason(code); got != want {
 			t.Errorf("callInviteDeadReason(%q) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+// TestTheCallInviteBackoffGrowsAndCaps: the paste's back-off while HQ cannot
+// be reached (callInviteBackoff) is 5 s after the first unreachable answer,
+// doubling with each further one, capped at 2 minutes; a route waits strictly
+// until its next attempt (not one instant past it), each route has its own,
+// an answer clears it, and an entry untouched for longer than any route lives
+// (callInviteMaxTimeout) is dropped on the next failure. Points measured:
+// failures 1 to 8 (the doubling, the step onto the cap, two past it); the
+// instant before and at each attempt.
+//
+// RED by mutation (reasoned, not run locally — CI runs it): the cap removed
+// (failure 6 answers 160 s); the doubling removed (failure 2 answers 5 s);
+// waiting's Before turned into !After (waiting AT the attempt instant); clear
+// not deleting (waiting after it); the prune removed (the stale entry stays).
+func TestTheCallInviteBackoffGrowsAndCaps(t *testing.T) {
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 80 * time.Second,
+		120 * time.Second, 120 * time.Second, 120 * time.Second}
+	for i, w := range want {
+		if got := callInviteBackoffDelay(i + 1); got != w {
+			t.Errorf("the delay after %d unreachable answers = %s, want %s", i+1, got, w)
+		}
+	}
+	var b callInviteBackoff
+	t0 := time.Date(2000, 1, 1, 12, 0, 0, 0, time.UTC)
+	const a, other = "rt_aaaaaaaaaaaaaaaaaaaaaaaa", "rt_bbbbbbbbbbbbbbbbbbbbbbbb"
+	if b.waiting(a, t0) {
+		t.Fatal("a route with no failure waits")
+	}
+	at := t0
+	for i, w := range want {
+		if got := b.fail(a, at); got != w {
+			t.Fatalf("failure %d: delay %s, want %s", i+1, got, w)
+		}
+		if !b.waiting(a, at.Add(w-time.Millisecond)) || b.waiting(a, at.Add(w)) {
+			t.Fatalf("failure %d: waiting just before %s is %v and at it %v; want true, false",
+				i+1, w, b.waiting(a, at.Add(w-time.Millisecond)), b.waiting(a, at.Add(w)))
+		}
+		at = at.Add(w)
+	}
+	if b.waiting(other, t0) || b.waiting("", t0) {
+		t.Error("another route (or none) waits on this route's back-off")
+	}
+	b.fail(other, at)
+	b.clear(a)
+	if b.waiting(a, at) {
+		t.Error("a cleared route still waits")
+	}
+	if got := b.fail(a, at); got != 5*time.Second {
+		t.Errorf("after a clear, the first failure's delay = %s, want 5s (counted afresh)", got)
+	}
+	// other's entry is now untouched for longer than any route lives.
+	b.fail(a, at.Add(callInviteMaxTimeout+3*time.Minute))
+	b.mu.Lock()
+	_, stale := b.byID[other]
+	b.mu.Unlock()
+	if stale {
+		t.Error("an entry untouched for longer than any route lives was kept")
+	}
+}
+
+// TestACallInviteReasonIsOneLine: cleanCallInviteReason accepts a plain
+// reason (trimmed of surrounding spaces) and refuses, rather than cleans, one
+// carrying a line break anywhere (inside, leading, trailing), a carriage
+// return, a tab, another control character, or a Unicode line or paragraph
+// separator. The pg test drives the same rows through the tool.
+//
+// RED by mutation (reasoned, not run locally — CI runs it): the
+// control-character check removed (every refused row is accepted; the
+// trailing and leading newlines because TrimSpace cleans them); the check run
+// after TrimSpace (the leading and trailing rows are accepted).
+func TestACallInviteReasonIsOneLine(t *testing.T) {
+	if got, ok := cleanCallInviteReason("  It wrote the changelog job.  "); !ok || got != "It wrote the changelog job." {
+		t.Fatalf("a plain reason: %q %v, want it trimmed and accepted", got, ok)
+	}
+	for name, r := range map[string]string{
+		"a newline inside":      "It wrote\nthe job.",
+		"a trailing newline":    "It wrote the job.\n",
+		"a leading newline":     "\nIt wrote the job.",
+		"a carriage return":     "It wrote\rthe job.",
+		"a tab":                 "It wrote\tthe job.",
+		"a NUL":                 "It wrote\x00the job.",
+		"an escape":             "It wrote \x1b[31mthe job.",
+		"a DEL":                 "It wrote\x7fthe job.",
+		"a C1 control":          "It wrote\u0085the job.",
+		"a line separator":      "It wrote\u2028the job.",
+		"a paragraph separator": "It wrote\u2029the job.",
+	} {
+		if got, ok := cleanCallInviteReason(r); ok {
+			t.Errorf("%s: accepted as %q, want refused", name, got)
 		}
 	}
 }

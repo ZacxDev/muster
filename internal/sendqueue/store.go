@@ -949,6 +949,12 @@ type Outcome struct {
 	// 0, for a row whose session state could not be read (SendQueueNudgeWait).
 	Superseded bool
 	AfterSince int64
+	// KeepQueued: with Superseded, the row goes back to queued even from a
+	// person's Send now (Dispatcher.SendNow), which otherwise never requeues.
+	// For a delivery gate that pasted nothing and will be asked again on a
+	// later pass (internal/api's call-invite HQ check while HQ cannot be
+	// reached), so the row is not spent on one tap.
+	KeepQueued bool
 	// Pasted: the text was pasted into the agent's input box and Enter
 	// withheld (the Claude prompt guard): not submitted, and not to be resent
 	// blindly.
