@@ -290,7 +290,8 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 		return unresolvedSurfaced
 	}
 	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
-	switch err := s.raiseMessageAsk(octx, it.msg, s.unresolvedRouteQuestion(octx, it.msg, why)); {
+	question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
+	switch err := s.raiseMessageAsk(octx, it.msg, question, headline); {
 	case errors.Is(err, errMessageSettled):
 		return unresolvedSettled
 	case err != nil:
@@ -299,18 +300,23 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 	return unresolvedSurfaced
 }
 
-// unresolvedRouteIntro starts the ask surfaceUnresolvedRoute raises for a message.
-const unresolvedRouteIntro = "muster could not tell which session is on a message from "
-
 // unresolvedRouteQuestion is the owner's ask for message m, which the chief
-// could not route because no exact identifier names one session (why):
-// muster's sentence, then the message as the unrouted-message ask shows it.
-func (s *Server) unresolvedRouteQuestion(ctx context.Context, m plugins.Message, why string) string {
+// could not route because no exact identifier names one session (why), and
+// its headline. The message comes first: its plugin, sender and subject
+// (messageHeadline) are the question's first line and the ask's headline, so
+// the card and the notification lead with them. Then muster's note that it
+// went to no session, as information, and the message as the
+// unrouted-message ask shows it (messageAskBody).
+//
+// Most such messages belong to no session (a person's direct message, a
+// status notice), so the owner reads WHO sent WHAT before why it reached them.
+func (s *Server) unresolvedRouteQuestion(ctx context.Context, m plugins.Message, why string) (question, headline string) {
 	label := "a plugin"
 	if p, err := s.ext.Plugins.Plugin(ctx, m.PluginID); err == nil {
 		label = fence.Sanitize(p.Label)
 	}
-	q := unresolvedRouteIntro + label + ": " + fence.Sanitize(why) + ". muster routes a message only to the one live " +
-		"session a pull request or branch it names points to, never by its words.\n\n" + messageAskBody(m)
-	return fence.Cut(q, attention.MaxQuestionRunes)
+	head := messageHeadline(label, m)
+	q := head + "\n\nNot routed to a session: " + fence.Sanitize(why) + ". muster routes a message only to a session " +
+		"a pull request or branch it names points to.\n\n" + messageAskBody(m)
+	return fence.Cut(q, attention.MaxQuestionRunes), head
 }
