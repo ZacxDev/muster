@@ -354,7 +354,7 @@ type Ask struct {
 	// "refused:<why>".
 	ProposalOutcome string `json:"-"`
 	// PhoneDecision is a phone decision card's binding (New.PhoneDecision,
-	// migration 0234; phone_decision.go), nil for every other ask.
+	// migration 0235; phone_decision.go), nil for every other ask.
 	PhoneDecision *PhoneDecision `json:"-"`
 }
 
@@ -975,6 +975,14 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	// neither counted (kind = 'ask') nor refused at it, so a burst of notices
 	// can never hold a real ask back — the 6 nudges once suppressed because
 	// the cap was full of nudge asks.
+	//
+	// 🔴 PHONE DECISION CARDS ARE NOT COUNTED either (phone_decision IS NOT
+	// NULL, migration 0235): muster files one per undecided draft, batch,
+	// budget or held restart, each open up to its subject's expiry (a draft's
+	// 7 days), and the Asks page hides them (its subject is listed instead) —
+	// so counting them would let a backlog of undecided drafts refuse every
+	// real ask while the owner sees nothing filling the cap. They are bounded
+	// by their subjects (one open card per subject: settlePhoneDecisions).
 	kind := KindAsk
 	if n.Notice {
 		kind = KindNotice
@@ -1003,7 +1011,8 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		} else {
 			var open int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND phone_decision IS NULL
+				AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
 				return Ask{}, err
 			}
 			if open >= MaxOpenPerOwner {

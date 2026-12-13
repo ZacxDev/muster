@@ -9,10 +9,14 @@
 --       statement updates it.
 --
 -- 🔴 SIDE BY SIDE WITH AN OLDER IMAGE (it never reads or writes the column):
--- an older replica answers such a card as a plain question — the answer is
--- recorded and nothing is decided; the draft, the batch or the officer stays
--- waiting on its own card. Every mix fails closed: at most no decision, never
--- a second one.
+-- a signed phone tap that reaches an older replica is taken as a plain answer
+-- to a plain question: the answer is recorded (the card is no longer open, so
+-- no later tap on it decides anything either) and it answers ok:true, so the
+-- PHONE SHOWS SUCCESS — but NOTHING IS DECIDED: the draft, the batch or the
+-- officer stays waiting on its own card, where the owner decides it. A mix
+-- cannot decide twice, nor decide what the notification did not show; what
+-- it CAN do, for the length of the rollout window, is report a success that
+-- did nothing.
 --
 -- The column inherits the table's row-level security; no policy changes.
 -- Must apply after 0234 (the contiguity test refuses a gap). Idempotent.

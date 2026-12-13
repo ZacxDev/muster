@@ -1404,8 +1404,14 @@ const noticePushTitleSuffix = " may be waiting on you"
 // through the title rule: textplain drops a fenced code block whole, and the
 // command a question asks about is exactly what must not vanish from it.
 //
-// Other notifications are unchanged: a reply draft's (draftPushBody) still
-// says who and where only — and so does its body here, so this is every
+// 🔴 AN OFFICER'S DRAFT THE PHONE SHOWS WHOLE CARRIES ITS TEXT (owner decision
+// "Drafts Approve/Reject with full text shown", so the owner approves only what
+// they read): its phone decision card is an ask item whose pushText is the
+// draft's exact text (phoneCardItem, fileDraftCard), drawn here like an ask's.
+//
+// A draft ITEM (attentionKindPlugin: any pending draft as the Asks page and
+// the attention summary list it) still says who and where only —
+// draftPushBody — and so does its body here, so this is every
 // item's lock-screen text (the attention summary reads it,
 // attention_summary.go): a draft item carries its draftPushBody in pushText,
 // and one without (built elsewhere) says DraftPushBody, never its message.

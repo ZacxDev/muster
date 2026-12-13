@@ -97,12 +97,22 @@ func draftCardAnchor(id int64) string { return "draft-" + strconv.FormatInt(id, 
 
 // notifyDraftAwaiting pushes the `plugin` event to the draft's owner.
 //
-// 🔴 WHO AND WHERE, NEVER WHAT (operator decision "Summary only"): the title is
-// muster's; the body is "Reply draft: <sender's name> (<plugin label>)"
-// (draftPushBody) — no word of the message or of the draft, which are an
-// outside party's and the chief's text on a lock screen with no fence. The
-// queue page and /plugins show them, behind the sign-in. Without the message
-// (m.ID 0) it is muster's fixed sentence.
+// 🔴 AN OFFICER'S DRAFT THE PHONE SHOWS WHOLE CARRIES ITS TEXT (owner decision
+// "Drafts Approve/Reject with full text shown", so the owner approves only what
+// they read): an officer's post or reply draft goes out as its phone decision
+// card (fileDraftCard), whose body is the draft's exact text — on the lock
+// screen too — with Approve bound to that text. An officer's draft the phone
+// cannot show whole gets the review fallback (officerDraftReviewBody: who, and
+// why to review it); a team officer's, which files no card, says who drafted it
+// (officerDraftPushBody). Neither carries the text.
+//
+// 🔴 ANY OTHER REPLY DRAFT (the chief's) IS STILL WHO AND WHERE, NEVER WHAT
+// (operator decision "Summary only"): the title is muster's; the body is
+// "Reply draft: <sender's name> (<plugin label>)" (draftPushBody) — no word of
+// the message or of the draft, which are an outside party's and the chief's
+// text on a lock screen with no fence. The queue page and /plugins show them,
+// behind the sign-in. Without the message (m.ID 0) it is muster's fixed
+// sentence.
 func (s *Server) notifyDraftAwaiting(ctx context.Context, owner int64, d plugins.Draft, m plugins.Message) {
 	s.notifyDraftAwaitingNoting(ctx, owner, d, m, "")
 }
@@ -160,8 +170,10 @@ func (s *Server) notifyDraftAwaitingNoting(ctx context.Context, owner int64, d p
 // OfficerDraftPushTitle is an officer's draft's notification title.
 const OfficerDraftPushTitle = "A message awaits your approval"
 
-// officerDraftPushBody is an officer's draft's notification body: who drafted
-// it, never what it says (notifyDraftAwaiting's "who and where, never what").
+// officerDraftPushBody is the body of an officer's draft pushed WITHOUT its
+// phone decision card (a team's officer, or no card could be filed): who
+// drafted it, not what it says. A draft on its card carries its text instead
+// (notifyDraftAwaiting, fileDraftCard).
 func officerDraftPushBody(officer string) string {
 	return truncate("Officer "+officer+" drafted it. Nothing goes out until you approve it.", draftPushBodyMax)
 }
@@ -210,8 +222,10 @@ const unverifiedSender = "unverified sender"
 const unverifiedSenderNote = "(" + unverifiedSender + ")"
 
 // draftPushNameMax bounds the sender's name in a draft notification;
-// draftPushBodyMax the whole body (who and where only — unlike an ask's, whose
-// body is its question: attentionPushBody).
+// draftPushBodyMax the whole body of a draft notification that carries no
+// text (who and where only — unlike an ask's, whose body is its question:
+// attentionPushBody, and an officer draft's phone decision card, whose body is
+// the draft: fileDraftCard).
 const (
 	draftPushNameMax = 60
 	draftPushBodyMax = 120

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/redact"
 )
 
@@ -118,5 +119,27 @@ func TestADraftsTextIsShownWholeOrNotApprovable(t *testing.T) {
 	}
 	if pushShowsWhole(secretShaped) {
 		t.Error("a text a secret scan redacts is shown whole: the phone would show another text than the one approved")
+	}
+}
+
+// TestAStepUpCardSaysTheDraftWasDecidedOnThePhone: a step-up card settled by
+// a draft decided elsewhere names the door — the phone's decision card
+// included, which used to read "elsewhere".
+func TestAStepUpCardSaysTheDraftWasDecidedOnThePhone(t *testing.T) {
+	approved, rejected := plugins.Draft{Status: plugins.DraftApproved}, plugins.Draft{Status: plugins.DraftRejected}
+	for _, c := range []struct {
+		d    plugins.Draft
+		via  string
+		want string
+	}{
+		{approved, plugins.DraftViaPhone, "Approved on your phone"},
+		{rejected, plugins.DraftViaPhone, "Rejected on your phone"},
+		{approved, plugins.DraftViaBrowser, "Approved in the web UI"},
+		{rejected, plugins.DraftViaMCP, "Rejected through a session's request"},
+		{approved, "a-door-not-named", "Approved elsewhere"},
+	} {
+		if got := stepUpDraftAnswer(c.d, c.via); got != c.want {
+			t.Errorf("decided %s via %q: %q; want %q", c.d.Status, c.via, got, c.want)
+		}
 	}
 }

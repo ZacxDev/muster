@@ -227,6 +227,8 @@ func stepUpDraftAnswer(d plugins.Draft, via string) string {
 		where = "in the web UI"
 	case plugins.DraftViaMCP:
 		where = "through a session's request"
+	case plugins.DraftViaPhone:
+		where = "on your phone"
 	}
 	return what + " " + where
 }

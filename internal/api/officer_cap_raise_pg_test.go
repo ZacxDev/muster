@@ -163,6 +163,48 @@ func TestTheOwnerRaisesTodaysCapAndTheHeldOfficerResumes(t *testing.T) {
 	}
 }
 
+// TestThePageOffersOnlyARaiseThatFits: the phone's half raises can leave
+// today's budget between steps, and the page's full raise must then not be
+// offered — the store would refuse it. $10 budget: two half raises ($20) and
+// $21 spent still offer "Raise today's limit to $30" (CONTROL); five ($35)
+// and $36 spent offer no button, and say why in money.
+func TestThePageOffersOnlyARaiseThatFits(t *testing.T) {
+	c := newCapRig(t)
+	o := c.officerFor(t, 1, capOfficer)
+	owner := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	half := func(n int) {
+		t.Helper()
+		for range n {
+			if _, err := c.store.RaiseCapTodayBy(owner, o, "device", *c.now, 0.5); err != nil {
+				t.Fatalf("a half raise: %v", err)
+			}
+		}
+	}
+	spent := func(usd float64) {
+		t.Helper()
+		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE officer_llm_usage SET cost_usd = $1 WHERE owner_id = 1 AND officer = $2`, usd, capOfficer)
+	}
+	half(2)
+	spent(21)
+	page := c.page(t, 1, http.MethodGet, "/officers/"+capOfficer, nil).Body.String()
+	if !strings.Contains(page, `data-run-spend="21.00/20.00"`) || !strings.Contains(page, "Raise today&#39;s limit to $30") {
+		t.Fatalf("control: at $21 of $20 the page does not offer the raise to $30:\n%.1500s", section(page, "officer-run", "officer-timeline"))
+	}
+	half(3)
+	spent(36)
+	page = c.page(t, 1, http.MethodGet, "/officers/"+capOfficer, nil).Body.String()
+	if !strings.Contains(page, `data-run-spend="36.00/35.00"`) {
+		t.Fatalf("the page does not read $36 of $35:\n%.1500s", section(page, "officer-run", "officer-timeline"))
+	}
+	if strings.Contains(page, "data-cap-raise-submit") {
+		t.Fatalf("at $35 the page offers a full raise the store refuses:\n%.1500s", section(page, "officer-run", "officer-timeline"))
+	}
+	if want := "Today's budget is $35; one more raise of $10 would pass the most for one day, $40. It goes back at 00:00 UTC."; !strings.Contains(page, want) {
+		i := strings.Index(page, "data-cap-raise")
+		t.Fatalf("at $35 the page does not say %q: %d %.600s", want, i, page[max(i-100, 0):])
+	}
+}
+
 // TestOnlyTheOwnerRaisesTheCap: every caller but the officer's own owner is
 // refused, and nothing is written — no raise row, no audit row:
 //   - ANOTHER user (declOther) naming user 1's officer: it is not theirs to see
