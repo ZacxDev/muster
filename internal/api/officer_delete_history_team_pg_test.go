@@ -152,7 +152,7 @@ func mapsEqual(a, b map[string]int) bool {
 func TestADeclaredDeleteAndRecreateKeepsTheDaysCounts(t *testing.T) {
 	r := newPageRig(t, declRigOpts{pods: true})
 	dhCleanTeams(t)
-	body := `{"id":"` + declID + `","charter":"c","runtime":"pod","mode":"shadow"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"pod","mode":"shadow"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
 	}
