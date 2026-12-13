@@ -95,7 +95,10 @@ import (
 // /mirror/token-requests and …/{id}/collect — a machine asks, with its own
 // mirror token, for a narrow key its owner approves on their phone, and
 // collects it once (docs/auth.md, "A narrow key approved on your phone").
-const wantVerbCount = 66
+//
+// 66 → 67: `fleet-report` (fleet_report.go), GET /api/fleet-report — the
+// chief's fleet_report tool's report, read with no chief turn.
+const wantVerbCount = 67
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -204,6 +207,9 @@ var wiring = []struct {
 	// Reading the ask log (asks.go): your asks, and their summary.
 	{"asks log", []string{"asks", "log", "--kind", "plain_text", "--since", "7d"}, "GET /api/asks/log"},
 	{"asks summary", []string{"asks", "summary"}, "GET /api/asks/summary"},
+	// The fleet report with no chief turn (fleet_report.go): --json, so the
+	// stdout sweep (output_test.go) reads the one JSON form.
+	{"fleet-report", []string{"fleet-report", "--since", "2d", "--json"}, "GET /api/fleet-report"},
 	// Scheduled host jobs (job.go): the declared jobs, a job's runs, run now.
 	{"job list", []string{"job", "list"}, "GET /api/host-jobs"},
 	{"job runs", []string{"job", "runs", "smoke", "--host", "alpha"}, "GET /api/host-jobs/smoke/runs"},
@@ -401,6 +407,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/pr-sessions", http.StatusOK, `{"repo":"acme/widget","pr":12,"sessions":[{"claude_session":"00000000-0000-4000-8000-000000000012","host":"alpha","kind":"gh-pr-create","first_seen":"2000-01-02T12:00:00Z"}]}`)
 			h.json("GET /api/asks/log", http.StatusOK, `{"asks":[{"id":3,"kind":"plain_text","question":"Shall I continue?","nested":{"a":1}}],"next":null}`)
 			h.json("GET /api/asks/summary", http.StatusOK, `{"total":1,"by_kind":{"plain_text":1},"top_questions":[]}`)
+			h.json("GET /api/fleet-report", http.StatusOK, `{"type":"fleet_report","v":1,"window":{"since":"2000-01-01T00:00:00Z","until":"2000-01-03T00:00:00Z"},"coverage":{"sessions":0,"omitted":0,"hosts":[],"gaps":[]},"sessions":[]}`)
 			h.json("POST /api/chief/replace", http.StatusOK, `{"deleted":null,"created":true,"agent":{"id":2,"name":"chief"}}`)
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)
 			h.json("GET /api/host-jobs/smoke/runs", http.StatusOK, `{"host":"alpha","job":"smoke","runs":[]}`)

@@ -29,6 +29,9 @@ import (
 // (encodeFleetReport), joined by buildFleetReport:
 //
 //	the chief's fleet_report tool {since, until?}        ──▶ the report (32 KiB)
+//	the owner's own reads, no chief turn: GET
+//	   /api/fleet-report and the /fleet-report page
+//	   (fleet_report_read.go)                            ──▶ the tool's report
 //	a NEW message from a sender on
 //	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED by a plugin
 //	   with trusted_senders, whose whole
@@ -864,29 +867,15 @@ func (s *Server) toolFleetReport(ctx context.Context, caller agents.Agent, argum
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || strings.TrimSpace(in.Since) == "" {
 		return toolErr("arguments are {since, until?} (RFC 3339)")
 	}
-	since, err := time.Parse(time.RFC3339, strings.TrimSpace(in.Since))
-	if err != nil {
-		return toolErr("since is not an RFC 3339 time")
-	}
-	until := s.now()
-	if strings.TrimSpace(in.Until) != "" {
-		if until, err = time.Parse(time.RFC3339, strings.TrimSpace(in.Until)); err != nil {
-			return toolErr("until is not an RFC 3339 time")
-		}
-	}
-	if why := fleetWindowProblem(since, until); why != "" {
+	// The window and the report are the owner's direct reads' too
+	// (fleet_report_read.go): one parser, one view.
+	since, until, why := parseFleetWindow(in.Since, in.Until, s.now())
+	if why != "" {
 		return toolErr("%s", why)
 	}
-	w := fleetWindow{Since: since.UTC().Format(time.RFC3339), Until: until.UTC().Format(time.RFC3339)}
-	out, err := s.buildFleetReport(ctx, caller.ID, since, until, w, nil, nil, overviewMaxBytes)
+	out, err := s.fleetReportView(ctx, caller.ID, since, until, overviewMaxBytes)
 	if err != nil {
 		return toolErr("%s", err.Error())
-	}
-	// The tool's answer says what the mail's does not need to: focus is data.
-	var rep map[string]any
-	if json.Unmarshal([]byte(out), &rep) == nil {
-		rep["untrusted"] = focus.UntrustedNote
-		return toolJSON(rep)
 	}
 	return out
 }

@@ -164,6 +164,11 @@ wren:1 @ nomad — Postgres driver upgrade. Focus unchanged since Nov 1; blocked
 `fleet_report` covers at most 4 days per call. It lists the pull requests a
 session created or pushed only where muster records them.
 
+Every chief turn re-reads the chief's whole setup, so a standup costs far more
+than the report's own size. To read the same report with **no chief turn**,
+run [`muster fleet-report`](cli.md#the-fleet-report-with-no-chief-turn) or
+open the **Work report** page: muster builds it in code, as the tool does.
+
 ## The task board
 
 > What's on the task board? What does task 2 say?

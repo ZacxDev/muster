@@ -80,6 +80,11 @@ func navPages(feat Features) []navPage {
 	if feat.Officers {
 		out = append(out, navPage{Entry: NavOfficers, ID: "sidebar-officers", Href: OfficersPath, Label: "Officers", Icon: "🎖️", Words: "schedules", Kind: navLink})
 	}
+	// The Work report (fleet_report.go): what each session worked on in a
+	// window, drawn while session focus is kept.
+	if feat.FleetReport {
+		out = append(out, navPage{Entry: NavFleetReport, ID: "sidebar-fleet-report", Href: FleetReportPath, Label: "Work report", Icon: "🗂️", Words: "fleet report standup sessions worked on", Kind: navLink})
+	}
 	for _, a := range feat.Apps {
 		id := strconv.FormatInt(a.ID, 10)
 		out = append(out, navPage{Entry: NavAppEntry(a.ID), ID: "sidebar-app-" + id, Href: AppPagePath(a.ID), Label: a.Label, Icon: a.Icon, Words: "app", Kind: navApp, app: a.ID})

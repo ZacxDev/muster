@@ -74,6 +74,11 @@ type Features struct {
 	// internal/api fleet_digest.go). It draws the digest card's slot in the
 	// chief panel; false draws none, since its route would only answer 404.
 	FleetDigest bool
+	// FleetReport is true when session focus is kept (internal/focus), the
+	// history the fleet report is read from (internal/api
+	// fleet_report_read.go). It draws the sidebar's Work report link; false
+	// draws none, since its page would only say the feature is off.
+	FleetReport bool
 	// Brand is the instance's logo and name (brand.go): the header's and the
 	// sidebar's brand, and the shell's favicon. The zero value draws the
 	// wordmark and muster's own icons.

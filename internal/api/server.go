@@ -1152,6 +1152,9 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerAttentionRoutes(mux)
 	// Reading the ask log (ask_log_read.go): /api/asks/log, /api/asks/summary and the Asks page's Log tab.
 	s.registerAskLogReadRoutes(mux)
+	// The fleet report with no chief turn (fleet_report_read.go): the owner's
+	// token's /api/fleet-report and the /fleet-report page.
+	s.registerFleetReportReadRoutes(mux)
 	// The mirrored sessions' MCP door (mirror_mcp.go): a host's token, its own sessions; 404 without the mirror plugin.
 	s.registerMirrorMCPRoutes(mux)
 	// muster-native Web Push (push_routes.go): the subscribe flow and the
@@ -1295,6 +1298,8 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 		// when the viewer can see an officer — in memory, no read.
 		OfficerRows: s.navOfficersVisible(ctx),
 		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest,
+		// The Work report link (fleet_report_read.go): its history is focus's.
+		FleetReport: s.ext.Focus != nil,
 		// The app tabs (plugin_app.go): read only while plugins are on and
 		// MUSTER_PLUGIN_ORIGINS is set.
 		Apps: s.appTabs(ctx),

@@ -4712,7 +4712,10 @@ directories whose sessions a reply may describe ([configuration](configuration.m
    ```
 
    It is the chief's [`fleet_report`](focus.md#the-tools) over the request's
-   window, narrowed as below and capped at **16 KiB** (a reply draft's limit,
+   window (which you can also read yourself with no chief turn:
+   [`muster fleet-report`](cli.md#the-fleet-report-with-no-chief-turn), `GET
+   /api/fleet-report`, or the **Work report** page — those show the tool's
+   unfiltered view), narrowed as below and capped at **16 KiB** (a reply draft's limit,
    not the tool's 32): the least recently active sessions are left out first
    and counted in `omitted`. `gaps` counts what was left out or could not be
    known (sessions whose working directory is unknown, offline mirror hosts,

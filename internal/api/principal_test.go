@@ -281,6 +281,9 @@ var routeVias = map[authz.Via][]string{
 		// The morning report's page (morning_report.go).
 		"GET /morning",
 		"GET /morning/{date}",
+		// The Work report's page (fleet_report_read.go): the fleet report
+		// with no chief turn.
+		"GET /fleet-report",
 		// The attention queue (0023): the page, its list, the badge and the forms.
 		"GET /attention",
 		"GET /attention/items",
@@ -756,6 +759,9 @@ var routeVias = map[authz.Via][]string{
 		// A page's responses for the owner's script (page_responses_api.go):
 		// this door only; the hook token is refused 403, a session 401.
 		"GET /api/pages/{id}/responses",
+		// The fleet report with no chief turn (fleet_report_read.go): the
+		// same door; the hook token is refused 403, a session 401.
+		"GET /api/fleet-report",
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",

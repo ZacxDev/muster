@@ -73,6 +73,7 @@ chief replace
 content-set media
 content-set put
 doctor
+fleet-report
 flow cancel
 flow enqueue
 flow ls
@@ -153,7 +154,9 @@ whoami"
 # 63 -> 64: `task attach` (add a file to a task with your own personal token).
 # 64 -> 66: `token request` and `token collect` (a narrow key a machine asks
 # for with its mirror token and the owner approves on their phone).
-WANT_COUNT=66
+# 66 -> 67: `fleet-report` (the chief's fleet_report report with no chief
+#   turn, GET /api/fleet-report, docs/cli.md).
+WANT_COUNT=67
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.
