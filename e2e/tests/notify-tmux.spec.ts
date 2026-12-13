@@ -313,8 +313,12 @@ for (const vp of [
       await expect(line).toBeVisible();
       await expect(sideRow(w)).toHaveAttribute('data-switcher-tmux', place);
       await expect(sideRow(w), 'the place is part of the row\'s accessible name').toHaveAccessibleName(new RegExp(place));
-      const nb = (await sideRow(w).locator('[data-nav-name]').boundingBox())!, lb = (await line.boundingBox())!;
-      expect(lb.y, 'the line is under the name').toBeGreaterThanOrEqual(nb.y + nb.height - 0.5);
+      // Polled: a live refresh can redraw the row between two reads, and a
+      // box read off the replaced node is null.
+      await expect.poll(async () => {
+        const nb = await sideRow(w).locator('[data-nav-name]').boundingBox(), lb = await line.boundingBox();
+        return nb && lb ? lb.y - (nb.y + nb.height) : -Infinity;
+      }, { message: 'the line is under the name' }).toBeGreaterThanOrEqual(-0.5);
       await expect(list.locator('[data-nav-tmux]'), 'only the named windows').toHaveCount(2);
       await expect(list.locator('a[data-switcher-tmux]')).toHaveCount(2);
       await expect(sideRow(3).locator('[data-nav-tmux]'), 'an unnamed row draws no place').toHaveCount(0);
