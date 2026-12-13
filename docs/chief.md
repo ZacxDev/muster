@@ -763,8 +763,10 @@ closes when you dismiss it or when none of the agents it lists is running.
 There is one such card at a time (a later refusal adds its new occupants to it,
 with no second notification); the refusal names it to the chief
 (`slots_card`), and the chief can raise it on purpose with `chief_slots_card`
-when its budget is nearly full. Each stop tells the chief in its default
-session, so it learns a slot is free.
+when its budget is nearly full. Each listed agent that is stopped (from the
+card, its page, by its task completing, from its auto-start ask) or deleted is
+noted to the chief in its default session; and every answer carries the
+budget, so the chief retries when that shows a free slot.
 
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is

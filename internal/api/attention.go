@@ -1993,8 +1993,9 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/answer", s.requireOperatorWrite(s.handleAttentionAnswerForm))
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/cancel", s.requireOperatorWrite(s.handleAttentionCancelForm))
 	// A row's Stop on the chief's slots card (chief_slots_card.go): the
-	// owner's session, same-origin; the handler checks the card, the slot and
-	// the provisioner, and stops through the agent page's own lifecycle.
+	// owner's session, the provisioner and same-origin are its wrappers; the
+	// handler checks the card is the reader's own and the agent one of its
+	// listed slots, and stops through the agent page's own lifecycle.
 	// The pattern is spelled literally (provisioner_seam_test derives the
 	// provisioner's routes from literal patterns); it equals chiefSlotsStopPath.
 	mux.HandleFunc("POST /attention/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))

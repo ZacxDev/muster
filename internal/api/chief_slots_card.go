@@ -50,15 +50,21 @@ import (
 //     before it cuts the turn off; any other row stops on one tap.
 //   - The card STAYS OPEN after a stop (owner decision), so several stale
 //     agents can be stopped in one sitting. It closes when the owner dismisses
-//     it, or when no agent it lists is still running. Each stop of an agent it
-//     lists (from the card, or the agent's own page) tells the chief in its
-//     default session (writeChiefNote, as an outcome is), so it learns a slot
-//     is free without polling.
+//     it, or when no agent it lists is still running. Each stop or deletion of
+//     an agent it lists — from the card, the agent's own page, its task
+//     completing, the auto-start's Stop ask, or a destroy (chiefSlotsAfterStop,
+//     chiefSlotsAfterDestroy) — redraws or closes it and tells the chief in its
+//     default session (writeChiefNote, as an outcome is). An agent that ends
+//     by itself (an error) is told as its outcome; the chief's words say every
+//     answer carries its budget, so it retries when that shows a free slot.
 //
 // 🔴 THE STOP IS THE BROWSER STOP'S OWN AUTHORIZATION, AND NARROWER: the
-// route is requireOperatorWrite (the owner's session, same-origin), the card
-// is read under the reader's row-level security and must be THEIR open slots
-// card, the agent must be one the card lists NOW (a slot of the reader's own
+// route is requireSession + requireLifecycleProvisioner + requireSameOrigin
+// (the owner's session, the provisioner, same-origin), the card is read under
+// the reader's row-level security AND checked to be THEIR OWN open slots card
+// (card.Owner == the reader: attention_asks is team-shared and an admin reads
+// every card, so row-level security alone would let a team member or an
+// admin through to another owner's card), the agent must be one the card lists NOW (a slot of the reader's own
 // chief budget, read as the reader, that the card lists), and the stop itself goes through
 // teamLifecycle and lifecycleNow — the agent page's Stop's body, the
 // provisioner reading the agent under the acting principal again. A Stop
@@ -101,7 +107,8 @@ const (
 		"one notification) listing the agents you started that hold your live slots — each with its task, its status, its last " +
 		"activity and whether it is working now — and a Stop button for each. Use it when your budget's live is at or near live_cap " +
 		"and your owner wants something started; a start refused for the live cap raises the same card by itself. It only RAISES the " +
-		"card: you cannot stop an agent, only your owner's tap does, and muster tells you in your default session when a slot frees. " +
+		"card: you cannot stop an agent, only your owner's tap does. muster notes in your default session each agent the card lists " +
+		"that is stopped or deleted; every answer of agent_dispatch carries your budget, so retry when it shows a free slot. " +
 		"While a card is open, calling again refreshes it (agents started since are added; no second card, no second notification). " +
 		"Returns slots_card (its ask id), raised (false when it was already open) and your budget."
 	successionLiveCapCard = "you already have the most live agents muster may start for you: the slots card (Chief's slots are full) " +
@@ -537,7 +544,7 @@ func (s *Server) handleChiefSlotsStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agentChangedFor(ag.OwnerID, ag.Name)
-	closed := s.chiefSlotsAfterStop(ctx, ag.ID, true)
+	closed := s.chiefSlotsAfterStop(ctx, ag.ID, slotsByCard)
 	switch {
 	case r.PostFormValue("back") == chiefSlotsBackPage:
 		http.Redirect(w, r, askPagePath(askID), http.StatusSeeOther)
@@ -564,13 +571,39 @@ func (s *Server) chiefSlotsHolds(ctx context.Context, id int64) bool {
 	return false
 }
 
+// slotsHow is how a listed agent left its slot: the chief's note says it.
+type slotsHow int
+
+const (
+	slotsByCard      slotsHow = iota // the card's own Stop
+	slotsByPage                      // the agent page's Stop
+	slotsByTask                      // its task became complete (task_complete_stop.go)
+	slotsByAutostart                 // the auto-start's Stop ask (plugin_autostart.go)
+	slotsByDestroy                   // destroyed (destroyAgent)
+)
+
 // chiefSlotsAfterStop settles ctx's principal's open slots card after agent
-// id was stopped, when the card lists it: closed once no agent it lists is
-// still running, redrawn otherwise (the row now Stopped); and the chief is
+// id was stopped (how), when the card lists it: closed once no agent it lists
+// is still running, redrawn otherwise (the row now Stopped); and the chief is
 // told, each time. It reports whether the card closed. A no-op when no open
-// card lists id.
-func (s *Server) chiefSlotsAfterStop(ctx context.Context, id int64, viaCard bool) bool {
-	if !s.chiefSlotsOn() {
+// card lists id. ctx must act as the card's owner.
+func (s *Server) chiefSlotsAfterStop(ctx context.Context, id int64, how slotsHow) bool {
+	return s.settleSlots(ctx, agents.Agent{ID: id}, how)
+}
+
+// chiefSlotsAfterDestroy is chiefSlotsAfterStop for agent a, destroyed: its
+// row is gone, so the note names it from a as it was.
+func (s *Server) chiefSlotsAfterDestroy(ctx context.Context, a agents.Agent) {
+	if a.ID > 0 {
+		s.settleSlots(ctx, a, slotsByDestroy)
+	}
+}
+
+// settleSlots is chiefSlotsAfterStop's body; known is the agent as last read
+// (only its ID, when the caller had nothing more).
+func (s *Server) settleSlots(ctx context.Context, known agents.Agent, how slotsHow) bool {
+	id := known.ID
+	if !s.chiefSlotsOn() || id <= 0 {
 		return false
 	}
 	card, open := s.openChiefSlotsCard(ctx)
@@ -589,7 +622,7 @@ func (s *Server) chiefSlotsAfterStop(ctx context.Context, id int64, viaCard bool
 	if !closed {
 		s.attentionChanged(card.Owner, attentionAskKey(card.ID))
 	}
-	s.noteSlotFreedToChief(ctx, id, s.chiefBudgetNow(ctx), viaCard, closed)
+	s.noteSlotFreedToChief(ctx, known, s.chiefBudgetNow(ctx), how, closed)
 	return closed
 }
 
@@ -613,10 +646,14 @@ func (s *Server) listedRunning(ctx context.Context, card attention.Ask) int {
 // noteSlotFreedToChief tells the chief that started agent id that it was
 // stopped, with the budget now (nil: unread): THE note a stop on the card
 // writes (writeChiefNote: a row in its default session, no turn).
-func (s *Server) noteSlotFreedToChief(ctx context.Context, id int64, b *plugins.ChiefBudget, viaCard, closed bool) {
-	a, err := s.ext.Agents.Get(ctx, id)
+func (s *Server) noteSlotFreedToChief(ctx context.Context, known agents.Agent, b *plugins.ChiefBudget, how slotsHow, closed bool) {
+	a, err := s.ext.Agents.Get(ctx, known.ID)
 	if err != nil {
-		return
+		// Destroyed: the row is gone; name it as it was.
+		if known.Name == "" || known.OwnerID <= 0 {
+			return
+		}
+		a, err = known, nil
 	}
 	// The chief that started it (recorded with the outcome store), else the
 	// owner's own chief: the slots are that chief's either way.
@@ -629,19 +666,28 @@ func (s *Server) noteSlotFreedToChief(ctx context.Context, id int64, b *plugins.
 	if err != nil || chief.ID == a.ID || chief.OwnerID != a.OwnerID {
 		return
 	}
-	if err := s.writeChiefNote(ctx, chief, chiefSlotFreedNote(a, s.agentLabel(ctx, a), b, viaCard, closed)); err != nil {
+	if err := s.writeChiefNote(ctx, chief, chiefSlotFreedNote(a, s.agentLabel(ctx, a), b, how, closed)); err != nil {
 		s.logger.Printf("chief slots: agent %d: note to the chief: %v", a.ID, err)
 	}
 }
 
 // chiefSlotFreedNote is the note's text.
-func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, viaCard, closed bool) string {
-	where := "from its page"
-	if viaCard {
-		where = "from the slots card"
+func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, how slotsHow, closed bool) string {
+	who := "agent " + a.Name + " (\"" + label + "\", id " + strconv.FormatInt(a.ID, 10) + ")"
+	kept := " It is stopped, not deleted: it keeps its chat and task, and can be started again."
+	var line string
+	switch how {
+	case slotsByCard:
+		line = "[muster] Your owner stopped " + who + " from the slots card." + kept
+	case slotsByTask:
+		line = "[muster] muster stopped " + who + " because its task was completed." + kept
+	case slotsByAutostart:
+		line = "[muster] Your owner stopped " + who + " from its auto-start ask." + kept
+	case slotsByDestroy:
+		line = "[muster] " + strings.ToUpper(who[:1]) + who[1:] + " was deleted: it holds no slot."
+	default:
+		line = "[muster] Your owner stopped " + who + " from its page." + kept
 	}
-	line := "[muster] Your owner stopped agent " + a.Name + " (\"" + label + "\", id " + strconv.FormatInt(a.ID, 10) + ") " + where +
-		". It is stopped, not deleted: it keeps its chat and task, and can be started again."
 	switch {
 	case b == nil:
 		line += " Read your budget before you start another (agent_dispatch's answer carries it)."

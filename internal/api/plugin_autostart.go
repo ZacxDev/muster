@@ -416,6 +416,7 @@ func (s *Server) autostartStopForAnswer(ctx context.Context, id int64, answer st
 	}
 	s.clearAgentWork(ag.ID)
 	s.agentChangedFor(ag.OwnerID, ag.Name)
+	s.chiefSlotsAfterStop(ctx, ag.ID, slotsByAutostart)
 	if _, _, err := s.addTaskComment(ctx, commentByMuster, notes.Comment{NoteID: run.TaskID, Author: ownerReleaseAuthor,
 		Body: "Auto-start: you stopped the agent (" + ag.Name + ") muster had started on this task. Start it again from its page if you change your mind."}); err != nil {
 		s.logger.Printf("auto-start: task %d: comment the stop: %v", run.TaskID, err)

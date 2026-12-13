@@ -1228,9 +1228,10 @@ func (s *Server) goLifecycle(actor *http.Request, ctx context.Context, team int6
 	by, auditCtx := actorOf(actor), context.WithoutCancel(actor.Context())
 	safeGo(s.logger, string(step), func() {
 		if err := s.lifecycleNow(by, auditCtx, opCtx, team, a, step); err == nil && step == lifecycleStop {
-			// A slot this stop freed: the owner's slots card is refreshed, or
-			// closed once the chief has a slot free (chief_slots_card.go).
-			s.chiefSlotsAfterStop(opCtx, a.ID, false)
+			// A listed agent stopped: the owner's slots card marks its row,
+			// or closes once none it lists runs, and the chief is told
+			// (chief_slots_card.go).
+			s.chiefSlotsAfterStop(opCtx, a.ID, slotsByPage)
 		}
 	})
 }
@@ -1589,6 +1590,8 @@ func (s *Server) destroyAgent(ctx context.Context, id int64, destroy func(contex
 		if a.NoteID != nil {
 			s.settleAutostartAsks(opCtx, *a.NoteID, a.ID)
 		}
+		// A slots card listing it marks it gone, or closes (chief_slots_card.go).
+		s.chiefSlotsAfterDestroy(opCtx, a)
 		if a.ID != 0 {
 			s.broadcastTo(a.OwnerID, EventAgentChanged, a.Name)
 			s.attentionChanged(a.OwnerID, "agent-destroyed-"+strconv.FormatInt(a.ID, 10))

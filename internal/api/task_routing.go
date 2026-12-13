@@ -89,7 +89,7 @@ const (
 	chiefDispatchNoTask  = "no such task"
 	chiefDispatchLiveCap = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them). " +
 		"muster put the slots card (Chief's slots are full) in front of your owner (slots_card): it lists those agents, each with a Stop only " +
-		"your owner can tap. Tell your owner; you are told when a slot frees. Or use task_route_attention"
+		"your owner can tap. Tell your owner. Every answer carries your budget: retry when it shows a free slot. Or use task_route_attention"
 	chiefDispatchDailyCap  = "you have started the most agents allowed in a day (budget: today has reached daily_cap); use task_route_attention"
 	chiefDispatchGatedText = "is gated: only your owner can release it. If your owner just told you, typing in your chat, to do " +
 		"this work, call agent_dispatch again with owner_asked: true; otherwise use task_route_attention"

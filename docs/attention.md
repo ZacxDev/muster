@@ -523,15 +523,17 @@ request. A start still in flight and a window on a host hold a slot too; they
 are shown without a Stop.
 
 - **Stop** stops that agent through the agent page's own Stop (your session,
-  row-level security, a team agent's manager rule) and never deletes it: it
+  and only on your own card: a team's card or another person's, even one you
+  can read, stops nothing) and never deletes it: it
   keeps its chat and its task and can be started again. A row that is
   **Working now** asks once more (*Stop it now*), because stopping cuts its
   turn off; any other row stops on one tap. Nothing stops without your tap.
 - **It stays open while you work through it.** After a stop the card is
   redrawn: that row reads **Stopped**, with no button, and every other row keeps
-  its Stop, so you can stop several agents in one sitting. Each stop of an agent
-  it lists, here or on the agent's own page, tells the chief in its default
-  session that a slot is free.
+  its Stop, so you can stop several agents in one sitting. Each agent it lists
+  that is stopped (here, on its page, by its task completing, from its
+  auto-start ask) or deleted is marked on the card and noted to the chief in its
+  default session.
 - **One at a time.** At most one slots card is open for you
   (`attention_asks.chief_slots`, migration 0237, unique while open). A later
   live-cap refusal refreshes it, adding the agents it does not list yet, and

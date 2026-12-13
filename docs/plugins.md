@@ -3285,9 +3285,10 @@ daily-cap refusals included) — carries the current `budget`, as does
   occupants are added) instead of raising a second. `chief_slots_card {}`
   raises or refreshes the same card when the chief sees the cap is near; it
   answers `{"slots_card", "raised", "budget"}`, and refuses with no live slot
-  to show. Neither stops anything: only your tap does, and the chief is told in
-  its default session each time a stop of an agent the card lists frees a
-  slot.
+  to show. Neither stops anything: only your tap does. Each agent the card
+  lists that is stopped (from the card, its page, by its task completing, from
+  its auto-start ask) or deleted is noted to the chief in its default session;
+  an agent that ends by itself is told as its outcome.
 
 The count is the audit log, one function for both uses
 (`internal/plugins/chief_dispatch.go`, `chiefBudget`): the caps refuse on the

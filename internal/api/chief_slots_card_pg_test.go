@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // THE CHIEF'S SLOTS CARD (chief_slots_card.go), over a real Postgres, the real
@@ -107,7 +109,8 @@ func (f *slotsFixture) slotsNotes(t *testing.T) []string {
 		if err := rows.Scan(&c); err != nil {
 			t.Fatal(err)
 		}
-		if strings.HasPrefix(c, "[muster] Your owner stopped agent ") {
+		// Every slots note ends naming the card (open or closed).
+		if strings.HasPrefix(c, "[muster] ") && (strings.Contains(c, "The slots card stays open") || strings.Contains(c, "The slots card is closed")) {
 			out = append(out, c)
 		}
 	}
@@ -458,6 +461,121 @@ func TestTheSlotsCardStopsOnlyWhatItLists(t *testing.T) {
 	f.mustNotStop(t, byHand.ID, "a Stop of an agent the card does not list")
 	if got := f.agentStatus(t, byHand.ID); got != agents.StatusRunning {
 		t.Errorf("the hand-started agent is %q, want running", got)
+	}
+}
+
+// TestTheSlotsCardIsItsOwnersEvenToThoseWhoReadIt: attention_asks is
+// team-shared (0127), so row-level security lets a team member read the
+// team's card, which is not theirs. Its Stop is still its owner's only
+// (card.Owner == the reader): the member is refused as not found, and nothing
+// stops. The member is shown to READ the card first (the positive control),
+// so the refusal is the owner check's, not row-level security's.
+func TestTheSlotsCardIsItsOwnersEvenToThoseWhoReadIt(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("open slots cards %v, want 1", cards)
+	}
+	target := f.started[0]
+	sys := authz.System(context.Background())
+
+	// (An admin's session does not read another owner's card: attention_asks'
+	// team_read policy admits the owner, the owner's teams, and scope 'all',
+	// which only authz.System carries. The team member is the reader that
+	// row-level security lets through.)
+	// A team the owner manages, a second person its operator, and the team's
+	// own slots card listing the owner's agent.
+	store := users.NewPG(f.pool)
+	by := users.Actor{UserID: authz.OperatorUserID, Via: authz.ViaSession}
+	team, err := store.CreateTeam(sys, by, "Slots team "+strconv.FormatInt(time.Now().UnixNano(), 36), f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mate := f.newMember(t)
+	if err := store.SetTeamMember(sys, by, team.ID, mate, authz.TeamOperator); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		bg := authz.System(context.Background())
+		_, _ = f.pool.Exec(bg, `DELETE FROM attention_asks WHERE owner_id = $1`, team.ID)
+		_, _ = f.pool.Exec(bg, `DELETE FROM team_members WHERE team_id = $1`, team.ID)
+		_, _ = f.pool.Exec(bg, `DELETE FROM audit_log WHERE object = $1 OR team_id = $2`, users.TeamObject(team.ID), team.ID)
+		_, _ = f.pool.Exec(bg, `DELETE FROM users WHERE id = $1`, team.ID)
+	})
+	var teamCard int64
+	if err := f.pool.QueryRow(sys, `INSERT INTO attention_asks (owner_id, system_asker, asker_label, question, expires_at, kind, chief_slots, chief_slots_agents)
+		VALUES ($1, true, 'Chief''s slots', 'Chief''s slots are full', now() + interval '1 day', 'notice', true, ARRAY[$2]::bigint[]) RETURNING id`,
+		team.ID, target.ID).Scan(&teamCard); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := authz.NewMemberships([]authz.Membership{{Team: team.ID, Role: authz.TeamOperator}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asMate := authz.WithPrincipal(context.Background(), authz.Principal{UserID: mate, Role: authz.RoleMember, Via: authz.ViaSession, Teams: ms})
+	if a, err := f.srv.ext.Attention.Get(asMate, teamCard); err != nil || a.ID != teamCard {
+		t.Fatalf("control: the team member cannot read the team's card (%v), so this case would not reach the owner check", err)
+	}
+	if rec := f.stopFromCard(asMate, teamCard, target.ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("a team member's Stop on the team's card answered HTTP %d, want 404 (the card is its owner's)", rec.Code)
+	}
+	f.mustNotStop(t, target.ID, "a team member's Stop on a card not theirs")
+}
+
+// TestCompletingAListedAgentsTaskSettlesTheSlotsCard: the most common way a
+// slot frees. Completing the task of an agent the card lists marks its row
+// Stopped and notes the chief; completing the last one running closes it.
+func TestCompletingAListedAgentsTaskSettlesTheSlotsCard(t *testing.T) {
+	f := newSlotsFixture(t)
+	t1, t2 := f.task(t, "complete one"), f.task(t, "complete two")
+	pair := []agents.Agent{f.dispatch(t, t1), f.dispatch(t, t2)}
+	var raised struct {
+		SlotsCard int64 `json:"slots_card"`
+	}
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
+		t.Fatalf("raise the card: %+v %v", raised, err)
+	}
+	id := raised.SlotsCard
+	notesNow := func(want int) []string {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			ns := f.slotsNotes(t)
+			if len(ns) >= want || time.Now().After(deadline) {
+				return ns
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	f.humanPatch(t, t1.ID, notes.StatusComplete)
+	if n := f.sp.stops(pair[0].ID, 1); n != 1 {
+		t.Fatalf("completing task %d stopped its agent %d time(s), want 1", t1.ID, n)
+	}
+	ns := notesNow(1)
+	if len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(pair[0].ID, 10)+") because its task was completed") ||
+		!strings.Contains(ns[0], "stays open") {
+		t.Fatalf("the chief's notes after the completion: %q; want one naming the completed task's agent, the card open", ns)
+	}
+	card, _ := f.srv.ext.Attention.Get(f.asOwner, id)
+	if card.Status != attention.Open {
+		t.Fatalf("after one of two listed agents stopped the card is %q, want open", card.Status)
+	}
+	html := chiefSlotsCardHTML(f.srv.chiefSlotsViewFor(f.asOwner, card, chiefSlotsBackFeed))
+	rows := strings.Split(html, "<li ")[1:]
+	if len(rows) != 2 || !strings.Contains(rows[0], "data-chief-slot-stopped>Stopped<") || !strings.Contains(rows[1], "data-chief-slot-stop>") {
+		t.Fatalf("the card after the completion does not mark the first row Stopped and keep the second's Stop:\n%s", html)
+	}
+	f.humanPatch(t, t2.ID, notes.StatusComplete)
+	if n := f.sp.stops(pair[1].ID, 1); n != 1 {
+		t.Fatalf("completing task %d stopped its agent %d time(s), want 1", t2.ID, n)
+	}
+	ns = notesNow(2)
+	if len(ns) != 2 || !strings.Contains(ns[1], "The slots card is closed") {
+		t.Fatalf("the chief's notes after the last completion: %q; want a second saying the card closed", ns)
+	}
+	if card, _ := f.srv.ext.Attention.Get(f.asOwner, id); card.Status != attention.Cancelled {
+		t.Fatalf("after its last listed agent's task completed the card is %q, want closed", card.Status)
 	}
 }
 
