@@ -1,0 +1,360 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/plugins"
+)
+
+// THE CHIEF'S SLOTS CARD (chief_slots_card.go), over a real Postgres, the real
+// chief-dispatch ledger and the real attention store: a start refused for the
+// live cap raises ONE card (a second refusal reuses it); the card lists the
+// agents holding the slots with their task, its status, their last activity
+// and "Working now"; a Stop from the card stops that agent (stopped, not
+// deleted: it keeps its task) and frees the slot, closes the card and tells the
+// chief, after which a start succeeds; another owner, or an agent the card
+// does not list, stops nothing; and chief_slots_card raises the card and
+// stops nothing.
+//
+// ⚠ RED ON THE PRE-CHANGE TREE: TestALiveCapRefusalRaisesOneSlotsCard reads
+// the queue with SQL and the tool's own refusal constant, both of which exist
+// before this change, so it is red there for a behavioural reason (no card is
+// ever raised). The Stop route, the tool and the rows are new surfaces.
+
+// slotsFixture is the completed-task fixture (its recording Stop writes
+// `stopped`), with the cap filled by the chief's own starts.
+type slotsFixture struct {
+	*completeStopFixture
+	tasks   []notes.Note
+	started []agents.Agent
+}
+
+func newSlotsFixture(t *testing.T) *slotsFixture {
+	t.Helper()
+	f := &slotsFixture{completeStopFixture: newCompleteStopFixture(t)}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE owner_id = $1`, f.owner)
+	})
+	return f
+}
+
+// fill has the chief start agents until its live cap is full.
+func (f *slotsFixture) fill(t *testing.T) {
+	t.Helper()
+	for i := 0; i < plugins.MaxChiefLiveAgents; i++ {
+		n := f.task(t, "slot fixture "+strconv.Itoa(i))
+		f.tasks = append(f.tasks, n)
+		f.started = append(f.started, f.dispatch(t, n))
+	}
+}
+
+// openNotices is the owner's open notices, read with SQL (no new API).
+func (f *slotsFixture) openNotices(t *testing.T) []int64 {
+	t.Helper()
+	rows, err := f.pool.Query(authz.System(context.Background()), `SELECT id FROM attention_asks
+		WHERE owner_id = $1 AND kind = 'notice' AND status = 'open' AND question LIKE 'Chief''s slots are full%' ORDER BY id`, f.owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, id)
+	}
+	return out
+}
+
+// stopFromCard posts a row's Stop as ctx's principal.
+func (f *slotsFixture) stopFromCard(ctx context.Context, card, agent int64, back string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/attention/chief-slots/"+strconv.FormatInt(card, 10)+"/agents/"+strconv.FormatInt(agent, 10)+"/stop",
+		strings.NewReader(url.Values{"back": {back}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req = req.WithContext(ctx)
+	req.SetPathValue("ask", strconv.FormatInt(card, 10))
+	req.SetPathValue("id", strconv.FormatInt(agent, 10))
+	rec := httptest.NewRecorder()
+	f.srv.handleChiefSlotsStop(rec, req)
+	return rec
+}
+
+// slotsNotes is muster's slot notes in the chief's chat.
+func (f *slotsFixture) slotsNotes(t *testing.T) []string {
+	t.Helper()
+	rows, err := f.pool.Query(f.asOwner, `SELECT content FROM chat_messages WHERE agent_id = $1 AND role = 'user' ORDER BY id`, f.chief.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var c string
+		if err := rows.Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(c, "[muster] Your owner stopped agent ") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// TestALiveCapRefusalRaisesOneSlotsCard: at the live cap a refused start
+// raises exactly one open card on the owner's queue, and a second refused
+// start reuses it (no second card). The refusal names the card.
+func TestALiveCapRefusalRaisesOneSlotsCard(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	if got := f.openNotices(t); len(got) != 0 {
+		t.Fatalf("control: with the cap just filled (nothing refused) the queue holds slots cards %v", got)
+	}
+	first := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused one").ID})
+	if !strings.Contains(first, chiefDispatchLiveCap[:40]) {
+		t.Fatalf("at the cap a start answered %s; want the live cap's refusal", first)
+	}
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("after one refusal the queue holds %d open slots cards (%v), want 1", len(cards), cards)
+	}
+	var out struct {
+		Error     string `json:"error"`
+		SlotsCard int64  `json:"slots_card"`
+	}
+	if err := json.Unmarshal([]byte(first), &out); err != nil || out.SlotsCard != cards[0] || out.Error != chiefDispatchLiveCap {
+		t.Fatalf("the refusal %s does not name card %d with the live cap's sentence", first, cards[0])
+	}
+	second := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused two").ID})
+	if again := f.openNotices(t); len(again) != 1 || again[0] != cards[0] {
+		t.Fatalf("a second refusal left open slots cards %v, want only %d", again, cards[0])
+	}
+	if !strings.Contains(second, `"slots_card":`+strconv.FormatInt(cards[0], 10)) {
+		t.Fatalf("the second refusal %s does not reuse card %d", second, cards[0])
+	}
+}
+
+// TestTheSlotsCardListsTheOccupants: the card lists every agent the chief
+// started that holds a slot, each with its task's number and status, its last
+// activity, "Working now" on the one whose turn runs, and a Stop.
+func TestTheSlotsCardListsTheOccupants(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	sys := authz.System(context.Background())
+	// Pairwise-distinct facts: the first agent's task is in review and it was
+	// last active 3 days ago; the second's turn is running now.
+	if _, err := f.pool.Exec(sys, `UPDATE notes SET status = 'ready_for_review' WHERE id = $1`, f.tasks[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(sys, `UPDATE agents SET activity_at = now() - interval '3 days 2 hours' WHERE id = $1`, f.started[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if !f.srv.turns.enter(f.started[1].ID) {
+		t.Fatal("fixture: the turn gate refused a turn")
+	}
+	defer f.srv.turns.leave(f.started[1].ID)
+	f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("open slots cards %v, want 1", cards)
+	}
+	a, err := f.srv.ext.Attention.Get(f.asOwner, cards[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := f.srv.chiefSlotsViewFor(f.asOwner, a, chiefSlotsBackFeed)
+	if v == nil {
+		t.Fatal("the owner's slots card draws no rows")
+	}
+	html := chiefSlotsCardHTML(v)
+	if !strings.Contains(html, "Chief&#39;s slots are full: 5 of 5 live") {
+		t.Errorf("the card's headline is not the live count:\n%s", html)
+	}
+	rows := strings.Split(html, "<li ")[1:]
+	if len(rows) != plugins.MaxChiefLiveAgents {
+		t.Fatalf("the card draws %d rows, want %d:\n%s", len(rows), plugins.MaxChiefLiveAgents, html)
+	}
+	working := 0
+	for i, ag := range f.started {
+		row := rows[i]
+		if !strings.Contains(row, `data-agent-id="`+strconv.FormatInt(ag.ID, 10)+`"`) {
+			t.Errorf("row %d is not agent %d's:\n%s", i, ag.ID, row)
+		}
+		if !strings.Contains(row, ">Task #"+strconv.FormatInt(f.tasks[i].ID, 10)+"</a>") {
+			t.Errorf("row %d does not name task %d:\n%s", i, f.tasks[i].ID, row)
+		}
+		if !strings.Contains(row, "slot fixture "+strconv.Itoa(i)) {
+			t.Errorf("row %d does not carry its task's title:\n%s", i, row)
+		}
+		if !strings.Contains(row, "/attention/chief-slots/"+strconv.FormatInt(cards[0], 10)+"/agents/"+strconv.FormatInt(ag.ID, 10)+"/stop") {
+			t.Errorf("row %d has no Stop for agent %d:\n%s", i, ag.ID, row)
+		}
+		if strings.Contains(row, chiefSlotsWorking) {
+			working++
+		}
+	}
+	if !strings.Contains(rows[0], "Ready for review") || !strings.Contains(rows[0], "Active <time") || !strings.Contains(rows[0], ">3d ago</time>") {
+		t.Errorf("the first row does not say its task is in review and it was active 3d ago:\n%s", rows[0])
+	}
+	if strings.Contains(rows[2], "Ready for review") {
+		t.Errorf("a row whose task is not in review says it is:\n%s", rows[2])
+	}
+	if working != 1 || !strings.Contains(rows[1], chiefSlotsWorking) || !strings.Contains(rows[1], "data-chief-slot-confirm") {
+		t.Errorf("%d rows say Working now, want only the second, behind a confirm:\n%s", working, html)
+	}
+	if strings.Contains(rows[0], "data-chief-slot-confirm") {
+		t.Errorf("an idle row's Stop is behind a confirm, want one tap:\n%s", rows[0])
+	}
+}
+
+// TestAStopFromTheSlotsCardFreesASlot: a row's Stop stops that agent (status
+// stopped, the agent and its task kept), closes the card now that a slot is
+// free, tells the chief, and the start the cap refused then succeeds.
+func TestAStopFromTheSlotsCardFreesASlot(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	waiting := f.task(t, "approved but refused")
+	f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID})
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("open slots cards %v, want 1", cards)
+	}
+	victim := f.started[2]
+	rec := f.stopFromCard(f.asOwner, cards[0], victim.ID, chiefSlotsBackFeed)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("the Stop answered HTTP %d %s", rec.Code, rec.Body)
+	}
+	if loc := rec.Header().Get("Location"); loc != "/attention?settled="+strconv.FormatInt(cards[0], 10)+"#ask-"+strconv.FormatInt(cards[0], 10) {
+		t.Errorf("the Stop landed on %q; want the card settled on the feed", loc)
+	}
+	if n := f.sp.stops(victim.ID, 1); n != 1 {
+		t.Fatalf("agent %d was stopped %d time(s), want 1", victim.ID, n)
+	}
+	for _, a := range f.started {
+		if a.ID != victim.ID && f.sp.stops(a.ID, 0) != 0 {
+			t.Errorf("agent %d, not tapped, was stopped", a.ID)
+		}
+	}
+	got, err := agents.NewPG(f.pool).Get(f.asOwner, victim.ID)
+	if err != nil {
+		t.Fatalf("the stopped agent is gone (a Stop must not delete): %v", err)
+	}
+	if got.Status != agents.StatusStopped || got.NoteID == nil || *got.NoteID != f.tasks[2].ID {
+		t.Fatalf("the stopped agent: status %q, task %v; want stopped on task %d", got.Status, got.NoteID, f.tasks[2].ID)
+	}
+	if n, err := f.notes.Get(f.asOwner, f.tasks[2].ID); err != nil || n.Status == notes.StatusComplete {
+		t.Fatalf("the stopped agent's task: %+v %v; want it kept, not completed", n.Status, err)
+	}
+	card, err := f.srv.ext.Attention.Get(f.asOwner, cards[0])
+	if err != nil || card.Status != attention.Cancelled {
+		t.Fatalf("the card after the slot freed: %q %v; want it closed", card.Status, err)
+	}
+	if ns := f.slotsNotes(t); len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(victim.ID, 10)+") from the slots card") ||
+		!strings.Contains(ns[0], "4 of 5 — a slot is free") {
+		t.Fatalf("the chief's notes about the stop: %q; want one saying a slot is free", ns)
+	}
+	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID})
+	if strings.Contains(text, `"error"`) || !strings.Contains(text, `"agent_id"`) {
+		t.Fatalf("after the Stop, the refused start is still refused: %s", text)
+	}
+}
+
+// TestTheSlotsCardStopsOnlyWhatItLists: another owner cannot stop through the
+// card — not with the owner's card (row-level security: not found), not with
+// their own card naming the owner's agent (not one of their slots) — and the
+// owner's own card does not stop an agent it does not list (one started by
+// hand). Nothing is stopped by any of them.
+func TestTheSlotsCardStopsOnlyWhatItLists(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("open slots cards %v, want 1", cards)
+	}
+	target := f.started[0]
+
+	other := f.newMember(t)
+	asOther := f.as(other)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE owner_id = $1`, other)
+	})
+	if rec := f.stopFromCard(asOther, cards[0], target.ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("another owner's Stop on the owner's card answered HTTP %d, want 404", rec.Code)
+	}
+	theirs, err := f.srv.ext.Attention.Create(asOther, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
+		Question: "Chief's slots are full: 0 of 5 live", Notice: true, ChiefSlots: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.stopFromCard(asOther, theirs.ID, target.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
+		t.Errorf("another owner's Stop on their own card naming the owner's agent answered HTTP %d, want 409", rec.Code)
+	}
+	byHand := f.byHand(t, f.tasks[1], "slots-by-hand")
+	if rec := f.stopFromCard(f.asOwner, cards[0], byHand.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
+		t.Errorf("the owner's Stop of an agent the card does not list answered HTTP %d, want 409", rec.Code)
+	}
+	f.mustNotStop(t, target.ID, "another owner's Stops")
+	f.mustNotStop(t, byHand.ID, "a Stop of an agent the card does not list")
+	if got := f.agentStatus(t, byHand.ID); got != agents.StatusRunning {
+		t.Errorf("the hand-started agent is %q, want running", got)
+	}
+}
+
+// TestTheChiefSlotsToolRaisesTheCardAndStopsNothing: chief_slots_card with no
+// live slot raises nothing; with some it raises the card (once: a second call
+// reuses it), and it stops no agent, whatever it is passed.
+func TestTheChiefSlotsToolRaisesTheCardAndStopsNothing(t *testing.T) {
+	f := newSlotsFixture(t)
+	if text := f.call(f.chief, chiefSlotsCardTool, map[string]any{}); errorText(t, text) != chiefSlotsNoneHeld {
+		t.Fatalf("with no live slot the tool answered %s; want %q", text, chiefSlotsNoneHeld)
+	}
+	near := []agents.Agent{f.dispatch(t, f.task(t, "near one")), f.dispatch(t, f.task(t, "near two"))}
+	var first struct {
+		SlotsCard int64 `json:"slots_card"`
+		Raised    bool  `json:"raised"`
+		Budget    struct {
+			Live int `json:"live"`
+		} `json:"budget"`
+	}
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{"agent_id": near[0].ID})), &first); err != nil ||
+		first.SlotsCard <= 0 || !first.Raised || first.Budget.Live != 2 {
+		t.Fatalf("the tool's first answer: %+v %v; want a raised card with live 2", first, err)
+	}
+	a, err := f.srv.ext.Attention.Get(f.asOwner, first.SlotsCard)
+	if err != nil || !a.ChiefSlots || a.Kind != attention.KindNotice || !strings.HasPrefix(a.Question, "Chief's slots are nearly full: 2 of 5 live") {
+		t.Fatalf("the raised card: %+v %v", a, err)
+	}
+	var second struct {
+		SlotsCard int64 `json:"slots_card"`
+		Raised    bool  `json:"raised"`
+	}
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &second); err != nil ||
+		second.SlotsCard != first.SlotsCard || second.Raised {
+		t.Fatalf("the tool's second answer: %+v %v; want card %d reused", second, err, first.SlotsCard)
+	}
+	for _, ag := range near {
+		f.mustNotStop(t, ag.ID, "chief_slots_card")
+	}
+}
+
+// TestTheSlotsStopRouteIsTheRegisteredOne: the literal pattern the route is
+// registered under (provisioner_seam_test derives routes from literals) is
+// the path the card's rows post to.
+func TestTheSlotsStopRouteIsTheRegisteredOne(t *testing.T) {
+	if chiefSlotsStopPath != "/attention/chief-slots/{ask}/agents/{id}/stop" {
+		t.Fatalf("chiefSlotsStopPath = %q; the registered route is /attention/chief-slots/{ask}/agents/{id}/stop", chiefSlotsStopPath)
+	}
+}

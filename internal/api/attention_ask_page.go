@@ -129,8 +129,12 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 			it.stepUpWhy = s.cardStepUpWhy(r.Context(), a)
 		}
 	}
-	// A scheduled job's notice draws the job's card (hostjobs_notice.go).
+	// A scheduled job's notice draws the job's card (hostjobs_notice.go);
+	// the chief's slots card, its rows (chief_slots_card.go).
 	it.hostJob = s.hostJobCardFor(r.Context(), a)
+	if a.Status == attention.Open {
+		it.slots = s.chiefSlotsViewFor(r.Context(), a, chiefSlotsBackPage)
+	}
 	// Its reference cards and work chips, the item it was raised from first,
 	// read NOW as the viewer (ask_refs.go).
 	it.refCards = s.askRefCards(r.Context(), askReadRefs(a.Refs, a.Context))
@@ -364,6 +368,9 @@ func askQuestionHTML(a attention.Ask) string {
 func askPageQuestionHTML(a attention.Ask, it attentionItem) (string, string) {
 	if it.hostJob != nil {
 		return hostJobCardHTML(it.hostJob), ""
+	}
+	if it.slots != nil {
+		return chiefSlotsCardHTML(it.slots), ""
 	}
 	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
 	// the session and the exact text, OPEN and ABOVE the question — never

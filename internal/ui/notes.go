@@ -1621,6 +1621,17 @@ func plural(n int, one, many string) string {
 	return strconv.Itoa(n) + " " + many
 }
 
+// TaskStatusLabel is a task status in the words the task's own badge and
+// selector use ("Ready for review"); an unknown status is returned as it is.
+func TaskStatusLabel(status string) string {
+	for _, v := range taskStatusValues() {
+		if v[0] == status {
+			return v[1]
+		}
+	}
+	return status
+}
+
 // taskStatusValues is the ordered list of statuses with display labels, used for
 // the badge and the selector.
 func taskStatusValues() [][2]string {

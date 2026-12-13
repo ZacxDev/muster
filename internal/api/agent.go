@@ -505,6 +505,13 @@ func (s *Server) agentTools() []agentTool {
 		// agent_dispatch, chief-only and on MCP like it.
 		if chiefDispatchOn(s.ext) {
 			tools = append(tools, agentTool{def: reposListToolDef(), mcp: true, chiefOnly: true})
+			// chief_slots_card (chief_slots_card.go): the owner's card of the
+			// agents holding the chief's live slots, each with the owner's
+			// Stop. It only raises the card. Chief-only and on MCP, with
+			// agent_dispatch.
+			if s.ext.Attention != nil {
+				tools = append(tools, agentTool{def: chiefSlotsToolDef(), mcp: true, chiefOnly: true})
+			}
 		}
 		// succession_propose (succession.go): the chief proposes a session that
 		// continues the one its owner asked about from its view; only the owner's

@@ -365,13 +365,22 @@ func (s *Server) derivedCardState(ctx context.Context, a agents.Agent, status st
 	switch {
 	case status == agents.StatusPending || status == agents.StatusProvisioning || agents.KickoffOwed(a):
 		return ui.DispatchStarting, ""
-	case s.turns.busy(a.ID):
-		return ui.DispatchWorking, ""
-	}
-	if holder, err := s.ext.Agents.KickoffClaimHolder(ctx, a.ID); err == nil && holder != "" {
+	case s.agentTurnInFlight(ctx, a):
 		return ui.DispatchWorking, ""
 	}
 	return ui.DispatchWaiting, ""
+}
+
+// agentTurnInFlight reports whether a turn of agent a's is running now: a
+// chat turn here (turnGate) or its first turn (the kickoff claim is held).
+// THE "working" rule: the dispatch card's state (derivedCardState) and the
+// chief's slots card's "Working now" (chief_slots_card.go) both read it.
+func (s *Server) agentTurnInFlight(ctx context.Context, a agents.Agent) bool {
+	if s.turns.busy(a.ID) {
+		return true
+	}
+	holder, err := s.ext.Agents.KickoffClaimHolder(ctx, a.ID)
+	return err == nil && holder != ""
 }
 
 // handleDispatchCard serves GET /ui/dispatch-card: one card, for ?agent=<id>

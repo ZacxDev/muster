@@ -218,7 +218,12 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 	case err == nil:
 	case errors.As(err, &refusal):
 		return agents.Agent{}, string(refusal)
-	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
+	case errors.Is(err, plugins.ErrChiefLiveCap):
+		// The owner sees who holds the slots, each with a Stop
+		// (chief_slots_card.go).
+		s.raiseSlotsForRefusal(ctx, res.Budget)
+		return agents.Agent{}, autostartBudget
+	case errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
 		return agents.Agent{}, autostartBudget
 	case reservationBusy(err):
 		return agents.Agent{}, autostartBusy

@@ -40,6 +40,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/askref"
@@ -356,6 +357,10 @@ type Ask struct {
 	// PhoneDecision is a phone decision card's binding (New.PhoneDecision,
 	// migration 0235; phone_decision.go), nil for every other ask.
 	PhoneDecision *PhoneDecision `json:"-"`
+	// ChiefSlots: the ask is THE CHIEF'S SLOTS CARD (New.ChiefSlots,
+	// migration 0236; internal/api chief_slots_card.go), false for every
+	// other ask.
+	ChiefSlots bool `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -488,7 +493,19 @@ type New struct {
 	// its notification showed. Set ONLY by internal/api's phone decision
 	// cards, never from a request; Clean requires muster's own asker.
 	PhoneDecision *PhoneDecision
+	// ChiefSlots files THE CHIEF'S SLOTS CARD (migration 0236; internal/api
+	// chief_slots_card.go): muster's own notice listing the agents that hold
+	// the chief's live slots, each with a Stop the owner taps. Set ONLY by
+	// internal/api raiseChiefSlotsCard; Clean requires a notice. At most one
+	// is open per owner (0236's unique index): a second Create is refused
+	// with a unique violation (ErrChiefSlotsOpen), which the caller reads as
+	// "reuse the open one".
+	ChiefSlots bool
 }
+
+// ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
+// already has one open (migration 0236's attention_asks_one_open_chief_slots).
+var ErrChiefSlotsOpen = errors.New("attention: the owner already has an open slots card")
 
 // WithAudit is New.With: the audit row's action and object, and its detail
 // for the new ask's id.
@@ -572,6 +589,9 @@ func Clean(n New) (New, error) {
 	}
 	if n.APITokenID > 0 && (!n.Asker.System || n.Notice || n.StepUp != nil || n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.OwnerCard) {
 		return n, fmt.Errorf("%w: a key's ask is muster's own question to its owner, and nothing else", ErrInvalid)
+	}
+	if n.ChiefSlots && (!n.Notice || !n.Asker.System) {
+		return n, fmt.Errorf("%w: a slots card is muster's own notice", ErrInvalid)
 	}
 	if n.Notice {
 		switch {
@@ -847,7 +867,7 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -859,7 +879,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -1097,11 +1117,15 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		phone = raw
 	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots))
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {
+			return Ask{}, ErrChiefSlotsOpen
+		}
 		return Ask{}, err
 	}
 	if n.ToChief {

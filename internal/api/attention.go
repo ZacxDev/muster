@@ -208,12 +208,19 @@ type attentionItem struct {
 	// pushTitle and its body pushText, whole lines, no options line. Not
 	// serialised.
 	optionsOnly bool
-	// pushTitle, when set, is the notification's title (optionsOnly's card).
+	// pushTitle, when set, is the notification's title (optionsOnly's card;
+	// the chief's slots card).
 	pushTitle string
 	// phoneDraft, when set, is a phone decision card's draft as a
 	// draft_media phone checks it (push.V2Draft, phoneDraftOf): payload v2's
 	// `draft`. Not serialised.
 	phoneDraft *push.V2Draft
+	// chiefSlotsCard: the item is THE CHIEF'S SLOTS CARD (chief_slots_card.go,
+	// attention.Ask.ChiefSlots); slots its rows, read now for the reader
+	// (withAskBoxes, the ask page), nil everywhere else (a push,
+	// attention_list). Not serialised.
+	chiefSlotsCard bool
+	slots          *chiefSlotsView
 	// pushURL, when set, is where the notification's tap opens: a phone
 	// decision card's (phone_decisions.go) is its subject's own card, never
 	// the ask's page. Not serialised.
@@ -1123,9 +1130,13 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 		}
 		if items[i].Kind == attentionKindNotice && owner > 0 {
 			// A notice has no answer box (so no mic): only its session — and,
-			// for a scheduled job's, the job's card (hostjobs_notice.go).
+			// for a scheduled job's, the job's card (hostjobs_notice.go); for
+			// the chief's slots card, its rows (chief_slots_card.go).
 			if s.hostJobs != nil && strings.HasPrefix(items[i].Source, hostJobNoticeLabelPrefix) {
 				items[i].hostJob = s.hostJobCardByID(ctx, items[i].AskID)
+			}
+			if items[i].chiefSlotsCard {
+				items[i].slots = s.chiefSlotsViewByID(ctx, items[i].AskID, chiefSlotsBackFeed)
 			}
 			if links {
 				items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
@@ -1304,8 +1315,9 @@ const sessionPushTitle = "A session is waiting on you"
 // title, plained once at the sink, goNotify); a waiting session's fixed
 // sessionPushTitle.
 func attentionPushTitle(it attentionItem) string {
-	if it.pushTitle != "" && it.Kind == attentionKindAsk {
-		// An officer's task's dispatch card names what it asks to do.
+	if it.pushTitle != "" && (it.Kind == attentionKindAsk || it.chiefSlotsCard) {
+		// An officer's task's dispatch card names what it asks to do; the
+		// chief's slots card, that its slots are full.
 		return it.pushTitle
 	}
 	if it.stepUp != nil && it.Kind == attentionKindAsk {
@@ -1359,8 +1371,9 @@ const (
 // before notifyName's decorated one. "" (the title as it is) for no window, or
 // for an ask, question or notice with no human name.
 func attentionCodenameTitle(it attentionItem) (title, keep string) {
-	if (it.stepUp != nil || it.pushTitle != "") && it.Kind == attentionKindAsk {
-		// A step-up card is muster's own: no window to name.
+	if (it.stepUp != nil || it.pushTitle != "") && (it.Kind == attentionKindAsk || it.chiefSlotsCard) {
+		// A step-up card is muster's own: no window to name (nor has the
+		// chief's slots card).
 		return "", ""
 	}
 	switch it.Kind {
@@ -1431,6 +1444,10 @@ func attentionPushBody(it attentionItem) string {
 		}
 		return DraftPushBody
 	case attentionKindNotice:
+		if it.chiefSlotsCard && it.pushText != "" {
+			// The chief's slots card: what it asks, under its title.
+			return push.CutClusters(pushLine(it.pushText), attentionPushBodyMax)
+		}
 		// The session's focus title, then the chief's message: no options
 		// line, because a notice has none (and no buttons, payload v2's `ask`
 		// is not sent for it: attentionNotification).
@@ -1975,6 +1992,12 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("GET "+attentionSummaryPath, s.requireAPIToken(s.handleAttentionSummary))
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/answer", s.requireOperatorWrite(s.handleAttentionAnswerForm))
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/cancel", s.requireOperatorWrite(s.handleAttentionCancelForm))
+	// A row's Stop on the chief's slots card (chief_slots_card.go): the
+	// owner's session, same-origin; the handler checks the card, the slot and
+	// the provisioner, and stops through the agent page's own lifecycle.
+	// The pattern is spelled literally (provisioner_seam_test derives the
+	// provisioner's routes from literal patterns); it equals chiefSlotsStopPath.
+	mux.HandleFunc("POST /attention/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
 	// A step-up card's Confirm or Refuse in the browser, each behind a passkey
 	// ceremony made for that card (stepup_web_confirm.go).
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/stepup/passkey/options", s.requireOperatorWrite(s.handleStepUpCardPasskeyOptions))
@@ -2430,6 +2453,9 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		// and the item's page draw it — the raw stderr only under its
 		// folded Details.
 		b.WriteString(hostJobCardHTML(it.hostJob))
+	} else if it.slots != nil {
+		// The chief's slots card: its rows, read now (chief_slots_card.go).
+		b.WriteString(chiefSlotsCardHTML(it.slots))
 	} else {
 		b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
 `)

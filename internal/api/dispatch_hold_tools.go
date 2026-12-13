@@ -114,7 +114,8 @@ const (
 	dispatchRequestModel    = "model is only for pod/gateway and pod/claude-code"
 	dispatchRequestTaskRepo = "task %d already names its repository (%s): omit repo"
 	dispatchRequestLiveCap  = "your owner already has the most live agents muster may start for them (budget: live has reached " +
-		"live_cap; live_agents lists them): nothing was held"
+		"live_cap; live_agents lists them): nothing was held. muster put the card \"Chief's slots are full\" on your owner's Asks " +
+		"(slots_card): it lists those agents, each with a Stop only your owner can tap"
 	dispatchRequestDailyCap = "muster has started the most agents allowed for your owner in a day (budget: today has reached " +
 		"daily_cap): nothing was held"
 
@@ -490,7 +491,7 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	if b := s.chiefBudgetNow(ctx); b != nil {
 		switch {
 		case b.LiveFull():
-			return dispatchRefusal(dispatchRequestLiveCap, b)
+			return s.liveCapRefusal(ctx, dispatchRequestLiveCap, b)
 		case b.DailyFull():
 			return dispatchRefusal(dispatchRequestDailyCap, b)
 		}
@@ -729,7 +730,7 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		s.logger.Printf("dispatch_approve: reserve a start (%s, %s), busy: %v", object, id, err)
 		return refuse(fmt.Sprintf(dispatchApproveBusy, id))
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return dispatchRefusal(dispatchRequestLiveCap, res.Budget)
+		return s.liveCapRefusal(ctx, dispatchRequestLiveCap, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(dispatchRequestDailyCap, res.Budget)
 	case isOfficerLaneCap(err):
