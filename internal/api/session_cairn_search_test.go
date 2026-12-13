@@ -190,7 +190,6 @@ func TestCairnSearchTellsEveryStateApart(t *testing.T) {
 		{"no hits, from cache", cachedNoHits, nil, "no-hits", cache, "cache", true, false},
 		{"hits, from cache", cachedHits, nil, "hits", cache, "cache", true, true},
 		{"unreachable, no cache", mirror.CairnSearch{Status: mirror.CairnUnreachable, Detail: "cairn search exited 3"}, nil, "cairn-unreachable", nothing, "", false, false},
-		{"the host's cairn is too old", mirror.CairnSearch{Status: mirror.CairnTooOld}, nil, "cairn-too-old", nothing, "", false, false},
 		{"no readable scope", mirror.CairnSearch{Status: mirror.CairnSearchScopeAbsent}, nil, "scope-absent",
 			"the store holds no scope for this session's repo that its host's Cairn credential can read (absent, or not readable: " +
 				"the store does not say which): nothing was searched — this is NOT \"no hits\"", "", false, false},

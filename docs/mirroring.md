@@ -2325,7 +2325,9 @@ Both answers are JSON documents, read with unknown fields ignored.
 The client picks the scope and the store from its own routes table, exactly as
 for the session itself. An unrouted repo is the client's refusal (exit 11:
 `scope-unrouted`), never a guess. Each call has 5 seconds, a read 15, and the
-host runs at most 4 client processes at once. The client's stderr is
+host runs at most 4 client processes at once. A call's output is read to at
+most 1 MiB: past it, the read answers `cairn-error` (`too-big`) and nothing of
+it is parsed. The client's stderr is
 discarded; its exit code decides: 0 the store answered, 3 nothing was read
 (`cairn-unreachable`), 11 `scope-unrouted`, anything else `cairn-error` (5 is
 also a store too old for the JSON listing). Only `no-arc-registered` (exit 0)
@@ -2359,7 +2361,7 @@ cairn search --json --repo <cwd> -- <query>
 Never a transcript search. The query is checked again on the host (one line,
 at most 200 bytes, no control or invisible character) before anything runs.
 The call has 12 seconds, counts toward the same 4 client processes, and its
-output is read to at most 1 MiB (past it: `cairn-error`). The answer is one
+output is read to at most 1 MiB (past it: `cairn-error`, `too-big`). The answer is one
 JSON document (schema 1), read with unknown fields ignored; its exit code and
 status decide together:
 
@@ -2373,11 +2375,10 @@ status decide together:
 - 11 `scope-unrouted`; anything else, or a status its exit or hunks
   contradict, `cairn-error`.
 
-**A client too old for the search** answers exit 2 (usage) and says so on
-stderr. The host reads at most 4 KiB of stderr, only for this, and never
-forwards it: exit 2 with stderr naming `--json` or an `unknown subcommand`
-answers `cairn-too-old`; any other exit 2 is `cairn-error`. Upgrade the host's
-`cairn` client to one with `search --json`.
+**Exit 2** (the client refused the command) answers `cairn-error` with a fixed
+detail: the host's `cairn` refused the search command and probably predates
+`cairn search --json`. Upgrade the host's `cairn` client. The client's stderr
+is discarded, as for every verb; no prose is read.
 
 The search is its own capability in the host's hello: a muster-mirror that
 reads arcs but predates the search is never sent one, and the chief hears

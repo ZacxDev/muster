@@ -2508,12 +2508,11 @@ character; anything else is refused before any host is asked.
 | `host-unsupported` | the host's muster-mirror predates the search | no |
 | `cairn-disabled` | the host's muster-mirror runs without `-cairn` | no |
 | `cairn-missing` | the host has no `cairn` client to run | no |
-| `cairn-too-old` | the host's `cairn` client predates `search --json` | no |
 | `scope-unrouted` | the session's repo is routed to no store on that host | no |
 | `scope-absent` | the store holds no scope for the repo that the host's credential can read (absent, or not readable: the store does not say which) | no |
 | `scope-unreadable` | the store answered, but none of the scope's notes could be parsed | no |
 | `cairn-unreachable` | the store could not be reached and the client has no cache, or the host did not answer in time | no |
-| `cairn-error` | anything else (a malformed answer, a refused archive) | no |
+| `cairn-error` | anything else, its `detail` saying what: the host's `cairn` refused the search command (exit 2: it probably predates `search --json`, so upgrade it), an answer past 1 MiB, a malformed answer, a refused archive | no |
 
 A status that searched nothing carries a note saying it is **not** "no hits".
 A `hits` or `no-hits` answer says `served_from`: `live`, or `cache` with a note

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"time"
 
@@ -44,35 +43,21 @@ import (
 // A document's `malformed` (entries in scope that could not be read) makes a
 // served answer PARTIAL, and its count is carried.
 //
-// 🔴 "TOO OLD" IS EXIT 2 AND THE CLIENT NAMING THE MISSING PIECE. A client
-// that predates `search --json` refuses the flag with a usage exit, saying so
-// on stderr (`search does not accept "--json"`), and one that predates the
-// verb says `unknown subcommand`. So the rule (cairnSearchTooOld): exit 2 AND
-// the first cairnSearchStderrMax bytes of stderr contain `--json` or
-// `unknown subcommand`. Any other exit 2 is a usage refusal (cairn-error): the
-// argv is fixed, so it is not the chief's to fix. stderr is read ONLY for this
-// rule and never forwarded (it may name a store).
+// 🔴 EXIT 2 IS A REFUSAL OF THE COMMAND ITSELF. The argv is fixed, so it is not
+// the chief's to fix: the likeliest cause is a client that predates
+// `cairn search --json`, and the answer says so — cairn-error with a fixed
+// detail. The client's stderr is discarded, as for every verb (it may name a
+// store); no prose is read.
+//
+// 🔴 THE OUTPUT IS BOUNDED (cairnStdoutMax): an answer past it is cairn-error
+// "too-big", never parsed.
 
 const (
 	// cairnSearchCallTimeout bounds the search's one client call: a live
 	// search syncs before it searches, so it gets longer than a read verb,
 	// still inside the hub's wait.
 	cairnSearchCallTimeout = 12 * time.Second
-	// cairnSearchStderrMax caps the stderr kept for the too-old rule.
-	cairnSearchStderrMax = 4 << 10
 )
-
-// CairnSearchRunner is CairnRunner with the client's stderr as well (capped,
-// read only for the too-old rule) and whether stdout passed its cap.
-type CairnSearchRunner func(ctx context.Context, bin string, args []string) (stdout, stderr []byte, truncated bool, exit int, err error)
-
-// execCairnSearch is the real CairnSearchRunner: execCairn, keeping stderr.
-func execCairnSearch(ctx context.Context, bin string, args []string) ([]byte, []byte, bool, int, error) {
-	var errb limitedBuffer
-	errb.max = cairnSearchStderrMax
-	out, truncated, code, err := runCairnProcess(ctx, bin, args, &errb)
-	return out, errb.Bytes(), truncated, code, err
-}
 
 // CairnSearchArgs is the search's argv after the client's name: fixed, the
 // query its last element after "--".
@@ -80,17 +65,12 @@ func CairnSearchArgs(cwd, query string) []string {
 	return []string{"search", "--json", "--repo", cwd, "--", query}
 }
 
-// cairnSearchTooOld is the too-old rule: a usage exit whose stderr names the
-// flag or the verb as unknown.
-func cairnSearchTooOld(code int, stderr []byte) bool {
-	if code != cairnExitUsage {
-		return false
-	}
-	e := bytes.ToLower(stderr)
-	return bytes.Contains(e, []byte("--json")) || bytes.Contains(e, []byte("unknown subcommand"))
-}
+// CairnSearchRefusedDetail is exit 2's detail.
+const CairnSearchRefusedDetail = "cairn search exited 2: this host's cairn refused the search command; it probably " +
+	"predates `cairn search --json` — upgrade the host's cairn"
 
-// searchDoc is `cairn search --json`'s document (schema 1). Unknown fields
+// searchDoc is `cairn search --json`'s document (schema 1), field for field
+// the client's own (cairn's internal/client/searchjson.go). Unknown fields
 // are ignored, so the client may add any.
 type searchDoc struct {
 	Schema          *int     `json:"schema"`
@@ -105,8 +85,11 @@ type searchDoc struct {
 	HunksTotal      *int     `json:"hunks_total"`
 	// Malformed is read for its length only: each element's shape is the
 	// client's (`cairn recall --json`'s), and none of it is shown.
-	Malformed []json.RawMessage `json:"malformed"`
-	Hunks     *[]struct {
+	// MalformedElsewhere (rejects in OTHER scopes) does not make this
+	// scope's answer partial, and is not read.
+	Malformed          []json.RawMessage `json:"malformed"`
+	MalformedElsewhere []json.RawMessage `json:"malformed_elsewhere"`
+	Hunks              *[]struct {
 		Entry               string  `json:"entry"`
 		Heading             string  `json:"heading"`
 		Path                string  `json:"path"`
@@ -140,18 +123,17 @@ func (r *CairnReader) Search(ctx context.Context, cwd, query string) mirror.Cair
 	if why := mirror.ValidCairnSearchQuery(query); why != "" {
 		return mirror.CairnSearch{Status: mirror.CairnError, Detail: "the query was refused on this host: " + why}
 	}
-	run := r.RunSearch
+	run := r.Run
 	if run == nil {
-		run = execCairnSearch
+		run = execCairn
 	}
 	var (
-		out, stderr []byte
-		truncated   bool
-		code        int
+		out  []byte
+		code int
 	)
 	err := r.bounded(ctx, r.SearchTimeout, cairnSearchCallTimeout, func(cctx context.Context) error {
 		var rerr error
-		out, stderr, truncated, code, rerr = run(cctx, bin, CairnSearchArgs(cwd, query))
+		out, code, rerr = run(cctx, bin, CairnSearchArgs(cwd, query))
 		return rerr
 	})
 	if err != nil {
@@ -159,10 +141,8 @@ func (r *CairnReader) Search(ctx context.Context, cwd, query string) mirror.Cair
 		return mirror.CairnSearch{Status: f.Status, Detail: f.Detail}
 	}
 	switch {
-	case cairnSearchTooOld(code, stderr):
-		return mirror.CairnSearch{Status: mirror.CairnTooOld, Detail: "this host's Cairn client predates `cairn search --json`; upgrade it"}
-	case truncated:
-		return mirror.CairnSearch{Status: mirror.CairnError, Detail: fmt.Sprintf("cairn search answered more than %d bytes; nothing of it was read", cairnStdoutMax)}
+	case code == cairnExitUsage:
+		return mirror.CairnSearch{Status: mirror.CairnError, Detail: CairnSearchRefusedDetail}
 	case code == cairnExitUnreachable:
 		// With a search-unreadable document, the scope WAS read; without one,
 		// nothing was.

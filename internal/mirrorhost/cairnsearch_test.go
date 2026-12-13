@@ -11,28 +11,27 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// THE HOST'S SEARCH against a FAKE Cairn client (CairnReader.RunSearch): the
-// one fixed argv, the query its own element after "--"; every exit code
-// mapped to its status by the code (and, for 2, the too-old rule); the
-// document read strictly enough that a missing piece is an error.
+// THE HOST'S SEARCH against a FAKE Cairn client (CairnReader.Run): the one
+// fixed argv, the query its own element after "--"; every exit code mapped to
+// its status by the code and the document's status; the document read
+// strictly enough that a missing piece is an error.
 
-// fakeSearch answers every search with one canned (stdout, stderr, exit, err)
-// and records every argv.
+// fakeSearch answers every search with one canned (stdout, exit, err) and
+// records every argv.
 type fakeSearch struct {
-	out, stderr string
-	truncated   bool
-	exit        int
-	err         error
-	calls       [][]string
+	out   string
+	exit  int
+	err   error
+	calls [][]string
 }
 
-func (f *fakeSearch) run(_ context.Context, bin string, args []string) ([]byte, []byte, bool, int, error) {
+func (f *fakeSearch) run(_ context.Context, bin string, args []string) ([]byte, int, error) {
 	f.calls = append(f.calls, append([]string{bin}, args...))
-	return []byte(f.out), []byte(f.stderr), f.truncated, f.exit, f.err
+	return []byte(f.out), f.exit, f.err
 }
 
 func (f *fakeSearch) reader() *CairnReader {
-	return &CairnReader{On: true, RunSearch: f.run, LookPath: func(name string) (string, error) { return "/opt/bin/" + name, nil },
+	return &CairnReader{On: true, Run: f.run, LookPath: func(name string) (string, error) { return "/opt/bin/" + name, nil },
 		Stat: func(string) (os.FileInfo, error) { return dirInfo{}, nil }}
 }
 
@@ -56,9 +55,12 @@ const searchNoHitsJSON = `{"schema":1,"verb":"search","status":"search-no-match"
 const searchUnreadableJSON = `{"schema":1,"verb":"search","status":"search-unreadable","scope":"personal","query":"q",
  "malformed":[{"entry":"a/one.md"},{"entry":"a/two.md"},{"entry":"a/three.md"}],"hunks":[]}`
 
-// The stderr an old client prints for the flag it does not know, as measured
-// from a client that predates `search --json`.
-const oldClientFlagStderr = `cairn: search does not accept "--json" (accepts: --scope, --repo, --no-sync, --all-scopes, --ref-to, --tag)` + "\n"
+// The detail exit 2 answers, whatever the client printed.
+const searchRefusedDetail = "cairn search exited 2: this host's cairn refused the search command; it probably " +
+	"predates `cairn search --json` — upgrade the host's cairn"
+
+// The detail an answer past the stdout cap answers.
+const searchTooBigDetail = "too-big: the Cairn client answered more than 1048576 bytes; nothing of it was read"
 
 func TestTheSearchRunsOneFixedArgvWithTheQueryAfterDashDash(t *testing.T) {
 	// Every shell and option metacharacter a query might carry, and a leading
@@ -77,42 +79,43 @@ func TestTheSearchRunsOneFixedArgvWithTheQueryAfterDashDash(t *testing.T) {
 
 func TestTheSearchMapsEveryExitToItsStatus(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		f    fakeSearch
-		want string
+		name   string
+		f      fakeSearch
+		want   string
+		detail string
 	}{
-		{"exit 0, hunks", fakeSearch{out: searchHitsJSON}, mirror.CairnHits},
-		{"exit 0, no hunks", fakeSearch{out: searchNoHitsJSON}, mirror.CairnNoHits},
-		{"exit 0, not JSON", fakeSearch{out: "hunk 1: rollout\n"}, mirror.CairnError},
-		{"exit 0, two documents", fakeSearch{out: searchNoHitsJSON + searchNoHitsJSON}, mirror.CairnError},
-		{"exit 0, scope-absent", fakeSearch{out: `{"schema":1,"verb":"search","status":"scope-absent","hunks":[]}`}, mirror.CairnSearchScopeAbsent},
-		{"exit 0, an unknown status", fakeSearch{out: strings.Replace(searchHitsJSON, "search-hit", "search-maybe", 1)}, mirror.CairnError},
-		{"exit 0, a later schema", fakeSearch{out: strings.Replace(searchHitsJSON, `"schema":1`, `"schema":2`, 1)}, mirror.CairnError},
-		{"exit 0, hit naming no hunk", fakeSearch{out: strings.Replace(searchNoHitsJSON, "search-no-match", "search-hit", 1)}, mirror.CairnError},
-		{"exit 0, no-match with hunks", fakeSearch{out: strings.Replace(searchHitsJSON, "search-hit", "search-no-match", 1)}, mirror.CairnError},
-		{"exit 0, no hunks list", fakeSearch{out: `{"status":"search-no-match","served_from":"live","threshold":0,"entries_searched":0,"hunks_total":0}`}, mirror.CairnError},
-		{"exit 0, unknown served_from", fakeSearch{out: strings.Replace(searchNoHitsJSON, `"cache"`, `"stale"`, 1)}, mirror.CairnError},
-		{"exit 0, no counts", fakeSearch{out: `{"status":"search-no-match","served_from":"live","hunks":[]}`}, mirror.CairnError},
-		{"exit 0, stdout past its cap", fakeSearch{out: searchHitsJSON, truncated: true}, mirror.CairnError},
-		{"exit 2, an old client: unknown flag", fakeSearch{exit: 2, stderr: oldClientFlagStderr}, mirror.CairnTooOld},
-		{"exit 2, an old client: unknown verb", fakeSearch{exit: 2, stderr: `cairn: unknown subcommand "search" (one of: sync, recall)`}, mirror.CairnTooOld},
-		{"exit 2, another usage refusal", fakeSearch{exit: 2, stderr: `cairn: search: --repo is not a directory`}, mirror.CairnError},
-		{"exit 2, silent", fakeSearch{exit: 2}, mirror.CairnError},
-		{"exit 3, no document: unreachable and no cache", fakeSearch{exit: 3}, mirror.CairnUnreachable},
-		{"exit 3, a search-unreadable document", fakeSearch{exit: 3, out: searchUnreadableJSON}, mirror.CairnSearchScopeUnreadable},
-		{"exit 3, a document of another status", fakeSearch{exit: 3, out: searchHitsJSON}, mirror.CairnUnreachable},
-		{"exit 3, not a document", fakeSearch{exit: 3, out: "cairn: unreachable\n"}, mirror.CairnUnreachable},
-		{"exit 3 naming --json is not too old", fakeSearch{exit: 3, stderr: oldClientFlagStderr}, mirror.CairnUnreachable},
-		{"exit 5, refused archive", fakeSearch{exit: 5}, mirror.CairnError},
-		{"exit 11, unrouted", fakeSearch{exit: 11}, mirror.CairnScopeUnrouted},
-		{"the client is gone", fakeSearch{err: exec.ErrNotFound}, mirror.CairnMissing},
-		{"the client timed out", fakeSearch{err: context.DeadlineExceeded}, mirror.CairnUnreachable},
+		{"exit 0, hunks", fakeSearch{out: searchHitsJSON}, mirror.CairnHits, ""},
+		{"exit 0, no hunks", fakeSearch{out: searchNoHitsJSON}, mirror.CairnNoHits, ""},
+		{"exit 0, not JSON", fakeSearch{out: "hunk 1: rollout\n"}, mirror.CairnError, ""},
+		{"exit 0, two documents", fakeSearch{out: searchNoHitsJSON + searchNoHitsJSON}, mirror.CairnError, ""},
+		{"exit 0, scope-absent", fakeSearch{out: `{"schema":1,"verb":"search","status":"scope-absent","hunks":[]}`}, mirror.CairnSearchScopeAbsent, ""},
+		{"exit 0, an unknown status", fakeSearch{out: strings.Replace(searchHitsJSON, "search-hit", "search-maybe", 1)}, mirror.CairnError, ""},
+		{"exit 0, a later schema", fakeSearch{out: strings.Replace(searchHitsJSON, `"schema":1`, `"schema":2`, 1)}, mirror.CairnError, ""},
+		{"exit 0, hit naming no hunk", fakeSearch{out: strings.Replace(searchNoHitsJSON, "search-no-match", "search-hit", 1)}, mirror.CairnError, ""},
+		{"exit 0, no-match with hunks", fakeSearch{out: strings.Replace(searchHitsJSON, "search-hit", "search-no-match", 1)}, mirror.CairnError, ""},
+		{"exit 0, no hunks list", fakeSearch{out: `{"status":"search-no-match","served_from":"live","threshold":0,"entries_searched":0,"hunks_total":0}`}, mirror.CairnError, ""},
+		{"exit 0, unknown served_from", fakeSearch{out: strings.Replace(searchNoHitsJSON, `"cache"`, `"stale"`, 1)}, mirror.CairnError, ""},
+		{"exit 0, no counts", fakeSearch{out: `{"status":"search-no-match","served_from":"live","hunks":[]}`}, mirror.CairnError, ""},
+		{"stdout past its cap", fakeSearch{err: errCairnTooBig}, mirror.CairnError, searchTooBigDetail},
+		{"exit 2", fakeSearch{exit: 2}, mirror.CairnError, searchRefusedDetail},
+		{"exit 2 with a document", fakeSearch{exit: 2, out: searchHitsJSON}, mirror.CairnError, searchRefusedDetail},
+		{"exit 3, no document: unreachable and no cache", fakeSearch{exit: 3}, mirror.CairnUnreachable, ""},
+		{"exit 3, a search-unreadable document", fakeSearch{exit: 3, out: searchUnreadableJSON}, mirror.CairnSearchScopeUnreadable, ""},
+		{"exit 3, a document of another status", fakeSearch{exit: 3, out: searchHitsJSON}, mirror.CairnUnreachable, ""},
+		{"exit 3, not a document", fakeSearch{exit: 3, out: "cairn: unreachable\n"}, mirror.CairnUnreachable, ""},
+		{"exit 5, refused archive", fakeSearch{exit: 5}, mirror.CairnError, ""},
+		{"exit 11, unrouted", fakeSearch{exit: 11}, mirror.CairnScopeUnrouted, ""},
+		{"the client is gone", fakeSearch{err: exec.ErrNotFound}, mirror.CairnMissing, ""},
+		{"the client timed out", fakeSearch{err: context.DeadlineExceeded}, mirror.CairnUnreachable, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := c.f
 			got := mirror.NormalizeCairnSearch(f.reader().Search(context.Background(), arcTestCwd, "rollout plan"))
 			if got.Status != c.want {
 				t.Fatalf("status %q (detail %q), want %q", got.Status, got.Detail, c.want)
+			}
+			if c.detail != "" && got.Detail != c.detail {
+				t.Fatalf("detail %q, want %q", got.Detail, c.detail)
 			}
 			if !mirror.CairnSearchRead(got.Status) && (got.Hunks != nil || got.ServedFrom != "") {
 				t.Fatalf("a status that read nothing carries a read's fields: %+v", got)

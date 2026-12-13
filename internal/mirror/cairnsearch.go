@@ -58,8 +58,6 @@ const (
 	CairnHits = "hits"
 	// CairnNoHits: the client served the search and nothing matched.
 	CairnNoHits = "no-hits"
-	// CairnTooOld: the host's Cairn client predates `search --json`.
-	CairnTooOld = "cairn-too-old"
 	// CairnSearchScopeAbsent: the store holds no scope for the session's repo
 	// that the host's credential can read — absent, or not readable: the store
 	// does not say which (its `scope-absent`). Nothing was searched.
@@ -72,7 +70,7 @@ const (
 
 // CairnSearchStatuses is every status a search answer may carry.
 var CairnSearchStatuses = []string{CairnHits, CairnNoHits, CairnNotVisible, CairnHostOffline, CairnHostUnsupported,
-	CairnDisabled, CairnMissing, CairnTooOld, CairnScopeUnrouted, CairnSearchScopeAbsent, CairnSearchScopeUnreadable,
+	CairnDisabled, CairnMissing, CairnScopeUnrouted, CairnSearchScopeAbsent, CairnSearchScopeUnreadable,
 	CairnUnreachable, CairnError}
 
 // CairnSearchRead reports whether status is a statement made after reading

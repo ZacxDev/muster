@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "verb": "search",
+  "status": "search-hit",
+  "scope": "alpha-notes",
+  "query": "synthetic",
+  "threshold": 0.6,
+  "served_from": "cache",
+  "entries_searched": 1,
+  "hunks_total": 2,
+  "hunks": [
+    {
+      "entry": "alpha-notes/one",
+      "heading": "What it is",
+      "path": "alpha-notes/one.md",
+      "line_start": 8,
+      "line_end": 8,
+      "score": 1,
+      "kind": "line",
+      "sensitivity": "client-confidential",
+      "sensitivity_declared": false,
+      "declared_sensitivity": "",
+      "text": "synthetic."
+    },
+    {
+      "entry": "alpha-notes/one",
+      "heading": "Nuance / work-history",
+      "path": "alpha-notes/one.md",
+      "line_start": 16,
+      "line_end": 16,
+      "score": 1,
+      "kind": "line",
+      "sensitivity": "client-confidential",
+      "sensitivity_declared": false,
+      "declared_sensitivity": "",
+      "text": "- 2000-01-01: synthetic."
+    }
+  ],
+  "state_detail": "http://127.0.0.1:1 unreachable: dial tcp 127.0.0.1:1: connect: connection refused — SERVED FROM CACHE, cache age UNKNOWN, revision abc",
+  "malformed": [],
+  "malformed_elsewhere": []
+}

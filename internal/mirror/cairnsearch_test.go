@@ -25,12 +25,12 @@ type searchWireRunner struct {
 	calls [][]string
 }
 
-func (s *searchWireRunner) run(_ context.Context, _ string, args []string) ([]byte, []byte, bool, int, error) {
+func (s *searchWireRunner) run(_ context.Context, _ string, args []string) ([]byte, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, append([]string(nil), args...))
 	return []byte(`{"schema":1,"verb":"search","status":"search-hit","served_from":"live","threshold":0.3,"entries_searched":4,"hunks_total":20,` +
-		`"hunks":[{"entry":"alpha/notes.md","score":0.9,"sensitivity":"internal","sensitivity_declared":true,"text":"wire hit"}]}`), nil, false, 0, nil
+		`"hunks":[{"entry":"alpha/notes.md","score":0.9,"sensitivity":"internal","sensitivity_declared":true,"text":"wire hit"}]}`), 0, nil
 }
 
 func (s *searchWireRunner) ran() [][]string {
@@ -44,7 +44,7 @@ func TestARealHostSearchesItsSessionsStoreForItsOwnerOnly(t *testing.T) {
 	sr := &searchWireRunner{}
 	tok, _ := r.store.mint(t, 1, "srch")
 	b := arcBackend(arcWireSID)
-	connectArc(t, r, "srch", tok, b, &mirrorhost.CairnReader{On: true, RunSearch: sr.run,
+	connectArc(t, r, "srch", tok, b, &mirrorhost.CairnReader{On: true, Run: sr.run,
 		LookPath: func(n string) (string, error) { return "/opt/" + n, nil }})
 	r.online(t, 1, "srch", "main")
 

@@ -104,9 +104,6 @@ type CairnReader struct {
 	Stat func(string) (os.FileInfo, error)
 	// CallTimeout bounds one call; 0 is cairnCallTimeout.
 	CallTimeout time.Duration
-	// RunSearch runs the search's one call (cairnsearch.go); nil is the real
-	// exec (execCairnSearch). A test fakes the client.
-	RunSearch CairnSearchRunner
 	// SearchTimeout bounds the search's call; 0 is cairnSearchCallTimeout.
 	SearchTimeout time.Duration
 	// Now is time.Now; a test pins it.
@@ -173,14 +170,6 @@ var cairnStrippedEnv = []string{"CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID"}
 // name a store, and nothing of it is forwarded — the exit code is the answer.
 // It runs in a process group of its own, so a timeout kills its children too.
 func execCairn(ctx context.Context, bin string, args []string) ([]byte, int, error) {
-	out, _, code, err := runCairnProcess(ctx, bin, args, io.Discard)
-	return out, code, err
-}
-
-// runCairnProcess is execCairn with the client's stderr written to stderr
-// (io.Discard, or a bounded buffer the caller reads and never forwards).
-// truncated reports that stdout passed cairnStdoutMax and was cut.
-func runCairnProcess(ctx context.Context, bin string, args []string, stderr io.Writer) (stdout []byte, truncated bool, exit int, err error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	ownProcessGroup(cmd)
 	var env []string
@@ -194,21 +183,29 @@ func runCairnProcess(ctx context.Context, bin string, args []string, stderr io.W
 	var out limitedBuffer
 	out.max = cairnStdoutMax
 	cmd.Stdout = &out
-	cmd.Stderr = stderr
+	cmd.Stderr = io.Discard
 	cmd.WaitDelay = time.Second
-	err = cmd.Run()
+	err := cmd.Run()
 	if ctx.Err() != nil {
-		return nil, false, 0, ctx.Err()
+		return nil, 0, ctx.Err()
 	}
 	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return out.Bytes(), out.over, ee.ExitCode(), nil
+	if err != nil && !errors.As(err, &ee) {
+		return nil, 0, err
 	}
-	if err != nil {
-		return nil, false, 0, err
+	// 🔴 An answer cut at the cap is no answer: never parsed, said as such.
+	if out.over {
+		return nil, 0, errCairnTooBig
 	}
-	return out.Bytes(), out.over, 0, nil
+	if ee != nil {
+		return out.Bytes(), ee.ExitCode(), nil
+	}
+	return out.Bytes(), 0, nil
 }
+
+// errCairnTooBig: the client printed more than cairnStdoutMax; nothing of it
+// is read (failed answers it as cairn-error, saying so).
+var errCairnTooBig = fmt.Errorf("the Cairn client answered more than %d bytes", cairnStdoutMax)
 
 // limitedBuffer keeps the first max bytes written to it and discards the rest
 // (still reporting them written, so the process is never blocked on a pipe);
@@ -240,6 +237,8 @@ func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 // failed is the status of a call that did not run to an exit.
 func failed(err error) mirror.CairnArc {
 	switch {
+	case errors.Is(err, errCairnTooBig):
+		return mirror.CairnArc{Status: mirror.CairnError, Detail: fmt.Sprintf("too-big: the Cairn client answered more than %d bytes; nothing of it was read", cairnStdoutMax)}
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, os.ErrNotExist):
 		return mirror.CairnArc{Status: mirror.CairnMissing, Detail: "the Cairn client could not be run on this host"}
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):

@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -64,17 +63,27 @@ func TestTheRealSearchRunnerHandsTheClientExactlyItsArgv(t *testing.T) {
 	}
 }
 
-func TestTheRealSearchRunnerReadsAnOldClientsStderr(t *testing.T) {
+// TestTheRealSearchRunnerAnswersExit2WithItsFixedDetail: a client that
+// predates `search --json` (exit 2, naming the flag on stderr) answers
+// cairn-error with the fixed detail — whatever its stderr says.
+func TestTheRealSearchRunnerAnswersExit2WithItsFixedDetail(t *testing.T) {
 	bin, _ := fakeSearchClient(t, "old")
-	if got := realSearchReader(bin).Search(context.Background(), "/work/projects/gadget", "q"); got.Status != mirror.CairnTooOld {
-		t.Fatalf("an old client: %+v, want %s", got, mirror.CairnTooOld)
+	got := realSearchReader(bin).Search(context.Background(), "/work/projects/gadget", "q")
+	if got.Status != mirror.CairnError || got.Detail != searchRefusedDetail {
+		t.Fatalf("an old client: %+v", got)
 	}
 }
 
-func TestTheRealSearchRunnerBoundsWhatItReads(t *testing.T) {
+// TestTheRealRunnerSaysAnAnswerPastTheCapIsTooBig: a client printing past
+// 1 MiB is cairn-error "too-big" — for the search, and for the arc read (the
+// cap used to be bypassed there, so its answer read as malformed JSON).
+func TestTheRealRunnerSaysAnAnswerPastTheCapIsTooBig(t *testing.T) {
 	bin, _ := fakeSearchClient(t, "big")
-	got := realSearchReader(bin).Search(context.Background(), "/work/projects/gadget", "q")
-	if got.Status != mirror.CairnError || !strings.Contains(got.Detail, "more than 1048576 bytes") {
-		t.Fatalf("a client past the cap: %+v", got)
+	r := realSearchReader(bin)
+	if got := r.Search(context.Background(), "/work/projects/gadget", "q"); got.Status != mirror.CairnError || got.Detail != searchTooBigDetail {
+		t.Fatalf("the search past the cap: %+v", got)
+	}
+	if got := r.Read(context.Background(), arcTestSID, "/work/projects/gadget"); got.Status != mirror.CairnError || got.Detail != searchTooBigDetail {
+		t.Fatalf("the arc read past the cap: %+v", got)
 	}
 }
