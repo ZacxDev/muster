@@ -552,6 +552,8 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// Advertised whether or not the read is on: off, it answers
 	// cairn-disabled, which says more than an older host's silence.
 	hello.CairnReport = version >= 2
+	// The search (cairnsearch.go): its own capability, advertised the same way.
+	hello.CairnSearchReport = version >= 2
 	hello.SubagentReport = conn.subagentReport()
 	hello.OpenCodeAnswer = conn.openCodeAnswer()
 	// The same gate: the whole form is sent to a muster that can answer it.
@@ -724,6 +726,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 			case mirror.TypeCairnArc:
 				if conn.version >= 2 {
 					go traced(m, conn.cairnArc)
+				}
+			case mirror.TypeCairnSearch:
+				if conn.version >= 2 {
+					go traced(m, conn.cairnSearch)
 				}
 			case mirror.TypeOpenCodeForm:
 				if conn.version >= 2 {

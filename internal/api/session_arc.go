@@ -155,21 +155,7 @@ type mirrorCairn interface {
 // for not-visible).
 func (s *Server) sessionArcRead(ctx context.Context, key string) (mirror.CairnArc, mirror.SessionView) {
 	notVisible := mirror.CairnArc{Status: mirror.CairnNotVisible}
-	if s.ext.Mirror == nil || key == "" {
-		return notVisible, mirror.SessionView{}
-	}
-	// 🔴 Hosts, NOT VisibleHosts: the owner's own windows, online or recently
-	// offline — the newest online one first.
-	var e mirror.SessionView
-	found := false
-	for _, w := range mirror.Ordered(s.ext.Mirror.Hosts(ctx)) {
-		if !w.Claude || w.ClaudeSession != key {
-			continue
-		}
-		if !found || (w.Online && !e.Online) {
-			e, found = w, true
-		}
-	}
+	e, found := s.cairnSessionWindow(ctx, key)
 	if !found {
 		return notVisible, mirror.SessionView{}
 	}
@@ -197,6 +183,30 @@ func (s *Server) sessionArcRead(ctx context.Context, key string) (mirror.CairnAr
 	}
 	s.logger.Printf("session_arc %s: %v", key, err)
 	return mirror.CairnArc{Status: mirror.CairnError, Detail: "the host's answer could not be read"}, e
+}
+
+// cairnSessionWindow is the window of the owner's own that shows Claude Code
+// session key — online or recently offline, the newest online one first — and
+// whether there is one. Both Cairn tools (session_arc, session_cairn_search)
+// resolve a session through it.
+//
+// 🔴 Hosts, NOT VisibleHosts: the owner's own windows only, so another
+// owner's session is found exactly as an unknown one is: not at all.
+func (s *Server) cairnSessionWindow(ctx context.Context, key string) (mirror.SessionView, bool) {
+	if s.ext.Mirror == nil || key == "" {
+		return mirror.SessionView{}, false
+	}
+	var e mirror.SessionView
+	found := false
+	for _, w := range mirror.Ordered(s.ext.Mirror.Hosts(ctx)) {
+		if !w.Claude || w.ClaudeSession != key {
+			continue
+		}
+		if !found || (w.Online && !e.Online) {
+			e, found = w, true
+		}
+	}
+	return e, found
 }
 
 // sessionArcItemLines are one arc's lines inside a fence: the key, status,

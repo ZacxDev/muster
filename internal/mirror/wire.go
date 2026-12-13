@@ -256,6 +256,16 @@ type Msg struct {
 	// CairnArc (cairn-arced) is the answer to arc read ID; nil with Error set
 	// when the host refused it.
 	CairnArc *CairnArc `json:"cairnArc,omitempty"`
+	// CairnSearchReport (hello) is the host ADVERTISING that it answers a
+	// search (TypeCairnSearch, cairnsearch.go). Only a v2 host sets it; its own
+	// capability, since a host that reads arcs may predate it.
+	CairnSearchReport bool `json:"cairnSearchReport,omitempty"`
+	// CairnQuery (cairn-search) is the query to search for: one argv element
+	// on the host, never a shell word.
+	CairnQuery string `json:"cairnQuery,omitempty"`
+	// CairnSearch (cairn-searched) is the answer to search ID; nil with Error
+	// set when the host refused it.
+	CairnSearch *CairnSearch `json:"cairnSearch,omitempty"`
 	// CairnArcs (cairn-arcs) is, per window id, the arc the host last read
 	// for the Claude Code session that window runs — the WHOLE map each time
 	// (cairnarcs.go).

@@ -29,6 +29,7 @@ var chiefToolDefFuncs = map[string]func() []agents.ToolDef{
 	"sessionsOverviewToolDef":      oneDef(sessionsOverviewToolDef),
 	"sessionContextToolDef":        oneDef(sessionContextToolDef),
 	"sessionArcToolDef":            oneDef(sessionArcToolDef),
+	"sessionCairnSearchToolDef":    oneDef(sessionCairnSearchToolDef),
 	"sessionRenameToolDef":         oneDef(sessionRenameToolDef),
 	"userMessagesToolDef":          oneDef(userMessagesToolDef),
 	"fleetReportToolDef":           oneDef(fleetReportToolDef),

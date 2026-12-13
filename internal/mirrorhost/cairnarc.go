@@ -104,6 +104,8 @@ type CairnReader struct {
 	Stat func(string) (os.FileInfo, error)
 	// CallTimeout bounds one call; 0 is cairnCallTimeout.
 	CallTimeout time.Duration
+	// SearchTimeout bounds the search's call; 0 is cairnSearchCallTimeout.
+	SearchTimeout time.Duration
 	// Now is time.Now; a test pins it.
 	Now func() time.Time
 
@@ -120,29 +122,43 @@ func (r *CairnReader) now() time.Time {
 
 // call runs the client once with args, bounded by the call timeout and the
 // host-wide concurrency bound.
-func (r *CairnReader) call(ctx context.Context, bin string, args ...string) ([]byte, int, error) {
-	r.once.Do(func() { r.sem = make(chan struct{}, cairnConcurrency) })
-	select {
-	case r.sem <- struct{}{}:
-	case <-ctx.Done():
-		return nil, 0, ctx.Err()
-	}
-	defer func() { <-r.sem }()
-	d := r.CallTimeout
-	if d <= 0 {
-		d = cairnCallTimeout
-	}
-	cctx, cancel := context.WithTimeout(ctx, d)
-	defer cancel()
+func (r *CairnReader) call(ctx context.Context, bin string, args ...string) (out []byte, code int, err error) {
 	run := r.Run
 	if run == nil {
 		run = execCairn
 	}
-	out, code, err := run(cctx, bin, args)
+	err = r.bounded(ctx, r.CallTimeout, cairnCallTimeout, func(cctx context.Context) error {
+		var rerr error
+		out, code, rerr = run(cctx, bin, args)
+		return rerr
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, code, nil
+}
+
+// bounded runs fn under the host-wide concurrency bound and a timeout of d
+// (def when d <= 0). A run that returned no error after its deadline passed
+// is the deadline's error: its output is not trusted.
+func (r *CairnReader) bounded(ctx context.Context, d, def time.Duration, fn func(context.Context) error) error {
+	r.once.Do(func() { r.sem = make(chan struct{}, cairnConcurrency) })
+	select {
+	case r.sem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-r.sem }()
+	if d <= 0 {
+		d = def
+	}
+	cctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+	err := fn(cctx)
 	if err == nil && cctx.Err() != nil {
 		err = cctx.Err()
 	}
-	return out, code, err
+	return err
 }
 
 // cairnStrippedEnv are the variables the client is NOT handed: a session id
@@ -174,32 +190,55 @@ func execCairn(ctx context.Context, bin string, args []string) ([]byte, int, err
 		return nil, 0, ctx.Err()
 	}
 	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return out.Bytes(), ee.ExitCode(), nil
-	}
-	if err != nil {
+	if err != nil && !errors.As(err, &ee) {
 		return nil, 0, err
+	}
+	// 🔴 An answer cut at the cap is no answer: never parsed, said as such.
+	if out.over {
+		return nil, 0, errCairnTooBig
+	}
+	if ee != nil {
+		return out.Bytes(), ee.ExitCode(), nil
 	}
 	return out.Bytes(), 0, nil
 }
 
+// errCairnTooBig: the client printed more than cairnStdoutMax; nothing of it
+// is read (failed answers it as cairn-error, saying so).
+var errCairnTooBig = fmt.Errorf("the Cairn client answered more than %d bytes", cairnStdoutMax)
+
 // limitedBuffer keeps the first max bytes written to it and discards the rest
-// (still reporting them written, so the process is never blocked on a pipe).
+// (still reporting them written, so the process is never blocked on a pipe);
+// over records that something was discarded.
+//
+// 🔴 THE BUFFER IS A FIELD, NOT EMBEDDED: an embedded bytes.Buffer promotes
+// its ReadFrom, which io.Copy (and so exec's stdout pipe) prefers to Write —
+// reading the child's whole output past the cap, unbounded.
 type limitedBuffer struct {
-	bytes.Buffer
-	max int
+	buf  bytes.Buffer
+	max  int
+	over bool
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if room := b.max - b.Len(); room > 0 {
-		b.Buffer.Write(p[:min(len(p), room)])
+	room := b.max - b.buf.Len()
+	if room > 0 {
+		b.buf.Write(p[:min(len(p), room)])
+	}
+	if len(p) > max(room, 0) {
+		b.over = true
 	}
 	return len(p), nil
 }
 
+// Bytes is what was kept.
+func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
+
 // failed is the status of a call that did not run to an exit.
 func failed(err error) mirror.CairnArc {
 	switch {
+	case errors.Is(err, errCairnTooBig):
+		return mirror.CairnArc{Status: mirror.CairnError, Detail: fmt.Sprintf("too-big: the Cairn client answered more than %d bytes; nothing of it was read", cairnStdoutMax)}
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, os.ErrNotExist):
 		return mirror.CairnArc{Status: mirror.CairnMissing, Detail: "the Cairn client could not be run on this host"}
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
@@ -277,32 +316,9 @@ func (r *CairnReader) ReadMembership(ctx context.Context, sessionID, cwd string)
 // read is Read; fallback says whether a session in no arc also lists its
 // repo's recent arcs.
 func (r *CairnReader) read(ctx context.Context, sessionID, cwd string, fallback bool) mirror.CairnArc {
-	if r == nil || !r.On {
-		return mirror.CairnArc{Status: mirror.CairnDisabled, Detail: "this host's muster-mirror runs without the Cairn arc read (MUSTER_MIRROR_CAIRN)"}
-	}
-	look := r.LookPath
-	if look == nil {
-		look = exec.LookPath
-	}
-	name := r.Bin
-	if name == "" {
-		name = DefaultCairnBin
-	}
-	bin, err := look(name)
-	if err != nil {
-		return mirror.CairnArc{Status: mirror.CairnMissing, Detail: "no Cairn client found on this host (MUSTER_MIRROR_CAIRN_BIN, else cairn on the mirror's PATH)"}
-	}
-	if cwd == "" {
-		return mirror.CairnArc{Status: mirror.CairnError, Detail: "the session's working directory could not be read"}
-	}
-	// A directory that is gone is the SESSION's problem, not a missing client:
-	// said here, before anything runs.
-	stat := r.Stat
-	if stat == nil {
-		stat = os.Stat
-	}
-	if fi, err := stat(cwd); err != nil || !fi.IsDir() {
-		return mirror.CairnArc{Status: mirror.CairnError, Detail: "cwd-missing: the session's working directory no longer exists"}
+	bin, refused := r.preflight(cwd, "the Cairn arc read")
+	if refused != nil {
+		return *refused
 	}
 	out, code, err := r.call(ctx, bin, "arc-memberships", "--session", sessionID, "--repo", cwd, "--json")
 	if err != nil {
@@ -351,6 +367,41 @@ func (r *CairnReader) read(ctx context.Context, sessionID, cwd string, fallback 
 		return mirror.CairnArc{Status: mirror.CairnError, Detail: "the session's store keeps no arc registrations; nothing was read"}
 	}
 	return mirror.CairnArc{Status: mirror.CairnError, Detail: "cairn arc-memberships exited 0 with an unknown status"}
+}
+
+// preflight is what every Cairn request checks before anything runs: the
+// reader is on, the client resolves, and the session's working directory
+// exists. bin is the resolved client; refused, when non-nil, is the status to
+// answer (what names the request in the disabled detail).
+func (r *CairnReader) preflight(cwd, what string) (bin string, refused *mirror.CairnArc) {
+	if r == nil || !r.On {
+		return "", &mirror.CairnArc{Status: mirror.CairnDisabled, Detail: "this host's muster-mirror runs without " + what + " (MUSTER_MIRROR_CAIRN)"}
+	}
+	look := r.LookPath
+	if look == nil {
+		look = exec.LookPath
+	}
+	name := r.Bin
+	if name == "" {
+		name = DefaultCairnBin
+	}
+	bin, err := look(name)
+	if err != nil {
+		return "", &mirror.CairnArc{Status: mirror.CairnMissing, Detail: "no Cairn client found on this host (MUSTER_MIRROR_CAIRN_BIN, else cairn on the mirror's PATH)"}
+	}
+	if cwd == "" {
+		return "", &mirror.CairnArc{Status: mirror.CairnError, Detail: "the session's working directory could not be read"}
+	}
+	// A directory that is gone is the SESSION's problem, not a missing client:
+	// said here, before anything runs.
+	stat := r.Stat
+	if stat == nil {
+		stat = os.Stat
+	}
+	if fi, err := stat(cwd); err != nil || !fi.IsDir() {
+		return "", &mirror.CairnArc{Status: mirror.CairnError, Detail: "cwd-missing: the session's working directory no longer exists"}
+	}
+	return bin, nil
 }
 
 // newer reports whether date a sorts before b, newest first; a date that does
@@ -466,20 +517,34 @@ func (h *hostSide) cairnArc(m mirror.Msg) {
 		reply(h.c.cairn.Read(h.ctx, "", ""))
 		return
 	}
-	notHere := mirror.CairnArc{Status: mirror.CairnNotVisible, Detail: "that window does not run that Claude Code session now"}
+	gen, cwd, ok := h.cairnSessionCwd(m)
+	if !ok {
+		reply(mirror.CairnArc{Status: mirror.CairnNotVisible, Detail: cairnNotHere})
+		return
+	}
+	rctx, cancel := context.WithTimeout(h.ctx, cairnReadTimeout)
+	defer cancel()
+	reply(h.c.cairn.Read(rctx, gen, cwd))
+}
+
+// cairnNotHere is the host's not-visible detail: the window does not run the
+// named session now.
+const cairnNotHere = "that window does not run that Claude Code session now"
+
+// cairnSessionCwd is the Claude Code session m's window runs NOW and its
+// working directory ("" when it cannot be read) — ok only when that session
+// is m.Gen. Both Cairn requests (the arc read, the search) pass it.
+func (h *hostSide) cairnSessionCwd(m mirror.Msg) (gen, cwd string, ok bool) {
 	cb, ok := h.claudeBackend()
 	if !ok || m.Gen == "" {
-		reply(notHere)
-		return
+		return "", "", false
 	}
 	pctx, cancel := context.WithTimeout(h.ctx, 3*time.Second)
 	p, ok := h.claudePaneOf(cb, m)(pctx)
 	cancel()
 	if !ok || p.Gen != m.Gen {
-		reply(notHere)
-		return
+		return "", "", false
 	}
-	cwd := ""
 	if cr, ok := CwdResolverOf(h.c.cfg.Backend); ok {
 		cctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
 		if d, err := cr.WindowCwd(cctx, m.Session, m.Window); err == nil {
@@ -487,7 +552,5 @@ func (h *hostSide) cairnArc(m mirror.Msg) {
 		}
 		cancel()
 	}
-	rctx, cancel := context.WithTimeout(h.ctx, cairnReadTimeout)
-	defer cancel()
-	reply(h.c.cairn.Read(rctx, p.Gen, cwd))
+	return p.Gen, cwd, true
 }

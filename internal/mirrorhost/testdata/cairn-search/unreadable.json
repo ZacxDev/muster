@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "verb": "search",
+  "status": "search-unreadable",
+  "scope": "alpha-notes",
+  "query": "synthetic",
+  "threshold": 0.6,
+  "served_from": "cache",
+  "entries_searched": 0,
+  "hunks_total": 0,
+  "hunks": [],
+  "state_detail": "--no-sync given; cache cache age UNKNOWN, revision abc",
+  "malformed": [
+    {
+      "scope": "alpha-notes",
+      "filename": "one.md",
+      "reason": "missing or empty `service:` — an entry with no name cannot be addressed"
+    }
+  ],
+  "malformed_elsewhere": []
+}

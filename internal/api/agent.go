@@ -477,6 +477,9 @@ func (s *Server) agentTools() []agentTool {
 	// a PERSON's chief's only: a team host's arcs are a later decision.
 	if s.ext.FleetCairn && s.ext.Mirror != nil {
 		tools = append(tools, agentTool{def: sessionArcToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
+		// session_cairn_search (session_cairn_search.go): the same gate and
+		// audience — one of the owner's sessions' store, searched by its host.
+		tools = append(tools, agentTool{def: sessionCairnSearchToolDef(), mcp: true, chiefOnly: true, personChiefOnly: true})
 	}
 	// Session routing (session_routes.go), only with MUSTER_SESSION_ROUTING on,
 	// with or without plugins: the chief hands a mirrored session the owner's
@@ -1138,6 +1141,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolSessionContext(ctx, arguments)
 	case sessionArcToolName:
 		return s.toolSessionArc(ctx, a, arguments)
+	case sessionCairnSearchToolName:
+		return s.toolSessionCairnSearch(ctx, a, arguments)
 	case sessionRenameToolName:
 		return s.toolSessionRename(ctx, a, arguments)
 	case userMessagesToolName:

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "verb": "search",
+  "status": "search-hit",
+  "scope": "beta-notes",
+  "query": "clutch plate glazes",
+  "threshold": 0.6,
+  "served_from": "cache",
+  "entries_searched": 3,
+  "hunks_total": 1,
+  "hunks": [
+    {
+      "entry": "beta-notes/clutch",
+      "heading": "Nuance / work-history",
+      "path": "beta-notes/clutch.md",
+      "line_start": 13,
+      "line_end": 13,
+      "score": 1,
+      "kind": "line",
+      "sensitivity": "client-confidential",
+      "sensitivity_declared": true,
+      "declared_sensitivity": "top-secret",
+      "text": "- 2000-04-03: the clutch plate glazes when slipped."
+    }
+  ],
+  "state_detail": "--no-sync given; cache cache age UNKNOWN, revision abc",
+  "malformed": [
+    {
+      "scope": "beta-notes",
+      "filename": "broken.md",
+      "reason": "missing or empty `service:` — an entry with no name cannot be addressed"
+    }
+  ],
+  "malformed_elsewhere": []
+}

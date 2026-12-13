@@ -2538,7 +2538,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	}
 	switch {
 	case ext.FleetCairn:
-		l.Printf("fleet cairn: ON (%s=1) — the chief is offered session_arc and session_context carries a session's arc, read on "+
+		l.Printf("fleet cairn: ON (%s=1) — the chief is offered session_arc and session_cairn_search and session_context carries a session's arc, read on "+
 			"the session's own host by its muster-mirror (which needs MUSTER_MIRROR_CAIRN=1 there); this server holds no Cairn credential", envFleetCairn)
 	case a.cfg.FleetCairn:
 		l.Printf("fleet cairn: INERT — %s=1 but the mirror is off (%s, and a database)", envFleetCairn, envMirror)

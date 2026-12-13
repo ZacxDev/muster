@@ -328,8 +328,9 @@ const (
 	envChiefNudges  = "MUSTER_CHIEF_NUDGES"
 	envSessionState = "MUSTER_SESSION_STATE"
 	envFleetDigest  = "MUSTER_FLEET_DIGEST"
-	// envFleetCairn: the chief's session_arc tool and the session view's arc
-	// line (internal/api session_arc.go). Off by default.
+	// envFleetCairn: the chief's session_arc and session_cairn_search tools
+	// and the session view's arc line (internal/api session_arc.go,
+	// session_cairn_search.go). Off by default.
 	envFleetCairn = "MUSTER_FLEET_CAIRN"
 	// (MUSTER_FLEET_ORCHESTRATION, fleet proposals, was removed: it is no
 	// longer read and, like any unknown MUSTER_* name, is ignored.)
@@ -1083,8 +1084,9 @@ type config struct {
 	// FleetDigest turns on the chief panel's fleet digest card and
 	// fleet_list's fleet fields (MUSTER_FLEET_DIGEST=1; off by default).
 	FleetDigest bool
-	// FleetCairn offers the chief session_arc and adds a session's arc to
-	// session_context (MUSTER_FLEET_CAIRN=1; off by default).
+	// FleetCairn offers the chief session_arc and session_cairn_search and
+	// adds a session's arc to session_context (MUSTER_FLEET_CAIRN=1; off by
+	// default).
 	FleetCairn             bool
 	ChiefNudgeAskThreshold float64
 	// MorningReport runs the morning report (MUSTER_MORNING_REPORT=1; off by
