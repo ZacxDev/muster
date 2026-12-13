@@ -571,9 +571,9 @@ func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 			t.Fatalf("the card's outcome %q (%v), want routed", a.ProposalOutcome, err)
 		}
 		routeID := strings.TrimPrefix(a.ProposalOutcome, "routed:")
-		*now = now.Add(f.srv.sendQueueIdle())
-		if _, err := f.srv.newSendQueueDispatcher().Tick(context.Background()); err != nil {
-			t.Fatal(err)
+		// the paste itself, of the row the approval queued (the session idle)
+		if out := f.deliver(t); out.Sent || out.Superseded || out.Detail != "Not sent: the call invite is no longer live (HQ says inviter_gone)." {
+			t.Fatalf("the paste of a dead invite approved on the card: %+v", out)
 		}
 		if n := f.mirror.pastes() - pasted; n != 0 {
 			t.Fatalf("a dead invite approved on the card was pasted %d time(s)", n)
