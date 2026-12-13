@@ -238,6 +238,11 @@ type Route struct {
 	// (WithAnswerUnconfirmed). A task route's relay reads it: such an answer
 	// is never queued to a reference's upstream without the owner's card.
 	AnsweredUnconfirmed bool
+	// CallInviteID is the HQ call invite a CALL-INVITE route carries (migration
+	// 0238; internal/api call_invite.go): a request route whose paste is
+	// muster's fixed call-invite prompt, which muster re-checks with HQ at the
+	// moment of the paste. 0 on every other route.
+	CallInviteID int64
 	// PasteSHA256 is the SHA-256 of the block muster pasted into the target
 	// session (RoutedPasteSHA256; migration 0155), set with SendQueueID; ""
 	// for a route that pasted nothing or was made before 0155. A mirrored
@@ -278,6 +283,10 @@ func (r Route) IsTask() bool { return r.TaskID != 0 }
 // IsRequest reports whether r carries the owner's own request (0084).
 func (r Route) IsRequest() bool { return r.RequestMessageID != 0 }
 
+// IsCallInvite reports whether r is a call-invite route (0238): a request
+// route carrying an HQ call invite (CallInviteID).
+func (r Route) IsCallInvite() bool { return r.IsRequest() && r.CallInviteID != 0 }
+
 // AnswersToChief reports whether r's answer goes to its chief rather than out
 // of muster: a request route's (the owner's own request) and a one-way route's
 // (a no_reply message's heads-up). The ONE predicate for it — the relay, the
@@ -293,6 +302,9 @@ type RouteRequest struct {
 	SessionID int64
 	// BatchID makes the route a member of a route_many batch ("" for none).
 	BatchID string
+	// CallInviteID makes the route a call-invite route (Route.CallInviteID; 0
+	// for none).
+	CallInviteID int64
 }
 
 // MaxRouteRequestBytes bounds a request route's text (0084's cap).
@@ -445,14 +457,14 @@ const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coale
 	coalesce(request_text, ''), coalesce(request_message_id, 0), coalesce(chief_session_id, 0), agent_id, target_kind, target_key, target_label, send_queue_id,
 	state, created_at, timeout_at, answered_at, finished_at, coalesce(reply_body, ''), draft_id, error, owner_replied_at,
 	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
-	answered_unconfirmed`
+	answered_unconfirmed, coalesce(call_invite_id, 0)`
 
 func scanRoute(row pgx.Row) (Route, error) {
 	var r Route
 	var st string
 	err := row.Scan(&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
 		&r.SendQueueID, &st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed)
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID)
 	r.State = RouteState(st)
 	return r, err
 }
@@ -623,13 +635,17 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	var text *string
 	var sess *int64
 	batch := ""
+	var invite int64
 	if req != nil {
-		text, sess, batch = &req.Text, &req.SessionID, req.BatchID
+		text, sess, batch, invite = &req.Text, &req.SessionID, req.BatchID, req.CallInviteID
 	}
 	r, err := scanRoute(tx.QueryRow(ctx, `INSERT INTO session_routes (owner_id, route_id, `+col+`, agent_id,
-			target_kind, target_key, target_label, timeout_at, pr_head_sha, request_text, chief_session_id, one_way, batch_id, target_host, heads_up)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), nullif($9, ''), $10, $11, $12, nullif($13, ''), nullif($14, ''), $15) RETURNING `+routeCols,
-		ownerID, NewRouteID(), id, chiefID, target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), round, text, sess, oneWay, batch, target.Host, headsUp))
+			target_kind, target_key, target_label, timeout_at, pr_head_sha, request_text, chief_session_id, one_way, batch_id, target_host, heads_up,
+			call_invite_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), nullif($9, ''), $10, $11, $12, nullif($13, ''), nullif($14, ''), $15,
+			nullif($16::bigint, 0)) RETURNING `+routeCols,
+		ownerID, NewRouteID(), id, chiefID, target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), round, text, sess, oneWay, batch, target.Host, headsUp,
+		invite))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" && (pg.ConstraintName == "session_routes_one_open" ||
 		pg.ConstraintName == "session_routes_one_open_task" || pg.ConstraintName == "session_routes_one_open_request") {
@@ -656,6 +672,9 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	if r.BatchID != "" {
 		detail["batch_id"] = r.BatchID
 	}
+	if r.CallInviteID != 0 {
+		detail["call_invite_id"] = r.CallInviteID
+	}
 	return r, audit(ctx, tx, "session_route.routed", RouteObject(r.RouteID), detail)
 }
 
@@ -674,6 +693,8 @@ func (s *PGStore) CreateRequestRouteFrom(ctx context.Context, chiefID, ownerID i
 		return Route{}, invalid("a request route's text is 1 to %d bytes", MaxRouteRequestBytes)
 	case req.BatchID != "" && !ValidBatchID(req.BatchID):
 		return Route{}, invalid("a batch id is rb_ and 24 hex digits")
+	case req.CallInviteID < 0 || (req.CallInviteID != 0 && req.BatchID != ""):
+		return Route{}, invalid("a call invite id is positive, and a call-invite route is never a batch member")
 	}
 	var r Route
 	err := s.inTx(ctx, func(tx pgx.Tx) error {

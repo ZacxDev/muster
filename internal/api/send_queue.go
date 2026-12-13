@@ -1145,6 +1145,12 @@ func (s *Server) sendQueueDeliver(ctx context.Context, it sendqueue.Item, opts .
 		ctx = stepup.WithAuthTime(ctx, s.stepUpNow())
 	default:
 		why := s.sendQueueRoutedGate(ctx, it)
+		if why == SendQueueCallInviteWait {
+			// A call invite HQ could not be asked about: nothing reached the
+			// host, so the row goes back to queued for a later pass, bounded by
+			// its route's deadline (call_invite.go callInvitePasteGate).
+			return sendqueue.Outcome{Superseded: true, Detail: why}
+		}
 		if why != "" {
 			return sendqueue.Outcome{Detail: why}
 		}
@@ -1239,7 +1245,9 @@ const (
 // never outlives its route, whether or not its cancel happened — and the
 // window must still hold the Claude session the route PINNED (the route's
 // target key). A window that moved on fails the route and hands it back to
-// the chief. ctx is the row's owner.
+// the chief. A call-invite route's invite is then re-checked with HQ
+// (callInvitePasteGate: SendQueueCallInviteWait when HQ cannot be asked). ctx
+// is the row's owner.
 func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) string {
 	if s.ext.Routes == nil {
 		return SendQueueRouteUnknown
@@ -1259,6 +1267,12 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		}
 	}
 	if holds == r.TargetKey {
+		if r.IsCallInvite() {
+			// 🔴 A CALL INVITE IS RE-CHECKED WITH HQ AT THE PASTE: a dead one is
+			// dropped (its route failed, the chief told), an unreachable HQ
+			// waits (call_invite.go).
+			return s.callInvitePasteGate(ctx, r)
+		}
 		return ""
 	}
 	why := "the window no longer holds the Claude session it was routed to"

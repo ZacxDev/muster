@@ -1077,6 +1077,7 @@ var hostChiefStepUpExempt = map[string]string{
 	"fleet_report":               hostChiefTrusted + "; a read of the owner's fleet",
 	"route_to_session":           hostChiefTrusted + "; routes the owner's request or a message into one of the owner's sessions, as the chief does in a pod",
 	"route_many":                 hostChiefTrusted + "; one owner request to several of the owner's sessions, as the chief does in a pod",
+	"call_invite":                hostChiefTrusted + "; pastes muster's fixed call-invite prompt into one of the owner's sessions once HQ vouches for the invite (a teammate's ask waits for the owner's card)",
 	"agent_dispatch":             hostChiefTrusted + "; starts an agent within the chief's caps, or files the approval card the owner answers",
 	"task_forward":               hostChiefTrusted + "; forwards a task to the agent working it",
 	"task_route_attention":       hostChiefTrusted + "; puts a task in the owner's attention queue",

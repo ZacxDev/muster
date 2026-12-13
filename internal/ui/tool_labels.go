@@ -92,6 +92,7 @@ var musterToolLabels = map[string]string{
 	// Messages and routing.
 	"route_to_session":                "Sent something to a session",
 	"route_many":                      "Sent your request to several sessions",
+	"call_invite":                     "Invited a session into a call",
 	"route_reply":                     "Answered a message sent to it",
 	"reply_draft":                     "Drafted a reply",
 	"routing_rule_propose":            "Suggested a rule for messages like this",

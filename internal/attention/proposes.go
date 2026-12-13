@@ -30,7 +30,9 @@ type Proposal struct {
 	// Approve is the option label whose answer approves the route: exactly
 	// one of the card's own stored options, written by muster.
 	Approve string `json:"approve"`
-	// Tool is "route_to_session", the one action a card proposes.
+	// Tool is "route_to_session" (a chief's ask_owner) or "call_invite" (a
+	// card muster raises for the chief's call_invite when a teammate, not the
+	// owner, asked in the call).
 	Tool string `json:"tool"`
 	// Subject is the session ("mirror:<claude session id>").
 	Subject string `json:"subject"`
@@ -42,8 +44,17 @@ type Proposal struct {
 	// card was raised — "tmux <session>:<index> @ <host>" (mirror.WhereTarget):
 	// a name no muster tool lets the chief set.
 	SubjectWhere string `json:"subject_where"`
-	// Text is the exact text muster sends, drawn whole on the card.
+	// Text is the exact text muster sends, drawn whole on the card. On a
+	// call-invite card (Tool "call_invite", internal/api call_invite.go) it is
+	// the chief's one-line reason, drawn whole as the chief's words: what muster
+	// pastes is its own fixed call-invite prompt with the reason quoted in it.
 	Text string `json:"text"`
+	// InviteID and InviteCode are, on a call-invite card only, the HQ call
+	// invite the approval sends: muster checks it with HQ again when the owner
+	// approves, before it pastes anything. Never drawn; 0 and "" on every
+	// other card.
+	InviteID   int64  `json:"invite_id,omitempty"`
+	InviteCode string `json:"invite_code,omitempty"`
 }
 
 // Bounds on a proposal's fields.

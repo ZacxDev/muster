@@ -439,6 +439,12 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 			want: "8505d4d483224d83c2b2cf180c352f4272c9b180354b48bb9d1de876a2f8a379",
 			min:  1000,
 		},
+		{
+			name: "chiefCallInviteSectionClaudeCode",
+			text: chiefCallInviteSectionClaudeCode,
+			want: "a1a2f87b77cf0fe66ad8691202864bdd1c3231ff8a2940abcaf81c6ebc1edc9f",
+			min:  1000,
+		},
 	} {
 		normalised := norm(p.text)
 		// Control: refuse a digest over a string too short to be the part it names.
@@ -505,12 +511,12 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "claude-code, routing on",
 			got:  ChiefInstructionsClaudeCode(false, true, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefCallInviteSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
 		},
 		{
 			name: "claude-code, plugins and routing on",
 			got:  ChiefInstructionsClaudeCode(true, true, "", nil),
-			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode + "\n" + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
+			want: chiefIdentityClaudeCode + chiefDurableSurfacesWithoutCairn + chiefLiveReads + chiefOwnerMessagesSectionClaudeCode + chiefSessionNamesSectionClaudeCode + chiefAskOwnerSectionClaudeCode + chiefHQSectionClaudeCode + chiefPluginSectionClaudeCode + "\n" + chiefCallInviteSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode,
 		},
 		{
 			name: "compose, plugins off, routing off",
