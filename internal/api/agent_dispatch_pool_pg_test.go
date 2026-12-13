@@ -50,10 +50,9 @@ func (b *syncBuffer) String() string {
 // inside one statement timeout.
 func TestConcurrentAgentDispatchesOnASmallPoolDoNotStarve(t *testing.T) {
 	const poolConns = 2
-	const calls = 3 * poolConns
-	if calls <= plugins.MaxChiefLiveAgents {
-		t.Fatalf("fixture: %d calls cannot reach the live cap %d", calls, plugins.MaxChiefLiveAgents)
-	}
+	// Past the live cap by several times the pool's connections, whatever the
+	// cap is.
+	const calls = plugins.MaxChiefLiveAgents + 3*poolConns
 	withPoolMaxConns(t, poolConns)
 	f := newReleaseFixture(t)
 	if got := f.pool.Config().MaxConns; got != poolConns {

@@ -1085,7 +1085,7 @@ When the officer knows where the work must run, it adds `target` (and
 
 Every agent started on a task a built-in officer filed — from a hand-off's
 card or from the chief's card on that task — is counted in the **officer
-lane**, per owner, never against the chief's caps (5 live, 10 a day), and the
+lane**, per owner, never against the chief's caps (10 live, 10 a day), and the
 chief's starts are never counted against the lane. Before the lane, an
 officer's approved task was refused whenever the owner's own sessions had
 used the chief's allowance up.
