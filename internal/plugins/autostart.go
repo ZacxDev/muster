@@ -39,8 +39,9 @@ const (
 )
 
 // MaxAutostartDailyCap is the highest per-plugin cap an owner may set (the
-// 0154 CHECK): the chief's own daily budget, which caps it anyway.
-const MaxAutostartDailyCap = MaxChiefDispatchesPerDay
+// 0154 CHECK). It was the chief's own daily budget; when that rose to 20 it
+// stayed at 10, so one plugin can never spend the chief's whole day.
+const MaxAutostartDailyCap = 10
 
 // AutostartWindow is the per-plugin cap's window.
 const AutostartWindow = 24 * time.Hour
