@@ -147,9 +147,11 @@ const phoneFullTextMax = phonePromptMax - push.MaxNativeTitle - 2
 // ownerPhoneView is what owner's paired phones show: draftMediaPhone when
 // they have at least one and every one advertised push.CapDraftMedia,
 // basicPhone otherwise (no push service, a store that cannot be read, no
-// paired phone, or one older app among them).
+// paired phone, or one older app among them). A TEAM is basicPhone without
+// a read: no phone decision card is filed for a team's officer
+// (fileDecisionCard), and its pushes reach its members' phones, not its own.
 func (s *Server) ownerPhoneView(owner int64) phoneView {
-	if s.ext.Push == nil || owner <= 0 {
+	if s.ext.Push == nil || owner <= 0 || s.ownerIsTeam(s.attentionPrincipal(context.Background(), owner), owner) {
 		return basicPhone
 	}
 	devs, err := s.ext.Push.Store().ForOwner(context.Background(), owner)

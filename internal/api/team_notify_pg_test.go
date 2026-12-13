@@ -36,6 +36,10 @@ type unmutedStore struct{ push.Store }
 
 func (unmutedStore) Muted(context.Context, int64) ([]string, error) { return nil, nil }
 
+// ForOwner: no paired phone of the owner's own, so an officer's draft is
+// judged as for an older app (ownerPhoneView reads the owner's devices).
+func (unmutedStore) ForOwner(context.Context, int64) ([]push.Device, error) { return nil, nil }
+
 func (o *ownerPush) PublicKey() string         { return "k" }
 func (o *ownerPush) Store() push.Store         { return unmutedStore{} }
 func (o *ownerPush) Allowlist() push.Allowlist { return push.NewAllowlist(nil) }

@@ -82,6 +82,7 @@ var noStoreLiterals = map[string]string{
 	"handleDeviceWeb":           "the Android shell's sign-in origins, re-read on every shell open",
 	"handleClearCaches":         "the sign-in pages' background Clear-Site-Data answer: an instruction to this browser, never a copy to keep",
 	"handleDeviceChallenge":     "a signed action's one-time nonce",
+	"handleDeviceDecision":      "an officer draft's card's draft, read by its phone: as it is now, and only while the card is open",
 	"handleDoctor":              "`muster doctor`'s report: live state (which hosts are connected now)",
 	"handleDriftDismiss":        "the drift offer's Keep answered in place: an action's answer, never to be replayed",
 	"answerRenamed":             "an htmx rename answered in place: the name as it is now",
