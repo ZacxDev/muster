@@ -309,7 +309,7 @@ const FreshPrimaryReturnHandoverPrompt = "[muster] Your primary chat is moving b
 // muster_chief_primary_rollovers_total, which counts primaries over their
 // context threshold. It reports whether the primary was switched.
 func (s *Server) returnChiefPrimary(octx context.Context, chief agents.Agent, primary agents.ChatSession) bool {
-	t, chosen := s.chosenPrimaryTarget(octx, chief)
+	t, chosen, _ := s.chosenPrimaryTarget(octx, chief)
 	if !chosen || (primary.Runtime == t.runtime && primary.Model == t.model) {
 		return false
 	}

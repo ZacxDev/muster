@@ -442,7 +442,7 @@ func (l chiefSessionLedger) Admit(ctx context.Context, req llmproxy.LedgerReques
 	if l.session.IsDefault {
 		// The primary's budget check and its turn read what the door decided
 		// (chief_primary_model.go): the request's size, and a refusal.
-		cs.recordPrimaryDoor(l.session.ID, req.Day, req.BodyBytes, refusal, cs.now())
+		cs.recordPrimaryDoor(l.session.AgentID, l.session.ID, req.Day, req.BodyBytes, refusal, cs.now())
 	}
 	if refusal != "" {
 		return llmproxy.LedgerAdmission{Refusal: refusal}, nil

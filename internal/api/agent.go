@@ -995,7 +995,8 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	if err != nil {
 		return "", err
 	}
-	defer func() { err = finishPrimary(err) }()
+	// Applied at each return, never deferred: the usage recorder (deferred
+	// below) must see a re-queued turn as re-queued (chatTurn's note).
 	var emit agents.StreamEmit
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(nil)
@@ -1005,9 +1006,11 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	defer endRecord()
 	tctx, tt, ok := s.gatewayTurnTools(withTurnSession(ctx, sessionKey), a, via)
 	if !ok {
-		return s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		reply, err = s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		return reply, finishPrimary(err)
 	}
-	return s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	reply, err = s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	return reply, finishPrimary(err)
 }
 
 // AgentToolDispatch returns the dispatch closure executing a worker's tool calls

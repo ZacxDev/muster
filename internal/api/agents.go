@@ -2683,7 +2683,11 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	if err != nil {
 		return "", err
 	}
-	defer func() { err = finishPrimary(err) }()
+	// 🔴 finishPrimary is applied AT EACH RETURN of the turn below, never
+	// deferred: the outcome and usage recorders (turn.close, usage.finish,
+	// deferred after this) must judge the error the turn ANSWERS with — a turn
+	// the door refused before admitting any request is re-queued, not failed
+	// (no "turn failed" push, no failed usage row; round 2 Y2).
 	// A member's message answers the agent's asks only now that the role check
 	// passed, and once the runtime takes it (team_agents.go addressAsker).
 	ctx, emit = addressAskerOnAccept(ctx, emit)
@@ -2729,10 +2733,12 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 		if emit != nil {
 			textEmit = func(delta string) { emit(agents.StreamEvent{Kind: "text", Text: delta}) }
 		}
-		return s.ext.Gateway.Chat(ctx, a, sessionKey, text, textEmit)
+		reply, err = s.ext.Gateway.Chat(ctx, a, sessionKey, text, textEmit)
+		return reply, finishPrimary(err)
 	}
 	ctx, tt := s.turnTools(ctx, a)
-	return s.runTurnWithTools(ctx, a, sessionKey, text, tt, emit)
+	reply, err = s.runTurnWithTools(ctx, a, sessionKey, text, tt, emit)
+	return reply, finishPrimary(err)
 }
 
 // runTurnWithTools sends one turn of agent a carrying tt (ChatWithTools), and

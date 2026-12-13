@@ -176,7 +176,8 @@ func TestThePrimaryCheckSeesTheDoorsRefusalJustUnderTheCap(t *testing.T) {
 // (another replica's door, whose refusal this process never saw): at $19.97
 // the room cannot pay for a primary's request of the floor size, so the check
 // refuses with no request seen; and a primary not opened yet (the rollover's
-// move back) is priced at a full window, so $19.80 does not move it back.
+// move back) is priced at no less than the floor either, so $19.95 does not
+// move it back.
 // Red at 9836a0d43 for both (a 0-byte request at the floor rates fits).
 func TestThePrimaryCheckPricesARealRequestWithNoRefusalYet(t *testing.T) {
 	t.Run("the primary at $19.97", func(t *testing.T) {
@@ -185,10 +186,10 @@ func TestThePrimaryCheckPricesARealRequestWithNoRefusalYet(t *testing.T) {
 			t.Error("at $19.97 of $20 the primary's check says served with no room for a real request")
 		}
 	})
-	t.Run("a new primary at $19.80", func(t *testing.T) {
-		p, chief, pm, _ := primaryJustUnderTheCap(t, 19.80)
+	t.Run("a new primary at $19.95", func(t *testing.T) {
+		p, chief, pm, _ := primaryJustUnderTheCap(t, 19.95)
 		if why := p.f.srv.openRouterPrimaryUnserved(asAdmin(context.Background()), chief, pm, 0); why == "" {
-			t.Error("at $19.80 of $20 a new primary (the move back) is said servable with no room for a full request")
+			t.Error("at $19.95 of $20 a new primary (the move back) is said servable with no room for a request of the floor size")
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -97,30 +98,31 @@ func defaultPrimaryTarget(a agents.Agent) primaryTarget {
 // (openRouterPrimaryUnserved); the chief's default otherwise, which is also
 // the answer with no choice.
 func (s *Server) primaryTarget(ctx context.Context, a agents.Agent) primaryTarget {
-	t, _ := s.chosenPrimaryTarget(ctx, a)
+	t, _, _ := s.chosenPrimaryTarget(ctx, a)
 	return t
 }
 
-// chosenPrimaryTarget is primaryTarget, and the choice it read (zero for
-// none), and whether the target IS that choice.
-func (s *Server) chosenPrimaryTarget(ctx context.Context, a agents.Agent) (primaryTarget, bool) {
+// chosenPrimaryTarget is primaryTarget, whether the target IS the owner's
+// choice, and — when there is a choice and the target is not it — why, in the
+// owner's words (the Primary model pick says it: handleChiefPrimaryModel).
+func (s *Server) chosenPrimaryTarget(ctx context.Context, a agents.Agent) (primaryTarget, bool, string) {
 	p := s.chiefPrimaryModel(ctx, a)
 	if !p.Set() {
-		return defaultPrimaryTarget(a), false
+		return defaultPrimaryTarget(a), false, ""
 	}
 	model, err := s.runtimeSessionModel(ctx, a, p.Runtime, p.Model)
 	if err != nil {
 		s.logger.Printf("chief chats: %s: the primary model %s %q is not one this chief may have now (%v); the default is used",
 			a.Name, p.Runtime, p.Model, err)
-		return defaultPrimaryTarget(a), false
+		return defaultPrimaryTarget(a), false, "the model you chose cannot be used here right now"
 	}
 	if p.Runtime == agents.SessionRuntimeOpencode {
 		if why := s.openRouterPrimaryUnserved(ctx, a, p, 0); why != "" {
 			s.logger.Printf("chief chats: %s: the primary model %q cannot be served now (%s); the default is used", a.Name, p.Model, why)
-			return defaultPrimaryTarget(a), false
+			return defaultPrimaryTarget(a), false, why
 		}
 	}
-	return primaryTarget{runtime: p.Runtime, model: model}, true
+	return primaryTarget{runtime: p.Runtime, model: model}, true, ""
 }
 
 // openRouterPrimaryChosen reports whether a primary on OpenRouter model is the
@@ -155,56 +157,71 @@ func (s *Server) openRouterPrimaryUnserved(ctx context.Context, a agents.Agent, 
 // request, and every delivery to the primary was sent, refused and settled as
 // failed until 00:00 UTC. So the primary's check is two things:
 //
-//   - THE DOOR'S OWN REFUSAL (primaryDoorState): the door records, for a
+//   - THE DOOR'S OWN REFUSAL (recordPrimaryDoor): the door records, for a
 //     PRIMARY session, every request it admitted (with its body size) and
 //     every one its budget refused. A refusal today, after the last admission,
 //     IS the answer: unserved, whatever an estimate says. And a turn whose
 //     requests the door refused before admitting any reached no model, so it
-//     is answered "not sent" (finishPrimaryTurn) and queued again.
+//     is answered "not sent" (guardPrimaryTurn's finish) and queued again.
 //   - A REALISTIC ESTIMATE, for when the door has not refused yet (and across
-//     processes, which the record does not reach): the same decision as the
-//     door's (chiefSessionBudget.decide) at the model's own rates, for a body
-//     the size of the session's largest request seen today, never below
-//     primaryBodyFloorBytes. For a primary that does not exist yet — the
-//     fresh primary's target, the rollover's move back — a FULL context
-//     window (primaryNewBodyBytes), so the move back never lands on a day
-//     the first real request would be refused on.
+//     processes, which the record does not reach): the door's own decision
+//     (chiefSessionBudget.decide) at the model's own rates, for a body the
+//     size of the largest request seen today — the session's own for an
+//     existing primary; for one not opened yet (the fresh primary's target,
+//     the rollover's move back), the largest any of this chief's primaries
+//     sent today — never below primaryBodyFloorBytes.
+//
+// WHY NOT A FULL CONTEXT WINDOW for a primary not opened yet (round 2 Y3): a
+// new or moved-back primary is a FRESH conversation — the handover and the
+// deliveries after it — so its requests start small; pricing it at a whole
+// window (512 KB: about $1.92 at $3 a million tokens, $10.24 at the price used
+// for an unpriced model) kept it on Claude on days that had room for weeks of
+// its real requests, and for good under a small per-chat cap. The largest
+// request the chief's primaries actually sent today is what the door has
+// actually been asked to pay for, and keeps the move back off a day whose
+// next real request would be refused.
+//
+// 🔴 NEVER SILENT: every "no" here is a sentence in the owner's words
+// (primaryBudgetWhy) — the Primary model pick writes it into the chat it
+// answers with, and the fall back's note carries it.
 // ---------------------------------------------------------------------------
 
 // primaryBodyFloorBytes is the least body a primary's next request is assumed
-// to carry: a primary's requests carry its whole conversation.
+// to carry: its instructions and tools alone, before any conversation.
 const primaryBodyFloorBytes = 128 << 10
-
-// primaryNewBodyBytes is the body assumed for a primary not opened yet: its
-// whole context window (agents.OpencodeContextWindow tokens) at four bytes a
-// token.
-const primaryNewBodyBytes = int(agents.OpencodeContextWindow) * 4
 
 // primaryDoorSeen is what the door saw of one primary session today.
 type primaryDoorSeen struct {
-	day         time.Time
-	maxBody     int
-	admittedAt  time.Time
-	refusedAt   time.Time
-	refusalText string
+	day        time.Time
+	agentID    int64
+	maxBody    int
+	admittedAt time.Time
+	refusedAt  time.Time
 }
 
-// recordPrimaryDoor is the door's record of a request for PRIMARY session
-// sess (chiefSessionLedger.Admit): its body size, and whether the budget
-// refused it.
-func (cs *chiefSessionsRuntime) recordPrimaryDoor(sessionID int64, day time.Time, bodyBytes int, refusal string, at time.Time) {
+// recordPrimaryDoor is the door's record of a request for chief agentID's
+// PRIMARY session sessionID (chiefSessionLedger.Admit): its body size, and
+// whether the budget refused it. Entries of an earlier day are dropped here,
+// so the map holds today's primaries only.
+func (cs *chiefSessionsRuntime) recordPrimaryDoor(agentID, sessionID int64, day time.Time, bodyBytes int, refusal string, at time.Time) {
 	cs.primaryMu.Lock()
 	defer cs.primaryMu.Unlock()
 	if cs.primaries == nil {
 		cs.primaries = map[int64]primaryDoorSeen{}
 	}
+	for id, seen := range cs.primaries {
+		if !seen.day.Equal(day) {
+			delete(cs.primaries, id)
+		}
+	}
 	seen := cs.primaries[sessionID]
 	if !seen.day.Equal(day) {
 		seen = primaryDoorSeen{day: day}
 	}
+	seen.agentID = agentID
 	seen.maxBody = max(seen.maxBody, bodyBytes)
 	if refusal != "" {
-		seen.refusedAt, seen.refusalText = at, refusal
+		seen.refusedAt = at
 	} else {
 		seen.admittedAt = at
 	}
@@ -221,24 +238,46 @@ func (cs *chiefSessionsRuntime) primaryDoor(sessionID int64, day time.Time) prim
 	return primaryDoorSeen{}
 }
 
+// primaryMaxBody is the largest request any primary of chief agentID sent
+// the door on day, 0 for none.
+func (cs *chiefSessionsRuntime) primaryMaxBody(agentID int64, day time.Time) int {
+	cs.primaryMu.Lock()
+	defer cs.primaryMu.Unlock()
+	n := 0
+	for _, seen := range cs.primaries {
+		if seen.agentID == agentID && seen.day.Equal(day) {
+			n = max(n, seen.maxBody)
+		}
+	}
+	return n
+}
+
+// primaryBudgetSpent is the reason for a primary whose request the door's
+// budget refused today.
+const primaryBudgetSpent = "today's OpenRouter budget is spent (it resets at midnight UTC)"
+
 // primaryBudgetRefusal is the primary's budget check (the header above): ""
 // when the door would serve chief a's primary on model (session sessionID, 0
-// for one not opened yet) as far as the budget goes. A spend that cannot be
-// read is not a refusal: the door decides each request itself.
+// for one not opened yet) as far as the budget goes, else why, in the owner's
+// words. A spend that cannot be read is not a refusal: the door decides each
+// request itself.
 func (s *Server) primaryBudgetRefusal(ctx context.Context, a agents.Agent, model string, sessionID int64) string {
 	cs := s.chiefSessions
 	if cs == nil {
 		return "the chief's OpenRouter sessions are off on this server"
 	}
 	day := llmproxy.Day(cs.now())
-	body := primaryNewBodyBytes
+	var body int
 	if sessionID > 0 {
 		seen := cs.primaryDoor(sessionID, day)
 		if !seen.refusedAt.IsZero() && seen.refusedAt.After(seen.admittedAt) {
-			return "today's OpenRouter budget is spent"
+			return primaryBudgetSpent
 		}
-		body = max(seen.maxBody, primaryBodyFloorBytes)
+		body = seen.maxBody
+	} else {
+		body = cs.primaryMaxBody(a.ID, day)
 	}
+	body = max(body, primaryBodyFloorBytes)
 	sp, err := cs.store.Spend(ctx, sessionID, day)
 	if err != nil {
 		s.logger.Printf("chief chats: %s: the primary's OpenRouter spend: %v (the door decides each request)", a.Name, err)
@@ -246,10 +285,28 @@ func (s *Server) primaryBudgetRefusal(ctx context.Context, a agents.Agent, model
 	}
 	in, out := s.chiefSessionRates(ctx, model)
 	b := chiefSessionBudget{dailyUSD: cs.dailyUSD, sessionUSD: cs.sessionUSD, in: in, out: out, day: day}
-	if _, _, refusal := b.decide(sp, body, chiefSessionMinMaxTokens); refusal != "" {
-		return "today's OpenRouter budget is spent"
+	if _, _, refusal := b.decide(sp, body, chiefSessionMinMaxTokens); refusal == "" {
+		return ""
 	}
-	return ""
+	return primaryBudgetWhy(b, sp, body)
+}
+
+// primaryBudgetWhy is the owner's sentence for a primary request of body
+// bytes that the caps in b, at spend sp, leave no room for (decide refused
+// it): the per-chat limit when one request alone exceeds it (a setting, not
+// a day: it does not pass at midnight), else what is left of the day.
+func primaryBudgetWhy(b chiefSessionBudget, sp chiefusage.SessionSpend, body int) string {
+	one := max(float64(body)*b.in+chiefSessionMinMaxTokens*b.out, chiefSessionMinRequestUSD)
+	if b.sessionUSD > 0 && b.sessionUSD < one {
+		return fmt.Sprintf("each OpenRouter chat may spend at most $%.2f, less than one request of the primary chat on this "+
+			"model costs (about $%.2f), so it cannot run there until whoever runs muster raises that limit", b.sessionUSD, one)
+	}
+	if b.sessionUSD > 0 && b.sessionUSD-sp.SessionSpent-sp.SessionReserved < one {
+		return fmt.Sprintf("this primary chat has used its own OpenRouter limit of $%.2f", b.sessionUSD)
+	}
+	left := max(b.dailyUSD-sp.DaySpent-sp.DayReserved, 0)
+	return fmt.Sprintf("today's OpenRouter budget has $%.2f left, less than one request of the primary chat on this model "+
+		"costs (about $%.2f); it resets at midnight UTC", left, one)
 }
 
 // --- the owner's pick ----------------------------------------------------------
@@ -292,8 +349,14 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 	}
 	// The choice before this pick: put back when the switch is refused (a
 	// fresh primary already under way, a page drawn for a primary since
-	// replaced), so a pick that did not take effect changes nothing.
-	was := s.chiefPrimaryModel(ctx, a)
+	// replaced), so a pick that did not take effect changes nothing. A read
+	// that fails leaves nothing to put back (wasRead false): the rollback is
+	// skipped and logged, never a clear of a choice it could not read.
+	was, werr := st.ChiefPrimaryModel(ctx, a.ID)
+	wasRead := werr == nil
+	if !wasRead {
+		s.logger.Printf("chief chats: %s: read the primary model before a pick: %v (a refused switch will not put it back)", a.Name, werr)
+	}
 	if err := st.SetChiefPrimaryModel(ctx, a.ID, p); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.NotFound(w, r)
@@ -313,7 +376,17 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 	// pick alone: an OpenRouter pick whose day is spent opens on the default
 	// until the budget resets (the rollover then moves it), so a primary
 	// already on the default is not replaced by another one for nothing.
-	if s.primaryOn(a, current, p) || s.primaryOnTarget(a, current, s.primaryTarget(ctx, a)) {
+	target, chosen, why := s.chosenPrimaryTarget(ctx, a)
+	// 🔴 NEVER SILENT (round 2 Y3): a pick that cannot land on its model now
+	// says so, in plain words, in the chat this answer opens.
+	notLanded := func(sess agents.ChatSession) {
+		if p.Set() && !chosen && why != "" {
+			s.persistTurn(context.WithoutCancel(ctx), a, sess, []agents.TurnPart{{Kind: ui.ChatKindAccountMoved,
+				Content: primaryStaysNote(why)}})
+		}
+	}
+	if s.primaryOn(a, current, p) || s.primaryOnTarget(a, current, target) {
+		notLanded(current)
 		s.answerSessionOpened(ctx, w, r, a, current)
 		return
 	}
@@ -322,7 +395,7 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 		expect = current.ID
 	}
 	_, fresh, err := s.startFreshPrimary(ctx, a, expect, FreshPrimaryHandoverPrompt, nil, nil)
-	if err != nil {
+	if err != nil && wasRead {
 		if rerr := st.SetChiefPrimaryModel(ctx, a.ID, was); rerr != nil {
 			s.logger.Printf("chief chats: %s: put back the primary model after a refused switch: %v", a.Name, rerr)
 		}
@@ -330,7 +403,16 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 	if !writeFreshPrimaryError(w, err) {
 		return
 	}
+	notLanded(fresh)
 	s.answerSessionOpened(ctx, w, r, a, fresh)
+}
+
+// primaryStaysNote is the line a Primary model pick that cannot land on its
+// model now writes into the chat it answers with: why, and that the choice
+// stands.
+func primaryStaysNote(why string) string {
+	return "Your chief's primary chat stays on Claude for now: " + why + ". Your choice is saved, and the primary " +
+		"moves to it as soon as it can."
 }
 
 // primaryOn reports whether chat sess already runs on choice p: the choice's
@@ -432,7 +514,7 @@ func (s *Server) guardPrimaryTurn(ctx context.Context, a agents.Agent, sessionKe
 		if seen.refusedAt.IsZero() || seen.refusedAt.Before(start) {
 			return err
 		}
-		const why = "today's OpenRouter budget is spent"
+		const why = primaryBudgetSpent
 		if seen.admittedAt.IsZero() || seen.admittedAt.Before(start) {
 			s.fallBackPrimary(ctx, a, sess, why, requeuedTurnRow(ctx))
 			return primaryNotSent(why)
@@ -443,9 +525,25 @@ func (s *Server) guardPrimaryTurn(ctx context.Context, a agents.Agent, sessionKe
 }
 
 // primaryNotSent is the NOT SENT refusal of a turn to an OpenRouter primary the
-// door would not serve (primaryMovedToClaudeWhy).
+// door would not serve (primaryMovedToClaudeWhy): an agentgateway.NotSent
+// (every deliverer reads it as "queue it again"), marked as this one
+// (primaryRequeued) so the outcome and usage recorders do not count a
+// re-queued turn as a failed one.
 func primaryNotSent(why string) error {
-	return &agentgateway.NotSent{Reason: agentgateway.UnsentNotReady, Why: fmt.Sprintf(primaryMovedToClaudeWhy, why)}
+	return primaryRequeued{&agentgateway.NotSent{Reason: agentgateway.UnsentNotReady, Why: fmt.Sprintf(primaryMovedToClaudeWhy, why)}}
+}
+
+// primaryRequeued is primaryNotSent's error: a turn to the OpenRouter primary
+// re-queued for the Claude primary. Not a failure: turnFailureCounts and the
+// chief's usage recorder (chiefTurnUsage.finish) skip it.
+type primaryRequeued struct{ *agentgateway.NotSent }
+
+func (e primaryRequeued) Unwrap() error { return e.NotSent }
+
+// isPrimaryRequeued reports whether err is primaryNotSent's.
+func isPrimaryRequeued(err error) bool {
+	var r primaryRequeued
+	return errors.As(err, &r)
 }
 
 // turnRowRequeuedKey marks a turn whose input row (turnInputFrom) its door

@@ -38,11 +38,16 @@ type pmAgents struct {
 	pmu   sync.Mutex
 	pm    agents.PrimaryModel
 	opens [][2]string
+	// readErr, when set, fails every ChiefPrimaryModel read.
+	readErr error
 }
 
 func (p *pmAgents) ChiefPrimaryModel(context.Context, int64) (agents.PrimaryModel, error) {
 	p.pmu.Lock()
 	defer p.pmu.Unlock()
+	if p.readErr != nil {
+		return agents.PrimaryModel{}, p.readErr
+	}
 	return p.pm, nil
 }
 
@@ -312,7 +317,7 @@ func TestADeliveryToASpentOpenRouterPrimaryIsNotStranded(t *testing.T) {
 		if reason := agentgateway.Unsent(err); reason != agentgateway.UnsentNotReady {
 			t.Fatalf("the turn's error %v reads as unsent %q, want %q (queued again)", err, reason, agentgateway.UnsentNotReady)
 		}
-		if !strings.Contains(err.Error(), "today's OpenRouter budget is spent") {
+		if !strings.Contains(err.Error(), "today's OpenRouter budget has $0.00 left") {
 			t.Errorf("the refusal does not say why: %v", err)
 		}
 		f.waitHold(t)
@@ -333,7 +338,7 @@ func TestADeliveryToASpentOpenRouterPrimaryIsNotStranded(t *testing.T) {
 		msgs, _ := f.pa.ListRecentChatMessages(context.Background(), fresh.ID, 50)
 		noted := false
 		for _, m := range msgs {
-			if m.Kind == ui.ChatKindAccountMoved && strings.Contains(m.Content, "Moved to Claude: today's OpenRouter budget is spent") {
+			if m.Kind == ui.ChatKindAccountMoved && strings.Contains(m.Content, "Moved to Claude: today's OpenRouter budget has $0.00 left") {
 				noted = true
 			}
 		}
@@ -616,9 +621,9 @@ func (f *pmFixture) doorRefuses(key string, sessionID int64, admitFirst, bodyByt
 		}
 		now := cs.now()
 		for i := 0; i < admitFirst; i++ {
-			cs.recordPrimaryDoor(sessionID, llmproxy.Day(now), 40<<10, "", now)
+			cs.recordPrimaryDoor(rollChiefID, sessionID, llmproxy.Day(now), 40<<10, "", now)
 		}
-		cs.recordPrimaryDoor(sessionID, llmproxy.Day(now), bodyBytes, "your chief's OpenRouter sessions have spent ...", cs.now())
+		cs.recordPrimaryDoor(rollChiefID, sessionID, llmproxy.Day(now), bodyBytes, "your chief's OpenRouter sessions have spent ...", cs.now())
 	}
 }
 
@@ -684,7 +689,7 @@ func TestThePreTurnCheckPricesTheSessionsRealRequest(t *testing.T) {
 			f.pa.pm = p
 			old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
 			now := time.Now()
-			f.s.chiefSessions.recordPrimaryDoor(old.ID, llmproxy.Day(now), c.body, "", now)
+			f.s.chiefSessions.recordPrimaryDoor(rollChiefID, old.ID, llmproxy.Day(now), c.body, "", now)
 			why := f.s.openRouterPrimaryUnserved(f.ownerCtx(), f.ag.chief, p, old.ID)
 			if (why != "") != c.refuse {
 				t.Fatalf("unserved = %q, want refused %v", why, c.refuse)
@@ -693,23 +698,161 @@ func TestThePreTurnCheckPricesTheSessionsRealRequest(t *testing.T) {
 	}
 }
 
-// TestTheMoveBackNeedsRoomForAFullRequest: the rollover's move back (a primary
-// not opened yet, session 0) is priced at a full context window, so $19.80 of
-// $20 — room for small requests, not a full one — does not move the primary
-// back onto a door that would refuse its first real request; $5 does.
-func TestTheMoveBackNeedsRoomForAFullRequest(t *testing.T) {
+// TestTheMoveBackIsPricedAtTheChiefsRealRequests — round 2 Y3: the rollover's
+// move back (a primary not opened yet, session 0) is priced at the largest
+// request this chief's primaries sent today, never below the 128 KiB floor —
+// not a whole context window. At $19.80 of $20 with no large request seen it
+// moves back (room for a fresh chat's requests); with a 400 KB request seen
+// today it stays (the next real request would be refused); at $19.95 the
+// floor alone does not fit, and it stays.
+func TestTheMoveBackIsPricedAtTheChiefsRealRequests(t *testing.T) {
 	luna := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
 	for _, c := range []struct {
+		name  string
 		spent float64
+		seen  int
 		back  bool
-	}{{19.80, false}, {5, true}} {
-		f := newPMFixture(t, 150_000, c.spent)
-		f.pa.pm = luna
-		f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
-		n := f.pass(t)
-		if (n == 1) != c.back {
-			t.Errorf("$%.2f spent: switched %d (%v), want back %v", c.spent, n, f.pa.opened(), c.back)
+	}{
+		{"$19.80, nothing large seen: back", 19.80, 0, true},
+		{"$19.80, a 400 KB request seen today: stays", 19.80, 400 << 10, false},
+		{"$19.95, the floor does not fit: stays", 19.95, 0, false},
+		{"$5: back", 5, 400 << 10, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, c.spent)
+			f.pa.pm = luna
+			f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+			if c.seen > 0 {
+				now := time.Now()
+				f.s.chiefSessions.recordPrimaryDoor(rollChiefID, 9999, llmproxy.Day(now), c.seen, "", now)
+			}
+			n := f.pass(t)
+			if (n == 1) != c.back {
+				t.Errorf("switched %d (%v), want back %v", n, f.pa.opened(), c.back)
+			}
+		})
+	}
+}
+
+// TestARecordedRefusalWinsOverAnEstimateThatFits — round 2 Y1: the door
+// refused a small (10 KB) request of the primary today; at $19.90 the estimate
+// (the 128 KiB floor) fits the room, but the door's own refusal is the
+// answer: unserved. The control: the same request admitted, served.
+func TestARecordedRefusalWinsOverAnEstimateThatFits(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		refusal string
+		want    bool
+	}{{"refused", "cap", true}, {"control: admitted", "", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, 19.90)
+			p := agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+			f.pa.pm = p
+			old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+			now := time.Now()
+			f.s.chiefSessions.recordPrimaryDoor(rollChiefID, old.ID, llmproxy.Day(now), 10<<10, c.refusal, now)
+			if why := f.s.openRouterPrimaryUnserved(f.ownerCtx(), f.ag.chief, p, old.ID); (why != "") != c.want {
+				t.Fatalf("unserved = %q, want refused %v", why, c.want)
+			}
+		})
+	}
+}
+
+// TestARequeuedTurnIsNotRecordedAsFailed — round 2 Y2: a turn the door refused
+// before admitting any request is re-queued, so the chief's usage recorder
+// records no turn for it and the outcome tracker does not count it as a
+// failure; the control (the door admitted one request first, the turn kept its
+// error) is recorded.
+func TestARequeuedTurnIsNotRecordedAsFailed(t *testing.T) {
+	turnsOf := func(f *pmFixture, sid int64) int {
+		f.usage.mu.Lock()
+		defer f.usage.mu.Unlock()
+		n := 0
+		for _, tr := range f.usage.turns {
+			if tr.SessionID == sid {
+				n++
+			}
 		}
+		return n
+	}
+	for _, c := range []struct {
+		name       string
+		admitFirst int
+		recorded   int
+	}{{"re-queued: not recorded", 0, 0}, {"control: cut after an admitted request", 1, 1}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, 19.90)
+			f.pa.pm = agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}
+			old := f.pa.setPrimary(agents.SessionRuntimeOpencode, pmLuna)
+			f.doorRefuses(old.SessionKey, old.ID, c.admitFirst, 200<<10)
+			_, err := f.s.chatTurn(f.ownerCtx(), f.ag.chief, old.SessionKey, "[plugin mail]", nil)
+			f.waitHold(t)
+			if n := turnsOf(f, old.ID); n != c.recorded {
+				t.Errorf("usage rows for the turn: %d, want %d (err %v)", n, c.recorded, err)
+			}
+			if _, counts := turnFailureCounts(context.Background(), err); counts != (c.admitFirst > 0) {
+				t.Errorf("counted as a failed turn: %v (err %v)", counts, err)
+			}
+		})
+	}
+}
+
+// TestAPickThatCannotLandSaysWhy — round 2 Y3: an OpenRouter pick on a day
+// whose budget cannot pay for one request of the primary keeps the Claude
+// primary, saves the choice, and says so in that chat in plain words; under a
+// per-chat limit smaller than one request it says that limit is the reason
+// (a setting, not the day).
+func TestAPickThatCannotLandSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		spent      float64
+		sessionUSD float64
+		want       string
+	}{
+		{"the day", 19.97, 0, "today's OpenRouter budget has $0.03 left"},
+		{"a per-chat limit", 0, 0.05, "each OpenRouter chat may spend at most $0.05"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newPMFixture(t, 150_000, c.spent)
+			f.s.chiefSessions.sessionUSD = c.sessionUSD
+			cur := f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+			if w := f.pmPost(t, url.Values{"runtime": {agents.SessionRuntimeOpencode}, "model": {pmLuna}}); w.Code != http.StatusOK {
+				t.Fatalf("pick: %d %s", w.Code, w.Body)
+			}
+			if len(f.pa.opened()) != 0 || f.ag.primary().ID != cur.ID {
+				t.Fatalf("the primary moved (%v)", f.pa.opened())
+			}
+			if f.pa.choice().Model != pmLuna {
+				t.Errorf("the choice was not saved: %+v", f.pa.choice())
+			}
+			msgs, _ := f.pa.ListRecentChatMessages(context.Background(), cur.ID, 20)
+			var note string
+			for _, m := range msgs {
+				if m.Kind == ui.ChatKindAccountMoved {
+					note = m.Content
+				}
+			}
+			if !strings.HasPrefix(note, "Your chief's primary chat stays on Claude for now: ") || !strings.Contains(note, c.want) {
+				t.Fatalf("the chat's note is %q, want the plain reason %q", note, c.want)
+			}
+		})
+	}
+}
+
+// TestARefusedSwitchWithAnUnreadableChoiceDoesNotClearIt — G3: when the
+// previous choice could not be read, a refused switch does not "put back" a
+// zero choice over the one just stored.
+func TestARefusedSwitchWithAnUnreadableChoiceDoesNotClearIt(t *testing.T) {
+	f := newPMFixture(t, 150_000)
+	f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "opus") // not on the default: the pick tries to switch
+	f.pa.readErr = errors.New("connection reset")
+	f.s.freshPrimaries.Store(int64(rollChiefID), struct{}{})
+	defer f.s.freshPrimaries.Delete(int64(rollChiefID))
+	if w := f.pmPost(t, url.Values{"model": {"haiku"}}); w.Code != http.StatusConflict {
+		t.Fatalf("a pick during another fresh primary: %d %s, want 409", w.Code, w.Body)
+	}
+	if got := f.pa.choice(); got != (agents.PrimaryModel{Runtime: agents.SessionRuntimeClaudeCode, Model: "haiku"}) {
+		t.Fatalf("the choice is %+v; a rollback with an unreadable previous choice must not clear it", got)
 	}
 }
 

@@ -2257,7 +2257,11 @@ tap a match, then **Use**) and confirm.
 - **It takes effect now.** Your choice is saved, and a [fresh
   primary](#primary-and-side-chats) starts on it, with the usual handover
   from the old primary. If the primary is already on that model, nothing is
-  replaced.
+  replaced. If an OpenRouter model cannot run the primary right now (today's
+  budget has less left than one of its requests costs, or each OpenRouter
+  chat's spending limit is smaller than that), the primary stays on Claude,
+  your choice is still saved, and a line in the chat you land on says why
+  in plain words. It moves to your model as soon as it can (below).
 - **It stays.** Every later fresh primary, yours or the [automatic
   rollover](#automatic-primary-rollover)'s, starts on it. **Default** clears
   it: new primaries open on the chief's own model again, exactly as before the
@@ -2297,7 +2301,8 @@ model is your choice.
   note, a session's question) is queued again and delivered to the Claude
   primary. A turn whose requests the door refused before admitting any of
   them reached no model, so it is answered the same way, and the primary
-  moves at once. A turn the door cut off after admitting a request ends with
+  moves at once; it is not counted as a failed turn (no "turn failed" notice,
+  no failed turn in the chief's usage). A turn the door cut off after admitting a request ends with
   its error and is not sent again (it may have acted); the primary moves at
   once, and the next delivery lands on Claude. A message a route delivers
   again on its own is not also copied into the carried messages. ⚠ The door's
@@ -2307,8 +2312,10 @@ model is your choice.
 - **Back once it can run there again.** Your choice is kept. Every 10 minutes
   the automatic rollover's sweep looks for a primary that is not on your
   choice while your choice could run — on OpenRouter, while the day has room
-  for a request of a full context window, so it never moves back onto a day
-  the first real request would be refused on: then (under the rollover's own rules:
+  for a request as large as the largest any of your chief's primary chats
+  sent today (at least 128 KiB), so it does not move back onto a day its next
+  real request would be refused on. A new primary chat starts small, so this
+  is not the size of a whole conversation. Then (under the rollover's own rules:
   the chief idle, the primary at least an hour old) it starts a fresh primary
   on your model again, with a handover. With the rollover off
   (`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS=0`), the primary stays on Claude until
