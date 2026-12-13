@@ -1,4 +1,4 @@
--- muster 0236 — THE CHIEF'S SLOTS CARD (internal/api chief_slots_card.go;
+-- muster 0237 — THE CHIEF'S SLOTS CARD (internal/api chief_slots_card.go;
 -- docs/attention.md "The chief's slots card").
 --
 --   attention_asks.chief_slots   true on the ONE notice muster raises when the
@@ -22,7 +22,7 @@
 -- Dismiss) and raises none of its own. Nothing it does can stop an agent.
 --
 -- The column inherits the table's row-level security; no policy changes.
--- Must apply after 0235 (the contiguity test refuses a gap). Idempotent.
+-- Must apply after 0236 (the contiguity test refuses a gap). Idempotent.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 -- [rollback-sql]
@@ -30,7 +30,7 @@
 --   ALTER TABLE public.attention_asks DROP CONSTRAINT IF EXISTS attention_asks_chief_slots_shape;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS chief_slots_agents;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS chief_slots;
---   DELETE FROM schema_migrations WHERE version = 236;
+--   DELETE FROM schema_migrations WHERE version = 237;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';

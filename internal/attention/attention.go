@@ -358,7 +358,7 @@ type Ask struct {
 	// migration 0235; phone_decision.go), nil for every other ask.
 	PhoneDecision *PhoneDecision `json:"-"`
 	// ChiefSlots: the ask is THE CHIEF'S SLOTS CARD (New.ChiefSlots,
-	// migration 0236; internal/api chief_slots_card.go), false for every
+	// migration 0237; internal/api chief_slots_card.go), false for every
 	// other ask.
 	ChiefSlots bool `json:"-"`
 	// ChiefSlotsAgents are the agents a slots card lists, in the order they
@@ -497,11 +497,11 @@ type New struct {
 	// its notification showed. Set ONLY by internal/api's phone decision
 	// cards, never from a request; Clean requires muster's own asker.
 	PhoneDecision *PhoneDecision
-	// ChiefSlots files THE CHIEF'S SLOTS CARD (migration 0236; internal/api
+	// ChiefSlots files THE CHIEF'S SLOTS CARD (migration 0237; internal/api
 	// chief_slots_card.go): muster's own notice listing the agents that hold
 	// the chief's live slots, each with a Stop the owner taps. Set ONLY by
 	// internal/api raiseChiefSlotsCard; Clean requires a notice. At most one
-	// is open per owner (0236's unique index): a second Create is refused
+	// is open per owner (0237's unique index): a second Create is refused
 	// with a unique violation (ErrChiefSlotsOpen), which the caller reads as
 	// "refresh the open one" (AddChiefSlotsAgents).
 	ChiefSlots bool
@@ -511,7 +511,7 @@ type New struct {
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
-// already has one open (migration 0236's attention_asks_one_open_chief_slots).
+// already has one open (migration 0237's attention_asks_one_open_chief_slots).
 var ErrChiefSlotsOpen = errors.New("attention: the owner already has an open slots card")
 
 // WithAudit is New.With: the audit row's action and object, and its detail

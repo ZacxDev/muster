@@ -31,10 +31,10 @@ import (
 //   - A start refused for the LIVE cap (agent_dispatch, a host dispatch, a
 //     held dispatch's request and approval, an auto-start, a succession)
 //     raises ONE card on the owner's Asks queue (raiseChiefSlotsCard): a
-//     notice muster owns (attention.New.ChiefSlots, migration 0236), "Chief's
+//     notice muster owns (attention.New.ChiefSlots, migration 0237), "Chief's
 //     slots are full". The chief can raise the same card on purpose
 //     (chief_slots_card) when its budget is nearly full.
-//   - 🔴 ONE OPEN CARD PER OWNER: 0236's unique index refuses a second, and a
+//   - 🔴 ONE OPEN CARD PER OWNER: 0237's unique index refuses a second, and a
 //     refused insert REFRESHES the open card instead: the occupants it does
 //     not list yet are added (AddChiefSlotsAgents). No second card, no second
 //     push.

@@ -533,7 +533,7 @@ are shown without a Stop.
   it lists, here or on the agent's own page, tells the chief in its default
   session that a slot is free.
 - **One at a time.** At most one slots card is open for you
-  (`attention_asks.chief_slots`, migration 0236, unique while open). A later
+  (`attention_asks.chief_slots`, migration 0237, unique while open). A later
   live-cap refusal refreshes it, adding the agents it does not list yet, and
   sends no second notification.
 - **It closes** when you **Dismiss** it, or when none of the agents it lists is
