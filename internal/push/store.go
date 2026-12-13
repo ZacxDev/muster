@@ -32,6 +32,9 @@ type Device struct {
 	// DeviceID is the paired device (internal/devices) a KindAndroid
 	// subscription belongs to; 0 for a browser.
 	DeviceID int64
+	// Caps is what a KindAndroid subscription's app advertised when it
+	// registered (migration 0236; ClaimNative); none for a browser.
+	Caps Caps
 }
 
 // The subscription kinds (push_subscriptions.kind). A native device gets
@@ -220,10 +223,12 @@ type Store interface {
 	ForgetDevice(ctx context.Context, owner int64, endpointHash string) (bool, error)
 
 	// ClaimNative stores sub as paired device deviceID's one subscription
-	// (KindAndroid), replacing any it held; ForgetNative removes it. Both
+	// (KindAndroid), replacing any it held, with the capabilities its app
+	// advertised (caps: replaced too, so a downgraded app's registration
+	// takes them away); ForgetNative removes it. Both
 	// System, filtered by owner AND device: the device credential's request
 	// names both, and the device row is under row-level security.
-	ClaimNative(ctx context.Context, owner, deviceID int64, sub Subscription, label string) error
+	ClaimNative(ctx context.Context, owner, deviceID int64, sub Subscription, label string, caps Caps) error
 	ForgetNative(ctx context.Context, owner, deviceID int64) (bool, error)
 
 	// Muted is owner's muted events, for a send (System, filtered by owner).
@@ -259,12 +264,16 @@ func (s *PGStore) WithAllowlist(a Allowlist) *PGStore {
 // Allowlist implements Store.
 func (s *PGStore) Allowlist() Allowlist { return s.allow }
 
-const deviceCols = `id, owner_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, fail_count, kind, coalesce(device_id, 0)`
+const deviceCols = `id, owner_id, endpoint, p256dh, auth, user_agent, created_at, last_ok_at, fail_count, kind, coalesce(device_id, 0), capabilities`
 
 func scanDevice(row pgx.Row) (Device, error) {
 	var d Device
+	var caps []string
 	err := row.Scan(&d.ID, &d.OwnerID, &d.Sub.Endpoint, &d.Sub.Keys.P256dh, &d.Sub.Keys.Auth,
-		&d.UserAgent, &d.CreatedAt, &d.LastOKAt, &d.FailCount, &d.Kind, &d.DeviceID)
+		&d.UserAgent, &d.CreatedAt, &d.LastOKAt, &d.FailCount, &d.Kind, &d.DeviceID, &caps)
+	// The column holds only known names (ClaimNative writes Caps.Names), so
+	// the length check cannot fail on a stored row.
+	d.Caps, _ = ParseCaps(caps)
 	return d, err
 }
 
@@ -406,7 +415,7 @@ func (s *PGStore) ForOwner(ctx context.Context, owner int64) ([]Device, error) {
 }
 
 // qualifiedCols is deviceCols over the alias p.
-const qualifiedCols = `p.id, p.owner_id, p.endpoint, p.p256dh, p.auth, p.user_agent, p.created_at, p.last_ok_at, p.fail_count, p.kind, coalesce(p.device_id, 0)`
+const qualifiedCols = `p.id, p.owner_id, p.endpoint, p.p256dh, p.auth, p.user_agent, p.created_at, p.last_ok_at, p.fail_count, p.kind, coalesce(p.device_id, 0), p.capabilities`
 
 // MarkDelivered stamps a successful delivery. Keyed by (id, owner) so a row
 // that changed hands mid-send is not stamped for the new owner.
@@ -464,7 +473,7 @@ func (s *PGStore) ForgetDevice(ctx context.Context, owner int64, endpointHash st
 // 🔴 THE ALLOWLIST AND THE DEVICE CAP APPLY AS TO A BROWSER: the endpoint must
 // be on an allowed push service (Allowlist), and the owner's subscriptions,
 // browser and native together, stay at most MaxDevicesPerOwner.
-func (s *PGStore) ClaimNative(ctx context.Context, owner, deviceID int64, sub Subscription, label string) error {
+func (s *PGStore) ClaimNative(ctx context.Context, owner, deviceID int64, sub Subscription, label string, caps Caps) error {
 	if owner <= 0 || deviceID <= 0 {
 		return fmt.Errorf("push: native claim for no user or device (%d, %d)", owner, deviceID)
 	}
@@ -525,8 +534,8 @@ func (s *PGStore) ClaimNative(ctx context.Context, owner, deviceID int64, sub Su
 		return ErrTooManyDevices
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO push_subscriptions AS p (owner_id, endpoint, p256dh, auth, user_agent, kind, device_id)
-		VALUES ($1, $2, $3, $4, $5, 'android', $6)
+		INSERT INTO push_subscriptions AS p (owner_id, endpoint, p256dh, auth, user_agent, kind, device_id, capabilities)
+		VALUES ($1, $2, $3, $4, $5, 'android', $6, $7)
 		ON CONFLICT (endpoint) DO UPDATE SET
 			p256dh     = EXCLUDED.p256dh,
 			auth       = EXCLUDED.auth,
@@ -536,8 +545,9 @@ func (s *PGStore) ClaimNative(ctx context.Context, owner, deviceID int64, sub Su
 			created_at = CASE WHEN p.owner_id = EXCLUDED.owner_id THEN p.created_at ELSE now() END,
 			owner_id   = EXCLUDED.owner_id,
 			kind       = 'android',
-			device_id  = EXCLUDED.device_id`,
-		owner, sub.Endpoint, sub.Keys.P256dh, sub.Keys.Auth, label, deviceID); err != nil {
+			device_id  = EXCLUDED.device_id,
+			capabilities = EXCLUDED.capabilities`,
+		owner, sub.Endpoint, sub.Keys.P256dh, sub.Keys.Auth, label, deviceID, caps.Names()); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

@@ -72,5 +72,5 @@ func run(args []string) error {
 	}
 	var sub push.Subscription
 	sub.Endpoint, sub.Keys.P256dh, sub.Keys.Auth = args[2], "BStubClientKeyForE2E", "stubauthsecret"
-	return push.NewPG(pool).WithAllowlist(push.NewAllowlist(nil)).ClaimNative(ctx, owner, id, sub, "muster app: "+name)
+	return push.NewPG(pool).WithAllowlist(push.NewAllowlist(nil)).ClaimNative(ctx, owner, id, sub, "muster app: "+name, 0)
 }

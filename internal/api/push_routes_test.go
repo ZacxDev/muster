@@ -110,7 +110,7 @@ func (m *memPush) Allowlist() push.Allowlist { return push.Allowlist{} }
 
 // The native (paired-device) half is exercised against Postgres
 // (device_pg_test.go); nothing in the in-memory tests reaches it.
-func (m *memPush) ClaimNative(context.Context, int64, int64, push.Subscription, string) error {
+func (m *memPush) ClaimNative(context.Context, int64, int64, push.Subscription, string, push.Caps) error {
 	panic("memPush: ClaimNative is not modelled")
 }
 func (m *memPush) ForgetNative(context.Context, int64, int64) (bool, error) { return false, nil }

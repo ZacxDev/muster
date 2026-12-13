@@ -69,8 +69,8 @@ func TestEveryDecidingPushCarriesAButtonRow(t *testing.T) {
 
 // TestTheDraftMediaRule is the owner's rule, at a phone that shows one image:
 // none or one image, Approve; two images or any video, no Approve; text not
-// shown whole, no Approve. And today's phone shows NO image
-// (phoneShownImages, pinned): one image is no Approve either.
+// shown whole, no Approve. An older app shows NO image (basicPhone, pinned):
+// one image is no Approve either; a draft_media app shows one.
 func TestTheDraftMediaRule(t *testing.T) {
 	for _, c := range []struct {
 		shown          bool
@@ -90,11 +90,17 @@ func TestTheDraftMediaRule(t *testing.T) {
 			t.Errorf("a phone that shows 1 image, text shown %v, %d image(s), %d video(s): Approve %v, want %v", c.shown, c.images, c.videos, got, c.want)
 		}
 	}
-	if phoneShownImages != 0 {
-		t.Fatalf("phoneShownImages = %d: the app draws no image yet (payload v2 has no image field)", phoneShownImages)
+	if basicPhone.images != 0 || basicPhone.full {
+		t.Fatalf("an older app's view %+v: it draws no image and only the notification's body", basicPhone)
 	}
-	if draftApprovableOnPhone(true, 1, 0, phoneShownImages) || !draftApprovableOnPhone(true, 0, 0, phoneShownImages) {
-		t.Fatal("today's phone: a draft with one image must not be approvable, one with none must")
+	if draftApprovableOnPhone(true, 1, 0, basicPhone.images) || !draftApprovableOnPhone(true, 0, 0, basicPhone.images) {
+		t.Fatal("an older app: a draft with one image must not be approvable, one with none must")
+	}
+	if draftMediaPhone.images != 1 || !draftMediaPhone.full {
+		t.Fatalf("a draft_media app's view %+v: it draws one image and the whole text", draftMediaPhone)
+	}
+	if !draftApprovableOnPhone(true, 1, 0, draftMediaPhone.images) || draftApprovableOnPhone(true, 2, 0, draftMediaPhone.images) {
+		t.Fatal("a draft_media app: one image is approvable, two are not")
 	}
 }
 

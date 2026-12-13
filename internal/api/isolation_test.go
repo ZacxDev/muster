@@ -262,6 +262,11 @@ var isolationClasses = map[string]routeClass{
 	// The stale-notification sweep's device door (push_sweep.go): the tags
 	// are judged under the device owner's principal (row-level security).
 	"POST /api/device/push/stale-tags": classDevice,
+	// An officer's draft on its phone decision card, as a draft_media phone
+	// draws it (phone_draft_content.go): {id} names a card, read under the
+	// device owner's principal (row-level security), the draft through it.
+	"GET /api/device/decisions/{id}":                classDevice,
+	"GET /api/device/decisions/{id}/media/{sha256}": classDevice,
 	// The signed ask actions (device_actions.go): {id} names an ask, answered
 	// under the device owner's principal (row-level security), and nothing
 	// is done without a challenge THIS device asked for and signed.
@@ -2565,6 +2570,14 @@ var sideEffectControlled = map[string]string{
 	// pending).
 	"POST /api/device/actions/connectors/requests/{id}/approve": "a signed action: controlled in device_connector_actions_pg_test.go",
 	"POST /api/device/actions/connectors/requests/{id}/deny":    "a signed action: controlled in device_connector_actions_pg_test.go",
+	// An officer draft's card's draft (phone_draft_content.go): {id} must be
+	// an OPEN phone decision card on a pending officer draft, which the walk
+	// never files, so A's phone gets the ghost's 404 on any id. Its control is
+	// TestThePhoneReadsTheDraftThroughItsOpenCard: A's phone reads its own
+	// open card's draft and image; another owner's phone and A's own browser
+	// session get 404, and a closed card 409.
+	"GET /api/device/decisions/{id}":                "needs an open draft phone decision card: controlled in TestThePhoneReadsTheDraftThroughItsOpenCard",
+	"GET /api/device/decisions/{id}/media/{sha256}": "needs an open draft phone decision card: controlled in TestThePhoneReadsTheDraftThroughItsOpenCard",
 	// 🔴 A BEARER CAPABILITY, NOT A SIDE EFFECT: the signed link's credential is
 	// the HMAC in its query, which no walker holds — the walk sends the bare
 	// path, so A's own answer is the ghost's 404, as it must be. Its control is

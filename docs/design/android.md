@@ -858,6 +858,28 @@ action route ask for a new challenge.
 | `invalid_answer` | 400 | blank, or over 8000 characters | say so |
 | `failed` | 500 | muster could not record it | keep the notification; retry later |
 
+**6. An officer draft's card, signed with what was drawn.** A card whose
+push carries `draft` ([push.md](../push.md#a-phone-that-draws-the-draft)) is
+answered with what the phone drew of the draft, and the signed text is not the
+answer alone:
+
+```
+text_sha256 = sha256( "<answer>\nmuster-shown-v1\nbody-sha256:<hex>\nmedia-sha256:<hex>[,<hex>…]" )
+
+POST /api/device/actions/attention/asks/77/answer
+{"nonce": "mdc_…", "signature": "<base64>", "answer": "Approve",
+ "shown": {"body_sha256": "<hex>", "media_sha256": ["<hex>"]}}
+```
+
+The two hashes are the phone's own, computed over the text and the image
+bytes it drew (in the draft's order; an empty media list for a text-only
+draft). muster verifies the signature over that text when `shown` is present,
+then refuses (`invalid_answer`, nothing recorded, the card open) `shown` sent
+to an ask that is not a draft's card, hashes that are not the card's, and an
+**Approve** of such a card without `shown`. The app builds the text itself
+(`DeviceActionMessage.shownText`); both sides pin it as a literal
+(`TestTheShownTextIsPinned`, `DraftCardNetTest`).
+
 The step-up time is not handed on: answering and dismissing an ask need no fresh
 sign-in on the web either, so no decisions.md "freshness source" entry is owed
 yet; it is when the first gated web route (Send now, Approve) gets its device

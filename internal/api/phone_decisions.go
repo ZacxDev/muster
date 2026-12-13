@@ -57,10 +57,12 @@ import (
 // store refuses a mismatch under its row lock); a batch's "Approve all" its
 // batch hash and its entries (plugins.BatchDecision). And Approve is offered
 // only when the notification shows the whole draft: every word of its text,
-// and no more images than the phone shows (phoneShownImages) and no video.
+// and no more images than the phone shows (phoneView) and no video.
 // A draft it cannot show whole gets the REVIEW FALLBACK (draftReviewWhy): no
 // button, never a Reject-only card, and a notification whose tap opens the
-// draft's card to review it.
+// draft's card to review it. A card filed for a draft_media phone (Shown)
+// takes its Approve only with the hashes the phone signed it drew
+// (shownRefusal), so the signature covers the image and the text it showed.
 // ---------------------------------------------------------------------------
 
 // The kinds of phone decision card (attention.PhoneDecision.Kind).
@@ -105,14 +107,76 @@ const phoneCardLabel = "muster"
 // from any door but the owner's paired phone.
 const PhoneDecisionPhoneOnly = "This is answered from your paired phone's notification. In muster, decide it on its own card."
 
-// phoneShownImages is how many of a draft's images its notification shows.
-// 🔴 0 TODAY: payload v2 carries no image, and the app draws none, so a draft
-// with ANY image or video gets the review fallback (no button; its tap opens
-// the card to look). WAITING ON A muster-android RELEASE that draws a draft's
-// first image (and its full text) in the notification: then this becomes 1 —
-// and a draft with one image (and no video) gets Approve and Reject too
-// (draftApprovableOnPhone, TestTheDraftMediaRule).
-const phoneShownImages = 0
+// phoneView is what an owner's paired phones show of an officer's draft on
+// its phone decision card: how many of its images, and how much of its text.
+// Every paired phone of an owner is sent the same payload v2, so muster
+// offers what the LEAST capable one shows (ownerPhoneView).
+type phoneView struct {
+	// images is how many of a draft's images the phone draws.
+	images int
+	// full: the phone fetches the draft whole and draws it (its text, its one
+	// image), checking both against the card's hashes, and signs those
+	// hashes with its Approve (push.CapDraftMedia; the card's
+	// attention.PhoneDecision.Shown). Its text is shown whole up to
+	// phoneFullTextMax rather than the notification's push.MaxNativeBody.
+	full bool
+}
+
+// basicPhone is an app that draws payload v2's own lines and no image: an
+// app that advertised nothing (every release before draft_media).
+var basicPhone = phoneView{}
+
+// draftMediaPhone is an app that advertised push.CapDraftMedia: it draws a
+// draft's one image and its whole text (owner decision 2026-12-12, "App
+// update + Review fallback"), so a post with one image (and no video) gets
+// Approve and Reject too (draftApprovableOnPhone, TestTheDraftMediaRule).
+var draftMediaPhone = phoneView{images: 1, full: true}
+
+// phonePromptMax is the most of a card's text the phone's step-up prompt
+// shows before it cuts (muster-android StepUpActivity.MAX_CARD, 1000 code
+// points): the prompt shows the card's question — its title, a blank line,
+// the draft's text (phoneDecisionConfirms) — and is where the owner confirms
+// the Approve, so a draft_media phone's text limit is what fits there whole.
+// ⚠ RAISE BOTH TOGETHER.
+const phonePromptMax = 1000
+
+// draftCardTitleMax is the longest title a draft's card can have, in runes:
+// what draftCardTitle (truncate to push.MaxNativeTitle, which appends "…"
+// past it) returns for the longest input — MaxNativeTitle + 1. Measured from
+// truncate itself, so a change to it moves this limit with it.
+var draftCardTitleMax = utf8.RuneCountInString(truncate(strings.Repeat("x", push.MaxNativeTitle+1), push.MaxNativeTitle))
+
+// phoneFullTextMax is the longest draft text a draft_media phone is offered
+// Approve on: the prompt's limit less the longest title and the blank line
+// between them (phoneCardQuestion), so the whole question fits the prompt.
+var phoneFullTextMax = phonePromptMax - draftCardTitleMax - len("\n\n")
+
+// draftCardTitle is the title of officer draft's card: who drafted it, the
+// question, and note (a lapsed check's), cut to the notification's title.
+func draftCardTitle(who, note string) string {
+	return truncate(who+" drafted this. Send it?"+note, push.MaxNativeTitle)
+}
+
+// ownerPhoneView is what owner's paired phones show: draftMediaPhone when
+// they have at least one and every one advertised push.CapDraftMedia,
+// basicPhone otherwise (no push service, a store that cannot be read, no
+// paired phone, or one older app among them). A TEAM is basicPhone without
+// a read: no phone decision card is filed for a team's officer
+// (fileDecisionCard), and its pushes reach its members' phones, not its own.
+func (s *Server) ownerPhoneView(owner int64) phoneView {
+	if s.ext.Push == nil || owner <= 0 || s.ownerIsTeam(s.attentionPrincipal(context.Background(), owner), owner) {
+		return basicPhone
+	}
+	devs, err := s.ext.Push.Store().ForOwner(context.Background(), owner)
+	if err != nil {
+		s.logger.Printf("push: owner %d: read paired phones for a draft's card (showing it as to an older app): %v", owner, err)
+		return basicPhone
+	}
+	if push.AllNativeHave(devs, push.CapDraftMedia) {
+		return draftMediaPhone
+	}
+	return basicPhone
+}
 
 // phoneRaiseShare is "+50% today": half of one day's budget, for today only.
 const phoneRaiseShare = 0.5
@@ -146,7 +210,7 @@ var officerPushButtons = map[officerPush]phoneButtons{
 	officerPushEscalation:       {Buttons: []string{"<the question's options>", "Dismiss"}},
 	officerPushConnectorRequest: {Buttons: []string{"Approve", "Deny"}, Fewer: "a request muster will not approve as it stands: Deny alone (push.ConnectorActions)"},
 	officerPushDraft: {Buttons: []string{PhoneApprove, PhoneReject},
-		Fewer: "a draft the notification cannot show whole — its text cut, an image the phone does not show (phoneShownImages), any video, a medium not uploaded, or a check pending: the review fallback, no button (the app has no button that opens a page), and its tap opens the draft's card to review it (draftReviewWhy)"},
+		Fewer: "a draft the notification cannot show whole — its text cut, an image the phone does not show (phoneView: none on an older app, one on a draft_media app), any video, a medium not uploaded, or a check pending: the review fallback, no button (the app has no button that opens a page), and its tap opens the draft's card to review it (draftReviewWhy)"},
 	officerPushOutreachBatch: {Buttons: []string{PhoneApproveAll},
 		Fewer: "a batch with an entry its plugin has not checked yet: no button, its tap opens the batch to tick it"},
 	officerPushDraftRetrying: {Buttons: []string{PhoneStopRetrying}},
@@ -283,6 +347,13 @@ func (s *Server) phoneDecisionAnswer(ctx context.Context, id int64, answer strin
 	if verb == "" {
 		return true, a, fmt.Errorf("%w: answer with one of its buttons", attention.ErrInvalid)
 	}
+	// 🔴 NEVER WHAT THE PHONE DID NOT DRAW: the hashes its signature covered
+	// are the card's, and a Shown card's Approve carries them — refused
+	// before anything is recorded, so the card stays open.
+	sd, sent := shownDraftFrom(ctx)
+	if err := shownRefusal(*a.PhoneDecision, verb, sd, sent); err != nil {
+		return true, a, err
+	}
 	rec, err = s.ext.Attention.Answer(ctx, id, answer)
 	if err != nil {
 		if errors.Is(err, attention.ErrNotOpen) {
@@ -380,6 +451,17 @@ func draftMediaCounts(d plugins.Draft) (images, videos int) {
 	return images, videos
 }
 
+// showsWhole reports whether a phone of view v shows text whole: within the
+// notification's body (pushShowsWhole) for a basic phone; for a draft_media
+// phone, which fetches the text and draws it, every word within
+// phoneFullTextMax and nothing a secret scan would hide.
+func (v phoneView) showsWhole(text string) bool {
+	if !v.full {
+		return pushShowsWhole(text)
+	}
+	return strings.TrimSpace(text) != "" && redact.Secrets(text) == text && utf8.RuneCountInString(text) <= phoneFullTextMax
+}
+
 // pushShowsWhole reports whether text, as a phone decision card's body, is
 // shown whole on the phone: every word of it, in order (the body is drawn
 // one line per line, blank lines dropped), nothing a secret scan would hide,
@@ -394,7 +476,8 @@ func pushShowsWhole(text string) bool {
 }
 
 // draftReviewWhy is why officer draft d cannot be decided from its
-// notification — the phone cannot show all of it — or "" when it can (its
+// notification on a phone of view v — the phone cannot show all of it — or
+// "" when it can (its
 // whole text, no medium the phone does not show, nothing pending). A draft
 // with a reason gets the REVIEW FALLBACK (owner decision, 2026-12-12): no
 // button at all, never a Reject-only card, and a notification whose own tap
@@ -404,11 +487,12 @@ func pushShowsWhole(text string) bool {
 // signed POST (an ask's ask_answer or ask_dismiss, a connector request's
 // Approve or Deny) behind its step-up prompt; it has no button that opens a
 // page. Opening the card is the notification's tap (its payload `url`), so
-// that tap IS the review action until an app release adds one.
-func draftReviewWhy(d plugins.Draft) string {
+// that tap IS the review action. A draft_media app (phoneView) draws a
+// one-image post and a longer text, so fewer drafts fall back to review there.
+func draftReviewWhy(d plugins.Draft, v phoneView) string {
 	images, videos := draftMediaCounts(d)
-	shown := pushShowsWhole(d.Body)
-	if draftApprovableOnPhone(shown, images, videos, phoneShownImages) && !d.AwaitingCheck() && len(d.MissingMedia()) == 0 {
+	shown := v.showsWhole(d.Body)
+	if draftApprovableOnPhone(shown, images, videos, v.images) && !d.AwaitingCheck() && len(d.MissingMedia()) == 0 {
 		return ""
 	}
 	switch {
@@ -420,7 +504,7 @@ func draftReviewWhy(d plugins.Draft) string {
 		return "it has " + plural(images, "image") + " and " + plural(videos, "video")
 	case videos > 0:
 		return "it has " + plural(videos, "video")
-	case images > phoneShownImages:
+	case images > v.images:
 		return "it has " + plural(images, "image")
 	case !shown:
 		return "it is longer than your phone shows"
@@ -441,12 +525,16 @@ func officerDraftReviewBody(officer, why string) string {
 // open card on it is withdrawn — and false: the caller pushes the review
 // fallback, whose tap opens the draft's card. note (a lapsed check's) follows
 // the title. false: push as before.
-func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string) bool {
+//
+// view is what the owner's phones show (ownerPhoneView), decided ONCE per
+// push by the caller, which judges the review fallback's text on the same
+// view: a card and a fallback never disagree about one draft.
+func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string, view phoneView) bool {
 	if d.Officer == nil || d.Status != plugins.DraftPending {
 		return false
 	}
 	subject := strconv.FormatInt(d.ID, 10)
-	if draftReviewWhy(d) != "" {
+	if draftReviewWhy(d, view) != "" {
 		// The newest notification is the one that decides: an older card's
 		// Approve must not outlive a push that says review it.
 		s.settlePhoneDecisions(context.Background(), owner, subject, phoneDecideDraft)
@@ -454,10 +542,90 @@ func (s *Server) fileDraftCard(owner int64, d plugins.Draft, note string) bool {
 	}
 	who := draftWho(plugins.DraftCard{Draft: d, OfficerDisplay: s.officerDisplayName(owner, *d.Officer)})
 	return s.fileDecisionCard(decisionCard{owner: owner, push: officerPushDraft, ref: officerCardRef{ID: subject},
-		title: truncate(who+" drafted this. Send it?"+note, push.MaxNativeTitle), text: d.Body, until: d.ExpiresAt,
+		title: draftCardTitle(who, note), text: d.Body, until: d.ExpiresAt,
 		options: []string{PhoneApprove, PhoneReject},
 		pd: attention.PhoneDecision{Kind: phoneDecideDraft, Subject: subject, Officer: *d.Officer, Verbs: []string{verbApprove, verbReject},
-			BodySHA256: sha256Hex(d.Body), MediaSHA256: d.MediaSHA256()}})
+			BodySHA256: sha256Hex(d.Body), MediaSHA256: d.MediaSHA256(), Shown: view.full}})
+}
+
+// phoneDraftOf is card a's draft as a draft_media phone checks it (payload
+// v2's `draft`), or nil for every other ask: a phone decision card on an
+// officer's draft filed Shown.
+func phoneDraftOf(a attention.Ask) *push.V2Draft {
+	pd := a.PhoneDecision
+	if pd == nil || pd.Kind != phoneDecideDraft || !pd.Shown {
+		return nil
+	}
+	return &push.V2Draft{BodySHA256: pd.BodySHA256, Media: append([]string{}, pd.MediaSHA256...)}
+}
+
+// ShownDraft is what a draft_media phone signs it drew with an answer to a
+// draft's card (the signed answer's `shown`): the sha256 of the text and of
+// each medium, as it computed them over what it drew, in the draft's order.
+type ShownDraft struct {
+	BodySHA256  string   `json:"body_sha256"`
+	MediaSHA256 []string `json:"media_sha256"`
+}
+
+// shownDraftKey carries, on a signed answer's context, the ShownDraft its
+// signature covered — set only by handleDeviceAskAnswer, after the signature
+// over shownAnswerText verified. Never read from a header or a form.
+type shownDraftKey struct{}
+
+func withShownDraft(ctx context.Context, sd *ShownDraft) context.Context {
+	if sd == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, shownDraftKey{}, *sd)
+}
+
+func shownDraftFrom(ctx context.Context) (ShownDraft, bool) {
+	sd, ok := ctx.Value(shownDraftKey{}).(ShownDraft)
+	return sd, ok
+}
+
+// shownAnswerText is the text a signed answer carrying sd signs (its
+// challenge's text_sha256 is this text's): the answer, then muster's marker
+// and the two hashes, one per line. An answer to a phone decision card is
+// one of its buttons, which hold no newline, so no plain answer reads as one
+// of these.
+func shownAnswerText(answer string, sd ShownDraft) string {
+	return answer + "\n" + shownMarker + "\nbody-sha256:" + sd.BodySHA256 + "\nmedia-sha256:" + strings.Join(sd.MediaSHA256, ",")
+}
+
+// shownMarker versions shownAnswerText (muster-android DeviceActionMessage).
+const shownMarker = "muster-shown-v1"
+
+// The refusals of an answer whose signed hashes do not fit its card.
+const (
+	// PhoneDraftShownNeeded: a card filed for a draft_media phone, approved
+	// without the hashes the phone drew (an app that does not draw drafts).
+	PhoneDraftShownNeeded = "this draft's Approve needs the text and image your phone showed: update the muster app, or approve it on its card"
+	// PhoneDraftShownOther: the hashes the phone signed are not the card's.
+	PhoneDraftShownOther = "your phone showed another version of this draft than the one it approves: open its card to review it"
+)
+
+// shownRefusal is why answer verb on card pd is refused for the hashes the
+// phone signed it drew (sd, present when it sent them), or nil. Hashes sent
+// must be the card's exactly, whatever the verb (a Reject of another
+// version is refused too: the phone is out of date); a Shown card's Approve
+// must carry them.
+func shownRefusal(pd attention.PhoneDecision, verb string, sd ShownDraft, sent bool) error {
+	switch {
+	case sent && (pd.Kind != phoneDecideDraft || sd.BodySHA256 != pd.BodySHA256 || !slices.Equal(sd.MediaSHA256, nonNil(pd.MediaSHA256))):
+		return fmt.Errorf("%w: %s", attention.ErrInvalid, PhoneDraftShownOther)
+	case !sent && pd.Shown && verb == verbApprove:
+		return fmt.Errorf("%w: %s", attention.ErrInvalid, PhoneDraftShownNeeded)
+	}
+	return nil
+}
+
+// nonNil is in, or an empty list for nil.
+func nonNil(in []string) []string {
+	if in == nil {
+		return []string{}
+	}
+	return in
 }
 
 // --- an outreach batch -----------------------------------------------------------

@@ -763,7 +763,7 @@ func TestADisabledMembersPhoneIsSentTheWithdrawals(t *testing.T) {
 	browser := "https://fcm.googleapis.com/fcm/send/fan-browser-" + w.suffix
 	var sub push.Subscription
 	sub.Endpoint, sub.Keys.P256dh, sub.Keys.Auth = native, "p256-native", "auth-native"
-	if err := pushStore.ClaimNative(me, phone, dev.ID, sub, "fan phone"); err != nil {
+	if err := pushStore.ClaimNative(me, phone, dev.ID, sub, "fan phone", 0); err != nil {
 		t.Fatal(err)
 	}
 	sub.Endpoint, sub.Keys.P256dh, sub.Keys.Auth = browser, "p256-browser", "auth-browser"

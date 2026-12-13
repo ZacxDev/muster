@@ -251,7 +251,7 @@ func TestADraftThePhoneCannotShowWholeGetsTheReviewFallback(t *testing.T) {
 	// to review withdraws the card it had, so its Approve cannot outlive it.
 	again := w.draft(plain)
 	again.Body = strings.Repeat("A long post that goes on and on. ", 8)
-	if w.srv.fileDraftCard(1, again, "") {
+	if w.srv.fileDraftCard(1, again, "", w.srv.ownerPhoneView(1)) {
 		t.Fatal("a draft the phone cannot show whole filed a card")
 	}
 	if left := w.openCardsOn(strconv.FormatInt(plain, 10)); len(left) != 0 {

@@ -49,6 +49,8 @@ GET /api/chief/openrouter-models	csp1	pp2
 GET /api/chief/openrouter-models/options	csp1	pp2
 GET /api/content-sets	csp1	pp2
 GET /api/device/config	csp1	pp2
+GET /api/device/decisions/{id}	csp1	pp2
+GET /api/device/decisions/{id}/media/{sha256}	csp1	pp2
 GET /api/device/web	csp1	pp2
 GET /api/directories	csp1	pp2
 GET /api/doctor	csp1	pp2

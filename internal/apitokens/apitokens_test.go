@@ -779,7 +779,7 @@ func stressCredentialWriters(t *testing.T, w world, rounds int, budget time.Dura
 		var sub push.Subscription
 		sub.Endpoint = fmt.Sprintf("https://ntfy.example.org/upStress%d", i)
 		sub.Keys.P256dh, sub.Keys.Auth = "k", "a"
-		err = ps.ClaimNative(ctx, w.a, list[0].ID, sub, "stress")
+		err = ps.ClaimNative(ctx, w.a, list[0].ID, sub, "stress", 0)
 		if errors.Is(err, push.ErrDeviceGone) {
 			return errRefusedNotFailed
 		}
