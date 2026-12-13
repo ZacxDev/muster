@@ -482,3 +482,52 @@ func TestTheArcFillKeepsTheLargestBlockThatFits(t *testing.T) {
 		}
 	}
 }
+
+// TestTheArcNeedIsTheRenderedBlockCappedAtTheSlice: the room fleet_list and
+// sessions_overview hold for their arc lines while admitting rows
+// (fleetArcNeed) is the rendered block's size in their encoding (toolJSON),
+// capped at fleetArcReserveBytes — on random line sets whose rendered size
+// falls below, at and above the 4 KiB slice.
+func TestTheArcNeedIsTheRenderedBlockCappedAtTheSlice(t *testing.T) {
+	r := rand.New(rand.NewSource(17))
+	z := newFleetArcSizer(arcNonce, toolJSONString)
+	below, above := 0, 0
+	for i := 0; i < 300; i++ {
+		var es []fleetArcEntry
+		for j := r.Intn(60); j > 0; j-- {
+			e := fleetArcEntry{id: "mirror:" + equivSID(r, nil), line: equivText(r, 12, " ")}
+			if r.Intn(3) > 0 {
+				e.key = equivText(r, 1, "")
+			}
+			es = append(es, e)
+		}
+		want := 0
+		if len(es) > 0 {
+			want = min(len(`,"arcs":`)+len(toolJSON(fleetArcsBlock(es, arcNonce))), fleetArcReserveBytes)
+			if want < fleetArcReserveBytes {
+				below++
+			} else {
+				above++
+			}
+		}
+		if got := fleetArcNeed(z, es); got != want {
+			t.Fatalf("%d lines: fleetArcNeed is %d, the rendered block (capped) takes %d", len(es), got, want)
+		}
+	}
+	// Blocks under the slice and at or over it are both reached.
+	if below == 0 || above == 0 {
+		t.Fatalf("instrument check: %d blocks under the slice, %d at or over it", below, above)
+	}
+	// Just under and just over the edge: grow one set a line at a time.
+	var es []fleetArcEntry
+	for k := 0; k < 200 && fleetArcNeed(z, es) < fleetArcReserveBytes; k++ {
+		es = append(es, fleetArcEntry{id: "mirror:" + equivSID(r, nil), line: "arc " + equivText(r, 3, " ")})
+		want := min(len(`,"arcs":`)+len(toolJSON(fleetArcsBlock(es, arcNonce))), fleetArcReserveBytes)
+		if got := fleetArcNeed(z, es); got != want {
+			t.Fatalf("%d lines, near the edge: fleetArcNeed is %d, the rendered block (capped) takes %d", len(es), got, want)
+		}
+	}
+	if fleetArcNeed(z, es) != fleetArcReserveBytes {
+		t.Fatal("instrument check: the grown set never reached the slice")
+	}
+}
