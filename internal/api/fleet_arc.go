@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -194,6 +195,11 @@ var fleetArcUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 // for any other id, or one no prefix sets apart (the same id twice), the full
 // id. So a key names exactly one shown row, and the chief matches it by
 // "the row whose id, after mirror:, starts with it".
+//
+// The shortest such prefix is one byte longer than the longest start u shares
+// with any other shown session id, and that longest start is shared with one
+// of u's neighbours in sorted order — so each key is a binary search and two
+// comparisons, not a scan of every other id per length.
 func fleetArcKeys(ids []string) map[string]string {
 	var suffixes []string
 	for _, id := range ids {
@@ -201,6 +207,7 @@ func fleetArcKeys(ids []string) map[string]string {
 			suffixes = append(suffixes, u)
 		}
 	}
+	slices.Sort(suffixes)
 	out := make(map[string]string, len(ids))
 	for _, id := range ids {
 		out[id] = id
@@ -208,20 +215,30 @@ func fleetArcKeys(ids []string) map[string]string {
 		if !ok || !fleetArcUUID.MatchString(u) {
 			continue
 		}
-		for k := fleetArcKeyMin; k <= len(u); k++ {
-			n := 0
-			for _, o := range suffixes {
-				if strings.HasPrefix(o, u[:k]) {
-					n++
-				}
-			}
-			if n == 1 {
-				out[id] = u[:k]
-				break
-			}
+		// i is u's first place in sorted order; the same id shown twice sits
+		// at i+1 too and shares all of u, so no prefix sets it apart.
+		i, _ := slices.BinarySearch(suffixes, u)
+		shared := 0
+		if i > 0 {
+			shared = fleetArcShared(suffixes[i-1], u)
+		}
+		if i+1 < len(suffixes) {
+			shared = max(shared, fleetArcShared(suffixes[i+1], u))
+		}
+		if k := max(fleetArcKeyMin, shared+1); k <= len(u) {
+			out[id] = u[:k]
 		}
 	}
 	return out
+}
+
+// fleetArcShared is how many leading bytes a and b share.
+func fleetArcShared(a, b string) int {
+	n := 0
+	for n < len(a) && n < len(b) && a[n] == b[n] {
+		n++
+	}
+	return n
 }
 
 // withArcKeys is entries keyed among shown, the ids of every row the answer
@@ -241,13 +258,73 @@ func withArcKeys(entries []fleetArcEntry, shown []string) []fleetArcEntry {
 func fleetArcsBlock(entries []fleetArcEntry, nonce string) string {
 	lines := make([]string, 0, len(entries))
 	for _, e := range entries {
-		k := e.key
-		if k == "" {
-			k = e.id
-		}
-		lines = append(lines, k+" "+e.line)
+		lines = append(lines, fleetArcText(e))
 	}
-	return fence.Block{Preface: fleetArcsPreface, Marker: sessionArcMarker, Count: len(entries), Lines: lines}.Render(nonce)
+	return fleetArcsFence(len(entries), lines).Render(nonce)
+}
+
+// fleetArcText is e's line as the arcs block holds it: under its key, its id
+// when it has none.
+func fleetArcText(e fleetArcEntry) string {
+	k := e.key
+	if k == "" {
+		k = e.id
+	}
+	return k + " " + e.line
+}
+
+// fleetArcsFence is the arcs block of count lines, lines its content.
+func fleetArcsFence(count int, lines []string) fence.Block {
+	return fence.Block{Preface: fleetArcsPreface, Marker: sessionArcMarker, Count: count, Lines: lines}
+}
+
+// fleetArcSizer is what an arcs block takes in an answer — `,"arcs":` and the
+// block as enc encodes it — computed WITHOUT rendering the block: the block
+// with no lines (its preface and markers, by its count) plus each line's
+// bytes, every line rendered (fence.Liner) and encoded once and remembered by
+// its text. That sum is exact: a JSON string's escaping is per character, and
+// every piece of a block — the preface and opening marker, each content line,
+// the closing marker — begins and ends on an ASCII character, so the pieces'
+// encodings, less their quotes, add up to the block's. The fleet report sizes
+// its candidate blocks this way and renders only the one it keeps (its
+// equivalence test holds the sum to the rendered block's bytes).
+type fleetArcSizer struct {
+	enc    func(string) string
+	nonce  string
+	liner  fence.Liner
+	lines  map[string]int
+	frames map[int]int
+}
+
+// toolJSONString is toolJSON of a string: the encoding fleet_list and
+// sessions_overview size their arcs block in.
+func toolJSONString(v string) string { return toolJSON(v) }
+
+func newFleetArcSizer(nonce string, enc func(string) string) *fleetArcSizer {
+	return &fleetArcSizer{enc: enc, nonce: nonce, liner: fence.NewLiner(sessionArcMarker, nonce),
+		lines: map[string]int{}, frames: map[int]int{}}
+}
+
+// line is the bytes e's line adds to a block's encoding.
+func (z *fleetArcSizer) line(e fleetArcEntry) int {
+	t := fleetArcText(e)
+	n, ok := z.lines[t]
+	if !ok {
+		n = len(z.enc(z.liner.Line(t))) - len(`""`)
+		z.lines[t] = n
+	}
+	return n
+}
+
+// frame is what a block of count lines takes in the answer before its lines'
+// bytes: `,"arcs":` and the block's encoding with no line in it.
+func (z *fleetArcSizer) frame(count int) int {
+	n, ok := z.frames[count]
+	if !ok {
+		n = len(`,"arcs":`) + len(z.enc(fleetArcsFence(count, nil).Render(z.nonce)))
+		z.frames[count] = n
+	}
+	return n
 }
 
 // fleetArcReserveBytes is the slice of an answer's cap held for its arcs
@@ -257,13 +334,20 @@ func fleetArcsBlock(entries []fleetArcEntry, nonce string) string {
 // smaller than this gives the rest back to rows.
 const fleetArcReserveBytes = 4 << 10
 
-// fleetArcNeed is the room the arcs block of entries takes in an answer,
-// held at most fleetArcReserveBytes; 0 for none.
-func fleetArcNeed(entries []fleetArcEntry, nonce string) int {
+// fleetArcNeed is the room the arcs block of entries takes in an answer
+// (sized by z, unrendered), held at most fleetArcReserveBytes; 0 for none.
+func fleetArcNeed(z *fleetArcSizer, entries []fleetArcEntry) int {
 	if len(entries) == 0 {
 		return 0
 	}
-	return min(len(`,"arcs":`)+len(toolJSON(fleetArcsBlock(entries, nonce))), fleetArcReserveBytes)
+	n := z.frame(len(entries))
+	for _, e := range entries {
+		if n >= fleetArcReserveBytes {
+			break
+		}
+		n += z.line(e)
+	}
+	return min(n, fleetArcReserveBytes)
 }
 
 // admitFleetRows is the rows of a page an answer shows, in order, and the arc
@@ -274,17 +358,19 @@ func fleetArcNeed(entries []fleetArcEntry, nonce string) int {
 // crowded out by rows, and a reserve they do not use goes to rows. At least
 // one row is admitted, so a page is never empty while sessions remain. With
 // no arc lines it is the plain row cap. newSize is size with the admitted
-// rows, before any arcs block.
+// rows, before any arcs block. Every probe is sized from per-line bytes
+// (fleetArcSizer), never by rendering the block.
 func admitFleetRows(rows []any, ids []string, lines []fleetArcEntry, size, limit int, nonce string) (shown []any, arcs []fleetArcEntry, newSize int) {
 	shown = []any{}
 	need := 0
+	z := newFleetArcSizer(nonce, toolJSONString)
 	for i, r := range rows {
 		n := len(toolJSON(r)) + 1
 		next, nextNeed := arcs, need
 		if lines[i].id != "" {
 			next = append(arcs[:len(arcs):len(arcs)], lines[i])
 			if need < fleetArcReserveBytes {
-				nextNeed = fleetArcNeed(withArcKeys(next, ids[:i+1]), nonce)
+				nextNeed = fleetArcNeed(z, withArcKeys(next, ids[:i+1]))
 			}
 		}
 		// 🔴 THE HARD CAP, less the arc lines' held room.
@@ -301,19 +387,25 @@ func admitFleetRows(rows []any, ids []string, lines []fleetArcEntry, size, limit
 // far is size, in toolJSON bytes) within limit: lines are dropped from the
 // end until it fits, and out["arcs_omitted"] counts them; no block at all
 // when none fits, and then the count only when IT fits (its bytes count
-// too). It never touches anything else in out.
+// too). It never touches anything else in out. Each candidate is sized from
+// per-line bytes (fleetArcSizer); only the block kept is rendered.
 func fitFleetArcs(out map[string]any, size, limit int, entries []fleetArcEntry, nonce string) {
 	if len(entries) == 0 {
 		return
 	}
+	z := newFleetArcSizer(nonce, toolJSONString)
+	// lineB[i] is the bytes of entries[:i]'s lines.
+	lineB := make([]int, len(entries)+1)
+	for i, e := range entries {
+		lineB[i+1] = lineB[i] + z.line(e)
+	}
 	for keep := len(entries); keep > 0; keep-- {
-		block := fleetArcsBlock(entries[:keep], nonce)
 		room := 0
 		if keep < len(entries) {
 			room = fleetArcsOmittedRoom
 		}
-		if size+len(`,"arcs":`)+len(toolJSON(block))+room <= limit {
-			out["arcs"] = block
+		if size+z.frame(keep)+lineB[keep]+room <= limit {
+			out["arcs"] = fleetArcsBlock(entries[:keep], nonce)
 			if keep < len(entries) {
 				out["arcs_omitted"] = len(entries) - keep
 			}
