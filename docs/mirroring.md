@@ -2366,7 +2366,8 @@ JSON document (schema 1), read with unknown fields ignored; its exit code and
 status decide together:
 
 - 0 with `search-hit` or `search-no-match`: served, live or from the client's
-  cache (`served_from` says which, `state_detail` how stale); a non-empty
+  cache (`served_from` says which; the document's `state_detail` is not read,
+  since it names the store's address and the cache's path); a non-empty
   `malformed` makes it a partial answer;
 - 0 with `scope-absent`: `scope-absent`;
 - 3 with no document: the store is unreachable **and** there is no cache

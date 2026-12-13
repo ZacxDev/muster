@@ -158,7 +158,7 @@ func TestNormalizeCairnSearchKeepsWhatTheWireMayCarry(t *testing.T) {
 	}
 	var many []mirror.CairnHunk
 	for i := range 45 {
-		many = append(many, mirror.CairnHunk{Entry: "e", Score: float64(i), Text: strings.Repeat("x", 1200)})
+		many = append(many, mirror.CairnHunk{Entry: "e", Score: float64(i), Text: strings.Repeat("x ", 600)})
 	}
 	many = append(many, mirror.CairnHunk{Entry: "", Score: 99}, mirror.CairnHunk{Entry: "nan", Score: math.NaN()})
 	got := mirror.NormalizeCairnSearch(mirror.CairnSearch{Status: mirror.CairnHits, ServedFrom: "cache", Hunks: many, Matched: 2})

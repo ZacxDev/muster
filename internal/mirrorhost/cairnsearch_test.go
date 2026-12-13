@@ -140,7 +140,7 @@ func TestAServedSearchCarriesTheReliedOnFieldsHighestScoreFirst(t *testing.T) {
 	}
 	nh := mirror.NormalizeCairnSearch((&fakeSearch{out: searchNoHitsJSON}).reader().Search(context.Background(), arcTestCwd, "q"))
 	if nh.Status != mirror.CairnNoHits || nh.ServedFrom != "cache" || nh.Hunks != nil || nh.EntriesSearched != 17 ||
-		nh.Malformed != 2 || nh.StateDetail != "store unreachable; cache synced 3h ago" {
+		nh.Malformed != 2 {
 		t.Fatalf("no hits from cache: %+v", nh)
 	}
 	un := mirror.NormalizeCairnSearch((&fakeSearch{exit: 3, out: searchUnreadableJSON}).reader().Search(context.Background(), arcTestCwd, "q"))

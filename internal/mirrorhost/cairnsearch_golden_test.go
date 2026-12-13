@@ -2,6 +2,7 @@ package mirrorhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,7 +34,9 @@ import (
 //	unreadable            search --json --scope alpha-notes --no-sync -- synthetic
 //	                      (every entry broken: exit 3 WITH a document)
 //
-// Each expectation below is a literal read off the golden by eye.
+// Each expectation below is a literal read off the golden by eye. The
+// goldens' state_detail is deliberately absent from every expectation: the
+// host never decodes it (it names the store's address).
 
 func goldenSearch(t *testing.T, name string) mirror.CairnSearch {
 	t.Helper()
@@ -53,11 +56,28 @@ func goldenSearch(t *testing.T, name string) mirror.CairnSearch {
 	return mirror.NormalizeCairnSearch(f.reader().Search(context.Background(), arcTestCwd, "q"))
 }
 
+// TestNothingOfTheClientsStateDetailLeavesTheHost: the golden's state_detail
+// names the store's address; nothing of it is in what the host sends.
+func TestNothingOfTheClientsStateDetailLeavesTheHost(t *testing.T) {
+	raw, _ := os.ReadFile(filepath.Join("testdata", "cairn-search", "repo-hit-from-cache.json"))
+	if !strings.Contains(string(raw), "127.0.0.1:1 unreachable") {
+		t.Fatal("instrument check: the golden no longer carries the address")
+	}
+	sent, err := json.Marshal(goldenSearch(t, "repo-hit-from-cache"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{"127.0.0.1", "unreachable", "SERVED FROM CACHE", "revision"} {
+		if strings.Contains(string(sent), leak) {
+			t.Errorf("the host's answer carries %q: %s", leak, sent)
+		}
+	}
+}
+
 func TestTheSearchReadsTheClientsOwnOutput(t *testing.T) {
 	t.Run("repo-hit-from-cache", func(t *testing.T) {
 		got := goldenSearch(t, "repo-hit-from-cache")
 		want := mirror.CairnSearch{Status: mirror.CairnHits, ServedFrom: "cache", Threshold: 0.6, EntriesSearched: 1, HunksTotal: 2, Matched: 2,
-			StateDetail: "http://127.0.0.1:1 unreachable: dial tcp 127.0.0.1:1: connect: connection refused — SERVED FROM CACHE, cache age UNKNOWN, revision abc",
 			Hunks: []mirror.CairnHunk{
 				{Entry: "alpha-notes/one", Heading: "What it is", Path: "alpha-notes/one.md", LineStart: 8, LineEnd: 8, Score: 1, Kind: "line",
 					Sensitivity: "client-confidential", Text: "synthetic."},
@@ -71,7 +91,7 @@ func TestTheSearchReadsTheClientsOwnOutput(t *testing.T) {
 	t.Run("hit-partial-declared", func(t *testing.T) {
 		got := goldenSearch(t, "hit-partial-declared")
 		want := mirror.CairnSearch{Status: mirror.CairnHits, ServedFrom: "cache", Threshold: 0.6, EntriesSearched: 3, HunksTotal: 1, Matched: 1,
-			Malformed: 1, StateDetail: "--no-sync given; cache cache age UNKNOWN, revision abc",
+			Malformed: 1,
 			Hunks: []mirror.CairnHunk{
 				{Entry: "beta-notes/clutch", Heading: "Nuance / work-history", Path: "beta-notes/clutch.md", LineStart: 13, LineEnd: 13, Score: 1,
 					Kind: "line", Sensitivity: "client-confidential", SensitivityDeclared: true, DeclaredSensitivity: "top-secret",
@@ -83,8 +103,7 @@ func TestTheSearchReadsTheClientsOwnOutput(t *testing.T) {
 	})
 	t.Run("no-match", func(t *testing.T) {
 		got := goldenSearch(t, "no-match")
-		want := mirror.CairnSearch{Status: mirror.CairnNoHits, ServedFrom: "cache", Threshold: 0.6, EntriesSearched: 3,
-			StateDetail: "--no-sync given; cache cache age UNKNOWN, revision abc"}
+		want := mirror.CairnSearch{Status: mirror.CairnNoHits, ServedFrom: "cache", Threshold: 0.6, EntriesSearched: 3}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("got\n%+v\nwant\n%+v", got, want)
 		}

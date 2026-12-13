@@ -73,16 +73,18 @@ const CairnSearchRefusedDetail = "cairn search exited 2: this host's cairn refus
 // the client's own (cairn's internal/client/searchjson.go). Unknown fields
 // are ignored, so the client may add any.
 type searchDoc struct {
-	Schema          *int     `json:"schema"`
-	Verb            string   `json:"verb"`
-	Status          string   `json:"status"`
-	Scope           string   `json:"scope"`
-	Query           string   `json:"query"`
-	Threshold       *float64 `json:"threshold"`
-	ServedFrom      string   `json:"served_from"`
-	StateDetail     string   `json:"state_detail"`
-	EntriesSearched *int     `json:"entries_searched"`
-	HunksTotal      *int     `json:"hunks_total"`
+	Schema     *int     `json:"schema"`
+	Verb       string   `json:"verb"`
+	Status     string   `json:"status"`
+	Scope      string   `json:"scope"`
+	Query      string   `json:"query"`
+	Threshold  *float64 `json:"threshold"`
+	ServedFrom string   `json:"served_from"`
+	// state_detail (the client's banner sentence: it names the store's
+	// address and the cache's path) is deliberately NOT decoded: nothing of
+	// it may leave the host.
+	EntriesSearched *int `json:"entries_searched"`
+	HunksTotal      *int `json:"hunks_total"`
 	// Malformed is read for its length only: each element's shape is the
 	// client's (`cairn recall --json`'s), and none of it is shown.
 	// MalformedElsewhere (rejects in OTHER scopes) does not make this
@@ -207,7 +209,7 @@ func parseSearchDoc(out []byte) mirror.CairnSearch {
 	}
 	s := mirror.CairnSearch{Status: mirror.CairnNoHits, ServedFrom: doc.ServedFrom, Threshold: *doc.Threshold,
 		EntriesSearched: *doc.EntriesSearched, HunksTotal: *doc.HunksTotal, Matched: len(*doc.Hunks),
-		Malformed: len(doc.Malformed), StateDetail: doc.StateDetail}
+		Malformed: len(doc.Malformed)}
 	for _, h := range *doc.Hunks {
 		s.Hunks = append(s.Hunks, mirror.CairnHunk{Entry: h.Entry, Heading: h.Heading, Path: h.Path,
 			LineStart: h.LineStart, LineEnd: h.LineEnd, Score: h.Score, Kind: h.Kind,

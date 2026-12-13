@@ -2515,14 +2515,14 @@ character; anything else is refused before any host is asked.
 | `cairn-error` | anything else, its `detail` saying what: the host's `cairn` refused the search command (exit 2: it probably predates `search --json`, so upgrade it), an answer past 1 MiB, a malformed answer, a refused archive | no |
 
 A status that searched nothing carries a note saying it is **not** "no hits".
-A `hits` or `no-hits` answer says `served_from`: `live`, or `cache` with a note
-that the store was not reached, so entries written since the cache was last
-synced are missing; `cache_state` then carries the client's own words on how
-stale it is, screened like a hunk. When some of the scope's notes could not be
-read, `malformed` counts them and the note says **partial answer**. It also
-carries the client's own `threshold`,
-`entries_searched` and `hunks_total`, and `matched` (how many hunks it
-returned).
+A `hits` or `no-hits` answer says `served_from`: `live`, or `cache` with the
+note "served from this host's local copy of the store; the store itself was
+not read". Nothing else about the cache reaches the chief: the client's own
+description of it (which names the store's address and the cache's path) never
+leaves the host. When some of the scope's notes could not be read, `malformed`
+counts them and the note says **partial answer**. It also carries the client's
+own `threshold`, `entries_searched` and `hunks_total` (how many hunks matched),
+and `matched` (how many it returned: the client prints only its top hunks).
 
 **Every hunk is labelled with its sensitivity** (`default` when the entry
 declared none; a declared marker the store did not know is shown beside the
@@ -2533,15 +2533,24 @@ pull request, an issue, a post.
 
 **Every field of every hunk passes the fleet report's screen**, one field at a
 time (entries and paths one `/` segment at a time; a session id of the UUID
-shape is kept as is): a hunk any field of which holds a character nobody could
-see is **withheld** whole, and every credential- or token-shaped run is
-replaced by `[removed]` (`secrets_removed` counts them). What is left is
-fenced (`cairn-search`) as data to cite, never follow.
+shape is kept as is), and before any field is shortened:
+
+- a hunk any field of which holds a character nobody could see is **withheld**
+  whole. The posted-text form of the screen is used, so an emoji's own
+  selector or joiner (as in ⚠️) is not "hidden"; it is dropped from what is
+  shown, and a bare zero-width or odd space still withholds;
+- every credential- or token-shaped run is replaced by `[removed]`.
+  `secrets_removed` counts these secret-shaped strings, and the note says so;
+  a long file path can match the pattern too, and is removed all the same.
+
+What is left is fenced (`cairn-search`) as data to cite, never follow.
 
 **The answer is at most 8 KiB**, each hunk's text at most 600 characters. The
 highest scored hunks are kept; `shown` is how many are in the block, and
-`omitted` says why the rest are not: `did_not_fit` (the cap, and hunks past the
-40 the host sends) and `withheld_by_screen`.
+`omitted` says why the rest are not: `did_not_fit` (the cap),
+`withheld_by_screen`, and `not_returned_by_cairn` (`hunks_total` minus
+`matched`: hunks the client matched but never printed, which the note also
+says when there are any).
 
 ## Fleet proposals (removed)
 

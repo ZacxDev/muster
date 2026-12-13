@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ZacxDev/muster/internal/textscreen"
 )
 
 // THE CAIRN SEARCH OF A MIRRORED SESSION'S STORE: the hunks of the entries in
@@ -88,7 +91,9 @@ const (
 	// MaxCairnSearchQueryBytes bounds a query, in bytes.
 	MaxCairnSearchQueryBytes = 200
 	// MaxCairnSearchHunks bounds the hunks an answer carries: the highest
-	// scored, the rest counted in Matched.
+	// scored. ⚠ It cannot bind against today's client, which returns at most
+	// 10 hunks (the rest of its HunksTotal it never prints); it is kept as a
+	// bound on what any host may send, not as a cut anyone sees.
 	MaxCairnSearchHunks = 40
 	// MaxCairnHunkTextRunes bounds one hunk's text, in runes.
 	MaxCairnHunkTextRunes = 1000
@@ -115,6 +120,10 @@ type CairnHunk struct {
 	SensitivityDeclared bool   `json:"sensitivityDeclared,omitempty"`
 	DeclaredSensitivity string `json:"declaredSensitivity,omitempty"`
 	Text                string `json:"text,omitempty"`
+	// SecretsRemoved is how many secret-shaped runs were cut out of this
+	// hunk's fields BEFORE they were bounded (normalizeCairnHunk), so a token
+	// the bound would have cut short is still seen whole.
+	SecretsRemoved int `json:"secretsRemoved,omitempty"`
 	// Session is the session that wrote the entry, when the store says.
 	Session string `json:"session,omitempty"`
 }
@@ -138,9 +147,6 @@ type CairnSearch struct {
 	// Malformed is how many entries in the scope the client could not read:
 	// a read answer with Malformed > 0 is PARTIAL.
 	Malformed int `json:"malformed,omitempty"`
-	// StateDetail is the client's own words on a cache answer (why, and how
-	// stale); "" otherwise.
-	StateDetail string `json:"stateDetail,omitempty"`
 	// ReadAt is when the host read it (Unix milliseconds).
 	ReadAt int64 `json:"readAt,omitempty"`
 }
@@ -204,9 +210,6 @@ func NormalizeCairnSearch(s CairnSearch) CairnSearch {
 	out.Detail = ""
 	out.ServedFrom = s.ServedFrom
 	out.Malformed = max(s.Malformed, 0)
-	if out.ServedFrom == CairnServedCache {
-		out.StateDetail = CleanText(s.StateDetail, MaxCairnDetailRunes)
-	}
 	out.Threshold = finite(s.Threshold)
 	out.EntriesSearched, out.HunksTotal = max(s.EntriesSearched, 0), max(s.HunksTotal, 0)
 	if out.Status == CairnHits {
@@ -228,24 +231,52 @@ func NormalizeCairnSearch(s CairnSearch) CairnSearch {
 }
 
 func normalizeCairnHunk(h CairnHunk) (CairnHunk, bool) {
+	secrets := max(h.SecretsRemoved, 0)
+	// 🔴 SCREENED BEFORE IT IS CUT: every free-text field is normalised and
+	// stripped of secret-shaped runs (textscreen.StripSecretShaped, entries
+	// and paths per "/" segment, as muster's answer screens them) and only
+	// then bounded — so a bound can never cut a token below the pattern's
+	// length and let its head through. Idempotent: a second pass removes
+	// nothing new.
+	field := func(v string, limit int, segments bool) string {
+		v = textscreen.NormalizeAgentText(v)
+		parts := []string{v}
+		if segments {
+			parts = strings.Split(v, "/")
+		}
+		for i, p := range parts {
+			var n int
+			parts[i], n = textscreen.StripSecretShaped(p)
+			secrets += n
+		}
+		return CleanText(strings.Join(parts, "/"), limit)
+	}
 	n := CairnHunk{
-		Entry:       CleanText(h.Entry, maxCairnHunkFieldRunes),
-		Heading:     CleanText(h.Heading, maxCairnHunkFieldRunes),
-		Path:        CleanText(h.Path, maxCairnHunkFieldRunes),
+		Entry:       field(h.Entry, maxCairnHunkFieldRunes, true),
+		Heading:     field(h.Heading, maxCairnHunkFieldRunes, false),
+		Path:        field(h.Path, maxCairnHunkFieldRunes, true),
 		LineStart:   max(h.LineStart, 0),
 		LineEnd:     max(h.LineEnd, 0),
 		Score:       finite(h.Score),
-		Kind:        CleanText(h.Kind, maxCairnHunkWordRunes),
-		Sensitivity: CleanText(h.Sensitivity, maxCairnHunkWordRunes), SensitivityDeclared: h.SensitivityDeclared,
-		DeclaredSensitivity: CleanText(h.DeclaredSensitivity, maxCairnHunkWordRunes),
-		Text:                CleanText(h.Text, MaxCairnHunkTextRunes),
+		Kind:        field(h.Kind, maxCairnHunkWordRunes, false),
+		Sensitivity: field(h.Sensitivity, maxCairnHunkWordRunes, false), SensitivityDeclared: h.SensitivityDeclared,
+		DeclaredSensitivity: field(h.DeclaredSensitivity, maxCairnHunkWordRunes, false),
+		Text:                field(h.Text, MaxCairnHunkTextRunes, false),
 		Session:             CleanText(h.Session, maxCairnHunkFieldRunes),
 	}
+	if !cairnSessionIDShape.MatchString(n.Session) {
+		n.Session = field(h.Session, maxCairnHunkFieldRunes, false)
+	}
+	n.SecretsRemoved = min(secrets, 1<<16)
 	if n.LineEnd < n.LineStart {
 		n.LineEnd = n.LineStart
 	}
 	return n, n.Entry != ""
 }
+
+// cairnSessionIDShape is a Claude Code session id (a UUID): an identifier,
+// never stripped as a token.
+var cairnSessionIDShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // finite is f, or 0 for NaN and the infinities (which JSON cannot carry).
 func finite(f float64) float64 {
