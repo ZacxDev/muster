@@ -806,6 +806,9 @@ type formValues struct {
 	// model.
 	Model      string
 	ModelShown bool
+	// Starters are its type's starter prompts, one per line of the form's
+	// field (officer_starters.go).
+	Starters []string
 }
 
 // editModelShownField marks an edit form that drew the model picker.
@@ -894,7 +897,8 @@ func readForm(r *http.Request) formValues {
 		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), Repo: strings.TrimSpace(r.FormValue("repo")),
 		Wake: r.FormValue("wake"), Preset: r.FormValue("schedule_preset"), Cron: strings.TrimSpace(r.FormValue("cron")),
 		Caps: r.Form["cap"], Connectors: r.FormValue("connectors"), ReadRepos: r.FormValue("read_repos"), Mode: r.FormValue("mode"),
-		ModeWas: r.FormValue(editModeWasField), Model: strings.TrimSpace(r.FormValue("model")), ModelShown: r.FormValue(editModelShownField) == "1"}
+		ModeWas: r.FormValue(editModeWasField), Model: strings.TrimSpace(r.FormValue("model")), ModelShown: r.FormValue(editModelShownField) == "1",
+		Starters: starterPromptLines(r.FormValue(starterPromptsField))}
 	for _, v := range r.Form["escalate_to"] {
 		if id, err := strconv.ParseInt(v, 10, 64); err == nil {
 			f.Escalate = append(f.Escalate, id)
@@ -1040,6 +1044,16 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 	pol, err := policyWith(f.Policy, f.Caps)
 	if err != nil {
 		errs["cap"] = "Its stored policy is not JSON this form can keep; change it with `muster officer type put`."
+	}
+	// Its starter prompts, required on a create and a save alike (the edit of
+	// a type stored without them asks for them here, in the field it draws).
+	if err == nil {
+		if pol, err = builtin.PolicyWithStarterPrompts(pol, f.Starters); err == nil {
+			err = builtin.CheckStarterPrompts(pol)
+		}
+		if err != nil {
+			errs[starterPromptsField] = starterPromptsWords(err)
+		}
 	}
 	in.Policy = pol
 	return in, errs
@@ -1222,7 +1236,7 @@ func describedBy(errs fieldErrs, field string) string {
 // at the first refusal.
 func stepOfField(field string) int {
 	switch field {
-	case "name", "id", "charter", "owner":
+	case "name", "id", "charter", "owner", starterPromptsField:
 		return 2
 	case "runtime", "host", "repo", "model":
 		return 3
@@ -1378,6 +1392,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 	b.WriteString(`<label for="officer-charter" class="text-sm font-medium text-fg">Instructions</label>
 <p class="text-xs text-fg2">What it does, every time it wakes. It reads these first, then the item it was woken for.</p>
 <textarea id="officer-charter" name="charter" required rows="7" class="` + adminInput + `"` + describedBy(errs, "charter") + `>` + esc(f.Charter) + `</textarea>` + fieldErrNode(errs, "charter"))
+	b.WriteString(starterPromptsFieldHTML("officer-starters", f.Starters, errs[starterPromptsField]))
 	b.WriteString(`</fieldset>`)
 	// 3. where
 	section(3, wizardSteps[2])
@@ -1803,7 +1818,7 @@ func (s *Server) declaredFormOf(ctx context.Context, owner int64, row builtin.De
 	if err != nil {
 		return formValues{}, fmt.Errorf("officers: read officer %s's type %s: %w", row.Officer, row.TypeKey, err)
 	}
-	f.Charter, f.Policy, f.Caps = t.Charter, t.Policy, policyCaps(t.Policy)
+	f.Charter, f.Policy, f.Caps, f.Starters = t.Charter, t.Policy, policyCaps(t.Policy), builtin.StarterPrompts(t.Policy)
 	return f, nil
 }
 
@@ -2211,7 +2226,7 @@ var officerNotices = map[string]string{
 	"dropped":                    "Dropped: the officer will not redraft it.",
 	"cap-raised":                 "Raised for today: it is woken for new work again, and its budget goes back at the next 00:00 UTC.",
 	// The chat's (officer_operator_chat.go).
-	"chat-sent":      "Sent. It answers below in a moment.",
+	"chat-sent":      officerChatSentWords,
 	"card-approved":  "Approved: its plugin sends exactly what the card showed, once.",
 	"card-rejected":  "Rejected: it is not sent, and the officer is told.",
 	"card-dismissed": "Dismissed: nothing was changed.",
@@ -2376,13 +2391,10 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	b.WriteString(s.officerHistoryDeleteHTML(ctx, sc, v, problem)) // a retired officer's (officer_delete_history.go)
 	b.WriteString(`</div>`)
 
-	// ---- Content ----
-	content := ""
-	switch {
-	case builtinBackend:
-		content = s.officerContentHTML(ctx, sc, v.ID)
-	default:
-		content = `<p class="text-sm text-fg2" id="officer-content-none">Its content is kept in its HQ.</p>`
+	// ---- Content ---- (only for an officer that posts: officerContentShown)
+	content, contentShown := "", false
+	if builtinBackend {
+		content, contentShown = s.officerContentHTML(ctx, r, sc, v.ID)
 	}
 
 	// ---- Activity ----
@@ -2415,8 +2427,11 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 
 	var page strings.Builder
 	page.WriteString(top.String())
-	page.WriteString(officerTabsHTML(r, map[string]string{officerTabOverview: b.String(), officerTabContent: content,
-		officerTabActivity: activity, officerTabChat: chat}))
+	panels := map[string]string{officerTabOverview: b.String(), officerTabActivity: activity, officerTabChat: chat}
+	if contentShown {
+		panels[officerTabContent] = content
+	}
+	page.WriteString(officerTabsHTML(r, panels))
 	switch {
 	case len(needs.drafts) > 0 || chatOn:
 		// The Approve's "Confirm it's you" dialog and form script — the Asks

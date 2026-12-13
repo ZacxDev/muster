@@ -43,7 +43,7 @@ async function declare(): Promise<void> {
   const r = await fetch(`${origin}/api/officers/declared`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: OFFICER, name: 'E2E tabs officer', charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow' }),
+    body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id: OFFICER, name: 'E2E tabs officer', charter: 'Summarise the queue. Never post anything.', runtime: 'pod', mode: 'shadow' }),
   });
   expect(r.status, `the officer is declared: ${await r.text()}`).toBe(201);
 }

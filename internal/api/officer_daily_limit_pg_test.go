@@ -99,7 +99,7 @@ func TestTheDailyLimitIsSavedValidatedAndTheOwnersOwn(t *testing.T) {
 // nothing.
 func TestAHostOfficerHasNoDailyLimitToSet(t *testing.T) {
 	r := newPageRig(t, declRigOpts{hosts: []mirror.HostView{spawnableHost(hostOffHost, true)}})
-	body := `{"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -183,7 +183,7 @@ func TestRaisingTheDailyLimitNeedsAFreshSignIn(t *testing.T) {
 // its page — never "No daily limit" because nothing runs.
 func TestAStoppedOfficerShowsItsStoredLimit(t *testing.T) {
 	r := newPageRig(t, declRigOpts{})
-	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"`+declID+`","charter":"c","runtime":"pod","mode":"shadow"}`); rec.Code != http.StatusCreated {
+	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"`+declID+`","charter":"c","runtime":"pod","mode":"shadow"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
 	}
 	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE officer_defs SET daily_limit_usd = 6.40 WHERE owner_id = 1 AND officer = $1`, declID)

@@ -18,7 +18,8 @@ import (
 //   - Overview: the head card (who, status, what it does, a preview of its
 //     instructions that opens the editor, what it uses), Needs you, How it
 //     runs, its page, its instances, Technical details and Delete.
-//   - Content: its content sets, each entry a card (content_sets_ui.go).
+//   - Content: what it plans to post and what it posted (content_sets_ui.go)
+//     — drawn only for an officer that posts (officerContentShown).
 //   - Activity: its feed, each row a card (officer_activity.go).
 //   - Chat: the standard chat log, live (officer_chat_tab.go).
 //
@@ -86,6 +87,9 @@ func officerTabOf(r *http.Request) (tab string, pinned bool) {
 	if q.Get("activity_kind") != "" || q.Get("activity_before") != "" {
 		return officerTabActivity, true
 	}
+	if q.Get(officerPostedBeforeParam) != "" {
+		return officerTabContent, true
+	}
 	if n := q.Get("notice"); n != "" {
 		if t, ok := officerNoticeTabs[n]; ok {
 			return t, true
@@ -108,11 +112,16 @@ func officerTabOf(r *http.Request) (tab string, pinned bool) {
 }
 
 // officerTabsHTML is the page's tablist and panels: panels maps a tab's id
-// to its HTML.
+// to its HTML; a tab it has no entry for is not drawn.
 func officerTabsHTML(r *http.Request, panels map[string]string) string {
 	sel, pinned := officerTabOf(r)
 	tabs := make([]ui.Tab, 0, len(officerTabs))
 	for _, t := range officerTabs {
+		// A tab with no panel is not drawn (an officer that does not post has
+		// no Content tab); one the URL picked then falls back to the first.
+		if _, ok := panels[t.id]; !ok {
+			continue
+		}
 		tabs = append(tabs, ui.Tab{ID: t.id, Label: t.label,
 			Panel: g.Raw(`<div class="` + ui.OfficerPanelClass + `" data-officer-panel="` + t.id + `">` + panels[t.id] + `</div>`)})
 	}

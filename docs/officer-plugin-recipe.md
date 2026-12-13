@@ -88,8 +88,10 @@ that item's item_id. Never file the same text twice.
 
 Without the page, the admin API takes the same record:
 `POST /api/officers/declared` with `"id": "support:inbox"`, the `charter`,
-`"policy": {"capabilities": ["outbound_drafts"]}` and `"mode": "shadow"`
-([Declared in the database](officers-builtin.md#declared-in-the-database-no-restart)).
+`"policy": {"capabilities": ["outbound_drafts"], "starter_prompts": ["Which replies are waiting for me?", "What did you answer today?", "Who is upset right now?"]}`
+and `"mode": "shadow"` ([Declared in the database](officers-builtin.md#declared-in-the-database-no-restart)).
+The 3 to 5 starter prompts are required: they are what its empty chat offers
+to ask ([Types and charters](officers-builtin.md#types-and-charters-muster-officer-type-def)).
 
 Reference: [New officer](officers-builtin.md#new-officer),
 [Outbound drafts through a bound plugin](officers-builtin.md#outbound-drafts-through-a-bound-plugin).

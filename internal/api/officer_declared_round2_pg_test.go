@@ -121,7 +121,7 @@ func TestTheGoneOfficerTeardownNeedsTheDatabasesWord(t *testing.T) {
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", declPodBody); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	other := `{"id":"scout:side","name":"Side","charter":"c","runtime":"pod"}`
+	other := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"scout:side","name":"Side","charter":"c","runtime":"pod"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", other); rec.Code != http.StatusCreated {
 		t.Fatalf("create scout:side: %d %s", rec.Code, rec.Body.String())
 	}
@@ -189,7 +189,7 @@ func TestAReissuedWindowIDNeverReGatesTheMachine(t *testing.T) {
 	h.AgentClose = true
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{h}, now: clk.now})
 	ctx := context.Background()
-	body := `{"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","runtime":"host","host":"` + hostOffHost + `","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -255,7 +255,7 @@ func TestAReplaceOffAutoClearsItsPlacement(t *testing.T) {
 	h.AgentClose = true
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{h}})
 	ctx := dbtest.AsOperator(context.Background())
-	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"id":"`+declID+`","charter":"c","repo":"`+hostOffRepo+`"}`); rec.Code != http.StatusCreated {
+	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"`+declID+`","charter":"c","repo":"`+hostOffRepo+`"}`); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
 	if row, err := r.store.GetDeclared(ctx, 1, declID); err != nil || row.AutoHost != hostOffHost || row.AutoHostAt.IsZero() {
@@ -317,7 +317,7 @@ func TestTwoReplicasAgreeOnAnAutoOfficersHost(t *testing.T) {
 	b := newDeclRigOn(t, f, declRigOpts{hosts: []mirror.HostView{off(bravo), charlie}, now: clk.now})
 	b.s.ext.Agents, b.ag = a.ag, a.ag // one agents table
 	ctx := context.Background()
-	body := `{"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
 	if rec := a.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated || decodeView(t, rec).RunsOnHost != hostOffHost {
 		t.Fatalf("control: the auto officer on replica A: %d %s; want it on %s", rec.Code, rec.Body.String(), hostOffHost)
 	}
@@ -369,7 +369,7 @@ func TestALostPlacementSwapTakesTheWinners(t *testing.T) {
 	bravo.Online = false
 	r := newDeclRig(t, declRigOpts{hosts: []mirror.HostView{bravo, charlie}, now: clk.now})
 	ctx := context.Background()
-	body := `{"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","charter":"c","repo":"` + hostOffRepo + `"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated || decodeView(t, rec).RunsOnHost != hostOffOther {
 		t.Fatalf("control: the auto officer: %d %s; want it on %s", rec.Code, rec.Body.String(), hostOffOther)
 	}

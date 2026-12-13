@@ -71,7 +71,7 @@ func TestAnOperatorCannotEditATeamCharter(t *testing.T) {
 		_, _ = w.pool.Exec(authz.System(context.Background()), `DELETE FROM officer_types WHERE owner_id = $1`, team)
 	})
 	page := "/teams/" + strconv.FormatInt(team, 10) + "/officers"
-	form := url.Values{"name": {"Marketing"}, "charter": {"team charter " + w.suffix}}.Encode()
+	form := url.Values{"name": {"Marketing"}, "charter": {"team charter " + w.suffix}, "starter_prompts": {tStarterLines}}.Encode()
 
 	// The manager defines it (CONTROL).
 	if rec := w.do(w.h, "POST", page+"/types/mk", form, cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
@@ -86,7 +86,7 @@ func TestAnOperatorCannotEditATeamCharter(t *testing.T) {
 		t.Fatalf("the team's operator reading its officers: %d, charter shown %v", rec.Code, strings.Contains(rec.Body.String(), "team charter "+w.suffix))
 	}
 	// …and cannot change it: the handler refuses,
-	forged := url.Values{"name": {"Marketing"}, "charter": {"operator charter"}}.Encode()
+	forged := url.Values{"name": {"Marketing"}, "charter": {"operator charter"}, "starter_prompts": {tStarterLines}}.Encode()
 	rec := w.do(w.h, "POST", page+"/types/mk", forged, cred{sessionUser: w.b.uid})
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), TeamOfficerManagerOnly) {
 		t.Errorf("the operator's charter write: %d; want 403 %q\n%.300s", rec.Code, TeamOfficerManagerOnly, rec.Body.String())
@@ -452,17 +452,25 @@ func TestATeamOfficerRefusalShowsNoDatabaseText(t *testing.T) {
 			}
 		}
 	}
-	refused("a key the check refuses", page+"/types/new", url.Values{"key": {"Bad Key"}, "name": {"Marketing"}, "charter": {"c"}},
+	refused("a key the check refuses", page+"/types/new", url.Values{"key": {"Bad Key"}, "name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {tStarterLines}},
 		"Use only lower-case letters, numbers and single dashes in the key, at most 54 characters.")
-	refused("a name too long", page+"/types/new", url.Values{"key": {"mk"}, "name": {strings.Repeat("n", 201)}, "charter": {"c"}},
+	refused("a name too long", page+"/types/new", url.Values{"key": {"mk"}, "name": {strings.Repeat("n", 201)}, "charter": {"c"}, "starter_prompts": {tStarterLines}},
 		"Shorten the name to 200 characters or fewer.")
 	// CONTROL: the same type, well formed, lands.
-	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
+	if rec := w.do(w.h, "POST", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {tStarterLines}}.Encode(), cred{sessionUser: w.a.uid}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("control: a good type: %d %.300s", rec.Code, rec.Body.String())
 	}
+	// A type is never saved without its starter prompts (3 to 5 lines): the
+	// form says the rule in words.
+	refused("a type with no starter prompts", page+"/types/new", url.Values{"key": {"sp"}, "name": {"Starters"}, "charter": {"c"}},
+		StarterPromptsRefused)
+	refused("two starter prompts", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {"One?\nTwo?"}},
+		StarterPromptsRefused)
+	refused("six starter prompts", page+"/types/mk", url.Values{"name": {"Marketing"}, "charter": {"c"}, "starter_prompts": {"1\n2\n3\n4\n5\n6"}},
+		StarterPromptsRefused)
 	refused("a mode the check refuses", page+"/defs/mk:a", url.Values{"mode": {"sometimes"}},
 		"Choose Live or Trial run.")
-	refused("a charter too long", page+"/types/new", url.Values{"key": {"ch"}, "name": {"Charter"}, "charter": {strings.Repeat("c", 32769)}},
+	refused("a charter too long", page+"/types/new", url.Values{"key": {"ch"}, "name": {"Charter"}, "charter": {strings.Repeat("c", 32769)}, "starter_prompts": {tStarterLines}},
 		"Shorten the charter to 32768 characters or fewer.")
 	// The type (mk) exists, so only the officer id's own CHECK refuses it.
 	refused("an officer id the check refuses", page+"/defs/mk:Bad", url.Values{"mode": {"live"}},

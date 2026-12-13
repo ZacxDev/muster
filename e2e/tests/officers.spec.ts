@@ -138,7 +138,7 @@ for (const size of sizes) {
       try {
         const made = await fetch(`${baseURL}/api/officers/declared`, {
           method: 'POST', headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: hid, name: 'E2E host keeper', charter: 'Summarise the queue. Never post.', runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
+          body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id: hid, name: 'E2E host keeper', charter: 'Summarise the queue. Never post.', runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
         });
         expect(made.status, 'the host officer is declared').toBe(201);
         await page.goto(`/officers/${hid}/edit`);

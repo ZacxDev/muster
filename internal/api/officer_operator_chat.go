@@ -169,33 +169,127 @@ func (s *Server) operatorChatOfficer(owner int64, id string) (officers.Officer, 
 	return o.Pools()[0], "", true
 }
 
-// handleOfficerChat is POST /officers/{officer}/chat {message}: the person's
-// message, sent to the officer as a turn of their chat with it (in the
-// background: the page shows it working, then its answer).
+// handleOfficerChat is POST /officers/{officer}/chat {text} (or {message},
+// the field's older name): the person's message, sent to the officer as a turn
+// of their chat with it (in the background: the page shows it working, then
+// its answer).
+//
+// TWO CALLERS, ONE TURN. The Chat tab's composer (ui.OfficerChatComposer)
+// posts it with script (X-Requested-With: XMLHttpRequest) and stays on the
+// page: it is answered 204 when the turn started, and a refusal is its words
+// as plain text with the refusal's status — what the composer shows in its
+// status line. The browser's own submit of the same form (no script) is
+// answered as before: a redirect back to the Chat tab, or the page with the
+// refusal. Either way the turn is startOperatorChat's, on the officer's chat
+// lane, its usage booked there.
 func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
-	sc, id, _, _, ok := s.controlTarget(w, r)
+	xhr := r.Header.Get("X-Requested-With") == "XMLHttpRequest"
+	refuse := func(sc officerScope, id string, code int, why string) {
+		if xhr {
+			plainRefusal(w, code, why)
+			return
+		}
+		s.renderOfficerDetail(w, r, sc, id, code, why)
+	}
+	cw := w
+	var held *heldRefusal
+	if xhr {
+		// The target's own refusals are pages; the composer is answered
+		// their status in words instead.
+		held = &heldRefusal{ResponseWriter: w}
+		cw = held
+	}
+	sc, id, _, _, ok := s.controlTarget(cw, r)
 	if !ok {
+		if held != nil && held.code >= http.StatusBadRequest {
+			plainRefusal(w, held.code, officerChatRefusedWords(held.code))
+		}
 		return
 	}
 	o, why, ok := s.operatorChatOfficer(sc.Owner, id)
 	if !ok {
-		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, why)
+		refuse(sc, id, http.StatusConflict, why)
 		return
 	}
-	text := strings.TrimSpace(r.FormValue("message"))
+	text := strings.TrimSpace(r.FormValue("text"))
+	if text == "" {
+		text = strings.TrimSpace(r.FormValue("message"))
+	}
 	switch {
 	case text == "":
-		s.renderOfficerDetail(w, r, sc, id, http.StatusBadRequest, "Write a message first.")
+		refuse(sc, id, http.StatusBadRequest, "Write a message first.")
 		return
 	case utf8.RuneCountInString(text) > operatorChatMaxRunes:
-		s.renderOfficerDetail(w, r, sc, id, http.StatusBadRequest, fmt.Sprintf("That message is too long: at most %d characters.", operatorChatMaxRunes))
+		refuse(sc, id, http.StatusBadRequest, fmt.Sprintf("That message is too long: at most %d characters.", operatorChatMaxRunes))
 		return
 	}
-	if _, ok := s.startOperatorChat(r.Context(), o, authz.MustFrom(r.Context()).UserID, text); !ok {
-		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
+	// 🔴 ONE MESSAGE, ONE TURN: the composer names each message (its nonce),
+	// and hands a send whose answer was lost to the browser's own submit with
+	// the same one. A repeat of a message already taken is answered as sent
+	// and starts nothing (s.sends, the agent send's own table: the person,
+	// the nonce and the officer and words together).
+	uid := authz.MustFrom(r.Context()).UserID
+	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+text)
+	if !repeat {
+		_, ok := s.startOperatorChat(r.Context(), o, uid, text)
+		finish(ok)
+		if !ok {
+			refuse(sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
+			return
+		}
+	}
+	if xhr {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	http.Redirect(w, r, withNotice(officerHref(sc, id, ""), "chat-sent")+"#"+officerChatSectionID, http.StatusSeeOther)
+}
+
+// heldRefusal is a ResponseWriter that keeps a refusal's status and drops
+// its page (handleOfficerChat answers the composer in words instead); a
+// non-refusal passes through.
+type heldRefusal struct {
+	http.ResponseWriter
+	code int
+}
+
+func (h *heldRefusal) WriteHeader(code int) {
+	if code >= http.StatusBadRequest {
+		h.code = code
+		return
+	}
+	h.ResponseWriter.WriteHeader(code)
+}
+
+func (h *heldRefusal) Write(b []byte) (int, error) {
+	if h.code >= http.StatusBadRequest {
+		return len(b), nil
+	}
+	return h.ResponseWriter.Write(b)
+}
+
+// plainRefusal answers a refusal as its words, plain text.
+func plainRefusal(w http.ResponseWriter, code int, why string) {
+	if code < http.StatusBadRequest {
+		code = http.StatusInternalServerError
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(code)
+	_, _ = w.Write([]byte(why))
+}
+
+// officerChatRefusedWords is the composer's words for a refusal the officer
+// lookup answered with a page.
+func officerChatRefusedWords(code int) string {
+	switch code {
+	case http.StatusForbidden:
+		return "Not sent: " + TeamOfficerManagerOnly
+	case http.StatusNotFound:
+		return "Not sent: this officer is not here any more. Reload the page."
+	case http.StatusConflict:
+		return "Not sent: its queue is in its HQ, so chat with it there."
+	}
+	return "Not sent. Try again in a moment."
 }
 
 // startOperatorChat sends text as person uid's next turn in their chat with o,
@@ -210,9 +304,19 @@ func (s *Server) startOperatorChat(ctx context.Context, o officers.Officer, uid 
 	if !s.officerChats.begin(key, text, time.Now()) {
 		return key, false
 	}
+	// The person's open chats with it re-read: it is answering.
+	s.officerChatTurnMoved(uid, o)
 	bg := context.WithoutCancel(ctx)
 	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chatID, text, key) })
 	return key, true
+}
+
+// officerChatTurnMoved tells person uid's open chats with officer o that a
+// turn of it started or ended (EventChatTurn, carrying officerChatEventID):
+// the Chat tab's log re-reads on it (officerChatLogTrigger). Its owner is the
+// PERSON whose chat it is — a team officer's chat is still one person's.
+func (s *Server) officerChatTurnMoved(uid int64, o officers.Officer) {
+	s.broadcastTo(uid, EventChatTurn, officerChatEventID(o))
 }
 
 // operatorChatHeaderEnd ends the first turn's header (operatorChatHeader):
@@ -238,7 +342,11 @@ func operatorChatHeader(o officers.Officer) string {
 // one past its cap, is sent like any other).
 func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chatID, text, key string) {
 	failed, reply := "", ""
-	defer func() { s.officerChats.end(key, failed, reply) }()
+	defer func() {
+		s.officerChats.end(key, failed, reply)
+		// …and again once it is over: its answer, or why there is none.
+		s.officerChatTurnMoved(uid, o)
+	}()
 	defer func() {
 		if rec := recover(); rec != nil {
 			s.logger.Printf("officers: %s: PANIC in user %d's chat turn: %v", o.ID, uid, rec)

@@ -946,7 +946,7 @@ test.describe('signed-in pages in gotrue mode', () => {
     // wizard's own POST, as the form submits it.
     const made = await fp.request.post(signedURL + '/officers/new', {
       headers: { Origin: signedURL },
-      form: { template: 'blank', name: 'CLS officer', charter: 'Measure nothing; never post.', runtime: 'auto', wake: 'manual', mode: 'shadow' },
+      form: { template: 'blank', name: 'CLS officer', charter: 'Measure nothing; never post.', starter_prompts: 'What are you working on?\nWhat is waiting on me?\nWhat did you do today?', runtime: 'auto', wake: 'manual', mode: 'shadow' },
       maxRedirects: 0,
     });
     expect(made.status(), 'the officer was made').toBe(303);

@@ -173,13 +173,16 @@ repository, a connector or a host.
 
 An officer's page is where you deal with it. It uses the full width of the
 screen, as an agent's page does (on a phone, the screen less a 16px margin
-each side, and nothing scrolls the page sideways), and it has four tabs:
+each side, and nothing scrolls the page sideways), and it has up to four tabs:
 
 - **Overview** — its head card, then **Needs you**, then **Its page** (once
   it has published one: its title, when it was updated, **Open**, and the
   newest version framed), **How it runs**, its instances, **Technical
   details** and **Delete**.
-- **Content** — its content sets, each entry a card ([below](#content)).
+- **Content** — what it plans to post and what it posted ([below](#content)),
+  only for an officer that posts: one bound to a plugin that posts for it, or
+  that has content sets or posts. Any other officer's page has no Content
+  tab, and a link to it opens the Overview.
 - **Activity** — everything it did, each row a card ([below](#activity)).
 - **Chat** — your chat with it ([Chat with it](#chat-with-it)).
 
@@ -410,8 +413,15 @@ without reading its settings:
 
 #### Content
 
-The **Content** tab holds its [content sets](plugins.md), each a group with
-its title, its state and, when approved, **Suspend**. Each entry is a card:
+The **Content** tab has two sections. **Coming up** holds its
+[content sets](plugins.md) with the entries still to go out, each set a group
+with its title, its state and, when approved, **Suspend**; the planned posts
+that did not go out (vetoed, missed, failed, withdrawn, expired) are under a
+closed line beneath them. **Posted** is everything it posted or replied,
+newest first: where (*Posted on X*), when, its text and **See the post**
+where muster can build the address, 20 at a time with **Show older posts**
+(`?posted_before=`). A planned entry that went out is drawn once, under
+Posted. Each Coming up entry is a card:
 where it posts, when (the day, and the time of the officer's first schedule
 that posts there on or after that day, in the entry's own time zone: *Posts
 around Tue 15 Jan 2030, 17:30 CET*; a posted one, when it was posted), its
@@ -541,9 +551,17 @@ team's audit.
 The **Chat** tab of an officer's page is there for its owner
 (and a manager of its team) when it runs in pods. It draws the chat as
 every agent's chat is drawn (the same bubbles, a tool call as a chip you can
-open), and keeps it up to date with no reload: every few seconds while it is
-answering, and every 20 seconds while the tab is on screen. With no chat yet,
-it says what you can ask and shows the message box. Your message goes to one
+open), and keeps it up to date with no reload: it re-reads when a turn of your
+chat starts or ends (the page's event stream), when you send, and when a
+question is asked or answered — and every few seconds only while something is
+in flight; an idle chat is never re-read on a timer. Its message box is the
+one every agent view has: it grows with what you type, **Enter** sends and
+**Shift+Enter** starts a new line, what you type is kept as a draft for that
+officer on this device, and a message is sent without leaving the page (with
+JavaScript off, the form is sent and you come back to the Chat tab). With no
+chat yet, it says what you can ask and offers its type's **starter prompts**
+(below): tap one and it is put in the message box — appended to anything you
+have typed — for you to send; a tap never sends. Your message goes to one
 of its instances as a turn of **your** chat: a Claude Code session of its
 own beside the instance's queue work (the same kind of lane an HQ chat runs
 in), so the chat never waits for an item and an item never waits for the
@@ -833,7 +851,7 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
 
 1. Grant the capability: tick *Draft posts and replies for your approval*
    in the wizard or Edit, or
-   `muster officer type put marketing --name "Marketing" --charter-file ./charter.md --policy '{"capabilities":["outbound_drafts"]}'`.
+   `muster officer type put marketing --name "Marketing" --charter-file ./charter.md --policy '{"capabilities":["outbound_drafts"],"starter_prompts":["What are you drafting?","Which drafts wait for me?","What did you post?"]}'`.
 2. Mint (or [pair](plugins.md#pairing-a-plugin-without-handling-its-token)) a
    plugin with `messages` and `draft_checks`, and bind it:
    `deliver_to = officer:marketing:example`
@@ -1192,7 +1210,7 @@ Grant the type the `contacts` capability to give the officer its four tools
 
 ```sh
 muster officer type put marketing --name "Marketing" --charter-file ./charter.md \
-    --policy '{"capabilities":["outbound_drafts","contacts"]}'
+    --policy '{"capabilities":["outbound_drafts","contacts"],"starter_prompts":["Who wrote to us today?","Who should we follow up with?","What did you post?"]}'
 ```
 
 | tool | arguments | what it does |
@@ -1422,7 +1440,8 @@ same record. Each write runs at once, with no restart: it swaps the live
 roster, and every replica re-reads it on its wake loop's refresh (15 s).
 
 ```bash
-muster officer create scout:main --charter-file charter.md --runtime auto
+muster officer create scout:main --charter-file charter.md --runtime auto \
+    --starter "What are you working on?" --starter "What waits on me?" --starter "What did you do today?"
 muster officer pause scout:main     # its instances stop; none starts
 muster officer resume scout:main
 muster officer delete scout:main    # its queue, schedules and instances go too
@@ -1481,7 +1500,7 @@ muster officer delete scout:main    # its queue, schedules and instances go too
 
 | method | path | body / query |
 |---|---|---|
-| GET / POST | `/api/officers/declared` | POST `{id, name?, charter?, policy?, runtime?, host?, repo?, connectors?, read_repos?, max_instances?, idle_scale_to_zero_after?, poll_interval?, model?, mode?, escalate_to?, paused?}` |
+| GET / POST | `/api/officers/declared` | POST `{id, name?, charter?, policy, runtime?, host?, repo?, connectors?, read_repos?, max_instances?, idle_scale_to_zero_after?, poll_interval?, model?, mode?, escalate_to?, paused?}` (`policy.starter_prompts`: 3 to 5 lines, required) |
 | GET / PUT / DELETE | `/api/officers/declared/{officer}` | PUT: the whole record, as POST, with `mode` and `paused` required (its id and slug never change) |
 | POST | `/api/officers/declared/{officer}/pause`, `…/resume` | |
 | GET | `/api/officers/runtime-options` | `?repo=`: pod available or not, each of your hosts (spawnable, closable, repo_allowed, scratch, claude, login, qualifies, reason), what `auto` picks |
@@ -1591,8 +1610,11 @@ to a repository the deployment publishes. The CLI reads it from a file or
 stdin, never argv.
 
 ```sh
-# the type and its charter (a changed charter bumps charter_version)
-muster officer type put marketing --name "Marketing" --charter-file ./charter.md
+# the type, its charter (a changed charter bumps charter_version) and its
+# starter prompts (required: 3 to 5)
+muster officer type put marketing --name "Marketing" --charter-file ./charter.md \
+    --starter "What are you drafting this week?" --starter "Which drafts wait for me?" \
+    --starter "What did we post recently?"
 
 # the officer: <type>:<area>; the type is the part before the colon
 muster officer def put marketing:example                 # enabled, live
@@ -1609,6 +1631,19 @@ Every call acts as the caller: a personal token (`mst_…`) acts as its owner,
 the shared hook token as the operator (on an armed server only). One user
 never sees another's types, officers or items (row-level security, and every
 statement names the caller as owner).
+
+**Starter prompts are required.** Every officer type carries 3 to 5 of them
+(`starter_prompts` in its policy: each one plain line of at most 120
+characters): what its empty chat offers its owner to ask ([Chat with
+it](#chat-with-it)). Every write that creates or replaces a type's policy
+needs them — `muster officer type put` (`--starter`, repeatable, or
+`starter_prompts` in `--policy`), `PUT /api/officers/types/{key}`,
+`muster officer create` and `POST /api/officers/declared` (`--starter`, or
+`policy.starter_prompts`), a replace that sends a `policy`, a team's type form,
+the New-officer wizard (each template starts with its own) and the edit form —
+and is refused without them, naming `starter_prompts`. A type stored before
+they were required keeps running and is drawn without them; its next write
+asks for them (the edit form shows the field, empty, to fill).
 
 `PUT` replaces: a flag you leave out takes its default. `delete` is refused
 (409) while something still names the row: a type an officer uses, an officer
@@ -1832,7 +1867,7 @@ token is never a fresh sign-in.
 | method | path | body / query |
 |---|---|---|
 | GET | `/api/officers/types` | |
-| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy?}` |
+| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy}` (`policy.starter_prompts`: 3 to 5 lines, required) |
 | GET | `/api/officers/defs` | |
 | PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}`; DELETE `?with_history=true` is 403, naming the page ([Deleting a retired officer](#deleting-a-retired-officer-with-its-history)) |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |

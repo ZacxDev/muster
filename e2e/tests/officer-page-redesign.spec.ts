@@ -130,7 +130,7 @@ for (const vp of vps) {
     const type = typeOf(vp.key);
 
     test('spend bar and Raise, Instructions Save and Save and refresh, the answer box on its own line', async ({ page }, testInfo) => {
-      const t = await api('PUT', `/api/officers/types/${type}`, { name: `Triage ${vp.key}`, charter: CHARTER_1 });
+      const t = await api('PUT', `/api/officers/types/${type}`, { name: `Triage ${vp.key}`, charter: CHARTER_1, policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] } });
       expect(t.status, `the type is put: ${await t.text()}`).toBeLessThan(300);
       const d = await api('PUT', `/api/officers/defs/${encodeURIComponent(id)}`, { enabled: true });
       expect(d.status, `the def is put: ${await d.text()}`).toBeLessThan(300);

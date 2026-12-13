@@ -57,7 +57,7 @@ async function declare(id: string) {
   const r = await fetch(`${origin}/api/officers/declared`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${hookToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, name: `Source ${id.split(':')[0].slice(-6)}`, charter: 'Draft posts for approval. Never post by any other means.',
+    body: JSON.stringify({ policy: { starter_prompts: ['What are you working on?', 'What is waiting on me?', 'What did you do today?'] }, id, name: `Source ${id.split(':')[0].slice(-6)}`, charter: 'Draft posts for approval. Never post by any other means.',
       runtime: 'host', host: 'e2e-laptop', mode: 'shadow' }),
   });
   expect(r.status, `officer ${id} is declared: ${await r.text()}`).toBe(201);

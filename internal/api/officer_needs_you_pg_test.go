@@ -623,7 +623,7 @@ func section(page, id, next string) string {
 // take the wide column.
 func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 	r := newPageRig(t, declRigOpts{})
-	rec := r.hook(t, "POST", "/api/officers/declared", `{"id":"`+declID+`","name":"Scout","charter":"Summarise. Never post.","runtime":"host","host":"example-laptop","mode":"shadow"}`)
+	rec := r.hook(t, "POST", "/api/officers/declared", `{"policy":{"starter_prompts":`+tStartersJSON+`},"id":"`+declID+`","name":"Scout","charter":"Summarise. Never post.","runtime":"host","host":"example-laptop","mode":"shadow"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -93,7 +94,7 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 	if err == nil {
 		for i := range types {
 			if full, gerr := s.officerStore.GetType(ctx, team, types[i].Key); gerr == nil {
-				types[i].Charter = full.Charter
+				types[i].Charter, types[i].Policy = full.Charter, full.Policy
 			}
 		}
 	}
@@ -117,7 +118,7 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 		b.WriteString(`<li class="flex flex-col gap-2" data-type-key="` + html.EscapeString(t.Key) + `" data-charter-version="` + strconv.Itoa(t.CharterVersion) + `">
 <span class="text-sm text-fg">` + html.EscapeString(t.Name) + ` (` + html.EscapeString(t.Key) + `) · charter v` + strconv.Itoa(t.CharterVersion) + `</span>`)
 		if manager {
-			b.WriteString(s.teamTypeForm(id, t.Key, t.Name, t.Charter))
+			b.WriteString(s.teamTypeForm(id, t.Key, t.Name, t.Charter, builtin.StarterPrompts(t.Policy)))
 		} else {
 			b.WriteString(`<pre class="whitespace-pre-wrap text-xs text-fg2">` + html.EscapeString(t.Charter) + `</pre>`)
 		}
@@ -157,13 +158,14 @@ func (s *Server) renderTeamOfficers(w http.ResponseWriter, r *http.Request, team
 	b.WriteString(`</ul></section>`)
 	if manager {
 		b.WriteString(`<section class="` + adminCard + `"><h2 class="text-base font-semibold text-fg">New officer type</h2>` +
-			s.teamTypeForm(id, "", "", "") + `</section>`)
+			s.teamTypeForm(id, "", "", "", nil) + `</section>`)
 	}
 	s.writeNavDocument(w, r, code, "Team officers", ui.NavAccount, false, navCards(b.String(), ""))
 }
 
-// teamTypeForm is a manager's form for type key ("" for a new one).
-func (s *Server) teamTypeForm(team, key, name, charter string) string {
+// teamTypeForm is a manager's form for type key ("" for a new one), with its
+// starter prompts (starters: the stored ones, nil for none).
+func (s *Server) teamTypeForm(team, key, name, charter string, starters []string) string {
 	action := `/teams/` + team + `/officers/types/` + html.EscapeString(key)
 	keyField := ""
 	if key == "" {
@@ -179,6 +181,7 @@ func (s *Server) teamTypeForm(team, key, name, charter string) string {
 		`" name="name" required value="` + html.EscapeString(name) + `" class="` + adminInput + `">` +
 		`<label for="type-charter-` + html.EscapeString(sfx) + `" class="text-sm font-medium text-fg">Charter</label><textarea id="type-charter-` + html.EscapeString(sfx) +
 		`" name="charter" required rows="6" class="` + adminInput + `">` + html.EscapeString(charter) + `</textarea>` +
+		starterPromptsFieldHTML("type-starters-"+html.EscapeString(sfx), starters, "") +
 		`<button type="submit" class="` + adminButton + `">Save charter</button></form>`
 }
 
@@ -270,7 +273,24 @@ func (s *Server) handleTeamOfficerTypePut(w http.ResponseWriter, r *http.Request
 	if key == "new" {
 		key = strings.TrimSpace(r.FormValue("key"))
 	}
-	t, err := s.officerStore.PutTypeReturning(r.Context(), team, builtin.Type{Key: key, Name: strings.TrimSpace(r.FormValue("name")), Charter: r.FormValue("charter")})
+	// Its starter prompts (required: builtin.CheckStarterPrompts), set into
+	// the policy it has, every other key of which is kept.
+	var base json.RawMessage
+	if cur, gerr := s.officerStore.GetType(r.Context(), team, key); gerr == nil {
+		base = cur.Policy
+	} else if !errors.Is(gerr, builtin.ErrNotFound) {
+		s.teamOfficerDone(w, r, team, "read team officer type", gerr)
+		return
+	}
+	policy, err := builtin.PolicyWithStarterPrompts(base, starterPromptLines(r.FormValue(builtin.PolicyStarterPrompts)))
+	if err == nil {
+		err = builtin.CheckStarterPrompts(policy)
+	}
+	if err != nil {
+		s.renderTeamOfficers(w, r, team, authz.TeamManager, http.StatusBadRequest, starterPromptsWords(err))
+		return
+	}
+	t, err := s.officerStore.PutTypeReturning(r.Context(), team, builtin.Type{Key: key, Name: strings.TrimSpace(r.FormValue("name")), Charter: r.FormValue("charter"), Policy: policy})
 	if err == nil {
 		s.logger.Printf("teams: manager %d put team %d's officer type %s (charter version %d)", authz.MustFrom(r.Context()).UserID, team, t.Key, t.CharterVersion)
 		s.auditTeam(r.Context(), actorOf(r), team, "officer.type.put", "officer_type:"+t.Key, map[string]any{"charter_version": t.CharterVersion})

@@ -1202,7 +1202,8 @@ transaction, records the person and the event and puts them on the officer's
 
 A builtin officer whose **type** grants the `outbound_drafts` capability
 (`"capabilities": ["outbound_drafts"]` in the type's policy:
-`muster officer type put <key> --policy '{"capabilities":["outbound_drafts"]}'`)
+`muster officer type put <key> --policy '{"capabilities":["outbound_drafts"]}'`, with its
+[starter prompts](officers-builtin.md#types-and-charters-muster-officer-type-def) as `--starter`)
 is offered one more tool, `officer_post_draft`; see
 [officers.md](officers.md#outbound-drafts-officer_post_draft). An HQ officer is
 never offered it, and neither is a builtin officer whose type does not grant

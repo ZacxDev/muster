@@ -63,7 +63,7 @@ func (r *declRig) page(t *testing.T, uid int64, method, path string, form url.Va
 // wizardForm is a valid wizard submission for a blank officer named Scout
 // (id scout:main), given work by hand only, in Shadow.
 func wizardForm() url.Values {
-	return url.Values{"template": {"blank"}, "name": {"Scout"}, "charter": {"Scan the queue; never post."}, "runtime": {"auto"},
+	return url.Values{"template": {"blank"}, "name": {"Scout"}, "charter": {"Scan the queue; never post."}, "starter_prompts": {tStarterLines}, "runtime": {"auto"},
 		"wake": {"manual"}, "mode": {"shadow"}}
 }
 
@@ -545,7 +545,7 @@ func TestTheDeleteNeedsItsIDTyped(t *testing.T) {
 // show them, and a whole-record replace would otherwise reset them.
 func TestAnEditKeepsWhatTheFormDoesNotShow(t *testing.T) {
 	r := newPageRig(t, declRigOpts{pods: true})
-	body := `{"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","max_instances":2,"idle_scale_to_zero_after":"45m","poll_interval":"2m","model":"model-x"}`
+	body := `{"policy":{"starter_prompts":` + tStartersJSON + `},"id":"` + declID + `","name":"Scout","charter":"c","runtime":"pod","max_instances":2,"idle_scale_to_zero_after":"45m","poll_interval":"2m","model":"model-x"}`
 	if rec := r.hook(t, http.MethodPost, "/api/officers/declared", body); rec.Code != http.StatusCreated {
 		t.Fatalf("seed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -557,7 +557,7 @@ func TestAnEditKeepsWhatTheFormDoesNotShow(t *testing.T) {
 			t.Fatalf("after %s: max %d idle %s poll %s model %q (%v); want 2, 45m, 2m, model-x", step, f.MaxInstances, f.IdleAfter, f.PollInterval, f.Model, err)
 		}
 	}
-	edit := url.Values{"name": {"Scout"}, "charter": {"changed"}, "runtime": {"pod"}, "mode": {"live"}}
+	edit := url.Values{"name": {"Scout"}, "charter": {"changed"}, "starter_prompts": {tStarterLines}, "runtime": {"pod"}, "mode": {"live"}}
 	if rec := r.page(t, 1, http.MethodPost, "/officers/"+declID+"/edit", edit); rec.Code != http.StatusSeeOther {
 		t.Fatalf("the edit save: %d %.600s", rec.Code, rec.Body.String())
 	}
