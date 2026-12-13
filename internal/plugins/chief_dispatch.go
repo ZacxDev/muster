@@ -48,7 +48,7 @@ import (
 // needed.
 const (
 	MaxChiefLiveAgents       = 10
-	MaxChiefDispatchesPerDay = 10
+	MaxChiefDispatchesPerDay = 20
 	ChiefDispatchWindow      = 24 * time.Hour
 
 	// ActionChiefDispatch is the reservation row (object NoteObject(task)).

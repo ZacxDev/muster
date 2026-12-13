@@ -3071,7 +3071,7 @@ Each refusal has its own sentence, in this order:
    ```json
    {"error": "target is required and has no default: …",
     "targets": {"pods": ["pod/claude-code"], "hosts": []},
-    "budget": {"live": 1, "live_cap": 10, "today": 3, "daily_cap": 10, "live_agents": ["…"]}}
+    "budget": {"live": 1, "live_cap": 10, "today": 3, "daily_cap": 20, "live_agents": ["…"]}}
    ```
 6. `request_key` is not 1-64 of `[A-Za-z0-9._:-]`.
 7. `worker_pool`: the target is not `pod/claude-code`, a `task_id` is given (a
@@ -3250,7 +3250,7 @@ daily-cap refusals included) — carries the current `budget`, as does
 
 ```json
 "budget": {
-  "live": 2, "live_cap": 10, "today": 3, "daily_cap": 10,
+  "live": 2, "live_cap": 10, "today": 3, "daily_cap": 20,
   "live_agents": [
     {"id": 41, "name": "quiet-owl", "task": 17, "target": "pod/claude-code"},
     {"id": null, "name": null, "task": 0, "target": "pod/gateway"}
@@ -3409,7 +3409,7 @@ same ledger as the chief's `agent_dispatch`, and the same checks judge it:
 - the task itself, under your reservation lock: not **gated**, open, not
   claimed, with no live agent (guard 15, `chiefDispatchTaskRefusal`). **A
   gated task is never auto-started.**
-- the chief's [dispatch budget](#the-chiefs-dispatch-budget): 10 live, 10 a
+- the chief's [dispatch budget](#the-chiefs-dispatch-budget): 10 live, 20 a
   day. An auto-start spends it like any start, and is one of the chief's starts
   in `live_agents`;
 - **the plugin's own limit:** at most the number you chose in 24 hours,
