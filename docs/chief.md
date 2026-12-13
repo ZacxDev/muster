@@ -738,7 +738,7 @@ agent with no task, nor get its text taken as your wishes. `worker_pool`
 creates a claude-code [machine-job worker](jobs.md) (no task), holding one of
 the chief's live slots for as long as it runs.
 
-**Caps.** The chief's starts are capped per owner at 5 live and 10 a day, and
+**Caps.** The chief's starts are capped per owner at 10 live and 20 a day, and
 its answers carry the budget (`budget`: `live`, `live_cap`, `today`,
 `daily_cap`). A start on a task a **built-in officer filed** is not counted
 there: it counts in the [officer lane](officers-builtin.md#the-officer-lane-its-own-caps)

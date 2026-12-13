@@ -47,8 +47,8 @@ import (
 // rows, so the audit trail and the caps cannot disagree, and no new table is
 // needed.
 const (
-	MaxChiefLiveAgents       = 5
-	MaxChiefDispatchesPerDay = 10
+	MaxChiefLiveAgents       = 10
+	MaxChiefDispatchesPerDay = 20
 	ChiefDispatchWindow      = 24 * time.Hour
 
 	// ActionChiefDispatch is the reservation row (object NoteObject(task)).
