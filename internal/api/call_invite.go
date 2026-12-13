@@ -44,7 +44,9 @@ import (
 //     whether the invite is live are HQ's answers, never the chief's;
 //  4. owner asked → the route at once (routeCallInvite); a teammate asked →
 //     an approval card for the owner first (raiseCallInviteCard), whose
-//     approval checks HQ again before it routes (makeApprovedCallInvite);
+//     approval routes it as HQ vouched for it when the card was raised
+//     (makeApprovedCallInvite): no HQ check at approval, since the paste
+//     gate below asks HQ at the only moment that matters;
 //  5. the route is a REQUEST route (0084) marked with the invite (0238): its
 //     paste is muster's FIXED call-invite prompt (renderCallInvitePrompt,
 //     CallInvitePromptVersion), queued through the send queue like every
@@ -234,7 +236,8 @@ func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, su
 			"this server has no attention queue to ask them on: nothing was sent")
 	}
 	p := &attention.Proposal{Approve: callInviteApprove, Tool: callInviteToolName, Subject: sub.String(), SubjectName: t.label,
-		SubjectWhere: t.window.WhereTarget(), Text: inv.reason, InviteID: inv.id, InviteCode: inv.code}
+		SubjectWhere: t.window.WhereTarget(), Text: inv.reason, InviteID: inv.id, InviteCode: inv.code,
+		InviteRecordingID: inv.recording, InviteExpiresAt: inv.expires.UTC().Format(time.RFC3339)}
 	stored, err := s.raiseCard(ctx, chief, callInviteCardQuestion, proposalOptions(p), true, "", 0, nil, p)
 	if err != nil {
 		s.logger.Printf("call_invite: agent %d: the owner's card for invite %d: %v", chief.ID, inv.id, err)
@@ -247,23 +250,23 @@ func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, su
 }
 
 // makeApprovedCallInvite is makeProposedRoute for a call-invite card the
-// owner approved: HQ is asked AGAIN (the invite may have died while the card
-// waited), then the route is made. "routed:<route id>" or "refused:<why>".
+// owner approved: the route is made from what HQ vouched for when the card
+// was raised (the proposal's invite, recording and expiry), with NO HQ check
+// here. The route goes to the send queue, and callInvitePasteGate asks HQ at
+// paste time: an invite that died while the card waited is dropped there,
+// never pasted (round 0 of the PR: one check, at the moment that matters).
+// "routed:<route id>" or "refused:<why>".
 func (s *Server) makeApprovedCallInvite(ctx context.Context, chief agents.Agent, a attention.Ask) string {
 	p := a.Proposes
 	sub, err := focus.ParseSubject(p.Subject)
 	if err != nil {
 		return "refused:" + p.Subject + " is not a session"
 	}
-	if !callInviteCodeRE.MatchString(p.InviteCode) || p.InviteID <= 0 {
+	expires, err := time.Parse(time.RFC3339, p.InviteExpiresAt)
+	if !callInviteCodeRE.MatchString(p.InviteCode) || p.InviteID <= 0 || p.InviteRecordingID <= 0 || err != nil {
 		return "refused:the card carries no call invite"
 	}
-	hq, code, why := s.checkCallInvite(ctx, chief.ID, p.InviteID, p.InviteCode)
-	if code != "" {
-		s.logger.Printf("attention: ask %d: its call invite %d refused at approval: %s", a.ID, p.InviteID, code)
-		return "refused:" + why
-	}
-	inv := callInvite{id: hq.InviteID, recording: hq.RecordingID, code: p.InviteCode, reason: p.Text, expires: hq.ExpiresAt}
+	inv := callInvite{id: p.InviteID, recording: p.InviteRecordingID, code: p.InviteCode, reason: p.Text, expires: expires}
 	r, _, refused := s.routeCallInvite(ctx, chief, a.Owner, inv, sub, a.AskedSession, &a)
 	if refused != "" {
 		var w struct {

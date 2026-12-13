@@ -66,7 +66,7 @@ func (h *stubHQ) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := json.Marshal(map[string]any{"invite_id": h.id, "live": h.live, "state": h.state, "room": "call-1-2",
 		"recording_id": testRecordingID, "asker_is_owner": h.askerIsOwner, "expires_at": h.expires.UTC().Format(time.RFC3339),
-		"created_at": h.expires.Add(-15 * time.Minute).UTC().Format(time.RFC3339), "code_sha256": code, "note": "pull them in",
+		"created_at": h.expires.Add(-15 * time.Minute).UTC().Format(time.RFC3339), "code_sha256": code,
 		"inviter": map[string]any{"agent_id": 7, "name": "chief", "label": "chief (agent of someone)", "open": true}})
 	h.mu.Unlock()
 	if down {
@@ -445,16 +445,22 @@ func TestACallInviteGoesOnlyToASessionRouteToSessionCouldReach(t *testing.T) {
 // TestATeammatesCallInviteWaitsForTheOwnersCard: HQ says a teammate asked
 // (asker_is_owner false), so call_invite answers awaiting_approval and raises
 // ONE card — muster's question, its two buttons, the session and the reason
-// in muster's block — and queues nothing. The owner's approval asks HQ AGAIN,
-// then routes and queues muster's prompt (pasted once idle), and the chief's
-// delivered answer says so; a "Don't invite" sends nothing and asks HQ
-// nothing; an approval of an invite that died meanwhile sends nothing.
+// in muster's block — and queues nothing. The owner's approval routes and
+// queues muster's prompt WITHOUT asking HQ (the card carries what HQ vouched
+// for when it was raised); HQ is asked once, at the paste, which goes ahead
+// once idle, and the chief's delivered answer says so. A "Don't invite"
+// sends nothing and asks HQ nothing. An approval of an invite that died
+// while the card waited is routed, then dropped at the paste (never pasted,
+// the route failed with HQ's reason).
 //
 // RED by mutation: the !AskerIsOwner branch removed (queued with no card);
 // makeProposedRoute's call_invite branch removed (the approval routes the
-// reason as a plain request: the route is no call invite and HQ is not asked
-// again); the approval's checkCallInvite removed (the dead invite's approval
-// routes); callInviteDeliveryLine not wired (the delivered answer lacks it).
+// reason as a plain request: the route is no call invite, the paste asks HQ
+// nothing); a checkCallInvite put back into makeApprovedCallInvite (the
+// approval asks HQ: "the approval asked HQ 1 times, want none"); the
+// proposal's InviteRecordingID not stored (the approval is refused: "the
+// card carries no call invite"); callInviteDeliveryLine not wired (the
+// delivered answer lacks it).
 func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 	f, pod, hq, now := newCallInviteFixture(t)
 	hq.set(func(h *stubHQ) { h.askerIsOwner = false })
@@ -480,7 +486,7 @@ func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 		card := call()
 		p := card.Proposes
 		if p == nil || p.Tool != callInviteToolName || p.Subject != sub || p.Text != testInviteReason || p.InviteID != testInviteID ||
-			p.InviteCode != testInviteCode || card.Question != callInviteCardQuestion ||
+			p.InviteCode != testInviteCode || p.InviteRecordingID != testRecordingID || p.InviteExpiresAt == "" || card.Question != callInviteCardQuestion ||
 			strings.Join(card.Options, "|") != callInviteApprove+"|"+callInviteDecline {
 			t.Fatalf("the card: %+v (proposal %+v)", card, p)
 		}
@@ -492,8 +498,8 @@ func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 		if err := f.answerAs(authz.ViaSession, card.ID, callInviteApprove, attention.AnswerSource{}); err != nil {
 			t.Fatalf("the owner's approval: %v", err)
 		}
-		if n := len(hq.requests()) - seen; n != 1 {
-			t.Errorf("the approval asked HQ %d times, want once (again)", n)
+		if n := len(hq.requests()) - seen; n != 0 {
+			t.Errorf("the approval asked HQ %d times, want none (the paste asks)", n)
 		}
 		routes := f.ownersRoutes(t)
 		if len(routes) != 1 || !routes[0].IsCallInvite() || routes[0].CallInviteID != testInviteID || routes[0].TargetKey != routeSID {
@@ -513,6 +519,9 @@ func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 		}
 		if n := f.mirror.pastes(); n != 1 {
 			t.Fatalf("pasted %d time(s) after the approval, want 1", n)
+		}
+		if n := len(hq.requests()) - seen; n != 1 {
+			t.Errorf("HQ was asked %d times by the approval and the paste, want once (the paste)", n)
 		}
 		f.srv.WaitForAttentionDeliveries()
 		turns := pod.taken()
@@ -545,16 +554,35 @@ func TestATeammatesCallInviteWaitsForTheOwnersCard(t *testing.T) {
 		hq.set(func(h *stubHQ) { h.live, h.state = false, "inviter_gone" })
 		t.Cleanup(func() { hq.set(func(h *stubHQ) { h.live, h.state = true, "live" }) })
 		routes, rows := f.ownersRoutesAndRows(t)
+		seen, pasted := len(hq.requests()), f.mirror.pastes()
 		pod.inTurn()
 		if err := f.answerAs(authz.ViaSession, card.ID, callInviteApprove, attention.AnswerSource{}); err != nil {
 			t.Fatal(err)
 		}
-		if r2, q2 := f.ownersRoutesAndRows(t); r2 != routes || q2 != rows {
-			t.Errorf("an approval of a dead invite made %d routes, %d rows (was %d, %d)", r2, q2, routes, rows)
+		if n := len(hq.requests()) - seen; n != 0 {
+			t.Errorf("the approval of a dead invite asked HQ %d times, want none", n)
+		}
+		r2, q2 := f.ownersRoutesAndRows(t)
+		if r2 != routes+1 || q2 != rows+1 {
+			t.Fatalf("an approval of a dead invite made %d routes, %d rows (was %d, %d), want one more of each (queued, checked at paste)", r2, q2, routes, rows)
 		}
 		a, err := f.srv.ext.Attention.Get(f.asOwner, card.ID)
-		if err != nil || !strings.HasPrefix(a.ProposalOutcome, "refused:the invite is no longer live (HQ says inviter_gone)") {
-			t.Errorf("the card's outcome %q (%v), want refused because HQ says inviter_gone", a.ProposalOutcome, err)
+		if err != nil || !strings.HasPrefix(a.ProposalOutcome, "routed:") {
+			t.Fatalf("the card's outcome %q (%v), want routed", a.ProposalOutcome, err)
+		}
+		routeID := strings.TrimPrefix(a.ProposalOutcome, "routed:")
+		*now = now.Add(f.srv.sendQueueIdle())
+		if _, err := f.srv.newSendQueueDispatcher().Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if n := f.mirror.pastes() - pasted; n != 0 {
+			t.Fatalf("a dead invite approved on the card was pasted %d time(s)", n)
+		}
+		if n := len(hq.requests()) - seen; n != 1 {
+			t.Errorf("HQ was asked %d times, want once (at the paste)", n)
+		}
+		if r := f.routeState(t, routeID); r.State != plugins.RouteFailed || r.Error != "the call invite is no longer live (HQ says inviter_gone)" {
+			t.Fatalf("the route of a dead invite after the paste check: %+v", r)
 		}
 	})
 }

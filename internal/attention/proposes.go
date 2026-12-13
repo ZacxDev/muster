@@ -50,11 +50,16 @@ type Proposal struct {
 	// pastes is its own fixed call-invite prompt with the reason quoted in it.
 	Text string `json:"text"`
 	// InviteID and InviteCode are, on a call-invite card only, the HQ call
-	// invite the approval sends: muster checks it with HQ again when the owner
-	// approves, before it pastes anything. Never drawn; 0 and "" on every
-	// other card.
-	InviteID   int64  `json:"invite_id,omitempty"`
-	InviteCode string `json:"invite_code,omitempty"`
+	// invite the approval sends; InviteRecordingID and InviteExpiresAt are
+	// what HQ vouched for when the card was raised (the recording the prompt
+	// names, the expiry it states). The approval does NOT ask HQ again: the
+	// route goes to the send queue, whose paste-time gate asks HQ before
+	// anything is pasted (internal/api callInvitePasteGate). Never drawn; zero
+	// on every other card.
+	InviteID          int64  `json:"invite_id,omitempty"`
+	InviteCode        string `json:"invite_code,omitempty"`
+	InviteRecordingID int64  `json:"invite_recording_id,omitempty"`
+	InviteExpiresAt   string `json:"invite_expires_at,omitempty"`
 }
 
 // Bounds on a proposal's fields.

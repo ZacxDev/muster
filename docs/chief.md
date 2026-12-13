@@ -1037,8 +1037,10 @@ instructions:
   teammate asked, you get an approval card first: muster's block names the
   session and shows the chief's reason, with **Invite to the call** and
   **Don't invite** (approved only on the card itself, as for [an answer that
-  approves a route](#an-answer-that-approves-a-route)). On approval muster asks
-  HQ again before it sends anything; on any other answer nothing is sent.
+  approves a route](#an-answer-that-approves-a-route)). On approval muster queues
+  its prompt with no second HQ check there: the paste-time check below asks
+  HQ before anything is pasted, so an invite that died while the card waited
+  is dropped at the paste. On any other answer nothing is sent.
 - **What the session gets is muster's fixed call-invite prompt** (versioned:
   `muster call invite v1`): the recording to join, the invite code, its expiry,
   the join loop (`call_agent_join` with a name no other agent in the call has and

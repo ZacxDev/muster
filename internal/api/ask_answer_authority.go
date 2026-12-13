@@ -275,8 +275,8 @@ func (s *Server) makeProposedRoute(ctx context.Context, a attention.Ask) string 
 		return "refused:the chief that asked could not be read"
 	}
 	if p.Tool == callInviteToolName {
-		// A call-invite card (call_invite.go): HQ is asked again, then
-		// muster's own call-invite prompt is routed, never the card's text.
+		// A call-invite card (call_invite.go): muster's own call-invite
+		// prompt is routed, never the card's text; HQ is asked at the paste.
 		return s.makeApprovedCallInvite(ctx, chief, a)
 	}
 	sub, err := focus.ParseSubject(p.Subject)
