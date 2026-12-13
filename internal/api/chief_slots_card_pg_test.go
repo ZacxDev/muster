@@ -265,6 +265,11 @@ func TestAStopFromTheSlotsCardFreesASlot(t *testing.T) {
 		!strings.Contains(ns[0], "4 of 5 — a slot is free") {
 		t.Fatalf("the chief's notes about the stop: %q; want one saying a slot is free", ns)
 	}
+	// The closed card stops nothing more.
+	if rec := f.stopFromCard(f.asOwner, cards[0], f.started[3].ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("a Stop through the closed card answered HTTP %d, want 404", rec.Code)
+	}
+	f.mustNotStop(t, f.started[3].ID, "a Stop through the closed card")
 	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID})
 	if strings.Contains(text, `"error"`) || !strings.Contains(text, `"agent_id"`) {
 		t.Fatalf("after the Stop, the refused start is still refused: %s", text)
@@ -305,6 +310,15 @@ func TestTheSlotsCardStopsOnlyWhatItLists(t *testing.T) {
 	byHand := f.byHand(t, f.tasks[1], "slots-by-hand")
 	if rec := f.stopFromCard(f.asOwner, cards[0], byHand.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
 		t.Errorf("the owner's Stop of an agent the card does not list answered HTTP %d, want 409", rec.Code)
+	}
+	// An ask of the owner's that is not a slots card is no door either.
+	plain, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: attention.Asker{System: true, Label: "muster"},
+		Question: "A plain notice of the owner's", Notice: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.stopFromCard(f.asOwner, plain.ID, target.ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("a Stop through a notice that is no slots card answered HTTP %d, want 404", rec.Code)
 	}
 	f.mustNotStop(t, target.ID, "another owner's Stops")
 	f.mustNotStop(t, byHand.ID, "a Stop of an agent the card does not list")

@@ -372,6 +372,11 @@ func askPageQuestionHTML(a attention.Ask, it attentionItem) (string, string) {
 	if it.slots != nil {
 		return chiefSlotsCardHTML(it.slots), ""
 	}
+	if it.chiefSlotsCard {
+		// Closed (no rows): what it was for, never its stale count.
+		a.Question = closedQuestionText(a, it)
+		return askQuestionHTML(a), ""
+	}
 	// A CARD THAT PROPOSES A ROUTE (ask_answer_authority.go): muster's block,
 	// the session and the exact text, OPEN and ABOVE the question — never
 	// behind its Read more, and with nothing the chief wrote above it.

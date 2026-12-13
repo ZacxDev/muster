@@ -786,6 +786,10 @@ export const chiefChatWidthPort = port + 870;
 // needs (+885), clear of the blocks above.
 export const officerStarterTapPort = port + 884;
 export const officerStarterTapConnectPort = port + 885;
+// tests/chief-slots-card.spec.ts: the chief's slots card and its Stop, its
+// own password-mode server with the noop provisioner (+880), clear of the
+// blocks above.
+export const chiefSlotsPort = port + 880;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

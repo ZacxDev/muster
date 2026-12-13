@@ -81,6 +81,7 @@ const (
 	chiefSlotsStarting    = "Starting: no agent yet"
 	chiefSlotsHostWindow  = "Runs in a window on its host: stop it there"
 	chiefSlotsUnreadable  = "The agents holding the slots could not be read now."
+	chiefSlotsClosedText  = "While it was open, this card listed the agents holding your chief's slots, each with a Stop."
 )
 
 // The chief's words: its refusal points at the card, and a stop tells it.
@@ -174,10 +175,14 @@ func (s *Server) openChiefSlotsCard(ctx context.Context) (attention.Ask, bool) {
 // through it.
 func (s *Server) liveCapRefusal(ctx context.Context, msg string, b *plugins.ChiefBudget) string {
 	id := s.raiseSlotsForRefusal(ctx, b)
-	if b == nil || id == 0 {
+	if id == 0 {
 		return dispatchRefusal(msg, b)
 	}
-	return toolJSON(map[string]any{"error": msg, "budget": b, "slots_card": id})
+	out := map[string]any{"error": msg, "slots_card": id}
+	if b != nil {
+		out["budget"] = b
+	}
+	return toolJSON(out)
 }
 
 // raiseSlotsForRefusal raises the card for a live-cap refusal decided on b
@@ -576,7 +581,22 @@ func chiefSlotsItem(a attention.Ask) attentionItem {
 	if i := strings.Index(title, ":"); i > 0 {
 		title = title[:i]
 	}
-	return attentionItem{Key: key, Kind: attentionKindNotice, Source: firstNonBlank(shownAskLabel(a), chiefSlotsLabel), Text: a.Question,
+	text := a.Question
+	if a.Status != attention.Open {
+		// Closed, its stored count is stale: say what it was for.
+		text = chiefSlotsClosedText
+	}
+	return attentionItem{Key: key, Kind: attentionKindNotice, Source: firstNonBlank(shownAskLabel(a), chiefSlotsLabel), Text: text,
 		Since: a.CreatedAt, Link: attentionPath + "#" + key, AskID: a.ID, systemAsk: true, owner: a.Owner,
 		pushTitle: title, pushText: rest, pushURL: askPagePath(a.ID), chiefSlotsCard: true}
+}
+
+// closedQuestionText is what a closed card shows as its question: its stored
+// question, except the chief's slots card, whose stored count went stale once
+// it closed (chiefSlotsItem's Text says what it was for).
+func closedQuestionText(a attention.Ask, it attentionItem) string {
+	if it.chiefSlotsCard {
+		return it.Text
+	}
+	return a.Question
 }

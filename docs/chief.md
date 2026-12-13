@@ -618,6 +618,7 @@ The chief is offered these tools, and no other agent is:
 | `task_route_attention`, `task_forward` | task routing (`MUSTER_TASK_ROUTING`) |
 | `agent_dispatch` | task routing, and you opted in (`MUSTER_CHIEF_DISPATCH_OWNERS`) |
 | `repos_list` (read-only: your connected GitHub repositories, [below](#which-repository)) | the same as `agent_dispatch` |
+| `chief_slots_card` (raises [the card of the agents holding its slots](attention.md#the-chiefs-slots-card), each with your Stop; it stops nothing) | the same as `agent_dispatch`, and the attention queue |
 | `chief_officers_list`, `chief_officer_read`, `chief_officer_message`, `chief_officer_control`, `chief_officer_schedule`, `chief_officer_confirm_card` ([your officers](#your-officers)): its owner's own officers only; a person's chief only, not a team's or the Compose chief | officers (a database) |
 
 The other way round, the chief is the one agent **not** offered
@@ -748,6 +749,20 @@ officer's never spend yours. Such a task still starts only from your Approve
 on its card, and the refusal of a full lane names which cap is full and when
 it frees. On an officer's task the chief's `task_route_attention` offers a
 dispatch on the officer lane's budget, not its own.
+
+**When the live cap is full, you free a slot from one card.** The chief cannot
+stop an agent (Stop is yours, and `agent_destroy` is refused to it), so a
+start refused for the live cap raises the card **Chief's slots are full** on
+your [Asks](attention.md#the-chiefs-slots-card): every agent holding a slot,
+with its task's number and status, when it was last active and whether a turn
+of it is running now, each with a **Stop**. Stop stops the agent and does not
+delete it: it keeps its chat and its task and can be started again. Nothing
+stops without your tap. There is one such card at a time (more refusals reuse
+it, with no second notification); the refusal names it to the chief
+(`slots_card`), and the chief can raise it on purpose with
+`chief_slots_card` when its budget is nearly full. Once a stop leaves a slot
+free the card closes, and the chief is told in its default session that it can
+start an agent again.
 
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is

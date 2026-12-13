@@ -510,6 +510,32 @@ predates notices does the same, because it draws buttons only from `ask`
 ([push.md](push.md)). A tap opens the session's page, or the notice's own page
 when no window shows the session now.
 
+### The chief's slots card
+
+When your chief's [live cap](chief.md) refuses a start, muster raises one
+notice of its own, **Chief's slots are full** (or *nearly full*, when the chief
+raised it itself with `chief_slots_card`). It lists, **as they are when it is
+drawn**, every agent holding one of the chief's live slots: its name (a link to
+its page), its task's number, status and title, when it was last active, and
+**Working now** while a turn of it runs. A start still in flight and a window
+on a host hold a slot too; they are listed without a Stop.
+
+- **Stop** stops that agent through the agent page's own Stop (your session,
+  row-level security, a team agent's manager rule) and never deletes it: it
+  keeps its chat and its task and can be started again. A row that is
+  **Working now** asks once more (*Stop it now*), because stopping cuts its
+  turn off; any other row stops on one tap. Nothing stops without your tap.
+- **One at a time.** At most one slots card is open for you
+  (`attention_asks.chief_slots`, migration 0236, unique while open): a further
+  refusal reuses it and sends no second notification.
+- **It follows the slots.** After a stop the card is redrawn; once the chief
+  has a slot free it closes (it is on Done as dismissed), and the chief is told
+  in its default session. **Dismiss** closes it too; untouched, it expires
+  after a day.
+- Its notification is titled by the card (*Chief's slots are full*), and a tap
+  opens the card's own page. The chief only raises the card: its tools stop
+  nothing.
+
 ### Stalled / waiting (session state)
 
 With `MUSTER_SESSION_STATE=1` ([configuration.md](configuration.md)) muster
