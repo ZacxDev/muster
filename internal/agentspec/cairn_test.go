@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,171 +166,175 @@ func TestTheTwoCairnPathsArePinnedByValueAndNotByTheirOwnConstants(t *testing.T)
 }
 
 // --------------------------------------------------------------------------
-// The ledger. An independently-spelled second copy of the revision and its
-// module list.
+// The ledger. An independently-spelled second copy of the revision, the
+// package and the toolchain.
 // --------------------------------------------------------------------------
 
-// TestCairnRevAndLibModulesAreOneLedger is the guard the rev's own comment
+// TestCairnRevAndToolchainAreOneLedger is the guard the rev's own comment
 // promises.
 //
-// 🔴 IT IS THE ONLY THING THAT CAN SEE A MISSING MODULE, because
-// TestCairnFetchAndProbeCoverTheSameModules structurally cannot: the fetch list and
-// the import probe are both generated from [cairnLibModules], so an element deleted
-// from that slice disappears from BOTH sides and the install reports success for a
-// client missing a module. This ledger is a second spelling, so the two can
-// disagree and be caught.
+// 🔴 THE PIN IS A CLAIM ABOUT FOUR OTHER THINGS, AND THIS IS WHERE THEY ARE
+// WRITTEN DOWN A SECOND TIME. The package path, the toolchain version and its
+// archive digests are each a property of the revision or of the Go release, and
+// [chiefCairnSection] describes the client AT the revision. A bump made alone
+// installs a client the prompt does not describe — which is exactly the state the
+// previous pin sat in: 332 commits behind upstream, installing a Python client
+// upstream had deleted, under prose that taught neither the bullet kinds nor the
+// marker freeze.
 //
-// The ledger was derived from the AUTHORITATIVE source rather than from the
-// implementation: `git ls-tree --name-only <rev> lib/` in a clone of
-// github.com/ZacxDev/cairn at this exact revision returns these nine `.py` files
-// plus a `README.md`. A second, differently-failing reading of the same fact:
-// `git cat-file -e <rev>` resolves, so the revision is a real object rather than a
-// typo that would 404 every fetch.
+// The ledger was derived from the AUTHORITATIVE sources rather than from the
+// implementation: `git cat-file -t <rev>` in a clone of github.com/ZacxDev/cairn
+// answers `commit`; `git show <rev>:go.mod` names the module and its `go 1.25`
+// line; `git ls-tree <rev> cmd/` lists `cmd/cairn`; the digests are the Go
+// download index's own (go.dev/dl/?mode=json, the `linux` `archive` files of
+// go1.25.14). A `go install` of exactly this package at exactly this rev with
+// exactly that toolchain was run once, and its `--help` was byte-identical to the
+// client the operator's own hosts run at the same rev.
 //
-// ⚠ IT IS AN INVARIANT GUARD, NOT REGRESSION COVERAGE. Nothing has yet bumped the
-// revision in this repository, so this has never gone red on a real defect. It is
-// here because the realistic way the install breaks is a rev bump made alone —
-// which is a future edit, and this is what makes that edit loud.
-func TestCairnRevAndLibModulesAreOneLedger(t *testing.T) {
-	const wantRev = "a0745ed7973b0b8143c147e7cfb05e7d9d7b0a0a"
-	wantModules := []string{
-		"cairn_doctor",
-		"cairn_instances",
-		"entry_shape",
-		"env_aliases",
-		"host_identity",
-		"subsystem_read_store",
-		"subsystem_recall",
-		"subsystem_resolver",
-		"timeouts",
-	}
-
+// ⚠ IT IS AN INVARIANT GUARD, NOT REGRESSION COVERAGE: it fails on a bump, which
+// is a future edit, and its message is what makes that edit re-check the prose.
+func TestCairnRevAndToolchainAreOneLedger(t *testing.T) {
+	const (
+		wantRev       = "710d15c9230c105e29c3aa7e765c9d03f82b8784"
+		wantPackage   = "github.com/ZacxDev/cairn/cmd/cairn"
+		wantGoVersion = "go1.25.14"
+		wantAMD64     = "a21ae5633a269bcd7e90cf767e48225633795e99d831742cbf3397064fee7712"
+		wantARM64     = "9bf234ea70ffec9347fdf6b22ce4add51717d3386a38a441e8c8743fceb5eaee"
+	)
 	if cairnRev != wantRev {
 		t.Errorf("cairnRev moved to %q without this ledger moving with it.\n"+
-			"A rev bump can add, rename or drop a lib module — including one imported LAZILY, which "+
-			"every probe the install runs would pass over. Re-derive the list at the new revision "+
-			"(`git ls-tree --name-only <rev> lib/`) and update BOTH halves in one commit.", cairnRev)
+			"🔴 The prose the chief writes by (chiefCairnSection) describes the client AT the pinned "+
+			"revision: every verb form, flag and exit code in it. Re-run each against the client at the "+
+			"new revision, re-check the `go` line of its go.mod against cairnGoVersion and that "+
+			"cmd/cairn is still the client, then update this ledger in the same commit.", cairnRev)
 	}
-	if !slices.Equal(cairnLibModules, wantModules) {
-		t.Errorf("cairnLibModules is %v, the ledger says %v.\n"+
-			"🔴 TestCairnFetchAndProbeCoverTheSameModules CANNOT catch this — it generates the fetch "+
-			"list AND the import probe from this same slice, so a deleted element leaves both sides "+
-			"agreeing about a client that is missing a module.", cairnLibModules, wantModules)
+	if cairnPackage != wantPackage {
+		t.Errorf("cairnPackage is %q, the ledger says %q", cairnPackage, wantPackage)
+	}
+	if cairnGoVersion != wantGoVersion {
+		t.Errorf("cairnGoVersion is %q, the ledger says %q — and the two archive digests below "+
+			"belong to the version, so they move with it", cairnGoVersion, wantGoVersion)
+	}
+	if cairnGoSHA256AMD64 != wantAMD64 || cairnGoSHA256ARM64 != wantARM64 {
+		t.Errorf("the toolchain archive digests are %q/%q, the ledger says %q/%q.\n"+
+			"Take them from the Go download index for the version, never from a local download: a "+
+			"digest computed over the bytes you fetched verifies nothing about them.",
+			cairnGoSHA256AMD64, cairnGoSHA256ARM64, wantAMD64, wantARM64)
 	}
 
-	// A revision that is not a full lowercase sha 404s every file. Under this
-	// package's hard-failure contract that is a crash loop rather than a silent
-	// degradation — loud, but still worth refusing here where it is cheap.
+	// A revision that is not a full lowercase sha is not an immutable pin.
 	if len(cairnRev) != 40 || strings.Trim(cairnRev, "0123456789abcdef") != "" {
-		t.Errorf("cairnRev %q is not a full lowercase 40-hex sha; the raw-content host 404s anything "+
-			"else and every install fails", cairnRev)
+		t.Errorf("cairnRev %q is not a full lowercase 40-hex sha", cairnRev)
 	}
 	if strings.Trim(cairnRev, "0") == "" {
-		t.Error("cairnRev is all zeros — every fetch 404s")
+		t.Error("cairnRev is all zeros")
 	}
-	if len(cairnLibModules) == 0 {
-		t.Fatal("cairnLibModules is empty, so the install's import probe would verify nothing and " +
-			"pass vacuously")
+	for name, d := range map[string]string{"amd64": cairnGoSHA256AMD64, "arm64": cairnGoSHA256ARM64} {
+		if len(d) != 64 || strings.Trim(d, "0123456789abcdef") != "" {
+			t.Errorf("the %s toolchain digest %q is not a lowercase 64-hex sha256", name, d)
+		}
+	}
+	if cairnGoSHA256AMD64 == cairnGoSHA256ARM64 {
+		t.Error("both architectures carry the same digest, so at least one archive can never verify")
 	}
 }
 
 // --------------------------------------------------------------------------
-// The fetch and the probe are generated from one list.
+// The build: verified toolchain, pinned package, pinned revision.
 // --------------------------------------------------------------------------
 
-// TestCairnFetchAndProbeCoverTheSameModules pins the coupling the module list's
-// comment claims.
+// installLineIndex returns the index of the first line of entry containing sub,
+// or -1.
+func installLineIndex(entry, sub string) int {
+	for i, l := range strings.Split(entry, "\n") {
+		if strings.Contains(l, sub) {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestTheInstallVerifiesTheToolchainBeforeBuildingThePinnedPackage pins the order
+// of the four steps that make the install a verification rather than a download.
 //
-// 🔴 A FILE FETCHED BUT NEVER IMPORTED SHIPS UNVERIFIED; A MODULE IMPORTED BUT
-// NEVER FETCHED FAILS EVERY INSTALL. The two lists are what makes the install a
-// verification rather than a download, so they have to be the same set — and this
-// asserts the RELATIONSHIP in both directions, not the presence of either list.
-func TestCairnFetchAndProbeCoverTheSameModules(t *testing.T) {
+// 🔴 AN ORDER, NOT A SET OF CONTAINS. Every one of these lines can be present and
+// the install still unsafe: a digest check AFTER `tar` has already unpacked the
+// archive verifies nothing that ran, and a probe BEFORE the build probes nothing.
+// So it pins: fetch, then `sha256sum -c`, then `tar`, then `go install`, then the
+// staged probe, then the swap.
+//
+// 🔴 AND THE BUILD MUST NAME THE PINNED PACKAGE AT THE PINNED REV, SPELLED HERE.
+// `go install <pkg>@latest` or a bare `@main` builds whatever upstream holds today,
+// which is the "cannot move under us" property gone; the literal is written out
+// rather than assembled from the constants, so a constant that moved alone is
+// caught here too.
+//
+// ⚠ AND BOTH ARCHITECTURES' DIGESTS MUST BE IN THE ENTRY, each beside its own
+// architecture. A digest the entry never uses is a pin on nothing.
+func TestTheInstallVerifiesTheToolchainBeforeBuildingThePinnedPackage(t *testing.T) {
 	cmd, err := cairnInstallCommand(storeWorkspace)
 	if err != nil {
 		t.Fatalf("cairnInstallCommand: %v", err)
 	}
 
-	// The fetch list lives between `for f in ` and the `; do` that terminates it.
-	// Taking `; do` as the terminator rather than end-of-line is deliberate: the
-	// loop sits inside a `timeout … sh -c '…'` wrapper, so it is not at the start
-	// of its line and does not end with one.
-	fetchLine, probeLine := "", ""
-	for _, l := range strings.Split(cmd, "\n") {
-		if i := strings.Index(l, "for f in "); i >= 0 {
-			rest := l[i+len("for f in "):]
-			if j := strings.Index(rest, "; do"); j >= 0 {
-				fetchLine = rest[:j]
-			}
-		}
-		if strings.Contains(l, cairnProbeSentinel) {
-			probeLine = l
-		}
+	steps := []struct{ name, sub string }{
+		{"the toolchain fetch", "curl "},
+		{"the digest check", "sha256sum -c"},
+		{"the unpack", "tar -xzf "},
+		{"the build", " install "},
+		{"the staged probe", storeWorkspace + "/.muster/.cairn.part/cairn --help"},
+		{"the swap", "mv " + storeWorkspace + "/.muster/.cairn.part " + storeWorkspace + "/.muster/cairn"},
 	}
-	if fetchLine == "" || probeLine == "" {
-		t.Fatalf("could not locate both the fetch loop and the import probe — this guard has lost "+
-			"its anchors and would otherwise report a clean zero over lists it cannot see:\n%s", cmd)
+	prev := -1
+	for _, s := range steps {
+		i := installLineIndex(cmd, s.sub)
+		if i < 0 {
+			t.Fatalf("no line for %s (%q) in the install entry, so the order below cannot be "+
+				"checked:\n%s", s.name, s.sub, cmd)
+		}
+		if i <= prev {
+			t.Errorf("%s is on line %d, at or before the previous step's line %d. The install "+
+				"must fetch, verify, unpack, build, probe and only then swap — a check after the "+
+				"thing it checks has already run verifies nothing.\n%s", s.name, i, prev, cmd)
+		}
+		prev = i
 	}
 
-	fetched := strings.Fields(fetchLine)
-	if len(fetched) == 0 || fetched[0] != "cairn" {
-		t.Errorf("the fetch list must begin with the `cairn` entrypoint; got %v", fetched)
+	lines := strings.Split(cmd, "\n")
+	build := lines[installLineIndex(cmd, " install ")]
+	const want = "github.com/ZacxDev/cairn/cmd/cairn@710d15c9230c105e29c3aa7e765c9d03f82b8784"
+	if !strings.Contains(build, " "+want) {
+		t.Errorf("the build does not install %q:\n  %s\n\n"+
+			"An unpinned or differently-pinned build installs a client the prose was not "+
+			"measured against.", want, build)
 	}
-	gotFetched := map[string]bool{}
-	for _, f := range fetched[1:] {
-		if !strings.HasPrefix(f, "lib/") || !strings.HasSuffix(f, ".py") {
-			t.Errorf("unexpected fetch target %q — the client's modules must land as lib/*.py "+
-				"siblings of the entrypoint, which is where its own sys.path insert looks", f)
-			continue
-		}
-		gotFetched[strings.TrimSuffix(strings.TrimPrefix(f, "lib/"), ".py")] = true
+	// The build's binary must land in the STAGING directory, which is what the
+	// staged probe runs and the swap moves.
+	if !strings.Contains(build, "GOBIN="+storeWorkspace+"/.muster/.cairn.part ") {
+		t.Errorf("the build's GOBIN is not the staging directory, so the probe and the swap are "+
+			"about a path the build never wrote:\n  %s", build)
 	}
-
-	i := strings.Index(probeLine, ";import ")
-	if i < 0 {
-		t.Fatalf("could not find the probe's import list in %q", probeLine)
-	}
-	rest := probeLine[i+len(";import "):]
-	j := strings.Index(rest, ";")
-	if j < 0 {
-		t.Fatalf("unterminated import list in %q", probeLine)
-	}
-	gotImported := map[string]bool{}
-	for _, m := range strings.Split(rest[:j], ",") {
-		gotImported[m] = true
+	// It must not be able to fetch a second, unpinned toolchain.
+	if !strings.Contains(build, "GOTOOLCHAIN=local") {
+		t.Errorf("the build does not pin GOTOOLCHAIN=local, so a module asking for a newer Go "+
+			"would make it download an unpinned toolchain:\n  %s", build)
 	}
 
-	want := map[string]bool{}
-	for _, m := range cairnLibModules {
-		want[m] = true
-	}
-	for m := range want {
-		if !gotFetched[m] {
-			t.Errorf("module %q is in cairnLibModules but is never FETCHED — the install fails on "+
-				"every instance", m)
-		}
-		if !gotImported[m] {
-			t.Errorf("module %q is in cairnLibModules but is never IMPORTED by the probe — it ships "+
-				"unverified", m)
+	dispatch := lines[installLineIndex(cmd, "uname -m")]
+	for arch, d := range map[string]string{"amd64": cairnGoSHA256AMD64, "arm64": cairnGoSHA256ARM64} {
+		if !strings.Contains(dispatch, "a="+arch+" s="+d) {
+			t.Errorf("the architecture dispatch does not pair %s with its digest:\n  %s", arch, dispatch)
 		}
 	}
-	for m := range gotFetched {
-		if !want[m] {
-			t.Errorf("module %q is fetched but is not in cairnLibModules", m)
-		}
+	// An architecture with no pinned digest must stop the install, not fall through
+	// with `$s` unset (which `sh -u` would catch, but as an unexplained error).
+	if !strings.Contains(dispatch, "*)") || !strings.Contains(dispatch, "exit 1") {
+		t.Errorf("an unknown architecture does not stop the install with its own message:\n  %s", dispatch)
 	}
-	for m := range gotImported {
-		if !want[m] {
-			t.Errorf("module %q is imported by the probe but is not in cairnLibModules, so it is "+
-				"never fetched", m)
-		}
-	}
-
-	// The probe has to be READ, not merely run: an unread probe passes on a python
-	// that wrote a traceback to stderr and exited 0.
-	if !strings.Contains(probeLine, "grep -q '^"+cairnProbeSentinel+"$'") {
-		t.Errorf("the import probe's sentinel is not checked with an anchored grep — an unread "+
-			"probe is not a probe:\n  %s", probeLine)
+	fetch := lines[installLineIndex(cmd, "curl ")]
+	if !strings.Contains(fetch, cairnGoSource+cairnGoVersion+".linux-$a.tar.gz") {
+		t.Errorf("the fetch is not of the pinned toolchain archive for the dispatched "+
+			"architecture:\n  %s", fetch)
 	}
 }
 
@@ -374,34 +377,32 @@ func cairnWorstCaseSeconds(t *testing.T, entry string) (total, bounds int) {
 // cairnInstallCommand's header from the rendered string, so the figure cannot
 // drift into prose only.
 //
-// 🔴 EVERY STEP MUST BE BOUNDED, AND THE UNBOUNDED SHAPE IS THE DANGEROUS ONE.
-// `--connect-timeout` bounds only the connect; a host that answers 200 and then
-// trickles is what costs real time, and an unbounded probe on a process that
-// ignores SIGTERM never returns at all. A blackholed host and an HTTP error are
-// both fast, which is exactly why the slow case hides.
+// 🔴 EVERY NETWORK AND PROCESS STEP MUST BE BOUNDED, AND THE UNBOUNDED SHAPE IS
+// THE DANGEROUS ONE. `--connect-timeout` bounds only the connect; a host that
+// answers 200 and then trickles is what costs real time, and an unbounded probe on
+// a process that ignores SIGTERM never returns at all.
 //
 // ⚠ THE CEILING IS A STATED BUDGET, NOT A MEASURED ONE, AND SAYING SO IS THE POINT.
-// Upstream derived its ceiling from a Helm chart's startupProbe. muster's
-// kubernetes driver renders no probes at all and sets no activeDeadlineSeconds, so
-// there is nothing in this repository to derive a real ceiling from — the effective
-// one is a Deployment's progressDeadlineSeconds, whose kubernetes default is 600 s
-// and which nothing here sets. This pins the arithmetic and a budget well inside
-// that; it does not claim to have measured a startup envelope.
+// muster's kubernetes driver renders no startup probe here and sets no
+// activeDeadlineSeconds, so the effective ceiling is a Deployment's
+// progressDeadlineSeconds, whose kubernetes default is 600 s and which nothing here
+// sets. This pins the arithmetic and a budget inside that; it does not claim to
+// have measured a startup envelope.
 func TestTheCairnInstallIsBoundedInWallClock(t *testing.T) {
 	cmd, err := cairnInstallCommand(storeWorkspace)
 	if err != nil {
 		t.Fatalf("cairnInstallCommand: %v", err)
 	}
 
-	// Written from the header's table, not read back from the code: one fetch-loop
-	// bound (60 + 5) plus three probe bounds (10 + 1 each).
-	const wantTotal = 65 + 11 + 11 + 11
+	// Written from the header's table, not read back from the code: the toolchain
+	// fetch (120 + 5), the build (300 + 5) and two probes (10 + 1 each).
+	const wantTotal = 125 + 305 + 11 + 11
 	const wantBounds = 4
 
 	total, bounds := cairnWorstCaseSeconds(t, cmd)
 	if bounds != wantBounds {
-		t.Errorf("found %d `timeout -k` bounds, want %d (the fetch loop, the staged --help, the "+
-			"staged import probe, the on-PATH --help).\n"+
+		t.Errorf("found %d `timeout -k` bounds, want %d (the toolchain fetch, the build, the staged "+
+			"--help, the on-PATH --help).\n"+
 			"A missing bound is an unbounded step at instance startup, and a missing PROBE is an "+
 			"unverified install — neither is a cosmetic change.\n%s", bounds, wantBounds, cmd)
 	}
@@ -411,33 +412,32 @@ func TestTheCairnInstallIsBoundedInWallClock(t *testing.T) {
 			"Both halves have to move together.", total, wantTotal)
 	}
 
-	// A stated budget, generously inside the only real ceiling (see the note above).
-	const budget = 150
+	// A stated budget, inside the only real ceiling (see the note above).
+	const budget = 480
 	if total > budget {
 		t.Errorf("worst case %d s exceeds the stated budget of %d s", total, budget)
 	}
 
-	// Every PROBE — a `--help` run or a `python3 -c` run — must carry a bound.
+	// Every line that runs the network or a built binary must carry a bound: the
+	// fetch, the build, and every `--help` probe.
 	//
-	// ⚠ A PROBE IS IDENTIFIED BY WHAT IT RUNS, NOT BY MENTIONING python3. The
-	// wrapper file's content names python3 inside a string and executes nothing;
-	// matching on the interpreter's name alone would count it and then demand a
-	// timeout on a line that runs no process.
-	probes := 0
+	// ⚠ A STEP IS IDENTIFIED BY WHAT IT RUNS. The echo at the end names the wrapper
+	// path and runs nothing, so it is not a probe.
+	runs := 0
 	for _, l := range strings.Split(cmd, "\n") {
-		if !strings.Contains(l, "--help") && !strings.Contains(l, "python3 -c") {
+		if !strings.Contains(l, "--help") && !strings.Contains(l, "curl ") && !strings.Contains(l, " install ") {
 			continue
 		}
-		probes++
-		if !strings.Contains(l, "timeout -k 1 ") {
-			t.Errorf("a probe is not bounded by `timeout -k 1` — the -k is load-bearing for a "+
-				"process that ignores SIGTERM:\n  %s", l)
+		runs++
+		if !strings.HasPrefix(l, "timeout -k ") {
+			t.Errorf("a network or probe step does not START with `timeout -k` — the -k is "+
+				"load-bearing for a process that ignores SIGTERM:\n  %s", l)
 		}
 	}
-	// A count, so a probe DELETED cannot leave the loop matching nothing and
+	// A count, so a step DELETED cannot leave the loop matching nothing and
 	// reporting a clean zero.
-	if probes != 3 {
-		t.Errorf("found %d bounded probes, want 3 (staged --help, staged import, on-PATH --help)", probes)
+	if runs != 4 {
+		t.Errorf("found %d bounded steps, want 4 (fetch, build, staged --help, on-PATH --help)", runs)
 	}
 }
 
@@ -707,6 +707,12 @@ func TestADriverWithNoConfidentialStoreRefusesTheCredentialRatherThanPlacingIt(t
 // So this pins the RELATIONSHIP: every path the install WRITES is under the
 // workspace, and the one path outside it — the command on PATH — is a
 // [provision.File], which the driver places into both containers.
+//
+// ⚠ ONE WRITE OUTSIDE THE WORKSPACE IS DELIBERATE: [cairnBuildDir], the build's
+// scratch (toolchain and caches). It is allowed by its exact path and nothing
+// else, because its whole point is to be discarded with the init container; the
+// binary the agent runs is built into the staging directory, which the
+// assertions below pin to the workspace.
 func TestTheClientIsInstalledWhereBothContainersCanSeeIt(t *testing.T) {
 	cfg := storeConfig()
 	spec := mustBuild(t, fixtureAgent(), cfg, storeOpts())
@@ -719,7 +725,7 @@ func TestTheClientIsInstalledWhereBothContainersCanSeeIt(t *testing.T) {
 	// Every destination the entry writes to. Read off the verbs that create or
 	// move something, so a new write with a new verb is a parse failure rather
 	// than a silent pass.
-	writes := 0
+	writes, scratch := 0, 0
 	for _, l := range strings.Split(entry, "\n") {
 		f := strings.Fields(l)
 		if len(f) == 0 {
@@ -737,6 +743,13 @@ func TestTheClientIsInstalledWhereBothContainersCanSeeIt(t *testing.T) {
 			continue
 		}
 		for _, target := range targets {
+			// The build scratch, spelled here rather than read from its constant,
+			// and allowed by EXACT path: a prefix match would admit any write
+			// under /tmp.
+			if target == "/tmp/muster-cairn-build" {
+				scratch++
+				continue
+			}
 			writes++
 			if !strings.HasPrefix(target, cfg.WorkspacePath+"/") {
 				t.Errorf("the install writes to %q, which is OUTSIDE the workspace %q.\n"+
@@ -752,6 +765,17 @@ func TestTheClientIsInstalledWhereBothContainersCanSeeIt(t *testing.T) {
 		t.Errorf("found only %d write targets in the install entry; expected at least 4 (stage "+
 			"removal, stage creation, old-install removal, the swap). A parser matching nothing "+
 			"would report no violations either.", writes)
+	}
+	// The scratch is created, and removed again before the swap: three lines
+	// (`rm`, `mkdir`, `rm`). A different count means the scratch grew a second
+	// use, which is a reason to re-read the paragraph above, not to edit this
+	// number.
+	if scratch != 3 {
+		t.Errorf("found %d writes to the build scratch, want 3 (clear, create, remove):\n%s", scratch, entry)
+	}
+	if cairnBuildDir != "/tmp/muster-cairn-build" {
+		t.Errorf("cairnBuildDir moved to %q; the allowance above is spelled by value and must move "+
+			"with it deliberately", cairnBuildDir)
 	}
 
 	// The one thing that must be OUTSIDE the workspace is the command on PATH, and
@@ -780,14 +804,17 @@ func TestTheClientIsInstalledWhereBothContainersCanSeeIt(t *testing.T) {
 		t.Errorf("the wrapper does not exec %q:\n%s", wantTarget, wrapper.Content)
 	}
 	// ⚠ THE ENTRYPOINT PATH IS NOT SPELLED IN THE INSTALL, AND THAT IS CORRECT
-	// rather than a gap: the entrypoint arrives as a fetched file inside the
-	// STAGING directory, and the swap renames that directory into place. So what
-	// the install must produce is the DIRECTORY the wrapper's target sits in, plus
-	// a fetch of the entrypoint into the staging copy. An earlier draft of this
-	// assertion looked for the joined path and failed — a finding about the
-	// assertion, not the code, and worth recording so the next reader does not
-	// "fix" the install to satisfy it.
+	// rather than a gap: the binary is built into the STAGING directory (GOBIN),
+	// and the swap renames that directory into place. So what the install must
+	// produce is the DIRECTORY the wrapper's target sits in, plus a build into the
+	// staging copy. An earlier draft of this assertion looked for the joined path
+	// and failed — a finding about the assertion, not the code, and worth
+	// recording so the next reader does not "fix" the install to satisfy it.
 	wantDir := cairnClientDir(cfg.WorkspacePath)
+	if !strings.Contains(entry, "GOBIN="+cairnStageDir(cfg.WorkspacePath)+" ") {
+		t.Errorf("the build does not write its binary into the staging directory, so the swap "+
+			"moves a directory with no client in it:\n%s", entry)
+	}
 	if !strings.Contains(entry, "mv "+cairnStageDir(cfg.WorkspacePath)+" "+wantDir) {
 		t.Errorf("the install never moves the verified staging copy to %q, so the wrapper execs a "+
 			"path nothing creates:\n%s", wantDir, entry)
@@ -1050,25 +1077,19 @@ func TestTheCairnInstallDoesNotSwallowItsOwnFailures(t *testing.T) {
 
 	// The positive half: the entry must contain at least one construct whose
 	// failure propagates, or the absence above is satisfied by an empty string.
-	if !strings.Contains(cmd, "grep -q") {
+	// The digest check is that construct: `sha256sum -c` exits non-zero on a
+	// mismatch, and it is the last command of its pipeline, so `-e` sees it.
+	if !strings.Contains(cmd, "| sha256sum -c - >/dev/null\n") {
 		t.Error("the install entry has no failing-capable verification step at all, so the absence " +
 			"of a swallow proves nothing")
 	}
 
-	// 🔴 `curl -sf` IS THE LOAD-BEARING HALF, AND THIS USED TO ASSERT ONLY THE OTHER
-	// ONE. Measured against a real 404 on the raw-content host: `curl -s` exits 0
-	// and writes a 14-byte body ("404: Not Found"), so `|| exit 1` never fires and
-	// the loop walks past the 404 with the flag gone. `curl -sf` exits 22 on the
-	// same URL and 0 on a URL that exists. So the `-f` is what turns an HTTP error
-	// into a non-zero status; `|| exit 1` only propagates a status that already
-	// exists. A sweep confirmed the gap rather than inferring it: `curl -sf` ->
-	// `curl -s`, applied alone, SURVIVED all three packages while this test asserted
-	// `|| exit 1` and nothing else.
-	//
-	// ⚠ THE PAYLOAD IMPACT IS BOUNDED, AND SAYING SO IS PART OF THE CLAIM. With a
-	// 404 body written in place of a module, `python3 <body> --help` exits 1, so
-	// probes 1 and 2 still fail the install. The defect this pins is a fetch loop
-	// that reports success over missing files, not a client that ships broken.
+	// 🔴 `curl -f` IS THE LOAD-BEARING HALF. Measured against a real 404 on the
+	// raw-content host: `curl -s` exits 0 and writes the error body as the file,
+	// `curl -sf` exits 22. Without the flag an HTTP error reaches the digest check
+	// as a short file — which the digest check would then refuse, so the install
+	// still fails, but as "checksum mismatch" rather than as the HTTP error it was.
+	// The flag keeps the failure named for what it is.
 	// ⚠ THE FLAG IS ACCEPTED IN EVERY SPELLING THAT HAS THE PROPERTY, AND IN NO
 	// OTHER — see [curlFailsOnHTTPError], which is where the accepted set and the
 	// measurement behind it live. Re-ordering curl's flags or writing `--fail` in
@@ -1082,7 +1103,7 @@ func TestTheCairnInstallDoesNotSwallowItsOwnFailures(t *testing.T) {
 		}
 	}
 	if fetch == "" {
-		t.Fatal("no `curl` line in the install entry, so the two assertions below would pass " +
+		t.Fatal("no `curl` line in the install entry, so the assertions below would pass " +
 			"vacuously over a string that fetches nothing")
 	}
 	if !curlFailsOnHTTPError(fetch) {
@@ -1094,103 +1115,22 @@ func TestTheCairnInstallDoesNotSwallowItsOwnFailures(t *testing.T) {
 			"by an error page. Accepted spellings are listed on curlFailsOnHTTPError; each was "+
 			"measured against a real 404 rather than read off the man page.", fetch)
 	}
-	if !strings.Contains(fetch, "|| exit 1") {
-		t.Errorf("the fetch loop does not `|| exit 1` on a failed curl:\n  %s\n\n"+
-			"The fail flag makes curl's status non-zero; this is what carries that status out of "+
-			"the `sh -c` subshell to the outer `-e`. Without it the loop swallows the failure it "+
-			"just detected.", fetch)
-	}
-}
-
-// TestTheCairnInstallHasNoHeredocAndNoMultiLinePythonPayload WAS HERE AND IS
-// DELETED. It is recorded rather than silently dropped because a reader coming from
-// upstream will look for it.
-//
-// 🔴 IT WAS THE WORKAROUND IMPORTED WITHOUT THE PROBLEM. Upstream's reason was
-// measured: its chart re-indented every line of the value, so a heredoc terminator
-// never matched its opener and a multi-line `python3 -c` payload was an
-// IndentationError. That does not hold here, and the test's own doc comment
-// conceded it — "muster's driver joins entries with \n and hands them to
-// `sh -eu -c`, where a heredoc would in fact survive." A guard whose stated hazard
-// cannot occur is the exact mistake cairn.go's header item 2 warns about, applied to
-// a test: it cost a reader's attention and bought no coverage.
-//
-// The entry is still written with neither construct, and cairn.go's "NO HEREDOC"
-// section says why that is a style preference here rather than a constraint.
-//
-// THE CLOSING CONDITION FOR RE-ADDING IT is the first driver that renders
-// [provision.Spec.Init] BY A DIFFERENT JOINING RULE than "\n" into `sh -eu -c`. Then
-// the hazard is real here, and the person who checks it is the reviewer of whichever
-// change adds that driver.
-//
-// ⚠ IT ALSO CARRIED A SECOND, UNRELATED ASSERTION, AND DELETING IT TOOK THAT WITH
-// IT. The same test counted quotes on each `python3 -c` line, and nothing replaced
-// that: measured after the deletion, adding a stray escaped quote to the probe
-// payload left the whole suite green. That half is restored below, on its own,
-// because its hazard does not depend on the joining rule.
-
-// TestEveryPythonPayloadInTheInstallHasBalancedQuotes is the half of the deleted
-// test that had a hazard of its own.
-//
-// 🔴 THE PAYLOAD IS AUTHORED HERE AND PARSED BY TWO LANGUAGES. `python3 -c "…"` puts
-// a python program inside a double-quoted shell word that itself contains
-// single-quoted python strings. An unbalanced quote on that line is a broken image:
-// the init container's `sh -eu -c` fails at pod start, before the agent exists.
-//
-// ⚠ IT IS A LOUD FAILURE, NOT A SILENT ONE, which is why this is a cheap parity
-// check and not a shell parser. The instance crash-loops with the shell's own error,
-// so the cost of the bug is a diagnosis, not a wrong answer shipped quietly.
-//
-// ⚠ AND PARITY CANNOT SEE ESCAPING — SAYING SO IS PART OF THE CLAIM. A legitimately
-// escaped `\"` inside the payload would make the count odd and fail this test. There
-// is none today, and if one is ever needed the honest move is to delete this check
-// rather than to weaken it into something that cannot fail.
-//
-// ⚠ IT IS NOT [TestAWorkspacePathThatWouldBreakTheInterpolationIsRefused]. That one
-// covers quotes arriving from CALLER DATA through the workspace path; this one covers
-// quotes written into the payload by whoever edits this file.
-func TestEveryPythonPayloadInTheInstallHasBalancedQuotes(t *testing.T) {
-	cmd, err := cairnInstallCommand(storeWorkspace)
-	if err != nil {
-		t.Fatalf("cairnInstallCommand: %v", err)
-	}
-
-	payloads := 0
-	for _, l := range strings.Split(cmd, "\n") {
-		if !strings.Contains(l, "python3 -c") {
-			continue
-		}
-		payloads++
-		for _, q := range []struct {
-			name string
-			char string
-		}{{"double", "\""}, {"single", "'"}} {
-			if n := strings.Count(l, q.char); n%2 != 0 {
-				t.Errorf("a `python3 -c` line carries an ODD number (%d) of %s quotes:\n  %s\n\n"+
-					"The payload is a python program inside a shell word, and an unbalanced quote "+
-					"in either language breaks the init container's `sh -eu -c` at pod start — the "+
-					"instance crash-loops before the agent exists. Parity cannot see an escaped "+
-					"quote, so if one is genuinely needed, delete this check rather than widen it.",
-					n, q.name, l)
-			}
-		}
-	}
-
-	// Positive control: the loop must have found the payload it is checking, or an
-	// install entry that lost its probe entirely passes here.
-	if payloads == 0 {
-		t.Fatal("no `python3 -c` line in the install entry, so the parity check above ran over " +
-			"nothing and would report clean for an install with no import probe at all")
+	// The fetch must run at the top level of the entry, where `sh -e` sees its
+	// status. Inside an `sh -c '…'` subshell (the shape the old per-file fetch
+	// loop had) a failure only propagates if the subshell carries it out.
+	if strings.Contains(fetch, "sh -c") {
+		t.Errorf("the fetch runs inside a subshell, so its failure does not reach the outer "+
+			"`-e` unless the subshell propagates it:\n  %s", fetch)
 	}
 }
 
 // TestAWorkspacePathThatWouldBreakTheInterpolationIsRefused covers the one place
-// caller data reaches two different parsers.
+// caller data reaches a shell unquoted.
 //
-// 🔴 THE WORKSPACE PATH IS SPLICED INTO A SHELL COMMAND *AND* INTO A PYTHON STRING
-// LITERAL. A quote, a dollar or a backtick breaks out of one or both, and the
-// failure would appear at container start as a broken image rather than at build
-// time as a configuration mistake.
+// 🔴 THE WORKSPACE PATH IS SPLICED INTO THE INSTALL'S SHELL COMMAND AND INTO THE
+// WRAPPER SCRIPT. A quote, a dollar, a backtick or whitespace breaks out of a word
+// or splits it, and the failure would appear at container start as a broken image
+// rather than at build time as a configuration mistake.
 func TestAWorkspacePathThatWouldBreakTheInterpolationIsRefused(t *testing.T) {
 	// Positive control: the fixture path must be ACCEPTED, or every row below
 	// passes because the function refuses everything.
@@ -1210,8 +1150,8 @@ func TestAWorkspacePathThatWouldBreakTheInterpolationIsRefused(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%q", bad), func(t *testing.T) {
 			if _, err := cairnInstallCommand(bad); err == nil {
-				t.Errorf("workspace %q was accepted; it would break the shell or the python "+
-					"string literal the path is spliced into", bad)
+				t.Errorf("workspace %q was accepted; it would break the shell command the path "+
+					"is spliced into", bad)
 			}
 			// And through the public door, so the refusal is reachable rather than
 			// only true of the helper.
