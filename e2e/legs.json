@@ -167,7 +167,8 @@
     "tests/chief-chat-attach.spec.ts": 30.0,
     "tests/sidebar-tabs.spec.ts": 95.0,
     "tests/chief-failed-notice.spec.ts": 25.0,
-    "tests/chief-chat-width.spec.ts": 20.0
+    "tests/chief-chat-width.spec.ts": 20.0,
+    "tests/officer-starter-tap.spec.ts": 12.0
   },
   "legs": {
     "1": [
@@ -299,6 +300,7 @@
       "tests/officer-full-view.spec.ts",
       "tests/officer-needs-you.spec.ts",
       "tests/officer-page-redesign.spec.ts",
+      "tests/officer-starter-tap.spec.ts",
       "tests/officers.spec.ts",
       "tests/onboarding.spec.ts",
       "tests/opencode-send.spec.ts",

@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/web"
 )
 
 // THE OFFICER PAGE'S CONTENT TAB, ITS CHAT'S COMPOSER AND LIVE LOG, AND ITS
@@ -224,6 +227,42 @@ func TestTheOfficerChatIsTheSharedComposerWithItsStarters(t *testing.T) {
 	chat = chatSection(w.officerPage())
 	if !strings.Contains(chat, "Two drafts wait on you.") || strings.Contains(chat, "data-officer-starters") || strings.Contains(chat, ui.QuickActionAttr+`=`) {
 		t.Errorf("a chat with messages still offers the starters, or lacks its reply:\n%.2000s", chat)
+	}
+}
+
+// TestTheOfficerPagesStartersHaveTheirTapHandler: the officer page's own
+// document (its Chat tab, ?tab=chat, with its type's starter prompts) loads a
+// script whose served file handles a tap on a quick action — a delegated
+// closest() on the quick-action attribute, filling from it. Red before: the
+// handler was only in the chief panel's script, which only the tabs shell
+// loads, so the starters rendered and a tap filled nothing. CONTROL: the
+// same scan finds the starters' buttons themselves in that document.
+func TestTheOfficerPagesStartersHaveTheirTapHandler(t *testing.T) {
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: &laneChat{reply: func() (string, error) { return "ok", nil }}})
+	wipeCards(t)
+	t.Cleanup(func() { wipeCards(t) })
+	putStarters(t, w.store, "marketing")
+	code, page := w.officerPageAt("?tab=" + officerTabChat)
+	if code != http.StatusOK {
+		t.Fatalf("the officer's page: %d", code)
+	}
+	first := strings.Split(tStarterLines, "\n")[0]
+	if !strings.Contains(page, ui.QuickActionAttr+`="`+htmlEsc(first)+`" `+ui.QuickActionTargetAttr+`="`+officerChatInputID+`"`) {
+		t.Fatalf("the Chat tab draws no starter %q:\n%.3000s", first, chatSection(page))
+	}
+	var handlers []string
+	for _, m := range regexp.MustCompile(`<script src="(/static/js/[^"?]+)(\?[^"]*)?"`).FindAllStringSubmatch(page, -1) {
+		raw, err := fs.ReadFile(web.Files, strings.TrimPrefix(m[1], "/"))
+		if err != nil {
+			t.Fatalf("the page names %s, which is not served: %v", m[1], err)
+		}
+		js := string(raw)
+		if strings.Contains(js, "closest('["+ui.QuickActionAttr+"]')") && strings.Contains(js, "qa.getAttribute('"+ui.QuickActionAttr+"')") {
+			handlers = append(handlers, m[1])
+		}
+	}
+	if len(handlers) != 1 {
+		t.Errorf("the officer page loads %d scripts that fill a starter's box (%v): want exactly one", len(handlers), handlers)
 	}
 }
 
