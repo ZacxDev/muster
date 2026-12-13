@@ -319,6 +319,10 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 			// what an Approve and start (or Don't start) of it decides.
 			confirms = s.officerCardConfirms(r.Context(), body.Target)
 		}
+		if confirms == "" && body.Action == actionAskAnswer {
+			// A phone decision card (phone_decisions.go): what it decides.
+			confirms = s.phoneDecisionConfirms(r.Context(), body.Target)
+		}
 	}
 	if confirms != "" {
 		out["confirms"] = confirms
@@ -405,9 +409,16 @@ func verifiedDeviceActionAt(ctx context.Context) (time.Time, bool) {
 // (devices.RecordAction): the ask's new status, or the refusal's code.
 func (s *Server) askActionResult(w http.ResponseWriter, r *http.Request, c devices.Challenge, a attention.Ask, err error) {
 	outcome := string(a.Status)
+	var refused phoneRefusal
 	switch {
 	case err == nil:
 		s.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": a.ID, "status": a.Status})
+	case errors.As(err, &refused):
+		// A phone decision card answered, its decision refused by the
+		// subject's own path (phone_decisions.go): the card is closed, so
+		// the buttons go, and the phone says why.
+		outcome = actionCodeNotOpen
+		s.actionRefuse(w, http.StatusConflict, actionCodeNotOpen, refused.msg)
 	case errors.Is(err, errTeamAskNotOperator):
 		outcome = actionCodeNotOperator
 		s.actionRefuse(w, http.StatusForbidden, actionCodeNotOperator, TeamAskPhoneNotOperator)

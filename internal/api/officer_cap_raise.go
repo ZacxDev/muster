@@ -50,8 +50,9 @@ func capRaiseAllowed(ctx context.Context, sc officerScope) bool {
 
 // capRaiseFormHTML is the "Raise today's limit" button the spend bar draws
 // from spendNearShare of today's limit on (officerRunHTML), for its owner
-// only; "" for anyone else, an officer with no budget, or one
-// already raised MaxCapRaisesPerDay times today.
+// only; "" for anyone else and an officer with no budget, and a line instead
+// of the button when today's budget is at its most (MaxCapRaisesPerDay days'
+// worth on top) or a full raise would pass it (after the phone's half raises).
 func (s *Server) capRaiseFormHTML(ctx context.Context, sc officerScope, id string) string {
 	if !capRaiseAllowed(ctx, sc) {
 		return ""
@@ -62,9 +63,19 @@ func (s *Server) capRaiseFormHTML(ctx context.Context, sc officerScope, id strin
 	if !bud.known || step <= 0 {
 		return ""
 	}
-	if current >= step*float64(1+builtin.MaxCapRaisesPerDay)-1e-9 {
+	most := step * float64(1+builtin.MaxCapRaisesPerDay)
+	if current >= most-1e-9 {
 		return `<p class="text-xs text-fg2" data-cap-raise-spent>Today's budget was already raised as far as it goes; it goes back at ` +
 			html.EscapeString(capResetWords(now)) + `.</p>`
+	}
+	// 🔴 A FULL STEP MUST STILL FIT: the phone's "+50% today" raises by half a
+	// step, so after half raises today's budget can sit between steps, and a
+	// full raise from here would pass the day's most — which the store
+	// refuses (RaiseCapTodayBy). Never offer a button whose press is refused.
+	if current+step > most+1e-9 {
+		return `<p class="text-xs text-fg2" data-cap-raise-spent>Today's budget is ` + html.EscapeString(navUSDWords(current)) +
+			`; one more raise of ` + html.EscapeString(navUSDWords(step)) + ` would pass the most for one day, ` + html.EscapeString(navUSDWords(most)) +
+			`. It goes back at ` + html.EscapeString(capResetWords(now)) + `.</p>`
 	}
 	esc := html.EscapeString
 	label := "Raise today's limit to " + navUSDWords(current+step)
@@ -135,5 +146,7 @@ func (s *Server) handleOfficerRaiseCap(w http.ResponseWriter, r *http.Request) {
 	if s.officerRT != nil && s.officerRT.rec != nil {
 		s.officerRT.rec.Due(o.Key())
 	}
+	// Raised on its page: the phone's "+50% today" goes (phone_decisions.go).
+	s.settlePhoneDecisions(ctx, sc.Owner, id, phoneDecideBudget)
 	s.officerActionDone(w, r, sc, id, "cap-raised", nil)
 }

@@ -210,6 +210,10 @@ type attentionItem struct {
 	optionsOnly bool
 	// pushTitle, when set, is the notification's title (optionsOnly's card).
 	pushTitle string
+	// pushURL, when set, is where the notification's tap opens: a phone
+	// decision card's (phone_decisions.go) is its subject's own card, never
+	// the ask's page. Not serialised.
+	pushURL string
 	// showSession is an officer's ask's "Show session" button on its
 	// officer's page (officer_origin.go), "" everywhere else. Not serialised.
 	showSession string
@@ -937,6 +941,12 @@ func (s *Server) attentionItemsWith(ctx context.Context, hs []mirror.HostView, w
 			if a.ToChief {
 				continue
 			}
+			// A phone decision card is the PHONE's face of an item the queue
+			// already lists (its draft, its batch, its officer's page):
+			// listed once, there (phone_decisions.go).
+			if a.PhoneDecision != nil {
+				continue
+			}
 			// A mirrored session's ask (and a notice's window) is named from
 			// the SAME read of the hub as the waiting sessions below (hs): one
 			// read per build.
@@ -1241,6 +1251,9 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// (repushAsk, the suggestions) opens the same card.
 		url = officerDecisionCard(officerPushAsk, officerCardRef{ID: it.Key})
 	}
+	if it.pushURL != "" {
+		url = it.pushURL
+	}
 	n := RouterNotification{Type: attentionNotificationType, ID: it.Key, Title: attentionPushTitle(it), Body: attentionPushBody(it),
 		Tag: attentionTag(it.Key), Data: map[string]string{"url": url}, Update: update, TitleKeep: keep}
 	n.CodenameTitle, n.CodenameKeep = attentionCodenameTitle(it)
@@ -1391,8 +1404,14 @@ const noticePushTitleSuffix = " may be waiting on you"
 // through the title rule: textplain drops a fenced code block whole, and the
 // command a question asks about is exactly what must not vanish from it.
 //
-// Other notifications are unchanged: a reply draft's (draftPushBody) still
-// says who and where only — and so does its body here, so this is every
+// 🔴 AN OFFICER'S DRAFT THE PHONE SHOWS WHOLE CARRIES ITS TEXT (owner decision
+// "Drafts Approve/Reject with full text shown", so the owner approves only what
+// they read): its phone decision card is an ask item whose pushText is the
+// draft's exact text (phoneCardItem, fileDraftCard), drawn here like an ask's.
+//
+// A draft ITEM (attentionKindPlugin: any pending draft as the Asks page and
+// the attention summary list it) still says who and where only —
+// draftPushBody — and so does its body here, so this is every
 // item's lock-screen text (the attention summary reads it,
 // attention_summary.go): a draft item carries its draftPushBody in pushText,
 // and one without (built elsewhere) says DraftPushBody, never its message.
@@ -2686,6 +2705,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		}
 		s.answerRecorded(ctx, rec)
 		return rec, nil
+	}
+	// A phone decision card (phone_decisions.go): answered only by the
+	// owner's signed phone action, and on its button its decision is made
+	// once — after the answer is recorded (the claim on the open card).
+	if handled, rec, err := s.phoneDecisionAnswer(ctx, id, answer, src); handled {
+		return rec, err
 	}
 	// A dispatch card whose hold lapsed (hold_lapse.go): nothing is recorded;
 	// the card is withdrawn, the chief told, and the owner reads why.

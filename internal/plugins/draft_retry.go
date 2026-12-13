@@ -200,7 +200,7 @@ func (s *PGStore) fileRetryTx(ctx context.Context, tx pgx.Tx, failed Draft, afte
 // while an attempt of the chain is still approved (ONE LIVE ATTEMPT).
 func (s *PGStore) RetryDraft(ctx context.Context, id int64, via DraftDecisionSource) (Draft, error) {
 	switch via.Via {
-	case "", DraftViaBrowser:
+	case "", DraftViaBrowser, DraftViaPhone:
 		if via.Host != "" || via.Session != "" {
 			return Draft{}, invalid("only an MCP retry names a host and session")
 		}

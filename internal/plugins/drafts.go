@@ -654,6 +654,10 @@ const (
 	// DraftViaMCP: plugin_draft_decide, from one of the owner's mirrored Claude
 	// Code sessions (internal/api/plugin_draft_tools.go).
 	DraftViaMCP = "mcp"
+	// DraftViaPhone: a button on the owner's paired phone, signed with its
+	// step-up key (internal/api phone_decisions.go). Like an MCP decision,
+	// an approval names the body_sha256 of the text it decides.
+	DraftViaPhone = "phone"
 )
 
 // DraftDecisionSource is where a decision was made: Via (DraftViaBrowser,
@@ -1420,6 +1424,13 @@ func (s *PGStore) DecideDraftFrom(ctx context.Context, id int64, dec DraftDecisi
 	case "", DraftViaBrowser:
 		if dec.Via.Host != "" || dec.Via.Session != "" {
 			return Draft{}, invalid("only an MCP decision names a host and session")
+		}
+	case DraftViaPhone:
+		if dec.Via.Host != "" || dec.Via.Session != "" {
+			return Draft{}, invalid("only an MCP decision names a host and session")
+		}
+		if dec.Approve && dec.BodySHA256 == "" {
+			return Draft{}, invalid("a phone's approval names the body_sha256 of the text it showed")
 		}
 	case DraftViaMCP:
 		if dec.Via.Host == "" || dec.Via.Session == "" {

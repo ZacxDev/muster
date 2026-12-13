@@ -31,7 +31,7 @@ has its own toggle, and all are on by default:
 | `agent_outcome` | An agent you dispatched **finished** — only when it says so (`<agent> finished: <summary>` from `agent_report_done`, or `… moved its task to complete`; a move to ready for review is told by the `review` push alone) — is **waiting for you** (`<agent> is waiting for you: <the last line of its reply>`: its turn ended without saying it finished, e.g. a question), **failed** (`<agent> failed: <reason>`: a turn of it failed, and its status is now `error`) or went **quiet** (`<agent> is stuck: no reply since kickoff` / `… silent for 30 min`). One notification per change of its outcome, tagged `agent-<id>-outcome` so a newer one replaces the older on the device; a tap opens the agent's page. See [provisioner.md](provisioner.md#how-an-agents-work-ends). An agent the chief started **on one of your hosts** pushes under the same toggle, tagged `host-dispatch-<id>-outcome`: `<runtime> on <host> finished: <summary>` (Claude's `agent_report_done`, or an opencode reply whose last line is `MUSTER-DONE: <summary>`) or, for opencode, `… is waiting for you: <the reply's last line>`; a tap opens the host's agents session. |
 | `created` | A machine (an agent, the CLI) created tasks. |
 | `comment` | A machine commented on a task, or a member commented on a team task ([below](#team-notifications)). |
-| `plugin` | Your chief drafted a reply to a [plugin](plugins.md) message, and it awaits your approval. The notification's text is muster's own: it never quotes the message or the draft. A tap opens the draft's card on the Asks page's Drafts tab (`/attention?tab=drafts#draft-<id>`). An officer's outbound draft is titled `A message awaits your approval`, its body naming the officer, and opens its card the same way ([below](#officer-notifications-decisions-only)). The same toggle carries the notice that your chief [routed a plugin message or a task to a session](plugins.md#you-are-told-where-the-chief-routed-it) on its own: one per route, `Chief routed it to <tmux place>`, its body the plugin's label and the message's subject (or the task's number and title), tagged `route-<route id>`; a tap opens the session (or the task). Information only: nothing to answer. |
+| `plugin` | Your chief drafted a reply to a [plugin](plugins.md) message, and it awaits your approval. The notification's text is muster's own: it never quotes the message or the draft. A tap opens the draft's card on the Asks page's Drafts tab (`/attention?tab=drafts#draft-<id>`). An **officer's** draft — a post or a reply — is different: when your phone can show it whole it is pushed as its phone decision card, **carrying the draft's exact text** (on the lock screen too; your decision, so you approve only what you read), with **Approve** and **Reject** on your paired phone ([below](#buttons-on-the-phone)); otherwise (and for a team's officer) it is titled `A message awaits your approval`, its body naming the officer (and, on the review fallback, why to tap and review it), and opens its card the same way ([below](#officer-notifications-decisions-only)). The same toggle carries the notice that your chief [routed a plugin message or a task to a session](plugins.md#you-are-told-where-the-chief-routed-it) on its own: one per route, `Chief routed it to <tmux place>`, its body the plugin's label and the message's subject (or the task's number and title), tagged `route-<route id>`; a tap opens the session (or the task). Information only: nothing to answer. |
 | `attention` | Something new in your [attention queue](attention.md): an agent asked you a question (the notification shows the asker and the question's first line), or a mirrored Claude Code session started waiting at a prompt. One notification per item; it is withdrawn when the item is answered, dismissed, expires or stops waiting. A tap opens the item's session when it has one (a waiting window's or a held question's rendered view, an asking agent's page, an asking mirrored session's window) and its item on `/attention` otherwise, decided when tapped (`/attention/open/<key>`; [attention.md](attention.md)). A decided reply draft's `plugin` notification is withdrawn the same way. With `MUSTER_SESSION_STATE=1`, a waiting window or a stalled session is pushed instead as its **episode**: one notification per stop, titled by its window as every attention text names it, `<label> · tmux <session>:<window index> @ <host> needs you` (or `is stalled`; [attention.md](attention.md#how-a-window-is-named)), resolved when sent, its body only the state and idle time — never the session's text, except for a question muster can answer (below), whose push carries that question in full — tagged `attention-episode-<id>`, and withdrawn when the stop ends. A waiting window's episode is **not pushed at once**: it is held for 60 seconds and sent once they have passed unless the stop ended first (a window whose host drops meanwhile is still sent, once muster has known the host offline for 60 seconds too), so a prompt answered at the terminal never buzzes ([attention.md](attention.md#stalled--waiting-session-state)). **This holds for a question muster can answer too** (a held AskUserQuestion, an opencode prompt; since the follow-up to #463): its card shows at once, and its push — the question's own full-text notification, `<where> is asking`, tagged `attention-episode-<id>` — is sent only if it is still open after 60 seconds; a restart never re-sends one it already sent. Without session state, or for a window muster cannot key, the waiting push (`attention-session-<hash>`) is held by the same 60 seconds. |
 | `page` | Someone sent a response through one of your [pages](pages.md)' links: at most one notification per page a minute. |
 | `page_published` | An agent published a new page for you (`page_create`): `Page ready: <title>`, its body `From agent <name>.` or `From session "<name>".`, tagged `page-<id>-ready`; a tap opens your view of it. |
@@ -409,6 +409,66 @@ decision, opening its card), a task it moves to ready for review (the task), a
 host step-up confirmation, and a host officer's window waiting at a prompt.
 Each dropped officer push logs one line, `push: officer <path> is information
 only: not pushed (owner <id>, tag <tag>)`.
+
+### Buttons on the phone
+
+A push that asks you to decide carries, on your paired phone, **at least one
+button that does something**, not only the tap that opens its card. One table
+(`officerPushButtons`, `internal/api/phone_decisions.go`) names each deciding
+path's buttons, or why it has none; a test holds it against every path in
+`officerPushes`, and another drives each path and reads the buttons the phone
+really got.
+
+| the decision | its buttons on the phone | fewer when |
+|---|---|---|
+| an officer's post or reply draft | **Approve**, **Reject** — the notification shows its text | the phone cannot show the whole draft (the text is longer than the phone shows, it has an image or a video, a medium is not uploaded, its plugin has not checked it): the **review fallback** — no button, and the notification says *Tap to review it* and why; its tap opens the draft's card |
+| a day's follows and likes | **Approve all** | an entry waits on its plugin's check: none, the tap opens the batch |
+| the daily budget reached | **+50% today** (half a day's budget more, for today only), **Keep paused** | — |
+| an instance held in error | **Continue** (stop and start it, as its page does), **Keep held** | — |
+| a post still being retried | **Stop retrying** | — |
+| a post that was not sent | **Retry now** | it ended at its expiry: none |
+| a question, an escalation | its own options, **Dismiss** | — |
+| a connector request | **Approve**, **Deny** | it cannot be approved as it stands: **Deny** alone |
+| an officer's task's approval card | **Approve and start**, **Don't start** | a team's card: none (it is approved in a browser) |
+| the judgement pool held | none: nothing you do lifts it, muster retries it every pass | — |
+
+**How.** The phone app draws buttons for an ask's options, so for each
+decision that is not an ask muster files a **phone decision card** — an ask of
+its own, whose options are the buttons — and pushes it in place of the plain
+notification. It is not listed on the Asks page: the draft, the batch or the
+officer it is about already is, and you decide it there in a browser.
+
+- **Only your phone decides it.** A card is answered only by a tap your paired
+  phone signed with its step-up key. An answer from a browser, a session's
+  `attention_answer`, or any agent's or hook's credential is refused, and the
+  card stays open.
+- **The card's own path.** Each button does exactly what the same button on
+  its card does, with the same checks (`decideDraftAs`, `decideBatchAs`,
+  `retryAs`, the officer page's raise, the agent page's restart).
+- **Once.** The tap is recorded first and the decision made after, so a
+  double tap's second is refused (`not_open`) and decides nothing.
+- **The draft's text is on the notification.** A draft the phone shows whole
+  carries its exact text, on the lock screen too — your decision, so that you
+  approve only what you read; a reply draft an officer wrote too. A chief's
+  reply draft is not an officer's: its notification still names only who and
+  where.
+- **Only what it showed.** A draft's **Approve** is bound to the text and media
+  its notification was built from, a batch's **Approve all** to the batch it
+  counted; the store refuses an approval of anything else.
+- **Withdrawn when decided elsewhere.** Deciding the draft or the batch on its
+  card, raising the budget on the officer's page, a retry, or the instance
+  recovering withdraws the card and its notification.
+- A **team's** officer's pushes carry no phone decision card: a manager
+  decides them in muster.
+- **Why "Review" is the tap, not a button.** Every button the phone app draws
+  is a signed action (an ask's answer or Dismiss, a connector request's
+  Approve or Deny) behind its step-up prompt; it has no button that opens a
+  page. So a draft the phone cannot show whole is never offered a decision
+  there — not even Reject alone — and the notification's own tap, which opens
+  the draft's card, is how you review it. A later app release that draws a
+  draft's first image and its full text lets muster offer **Approve** on a
+  one-image post too (`phoneShownImages` becomes 1; the rule is already
+  tested at that setting).
 
 ### Team notifications
 

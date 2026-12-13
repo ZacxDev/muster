@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -148,14 +149,20 @@ func (s *Server) officerAutoRestartNotice(o officers.Officer, e officers.AutoRes
 	switch {
 	case e.Recovered:
 		s.goNotify(o.Owner, push.EventResolved, RouterNotification{Type: push.TypeResolved, ID: tag, Tag: tag}, nil)
+		s.settlePhoneDecisions(context.Background(), o.Owner, e.Name, phoneDecideRestartHeld)
 	case e.Restarted:
 		s.officerPushSends(officerPushAutoRestart, o.Owner, "officer-restart-"+e.Name)
 	case e.Held:
 		if !s.officerPushSends(officerPushRestartHeld, o.Owner, tag) {
 			return
 		}
+		title := fmt.Sprintf("Officer %s: instance %s held in error", o.ID, e.Instance)
+		// Its buttons on the phone (phone_decisions.go).
+		if s.fileRestartHeldCard(o, e, title, restartHeldBody(e)) {
+			return
+		}
 		s.goNotify(o.Owner, push.EventAttention, RouterNotification{Type: "notify", ID: tag, Tag: tag, pushKind: push.KindOfficer,
-			Title: fmt.Sprintf("Officer %s: instance %s held in error", o.ID, e.Instance),
+			Title: title,
 			Body:  restartHeldBody(e),
 			Data:  map[string]string{"url": officerDecisionCard(officerPushRestartHeld, officerCardRef{ID: o.ID, Owner: o.Owner})}}, nil)
 	}

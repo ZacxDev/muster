@@ -353,6 +353,9 @@ type Ask struct {
 	// ProposalRouting while routing, then "routed:<route id>" or
 	// "refused:<why>".
 	ProposalOutcome string `json:"-"`
+	// PhoneDecision is a phone decision card's binding (New.PhoneDecision,
+	// migration 0235; phone_decision.go), nil for every other ask.
+	PhoneDecision *PhoneDecision `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -480,6 +483,11 @@ type New struct {
 	// proposes.go), nil for none. Set ONLY by internal/api's ask_owner, from
 	// the asker's structured arguments; Clean checks the card can carry it.
 	Proposes *Proposal
+	// PhoneDecision makes the ask a PHONE DECISION CARD (migration 0235;
+	// phone_decision.go): the one decision its options take, bound to what
+	// its notification showed. Set ONLY by internal/api's phone decision
+	// cards, never from a request; Clean requires muster's own asker.
+	PhoneDecision *PhoneDecision
 }
 
 // WithAudit is New.With: the audit row's action and object, and its detail
@@ -557,6 +565,9 @@ func Clean(n New) (New, error) {
 		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
 	if n.Proposes, err = cleanProposal(n); err != nil {
+		return n, err
+	}
+	if n.PhoneDecision, err = cleanPhoneDecision(n); err != nil {
 		return n, err
 	}
 	if n.APITokenID > 0 && (!n.Asker.System || n.Notice || n.StepUp != nil || n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.OwnerCard) {
@@ -836,11 +847,11 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary, proposes, coalesce(proposal_outcome, '')`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp, refs, proposes []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
@@ -848,7 +859,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -899,6 +910,11 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(proposes) > 0 {
 		if err := json.Unmarshal(proposes, &a.Proposes); err != nil {
 			return Ask{}, fmt.Errorf("attention: proposal of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(phone) > 0 {
+		if err := json.Unmarshal(phone, &a.PhoneDecision); err != nil {
+			return Ask{}, fmt.Errorf("attention: phone decision of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -959,6 +975,14 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 	// neither counted (kind = 'ask') nor refused at it, so a burst of notices
 	// can never hold a real ask back — the 6 nudges once suppressed because
 	// the cap was full of nudge asks.
+	//
+	// 🔴 PHONE DECISION CARDS ARE NOT COUNTED either (phone_decision IS NOT
+	// NULL, migration 0235): muster files one per undecided draft, batch,
+	// budget or held restart, each open up to its subject's expiry (a draft's
+	// 7 days), and the Asks page hides them (its subject is listed instead) —
+	// so counting them would let a backlog of undecided drafts refuse every
+	// real ask while the owner sees nothing filling the cap. They are bounded
+	// by their subjects (one open card per subject: settlePhoneDecisions).
 	kind := KindAsk
 	if n.Notice {
 		kind = KindNotice
@@ -987,7 +1011,8 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		} else {
 			var open int
 			if err := tx.QueryRow(ctx, `SELECT count(*) FROM attention_asks WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint
-				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
+				AND status = 'open' AND expires_at > now() AND kind = 'ask' AND phone_decision IS NULL
+				AND (agent_id IS NULL OR NOT agent_id = ANY($1::bigint[]))`, chiefs).Scan(&open); err != nil {
 				return Ask{}, err
 			}
 			if open >= MaxOpenPerOwner {
@@ -1063,11 +1088,19 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		proposes = raw
 	}
+	var phone any
+	if n.PhoneDecision != nil {
+		raw, err := json.Marshal(n.PhoneDecision)
+		if err != nil {
+			return Ask{}, err
+		}
+		phone = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone))
 	if err != nil {
 		return Ask{}, err
 	}

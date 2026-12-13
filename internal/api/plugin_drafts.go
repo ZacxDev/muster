@@ -187,6 +187,11 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 	switch {
 	case err == nil:
 		s.draftStatusMoved(messagesOwner(p), d.ID)
+		if fresh && d.RetryOf != nil {
+			// A retry chain's attempt is out of the claim's hands: the phone's
+			// "Stop retrying" on it would decide nothing (phone_decisions.go).
+			s.settlePhoneDecisions(r.Context(), messagesOwner(p), strconv.FormatInt(d.ID, 10), phoneDecideRetrying)
+		}
 		if fresh && d.Status == plugins.DraftFailed {
 			// Once, on the result that made it failed: a repeat changes nothing.
 			// 🔴 A FAILURE WITH A SUCCESSOR (plugin_draft_retry.go) is not a
@@ -743,6 +748,9 @@ func (s *Server) decideDraftQuoting(ctx context.Context, id int64, dec plugins.D
 		owner = requestOwner(ctx) // a store that does not read the column (a test fake)
 	}
 	s.draftSettled(owner, d.ID)
+	// Its phone decision cards go with it (phone_decisions.go): decided on
+	// any door, the phone's buttons would decide nothing.
+	s.settlePhoneDecisions(ctx, owner, strconv.FormatInt(d.ID, 10), phoneDecideDraft, phoneDecideRetrying, phoneDecideRetryEnded)
 	// 🔴 AND EVERY OPEN STEP-UP CARD ABOUT IT SETTLES (stepup_draft_actions.go):
 	// it leaves the Open feed saying what was decided and where, and a Confirm
 	// on the phone afterwards is refused as not open.
