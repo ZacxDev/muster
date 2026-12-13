@@ -385,12 +385,15 @@ func TestACallInviteCodeOfTheWrongShapeNeverReachesHQ(t *testing.T) {
 // isInProcessToolCall refusal removed (the gateway call reaches HQ).
 func TestACallInviteGoesOnlyToASessionRouteToSessionCouldReach(t *testing.T) {
 	f, _, hq, _ := newCallInviteFixture(t)
+	// The fixture's host shows routeSID and otherRouteSID (the proposal
+	// fixture's second window); unshownRouteSID is in no window.
+	const unshownRouteSID = "c0ffee00-0000-4000-8000-0000000000c1"
 	for _, c := range []struct {
 		name, sub string
 		knob      func(*routeMirror)
 		want      string
 	}{
-		{"a session no window shows", "mirror:" + otherRouteSID, nil, RefusedWindowGone},
+		{"a session no window shows", "mirror:" + unshownRouteSID, nil, RefusedWindowGone},
 		{"a window holding another conversation", "mirror:" + routeSID, func(m *routeMirror) { m.claudeSession = otherRouteSID }, RefusedWindowGone},
 		{"an agent", "agent:" + strconv.FormatInt(f.worker.ID, 10), nil, RefusedUnsupported},
 		{"a window muster started for the chief", "mirror:" + routeSID, func(m *routeMirror) { m.dispatch = 7 }, RefusedDispatchedWindow},
