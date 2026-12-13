@@ -218,7 +218,12 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 	case err == nil:
 	case errors.As(err, &refusal):
 		return agents.Agent{}, string(refusal)
-	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
+	case errors.Is(err, plugins.ErrChiefLiveCap):
+		// The owner sees who holds the slots, each with a Stop
+		// (chief_slots_card.go).
+		s.raiseSlotsForRefusal(ctx, res.Budget)
+		return agents.Agent{}, autostartBudget
+	case errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
 		return agents.Agent{}, autostartBudget
 	case reservationBusy(err):
 		return agents.Agent{}, autostartBusy
@@ -411,6 +416,7 @@ func (s *Server) autostartStopForAnswer(ctx context.Context, id int64, answer st
 	}
 	s.clearAgentWork(ag.ID)
 	s.agentChangedFor(ag.OwnerID, ag.Name)
+	s.chiefSlotsAfterStop(ctx, ag.ID, slotsByAutostart)
 	if _, _, err := s.addTaskComment(ctx, commentByMuster, notes.Comment{NoteID: run.TaskID, Author: ownerReleaseAuthor,
 		Body: "Auto-start: you stopped the agent (" + ag.Name + ") muster had started on this task. Start it again from its page if you change your mind."}); err != nil {
 		s.logger.Printf("auto-start: task %d: comment the stop: %v", run.TaskID, err)

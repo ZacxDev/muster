@@ -182,6 +182,7 @@
       "tests/chief-mention-links.spec.ts",
       "tests/chief-openrouter-session.spec.ts",
       "tests/chief-runtimes.spec.ts",
+      "tests/chief-slots-card.spec.ts",
       "tests/claude-code-polish.spec.ts",
       "tests/gotrue-login.spec.ts",
       "tests/host-tabs.spec.ts",

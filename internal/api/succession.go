@@ -640,6 +640,11 @@ func (s *Server) reserveSuccession(ctx context.Context, x plugins.Proposal, t ho
 	case errors.Is(err, plugins.ErrProposalDecided):
 		return plugins.HostDispatch{}, proposalDecidedAlready
 	case errors.Is(err, plugins.ErrChiefLiveCap):
+		// The card that lists who holds the slots, each with a Stop
+		// (chief_slots_card.go).
+		if s.raiseSlotsForRefusal(ctx, res.Budget) > 0 {
+			return plugins.HostDispatch{}, successionLiveCapCard
+		}
 		return plugins.HostDispatch{}, "you already have the most live agents muster may start for you"
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return plugins.HostDispatch{}, "muster has started the most agents allowed for you in a day"

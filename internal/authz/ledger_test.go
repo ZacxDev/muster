@@ -514,6 +514,10 @@ var (
 		// one owner's queue of every kind. A fixture command, never linked into
 		// a binary, and it refuses any database not ending in _e2e.
 		"e2e/asksfeedfix.run",
+		// The chief's slots card's browser fixture (e2e/slotsfix): the same,
+		// for one owner's chief starts and slots card. A fixture command, never
+		// linked into a binary, and it refuses any database not ending in _e2e.
+		"e2e/slotsfix.run",
 		// The Asks page's filter-chip, scroll and video fixture
 		// (e2e/asksfiltfix): the same, for one owner's queue from several
 		// sources and a second (member) owner's officer items. A fixture

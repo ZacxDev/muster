@@ -1187,7 +1187,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	case errors.Is(err, plugins.ErrRequestKeyReused):
 		return refuse(fmt.Sprintf(agentDispatchKeyReused, in.RequestKey))
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return dispatchRefusal(chiefDispatchLiveCap, res.Budget)
+		return s.liveCapRefusal(ctx, chiefDispatchLiveCap, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
 	case isOfficerLaneCap(err):

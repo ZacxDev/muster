@@ -53,7 +53,10 @@ func TestAgentDispatchDescriptionCarriesNoCapNumbers(t *testing.T) {
 		"the gate, notes it on the task and tells your owner. A gate your owner set is never released here. " +
 		"Limits apply to how many of the agents you start may be live at once and to how many you may start in a day: every result " +
 		"and every refusal of this tool carries your current budget (live, live_cap, today, daily_cap, live_agents), and so does " +
-		"task_route_attention's result — read the limits from the latest budget, never from memory. " +
+		"task_route_attention's result — read the limits from the latest budget, never from memory. When the live limit refuses a " +
+		"start, muster puts one card in front of your owner listing the agents holding your slots, each with a Stop only they can " +
+		"tap (the refusal's slots_card); chief_slots_card raises it on purpose when live is near live_cap. You cannot stop an agent " +
+		"yourself; every answer carries your budget, so retry when it shows a free slot. " +
 		"On a task, once per task (calling it again answers with that start), until your owner destroys the agent you started there. " +
 		"The agent opens a DRAFT pull request at most and never marks a task complete. A claude-code pod's session starts inside a " +
 		"checkout of the repository (the task's, or the one you pass), so the repository's CLAUDE.md and project skills load."

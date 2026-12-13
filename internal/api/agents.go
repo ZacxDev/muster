@@ -28,6 +28,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sessiontags"
 	"github.com/ZacxDev/muster/internal/telemetry"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // chatHistoryCap bounds how many of an agent's most recent chat messages the
@@ -1226,12 +1227,29 @@ func (s *Server) goLifecycle(actor *http.Request, ctx context.Context, team int6
 	opCtx := context.WithoutCancel(ctx)
 	by, auditCtx := actorOf(actor), context.WithoutCancel(actor.Context())
 	safeGo(s.logger, string(step), func() {
-		err := s.runLifecycleStep(opCtx, a.ID, step)
-		if err != nil {
-			s.logger.Printf("agents: %s %d: %v", step, a.ID, err)
+		if err := s.lifecycleNow(by, auditCtx, opCtx, team, a, step); err == nil && step == lifecycleStop {
+			// A listed agent stopped: the owner's slots card marks its row,
+			// or closes once none it lists runs, and the chief is told
+			// (chief_slots_card.go).
+			s.chiefSlotsAfterStop(opCtx, a.ID, slotsByPage)
 		}
-		s.auditManagerAction(auditCtx, by, team, lifecycleAuditAction(a, team, step), a, err, nil)
 	})
+}
+
+// lifecycleNow is ONE browser lifecycle step on agent a, run NOW on ctx (the
+// acting principal: teamLifecycle's), its outcome logged and, for a team's
+// agent, audited as the manager (by, on auditCtx). THE BODY OF EVERY BROWSER
+// STOP: the agent page's (goLifecycle, in the background) and the chief's
+// slots card's (handleChiefSlotsStop, in the request, so the card is drawn
+// after it). Each caller then settles the owner's slots card
+// (chiefSlotsAfterStop).
+func (s *Server) lifecycleNow(by users.Actor, auditCtx, ctx context.Context, team int64, a agents.Agent, step lifecycleStep) error {
+	err := s.runLifecycleStep(ctx, a.ID, step)
+	if err != nil {
+		s.logger.Printf("agents: %s %d: %v", step, a.ID, err)
+	}
+	s.auditManagerAction(auditCtx, by, team, lifecycleAuditAction(a, team, step), a, err, nil)
+	return err
 }
 
 // lifecycleAuditAction is the audit_log action of step on a: chief.<step> for
@@ -1572,6 +1590,8 @@ func (s *Server) destroyAgent(ctx context.Context, id int64, destroy func(contex
 		if a.NoteID != nil {
 			s.settleAutostartAsks(opCtx, *a.NoteID, a.ID)
 		}
+		// A slots card listing it marks it gone, or closes (chief_slots_card.go).
+		s.chiefSlotsAfterDestroy(opCtx, a)
 		if a.ID != 0 {
 			s.broadcastTo(a.OwnerID, EventAgentChanged, a.Name)
 			s.attentionChanged(a.OwnerID, "agent-destroyed-"+strconv.FormatInt(a.ID, 10))

@@ -84,10 +84,12 @@ const (
 // The refusals, each its own sentence so a test (and the chief) can tell them
 // apart.
 const (
-	chiefDispatchOffText   = "agent_dispatch is off on this deployment (MUSTER_CHIEF_DISPATCH_OWNERS is empty): use task_route_attention"
-	chiefDispatchOptOut    = "your owner has not opted in to their chief starting agents: use task_route_attention"
-	chiefDispatchNoTask    = "no such task"
-	chiefDispatchLiveCap   = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them); use task_route_attention"
+	chiefDispatchOffText = "agent_dispatch is off on this deployment (MUSTER_CHIEF_DISPATCH_OWNERS is empty): use task_route_attention"
+	chiefDispatchOptOut  = "your owner has not opted in to their chief starting agents: use task_route_attention"
+	chiefDispatchNoTask  = "no such task"
+	chiefDispatchLiveCap = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them). " +
+		"muster put the slots card (Chief's slots are full) in front of your owner (slots_card): it lists those agents, each with a Stop only " +
+		"your owner can tap. Tell your owner. Every answer carries your budget: retry when it shows a free slot. Or use task_route_attention"
 	chiefDispatchDailyCap  = "you have started the most agents allowed in a day (budget: today has reached daily_cap); use task_route_attention"
 	chiefDispatchGatedText = "is gated: only your owner can release it. If your owner just told you, typing in your chat, to do " +
 		"this work, call agent_dispatch again with owner_asked: true; otherwise use task_route_attention"
@@ -235,6 +237,13 @@ func taskRoutingToolDefs(dispatch bool) []agents.ToolDef {
 func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, name, arguments string) (string, bool) {
 	switch name {
 	case taskRouteAttentionTool, taskForwardTool, agentDispatchTool:
+	case chiefSlotsCardTool:
+		// 🔴 RE-CHECKED AT THE CALL (a gateway runtime can name a tool it
+		// was never offered): it raises the card only, never a stop.
+		if !taskRoutingOn(s.ext) {
+			return toolErr("%s is off on this deployment (MUSTER_TASK_ROUTING)", name), true
+		}
+		return s.toolChiefSlotsCard(ctx), true
 	case taskDispatchTool:
 		// 🔴 THE OLD NAME IS GONE FROM THE LISTING, BUT A GATEWAY RUNTIME CAN
 		// STILL CALL IT (it can name a tool it was never offered), and a chief's

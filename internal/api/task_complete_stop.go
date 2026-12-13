@@ -88,5 +88,8 @@ func (s *Server) stopChiefAgentOnComplete(ctx context.Context, n notes.Note) {
 		s.logger.Printf("tasks: complete %d: stopped the chief's agent %d (%s)", n.ID, a.ID, a.Name)
 		s.clearAgentWork(a.ID)
 		s.agentChangedFor(a.OwnerID, a.Name)
+		// A slots card listing it marks its row Stopped, or closes, and the
+		// chief is told (chief_slots_card.go).
+		s.chiefSlotsAfterStop(opCtx, a.ID, slotsByTask)
 	})
 }

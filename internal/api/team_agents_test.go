@@ -613,6 +613,14 @@ var agentReadCallers = map[string]string{
 	"GetByName officerFleet.Stop":                "machine: an officer's door",
 	"GetByName Server.teardownInstanceWith":      "machine: an officer's door (a deleted or moved DB-declared officer's instances, read as its owner)",
 	"GetByName Server.autoHostOfRows":            "machine: an officer's door (the host an auto officer's instances run on, read as its owner)",
+
+	// The chief's slots card (chief_slots_card.go): every agent it reads is one
+	// of the reader's OWN chief slots (the card is checked to be the reader's
+	// by owner, and its agents are those its owner's budget listed).
+	"Get Server.chiefSlotRowOf":       "own: an agent the reader's own card lists or the reader's own chief budget names (card.Owner == the reader)",
+	"Get Server.handleChiefSlotsStop": "own: listed on the reader's own card AND in the reader's own chief budget, then stopped through teamLifecycle",
+	"Get Server.listedRunning":        "own: the agents the reader's own open slots card lists, read only for their status",
+	"Get Server.noteSlotFreedToChief": "own: the agent just stopped from the reader's own card; chief.OwnerID == a.OwnerID",
 }
 
 // TestEveryAgentReadCallerIsClassified is agentReadCallers' walk: every

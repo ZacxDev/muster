@@ -3275,6 +3275,20 @@ daily-cap refusals included) — carries the current `budget`, as does
 - If the budget cannot be read the answer goes out without it (logged); it
   never fails the call. `task_route_attention` then does not offer
   `agent_dispatch`.
+- **A live-cap refusal raises the owner's slots card.** The chief cannot free
+  a slot itself, so a start refused for the live cap (here, a host dispatch, a
+  held dispatch's request and approval, an auto-start, a succession) puts ONE
+  card in front of you, *Chief's slots are full*, listing the `live_agents`
+  with a **Stop** each ([attention.md](attention.md#the-chiefs-slots-card)),
+  and the refusal carries its id: `{"error": …, "budget": {…}, "slots_card":
+  <ask id>}`. While the card is open, a later refusal refreshes it (its new
+  occupants are added) instead of raising a second. `chief_slots_card {}`
+  raises or refreshes the same card when the chief sees the cap is near; it
+  answers `{"slots_card", "raised", "budget"}`, and refuses with no live slot
+  to show. Neither stops anything: only your tap does. Each agent the card
+  lists that is stopped (from the card, its page, by its task completing, from
+  its auto-start ask) or deleted is noted to the chief in its default session;
+  an agent that ends by itself is told as its outcome.
 
 The count is the audit log, one function for both uses
 (`internal/plugins/chief_dispatch.go`, `chiefBudget`): the caps refuse on the

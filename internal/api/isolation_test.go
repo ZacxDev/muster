@@ -901,6 +901,10 @@ var isolationClasses = map[string]routeClass{
 	// caller's items by id, its job found through the run that recorded it —
 	// both under row-level security, and the item's owner checked.
 	"POST /attention/asks/{id}/job": classParam,
+	// A row's Stop on the chief's slots card (chief_slots_card.go): the
+	// caller's own open card by id (row-level security and its owner checked)
+	// and an agent of the caller's own chief budget.
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": classParam,
 	// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): one of
 	// the caller's jobs by id, under row-level security, its owner checked.
 	"POST /account/jobs/{id}": classParam,
@@ -2680,6 +2684,10 @@ var sideEffectControlled = map[string]string{
 	// same route with the secret answers pending, then the token once; with
 	// none or a wrong one, that 404.
 	"GET /plugin/v1/pair/{request_id}": "a poll secret no walker holds; controlled in plugin_pairing_pg_test.go",
+
+	// A row's Stop on the chief's slots card (chief_slots_card.go).
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": "needs A's slots card and A's chief's slots; controlled in chief_slots_card_pg_test.go " +
+		"(TestTheSlotsCardStopsOnlyWhatItLists: another owner's Stop on the owner's card is not found and stops nothing)",
 }
 
 // controlMarkers: a route whose owner and ghost answers share a status, where

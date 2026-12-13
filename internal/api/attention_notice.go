@@ -145,6 +145,10 @@ func (s *Server) noticeItemNow(ctx context.Context, a attention.Ask) attentionIt
 // names this ask id is ignored (row-level security reads none; the check holds
 // with it rolled back).
 func noticeItem(a attention.Ask, ds map[int64]chiefnudge.Decision, hosts []mirror.HostView) attentionItem {
+	if a.ChiefSlots {
+		// The chief's slots card points at no session (chief_slots_card.go).
+		return chiefSlotsItem(a)
+	}
 	key := attentionAskKey(a.ID)
 	it := attentionItem{Key: key, Kind: attentionKindNotice, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
 		Link: attentionPath + "#" + key, AskID: a.ID, systemAsk: true, owner: a.Owner, toChief: a.ToChief,

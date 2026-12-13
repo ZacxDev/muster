@@ -306,6 +306,9 @@ var routeVias = map[authz.Via][]string{
 		// A scheduled job's notice's buttons (hostjobs_notice.go): Run again,
 		// Pause, Resume, on the job the session's own item names.
 		"POST /attention/asks/{id}/job",
+		// A row's Stop on the chief's slots card (chief_slots_card.go): the
+		// session's own card and one of its own chief's slots.
+		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 		"POST /attention/wakes/{id}/retry",
 		"POST /attention/opencode/answer",
 		"GET /account",

@@ -483,6 +483,10 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		// folded under Details and its buttons (hostJobCardHTML), never its
 		// stored text as one block.
 		return hostJobCardHTML(it.hostJob)
+	case it.slots != nil:
+		// The chief's slots card: the agents holding its slots NOW, each
+		// with its Stop (chief_slots_card.go), never its stored text.
+		return chiefSlotsCardHTML(it.slots)
 	}
 	// The question, the frame's headline. A builtin officer's context (the
 	// item, the outside message it is about) is NOT drawn here: it is the
