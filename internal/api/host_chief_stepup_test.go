@@ -37,6 +37,7 @@ var chiefToolDefFuncs = map[string]func() []agents.ToolDef{
 	"routeManyToolDef":             oneDef(routeManyToolDef),
 	"taskRoutingToolDefs":          func() []agents.ToolDef { return taskRoutingToolDefs(true) },
 	"reposListToolDef":             oneDef(reposListToolDef),
+	"chiefSlotsToolDef":            oneDef(chiefSlotsToolDef),
 	"successionProposeToolDef":     oneDef(successionProposeToolDef),
 	"endSessionToolDef":            oneDef(endSessionToolDef),
 	"chiefAttentionToolDefs":       chiefAttentionToolDefs,

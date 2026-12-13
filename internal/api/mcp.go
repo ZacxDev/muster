@@ -120,7 +120,8 @@ func isToolErr(text string) bool {
 	}
 	// toolErr's {error}, plus only the keys a structured refusal adds:
 	// `refused` (session_routes.go's routeRefusal), `budget`
-	// (agent_dispatch's dispatchRefusal) and `candidates`
+	// (agent_dispatch's dispatchRefusal), `slots_card` (a live-cap refusal's
+	// card: chief_slots_card.go liveCapRefusal) and `candidates`
 	// (plugin_message_route's subject refusals), `retryable` (an officer
 	// tool's HQ failure HQ says to retry, officerToolResult),
 	// `model_suggestions` (the model check's closest ids, dispatchModelRefusal),
@@ -128,7 +129,7 @@ func isToolErr(text string) bool {
 	// (toolErrOutsideText's mark) — nothing else.
 	for k := range m {
 		switch k {
-		case "error", "refused", "budget", "candidates", "retryable", "model_suggestions", "current_definition", toolErrOutsideTextKey:
+		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition", toolErrOutsideTextKey:
 		default:
 			return false
 		}

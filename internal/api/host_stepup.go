@@ -1081,6 +1081,7 @@ var hostChiefStepUpExempt = map[string]string{
 	"task_forward":               hostChiefTrusted + "; forwards a task to the agent working it",
 	"task_route_attention":       hostChiefTrusted + "; puts a task in the owner's attention queue",
 	"repos_list":                 hostChiefTrusted + "; a read of the owner's connected repositories",
+	chiefSlotsCardTool:           hostChiefTrusted + "; it only raises the owner's slots card, whose Stops are the owner's taps",
 	"succession_propose":         hostChiefTrusted + "; only the owner's tap on its card starts the successor",
 	"end_session_propose":        hostChiefTrusted + "; only the owner's tap ends the session",
 	attentionListTool:            hostChiefTrusted + "; a read of the owner's attention queue",

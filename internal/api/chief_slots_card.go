@@ -86,14 +86,14 @@ const (
 
 // The chief's words: its refusal points at the card, and a stop tells it.
 const (
-	chiefSlotsToolDescription = "Put the card \"Chief's slots are full\" in front of your owner: one card on their Asks queue (and " +
+	chiefSlotsToolDescription = "Put the slots card (Chief's slots are full) in front of your owner: one card on their Asks queue (and " +
 		"one notification) listing the agents you started that hold your live slots — each with its task, its status, its last " +
 		"activity and whether it is working now — and a Stop button for each. Use it when your budget's live is at or near live_cap " +
 		"and your owner wants something started; a start refused for the live cap raises the same card by itself. It only RAISES the " +
 		"card: you cannot stop an agent, only your owner's tap does, and muster tells you in your default session when a slot frees. " +
 		"While a card is open, calling again reuses it (no second card, no second notification). Returns slots_card (its ask id), " +
 		"raised (false when it was already open) and your budget."
-	successionLiveCapCard = "you already have the most live agents muster may start for you: the card \"Chief's slots are full\" " +
+	successionLiveCapCard = "you already have the most live agents muster may start for you: the slots card (Chief's slots are full) " +
 		"on your Asks lists them, each with a Stop"
 	chiefSlotsNoneHeld = "no agent you started holds a live slot now (budget: live is 0): there is nothing for your owner to stop, " +
 		"so no card was raised"

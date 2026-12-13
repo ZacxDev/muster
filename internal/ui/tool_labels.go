@@ -85,6 +85,7 @@ var musterToolLabels = map[string]string{
 	"dispatch_approve":     "Started an agent that was waiting",
 	"chief_restart":        "Restarted your chief",
 	"repos_list":           "Looked at your code projects",
+	"chief_slots_card":     "Showed you who holds its agent slots",
 	"succession_propose":   "Suggested a new session to carry on",
 	"end_session_propose":  "Suggested ending a session",
 
