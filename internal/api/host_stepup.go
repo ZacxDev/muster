@@ -1071,6 +1071,7 @@ var hostChiefStepUpExempt = map[string]string{
 	"sessions_overview":          hostChiefTrusted + "; a read of the owner's live sessions, transcripts included",
 	"session_context":            hostChiefTrusted + "; a read of one of the owner's sessions",
 	"session_arc":                hostChiefTrusted + "; a read of one of the owner's sessions' Cairn arc, made by that session's own host, returned as fenced data",
+	"session_cairn_search":       hostChiefTrusted + "; a search of one of the owner's sessions' Cairn entries, made by that session's own host, screened and returned as fenced data",
 	"session_rename":             hostChiefTrusted + "; renames one of the owner's sessions through the owner's own rename, undone by renaming it back",
 	"user_messages":              hostChiefTrusted + "; a read of the owner's own messages to sessions",
 	"fleet_report":               hostChiefTrusted + "; a read of the owner's fleet",

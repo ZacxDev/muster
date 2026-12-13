@@ -56,12 +56,13 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	"routingRuleProposeToolDef": func() []agents.ToolDef {
 		return []agents.ToolDef{routingRuleProposeToolDef()}
 	},
-	"sessionContextToolDef":    func() []agents.ToolDef { return []agents.ToolDef{sessionContextToolDef()} },
-	"sessionArcToolDef":        func() []agents.ToolDef { return []agents.ToolDef{sessionArcToolDef()} },
-	"sessionRenameToolDef":     func() []agents.ToolDef { return []agents.ToolDef{sessionRenameToolDef()} },
-	"userMessagesToolDef":      func() []agents.ToolDef { return []agents.ToolDef{userMessagesToolDef()} },
-	"sessionsOverviewToolDef":  func() []agents.ToolDef { return []agents.ToolDef{sessionsOverviewToolDef()} },
-	"successionProposeToolDef": func() []agents.ToolDef { return []agents.ToolDef{successionProposeToolDef()} },
+	"sessionContextToolDef":     func() []agents.ToolDef { return []agents.ToolDef{sessionContextToolDef()} },
+	"sessionArcToolDef":         func() []agents.ToolDef { return []agents.ToolDef{sessionArcToolDef()} },
+	"sessionCairnSearchToolDef": func() []agents.ToolDef { return []agents.ToolDef{sessionCairnSearchToolDef()} },
+	"sessionRenameToolDef":      func() []agents.ToolDef { return []agents.ToolDef{sessionRenameToolDef()} },
+	"userMessagesToolDef":       func() []agents.ToolDef { return []agents.ToolDef{userMessagesToolDef()} },
+	"sessionsOverviewToolDef":   func() []agents.ToolDef { return []agents.ToolDef{sessionsOverviewToolDef()} },
+	"successionProposeToolDef":  func() []agents.ToolDef { return []agents.ToolDef{successionProposeToolDef()} },
 	"taskRoutingToolDefs": func() []agents.ToolDef {
 		return append(taskRoutingToolDefs(true), taskRoutingToolDefs(false)...)
 	},

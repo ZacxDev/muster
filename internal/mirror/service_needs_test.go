@@ -46,6 +46,7 @@ var serviceNeeds = map[string]string{
 	"SpawnResume":        "operator",
 	"Hosts":              "own",
 	"CairnArc":           "own",
+	"CairnSearch":        "own",
 	"VisibleHosts":       "own",
 	"HostToken":          "own",
 	"LiveTokenHosts":     "own",

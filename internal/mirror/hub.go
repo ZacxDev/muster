@@ -459,6 +459,9 @@ type hostConn struct {
 	catalogReport bool
 	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
 	cairnReport bool
+	// cairnSearchReport: the host advertised Msg.CairnSearchReport and speaks
+	// v2 (cairnsearch.go).
+	cairnSearchReport bool
 	// subagentReport: the host advertised Msg.SubagentReport and speaks v2.
 	subagentReport bool
 	// askAnswer: the host advertised Msg.AskAnswer, speaks v2 and is
@@ -523,6 +526,9 @@ type hostConn struct {
 	// cairnArcs are the arc reads waiting for the host's cairn-arced, by id
 	// (the same id space; cairnarc.go).
 	cairnArcs map[uint32]chan cairnAnswer
+	// cairnSearches are the searches waiting for the host's cairn-searched,
+	// by id (the same id space; cairnsearch.go).
+	cairnSearches map[uint32]chan cairnSearchAnswer
 	// tails are the subagent tail requests waiting for the host's
 	// subagent-tailed, by id (the same id space).
 	tails map[uint32]chan tailAnswer
@@ -872,7 +878,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	key := hostKey{owner, host}
 	hc := &hostConn{key: key, ws: ws, ctx: ctx, cancel: cancel, interactive: hello.Interactive, version: hello.Version,
 		streams: map[uint32]*stream{}, watches: map[uint32]*watch{}, pastes: map[uint32]chan error{}, scrolls: map[uint32]chan error{},
-		catalogs: map[uint32]chan catalogAnswer{}, cairnArcs: map[uint32]chan cairnAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
+		catalogs: map[uint32]chan catalogAnswer{}, cairnArcs: map[uint32]chan cairnAnswer{}, cairnSearches: map[uint32]chan cairnSearchAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
 		resumes: map[uint32]chan resumeAnswer{}, spawns: map[uint32]chan spawnAnswer{}, closes: map[uint32]chan closeAnswer{}, cloneLists: map[uint32]chan clonesAnswer{}}
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
 	hc.hostLimit = CleanHostLimit(hello.HostLimit)
@@ -891,6 +897,8 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		hc.catalogReport = hello.CatalogReport
 		// Like the catalog: a read on the host, answered to its own owner.
 		hc.cairnReport = hello.CairnReport
+		// Its own capability: a host that reads arcs may predate the search.
+		hc.cairnSearchReport = hello.CairnSearchReport
 		// Like the catalog: a read of the host's own transcripts, shown to its
 		// owner.
 		hc.subagentReport = hello.SubagentReport
@@ -1239,6 +1247,10 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				if hc.version >= 2 {
 					hc.cairnArced(m)
 				}
+			case TypeCairnSearched:
+				if hc.version >= 2 {
+					hc.cairnSearched(m)
+				}
 			case TypeSubagentTailed:
 				if hc.version >= 2 {
 					hc.subagentTailed(m)
@@ -1399,6 +1411,10 @@ func (h *Hub) drop(hc *hostConn) {
 	for id, ch := range hc.cairnArcs {
 		ch <- cairnAnswer{err: ErrHostDisconnected}
 		delete(hc.cairnArcs, id)
+	}
+	for id, ch := range hc.cairnSearches {
+		ch <- cairnSearchAnswer{err: ErrHostDisconnected}
+		delete(hc.cairnSearches, id)
 	}
 	for id, ch := range hc.answers {
 		ch <- ErrHostDisconnected

@@ -184,7 +184,7 @@ func featureCatalog() []features.Feature {
 		{ID: features.FleetCairn, Name: "Fleet Cairn",
 			PlainName:   "Work arcs",
 			OneLine:     "The chief can say which recorded Cairn work arc one of your sessions belongs to.",
-			Description: "The chief's session_arc and a short arc block in session_context, read on each session's own host by its muster-mirror's Cairn client.",
+			Description: "The chief's session_arc and session_cairn_search, and a short arc block in session_context, read on each session's own host by its muster-mirror's Cairn client.",
 			Enable:      []features.Var{is(envFleetCairn, "1")}},
 		{ID: features.MorningReport, Name: "Morning report",
 			PlainName:   "Morning report",

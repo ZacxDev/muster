@@ -753,6 +753,17 @@ func (s *Service) CairnArc(ctx context.Context, host, session, window, claudeSes
 	return s.hub.CairnArc(ctx, o, host, session, window, claudeSession)
 }
 
+// CairnSearch is the search of the store of the Claude Code session
+// claudeSession in one window of one of the caller's OWN host sessions, for
+// query. See Hub.CairnSearch; own hosts only, like CairnArc.
+func (s *Service) CairnSearch(ctx context.Context, host, session, window, claudeSession, query string) (CairnSearch, error) {
+	o, err := owner(ctx)
+	if err != nil {
+		return CairnSearch{}, err
+	}
+	return s.hub.CairnSearch(ctx, o, host, session, window, claudeSession, query)
+}
+
 // IsAttachRefusal reports whether err is one of the plugin's own refusals,
 // whose text is written for the operator and is passed to the browser as is.
 func IsAttachRefusal(err error) bool {

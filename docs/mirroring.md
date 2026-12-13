@@ -2344,6 +2344,45 @@ in a directory the unit does not search, set `-cairn-bin` to its absolute path.
 Prefer the real client binary over a wrapper that records each call, or every
 read is recorded as a call of yours.
 
+### Searching a session's entries (the same `-cairn`)
+
+The same switch lets your chief search the Cairn **entries** in one of this
+host's Claude Code sessions' store
+([`session_cairn_search`](chief.md#searching-a-sessions-cairn-entries-session_cairn_search)).
+The host runs one fixed command, exec'd without a shell, the query its last
+argument after `--`:
+
+```
+cairn search --json --repo <cwd> -- <query>
+```
+
+Never a transcript search. The query is checked again on the host (one line,
+at most 200 bytes, no control or invisible character) before anything runs.
+The call has 12 seconds, counts toward the same 4 client processes, and its
+output is read to at most 1 MiB (past it: `cairn-error`). The answer is one
+JSON document (schema 1), read with unknown fields ignored; its exit code and
+status decide together:
+
+- 0 with `search-hit` or `search-no-match`: served, live or from the client's
+  cache (`served_from` says which, `state_detail` how stale); a non-empty
+  `malformed` makes it a partial answer;
+- 0 with `scope-absent`: `scope-absent`;
+- 3 with no document: the store is unreachable **and** there is no cache
+  (`cairn-unreachable`); 3 with a `search-unreadable` document: the scope was
+  read but none of its entries parsed (`scope-unreadable`);
+- 11 `scope-unrouted`; anything else, or a status its exit or hunks
+  contradict, `cairn-error`.
+
+**A client too old for the search** answers exit 2 (usage) and says so on
+stderr. The host reads at most 4 KiB of stderr, only for this, and never
+forwards it: exit 2 with stderr naming `--json` or an `unknown subcommand`
+answers `cairn-too-old`; any other exit 2 is `cairn-error`. Upgrade the host's
+`cairn` client to one with `search --json`.
+
+The search is its own capability in the host's hello: a muster-mirror that
+reads arcs but predates the search is never sent one, and the chief hears
+`host-unsupported`.
+
 ### The pushed arcs (the fleet reads)
 
 With `-cairn` on, the host also reads the arc of **each of its own Claude Code

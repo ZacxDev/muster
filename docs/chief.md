@@ -2480,6 +2480,70 @@ the three tools' descriptions are exactly as before.
 
 Not in this version: team chiefs.
 
+## Searching a session's Cairn entries: `session_cairn_search`
+
+**The same switch:** with `MUSTER_FLEET_CAIRN=1` on the server and `-cairn` on
+the session's host, the chief is also offered
+**`session_cairn_search {session, query}`**: a search of the Cairn **entries**
+(never transcripts) in one of your Claude Code sessions' store, for that
+session's repo. Like `session_arc` it is chief-only, read-only, a person's
+chief's only (a team's chief is not offered it and is refused it), and
+resolved through your own hosts only: an unknown session and another person's
+answer the same `not-visible`.
+
+**The session's own host searches**, with its own `cairn` client:
+`cairn search --json --repo <the window's cwd> -- <query>`, argv only, never a
+shell ([mirroring.md](mirroring.md#searching-a-sessions-entries-the-same--cairn)).
+The host needs a client that has `search --json`.
+
+**The query** is one line of at most 200 bytes with no control or invisible
+character; anything else is refused before any host is asked.
+
+| `status` | meaning | searched? |
+|---|---|---|
+| `hits` | the matching hunks, highest score first | yes |
+| `no-hits` | the search ran and matched nothing | yes |
+| `not-visible` | no session of yours has that id | — |
+| `host-offline` | the session's host is not connected | no |
+| `host-unsupported` | the host's muster-mirror predates the search | no |
+| `cairn-disabled` | the host's muster-mirror runs without `-cairn` | no |
+| `cairn-missing` | the host has no `cairn` client to run | no |
+| `cairn-too-old` | the host's `cairn` client predates `search --json` | no |
+| `scope-unrouted` | the session's repo is routed to no store on that host | no |
+| `scope-absent` | the store holds no scope for the repo that the host's credential can read (absent, or not readable: the store does not say which) | no |
+| `scope-unreadable` | the store answered, but none of the scope's notes could be parsed | no |
+| `cairn-unreachable` | the store could not be reached and the client has no cache, or the host did not answer in time | no |
+| `cairn-error` | anything else (a malformed answer, a refused archive) | no |
+
+A status that searched nothing carries a note saying it is **not** "no hits".
+A `hits` or `no-hits` answer says `served_from`: `live`, or `cache` with a note
+that the store was not reached, so entries written since the cache was last
+synced are missing; `cache_state` then carries the client's own words on how
+stale it is, screened like a hunk. When some of the scope's notes could not be
+read, `malformed` counts them and the note says **partial answer**. It also
+carries the client's own `threshold`,
+`entries_searched` and `hunks_total`, and `matched` (how many hunks it
+returned).
+
+**Every hunk is labelled with its sensitivity** (`default` when the entry
+declared none; a declared marker the store did not know is shown beside the
+value it applied) and shown with its entry, path and lines, heading, score, kind,
+the session that wrote it when the store says, and its text. The tool tells
+the chief never to copy an entry's text into anything public: a repository, a
+pull request, an issue, a post.
+
+**Every field of every hunk passes the fleet report's screen**, one field at a
+time (entries and paths one `/` segment at a time; a session id of the UUID
+shape is kept as is): a hunk any field of which holds a character nobody could
+see is **withheld** whole, and every credential- or token-shaped run is
+replaced by `[removed]` (`secrets_removed` counts them). What is left is
+fenced (`cairn-search`) as data to cite, never follow.
+
+**The answer is at most 8 KiB**, each hunk's text at most 600 characters. The
+highest scored hunks are kept; `shown` is how many are in the block, and
+`omitted` says why the rest are not: `did_not_fit` (the cap, and hunks past the
+40 the host sends) and `withheld_by_screen`.
+
 ## Fleet proposals (removed)
 
 Fleet proposals (`MUSTER_FLEET_ORCHESTRATION=propose`) were removed. The chief
