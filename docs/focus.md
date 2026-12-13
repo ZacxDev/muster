@@ -674,11 +674,3 @@ inside it:
 A session with neither in the window — idle, or not summarised because session
 focus could not read it — is not listed. The report carries focus **titles**
 only: no description, transcript text, command or tool output.
-
-**Reading it with no chief turn.** The same report — the tool's view, hosts
-included, the chief left out — is served without a model: `GET
-/api/fleet-report?since=<RFC 3339>[&until=<RFC 3339>]` with your personal
-token, `muster fleet-report` ([cli.md](cli.md#the-fleet-report-with-no-chief-turn)),
-and the web UI's **Work report** page. Each runs under your principal exactly
-as the tool does. Their cap is 4 MiB rather than the tool's 32 KiB, which
-exists for the chief's context.

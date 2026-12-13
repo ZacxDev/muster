@@ -867,12 +867,21 @@ func (s *Server) toolFleetReport(ctx context.Context, caller agents.Agent, argum
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || strings.TrimSpace(in.Since) == "" {
 		return toolErr("arguments are {since, until?} (RFC 3339)")
 	}
-	// The window and the report are the owner's direct reads' too
-	// (fleet_report_read.go): one parser, one view.
-	since, until, why := parseFleetWindow(in.Since, in.Until, s.now())
-	if why != "" {
+	since, err := time.Parse(time.RFC3339, strings.TrimSpace(in.Since))
+	if err != nil {
+		return toolErr("since is not an RFC 3339 time")
+	}
+	until := s.now()
+	if strings.TrimSpace(in.Until) != "" {
+		if until, err = time.Parse(time.RFC3339, strings.TrimSpace(in.Until)); err != nil {
+			return toolErr("until is not an RFC 3339 time")
+		}
+	}
+	if why := fleetWindowProblem(since, until); why != "" {
 		return toolErr("%s", why)
 	}
+	// The report is the owner's direct reads' too (fleet_report_read.go): one
+	// view.
 	out, err := s.fleetReportView(ctx, caller.ID, since, until, overviewMaxBytes)
 	if err != nil {
 		return toolErr("%s", err.Error())

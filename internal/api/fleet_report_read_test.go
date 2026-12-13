@@ -57,19 +57,22 @@ func TestTheFleetReportRouteTakesOnlyAPersonalToken(t *testing.T) {
 }
 
 // TestTheFleetReportRouteRefusesABadWindow: a personal token's request whose
-// window the report would not read is a 400 naming why, in the tool's words
-// (one parser for both), before any read.
+// window the report would not read is a 400 naming why — a value parseWhen
+// cannot read (the ask log's reader), or the tool's window rule — before any
+// read.
 func TestTheFleetReportRouteRefusesABadWindow(t *testing.T) {
 	s, _ := fleetReadServer(t)
 	ctx := authz.WithPrincipal(t.Context(), authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaToken})
 	for query, want := range map[string]string{
-		"":                                       "the query is ?since=<RFC 3339>[&until=<RFC 3339>]",
-		"?until=2000-01-02T00:00:00Z":            "the query is ?since=<RFC 3339>[&until=<RFC 3339>]",
-		"?since=yesterday":                       "since is not an RFC 3339 time",
-		"?since=2000-01-01T00:00:00Z&until=soon": "until is not an RFC 3339 time",
+		"":                                       fleetReportQueryBadRequest,
+		"?until=2000-01-02T00:00:00Z":            fleetReportQueryBadRequest,
+		"?since=yesterday":                       `since: want an RFC 3339 time, a duration ("36h") or days ("7d")`,
+		"?since=2000-01-01T00:00:00Z&until=soon": `until: want an RFC 3339 time, a duration ("36h") or days ("7d")`,
 		"?since=2000-01-01T00:00:00Z&until=2000-01-05T00:00:01Z": "the window is longer than 4 days",
 		"?since=2000-01-02T00:00:00Z&until=2000-01-01T00:00:00Z": "the window is empty: since must be before until",
 		"?since=2000-01-02T00:00:00Z&until=2000-01-02T00:00:00Z": "the window is empty: since must be before until",
+		"?since=5d":  "the window is longer than 4 days",
+		"?since=all": "the window is longer than 4 days",
 	} {
 		req := httptest.NewRequest(http.MethodGet, "/api/fleet-report"+query, nil).WithContext(ctx)
 		w := httptest.NewRecorder()
@@ -78,6 +81,55 @@ func TestTheFleetReportRouteRefusesABadWindow(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		if w.Code != http.StatusBadRequest || body["error"] != want {
 			t.Errorf("%q: %d %s; want 400 %q", query, w.Code, w.Body, want)
+		}
+	}
+}
+
+// TestATeamPrincipalReadsNoFleetReport: the fleet report is a person's own
+// sessions, so a team principal never reads one — the decision the page
+// responses, page publish, owner-asks and officer-relay routes made, now ONE
+// predicate (ownPersonalToken) all five share.
+//
+// Two halves, because the team case is reachable only one way each:
+//   - the predicate itself, fed a team principal AT THE TOKEN DOOR — a shape
+//     authz.WithPrincipal refuses to put on a request (a team never holds a
+//     token), so only a direct call can show the team clause decides it;
+//   - through the handler, a team ACTING principal on a door that may act as
+//     a team (an agent's): refused 403 before the window is read, while the
+//     person's own token gets past the guard (the missing window's 400).
+func TestATeamPrincipalReadsNoFleetReport(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		p    authz.Principal
+		want bool
+	}{
+		{"the person's own token", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaToken}, true},
+		{"a team at the token door", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaToken, Team: true}, false},
+		{"no user", authz.Principal{UserID: 0, Role: authz.RoleMember, Via: authz.ViaToken}, false},
+		{"a session", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaSession}, false},
+		{"the hook token", authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaHook}, false},
+	} {
+		if got := ownPersonalToken(c.p); got != c.want {
+			t.Errorf("ownPersonalToken(%s) = %v; want %v", c.name, got, c.want)
+		}
+	}
+
+	s, _ := fleetReadServer(t)
+	for _, c := range []struct {
+		name string
+		p    authz.Principal
+		code int
+	}{
+		{"a team acting through an agent", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaAgent, Team: true}, http.StatusForbidden},
+		{"the person's own token", authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaToken}, http.StatusBadRequest},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/fleet-report", nil).WithContext(authz.WithPrincipal(t.Context(), c.p))
+		w := httptest.NewRecorder()
+		s.handleAPIFleetReport(w, req)
+		var body map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if w.Code != c.code || (c.code == http.StatusForbidden && body["error"] != FleetReportNeedPersonalToken) {
+			t.Errorf("%s: %d %s; want %d", c.name, w.Code, w.Body, c.code)
 		}
 	}
 }

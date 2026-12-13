@@ -420,10 +420,12 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
 - **The window** is `--since` to `--until`, at most 4 days (the tool's
   limit). `--since` defaults to **24 hours ago**; `--until` to now. Each takes
   an RFC 3339 time, a duration (`36h`) or whole days (`2d`), read back from
-  now; the CLI sends RFC 3339 times.
+  now. The CLI sends them as typed and the server reads them, with the same
+  reader as the ask log's `--since`.
 - **stdout** is the report in lines — the one verb whose default stdout is not
-  JSON, because a person reads it: the window, then the sessions grouped by
-  state (`Waiting on you`, `Active`, `Ended`), most recently active first,
+  JSON, chosen so a person can read it in a terminal: the window, then the sessions grouped by
+  state (`Waiting on you`, `Working now`, `Finished` — the Work report page's
+  headings), each in the server's order, most recently active first,
   each with its host and repo, first and last seen, its focus titles with
   their times, and its pull requests; then a coverage line (how many sessions,
   how many more were left out, the hosts online) and each gap. **`--json`**
@@ -431,10 +433,9 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
   (`window`, `coverage`, `sessions`, `untrusted`, and `arcs` with
   `MUSTER_FLEET_CAIRN` on).
 - **Exit status:** 0; **12** when session focus is off on the server; **3**
-  for the shared hook token or any other refused credential; 2 for a
-  `--since` or `--until` it cannot read (nothing is sent), or for a window the
-  server refuses (a 400 naming why: longer than 4 days, or empty); and the
-  usual codes otherwise.
+  for the shared hook token or any other refused credential; 2 for a window
+  the server refuses (a 400 naming why: a `--since` or `--until` it cannot
+  read, longer than 4 days, or empty); and the usual codes otherwise.
 - **Credential:** a **personal** token (`mst_…`). The report is a person's
   own and runs under row-level security as the tool does; the hook token acts
   as the machine user and is refused (403).

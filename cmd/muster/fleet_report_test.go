@@ -5,27 +5,27 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 )
 
-// fleetReportFixture is a report as the server answers it: three sessions in
-// three states, sent OUT of most-recently-active order (the ended one first)
-// so the lines' order is the verb's, an unnamed session with no host or repo,
+// fleetReportFixture is a report as the server answers it — most recently
+// active first, the states interleaved, so the grouping is the verb's while
+// the order within a group is the server's: four sessions in three states,
+// an unnamed session with no host or repo,
 // two pull requests, an omitted count, two hosts and two gaps. Every value is
 // an invented placeholder, pairwise distinct.
 const fleetReportFixture = `{"type":"fleet_report","v":1,"generated_at":"2000-01-03T00:00:00Z",` +
 	`"window":{"since":"2000-01-01T00:00:00Z","until":"2000-01-03T00:00:00Z"},` +
 	`"coverage":{"sessions":4,"omitted":2,"hosts":["hostalpha","hostbeta"],"gaps":["host hostgamma has been offline since 2000-01-01T05:00:00Z: whether its sessions are still running is unknown","3 older focus title(s) left out (at most 20 per session)"]},` +
 	`"sessions":[` +
-	`{"id":"mirror:e1","kind":"mirror","name":"sprocket-review","host":"hostbeta","repo":"acme/sprocket","state":"ended","first_seen":"2000-01-01T01:00:00Z","last_seen":"2000-01-01T02:00:00Z","focus":[{"title":"Reviewing the sprocket migration","at":"2000-01-01T02:00:00Z"}],"prs":["acme/sprocket#7"]},` +
-	`{"id":"mirror:a2","kind":"mirror","name":"widget-cache","host":"hostalpha","repo":"acme/widget","state":"active","first_seen":"2000-01-02T03:00:00Z","last_seen":"2000-01-02T04:00:00Z","focus":[{"title":"Bisecting the flaky widget cache test","at":"2000-01-02T04:00:00Z"}],"prs":[]},` +
+	`{"id":"mirror:a1","kind":"mirror","name":"gizmo-export","host":"hostalpha","repo":"acme/gizmo","state":"active","first_seen":"2000-01-02T08:00:00Z","last_seen":"2000-01-02T23:00:00Z","focus":[{"title":"Wiring the gizmo export button","at":"2000-01-02T09:00:00Z"},{"title":"Testing the gizmo export","at":"2000-01-02T23:00:00Z"}],"prs":["acme/gizmo#12","acme/gizmo#13"]},` +
 	`{"id":"agent:9","kind":"agent","name":"","host":"","repo":null,"state":"waiting","first_seen":"2000-01-02T10:00:00Z","last_seen":"2000-01-02T11:00:00Z","focus":[],"prs":[]},` +
-	`{"id":"mirror:a1","kind":"mirror","name":"gizmo-export","host":"hostalpha","repo":"acme/gizmo","state":"active","first_seen":"2000-01-02T08:00:00Z","last_seen":"2000-01-02T23:00:00Z","focus":[{"title":"Wiring the gizmo export button","at":"2000-01-02T09:00:00Z"},{"title":"Testing the gizmo export","at":"2000-01-02T23:00:00Z"}],"prs":["acme/gizmo#12","acme/gizmo#13"]}` +
+	`{"id":"mirror:a2","kind":"mirror","name":"widget-cache","host":"hostalpha","repo":"acme/widget","state":"active","first_seen":"2000-01-02T03:00:00Z","last_seen":"2000-01-02T04:00:00Z","focus":[{"title":"Bisecting the flaky widget cache test","at":"2000-01-02T04:00:00Z"}],"prs":[]},` +
+	`{"id":"mirror:e1","kind":"mirror","name":"sprocket-review","host":"hostbeta","repo":"acme/sprocket","state":"ended","first_seen":"2000-01-01T01:00:00Z","last_seen":"2000-01-01T02:00:00Z","focus":[{"title":"Reviewing the sprocket migration","at":"2000-01-01T02:00:00Z"}],"prs":["acme/sprocket#7"]}` +
 	`],"untrusted":"focus titles are a summarizer's output"}`
 
 // TestFleetReportPrintsTheReportAsLines: the default output is the report
-// in lines — the window, one group per state in the order waiting, active,
-// ended (each most recently active first, whatever order the server sent),
+// in lines — the window, one group per state in fleetstate's order and words
+// (each in the server's order, most recently active first),
 // each session's name, host, repo, first and last seen, focus titles and pull
 // requests, then the coverage line with its gaps — pinned whole, as a literal.
 func TestFleetReportPrintsTheReportAsLines(t *testing.T) {
@@ -41,7 +41,7 @@ func TestFleetReportPrintsTheReportAsLines(t *testing.T) {
 		"  (unnamed)\n" +
 		"    first seen 2000-01-02T10:00:00Z, last seen 2000-01-02T11:00:00Z\n" +
 		"\n" +
-		"Active (2)\n" +
+		"Working now (2)\n" +
 		"  gizmo-export  [host hostalpha, repo acme/gizmo]\n" +
 		"    first seen 2000-01-02T08:00:00Z, last seen 2000-01-02T23:00:00Z\n" +
 		"    - Wiring the gizmo export button (2000-01-02T09:00:00Z)\n" +
@@ -51,7 +51,7 @@ func TestFleetReportPrintsTheReportAsLines(t *testing.T) {
 		"    first seen 2000-01-02T03:00:00Z, last seen 2000-01-02T04:00:00Z\n" +
 		"    - Bisecting the flaky widget cache test (2000-01-02T04:00:00Z)\n" +
 		"\n" +
-		"Ended (1)\n" +
+		"Finished (1)\n" +
 		"  sprocket-review  [host hostbeta, repo acme/sprocket]\n" +
 		"    first seen 2000-01-01T01:00:00Z, last seen 2000-01-01T02:00:00Z\n" +
 		"    - Reviewing the sprocket migration (2000-01-01T02:00:00Z)\n" +
@@ -89,22 +89,18 @@ func TestFleetReportJSONIsTheServersDocument(t *testing.T) {
 	}
 }
 
-// TestFleetReportWindowFlags: --since defaults to 24h before now and --until
-// is then not sent (the server's default is now); a duration and days are
-// read back from now; a value of neither form is refused before any request
-// (exit 2).
+// TestFleetReportWindowFlags: --since and --until reach the server as typed
+// (it reads them, with the ask log's reader); --since defaults to "24h" and
+// --until is then not sent (the server's default is now).
 func TestFleetReportWindowFlags(t *testing.T) {
-	now := time.Date(2000, 1, 5, 12, 30, 0, 0, time.UTC)
-	fleetReportNow = func() time.Time { return now }
-	t.Cleanup(func() { fleetReportNow = time.Now })
 	for _, c := range []struct {
 		args []string
 		want string
 	}{
-		{nil, "since=2000-01-04T12%3A30%3A00Z"},
-		{[]string{"--since", "36h"}, "since=2000-01-04T00%3A30%3A00Z"},
-		{[]string{"--since", "3d", "--until", "1d"}, "since=2000-01-02T12%3A30%3A00Z&until=2000-01-04T12%3A30%3A00Z"},
-		{[]string{"--since", "2000-01-03T00:00:00+02:00"}, "since=2000-01-02T22%3A00%3A00Z"},
+		{nil, "since=24h"},
+		{[]string{"--since", "36h"}, "since=36h"},
+		{[]string{"--since", "3d", "--until", "1d"}, "since=3d&until=1d"},
+		{[]string{"--since", "2000-01-03T00:00:00+02:00"}, "since=2000-01-03T00%3A00%3A00%2B02%3A00"},
 	} {
 		h := newHarness(t)
 		h.json("GET /api/fleet-report", http.StatusOK, fleetReportFixture)
@@ -119,19 +115,11 @@ func TestFleetReportWindowFlags(t *testing.T) {
 			t.Errorf("%v: query %q; want %q", c.args, u.RawQuery, c.want)
 		}
 	}
-	for _, bad := range [][]string{{"--since", "yesterday"}, {"--until", "-3h"}, {"--since", "0d"}} {
-		h := newHarness(t)
-		h.json("GET /api/fleet-report", http.StatusOK, fleetReportFixture)
-		got := h.runCLI(append([]string{"fleet-report"}, bad...)...)
-		if got.code != exitUsage || len(fleetReportRequests(h)) != 0 || got.stdout != "" {
-			t.Errorf("%v: exit %d, %d requests, stdout %q; want %d and no request", bad, got.code, len(fleetReportRequests(h)), got.stdout, exitUsage)
-		}
-	}
 }
 
 // TestFleetReportRefusals: the server's refusal of a shared token (403) and a
 // missing one (401) are exit 3; session focus off is exit 12 with nothing on
-// stdout; a bad window is the server's 400 sentence.
+// stdout; a window the server will not read is its 400 sentence.
 func TestFleetReportRefusals(t *testing.T) {
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		h := newHarness(t)
@@ -147,8 +135,14 @@ func TestFleetReportRefusals(t *testing.T) {
 	}
 	h = newHarness(t)
 	h.json("GET /api/fleet-report", http.StatusBadRequest, `{"error":"the window is longer than 4 days"}`)
-	if got := h.runCLI("fleet-report", "--since", "9d"); got.code == exitOK || !strings.Contains(got.stderr, "the window is longer than 4 days") {
+	if got := h.runCLI("fleet-report", "--since", "9d"); got.code != exitUsage || !strings.Contains(got.stderr, "the window is longer than 4 days") {
 		t.Errorf("a long window: exit %d stderr %q; want the server's sentence", got.code, got.stderr)
+	}
+	h = newHarness(t)
+	h.json("GET /api/fleet-report", http.StatusBadRequest, `{"error":"since: want an RFC 3339 time, a duration (\"36h\") or days (\"7d\")"}`)
+	if got := h.runCLI("fleet-report", "--since", "yesterday"); got.code != exitUsage || got.stdout != "" ||
+		!strings.Contains(got.stderr, "since: want an RFC 3339 time") {
+		t.Errorf("an unreadable --since: exit %d stdout %q stderr %q; want the server's sentence", got.code, got.stdout, got.stderr)
 	}
 }
 

@@ -116,7 +116,7 @@ func TestTheFleetReportRouteRefusesAWindowOverTheCap(t *testing.T) {
 	now := time.Now().UTC()
 	for _, c := range []struct{ since, until, want string }{
 		{now.Add(-97 * time.Hour).Format(time.RFC3339), now.Format(time.RFC3339), "the window is longer than 4 days"},
-		{"last-tuesday", "", "since is not an RFC 3339 time"},
+		{"last-tuesday", "", `since: want an RFC 3339 time, a duration ("36h") or days ("7d")`},
 	} {
 		q := url.Values{"since": {c.since}}
 		if c.until != "" {
@@ -127,6 +127,28 @@ func TestTheFleetReportRouteRefusesAWindowOverTheCap(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &b)
 		if w.Code != http.StatusBadRequest || b["error"] != c.want {
 			t.Errorf("%s..%s: %d %s; want 400 %q", c.since, c.until, w.Code, w.Body, c.want)
+		}
+	}
+}
+
+// TestTheFleetReportRouteReadsARelativeWindow: since may be an age before
+// now ("2h", "1d") as the ask log's routes read it (parseWhen, the one reader
+// the CLI's flags reach): the window is echoed as RFC 3339 times, the right
+// span back from now, and the owner's session is in it.
+func TestTheFleetReportRouteReadsARelativeWindow(t *testing.T) {
+	f := newFleetReportFixture(t)
+	for since, span := range map[string]time.Duration{"2h": 2 * time.Hour, "1d": 24 * time.Hour} {
+		before := time.Now().UTC().Truncate(time.Second)
+		w := f.call(t, http.MethodGet, "/api/fleet-report?since="+since, nil, pageBearer(f.token))
+		var rep struct {
+			Window struct{ Since, Until string } `json:"window"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &rep)
+		from, err1 := time.Parse(time.RFC3339, rep.Window.Since)
+		to, err2 := time.Parse(time.RFC3339, rep.Window.Until)
+		if w.Code != http.StatusOK || err1 != nil || err2 != nil || to.Sub(from) != span || to.Before(before) ||
+			!strings.Contains(w.Body.String(), "mirror:"+routeSID) {
+			t.Errorf("since=%s: %d window %+v; want %v back from now with the owner's session\n%.600s", since, w.Code, rep.Window, span, w.Body)
 		}
 	}
 }

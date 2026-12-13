@@ -333,9 +333,6 @@ can change with **Rename…**. [focus.md](focus.md).
   that keeps to the two-line `Title:` / `Description:` format).
 - **Check:** `muster doctor` or the Features page; after a pass (every 15
   minutes), search (`/`) finds a session by its focus title.
-- **Work report:** the history focus keeps is also the fleet report's: the
-  **Work report** page (More → Work report) and `muster fleet-report` read it
-  with no chief turn ([cli.md](cli.md#the-fleet-report-with-no-chief-turn)).
 - **Guide:** [guides/openrouter.md](guides/openrouter.md).
 
 ### Agent ask tool

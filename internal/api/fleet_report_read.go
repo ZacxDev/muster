@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/fleetstate"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -73,20 +73,23 @@ func (s *Server) requirePersonalTokenForFleetReport(next http.HandlerFunc) http.
 	return s.requirePersonalTokenOnlySaying(FleetReportNeedPersonalToken, next)
 }
 
-// parseFleetWindow reads a report's window as the tool's arguments spell it:
-// since an RFC 3339 time (required), until one too or "" for now. problem is
-// why the window is refused ("" when it is not); its words are the tool's.
-func parseFleetWindow(sinceArg, untilArg string, now time.Time) (since, until time.Time, problem string) {
-	sinceArg, untilArg = strings.TrimSpace(sinceArg), strings.TrimSpace(untilArg)
+// fleetReportQueryBadRequest is the 400 body for a request with no since.
+const fleetReportQueryBadRequest = `the query is ?since=<when>[&until=<when>], each an RFC 3339 time, a duration ("36h") or days ("2d")`
+
+// parseFleetReportQuery reads the route's since and until (until "" is now)
+// with the ask log's reader (parseWhen: RFC 3339, "36h" or "2d" back from
+// now), then the tool's window rule. problem is why the window is refused
+// ("" when it is not).
+func parseFleetReportQuery(sinceArg, untilArg string, now time.Time) (since, until time.Time, problem string) {
 	var err error
-	if since, err = time.Parse(time.RFC3339, sinceArg); err != nil {
-		return since, until, "since is not an RFC 3339 time"
+	if since, err = parseWhen(sinceArg, now); err != nil {
+		return since, until, "since: " + err.Error()
 	}
-	until = now
-	if untilArg != "" {
-		if until, err = time.Parse(time.RFC3339, untilArg); err != nil {
-			return since, until, "until is not an RFC 3339 time"
-		}
+	if until, err = parseWhen(untilArg, now); err != nil {
+		return since, until, "until: " + err.Error()
+	}
+	if until.IsZero() {
+		until = now // "" (or "all"): the window runs to now
 	}
 	return since, until, fleetWindowProblem(since, until)
 }
@@ -120,24 +123,24 @@ func (s *Server) ownerFleetReport(ctx context.Context, since, until time.Time) (
 	return s.fleetReportView(ctx, exclude, since, until, fleetReportReadMaxBytes)
 }
 
-// handleAPIFleetReport is GET /api/fleet-report?since=<RFC 3339>[&until=<RFC
-// 3339>]: the report as JSON, exactly the tool's shape.
+// handleAPIFleetReport is GET /api/fleet-report?since=<when>[&until=<when>]
+// (parseFleetReportQuery): the report as JSON, exactly the tool's shape.
 func (s *Server) handleAPIFleetReport(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Focus == nil {
 		s.writeFeatureDisabled(w, r, features.Focus)
 		return
 	}
 	ctx := r.Context()
-	if p, ok := authz.From(ctx); !ok || p.UserID <= 0 || p.Via != authz.ViaToken {
+	if _, ok := personalTokenPrincipal(ctx); !ok {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": FleetReportNeedPersonalToken})
 		return
 	}
 	q := r.URL.Query()
 	if strings.TrimSpace(q.Get("since")) == "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the query is ?since=<RFC 3339>[&until=<RFC 3339>]"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": fleetReportQueryBadRequest})
 		return
 	}
-	since, until, why := parseFleetWindow(q.Get("since"), q.Get("until"), s.now())
+	since, until, why := parseFleetReportQuery(q.Get("since"), q.Get("until"), s.now())
 	if why != "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": why})
 		return
@@ -191,14 +194,6 @@ func (s *Server) handleFleetReportPage(w http.ResponseWriter, r *http.Request) {
 	s.writeNavDocument(w, r, http.StatusOK, "Work report", ui.NavFleetReport, false, b.String())
 }
 
-// fleetReportStates are the report's states in the page's order, with each
-// group's heading.
-var fleetReportStates = []struct{ state, heading string }{
-	{"waiting", "Waiting on you"},
-	{"active", "Working now"},
-	{"ended", "Finished"},
-}
-
 // fleetReportPageView is rep as its page draws it into v: the sessions
 // grouped by state, each group in the report's order (most recently active
 // first), every free-text field as the report carries it.
@@ -222,9 +217,10 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 		}
 		by[f.State] = append(by[f.State], card)
 	}
-	for _, st := range fleetReportStates {
-		if len(by[st.state]) > 0 {
-			v.Groups = append(v.Groups, ui.FleetReportGroup{Key: st.state, Heading: st.heading, Sessions: by[st.state]})
+	// The states in the order and words the CLI uses too (fleetstate).
+	for _, st := range fleetstate.Groups {
+		if len(by[st.State]) > 0 {
+			v.Groups = append(v.Groups, ui.FleetReportGroup{Key: st.State, Heading: st.Heading, Sessions: by[st.State]})
 		}
 	}
 	v.Count, v.Omitted, v.Gaps = len(rep.Sessions), rep.Coverage.Omitted, rep.Coverage.Gaps
