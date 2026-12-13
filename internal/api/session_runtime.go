@@ -130,11 +130,17 @@ func withRoute(ctx context.Context, a agents.Agent, sess agents.ChatSession, che
 		// An opencode session: its own headers and its own ccd path
 		// (agents.OpencodeResponsesPath), so a ccd that predates opencode
 		// lanes answers 404 and runs nothing. Never a check's (a stall check
-		// is always a claude-code route, nudgeRoute) and never pinned: the
-		// primary chat is never an opencode session (the spend door refuses
-		// it too, chiefSessionFor).
+		// is always a claude-code route, nudgeRoute).
 		h.Set(agents.HeaderOCSession, sess.SessionKey)
 		h.Set(agents.HeaderOCModel, sess.Model)
+		if sess.IsDefault && !check {
+			// 🔴 THE PRIMARY'S LANE IS PINNED, as a Claude Code primary's is:
+			// a primary on OpenRouter (the owner's choice,
+			// chief_primary_model.go) must not be the lane stopped for a side
+			// chat, nor refused at the cap. It also opens the lane with the
+			// primary's instructions, not a side session's.
+			h.Set(agents.HeaderOCPinned, "1")
+		}
 	default:
 		return ctx
 	}
@@ -257,10 +263,23 @@ func (s *Server) handleAgentSessionDefault(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+	// 🔴 THE CHIEF'S PRIMARY MODEL HAS ONE WRITER, the owner's Primary model
+	// pick (chief_primary_model.go): an OpenRouter chat is refused here, with
+	// nothing moved, pointing at that pick. Any other chat made the primary
+	// clears the choice once it has moved (clearPrimaryModel), so the rollover
+	// never takes the primary back to a model the owner moved off.
+	chief := s.isChiefAgent(ctx, a)
+	if chief && sess.Runtime == agents.SessionRuntimeOpencode {
+		http.Error(w, errMakePrimaryOpenRouter.Error(), http.StatusBadRequest)
+		return
+	}
 	if err := st.SetDefaultSession(ctx, a.ID, sess.ID); err != nil {
 		s.logger.Printf("agents: set default session %d for %d: %v", sess.ID, a.ID, err)
 		http.Error(w, "could not set the default session", http.StatusInternalServerError)
 		return
+	}
+	if chief {
+		s.clearPrimaryModel(ctx, a)
 	}
 	// Made primary from a row of ANOTHER chat than the open one: stay on the
 	// open one (stayOnCurrent, chief_chats.go).

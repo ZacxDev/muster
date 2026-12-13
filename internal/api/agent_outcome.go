@@ -654,6 +654,11 @@ func turnFailureCounts(ctx context.Context, err error) (string, bool) {
 	if errors.Is(err, ErrAgentBeingReplaced) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return "", false
 	}
+	// A turn to an OpenRouter primary re-queued for the Claude primary
+	// (chief_primary_model.go): delivered there, not failed.
+	if isPrimaryRequeued(err) {
+		return "", false
+	}
 	var rt *agents.RuntimeError
 	if errors.As(err, &rt) && (rt.Status == http.StatusServiceUnavailable && rt.Type == "not_ready" ||
 		rt.Status == http.StatusConflict && (rt.Type == "busy" || rt.Type == "rate_limited")) {

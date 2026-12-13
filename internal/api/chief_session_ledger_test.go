@@ -95,14 +95,17 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/chief_chats.go (*Server).openSideChatOn → CreateSessionOn":            "OWNER (a side chat, its own lane or opencode server)",
 		"internal/api/chief_chats.go (*Server).handleChiefSideChat → primarySession":        "OWNER (elects the primary first)",
 		"internal/api/chief_chats.go (*Server).setChatArchived → primarySession":            "OWNER (archive leaves you on the primary)",
-		// The fresh primary's one switch (startFreshPrimary): the owner's
+		// The fresh primary's one switch (switchPrimary): the owner's
 		// Fresh primary, and the automatic rollover, which reads the primary
 		// it judges first.
-		"internal/api/chief_chats.go (*Server).startFreshPrimary → primarySession":           "OWNER (elects the primary first)",
-		"internal/api/chief_chats.go (*Server).startFreshPrimary → FreshPrimary":             "OWNER (a fresh primary: the owner's, or the automatic rollover's)",
-		"internal/api/chief_primary_rollover.go (*Server).rollChiefPrimary → primarySession": "PRIMARY (a read of the primary whose context is judged)",
-		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":      "OWNER (elects the primary first, so it is refused as a source)",
-		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":         "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
+		"internal/api/chief_chats.go (*Server).switchPrimary → primarySession": "OWNER (elects the primary first)",
+		"internal/api/chief_chats.go (*Server).switchPrimary → FreshPrimary":   "OWNER (a fresh primary: the owner's, the automatic rollover's, or an OpenRouter primary moved to Claude)",
+		// The owner's Primary model pick (chief_primary_model.go): reads the
+		// primary to tell whether it is already on the pick.
+		"internal/api/chief_primary_model.go (*Server).handleChiefPrimaryModel → primarySession": "OWNER (a read: is the primary already on the model picked)",
+		"internal/api/chief_primary_rollover.go (*Server).rollChiefPrimary → primarySession":     "PRIMARY (a read of the primary whose context is judged)",
+		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":          "OWNER (elects the primary first, so it is refused as a source)",
+		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":             "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
 
 		// --- not a delivery into a chief's chat
 		"internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → LatestOrCreateSession": "NOT-A-DELIVERY (a new agent's first turn: its first session)",

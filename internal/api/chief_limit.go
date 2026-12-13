@@ -319,8 +319,10 @@ const handoverReadRows = 400
 
 // chatHandover is chat sess's conversation as a handover (chieflimit.Handover)
 // behind preface; skipFirst drops its first message (the handover that
-// opened it). "" when it holds no text.
-func (s *Server) chatHandover(ctx context.Context, sess agents.ChatSession, preface string, skipFirst bool) (string, int, error) {
+// opened it), and the row exclude (> 0) is left out: a turn's own row that
+// its door removes and delivers again (fallBackPrimary). "" when it holds no
+// text.
+func (s *Server) chatHandover(ctx context.Context, sess agents.ChatSession, preface string, skipFirst bool, exclude int64) (string, int, error) {
 	// Tool rows sit between the text ones: read well past the 20 kept.
 	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, sess.ID, handoverReadRows)
 	if err != nil {
@@ -333,6 +335,9 @@ func (s *Server) chatHandover(ctx context.Context, sess agents.ChatSession, pref
 	}
 	in := make([]chieflimit.Message, 0, len(msgs))
 	for _, m := range msgs {
+		if exclude > 0 && m.ID == exclude {
+			continue
+		}
 		in = append(in, chieflimit.Message{Role: m.Role, Kind: m.Kind, Content: m.Content})
 	}
 	text, n := chieflimit.Handover(in, preface, fence.NewNonce())
@@ -408,7 +413,7 @@ func (s *Server) handleChiefFallback(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("chief chats: %s: record chat %d as continuing %d on OpenRouter: %v", a.Name, next.ID, src.ID, err)
 	}
 	s.logger.Printf("chief chats: %s: chat %d continues on OpenRouter in %d (%s) after a Claude usage limit", a.Name, src.ID, next.ID, next.Model)
-	s.carryConversation(ctx, a, src, next, fallbackHandoverPreface, false, release)
+	s.carryConversation(ctx, a, src, next, fallbackHandoverPreface, false, 0, release)
 	s.answerSessionOpened(ctx, w, r, a, next)
 }
 
@@ -462,24 +467,26 @@ func (s *Server) handleChiefSwitchBack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Printf("chief chats: %s: OpenRouter chat %d carried back to Claude chat %d", a.Name, src.ID, back.ID)
-	s.carryConversation(ctx, a, src, back, switchBackHandoverPreface, true, release)
+	s.carryConversation(ctx, a, src, back, switchBackHandoverPreface, true, 0, release)
 	s.answerSessionOpened(ctx, w, r, a, back)
 }
 
 // carryConversation runs, in the background, the turn of chat to that carries
 // chat from's conversation (chatHandover; skipFirst drops from's own opening
-// handover), and stores it. done is called once it has ended.
+// handover, exclude a row of from's that is delivered again on its own), and
+// stores it. done is called once it has ended.
 //
 // 🔴 MUSTER'S TURN, NOT THE OWNER'S (runUserTurn: notTyped), as every
 // handover's: it releases no owner_asked gate.
-func (s *Server) carryConversation(ctx context.Context, a agents.Agent, from, to agents.ChatSession, preface string, skipFirst bool, done func()) {
+func (s *Server) carryConversation(ctx context.Context, a agents.Agent, from, to agents.ChatSession, preface string, skipFirst bool,
+	exclude int64, done func()) {
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentTurnBudget(a.Kind))
 	endPending := s.countSessionTurn(a, to.SessionKey)
 	safeGo(s.logger, "chief carry conversation", func() {
 		defer done()
 		defer cancel()
 		defer endPending()
-		text, n, err := s.chatHandover(hctx, from, preface, skipFirst)
+		text, n, err := s.chatHandover(hctx, from, preface, skipFirst, exclude)
 		if err != nil || n == 0 {
 			why := "it holds no messages"
 			if err != nil {

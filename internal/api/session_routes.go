@@ -2478,7 +2478,9 @@ func (s *Server) startRouteTurn(ctx context.Context, chief agents.Agent, sess ag
 	}
 	sctx, scancel := s.streamContext(context.WithoutCancel(ctx))
 	tctx, cancel := context.WithTimeout(sctx, budget)
-	tctx = chiefusage.WithTrigger(withTurnInput(tctx, row.ID), turnTriggerFor(notTyped, nil))
+	// The row is removed on a turn not sent (below), so a fall back of an
+	// OpenRouter primary does not carry it as well (withTurnRowRequeued).
+	tctx = chiefusage.WithTrigger(withTurnRowRequeued(withTurnInput(tctx, row.ID)), turnTriggerFor(notTyped, nil))
 	s.attention.deliveries.Add(1)
 	safeGoDone(s.logger, "route turn", &s.attention.deliveries, func() {
 		defer scancel()

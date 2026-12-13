@@ -115,6 +115,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{id}/sessions":                   teamAgentRefused,
 	"POST /agents/{id}/sessions/side":              teamAgentRefused,
 	"POST /agents/{id}/sessions/fresh-primary":     teamAgentRefused,
+	"POST /agents/{id}/sessions/primary-model":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/continue":    teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/fallback":    teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/switch-back": teamAgentRefused,

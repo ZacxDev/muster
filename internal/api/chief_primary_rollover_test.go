@@ -343,6 +343,10 @@ type rollGateway struct {
 	keys  []string
 	texts []string
 	fail  map[string]error
+	// onTurn, when set, runs at the start of each turn with its session key
+	// (outside mu): what a runtime's requests do meanwhile, e.g. reach the
+	// spend door.
+	onTurn func(key string)
 }
 
 func (g *rollGateway) Chat(context.Context, agents.Agent, string, string, func(string)) (string, error) {
@@ -350,6 +354,9 @@ func (g *rollGateway) Chat(context.Context, agents.Agent, string, string, func(s
 }
 
 func (g *rollGateway) ChatWithTools(_ context.Context, _ agents.Agent, key, _, text string, _ []agents.ToolDef, _ agents.ToolDispatch, emit agents.StreamEmit) (string, error) {
+	if g.onTurn != nil {
+		g.onTurn(key)
+	}
 	g.mu.Lock()
 	g.keys, g.texts = append(g.keys, key), append(g.texts, text)
 	err := g.fail[key]

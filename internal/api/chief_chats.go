@@ -24,6 +24,8 @@ import (
 //	POST /agents/{id}/sessions/{sid}/archive     archive a side chat
 //	POST /agents/{id}/sessions/{sid}/unarchive   unarchive it
 //	POST /agents/{id}/sessions/fresh-primary     a fresh primary, with a handover
+//	POST /agents/{id}/sessions/primary-model     the primary's model, then a fresh
+//	                                             primary on it (chief_primary_model.go)
 //	POST /agents/{id}/sessions/{sid}/continue    a side chat continued in a new
 //	                                             session (chief_continue.go)
 //	POST /agents/{id}/sessions/{sid}/fallback    Continue on OpenRouter after a
@@ -48,6 +50,9 @@ func (s *Server) registerChiefChatRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/sessions/side", s.requireOperatorWrite(s.handleChiefSideChat))
 	// The handover runs chief turns: only with a gateway.
 	mux.HandleFunc("POST /agents/{id}/sessions/fresh-primary", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefFreshPrimary))))
+	// The primary's model, then a fresh primary on it (chief_primary_model.go):
+	// the same handover, so the same door.
+	mux.HandleFunc("POST /agents/{id}/sessions/primary-model", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefPrimaryModel))))
 	// So does continuing a side chat in a new session (chief_continue.go).
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/continue", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefContinue))))
 	// The chief's Claude accounts at their limit (chief_limit.go): Continue on
@@ -300,24 +305,31 @@ func (s *Server) handleChiefFreshPrimary(w http.ResponseWriter, r *http.Request)
 	// that chat is replaced. None named: the primary as read now.
 	expect, _ := strconv.ParseInt(r.URL.Query().Get(ui.ChiefFreshPrimaryParam), 10, 64)
 	_, fresh, err := s.startFreshPrimary(ctx, a, expect, FreshPrimaryHandoverPrompt, nil, nil)
-	switch {
-	case errors.Is(err, errNoPrimaryChatStore):
-		http.Error(w, "this deployment's store has no primary chat", http.StatusNotImplemented)
-		return
-	case errors.Is(err, errPrimaryUnreadable):
-		http.Error(w, "could not open the primary chat", http.StatusInternalServerError)
-		return
-	case errors.Is(err, agents.ErrFreshPrimaryBusy):
-		http.Error(w, agents.ErrFreshPrimaryBusy.Error(), http.StatusConflict)
-		return
-	case errors.Is(err, agents.ErrPrimaryMoved):
-		http.Error(w, agents.ErrPrimaryMoved.Error(), http.StatusConflict)
-		return
-	case err != nil:
-		http.Error(w, "could not start a fresh primary chat", http.StatusInternalServerError)
+	if !writeFreshPrimaryError(w, err) {
 		return
 	}
 	s.answerSessionOpened(ctx, w, r, a, fresh)
+}
+
+// writeFreshPrimaryError answers startFreshPrimary's error err, and reports
+// whether there was none (the caller answers then): the owner's two fresh
+// primary doors (Fresh primary, and the Primary model pick).
+func writeFreshPrimaryError(w http.ResponseWriter, err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, errNoPrimaryChatStore):
+		http.Error(w, "this deployment's store has no primary chat", http.StatusNotImplemented)
+	case errors.Is(err, errPrimaryUnreadable):
+		http.Error(w, "could not open the primary chat", http.StatusInternalServerError)
+	case errors.Is(err, agents.ErrFreshPrimaryBusy):
+		http.Error(w, agents.ErrFreshPrimaryBusy.Error(), http.StatusConflict)
+	case errors.Is(err, agents.ErrPrimaryMoved):
+		http.Error(w, agents.ErrPrimaryMoved.Error(), http.StatusConflict)
+	default:
+		http.Error(w, "could not start a fresh primary chat", http.StatusInternalServerError)
+	}
+	return false
 }
 
 // errNoPrimaryChatStore: the store has no 0115 half, so no primary to replace.
@@ -350,8 +362,31 @@ func (e freshPrimaryNotIdle) Error() string { return "the chief is not idle: " +
 // before the switch: a non-empty answer refuses (freshPrimaryNotIdle, nothing
 // switched). The rollover's idle check is its one use. done, when set, is called once the handover has ended, with the two
 // chats and whether the old chat wrote a handover.
+//
+// The new primary opens on the owner's primary model (primaryTarget,
+// chief_primary_model.go): the chief's default — sideChatRuntime's runtime, no
+// model — when none is chosen, exactly as before.
 func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, expect int64, handover string,
 	gate func() (why string), done func(old, fresh agents.ChatSession, wrote bool)) (old, fresh agents.ChatSession, err error) {
+	t := s.primaryTarget(ctx, a)
+	return s.switchPrimary(ctx, a, expect, t, gate, func(old, fresh agents.ChatSession, release func()) {
+		s.handOverPrimary(ctx, a, old, fresh, handover, func(wrote bool) {
+			release()
+			if done != nil {
+				done(old, fresh, wrote)
+			}
+		})
+	})
+}
+
+// switchPrimary is THE SWITCH of every fresh primary (startFreshPrimary's, and
+// the OpenRouter primary's fall back to Claude, fallBackPrimary): chief a's
+// primary elected, the one-at-a-time hold taken, gate asked, and a new primary
+// on t made with the old one archived (agents.ChatStore.FreshPrimary — one
+// transaction). after then runs the handover, and must call release once it
+// has ended (the hold is held until then). expect and gate: startFreshPrimary.
+func (s *Server) switchPrimary(ctx context.Context, a agents.Agent, expect int64, t primaryTarget,
+	gate func() (why string), after func(old, fresh agents.ChatSession, release func())) (old, fresh agents.ChatSession, err error) {
 	cs, ok := s.chiefChatStore()
 	if !ok {
 		return agents.ChatSession{}, agents.ChatSession{}, errNoPrimaryChatStore
@@ -380,7 +415,7 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, expect i
 			return agents.ChatSession{}, agents.ChatSession{}, freshPrimaryNotIdle{why: why}
 		}
 	}
-	old, fresh, err = cs.FreshPrimary(ctx, a.ID, expect, a.Name, sideChatRuntime(a), "")
+	old, fresh, err = cs.FreshPrimary(ctx, a.ID, expect, a.Name, t.runtime, t.model)
 	if err != nil {
 		release()
 		if !errors.Is(err, agents.ErrFreshPrimaryBusy) && !errors.Is(err, agents.ErrPrimaryMoved) {
@@ -388,14 +423,10 @@ func (s *Server) startFreshPrimary(ctx context.Context, a agents.Agent, expect i
 		}
 		return agents.ChatSession{}, agents.ChatSession{}, err
 	}
-	s.logger.Printf("chief chats: %s: fresh primary %d (old primary %d archived)", a.Name, fresh.ID, old.ID)
+	s.logger.Printf("chief chats: %s: fresh primary %d on runtime %q, model %q (old primary %d archived)",
+		a.Name, fresh.ID, fresh.Runtime, fresh.Model, old.ID)
 	s.replacedPrimaries.Store(old.ID, fresh.ID)
-	s.handOverPrimary(ctx, a, old, fresh, handover, func(wrote bool) {
-		release()
-		if done != nil {
-			done(old, fresh, wrote)
-		}
-	})
+	after(old, fresh, release)
 	return old, fresh, nil
 }
 
