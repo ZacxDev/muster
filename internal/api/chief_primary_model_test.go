@@ -468,6 +468,24 @@ func TestThePrimaryModelPickIsCheckedStoredAndStartsAFreshPrimary(t *testing.T) 
 	}
 }
 
+// TestAnOpenRouterPickOnASpentDayIsStoredWithoutASwitch: picking an OpenRouter
+// model while the day's budget is spent stores the choice but starts no fresh
+// primary (it would open on the default the primary is already on); the
+// sweep moves it once the day has room.
+func TestAnOpenRouterPickOnASpentDayIsStoredWithoutASwitch(t *testing.T) {
+	f := newPMFixture(t, 150_000, 25)
+	f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")
+	if w := f.pmPost(t, url.Values{"runtime": {agents.SessionRuntimeOpencode}, "model": {pmLuna}}); w.Code != http.StatusOK {
+		t.Fatalf("luna on a spent day: %d %s", w.Code, w.Body)
+	}
+	if got := f.pa.choice(); got != (agents.PrimaryModel{Runtime: agents.SessionRuntimeOpencode, Model: pmLuna}) {
+		t.Errorf("stored %+v, want luna", got)
+	}
+	if got := f.pa.opened(); len(got) != 0 {
+		t.Errorf("a fresh primary was started (%v) though it would open on the default it is on", got)
+	}
+}
+
 // TestMakePrimaryRecordsAnOpenRouterChatsModel: "Make primary" on an
 // OpenRouter chat records its model as the choice (so the door serves it and
 // nothing falls back); on a Claude chat it clears a choice.

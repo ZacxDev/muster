@@ -200,7 +200,11 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "could not open the primary chat", http.StatusInternalServerError)
 		return
 	}
-	if s.primaryOn(a, current, p) {
+	// Compared with what a fresh primary WOULD open on (primaryTarget), not the
+	// pick alone: an OpenRouter pick whose day is spent opens on the default
+	// until the budget resets (the rollover then moves it), so a primary
+	// already on the default is not replaced by another one for nothing.
+	if s.primaryOn(a, current, p) || s.primaryOnTarget(a, current, s.primaryTarget(ctx, a)) {
 		s.answerSessionOpened(ctx, w, r, a, current)
 		return
 	}
@@ -224,6 +228,16 @@ func (s *Server) primaryOn(a agents.Agent, sess agents.ChatSession, p agents.Pri
 	}
 	d := defaultPrimaryTarget(a)
 	return sess.Model == "" && (sess.Runtime == d.runtime || sess.Runtime == agents.SessionRuntimeLegacy)
+}
+
+// primaryOnTarget reports whether chat sess already runs on target t: the
+// default (primaryOn with no choice: a legacy primary counts), or t's runtime
+// and model.
+func (s *Server) primaryOnTarget(a agents.Agent, sess agents.ChatSession, t primaryTarget) bool {
+	if t == defaultPrimaryTarget(a) {
+		return s.primaryOn(a, sess, agents.PrimaryModel{})
+	}
+	return sess.Runtime == t.runtime && sess.Model == t.model
 }
 
 // madePrimaryChoice is "Make primary"'s half of the choice, read BEFORE the
