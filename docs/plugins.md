@@ -3281,11 +3281,13 @@ daily-cap refusals included) — carries the current `budget`, as does
   card in front of you, *Chief's slots are full*, listing the `live_agents`
   with a **Stop** each ([attention.md](attention.md#the-chiefs-slots-card)),
   and the refusal carries its id: `{"error": …, "budget": {…}, "slots_card":
-  <ask id>}`. `chief_slots_card {}` raises (or reuses) the same card when the
-  chief sees the cap is near; it answers `{"slots_card", "raised", "budget"}`,
-  and refuses with no live slot to show. Neither stops anything: only your tap
-  does, and the chief is told in its default session when a stop from the card
-  frees a slot.
+  <ask id>}`. While the card is open, a later refusal refreshes it (its new
+  occupants are added) instead of raising a second. `chief_slots_card {}`
+  raises or refreshes the same card when the chief sees the cap is near; it
+  answers `{"slots_card", "raised", "budget"}`, and refuses with no live slot
+  to show. Neither stops anything: only your tap does, and the chief is told in
+  its default session each time a stop of an agent the card lists frees a
+  slot.
 
 The count is the audit log, one function for both uses
 (`internal/plugins/chief_dispatch.go`, `chiefBudget`): the caps refuse on the

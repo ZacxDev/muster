@@ -14,8 +14,9 @@ import { startServer, Running } from '../lib/server';
 //     its task's number and status, its last activity — each with a Stop of
 //     at least 44px;
 //   - a tap on one row's Stop stops THAT agent (the fixture reads it
-//     stopped; the others still run), and the card follows: a slot is free,
-//     so it is drawn settled in its place, with no rows left to stop.
+//     stopped; the others still run); the card stays open, that row reads
+//     Stopped with no button, and the others keep their Stop, so a second
+//     agent is stopped in the same sitting.
 //
 // The rows are fixture rows (e2e/slotsfix): three running agents the chief
 // started (recorded in its ledger), their tasks, and the owner's open card.
@@ -62,15 +63,14 @@ for (const [label, viewport] of sizes) {
   test.describe(label, () => {
     test.use({ viewport });
 
-    test('the card lists the agents holding the slots, and a Stop stops that one', async ({ page }) => {
+    test('the card lists the agents holding the slots, and stops two of them in one sitting', async ({ page }) => {
       const s = JSON.parse(fix('seed', '1', prefix)) as Seeded;
       await signIn(page, origin);
       await page.goto(origin + '/attention');
       const card = page.locator(`#ask-${s.card}`);
       await expect(card).toBeVisible();
       await expect(card).toContainText("Chief's slots");
-      // Each of the fixture's agents is a row (the shared database may hold
-      // other starts of the operator's chief: they are rows too).
+      // Each agent the card lists is a row.
       for (let i = 0; i < 3; i++) {
         const row = card.locator(`[data-chief-slot][data-agent-id="${s.agents[i]}"]`);
         await expect(row.locator('[data-chief-slot-task]')).toHaveText(`Task #${s.tasks[i]}`);
@@ -89,22 +89,26 @@ for (const [label, viewport] of sizes) {
       await expect(stop).toHaveText('Stop');
       await expect.poll(async () => (await stop.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
 
+      // Two stops in one sitting: the card stays open after each, the stopped
+      // row reads Stopped with no button, and every other row keeps its Stop.
+      const row = (i: number) => page.locator(`#ask-${s.card} [data-chief-slot][data-agent-id="${s.agents[i]}"]`);
       await stop.click();
-      // Back on the feed at the card: settled there once a slot is free (the
-      // fixture's three of five), redrawn otherwise.
-      await page.waitForURL(new RegExp(`/attention(\\?settled=${s.card})?#ask-${s.card}$`));
-      // THAT agent is stopped, the others still run.
-      await expect.poll(() => fix('status', '1', String(s.agents[1]))).toBe('stopped');
+      await page.waitForURL(new RegExp(`/attention#ask-${s.card}$`));
+      await expect(row(1).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
+      await expect(row(1).locator('[data-chief-slot-stop]')).toHaveCount(0);
+      await expect(row(0).locator('[data-chief-slot-stop]')).toHaveText('Stop');
+      await expect(row(2).locator('[data-chief-slot-stop]')).toHaveText('Stop');
+
+      await row(2).locator('[data-chief-slot-stop]').click();
+      await page.waitForURL(new RegExp(`/attention#ask-${s.card}$`));
+      await expect(row(2).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
+      await expect(row(1).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
+      await expect(row(0).locator('[data-chief-slot-stop]')).toHaveText('Stop');
+
+      // THOSE two agents are stopped, the third still runs.
+      expect(fix('status', '1', String(s.agents[1]))).toBe('stopped');
+      expect(fix('status', '1', String(s.agents[2]))).toBe('stopped');
       expect(fix('status', '1', String(s.agents[0]))).toBe('running');
-      expect(fix('status', '1', String(s.agents[2]))).toBe('running');
-      // The row follows: the stopped agent holds no slot, so it is no longer
-      // on the card, and nothing on the card stops it again.
-      const after = page.locator(`#ask-${s.card}`);
-      await expect(after).toBeVisible();
-      await expect(after.locator(`[data-chief-slot][data-agent-id="${s.agents[1]}"]`)).toHaveCount(0);
-      if (new URL(page.url()).searchParams.has('settled')) {
-        await expect(after.locator('[data-chief-slot-stop]')).toHaveCount(0);
-      }
     });
   });
 }

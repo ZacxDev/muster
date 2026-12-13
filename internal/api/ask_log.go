@@ -1031,6 +1031,14 @@ func (w askLoggingAttention) FollowedAsks(ctx context.Context, ids []int64) (map
 	return rd.FollowedAsks(ctx, ids)
 }
 
+func (w askLoggingAttention) AddChiefSlotsAgents(ctx context.Context, id int64, ids []int64) (attention.Ask, error) {
+	st, ok := w.Store.(chiefSlotsAdder)
+	if !ok {
+		return attention.Ask{}, attention.ErrNotFound
+	}
+	return st.AddChiefSlotsAgents(ctx, id, ids)
+}
+
 func (w askLoggingAttention) AnswerTeamPageCard(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	st, ok := w.Store.(teamPageCardAnswerer)
 	if !ok {

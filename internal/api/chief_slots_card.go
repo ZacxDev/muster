@@ -5,9 +5,12 @@ import (
 	"errors"
 	"html"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
@@ -32,25 +35,31 @@ import (
 //     slots are full". The chief can raise the same card on purpose
 //     (chief_slots_card) when its budget is nearly full.
 //   - 🔴 ONE OPEN CARD PER OWNER: 0236's unique index refuses a second, and a
-//     refused insert REUSES the open card (no second card, no second push).
-//   - The card's rows are read WHEN IT IS DRAWN (chiefSlotsViewFor), never
-//     stored: each agent holding a slot — its name, its task's number and
-//     status, its last activity, and "Working now" while a turn of its runs —
-//     with a Stop. A start still in flight and a host window hold a slot too,
-//     and are listed without one (they are stopped elsewhere).
+//     refused insert REFRESHES the open card instead: the occupants it does
+//     not list yet are added (AddChiefSlotsAgents). No second card, no second
+//     push.
+//   - The card LISTS agents (attention.Ask.ChiefSlotsAgents: its occupants
+//     when raised, and those each refresh added); what it shows of them is
+//     read WHEN IT IS DRAWN (chiefSlotsViewFor): its name, its task's number
+//     and status, its last activity, "Working now" while a turn of its runs,
+//     and a Stop while it runs — or "Stopped", with no button, once it does
+//     not. A start still in flight and a host window hold a slot too, and are
+//     shown without a Stop (they are stopped elsewhere).
 //   - Stop STOPS (never deletes): the agent keeps its chat and its task, and
 //     can be started again. A row whose agent is working asks once more
 //     before it cuts the turn off; any other row stops on one tap.
-//   - After a stop (from the card, or the agent's own page): the card is
-//     redrawn, and CLOSED once the chief has a slot free; the chief is told
-//     in its default session (writeChiefNote, as an outcome is), so it learns
-//     the slot is free without polling.
+//   - The card STAYS OPEN after a stop (owner decision), so several stale
+//     agents can be stopped in one sitting. It closes when the owner dismisses
+//     it, or when no agent it lists is still running. Each stop of an agent it
+//     lists (from the card, or the agent's own page) tells the chief in its
+//     default session (writeChiefNote, as an outcome is), so it learns a slot
+//     is free without polling.
 //
 // 🔴 THE STOP IS THE BROWSER STOP'S OWN AUTHORIZATION, AND NARROWER: the
 // route is requireOperatorWrite (the owner's session, same-origin), the card
 // is read under the reader's row-level security and must be THEIR open slots
 // card, the agent must be one the card lists NOW (a slot of the reader's own
-// chief budget, read as the reader), and the stop itself goes through
+// chief budget, read as the reader, that the card lists), and the stop itself goes through
 // teamLifecycle and lifecycleNow — the agent page's Stop's body, the
 // provisioner reading the agent under the acting principal again. A Stop
 // needs no fresh sign-in, as the agent page's does not (agents.go: "Stop does
@@ -81,6 +90,8 @@ const (
 	chiefSlotsStarting    = "Starting: no agent yet"
 	chiefSlotsHostWindow  = "Runs in a window on its host: stop it there"
 	chiefSlotsUnreadable  = "The agents holding the slots could not be read now."
+	chiefSlotsStopped     = "Stopped"
+	chiefSlotsTitle0      = "Chief's slots"
 	chiefSlotsClosedText  = "While it was open, this card listed the agents holding your chief's slots, each with a Stop."
 )
 
@@ -91,8 +102,8 @@ const (
 		"activity and whether it is working now — and a Stop button for each. Use it when your budget's live is at or near live_cap " +
 		"and your owner wants something started; a start refused for the live cap raises the same card by itself. It only RAISES the " +
 		"card: you cannot stop an agent, only your owner's tap does, and muster tells you in your default session when a slot frees. " +
-		"While a card is open, calling again reuses it (no second card, no second notification). Returns slots_card (its ask id), " +
-		"raised (false when it was already open) and your budget."
+		"While a card is open, calling again refreshes it (agents started since are added; no second card, no second notification). " +
+		"Returns slots_card (its ask id), raised (false when it was already open) and your budget."
 	successionLiveCapCard = "you already have the most live agents muster may start for you: the slots card (Chief's slots are full) " +
 		"on your Asks lists them, each with a Stop"
 	chiefSlotsNoneHeld = "no agent you started holds a live slot now (budget: live is 0): there is nothing for your owner to stop, " +
@@ -134,8 +145,9 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 	if !s.chiefSlotsOn() {
 		return attention.Ask{}, false, errors.New("the slots card is off here")
 	}
+	ids := recordedSlots(b)
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
-		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, Timeout: chiefSlotsTimeout})
+		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: ids, Timeout: chiefSlotsTimeout})
 	switch {
 	case err == nil:
 		s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
@@ -146,10 +158,36 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 		if !ok {
 			return attention.Ask{}, false, errors.New("an open slots card exists but could not be read")
 		}
+		// The refresh: the occupants it does not list yet are added.
+		if add, ok := s.ext.Attention.(chiefSlotsAdder); ok {
+			if got, err := add.AddChiefSlotsAgents(ctx, open.ID, ids); err == nil {
+				open = got
+			} else {
+				s.logger.Printf("chief slots: refresh card %d: %v", open.ID, err)
+			}
+		}
 		s.attentionChanged(open.Owner, attentionAskKey(open.ID))
 		return open, false, nil
 	}
 	return attention.Ask{}, false, err
+}
+
+// chiefSlotsAdder is the attention store's refresh of an open slots card
+// (attention.PGStore.AddChiefSlotsAgents; forwarded by the ask log's wrapper).
+type chiefSlotsAdder interface {
+	AddChiefSlotsAgents(ctx context.Context, id int64, ids []int64) (attention.Ask, error)
+}
+
+// recordedSlots is the recorded agents among b's live entries, oldest first:
+// what a card lists.
+func recordedSlots(b plugins.ChiefBudget) []int64 {
+	var out []int64
+	for _, la := range b.LiveAgents {
+		if la.ID != nil && la.HostDispatch == 0 {
+			out = append(out, *la.ID)
+		}
+	}
+	return out
 }
 
 // openChiefSlotsCard is ctx's principal's open slots card, if any.
@@ -255,7 +293,9 @@ type chiefSlotRow struct {
 	// stoppable: a recorded agent of the reader's, drawn with Stop; note says
 	// why a row has none.
 	stoppable bool
-	note      string
+	// stopped: a listed agent that no longer runs (its row reads Stopped).
+	stopped bool
+	note    string
 }
 
 // chiefSlotsBack values: where a Stop from the card lands.
@@ -279,8 +319,21 @@ func (s *Server) chiefSlotsViewFor(ctx context.Context, a attention.Ask, back st
 		return v
 	}
 	v.live, v.cap, v.full = b.Live, b.LiveCap, b.LiveFull()
+	tasks := map[int64]int64{}
 	for _, la := range b.LiveAgents {
-		v.rows = append(v.rows, s.chiefSlotRowOf(ctx, la))
+		if la.ID != nil {
+			tasks[*la.ID] = la.Task
+		}
+	}
+	for _, id := range a.ChiefSlotsAgents {
+		v.rows = append(v.rows, s.chiefSlotRowOf(ctx, plugins.ChiefLiveAgent{ID: &id, Task: tasks[id]}))
+	}
+	// What else holds a slot and is no agent of muster's to stop: a start in
+	// flight, a host window.
+	for _, la := range b.LiveAgents {
+		if la.ID == nil || la.HostDispatch > 0 {
+			v.rows = append(v.rows, s.chiefSlotRowOf(ctx, la))
+		}
 	}
 	return v
 }
@@ -316,8 +369,13 @@ func (s *Server) chiefSlotRowOf(ctx context.Context, la plugins.ChiefLiveAgent) 
 			r.name, r.note = "Agent "+strconv.FormatInt(*la.ID, 10), "It could not be read now."
 			break
 		}
-		r.agentID, r.name, r.href = ag.ID, s.agentLabel(ctx, ag), ui.AgentPath(ag.Name)
-		r.activity, r.working, r.stoppable = ag.ActivityAt, s.agentTurnInFlight(ctx, ag), true
+		r.agentID, r.name, r.href, r.activity = ag.ID, s.agentLabel(ctx, ag), ui.AgentPath(ag.Name), ag.ActivityAt
+		if !agentLive(ag.Status) {
+			// Stopped (from this card or anywhere else): listed, no button.
+			r.stopped = true
+			break
+		}
+		r.working, r.stoppable = s.agentTurnInFlight(ctx, ag), true
 		if r.task == 0 && ag.NoteID != nil {
 			r.task = *ag.NoteID
 		}
@@ -341,7 +399,7 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 		b.WriteString(`<p class="text-sm text-fg2" data-attention-text data-chief-slots-unread>` + chiefSlotsUnreadable + "</p>\n")
 		return b.String()
 	}
-	head := chiefSlotsNearTitle
+	head := chiefSlotsTitle0
 	if v.full {
 		head = chiefSlotsFullTitle
 	}
@@ -357,6 +415,9 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 		if r.agentID > 0 {
 			b.WriteString(` data-agent-id="` + strconv.FormatInt(r.agentID, 10) + `"`)
 		}
+		if r.stopped {
+			b.WriteString(` data-stopped`)
+		}
 		b.WriteString(`>`)
 		name := esc(r.name)
 		if r.href != "" {
@@ -365,8 +426,11 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 			name = `<span class="font-semibold text-fg" data-chief-slot-name>` + name + `</span>`
 		}
 		b.WriteString(`<div class="flex min-w-0 flex-wrap items-center gap-x-2">` + name)
-		if r.working {
+		switch {
+		case r.working:
 			b.WriteString(ui.AsksKindBadge("waiting", chiefSlotsWorking))
+		case r.stopped:
+			b.WriteString(`<span class="text-sm font-semibold text-fg2" data-chief-slot-stopped>` + chiefSlotsStopped + `</span>`)
 		}
 		b.WriteString(`</div>`)
 		var facts []string
@@ -418,8 +482,8 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 
 // handleChiefSlotsStop is POST /attention/chief-slots/{ask}/agents/{id}/stop:
 // a row's Stop. See the file's header for who may. Lands back where it was
-// tapped (back): the ask's page, or the Asks feed at the card — settled there
-// once the card closed.
+// tapped (back): the ask's page, or the Asks feed at the card (still open,
+// the row now Stopped) — settled there once no agent it lists runs.
 func (s *Server) handleChiefSlotsStop(w http.ResponseWriter, r *http.Request) {
 	if !s.chiefSlotsOn() || s.ext.Provisioner == nil {
 		http.NotFound(w, r)
@@ -444,10 +508,10 @@ func (s *Server) handleChiefSlotsStop(w http.ResponseWriter, r *http.Request) {
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such card.")
 		return
 	}
-	// 🔴 AN AGENT THE CARD LISTS NOW: one of the slots of the reader's own
-	// chief budget, read as the reader. Never an agent named only by the
-	// request.
-	if !s.chiefSlotsHolds(ctx, agentID) {
+	// 🔴 AN AGENT THE CARD LISTS, HOLDING A SLOT NOW: one the card was raised
+	// or refreshed with, and one of the slots of the reader's own chief
+	// budget, read as the reader. Never an agent named only by the request.
+	if !slices.Contains(card.ChiefSlotsAgents, agentID) || !s.chiefSlotsHolds(ctx, agentID) {
 		s.renderAttentionPage(w, r, http.StatusConflict, "That agent no longer holds one of your chief's slots.")
 		return
 	}
@@ -499,41 +563,56 @@ func (s *Server) chiefSlotsHolds(ctx context.Context, id int64) bool {
 	return false
 }
 
-// chiefSlotsAfterStop settles ctx's principal's slots card after agent id was
-// stopped: closed when the chief has a slot free, redrawn otherwise; and the
-// chief that started the agent is told, when the stop came from the card or
-// it closed the card. It reports whether the card closed. A no-op with no
-// open card and not viaCard.
+// chiefSlotsAfterStop settles ctx's principal's open slots card after agent
+// id was stopped, when the card lists it: closed once no agent it lists is
+// still running, redrawn otherwise (the row now Stopped); and the chief is
+// told, each time. It reports whether the card closed. A no-op when no open
+// card lists id.
 func (s *Server) chiefSlotsAfterStop(ctx context.Context, id int64, viaCard bool) bool {
 	if !s.chiefSlotsOn() {
 		return false
 	}
 	card, open := s.openChiefSlotsCard(ctx)
-	if !open && !viaCard {
+	if !open || !slices.Contains(card.ChiefSlotsAgents, id) {
 		return false
 	}
-	b := s.chiefBudgetNow(ctx)
+	running := s.listedRunning(ctx, card)
 	closed := false
-	if open && b != nil && !b.LiveFull() {
+	if running == 0 {
 		if _, err := s.cancelAsk(ctx, card.ID); err == nil {
 			closed = true
 		} else if !errors.Is(err, attention.ErrNotOpen) && !errors.Is(err, attention.ErrNotFound) {
 			s.logger.Printf("chief slots: close card %d: %v", card.ID, err)
 		}
 	}
-	if open && !closed {
+	if !closed {
 		s.attentionChanged(card.Owner, attentionAskKey(card.ID))
 	}
-	if viaCard || closed {
-		s.noteSlotFreedToChief(ctx, id, b, viaCard)
-	}
+	s.noteSlotFreedToChief(ctx, id, s.chiefBudgetNow(ctx), viaCard, closed)
 	return closed
+}
+
+// listedRunning is how many agents card lists that still run (a read that
+// fails counts as running: the card stays open rather than close on an
+// error).
+func (s *Server) listedRunning(ctx context.Context, card attention.Ask) int {
+	n := 0
+	for _, id := range card.ChiefSlotsAgents {
+		ag, err := s.ext.Agents.Get(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue // deleted: it runs no more
+		}
+		if err != nil || agentLive(ag.Status) {
+			n++
+		}
+	}
+	return n
 }
 
 // noteSlotFreedToChief tells the chief that started agent id that it was
 // stopped, with the budget now (nil: unread): THE note a stop on the card
 // writes (writeChiefNote: a row in its default session, no turn).
-func (s *Server) noteSlotFreedToChief(ctx context.Context, id int64, b *plugins.ChiefBudget, viaCard bool) {
+func (s *Server) noteSlotFreedToChief(ctx context.Context, id int64, b *plugins.ChiefBudget, viaCard, closed bool) {
 	a, err := s.ext.Agents.Get(ctx, id)
 	if err != nil {
 		return
@@ -549,13 +628,13 @@ func (s *Server) noteSlotFreedToChief(ctx context.Context, id int64, b *plugins.
 	if err != nil || chief.ID == a.ID || chief.OwnerID != a.OwnerID {
 		return
 	}
-	if err := s.writeChiefNote(ctx, chief, chiefSlotFreedNote(a, s.agentLabel(ctx, a), b, viaCard)); err != nil {
+	if err := s.writeChiefNote(ctx, chief, chiefSlotFreedNote(a, s.agentLabel(ctx, a), b, viaCard, closed)); err != nil {
 		s.logger.Printf("chief slots: agent %d: note to the chief: %v", a.ID, err)
 	}
 }
 
 // chiefSlotFreedNote is the note's text.
-func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, viaCard bool) string {
+func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, viaCard, closed bool) string {
 	where := "from its page"
 	if viaCard {
 		where = "from the slots card"
@@ -564,12 +643,17 @@ func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, vi
 		". It is stopped, not deleted: it keeps its chat and task, and can be started again."
 	switch {
 	case b == nil:
-		return line + " Read your budget before you start another (agent_dispatch's answer carries it)."
+		line += " Read your budget before you start another (agent_dispatch's answer carries it)."
 	case b.LiveFull():
-		return line + " Your live agents: " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) + " — still full; the card stays open."
+		line += " Your live agents: " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) + " — still full."
+	default:
+		line += " Your live agents: " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) +
+			" — a slot is free: agent_dispatch can start an agent again."
 	}
-	return line + " Your live agents: " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) +
-		" — a slot is free: agent_dispatch can start an agent again. The slots card is closed."
+	if closed {
+		return line + " The slots card is closed: none of the agents it listed is running."
+	}
+	return line + " The slots card stays open for your owner."
 }
 
 // chiefSlotsItem is slots card a as an attention item: a notice titled by its

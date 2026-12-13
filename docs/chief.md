@@ -757,12 +757,14 @@ your [Asks](attention.md#the-chiefs-slots-card): every agent holding a slot,
 with its task's number and status, when it was last active and whether a turn
 of it is running now, each with a **Stop**. Stop stops the agent and does not
 delete it: it keeps its chat and its task and can be started again. Nothing
-stops without your tap. There is one such card at a time (more refusals reuse
-it, with no second notification); the refusal names it to the chief
-(`slots_card`), and the chief can raise it on purpose with
-`chief_slots_card` when its budget is nearly full. Once a stop leaves a slot
-free the card closes, and the chief is told in its default session that it can
-start an agent again.
+stops without your tap. The card stays open while you work through it: a
+stopped agent's row reads **Stopped** and the others keep their Stop, and it
+closes when you dismiss it or when none of the agents it lists is running.
+There is one such card at a time (a later refusal adds its new occupants to it,
+with no second notification); the refusal names it to the chief
+(`slots_card`), and the chief can raise it on purpose with `chief_slots_card`
+when its budget is nearly full. Each stop tells the chief in its default
+session, so it learns a slot is free.
 
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is

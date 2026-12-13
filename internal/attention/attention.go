@@ -361,6 +361,10 @@ type Ask struct {
 	// migration 0236; internal/api chief_slots_card.go), false for every
 	// other ask.
 	ChiefSlots bool `json:"-"`
+	// ChiefSlotsAgents are the agents a slots card lists, in the order they
+	// were added (New.ChiefSlotsAgents, AddChiefSlotsAgents); empty for every
+	// other ask.
+	ChiefSlotsAgents []int64 `json:"-"`
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -499,8 +503,11 @@ type New struct {
 	// internal/api raiseChiefSlotsCard; Clean requires a notice. At most one
 	// is open per owner (0236's unique index): a second Create is refused
 	// with a unique violation (ErrChiefSlotsOpen), which the caller reads as
-	// "reuse the open one".
+	// "refresh the open one" (AddChiefSlotsAgents).
 	ChiefSlots bool
+	// ChiefSlotsAgents are the agents a new slots card lists (its occupants
+	// when raised); Clean refuses them on any other ask.
+	ChiefSlotsAgents []int64
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
@@ -592,6 +599,9 @@ func Clean(n New) (New, error) {
 	}
 	if n.ChiefSlots && (!n.Notice || !n.Asker.System) {
 		return n, fmt.Errorf("%w: a slots card is muster's own notice", ErrInvalid)
+	}
+	if len(n.ChiefSlotsAgents) > 0 && !n.ChiefSlots {
+		return n, fmt.Errorf("%w: only a slots card lists agents", ErrInvalid)
 	}
 	if n.Notice {
 		switch {
@@ -867,7 +877,7 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -879,7 +889,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -1117,10 +1127,10 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		phone = raw
 	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27)
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[])
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents)))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {
@@ -1147,6 +1157,29 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 	}
 	return a, tx.Commit(ctx)
+}
+
+// chiefSlotsAgents is a slots card's agents for the insert, never NULL.
+func chiefSlotsAgents(ids []int64) []int64 {
+	if ids == nil {
+		return []int64{}
+	}
+	return ids
+}
+
+// AddChiefSlotsAgents adds ids (those it does not list yet, in order) to the
+// caller's OPEN slots card id: the card's one update (a later live-cap
+// refusal's occupants). ErrNotFound when id is no open slots card of the
+// caller's (row-level security).
+func (s *PGStore) AddChiefSlotsAgents(ctx context.Context, id int64, ids []int64) (Ask, error) {
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks
+		SET chief_slots_agents = chief_slots_agents || ARRAY(SELECT x FROM unnest($2::bigint[]) WITH ORDINALITY AS u(x, i)
+		                                                     WHERE x <> ALL(chief_slots_agents) ORDER BY i)
+		WHERE id = $1 AND chief_slots AND status = 'open' AND expires_at > now() RETURNING `+cols, id, chiefSlotsAgents(ids)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Ask{}, ErrNotFound
+	}
+	return a, err
 }
 
 // AskObject is the audit_log `object` naming an ask.

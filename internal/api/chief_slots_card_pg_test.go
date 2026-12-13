@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -219,10 +220,11 @@ func TestTheSlotsCardListsTheOccupants(t *testing.T) {
 	}
 }
 
-// TestAStopFromTheSlotsCardFreesASlot: a row's Stop stops that agent (status
-// stopped, the agent and its task kept), closes the card now that a slot is
-// free, tells the chief, and the start the cap refused then succeeds.
-func TestAStopFromTheSlotsCardFreesASlot(t *testing.T) {
+// TestAStopKeepsTheSlotsCardOpenAndMarksTheRow: a row's Stop stops that agent
+// (status stopped, the agent and its task kept); the card STAYS OPEN, that
+// row reads Stopped with no button while every other row keeps its Stop; the
+// chief is told a slot is free, and the start the cap refused then succeeds.
+func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 	f := newSlotsFixture(t)
 	f.fill(t)
 	waiting := f.task(t, "approved but refused")
@@ -236,8 +238,8 @@ func TestAStopFromTheSlotsCardFreesASlot(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("the Stop answered HTTP %d %s", rec.Code, rec.Body)
 	}
-	if loc := rec.Header().Get("Location"); loc != "/attention?settled="+strconv.FormatInt(cards[0], 10)+"#ask-"+strconv.FormatInt(cards[0], 10) {
-		t.Errorf("the Stop landed on %q; want the card settled on the feed", loc)
+	if loc := rec.Header().Get("Location"); loc != "/attention#ask-"+strconv.FormatInt(cards[0], 10) {
+		t.Errorf("the Stop landed on %q; want the open card on the feed", loc)
 	}
 	if n := f.sp.stops(victim.ID, 1); n != 1 {
 		t.Fatalf("agent %d was stopped %d time(s), want 1", victim.ID, n)
@@ -258,21 +260,144 @@ func TestAStopFromTheSlotsCardFreesASlot(t *testing.T) {
 		t.Fatalf("the stopped agent's task: %+v %v; want it kept, not completed", n.Status, err)
 	}
 	card, err := f.srv.ext.Attention.Get(f.asOwner, cards[0])
-	if err != nil || card.Status != attention.Cancelled {
-		t.Fatalf("the card after the slot freed: %q %v; want it closed", card.Status, err)
+	if err != nil || card.Status != attention.Open {
+		t.Fatalf("the card after one Stop: %q %v; want it still open", card.Status, err)
+	}
+	html := chiefSlotsCardHTML(f.srv.chiefSlotsViewFor(f.asOwner, card, chiefSlotsBackFeed))
+	rows := strings.Split(html, "<li ")[1:]
+	if len(rows) != plugins.MaxChiefLiveAgents {
+		t.Fatalf("the open card draws %d rows, want all %d it lists:\n%s", len(rows), plugins.MaxChiefLiveAgents, html)
+	}
+	for i, row := range rows {
+		stopped := strings.Contains(row, "data-chief-slot-stopped>Stopped<")
+		hasStop := strings.Contains(row, "data-chief-slot-stop>")
+		if i == 2 && (!stopped || hasStop) {
+			t.Errorf("the stopped agent's row does not read Stopped without a button:\n%s", row)
+		}
+		if i != 2 && (stopped || !hasStop) {
+			t.Errorf("row %d (agent %d, running) lost its Stop:\n%s", i, f.started[i].ID, row)
+		}
+	}
+	if !strings.Contains(html, "Chief&#39;s slots: 4 of 5 live") {
+		t.Errorf("the headline is not the live count after the Stop:\n%s", html)
 	}
 	if ns := f.slotsNotes(t); len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(victim.ID, 10)+") from the slots card") ||
-		!strings.Contains(ns[0], "4 of 5 — a slot is free") {
-		t.Fatalf("the chief's notes about the stop: %q; want one saying a slot is free", ns)
+		!strings.Contains(ns[0], "4 of 5 — a slot is free") || !strings.Contains(ns[0], "stays open") {
+		t.Fatalf("the chief's notes about the stop: %q; want one saying a slot is free and the card stays open", ns)
 	}
-	// The closed card stops nothing more.
-	if rec := f.stopFromCard(f.asOwner, cards[0], f.started[3].ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
-		t.Errorf("a Stop through the closed card answered HTTP %d, want 404", rec.Code)
+	// The stopped row stops nothing again.
+	if rec := f.stopFromCard(f.asOwner, cards[0], victim.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
+		t.Errorf("a second Stop of the stopped agent answered HTTP %d, want 409", rec.Code)
 	}
-	f.mustNotStop(t, f.started[3].ID, "a Stop through the closed card")
 	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": waiting.ID})
 	if strings.Contains(text, `"error"`) || !strings.Contains(text, `"agent_id"`) {
 		t.Fatalf("after the Stop, the refused start is still refused: %s", text)
+	}
+}
+
+// TestTheSlotsCardClosesWhenTheLastListedAgentStops: two stops in one sitting
+// — the first keeps the card open, the second (its last running agent)
+// closes it, lands settled on the feed, and tells the chief; a closed card
+// stops nothing more.
+func TestTheSlotsCardClosesWhenTheLastListedAgentStops(t *testing.T) {
+	f := newSlotsFixture(t)
+	pair := []agents.Agent{f.dispatch(t, f.task(t, "pair one")), f.dispatch(t, f.task(t, "pair two"))}
+	var raised struct {
+		SlotsCard int64 `json:"slots_card"`
+	}
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
+		t.Fatalf("raise the card: %+v %v", raised, err)
+	}
+	id := raised.SlotsCard
+	// A start made after the card was raised holds a slot but is not on it.
+	late := f.dispatch(t, f.task(t, "not on the card"))
+	if rec := f.stopFromCard(f.asOwner, id, late.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
+		t.Errorf("a Stop of an agent the card does not list answered HTTP %d, want 409", rec.Code)
+	}
+	f.mustNotStop(t, late.ID, "a Stop of an agent the card does not list")
+	if rec := f.stopFromCard(f.asOwner, id, pair[0].ID, chiefSlotsBackFeed); rec.Code != http.StatusSeeOther ||
+		rec.Header().Get("Location") != "/attention#ask-"+strconv.FormatInt(id, 10) {
+		t.Fatalf("the first Stop: HTTP %d to %q; want the open card", rec.Code, rec.Header().Get("Location"))
+	}
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Open {
+		t.Fatalf("after the first of two Stops the card is %q, want open", a.Status)
+	}
+	rec := f.stopFromCard(f.asOwner, id, pair[1].ID, chiefSlotsBackFeed)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/attention?settled="+strconv.FormatInt(id, 10)+"#ask-"+strconv.FormatInt(id, 10) {
+		t.Fatalf("the last Stop: HTTP %d to %q; want the card settled on the feed", rec.Code, rec.Header().Get("Location"))
+	}
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Cancelled {
+		t.Fatalf("after its last running agent stopped the card is %q, want closed", a.Status)
+	}
+	if ns := f.slotsNotes(t); len(ns) != 2 || !strings.Contains(ns[1], "The slots card is closed") {
+		t.Fatalf("the chief's notes: %q; want two, the second saying the card closed", ns)
+	}
+	if rec := f.stopFromCard(f.asOwner, id, late.ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("a Stop through the closed card answered HTTP %d, want 404", rec.Code)
+	}
+	f.mustNotStop(t, late.ID, "a Stop through the closed card")
+}
+
+// TestDismissClosesTheSlotsCard: the owner's Dismiss closes the card, and the
+// dismissed card stops nothing.
+func TestDismissClosesTheSlotsCard(t *testing.T) {
+	f := newSlotsFixture(t)
+	f.fill(t)
+	f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
+	cards := f.openNotices(t)
+	if len(cards) != 1 {
+		t.Fatalf("open slots cards %v, want 1", cards)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/attention/asks/"+strconv.FormatInt(cards[0], 10)+"/cancel", nil)
+	req = req.WithContext(f.asOwner)
+	req.SetPathValue("id", strconv.FormatInt(cards[0], 10))
+	rec := httptest.NewRecorder()
+	f.srv.handleAttentionCancelForm(rec, req)
+	if rec.Code >= 400 {
+		t.Fatalf("Dismiss answered HTTP %d %s", rec.Code, rec.Body)
+	}
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, cards[0]); a.Status != attention.Cancelled {
+		t.Fatalf("after Dismiss the card is %q, want closed", a.Status)
+	}
+	if rec := f.stopFromCard(f.asOwner, cards[0], f.started[0].ID, chiefSlotsBackFeed); rec.Code != http.StatusNotFound {
+		t.Errorf("a Stop through the dismissed card answered HTTP %d, want 404", rec.Code)
+	}
+	f.mustNotStop(t, f.started[0].ID, "a Stop through the dismissed card")
+}
+
+// TestALaterRefusalRefreshesTheOpenSlotsCard: a card raised with two
+// occupants, then a refusal at the cap after three more starts: the SAME card
+// now lists all five, in the order they were added, and no second card.
+func TestALaterRefusalRefreshesTheOpenSlotsCard(t *testing.T) {
+	f := newSlotsFixture(t)
+	first := []agents.Agent{f.dispatch(t, f.task(t, "early one")), f.dispatch(t, f.task(t, "early two"))}
+	var raised struct {
+		SlotsCard int64 `json:"slots_card"`
+	}
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
+		t.Fatalf("raise the card: %+v %v", raised, err)
+	}
+	a, _ := f.srv.ext.Attention.Get(f.asOwner, raised.SlotsCard)
+	if want := []int64{first[0].ID, first[1].ID}; !slices.Equal(a.ChiefSlotsAgents, want) {
+		t.Fatalf("the raised card lists %v, want %v", a.ChiefSlotsAgents, want)
+	}
+	later := []agents.Agent{f.dispatch(t, f.task(t, "later one")), f.dispatch(t, f.task(t, "later two")), f.dispatch(t, f.task(t, "later three"))}
+	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
+	if !strings.Contains(text, `"slots_card":`+strconv.FormatInt(raised.SlotsCard, 10)) {
+		t.Fatalf("the refusal %s does not name the open card %d", text, raised.SlotsCard)
+	}
+	var all []int64
+	for _, ag := range append(first, later...) {
+		all = append(all, ag.ID)
+	}
+	a, _ = f.srv.ext.Attention.Get(f.asOwner, raised.SlotsCard)
+	if !slices.Equal(a.ChiefSlotsAgents, all) {
+		t.Fatalf("after the refusal the card lists %v, want %v", a.ChiefSlotsAgents, all)
+	}
+	var open int
+	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM attention_asks WHERE owner_id = $1 AND chief_slots AND status = 'open'`,
+		f.owner).Scan(&open); err != nil || open != 1 {
+		t.Fatalf("open slots cards: %d %v, want 1", open, err)
 	}
 }
 
@@ -300,7 +425,7 @@ func TestTheSlotsCardStopsOnlyWhatItLists(t *testing.T) {
 		t.Errorf("another owner's Stop on the owner's card answered HTTP %d, want 404", rec.Code)
 	}
 	theirs, err := f.srv.ext.Attention.Create(asOther, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
-		Question: "Chief's slots are full: 0 of 5 live", Notice: true, ChiefSlots: true})
+		Question: "Chief's slots are full: 0 of 5 live", Notice: true, ChiefSlots: true, ChiefSlotsAgents: []int64{target.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}

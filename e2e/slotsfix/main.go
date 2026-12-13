@@ -12,7 +12,7 @@
 // The rows (all synthetic): three running agents <prefix>-a, -b, -c, each
 // started by the chief on its own task ("slots: …"), recorded in the ledger as
 // the chief's starts; the first task in review and its agent last active three
-// days ago; and the owner's open slots card.
+// days ago; and the owner's open slots card, listing the three.
 //
 // 🔴 IT REFUSES ANY DATABASE WHOSE NAME DOES NOT END IN "_e2e" (e2edb.Check).
 package main
@@ -137,7 +137,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, owner int64, prefix string) e
 		out.Agents, out.Tasks, out.Names = append(out.Agents, agent), append(out.Tasks, task), append(out.Names, name)
 	}
 	a, err := attention.NewPG(pool).Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: "Chief's slots"},
-		Question: "Chief's slots are nearly full: 3 of 5 live\nStop an agent here to free a slot for your chief.", Notice: true, ChiefSlots: true})
+		Question: "Chief's slots are nearly full: 3 of 5 live\nStop an agent here to free a slot for your chief.", Notice: true, ChiefSlots: true, ChiefSlotsAgents: out.Agents})
 	if err != nil {
 		return fmt.Errorf("card: %w", err)
 	}
