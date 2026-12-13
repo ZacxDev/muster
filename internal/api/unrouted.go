@@ -131,7 +131,7 @@ func (s *Server) sweepUnroutedMessages(ctx context.Context) {
 // a second sweep racing it, by the unique link.
 func (s *Server) raiseUnroutedAsk(ctx context.Context, m plugins.Message) error {
 	octx := s.attentionPrincipal(ctx, m.OwnerID)
-	return s.raiseMessageAsk(octx, m, s.unroutedQuestion(octx, m))
+	return s.raiseMessageAsk(octx, m, s.unroutedQuestion(octx, m), "")
 }
 
 // errNoOpenAsk: a raise met an ask for the message that is no longer open to
@@ -150,12 +150,13 @@ type openAskReader interface {
 
 // raiseMessageAsk raises muster's ask about message m — at most ONE OPEN per
 // message (attention_asks_one_open_per_plugin_message, migration 0231: a new
-// one once the last is closed) — with question, as octx's principal (m's
-// owner), and tells the owner's devices. nil means an ask about m is OPEN to
+// one once the last is closed) — with question and headline (muster's own
+// one-line headline, which the card and the notification lead with; "" for
+// none), as octx's principal (m's owner), and tells the owner's devices. nil means an ask about m is OPEN to
 // the owner now: this one, or one already open (a raise racing another).
 // Its answer settles the message (settleAnsweredMessage); the unrouted-message
 // sweep closes it once the message is acted on.
-func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, question string) error {
+func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, question, headline string) error {
 	// A settled message needs nothing more: an ask raised for it would be
 	// cancelled by the next unrouted sweep (its message is dispositioned), a
 	// stray push to the owner.
@@ -165,6 +166,7 @@ func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, questi
 	ask, err := s.ext.Attention.Create(octx, attention.New{
 		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
 		Question:        question,
+		Headline:        headline,
 		Options:         []string{unroutedNoAction},
 		PluginMessageID: m.ID,
 	})
@@ -232,6 +234,23 @@ func messageAskBody(m plugins.Message) string {
 		fence.Sanitize(fence.Cut(m.Body, unroutedPreviewRunes)) + "\n\n" +
 		"Your answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
 		"To reply, ask your chief to draft one."
+}
+
+// messageHeadline is message m of the plugin labelled label (already
+// sanitised) on one line, as an ask about it leads: "<label>: <sender> —
+// <subject>", or "<label>: <sender>" when it has no subject. The sender is
+// sanitised and, unless the plugin verified it, followed by the one-line
+// note the Asks page and the unrouted push use (unverifiedSenderNote); the
+// full mark is on the body's From line (messageAskBody).
+func messageHeadline(label string, m plugins.Message) string {
+	h := label + ": " + fence.Sanitize(m.Sender)
+	if !m.SenderVerified {
+		h += " " + unverifiedSenderNote
+	}
+	if subject := strings.TrimSpace(fence.Sanitize(m.Subject)); subject != "" {
+		h += " — " + subject
+	}
+	return h
 }
 
 // unroutedPushText is the compact form of an unrouted-message ask's question

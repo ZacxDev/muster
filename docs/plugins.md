@@ -4059,7 +4059,13 @@ refused (`no_exact_target`) and muster puts the item in front of you itself, a
 task as its "Task #N needs you" card (one open card per task: a second call
 while one is open raises none) and a message as an ask (one OPEN ask per
 message, migration `0231`: a message whose earlier ask expired or was answered
-gets a new one). The refusal says what is true: that it is in front of you,
+gets a new one). The message's ask leads with the message: its first line, its
+headline and its notification's first line are the plugin, the sender and the
+subject (`Discord: Robin Vale`, `Agent mail: bot@example.test (unverified
+sender) — Approve v2.4.0 for release`). Under it, "Not routed to a session:"
+and why, then the message itself. Most such messages belong to no session (a
+person's direct message, a status notice), so this is information, not an
+error. The refusal says what is true: that it is in front of you,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
 repository names and other words are never a target. A task tagged

@@ -38,7 +38,7 @@ func (f *routeFixture) openAsksFor(t *testing.T, id int64) int {
 func TestAMessageWhoseEarlierAskExpiredGetsAnOpenAsk(t *testing.T) {
 	f := newExactRouteFixture(t)
 	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-expired-ask")
-	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask"); err != nil {
+	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET status = 'expired', resolved_at = now()
@@ -69,7 +69,7 @@ func TestAMessageWhoseEarlierAskExpiredGetsAnOpenAsk(t *testing.T) {
 func TestAnAskPastItsExpiryIsNotCalledSurfaced(t *testing.T) {
 	f := newExactRouteFixture(t)
 	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-ask-past-expiry")
-	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask"); err != nil {
+	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET created_at = now() - interval '2 hours', expires_at = now() - interval '1 minute'

@@ -58,7 +58,7 @@ func TestASessionThatUnclaimedThroughAStatusWriteIsNotItsOwner(t *testing.T) {
 func TestASettledMessageRaisesNoNewAsk(t *testing.T) {
 	f := newExactRouteFixture(t)
 	m := f.gatedFixture.deliveredMessage(t, f.owner, f.chief.ID, "exact-settled")
-	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask"); err != nil {
+	if err := f.srv.raiseMessageAsk(f.asOwner, m, "an earlier ask", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET status = 'expired', resolved_at = now()
