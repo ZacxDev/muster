@@ -1414,7 +1414,10 @@ for (const vp of [
             await card().locator('[data-ask-card-send]').click();
           } else {
             const beta = card().locator('[data-ask-card-option]', { hasText: 'Beta' });
-            expect((await beta.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
+            // Polled: a live refresh can redraw the card, and a box read off
+            // the replaced node is null.
+            await expect.poll(async () => (await beta.boundingBox())?.height ?? -1,
+              { message: 'an option is a 44px tap target' }).toBeGreaterThanOrEqual(44);
             if (vp.use.hasTouch) await beta.tap();
             else await beta.click();
           }
