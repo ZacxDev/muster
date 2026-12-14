@@ -995,6 +995,15 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	// `muster chief ask`'s turn too (countSessionTurn). Deferred before the
 	// telemetry, so it ends after the turn's usage row is written (chatTurn).
 	defer s.countSessionTurn(a, sessionKey)()
+	// The primary on OpenRouter: the same check as chatTurn's
+	// (guardPrimaryTurn, chief_primary_model.go), so `muster chief ask` is
+	// never sent where the spend door would refuse it either.
+	finishPrimary, err := s.guardPrimaryTurn(ctx, a, sessionKey)
+	if err != nil {
+		return "", err
+	}
+	// Applied at each return, never deferred: the usage recorder (deferred
+	// below) must see a re-queued turn as re-queued (chatTurn's note).
 	var emit agents.StreamEmit
 	if ctx2, usage := s.beginChiefTurnUsage(ctx, a, sessionKey); usage != nil {
 		ctx, emit = ctx2, usage.observe(nil)
@@ -1004,9 +1013,11 @@ func (s *Server) gatewayTurn(ctx context.Context, a agents.Agent, sessionKey, te
 	defer endRecord()
 	tctx, tt, ok := s.gatewayTurnTools(withTurnSession(ctx, sessionKey), a, via)
 	if !ok {
-		return s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		reply, err = s.ext.Gateway.Chat(ctx, a, sessionKey, text, nil)
+		return reply, finishPrimary(err)
 	}
-	return s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	reply, err = s.runTurnWithTools(tctx, a, sessionKey, text, tt, emit)
+	return reply, finishPrimary(err)
 }
 
 // AgentToolDispatch returns the dispatch closure executing a worker's tool calls

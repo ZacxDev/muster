@@ -183,6 +183,11 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 		s.logger.Printf("chief rollover: %s: read the primary: %v", chief.Name, err)
 		return false
 	}
+	// Back onto the owner's primary model once it can be served again
+	// (chief_primary_model.go): the same fresh primary, under the same gate.
+	if s.returnChiefPrimary(octx, chief, primary) {
+		return true
+	}
 	fill, found := s.chatContext(octx, primary)
 	if !rolloverDue(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found) {
 		return false
@@ -282,4 +287,43 @@ func (s *Server) ownerTypedSince(ctx context.Context, primary agents.ChatSession
 		return true
 	}
 	return found && !at.Before(since)
+}
+
+// FreshPrimaryReturnHandoverPrompt is FreshPrimaryHandoverPrompt for the
+// primary moving BACK onto the model its owner chose (returnChiefPrimary):
+// it ran on the chief's default meanwhile (an OpenRouter budget spent, the
+// door off).
+const FreshPrimaryReturnHandoverPrompt = "[muster] Your primary chat is moving back to the model your owner chose for it, " +
+	"now that it can run there again; muster started a fresh primary chat on it, this conversation is now archived and " +
+	"nothing more will be delivered to it. Write a short handover for your next primary chat — at most 200 words: what is " +
+	"in flight, what you are waiting on, and anything you promised your owner. Plain text, no preamble."
+
+// returnChiefPrimary moves chief's primary back onto its owner's primary
+// model (chief_primary_model.go) when it is not on it and the choice can be
+// served now (chosenPrimaryTarget: still a model this chief may have, and on
+// OpenRouter one the spend door serves): typically the primary fallBackPrimary
+// moved to Claude when the day's OpenRouter budget ran out, once the budget
+// has reset. The same fresh primary as the rollover's, under the same gate
+// (rolloverGate: idle, never a primary under ChiefRolloverMinAge — so never in
+// a loop with the fall back), and logged. Not counted in
+// muster_chief_primary_rollovers_total, which counts primaries over their
+// context threshold. It reports whether the primary was switched.
+func (s *Server) returnChiefPrimary(octx context.Context, chief agents.Agent, primary agents.ChatSession) bool {
+	t, chosen, _ := s.chosenPrimaryTarget(octx, chief)
+	if !chosen || (primary.Runtime == t.runtime && primary.Model == t.model) {
+		return false
+	}
+	old, fresh, err := s.startFreshPrimary(octx, chief, primary.ID, FreshPrimaryReturnHandoverPrompt,
+		func() string { return s.rolloverGate(octx, chief, primary) }, nil)
+	if err != nil {
+		var notIdle freshPrimaryNotIdle
+		if !errors.As(err, &notIdle) && !errors.Is(err, agents.ErrFreshPrimaryBusy) && !errors.Is(err, agents.ErrPrimaryMoved) {
+			s.logger.Printf("chief rollover: %s: move primary %d back onto its primary model %s %q: %v",
+				chief.Name, primary.ID, t.runtime, t.model, err)
+		}
+		return false
+	}
+	s.logger.Printf("chief rollover: %s (chief %d): primary %d moved back onto its primary model %s %q in %d",
+		chief.Name, chief.ID, old.ID, t.runtime, t.model, fresh.ID)
+	return true
 }

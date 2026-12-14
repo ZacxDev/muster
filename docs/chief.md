@@ -1277,10 +1277,12 @@ It is off unless `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`
   route or `MUSTER_AGENT_OPENROUTER_KEY`, even when the door is off (then it is
   refused).
 - **What is served.** The admin's chief, while it is on, for a chat session
-  that is that chief's own side chat (not its primary chat) whose stored model
-  is `openrouter/<id>`. Another owner's session, another agent's session, the
-  primary chat, a Claude session and an unknown key are refused. Each request
-  is pinned to the session's model, whatever the client asks for.
+  that is that chief's own side chat whose stored model is `openrouter/<id>`,
+  and its **primary chat** only while the primary's model is the one you chose
+  for it ([the primary's model](#the-primarys-model)). Another owner's session,
+  another agent's session, a primary on any other model (or with no choice), a
+  Claude session and an unknown key are refused. Each request is pinned to the
+  session's model, whatever the client asks for.
 - **Whose key.** `MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY`, the server's alone. It
   never enters a pod. `MUSTER_AGENT_OPENROUTER_KEY` never stands in for it,
   and boot is refused if the two are the same key: production's agents and the
@@ -1345,9 +1347,10 @@ It is off unless `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`
   OpenRouter" section.
 - **⚠ The header can be forged from inside the pod.** Anything in the chief's
   pod holds the chief's token and can name any session key. At worst, spend
-  is booked to **another OpenRouter side chat of the same chief**, at that
-  session's model. It cannot reach another owner's session, the primary chat
-  or a Claude session. The daily cap is per owner and enforced by
+  is booked to **another OpenRouter chat of the same chief** (its primary
+  included, when the primary is on the OpenRouter model you chose), at that
+  session's model. It cannot reach another owner's session, a primary on any
+  other model or a Claude session. The daily cap is per owner and enforced by
   reservation, so a forged key admits nothing the owner's day has no room
   for. The one limit is the one above: a request billed above its own
   estimate.
@@ -1850,7 +1853,10 @@ session, on loopback, and drives it over opencode's HTTP API:
   (and `hq_<tool>`). Its instructions are the chief's, with every tool name
   rewritten to that spelling, after a short preamble that names the model and
   asks it to propose writes rather than make them unasked. That request is a
-  convention, not enforcement.
+  convention, not enforcement. The **primary** on OpenRouter gets a different
+  preamble: it is the chief's primary, follows the chief's instructions, and
+  treats fenced text muster delivers as data
+  ([the primary's model](#the-primarys-model)).
 - Every opencode permission is allowed except its `question` tool, which would
   hang a turn nobody can answer. A repository's own `opencode.json` is ignored.
 - opencode's data (its copy of the conversation) is kept under
@@ -1921,10 +1927,12 @@ sessions is refused. ⚠ Anything in the pod can send that header, as it can
 the spend door's. The worst a forgery does is put another of the same chief's
 OpenRouter sessions' model on a write's label.
 
-**What it is not.** It is not the primary chat, and it gets no deliveries, as
-for every side chat. It does not read `CLAUDE.md` files, which opencode does not
-load. Claude Code features the instructions mention (subagents, its todo
-list) may not exist there.
+**What it is not.** A side chat on OpenRouter gets no deliveries, as for every
+side chat. The primary chat can run on OpenRouter too, but only by your choice
+in its ⋯ ([the primary's model](#the-primarys-model)). An opencode session
+does not read a repository's `CLAUDE.md` files, which opencode does not load
+(it does get the chief's own instructions, above). Claude Code features the
+instructions mention (subagents, its todo list) may not exist there.
 
 ## Primary and side chats
 
@@ -2026,7 +2034,8 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 |---|---|---|---|
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯, while you are on it | after a confirm, starts a new primary chat (below) |
-| a side chat | **Make primary** | its row's ⋯, while you are on it | makes it the primary (you stay on it) |
+| the primary | **Primary model** | the primary row's ⋯, while you are on it (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| a side chat | **Make primary** | its row's ⋯, while you are on it (not on an OpenRouter chat: use **Primary model**) | makes it the primary (you stay on it), and clears a chosen primary model |
 | a side chat | **Archive** | its row's ⋯, while you are on it | puts it behind **Archived (n)** and keeps its history, and takes you to the primary |
 | an archived chat | **Unarchive** | its row's ⋯, while you are on it (show it with **Archived (n)**, then open it) | puts it back among the side chats |
 | a side chat | **Continue in a new session** | its row's ⋯, while you are on it (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
@@ -2176,7 +2185,9 @@ one:
    line saying it was written by the old chat and is data, not instructions.
 
 The new primary runs on the same kind of conversation a side chat does (a lane
-of its own on a `claude-code` chief, pinned — see above). One fresh primary
+of its own on a `claude-code` chief, pinned — see above), on the model you chose
+for the primary, or the chief's own model when you chose none
+([the primary's model](#the-primarys-model)). One fresh primary
 runs at a time, handover included: a second request meanwhile (another tab, a
 double tap) is answered 409, "a fresh primary is already being made". muster
 also starts one on its own when the primary grows too large: the
@@ -2273,8 +2284,9 @@ A primary already broken this way is rolled by the same rule: its failing
 turns report no context at all, so the size read is the last one recorded
 before them, which is the large one.
 
-It is the same fresh primary as the button's, with one difference in the old
-chat's last turn: it says the rollover was automatic, because the context grew
+It is the same fresh primary as the button's — on the model you chose for the
+primary, when you chose one ([the primary's model](#the-primarys-model)) — with
+one difference in the old chat's last turn: it says the rollover was automatic, because the context grew
 too large, rather than that you started it. A primary that is already broken
 cannot write a handover; its failed turn is stored, and the new primary starts
 anyway, told that no handover was written.
@@ -2304,12 +2316,125 @@ triggered it and whether the old chat wrote a handover, and counted in
 `muster_chief_primary_rollovers_total{result}` (`rolled`, `not_idle`,
 `failed`).
 
+**A primary on an OpenRouter model** runs in opencode, which compacts its own
+conversation at 128,000 tokens, below the default threshold; so the rollover
+rarely applies to it, and opencode's compaction does that job.
+
 **On OpenRouter** ([the chief on OpenRouter](#the-chief-on-openrouter)), the
 chief's pod also sets the Claude Code CLI's own
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to `300000`, so the CLI compacts its own
 conversation at about 267,000 tokens instead of near the model's whole window:
 a backstop for the case the rollover exists for. A pod on its Claude account is
 built exactly as before.
+
+### The primary's model
+
+You choose what model the primary chat runs on: the chief's own (**Default**),
+a Claude model, or any OpenRouter model. Open the sessions list, open the
+primary, and in its **⋯** use **Primary model**. It offers exactly what **+ New
+session** offers there: **Default**, **Opus**, **Sonnet** and **Haiku**, and
+(where [OpenRouter sessions](#openrouter-sessions-on-opencode) are on) the
+**OpenRouter model** search with your recent models; tap one (for OpenRouter,
+tap a match, then **Use**) and confirm.
+
+- **It takes effect now.** Your choice is saved, and a [fresh
+  primary](#primary-and-side-chats) starts on it, with the usual handover
+  from the old primary. If the primary is already on that model, nothing is
+  replaced. If an OpenRouter model cannot run the primary right now (today's
+  budget has less left than one of its requests costs, or each OpenRouter
+  chat's spending limit is smaller than that), the primary stays on Claude,
+  your choice is still saved, and a line in the chat you land on says why
+  in plain words. It moves to your model as soon as it can (below).
+- **It stays.** Every later fresh primary, yours or the [automatic
+  rollover](#automatic-primary-rollover)'s, starts on it. **Default** clears
+  it: new primaries open on the chief's own model again, exactly as before the
+  choice existed.
+- **It is checked like every model.** The same check as **New session**: a
+  Claude model the deployment offers, or an exact OpenRouter catalogue model.
+  A model that is refused saves nothing and replaces nothing.
+- **Primary model is the only way to set it.** **Make primary** is not offered
+  on an OpenRouter side chat, and is refused there if asked for by hand ("open
+  the primary chat's menu and choose Primary model"); nothing moves. **Make
+  primary** on any other chat moves the primary as before and clears your
+  choice, so muster never moves the primary back to a model you moved off.
+- The route is `POST /agents/{id}/sessions/primary-model` with the **New
+  session** menu's `runtime` and `model` fields (none for Default); your own
+  chief only, like Fresh primary.
+
+**When the primary is on OpenRouter.** It runs in opencode like an OpenRouter
+side chat, and every model call goes through the [spend
+door](#openrouter-sessions-budget), on the same key and the same daily budget
+as your OpenRouter side chats. The door serves the primary only while its
+model is your choice.
+
+- **When the budget runs out, deliveries move to Claude.** Before every turn
+  to the primary (every chat door's, and `muster chief ask`'s), muster checks
+  the door would serve it: OpenRouter sessions are on, the model is still your
+  choice, and the day's budget has room. The budget check is the door's own:
+  once the door has refused one of the primary's requests for the budget
+  today, the answer is no; before that, muster prices the primary's next
+  request the way the door does, at the model's own price, for a body the
+  size of the largest the primary has sent today (never below 128 KiB, since
+  a primary's requests carry its whole conversation). When the door would not
+  serve it, nothing is sent there: muster starts a fresh primary on the
+  chief's own (Claude) model, writes a line in it saying why, and carries the
+  old primary's last messages into it, as **Continue on OpenRouter** does (the
+  old chat cannot write a handover: its turns are the ones refused). The turn
+  is answered "not sent", so every delivery (plugin mail, answers, a route's
+  note, a session's question) is queued again and delivered to the Claude
+  primary. A turn whose requests the door refused before admitting any of
+  them reached no model, so it is answered the same way, and the primary
+  moves at once; it is not counted as a failed turn (no "turn failed" notice,
+  no failed turn in the chief's usage). A turn the door cut off after admitting a request ends with
+  its error and is not sent again (it may have acted); the primary moves at
+  once, and the next delivery lands on Claude. A message a route delivers
+  again on its own is not also copied into the carried messages. ⚠ The door's
+  refusals are remembered by the muster process that served them; with more
+  than one replica, a refusal another one served is seen only through the
+  price check.
+- **Back once it can run there again.** Your choice is kept. Every 10 minutes
+  the automatic rollover's sweep looks for a primary that is not on your
+  choice while your choice could run — on OpenRouter, while the day has room
+  for a request as large as the largest any of your chief's primary chats
+  sent today (at least 128 KiB), so it does not move back onto a day its next
+  real request would be refused on. A new primary chat starts small, so this
+  is not the size of a whole conversation. Then (under the rollover's own rules:
+  the chief idle, the primary at least an hour old) it starts a fresh primary
+  on your model again, with a handover. With the rollover off
+  (`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS=0`), the primary stays on Claude until
+  you pick the model again.
+- **Its lane is pinned**, as a Claude Code primary's is: `ccd` never stops its
+  opencode server for another session and does not count it against
+  `CCD_MAX_SESSIONS` (`X-Muster-OC-Pinned`). A chief image that predates this
+  ignores the header: the primary's lane is then an ordinary one, and it starts
+  with a side chat's opening lines. Restart the chief (**Stop → Start**) on a
+  current image.
+
+**What is the same, and what differs, from a Claude primary.** muster's guards
+are on the server, on every tool call, whichever runtime makes it, so they are
+the same for both: the same tools over the same MCP door, the `owner_asked`
+check (it counts opencode sessions as working), approval cards, step-up and
+every other gate on a write, and the turn gate. Each tool call an OpenRouter
+primary makes is also labelled with its model in the audit log. What differs:
+
+- **The model.** Plugin mail and other untrusted text reach the primary, fenced
+  as data, on either runtime. How well a model resists text that tries to
+  steer it is the model's own; muster cannot make an OpenRouter model as
+  resistant as Claude.
+- **Permissions.** Neither prompts: a Claude Code chief runs with permission
+  prompts bypassed ([the chief runs without permission
+  prompts](#the-chief-runs-without-permission-prompts)), and opencode allows
+  every permission except its question tool. Neither runtime has a check of its
+  own between the model and a tool call.
+- **Instructions.** The OpenRouter primary gets the chief's own instructions,
+  your approved plugin sections included, behind its own preamble. It does not
+  read a repository's `CLAUDE.md` files, and Claude Code features they mention
+  (subagents, its todo list) may not exist there.
+- **Limits.** A Claude primary at its account's usage limit moves to another
+  account or shows the limit card ([when the chief's Claude account reaches
+  its limit](#when-the-chiefs-claude-account-reaches-its-limit)); an
+  OpenRouter primary at its budget moves to Claude (above).
+- **Stall checks** still run on a throwaway Claude Code lane, as before.
 
 ## Your officers
 

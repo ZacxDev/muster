@@ -744,7 +744,7 @@ func TestACallInviteIsRoutedOnce(t *testing.T) {
 // Control: the same insert with another invite id is made, so the refusal is
 // the invite's and not the row's.
 //
-// RED by mutation: 0238's session_routes_one_route_per_call_invite index
+// RED by mutation: 0239's session_routes_one_route_per_call_invite index
 // dropped (the insert succeeds); insertRouteTx's mapping of it removed (a raw
 // unique-violation error, not ErrCallInviteRouted).
 func TestTheDatabaseKeepsOneRoutePerCallInvite(t *testing.T) {
@@ -788,7 +788,7 @@ func TestTheDatabaseKeepsOneRoutePerCallInvite(t *testing.T) {
 // second call_invite, HQ now confirming the owner). The card's approval then
 // makes no second route: its outcome is the invite_already_routed sentence.
 //
-// RED by mutation: 0238's unique index dropped (a second route of the invite
+// RED by mutation: 0239's unique index dropped (a second route of the invite
 // is made: 2 routes); insertRouteTx's mapping or routeItem's
 // ErrCallInviteRouted case removed (the outcome is "the route could not be
 // made", not the sentence).

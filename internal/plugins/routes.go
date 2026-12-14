@@ -92,7 +92,7 @@ type RouteStore interface {
 	RoutableMessages(ctx context.Context, limit int) ([]RoutableMessage, error)
 	Route(ctx context.Context, routeID string) (Route, error)
 	// CallInviteRoute is owner's route carrying HQ call invite inviteID
-	// (0238), in any state, as the principal reads it; ok false when there is
+	// (0239), in any state, as the principal reads it; ok false when there is
 	// none.
 	CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (r Route, ok bool, err error)
 	SetRouteQueued(ctx context.Context, routeID string, sendQueueID int64, pasteSHA256 string) error
@@ -243,7 +243,7 @@ type Route struct {
 	// is never queued to a reference's upstream without the owner's card.
 	AnsweredUnconfirmed bool
 	// CallInviteID is the HQ call invite a CALL-INVITE route carries (migration
-	// 0238; internal/api call_invite.go): a request route whose paste is
+	// 0239; internal/api call_invite.go): a request route whose paste is
 	// muster's fixed call-invite prompt, which muster re-checks with HQ at the
 	// moment of the paste. 0 on every other route.
 	CallInviteID int64
@@ -287,7 +287,7 @@ func (r Route) IsTask() bool { return r.TaskID != 0 }
 // IsRequest reports whether r carries the owner's own request (0084).
 func (r Route) IsRequest() bool { return r.RequestMessageID != 0 }
 
-// IsCallInvite reports whether r is a call-invite route (0238): a request
+// IsCallInvite reports whether r is a call-invite route (0239): a request
 // route carrying an HQ call invite (CallInviteID).
 func (r Route) IsCallInvite() bool { return r.IsRequest() && r.CallInviteID != 0 }
 
@@ -356,7 +356,7 @@ var (
 	// ErrRouteNotAnswered: a relay of a route with no answer.
 	ErrRouteNotAnswered = errors.New("plugins: this route has no answer to relay")
 	// ErrCallInviteRouted: the owner's HQ call invite already has a route, in
-	// whatever state (0238's session_routes_one_route_per_call_invite: an
+	// whatever state (0239's session_routes_one_route_per_call_invite: an
 	// invite is single-use, so it is routed once).
 	ErrCallInviteRouted = errors.New("plugins: this call invite is already routed to a session")
 )
@@ -840,7 +840,7 @@ func (s *PGStore) Route(ctx context.Context, routeID string) (Route, error) {
 }
 
 // CallInviteRoute is owner's route carrying HQ call invite inviteID, in any
-// state (0238 keeps it to one per owner), under the principal's row-level
+// state (0239 keeps it to one per owner), under the principal's row-level
 // security; ok false when there is none.
 func (s *PGStore) CallInviteRoute(ctx context.Context, ownerID, inviteID int64) (Route, bool, error) {
 	if inviteID <= 0 {

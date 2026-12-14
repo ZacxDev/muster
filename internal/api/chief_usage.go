@@ -130,6 +130,13 @@ func (u *chiefTurnUsage) finish(ctx context.Context, reply string, err error) {
 	if _, busy := agentgateway.TurnInFlight(err); busy {
 		return
 	}
+	// A turn to an OpenRouter primary the door refused before admitting any
+	// request, re-queued for the Claude primary (chief_primary_model.go): no
+	// model ran it, so it is no turn of the chief's — not recorded, as a busy
+	// one is not.
+	if isPrimaryRequeued(err) {
+		return
+	}
 	if err == nil {
 		u.s.chiefTurnAnswered(ctx, u.chief, u.began, reply)
 	}

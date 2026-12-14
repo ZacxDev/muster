@@ -109,6 +109,16 @@ const (
 	// HeaderOCModel is that session's stored model ("openrouter/<id>"),
 	// fixed for its life like HeaderCCModel.
 	HeaderOCModel = "X-Muster-OC-Model"
+	// HeaderOCPinned, "1", marks an opencode session (HeaderOCSession) as the
+	// chief's PRIMARY chat — on OpenRouter by its owner's choice (internal/api
+	// chief_primary_model.go, withRoute) — as HeaderCCPinned marks a Claude
+	// Code one: ccd never stops its server to make room for another session,
+	// does not count it against CCD_MAX_SESSIONS, and pins one lane of either
+	// kind at a time. It also gives the session the PRIMARY's opening lines in
+	// its instructions instead of a side session's ("propose writes"), when
+	// its server starts. A ccd that predates it ignores it: the lane is an
+	// ordinary one, with a side session's lines.
+	HeaderOCPinned = "X-Muster-OC-Pinned"
 )
 
 // OpencodeResponsesPath is ccd's turn path for an opencode session. A
@@ -217,7 +227,7 @@ func applyTurnRoute(req *http.Request) {
 		return
 	}
 	for _, name := range []string{HeaderCCSession, HeaderCCModel, HeaderCCWorkdir, HeaderCCEphemeral, HeaderCCToolless, HeaderCCPinned, HeaderCCNewConversation,
-		HeaderOCSession, HeaderOCModel} {
+		HeaderOCSession, HeaderOCModel, HeaderOCPinned} {
 		if v := r.Header.Get(name); v != "" {
 			req.Header.Set(name, v)
 		}

@@ -38,7 +38,7 @@ import (
 //  1. checks the arguments — a code that is not cai_ and 43 base64url
 //     characters, or a reason that is not one line, is refused without asking
 //     HQ — and refuses an invite that already has a route
-//     (invite_already_routed: an invite is single-use, and 0238's unique
+//     (invite_already_routed: an invite is single-use, and 0239's unique
 //     index backs this read);
 //  2. resolves the session with route_to_session's own checks
 //     (resolveRouteTarget: the owner's live, mirrored, interactive Claude Code
@@ -54,7 +54,7 @@ import (
 //     approval routes it as HQ vouched for it when the card was raised
 //     (makeApprovedCallInvite): no HQ check at approval, since the paste
 //     gate below asks HQ at the only moment that matters;
-//  5. the route is a REQUEST route (0084) marked with the invite (0238): its
+//  5. the route is a REQUEST route (0084) marked with the invite (0239): its
 //     paste is muster's FIXED call-invite prompt (renderCallInvitePrompt,
 //     CallInvitePromptVersion), queued through the send queue like every
 //     route — the idle wait, the paste-time gates, the owner's Cancel — and
@@ -122,7 +122,7 @@ const (
 	// RefusedNoApprovalCard: HQ did not confirm the owner asked, and the
 	// owner's card could not be raised.
 	RefusedNoApprovalCard = "approval_unavailable"
-	// RefusedInviteAlreadyRouted: the invite already has a route (0238's
+	// RefusedInviteAlreadyRouted: the invite already has a route (0239's
 	// session_routes_one_route_per_call_invite; plugins.ErrCallInviteRouted).
 	RefusedInviteAlreadyRouted = "invite_already_routed"
 	// RefusedHQTokenRefused: HQ answered 401 or 403 to the owner's hq
@@ -226,7 +226,7 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 	}
 	// 🔴 ONE ROUTE PER INVITE, read before the target, HQ or a card: a
 	// second call with an invite already routed (an owner-confirmed one
-	// included) is refused, never routed or carded again. 0238's unique index
+	// included) is refused, never routed or carded again. 0239's unique index
 	// refuses the insert of a race that gets past this read (routeItem).
 	if prev, routed, err := s.ext.Routes.CallInviteRoute(ctx, agentOwnerID(chief), in.InviteID); err != nil {
 		s.logger.Printf("call_invite: agent %d: read the routes of invite %d: %v", chief.ID, in.InviteID, err)
@@ -299,7 +299,7 @@ func (s *Server) raiseCallInviteCard(ctx context.Context, chief agents.Agent, su
 // here. The route goes to the send queue, and callInvitePasteGate asks HQ at
 // paste time: an invite that died while the card waited is dropped there,
 // never pasted (one check, at the moment that matters). An invite routed
-// since the card was raised is refused here (routeItem maps 0238's unique
+// since the card was raised is refused here (routeItem maps 0239's unique
 // index to invite_already_routed): never a second route. "routed:<route id>"
 // or "refused:<why>".
 func (s *Server) makeApprovedCallInvite(ctx context.Context, chief agents.Agent, a attention.Ask) string {
@@ -327,7 +327,7 @@ func (s *Server) makeApprovedCallInvite(ctx context.Context, chief agents.Agent,
 }
 
 // routeCallInvite makes inv's route to sub: a request route (0084) marked with
-// the invite (0238), whose owner row is muster's note in the chief's chat
+// the invite (0239), whose owner row is muster's note in the chief's chat
 // session askedSession (answerSession: the primary when it is gone), where
 // the session's answer comes back. card is the owner's approval, nil when the
 // owner asked in the call. It answers the route and its target, or a refusal

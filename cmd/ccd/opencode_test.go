@@ -288,7 +288,7 @@ func ocTurnReq(s *server, key, model, text string) *http.Request {
 // muster's (internal/agents turnroute.go).
 func TestTheOpencodeHeadersAreMusters(t *testing.T) {
 	for _, c := range [][2]string{{headerOCSession, agents.HeaderOCSession}, {headerOCModel, agents.HeaderOCModel},
-		{opencodeResponsesPath, agents.OpencodeResponsesPath}} {
+		{headerOCPinned, agents.HeaderOCPinned}, {opencodeResponsesPath, agents.OpencodeResponsesPath}} {
 		if c[0] != c[1] {
 			t.Errorf("ccd spells %q, muster %q", c[0], c[1])
 		}
@@ -738,7 +738,7 @@ func TestTheOpencodeInstructionsUseOpencodesSpelling(t *testing.T) {
 	if len(before) < 5 {
 		t.Fatalf("instrument check: the Claude Code instructions name %d tools", len(before))
 	}
-	out := opencodeInstructions(src, ocTestModel)
+	out := opencodeInstructions(src, ocTestModel, false)
 	if strings.Contains(out, "mcp__") {
 		i := strings.Index(out, "mcp__")
 		t.Fatalf("the opencode instructions still say %q", out[i:min(len(out), i+40)])

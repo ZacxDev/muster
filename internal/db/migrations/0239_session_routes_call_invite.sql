@@ -1,4 +1,4 @@
--- muster 0238 — A ROUTE CAN CARRY AN HQ CALL INVITE (internal/api call_invite.go;
+-- muster 0239 — A ROUTE CAN CARRY AN HQ CALL INVITE (internal/api call_invite.go;
 -- docs/chief.md#pulling-a-session-into-a-call).
 --
 --   session_routes.call_invite_id   the HQ call invite a CALL-INVITE route
@@ -34,7 +34,7 @@
 -- the invite, which HQ itself refuses once it is no longer live.
 --
 -- The column inherits the table's row-level security; no policy changes.
--- Must apply after 0237 (the contiguity test refuses a gap). Idempotent.
+-- Must apply after 0238 (the contiguity test refuses a gap). Idempotent.
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
@@ -42,7 +42,7 @@
 --   DROP INDEX IF EXISTS public.session_routes_one_route_per_call_invite;
 --   ALTER TABLE public.session_routes DROP CONSTRAINT IF EXISTS session_routes_call_invite_check;
 --   ALTER TABLE public.session_routes DROP COLUMN IF EXISTS call_invite_id;
---   DELETE FROM schema_migrations WHERE version = 238;
+--   DELETE FROM schema_migrations WHERE version = 239;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';
