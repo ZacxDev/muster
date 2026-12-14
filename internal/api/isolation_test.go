@@ -670,6 +670,9 @@ var isolationClasses = map[string]routeClass{
 	// date names a day, not an object, and is read under row-level security.
 	"GET /morning":        classList,
 	"GET /morning/{date}": classList,
+	// The Work report's page (fleet_report_read.go): the caller's own
+	// sessions, read under their principal as the chief's tool reads them.
+	"GET /fleet-report": classList,
 	// Pins (0017): the form names A's agent as agent_id. B's pin of it is
 	// refused (the owner trigger) and B's unpin deletes only B's rows; A's
 	// seeded pins are in the snapshot, so either reaching A's would show.
@@ -998,6 +1001,9 @@ var isolationClasses = map[string]routeClass{
 	// A script of the owner's reads a page's responses (page_responses_api.go):
 	// a personal token only; another user's page is a 404.
 	"GET /api/pages/{id}/responses": classAPIToken,
+	// The fleet report with no chief turn (fleet_report_read.go): a personal
+	// token only; the token's owner's sessions, never another's.
+	"GET /api/fleet-report": classAPIToken,
 	// ...and publishes its next version (page_publish_api.go): the same door.
 	"POST /api/pages/{id}/versions": classAPIToken,
 	// The owner's token adds a file to their task (task_attach.go): the same

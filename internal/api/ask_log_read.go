@@ -76,9 +76,11 @@ func (s *Server) askLogTextTTL() time.Duration {
 	return s.askLog.cfg.TextTTL
 }
 
-// parseAskLogWhen reads a since/until value: "" (open), an RFC 3339 instant,
-// or an age before now — a Go duration ("36h") or whole days ("7d").
-func parseAskLogWhen(v string, now time.Time) (time.Time, error) {
+// parseWhen reads a since/until value: "" (open), an RFC 3339 instant,
+// or an age before now — a Go duration ("36h") or whole days ("7d"). The ONE
+// reader of these forms: the ask log's routes and GET /api/fleet-report
+// (fleet_report_read.go) take it, and their CLI verbs send the flag as typed.
+func parseWhen(v string, now time.Time) (time.Time, error) {
 	v = strings.TrimSpace(v)
 	if v == "" || v == "all" {
 		return time.Time{}, nil
@@ -102,10 +104,10 @@ func parseAskLogQuery(q url.Values, now time.Time) (f asklog.Filter, before int6
 	g := func(k string) string { return strings.TrimSpace(q.Get(k)) }
 	f = asklog.Filter{Kind: g("kind"), Runtime: g("runtime"), Outcome: g("outcome"), AnsweredBy: g("answered_by"),
 		Host: g("host"), Repo: g("repo"), Session: g("session")}
-	if f.Since, err = parseAskLogWhen(g("since"), now); err != nil {
+	if f.Since, err = parseWhen(g("since"), now); err != nil {
 		return f, 0, 0, errors.New("since: " + err.Error())
 	}
-	if f.Until, err = parseAskLogWhen(g("until"), now); err != nil {
+	if f.Until, err = parseWhen(g("until"), now); err != nil {
 		return f, 0, 0, errors.New("until: " + err.Error())
 	}
 	if v := g(askLogParamBefore); v != "" {

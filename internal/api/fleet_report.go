@@ -29,6 +29,9 @@ import (
 // (encodeFleetReport), joined by buildFleetReport:
 //
 //	the chief's fleet_report tool {since, until?}        ──▶ the report (32 KiB)
+//	the owner's own reads, no chief turn: GET
+//	   /api/fleet-report and the /fleet-report page
+//	   (fleet_report_read.go)                            ──▶ the tool's report
 //	a NEW message from a sender on
 //	   MUSTER_FLEET_REPORT_SENDERS, VERIFIED by a plugin
 //	   with trusted_senders, whose whole
@@ -877,16 +880,11 @@ func (s *Server) toolFleetReport(ctx context.Context, caller agents.Agent, argum
 	if why := fleetWindowProblem(since, until); why != "" {
 		return toolErr("%s", why)
 	}
-	w := fleetWindow{Since: since.UTC().Format(time.RFC3339), Until: until.UTC().Format(time.RFC3339)}
-	out, err := s.buildFleetReport(ctx, caller.ID, since, until, w, nil, nil, overviewMaxBytes)
+	// The report is the owner's direct reads' too (fleet_report_read.go): one
+	// view.
+	out, err := s.fleetReportView(ctx, caller.ID, since, until, overviewMaxBytes)
 	if err != nil {
 		return toolErr("%s", err.Error())
-	}
-	// The tool's answer says what the mail's does not need to: focus is data.
-	var rep map[string]any
-	if json.Unmarshal([]byte(out), &rep) == nil {
-		rep["untrusted"] = focus.UntrustedNote
-		return toolJSON(rep)
 	}
 	return out
 }

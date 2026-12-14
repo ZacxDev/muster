@@ -26,6 +26,7 @@ The verb set is pinned in two places:
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
+| the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |
 | chief nudges | `nudge next` (a host's oldest chief-nudge notice as a tmux target: [below](#jumping-to-a-chief-nudge)) |
 | several servers | `tenant list`, `tenant current`, `tenant use`, `tenant add`, `tenant remove` ([below](#several-servers-tenants)) |
 
@@ -400,6 +401,52 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
   it); and the usual codes otherwise.
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
+
+## The fleet report with no chief turn
+
+`fleet-report` reads `GET /api/fleet-report`: the report the chief's
+[`fleet_report`](focus.md#the-tools) tool answers — every session of yours
+with focus activity in the window, ended ones included, hosts named — built
+by muster from its own rows, with **no chief turn and no model**. Use it for a
+standup without spending the chief's context on it.
+
+```sh
+muster fleet-report                     # the last 24 hours
+muster fleet-report --since 2d          # the last two days
+muster fleet-report --since 2000-01-01T08:00:00Z --until 2000-01-02T08:00:00Z
+muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | @tsv'
+```
+
+- **The window** is `--since` to `--until`, at most 4 days (the tool's
+  limit). `--since` defaults to **24 hours ago**; `--until` to now. That default
+  start is read from now, so `--until` alone is refused (exit 2): give it a
+  `--since`. Each takes
+  an RFC 3339 time, a duration (`36h`) or whole days (`2d`), read back from
+  now. The CLI sends them as typed and the server reads them, with the same
+  reader as the ask log's `--since`.
+- **stdout** is the report in lines — the one verb whose default stdout is not
+  JSON, chosen so a person can read it in a terminal: the window, then the sessions grouped by
+  state (`Waiting on you`, `Working now`, `Finished` — the Work report page's
+  headings), each in the server's order, most recently active first,
+  each with its host and repo, first and last seen, its focus titles with
+  their times, and its pull requests; then a coverage line (how many sessions,
+  how many more were left out, the hosts online) and each gap. **`--json`**
+  prints the server's report instead, and nothing else: the tool's shape
+  (`window`, `coverage`, `sessions`, `untrusted`, and `arcs` with
+  `MUSTER_FLEET_CAIRN` on).
+- **Exit status:** 0; **12** when session focus is off on the server; **3**
+  for the shared hook token or any other refused credential; 2 for a window
+  the server refuses (a 400 naming why: a `--since` or `--until` it cannot
+  read, longer than 4 days, or empty); and the usual codes otherwise.
+- **Credential:** a **personal** token (`mst_…`). The report is a person's
+  own and runs under row-level security as the tool does; the hook token acts
+  as the machine user and is refused (403).
+- **Size:** capped at 4 MiB, not the tool's 32 KiB — that cap is a budget for
+  the chief's context, and no model reads this. Past the cap the least
+  recently active sessions are left out and counted in `coverage.omitted`.
+
+The signed-in web UI shows the same report on the **Work report** page
+(More → Work report), for the last 12 hours, day, 2 days or 4 days.
 
 ## The server and host roles
 

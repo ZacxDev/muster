@@ -136,6 +136,13 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // its operator an admin) with the plain measure().
   'GET /admin/apps': { where: 'app-plain', url: '/admin/apps', ready: '#admin-app-install' },
   'GET /account/apps': { where: 'app-plain', url: '/account/apps', ready: ':is(#account-apps li, #account-apps-none)' },
+  // The Work report (fleet_report.go): its window picker and either a session
+  // card or the empty sentence, whichever the server's focus rows give.
+  'GET /fleet-report': {
+    where: 'shared',
+    url: '/fleet-report',
+    ready: '[data-testid="fleet-report"] :is([data-fleet-report-session], [data-testid="fleet-report-empty"])',
+  },
 };
 const NOT_A_PAGE: Record<string, string> = {
   // The morning report is off on every server here (404); its page's layout

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 )
@@ -71,8 +70,8 @@ type pagePublishBody struct {
 // theme_notes?, phone_notes?, layout_notes?} (withPageNotes).
 func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, ok := authz.From(ctx)
-	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken {
+	p, ok := personalTokenPrincipal(ctx)
+	if !ok {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PagePublishNeedPersonalToken})
 		return
 	}

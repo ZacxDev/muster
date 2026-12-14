@@ -56,6 +56,8 @@ const (
 	NavAdmin     = "admin"
 	// NavFeatures is More's link to the Features page.
 	NavFeatures = "features"
+	// NavFleetReport is the Work report page (/fleet-report).
+	NavFleetReport = "fleet-report"
 )
 
 // NavChrome is what a page outside the shell needs to draw the navigation:

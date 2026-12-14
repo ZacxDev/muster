@@ -185,6 +185,7 @@ var uiExempt = map[string]exemption{
 	// A progress bar's accessible name (aria-label): muster's own words
 	// ("Spent today", the officer page's spend bar), never a title.
 	"progress_bar.go ProgressBarHTML p.Label":           {1, whyStatic},
+	"fleet_report.go fleetReportPicker w.Label":         {1, whyStatic + " (the Work report's window choices, FleetReportWindows)"},
 	"agents.go comboOption o.Label":                     {2, whyStatic},
 	"agents.go seededComboOption o.Label":               {2, whyStatic},
 	"agents.go modelFieldForDisplay m.Label":            {1, whyStatic},

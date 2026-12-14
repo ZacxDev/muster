@@ -341,6 +341,26 @@ func (s *Server) admitAPIToken(w http.ResponseWriter, r *http.Request, next http
 	s.admit(w, r.WithContext(ctx), next, s.principalFor(r.Context(), t.UserID, authz.ViaToken))
 }
 
+// personalTokenPrincipal is ctx's principal when it is a person acting
+// through their own personal API token (ownPersonalToken), and false
+// otherwise. The handlers behind requirePersonalTokenOnlySaying check it
+// again, so a door that admitted something else answers 403, not their data:
+// the page responses and publish APIs, the owner-asks and officer-relay keys,
+// and the fleet report.
+func personalTokenPrincipal(ctx context.Context) (authz.Principal, bool) {
+	p, ok := authz.From(ctx)
+	return p, ok && ownPersonalToken(p)
+}
+
+// ownPersonalToken reports whether p is a person's own personal-token
+// principal: admitted through the token door, a real user, and never a team.
+// 🔴 A team is refused even though authz.WithPrincipal already refuses a team
+// principal at the token door (a team never holds a token): a team acting
+// principal would read a team's rows as if they were a person's own.
+func ownPersonalToken(p authz.Principal) bool {
+	return !p.Team && p.UserID > 0 && p.Via == authz.ViaToken
+}
+
 // apiTokenUser resolves a personal token to its record.
 //
 // 🔴 IT RUNS UNDER authz.System FOR THE REASON agentByToken DOES: it is how

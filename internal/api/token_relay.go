@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/apitokens"
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/officership"
@@ -130,9 +129,9 @@ func (s *Server) registerTokenRelayRoutes(mux Mux) {
 // (the scope check in admitAPIToken already ran; this is the handler's own),
 // 404 while the built-in officer store is off.
 func (s *Server) tokenRelayKey(w http.ResponseWriter, r *http.Request) (apitokens.Token, int64, bool) {
-	p, ok := authz.From(r.Context())
+	p, ok := personalTokenPrincipal(r.Context())
 	tok, has := apiTokenFromContext(r.Context())
-	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken || !has || tok.ID <= 0 || tok.Scope != apitokens.ScopeOfficerRelay ||
+	if !ok || !has || tok.ID <= 0 || tok.Scope != apitokens.ScopeOfficerRelay ||
 		tok.UserID != p.UserID || apitokens.RelayOfficersRefusal(tok.RelayReadOfficer, tok.RelayQueueOfficer) != nil {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": TokenRelayNeedKey})
 		return apitokens.Token{}, 0, false

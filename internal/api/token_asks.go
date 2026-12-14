@@ -13,7 +13,6 @@ import (
 
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/attention"
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/pages"
 )
 
@@ -95,9 +94,9 @@ func (s *Server) registerTokenAskRoutes(mux Mux) {
 // written) for anything else. The scope check in admitAPIToken already ran;
 // this is the handler's own, so a handler reached another way still refuses.
 func (s *Server) tokenAskKey(w http.ResponseWriter, r *http.Request) (apitokens.Token, bool) {
-	p, ok := authz.From(r.Context())
+	_, ok := personalTokenPrincipal(r.Context())
 	tok, has := apiTokenFromContext(r.Context())
-	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken || !has || tok.ID <= 0 || tok.Scope != apitokens.ScopeOwnerAsks {
+	if !ok || !has || tok.ID <= 0 || tok.Scope != apitokens.ScopeOwnerAsks {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": TokenAsksNeedKey})
 		return apitokens.Token{}, false
 	}

@@ -80,8 +80,8 @@ func (s *Server) requirePersonalTokenOnlySaying(refusal string, next http.Handle
 // bound as page_responses is.
 func (s *Server) handlePageResponsesAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	p, ok := authz.From(ctx)
-	if !ok || p.Team || p.UserID <= 0 || p.Via != authz.ViaToken {
+	p, ok := personalTokenPrincipal(ctx)
+	if !ok {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": PageResponsesNeedPersonalToken})
 		return
 	}

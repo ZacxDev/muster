@@ -54,6 +54,7 @@ GET /api/device/decisions/{id}/media/{sha256}	csp1	pp2
 GET /api/device/web	csp1	pp2
 GET /api/directories	csp1	pp2
 GET /api/doctor	csp1	pp2
+GET /api/fleet-report	csp1	pp2
 GET /api/flows/jobs	csp1	pp2
 GET /api/flows/jobs/{id}	csp1	pp2
 GET /api/host-jobs	csp1	pp2
@@ -113,6 +114,7 @@ GET /embed/preview-chat	csp1	pp2
 GET /events	csp1	pp2
 GET /f/{id}	csp1	pp2
 GET /favicon.ico	csp1	pp2
+GET /fleet-report	csp1	pp2
 GET /flows	csp1	pp2
 GET /health	csp1	pp2
 GET /invite	csp1	pp2

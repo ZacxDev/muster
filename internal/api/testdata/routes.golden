@@ -96,6 +96,7 @@ GET /api/device/decisions/{id}/media/{sha256}
 GET /api/device/web
 GET /api/directories
 GET /api/doctor
+GET /api/fleet-report
 GET /api/flows/jobs
 GET /api/flows/jobs/{id}
 GET /api/host-jobs
@@ -155,6 +156,7 @@ GET /embed/preview-chat
 GET /events
 GET /f/{id}
 GET /favicon.ico
+GET /fleet-report
 GET /flows
 GET /health
 GET /invite
