@@ -491,6 +491,13 @@ func (s *Server) agentTools() []agentTool {
 		// route_many (route_many.go): one owner request to several sessions,
 		// answered in one digest. MCP only: it is always owner_asked.
 		tools = append(tools, agentTool{def: routeManyToolDef(), mcp: true, mcpOnly: true, chiefOnly: true})
+		// call_invite (call_invite.go): pull one of the owner's sessions into
+		// the HQ call the chief is in. Only with the connector store, whose
+		// owner's `hq` connector checks the invite with HQ. MCP only: only a
+		// Claude Code chief has the hq server whose call it joins.
+		if s.ext.Connectors != nil {
+			tools = append(tools, agentTool{def: callInviteToolDef(), mcp: true, mcpOnly: true, chiefOnly: true})
+		}
 	}
 	// Task routing (task_routing.go), only with MUSTER_TASK_ROUTING on: the
 	// chief decides what happens to a task a plugin handed it — the attention
@@ -1188,6 +1195,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolRouteToSession(ctx, a, arguments)
 	case routeManyToolName:
 		return s.toolRouteMany(ctx, a, arguments)
+	case callInviteToolName:
+		return s.toolCallInvite(ctx, a, arguments)
 	case answerSessionQuestionTool:
 		// Registered only with the attention store (agentTools).
 		if !s.attentionToolsOn() {

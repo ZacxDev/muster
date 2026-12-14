@@ -81,6 +81,10 @@ var (
 	// and the owner approved, which muster sent (internal/api
 	// ask_answer_authority.go): a request too.
 	RoutedApprovedRequest = RoutedPrefacePrefix + RoutedByChief + ", sending a request your owner approved on its card: route_id "
+	// RoutedCallInvite opens the block of a call-invite route (internal/api
+	// call_invite.go): muster's fixed prompt inviting the session into an HQ
+	// call, with the chief's reason as its body. A request too.
+	RoutedCallInvite = RoutedPrefacePrefix + RoutedByChief + ", inviting this session into a call: route_id "
 )
 
 // ParseRoutedBlock reads text back as a routed block muster pasted: ok only
@@ -97,7 +101,8 @@ func ParseRoutedBlock(text string) (RoutedBlock, bool) {
 	var out RoutedBlock
 	rest := strings.TrimPrefix(b.Preface, RoutedPrefacePrefix)
 	switch {
-	case strings.HasPrefix(b.Preface, routedRequest), strings.HasPrefix(b.Preface, RoutedApprovedRequest):
+	case strings.HasPrefix(b.Preface, routedRequest), strings.HasPrefix(b.Preface, RoutedApprovedRequest),
+		strings.HasPrefix(b.Preface, RoutedCallInvite):
 		out.Via, out.Kind = RoutedViaChief, RoutedKindRequest
 	default:
 		for _, v := range []struct {

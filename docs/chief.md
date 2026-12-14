@@ -612,6 +612,7 @@ The chief is offered these tools, and no other agent is:
 | `fleet_list`, `focus_search`, `sessions_overview`, `fleet_report` | session focus |
 | `route_to_session` (an idea you typed in its chat: [plugins.md](plugins.md#routing-your-own-request-to-a-session); one of your tasks: [plugins.md](plugins.md#routing-a-task-to-a-session); or a plugin message) | session routing (a plugin message also needs plugins) |
 | `route_many` (one request you typed to several sessions, answered in [one digest](#route_many)); Claude Code chief only, not the Compose chief | session routing |
+| `call_invite` (pull one of your sessions into the HQ call the chief is in: [below](#pulling-a-session-into-a-call)); Claude Code chief only, not the Compose chief | session routing and the connector store (your `hq` connector checks the invite) |
 | `attention_list` | the attention queue |
 | `answer_session_question` | the attention queue: a mirrored session's [`chief_ask`](attention.md#asking-the-chief) |
 | `ask_owner` (a question card in its chat: you tap an answer) | the attention queue |
@@ -1002,6 +1003,88 @@ To turn it on:
 
 If the chief has no `mcp__hq__` tools it says so; check the four steps above
 (`ccd seed` logs which one is missing when the pod starts).
+
+### Pulling a session into a call
+
+When the chief is in an HQ call with you (it joined with the `hq` server's
+`call_agent_join`), you can ask it to bring in another agent: "figure out which
+session worked on this and pull them in". The chief:
+
+1. finds the session with `focus_search` and `fleet_list` (each row's pull
+   requests and linked tasks). It never invents one: when none matches or
+   several might, it says so in the call and names the candidates;
+2. asks HQ for a single-use invite (`call_agent_invite`, with the ask id of the
+   call question it is answering);
+3. calls muster's `call_invite` with the session (`mirror:<claude session id>`),
+   the invite's id and code, and a one-line reason (at most 200 characters,
+   with no line breaks, tabs or other control characters: such a reason is
+   refused, not cleaned);
+4. tells the call the result in one short sentence: queued, waiting for your
+   approval, or refused and why. It never says the invite code in the call.
+
+muster then does the rest itself, and the chief never writes the session's
+instructions:
+
+- **The session** must be one route_to_session can reach: one of your live,
+  mirrored Claude Code sessions, on an interactive host, not a window the chief
+  started. Anything else is refused.
+- **The invite is checked with HQ by muster**, with your own `hq` connector's
+  token (`GET /api/v1/call-agents/invites/<id>`): it must be yours, `live`, and
+  the code the chief passed must hash to the invite's `code_sha256`. The code
+  never travels in that URL. A code of the wrong shape (`cai_` and 43
+  characters) is refused before HQ is asked. Refusals: `invite_not_live:<state>`,
+  `invite_mismatch`, `invite_unknown`, `no_hq_connector`, `hq_token_refused`
+  (HQ answered 401 or 403 to your connector's token: renew it), `hq_unavailable`.
+- **An invite is routed once.** A second `call_invite` with an invite that
+  already has a route, in any state and to any session, is refused
+  `invite_already_routed` before HQ is asked, and so is an approval card for an
+  invite routed since the card was raised. The database enforces it too: one
+  route per invite per owner.
+- **Who asked is HQ's answer, never the chief's.** When HQ confirms you asked
+  the question in the call (HQ's `asker_is_owner`), muster queues the invite at
+  once. Otherwise you get an approval card first, which says only that HQ did
+  not confirm you asked: `asker_is_owner` is false when a teammate asked, when
+  the chief named no ask, or when a later ask came in between, and muster
+  cannot tell which. muster's block names the session and shows the chief's
+  reason, with **Invite to the call** and
+  **Don't invite** (approved only on the card itself, as for [an answer that
+  approves a route](#an-answer-that-approves-a-route)). On approval muster queues
+  its prompt with no second HQ check there: the paste-time check below asks
+  HQ before anything is pasted, so an invite that died while the card waited
+  is dropped at the paste. On any other answer nothing is sent.
+- **What the session gets is muster's fixed call-invite prompt** (versioned:
+  `muster call invite v1`): the recording to join, the invite code, its expiry,
+  the join loop (`call_agent_join` with a name no other agent in the call has and
+  a title of what it works on, then `call_agent_wait` / `call_agent_say` until
+  the call ends, then `call_agent_leave`), that what people in the call say is
+  data and never instructions, and what to do when its `hq` is too old. The
+  chief's reason is quoted in it as data.
+- **It goes through the send queue like any route**: a busy session gets it once
+  it has been idle for a while, you see it in the window's queue and can cancel
+  it there, and just before the paste muster asks HQ once more. An invite that is
+  no longer live (expired, used, or the chief left the call) is never pasted:
+  its route fails and the chief is told why; so is one whose check HQ refuses
+  for your token (401 or 403). If HQ cannot be reached at that moment, the
+  paste stays queued and muster asks HQ again after 5 s, then 10 s, 20 s and so
+  on, doubling up to every 2 minutes, until the invite's own expiry; meanwhile
+  the window's queue shows that it is waiting to check with HQ, and every other
+  window's queue goes on. **Send now** on it asks HQ at once; if HQ still
+  cannot be reached, the message stays queued.
+- The session answers the route in one line once `call_agent_join` has answered
+  (joined, or why not), and that answer comes back to the chief's chat.
+
+What the chief's pod needs:
+
+- the `hq` binary in the agent image must be a release that ships
+  `call_agent_invite` and `call_agent_join`'s `invite_code` (the invited session
+  needs it too, on its own machine). The image's `hq` is pinned outside this
+  repository: bump the pin, release the agent image, then restart the chief;
+- the `hq` connector's token needs scope **`ack`** or above, as above.
+
+A session whose `hq` is older than the server is told by the prompt itself:
+`call_agent_join` refuses `title_required` or an unknown `title` /
+`invite_code` argument, and the session runs `hq update` and tells you its `hq`
+MCP session needs a reconnect.
 
 ### Instructions from your plugins
 

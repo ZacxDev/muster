@@ -21,7 +21,9 @@ import (
 // pasted, by the dispatcher's own Claim (sendqueue.Dispatcher.SendNow), so the
 // dispatcher can never also send it — whichever claims first sends, and the
 // other finds it no longer queued. It ends sent, or failed with the reason; it
-// is never put back to queued. (A send a usage limit bounced is marked failed
+// is never put back to queued — except by a delivery gate that pasted nothing
+// and asks for it (sendqueue.Outcome.KeepQueued: a call invite HQ could not be
+// asked about), which answers 409 with the row still queued. (A send a usage limit bounced is marked failed
 // afterwards by the dispatcher, like any of its sends: sendqueue.Bounced.)
 //
 // 🔴 IT IS THE OVERRIDE OF A HELD QUEUE: a usage limit or the circuit breaker
@@ -51,7 +53,7 @@ const (
 // handleSendQueueSendNow is POST /send-queue/{id}/send-now: send the
 // principal's QUEUED message now. To the list's script 204 when it was sent,
 // 403 + X-Muster-Step-Up for a stale sign-in, 409 with the reason for a
-// refusal that sent nothing, 502 with the reason for a delivery that failed
+// refusal that sent nothing (the row still queued), 502 with the reason for a delivery that failed
 // (the row is then failed, saying so); to a form the browser submitted, a
 // redirect back with a notice, or the plain confirm page when stale. 404 for a
 // message the principal cannot see.
@@ -194,6 +196,13 @@ func (s *Server) sendQueueSendNow(w http.ResponseWriter, r *http.Request, ctx co
 	case err != nil:
 		s.logger.Printf("sendqueue: send now %d for %s: %v", id, q.t, err)
 		refuse(http.StatusInternalServerError, "could not send the message", noticeFailed)
+		return
+	}
+	if !o.Sent && o.Superseded {
+		// The delivery's gate pasted nothing and kept the row queued
+		// (sendqueue.Outcome.KeepQueued): a refusal that spent nothing.
+		s.logger.Printf("sendqueue: send now: message %d (%d bytes) to %s not sent, still queued: %s", sent.ID, len(sent.Body), sent.Target, o.Detail)
+		refuse(http.StatusConflict, o.Detail, noticeSendNowStillQueued)
 		return
 	}
 	if !o.Sent {

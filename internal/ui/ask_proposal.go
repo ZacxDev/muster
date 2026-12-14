@@ -28,6 +28,9 @@ type AskProposal struct {
 	SubjectWhere string
 	Subject      string
 	Text         string
+	// CallInvite marks a call-invite card (internal/api call_invite.go): Text
+	// is the chief's reason, and what muster pastes is its own fixed prompt.
+	CallInvite bool
 }
 
 // AskProposalHTML is the block, open, for the asks feed's card and the ask
@@ -38,15 +41,23 @@ func AskProposalHTML(p AskProposal) string {
 	if strings.TrimSpace(name) == "" {
 		name = p.Subject
 	}
+	head, textHead := "muster: the route this question proposes", "The text muster sends, exactly:"
+	how := "“" + p.Approve + "” sends exactly this text to this session, once, as your request. “" + p.Decline +
+		"”, or any other answer, sends nothing."
+	if p.CallInvite {
+		head, textHead = "muster: the call invite this question proposes", "Why your chief wants this session in the call, in its words:"
+		how = "HQ did not confirm that you asked for this in the call. “" + p.Approve + "” pastes muster's fixed call-invite prompt, " +
+			"with this reason quoted in it, into this session, once, after checking with HQ that the invite is still live. “" +
+			p.Decline + "”, or any other answer, sends nothing."
+	}
 	return `<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-s2 p-3 ring-2 ring-inset ring-accent" data-ask-proposal>` +
-		`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>muster: the route this question proposes</p>` +
+		`<p class="text-xs font-semibold text-accent" data-ask-proposal-head>` + e(head) + `</p>` +
 		`<p class="min-w-0 break-words text-sm text-fg" data-ask-proposal-session>To <span class="font-semibold" data-ask-proposal-name>` +
 		e(name) + `</span> <span class="font-mono text-xs text-fg2" data-ask-proposal-where>` + e(p.SubjectWhere) +
 		`</span> <span class="font-mono text-xs text-muted" data-ask-proposal-id>` + e(p.Subject) + `</span></p>` +
-		`<p class="text-xs text-fg2">The text muster sends, exactly:</p>` +
+		`<p class="text-xs text-fg2">` + e(textHead) + `</p>` +
 		`<div class="min-w-0 whitespace-pre-wrap break-words rounded-lg bg-s1 px-2 py-1 font-mono text-sm text-fg" data-ask-proposal-text>` +
 		e(p.Text) + `</div>` +
-		`<p class="text-xs text-fg2" data-ask-proposal-how>` + e("“"+p.Approve+"” sends exactly this text to this session, once, "+
-		"as your request. “"+p.Decline+"”, or any other answer, sends nothing.") + `</p>` +
+		`<p class="text-xs text-fg2" data-ask-proposal-how>` + e(how) + `</p>` +
 		`</section>`
 }

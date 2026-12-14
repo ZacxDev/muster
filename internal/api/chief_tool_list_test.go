@@ -20,15 +20,16 @@ import (
 // decision to make here and not a side effect.
 var chiefMCPToolList = []string{
 	"ask_owner", "connectors_list", "task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "focus_search", "sessions_overview",
-	"session_context", "session_rename", "user_messages", "fleet_report", "route_to_session", "route_many", "task_route_attention", "task_forward", "agent_dispatch", "repos_list", "chief_slots_card",
+	"session_context", "session_rename", "user_messages", "fleet_report", "route_to_session", "route_many", "call_invite", "task_route_attention", "task_forward", "agent_dispatch", "repos_list", "chief_slots_card",
 	"attention_ask", "attention_wait", "attention_cancel", "tasks_list", "task_get", "task_comment", "task_set_status",
 	"attention_list", "answer_session_question",
 }
 
 // mcpOnlyLedger are the registry's mcpOnly tools: on MCP, never offered to a
 // gateway-runtime agent (route_many is always owner_asked, which every
-// in-process call fails).
-var mcpOnlyLedger = []string{"route_many"}
+// in-process call fails; call_invite needs the hq server's call, which only a
+// Claude Code chief has, and refuses every in-process call).
+var mcpOnlyLedger = []string{"route_many", "call_invite"}
 
 // notChiefToolList are the registry's notChief tools: offered to every agent
 // but the chief.

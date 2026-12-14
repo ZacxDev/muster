@@ -172,6 +172,8 @@ func (s *Server) routeTimeout(origin plugins.RouteOrigin, item routedItem) time.
 	switch {
 	case origin.Via == plugins.RouteViaPR:
 		return PRRouteTimeout
+	case item.isRequest() && item.req.invite != nil:
+		return callInviteTimeout(item.req.invite.expires, time.Now()) // the invite's own expiry (call_invite.go)
 	case item.isRequest() && item.req.timeout > 0:
 		return item.req.timeout // a route_many batch's deadline (route_many.go)
 	case item.isRequest():
@@ -558,6 +560,10 @@ type routedRequest struct {
 	// (route_many.go); "" and 0 for route_to_session's.
 	batchID string
 	timeout time.Duration
+	// invite is the HQ call invite a call-invite route carries
+	// (call_invite.go): the paste is muster's call-invite prompt
+	// (renderCallInvitePrompt), never text. nil on every other route.
+	invite *callInvite
 }
 
 func (it routedItem) isTask() bool    { return it.task.ID != 0 }
@@ -588,8 +594,12 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 	switch {
 	case it.isRequest():
 		what = "the owner's request (chat message " + strconv.FormatInt(it.req.owner.ID, 10) + ")"
-		r, err = s.ext.Routes.CreateRequestRouteFrom(ctx, chiefID, ownerID, plugins.RouteRequest{Text: it.req.text,
-			MessageID: it.req.owner.ID, SessionID: it.req.owner.SessionID, BatchID: it.req.batchID}, target, s.routeTimeout(origin, it))
+		req := plugins.RouteRequest{Text: it.req.text, MessageID: it.req.owner.ID, SessionID: it.req.owner.SessionID, BatchID: it.req.batchID}
+		if it.req.invite != nil {
+			what = "call invite " + strconv.FormatInt(it.req.invite.id, 10)
+			req.CallInviteID = it.req.invite.id
+		}
+		r, err = s.ext.Routes.CreateRequestRouteFrom(ctx, chiefID, ownerID, req, target, s.routeTimeout(origin, it))
 	case it.isTask():
 		what = "task " + strconv.FormatInt(it.task.ID, 10)
 		r, err = s.ext.Routes.CreateTaskRouteFrom(ctx, chiefID, ownerID, it.task.ID, target, s.routeTimeout(origin, it), origin)
@@ -603,6 +613,8 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 	case err == nil:
 	case errors.Is(err, plugins.ErrNotFound) && it.isTask():
 		return plugins.Route{}, t, routeRefusal(RefusedTaskNotFound, "task_id "+strconv.FormatInt(it.task.ID, 10)+" is not one of your owner's tasks")
+	case errors.Is(err, plugins.ErrCallInviteRouted) && it.isRequest() && it.req.invite != nil:
+		return plugins.Route{}, t, routeRefusal(RefusedInviteAlreadyRouted, callInviteAlreadyRoutedWhy)
 	case errors.Is(err, plugins.ErrAlreadyRouted) && it.isRequest():
 		return plugins.Route{}, t, routeRefusal(RefusedAlreadyRouted, "your owner's request is already routed to that session and not yet answered")
 	case errors.Is(err, plugins.ErrNotFound):
@@ -776,6 +788,8 @@ func (s *Server) injectRoute(ctx context.Context, r plugins.Route, p plugins.Plu
 	}
 	var text string
 	switch {
+	case item.isRequest() && item.req.invite != nil:
+		text = renderCallInvitePrompt(r, *item.req.invite, fence.NewNonce())
 	case item.isRequest():
 		text = renderRoutedRequest(r, item.req.owner, item.req.answer, fence.NewNonce())
 	case item.isTask():
@@ -2053,6 +2067,8 @@ func (s *Server) redraftRoute(ctx context.Context, r plugins.Route) string {
 func (s *Server) handBackText(ctx context.Context, r plugins.Route, reason string) string {
 	tools := s.routeChiefTools(ctx, r)
 	switch {
+	case r.IsCallInvite():
+		return callInviteHandBack(reason)
 	case r.IsRequest():
 		return reason + ", so your owner's request is back with you: " + handBackChoices(handBackRequest, tools)
 	case r.IsTask():

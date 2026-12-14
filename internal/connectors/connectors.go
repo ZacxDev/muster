@@ -334,7 +334,8 @@ type Store interface {
 	RotateSecret(ctx context.Context, name, secret string) error
 	DeleteConnector(ctx context.Context, name string) error
 	// Credential returns the connector and its DECRYPTED secret. The proxy is
-	// its only production caller.
+	// its production caller, and internal/api's call_invite check (one GET of
+	// HQ with the owner's own `hq` connector, call_invite.go hqCallInvite).
 	Credential(ctx context.Context, name string) (Connector, string, error)
 	TouchConnector(ctx context.Context, name string) error
 

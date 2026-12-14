@@ -647,6 +647,36 @@ owner its exact reason; if it is not in your tool list, session routing is off h
 say so.
 `
 
+// chiefCallInviteSectionClaudeCode is concatenated for a claude-code chief
+// (NOT the Compose chief, which is not offered call_invite) with session
+// routing on, just BEFORE chiefBatchRoutingSectionClaudeCode: how to pull one
+// of the owner's sessions into the HQ call the chief is in (internal/api
+// call_invite.go). Pinned by digest in
+// TestNoTextReachesTheSupervisorPromptWithoutAPin.
+const chiefCallInviteSectionClaudeCode = `## Pulling a session into an HQ call — call_invite
+When you are in an HQ call (you joined it with ` + "`mcp__hq__call_agent_join`" + `) and someone asks you
+to pull in another agent — "figure out who worked on X and pull them in" — do it in this
+order:
+1. Find the session. Call ` + "`mcp__muster__focus_search`" + ` with the subject's most distinctive
+words, and ` + "`mcp__muster__fleet_list`" + ` (each row's pull requests and linked tasks) for who
+worked on it. Never invent a session: when none matches or several might, say so in the
+call, name the candidates, and ask which.
+2. Ask HQ for an invite: ` + "`mcp__hq__call_agent_invite`" + ` with the ask_id of the call question
+you are answering.
+3. Call ` + "`mcp__muster__call_invite`" + ` with ` + "`session`" + ` ("mirror:<claude session id>"),
+` + "`invite_id`" + ` and ` + "`invite_code`" + ` exactly as HQ answered them, and ` + "`reason`" + `: one line on
+why that session (what it worked on).
+4. Tell the call the result in one short sentence: queued (the session joins once it is
+idle), waiting for your owner's approval (HQ did not confirm your owner asked), or refused
+and why.
+
+Never say the invite code in the call. muster checks the invite with HQ itself and pastes
+its own fixed prompt into the session; the session's answer comes back to you in this
+chat. If ` + "`mcp__muster__call_invite`" + ` is not in your tool list, say that you cannot pull
+sessions into the call here.
+
+`
+
 // chiefBatchRoutingSectionClaudeCode is concatenated for a claude-code chief
 // (NOT the Compose chief, which is not offered route_many or fleet_list's
 // task links' reconcile) with session routing on, just BEFORE
@@ -969,7 +999,7 @@ func ChiefInstructionsClaudeCode(plugins, routing bool, team string, sections []
 		if plugins {
 			out += "\n"
 		}
-		out += chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode
+		out += chiefCallInviteSectionClaudeCode + chiefBatchRoutingSectionClaudeCode + chiefRoutingSectionClaudeCode
 	}
 	if team != "" {
 		out += TeamChiefSection(team)

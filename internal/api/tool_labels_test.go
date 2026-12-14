@@ -52,6 +52,7 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	"reposListToolDef":      func() []agents.ToolDef { return []agents.ToolDef{reposListToolDef()} },
 	"chiefSlotsToolDef":     func() []agents.ToolDef { return []agents.ToolDef{chiefSlotsToolDef()} },
 	"routeManyToolDef":      func() []agents.ToolDef { return []agents.ToolDef{routeManyToolDef()} },
+	"callInviteToolDef":     func() []agents.ToolDef { return []agents.ToolDef{callInviteToolDef()} },
 	"routeToolDef":          func() []agents.ToolDef { return []agents.ToolDef{routeToolDef()} },
 	"routeToolDefInProcess": func() []agents.ToolDef { return []agents.ToolDef{routeToolDefInProcess()} },
 	"routingRuleProposeToolDef": func() []agents.ToolDef {

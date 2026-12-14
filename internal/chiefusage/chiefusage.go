@@ -102,6 +102,7 @@ const RuleProposeTool = "routing_rule_propose"
 var toolOutcomes = map[string]string{
 	"route_to_session":      OutcomeRouted,
 	"route_many":            OutcomeRouted,
+	"call_invite":           OutcomeRouted,
 	"plugin_message_settle": OutcomeSettled,
 	"ask_owner":             OutcomeAsk,
 	"attention_ask":         OutcomeAsk,

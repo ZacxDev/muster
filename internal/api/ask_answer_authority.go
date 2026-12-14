@@ -138,7 +138,16 @@ func (s *Server) proposalFor(ctx context.Context, p *ui.OwnerAskProposal) (*atte
 
 // proposalOptions is a proposing card's two stored options, in order.
 func proposalOptions(p *attention.Proposal) []string {
-	return []string{p.Approve, proposalDontSend}
+	return []string{p.Approve, proposalDecline(p)}
+}
+
+// proposalDecline is a proposing card's declining option: muster's words for
+// its kind (a call-invite card's, call_invite.go, or a route's).
+func proposalDecline(p *attention.Proposal) string {
+	if p.Tool == callInviteToolName {
+		return callInviteDecline
+	}
+	return proposalDontSend
 }
 
 // askProposalHTML is the proposal block of ask it (ui.AskProposalHTML), ""
@@ -150,8 +159,8 @@ func askProposalHTML(it attentionItem) string {
 		return ""
 	}
 	p := it.ask.Proposes
-	return ui.AskProposalHTML(ui.AskProposal{Approve: p.Approve, Decline: proposalDontSend, SubjectName: p.SubjectName,
-		SubjectWhere: p.SubjectWhere, Subject: p.Subject, Text: p.Text}) + "\n"
+	return ui.AskProposalHTML(ui.AskProposal{Approve: p.Approve, Decline: proposalDecline(p), SubjectName: p.SubjectName,
+		SubjectWhere: p.SubjectWhere, Subject: p.Subject, Text: p.Text, CallInvite: p.Tool == callInviteToolName}) + "\n"
 }
 
 // proposalFormRefused reports whether the answer form of ask it must not be drawn
@@ -265,6 +274,11 @@ func (s *Server) makeProposedRoute(ctx context.Context, a attention.Ask) string 
 	if err != nil || chief.OwnerID != a.Owner {
 		return "refused:the chief that asked could not be read"
 	}
+	if p.Tool == callInviteToolName {
+		// A call-invite card (call_invite.go): muster's own call-invite
+		// prompt is routed, never the card's text; HQ is asked at the paste.
+		return s.makeApprovedCallInvite(ctx, chief, a)
+	}
 	sub, err := focus.ParseSubject(p.Subject)
 	if err != nil {
 		return "refused:" + p.Subject + " is not a session"
@@ -302,6 +316,9 @@ func (s *Server) makeProposedRoute(ctx context.Context, a attention.Ask) string 
 func proposalDeliveryLine(a attention.Ask) string {
 	if a.Proposes == nil {
 		return ""
+	}
+	if a.Proposes.Tool == callInviteToolName {
+		return callInviteDeliveryLine(a)
 	}
 	switch out := a.ProposalOutcome; {
 	case strings.HasPrefix(out, "routed:") && plugins.ValidRouteID(strings.TrimPrefix(out, "routed:")):

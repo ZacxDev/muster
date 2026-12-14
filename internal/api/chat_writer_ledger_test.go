@@ -78,6 +78,10 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// owner row, written by muster, typed by nobody — never quoted as the
 		// owner's words (the paste quotes the card's answer instead).
 		`internal/api/ask_answer_authority.go (*Server).makeProposedRoute → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
+		// muster's own note in the chief's chat that it sent a call invite
+		// (call_invite.go routeCallInvite): the call-invite route's owner row,
+		// written by muster, typed by nobody.
+		`internal/api/call_invite.go (*Server).routeCallInvite → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
 		// Plugin messages: delivered as a turn, or handed to the chief without one.
 		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`:      chatPluginMessage,
 		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,

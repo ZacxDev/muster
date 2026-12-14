@@ -423,7 +423,9 @@ var ErrNotClaimed = errors.New("sendqueue: the message is no longer queued, or a
 // claim while it runs — WITHOUT Decide: the person chose not to wait for idle.
 // since is the window's status time (host clock) now, recorded as the claim's
 // so the next message waits for the turn this one starts. The outcome is
-// recorded (Finish) and returned; ErrNotClaimed when the claim failed.
+// recorded (Finish) and returned; ErrNotClaimed when the claim failed. An
+// outcome that is Superseded and KeepQueued puts the row back to queued;
+// every other ends it.
 //
 // 🔴 ONE CLAIM, ONE SEND. The claim is the same conditional UPDATE the
 // dispatcher's is (Store.Claim): whichever of the two claims first sends, the
@@ -454,8 +456,9 @@ func (d *Dispatcher) SendNow(ctx, octx context.Context, id int64, since int64, s
 		o.MayHaveDelivered = true
 	}
 	// Nothing here expects a turn, so nothing is superseded: the row is never
-	// put back to queued once it was claimed for a Send now.
-	o.Superseded = false
+	// put back to queued once it was claimed for a Send now — unless the
+	// delivery's gate pasted nothing and asked for it (Outcome.KeepQueued).
+	o.Superseded = o.Superseded && o.KeepQueued && !o.Sent && !o.MayHaveDelivered
 	if !o.Sent && !o.MayHaveDelivered && o.Detail == "" {
 		o.Detail = "Not sent."
 	}
