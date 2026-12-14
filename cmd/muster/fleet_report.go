@@ -153,7 +153,7 @@ from muster with no chief turn and no model. Your own sessions only (a personal
 API token; the shared hook token is refused).
 
 The window is --since to --until (until defaults to now), at most 4 days.
---since defaults to 24h ago. Each takes an RFC 3339 time, a duration ("36h")
+--since defaults to 24h ago, so --until needs a --since of its own. Each takes an RFC 3339 time, a duration ("36h")
 or days ("2d", read back from now), sent as typed: the server reads them.
 
 stdout is the report in lines: sessions grouped by state (waiting on you,
@@ -164,6 +164,11 @@ prints the server's report as JSON instead, and nothing else.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			from := strings.TrimSpace(since)
 			if from == "" {
+				// The default start is read back from now, so with an --until
+				// of its own it would be a window ending before it starts.
+				if strings.TrimSpace(until) != "" {
+					return failf(exitUsage, "--until needs --since: the default start (24h ago) is read from now, not from --until.")
+				}
 				from = fleetReportDefaultSince
 			}
 			q := url.Values{"since": {from}}
@@ -189,7 +194,7 @@ prints the server's report as JSON instead, and nothing else.`,
 		},
 	}
 	cmd.Flags().StringVar(&since, "since", "", `the window's start: an RFC 3339 time, a duration ("36h") or days ("2d"); default 24h ago`)
-	cmd.Flags().StringVar(&until, "until", "", "the window's end: the same forms as --since; default now")
+	cmd.Flags().StringVar(&until, "until", "", "the window's end: the same forms as --since; default now; needs --since")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print the server's report as JSON instead of lines")
 	return cmd
 }

@@ -418,7 +418,9 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
 ```
 
 - **The window** is `--since` to `--until`, at most 4 days (the tool's
-  limit). `--since` defaults to **24 hours ago**; `--until` to now. Each takes
+  limit). `--since` defaults to **24 hours ago**; `--until` to now. That default
+  start is read from now, so `--until` alone is refused (exit 2): give it a
+  `--since`. Each takes
   an RFC 3339 time, a duration (`36h`) or whole days (`2d`), read back from
   now. The CLI sends them as typed and the server reads them, with the same
   reader as the ask log's `--since`.

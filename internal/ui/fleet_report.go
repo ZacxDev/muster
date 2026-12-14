@@ -11,8 +11,8 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE WORK REPORT'S PAGE (internal/api fleet_report_read.go; docs/chief.md
-// "Fleet report"): the report the chief's fleet_report tool answers, for a
+// THE WORK REPORT'S PAGE (internal/api fleet_report_read.go; docs/cli.md
+// "The fleet report with no chief turn"): the report the chief's fleet_report tool answers, for a
 // window the owner picks, drawn by muster with no chief turn — every session
 // that worked in the window, grouped by what it is doing now, most recently
 // active first.
@@ -21,7 +21,10 @@ import (
 // session is its name, its project, when it started and was last active (in
 // words: "3 h ago"), what it worked on and its pull requests. No address, id,
 // host name or setting is drawn outside an ⓘ: where a session ran is its
-// row's ⓘ, and what the report could not see is the coverage line's.
+// row's ⓘ, and what the report could not see is the coverage line's. The one
+// exception is the sidebar's own: a mirrored session's name is the sidebar's
+// (mirror qualify), which adds a host or window only when two sessions would
+// otherwise share one name.
 //
 // Phone first: one column of cards, the window picker on top, every control
 // at least 44px tall. The picker is a plain GET form: no script needed.

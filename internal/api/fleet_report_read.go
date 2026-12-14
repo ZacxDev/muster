@@ -15,7 +15,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE FLEET REPORT WITH NO CHIEF TURN (docs/chief.md "Fleet report"): the
+// THE FLEET REPORT WITH NO CHIEF TURN (docs/cli.md, of that name): the
 // report the chief's fleet_report tool answers (fleet_report.go), read by the
 // owner directly, with no model in between. Three readers, one report:
 //

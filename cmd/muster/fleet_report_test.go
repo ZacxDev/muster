@@ -119,7 +119,8 @@ func TestFleetReportWindowFlags(t *testing.T) {
 
 // TestFleetReportRefusals: the server's refusal of a shared token (403) and a
 // missing one (401) are exit 3; session focus off is exit 12 with nothing on
-// stdout; a window the server will not read is its 400 sentence.
+// stdout; a window the server will not read is its 400 sentence; --until with
+// no --since is refused here, nothing sent.
 func TestFleetReportRefusals(t *testing.T) {
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		h := newHarness(t)
@@ -143,6 +144,15 @@ func TestFleetReportRefusals(t *testing.T) {
 	if got := h.runCLI("fleet-report", "--since", "yesterday"); got.code != exitUsage || got.stdout != "" ||
 		!strings.Contains(got.stderr, "since: want an RFC 3339 time") {
 		t.Errorf("an unreadable --since: exit %d stdout %q stderr %q; want the server's sentence", got.code, got.stdout, got.stderr)
+	}
+	// --until alone: the default start is read from now, so the window would
+	// end before it starts; refused before any request.
+	h = newHarness(t)
+	h.json("GET /api/fleet-report", http.StatusOK, fleetReportFixture)
+	if got := h.runCLI("fleet-report", "--until", "2d"); got.code != exitUsage || got.stdout != "" ||
+		!strings.Contains(got.stderr, "--until needs --since") || len(fleetReportRequests(h)) != 0 {
+		t.Errorf("--until alone: exit %d stdout %q stderr %q, %d request(s); want exit %d, nothing sent",
+			got.code, got.stdout, got.stderr, len(fleetReportRequests(h)), exitUsage)
 	}
 }
 
