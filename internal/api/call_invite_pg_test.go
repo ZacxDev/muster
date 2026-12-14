@@ -758,17 +758,25 @@ func TestTheDatabaseKeepsOneRoutePerCallInvite(t *testing.T) {
 		t.Fatalf("routes: %+v", routes)
 	}
 	r := routes[0]
-	insert := func(invite int64) error {
-		_, err := f.plugins.CreateRequestRouteFrom(f.asOwner, f.chief.ID, f.owner, plugins.RouteRequest{Text: "call invite again",
+	// 🔴 The package's tests share one database and the route sweep reads
+	// every owner's routes (ExpiredRoutes), so a route this test leaves routed
+	// with a near deadline is timed out by ANOTHER test's sweep, miscounting
+	// it. The deadline is long, and the control route is ended at once, owing
+	// no hand-back.
+	insert := func(invite int64) (plugins.Route, error) {
+		return f.plugins.CreateRequestRouteFrom(f.asOwner, f.chief.ID, f.owner, plugins.RouteRequest{Text: "call invite again",
 			MessageID: r.RequestMessageID, SessionID: r.ChiefSessionID, CallInviteID: invite},
-			plugins.RouteTarget{Kind: plugins.RouteTargetMirror, Key: otherRouteSID, Label: "another session", Host: r.TargetHost}, time.Minute)
-		return err
+			plugins.RouteTarget{Kind: plugins.RouteTargetMirror, Key: otherRouteSID, Label: "another session", Host: r.TargetHost}, 24*time.Hour)
 	}
-	if err := insert(testInviteID); !errors.Is(err, plugins.ErrCallInviteRouted) {
+	if _, err := insert(testInviteID); !errors.Is(err, plugins.ErrCallInviteRouted) {
 		t.Fatalf("a second route of invite %d: %v, want ErrCallInviteRouted", testInviteID, err)
 	}
-	if err := insert(testInviteID + 50); err != nil {
+	control, err := insert(testInviteID + 50)
+	if err != nil {
 		t.Fatalf("control: a route of another invite: %v", err)
+	}
+	if _, err := f.plugins.FailRoute(f.asOwner, control.RouteID, "test control, ended", ""); err != nil {
+		t.Fatalf("end the control route: %v", err)
 	}
 	if got, ok, err := f.plugins.CallInviteRoute(f.asOwner, f.owner, testInviteID); err != nil || !ok || got.RouteID != r.RouteID {
 		t.Errorf("CallInviteRoute(%d): %+v %v %v, want the first route", testInviteID, got.RouteID, ok, err)
