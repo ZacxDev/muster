@@ -25,8 +25,9 @@ import (
 // today's (the waiting diff's, the chief's notice).
 //
 // ONE PUSH PER EPISODE — one stop of one session — whatever the stop does in
-// between (a permission prompt let through, then a stall): stall pushes and
-// waiting pushes collapse into it. It is CLAIMED on the episode's pushed_at
+// between (a permission prompt let through, then a stall): its waiting push
+// and any later needs-you push collapse into it (a stall itself is never
+// pushed: below). It is CLAIMED on the episode's pushed_at
 // (sessionstate.Store.ClaimPush), so the waiting hook, the state pass and two
 // replicas can never both send it, and it survives a restart: an open episode
 // that pushed never pushes again, and one that never pushed is pushed by the
@@ -426,6 +427,9 @@ func (s *Server) episodeNotification(octx context.Context, ep sessionstate.Episo
 		return n
 	}
 	who, keep, human, at := s.episodeWho(octx, ep, hosts)
+	// " is stalled" is no longer sent as a new push (a stall is never
+	// pushed: verdictStalled); it remains for a stop pushed stalled before
+	// that rule, shown again silently on its return from gone (reshowEpisode).
 	verb := " is stalled"
 	if ep.State == sessionstate.StateNeedsYou {
 		verb = " needs you"

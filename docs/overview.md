@@ -94,7 +94,7 @@ Every feature, what it needs, and its default:
 |---|---|---|
 | [Core](features.md#core): mirrored sessions, chat and Terminal views, typing into sessions, sidebar and search, the Asks page, tasks, the installable app, the CLI and `muster doctor` | Compose and its Postgres; `muster-mirror` and tmux on each machine; Tailscale | on |
 | [Push](features.md#push) | keys the Compose stack generates; HTTPS (Tailscale) for the phone | on |
-| [One push per stop](features.md#session-state) | Push (above) | on in the Compose stack, from v0.146.0 |
+| [One push per stop that needs you](features.md#session-state) | Push (above) | on in the Compose stack, from v0.146.0 |
 | [Dictation](features.md#dictation) | `--profile stt` (bundled, CPU), `--profile stt-cohere` (GPU), or your own OpenAI-compatible speech-to-text | off (the agent install asks) |
 | [Attachments](features.md#attachments) | `--profile s3`, or your own S3-compatible store | off |
 | [Suggested replies](features.md#suggested-replies) and [focus](features.md#focus) | an OpenRouter key | off until the key is set; suggested replies then stay off for each user until they turn them on in Account (with no database, until `MUSTER_SUGGEST=on`) |

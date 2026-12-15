@@ -9,6 +9,15 @@ the Attention page: where it is, and the chief's short message. A notice has
 nothing to answer. You go to the session (a host's jump key takes you there:
 [below](#jumping-to-a-notice)).
 
+**A stalled session sends no notification.** Stalls were rarely actionable,
+so muster shows them instead: a stalled session's row in the sidebar's Agents
+list carries a small **Stalled** mark with how long (`Stalled · 12m`). A
+notice the chief raises about one is on the Asks list but is not pushed, and
+with session state on, a stop that stays stalled is not pushed whatever the
+chief decided. A session that **needs you** — waiting on a prompt, or read by
+the [stall classifier](#the-stall-classifier) as asking you something — still
+pushes ([attention.md](attention.md#stalled--waiting-session-state)).
+
 **It ships in shadow mode.** With the feature on, the chief judges your stalled
 sessions and every decision is recorded on the Asks page's **Chief nudges**
 tab. Nothing is sent and nothing is asked until an operator lists you as live
@@ -176,8 +185,10 @@ With `MUSTER_SESSION_STATE=1` the chief answers **`nudge`, `leave` or
 `notify`** (session-state step 3a, [design](design/session-state.md#the-chief-nudge-leave-or-notify)):
 no question, no summary, no options. A `notify` raises **no notice** at all:
 it is recorded (`notified`, in either mode) and the stop's episode carries the
-one text-free push ([attention.md](attention.md#stalled--waiting-session-state)),
-which also follows this sweep's other decisions: a nudge counts as handled only
+one text-free push ([attention.md](attention.md#stalled--waiting-session-state))
+— **only when the stop needs you** (the classifier read it as asking): a stop
+that stays stalled is never pushed, whatever is decided. The push also
+follows this sweep's other decisions: a nudge counts as handled only
 once its paste is **sent** (the stop is then quiet), a queued one holds its
 push (for at most 10 minutes), one that failed, was cancelled, capped or
 dropped pushes, and a `leave` quiets the stop only when the classifier says the
@@ -607,10 +618,11 @@ It has **no options, no answer box and no relay**. An answer posted to it is
 refused, and the database refuses an answer on a notice row as well. It does
 not count toward the 50-open-ask cap, so a cap full of notices can no longer
 suppress a nudge (`suppressed:ask_cap`) or hold back a real question. It is
-pushed like any item, with no buttons on a phone. Its tap, and its **View in
-session** link, open the session: the window now running that conversation, or
-the agent's page at the conversation that stalled. Both are found through the
-decision's record, since the notice itself is muster's own and names no
+**not pushed**: it points at a stalled session, and a stalled session sends
+no notification (the session is marked **Stalled** in the sidebar's Agents
+list instead). Its **View in session** link opens the session: the window now
+running that conversation, or the agent's page at the conversation that
+stalled, found through the decision's record, since the notice itself is muster's own and names no
 session.
 
 **It is withdrawn when the session moves on**, exactly as a nudge ask was, and

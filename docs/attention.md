@@ -458,7 +458,8 @@ With [stall nudges](chief-nudges.md) on (`MUSTER_CHIEF_NUDGES=1`), the page
 has a **Nudges** tab (`/attention?tab=nudges`, with or without plugins):
 every decision your chief took about one of your stalled sessions, newest
 first. A live decision to point you at a stalled session is a
-[notice](#notices) on the **Open** tab ([how](chief-nudges.md#live-mode)).
+[notice](#notices) on the **Open** tab ([how](chief-nudges.md#live-mode)),
+with no notification: a stalled session is never pushed.
 
 ### The Log tab
 
@@ -503,6 +504,11 @@ question in four ways:
   `muster nudge next` exits 1 rather than claim nothing is waiting.
 - **Withdrawn when the session moves on**, as a nudge ask was. **Dismiss**
   withdraws it at once. Otherwise it expires after 24 hours.
+- **Not pushed, when it is a chief nudge's.** A chief's notice points at a
+  stalled session, and a stalled session sends no notification (operator
+  decision): the notice is on the Open tab and the session is marked
+  **Stalled** in the sidebar's Agents list, but nothing reaches your phone or
+  browser for it.
 
 **A noted**A noted message** is the one notice that is never open. When a plugin
 message would become a question — your chief routed it and no session is
@@ -587,7 +593,18 @@ push is the question's own full-text notification. An opencode question muster
 cannot relay keeps its card, which says to answer it in the terminal (and no
 second row), but its push is a plain wait's text-free one.
 
-**One push per stop.** Each episode is pushed **once**, however the stop moves
+**A stalled stop is never pushed.** A stop whose state is **stalled** (the
+session is idle, and the stall classifier did not read its last message as
+asking you anything, or did not run) sends no notification: stalls were
+rarely actionable, so you see them in the list instead (operator decision).
+Its row stays on this page, and its session's row in the sidebar's Agents
+list carries a small amber **Stalled** mark with how long (`Stalled · 12m`;
+read out as "Stalled for 12 minutes"). Only a stop that **needs you** is
+pushed: a window waiting on a prompt, or an idle stop the classifier read as
+asking you. A stalled stop that later needs you (its window starts waiting,
+or it is read again as asking) is pushed then, once.
+
+**One push per stop.** Each episode that needs you is pushed **once**, however the stop moves
 between waiting and idle, and its notification closes when the stop ends:
 **you acted in the session** (you sent it a message of your own after the stop
 began, or answered the prompt it was waiting on; a chief nudge muster sent
@@ -624,7 +641,7 @@ hook racing the 30-second pass never send it twice; a stop that began while
 muster was down is pushed when it is first seen, and one that ended while it
 was down has its notification closed.
 
-- Title: `<where> needs you` (or `is stalled`), the window named as every
+- Title: `<where> needs you`, the window named as every
   attention text names it ([below](#how-a-window-is-named): `mango:1 · tmux
   scratch3:5 @ laptop needs you`), found by the stop's session key when the
   push is sent, so a renumbered window names its new index, and a window
@@ -678,13 +695,16 @@ was down has its notification closed.
   window muster cannot key keeps the
   waiting diff's push, held by the same rule (timed from when muster first
   saw it wait, re-checked every 30 seconds).
-- An idle stop is pushed at once when no chief judges it live (the feature
-  off, you in shadow mode, no chief). When your chief judges it live, the
-  push follows its decision for the stop: a **sent** nudge never pushes; a
-  queued one holds the push (up to 10 minutes) and a nudge that failed, was
-  capped or moved on pushes; **leave** quiets the stop only when the stall
-  classifier says it asked nothing; anything else pushes. With no decision
-  within 6 minutes, it pushes.
+- An idle stop that needs you (the classifier read it as asking) is pushed
+  at once when no chief judges it live (the feature off, you in shadow mode,
+  no chief). When your chief judges it live, the push follows its decision
+  for the stop: a **sent** nudge never pushes; a queued one holds the push
+  (up to 10 minutes) and a nudge that failed, was capped or moved on pushes;
+  **leave** quiets the stop only when the stall classifier says it asked
+  nothing; anything else pushes. With no decision within 6 minutes, it
+  pushes. An idle stop that is **stalled** follows the same decisions (a sent
+  nudge or a leave still makes it a quiet row), but where they would push it,
+  nothing is sent.
 - A quiet stop is drawn muted, saying why (`left`, `nudged`, `you spoke last`,
   or **held** because the session was pushed under 2 minutes ago: the repush
   floor delays a push, it never drops one). A conversation of an agent's whose
@@ -810,7 +830,7 @@ command, path or URL, never what Claude said.
 |---|---|---|
 | a question (an agent's, the chief's, an officer's, muster's own) | `<asker> asks` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question) |
 | a held question (a session's `AskUserQuestion`) | `<where> is asking` | the question (each one's first line, numbered, when it asks several), then one question's choices (in the push only: `attention_list` carries no `options` for it, as it is answered on its question card, not with `attention_answer`) |
-| a session's stop, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state)) | `<where> needs you` / `<where> is stalled` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
+| a session's stop that needs you, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state); a stalled stop is not pushed) | `<where> needs you` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
 | a waiting session | `A session is waiting on you` | `Waiting: <tool name> · <where>`, or `Waiting: <where>` when its host names no tool |
 | a [notice](#notices) | `<where> may be waiting on you` | the session's focus title (with its age past a day, ` · 2d`: [focus.md](focus.md#how-old-a-focus-is)), then the chief's message; no options and no `ask` payload |
 
