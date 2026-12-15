@@ -10,13 +10,15 @@ import (
 
 // navStalledMark is a sidebar row's STALLED mark: a small amber "Stalled"
 // badge with how long ("Stalled · 12m"), its accessible name the same in words
-// ("Stalled for 12 minutes"). It replaces the notification a stalled session
-// used to send (docs/attention.md, "Stalled / waiting"): the owner sees which
-// sessions are stalled in the list instead of being told about each one.
+// ("Stalled for 12 minutes"). It replaces the notification a stall the
+// classifier judged used to send (docs/attention.md, "Stalled / waiting"): the
+// owner sees which sessions are stalled in the list instead of being told
+// about each one.
 //
 // 🔴 THE SERVER DECIDES, THIS ONLY DRAWS: since is the view's StalledSince,
-// set by internal/api from session state's open stop through the fleet's own
-// state rule (fleet.StateOf), never worked out here. Zero draws nothing. It is
+// set by internal/api from session state's open stop through the push rule's
+// own predicate (stallMarkOnly: a judged stall, not pushed), never worked out
+// here. Zero draws nothing. It is
 // drawn apart from the waiting mark (navAttentionPill: an accent dot or
 // count): amber, a word, and only on a row that does not wait on you.
 func navStalledMark(since, now time.Time) g.Node {

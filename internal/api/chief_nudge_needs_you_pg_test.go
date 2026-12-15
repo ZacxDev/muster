@@ -200,11 +200,11 @@ func TestANeedsYouNudgeQueuedBeforeItsOwnerLeftTheListIsNotPasted(t *testing.T) 
 // TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges (regression; F4): the stop
 // the nudge was decided in ENDS and a new stop opens on the same streak before
 // the paste. The paste is refused (the session moved on), the decision is
-// superseded, and the new stop pushes. RED at the base: the paste went
+// superseded, and the new stop is not quiet — asking nothing, it is a judged
+// stall, so it is marked rather than pushed. RED at the base: the paste went
 // through into a stop nobody judged, and the stop stayed quiet.
 func TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.judge(t)
 	first := f.oneEpisode(t)
 	if d := f.one(t); d.Outcome != chiefnudge.OutcomeQueued {
@@ -227,12 +227,10 @@ func TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges(t *testing.T) {
 		t.Fatalf("decision: %+v", d)
 	}
 	// The old stop's decision is not the new stop's (streakDecision), so the
-	// new stop, unjudged, pushes once the chief's wait has passed.
+	// new stop, unjudged, is not quiet once the chief's wait has passed.
 	f.advance(episodeChiefWait + time.Minute)
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
-	}
+	f.judgedStallNotQuiet(t)
 }
 
 // TestAQueuedNudgeIsDroppedWhenItsStreakChanges — an INVARIANT GUARD (the
@@ -263,12 +261,12 @@ func TestAQueuedNudgeIsDroppedWhenItsStreakChanges(t *testing.T) {
 // TestAnEpisodeIsJudgedAtMostOnce (regression; "Per idle episode, at most
 // once"): the chief leaves a stop that asked nothing (a quiet row). A busy blip
 // shorter than sessionstate.EndAfter keeps the stop, and the session stops
-// again on a new streak: the chief is NOT asked again, and the stop — now
-// unjudged on its new streak — is pushed. RED at the base: the chief was asked
-// again, said leave again, and the stop stayed quiet.
+// again on a new streak: the chief is NOT asked again. The stop, unjudged on
+// its new streak and asking nothing, is a judged stall: marked, not pushed
+// (its "left" stays the episode's: the chief judged this stop once). RED at
+// the base: the chief was asked again.
 func TestAnEpisodeIsJudgedAtMostOnce(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.gw.set(`{"decision":"leave","reason":"it is done"}`)
 	f.judge(t)
 	e := f.oneEpisode(t)
@@ -296,8 +294,11 @@ func TestAnEpisodeIsJudgedAtMostOnce(t *testing.T) {
 	}
 	f.advance(episodeChiefWait + time.Minute)
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("a judged stall was pushed: %v", got)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on the judged stall, want 1", n)
 	}
 }
 
@@ -381,7 +382,9 @@ func TestTheChiefIsAskedForNudgeLeaveOrNotifyAndNoQuestion(t *testing.T) {
 
 // TestAFailedCheckIsANotifyNeverALeave — an INVARIANT GUARD: live, on a stop
 // that asked nothing (the one a leave could quiet), a chief call that fails
-// and an answer that cannot be read each push the stop.
+// and an answer that cannot be read each leave the stop unquiet. Asking
+// nothing, it is a judged stall, so it is marked rather than pushed: a failed
+// check is not the chief's notify (chiefNotified).
 func TestAFailedCheckIsANotifyNeverALeave(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -393,15 +396,12 @@ func TestAFailedCheckIsANotifyNeverALeave(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, _ := newNeedsYouFixture(t, jevNothing, true)
-			f.stallsPush() // the push mechanics, driven by a stalled stop
 			c.setup(f)
 			f.judge(t)
 			if d := f.one(t); d.Outcome != chiefnudge.Suppressed(c.guard) {
 				t.Fatalf("decision %+v", d)
 			}
-			if got := f.episodePushes(); len(got) != 1 {
-				t.Fatalf("pushes: %v", got)
-			}
+			f.judgedStallNotQuiet(t)
 		})
 	}
 }
@@ -460,12 +460,12 @@ func TestAWaitingWindowIsNeverNudged(t *testing.T) {
 	}
 }
 
-// TestACancelledOrCappedNudgePushes — an INVARIANT GUARD: a queued nudge whose
-// row is cancelled, and a nudge the hourly cap refuses, each push the stop.
-func TestACancelledOrCappedNudgePushes(t *testing.T) {
+// TestACancelledOrCappedNudgeNeverQuietsAStop — an INVARIANT GUARD: a queued
+// nudge whose row is cancelled, and a nudge the hourly cap refuses, each leave
+// the stop unquiet. Asking nothing, it is a judged stall: marked, not pushed.
+func TestACancelledOrCappedNudgeNeverQuietsAStop(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
-		f.stallsPush() // the push mechanics, driven by a stalled stop
 		f.judge(t)
 		d := f.one(t)
 		if d.Outcome != chiefnudge.OutcomeQueued || d.SendQueueID == 0 {
@@ -479,13 +479,10 @@ func TestACancelledOrCappedNudgePushes(t *testing.T) {
 			t.Fatalf("decision: %+v", d)
 		}
 		f.statePass(t)
-		if got := f.episodePushes(); len(got) != 1 {
-			t.Fatalf("pushes: %v", got)
-		}
+		f.judgedStallNotQuiet(t)
 	})
 	t.Run("capped", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
-		f.stallsPush() // the push mechanics, driven by a stalled stop
 		f.cfg.HourlyCap = 1
 		if _, ok, err := f.nudges.Insert(asUser(authz.OperatorUserID), chiefnudge.Decision{Kind: chiefnudge.KindMirror,
 			Key: "synthetic-other-session", StreakKey: "since:1", Decision: chiefnudge.DecisionNudge, Mode: chiefnudge.ModeLive,
@@ -502,9 +499,7 @@ func TestACancelledOrCappedNudgePushes(t *testing.T) {
 		if d.Outcome != chiefnudge.Suppressed(chiefnudge.GuardHourlyCap) {
 			t.Fatalf("decision: %+v", d)
 		}
-		if got := f.episodePushes(); len(got) != 1 {
-			t.Fatalf("pushes: %v", got)
-		}
+		f.judgedStallNotQuiet(t)
 	})
 }
 
@@ -608,7 +603,6 @@ func TestAnAsksPermissionNudgeIsNeedsYou(t *testing.T) {
 func TestAStopWhoseClassifierFailedKeepsTheOldList(t *testing.T) {
 	failed := func(t *testing.T) *stateFixture {
 		f, j := newNeedsYouFixture(t, jevNothing, true)
-		f.stallsPush() // the push mechanics, driven by a stalled stop
 		j.set(502, 0, 0, 0)
 		return f
 	}

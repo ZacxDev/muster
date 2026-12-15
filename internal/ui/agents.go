@@ -192,9 +192,9 @@ type AgentCardView struct {
 	// Idle: in the Idle section (idle_section.go's InIdleSection), composed by
 	// MarkIdle; the sidebar draws it in its Idle group (navIdleGroup).
 	Idle bool
-	// StalledSince is when the agent's open stop was judged STALLED by
-	// session state (internal/api nav_stalled.go: the fleet's own state,
-	// fleet.StateOf), zero when it is not stalled or session state is off.
+	// StalledSince is when the agent's open stop opened, when it is a stall
+	// the classifier judged and that was not pushed (internal/api
+	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
 	// The sidebar row draws its Stalled mark from it (navStalledMark).
 	StalledSince time.Time
 }

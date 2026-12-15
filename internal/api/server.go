@@ -198,14 +198,6 @@ type Server struct {
 	// (session_push.go): EpisodeWaitingGrace, set by New; a test may set
 	// another, 0 for none.
 	waitingGrace time.Duration
-	// pushStalls is a TEST SEAM, false everywhere but in tests: true lets a
-	// stalled stop be pushed as it was before stalls stopped being pushed
-	// (session_push.go, verdictStalled). The tests of an idle stop's push
-	// mechanics — its claim, withdrawal, reshow and repush floor, and the
-	// chief's decisions over it, all of which an idle needs-you stop shares —
-	// drive them with the fixture's stalled stop, which has no classifier to
-	// make it needs-you. Nothing outside a test sets it.
-	pushStalls bool
 	// clearRetry is the deferred re-checks (recheckLater): the episode
 	// withdrawals deferred until their push's fan-out has had
 	// pushBroadcastTimeout (clearEpisodeLater, session_push.go), and the

@@ -26,7 +26,7 @@ import (
 //
 // ONE PUSH PER EPISODE — one stop of one session — whatever the stop does in
 // between (a permission prompt let through, then a stall): its waiting push
-// and any later needs-you push collapse into it (a stall itself is never
+// and any later push collapse into it (a stall the classifier judged is not
 // pushed: below). It is CLAIMED on the episode's pushed_at
 // (sessionstate.Store.ClaimPush), so the waiting hook, the state pass and two
 // replicas can never both send it, and it survives a restart: an open episode
@@ -70,15 +70,19 @@ import (
 //     opened_at on every pass, not kept in a timer: a restart mid-hold loses
 //     nothing, and the claim below still sends it once. Never through the
 //     chief.
-//   - 🔴 A STALLED stop (sessionstate.StateStalled, not waiting) IS NEVER
-//     PUSHED (operator decision: a stall is often not actionable, and a
-//     notification for every one was noise). It stays an episode — its row on
-//     the Asks page, and a "Stalled" mark on its row in the sidebar's Agents
-//     list (nav_stalled.go) — and the rules below still decide whether it is
-//     quiet (a sent nudge, a leave, the owner spoke last) or held; only the
-//     push they would end in is dropped (verdictStalled). A stop that NEEDS
+//   - 🔴 A stop the stall classifier JUDGED STALLED (a successful verdict of
+//     "asks nothing": stallMarkOnly) IS NOT PUSHED (operator decision: a stall
+//     is often not actionable, and a notification for every one was noise),
+//     unless the chief judged it "notify" (chiefNotified), which still pushes.
+//     It stays an episode — its row on the Asks page, and a "Stalled" mark on
+//     its row in the sidebar's Agents list (nav_stalled.go) — and the rules
+//     below still decide whether it is quiet (a sent nudge, a leave, the
+//     owner spoke last) or held; only the push they would end in is dropped
+//     (verdictStalled). 🔴 A STOP NO CLASSIFIER JUDGED — none configured, a
+//     failed call, a streak not classified yet — counts as asked and pushes
+//     exactly as below: a failure never quiets a stop. A stop that NEEDS
 //     YOU — a window waiting on a prompt, or an idle stop the classifier read
-//     as asking (needs_you) — pushes exactly as below, and a stalled stop
+//     as asking (needs_you) — pushes exactly as below, and a judged stall
 //     that later becomes one is pushed then (its pushed_at is still empty).
 //   - an IDLE stop, when the owner's chief judges stops (the feature on, the
 //     owner live, a chief): on the chief's decision for the stop's streak —
@@ -168,8 +172,9 @@ type episodeFacts struct {
 	// Waiting: the session waits on a prompt muster cannot answer.
 	Waiting bool
 	// Stalled: the stop's state now is sessionstate.StateStalled (idle, and
-	// not read as asking the owner anything). Such a stop is never pushed
-	// (verdictStalled). settleEpisode sets it from the episode's state.
+	// not read as asking the owner anything). With Asked false — the
+	// classifier's own verdict — it is a mark-only stall (stallMarkOnly).
+	// settleEpisode sets it from the episode's state.
 	Stalled bool
 	// Asked: the leave rule's input (sessionstate.Asked) — a classifier that
 	// failed or never ran counts as asked.
@@ -197,20 +202,44 @@ type episodeFacts struct {
 const (
 	verdictPush = "push"
 	verdictHold = "hold" // not now: a later pass decides
-	// verdictStalled: the stop would be pushed, but it is STALLED, and a
-	// stall is never pushed (the file's header). Nothing is written: the
-	// episode stays open and unpushed, so a later pass that finds it needing
-	// the owner (waiting, or read as asking) still pushes it.
+	// verdictStalled: the stop would be pushed, but it is a mark-only stall
+	// (stallMarkOnly), which is not pushed (the file's header). Nothing is
+	// written: the episode stays open and unpushed, so a later pass that
+	// finds it needing the owner (waiting, or read as asking) still pushes it.
 	verdictStalled = "stalled"
 )
+
+// stallMarkOnly is THE ONE RULE for a stop that is marked "Stalled" in the
+// agent list instead of pushed: an idle stop (not waiting) whose state is
+// stalled AND that the stall classifier actually judged as asking nothing
+// (asked false: a successful verdict). 🔴 A FAILURE NEVER QUIETS A STOP: with
+// no classifier (the chief's nudges off, no chief, no key: jevNotConfigured),
+// a classifier that failed, or a streak not classified yet, the stop counts
+// as asked (sessionstate.Asked) and is pushed exactly as before stalls were
+// marked. episodeVerdict reads it over a pass's facts; the sidebar's mark
+// (stalledSinceOf) over the stored episode — one predicate, so the list never
+// marks a stop the push rule would push.
+func stallMarkOnly(stalled, waiting, asked bool) bool {
+	return stalled && !waiting && !asked
+}
+
+// chiefNotified reports whether f's stop carries the chief's notify decision
+// (chiefnudge.OutcomeNotified, in either mode): the chief judged the stop
+// worth the owner's attention, so even a mark-only stall is pushed (operator
+// decision).
+func chiefNotified(f episodeFacts) bool {
+	return f.Decided && f.D.Outcome == chiefnudge.OutcomeNotified
+}
 
 // episodeVerdict is what one open, unpushed episode does now: verdictPush,
 // verdictHold, verdictStalled, or a sessionstate.Quiet* reason (a quiet row,
 // no push).
 //
-// 🔴 A STALL IS NEVER PUSHED: a stop that is stalled (not waiting, not read as
-// asking) whose rules below end in verdictPush is verdictStalled instead. Its
-// quiet reasons and holds are unchanged, so its Asks row still says why.
+// 🔴 A JUDGED STALL IS NOT PUSHED: a stop the classifier judged stalled
+// (stallMarkOnly) whose rules below end in verdictPush is verdictStalled
+// instead — unless the chief judged it "notify" (chiefNotified), which still
+// pushes. Its quiet reasons and holds are unchanged, so its Asks row still
+// says why.
 //
 // 🔴 A FAILURE NEVER QUIETS A STOP: only a sent nudge, a "leave" on a stop
 // that asked nothing, and the owner having spoken last are quiet; everything
@@ -219,7 +248,7 @@ const (
 // pushes it, unless it ended first.
 func episodeVerdict(f episodeFacts) string {
 	v := episodePushVerdict(f)
-	if v == verdictPush && f.Stalled && !f.Waiting {
+	if v == verdictPush && stallMarkOnly(f.Stalled, f.Waiting, f.Asked) && !chiefNotified(f) {
 		return verdictStalled
 	}
 	return v
@@ -336,7 +365,7 @@ func (s *Server) settleEpisode(octx context.Context, ep sessionstate.Episode, f 
 		return
 	}
 	f.Grace = s.waitingGrace
-	f.Stalled = ep.State == sessionstate.StateStalled && !s.pushStalls
+	f.Stalled = ep.State == sessionstate.StateStalled
 	if !f.Waiting && f.ChiefJudges && !f.OwnerLast {
 		f.D, f.Decided = s.streakDecision(octx, ep)
 	}
@@ -427,9 +456,6 @@ func (s *Server) episodeNotification(octx context.Context, ep sessionstate.Episo
 		return n
 	}
 	who, keep, human, at := s.episodeWho(octx, ep, hosts)
-	// " is stalled" is no longer sent as a new push (a stall is never
-	// pushed: verdictStalled); it remains for a stop pushed stalled before
-	// that rule, shown again silently on its return from gone (reshowEpisode).
 	verb := " is stalled"
 	if ep.State == sessionstate.StateNeedsYou {
 		verb = " needs you"

@@ -83,12 +83,9 @@ func (f *stateFixture) openedAt(t *testing.T, id int64) time.Time {
 }
 
 // pushedStall opens and pushes the fixture's idle stop (no chief judges it, so
-// it pushes at once) and returns it with its notification tag. The stop is
-// stalled, which production never pushes: the push is the test seam's
-// (stallsPush), for the push mechanics an idle needs-you stop shares.
+// it pushes at once) and returns it with its notification tag.
 func (f *stateFixture) pushedStall(t *testing.T) (id int64, tag string) {
 	t.Helper()
-	f.stallsPush()
 	f.statePass(t)
 	e := f.oneEpisode(t)
 	tag = "attention-episode-" + strconv.FormatInt(e.ID, 10)

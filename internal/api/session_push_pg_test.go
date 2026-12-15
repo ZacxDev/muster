@@ -142,27 +142,107 @@ func TestTheHookAndThePassPushAStopOnce(t *testing.T) {
 	}
 }
 
-// TestAStalledStopIsNotPushedButAWaitingOneIs (regression; operator decision:
-// a stalled session is no longer a notification, only a mark in the agent
-// list). MUSTER_CHIEF_NUDGES off, so nobody judges the stop and no classifier
-// reads it: the idle stop is STALLED. Before this change it was pushed at
-// once ("… is stalled"); now it stays an open, unpushed episode — still the
-// Asks page's row — and nothing reaches the device. The positive control, in
-// the same test: the same session then waits on a prompt (needs you), and is
-// pushed once its grace has passed, as before.
-func TestAStalledStopIsNotPushedButAWaitingOneIs(t *testing.T) {
+// stalledMarks counts the Stalled marks on the sidebar's Agents list
+// (GET ui.NavAgentsPath) as the operator sees it.
+func (f *stateFixture) stalledMarks(t *testing.T) int {
+	t.Helper()
+	return strings.Count(f.page(t, ui.NavAgentsPath), "data-nav-stalled")
+}
+
+// judgedStallNotQuiet asserts what "a decision never quiets a stop" means for
+// the fixture's newest stop when the classifier judged it a stall (asked
+// nothing) and the chief did not say notify: it is NOT PUSHED (stallMarkOnly,
+// operator decision) — but it is not quiet either: no quiet reason is
+// recorded, and the agent list marks it Stalled. (Before judged stalls
+// stopped being pushed, these tests read one push here.)
+func (f *stateFixture) judgedStallNotQuiet(t *testing.T) {
+	t.Helper()
+	e := f.episodes(t)[0]
+	if !e.Open() || e.State != sessionstate.StateStalled || e.Asked {
+		t.Fatalf("the stop: %+v, want an open judged stall", e)
+	}
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("a judged stall was pushed: %v", got)
+	}
+	if q := f.quietOf(t, e.ID); q != "" {
+		t.Fatalf("the stop is quiet %q: a decision quieted it", q)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on the judged stall, want 1", n)
+	}
+}
+
+// TestAStallWithNoClassifierStillPushesOnce (regression; operator decision:
+// a failure never quiets a stop): MUSTER_CHIEF_NUDGES off, so no classifier
+// reads the stop (jevNotConfigured) and it counts as asked. It is pushed at
+// once, as stalled, once — exactly as before stalls were marked — and the
+// agent list does NOT mark it (the mark is for a stop that is not pushed).
+func TestAStallWithNoClassifierStillPushesOnce(t *testing.T) {
 	f := newStateFixture(t, false)
 	f.statePass(t)
 	f.statePass(t)
 	e := f.oneEpisode(t)
-	if e.State != sessionstate.StateStalled || !e.PushedAt.IsZero() {
-		t.Fatalf("the stop: state %q pushed at %v, want stalled and unpushed", e.State, e.PushedAt)
+	if e.State != sessionstate.StateStalled || !e.Asked {
+		t.Fatalf("the stop: state %q asked %v, want stalled and counted as asked", e.State, e.Asked)
+	}
+	if got := f.episodePushes(); len(got) != 1 || got[0] != "attention attention-episode-"+strconv.FormatInt(e.ID, 10) {
+		t.Fatalf("pushes: %v, want the stop's one push", got)
+	}
+	if p := f.payloads()[0]; p.Title != "Gold:1 · tmux main:1 @ ws is stalled" || !strings.HasPrefix(p.Body, "Stalled · idle ") {
+		t.Fatalf("payload: %q / %q (episode %+v)", p.Title, p.Body, e)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a stop that was pushed, want 0", n)
+	}
+}
+
+// TestAStallWhoseClassifierFailedStillPushes (regression; a failure never
+// quiets a stop): the classifier is configured but its call fails, so the
+// stop counts as asked and, with no chief judging it live, is pushed at once
+// — and is not marked.
+func TestAStallWhoseClassifierFailedStillPushes(t *testing.T) {
+	f := newStateFixture(t, true)
+	j := withJev(t, f.nudgeFixture)
+	j.set(502, 0, 0, 0)
+	f.statePass(t)
+	e := f.oneEpisode(t)
+	if e.State != sessionstate.StateStalled || !e.Asked || e.Jev.Err == "" {
+		t.Fatalf("the stop: %+v, want stalled, asked, with the classifier's error", e)
+	}
+	if got := f.episodePushes(); len(got) != 1 {
+		t.Fatalf("pushes: %v, want the stop's one push", got)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a stop that was pushed, want 0", n)
+	}
+}
+
+// TestAJudgedStallIsMarkedNotPushedButAWaitingOneIs (regression; operator
+// decision: a stalled session is a mark in the agent list, not a
+// notification). The classifier reads the idle stop as asking nothing (a
+// successful verdict) and no chief judges it live: before this change it was
+// pushed at once ("… is stalled"); now it stays an open, unpushed episode —
+// still the Asks page's row — marked Stalled in the agent list. The positive
+// control, in the same test: the same session then waits on a prompt (needs
+// you), and is pushed once its grace has passed, and the mark goes.
+func TestAJudgedStallIsMarkedNotPushedButAWaitingOneIs(t *testing.T) {
+	f := newStateFixture(t, true)
+	j := withJev(t, f.nudgeFixture)
+	j.set(200, 0.02, 0.03, 0.95) // it asked nothing
+	f.statePass(t)
+	f.statePass(t)
+	e := f.oneEpisode(t)
+	if e.State != sessionstate.StateStalled || e.Asked || !e.PushedAt.IsZero() {
+		t.Fatalf("the stop: state %q asked %v pushed at %v, want stalled, not asked, unpushed", e.State, e.Asked, e.PushedAt)
 	}
 	if got := f.episodePushes(); len(got) != 0 {
-		t.Fatalf("a stalled stop was pushed: %v", got)
+		t.Fatalf("a judged stall was pushed: %v", got)
 	}
 	if page := f.page(t, "/attention"); !strings.Contains(page, `id="episode-`+strconv.FormatInt(e.ID, 10)+`"`) {
 		t.Fatal("the stalled stop has no row on the Asks page")
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on the judged stall, want 1", n)
 	}
 	// The positive control: it needs you now.
 	f.status(mirror.StatusWaiting, 5*time.Second)
@@ -174,21 +254,56 @@ func TestAStalledStopIsNotPushedButAWaitingOneIs(t *testing.T) {
 	if p := f.payloads()[0]; p.Title != "Gold:1 · tmux main:1 @ ws needs you" || !strings.HasPrefix(p.Body, "Needs you") {
 		t.Fatalf("payload: %q / %q", p.Title, p.Body)
 	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a window waiting on a prompt, want 0", n)
+	}
+}
+
+// TestAChiefNotifyOnAJudgedStallPushes (regression; operator decision: a
+// chief that judges a stalled stop "notify" still pushes). The classifier
+// reads the stop as asking nothing and the chief, live, says notify: the
+// stop is pushed once, and is not marked.
+func TestAChiefNotifyOnAJudgedStallPushes(t *testing.T) {
+	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.gw.set(`{"decision":"notify","reason":"the owner should look at it"}`)
+	f.judge(t)
+	if d := f.one(t); d.Outcome != "notified" {
+		t.Fatalf("the chief's decision: %+v, want notified", d)
+	}
+	e := f.oneEpisode(t)
+	if e.State != sessionstate.StateStalled || e.Asked {
+		t.Fatalf("the stop: state %q asked %v, want a judged stall", e.State, e.Asked)
+	}
+	if got := f.episodePushes(); len(got) != 1 || got[0] != "attention attention-episode-"+strconv.FormatInt(e.ID, 10) {
+		t.Fatalf("pushes: %v, want the notified stall's one push", got)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a stop that was pushed, want 0", n)
+	}
 }
 
 // TestShadowModeNeverQuietsAStop (regression): the owner in shadow mode — a
-// chief judges nothing live — so the stop pushes, whatever the chief would
-// have said.
+// chief judges nothing live — so the chief's "leave" never makes the stop a
+// quiet row. The stop asked nothing (a judged stall), so it is not pushed
+// either: it is marked Stalled (session_push.go, stallMarkOnly), as it would
+// be with no chief at all. A stop that ASKED is pushed in shadow mode: the
+// failed-classifier and no-classifier tests.
 func TestShadowModeNeverQuietsAStop(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	j := withJev(t, f.nudgeFixture)
-	j.set(200, 0.02, 0.03, 0.95) // it asked nothing: only shadow mode can keep it pushed
+	j.set(200, 0.02, 0.03, 0.95) // it asked nothing: only a live leave could quiet it
 	f.gw.set(`{"decision":"leave","reason":"nothing to do"}`)
 	f.pass(t)
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
+	e := f.oneEpisode(t)
+	if q := f.quietOf(t, e.ID); q != "" {
+		t.Fatalf("shadow mode quieted the stop: %q", q)
+	}
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("a judged stall was pushed: %v", got)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks, want 1", n)
 	}
 }
 
@@ -271,7 +386,6 @@ func TestAQueuedNudgeHoldsThePushAndASentOneKeepsItQuiet(t *testing.T) {
 // counts as handled — the stop pushes.
 func TestAFailedNudgePushes(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	f.pass(t)
@@ -288,7 +402,6 @@ func TestAFailedNudgePushes(t *testing.T) {
 // TestAQueuedNudgeNotSentInTimePushes (regression): the hold is bounded.
 func TestAQueuedNudgeNotSentInTimePushes(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	f.pass(t)
@@ -304,7 +417,6 @@ func TestAQueuedNudgeNotSentInTimePushes(t *testing.T) {
 // episodeChiefWait.
 func TestAStopTheChiefNeverJudgesPushesAfterItsBound(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	if got := f.episodePushes(); len(got) != 0 {
@@ -322,7 +434,6 @@ func TestAStopTheChiefNeverJudgesPushesAfterItsBound(t *testing.T) {
 // uncleared row) is closed by the next pass.
 func TestAnEndedStopClosesItsNotification(t *testing.T) {
 	f := newStateFixture(t, false)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	e := f.oneEpisode(t)
 	tag := "attention-episode-" + strconv.FormatInt(e.ID, 10)
@@ -351,7 +462,6 @@ func TestAnEndedStopClosesItsNotification(t *testing.T) {
 // hour of passes.
 func TestTheRepushFloorDelaysButNeverDropsAPush(t *testing.T) {
 	f := newStateFixture(t, false)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	first := f.oneEpisode(t)
 	// The first stop ends at once, as gone-and-back would, its notification
@@ -489,7 +599,6 @@ func TestSessionStateOffKeepsTodaysPushes(t *testing.T) {
 // asked (sessionstate.Asked), and a failure cannot quiet it: the stop pushes.
 func TestALiveLeaveWhenTheClassifierFailedPushes(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	j := withJev(t, f.nudgeFixture)
 	j.set(502, 0, 0, 0)
@@ -528,7 +637,6 @@ func TestTwoProcessesThatReadAStopUnpushedPushItOnce(t *testing.T) {
 // chief judges the stop live, so its push does not wait for a decision.
 func TestAShadowOwnersStopPushesWithoutWaiting(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	if got := f.episodePushes(); len(got) != 1 {
 		t.Fatalf("pushes: %v", got)

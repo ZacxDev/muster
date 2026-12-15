@@ -5,23 +5,26 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE STALLED MARK AND THE STALL'S LOST PUSH, end to end on a real Postgres
-// (nav_stalled.go, session_push.go, chief_nudge.go's stallNoticeFiled).
+// THE STALLED MARK, end to end on a real Postgres (nav_stalled.go,
+// session_push.go's stallMarkOnly), and the chief's notice that still pushes
+// with session state off.
 
 // TestTheAgentListMarksAStalledSessionAndOnlyThen (regression): the sidebar's
 // Agents list (GET ui.NavAgentsPath) draws the Stalled mark on the window
-// whose open stop session state judged stalled — and on nothing before the
-// stop opens, nor once the window waits on a prompt (it needs you: the
-// waiting mark's, never the stalled one's). Red before the mark existed.
+// whose open stop the classifier judged stalled (asked nothing) — and on
+// nothing before the stop opens, nor once the window waits on a prompt (it
+// needs you: the waiting mark's, never the stalled one's). Red before the
+// mark existed.
 func TestTheAgentListMarksAStalledSessionAndOnlyThen(t *testing.T) {
-	f := newStateFixture(t, false)
+	f := newStateFixture(t, true)
+	j := withJev(t, f.nudgeFixture)
+	j.set(200, 0.02, 0.03, 0.95) // it asked nothing
 	if list := f.page(t, ui.NavAgentsPath); strings.Contains(list, "data-nav-stalled") {
 		t.Fatalf("marked before any stop opened:\n%s", list)
 	}
@@ -43,15 +46,12 @@ func TestTheAgentListMarksAStalledSessionAndOnlyThen(t *testing.T) {
 	}
 }
 
-// TestAStallNoticeIsNotPushedButAWaitingWindowIs (regression): with session
-// state OFF, the chief's live notice about a stalled session is raised — it
-// is on the Asks page — but no longer pushed (before this change it was, as
-// "<where> may be waiting on you"). The positive control, in the same test: a
-// window that starts waiting on a prompt is still pushed (the waiting diff's
-// push, attention-<session key>).
-func TestAStallNoticeIsNotPushedButAWaitingWindowIs(t *testing.T) {
+// TestAStallNoticeIsStillPushed (regression; operator decision: a chief that
+// judges a stalled session "notify" still pushes): with session state OFF,
+// the chief's live notice about a stalled session — its notify — is raised on
+// the Asks page AND pushed, as before stalls were marked.
+func TestAStallNoticeIsStillPushed(t *testing.T) {
 	f := newNudgeFixture(t, true)
-	f.srv.waitingGrace = 0 // a waiting window is pushed at once (the test seam)
 	f.gw.set(nudgeAskReply)
 	if n := f.pass(t); n != 1 {
 		t.Fatalf("decided %d", n)
@@ -61,22 +61,10 @@ func TestAStallNoticeIsNotPushedButAWaitingWindowIs(t *testing.T) {
 		t.Fatalf("live decision %+v", d)
 	}
 	key := attentionAskKey(d.AskID)
-	if got := f.pushes(); len(got) != 0 {
-		t.Fatalf("the stall's notice was pushed: %v", got)
+	if got := f.pushes(); len(got) != 1 || got[0] != "attention attention-"+key {
+		t.Fatalf("the stall's notice pushes: %v, want its one push", got)
 	}
 	if page := f.page(t, "/attention"); !strings.Contains(page, `id="`+key+`"`) {
 		t.Fatal("the stall's notice is not on the Asks page")
-	}
-	// The positive control: a window waiting on a prompt needs you. The
-	// queue's first observation seeds what is already there (nothing is
-	// pushed for it); the window that starts waiting after it is new.
-	f.srv.AttentionMirrorChanged(authz.OperatorUserID)
-	f.mirror.mu.Lock()
-	f.mirror.windows = append(f.mirror.windows, mirror.Window{Session: "side", ID: "@3", Index: 0, Active: true, Claude: true,
-		ClaudeSession: "3e5f6071-8293-4a41-9dce-3f4a5b6c7d8e", Status: mirror.StatusWaiting, StatusSince: attnSince})
-	f.mirror.mu.Unlock()
-	f.srv.AttentionMirrorChanged(authz.OperatorUserID)
-	if got := f.pushes(); len(got) != 1 || got[0] != "attention attention-"+sessionKey("ws", "side", "@3") {
-		t.Fatalf("a waiting window's pushes: %v, want its one push", got)
 	}
 }

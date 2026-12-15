@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -14,12 +13,16 @@ import (
 // sidebar's Agents list carries a "Stalled" mark (ui's navStalledMark), so the
 // owner sees which sessions are stalled without a notification for each.
 //
-// 🔴 ONE RULE: a row is stalled when its session's open stop is, by the
-// fleet's own state rule (fleet.StateOf over the episode, as fleet_list and
-// the digest read it: attachFleetEpisodes) — nothing is worked out in the
-// browser, and nothing here re-decides what a stall is. A wait the host shows
-// on screen is the waiting mark's, never this one's (navAgentRow draws the
-// stalled mark only on a row that does not wait on you).
+// 🔴 ONE RULE: a row is marked when its session's open stop is a MARK-ONLY
+// stall — the push rule's own predicate (stallMarkOnly, session_push.go: idle,
+// stalled, and judged by the classifier as asking nothing) over the stored
+// episode — and that stop has not been pushed. So the mark and the push never
+// both speak for one stop: a stop no classifier judged (none configured, a
+// failed call) is pushed and never marked, and a judged stall the chief
+// judged "notify" is pushed and then unmarked. Nothing is worked out in the
+// browser. A wait the host shows on screen is the waiting mark's, never this
+// one's (navAgentRow draws the stalled mark only on a row that does not wait
+// on you).
 
 // markStalled sets each entry's StalledSince (in place) from ONE read of ctx's
 // principal's open episodes. Nothing with session state off, and nothing on a
@@ -60,8 +63,8 @@ type stalledKey struct {
 }
 
 // stalledSinceOf is when each session's open stop (open, oldest first, as
-// OpenEpisodes reads them) became stalled, for each session whose stop IS
-// stalled by fleet.StateOf. own is the viewer; shown says whether a team's
+// OpenEpisodes reads them) opened, for each session whose stop is a mark-only
+// stall that has not been pushed (episodeMarkedStalled). own is the viewer; shown says whether a team's
 // episodes are shown to them. An agent's stop is its OLDEST open
 // conversation's, as the fleet reads it (attachFleetEpisodes).
 func stalledSinceOf(open []sessionstate.Episode, own int64, shown func(team int64) bool) map[stalledKey]time.Time {
@@ -88,10 +91,18 @@ func stalledSinceOf(open []sessionstate.Episode, own int64, shown func(team int6
 		default:
 			continue
 		}
-		if fleet.StateOf(false, fleetEpisodeOf(&ep)) != fleet.StateStalled {
+		if !episodeMarkedStalled(ep) {
 			continue
 		}
 		out[k] = ep.OpenedAt
 	}
 	return out
+}
+
+// episodeMarkedStalled reports whether open episode ep is drawn with the
+// stalled mark: a mark-only stall (stallMarkOnly over what the episode
+// stores: its state, whether it waits, and the classifier's asked) that has
+// not been pushed.
+func episodeMarkedStalled(ep sessionstate.Episode) bool {
+	return ep.PushedAt.IsZero() && stallMarkOnly(ep.State == sessionstate.StateStalled, ep.Waiting, ep.Asked)
 }

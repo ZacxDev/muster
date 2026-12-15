@@ -49,15 +49,26 @@ func TestEpisodeVerdict(t *testing.T) {
 			D: chiefnudge.Decision{Mode: chiefnudge.ModeShadow, Outcome: chiefnudge.OutcomeWouldSend}}, verdictPush},
 		{"leave, asked nothing, is quiet", episodeFacts{ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
 		{"leave on a stop that asked pushes", episodeFacts{Asked: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, verdictPush},
-		// A STALL IS NEVER PUSHED (operator decision): what would push is
-		// verdictStalled; its quiet reasons and holds are unchanged.
-		{"a stall with no chief is not pushed", episodeFacts{Stalled: true}, verdictStalled},
-		{"a stall the chief notified is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live("notified")}, verdictStalled},
-		{"a stall in shadow mode is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: shadow}, verdictStalled},
-		{"a stall past the chief's wait is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: episodeChiefWait + time.Second}, verdictStalled},
-		{"a stall undecided still holds", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: time.Minute}, verdictHold},
-		{"a stall nudged is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeSent)}, sessionstate.QuietNudged},
-		{"a stall left is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
+		// A STALL THE CLASSIFIER JUDGED (asked nothing) IS NOT PUSHED
+		// (operator decision): what would push is verdictStalled; its quiet
+		// reasons and holds are unchanged.
+		{"a judged stall with no chief is not pushed", episodeFacts{Stalled: true}, verdictStalled},
+		{"a judged stall in shadow mode is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: shadow}, verdictStalled},
+		{"a judged stall past the chief's wait is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: episodeChiefWait + time.Second}, verdictStalled},
+		{"a judged stall whose nudge failed is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeFailed)}, verdictStalled},
+		{"a judged stall undecided still holds", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: time.Minute}, verdictHold},
+		{"a judged stall nudged is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeSent)}, sessionstate.QuietNudged},
+		{"a judged stall left is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
+		// ...but a chief's notify on it pushes, in either mode (operator
+		// decision), and a stall no classifier judged — none configured, a
+		// failed call, not classified yet: Asked — pushes as before (a
+		// failure never quiets a stop).
+		{"a judged stall the chief notified is pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeNotified)}, verdictPush},
+		{"a judged stall notified in shadow mode is pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true,
+			D: chiefnudge.Decision{Mode: chiefnudge.ModeShadow, Outcome: chiefnudge.OutcomeNotified}}, verdictPush},
+		{"an unclassified stall with no chief is pushed", episodeFacts{Stalled: true, Asked: true}, verdictPush},
+		{"an unclassified stall past the chief's wait is pushed", episodeFacts{Stalled: true, Asked: true, ChiefJudges: true, OpenFor: episodeChiefWait + time.Second}, verdictPush},
+		{"an unclassified stall in shadow mode is pushed", episodeFacts{Stalled: true, Asked: true, ChiefJudges: true, Decided: true, D: shadow}, verdictPush},
 		{"a waiting stop is pushed whatever its stall flag", episodeFacts{Stalled: true, Waiting: true}, verdictPush},
 	} {
 		if got := episodeVerdict(c.f); got != c.want {
@@ -105,6 +116,28 @@ func TestEpisodeCover(t *testing.T) {
 	} {
 		if _, _, _, ok := episodeCover(c.hs, item); ok != c.want {
 			t.Errorf("%s: covered %v, want %v", c.name, ok, c.want)
+		}
+	}
+}
+
+// TestEpisodeMarkedStalled pins which stored episode the agent list marks
+// Stalled: a judged stall (stalled, not waiting, not asked) not yet pushed —
+// never one the push rule would push (asked), nor one already pushed.
+func TestEpisodeMarkedStalled(t *testing.T) {
+	pushed := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name string
+		ep   sessionstate.Episode
+		want bool
+	}{
+		{"a judged stall", sessionstate.Episode{State: sessionstate.StateStalled}, true},
+		{"an unclassified or failed stall (asked)", sessionstate.Episode{State: sessionstate.StateStalled, Asked: true}, false},
+		{"a judged stall already pushed", sessionstate.Episode{State: sessionstate.StateStalled, PushedAt: pushed}, false},
+		{"a stall seen waiting", sessionstate.Episode{State: sessionstate.StateStalled, Waiting: true}, false},
+		{"needs you", sessionstate.Episode{State: sessionstate.StateNeedsYou}, false},
+	} {
+		if got := episodeMarkedStalled(c.ep); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

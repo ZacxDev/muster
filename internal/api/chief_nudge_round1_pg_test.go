@@ -128,10 +128,12 @@ func TestANudgeQueuedBeforeTheDeployIsHeldToTheNeedsYouRule(t *testing.T) {
 // TestANudgeStillQueuedWhenItsStopWasPushedIsNeverPasted (round 1, step-2 gap
 // a): a live nudge not sent within episodeNudgeHold lets its stop push; after
 // that the send queue must not paste it too — the owner was told, so the
-// nudge is dropped (superseded). RED at 8620057e: pasted after the push.
+// nudge is dropped (superseded). The stop ASKED (a needs-you nudge, the owner
+// on both live lists): a stop that asked nothing is a judged stall, which is
+// marked, not pushed. RED at 8620057e: pasted after the push.
 func TestANudgeStillQueuedWhenItsStopWasPushedIsNeverPasted(t *testing.T) {
-	f, _ := newNeedsYouFixture(t, jevNothing, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
+	f, _ := newNeedsYouFixture(t, jevAsked, true)
+	needsYouLive(f.nudgeFixture, authz.OperatorUserID)
 	f.judge(t)
 	if d := f.one(t); d.Outcome != chiefnudge.OutcomeQueued {
 		t.Fatalf("precondition: %+v", d)
@@ -155,14 +157,14 @@ func TestANudgeStillQueuedWhenItsStopWasPushedIsNeverPasted(t *testing.T) {
 // left a stop that asked nothing (quiet). The stop ENDS on the owner's action
 // ('owner': the owner answered, so any stop after it is new — though, read a
 // pass late, it can end carrying the same streak), and a NEW stop opens on
-// the SAME streak. The old stop's leave must not quiet it: it pushes (once the
-// chief's wait has passed — it is never judged again, its streak being
-// decided). RED at 8620057e: no push. (Until #635 this test ended the first
+// the SAME streak. The old stop's leave must not quiet it: once the chief's
+// wait has passed (it is never judged again, its streak being decided) it is
+// a judged stall, marked rather than pushed, with no quiet reason. RED at
+// 8620057e: no push. (Until #635 this test ended the first
 // stop 'gone'; a stop back from 'gone' on its streak is now the SAME stop and
 // keeps the chief's decision — TestAQuietedStopBackFromGoneStaysQuiet.)
 func TestAnOldStopsDecisionNeverQuietsANewStop(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.gw.set(`{"decision":"leave","reason":"it is done"}`)
 	f.judge(t)
 	first := f.oneEpisode(t)
@@ -179,10 +181,5 @@ func TestAnOldStopsDecisionNeverQuietsANewStop(t *testing.T) {
 	if len(list) != 2 || list[0].ID == first.ID || !list[0].Open() || list[0].StreakKey != first.StreakKey {
 		t.Fatalf("episodes: %+v", list)
 	}
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes for the new stop: %v", got)
-	}
-	if q := f.quietOf(t, list[0].ID); q != "" {
-		t.Fatalf("the new stop is quiet %q", q)
-	}
+	f.judgedStallNotQuiet(t)
 }

@@ -28,7 +28,6 @@ func (f *stateFixture) renumber(i int, label string) {
 // stored when the stop opened, nor the raw tmux session alone.
 func TestAHeldStopRenumberedBeforeItsPushNamesWhereItIsNow(t *testing.T) {
 	f := newStateFixture(t, true)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	if got := f.episodePushes(); len(got) != 0 {

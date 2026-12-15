@@ -26,7 +26,6 @@ import (
 // push for a wait the owner had already been told about.
 func TestAToldWaitIsNotPushedAgainAsAStall(t *testing.T) {
 	f := newStateFixture(t, false)
-	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.srv.nudgeReadHook = nil
 	f.mirror.mu.Lock()
 	f.mirror.windows = nil
