@@ -110,6 +110,16 @@ type DelivererConfig struct {
 	// turn to a chief on a host is rendered within it (RenderMessageWithin),
 	// so a long message is cut, never refused for ever. 0: no limit.
 	HostTurnLimit int
+	// BeforeTurn, when set, runs once per attempt that is about to hand a
+	// message to a chief that is NOT on a host: after the chief's session
+	// claim is won and every check that leaves the message queued has passed,
+	// and BEFORE the session the turn runs in is picked (Primary). It is the
+	// gap between two of the chief's delivered turns — the claim keeps every
+	// other delivery out of it — so internal/api rolls a primary past its hard
+	// limit there (chief_primary_rollover.go), and the turn then runs in the
+	// new primary. It must not take the claim, and returns nothing: whatever
+	// it does, the message is delivered as it would have been.
+	BeforeTurn func(ctx context.Context, chief agents.Agent)
 }
 
 // Deliverer hands one stored message to the owner's chief as a fenced turn: the
@@ -139,6 +149,8 @@ type Deliverer struct {
 	hostTurn func(ctx context.Context, chief agents.Agent, message string) error
 	// hostLimit: DelivererConfig.HostTurnLimit.
 	hostLimit int
+	// beforeTurn: DelivererConfig.BeforeTurn.
+	beforeTurn func(ctx context.Context, chief agents.Agent)
 	// owner names this process in an agent's session claim.
 	owner string
 }
@@ -156,7 +168,7 @@ func NewDeliverer(cfg DelivererConfig) (*Deliverer, error) {
 		return nil, errors.New("plugins: DelivererConfig.Turn is required (the tool-capable chat turn a message is delivered as)")
 	}
 	d := &Deliverer{store: cfg.Store, agents: cfg.Agents, gw: cfg.Gateway, run: cfg.Turn, log: cfg.Logger, turn: DefaultTurnTimeout,
-		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary, hostTurn: cfg.HostTurn, hostLimit: cfg.HostTurnLimit}
+		routing: cfg.Routing, hints: cfg.Hints, tools: cfg.Tools, primary: cfg.Primary, hostTurn: cfg.HostTurn, hostLimit: cfg.HostTurnLimit, beforeTurn: cfg.BeforeTurn}
 	if d.log == nil {
 		d.log = log.New(io.Discard, "", 0)
 	}
@@ -285,6 +297,12 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	if !onHost {
 		if _, err := d.gw.Resolve(ctx, fresh); err != nil {
 			return d.attempted(parent, messageID, "unresolved")
+		}
+		// 🔴 THE GAP BETWEEN TWO TURNS, UNDER THE CLAIM, BEFORE THE SESSION IS
+		// PICKED (DelivererConfig.BeforeTurn): a primary replaced here is not
+		// the one this turn runs in.
+		if d.beforeTurn != nil {
+			d.beforeTurn(ctx, fresh)
 		}
 	}
 	sess, err := d.session(ctx, p, fresh)
