@@ -2229,8 +2229,9 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	if searching {
 		title = "Search asks"
 	}
-	// The Asks page is a page of cards: the wide column on a desktop.
-	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String())
+	// The Asks page is a page of cards in an auto-fill grid
+	// (ui.AsksFeedGridClass): it fills the width, no column cap (navFull).
+	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String(), navFull)
 }
 
 // attentionPageScript keeps the queue's list live (ui.AttentionLiveScript),

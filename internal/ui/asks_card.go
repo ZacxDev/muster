@@ -49,11 +49,19 @@ const (
 	// AsksFeedClass is a tab's feed: the <ul> of cards.
 	AsksFeedClass = "asks-feed flex flex-col gap-2"
 	// AsksFeedGridClass is the Asks page's own feeds: the same feed, its cards
-	// flowing into columns as the page widens (the card grid's steps,
-	// NavCardGridClass) — one on a phone or tablet, up to four on an
-	// ultrawide. A feed of one card inside another card (the morning report's)
-	// keeps AsksFeedClass.
-	AsksFeedGridClass = "asks-feed grid min-w-0 items-start gap-2 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4"
+	// flowing into AS MANY COLUMNS AS FIT (operator decision: the Asks page
+	// fills the width) — auto-fill columns at least AsksCardMinWidth wide, each
+	// taking an equal share of what is left, so a card is about 340–600px:
+	// three columns in a 1504px window, more on a wider screen, one on a phone
+	// (min(…, 100%): a card is never wider than the feed, so nothing scrolls
+	// sideways). The page drops its column cap for it (internal/api navFull).
+	// A feed of one card inside another card (the morning report's) keeps
+	// AsksFeedClass.
+	AsksFeedGridClass = "asks-feed grid min-w-0 items-start gap-2 grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))]"
+	// AsksFeedPartClass is a list that is PART of the feed grid (the stalled
+	// rows' <li> and <ul>): no box of its own, so its cards are the grid's
+	// own items and flow into its columns, never squeezed into one cell.
+	AsksFeedPartClass = "contents"
 	// AsksFeedCardClass is one card (an <li>). data-expanded drives the more
 	// region and the clamp (input.css).
 	AsksFeedCardClass = "asks-card relative flex min-w-0 flex-col gap-1.5 rounded-2xl bg-s1 p-3 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus data-[expanded=true]:ring-edge"

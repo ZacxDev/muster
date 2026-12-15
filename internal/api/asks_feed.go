@@ -839,7 +839,9 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 		if g.key == "waiting" && episodes != "" {
 			// Session state's rows (episodeRowsHTML: a labelled <ul>), in the
 			// Waiting place, each one row linking to its session.
-			b.WriteString(`<li class="min-w-0" data-asks-episodes>` + episodes + "</li>\n")
+			// A part of the grid (ui.AsksFeedPartClass): its rows are the
+			// feed's columns' own cards.
+			b.WriteString(`<li class="` + ui.AsksFeedPartClass + `" data-asks-episodes>` + episodes + "</li>\n")
 		}
 	}
 	marker := ui.AsksDraftsMarkerHTML(drafts)

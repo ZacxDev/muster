@@ -132,7 +132,7 @@ func TestTheOpenFeedIsAllClearWhenNothingWaits(t *testing.T) {
 		t.Errorf("a draft alone counts %d on the Open feed", n)
 	}
 	out, n = askFeedHTML(nil, `<ul data-testid="attention-episodes"><li data-attention-episode></li></ul>`, 1, designNow)
-	if n != 1 || strings.Contains(out, "All clear") || !strings.Contains(out, `<li class="min-w-0" data-asks-episodes><ul data-testid="attention-episodes">`) {
+	if n != 1 || strings.Contains(out, "All clear") || !strings.Contains(out, `<li class="contents" data-asks-episodes><ul data-testid="attention-episodes">`) {
 		t.Errorf("a stalled row alone (%d): %s", n, out)
 	}
 	if _, n := askFeedHTML(designItems(), "", 0, designNow); n != 6 {

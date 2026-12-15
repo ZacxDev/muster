@@ -93,7 +93,7 @@ func TestAWaitingEpisodeRowSaysWhatItWaitsOn(t *testing.T) {
 		row, page := waitingEpisodeRow(t, &mirror.Pending{Tool: "Bash", Summary: "Bash: npm test", Last: "Running the tests."})
 		// The row is the feed's one entry (its window is covered), counted in
 		// the open count, inside the feed's Waiting place.
-		if !strings.Contains(page, ui.AsksOpenCountHTML(1)) || !strings.Contains(askList(page), `<li class="min-w-0" data-asks-episodes>`) {
+		if !strings.Contains(page, ui.AsksOpenCountHTML(1)) || !strings.Contains(askList(page), `<li class="contents" data-asks-episodes>`) {
 			t.Errorf("the row is not the feed's one counted entry:\n%s", askList(page))
 		}
 		for _, want := range []string{`data-attention-episode-open>`, `href="/attention/open/episode-`, `data-attention-episode-state>Needs you</span>`,
