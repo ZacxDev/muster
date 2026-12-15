@@ -35,8 +35,13 @@ import (
 //     it, or CREATED it and claiming it now (task_sessions; fleet_list's
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
-//   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM NAMES NO PULL
-//     REQUEST IN ANY SHAPE ("#N", "PR N", "pull/N", … : namesPullRequest): a
+//   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM MENTIONS NO
+//     PULL REQUEST (namesPullRequest, route_exact_repo.go's rule: a
+//     "<owner>/<repo>#N" or its URL; PR, PRs, MR, MRs or pull as a word, a CJK
+//     character counting as a word's side ("的PR9917"); pull or merge request
+//     however joined ("pull_request", "PullRequest"); "pr"/"mr" glued to a
+//     number, "GH-N", "pulls/N"; a '#' or '!' before a digit — full-width
+//     ASCII read as ASCII, digits and spaces by Unicode): a
 //     repository the item names STRUCTURALLY — an "<owner>/<name>"
 //     token or a github.com/<owner>/<name> URL in its text, or a task's own
 //     repo field — that one of the owner's online sessions is on: its
@@ -144,8 +149,10 @@ type exactQuery struct {
 	branches []string
 	task     *notes.Note
 	repos    []string
-	// namesPR: the item names a pull request in any shape
-	// (namesPullRequest), which rules the repository fallback out.
+	// namesPR: the item's text mentions a pull request by namesPullRequest's
+	// rule (route_exact_repo.go's banner: its words, CJK-, full-width- and
+	// Unicode-aware, "GH-N", "pulls/N", '#'/'!' before a digit, or a
+	// "<owner>/<repo>#N"), which rules the repository fallback out.
 	namesPR bool
 	limit   int
 }

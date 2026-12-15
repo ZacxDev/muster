@@ -55,6 +55,49 @@ func TestAnyMentionOfAPullRequestTurnsTheRepoFallbackOff(t *testing.T) {
 	}
 }
 
+// TestRound3PullRequestShapesTurnTheRepoFallbackOff (REGRESSION, #1431's
+// round 3): CJK text (Han, Hiragana, Katakana, Hangul are word sides, not
+// letters), full-width ASCII, GitHub's "GH-N" autolink, the pull_request
+// family and an API "pulls/N" path each mention a pull request; a CJK or
+// full-width text with none of them still does not.
+//
+// RED at ee1997feb for every positive case. RED by mutation, each arm by its
+// own cases: the CJK side dropped ("的PR9917", "のPR9917", "PR需要", "PRを",
+// "PR을"), the full-width read dropped ("ＰＲ 9917", "ｐｒ９９１７", "Item ＃9917"),
+// "gh-" dropped ("GH-9917"), the pull/merge-request arm reduced to merge
+// ("pull_request 9917", "pullrequest", "PullRequest"), "pulls/" dropped
+// ("/pulls/9917"). "Item ＃9917" was green at ee1997feb (its '＃' was listed
+// then): it guards the full-width read, it is not a regression case.
+func TestRound3PullRequestShapesTurnTheRepoFallbackOff(t *testing.T) {
+	for _, text := range []string{
+		"仓库 acme-labs/ledger-core 的PR9917需要rebase",
+		"リポジトリ acme-labs/ledger-core のPR9917はリベースが必要です",
+		"仓库 acme-labs/ledger-core 的 PR需要rebase",
+		"acme-labs/ledger-core のPRをレビューしてください",
+		"acme-labs/ledger-core PR을 리뷰해 주세요",
+		"ＰＲ 9917 on acme-labs/ledger-core needs a rebase",
+		"ｐｒ９９１７ needs a rebase",
+		"Item ＃9917 needs a rebase",
+		"GH-9917 needs a rebase", "see gh-9917",
+		"pull_request 9917", "the pullrequest needs a rebase", "PullRequest 9917",
+		"see /repos/acme-labs/ledger-core/pulls/9917",
+	} {
+		if !namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{
+		"仓库 acme-labs/ledger-core 的夜间构建失败了",
+		"リポジトリ acme-labs/ledger-core の夜間ビルドが失敗しました",
+		"ａｃｍｅ build failed at step ３", "a high-5 for the 3.2GHz build", "see /repos/acme-labs/ledger-core/pulls",
+		"the upull_requests table",
+	} {
+		if namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = true, want false", text)
+		}
+	}
+}
+
 // TestRepoExtractionSkipsHTMLCodeAndIndentedLines: a repository inside an
 // HTML <pre> or <blockquote>, an inline code span, or a line indented with a
 // non-breaking space is not read; one in prose beside them is.

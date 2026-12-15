@@ -4096,10 +4096,13 @@ identifier names:
   session that only filed a task, often to hand it off, is not its owner;
 - **only when none of those names a live session, and the item does not
   mention a pull request at all**: no `owner/repo#N` or its URL, none of the
-  words PR, PRs, MR, MRs, pull, pull request or merge request (any case, as
-  a whole word, or `pr1431`), and no `#` or `!` right before a digit (spaces
-  and digits read as Unicode, so a non-breaking space or full-width digits
-  count). A text that says "pull" in passing is refused too, on purpose: a
+  words PR, PRs, MR, MRs or pull (any case, as a whole word, where a Chinese,
+  Japanese or Korean character counts as the word's edge, so `的PR9917` is one),
+  no pull request or merge request however it is joined (`pull_request`,
+  `PullRequest`, `merge-request`), no `pr1431`, GitHub's `GH-9917` or an API
+  path's `pulls/9917`, and no `#` or `!` right before a digit (full-width
+  letters and signs such as `ＰＲ` read as their ASCII, and spaces and digits
+  as Unicode, so a non-breaking space or full-width digits count). A text that says "pull" in passing is refused too, on purpose: a
   refusal puts the item in front of you. Then: a repository the item names
   as `owner/name` or as its `https://github.com/owner/name` URL in its prose
   (not inside a fenced code block, an HTML `<pre>` or `<blockquote>`, an
