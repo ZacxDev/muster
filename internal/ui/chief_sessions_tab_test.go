@@ -285,18 +285,6 @@ func TestNoSessionsDrawerIsLeft(t *testing.T) {
 	}
 }
 
-// findTag is the first element named tag under n (n included).
-func findTag(n *html.Node, tag string) *html.Node {
-	var out *html.Node
-	walkNodes(n, func(c *html.Node) bool {
-		if out == nil && c.Type == html.ElementNode && c.Data == tag {
-			out = c
-		}
-		return out == nil
-	})
-	return out
-}
-
 // chiefTrigger is surface's dropdown trigger (its <summary>).
 func chiefTrigger(t *testing.T, surface, markup string) *html.Node {
 	t.Helper()
