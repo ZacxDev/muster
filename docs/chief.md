@@ -850,15 +850,19 @@ instead (below), still answered through the route.
 member of the team: an operator or a manager answers them there, a viewer
 reads them, as on the Asks page.
 
-**Asks from earlier chats.** When a fresh primary replaces the chief's primary
-([automatic primary rollover](#automatic-primary-rollover)), the cards still
-open in the old chat would be out of sight. So the primary pins, at its top
-under **Open from earlier chats**, every ask of the chief's still open that no
-call in it draws: asked in an earlier primary, asked in no chat at all (a
-task's card, a page share), or raised by muster for the chief with no call (the
-slots card). Each is answerable there, and leaves the group once it is
-answered, dismissed or expires. An ask asked in a side chat you have not
-archived stays in that chat.
+**Open asks in every chat.** The chief's page opens on the chat you viewed
+last, and a fresh primary ([automatic primary
+rollover](#automatic-primary-rollover)) replaces the chat its cards were drawn
+in, so a card drawn only where it was raised could be out of sight. So every
+chief chat, the primary and each side chat alike, pins at its top under
+**Open asks** every ask of the chief's still open that no call in THAT chat
+draws, whichever chat raised it: the primary, another side chat (open or
+archived), an earlier primary, no chat at all (a task's card, a page share),
+or muster for the chief with no call (the slots card). An ask drawn under its
+call in one chat is pinned in each of the others. Answer it in any of them:
+it closes in all of them at once, and leaves every pin; a second answer, from
+a card drawn before the first, is refused. It also leaves the group once it
+is dismissed or expires.
 
 ### Approving a start by tap
 
@@ -2572,8 +2576,9 @@ drawn for: tapped on a page that still shows a replaced primary, it answers
 "the primary chat changed since it was read" and changes nothing.
 
 **Its open cards follow you.** An ask the old primary raised that is still
-open is pinned at the top of the new one, under **Open from earlier chats**,
-answerable there ([asks in the chief's chat](#asks-in-the-chiefs-chat)).
+open is pinned at the top of the new one, under **Open asks**, answerable
+there ([asks in the chief's chat](#asks-in-the-chiefs-chat)), as it is in
+every other chat of the chief's.
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with
