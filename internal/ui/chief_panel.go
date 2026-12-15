@@ -102,6 +102,10 @@ const (
 	// a fresh element (no mark, must load) from a refreshed one (marked, must not
 	// reload), and a server-rendered mark would make every body look already-loaded.
 	chiefPanelBodyLoadedAttr = "data-chief-panel-loaded"
+	// chiefPanelBodyRequestedAttr marks a body element whose fetch has STARTED
+	// (and not failed). Client-set, like the loaded mark: restore() asks for the
+	// body only while neither mark is on it.
+	chiefPanelBodyRequestedAttr = "data-chief-panel-requested"
 
 	// chiefPanelOpenEvent is dispatched on `document` when the panel opens. The
 	// body's hx-trigger listens for it, which is what makes the chat LAZY: a
@@ -527,6 +531,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   var OPEN_EVENT = '` + chiefPanelOpenEvent + `';
   var BODY_ID = '` + chiefPanelBodyID + `';
   var LOADED_ATTR = '` + chiefPanelBodyLoadedAttr + `';
+  var REQUESTED_ATTR = '` + chiefPanelBodyRequestedAttr + `';
   var FLEET_ID = '` + fleetDigestSlotID + `';
   var FLEET_PATH = '` + FleetDigestPath + `';
   var FLEET_OPEN_EVENT = '` + fleetOpenEvent + `';
@@ -701,7 +706,16 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     // setOpen still dispatches on every OPEN, which is that case; this path
     // fires only for a body that has never been filled — a fresh page, or the
     // fresh element a boosted navigation builds.
-    if (open && !bodyLoaded()) {
+    //
+    // 🔴 NOR WHILE ITS FETCH IS IN FLIGHT (the requested mark). The loaded mark
+    // lands only when the swap does, and every settle between the restore's
+    // dispatch and that swap (the nav badges, the task list: several on a
+    // fresh page) dispatched AGAIN, so a reload with the panel open fetched
+    // the body twice. Each body starts the chat script, so the second one
+    // closed the first one's socket and opened its own: a tap in that window
+    // (an ask card's Send) was lost, the card left waiting under "working…"
+    // (measured: the e2e chief-ux "Other" answer, CI on a phone).
+    if (open && !bodyLoaded() && !bodyRequested()) {
       document.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
     }
     // 🔴 THE CARD IS FETCHED ONCE PER SLOT ELEMENT, NOT ON EVERY SETTLE: the
@@ -730,6 +744,13 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   function bodyLoaded() {
     var b = document.getElementById(BODY_ID);
     return !!(b && b.hasAttribute(LOADED_ATTR));
+  }
+
+  // bodyRequested reports whether the CURRENT body element's fetch has started
+  // and not failed (on the element, for bodyLoaded's reason).
+  function bodyRequested() {
+    var b = document.getElementById(BODY_ID);
+    return !!(b && b.hasAttribute(REQUESTED_ATTR));
   }
 
   // --- drag-to-resize ---------------------------------------------------------
@@ -880,9 +901,16 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     });
 
     // The card's request has started: restore() asks no more (see restore).
+    // The body's likewise, until it lands (the loaded mark) or fails: a
+    // failed fetch drops the mark, so the next restore asks again.
     document.addEventListener('htmx:beforeRequest', function (evt) {
       var el = evt && evt.target;
       if (el && el.id === FLEET_ID) el.setAttribute(FLEET_REQUESTED, '');
+      if (el && el.id === BODY_ID) el.setAttribute(REQUESTED_ATTR, '');
+    });
+    document.addEventListener('htmx:afterRequest', function (evt) {
+      var el = evt && evt.target;
+      if (el && el.id === BODY_ID && !(evt.detail && evt.detail.successful)) el.removeAttribute(REQUESTED_ATTR);
     });
 
     // A drill-in's name toggles it: open (the fetch), or shut when it is open —

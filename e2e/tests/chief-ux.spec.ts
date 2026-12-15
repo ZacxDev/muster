@@ -448,6 +448,35 @@ for (const vp of [
       await expect(waiting.locator('[data-owner-ask-answer]')).toHaveText('Your answer: ' + answer);
     });
 
+    // 🔴 REGRESSION: a reload with the panel restored open fetched its body
+    // TWICE (restore() asked again on every settle until the first swap), and
+    // each body starts the chat script: the second closed the first one's
+    // socket and opened its own, and a tap in between was lost (the "Other"
+    // answer above, red once on CI at a phone). Red at e74716c: 2 body fetches
+    // and 2 sockets. The count is read once the body is filled and no fetch of
+    // it is in flight: past that point restore() can no longer ask.
+    test('a reload with the panel open loads its body once and opens one chat socket', async ({ page }) => {
+      await openChief(page);
+      const bodies: string[] = [];
+      let inFlight = 0;
+      const sockets: string[] = [];
+      const isBody = (u: string) => /\/ui\/chief\/panel(\?|$)/.test(u);
+      page.on('request', (r) => {
+        if (isBody(r.url())) { bodies.push(r.url()); inFlight++; }
+      });
+      const done = (r: { url(): string }) => { if (isBody(r.url())) inFlight--; };
+      page.on('requestfinished', done);
+      page.on('requestfailed', done);
+      page.on('websocket', (ws) => { if (/\/ws\?/.test(ws.url())) sockets.push(ws.url()); });
+      await page.reload();
+      await openChiefPanel(page);
+      await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '');
+      await expect.poll(() => inFlight).toBe(0);
+      await expect.poll(() => sockets.length).toBeGreaterThan(0);
+      expect(bodies).toHaveLength(1);
+      expect(sockets).toHaveLength(1);
+    });
+
     test('tapping an option keeps a half-typed draft in the composer', async ({ page }) => {
       test.setTimeout(90_000);
       await openChief(page);
