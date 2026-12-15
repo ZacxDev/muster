@@ -146,12 +146,16 @@ func (s *Server) sideChatModel(ctx context.Context, a agents.Agent, runtime, mod
 // ⚠ THE NEWEST SIDE CHAT IS REUSED WHILE IT IS EMPTY, as POST
 // /agents/{id}/sessions reuses an empty latest one: a double tap opens one chat.
 // Only on the same runtime AND model: both are fixed for a chat's life, so an
-// empty chat on another model is not what was picked.
+// empty chat on another model is not what was picked. And only while it was
+// never NAMED (no title): a chat the operator renamed (the sessions list's
+// Rename), or one muster named (the Fleet chat), is theirs to come back to,
+// not a blank to hand out again.
 func (s *Server) openSideChatOn(ctx context.Context, a agents.Agent, runtime, model string) (agents.ChatSession, error) {
 	if cs, ok := s.chiefChatStore(); ok {
 		if list, err := cs.ListChats(ctx, a.ID); err == nil {
 			sw := agents.SwitcherOrder(list)
-			if len(sw.Side) > 0 && sw.Side[0].Runtime == runtime && sw.Side[0].Model == model {
+			if len(sw.Side) > 0 && sw.Side[0].Runtime == runtime && sw.Side[0].Model == model &&
+				strings.TrimSpace(sw.Side[0].Title) == "" {
 				if msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, sw.Side[0].ID, 1); err == nil && len(msgs) == 0 {
 					return sw.Side[0].ChatSession, nil
 				}

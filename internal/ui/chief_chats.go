@@ -854,7 +854,7 @@ func chiefRenamable(kind string) bool { return kind != ChiefChatKindPrimary }
 
 // chiefRenameForm is chat sess's row's own rename form (its ⋯'s Rename shows
 // it IN PLACE of the row's link and ⋯: chiefSessionsScript), prefilled with
-// the title the row draws (empty for a chat still "New chat") — posting
+// the chat's stored title (empty for a chat still "New chat") — posting
 // name to the chat's rename route with the open chat as ChiefCurrentParam, so
 // the answer leaves the operator where they are. Enter or Save submits; Escape
 // or Cancel puts the row back. Hidden as drawn.
@@ -863,7 +863,10 @@ func chiefRenameForm(b *ChiefChatBar, sess SessionView, surface ChatSurface) g.N
 	if surface == ChatSurfaceChiefPanel {
 		id = "chief-panel-rename-" + strconv.FormatInt(sess.ID, 10)
 	}
-	title := textplain.Title(sess.Title)
+	// The title AS STORED, not as the row draws it (textplain.Title strips
+	// markdown): an unchanged Save must keep "C++ *notes*", not rewrite it to
+	// "C++ notes".
+	title := sess.Title
 	return Form(
 		g.Attr(chiefRenameFormAttr, strconv.FormatInt(sess.ID, 10)),
 		g.Attr("hidden", ""),
@@ -1275,7 +1278,7 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     the others (aria-expanded).
 //
 //   - A ⋯'S RENAME TURNS ITS ROW INTO THE ROW'S RENAME FORM (chiefRenameForm):
-//     the row's link and ⋯ step aside, the box holds the name as drawn,
+//     the row's link and ⋯ step aside, the box holds the name as stored,
 //     focused and selected. Enter or Save posts it; Escape in the form, or its
 //     Cancel, puts the row back (the box reset, the focus on the row's ⋯) and
 //     does nothing else — the dropdown stays open.
@@ -1338,7 +1341,7 @@ func chiefSessionsScript() g.Node {
     if (d.open) fit(d);
   }, true);
   // renaming shows (on) or hides row's rename form IN PLACE of its link and
-  // its ⋯; shown, the box holds the name as drawn, focused and selected;
+  // its ⋯; shown, the box holds the name as stored, focused and selected;
   // hidden, the box is reset and the focus goes back to the row's ⋯.
   function renaming(row, on) {
     var f = row && row.querySelector('form[' + REN_FORM + ']');

@@ -199,3 +199,73 @@ func TestARenameIsRefusedOffItsRules(t *testing.T) {
 		t.Errorf("the 60-character name stored as %q", got)
 	}
 }
+
+// TestARenamedNameIsStoredCleaned: the route cleans a name by the session-name
+// rule (focus.CleanName) before storing it — a newline is a space, a control
+// character and a bidi override (U+202E) are dropped, runs of space are one —
+// so a name cannot reorder or break the row it is drawn on. RED if the route
+// only trimmed it.
+func TestARenamedNameIsStoredCleaned(t *testing.T) {
+	f := newChatsFixture(t, "")
+	ctx := asUser(1)
+	primary, err := f.srv.primarySession(ctx, f.chief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := f.srv.ext.Agents.CreateSession(ctx, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := ui.ChiefCurrentParam + "=" + strconv.FormatInt(primary.ID, 10)
+	if w := f.renameChat(t, f.chief.ID, side.ID, cur, "  Ship‮  list\nnext\x07 "); w.Code != http.StatusOK {
+		t.Fatalf("rename: %d %q", w.Code, w.Body.String())
+	}
+	if got, want := f.titleOf(t, side.ID), "Ship list next"; got != want {
+		t.Errorf("stored %q, want %q", got, want)
+	}
+}
+
+// TestPlusDoesNotHandBackARenamedEmptyChat: "+" reuses the newest side chat
+// while it is empty (a double tap opens one chat) — but not once it is NAMED:
+// "+", rename the empty chat, "+" again opens a NEW chat, not the named one.
+// The control: with no rename, the second "+" does reuse it. RED while reuse
+// looked at messages alone.
+func TestPlusDoesNotHandBackARenamedEmptyChat(t *testing.T) {
+	f := newChatsFixture(t, "")
+	ctx := asUser(1)
+	primary, err := f.srv.primarySession(ctx, f.chief)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plus := func() string {
+		t.Helper()
+		w := f.post(t, ui.ChiefSideChatPath(f.chief.ID))
+		to := w.Header().Get("HX-Redirect")
+		if w.Code != http.StatusOK || to == "" {
+			t.Fatalf("+: %d → %q", w.Code, to)
+		}
+		return mustSessionOf(t, to)
+	}
+	first := plus()
+	if again := plus(); again != first {
+		t.Fatalf("control: a second + on an empty, unnamed chat opened %s, want it reused (%s)", again, first)
+	}
+	sid, _ := strconv.ParseInt(first, 10, 64)
+	cur := ui.ChiefCurrentParam + "=" + strconv.FormatInt(primary.ID, 10)
+	if w := f.renameChat(t, f.chief.ID, sid, cur, "Release notes"); w.Code != http.StatusOK {
+		t.Fatalf("rename: %d", w.Code)
+	}
+	if next := plus(); next == first {
+		t.Errorf("+ handed back the renamed empty chat %s (%q)", first, f.titleOf(t, sid))
+	}
+}
+
+// mustSessionOf is the ?session= of a redirect address.
+func mustSessionOf(t *testing.T, to string) string {
+	t.Helper()
+	u, err := url.Parse(to)
+	if err != nil || u.Query().Get("session") == "" {
+		t.Fatalf("no session in %q", to)
+	}
+	return u.Query().Get("session")
+}

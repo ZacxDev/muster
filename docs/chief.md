@@ -2237,7 +2237,8 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   works in the browser, on the rows the page already has; the message search
   asks the server.
 - **+ New session** opens a new side chat and puts the cursor in its message
-  box. While the newest side chat is still empty, it takes you back to that one
+  box. While the newest side chat is still empty (and you have not named it),
+  it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
   cursor in its box.
 - **Pick a model from New session.** Where the deployment offers the Claude Code

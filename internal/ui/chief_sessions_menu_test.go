@@ -257,3 +257,36 @@ func TestFreshPrimaryConfirmsInsideItsMenu(t *testing.T) {
 		}
 	}
 }
+
+// TestTheRenameBoxHoldsTheStoredTitleNotTheDrawnOne: a title with markdown
+// ("C++ *notes*") is DRAWN stripped on its row ("C++ notes"), but its rename
+// box holds it as stored, so an unchanged Save keeps it. RED when the box is
+// prefilled with the drawn form.
+func TestTheRenameBoxHoldsTheStoredTitleNotTheDrawnOne(t *testing.T) {
+	sessions := []SessionView{
+		{ID: 5, Title: "Main line", IsDefault: true},
+		{ID: 6, Title: "C++ *notes*", Active: true},
+	}
+	doc := parseFragment(t, renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 6}, "chiefy", sessions, ChatSurfacePage)))
+	var row *html.Node
+	for _, li := range allAttr(doc, "data-chief-chip") {
+		if attrOf(li, "data-chief-chip") == "6" {
+			row = li
+		}
+	}
+	if row == nil {
+		t.Fatal("no row 6")
+	}
+	if got := focusNodeText(findAttr(row, "data-chief-chat-row")); got != "C++ notes" {
+		t.Errorf("control: the row draws %q, want the stripped %q", got, "C++ notes")
+	}
+	var value string
+	for _, in := range allAttr(row, "name") {
+		if in.Data == "input" && attrOf(in, "name") == "name" {
+			value = attrOf(in, "value")
+		}
+	}
+	if value != "C++ *notes*" {
+		t.Errorf("the rename box holds %q, want the stored %q", value, "C++ *notes*")
+	}
+}
