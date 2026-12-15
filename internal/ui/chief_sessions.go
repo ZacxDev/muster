@@ -83,6 +83,9 @@ func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, sur
 			g.Attr(formAttr, rt.Runtime),
 			chiefChatPost(surface, onSurface(surface, path)),
 			hx("hx-disabled-elt", "find button, find select"),
+			// Its one use is inside an inline confirm: inert without its
+			// script (chiefInlineConfirm).
+			Method("dialog"),
 			Class("flex "+align+" gap-2"),
 			Input(Type("hidden"), Name("runtime"), Value(rt.Runtime)),
 			Span(Class("w-20 shrink-0 pt-3 text-xs leading-none text-fg2"), g.Text(rt.Label)),

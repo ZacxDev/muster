@@ -215,3 +215,54 @@ func TestTheSessionsScriptHoldsAnInlineConfirmsForm(t *testing.T) {
 		t.Error("the step's send button never sends the held request")
 	}
 }
+
+// TestAChiefConfirmPostsNothingWithoutItsScript: an inline confirm FAILS
+// CLOSED where its script (chiefSessionsScript) is not on the page — the
+// budget card drawn alone, in a transcript, is the case. Each form it asks for
+// is inside an hx-disable body (htmx binds and sends nothing there) and is
+// method="dialog" with no action (a native submit outside a <dialog> does
+// nothing): so no tap sends it unconfirmed. Checked on the budget card alone,
+// the primary's ⋯ (Fresh primary, Primary model) and the open side chat's ⋯
+// (Continue). RED at 2ca0e244: the forms were live hx-post forms, so a tap on
+// the budget card's Continue posted at once where the script was missing.
+func TestAChiefConfirmPostsNothingWithoutItsScript(t *testing.T) {
+	content := `{"day_spent_usd":20,"daily_cap_usd":20,"resets_at":"2026-11-24T00:00:00Z"}`
+	runtimes := []SessionRuntimeView{{Runtime: "claude-code", Label: "Claude Code"}, {Runtime: "opencode", Label: "OpenRouter"}}
+	primary := &ChiefChatBar{AgentID: 71, SessionID: 500, Primary: true, NewChatModels: []string{"opus"}, OpenRouter: true}
+	side := ChiefChatBar{AgentID: 42, SessionID: 6, Runtimes: runtimes, NewChatModels: []string{"opus"}}
+	for _, c := range []struct {
+		name  string
+		node  string
+		forms int
+	}{
+		{"the budget card alone", renderString(t, spendCapCard(content, &ChiefChatBar{AgentID: 7, SessionID: 9}, []string{"opus"})), 1},
+		{"the primary's menu", renderString(t, chiefChipMenu(primary, SessionView{ID: 500, IsDefault: true, Active: true}, ChiefChatKindPrimary, "Primary", ChatSurfacePage)), 4},
+		{"the sessions list on a side chat", renderString(t, sessionsPanel(&side, "chiefy", chiefSheetSessions(6), ChatSurfacePage)), 5}, // its Continue (2), and the primary row's Fresh primary (1) and Primary model (2)
+	} {
+		doc := parseFragment(t, c.node)
+		if strings.Contains(c.node, "<script") && c.name == "the budget card alone" {
+			t.Fatalf("%s: drawn with a script, so it does not test the case", c.name)
+		}
+		n := 0
+		for _, conf := range allAttr(doc, "data-chief-confirm") {
+			for _, f := range allTag(conf, "form") {
+				n++
+				if attrOf(f, "method") != "dialog" || hasAttr(f, "action") {
+					t.Errorf("%s: form %q is method=%q action=%v: a native submit could post it", c.name, attrOf(f, "hx-post"), attrOf(f, "method"), hasAttr(f, "action"))
+				}
+				disabled := false
+				for p := f; p != nil && p != conf.Parent; p = p.Parent {
+					if p.Type == html.ElementNode && hasAttr(p, "hx-disable") {
+						disabled = true
+					}
+				}
+				if !disabled {
+					t.Errorf("%s: form %q is live to htmx without the script (no hx-disable around it)", c.name, attrOf(f, "hx-post"))
+				}
+			}
+		}
+		if n != c.forms {
+			t.Errorf("%s: %d forms in inline confirms, want %d", c.name, n, c.forms)
+		}
+	}
+}

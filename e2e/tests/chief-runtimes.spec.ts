@@ -241,7 +241,7 @@ for (const vp of [
       const active = page.locator('[data-chief-active-session]');
       await pform.locator('select[name="model"]').selectOption('haiku');
       await tap(pform.getByRole('button', { name: 'Continue' }));
-      await tap(pgroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
+      await sendStep(tap, pgroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await expect(active).toHaveAttribute('data-chief-active-session', /^\d+$/);
       await expect(active).not.toHaveAttribute('data-chief-active-session', sid);
       const next = (await active.getAttribute('data-chief-active-session'))!;
@@ -259,7 +259,7 @@ for (const vp of [
       await expect(nform).toBeVisible();
       await nform.locator('select[name="model"]').selectOption('opus');
       await tap(nform.getByRole('button', { name: 'Continue' }));
-      await tap(ngroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
+      await sendStep(tap, ngroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await page.waitForURL((u) => {
         const at = new URL(u.toString()).searchParams.get('session');
         return !!at && at !== next && at !== sid;
@@ -291,6 +291,14 @@ const PRIMARY_MODEL_WORDS = "Run your chief's primary chat on this model from no
   'it, and every delivery goes to the new chat.';
 const CONTINUE_WORDS = 'Continue this chat in a new session? This chat writes a handover for it, the new session ' +
   'starts from that handover, and this chat is then archived (Unarchive brings it back).';
+
+// sendStep presses an inline confirm's send button once it takes a press: it
+// ignores one for a moment after the step opens (no double tap sends), and
+// marks the end of that moment (data-chief-confirm-ready).
+async function sendStep(tap: (l: Locator) => Promise<void>, go: Locator) {
+  await expect(go).toHaveAttribute('data-chief-confirm-ready', '');
+  await tap(go);
+}
 
 // onScreen: menu is wholly inside the viewport, and so is each control in it,
 // a 44px-tall target.
@@ -370,7 +378,7 @@ for (const vp of [
       expect(sent, 'a pick, Cancel and Escape send nothing').toEqual([]);
       // POSITIVE CONTROL: the step's button sends the pick.
       await tap(sonnet);
-      await tap(go);
+      await sendStep(tap, go);
       await expect.poll(() => sent.length, { message: 'Use this model sends' }).toBe(1);
       expect(sent[0].path).toMatch(/^\/agents\/\d+\/sessions\/primary-model$/);
       expect(sent[0].form.get('model')).toBe('sonnet');
@@ -419,12 +427,61 @@ for (const vp of [
       // POSITIVE CONTROL: the step's button sends the runtime and the model.
       await form.locator('select[name="model"]').selectOption('haiku');
       await tap(submit);
-      await tap(cgo);
+      await sendStep(tap, cgo);
       await expect.poll(() => sent.length, { message: 'Continue sends' }).toBe(1);
       expect(sent[0].path).toMatch(new RegExp(`^/agents/\\d+/sessions/${sid}/continue$`));
       expect(sent[0].form.get('runtime')).toBe('claude-code');
       expect(sent[0].form.get('model')).toBe('haiku');
 
+      expect(dialogs, 'no native dialog').toEqual([]);
+    });
+
+    // A DOUBLE TAP (a double click) on the LOWEST Primary model entry: the
+    // step opens where the entries were, its send button under the second
+    // tap — which must not send. 🔴 RED AT 2ca0e244: the second tap posted
+    // model=haiku.
+    test('a double tap on the lowest Primary model entry opens the step and sends nothing', async ({ page }) => {
+      test.setTimeout(60_000);
+      const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      await signIn(page, origin);
+      const dialogs: string[] = [];
+      page.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message()); void d.dismiss(); });
+      const sent: string[] = [];
+      await page.route(/\/sessions\/primary-model(\?|$)/, (route) => {
+        const r = route.request();
+        if (r.method() !== 'POST') return route.continue();
+        sent.push(r.postData() ?? '');
+        return route.fulfill({ status: 409, body: 'held by the spec' });
+      });
+      const tab = sessionsTab(page, 'page');
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const prim = tab.locator('[data-chief-chip-kind="primary"]');
+      const pid = (await prim.getAttribute('data-chief-chip'))!;
+      const menu = page.locator(`#chief-chat-menu-${pid}`);
+      const section = menu.locator('[data-chief-primary-model]');
+      const haiku = section.getByRole('menuitem', { name: 'Haiku' });
+      const step = section.getByRole('group', { name: 'Confirm' });
+      const go = step.getByRole('button', { name: 'Use this model' });
+      await tap(prim.locator('button[aria-haspopup="menu"]'));
+      await expect(haiku).toBeVisible();
+      await expect.poll(() => menu.evaluate((m) => getComputedStyle(m).visibility), { message: 'the menu is placed' }).toBe('visible');
+      const b = (await haiku.boundingBox())!;
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      if (vp.use.hasTouch) {
+        await page.touchscreen.tap(x, y);
+        await page.touchscreen.tap(x, y);
+      } else {
+        await page.mouse.dblclick(x, y);
+      }
+      await page.waitForTimeout(800);
+      expect(sent, 'a double tap sends nothing').toEqual([]);
+      await expect(step).toBeVisible();
+      await expect(step).toContainText('Model: Haiku');
+      // CONTROL: the send button is where the second tap landed, so this case
+      // is the hazard and not a tap on nothing.
+      const g = (await go.boundingBox())!;
+      expect(x >= g.x && x <= g.x + g.width && y >= g.y && y <= g.y + g.height, `the send button ${JSON.stringify(g)} lies under the tap (${x}, ${y})`).toBe(true);
       expect(dialogs, 'no native dialog').toEqual([]);
     });
   });

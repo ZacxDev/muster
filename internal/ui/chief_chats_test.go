@@ -309,7 +309,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		// open chat (?current=).
 		cur := "?current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		menus := map[string][]string{
-			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents"><button type="submit" ` + chiefFreshPrimaryAttr + `="" role="menuitem"`},
+			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents" method="dialog"><button type="submit" ` + chiefFreshPrimaryAttr + `="" role="menuitem"`},
 			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="6"`},
 			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="8"`},
 			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="7"`},

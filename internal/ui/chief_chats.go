@@ -216,6 +216,9 @@ const (
 	chiefConfirmChoiceAttr = "data-chief-confirm-choice"
 	chiefConfirmGoAttr     = "data-chief-confirm-go"
 	chiefConfirmCancelAttr = "data-chief-confirm-cancel"
+	// chiefConfirmReadyAttr is set on a step's send button once it takes a
+	// press (a moment after the step opens: no double tap sends).
+	chiefConfirmReadyAttr = "data-chief-confirm-ready"
 	// chiefRenameAttr marks a ⋯'s Rename item, valued with its chat's id;
 	// chiefRenameFormAttr the row's own rename form it shows, and
 	// chiefRenameCancelAttr that form's Cancel.
@@ -1023,6 +1026,7 @@ func chiefFreshPrimaryStep(b *ChiefChatBar, sess SessionView, surface ChatSurfac
 		Form(
 			chiefChatPost(surface, withCurrent(onSurface(surface, ChiefFreshPrimaryPathFor(b.AgentID, sess.ID)), b.SessionID)),
 			Class("contents"),
+			Method("dialog"),
 			Button(Type("submit"), g.Attr(chiefFreshPrimaryAttr, ""), g.Attr("role", "menuitem"), Class(itemCls),
 				g.Text("Fresh primary")),
 		),
@@ -1049,9 +1053,13 @@ const (
 // open starts at the choices); in a step outside a menu (the budget card's
 // Continue) Escape is Cancel. mark, when set, marks the whole.
 //
-// 🔴 THE STEP IS chiefSessionsScript's, which is drawn with every sessions
-// dropdown: a form here posts unasked in a document without one. Every use is
-// inside a chief chat's view, which always draws its dropdown.
+// 🔴 IT FAILS CLOSED WITHOUT ITS SCRIPT. The step is chiefSessionsScript's,
+// and a view can draw a confirm without it (the budget card, in a transcript
+// drawn before the chat was known to be a chief's). So the body is drawn
+// hx-disable — htmx neither binds nor sends anything in it — and each form in
+// it is method="dialog", so a native submit outside a <dialog> does nothing:
+// a tap posts NOTHING until the script arms the body (removes hx-disable, has
+// htmx process it), which it does for every confirm it sees.
 //
 // Nothing hidden here carries a display class: Tailwind's [hidden] rule would
 // lose to it.
@@ -1060,7 +1068,7 @@ func chiefInlineConfirm(sentence, goLabel string, picked bool, mark g.Node, body
 		mark,
 		g.Attr(chiefConfirmAttr, ""),
 		Class("w-full"),
-		Div(g.Attr(chiefConfirmBodyAttr, ""), g.Group(body)),
+		Div(g.Attr(chiefConfirmBodyAttr, ""), g.Attr("hx-disable", ""), g.Group(body)),
 		Div(
 			g.Attr(chiefConfirmPanelAttr, ""),
 			g.Attr("hidden", ""),
@@ -1188,6 +1196,7 @@ type chiefModelChoice struct {
 func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
 	entry := func(model, label string) g.Node {
 		return Form(
+			g.If(c.confirm, Method("dialog")),
 			c.post,
 			g.If(c.confirm, g.Attr(chiefConfirmChoiceAttr, label)),
 			Class("contents"),
@@ -1210,6 +1219,7 @@ func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
 		items = append(items,
 			Div(Class("my-1 border-t border-line")),
 			Form(
+				g.If(c.confirm, Method("dialog")),
 				c.post,
 				g.Attr(c.openRouterAttr, ""),
 				Class("flex flex-col gap-1.5 px-1 pb-1"),
@@ -1327,7 +1337,8 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //   - AN INLINE CONFIRM HOLDS ITS FORM (chiefInlineConfirm): a form in one
 //     that is sent is held on htmx:confirm (htmx fires it before it sends) and
 //     the step takes the body's place, the focus on its send button, which
-//     sends the held request (issueRequest); Cancel puts the body back, the
+//     sends the held request (issueRequest) once it has been on screen a
+//     moment (no double tap sends); Cancel puts the body back, the
 //     focus on what was tapped, and nothing is posted. A ⋯ menu that closes
 //     closes its steps; Escape in a step outside a menu is Cancel. Bound on
 //     the document, not the dropdown: the budget card's Continue is in the
@@ -1352,7 +1363,7 @@ func chiefSessionsScript() g.Node {
   var REN = '` + chiefRenameAttr + `', REN_FORM = '` + chiefRenameFormAttr + `', REN_CANCEL = '` + chiefRenameCancelAttr + `';
   var CF = '` + chiefConfirmAttr + `', CF_BODY = '` + chiefConfirmBodyAttr + `', CF_PANEL = '` + chiefConfirmPanelAttr + `';
   var CF_PICKED = '` + chiefConfirmPickedAttr + `', CF_CHOICE = '` + chiefConfirmChoiceAttr + `';
-  var CF_GO = '` + chiefConfirmGoAttr + `', CF_CANCEL = '` + chiefConfirmCancelAttr + `';
+  var CF_GO = '` + chiefConfirmGoAttr + `', CF_CANCEL = '` + chiefConfirmCancelAttr + `', CF_READY = '` + chiefConfirmReadyAttr + `';
   if (window.__musterChiefSessions) return;
   window.__musterChiefSessions = true;
   function ss() { try { return window.sessionStorage; } catch (e) { return null; } }
@@ -1444,17 +1455,46 @@ func chiefSessionsScript() g.Node {
   // The inline confirm (chiefInlineConfirm). cfPart is confirm gr's own
   // part attr; cfClose puts its body back and forgets the held request, the
   // focus (focus) on what was tapped, else the body's first control.
+  var cfN = 0;
   function cfPart(gr, attr) { return gr.querySelector('[' + attr + ']'); }
   function cfClose(gr, focus) {
-    var body = cfPart(gr, CF_BODY), panel = cfPart(gr, CF_PANEL), back = gr.__cfBack;
+    var body = cfPart(gr, CF_BODY), panel = cfPart(gr, CF_PANEL), go = cfPart(gr, CF_GO), back = gr.__cfBack;
+    clearTimeout(gr.__cfT);
     gr.__cfIssue = null;
     gr.__cfBack = null;
+    if (go) go.removeAttribute(CF_READY);
     if (body) body.hidden = false;
     if (panel) panel.hidden = true;
     if (!focus) return;
     var to = back && body && body.contains(back) ? back : body && body.querySelector('button, input, select');
     if (to) { try { to.focus({ preventScroll: true }); } catch (e) {} }
   }
+  // arm hands every confirm body under root (root included) to htmx: drawn
+  // hx-disable, so that without this script nothing in it posts. htmx not
+  // loaded yet (a full load runs this first) processes it on its own start.
+  function arm(root) {
+    if (!root || !root.querySelectorAll) return;
+    var sel = '[' + CF_BODY + '][hx-disable]', bs = [].slice.call(root.querySelectorAll(sel));
+    if (root.matches && root.matches(sel)) bs.push(root);
+    for (var i = 0; i < bs.length; i++) {
+      bs[i].removeAttribute('hx-disable');
+      if (window.htmx && window.htmx.process) { try { window.htmx.process(bs[i]); } catch (e) {} }
+    }
+  }
+  arm(document);
+  document.addEventListener('htmx:load', function (e) { arm(e.target); });
+  // A form sent from a body not armed yet (a swap htmx:load did not name) is
+  // stopped, its body armed, and sent again: then it is held as any other.
+  document.addEventListener('submit', function (e) {
+    var f = e.target, bd = f && f.closest ? f.closest('[' + CF_BODY + '][hx-disable]') : null;
+    if (!bd) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!window.htmx) return;
+    arm(bd);
+    var sub = e.submitter && e.submitter.form === f ? e.submitter : undefined;
+    setTimeout(function () { try { f.requestSubmit(sub); } catch (err) {} }, 0);
+  }, true);
   document.addEventListener('htmx:confirm', function (ev) {
     var f = ev.target;
     if (!f || f.tagName !== 'FORM' || !f.closest) return;
@@ -1464,6 +1504,9 @@ func chiefSessionsScript() g.Node {
     ev.preventDefault();
     var body = cfPart(gr, CF_BODY), panel = cfPart(gr, CF_PANEL), d = ev.detail || {};
     if (!body || !panel || !d.issueRequest) return;
+    // One step open at a time in a menu (Fresh primary, Primary model).
+    var scope = gr.closest('[popover]') || gr.parentNode, others = scope ? scope.querySelectorAll('[' + CF + ']') : [];
+    for (var i = 0; i < others.length; i++) if (others[i] !== gr) cfClose(others[i], false);
     var te = d.triggeringEvent;
     gr.__cfIssue = d.issueRequest;
     gr.__cfBack = (te && te.submitter) || (document.activeElement && f.contains(document.activeElement) ? document.activeElement : null);
@@ -1474,10 +1517,23 @@ func chiefSessionsScript() g.Node {
       pk.textContent = w ? 'Model: ' + w : '';
       pk.hidden = !w;
     }
+    var go = cfPart(gr, CF_GO), says = panel.querySelector('p');
+    if (says) {
+      if (!says.id) says.id = 'chief-confirm-says-' + (++cfN);
+      panel.setAttribute('aria-describedby', says.id);
+      if (go) go.setAttribute('aria-describedby', says.id);
+    }
+    // The send button opens where the pick was tapped: a double tap (or a
+    // double Enter) would send at once. It takes no press until it has been
+    // on screen a moment (CF_READY).
+    if (go) {
+      go.removeAttribute(CF_READY);
+      clearTimeout(gr.__cfT);
+      gr.__cfT = setTimeout(function () { go.setAttribute(CF_READY, ''); }, 500);
+    }
     // Shown and focused before the body goes, so the focus never drops to
     // <body> on the way.
     panel.hidden = false;
-    var go = cfPart(gr, CF_GO);
     if (go) { try { go.focus({ preventScroll: true }); } catch (e) {} }
     body.hidden = true;
   });
@@ -1488,6 +1544,7 @@ func chiefSessionsScript() g.Node {
     var gr = (go || cancel) && (go || cancel).closest('[' + CF + ']');
     if (!gr) return;
     if (cancel) { cfClose(gr, true); return; }
+    if (!go.hasAttribute(CF_READY)) return;
     var issue = gr.__cfIssue;
     cfClose(gr, false);
     if (issue) issue(true);
