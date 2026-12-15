@@ -298,11 +298,10 @@ for (const vp of [
       const approve = controls.locator('[data-draft-approve]');
       await expectFullLabel(approve, 'Approve and send');
       await expect(controls.locator('[data-draft-reject]')).toBeVisible();
-      // The Drafts tab draws the same draft once, naming the same request.
-      const drafted = page.locator(`li#draft-${draftID}`);
-      await expect(drafted).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-request][data-ask-id="${cardID}"]`)).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-asks] a[data-id="${cardID}"]`)).toHaveCount(1);
+      // ONE DRAFT, ONE CARD on the one feed: the draft is drawn in its
+      // request's place, never again in the feed's drafts list.
+      await expect(page.locator(`li#draft-${draftID}`)).toHaveCount(0);
+      await expect(page.locator(`[data-draft-id="${draftID}"]`)).toHaveCount(1);
       // The card's own Confirm/Refuse are never drawn: it is answered only on the phone.
       await expect(card.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
       await expect(card.getByRole('button', { name: 'Refuse', exact: true })).toHaveCount(0);
