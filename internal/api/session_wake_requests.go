@@ -409,7 +409,6 @@ var stepUpRefusalRelay = map[string]stepUpRelayClass{
 		"prroute.RepoPattern, GitHub's 39/100-character owner/name bounds (noMailReviewPR) and an integer, which the routed " +
 		"paste already showed the session"},
 	pluginMessageRouteTool:        {stepUpRelayAll, "fixed text, ids and status words; session labels go under candidates, never error"},
-	sessionRouteTool:              {stepUpRelayAll, "fixed text, the session's own arguments, reason codes and ids; session labels go under routed, never error"},
 	pluginRequestDecideTool:       {stepUpRelayAll, "muster's text plus a pairing requester's plugin name, held to [a-z0-9-]{1,40} (plugins.ValidName), which plugin_requests_list already showed the session"},
 	pluginOutboundBatchDecideTool: {stepUpRelayAll, "fixed text, the session's own batch id and muster's own block reasons"},
 	officerItemEnqueueTool:        {stepUpRelayAll, "fixed text and the session's own arguments (a store refusal echoes the values it sent)"},

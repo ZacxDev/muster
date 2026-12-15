@@ -1601,8 +1601,10 @@ verbs. The design note is in
 `route_to_session` and `route_many` are the chief's, and need a turn you
 typed in its chat (`owner_asked`), which a mirrored session never has. Your
 own mirrored sessions have their own route instead, so one of them can do
-what you ask of it across your fleet — ask the sessions which task each works
-under, hand one of them a task — with **no tap**:
+what you ask of it across your fleet — hand one of them a task, ask one
+something only it knows — with **no tap**. (To learn which task each session
+works on, it does not ask them: it reads `fleet_view`, `fleet_search` and
+`fleet_focus_history`, below.)
 
 - `session_route {subjects, text, deadline_minutes?}` sends **one** request to
   one or more of your **other** live mirrored Claude Code sessions
@@ -1641,13 +1643,18 @@ fenced, labelled request in front of a session that weighs it as data, so a
 second verb the same session would call straight after adds a round trip and
 no check.
 
-**On a machine that starts agents for the chief, or runs a host officer,**
-`session_route` is an owner-authority call like `plugin_message_route`: a
-confirmation card on your phone ([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)),
-showing the text and the sessions. A target's answer on such a machine is a
-`route_reply` card unless no agent muster started is running there: the
-"answer without confirming" switch covers answers to the chief's routes, not
-to a session's.
+**No phone confirmation, on any machine** (operator decision: *"exempt
+both"*). On a machine that starts agents for the chief or runs a host
+officer, the owner-authority tools are confirmation cards on your phone
+([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated));
+`session_route` is not one of them, and neither is a target's `route_reply`
+to a session's route, whatever the "answer without confirming" switch says.
+The reason: the route starts, spends and sends nothing, and its answer only
+reaches the session that asked. The accepted risk: on such a machine an agent
+muster started there can name one of your sessions and route a labelled
+request to your others, or answer one, with no card; each call and route is
+an audit row naming the session it claimed. `plugin_message_route` and a
+reply to any other route stay as they were.
 
 Each route is a `session_route.routed` audit row naming the sending session
 (`from`), and each call one `session_route.sent` row (the host, the session,

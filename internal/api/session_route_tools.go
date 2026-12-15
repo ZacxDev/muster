@@ -53,10 +53,10 @@ import (
 // through a mirror host's token, that muster did not start for the chief; and
 // the owner opted in to the chief's dispatch (chiefMayDispatch). No dispatched
 // agent and no chief is offered either verb (they are this door's alone).
-// session_route is an owner-authority tool for the step-up gate
-// (hostStepUpTools): from a machine that runs host officers or starts agents
-// for the chief it is a confirmation card on the owner's phone, as
-// plugin_message_route is.
+// session_route is EXEMPT from the step-up gate (hostStepUpExempt; operator
+// decision on #1429, Q1: "exempt both"), and so is the target's route_reply
+// to a session's route (routeReplySpared's rule 0): on every machine it runs
+// at once. plugin_message_route and replies to other routes stay gated.
 //
 // A route's answer goes NOWHERE but its row: the route has no chief
 // (plugins.Route.IsSessionRequest), relays to nothing (FinishSessionRoute),
@@ -87,15 +87,16 @@ func sessionRouteToolDefs() []agents.ToolDef {
 	return []agents.ToolDef{
 		{Type: "function", Name: sessionRouteTool,
 			Description: "Send ONE request to one or more of your owner's OTHER mirrored Claude Code sessions — only when your owner " +
-				"asked you to (e.g. to ask the sessions which task they work under, or to hand one of them a task). Subjects are " +
-				"\"mirror:<claude session id>\" (sessions_list or sessions_search return them; at most " + strconv.Itoa(routeManyMaxTargets) +
+				"asked you to (e.g. to hand one of them a task, or to ask it something only it knows). Subjects are " +
+				"\"mirror:<claude session id>\" (fleet_view or fleet_search return them; at most " + strconv.Itoa(routeManyMaxTargets) +
 				"). muster pastes your text into each session once it is idle, fenced and labelled as a request from another of " +
 				"your owner's sessions, which the session weighs as data. A session that cannot take it now (offline, a window " +
 				"muster started for the chief, the chief's own window, no Claude Code status) is refused in this call's result, " +
 				"saying why (refused: a code). The answers come back to NOBODY but you: read them with session_route_answers " +
 				"{batch_id} — each session's answer, or no reply — once they have answered or after deadline_minutes " +
-				"(default " + strconv.Itoa(routeManyDefaultMinutes) + "). The reconcile request — to ask sessions which task " +
-				"they work under — is word for word: \"" + routeManyReconcileText() + "\"",
+				"(default " + strconv.Itoa(routeManyDefaultMinutes) + "). To learn which task each session works on, do not ask " +
+				"them: read fleet_view (each session's focus, linked tasks and pull requests), fleet_search (by topic) and " +
+				"fleet_focus_history (what one session has been on over time).",
 			Parameters: objSchema(map[string]any{
 				"subjects": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1,
 					"maxItems": routeManyMaxTargets, "description": "The sessions: \"mirror:<claude session id>\" each, never this session."},

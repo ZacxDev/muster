@@ -1882,8 +1882,10 @@ on a machine can set it, a spawned agent included. So muster does not take
 the owner-authority tools (`attention_answer`, `connector_request_decide`,
 `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`,
 `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`,
-`agent_destroy`, `officer_item_enqueue`, `session_route` and the rest of the
-step-up ledger, `hostStepUpTools`) from such a machine as your decision. On a
+`agent_destroy`, `officer_item_enqueue` and the rest of the step-up ledger,
+`hostStepUpTools`) from such a machine as your decision. (`session_route` is
+exempt by operator decision, and so is a `route_reply` to a session's route:
+[chief.md](chief.md#routing-from-your-own-session).) On a
 machine that **starts agents for the chief**, each of them is a **confirmation
 card**, whichever of your sessions the call names, and nothing runs until you
 answer Confirm on your paired phone (a signed action) —

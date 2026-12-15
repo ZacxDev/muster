@@ -51,9 +51,10 @@ var ownerAuthorityCallers = map[string][]string{
 // its reason is in hostStepUpExempt).
 var ownerAuthorityNotGated = []string{agentsListTool, chiefRestartTool, connectorRequestsListTool, dispatchRequestTool, pluginDraftRetryTool, pluginDraftsListTool,
 	pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
-	// the session door's reads: the answers to its own routed request, and
-	// the fleet (fleet_view_tools.go)
-	sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool,
+	// the session door's route (operator decision on #1429, Q1: its reason is
+	// in hostStepUpExempt) and its reads: the answers to its own routed
+	// request, and the fleet (fleet_view_tools.go)
+	sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool,
 	// content sets (content_sets.go): the read, and the two stop switches,
 	// which only stop posts (their reasons are in hostStepUpExempt)
 	pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
@@ -125,7 +126,7 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 	}
 	gatedWant := []string{agentDestroyTool, attentionAnswerTool, connectorRequestDecideTool, dispatchApproveTool,
 		pluginDraftDecideTool, pluginMessageRouteTool, pluginOutboundBatchDecideTool, pluginRequestDecideTool, routeReplyToolName,
-		officerItemEnqueueTool, pluginContentSetDecideTool, sessionRouteTool}
+		officerItemEnqueueTool, pluginContentSetDecideTool}
 	slices.Sort(gatedWant)
 	if g := hostStepUpToolNames(); !slices.Equal(g, gatedWant) {
 		t.Errorf("the gated set = %v, want %v", g, gatedWant)
@@ -133,7 +134,7 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 	notGatedWant := []string{agentsListTool, chiefRestartTool, connectorRequestsListTool, dispatchRequestTool, pluginDraftRetryTool, pluginDraftsListTool,
 		pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
-		sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
+		sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	if !slices.Equal(slices.Sorted(slices.Values(ownerAuthorityNotGated)), slices.Sorted(slices.Values(notGatedWant))) {
 		t.Errorf("the not-gated set = %v, want %v", ownerAuthorityNotGated, notGatedWant)
 	}

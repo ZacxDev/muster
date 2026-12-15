@@ -1448,8 +1448,11 @@ migration 0240).
   wrote rather than look for a chief. No hold and approval: a route spends and
   starts nothing, and its paste is data to the session that gets it — a
   second verb called by the same session would check nothing (2.9's residual
-  risk is the same for both verbs). It is in the step-up gate's
-  owner-authority ledger (`hostStepUpTools`), like `plugin_message_route`.
+  risk is the same for both verbs). It is EXEMPT from the step-up gate
+  (`hostStepUpExempt`), and so is a target's `route_reply` to a session's
+  route (`routeReplySpared`'s rule 0), by operator decision (*"exempt both"*,
+  #1429 round 0): neither reaches a chief, a task or anyone outside muster.
+  `plugin_message_route` and replies to every other route stay gated.
 - **Answers are read, not pushed.** `session_route_answers` reads the batch
   (`BatchRoutes`) and renders route_many's digest (`renderBatchDigestWith`);
   nothing is pasted into the sending session, which may be busy, cleared or
@@ -1465,9 +1468,10 @@ of the owner's mirrored sessions can now also put a labelled request in front
 of the owner's other sessions, and read their answers and the fleet's focus.
 What bounds it: the owner's opt-in; the owner's own sessions only, never a
 window muster started; every route and call an audit row naming the sender;
-the paste names its sender and says the words are a session's; and on a
-machine that starts agents or runs a host officer, every `session_route` is a
-card on the owner's phone.
+and the paste names its sender and says the words are a session's. On a
+machine the step-up gate covers, an agent muster started there can name one
+of the owner's sessions and route, or answer a session's route, with no card:
+accepted with the exemption.
 
 ---
 

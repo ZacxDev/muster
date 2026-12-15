@@ -571,9 +571,10 @@ type routedRequest struct {
 	from *routeSender
 }
 
-// routeSender is a session's request route's sender: its host, its Claude
-// session id and its window's label (for the paste: the label is its host's
-// words, so the paste names the session by its subject).
+// routeSender is a session's request route's sender, as the mirror door
+// bound it: its host and its Claude session id. The paste names the sender by
+// these (its subject and host), never by its window's label, which is the
+// host's words.
 type routeSender struct {
 	host, session string
 }
@@ -1888,7 +1889,11 @@ func (s *Server) deliverHandBack(ctx context.Context, routeID string) {
 			// A session's request route has no chief to hand anything back to: a
 			// route that ended without an answer (timed out, failed) is read as
 			// "no reply" by its sender (session_route_answers). Whatever the end
-			// wrote is cleared, so the sweep stops offering it.
+			// wrote is cleared, so the sweep stops offering it. ⚠ A DEFENCE, NOT
+			// A TESTED PATH: a batched session route's hand-back is cleared by the
+			// batch path below anyway (it finds no chief), so no test can tell
+			// this branch from its absence; it keeps a session's route off every
+			// chief path by its own predicate rather than by that accident.
 			if _, _, _, err := s.ext.Routes.TakeHandBack(ctx, routeID); err != nil {
 				s.logger.Printf("routes: %s: clear a session route's hand-back: %v", routeID, err)
 			}

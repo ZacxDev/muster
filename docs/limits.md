@@ -210,7 +210,8 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   session, and each is its own credential with its own rule:
   - a mirrored Claude Code session's `attention_answer`,
     `connector_request_decide`, the dispatch tools (`dispatch_request`,
-    `dispatch_approve`) and `session_route`: the host's mirror token decides as you
+    `dispatch_approve`) and `session_route` (which no machine cards, by
+    operator decision): the host's mirror token decides as you
     ([auth.md](auth.md#machine-credentials), the accepted risk there). On a
     host that starts agents for the chief they file a confirmation card for
     your paired phone instead;

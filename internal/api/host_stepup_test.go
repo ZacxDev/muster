@@ -123,7 +123,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 	// left it (operator decision "fully ungated").
 	want := []string{agentDestroyTool, attentionAnswerTool, connectorRequestDecideTool, dispatchApproveTool,
 		pluginDraftDecideTool, pluginMessageRouteTool, routeReplyToolName, pluginRequestDecideTool, pluginOutboundBatchDecideTool,
-		officerItemEnqueueTool, pluginContentSetDecideTool, sessionRouteTool}
+		officerItemEnqueueTool, pluginContentSetDecideTool}
 	slices.Sort(want)
 	if got := hostStepUpToolNames(); !slices.Equal(got, want) {
 		t.Errorf("the gated set = %v, want %v", got, want)
@@ -139,7 +139,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
 		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
-		sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
+		sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {
 		t.Errorf("the exempt set = %v\nwant %v", got, exemptWant)

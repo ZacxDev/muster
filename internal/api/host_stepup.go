@@ -97,7 +97,6 @@ var hostStepUpTools = map[string]string{
 	pluginOutboundBatchDecideTool: "approve the ticked follows and likes of an outreach batch, and reject the rest, as you",
 	officerItemEnqueueTool:        "queue an item for one of your officers as you (an owner item, which a spent daily budget does not hold back)",
 	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
-	sessionRouteTool:              "send a request to your other sessions as you",
 }
 
 // hostStepUpExempt is every other mirror door tool, with why it is not an
@@ -135,6 +134,13 @@ var hostStepUpExempt = map[string]string{
 	pageGetTool:                      "a read",
 	pageListTool:                     "a read",
 	agentReportDoneTool:              "the session's own dispatch",
+	// session_route is exempt BY DECISION (operator, #1429 Q1: "exempt
+	// both"): it pastes a fenced request labelled as another session's words
+	// into the owner's own sessions, and starts, spends and sends nothing. The
+	// accepted risk: on a covered machine a header-named caller (an agent
+	// muster started there) can put such a request in front of the owner's
+	// other sessions with no card; each call and route is audited, naming it.
+	sessionRouteTool: "an owner decision: a labelled, fenced request into the owner's own sessions that starts, spends and sends nothing; audited per call and per route",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief
 	// without a phone confirmation. 🔴 THE ACCEPTED RISK: on a machine this
@@ -456,7 +462,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// queues such an answer upstream (relayTaskRoute).
 	if name == routeReplyToolName {
 		switch s.routeReplySpared(ctx, c, args, len(ids) > 0) {
-		case routeSparedNoAgentRunning:
+		case routeSparedNoAgentRunning, routeSparedSessionRoute:
 			return "", false
 		case routeSparedBySwitch:
 			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
@@ -767,9 +773,6 @@ func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, n
 	if text, ok := s.dispatchHoldTool(ctx, c, name, args); ok {
 		return text
 	}
-	if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
-		return text
-	}
 	if text, ok := s.dispatchCallerTool(ctx, c, name, args); ok {
 		return text
 	}
@@ -860,6 +863,9 @@ const (
 	// routeSparedBySwitch: rule 2 — the gate runs the call itself, its answer
 	// marked as one no card confirmed (plugins.WithAnswerUnconfirmed).
 	routeSparedBySwitch
+	// routeSparedSessionRoute: rule 0 — a reply to a session's own route
+	// (session_route); the call runs as any uncovered call.
+	routeSparedSessionRoute
 )
 
 // routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
@@ -870,6 +876,13 @@ const (
 // the binding again), and c is not a remote caller (its machine is not
 // mirrored here, so nothing about it can be read). Then either:
 //
+//  0. A REPLY TO A SESSION'S ROUTE (operator decision on #1429, Q1: "exempt
+//     both"): a route one of the owner's own sessions sent with session_route
+//     (plugins.Route.IsSessionRequest), still waiting. Its answer stays on the
+//     route for that session to read — it reaches no chief, no task and no
+//     one outside muster — so it runs on ANY covered machine, whatever the
+//     switch says. Only that kind of route: a plugin message's, a task's and
+//     a chief's request route keep rules 1 and 2.
 //  1. THE MACHINE ONLY STARTS AGENTS AND RUNS NONE NOW (operator decision):
 //     no host officer on it, and no agent muster started there is still
 //     running. Any destination.
@@ -901,6 +914,11 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 	r, err := s.ext.Routes.Route(ctx, in.RouteID)
 	if err != nil || !r.SentToMirrorSessionOn(c.asker.MirrorHost, c.asker.MirrorSession) {
 		return routeCarded
+	}
+	// Rule 0: a session's route, still waiting (one that is not is refused by
+	// the tool itself).
+	if r.IsSessionRequest() && r.State == plugins.RouteRouted {
+		return routeSparedSessionRoute
 	}
 	// Rule 1. 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The
 	// session a caller names is its claim, and a spawned agent on this very
