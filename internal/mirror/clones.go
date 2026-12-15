@@ -51,6 +51,11 @@ const (
 	// TypeAgentClonesList (host → muster): its answer, Msg.Clones, or
 	// Msg.Refusal (a Spawn* code) and Msg.Error.
 	TypeAgentClonesList = "agent-clones-list"
+	// ClonesIncomplete (agent-clones-list's Refusal): the host could not finish
+	// enumerating its roots in time, so it has NO list to give — never a partial
+	// one read as complete. muster reads it as an unanswered list
+	// (ErrClonesUnanswered): retryable, and never "no clone".
+	ClonesIncomplete = "clones_incomplete"
 )
 
 // AgentClone is one of a host's clones of a repository (Msg.Clones): Path is
@@ -210,6 +215,9 @@ func (h *Hub) AgentClones(ctx context.Context, owner int64, host, repo string) (
 
 // ClonesReplyResult reads an agent-clones-list frame: the clones, or the refusal.
 func ClonesReplyResult(m Msg) ([]AgentClone, error) {
+	if m.Refusal == ClonesIncomplete {
+		return nil, fmt.Errorf("%w: %s", ErrClonesUnanswered, m.Error)
+	}
 	if m.Refusal != "" || m.Error != "" {
 		code := m.Refusal
 		if code == "" {

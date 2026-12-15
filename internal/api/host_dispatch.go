@@ -1396,11 +1396,13 @@ func spawnName(task notes.Note, onTask bool, prompt string) string {
 }
 
 // spawnOwnWordsCodes is the host refusal codes whose detail is the host's own
-// fixed text plus the repository's name and counts (mirrorhost's refuseSpawn
-// calls for them): no_repo, unavailable and bad_clone. Any other code's detail
-// can carry an outside party's words (bad_base and failed quote git's output,
-// bad_model an OpenRouter catalogue's ids), and is never marked.
-var spawnOwnWordsCodes = map[string]bool{mirror.SpawnNoRepo: true, mirror.SpawnUnavailable: true, mirror.SpawnBadClone: true}
+// fixed text plus the repository's name, counts, and the base branch the
+// caller itself sent (mirrorhost's refuseSpawn calls for them): no_repo,
+// unavailable, bad_clone and bad_base. Any other code is never marked: failed
+// is the host's catch-all (and any refusal code the server does not know reads
+// as failed), and bad_model's detail can carry an OpenRouter catalogue's ids.
+var spawnOwnWordsCodes = map[string]bool{mirror.SpawnNoRepo: true, mirror.SpawnUnavailable: true, mirror.SpawnBadClone: true,
+	mirror.SpawnBadBase: true}
 
 // spawnRefusal is dispatchRefusal for a host's refusal of a reserved spawn
 // with code: the same {error, budget?}, plus toolErrOwnTextKey when the

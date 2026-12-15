@@ -422,7 +422,8 @@ var stepUpRefusalRelay = map[string]stepUpRelayClass{
 	agentDestroyTool: {stepUpRelayAll, "fixed text, the session's own agent label or dispatch id, and muster's own end reasons"},
 	dispatchApproveTool: {stepUpRelayOwnMarked, "a refusal can carry a plugin task's upstream claimant names and model ids from a " +
 		"remote model catalogue, so only the host's refusal of a host start is relayed: marked by spawnRefusal for the codes " +
-		"whose detail is the owner's own host's fixed text plus the repository's name (no_repo, unavailable, bad_clone)"},
+		"whose detail is the owner's own host's fixed text plus the repository's name and the caller's own base (no_repo, " +
+		"unavailable, bad_clone, bad_base)"},
 	routeReplyToolName: {stepUpRelayAll, "muster's text (the outbound screen names what it found, never the body's words); a review whose " +
 		"reviewer takes no mail names its pull request as owner/repo#n parsed from the routed message, held to " +
 		"prroute.RepoPattern, GitHub's 39/100-character owner/name bounds (noMailReviewPR) and an integer, which the routed " +

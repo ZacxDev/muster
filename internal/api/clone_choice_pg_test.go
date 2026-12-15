@@ -415,10 +415,9 @@ func TestAnOlderHostAndAnUnreadableListAreTwoRefusals(t *testing.T) {
 func TestAHostThatListsNoCloneIsRefusedBeforeAnythingIsHeld(t *testing.T) {
 	f := newApprovalFixture(t)
 	cm := f.withClones(t)
-	want := `repo ` + apRealRepo + ` has no single clone on host "host-bravo": repo ` + apRealRepo + ` has no clone under ` +
-		`this host's roots (the host finds a clone only when the clone, or a worktree of it, is a direct child of a directory ` +
-		`in its -agent-spawn-roots: a clone nested deeper is found once its parent directory is added to -agent-spawn-roots). ` +
-		`Ask your owner which repository, or which host`
+	want := `host "host-bravo" lists no clone of ` + apRealRepo + `: it finds a clone only when the clone, or a worktree of ` +
+		`it, is a direct child of a directory in its -agent-spawn-roots and its origin remote is the repository's GitHub URL. ` +
+		`For a clone nested deeper, add its parent directory to -agent-spawn-roots. Ask your owner which repository, or which host`
 	f.ownerTurn(t, f.chief, f.owner, "Start it mirrored on host-bravo with Claude.")
 	typed := apCall("host/host-bravo/claude", apRealRepo, "none-1")
 	typed["owner_asked"] = true

@@ -283,10 +283,10 @@ func TestAHostsRefusalOfASessionsStartEndsItsRowAndSaysWhy(t *testing.T) {
 // hostNoCloneWant is the refusal of a start on builder that lists no clone of
 // acme/widgets, as the session reads it: the host's no_repo sentence, how a
 // clone becomes one the host finds, and that nothing was held.
-const hostNoCloneWant = `repo acme/widgets has no single clone on host "builder": repo acme/widgets has no clone under ` +
-	`this host's roots (the host finds a clone only when the clone, or a worktree of it, is a direct child of a directory ` +
-	`in its -agent-spawn-roots: a clone nested deeper is found once its parent directory is added to -agent-spawn-roots). ` +
-	`Ask your owner which repository, or which host. Nothing was held`
+const hostNoCloneWant = `host "builder" lists no clone of acme/widgets: it finds a clone only when the clone, or a ` +
+	`worktree of it, is a direct child of a directory in its -agent-spawn-roots and its origin remote is the repository's ` +
+	`GitHub URL. For a clone nested deeper, add its parent directory to -agent-spawn-roots. Ask your owner which ` +
+	`repository, or which host. Nothing was held`
 
 // TestASessionsStartOnAHostWithNoCloneIsRefusedBeforeItIsHeld: 🔴 measured
 // live — builder LISTS its clones of acme/widgets and the list is EMPTY. The
