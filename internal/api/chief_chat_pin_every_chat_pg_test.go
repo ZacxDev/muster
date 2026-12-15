@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -205,6 +207,54 @@ func TestAnAskAnsweredInOneChatLeavesEveryOthersPin(t *testing.T) {
 	}
 }
 
+// TestAnAskNamedInASideChatsReplyIsDrawnOnceThere: the chief's reply in side
+// chat A names the primary's open ask with [[ask:N]]. A draws it once, in
+// the reply (one card, one form), and its pin holds only B's ask; the control
+// is the same reply in a code fence, which draws no card, so the ask stays
+// pinned. RED at f06fee620: the ask was drawn twice (the reply's card and the
+// pin's, two forms with one id).
+func TestAnAskNamedInASideChatsReplyIsDrawnOnceThere(t *testing.T) {
+	p := newPinChats(t)
+	f := p.askChatFixture
+	say := func(sess agents.ChatSession, text string) {
+		m := agents.ChatMessage{AgentID: f.chief.ID, SessionID: sess.ID, Role: "assistant", Content: text}
+		if _, err := f.st.AddChatMessage(f.asOwner, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := strconv.FormatInt(p.inPrimary.ID, 10)
+	say(p.sideA, "The lighthouse question is still open: "+ui.AskMentionMarker(p.inPrimary.ID))
+	page := f.chat(t, p.sideA, true)
+	if n := strings.Count(page, `data-ask-card-id="`+id+`"`); n != 1 {
+		t.Errorf("side chat A draws the named ask %d times; want once", n)
+	}
+	if n := strings.Count(page, `id="akf-`+id+`"`); n != 1 {
+		t.Errorf("side chat A has %d answer forms for the named ask; want one", n)
+	}
+	if got, want := strings.Join(pinnedIDs(page), ","), strings.Join(idsOf(p.inB), ","); got != want {
+		t.Errorf("side chat A pins %q, want only B's %q\n%s", got, want, ccPin(page))
+	}
+	// Control: a marker in a code fence draws no card, so the ask stays pinned.
+	say(p.sideB, "```\n"+ui.AskMentionMarker(p.inPrimary.ID)+"\n```")
+	pageB := f.chat(t, p.sideB, true)
+	if got, want := strings.Join(pinnedIDs(pageB), ","), strings.Join(idsOf(p.inPrimary), ","); got != want {
+		t.Errorf("side chat B (a fenced marker) pins %q, want the primary's %q", got, want)
+	}
+}
+
+// unscopedAsks is mentionAsks whose Open answers every row, whatever its
+// owner or state.
+type unscopedAsks struct{ mentionAsks }
+
+func (u unscopedAsks) Open(context.Context) ([]attention.Ask, error) {
+	var out []attention.Ask
+	for _, a := range u.rows {
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
 // TestThePinRuleTable is chiefPinnedAsks's rule over a fixed set of open
 // asks (no database): only the chief's own open questions (and the slots
 // card muster raised for it) that THIS chat does not draw, whatever chat
@@ -236,7 +286,10 @@ func TestThePinRuleTable(t *testing.T) {
 	}
 	s, _ := mentionServer(t)
 	ext := s.ext
-	ext.Attention = mentionAsks{rows: rows}
+	// Open answers EVERY row, any owner and any state (row-level security
+	// rolled back, the worst case), so another owner's ask (609) is refused by
+	// the server's own owner check (askCardOf), not by the fake.
+	ext.Attention = unscopedAsks{mentionAsks{rows: rows}}
 	s.UseExtensions(ext)
 	var got []string
 	for _, c := range s.chiefPinnedAsks(cardsAs(owner), chief, map[int64]bool{603: true}, "") {

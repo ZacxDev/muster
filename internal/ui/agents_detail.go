@@ -1934,8 +1934,10 @@ func chatLogInner(v AgentDetailView) g.Node {
 	msgs := groupToolRuns(items)
 	return g.Group{
 		// The chief's asks still open that no call here draws (PinnedAsks): at
-		// the top, before the conversation, answerable here.
-		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(v.PinnedAsks)),
+		// the top, before the conversation, answerable here — less any the
+		// replies above already drew from an [[ask:N]] marker (the items were
+		// drawn, so v.Mentions knows them).
+		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions))),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT
 		// PLACEMENT IS WHAT MAKES IT DISAPPEAR. The panel body is fetched on OPEN
 		// only; #chat-log re-fetches this very partial on every `sse:chat.reply`. An

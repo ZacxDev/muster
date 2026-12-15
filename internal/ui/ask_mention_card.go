@@ -114,6 +114,28 @@ func (mc *mentionCtx) askCard(id int64) (AskCard, bool) {
 	return c, ok && c.ID == id
 }
 
+// askPinLessMarked is cards less every ask a marker in the conversation drew
+// as its card (mx: the index the log's replies were drawn with, already
+// drawn). An ask the chief's reply names in this chat is drawn there, so the
+// pin above it does not draw it a second time (two cards, two forms with one
+// id). It reads what the renderer DID — code-span rule, lookup cap, viewer's
+// own — never a second parse of the text that could disagree with it.
+func askPinLessMarked(cards []AskCard, mx *MentionIndex) []AskCard {
+	if mx == nil || len(cards) == 0 {
+		return cards
+	}
+	mx.mu.Lock()
+	defer mx.mu.Unlock()
+	var out []AskCard
+	for _, c := range cards {
+		if a, seen := mx.asks[c.ID]; seen && a.ok && a.card.ID == c.ID {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // askCard is ask id's card, asking the loader once per id.
 func (mx *MentionIndex) askCard(id int64) (AskCard, bool) {
 	if mx == nil || mx.loadAsk == nil {
