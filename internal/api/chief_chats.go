@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -23,6 +24,7 @@ import (
 //	POST /agents/{id}/sessions/side              a new side chat
 //	POST /agents/{id}/sessions/{sid}/archive     archive a side chat
 //	POST /agents/{id}/sessions/{sid}/unarchive   unarchive it
+//	POST /agents/{id}/sessions/{sid}/rename      name a chat (name)
 //	POST /agents/{id}/sessions/fresh-primary     a fresh primary, with a handover
 //	POST /agents/{id}/sessions/primary-model     the primary's model, then a fresh
 //	                                             primary on it (chief_primary_model.go)
@@ -61,6 +63,7 @@ func (s *Server) registerChiefChatRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/switch-back", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefSwitchBack))))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/archive", s.requireOperatorWrite(s.handleChiefChatArchive))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/unarchive", s.requireOperatorWrite(s.handleChiefChatUnarchive))
+	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/rename", s.requireOperatorWrite(s.handleChiefChatRename))
 	mux.HandleFunc("GET /ui/agents/{name}/chat-context", s.requireSession(s.handleChiefChatContext))
 	// An open chief chat says whether it is showing (chief_reply_push.go).
 	mux.HandleFunc("POST /ui/agents/{name}/chat-presence", s.requireSession(s.requireSameOrigin(s.handleChatPresence)))
@@ -268,6 +271,69 @@ func (s *Server) setChatArchived(w http.ResponseWriter, r *http.Request, archive
 		// operator stays on theirs (stayOnCurrent).
 		s.answerSessionOpened(ctx, w, r, a, s.stayOnCurrent(ctx, r, a, sid, sess))
 	}
+}
+
+// errChatNameBad is the rename route's refusal of a name: the rule of every
+// session name (focus.CleanName), so a chat cannot be named what a session
+// could not.
+const errChatNameBad = "a chat's name is 1 to 60 characters of plain text"
+
+// handleChiefChatRename handles POST /agents/{id}/sessions/{sid}/rename: chat
+// sid of the caller's chief is named name (the sessions dropdown's Rename),
+// answered with the chat the operator is on (stayOnCurrent), so renaming
+// another chat never moves them.
+//
+// 🔴 A CHAT'S NAME IS ITS TITLE (chat_sessions.title), WRITTEN BY THE ONE
+// WRITER THE FLEET CHAT USES (sessionTitleSetter, agents.PGStore.SetSessionTitle).
+// A session's page's Rename… and the chief's session_rename name a MIRRORED
+// session or an AGENT (session_rename.go: focus manual names, display_name),
+// never one of the chief's chats, so neither is a door to this. The name is
+// checked by the same rule as theirs (focus.CleanName: one line, 1 to 60
+// characters); owner isolation is the chats' (chiefFor, then the session read
+// under the caller's principal and checked to be this chief's: another owner's
+// chat is a 404); a team's member is refused by teamAgentRoutes.
+func (s *Server) handleChiefChatRename(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.chiefFor(w, r)
+	if !ok {
+		return
+	}
+	sid, err := strconv.ParseInt(r.PathValue("sid"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad session id", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	sess, err := s.ext.Agents.GetSession(ctx, sid)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) || (err == nil && sess.AgentID != a.ID):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		s.logger.Printf("chief chats: rename %d of %d: %v", sid, a.ID, err)
+		http.Error(w, "could not read the chat", http.StatusInternalServerError)
+		return
+	}
+	name, err := focus.CleanName(r.FormValue("name"))
+	if err != nil {
+		http.Error(w, errChatNameBad, http.StatusBadRequest)
+		return
+	}
+	ts, ok := s.ext.Agents.(sessionTitleSetter)
+	if !ok {
+		http.Error(w, "this deployment's store cannot name chats", http.StatusNotImplemented)
+		return
+	}
+	if err := ts.SetSessionTitle(ctx, sess.ID, name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logger.Printf("chief chats: rename %d of %d: %v", sid, a.ID, err)
+		http.Error(w, "could not rename the chat", http.StatusInternalServerError)
+		return
+	}
+	sess.Title = name
+	s.answerSessionOpened(ctx, w, r, a, s.stayOnCurrent(ctx, r, a, sid, sess))
 }
 
 // stayOnCurrent is the chat an action on chat touched leaves the operator on:

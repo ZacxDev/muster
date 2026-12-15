@@ -28,7 +28,8 @@ func leanPickerSessions() []SessionView {
 //   - the search and ONE Archived toggle on the search's line;
 //   - ONE "New session" control, and "Continue in a new session" only inside
 //     the open chat's ⋯ menu, never a control of the list's own;
-//   - a ⋯ on the open row alone (6), none on the others;
+//   - a ⋯ on every row (an owner decision that reverses the lean list's
+//     "the open row's alone");
 //   - no model anywhere — not on a row, not on the trigger, not even as an
 //     attribute.
 //
@@ -55,6 +56,9 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 			}
 			if hasAttr(c, "data-chief-chat-menu") || hasAttr(c, "data-chief-new-chat-menu") {
 				return false // the popovers' own items
+			}
+			if hasAttr(c, "data-chief-rename-form") {
+				return false // a row's rename form, hidden until its ⋯'s Rename
 			}
 			if strings.Contains(attrOf(c, "popovertarget"), "chat-menu-") {
 				return false // a row's ⋯: counted below
@@ -102,12 +106,12 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 				menus = append(menus, attrOf(b, "popovertarget"))
 			}
 		}
-		wantMenu := "chief-chat-menu-6"
+		wantMenu := "chief-chat-menu-5,chief-chat-menu-6,chief-chat-menu-8,chief-chat-menu-7"
 		if surface == ChatSurfaceChiefPanel {
-			wantMenu = "chief-panel-chat-menu-6"
+			wantMenu = "chief-panel-chat-menu-5,chief-panel-chat-menu-6,chief-panel-chat-menu-8,chief-panel-chat-menu-7"
 		}
 		if got := strings.Join(menus, ","); got != wantMenu {
-			t.Errorf("%s: row ⋯ menus %q, want %q (the open row's alone)", surface, got, wantMenu)
+			t.Errorf("%s: row ⋯ menus %q, want %q (one on every row)", surface, got, wantMenu)
 		}
 		// No model drawn: the words of the trigger and of every row.
 		trig := findAttr(doc, "data-chief-sessions-trigger")

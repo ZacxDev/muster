@@ -30,8 +30,8 @@ func chiefPanelWithSessions() ChiefPanelView {
 // picker, no server-ranked rows. What the thread list did is in the dropdown: each
 // chat's row carrying its model (a data attribute: the lean list draws no
 // badge), the primary's ★ on exactly one row, and the "+" menu's Claude Code
-// models. Make primary is the OPEN side chat's ⋯ (the lean list draws no ⋯ on
-// another row): open it, then make it primary. RED before the fold: the panel
+// models. Make primary is each side chat's own ⋯, from whichever chat is open,
+// and never the primary's. RED before the fold: the panel
 // drew the thread list beside the tab (a second list of the same chats).
 func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 	var b strings.Builder
@@ -55,8 +55,17 @@ func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 			t.Errorf("the sessions dropdown lacks %s", want)
 		}
 	}
-	if strings.Contains(html, "/default?") {
-		t.Error("a ⋯ on the primary offers Make primary (of itself, or of a row that is not open)")
+	// On the primary: each side chat's own ⋯ makes IT the primary, leaving the
+	// operator on the primary (current=92); the primary's ⋯ offers no Make
+	// primary of itself.
+	for _, want := range []string{`hx-post="/agents/105/sessions/95/default?surface=chief-panel&amp;current=92"`,
+		`hx-post="/agents/105/sessions/96/default?surface=chief-panel&amp;current=92"`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("on the primary, a side chat's ⋯ lacks %s", want)
+		}
+	}
+	if strings.Contains(html, "/sessions/92/default") {
+		t.Error("the primary's ⋯ offers Make primary of itself")
 	}
 	// On the side chat 95, its own ⋯ makes it the primary.
 	p := chiefPanelWithSessions()
@@ -69,8 +78,9 @@ func TestThePanelHasOneListOfTheChiefsChats(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(side.String(), `hx-post="/agents/105/sessions/95/default?surface=chief-panel&amp;current=95"`) ||
-		strings.Contains(side.String(), "/sessions/96/default") {
-		t.Error("on side chat 95, its own ⋯ alone offers Make primary")
+		!strings.Contains(side.String(), `hx-post="/agents/105/sessions/96/default?surface=chief-panel&amp;current=95"`) ||
+		strings.Contains(side.String(), "/sessions/92/default") {
+		t.Error("on side chat 95, each side chat's own ⋯ offers Make primary (and the primary's does not)")
 	}
 	if n := strings.Count(html, sessionDefaultAttr+`=""`); n != 2 {
 		// The ★ on the primary's row, and on the bar naming it over the transcript.

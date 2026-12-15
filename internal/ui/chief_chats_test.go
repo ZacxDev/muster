@@ -207,6 +207,32 @@ func chiefSheetSessions(active int64) []SessionView {
 	return s
 }
 
+// chipMenuOf is the markup of the ⋯ menu id in html, whole (its own <div>
+// through its closing tag, nested elements included), "" when there is none.
+func chipMenuOf(html, id string) string {
+	i := strings.Index(html, `<div id="`+id+`"`)
+	if i < 0 {
+		return ""
+	}
+	depth := 0
+	for j := i; j < len(html); {
+		switch {
+		case strings.HasPrefix(html[j:], "<div"):
+			depth++
+			j += 4
+		case strings.HasPrefix(html[j:], "</div>"):
+			depth--
+			j += 6
+			if depth == 0 {
+				return html[i:j]
+			}
+		default:
+			j++
+		}
+	}
+	return ""
+}
+
 // chipIDs is the chat ids of html's chips, in document order.
 func chipIDs(html string) []string {
 	var out []string
@@ -223,10 +249,10 @@ func chipIDs(html string) []string {
 //     unread dot on the unread side chat alone;
 //   - the archived chats behind "Archived (n)" (hidden until it expands),
 //     unless the archived chat is the one open;
-//   - a ⋯ menu on the OPEN chip only (the lean list): Fresh primary (with its
-//     confirm) on the primary; Make primary (when offered) and Archive on a
-//     side chat; Unarchive on an archived one — each naming the open chat
-//     (?current=);
+//   - a ⋯ menu on EVERY chip: Fresh primary (two steps in the menu, no native
+//     confirm) on the primary; Make primary (when offered), Archive and Rename
+//     on a side chat; Unarchive and Rename on an archived one — each naming
+//     the open chat (?current=);
 //   - "+" posting to the side chat route, after the chips' scroller.
 func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 	for _, c := range chiefKinds {
@@ -278,22 +304,21 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		} else if archived == nil || archived[1] == "" || !toggle {
 			t.Errorf("%s: the archived chat is not hidden behind a collapsed Archived (n) (chip %v, toggle %v)", c.kind, archived, toggle)
 		}
-		// The menus.
+		// The menus: one per row (an owner decision; the lean list drew the
+		// open row's alone), each holding its own chat's actions and naming the
+		// open chat (?current=).
 		cur := "?current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		menus := map[string][]string{
-			"5": {`hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" hx-confirm="` + FreshPrimaryConfirm + `"`},
-			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`},
-			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`},
+			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents"><button type="submit" ` + chiefFreshPrimaryGoAttr + `=""`},
+			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="6"`},
+			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="8"`},
+			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="7"`},
 		}
-		open := strconv.FormatInt(c.bar.SessionID, 10)
-		if got := regexp.MustCompile(`popovertarget="chief-chat-menu-(\d+)"`).FindAllStringSubmatch(html, -1); len(got) != 1 || got[0][1] != open {
-			t.Errorf("%s: ⋯ menus on %v, want on chat %s alone", c.kind, got, open)
+		if got := regexp.MustCompile(`popovertarget="chief-chat-menu-(\d+)"`).FindAllStringSubmatch(html, -1); len(got) != 4 {
+			t.Errorf("%s: ⋯ menus on %v, want one on each of the 4 rows", c.kind, got)
 		}
 		for sid, want := range menus {
-			if sid != open {
-				continue
-			}
-			m := regexp.MustCompile(`(?s)<div id="chief-chat-menu-` + sid + `".*?</div>`).FindString(html)
+			m := chipMenuOf(html, "chief-chat-menu-"+sid)
 			if m == "" || !strings.Contains(html, `popovertarget="chief-chat-menu-`+sid+`"`) {
 				t.Errorf("%s: chat %s has no ⋯ menu", c.kind, sid)
 				continue
@@ -306,13 +331,12 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 					t.Errorf("%s: chat %s's menu lacks %s:\n%s", c.kind, sid, w, m)
 				}
 			}
+			if strings.Contains(m, "hx-confirm") {
+				t.Errorf("%s: chat %s's menu asks a native confirm", c.kind, sid)
+			}
 		}
-		want := 0
-		if c.kind == ChiefChatKindPrimary {
-			want = 1
-		}
-		if n := strings.Count(html, chiefFreshPrimaryAttr+`=""`); n != want {
-			t.Errorf("%s: %d Fresh primary actions, want %d (the open primary's menu only)", c.kind, n, want)
+		if n := strings.Count(html, chiefFreshPrimaryAttr+`=""`); n != 1 {
+			t.Errorf("%s: %d Fresh primary actions, want 1 (the primary's row's menu)", c.kind, n)
 		}
 		if strings.Contains(html, "surface=chief-panel") {
 			t.Errorf("%s: a page action asks for the panel's answer", c.kind)
@@ -552,9 +576,9 @@ func TestContinueOffersExactlyTheNewSessionChoices(t *testing.T) {
 	}
 }
 
-// TestEachChipsMenuIsNamedForItsChat: the open chip's ⋯ (and its menu) is
+// TestEachChipsMenuIsNamedForItsChat: every chip's ⋯ (and its menu) is
 // "Actions for <the chip's label>" — "Primary" on the primary, the chat's title
-// on the others — and no other chip has one; and "Archived (n)" controls
+// on the others — whichever chat is open; and "Archived (n)" controls
 // exactly the archived chips it shows and hides, by their ids, on both
 // surfaces.
 func TestEachChipsMenuIsNamedForItsChat(t *testing.T) {
@@ -563,9 +587,9 @@ func TestEachChipsMenuIsNamedForItsChat(t *testing.T) {
 			bar  ChiefChatBar
 			want string
 		}{
-			{ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "Actions for Primary"},
-			{ChiefChatBar{AgentID: 42, SessionID: 8}, "Actions for Side two"},
-			{ChiefChatBar{AgentID: 42, SessionID: 7, Archived: true}, "Actions for Put away"},
+			{ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
+			{ChiefChatBar{AgentID: 42, SessionID: 8}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
+			{ChiefChatBar{AgentID: 42, SessionID: 7, Archived: true}, "Actions for Primary | Actions for Side one | Actions for Side two | Actions for Put away"},
 		} {
 			html := renderString(t, sessionsPanel(&c.bar, "chiefy", chiefSheetSessions(c.bar.SessionID), surface))
 			var names []string
