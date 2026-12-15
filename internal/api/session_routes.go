@@ -2510,7 +2510,7 @@ func (s *Server) startRouteTurn(ctx context.Context, chief agents.Agent, sess ag
 		defer release(tctx)
 		defer s.turns.leave(chief.ID)
 		s.markAgentActive(requestOwner(ctx), chief.Name, "thinking")
-		pc := &agents.PartCollector{}
+		pc := &agents.PartCollector{Now: s.now}
 		reply, err := s.chatTurn(tctx, chief, sess.SessionKey, text, pc.Observe)
 		s.markAgentIdle(chief.Name)
 		bctx, bcancel := context.WithTimeout(context.WithoutCancel(tctx), persistTurnTimeout)

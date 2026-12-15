@@ -328,10 +328,15 @@ type chatMessageJSON struct {
 	Kind string `json:"kind"`
 	// Content is the message body; for a tool_call it is the raw JSON arguments,
 	// for a tool_result the dispatch output.
-	Content   string    `json:"content"`
-	ToolID    string    `json:"toolId"`   // links a tool_call to its tool_result
-	ToolName  string    `json:"toolName"` // the function name
-	ToolOK    bool      `json:"toolOk"`   // tool_result only: did the dispatch succeed
+	Content  string `json:"content"`
+	ToolID   string `json:"toolId"`   // links a tool_call to its tool_result
+	ToolName string `json:"toolName"` // the function name
+	ToolOK   bool   `json:"toolOk"`   // tool_result only: did the dispatch succeed
+	// ToolMS (tool_result only) is how long the call took, in milliseconds,
+	// from its call to its result as the turn's stream delivered them
+	// (migration 0240). Absent when not measured. Every row of a turn carries
+	// the turn's END as createdAt, so this is what breaks a slow turn down.
+	ToolMS    int64     `json:"toolMs,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
 
@@ -514,7 +519,7 @@ func (s *Server) handleAPIAgentMessages(w http.ResponseWriter, r *http.Request) 
 		}
 		out = append(out, chatMessageJSON{
 			ID: m.ID, SessionID: m.SessionID, Role: m.Role, Kind: kind, Content: m.Content,
-			ToolID: m.ToolID, ToolName: m.ToolName, ToolOK: m.ToolOK, CreatedAt: m.CreatedAt,
+			ToolID: m.ToolID, ToolName: m.ToolName, ToolOK: m.ToolOK, ToolMS: m.ToolMS, CreatedAt: m.CreatedAt,
 		})
 	}
 

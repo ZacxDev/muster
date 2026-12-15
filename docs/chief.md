@@ -1225,6 +1225,27 @@ port (`MUSTER_CONNECT_PORT`) and, in muster itself, the main port too, unless
 your front door blocks `/mcp` — can act as the chief, including waiting for one
 of your turns to make an `owner_asked` call.
 
+### How long each step took
+
+A chief turn's rows are all stored when the turn ends, so every row of a turn
+carries the same time and a slow turn could not be broken down. muster now
+times each tool call as the turn runs: when the turn's stream delivers a call,
+and when it delivers that call's result, by muster's own clock. The time
+between them is stored on the result's row (`chat_messages.tool_ms`, migration
+`0240`, written in the row's own insert: nothing more per call). It covers every
+tool the turn ran, the chief's other MCP servers' included (an `hq` call is
+timed too), because it is read from the turn's stream, not from muster's MCP
+door, which sees only muster's own tools. Two calls in flight at once are each
+timed against their own call. A result whose call the turn did not carry has
+no time.
+
+- **`muster agent messages`** (`GET /api/agents/{name}/messages`) answers it
+  as `toolMs` on each `tool_result` row that has one.
+- **The chat** shows it, muted: each step's row ends with its time
+  (`· 3.2s`), and a collapsed run of steps with the run's total
+  (`6 steps · 1m52s`), shown only when every step in the run has a time. A
+  turn still streaming shows no times until it is stored.
+
 ## The chief on OpenRouter
 
 A `claude-code` chief can run on OpenRouter instead of a Claude account, through

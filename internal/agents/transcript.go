@@ -1,6 +1,9 @@
 package agents
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // TurnPart is one ORDERED piece of an assistant turn: a text segment, a tool
 // call, or a tool result. A turn is persisted as a sequence of these so the
@@ -12,6 +15,9 @@ type TurnPart struct {
 	ToolID   string // links a tool_call to its tool_result
 	ToolName string
 	ToolOK   bool // tool_result: dispatch success
+	// ToolMS (tool_result): milliseconds from its tool_call's event to its own,
+	// at least 1 when measured; 0 when the turn carried no call for it.
+	ToolMS int64
 }
 
 // PartCollector reconstructs a turn's ordered parts by OBSERVING the same stream
@@ -22,9 +28,28 @@ type TurnPart struct {
 // 'thinking', and 'done' events are not persisted as parts (the user message is
 // stored separately; thinking is ephemeral), but 'thinking' flushes pending text
 // so a text→thinking→text turn keeps its ordering.
+//
+// It also TIMES each tool call: a tool_result's ToolMS is the time from its
+// tool_call's event to its own, by Now (nil: time.Now) as each event is
+// observed. The stream delivers a call when the model has issued it and its
+// result when the tool has answered, so this is how long the tool took, as
+// muster saw it — every tool the turn ran, not only muster's own (an MCP
+// server's calls never pass through muster).
 type PartCollector struct {
 	parts []TurnPart
 	buf   strings.Builder
+	// Now is the collector's clock (nil: time.Now); started is each tool
+	// call's observed start, by its id.
+	Now     func() time.Time
+	started map[string]time.Time
+}
+
+// now is the collector's clock.
+func (pc *PartCollector) now() time.Time {
+	if pc.Now != nil {
+		return pc.Now()
+	}
+	return time.Now()
 }
 
 // Observe folds one stream event into the collector.
@@ -37,8 +62,19 @@ func (pc *PartCollector) Observe(ev StreamEvent) {
 	case "tool_call":
 		pc.flush()
 		pc.parts = append(pc.parts, TurnPart{Kind: "tool_call", ToolID: ev.ToolID, ToolName: ev.ToolName, Content: ev.ToolArgs})
+		if ev.ToolID != "" {
+			if pc.started == nil {
+				pc.started = map[string]time.Time{}
+			}
+			pc.started[ev.ToolID] = pc.now()
+		}
 	case "tool_result":
-		pc.parts = append(pc.parts, TurnPart{Kind: "tool_result", ToolID: ev.ToolID, ToolName: ev.ToolName, ToolOK: ev.ToolOK, Content: ev.ToolOutput})
+		part := TurnPart{Kind: "tool_result", ToolID: ev.ToolID, ToolName: ev.ToolName, ToolOK: ev.ToolOK, Content: ev.ToolOutput}
+		if at, ok := pc.started[ev.ToolID]; ok && ev.ToolID != "" {
+			part.ToolMS = max(pc.now().Sub(at).Milliseconds(), 1)
+			delete(pc.started, ev.ToolID)
+		}
+		pc.parts = append(pc.parts, part)
 	}
 }
 

@@ -1249,11 +1249,11 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 	// the session is refused, not stored.
 	q := s.chatQuerier(ctx)
 	stored, err := scanChatMessage(q.QueryRow(ctx, `
-		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn)
-		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, kind, tool_id, tool_name, tool_ok, typed_by, plugin_message_id, about, terminal_turn, tool_ms)
+		VALUES ($1, `+ownerOfAgent+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (session_id, terminal_turn) WHERE terminal_turn IS NOT NULL AND role = 'user' DO NOTHING
 		RETURNING `+chatMessageCols,
-		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m)))
+		m.AgentID, m.SessionID, m.Role, m.Content, m.Kind, m.ToolID, m.ToolName, m.ToolOK, typedByArg(m), pluginMessageArg(m), aboutArg(m), terminalTurnArg(m), toolMSArg(m)))
 	if errors.Is(err, pgx.ErrNoRows) && m.TerminalTurn != "" {
 		return m, ErrTerminalTurnStored
 	}
@@ -1295,7 +1295,7 @@ func (s *PGStore) AddChatMessage(ctx context.Context, m ChatMessage) (ChatMessag
 // statement (an InitPlan), so a page of messages pays one key lookup. With no
 // 0096 row (never, after migrating) it is false: the text fallback is off.
 const chatMessageCols = `id, agent_id, coalesce(session_id, 0), role, content, kind, tool_id, tool_name, tool_ok, created_at, coalesce(typed_by, 0), coalesce(plugin_message_id, 0), ` +
-	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, ''), coalesce(terminal_turn, '')`
+	`coalesce(created_at < (SELECT applied_at FROM schema_migrations WHERE version = ` + relayLinkMigrationVersion + `), false), coalesce(about, ''), coalesce(terminal_turn, ''), coalesce(tool_ms, 0)`
 
 // relayLinkMigrationVersion is the migration that added
 // chat_messages.plugin_message_id (0096_chat_plugin_message.sql). 🔴 RENUMBER IT
@@ -1306,8 +1306,17 @@ const relayLinkMigrationVersion = "96"
 // scanChatMessage scans one row of chatMessageCols.
 func scanChatMessage(row pgx.Row) (ChatMessage, error) {
 	var m ChatMessage
-	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey, &m.TerminalTurn)
+	err := row.Scan(&m.ID, &m.AgentID, &m.SessionID, &m.Role, &m.Content, &m.Kind, &m.ToolID, &m.ToolName, &m.ToolOK, &m.CreatedAt, &m.TypedBy, &m.PluginMessageID, &m.WrittenBeforeRelayLink, &m.AboutKey, &m.TerminalTurn, &m.ToolMS)
 	return m, err
+}
+
+// toolMSArg is m's tool_ms (migration 0240): NULL unless m is a tool_result
+// row with a measured duration (ToolMS > 0).
+func toolMSArg(m ChatMessage) any {
+	if m.ToolMS <= 0 || m.Kind != "tool_result" {
+		return nil
+	}
+	return m.ToolMS
 }
 
 // aboutArg is m's about (migration 0098): NULL unless m is a USER row with a

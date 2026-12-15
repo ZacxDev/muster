@@ -42,6 +42,10 @@ type ChatLine struct {
 	ToolID   string
 	ToolName string
 	ToolOK   bool
+	// ToolMS is a tool_result line's duration in milliseconds (the stored
+	// row's tool_ms, migration 0240); 0 when not measured. Its row shows it,
+	// and a run's group its total (tool_groups.go).
+	ToolMS int64
 	// ToolTarget is a tool_call's one-line summary (the file, the command). ""
 	// derives it from Content (the args) with cctranscript.ToolTarget — what a
 	// persisted row does; the mirrored view sets it from the host's own reading.
@@ -1829,7 +1833,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 				items = append(items, logItem{node: card})
 				continue
 			}
-			items = append(items, logItem{chatToolChip(m, result), toolChipState(result)})
+			items = append(items, logItem{node: chatToolChip(m, result), toolState: toolChipState(result), toolMS: resultMS(result)})
 			// A page tool's result is followed by its page card (page_card.go),
 			// which ends the run of rows like any card — as the SERVER read the
 			// page (PageCards), never as the result tells it; a page the viewer
@@ -1850,7 +1854,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 			}
 			// Defensive: an unpaired result still renders as its own chip.
 			r := m
-			items = append(items, logItem{chatToolChip(ChatLine{Kind: "tool_call", ToolID: m.ToolID, ToolName: m.ToolName}, &r), toolChipState(&r)})
+			items = append(items, logItem{node: chatToolChip(ChatLine{Kind: "tool_call", ToolID: m.ToolID, ToolName: m.ToolName}, &r), toolState: toolChipState(&r), toolMS: r.ToolMS})
 		case ChatKindSpendCap:
 			// An OpenRouter session's budget card (spend_cap.go): a card,
 			// never a bubble, and never folded into a run of rows.
@@ -2582,6 +2586,7 @@ func toolChipIn(call ChatLine, result *ChatLine, id string, naming toolNaming, e
 			nameNode,
 			g.If(target != "", Span(g.Attr("data-tool-target", ""), Class("min-w-0 truncate font-mono text-muted"), g.Text(target))),
 			g.Group(extra),
+			g.If(resultMS(result) > 0, toolDuration("data-tool-ms", resultMS(result))),
 			Span(Class(statusClass), g.Attr("aria-label", "status: "+state), g.Text(status)),
 		),
 		Div(Class("flex flex-col gap-1 px-3 pb-2 pt-0"), g.Group(body)),

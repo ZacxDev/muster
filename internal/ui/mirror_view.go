@@ -880,7 +880,7 @@ func (t *MirrorTranscript) groupStateOps(gid string) []MirrorOp {
 	}
 	st := toolGroupState(states)
 	return []MirrorOp{
-		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st, toolGroupFailed(states)))},
+		{Op: "replace", ID: gid + "-s", HTML: render(toolGroupSummary(gid, len(rows), st, toolGroupFailed(states), 0))},
 		{Op: "attr", ID: gid, Name: "data-tool-status", Value: st},
 	}
 }

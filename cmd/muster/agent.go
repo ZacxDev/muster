@@ -88,7 +88,8 @@ past replies.
 
 🔴 A TURN IS SEVERAL MESSAGES, NOT ONE. An assistant turn persists as ordered rows
 — narration ` + "`text`" + `, then ` + "`tool_call`" + ` (content = the raw JSON arguments), then
-` + "`tool_result`" + ` (content = the dispatch output, ` + "`toolOk`" + ` = whether it succeeded),
+` + "`tool_result`" + ` (content = the dispatch output, ` + "`toolOk`" + ` = whether it succeeded,
+` + "`toolMs`" + ` = how long the call took in milliseconds, when muster measured it),
 interleaved as they happened. ` + "`kind`" + ` is what tells them apart and ` + "`toolId`" + ` is what
 links a call to its result. Nothing here reassembles them: the interleaving IS the
 record.
