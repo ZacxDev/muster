@@ -52,7 +52,7 @@ const (
 	MaxSubjectRunes  = 200
 	MaxExternalIDLen = 200
 	MaxLabelRunes    = 80
-	maxRequestBytes  = 6*MaxBodyBytes + 12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead
+	maxRequestBytes  = 6*MaxBodyBytes + 2*12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead
 	requestOverhead  = 1024
 	MaxPerHour       = 60
 	MaxQueued        = 200
@@ -72,8 +72,8 @@ const (
 // DECODED CAPS. JSON may spell any byte as a 6-byte `\u00XX` escape — and a
 // control character MUST be spelled so; encoding/json also spells `<`, `>` and `&`
 // that way — so a valid 16 KiB body can arrive as 96 KiB. A 4-byte rune can arrive
-// as a 12-byte surrogate pair, which is the worst per RUNE (sender and subject are
-// capped in runes); per BYTE it is the 6× above (body and external_id are capped
+// as a 12-byte surrogate pair, which is the worst per RUNE (sender, sender_name and
+// subject are capped in runes); per BYTE it is the 6× above (body and external_id are capped
 // in bytes). requestOverhead (1 KiB) covers the keys, an escaped received_at and
 // ordinary indentation. A cap below this refuses a message the per-field caps
 // accept (audit round 1).
@@ -259,8 +259,14 @@ func (p Plugin) Has(c Capability) bool {
 
 // MessageIn is one inbound message as a plugin POSTs it.
 type MessageIn struct {
-	ExternalID string     `json:"external_id"`
-	Sender     string     `json:"sender"`
+	ExternalID string `json:"external_id"`
+	Sender     string `json:"sender"`
+	// SenderName is the plugin's display name for Sender ("#team-chat" for a
+	// chat channel, a person's name for a direct message; migration 0241):
+	// one line, at most MaxSenderRunes. An ask's one-line surfaces lead with
+	// it, else with Sender (internal/api messageHeadline); the ask's From line
+	// keeps Sender. Optional; "" when absent.
+	SenderName string     `json:"sender_name"`
 	Subject    string     `json:"subject"`
 	Body       string     `json:"body"`
 	ReceivedAt *time.Time `json:"received_at"`
@@ -282,6 +288,13 @@ type MessageIn struct {
 	// the message waits ConversationRouteTimeout instead of RouteTimeout
 	// (internal/api's routeTimeout; migration 0062). Optional; false when absent.
 	HumanConversation bool `json:"human_conversation"`
+	// Class is the plugin's declaration of what the message is (migration
+	// 0241): MessageClassStatus marks a STATUS message, one that reports
+	// something and asks nothing of the owner. Such a message the chief does
+	// not route or act on is recorded for the owner as a closed notice, never
+	// an open ask (internal/api messageNeedsNoAnswer). It changes nothing else.
+	// Optional; "" (absent) is today's behaviour. Any other value is refused.
+	Class string `json:"class"`
 	// Kind and Venue are a plugin bound to an officer's (outbound.go): what
 	// the message is (MessageKinds; "" is note) and where it happened.
 	// Refused on any other plugin.
@@ -300,13 +313,25 @@ type MessageIn struct {
 	Event  *EngagementEvent  `json:"event,omitempty"`
 }
 
+// MessageClassStatus is the one MessageIn.Class: a status message, which
+// reports something and asks nothing of the owner (migration 0241's CHECK
+// holds the set).
+const MessageClassStatus = "status"
+
+// IsStatus reports whether the plugin declared m a status message
+// (MessageIn.Class).
+func (m Message) IsStatus() bool { return m.Class != nil && *m.Class == MessageClassStatus }
+
 // Message is one row of plugin_messages.
 type Message struct {
-	ID            int64      `json:"id"`
-	OwnerID       int64      `json:"-"`
-	PluginID      int64      `json:"pluginId"`
-	ExternalID    string     `json:"externalId"`
-	Sender        string     `json:"sender"`
+	ID         int64  `json:"id"`
+	OwnerID    int64  `json:"-"`
+	PluginID   int64  `json:"pluginId"`
+	ExternalID string `json:"externalId"`
+	Sender     string `json:"sender"`
+	// SenderName is MessageIn.SenderName as stored; nil when the plugin sent
+	// none.
+	SenderName    *string    `json:"senderName,omitempty"`
 	Subject       string     `json:"subject"`
 	Body          string     `json:"-"`
 	ReceivedAt    *time.Time `json:"receivedAt,omitempty"`
@@ -337,6 +362,8 @@ type Message struct {
 	Thread *string `json:"thread,omitempty"`
 	// HumanConversation is MessageIn.HumanConversation as stored.
 	HumanConversation bool `json:"humanConversation"`
+	// Class is MessageIn.Class as stored; nil when the plugin sent none.
+	Class *string `json:"class,omitempty"`
 	// Kind and Venue are MessageIn's as stored (a bound plugin's message);
 	// OfficerItemID is the officer item it became (routed_to "officer").
 	Kind          *string `json:"kind,omitempty"`
@@ -445,10 +472,12 @@ func (in MessageIn) Validate() error {
 		return invalid("body is over %d bytes", MaxBodyBytes)
 	case utf8.RuneCountInString(in.Sender) > MaxSenderRunes:
 		return invalid("sender is over %d characters", MaxSenderRunes)
+	case utf8.RuneCountInString(in.SenderName) > MaxSenderRunes:
+		return invalid("sender_name is over %d characters", MaxSenderRunes)
 	case utf8.RuneCountInString(in.Subject) > MaxSubjectRunes:
 		return invalid("subject is over %d characters", MaxSubjectRunes)
 	}
-	for _, f := range []struct{ name, v string }{{"external_id", in.ExternalID}, {"sender", in.Sender}, {"subject", in.Subject}, {"body", in.Body}} {
+	for _, f := range []struct{ name, v string }{{"external_id", in.ExternalID}, {"sender", in.Sender}, {"sender_name", in.SenderName}, {"subject", in.Subject}, {"body", in.Body}} {
 		// Postgres refuses invalid UTF-8 and NUL in text; refusing here names the field.
 		if !utf8.ValidString(f.v) || strings.ContainsRune(f.v, 0) {
 			return invalid("%s must be UTF-8 text without NUL", f.name)
@@ -458,6 +487,16 @@ func (in MessageIn) Validate() error {
 		if fence.Unsafe(r) || r == ' ' {
 			return invalid("external_id may not carry spaces, control or invisible characters")
 		}
+	}
+	for _, r := range in.SenderName {
+		// One line (a line break is Unsafe): it leads a headline. The insert
+		// trims it and stores a blank one as none.
+		if fence.Unsafe(r) {
+			return invalid("sender_name is one line, with no control or invisible characters")
+		}
+	}
+	if in.Class != "" && in.Class != MessageClassStatus {
+		return invalid("class is %q or absent", MessageClassStatus)
 	}
 	if in.Thread != "" && !ValidThread(in.Thread) {
 		return invalid("thread is 1-%d bytes with no spaces, control or invisible characters", MaxThreadLen)

@@ -76,7 +76,7 @@ func TestAnUnroutedMessageAskLeadsWithTheMessage(t *testing.T) {
 			name: "an unverified agent notice with a subject", plugin: "agent-post", label: "Post",
 			in: plugins.MessageIn{ExternalID: "unresolved-notice", Sender: "relbot@example.test",
 				Subject: "Approve v2.4.0 for release", Body: "Soak passed on canary. Reply approve to promote it."},
-			head: "Post: relbot@example.test (unverified sender) — Approve v2.4.0 for release",
+			head: "Post: relbot@example.test (unverified) — Approve v2.4.0 for release",
 			rest: func(id int64) string {
 				return "From: relbot@example.test " + plugins.UnverifiedSenderMark + "\nSubject: Approve v2.4.0 for release\n" +
 					"Message: " + strconv.FormatInt(id, 10) + "\n\nSoak passed on canary. Reply approve to promote it."
