@@ -790,6 +790,10 @@ export const officerStarterTapConnectPort = port + 885;
 // own password-mode server with the noop provisioner (+880), clear of the
 // blocks above.
 export const chiefSlotsPort = port + 880;
+// tests/chief-chat-asks.spec.ts: every ask the chief raises answered in its
+// chat, and the pin of an earlier primary's — its own password-mode server
+// (+890), clear of the blocks above.
+export const chiefChatAsksPort = port + 890;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

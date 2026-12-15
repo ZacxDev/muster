@@ -21,7 +21,11 @@ import (
 // an ask inside a conversation:
 //
 //   - an agent's chat — a dispatched agent's and the chief's — under the
-//     attention_ask call that raised it (internal/api askCardsForChat);
+//     attention_ask call that raised it (internal/api askCardsForChat), and
+//     under every other call that raised one (a call invite, a task's card, a
+//     proposal, a page share, a held start: internal/api chiefRaisedCards);
+//   - the chief's chat's pinned "Open from earlier chats" group (askPinGroup:
+//     its asks still open that no call there draws);
 //   - a mirrored session's Rendered view, under its attention_ask call
 //     (MirrorTranscript.AskCard, internal/api mirrorAskCard);
 //   - an officer's Chat tab, where the officer asked (officer_chat_asks.go);
@@ -40,9 +44,10 @@ import (
 // in (AskCard.InChat): there its answer is the owner's next message naming the
 // card, what the question card's own buttons send (agentChatScript). The
 // server sets AnswerPath only when the viewer may answer it here (internal/api
-// askAnswersInline, ownerCardAnswersInline); every other card is read-only, with Open (its place on
-// the Attention view) or, for a card that needs a fresh sign-in, "Confirm it's
-// you" (its own page, where the step-up runs).
+// askAnswersInline, chiefAskAnswersInline); every other card is read-only, with Open (its place on
+// the Attention view) or, for a host step-up card, "Confirm it's you" (its own
+// page, where its passkey ceremony runs). An answerable card whose answer needs
+// a fresh sign-in (StepUpWhy) asks the page's own "Confirm it's you" first.
 //
 // 🔴 LIVE, BOTH WAYS. askCardJS re-reads every OPEN card on the page when the
 // queue changes (the event stream's attention_queue.changed, or the page's
@@ -92,6 +97,19 @@ type AskCard struct {
 	// (a step-up card, a card that needs "Confirm it's you"): its own page,
 	// where that runs. The card then draws that button and no other control.
 	StepUpHref string
+	// StepUpWhy is set on an ANSWERABLE card whose answer the answer route
+	// takes only on a fresh sign-in (internal/api cardStepUpWhy: a dispatch
+	// approval, a team's card): the page's "Confirm it's you" dialog
+	// (window.musterStepUp) is asked first on a stale sign-in, with this
+	// sentence, and again when the route refuses one (403, X-Muster-Step-Up),
+	// exactly as the Asks page's card form is (StepUpFormScript). A page with
+	// no dialog opens the ask's page (Details) instead. "" for none.
+	StepUpWhy string
+	// Details is the ask's own page, drawn as "Details" beside an answerable
+	// card's controls: a card whose ask carries more than the card shows (a
+	// proposal, a call invite, a page share, a dispatch hold, a task's card)
+	// is summarised here and shown whole there. "" draws none.
+	Details string
 	// Static: the card is never re-read (a session link's holder: the page
 	// has no signed-in session to read it with).
 	Static bool
@@ -183,6 +201,32 @@ const AskCardsMax = 32
 // card, and askCardJS leaves it to that chat.
 const AskCardInChatAttr = "data-ask-card-in-chat"
 
+// AskCardStepUpAttr marks the answer form of a card whose answer needs a
+// fresh sign-in (AskCard.StepUpWhy), its value the dialog's sentence.
+const AskCardStepUpAttr = "data-ask-card-step-up-why"
+
+// AskPinHeading is the heading of the chief's chat's pinned group
+// (AgentDetailView.PinnedAsks).
+const AskPinHeading = "Open from earlier chats"
+
+// askPinGroup is the chief's still-open asks no call in this chat draws
+// (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
+// nothing for none. A card that closes leaves it (askCardJS drops it; the
+// next draw of the log no longer lists it).
+func askPinGroup(cards []AskCard) g.Node {
+	if len(cards) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	for _, c := range cards {
+		b.WriteString(AskCardRow(c, ""))
+	}
+	return Section(g.Attr("data-ask-pin", ""), g.Attr("aria-label", AskPinHeading),
+		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl p-2 ring-1 ring-inset ring-line"),
+		H2(Class("text-xs font-semibold text-fg2"), g.Text(AskPinHeading)),
+		g.Raw(b.String()))
+}
+
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
 // longer open by the time it is tapped: nothing was sent (agentChatScript).
 const AskCardStaleWords = "This question is no longer open, so nothing was sent."
@@ -234,6 +278,14 @@ func AskCardHTML(c AskCard) (inline, form string) {
 	inChat := ""
 	if c.InChat {
 		inChat = ` ` + AskCardInChatAttr + `=""`
+	}
+	// 🔴 NOT data-step-up-form: StepUpFormScript would then submit the form
+	// natively once confirmed, a second post beside askCardJS's own.
+	if c.StepUpWhy != "" {
+		inChat += ` ` + AskCardStepUpAttr + `="` + html.EscapeString(c.StepUpWhy) + `"`
+		if c.Details != "" {
+			inChat += ` data-ask-card-step-up-href="` + html.EscapeString(c.Details) + `"`
+		}
 	}
 	form = `<form id="` + formID + `" method="post" action="` + html.EscapeString(c.AnswerPath) +
 		`" hidden hx-boost="false" data-ask-card-form="` + strconv.FormatInt(c.ID, 10) + `"` + inChat + `>` + ret + `</form>`
@@ -314,6 +366,11 @@ func askCardNode(c AskCard, formID string) g.Node {
 		parts = append(parts, Span(g.Attr("data-ask-card-settled", ""), Class("text-sm text-fg2"), g.Text(AskCardWithdrawnWords)))
 	case formID != "":
 		parts = append(parts, askCardControls(c, formID))
+		if c.Details != "" {
+			// What the card summarises, whole, on the ask's own page.
+			parts = append(parts, Span(Class("flex flex-wrap items-center gap-2"),
+				A(Href(c.Details), hx("hx-boost", "false"), g.Attr("data-ask-card-details", ""), Class(AsksSecondaryButtonClass), g.Text("Details"))))
+		}
 	case status == AskCardOpen && c.StepUpHref != "":
 		parts = append(parts, Span(Class("flex flex-wrap items-center gap-2"),
 			A(Href(c.StepUpHref), hx("hx-boost", "false"), g.Attr("data-ask-card-stepup", ""), Class(AsksPrimaryButtonBase+" inline-flex items-center"),
@@ -411,6 +468,15 @@ var askCardJS = `(function () {
       var ref = old.getAttribute('data-ask-card-form-ref');
       var f = ref && document.getElementById(ref);
       if (f) f.remove();
+      // A pinned card (the chief's "Open from earlier chats") leaves the pin
+      // once it is no longer open, and the pin with its last card.
+      var pin = old.closest && old.closest('[data-ask-pin]');
+      if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
+        var row = old.closest('[data-ask-card-row]');
+        if (row) row.remove(); else old.remove();
+        if (!pin.querySelector('[data-ask-card-row]')) pin.remove();
+        continue;
+      }
       var copy = fresh.cloneNode(true);
       old.replaceWith(copy);
       var nf = fresh.getAttribute('data-ask-card-form-ref');
@@ -463,6 +529,32 @@ var askCardJS = `(function () {
     f.setAttribute('data-ask-card-sent', '1');
     setOff(f, true);
     var id = f.getAttribute('data-ask-card-form');
+    // A card whose answer needs a fresh sign-in (AskCard.StepUpWhy) asks the
+    // page's "Confirm it's you" first on a stale one, as the Asks page's card
+    // form does (StepUpFormScript); a cancel sends nothing and gives the
+    // controls back.
+    var why = f.getAttribute('` + AskCardStepUpAttr + `');
+    function release() { f.removeAttribute('data-ask-card-sent'); setOff(f, false); }
+    function confirmFirst(then) {
+      var su = window.musterStepUp;
+      if (!su) {
+        var href = f.getAttribute('data-ask-card-step-up-href');
+        if (href) { window.location.assign(href); return; }
+        say(card, why); release(); return;
+      }
+      // The dialog's sentence is this card's while it asks, and the page's
+      // own again once it is answered or closed (another form asks with it).
+      var whyEl = document.getElementById('term-confirm-why');
+      if (whyEl && whyEl.firstChild) {
+        if (whyEl.musterPageWhy === undefined) whyEl.musterPageWhy = whyEl.firstChild.nodeValue;
+        whyEl.firstChild.nodeValue = why + ' ';
+      }
+      function restore() { if (whyEl && whyEl.firstChild && whyEl.musterPageWhy !== undefined) whyEl.firstChild.nodeValue = whyEl.musterPageWhy; }
+      su.ask('', function () { restore(); then(); }, function () { restore(); release(); });
+    }
+    if (why !== null && window.musterStepUp && !window.musterStepUp.fresh()) { confirmFirst(function () { send(false); }); return; }
+    send(false);
+    function send(again) {
     fetch(f.action, {
       method: 'POST', credentials: 'same-origin',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true', '` + AsksCardHeader + `': '1' },
@@ -470,6 +562,13 @@ var askCardJS = `(function () {
     }).then(function (r) {
       return r.text().then(function (t) {
         if (r.ok) { return read([id], true); }
+        // Refused for a stale sign-in (the route's own check, whatever the
+        // page believed): confirm, then the same answer once more.
+        if (r.status === 403 && r.headers.get('X-Muster-Step-Up') && why !== null && !again) {
+          if (window.musterStepUp) window.musterStepUp.stale();
+          confirmFirst(function () { send(true); });
+          return;
+        }
         // An inert document: the reply is read for its words only.
         var p = new DOMParser().parseFromString(t, 'text/html').body;
         var words = ((p && p.textContent) || '').trim() || 'That answer was not sent.';
@@ -487,6 +586,7 @@ var askCardJS = `(function () {
       f.removeAttribute('data-ask-card-sent');
       setOff(f, false);
     });
+    }
   });
 })();`
 

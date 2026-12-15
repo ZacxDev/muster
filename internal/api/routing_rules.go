@@ -272,7 +272,9 @@ func (s *Server) toolRoutingRulePropose(ctx context.Context, a agents.Agent, arg
 	}
 	s.logger.Printf("rules: %s proposed rule %d (%s) for plugin %s (card %d)", a.Name, r.ID, r.Action, p.Name, ask.ID)
 	s.proposalCardFiled(ask)
-	return toolJSON(map[string]any{"rule_id": r.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
+	// ask_id names the card, so the chief's chat draws it under this call
+	// (chief_chat_asks.go).
+	return toolJSON(map[string]any{"rule_id": r.ID, "ask_id": ask.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
 		"next": "Your owner approves or declines it with one tap. Until then nothing changes; handle this message as you would anyway."})
 }
 
@@ -363,6 +365,9 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 	st := s.rules()
 	if st == nil || !a.OwnerCard || a.Asker.AgentID <= 0 {
 		return false
+	}
+	if found, cached := cachedRule(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
 	}
 	_, err := st.RuleByAsk(ctx, a.ID)
 	return err == nil

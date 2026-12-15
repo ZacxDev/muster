@@ -1222,6 +1222,15 @@ func auditAsk(ctx context.Context, tx pgx.Tx, action string, id int64, detail ma
 	return users.AuditTx(ctx, tx, users.Actor{UserID: p.UserID, Via: p.Via}, action, AskObject(id), detail)
 }
 
+// AsksByIDs is Get for each of ids, in one read: the caller's asks among
+// them (row-level security), in no order; an id it cannot read is absent.
+func (s *PGStore) AsksByIDs(ctx context.Context, ids []int64) ([]Ask, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return collect(s.pool.Query(ctx, `SELECT `+cols+` FROM attention_asks WHERE id = ANY($1)`, ids))
+}
+
 func (s *PGStore) Get(ctx context.Context, id int64) (Ask, error) {
 	a, err := scan(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM attention_asks WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {

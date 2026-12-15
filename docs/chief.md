@@ -821,6 +821,45 @@ to five that it may be: the `github_repo` of a session whose folder is the name
 sent, and connected repositories whose name contains it or is contained in it.
 The chief is told they are data, to ask you about, not a choice made for it.
 
+### Asks in the chief's chat
+
+Every ask the chief raises is a card in its chat, under the call that raised
+it, and you answer it there without leaving the page: a call invite's approval
+(`call_invite`), a "Task #N needs you" card (`task_route_attention`, with its
+`agent_dispatch` and Release options), a question that proposes a route, a
+chief proposal, a routing rule's card, a page share's card, a held start's
+approval or choice card (`agent_dispatch`), the slots card and its Stops, and
+its plain questions (`ask_owner`, `attention_ask`). A card with more to it than
+fits (a proposal, a brief, a page) shows its question's first line and its
+buttons, with **Details** to the ask's own page, where it is shown whole.
+
+**One answer path.** Every one of these cards posts to the ask's own answer
+route, the one the Asks page and the ask's page post to, with every check it
+has: your own ask, still open, what the answer starts (a proposal accepted
+only by a tap, a release, a hold), and the fresh sign-in a start approval
+needs. On a stale sign-in the card asks **Confirm it's you** first, in the
+page's own dialog, and sends your answer once you confirm. The chief's plain
+`ask_owner` question keeps its own card: in the chat it was asked in, your tap
+is sent as your next message, as before. A card whose answer starts something
+(a held start, a proposal, a rule, a page share, a proposed route) is never
+answered by a chat message: a line naming it settles nothing, and a held start
+whose call is older than the newest 32 the chat draws cards for is pinned
+instead (below), still answered through the route.
+
+**A team's chief.** In a team chief's chat its cards are drawn for every
+member of the team: an operator or a manager answers them there, a viewer
+reads them, as on the Asks page.
+
+**Asks from earlier chats.** When a fresh primary replaces the chief's primary
+([automatic primary rollover](#automatic-primary-rollover)), the cards still
+open in the old chat would be out of sight. So the primary pins, at its top
+under **Open from earlier chats**, every ask of the chief's still open that no
+call in it draws: asked in an earlier primary, asked in no chat at all (a
+task's card, a page share), or raised by muster for the chief with no call (the
+slots card). Each is answerable there, and leaves the group once it is
+answered, dismissed or expires. An ask asked in a side chat you have not
+archived stays in that chat.
+
 ### Approving a start by tap
 
 A start needs your say-so: a message you typed in the chief's chat
@@ -2504,6 +2543,10 @@ the primary it measured: if another server replaced that chat meanwhile,
 nothing more happens. **Fresh primary** does the same with the chat it was
 drawn for: tapped on a page that still shows a replaced primary, it answers
 "the primary chat changed since it was read" and changes nothing.
+
+**Its open cards follow you.** An ask the old primary raised that is still
+open is pinned at the top of the new one, under **Open from earlier chats**,
+answerable there ([asks in the chief's chat](#asks-in-the-chiefs-chat)).
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with

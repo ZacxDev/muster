@@ -997,6 +997,26 @@ where it was asked, so you can answer it without leaving the chat:
   and only when exactly one call asked it and exactly one such ask exists;
   anything ambiguous draws no card. A chief's `ask_owner` question card is matched the same way, among
   its question cards asked in that chat;
+- **every other ask the chief raises, under the call that raised it**: a call
+  invite's approval (`call_invite`), a "Task #N needs you" card
+  (`task_route_attention`), an `ask_owner` question that proposes a route, a
+  chief proposal (`succession_propose`, `end_session_propose`), a routing
+  rule's card (`routing_rule_propose`), a page share's card
+  (`page_share_request`), a held start's card (`agent_dispatch`), the slots
+  card (`chief_slots_card`) and a host step-up card. The call's result names
+  the ask (its `ask_id`, `id`, `card_id`, `slots_card` or `card`); the card is
+  drawn only for an ask that agent raised (or, for the slots card and a step-up
+  card, muster's own card for it), and only your own. Such a card is a short
+  summary — the question's first line, its options — with **Details**, the
+  ask's own page, where the proposal, the brief or the page is shown whole;
+- **pinned at the top of the chief's primary chat**, under **Open from earlier
+  chats**: every ask of the chief's still open that no call in that chat
+  draws — one asked in an earlier primary a fresh primary replaced, one asked
+  in no chat (a task's card, a page share, an ask the chief raised with
+  `attention_ask`), or one muster raised for it with no call (the slots card).
+  An ask asked in a side chat that is still open (not archived) is that chat's,
+  never pinned in the primary. A pinned card leaves the group as soon as it is
+  answered, dismissed or expires;
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
   appears);
@@ -1022,15 +1042,26 @@ the card in the chat flips to its new state without a reload, on the same event
 this view refreshes on (`GET /ui/ask-cards?id=…` reads the cards again). An
 answer being typed into an open card is kept.
 
+**A card whose answer needs a fresh sign-in** (a dispatch approval, a team's
+card) is answered on the card too: on a sign-in older than the step-up window,
+its answer first asks **Confirm it's you** in the page's own dialog, exactly
+as this view's card does, and the answer is sent once you confirm; the answer
+route refuses a stale one anyway, and the card then asks and sends it again.
+On a page with no such dialog, the card opens the ask's page instead.
+
 **What is not answered on the card**, and why — each is drawn read-only, with
 **Open** (its place on this view) or a button to its own page:
 
-- a step-up confirmation card, or a card that needs **Confirm it's you**: the
-  card offers that button, which opens the ask's page, where the fresh sign-in
-  (a passkey, or your phone) runs;
+- a host step-up confirmation card: the card offers **Confirm it's you to
+  answer**, which opens the ask's page, where its passkey ceremony (or your
+  phone) runs;
 - a chief's proposal, a dispatch approval, a rule card, an `ask_owner` card
-  that proposes a route or a page share's card (its answer starts something),
-  and a task's ask (its Release option): **Open**;
+  that proposes a route, a page share's card and a task's ask **raised by
+  someone other than an agent** (a mirrored session): **Open**. The same cards
+  raised by an agent are answered on the card, through the answer route, which
+  checks what each answer starts — the proposal's surface, the release, the
+  hold — exactly as for this view's card (and so is a dispatched agent's page
+  share);
 - an ask with files attached: the card cannot show them, so **Open**;
 - a Claude Code session's own question picker (`AskUserQuestion`) is not an
   Attention ask: the Rendered view draws it as its own card, answered by typing
@@ -1047,7 +1078,11 @@ asked in.
 
 **Who sees it.** Only your own asks are drawn, and only in the chat of the
 agent or session that raised it — a call's result naming another session's ask
-draws nothing. A team's ask stays in this queue. On a session share link the
+draws nothing. A team's ask stays in this queue, except in a **team chief's
+chat**: there the asks the team's chief raised are drawn for every member of
+the team, as this view draws them — answerable by an operator or a manager,
+read-only for a viewer, and nothing for anyone outside the team; **Details**
+opens the ask on this view (a team's ask has no page of its own). On a session share link the
 holder watches: the card is read-only, with no answer control and no link.
 
 ### Suggested replies to an ask

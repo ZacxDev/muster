@@ -1126,6 +1126,28 @@ func (s *PGStore) LinkByAsk(ctx context.Context, askID int64) (Link, error) {
 	return scanLink(s.pool.QueryRow(ctx, `SELECT `+linkCols+` FROM page_links WHERE ask_id = $1`, askID))
 }
 
+// LinksByAsks is LinkByAsk for each of askIDs, in one read, by ask id; a
+// card with no link is absent.
+func (s *PGStore) LinksByAsks(ctx context.Context, askIDs []int64) (map[int64]Link, error) {
+	out := map[int64]Link{}
+	if len(askIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+linkCols+` FROM page_links WHERE ask_id = ANY($1)`, askIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		l, err := scanLink(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[l.AskID] = l
+	}
+	return out, rows.Err()
+}
+
 // DecideLink moves a pending link, once.
 func (s *PGStore) DecideLink(ctx context.Context, linkID int64, live bool) (Link, error) {
 	state := LinkDenied

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -54,6 +55,20 @@ func (s *Server) askMentionCard(ctx context.Context, id int64) (ui.AskCard, bool
 // as the Attention view's head names them (attentionTitle, over the ask's item
 // with its session's human name), with the computer they are on.
 func (s *Server) askMentionHead(ctx context.Context, a attention.Ask) (title, source string) {
+	// The cards of one draw share their askers (the chief, mostly): each
+	// asker's words are read once for all of them (ask_card_facts.go).
+	f := askCardFactsFor(ctx, a.ID)
+	key := askerWordsKey(a)
+	if f != nil && f.sources != nil {
+		if src, ok := f.sources[key]; ok {
+			return askHeadTitle(a), src
+		}
+	}
+	defer func() {
+		if f != nil && f.sources != nil {
+			f.sources[key] = source
+		}
+	}()
 	items := []attentionItem{s.askItemNow(ctx, a)}
 	s.withNames(ctx, items)
 	// The head's own two lines as one (attentionHeadLines): the name, then
@@ -68,7 +83,19 @@ func (s *Server) askMentionHead(ctx context.Context, a attention.Ask) (title, so
 	default:
 		source += " · " + where
 	}
-	title = a.Question
+	return askHeadTitle(a), source
+}
+
+// askerWordsKey is what an ask's "who asked" words depend on: its asker and
+// its kind.
+func askerWordsKey(a attention.Ask) string {
+	return fmt.Sprintf("%d|%s|%s|%t|%s|%s", a.Asker.AgentID, a.Asker.MirrorHost, a.Asker.MirrorSession, a.Asker.System, a.Asker.Label, a.Kind)
+}
+
+// askHeadTitle is an ask card's title: the question's (a step-up card's
+// title's) first line, capped.
+func askHeadTitle(a attention.Ask) string {
+	title := a.Question
 	if a.StepUp != nil && strings.TrimSpace(a.StepUp.Title) != "" {
 		title = a.StepUp.Title
 	}
@@ -79,7 +106,7 @@ func (s *Server) askMentionHead(ctx context.Context, a attention.Ask) (title, so
 	if utf8.RuneCountInString(title) > askCardTitleRunes {
 		title = string([]rune(title)[:askCardTitleRunes-1]) + "…"
 	}
-	return title, source
+	return title
 }
 
 // askMentionStatus is an ask's state as its card says it.
