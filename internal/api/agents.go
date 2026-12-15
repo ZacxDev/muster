@@ -2492,7 +2492,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 		s.markAgentIdle(a.Name)
 		return card, nil
 	}
-	pc := &agents.PartCollector{}
+	pc := &agents.PartCollector{Now: s.now}
 	collect := func(ev agents.StreamEvent) {
 		pc.Observe(ev)
 		if emit != nil {
@@ -2517,7 +2517,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 		out := s.recoverChiefLimit(ctx, a, err, partsCallTools(tried), func(ctx context.Context, next agents.Agent) (string, error) {
 			// The resend's parts alone are the turn's: the limited attempt
 			// ran no tool, and its words (if any) are not stored twice.
-			pc = &agents.PartCollector{}
+			pc = &agents.PartCollector{Now: s.now}
 			return s.chatTurnWhenFree(ctx, next, session.SessionKey, sent, collect)
 		})
 		if out.final {
@@ -2557,6 +2557,7 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
 			AgentID: a.ID, SessionID: session.ID, Role: "assistant",
 			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
+			ToolMS: part.ToolMS,
 		})
 		if err == nil && m.ID > lastID {
 			lastID = m.ID

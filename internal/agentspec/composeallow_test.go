@@ -20,7 +20,7 @@ import (
 // and a session asking for its own list, or for the HQ server, is refused, so
 // the ledger is the one source.
 func TestTheComposeChiefsAllowedToolsArePinned(t *testing.T) {
-	want := []string{"ask_owner", "attention_list", "fleet_list", "fleet_report", "focus_search",
+	want := []string{"ask_owner", "attention_list", "fleet_find", "fleet_list", "fleet_report", "focus_search",
 		"route_to_session", "sessions_overview", "task_get", "tasks_list"}
 	if got := slices.Sorted(slices.Values(ComposeChiefAllowedMCPTools)); !slices.Equal(got, want) {
 		t.Fatalf("the Compose chief's pre-allowed tools are %v, want exactly %v", got, want)
@@ -91,7 +91,7 @@ func TestTheComposeChiefIsToldExactlyItsTools(t *testing.T) {
 		"can do some other one of them instead — and do not offer it."
 	for _, plugins := range []bool{true, false} {
 		for _, routing := range []bool{true, false} {
-			want := []string{"ask_owner", "attention_list", "fleet_list", "fleet_report", "focus_search", "sessions_overview", "task_get", "tasks_list"}
+			want := []string{"ask_owner", "attention_list", "fleet_find", "fleet_list", "fleet_report", "focus_search", "sessions_overview", "task_get", "tasks_list"}
 			if routing {
 				want = slices.Sorted(slices.Values(append(want, "route_to_session")))
 			}

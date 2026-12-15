@@ -231,7 +231,8 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"Refused for a session that cannot take it now (an offline or read-only host, a window that is gone or does not " +
 			"report Claude Code's status), saying why. A message or task goes ONLY to the one live session an exact " +
 			"identifier names — a pull request or branch it names that the session created or pushed, or (a task) a " +
-			"session muster linked to it as working or creating it — never one chosen by words; with none or several, " +
+			"session muster linked to it as working or creating it, or, naming none of those, the one live session on a " +
+			"repository it names as owner/name or its URL — never one chosen by words; with none or several, " +
 			"muster refuses (no_exact_target) and puts it in front of your owner itself. A busy session gets it once idle.",
 		Parameters: objSchema(params)}
 }
@@ -2556,7 +2557,7 @@ func (s *Server) startRouteTurn(ctx context.Context, chief agents.Agent, sess ag
 		defer release(tctx)
 		defer s.turns.leave(chief.ID)
 		s.markAgentActive(requestOwner(ctx), chief.Name, "thinking")
-		pc := &agents.PartCollector{}
+		pc := &agents.PartCollector{Now: s.now}
 		reply, err := s.chatTurn(tctx, chief, sess.SessionKey, text, pc.Observe)
 		s.markAgentIdle(chief.Name)
 		bctx, bcancel := context.WithTimeout(context.WithoutCancel(tctx), persistTurnTimeout)

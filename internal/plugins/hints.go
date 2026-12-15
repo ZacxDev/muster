@@ -226,12 +226,15 @@ func hintPreface(window time.Duration, mode hintMode) string {
 	// 🔴 ONLY AN EXACT IDENTIFIER ROUTES (internal/api route_exact_target.go):
 	// route_to_session resolves a message's or a task's session itself, from a
 	// pull request or branch it names that a session created or pushed, or a
-	// session linked to the task, and refuses any other. These lines are words
-	// — a focus title, a repo name — so they are context, never a target.
+	// session linked to the task, and refuses any other — or, naming none of
+	// those, the ONE live session on a repository it names structurally
+	// (owner/name or its URL; the owner's decision). These lines are words —
+	// a focus title, a folder's name — so they are context, never a target.
 	exact := func(item, how, also string) string {
 		return " Only an exact identifier routes: call route_to_session(" + item + ") with no subject and muster sends it" +
-			how + " to the one session a pull request or branch it names" + also + " points to, or itself raises it " +
-			"with your owner; these lines are context, never a target"
+			how + " to the one session a pull request or branch it names" + also + " points to (naming none, the one live " +
+			"session on a repository it names as owner/name), or itself raises it with your owner; these lines are context, " +
+			"never a target"
 	}
 	switch {
 	case !mode.routing || !mode.tools.Has("route_to_session"):

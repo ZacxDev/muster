@@ -415,7 +415,7 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 // wired.
 func (s *Server) runDeliveredTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, text string, emit agents.StreamEmit) ([]agents.TurnPart, error) {
 	s.markAgentActive(requestOwner(ctx), a.Name, "thinking")
-	pc := &agents.PartCollector{}
+	pc := &agents.PartCollector{Now: s.now}
 	// The trigger is the caller's (an owner's answer, a session's question).
 	reply, err := s.chatTurn(ctx, a, session.SessionKey, text, pc.Observe)
 	s.markAgentIdle(a.Name)

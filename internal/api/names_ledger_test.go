@@ -40,6 +40,7 @@ var sessionNameCallers = []string{
 	"chief_nudge.go Server.stallFacts",                           // the chief's stall prompt (and a notice's stored "agent <name>")                    // a dispatch card in the chief's chat
 	"connector_decide_tools.go Server.toolConnectorRequestsList", // connector requests the chief decides
 	"fleet_report.go Server.collectFleet",                        // the fleet report
+	"fleet_find.go Server.fleetFind",                             // the chief's fleet_find rows (and call_invite's candidates)
 	"fleet_read.go Server.readFleet",                             // the fleet reader: the chief's fleet_list and the digest card
 	"focus_tools.go Server.toolFocusSearch",                      // the chief's focus_search hits
 	"mirror.go Server.mirrorNameUnlessTeamCtx",                   // a mirrored terminal page's, and the Rendered view's, header and <title>, and its question cards' Cancel dialog (mirrorWindowName) (none on a team host's session, G4)
@@ -106,6 +107,7 @@ var noTmuxAddress = map[string]string{
 	"chief_nudge.go Server.stallFacts":                           "the chief's prompt (it is given the place itself)",
 	"connector_decide_tools.go Server.toolConnectorRequestsList": "a chief tool",
 	"fleet_report.go Server.collectFleet":                        "a report, not a notification",
+	"fleet_find.go Server.fleetFind":                             "a chief tool",
 	"fleet_read.go Server.readFleet":                             "a chief tool and the digest card's rows",
 	"focus_tools.go Server.toolFocusSearch":                      "a chief tool",
 	"mirror.go Server.mirrorNameUnlessTeamCtx":                   "a page header and its question cards, not a notification",

@@ -69,7 +69,7 @@ func (f *routeFixture) messageRows(t *testing.T, id int64) []attention.Ask {
 // noExactTargetHead opens every no_exact_target refusal of a message no
 // identifier names.
 const noExactTargetHead = "no exact identifier names exactly one live session for this message (no pull request, branch or " +
-	"task link names a live session), so muster routes it nowhere: focus titles, repo names and other words are never a target. "
+	"task link names a live session), so muster routes it nowhere: focus titles, folder names and other words are never a target. "
 
 // statusNoted ends the refusal of a route whose status message was noted and
 // settled.
@@ -242,7 +242,7 @@ func TestAMessageThatCanBeAnsweredIsStillAsked(t *testing.T) {
 				subject = "(none)"
 			}
 			want := tc.head + "\n\nNot routed to a session: no pull request, branch or task link names a live session. " +
-				"muster routes a message only to a session a pull request or branch it names points to.\n\n" +
+				"muster routes a message only to a session a pull request or branch it names points to, or to the one live session on a repository it names.\n\n" +
 				"From: " + tc.from + "\nSubject: " + subject + "\nMessage: " + strconv.FormatInt(m.ID, 10) + "\n\n" + tc.in.Body +
 				"\n\nYour answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
 				"To reply, ask your chief to draft one."

@@ -16,14 +16,17 @@ import (
 // "completed" (the tool returned ok), "failed" (is_error), or "in_progress" (no
 // result before the turn ended — an interrupted turn).
 func toolItem(it turnItem) podagent.NativeToolItem {
-	status, output := "in_progress", ""
+	status, output, ended := "in_progress", "", int64(0)
 	if it.Result != nil {
-		status, output = "completed", it.Result.Output
+		status, output, ended = "completed", it.Result.Output, it.Result.At
 		if !it.Result.OK {
 			status = "failed"
 		}
 	}
-	return podagent.NewNativeToolItem(it.Tool.ToolID, it.Tool.Tool, it.Tool.Input, status, output)
+	t := podagent.NewNativeToolItem(it.Tool.ToolID, it.Tool.Tool, it.Tool.Input, status, output)
+	// The transcript's own times: the call's record, then its result's.
+	t.StartedAt, t.EndedAt = it.Tool.CallAt, ended
+	return t
 }
 
 // writeResponse writes the turn. items is turnResult.Items (text segments and

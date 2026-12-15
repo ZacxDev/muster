@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strconv"
 
 	g "maragu.dev/gomponents"
@@ -108,29 +109,86 @@ func toolGroupStatus(state string, failed int) g.Node {
 // toolGroupSummary is a group's one line: 🔧, "N tool calls", a chevron, and
 // the group's state. id (may be empty) is the group's; the summary is id+"-s",
 // so the mirrored view can redraw it alone as the count ticks up. failed is
-// how many of its rows failed (toolGroupFailed).
-func toolGroupSummary(id string, n int, state string, failed int) g.Node {
+// how many of its rows failed (toolGroupFailed). ms is the run's total time
+// (toolRunMS), drawn after the count as "· 1m52s" when known (> 0).
+func toolGroupSummary(id string, n int, state string, failed int, ms int64) g.Node {
 	return Summary(
 		g.If(id != "", ID(id+"-s")),
 		// min-h-[44px]: a thumb target, like every row's summary.
 		Class("flex min-h-[44px] min-w-0 cursor-pointer select-none items-center gap-2 px-3 py-2 font-medium text-fg2 hover:text-fg"),
 		Span(Class("shrink-0"), g.Attr("aria-hidden", "true"), g.Text("🔧")),
 		Span(g.Attr("data-tool-group-count", strconv.Itoa(n)), Class("min-w-0 truncate"), g.Text(toolGroupLabel(n))),
+		g.If(ms > 0, toolDuration("data-tool-group-ms", ms)),
 		Span(g.Attr("data-tool-group-chevron", ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-muted"), g.Text("›")),
 		toolGroupStatus(state, failed),
 	)
 }
 
+// toolDuration is a tool row's or a group's time, subtle: muted, after its
+// label, with attr naming it ("data-tool-ms", "data-tool-group-ms") and
+// holding the milliseconds.
+func toolDuration(attr string, ms int64) g.Node {
+	return Span(g.Attr(attr, strconv.FormatInt(ms, 10)), Class("shrink-0 font-normal tabular-nums text-muted"),
+		g.Text(toolDurationSep+toolDurationText(ms)))
+}
+
+// toolDurationSep goes before a duration: "6 steps · 1m52s".
+const toolDurationSep = "· "
+
+// toolDurationText is ms as a person reads a step's time: "<1s", "3.2s",
+// "42s", "1m52s", "1h03m".
+func toolDurationText(ms int64) string {
+	switch {
+	case ms < 1000:
+		return "<1s"
+	case ms < 10_000:
+		return fmt.Sprintf("%.1fs", float64(ms)/1000)
+	case ms < 60_000:
+		return strconv.FormatInt((ms+500)/1000, 10) + "s"
+	case ms < 3_600_000:
+		s := (ms + 500) / 1000
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	}
+	m := (ms + 30_000) / 60_000
+	return fmt.Sprintf("%dh%02dm", m/60, m%60)
+}
+
+// resultMS is result's duration, 0 for none.
+func resultMS(result *ChatLine) int64 {
+	if result == nil {
+		return 0
+	}
+	return result.ToolMS
+}
+
+// toolRunMS is a run's total time: the sum of its rows', only when EVERY row
+// has one (a total missing a row's time would read as the run's), else 0.
+func toolRunMS(ms []int64) int64 {
+	var total int64
+	for _, m := range ms {
+		if m <= 0 {
+			return 0
+		}
+		total += m
+	}
+	return total
+}
+
 // toolGroup is the collapsed row around a run of tool rows. id may be empty
 // (a persisted transcript needs none); the body is id+"-b".
 func toolGroup(id string, states []string, rows ...g.Node) g.Node {
+	return toolGroupTimed(id, states, 0, rows...)
+}
+
+// toolGroupTimed is toolGroup with the run's total time (0: none drawn).
+func toolGroupTimed(id string, states []string, ms int64, rows ...g.Node) g.Node {
 	state := toolGroupState(states)
 	return Details(
 		g.If(id != "", ID(id)),
 		g.Attr("data-tool-group", ""),
 		g.Attr("data-tool-status", state),
 		Class("w-full max-w-[92%] min-w-0 self-start rounded-xl bg-bg/50 text-xs ring-1 ring-inset ring-line"),
-		toolGroupSummary(id, len(states), state, toolGroupFailed(states)),
+		toolGroupSummary(id, len(states), state, toolGroupFailed(states), ms),
 		Div(
 			g.If(id != "", ID(id+"-b")),
 			g.Attr("data-tool-group-body", ""),
@@ -150,10 +208,12 @@ func toolGroupID(firstToolID string) string {
 }
 
 // logItem is one thing a transcript draws, in order: a node, and — when it is a
-// tool row — the row's state ("" for anything else).
+// tool row — the row's state ("" for anything else) and its time in
+// milliseconds (0: not measured).
 type logItem struct {
 	node      g.Node
 	toolState string
+	toolMS    int64
 }
 
 // groupToolRuns is the rule over a whole transcript: each run of two or more
@@ -176,11 +236,13 @@ func groupToolRuns(items []logItem) []g.Node {
 		} else {
 			rows := make([]g.Node, 0, j-i)
 			states := make([]string, 0, j-i)
+			ms := make([]int64, 0, j-i)
 			for _, it := range items[i:j] {
 				rows = append(rows, it.node)
 				states = append(states, it.toolState)
+				ms = append(ms, it.toolMS)
 			}
-			out = append(out, toolGroup("", states, rows...))
+			out = append(out, toolGroupTimed("", states, toolRunMS(ms), rows...))
 		}
 		i = j
 	}

@@ -448,6 +448,11 @@ func (s *Server) agentTools() []agentTool {
 		for _, d := range focusToolDefs(s.ext.FleetDigest) {
 			tools = append(tools, agentTool{def: d, mcp: true, chiefOnly: true})
 		}
+		// fleet_find (fleet_find.go): which live session is on a named repo,
+		// pull request, branch or task, from identifiers muster recorded — the
+		// focus tools' exact sibling, offered with them. Chief-only and on MCP
+		// for their reasons; it reads the owner's whole fleet and calls no model.
+		tools = append(tools, agentTool{def: fleetFindToolDef(), mcp: true, chiefOnly: true})
 		// sessions_overview (sessions_overview.go): what every live session is
 		// doing now, transcripts included. Chief-only and on MCP for the focus
 		// tools' reasons; it reads the owner's whole fleet.
@@ -1160,6 +1165,8 @@ func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, ar
 		return s.toolFleetList(ctx, arguments)
 	case focusSearchToolName:
 		return s.toolFocusSearch(ctx, arguments)
+	case fleetFindToolName:
+		return s.toolFleetFind(ctx, a, arguments)
 	case sessionsOverviewToolName:
 		return s.toolSessionsOverview(ctx, a, arguments)
 	case sessionContextToolName:

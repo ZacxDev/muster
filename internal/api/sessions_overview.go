@@ -352,12 +352,25 @@ func mergeHints(limit int, lists ...[]plugins.SessionHint) []plugins.SessionHint
 // as much that session's as one naming an open one. Rows unseen for
 // PRSessionRetention are never read.
 func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint {
+	return s.prHintsFor(ctx, prroute.Mentions(text), prroute.BranchCandidates(text), plugins.MaxHintSessions)
+}
+
+// prHintsFor is prHints for pull requests and branches already read out of a
+// text (or named outright: fleet_find's pr and branch), at most limit
+// sessions: the same sessions, rows and order.
+func (s *Server) prHintsFor(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) []plugins.SessionHint {
+	out, _ := s.prHintsRead(ctx, mentions, branches, limit)
+	return out
+}
+
+// prHintsRead is prHintsFor with whether its read failed (it is logged
+// either way): a caller that must not mistake a failure for "none" reads it.
+func (s *Server) prHintsRead(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
 	if s.ext.PRSessions == nil {
-		return nil
+		return nil, nil
 	}
-	mentions, branches := prroute.Mentions(text), prroute.BranchCandidates(text)
 	if len(mentions) == 0 && len(branches) == 0 {
-		return nil // nothing the text could name: no query
+		return nil, nil // nothing the text could name: no query
 	}
 	entries := map[string]mirror.SessionView{}
 	var keys []string
@@ -369,7 +382,7 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 		keys = append(keys, e.ClaudeSession)
 	}
 	if len(keys) == 0 {
-		return nil
+		return nil, nil
 	}
 	// The store narrows to the rows these can name BEFORE its bound
 	// (SessionRefs), so busy sessions' newer rows cannot push an idle
@@ -377,9 +390,9 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 	rows, err := s.ext.PRSessions.SessionRefs(ctx, keys, mentions, branches)
 	if err != nil {
 		s.logger.Printf("plugins: session hint by pull request: %v", err)
-		return nil
+		return nil, err
 	}
-	return matchPRHints(mentions, branches, rows, entries, plugins.MaxHintSessions)
+	return matchPRHints(mentions, branches, rows, entries, limit), nil
 }
 
 // matchPRHints is prHints' matching over rows (most recently seen first) for

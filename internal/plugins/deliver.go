@@ -368,7 +368,7 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	}
 	for _, part := range parts {
 		_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK})
+			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK, ToolMS: part.ToolMS})
 	}
 	d.log.Printf("plugins: plugin %d message %d: %s", pluginID, messageID, outcome)
 	return Result{Outcome: Outcome(outcome)}

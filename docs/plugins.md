@@ -4085,7 +4085,31 @@ identifier names:
   `fleet_list`). A session that only read the task is not linked for this,
   and neither is one that claimed the task and then released the claim (set it
   back to open, or its upstream claim was released): it dropped the task. A
-  session that only filed a task, often to hand it off, is not its owner.
+  session that only filed a task, often to hand it off, is not its owner;
+- **only when none of those names a live session, and the item does not
+  mention a pull request at all**: no `owner/repo#N` or its URL, none of the
+  words PR, PRs, MR, MRs, pull, pull request or merge request (any case, as
+  a whole word, or `pr1431`), and no `#` or `!` right before a digit (spaces
+  and digits read as Unicode, so a non-breaking space or full-width digits
+  count). A text that says "pull" in passing is refused too, on purpose: a
+  refusal puts the item in front of you. Then: a repository the item names
+  as `owner/name` or as its `https://github.com/owner/name` URL in its prose
+  (not inside a fenced code block, an HTML `<pre>` or `<blockquote>`, an
+  inline code span, a quoted or indented line, or a stack trace's
+  scheme-less path), or a task's own repo field, when **exactly
+  one** of your live sessions is on it: its checkout's origin is that
+  repository, as its host reports it, or muster recorded it creating a pull
+  request of it. With two or more on it, it is refused and put in front of you
+  with them as candidates. A bare word ("HQ", a folder's name) never names a
+  repository. This is your decision to relax the first version's "a repository
+  never routes" rule for the single-session case only: an item naming a pull
+  request still never falls back to its repository, so a follow-up for one
+  pull request cannot reach the session on another of the same repository.
+
+The chief can ask the same question outright, without routing anything:
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+answers which live sessions a pull request, a branch or a task names by this
+very lookup (and a repository by its sessions' checkout origin).
 
 Before it resolves anything, a message or task already routed and not yet
 answered, or a message whose reply is already on its way, is refused as
@@ -4133,7 +4157,8 @@ any other.
 The refusal says what is true: that it is in front of you, that it was noted,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
-repository names and other words are never a target. A task tagged
+folder names and other words are never a target (a repository counts only as
+above: named as `owner/name` or its URL, with one live session on it). A task tagged
 `arc:<slug>` is resolved by the identifiers above only: the server has no
 client for the store that knows an arc's session, so such a task with no
 other identifier comes to you, and the card says the arc could not be
@@ -4938,8 +4963,11 @@ whoever is on the changelog" — the chief hands it straight to the mirrored
 session already on it: `route_to_session {text, subject, owner_asked: true}`.
 No task is filed, and **plugins are not needed**: session routing
 (`MUSTER_SESSION_ROUTING=1`, with a database) is enough. A **claude-code**
-chief's standing instructions tell it to find the session with `focus_search`
-and `fleet_list` (or `sessions_overview`), to route only when one session is
+chief's standing instructions tell it to find the session with
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+when you name a repository, a pull request, a branch or a task, and with
+`focus_search` and `fleet_list` (or `sessions_overview`) only for an
+open-ended subject, to route only when one session is
 clearly on it, and otherwise to ask you which, naming the candidates. A
 **gateway** chief is not told to: its tool calls run inside muster, which the
 check below always refuses. A chief already running loads the new instructions

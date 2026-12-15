@@ -30,10 +30,15 @@ import (
 //
 // The owner talks to their chief in an HQ call (the chief joined it with the
 // hq MCP server's call_agent_join). "Figure out who worked on this and pull
-// them in": the chief finds the session (focus_search, fleet_list), asks HQ for
-// a single-use invite (the hq server's call_agent_invite, with the ask_id of
-// the call question), and calls call_invite {session, invite_id, invite_code,
-// reason}. muster then:
+// them in": the chief finds the session (fleet_find, by repo, pull request,
+// branch or task), asks HQ for a single-use invite (the hq server's
+// call_agent_invite, with the ask_id of the call question), and calls
+// call_invite {session, invite_id, invite_code, reason}. Instead of session it
+// may name the identifiers themselves (repo, pr, branch, task, as fleet_find
+// takes them): muster resolves them through fleet_find's own resolver
+// (fleetFind), inviting only when EXACTLY ONE live session matches and
+// refusing otherwise with the candidates (resolveCallInviteSession). muster
+// then:
 //
 //  1. checks the arguments — a code that is not cai_ and 43 base64url
 //     characters, or a reason that is not one line, is refused without asking
@@ -112,6 +117,11 @@ var callInviteStateRE = regexp.MustCompile(`^[a-z_]{1,32}$`)
 // The reasons call_invite refuses with (beside route_to_session's own, which
 // its target check answers).
 const (
+	// RefusedNoMatchingSession and RefusedSeveralSessions: call_invite named
+	// identifiers (fleetFind) and no live session, or more than one, matched.
+	RefusedNoMatchingSession = "no_matching_session"
+	RefusedSeveralSessions   = "several_matching_sessions"
+
 	RefusedNoHQConnector  = "no_hq_connector"
 	RefusedHQUnavailable  = "hq_unavailable"
 	RefusedInviteUnknown  = "invite_unknown"
@@ -142,27 +152,37 @@ const (
 
 // callInviteArgsRefusal is call_invite's refusal of arguments of the wrong shape.
 const callInviteArgsRefusal = `arguments are {session: "mirror:<claude session id>", invite_id: <integer>, invite_code: "cai_…", ` +
-	`reason: "<one line, 1 to 200 characters, no line breaks or control characters>"}, all four required`
+	`reason: "<one line, 1 to 200 characters, no line breaks or control characters>"}, all four required; instead of session, ` +
+	`the session's identifiers as fleet_find takes them (repo, pr, branch, task, active_within_hours?), never both`
 
 // callInviteToolDef is call_invite as the chief is offered it.
 func callInviteToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: callInviteToolName,
-		Description: "Pull one of your owner's MIRRORED Claude Code sessions into the HQ call you are in. First find the session " +
-			"(focus_search, fleet_list) and get an invite from HQ (the hq server's call_agent_invite, with the ask_id of the call " +
-			"question). muster checks the invite with HQ itself and puts its own fixed call-invite prompt, with your reason quoted, " +
+		Description: "Pull one of your owner's MIRRORED Claude Code sessions into the HQ call you are in. Name the session " +
+			"(session, from fleet_find) or, instead, its identifiers (repo, pr, branch, task: muster resolves them as fleet_find " +
+			"does and invites only when exactly ONE live session matches, refusing with the candidates otherwise: " +
+			RefusedNoMatchingSession + " or " + RefusedSeveralSessions + "). First get an invite from HQ (the hq server's " +
+			"call_agent_invite, with the ask_id of the call question). muster checks the invite with HQ itself and puts its own fixed call-invite prompt, with your reason quoted, " +
 			"into that session through its send queue: a busy session gets it once idle. Answers status \"queued\" (HQ confirms " +
 			"your owner asked in the call), \"awaiting_approval\" (HQ does not confirm your owner asked: they approve it on a " +
 			"card first), or a refusal (refused: invite_not_live:<state>, invite_mismatch, invite_unknown, invite_already_routed, " +
 			"no_hq_connector, hq_token_refused, hq_unavailable, or a session route_to_session would refuse). Never say the " +
 			"invite code in the call.",
 		Parameters: objSchema(map[string]any{
-			"session": strProp(`The session to pull into the call, "mirror:<claude session id>" (from focus_search or fleet_list). ` +
-				"Never a session you guessed: when several could be meant, name them in the call and ask."),
+			"session": strProp(`The session to pull into the call, "mirror:<claude session id>" (from fleet_find). ` +
+				"Never a session you guessed: when several could be meant, name them in the call and ask. Leave it out to name " +
+				"the session by repo, pr, branch or task instead."),
+			"repo":   strProp(`Instead of session: a GitHub repository, "<owner>/<name>" (fleet_find's repo).`),
+			"pr":     strProp(`Instead of session: a pull request, "<owner>/<repo>#N" or its URL (fleet_find's pr).`),
+			"branch": strProp("Instead of session: a branch name, exactly (fleet_find's branch)."),
+			"task":   map[string]any{"type": "integer", "description": "Instead of session: a task id (fleet_find's task)."},
+			"active_within_hours": intProp("With repo, pr, branch or task: only sessions active within this many hours "+
+				"(1-720, default "+strconv.Itoa(fleetFindDefaultHours)+").", 1, fleetListMaxHours),
 			"invite_id":   map[string]any{"type": "integer", "description": "The invite_id HQ's call_agent_invite answered."},
 			"invite_code": strProp("The invite_code HQ's call_agent_invite answered (cai_ and 43 characters). Never say it in the call."),
 			"reason": strProp("One line, at most 200 characters, with no line breaks or control characters: why this session " +
 				"should join (what it worked on). The session reads it as your words, quoted."),
-		}, "session", "invite_id", "invite_code", "reason")}
+		}, "invite_id", "invite_code", "reason")}
 }
 
 // callInvite is an invite HQ vouched for, as a route carries it.
@@ -203,6 +223,7 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 		InviteID   int64   `json:"invite_id"`
 		InviteCode string  `json:"invite_code"`
 		Reason     *string `json:"reason"`
+		fleetFindQuery
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || in.InviteID <= 0 || in.Reason == nil {
 		return routeRefusal(RefusedBadArguments, callInviteArgsRefusal)
@@ -217,9 +238,9 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 		return routeRefusal(RefusedBadArguments, "reason is one line of 1 to "+strconv.Itoa(callInviteReasonMaxRunes)+
 			" characters, with no line breaks, tabs or other control characters")
 	}
-	sub, err := focus.ParseSubject(strings.TrimSpace(in.Session))
-	if err != nil {
-		return routeRefusal(RefusedBadArguments, strings.TrimPrefix(err.Error(), "focus: "))
+	sub, refused := s.resolveCallInviteSession(ctx, chief, in.Session, in.fleetFindQuery)
+	if refused != "" {
+		return refused
 	}
 	if !routesOn(s.ext) {
 		return routeRefusal(RefusedUnsupported, "session routing is off on this server, so muster cannot put an invite into a session")
@@ -267,6 +288,38 @@ func (s *Server) toolCallInvite(ctx context.Context, chief agents.Agent, argumen
 		"next": "Tell the call in one short sentence that the invite is on its way and the session joins once it is idle. Never " +
 			"say the invite code. The session's one-line answer (joined, or why not) comes back to you here. Name the session as " +
 			ui.SessionCardMarker(sub.String()) + "."})
+}
+
+// resolveCallInviteSession is the session call_invite's arguments name:
+// session itself, or the ONE live session q's identifiers match (fleetFind,
+// fleet_find's resolver). Both, neither, no match or several matches are
+// refused, a refusal for several listing the candidates.
+func (s *Server) resolveCallInviteSession(ctx context.Context, chief agents.Agent, session string, q fleetFindQuery) (focus.Subject, string) {
+	session = strings.TrimSpace(session)
+	if (session != "") == q.named() {
+		return focus.Subject{}, routeRefusal(RefusedBadArguments, callInviteArgsRefusal)
+	}
+	if q.named() {
+		rows, refused := s.fleetFind(ctx, chief, q)
+		switch {
+		case refused != "":
+			return focus.Subject{}, refused
+		case len(rows) == 0:
+			return focus.Subject{}, routeRefusal(RefusedNoMatchingSession, "no live session of your owner's matches those "+
+				"identifiers exactly: nothing was sent. "+fleetFindNoMatchHint)
+		case len(rows) > 1:
+			// Only isToolErr's keys, so MCP flags it an error.
+			return focus.Subject{}, toolJSON(map[string]any{"refused": RefusedSeveralSessions, "candidates": fleetFindCandidates(rows),
+				"error": strconv.Itoa(len(rows)) + " live sessions match those identifiers: nothing was sent. Name them in the call " +
+					"and ask which, then call call_invite again with that one's session."})
+		}
+		session = rows[0].Subject
+	}
+	sub, err := focus.ParseSubject(session)
+	if err != nil {
+		return focus.Subject{}, routeRefusal(RefusedBadArguments, strings.TrimPrefix(err.Error(), "focus: "))
+	}
+	return sub, ""
 }
 
 // raiseCallInviteCard puts the owner's approval card for inv in front of them

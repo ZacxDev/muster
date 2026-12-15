@@ -582,7 +582,8 @@ happens to a task event, hand it to the live session already on it when you have
 ` + "`route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
 with no subject. muster picks the session itself, by an exact identifier only — a pull
 request or branch it names that a session created or pushed, or a session muster linked
-to the task as working or creating it — never by words: the block headed "Sessions that
+to the task as working or creating it, or, naming none of those, the one live session on a
+repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster
@@ -625,9 +626,11 @@ scope.
 const chiefRoutingSectionClaudeCode = `## Your owner's ideas — send them to the session already on it
 When your owner, typing in this chat, asks you to pass an idea or a request to a
 session — "send this to whoever is on X", "tell the session doing Y that …" — find
-the session first. Call ` + "`mcp__muster__focus_search`" + ` with the subject's most distinctive words,
-and ` + "`mcp__muster__fleet_list`" + ` (or ` + "`mcp__muster__sessions_overview`" + `) for what is live now, when your tool
-list has them.
+the session first. When they name a repository, a pull request, a branch or a task, call
+` + "`mcp__muster__fleet_find`" + ` with it first: it answers the live sessions muster recorded on exactly
+that. Only for an open-ended subject, call ` + "`mcp__muster__focus_search`" + ` with its most distinctive
+words, and ` + "`mcp__muster__fleet_list`" + ` (or ` + "`mcp__muster__sessions_overview`" + `) for what is live now, when
+your tool list has them; never use those to resolve a named repository, pull request, branch or task.
 
 When one mirrored session is clearly on it, call ` + "`mcp__muster__route_to_session`" + ` in your answer
 to that same message, with ` + "`text`" + ` — their request in your words, complete enough to
@@ -657,15 +660,18 @@ const chiefCallInviteSectionClaudeCode = `## Pulling a session into an HQ call �
 When you are in an HQ call (you joined it with ` + "`mcp__hq__call_agent_join`" + `) and someone asks you
 to pull in another agent — "figure out who worked on X and pull them in" — do it in this
 order:
-1. Find the session. Call ` + "`mcp__muster__focus_search`" + ` with the subject's most distinctive
-words, and ` + "`mcp__muster__fleet_list`" + ` (each row's pull requests and linked tasks) for who
-worked on it. Never invent a session: when none matches or several might, say so in the
-call, name the candidates, and ask which.
+1. Find the session. When the call names a repository, a pull request, a branch or a task, call
+` + "`mcp__muster__fleet_find`" + ` with it first. Only for an open-ended subject, call
+` + "`mcp__muster__focus_search`" + ` with its most distinctive words, and ` + "`mcp__muster__fleet_list`" + ` for who
+worked on it; never use those to resolve a named repository, pull request, branch or task. Never
+invent a session: when none matches or several might, say so in the call, name the candidates,
+and ask which.
 2. Ask HQ for an invite: ` + "`mcp__hq__call_agent_invite`" + ` with the ask_id of the call question
 you are answering.
-3. Call ` + "`mcp__muster__call_invite`" + ` with ` + "`session`" + ` ("mirror:<claude session id>"),
-` + "`invite_id`" + ` and ` + "`invite_code`" + ` exactly as HQ answered them, and ` + "`reason`" + `: one line on
-why that session (what it worked on).
+3. Call ` + "`mcp__muster__call_invite`" + ` with ` + "`session`" + ` ("mirror:<claude session id>") — or, instead of
+it, the repo, pr, branch or task you would give fleet_find: muster invites only the ONE live
+session they match and otherwise refuses with the candidates —, ` + "`invite_id`" + ` and ` + "`invite_code`" + `
+exactly as HQ answered them, and ` + "`reason`" + `: one line on why that session (what it worked on).
 4. Tell the call the result in one short sentence: queued (the session joins once it is
 idle), waiting for your owner's approval (HQ did not confirm your owner asked), or refused
 and why.
@@ -917,7 +923,8 @@ happens to a task event, hand it to the live session already on it when you have
 ` + "`mcp__muster__route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
 with no subject. muster picks the session itself, by an exact identifier only — a pull
 request or branch it names that a session created or pushed, or a session muster linked
-to the task as working or creating it — never by words: the block headed "Sessions that
+to the task as working or creating it, or, naming none of those, the one live session on a
+repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`mcp__muster__focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster

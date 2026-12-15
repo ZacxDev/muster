@@ -38,6 +38,7 @@ var agentToolDefFuncs = map[string]func() []agents.ToolDef{
 	"connectorToolDefs":        connectorToolDefs,
 	"endSessionToolDef":        func() []agents.ToolDef { return []agents.ToolDef{endSessionToolDef()} },
 	"fleetReportToolDef":       func() []agents.ToolDef { return []agents.ToolDef{fleetReportToolDef()} },
+	"fleetFindToolDef":         func() []agents.ToolDef { return []agents.ToolDef{fleetFindToolDef()} },
 	"flowToolDefs":             flowToolDefs,
 	"focusToolDefs":            func() []agents.ToolDef { return append(focusToolDefs(true), focusToolDefs(false)...) },
 	"gatedTaskToolDef":         func() []agents.ToolDef { return []agents.ToolDef{gatedTaskToolDef()} },

@@ -277,6 +277,14 @@ type ChatMessage struct {
 	ToolID   string `json:"toolId,omitempty"`   // links a tool_call to its tool_result
 	ToolName string `json:"toolName,omitempty"` // function name (tool_call/tool_result)
 	ToolOK   bool   `json:"toolOk,omitempty"`   // tool_result: dispatch success
+	// ToolMS is a tool_result row's duration in milliseconds (migration 0242,
+	// chat_messages.tool_ms; PartCollector measures it): for a tool the
+	// runtime ran itself (Claude Code), from the call's record to its result's
+	// in its own transcript; for one muster's tool loop dispatched, from the
+	// call's event to its result's by muster's clock. 0 when not measured:
+	// every other row, a runtime that reports no times (opencode), a result
+	// whose call the turn did not carry, and rows from before 0242.
+	ToolMS int64 `json:"toolMs,omitempty"`
 
 	// TypedBy is the user who TYPED this turn into muster's chat (migration
 	// 0081, chat_messages.typed_by), 0 for everything else. 🔴 ONE WRITER SETS

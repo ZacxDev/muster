@@ -97,7 +97,7 @@ func (f *ccChiefFixture) listed(t *testing.T, token string) map[string]bool {
 // chiefToolNames are the chief-only tools, spelled here rather than read from
 // the registry (a list derived from the implementation would agree with any bug
 // in it).
-var chiefToolNames = []string{"task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "focus_search",
+var chiefToolNames = []string{"task_create_gated", "reply_draft", "plugin_message_settle", "routing_rule_propose", "fleet_list", "fleet_find", "focus_search",
 	"sessions_overview", "fleet_report", "route_to_session", "attention_list"}
 
 // TestAClaudeCodeChiefIsOfferedEveryChiefToolOverMCPAndAWorkerNone.
@@ -173,6 +173,11 @@ func TestAClaudeCodeChiefCallsEveryChiefToolOverMCP(t *testing.T) {
 		t.Fatalf("fleet_list does not list the worker: %s", text)
 	}
 	ok("focus_search", map[string]any{"query": "anything"})
+	// fleet_find: routeSID authored the fixture's pull request (route_to_session
+	// above), so naming it finds that session.
+	if text := ok("fleet_find", map[string]any{"pr": routeFixtureRef}); !strings.Contains(text, `"subject":"mirror:`+routeSID+`"`) {
+		t.Fatalf("fleet_find does not find the pull request's session: %s", text)
+	}
 
 	// The attention queue: the WORKER asks; the chief lists it (whole board).
 	// The worker cannot.

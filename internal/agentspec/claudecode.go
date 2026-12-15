@@ -173,7 +173,7 @@ func claudeCodeNetworkFor(cfg Config, officer, poolLocked bool) provision.Networ
 // (ask_owner: it only draws a card, operator decision). Every other prompt is
 // denied in its container. Pinned by TestTheComposeChiefsAllowedToolsArePinned.
 var ComposeChiefAllowedMCPTools = []string{
-	"sessions_overview", "fleet_list", "focus_search", "fleet_report",
+	"sessions_overview", "fleet_list", "fleet_find", "focus_search", "fleet_report",
 	"tasks_list", "task_get", "attention_list", composeChiefRouteTool, "ask_owner",
 }
 
