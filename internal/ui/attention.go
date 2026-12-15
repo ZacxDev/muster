@@ -152,6 +152,8 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   // A refresh held back while an Asks card collapsed out (AsksCollapsingAttr)
   // runs once it has.
   list.addEventListener(` + strconv.Quote(AsksCollapsedEvent) + `, function () { if (pending) setTimeout(refresh, 0); });
+  // A card form that keeps its card asks for the list now (AsksRefreshEvent).
+  list.addEventListener(` + strconv.Quote(AsksRefreshEvent) + `, function () { setTimeout(refresh, 0); });
   // A refresh a mic held back runs once the mic is idle again (dictate.go's
   // DictateIdleEvent); refresh asks busy() again, so a box the recording
   // filled still holds it.

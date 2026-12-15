@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionstate"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // EVERY CARD IS ADDRESSED FROM THE PAGE (asks_inline.go). Measured live
@@ -103,10 +104,10 @@ func htmlUnescape(s string) string {
 // a reply box — a card form behind the fresh-sign-in gate — and what it
 // posts, typed text added, is pasted into THAT window (host ws, session
 // main, window @1), never its neighbour @2. RED at origin/main: the card
-// had no form at all. (The fake host takes the paste; the real hub's Claude
-// prompt guard refuses one while the window reports waiting — the e2e
-// asks-one-feed.spec.ts drives that refusal in the card, then the send once
-// the prompt is answered.)
+// had no form at all. THIS SERVER HAS NO SEND QUEUE, so the box sends at
+// once (the fake host takes the paste; the real hub's Claude prompt guard
+// refuses one while the window reports waiting). With the queue on, a
+// waiting window's reply is queued: asks_queue_pg_test.go.
 func TestAWaitingWindowsReplyReachesThatWindow(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: inlineWindows(1792000001111)}
 	s, ts := attentionServer(t, fm)
@@ -159,6 +160,9 @@ func TestAWaitingWindowsReplyReachesThatWindow(t *testing.T) {
 func TestDoneClearsAWaitingWindowUntilItWaitsAgain(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: inlineWindows(1792000001111)}
 	s, ts := attentionServer(t, fm)
+	ext := s.ext
+	ext.WaitDone = &memWaitDone{}
+	s.UseExtensions(ext)
 	key := sessionKey("ws", "main", "@1")
 	_, page := mirrorGet(t, s, ts, attentionPath)
 	if !strings.Contains(page, `data-asks-open-count`) || !strings.Contains(page, ">2 open<") {
@@ -198,6 +202,57 @@ func TestDoneClearsAWaitingWindowUntilItWaitsAgain(t *testing.T) {
 	_, list = mirrorGet(t, s, ts, "/attention/items")
 	if !strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("a new wait of the window Done cleared is not listed")
+	}
+}
+
+// memWaitDone is the Done store in memory, per owner (the principal's user):
+// what internal/waitdone keeps in Postgres (asks_queue_pg_test.go runs that).
+type memWaitDone struct {
+	mu   sync.Mutex
+	done map[int64]map[waitdone.Window]int64
+}
+
+func (m *memWaitDone) List(_ context.Context, owner int64) (map[waitdone.Window]int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[waitdone.Window]int64{}
+	for w, since := range m.done[owner] {
+		out[w] = since
+	}
+	return out, nil
+}
+
+func (m *memWaitDone) Mark(ctx context.Context, w waitdone.Window, since int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owner := requestOwner(ctx)
+	if m.done == nil {
+		m.done = map[int64]map[waitdone.Window]int64{}
+	}
+	if m.done[owner] == nil {
+		m.done[owner] = map[waitdone.Window]int64{}
+	}
+	m.done[owner][w] = since
+	return nil
+}
+
+// TestAWaitingCardDrawsNoDoneWithoutAStore: with no Done store (no
+// database) a waiting card draws no Done, and the route is not there — a
+// Done that a restart would forget is never offered.
+func TestAWaitingCardDrawsNoDoneWithoutAStore(t *testing.T) {
+	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: inlineWindows(1792000001111)}
+	s, ts := attentionServer(t, fm)
+	key := sessionKey("ws", "main", "@1")
+	_, page := mirrorGet(t, s, ts, attentionPath)
+	card := itemLi(t, page, key)
+	if !strings.Contains(card, "data-asks-reply") {
+		t.Fatalf("control: the waiting card is not drawn with its reply box:\n%s", card)
+	}
+	if strings.Contains(card, "data-asks-done") {
+		t.Fatalf("a waiting card draws Done with no store to keep it in:\n%s", card)
+	}
+	if code, _ := inlinePost(t, s, ts, asksWaitDonePath, url.Values{"key": {key}, "since": {"1792000001111"}}); code != http.StatusNotFound {
+		t.Fatalf("Done with no store: %d, want 404", code)
 	}
 }
 

@@ -8,9 +8,11 @@ import (
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // ---------------------------------------------------------------------------
@@ -21,12 +23,19 @@ import (
 // their session. Now:
 //
 //   - A WAITING WINDOW's card (attentionKindSession, a mirrored window of the
-//     reader's own, its host -interactive) draws a reply box that sends to
-//     THAT window through the session page's own send route
-//     (ui.MirrorSendPath, mirrorSend: the same host, -interactive and
-//     fresh-sign-in gates — the box is a data-step-up-form, so a stale
-//     sign-in asks "Confirm it's you" before it posts), and a Done that clears
-//     the card from the open list (asksWaitDone) until the window waits again.
+//     reader's own, its host -interactive) shows what the session waits on —
+//     the host's own read of it (mirror.Pending: the pending tool call or
+//     question, and Claude's last words), else the generic line — and draws a
+//     reply box (a data-step-up-form, so a stale sign-in asks "Confirm it's
+//     you" before it posts). 🔴 IT QUEUES, never types into the prompt
+//     (owner decision): the reply goes to the session page's own send queue
+//     (ui.SendQueuePath, internal/sendqueue), which sends it once the window
+//     is idle again — the prompt is answered in the session, never here —
+//     and the card lists it as Queued with its Cancel until it is sent. With
+//     the queue off, the box sends through the session send route
+//     (ui.MirrorSendPath), whose prompt guard refuses a paste into a waiting
+//     window. And a Done that clears the card from the open list until the
+//     window waits again, kept in the database (internal/waitdone).
 //   - A STALLED ROW (an episode of the reader's own) draws a Dismiss — the
 //     same end as opening the session (episodeViewed: end_reason 'viewed', so
 //     the same stop is not reopened) — and, for a mirrored window, the same
@@ -40,7 +49,9 @@ import (
 //
 // Every form is a card form (asksCardFormAttrs): htmx posts it with nothing
 // swapped and the feed's script settles the card on a 2xx (the card leaves;
-// a reply says "Sent to <session>") or puts the refusal in its error slot.
+// a reply says "Sent to <session>") or puts the refusal in its error slot. A
+// form marked data-asks-stay (a queued reply, a queued message's Cancel)
+// keeps its card: a 2xx clears its box and re-reads the feed.
 // ---------------------------------------------------------------------------
 
 // The inline routes' paths (registerAttentionRoutes).
@@ -59,6 +70,14 @@ func asksEpisodeDismissURL(id int64) string {
 // item with no box.
 type sessionReply struct {
 	host, session, window string
+	// queue: the window WAITS on the reader (a permission prompt or a
+	// question, Claude Code's own status) and the send queue is on — the box
+	// queues its reply (ui.SendQueuePath) instead of sending it, and the
+	// queue sends it once the window is idle again (withQueued).
+	queue bool
+	// queued are the window's messages the queue still holds (queued or being
+	// sent), the box's list with each one's Cancel. Read by withQueued.
+	queued []sendqueue.Item
 }
 
 // sessionReplyTo is the reply target for window (session, window) on host,
@@ -77,31 +96,78 @@ func sessionReplyTo(hs []mirror.HostView, host, session, window string) *session
 		if h.Owner != 0 || !h.Online || !h.Interactive {
 			return nil
 		}
-		return &sessionReply{host: host, session: session, window: window}
+		rp := &sessionReply{host: host, session: session, window: window}
+		for _, w := range h.Windows {
+			if w.Session == session && w.ID == window {
+				rp.queue = w.Claude && w.Status == mirror.StatusWaiting
+				break
+			}
+		}
+		return rp
 	}
 	return nil
 }
 
+// withQueued settles reply rp's box for the reader of ctx: a waiting
+// window's reply is queued only when the send queue is on (else it is sent,
+// as before, and the hub's prompt guard says why it was not typed), and its
+// box lists the window's messages the queue still holds. A failed read lists
+// none.
+func (s *Server) withQueued(ctx context.Context, rp *sessionReply) {
+	if rp == nil || !rp.queue {
+		return
+	}
+	if s.ext.SendQueue == nil {
+		rp.queue = false
+		return
+	}
+	items, err := s.ext.SendQueue.List(ctx, sendqueue.Target{Host: rp.host, Session: rp.session, Window: rp.window})
+	if err != nil {
+		s.logger.Printf("asks: the queue of %s/%s/%s: %v", rp.host, rp.session, rp.window, err)
+		return
+	}
+	for _, it := range items {
+		if it.State.Open() {
+			rp.queued = append(rp.queued, it)
+		}
+	}
+}
+
 // withSessionReplies sets the reply target of every waiting window's card in
 // items (a mirrored window, not an opencode one: its asks are relayed),
-// over hs. The Asks page's renders only (renderAsksPage, its live list).
-func withSessionReplies(items []attentionItem, hs []mirror.HostView) {
+// over hs, and whether its Done can be kept (a store to keep it in). The
+// Asks page's renders only (renderAsksPage, its live list).
+func (s *Server) withSessionReplies(ctx context.Context, items []attentionItem, hs []mirror.HostView) {
 	for i := range items {
 		it := &items[i]
 		if it.Kind != attentionKindSession || it.openCode != nil || it.card.ref.Host == "" {
 			continue
 		}
 		it.reply = sessionReplyTo(hs, it.card.ref.Host, it.card.ref.Session, it.card.ref.Window)
+		s.withQueued(ctx, it.reply)
+		it.doneKept = s.ext.WaitDone != nil
 	}
 }
 
 // asksReplyPlaceholder is a reply box's placeholder.
 const asksReplyPlaceholder = "Reply to the session…"
 
-// sessionReplyFormHTML is card key's reply box: a card form posting to the
-// session page's send route (ui.MirrorSendPath) — the host, session, window,
-// a fresh nonce (the route sends one message once) and the text — gated on a
-// fresh sign-in (data-step-up-form, ui.StepUpWhy's sentence).
+// sessionReplyFormHTML is card key's reply box: a card form gated on a fresh
+// sign-in (data-step-up-form, ui.StepUpWhy's sentence) that names the host,
+// session and window, and the typed text.
+//
+//   - A window that is not waiting: it posts to the session page's send
+//     route (ui.MirrorSendPath), with a fresh nonce (the route sends one
+//     message once).
+//   - 🔴 A WAITING WINDOW (rp.queue): it QUEUES the reply (ui.SendQueuePath,
+//     the session page's own "Queue for when idle"). Claude Code is at a
+//     permission prompt or a question, and a paste now would answer it —
+//     the hub refuses one (its prompt guard). The prompt is answered in the
+//     session, never here; the queue sends the reply once the window is idle
+//     again (internal/sendqueue's Decide), exactly once. The box lists what
+//     the queue still holds for the window, each with its Cancel (the
+//     queue's own route), and stays on the card (data-asks-stay: a 2xx
+//     clears the box and re-reads the feed, never takes the card away).
 func sessionReplyFormHTML(key string, rp *sessionReply) string {
 	if rp == nil {
 		return ""
@@ -115,14 +181,64 @@ func sessionReplyFormHTML(key string, rp *sessionReply) string {
 	if rp.window != "" {
 		fields += hidden("window", rp.window)
 	}
-	fields += hidden("nonce", newSendNonce())
-	return `<form method="POST" action="` + ui.MirrorSendPath + `" class="flex min-w-0 flex-col gap-2" data-asks-reply data-asks-controls` +
-		asksCardFormAttrs(key, ui.MirrorSendPath) + ` data-step-up-form data-step-up-why="` + esc(ui.StepUpWhy(stepup.WindowText())) + `">` + fields + `
+	action, send, extra, hint := ui.MirrorSendPath, "Send", "", ""
+	if rp.queue {
+		action, send, extra = ui.SendQueuePath, asksQueueWord, ` data-asks-stay data-asks-reply-queue`
+		hint = `<p class="text-xs text-fg2" data-asks-queue-hint>` + asksQueueHint + `</p>
+`
+	} else {
+		fields += hidden("nonce", newSendNonce())
+	}
+	return asksQueuedHTML(key, rp) + `<form method="POST" action="` + action + `" class="flex min-w-0 flex-col gap-2" data-asks-reply data-asks-controls` +
+		asksCardFormAttrs(key, action) + extra + ` data-step-up-form data-step-up-why="` + esc(ui.StepUpWhy(stepup.WindowText())) + `">` + fields + `
 <label for="` + esc(box) + `" class="sr-only">Reply to the session</label>
 <div class="` + ui.AskFormAnswerRowClass + `" data-asks-answer-row><textarea id="` + esc(box) + `" name="text" rows="1" placeholder="` + asksReplyPlaceholder + `" maxlength="` + strconv.Itoa(mirror.MaxPaste) + `" class="` + ui.AskFormAnswerInputClass + `" data-asks-reply-box></textarea>` +
-		`<div class="` + ui.AskFormBoxActionsClass + `" data-asks-answer-actions><button type="submit" class="` + ui.AsksCardSendClass + `" data-asks-reply-send>Send</button></div></div>
-</form>
+		`<div class="` + ui.AskFormBoxActionsClass + `" data-asks-answer-actions><button type="submit" class="` + ui.AsksCardSendClass + `" data-asks-reply-send>` + send + `</button></div></div>
+` + hint + `</form>
 `
+}
+
+// What a waiting window's reply box says (sessionReplyFormHTML).
+const (
+	asksQueueWord   = "Queue"
+	asksQueueHint   = "Answer the prompt in the session. Your reply is sent once the session is idle again."
+	asksQueuedWord  = "Queued"
+	asksSendingWord = "Sending"
+	asksCancelWord  = "Cancel"
+)
+
+// asksQueuedHTML is reply rp's list of the messages the queue holds for its
+// window, "" for none: each one's state ("Queued", or "Sending" once the
+// queue has claimed it), its text, and — while queued — a Cancel, a button
+// joined by form= to its own hidden card form posting to the queue's own
+// Cancel route (ui.SendQueueCancelPath), which stays on the card.
+func asksQueuedHTML(key string, rp *sessionReply) string {
+	if rp == nil || !rp.queue || len(rp.queued) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	var b, forms strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-1" data-asks-queued-list data-asks-controls>`)
+	for _, it := range rp.queued {
+		id := strconv.FormatInt(it.ID, 10)
+		word := asksQueuedWord
+		if it.State == sendqueue.Sending {
+			word = asksSendingWord
+		}
+		b.WriteString(`<div class="flex min-w-0 items-center gap-2 rounded-lg bg-s2 px-3 py-1 text-sm" data-asks-queued="` + id + `" data-state="` + esc(string(it.State)) + `">` +
+			`<span class="shrink-0 text-xs font-medium text-fg2" data-asks-queued-state>` + word + `</span>` +
+			`<span class="min-w-0 flex-1 truncate" data-asks-queued-text title="` + esc(it.Body) + `">` + esc(mirror.OneLine(it.Body, sendQueuePreview)) + `</span>`)
+		if it.State == sendqueue.Queued {
+			formID := key + "-cancel-" + id
+			cancel := ui.SendQueueCancelPath(it.ID)
+			b.WriteString(`<button type="submit" form="` + esc(formID) + `" class="` + ui.AsksSecondaryButtonClass + `" data-asks-queued-cancel>` + asksCancelWord + `</button>`)
+			forms.WriteString(`<form id="` + esc(formID) + `" method="POST" action="` + esc(cancel) + `" hidden` + asksCardFormAttrs(key, cancel) + ` data-asks-stay></form>
+`)
+		}
+		b.WriteString("</div>")
+	}
+	b.WriteString("</div>\n")
+	return b.String() + forms.String()
 }
 
 // asksWaitDoneHTML is waiting card it's Done: a button that sits in its
@@ -142,9 +258,9 @@ func asksWaitDoneHTML(it attentionItem) (button, form string) {
 // waitDoneable reports whether item it's card draws Done: a mirrored window
 // waiting on the reader (waitingSessionsIn's, its Done keyed there), never an
 // opencode window's ask (answered by its relayed answers) or an agent's
-// approval card.
+// approval card — and only where the Done can be kept (doneKept).
 func waitDoneable(it attentionItem) bool {
-	return it.Kind == attentionKindSession && it.openCode == nil && it.card.ref.Host != "" && strings.HasPrefix(it.Key, "session-")
+	return it.doneKept && it.Kind == attentionKindSession && it.openCode == nil && it.card.ref.Host != "" && strings.HasPrefix(it.Key, "session-")
 }
 
 // asksDoneWord is what a waiting card's Done says.
@@ -159,55 +275,36 @@ func waitSince(it attentionItem) int64 {
 	return it.Since.UnixMilli()
 }
 
-// asksWaitDone is each owner's waiting windows they marked Done, by item key:
-// the wait (waitSince) each was Done for. A window waiting that same wait is
-// left out of the queue (waitingSessionsIn); one that stopped waiting, or
-// waits a new one, drops its record. In this process's memory: a restart
-// shows a still-waiting window again (never hides a new one).
-type asksWaitDone map[int64]map[string]int64
-
-// markWaitDone records owner's Done of key at since.
-func (s *Server) markWaitDone(owner int64, key string, since int64) {
-	s.attention.mu.Lock()
-	defer s.attention.mu.Unlock()
-	if s.attention.waitDone == nil {
-		s.attention.waitDone = asksWaitDone{}
-	}
-	if s.attention.waitDone[owner] == nil {
-		s.attention.waitDone[owner] = map[string]int64{}
-	}
-	s.attention.waitDone[owner][key] = since
+// waitWindow is waiting item it's window, as a Done names it.
+func waitWindow(it attentionItem) waitdone.Window {
+	return waitdone.Window{Host: it.card.ref.Host, Session: it.card.ref.Session, Window: it.card.ref.Window}
 }
 
-// withoutWaitsDone is items (owner's waiting windows, waitingSessionsIn's,
-// every one the hub lists now) without those owner marked Done for the wait
-// they still show — and owner's records pruned to those. An item session
-// state covers (an episode: its row has its own Dismiss) is never left out.
-func (s *Server) withoutWaitsDone(owner int64, items []attentionItem, covered func(attentionItem) bool) []attentionItem {
-	s.attention.mu.Lock()
-	defer s.attention.mu.Unlock()
-	done := s.attention.waitDone[owner]
+// withoutWaitsDone is items (owner's waiting windows, waitingSessionsIn's)
+// without those owner marked Done for the wait they still show (the Done
+// store, internal/waitdone: kept across a restart). A window that waits
+// again shows a new wait, which no Done names, so its card is back. An item
+// session state covers (an episode: its row has its own Dismiss) is never
+// left out. No store, or a failed read: every item stays (never hides one).
+func (s *Server) withoutWaitsDone(ctx context.Context, owner int64, items []attentionItem, covered func(attentionItem) bool) []attentionItem {
+	if s.ext.WaitDone == nil || len(items) == 0 {
+		return items
+	}
+	done, err := s.ext.WaitDone.List(ctx, owner)
+	if err != nil {
+		s.logger.Printf("asks: the Done windows: %v", err)
+		return items
+	}
 	if len(done) == 0 {
 		return items
 	}
 	out := items[:0:0]
-	seen := map[string]bool{}
 	for _, it := range items {
-		since, ok := done[it.Key]
-		if !ok {
-			out = append(out, it)
-			continue
-		}
-		if since == waitSince(it) && !covered(it) {
-			seen[it.Key] = true
+		since, ok := done[waitWindow(it)]
+		if ok && it.Kind == attentionKindSession && since == waitSince(it) && !covered(it) {
 			continue
 		}
 		out = append(out, it)
-	}
-	for k := range done {
-		if !seen[k] {
-			delete(done, k)
-		}
 	}
 	return out
 }
@@ -218,7 +315,7 @@ func (s *Server) withoutWaitsDone(owner int64, items []attentionItem, covered fu
 // not found), else 404. A card's post is answered 204 (the card leaves); a
 // plain form goes back to the page.
 func (s *Server) handleAsksWaitDone(w http.ResponseWriter, r *http.Request) {
-	if s.ext.Attention == nil || s.ext.Mirror == nil {
+	if s.ext.Attention == nil || s.ext.Mirror == nil || s.ext.WaitDone == nil {
 		http.NotFound(w, r)
 		return
 	}
@@ -233,10 +330,11 @@ func (s *Server) handleAsksWaitDone(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
+	var doneIt attentionItem
 	found := false
 	for _, it := range s.waitingSessions(r.Context()) {
 		if it.Key == key && it.Kind == attentionKindSession && waitSince(it) == since {
-			found = true
+			doneIt, found = it, true
 			break
 		}
 	}
@@ -244,7 +342,11 @@ func (s *Server) handleAsksWaitDone(w http.ResponseWriter, r *http.Request) {
 		s.asksInlineGone(w, r, "That session is no longer waiting on you.")
 		return
 	}
-	s.markWaitDone(owner, key, since)
+	if err := s.ext.WaitDone.Mark(r.Context(), waitWindow(doneIt), since); err != nil {
+		s.logger.Printf("asks: mark %s Done: %v", key, err)
+		http.Error(w, "could not mark it done", http.StatusInternalServerError)
+		return
+	}
 	// The queue's diff clears the card's notification and every open page
 	// re-reads its list.
 	s.attentionMirrorChanged(owner)

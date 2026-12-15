@@ -391,6 +391,17 @@ const AsksOpenWideAttr = "data-asks-open-wide"
 // <the session's name>" (the card's data-asks-who).
 const AsksSentToastPrefix = "Sent to "
 
+// AsksQueuedToastPrefix leads the toast a queued reply shows (a waiting
+// window's reply box, data-asks-reply-queue): "Queued for <the session's
+// name>".
+const AsksQueuedToastPrefix = "Queued for "
+
+// AsksRefreshEvent, dispatched on the Open feed, asks its live refresh
+// (AttentionLiveScript) to re-read the list now: a card form that keeps its
+// card (data-asks-stay: a queued reply, a queued message's Cancel) fires it
+// once the post is taken, so the card draws what the server holds now.
+const AsksRefreshEvent = "asks:refresh"
+
 // A card post's refusal when the server's own fragment is not what came back
 // (the feed's script: refusal), and the feed notice's lead when the card is
 // gone meanwhile (refused).
@@ -643,6 +654,31 @@ var asksFeedJS = `(function () {
     var a = document.activeElement;
     if (l && l.next && (l.focus || !a || a === document.body)) focusCard(document.getElementById(l.next));
   }
+  // stay: the server took a post that KEEPS its card (data-asks-stay: a
+  // waiting window's queued reply, a queued message's Cancel). The card is
+  // not leaving after all; its box is emptied (a box holding text holds the
+  // live refresh back), and the feed is re-read now, so the card draws what
+  // the queue holds (Queued, with its Cancel) as the server says.
+  function stay(id, form) {
+    var l = leaving[id]; delete leaving[id];
+    var c = document.getElementById(id) || (l && l.node);
+    if (c) {
+      c.removeAttribute('` + AsksCollapsingAttr + `');
+      c.removeAttribute('data-asks-leaving');
+      c.removeAttribute('aria-busy');
+    }
+    var box = form.querySelector('textarea');
+    if (box) {
+      box.value = '';
+      try { box.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      if (document.activeElement === box) box.blur();
+    }
+    if (l && l.who && form.hasAttribute('data-asks-reply-queue') && window.toast) window.toast('` + AsksQueuedToastPrefix + `' + l.who, { tone: 'info' });
+    count();
+    released();
+    var list = feed();
+    if (list) try { list.dispatchEvent(new Event('` + AsksRefreshEvent + `')); } catch (e) {}
+  }
   // keepDrawn: the settled cards the server drew (?settled=: a plain form's
   // landing) are kept too, so the live refresh puts them back as well.
   function keepDrawn() {
@@ -773,6 +809,7 @@ var asksFeedJS = `(function () {
       if (ev.target !== form || !leaving[id]) return;
       var x = ev.detail && ev.detail.xhr;
       if (x && x.status >= 200 && x.status < 300) {
+        if (form.hasAttribute('data-asks-stay')) { stay(id, form); return; }
         if (then) try { fetch(then, { method: 'POST', credentials: 'same-origin', headers: { 'HX-Request': 'true', '` + AsksCardHeader + `': '1' } }).catch(function () {}); } catch (err) {}
         settle(id, x);
       } else refused(id, x);

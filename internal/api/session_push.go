@@ -1211,6 +1211,7 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 		}
 		if row.own && ep.Kind == sessionstate.KindMirror {
 			row.reply = sessionReplyTo(rd.hosts, ep.Host, ep.TmuxSession, ep.Window)
+			s.withQueued(ctx, row.reply)
 		}
 		row.act = s.episodeRowActions(row)
 		rows = append(rows, row)

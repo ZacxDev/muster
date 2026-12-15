@@ -56,6 +56,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -1735,6 +1736,8 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		Pins:        pins.NewPG(pool),
 		SessionTags: sessiontags.NewPG(pool),
 		Recents:     recents.NewPG(pool),
+		// A waiting window's Done (0243): A's Done must not hide B's window.
+		WaitDone: waitdone.NewPG(pool),
 		// Session routing (0021), on: A's route is a real object B must not reach.
 		Routes:    plugins.NewPG(pool),
 		Routing:   &Routing{},

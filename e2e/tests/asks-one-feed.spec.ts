@@ -14,20 +14,27 @@ import { cc, MirrorRig } from '../lib/mirrorhost';
 //
 //   - the feed fills the width: three columns of cards at 1504px (two in a
 //     1152px column before), one on a phone with nothing scrolling sideways;
-//   - a waiting window's card is answered IN PLACE: typed into its reply box
-//     and sent to THAT window (the host's paste record), the page never
-//     navigating; another waiting window's Done takes its card off the feed
-//     for good (a reload does not bring it back while it waits the same wait);
+//   - a waiting window's card shows what it waits on (the pending command),
+//     and its reply is QUEUED in place: the card says Queued, nothing is
+//     typed into the prompt, and once the prompt is answered in the session
+//     the reply lands in THAT window (the host's paste record), once, the
+//     page never navigating; another window's queued reply is cancelled from
+//     its card and never sent, and its Done takes the card off the feed for
+//     good (a reload does not bring it back while it waits the same wait);
 //   - a reply draft is a card of the same feed;
 //   - History, at the top of the page, reaches Done.
 //
 // 🔴 RED AT THE BASE: two columns in a capped column, no reply box, no Done,
-// the draft on a tab of its own, no History link.
+// the draft on a tab of its own, no History link — and, before the queue, a
+// reply posted to the send route, which the hub's prompt guard refused.
 
 const rig = new MirrorRig(asksOneFeedPort, 'e2e-onefeed', {
   MUSTER_PLUGINS: '1',
   MUSTER_TASK_ROUTING: '1',
   MUSTER_FOCUS_INTERVAL: '0',
+  // The send queue sends after 1 s idle (its minimum), so a queued reply
+  // lands within the test's wait once the prompt is answered.
+  MUSTER_SEND_QUEUE_IDLE: '1s',
 });
 const origin = rig.origin;
 const stamp = Date.now().toString(36);
@@ -56,7 +63,12 @@ test.beforeAll(async () => {
   const now = Math.floor(Date.now() / 1000);
   const lines: string[] = [];
   [PLUM, KIWI].forEach((s, i) => {
-    transcripts[s] = rig.transcript(cc.prompt(`the prompt of ${s}`) + cc.reply(`Finished the work in ${s}. Anything else?`), 'w' + i);
+    // Each waits on a Bash command's permission prompt: the call has no
+    // result yet (what the host reads as the window's Pending).
+    transcripts[s] = rig.transcript(
+      cc.prompt(`the prompt of ${s}`) + cc.reply(`Finished the work in ${s}. Publishing now.`) + cc.toolUse('t-' + s, 'Bash', { command: `npm publish --tag ${s}` }),
+      'w' + i,
+    );
     waiting(s, Date.now() - 60_000 * (i + 1));
     lines.push(`${s}|@${i + 1}|1|1|claude|${now - 60 * (i + 1)}|${transcripts[s]}`);
   });
@@ -114,45 +126,61 @@ test.describe('wide desktop 1504×900', () => {
     });
     expect(lefts.length, `cards side by side in the first row: ${lefts}`).toBe(3);
 
-    // A REPLY TO A WAITING WINDOW, IN PLACE — through the session page's own
-    // send route, so under its own gates. While Claude Code reports the
-    // window WAITING (a permission prompt, a question) the hub's prompt guard
-    // types nothing (Enter would answer the prompt): the card says so in the
-    // route's own words, keeps the typed text, and the page stays put.
+    // A WAITING WINDOW'S CARD SAYS WHAT IT WAITS ON: the command at its
+    // permission prompt, read by its host.
     const plum = sessionCard(page, PLUM);
+    await expect(plum.locator('[data-attention-text]')).toContainText(`npm publish --tag ${PLUM}`);
+    // ITS REPLY IS QUEUED, IN PLACE. The prompt is answered in the session,
+    // never here: the reply waits in the session's send queue, the card says
+    // so, and nothing is typed into the prompt.
     const box = plum.locator('textarea[name="text"]');
     await expect(box).toBeVisible();
     const url0 = page.url();
     const pasted = transcripts[PLUM] + '.pasted';
-    const before = fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '';
+    const pastedNow = () => (fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '');
+    const before = pastedNow();
     await box.fill('Ship it, then stop.');
-    const refused = page.waitForResponse((r) => new URL(r.url()).pathname === '/mirror/view/send' && r.request().method() === 'POST');
+    const queued = page.waitForResponse((r) => new URL(r.url()).pathname === '/send-queue' && r.request().method() === 'POST');
     await plum.locator('[data-asks-reply-send]').click();
-    expect((await refused).status(), 'the prompt guard refused it').toBe(409);
-    await expect(plum.locator('[data-asks-card-refusal]')).toContainText('Claude is waiting on a permission prompt');
-    await expect(box, 'the typed reply is kept').toHaveValue('Ship it, then stop.');
+    expect((await queued).status(), 'the queue took it').toBe(204);
+    const row = plum.locator('[data-asks-queued]');
+    await expect(row, 'the card says the reply is queued').toHaveCount(1);
+    await expect(row.locator('[data-asks-queued-state]')).toHaveText('Queued');
+    await expect(row).toContainText('Ship it, then stop.');
+    await expect(row.locator('[data-asks-queued-cancel]')).toBeVisible();
+    await expect(box, 'the box is empty again').toHaveValue('');
     expect(page.url(), 'the page never navigated').toBe(url0);
-    expect((fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '').slice(before.length), 'nothing was typed into the prompt').toBe('');
-    // The prompt is answered in the terminal (Claude Code back at its idle
-    // prompt), and the same Send lands in THAT window.
+    await page.waitForTimeout(2_500);
+    expect(pastedNow().slice(before.length), 'nothing was typed into the prompt').toBe('');
+    // The prompt is answered in the terminal (the command ran: Claude Code
+    // back at its idle prompt), and the queued reply lands in THAT window.
+    fs.appendFileSync(transcripts[PLUM], cc.toolResult('t-' + PLUM, 'published'));
     writeFileAtomic(transcripts[PLUM] + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() }));
-    // (The live refresh, which would take the card off now, waits: its box
-    // holds text. The host's next report is within its 300ms refresh.)
-    await page.waitForTimeout(1_500);
-    const sent = page.waitForResponse((r) => new URL(r.url()).pathname === '/mirror/view/send' && r.request().method() === 'POST');
-    await plum.locator('[data-asks-reply-send]').click();
-    expect((await sent).status(), 'the send route took it').toBe(204);
-    await expect.poll(() => (fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '').slice(before.length), { message: 'the window took the reply', timeout: 15_000 }).toContain('Ship it, then stop.');
+    await expect.poll(() => pastedNow().slice(before.length), { message: 'the window took the queued reply', timeout: 20_000 }).toContain('Ship it, then stop.');
+    // Once: later passes of the queue send nothing more.
+    await page.waitForTimeout(3_000);
+    expect(pastedNow().slice(before.length).split('Ship it, then stop.').length - 1, 'the reply was sent exactly once').toBe(1);
     expect(page.url(), 'the page never navigated').toBe(url0);
-    // The card leaves the feed (the window then goes on working, as Claude Code would).
-    writeFileAtomic(transcripts[PLUM] + '.status', JSON.stringify({ status: 'busy', statusUpdatedAt: Date.now() }));
+    // The window no longer waits: its card leaves the feed.
     await expect(sessionCard(page, PLUM)).toHaveCount(0, { timeout: 15_000 });
     // The other window got nothing.
     const kiwiPasted = transcripts[KIWI] + '.pasted';
     expect(fs.existsSync(kiwiPasted) ? fs.readFileSync(kiwiPasted, 'utf8') : '', 'the reply went to its own window only').not.toContain('Ship it');
 
-    // DONE: the card leaves, and a reload does not bring it back.
+    // A QUEUED REPLY IS CANCELLED FROM ITS CARD, and never sent.
     const kiwi = sessionCard(page, KIWI);
+    await kiwi.locator('textarea[name="text"]').fill('Never mind.');
+    const queued2 = page.waitForResponse((r) => new URL(r.url()).pathname === '/send-queue' && r.request().method() === 'POST');
+    await kiwi.locator('[data-asks-reply-send]').click();
+    expect((await queued2).status()).toBe(204);
+    await expect(kiwi.locator('[data-asks-queued]')).toHaveCount(1);
+    const cancelled = page.waitForResponse((r) => /^\/send-queue\/\d+\/cancel$/.test(new URL(r.url()).pathname));
+    await kiwi.locator('[data-asks-queued-cancel]').click();
+    expect((await cancelled).status(), 'the queue cancelled it').toBe(204);
+    await expect(kiwi.locator('[data-asks-queued]'), 'the card no longer lists it').toHaveCount(0);
+    expect(page.url(), 'Cancel never navigated').toBe(url0);
+
+    // DONE: the card leaves, and a reload does not bring it back.
     const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/attention/sessions/done');
     await kiwi.locator('[data-asks-done]').click();
     expect((await done).status()).toBe(204);
@@ -161,6 +189,8 @@ test.describe('wide desktop 1504×900', () => {
     await page.reload();
     await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
     await expect(sessionCard(page, KIWI), 'a reload brought the Done card back').toHaveCount(0);
+    // The cancelled reply was never sent, the window still waiting or not.
+    expect(fs.existsSync(kiwiPasted) ? fs.readFileSync(kiwiPasted, 'utf8') : '', 'the cancelled reply was never sent').not.toContain('Never mind.');
 
     // A DRAFT IS A CARD OF THE FEED (its drafts list, in the same grid).
     const draft = page.locator(`[data-asks-feed-grid] #asks-drafts-pending #draft-${ids.draft}`);
