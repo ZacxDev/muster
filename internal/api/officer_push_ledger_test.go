@@ -109,7 +109,6 @@ var notOfficerRouted = map[string]string{
 	"hostjobs.go Server.raiseHostJobNotice -> askFiled":                   "not officer-reachable: a scheduled host job's failed run (a job is a host's declared command, never an officer)",
 	"owner_ask.go Server.raiseCard -> askFiled":                           "not officer-reachable: the chief's ask_owner",
 	"routing_rules.go Server.toolRoutingRulePropose -> proposalCardFiled": "not officer-reachable: the chief's routing_rule_propose",
-	"session_route_notify.go Server.notifyChiefRouted -> goNotify":        "not officer-reachable: the chief's route_to_session",
 	"chief_reply_push.go Server.chiefReplied -> pushTask":                 "not officer-reachable: only a person's chief, on a turn its owner typed or on its owner's answer to its ask",
 	"succession.go Server.armSuccessionPush -> pushTask":                  "not officer-reachable: the chief's succession",
 	"task_routing.go Server.askOwnerAboutTask -> askFiled":                "not officer-reachable: the chief's task_route_attention",
