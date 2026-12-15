@@ -251,6 +251,12 @@ func TestEveryAskTheChiefRaisesIsACardAtItsCall(t *testing.T) {
 
 	// A page share's card, by the tools themselves: a page, then its link.
 	f.srv.ext.Pages = pages.NewPG(f.pool)
+	// The page goes before the fixture's owner does (cleanups run last first):
+	// a page left behind keeps its owner's row, and the package's database is
+	// shared by every test after this one.
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM pages WHERE owner_id = $1`, f.owner)
+	})
 	created := f.callRaw(f.chief, pageCreateTool, map[string]any{"title": "Orchard rota", "blocks": []map[string]any{{"type": "markdown", "text": "Rota."}}})
 	var pg struct {
 		ID int64 `json:"page_id"`
