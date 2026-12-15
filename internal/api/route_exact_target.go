@@ -67,11 +67,6 @@ const (
 	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
 	// unresolvedSettled: a settled message, for which no ask is raised.
 	unresolvedSettled = "nothing was raised: the message is already settled, so it needs nothing more; nothing more to do."
-	// unresolvedNoted: a message that needs no answer (messageNeedsNoAnswer),
-	// recorded for the owner as a closed notice and settled (noteMessage).
-	unresolvedNoted = "muster recorded it for your owner as a notice, not a question: its plugin marked it no_reply, so " +
-		"there is nothing to answer, and it is now settled. If your owner must act on it, file a task (task_create_gated) " +
-		"or ask them (ask_owner); otherwise nothing more to do."
 )
 
 // arcTagPrefix begins a task tag naming a cairn arc.
@@ -266,15 +261,17 @@ func unresolvedRouteWhy(x exactTargets) string {
 // as an ask linked to it (one OPEN per message, attention_asks_one_open_per_plugin_message),
 // which settles the message when answered and closes once the message is acted
 // on (the unrouted-message sweep) — except a message that needs no answer
-// (messageNeedsNoAnswer: its plugin marked it no_reply), which is recorded as a
-// notice filed closed and settled (noteMessage): nothing is left open.
+// (messageNeedsNoAnswer: its plugin marked it a status message), which is
+// recorded as a notice filed closed and settled (noteMessage): nothing is left
+// open.
 //
 // It returns the refusal's last sentence, which says what is TRUE now:
 // unresolvedSurfaced only when a card or ask about the item is open to the
 // owner; for a task its upstream or a session has claimed, that no card was
 // raised and why (someone is on it); for a settled message, that nothing was
 // raised because it needs nothing more (unresolvedSettled); for a message
-// recorded as a notice, that it was (unresolvedNoted); otherwise
+// recorded as a notice, that it was and whether it is settled (notedSaid);
+// otherwise
 // unresolvedNotSurfaced, which
 // tells the chief to tell its owner.
 func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) string {
@@ -300,14 +297,15 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
 	var err error
 	if messageNeedsNoAnswer(it.msg) {
-		err = s.noteMessage(octx, it.msg, why)
+		err = s.noteMessage(octx, it.msg, notedRouteWhere(why))
 	} else {
 		question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
 		err = s.raiseMessageAsk(octx, it.msg, question, headline)
 	}
+	if said := notedSaid(err); said != "" {
+		return said
+	}
 	switch {
-	case errors.Is(err, errMessageNoted):
-		return unresolvedNoted
 	case errors.Is(err, errMessageSettled):
 		return unresolvedSettled
 	case err != nil:

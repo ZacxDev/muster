@@ -288,6 +288,13 @@ type MessageIn struct {
 	// the message waits ConversationRouteTimeout instead of RouteTimeout
 	// (internal/api's routeTimeout; migration 0062). Optional; false when absent.
 	HumanConversation bool `json:"human_conversation"`
+	// Class is the plugin's declaration of what the message is (migration
+	// 0241): MessageClassStatus marks a STATUS message, one that reports
+	// something and asks nothing of the owner. Such a message the chief does
+	// not route or act on is recorded for the owner as a closed notice, never
+	// an open ask (internal/api messageNeedsNoAnswer). It changes nothing else.
+	// Optional; "" (absent) is today's behaviour. Any other value is refused.
+	Class string `json:"class"`
 	// Kind and Venue are a plugin bound to an officer's (outbound.go): what
 	// the message is (MessageKinds; "" is note) and where it happened.
 	// Refused on any other plugin.
@@ -305,6 +312,15 @@ type MessageIn struct {
 	Person *EngagementPerson `json:"person,omitempty"`
 	Event  *EngagementEvent  `json:"event,omitempty"`
 }
+
+// MessageClassStatus is the one MessageIn.Class: a status message, which
+// reports something and asks nothing of the owner (migration 0241's CHECK
+// holds the set).
+const MessageClassStatus = "status"
+
+// IsStatus reports whether the plugin declared m a status message
+// (MessageIn.Class).
+func (m Message) IsStatus() bool { return m.Class != nil && *m.Class == MessageClassStatus }
 
 // Message is one row of plugin_messages.
 type Message struct {
@@ -346,6 +362,8 @@ type Message struct {
 	Thread *string `json:"thread,omitempty"`
 	// HumanConversation is MessageIn.HumanConversation as stored.
 	HumanConversation bool `json:"humanConversation"`
+	// Class is MessageIn.Class as stored; nil when the plugin sent none.
+	Class *string `json:"class,omitempty"`
 	// Kind and Venue are MessageIn's as stored (a bound plugin's message);
 	// OfficerItemID is the officer item it became (routed_to "officer").
 	Kind          *string `json:"kind,omitempty"`
@@ -476,6 +494,9 @@ func (in MessageIn) Validate() error {
 		if fence.Unsafe(r) {
 			return invalid("sender_name is one line, with no control or invisible characters")
 		}
+	}
+	if in.Class != "" && in.Class != MessageClassStatus {
+		return invalid("class is %q or absent", MessageClassStatus)
 	}
 	if in.Thread != "" && !ValidThread(in.Thread) {
 		return invalid("thread is 1-%d bytes with no spaces, control or invisible characters", MaxThreadLen)

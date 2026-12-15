@@ -30,3 +30,23 @@ func TestASenderNameIsOneShortLineOrRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestAClassIsStatusOrAbsent: MessageIn.class is a closed set: "status", or
+// absent; anything else is refused by name rather than stored.
+func TestAClassIsStatusOrAbsent(t *testing.T) {
+	base := MessageIn{ExternalID: "x1", Body: "b"}
+	for _, ok := range []string{"", "status"} {
+		in := base
+		in.Class = ok
+		if err := in.Validate(); err != nil {
+			t.Errorf("class %q refused: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"Status", "notice", "fyi", " status", "status\n"} {
+		in := base
+		in.Class = bad
+		if err := in.Validate(); err == nil || !strings.Contains(err.Error(), `class is "status" or absent`) {
+			t.Errorf("class %q: %v, want refused by name", bad, err)
+		}
+	}
+}

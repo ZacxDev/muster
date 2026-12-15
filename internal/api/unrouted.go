@@ -126,11 +126,19 @@ func (s *Server) sweepUnroutedMessages(ctx context.Context) {
 }
 
 // raiseUnroutedAsk raises the ask for message m, as its owner, and tells the
-// owner's devices; ErrTooMany when the owner's open asks are at the cap. A
-// disposition racing it is caught by the next sweep's close;
-// a second sweep racing it, by the unique link.
+// owner's devices — or notes a status message (messageNeedsNoAnswer) as a
+// closed notice (noteMessage); ErrTooMany when the owner's open asks are at
+// the cap. A disposition racing it is caught by the next sweep's close;
+// a second sweep racing it, by the unique link (an ask) or the one-notice
+// index (a note).
 func (s *Server) raiseUnroutedAsk(ctx context.Context, m plugins.Message) error {
 	octx := s.attentionPrincipal(ctx, m.OwnerID)
+	if messageNeedsNoAnswer(m) {
+		if err := s.noteMessage(octx, m, notedSweepWhere()); notedSaid(err) == "" {
+			return err
+		}
+		return nil
+	}
 	return s.raiseMessageAsk(octx, m, s.unroutedQuestion(octx, m), "")
 }
 
@@ -196,32 +204,79 @@ func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, questi
 }
 
 // messageNeedsNoAnswer is THE rule for whether a message muster would put in
-// front of the owner needs no answer from them: its plugin marked it no_reply
-// (plugins.MessageIn.NoReply), so nobody may answer it — no reply draft can
-// be filed for it — and an ask about it could only be acknowledged. A plugin
-// field, never a reading of the message's words. The unrouted-message sweep
-// holds the same line in SQL: a no_reply message never awaits a disposition
-// (internal/plugins awaitsDisposition), so only an unresolved route reaches
-// here with one.
-func messageNeedsNoAnswer(m plugins.Message) bool { return m.NoReply }
+// front of the owner needs nothing from them: its plugin DECLARED it a status
+// message (plugins.MessageIn.Class "status": it reports something and asks
+// nothing). A plugin field, never a reading of the message's words.
+//
+// 🔴 NOT no_reply. no_reply says nobody may REPLY to the message, not that
+// nobody needs to ACT on it: a release approval or a pull-request review
+// arrives no_reply and still needs the owner. A no_reply message without the
+// status mark is asked about as any other (raiseMessageAsk).
+func messageNeedsNoAnswer(m plugins.Message) bool { return m.IsStatus() }
 
-// errMessageNoted: the message needed no answer (messageNeedsNoAnswer), so it
-// was recorded as a closed notice (noteMessage), not asked.
-var errMessageNoted = errors.New("the message needs no answer: it was recorded as a notice, not asked")
+// noteMessage's outcomes. errMessageNoted: recorded as a closed notice and
+// settled. errMessageNotedUnsettled: recorded, but the settle failed, so the
+// message is NOT settled (the chief must not be told it is).
+// errMessageAlreadyNoted: a notice for the message already exists
+// (attention_asks_one_notice_per_plugin_message): another route or sweep
+// recorded it first, and nothing was filed again.
+var (
+	errMessageNoted          = errors.New("the message asks nothing: it was recorded as a notice and settled")
+	errMessageNotedUnsettled = errors.New("the message asks nothing: it was recorded as a notice, but could not be settled")
+	errMessageAlreadyNoted   = errors.New("the message was already recorded as a notice")
+)
 
-// noteMessage records message m — one that needs no answer
-// (messageNeedsNoAnswer), which the chief could not route (why) — for the
-// owner as a NOTICE FILED CLOSED (attention.New.Closed): on the Done tab, the
-// Notices filter and search, with the whole message, its state "No action
-// needed" (attention.Ask.NotedMessage). It is never open, so it is not
-// counted, needs no Dismiss and pushes nothing. The message is then settled
-// as muster (plugins.SettledByMuster), so a later route of it raises nothing
-// again (errMessageSettled). As octx's principal (m's owner).
-func (s *Server) noteMessage(octx context.Context, m plugins.Message, why string) error {
+// notedSaid is what the chief's refused route says for each of noteMessage's
+// outcomes; "" for any other error.
+func notedSaid(err error) string {
+	const what = "muster recorded it for your owner as a notice, not a question: its plugin marked it a status message, " +
+		"which asks nothing of your owner"
+	const escalate = " If your owner must act on it, file a task (task_create_gated) or ask them (ask_owner); otherwise nothing more to do."
+	switch {
+	case errors.Is(err, errMessageNoted):
+		return what + ", and it is now settled." + escalate
+	case errors.Is(err, errMessageNotedUnsettled):
+		return what + ". It could not be marked settled, so it may still show as awaiting you; do not route it again." + escalate
+	case errors.Is(err, errMessageAlreadyNoted):
+		return "muster already recorded it for your owner as a notice (its plugin marked it a status message); nothing more to do."
+	}
+	return ""
+}
+
+// notedRouteWhere is noteMessage's where for a message the chief could not
+// route (why: unresolvedRouteWhy).
+func notedRouteWhere(why string) string {
+	return "Not routed to a session: " + fence.Sanitize(why) + "."
+}
+
+// notedSweepWhere is noteMessage's where for a message the unrouted-message
+// sweep found not acted on.
+func notedSweepWhere() string {
+	return strconv.Itoa(int(plugins.UnroutedAskAfter/time.Minute)) +
+		" minutes after it reached your chief, it is not routed to a session, has no reply draft, and was not settled."
+}
+
+// noteMessage records message m — a status message (messageNeedsNoAnswer) —
+// for the owner as a NOTICE FILED CLOSED (attention.New.Closed): on the Done
+// tab, the Notices filter and search, with the whole message, its state "No
+// action needed" (attention.Ask.NotedMessage), true by the plugin's own
+// declaration. where says how it got here (notedRouteWhere,
+// notedSweepWhere). It is never open, so it is not counted, needs no Dismiss
+// and pushes nothing. As octx's principal (m's owner).
+//
+// 🔴 AT MOST ONE NOTICE PER MESSAGE, IN THE DATABASE: the notice is filed
+// first, under attention_asks_one_notice_per_plugin_message, so two routes or
+// a route and a sweep racing it file one (the loser gets
+// errMessageAlreadyNoted). The message is then settled as muster
+// (plugins.SettledByMuster); the two stores are two transactions, so a failed
+// settle is REPORTED (errMessageNotedUnsettled), never claimed done. A later
+// route or sweep files nothing either way: the index refuses a second notice,
+// and the sweep skips a message with any ask (internal/plugins unroutedDue).
+func (s *Server) noteMessage(octx context.Context, m plugins.Message, where string) error {
 	if m.SettleReason != nil {
 		return errMessageSettled
 	}
-	question, headline := s.notedMessageQuestion(octx, m, why)
+	question, headline := s.notedMessageQuestion(octx, m, where)
 	a, err := s.ext.Attention.Create(octx, attention.New{
 		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
 		Question:        question,
@@ -230,29 +285,36 @@ func (s *Server) noteMessage(octx context.Context, m plugins.Message, why string
 		Closed:          true,
 		PluginMessageID: m.ID,
 	})
-	if err != nil {
+	var pg *pgconn.PgError
+	switch {
+	case errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "attention_asks_one_notice_per_plugin_message":
+		return errMessageAlreadyNoted
+	case err != nil:
 		s.logger.Printf("plugins: record message %d as a notice: %v", m.ID, err)
 		return err
 	}
-	if settler, ok := s.ext.Plugins.(plugins.PRReviewSettler); ok {
-		reason := plugins.SettledByMuster + "no answer is possible (its plugin marked it no_reply); recorded for the owner as notice " +
-			strconv.FormatInt(a.ID, 10)
-		if err := settler.SettleAsMuster(octx, m.ID, reason, "noted"); err != nil {
-			s.logger.Printf("plugins: settle message %d after recording it as notice %d: %v", m.ID, a.ID, err)
-		}
-	}
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	settler, ok := s.ext.Plugins.(plugins.PRReviewSettler)
+	if !ok {
+		return errMessageNotedUnsettled
+	}
+	reason := plugins.SettledByMuster + "a status message that asks nothing of the owner (its plugin declared class status); " +
+		"recorded for the owner as notice " + strconv.FormatInt(a.ID, 10)
+	if err := settler.SettleAsMuster(octx, m.ID, reason, "noted"); err != nil {
+		s.logger.Printf("plugins: settle message %d after recording it as notice %d: %v", m.ID, a.ID, err)
+		return errMessageNotedUnsettled
+	}
 	return errMessageNoted
 }
 
 // notedMessageQuestion is the notice noteMessage files for message m, and its
 // headline: the message first (messageHeadline, as an ask about a message
-// leads), then why nothing is asked and why it went to no session, then the
+// leads), then why nothing is asked and how it got here (where), then the
 // message (messageDetails).
-func (s *Server) notedMessageQuestion(ctx context.Context, m plugins.Message, why string) (question, headline string) {
+func (s *Server) notedMessageQuestion(ctx context.Context, m plugins.Message, where string) (question, headline string) {
 	head := messageHeadline(s.pluginLabel(ctx, m), m)
-	q := head + "\n\nNo action needed: its plugin marked it as a message nobody can answer, so muster recorded it here " +
-		"and asked you nothing. Not routed to a session: " + fence.Sanitize(why) + ".\n\n" + messageDetails(m)
+	q := head + "\n\nNo action needed: its plugin marked it a status message, which asks nothing of you, so muster " +
+		"recorded it here and asked you nothing. " + where + "\n\n" + messageDetails(m)
 	return fence.Cut(q, attention.MaxQuestionRunes), head
 }
 
@@ -310,19 +372,30 @@ func messageDetails(m plugins.Message) string {
 		fence.Sanitize(fence.Cut(m.Body, unroutedPreviewRunes))
 }
 
+// headlineUnverifiedMark follows an unverified sender on an ask's first line
+// (messageHeadline): short, so the 80-character headline keeps the subject.
+const headlineUnverifiedMark = "(unverified)"
+
 // messageHeadline is message m of the plugin labelled label (already
 // sanitised) on one line, as an ask about it leads: "<label>: <sender> —
 // <subject>", or "<label>: <sender>" when it has no subject. The sender is
 // the plugin's display name for it (sender_name) when it sent one, else the
-// raw sender, sanitised either way; no provenance on this line (no id, no
-// UNVERIFIED mark): the body's From line carries the raw sender and the mark
-// (messageDetails).
+// raw sender, sanitised either way, with no id: the body's From line carries
+// the raw sender and the full UNVERIFIED mark (messageDetails).
+//
+// 🔴 AN UNVERIFIED SENDER KEEPS A SHORT MARK HERE (headlineUnverifiedMark),
+// display name or not: this line leads the push and the Asks list, and a name
+// alone there would let anyone who can post through the plugin read as the
+// person they name. A verified sender has none.
 func messageHeadline(label string, m plugins.Message) string {
 	who := fence.Sanitize(m.Sender)
 	if m.SenderName != nil {
 		if name := strings.TrimSpace(fence.Sanitize(*m.SenderName)); name != "" {
 			who = name
 		}
+	}
+	if !m.SenderVerified {
+		who += " " + headlineUnverifiedMark
 	}
 	h := label + ": " + who
 	if subject := strings.TrimSpace(fence.Sanitize(m.Subject)); subject != "" {
