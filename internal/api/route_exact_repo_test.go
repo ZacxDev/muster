@@ -55,6 +55,86 @@ func TestAnyMentionOfAPullRequestTurnsTheRepoFallbackOff(t *testing.T) {
 	}
 }
 
+// TestRound3PullRequestShapesTurnTheRepoFallbackOff (REGRESSION, #1431's
+// round 3): CJK text (Han, Hiragana, Katakana, Hangul are word sides, not
+// letters), full-width ASCII, GitHub's "GH-N" autolink, the pull_request
+// family and an API "pulls/N" path each mention a pull request; a CJK or
+// full-width text with none of them still does not.
+//
+// RED at ee1997feb for every positive case. RED by mutation, each arm by its
+// own cases: the CJK side dropped ("的PR9917", "のPR9917", "PR需要", "PRを",
+// "PR을"), the full-width read dropped ("ＰＲ 9917", "ｐｒ９９１７", "Item ＃9917"),
+// "gh-" dropped ("GH-9917"), the pull/merge-request arm reduced to merge
+// ("pull_request 9917", "pullrequest", "PullRequest"), "pulls/" dropped
+// ("/pulls/9917"). "Item ＃9917" was green at ee1997feb (its '＃' was listed
+// then): it guards the full-width read, it is not a regression case.
+func TestRound3PullRequestShapesTurnTheRepoFallbackOff(t *testing.T) {
+	for _, text := range []string{
+		"仓库 acme-labs/ledger-core 的PR9917需要rebase",
+		"リポジトリ acme-labs/ledger-core のPR9917はリベースが必要です",
+		"仓库 acme-labs/ledger-core 的 PR需要rebase",
+		"acme-labs/ledger-core のPRをレビューしてください",
+		"acme-labs/ledger-core PR을 리뷰해 주세요",
+		"ＰＲ 9917 on acme-labs/ledger-core needs a rebase",
+		"ｐｒ９９１７ needs a rebase",
+		"Item ＃9917 needs a rebase",
+		"GH-9917 needs a rebase", "see gh-9917",
+		"pull_request 9917", "the pullrequest needs a rebase", "PullRequest 9917",
+		"see /repos/acme-labs/ledger-core/pulls/9917",
+	} {
+		if !namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{
+		"仓库 acme-labs/ledger-core 的夜间构建失败了",
+		"リポジトリ acme-labs/ledger-core の夜間ビルドが失敗しました",
+		"ａｃｍｅ build failed at step ３", "a high-5 for the 3.2GHz build", "see /repos/acme-labs/ledger-core/pulls",
+		"the upull_requests table",
+	} {
+		if namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = true, want false", text)
+		}
+	}
+}
+
+// TestCJKWordsAndTheProlongedMarkTurnTheRepoFallbackOff (REGRESSION, #1440's
+// round 1): "pull request" or "merge request" written in Japanese, Chinese
+// or Korean, and "PR" after the prolonged sound mark 'ー' (full or
+// half-width: a Script=Common letter, so not a CJK side by script) each
+// mention a pull request; a full-width '＿' stays a side ("x＿PR 9917"); a
+// CJK text naming none of them still does not.
+//
+// RED at ee1997feb and at 92fc67e89 for the native words and the 'ー' cases;
+// "x＿PR 9917" is RED at 92fc67e89 only (that commit's full-width read made
+// '＿' a '_'). "テストPR 9917" (its side is the Katakana 'ト') is green at
+// 92fc67e89: it pins \p{Katakana} in prSideChar, which no other case did.
+// RED by mutation: prNativeWords dropped (the native words), U+30FC/U+FF70
+// dropped from prSideChar (the 'ー'/'ｰ' cases), \p{Katakana} dropped
+// ("テストPR 9917"), '＿' folded again ("x＿PR 9917").
+func TestCJKWordsAndTheProlongedMarkTurnTheRepoFallbackOff(t *testing.T) {
+	for _, text := range []string{
+		"プルリク9917をレビュー", "acme-labs/ledger-core のプルリクエストを確認してください",
+		"マージリクエスト 9917", "仓库的拉取请求9917需要rebase", "合并请求 9917", "合併請求 9917",
+		"풀 리퀘스트 9917", "풀리퀘스트 9917", "머지 리퀘스트 9917",
+		"サーバーPR9917を確認", "データーPRをレビュー", "ｻｰﾊﾞｰPR9917",
+		"テストPR 9917",
+		"x＿PR 9917",
+	} {
+		if !namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = false, want true", text)
+		}
+	}
+	for _, text := range []string{
+		"サーバーの夜間ビルドが失敗しました", "プルーフを確認してください", "풀 빌드가 실패했습니다",
+		"仓库的请求超时了", "x＿PRINT 9917",
+	} {
+		if namesPullRequest(text) {
+			t.Errorf("namesPullRequest(%q) = true, want false", text)
+		}
+	}
+}
+
 // TestRepoExtractionSkipsHTMLCodeAndIndentedLines: a repository inside an
 // HTML <pre> or <blockquote>, an inline code span, or a line indented with a
 // non-breaking space is not read; one in prose beside them is.

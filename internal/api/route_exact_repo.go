@@ -41,14 +41,29 @@ import (
 // REPOSITORY (namesPullRequest). Not a list of shapes — a list of shapes is
 // walked by the next shape ("PR number 9917", "The 9917 PR", "MR 9917", a
 // non-breaking space, full-width digits): the fallback is OFF whenever the
-// text holds, as a whole word in any case, PR, PRs, MR, MRs, pull, pull
-// request or merge request ("pr1431" too), or a '#' or '!' right before a
-// digit — spaces and digits read as Unicode — or a "<owner>/<repo>#N" or its
-// URL (prroute.Mentions). Such an item may be about one pull request; the
-// repository's one live session may be on another of its pull requests, the
-// misroute the exact route was built against. A text that only says "pull"
-// or "Mr" in passing is refused too, ON PURPOSE: a refusal puts the item in
-// front of the owner, the safe side.
+// text, its full-width ASCII read as ASCII ("ＰＲ 9917"; the full-width '＿'
+// excepted, which stays a side), holds
+//
+//   - as a whole word in any case, PR, PRs, MR or MRs, or pull — "whole"
+//     meaning no letter, digit or '_' on either side, where a Han, Hiragana,
+//     Katakana or Hangul character, or the prolonged sound mark 'ー' (or its
+//     half-width 'ｰ'), counts as a side, not a letter ("的PR9917需要",
+//     "PRをレビュー", "サーバーPR9917");
+//   - pull request or merge request, in any case, the two words apart or
+//     joined by spaces, '_' or '-' ("pull_request", "PullRequest",
+//     "merge-requests"), after such a side, or as Japanese, Chinese or
+//     Korean write them (プルリク, プルリクエスト, マージリクエスト, 拉取请求,
+//     合并请求, 合併請求, 풀 리퀘스트, 머지 리퀘스트);
+//   - "pr"/"mr" glued to a number ("pr1431", "MR-12"), GitHub's autolink
+//     "GH-N", or "pulls/N" (an API path), after such a side;
+//   - a '#' or '!' right before a digit;
+//   - or a "<owner>/<repo>#N" or its URL (prroute.Mentions),
+//
+// spaces and digits read as Unicode. Such an item may be about one pull
+// request; the repository's one live session may be on another of its pull
+// requests, the misroute the exact route was built against. A text that only
+// says "pull" or "Mr" in passing is refused too, ON PURPOSE: a refusal puts the
+// item in front of the owner, the safe side.
 // ---------------------------------------------------------------------------
 
 var (
@@ -58,18 +73,54 @@ var (
 	// longer path or URL on either side, and not a pull request mention
 	// ("<owner>/<repo>#N", which prroute.Mentions reads).
 	repoToken = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.\-/:@])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:$|[^A-Za-z0-9_.\-/#@])`)
-	// prWord is a mention of a pull request (namesPullRequest's rule): one of
-	// its words standing alone (no letter, digit or '_' on either side, by
-	// Unicode), "pr"/"mr" glued to a number ("pr1431", "MR-12"), or a '#' or
-	// '!' (or their full-width forms) right before a digit.
-	prWord = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:prs?|mrs?|pull|merge[\s\p{Z}_-]*requests?)(?:$|[^\p{L}\p{N}_])` +
-		`|(?:^|[^\p{L}\p{N}_])(?:pr|mr)[#:_-]*\p{Nd}|[#!＃！]\p{Nd}`)
+	// prWord is a mention of a pull request (namesPullRequest's rule, on
+	// fullWidthToASCII's text): one of its words standing alone (prSide on
+	// either side), "pull"/"merge" "request(s)" in any joining, "pr"/"mr"
+	// glued to a number ("pr1431", "MR-12"), "GH-N", "pulls/N", or a '#' or
+	// '!' right before a digit.
+	prWord = regexp.MustCompile(`(?i)` + prSide + `(?:prs?|mrs?|pull)(?:$|` + prSideChar + `)` +
+		`|` + prSide + `(?:pull|merge)[\s\p{Z}_-]*requests?` +
+		`|` + prSide + `(?:(?:pr|mr)[#:_-]*|gh-|pulls/)\p{Nd}` +
+		`|` + prNativeWords +
+		`|[#!]\p{Nd}`)
 )
 
+const (
+	// prSideChar is a character that ends a word for prWord: anything but a
+	// letter, digit or '_' (by Unicode), or a Han, Hiragana, Katakana or Hangul
+	// character — those scripts write no space between words, so "的PR9917"
+	// holds the word PR.
+	// The katakana prolonged sound mark (U+30FC, and its half-width U+FF70)
+	// is a letter of Script=Common, so it is listed by hand: "サーバーPR9917".
+	prSideChar = `[^\p{L}\p{N}_]|[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{30FC}\x{FF70}]`
+	// prNativeWords is "pull request" or "merge request" as Japanese,
+	// Chinese and Korean write them: プルリク(エスト), マージリクエスト, 拉取请求
+	// (請求), 合并请求, 合併請求, 풀 리퀘스트, 머지 리퀘스트 (spaced or not). Those
+	// scripts need no side: the words are distinctive by themselves.
+	prNativeWords = `(?:プルリク|マージリクエスト|拉取[请請]求|合[并併][请請]求|(?:풀|머지)[\s\p{Z}]*리퀘스트)`
+	// prSide is the start of the text or a prSideChar.
+	prSide = `(?:^|` + prSideChar + `)`
+)
+
+// fullWidthToASCII is text with every full-width ASCII form (U+FF01–U+FF5E:
+// "ＰＲ", "＃", "９") read as its ASCII character, except the full-width low
+// line '＿' (U+FF3F): it stays a word's side, as it was before this read
+// ("x＿PR 9917"), where '_' would join "x" and "PR" into one word.
+func fullWidthToASCII(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 0xFF01 && r <= 0xFF5E && r != 0xFF3F {
+			return r - 0xFEE0
+		}
+		return r
+	}, text)
+}
+
 // namesPullRequest reports whether text mentions a pull request at all (the
-// banner's rule: prroute.Mentions, or prWord). THE one predicate the
-// repository fallback and fleet_find's pr argument share.
+// banner's rule: prroute.Mentions, or prWord, on the text with its full-width
+// ASCII read as ASCII). THE one predicate the repository fallback and
+// fleet_find's pr argument share.
 func namesPullRequest(text string) bool {
+	text = fullWidthToASCII(text)
 	return len(prroute.Mentions(text)) > 0 || prWord.MatchString(text)
 }
 
