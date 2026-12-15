@@ -1009,14 +1009,15 @@ where it was asked, so you can answer it without leaving the chat:
   card, muster's own card for it), and only your own. Such a card is a short
   summary — the question's first line, its options — with **Details**, the
   ask's own page, where the proposal, the brief or the page is shown whole;
-- **pinned at the top of the chief's primary chat**, under **Open from earlier
-  chats**: every ask of the chief's still open that no call in that chat
-  draws — one asked in an earlier primary a fresh primary replaced, one asked
-  in no chat (a task's card, a page share, an ask the chief raised with
-  `attention_ask`), or one muster raised for it with no call (the slots card).
-  An ask asked in a side chat that is still open (not archived) is that chat's,
-  never pinned in the primary. A pinned card leaves the group as soon as it is
-  answered, dismissed or expires;
+- **pinned at the top of every chief chat**, the primary and each side chat,
+  under **Open asks**: every ask of the chief's still open that no call in
+  THAT chat draws, whichever chat raised it — the primary, another side chat
+  (open or archived), an earlier primary a fresh primary replaced, no chat (a
+  task's card, a page share, an ask the chief raised with `attention_ask`), or
+  muster for it with no call (the slots card). An ask drawn under its call in
+  one chat is pinned in the others; answered in any of them it closes in all,
+  and a second answer is refused. A pinned card leaves the group as soon as it
+  is answered, dismissed or expires;
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
   appears);

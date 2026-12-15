@@ -231,10 +231,11 @@ type AgentDetailView struct {
 	// task_route_attention, a proposal, a page share, a dispatch hold …).
 	AskCards map[string]AskCard
 	// PinnedAsks are the chief's asks still OPEN that no call in this chat
-	// draws: raised in its earlier chats (a fresh primary replaced the one
-	// they were asked in), or by muster for it with no call at all (the slots
-	// card). Drawn first, as "Open from earlier chats" (internal/api
-	// chiefPinnedAsks); empty draws nothing.
+	// draws, whichever chat raised them: another chat of the chief's (live,
+	// or archived when a fresh primary replaced it), none (a task's card, a
+	// page share), or muster for it with no call at all (the slots card).
+	// Drawn first in EVERY chief chat, primary and side, as "Open asks"
+	// (internal/api chiefPinnedAsks); empty draws nothing.
 	PinnedAsks []AskCard
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
@@ -1932,7 +1933,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 	}
 	msgs := groupToolRuns(items)
 	return g.Group{
-		// The chief's asks still open from its earlier chats (PinnedAsks): at
+		// The chief's asks still open that no call here draws (PinnedAsks): at
 		// the top, before the conversation, answerable here.
 		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(v.PinnedAsks)),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT

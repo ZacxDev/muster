@@ -127,7 +127,7 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	// Not where the pin is not drawn (the session view's chief strip): its
 	// reads would be thrown away.
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
-		v.PinnedAsks = s.chiefPinnedAsks(ctx, session, a.ID, chiefChatPlaced(v), back)
+		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)

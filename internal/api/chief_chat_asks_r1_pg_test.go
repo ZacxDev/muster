@@ -172,7 +172,9 @@ func (c *countingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQuer
 // chat with N raising calls (call invites and approval-shaped cards) and N
 // pinned asks sends the same number of statements for N = 2 as for N = 10:
 // every card's ask, proposal, rule, page link and hold is one set read over
-// the drawn asks (ask_card_facts.go). The statements are counted on the
+// the drawn asks (ask_card_facts.go). The same holds for a side chat, which
+// pins the primary's open asks as well as those asked in no chat
+// (chiefPinnedAsks). The statements are counted on the
 // pool every store of the draw reads through; the positive control is that
 // the count is not zero.
 func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
@@ -190,6 +192,13 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 	f.srv.ext.Agents, f.srv.ext.Pages = agents.NewPG(traced), pages.NewPG(traced)
 	f.st = agents.NewPG(traced)
 
+	// A side chat, which pins every ask of the chief's its calls do not draw
+	// (chiefPinnedAsks): the primary's, and those asked in no chat.
+	side, err := f.st.CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	added := 0
 	grow := func(to int) {
 		for ; added < to; added++ {
@@ -198,28 +207,32 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 			if added%2 == 1 {
 				opts = []string{"Approve and start", "Don't start"} // the hold read's shape
 			}
-			raised, err := f.srv.raiseCard(f.in(f.primary), f.chief, "Card "+i+" for the count?", opts, true, "", 0, nil, nil)
-			if err != nil {
-				t.Fatal(err)
+			// One raised at a call in each chat: drawn at its call there,
+			// pinned in the other.
+			for _, sess := range []agents.ChatSession{f.primary, side} {
+				raised, err := f.srv.raiseCard(f.in(sess), f.chief, "Card "+i+" in "+sess.SessionKey+" for the count?", opts, true, "", 0, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.seedCall(t, sess, "Count marker "+i+".", "call_count_"+i, "mcp__muster__call_invite", `{}`,
+					ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": raised.ID}))
 			}
-			f.seedCall(t, f.primary, "Count marker "+i+".", "call_count_"+i, "mcp__muster__call_invite", `{}`,
-				ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": raised.ID}))
-			// A pinned one: the chief's, asked in no chat.
+			// A pinned one in both: the chief's, asked in no chat.
 			if _, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
 				Question: "Pinned " + i + " for the count?", Options: opts, OwnerCard: true}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	draw := func(n int) (int64, string) {
+	draw := func(sess agents.ChatSession, n int) (int64, string) {
 		grow(n)
-		msgs, err := f.st.ListChatMessages(f.asOwner, f.primary.ID)
+		msgs, err := f.st.ListChatMessages(f.asOwner, sess.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		v := ui.AgentDetailView{Name: f.chief.Name, Status: "running", Messages: chatLinesOf(msgs)}
 		before := tr.n.Load()
-		f.srv.withChatLogLive(context.WithValue(f.asOwner, countedKey{}, true), &v, f.primary)
+		f.srv.withChatLogLive(context.WithValue(f.asOwner, countedKey{}, true), &v, sess)
 		used := tr.n.Load() - before
 		body, _, err := ui.ChatLogBody(v)
 		if err != nil {
@@ -227,18 +240,31 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 		}
 		return used, string(body)
 	}
-	small, page2 := draw(2)
-	large, page10 := draw(10)
-	if small == 0 {
-		t.Fatal("instrument check: no statement was counted")
-	}
-	// Control: the larger draw does draw 10 cards at their calls and 10 pinned.
-	if got := strings.Count(page10, `data-ask-card-row="`); got != 20 || strings.Count(page2, `data-ask-card-row="`) != 4 {
-		t.Fatalf("control: %d cards drawn at N=10 (want 20), %d at N=2 (want 4)", got, strings.Count(page2, `data-ask-card-row="`))
-	}
-	t.Logf("statements for one draw of the chief's chat: %d at N=2, %d at N=10", small, large)
-	if large != small {
-		t.Errorf("a draw sends %d statements at N=2 and %d at N=10: the card reads grow with N", small, large)
+	// Both chats at N=2, then both at N=10 (grow adds to both at once).
+	pSmall, pPage2 := draw(f.primary, 2)
+	sSmall, sPage2 := draw(side, 2)
+	pLarge, pPage10 := draw(f.primary, 10)
+	sLarge, sPage10 := draw(side, 10)
+	for _, c := range []struct {
+		name         string
+		small, large int64
+		page2, page  string
+	}{{"primary", pSmall, pLarge, pPage2, pPage10}, {"side chat", sSmall, sLarge, sPage2, sPage10}} {
+		if c.small == 0 {
+			t.Fatalf("%s: instrument check: no statement was counted", c.name)
+		}
+		// Control: each draw draws N cards at its calls and 2N pinned (the
+		// other chat's N and the N asked in no chat).
+		if got, got2 := strings.Count(c.page, `data-ask-card-row="`), strings.Count(c.page2, `data-ask-card-row="`); got != 30 || got2 != 6 {
+			t.Fatalf("%s: control: %d cards drawn at N=10 (want 30), %d at N=2 (want 6)", c.name, got, got2)
+		}
+		if got, got2 := len(pinnedIDs(c.page)), len(pinnedIDs(c.page2)); got != 20 || got2 != 4 {
+			t.Fatalf("%s: control: %d pinned at N=10 (want 20), %d at N=2 (want 4)", c.name, got, got2)
+		}
+		t.Logf("%s: statements for one draw of the chief's chat: %d at N=2, %d at N=10", c.name, c.small, c.large)
+		if c.large != c.small {
+			t.Errorf("%s: a draw sends %d statements at N=2 and %d at N=10: the card reads grow with N", c.name, c.small, c.large)
+		}
 	}
 }
 

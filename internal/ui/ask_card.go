@@ -24,8 +24,8 @@ import (
 //     attention_ask call that raised it (internal/api askCardsForChat), and
 //     under every other call that raised one (a call invite, a task's card, a
 //     proposal, a page share, a held start: internal/api chiefRaisedCards);
-//   - the chief's chat's pinned "Open from earlier chats" group (askPinGroup:
-//     its asks still open that no call there draws);
+//   - the pinned "Open asks" group of every chief chat, primary and side
+//     (askPinGroup: the chief's asks still open that no call there draws);
 //   - a mirrored session's Rendered view, under its attention_ask call
 //     (MirrorTranscript.AskCard, internal/api mirrorAskCard);
 //   - an officer's Chat tab, where the officer asked (officer_chat_asks.go);
@@ -206,8 +206,12 @@ const AskCardInChatAttr = "data-ask-card-in-chat"
 const AskCardStepUpAttr = "data-ask-card-step-up-why"
 
 // AskPinHeading is the heading of the chief's chat's pinned group
-// (AgentDetailView.PinnedAsks).
-const AskPinHeading = "Open from earlier chats"
+// (AgentDetailView.PinnedAsks), the same in every chief chat. It names what
+// the cards ARE, not where they came from: a pin holds asks raised in this
+// chat (a call out of the drawn window), in another chat (live or archived)
+// and in none (a task's card, the slots card), so "from earlier chats" or
+// "from other chats" would be false of some card in it.
+const AskPinHeading = "Open asks"
 
 // askPinGroup is the chief's still-open asks no call in this chat draws
 // (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
@@ -468,8 +472,8 @@ var askCardJS = `(function () {
       var ref = old.getAttribute('data-ask-card-form-ref');
       var f = ref && document.getElementById(ref);
       if (f) f.remove();
-      // A pinned card (the chief's "Open from earlier chats") leaves the pin
-      // once it is no longer open, and the pin with its last card.
+      // A pinned card (the chief's "Open asks", in every chief chat) leaves
+      // the pin once it is no longer open, and the pin with its last card.
       var pin = old.closest && old.closest('[data-ask-pin]');
       if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
         var row = old.closest('[data-ask-card-row]');
