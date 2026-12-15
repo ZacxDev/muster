@@ -132,6 +132,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
 //   - session_shares (0211, a mirrored session's share links).
+//   - plugin_content_policies (0243, an owner's auto-approval policies for content sets).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -181,7 +182,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"plugin_readbacks",
 	"session_shares",
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
-	"preview_chat_llm_usage"}
+	"preview_chat_llm_usage",
+	"plugin_content_policies"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -278,6 +280,9 @@ var wantForeignKeys = []string{
 	// 0210: a read-back goes with its owner and with its plugin.
 	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0243: an auto-approval policy goes with its owner and with its plugin.
+	"plugin_content_policies|plugin_content_policies_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_content_policies|plugin_content_policies_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
 	// 0211: a share link goes with its owner and its maker; the account a
 	// full link bound to may go without it.
 	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",

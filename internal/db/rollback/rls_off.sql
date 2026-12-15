@@ -445,6 +445,13 @@ BEGIN
         ALTER TABLE public.plugin_content_template_uses DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_content_template_uses ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0243 (plugin_content_policies), when this schema has it; same reason
+    -- as 0011.
+    IF to_regclass('public.plugin_content_policies') IS NOT NULL THEN
+        ALTER TABLE public.plugin_content_policies NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_policies DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.plugin_content_policies ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0158 (fleet_actions), when this schema has it; same reason as 0011.
     IF to_regclass('public.fleet_actions') IS NOT NULL THEN
         ALTER TABLE public.fleet_actions NO FORCE ROW LEVEL SECURITY;
