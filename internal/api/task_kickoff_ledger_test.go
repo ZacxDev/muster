@@ -118,7 +118,7 @@ var expectedKickoffBuilders = map[string]bool{
 	"toolDispatchApprove":  true,
 	"autostartKickoff":     true, // an auto-started agent's first message (plugin_autostart.go)
 	"handleAPIAgentCreate": true,
-	"spawnPromptFor":       true, // host_dispatch.go: a host-spawned session's prompt, cut to fit
+	"spawnPromptWith":      true, // host_dispatch.go: a host-spawned session's prompt, cut to fit (spawnPromptFor's body, and a session's mirrored start's)
 	"taskKickoffText":      true, // the unbudgeted spelling, over taskKickoffTextWithin
 }
 
