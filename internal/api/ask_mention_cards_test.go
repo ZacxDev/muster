@@ -33,6 +33,24 @@ func (m mentionAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
 	return attention.Ask{}, attention.ErrNotFound
 }
 
+// Open is the principal's open rows, as the store's row-level security reads
+// them (the chief chat's pin, chiefPinnedAsks).
+func (m mentionAsks) Open(ctx context.Context) ([]attention.Ask, error) {
+	return openRowsOf(ctx, m.rows), nil
+}
+
+// openRowsOf is rows' open asks owned by ctx's principal, by id.
+func openRowsOf(ctx context.Context, rows map[int64]attention.Ask) []attention.Ask {
+	var out []attention.Ask
+	for _, a := range rows {
+		if a.Status == attention.Open && a.Owner == requestOwner(ctx) {
+			out = append(out, a)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
 // The fixture's asks. Every question is distinct from every other and from
 // every id, so a leak of one cannot hide behind another.
 const (
@@ -100,6 +118,10 @@ func (m mentionAgents) Get(ctx context.Context, id int64) (agents.Agent, error) 
 	}
 	return agents.Agent{}, pgx.ErrNoRows
 }
+
+// ListSessions: the fixture's chief keeps no chats of record, so none is its
+// primary and none is archived (the chief chat's pin, chiefPinnedAsks).
+func (m mentionAgents) ListSessions(context.Context, int64) ([]agents.ChatSession, error) { return nil, nil }
 
 // mentionServer is cardsServer (session_cards_test.go) with mentionAsks.
 func mentionServer(t *testing.T) (*Server, time.Time) {

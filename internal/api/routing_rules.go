@@ -272,7 +272,9 @@ func (s *Server) toolRoutingRulePropose(ctx context.Context, a agents.Agent, arg
 	}
 	s.logger.Printf("rules: %s proposed rule %d (%s) for plugin %s (card %d)", a.Name, r.ID, r.Action, p.Name, ask.ID)
 	s.proposalCardFiled(ask)
-	return toolJSON(map[string]any{"rule_id": r.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
+	// ask_id names the card, so the chief's chat draws it under this call
+	// (chief_chat_asks.go).
+	return toolJSON(map[string]any{"rule_id": r.ID, "ask_id": ask.ID, "state": r.State, "match": plugins.RuleSummary(r.Match), "action": r.Action,
 		"next": "Your owner approves or declines it with one tap. Until then nothing changes; handle this message as you would anyway."})
 }
 

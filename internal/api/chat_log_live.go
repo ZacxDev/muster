@@ -103,6 +103,23 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	if err != nil {
 		s.logger.Printf("chat log: agent %d: could not decide whether it is the chief: %v", session.AgentID, err)
 	}
+	// Every other ask the agent's calls raised — a call invite, a task's card,
+	// a proposal, a page share, a held start … — under its call, and, in the
+	// chief's chat, its asks still open that no call here draws, pinned at the
+	// top (chief_chat_asks.go).
+	back := ""
+	if a.Name != "" {
+		back = ui.AgentSessionHref(a.Name, session.ID)
+	}
+	for tool, c := range s.chiefRaisedCards(ctx, session, v.Messages, back) {
+		if v.AskCards == nil {
+			v.AskCards = map[string]ui.AskCard{}
+		}
+		v.AskCards[tool] = c
+	}
+	if chief {
+		v.PinnedAsks = s.chiefPinnedAsks(ctx, session, a.ID, chiefChatPlaced(v), back)
+	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)
 	v.UnfoldNewest = chief
