@@ -428,11 +428,12 @@ func (f *askChatFixture) askStatus(t *testing.T, id int64) attention.Ask {
 
 // TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne: the chief asked in its
 // primary, then a fresh primary replaced it. The new primary's chat pins the
-// open ask at its top ("Open from earlier chats"), answerable there through
-// the answer route; once answered it leaves the pin. An ask asked in a side
-// chat that is still live is that chat's, never pinned in the primary; an
-// ask already answered is never pinned; and an ask of another owner's, named
-// by a call's result, is drawn nowhere. RED at origin/main: no pin.
+// open ask at its top ("Open asks"), answerable there through the answer
+// route; once answered it leaves the pin. An ask asked in a side chat that is
+// still live is pinned in the primary too, and the old primary's in the side
+// chat (every chief chat pins all of the chief's open asks no call there
+// draws: chiefPinnedAsks); an ask already answered is never pinned; and an
+// ask of another owner's, named by a call's result, is drawn nowhere.
 func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 	f := newAskChatFixture(t)
 	old := f.primary
@@ -487,15 +488,15 @@ func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 
 	page := f.chat(t, fresh, true)
 	pin := ccPin(page)
-	if !strings.Contains(pin, `>Open from earlier chats</h2>`) {
+	if !strings.Contains(pin, `>Open asks</h2>`) {
 		t.Fatalf("the new primary pins nothing:\n%s", page)
 	}
 	title, options, action := ccParts(ccCard(pin, carried.ID))
 	if title != "Keep the night build on?" || strings.Join(options, "|") != "Keep it|Turn it off" {
 		t.Fatalf("the pinned card reads %q %q", title, options)
 	}
-	if ccCard(pin, sided.ID) != "" {
-		t.Error("an ask of a live side chat is pinned in the primary")
+	if ccCard(pin, sided.ID) == "" {
+		t.Error("an ask of a live side chat is not pinned in the primary")
 	}
 	if ccCard(pin, done.ID) != "" {
 		t.Error("an answered ask is pinned")
@@ -506,9 +507,9 @@ func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 	if strings.Contains(page, "sluice") || ccCard(page, workers.ID) != "" {
 		t.Error("another agent's ask is drawn in the chief's chat")
 	}
-	// The side chat pins nothing of the primary's (its own ask is not drawn
-	// at a call there, so it is ITS pin's).
-	if sp := ccPin(f.chat(t, side, true)); ccCard(sp, carried.ID) != "" || ccCard(sp, sided.ID) == "" {
+	// The side chat pins the old primary's too, and its own (no call there
+	// draws it).
+	if sp := ccPin(f.chat(t, side, true)); ccCard(sp, carried.ID) == "" || ccCard(sp, sided.ID) == "" {
 		t.Errorf("the side chat's pin:\n%s", sp)
 	}
 	// Answered from the pin, through the answer route: it leaves the pin.
@@ -518,7 +519,7 @@ func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 	if a := f.askStatus(t, carried.ID); a.Status != attention.Answered || a.Answer != "Turn it off" || a.AnsweredVia.Via != attention.ViaBrowser {
 		t.Fatalf("the pinned ask after its answer: %+v %q", a.Status, a.Answer)
 	}
-	if pin := ccPin(f.chat(t, fresh, true)); pin != "" {
-		t.Errorf("an answered ask stays pinned:\n%s", pin)
+	if pin := ccPin(f.chat(t, fresh, true)); ccCard(pin, carried.ID) != "" || ccCard(pin, sided.ID) == "" {
+		t.Errorf("after its answer the pin should hold the side chat's ask alone:\n%s", pin)
 	}
 }
