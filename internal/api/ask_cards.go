@@ -30,8 +30,9 @@ import (
 //     naming an ask (ask_mention_cards.go): the same card.
 //
 // 🔴 ONE CARD, ONE RULE, ONE ANSWER PATH. askCardOf composes every card;
-// askAnswersInline (and, for the chief's own question card,
-// ownerCardAnswersInline) decides which of them carry answer controls; and
+// askAnswersInline (and, for the cards the chief raises — its question card,
+// a proposal, a call invite, a page share, a held start, a task's card —
+// chiefAskAnswersInline) decides which of them carry answer controls; and
 // those controls post to askAnswerPath — the ask page's and the Asks queue's
 // own handler (handleAttentionAnswerForm → answerAsk), whose session,
 // same-origin, ownership, step-up and once-only checks stand for an inline
@@ -66,6 +67,11 @@ const (
 	// officer chat's owner (officerChatTrail); a team viewer reads it without
 	// answer controls (teamWatcherOf).
 	askCardOfficer
+	// askCardChief: the chief's chat (chief_chat_asks.go) — the viewer's own
+	// ask, or, a TEAM chief's, a team's ask the viewer reads on the Asks list
+	// (readerMayRead), answered there only by an operator or a manager
+	// (teamWatcherOf): the Asks list's own two rules, reused.
+	askCardChief
 )
 
 // askCardOf is ask a's card for ctx's principal; ok false when the viewer
@@ -78,6 +84,12 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 	if who == askCardOwn && !askHasPage(a, viewer) {
 		return ui.AskCard{}, false
 	}
+	if who == askCardChief && !askHasPage(a, viewer) && !readerMayRead(ctx, a.Owner) {
+		return ui.AskCard{}, false
+	}
+	// A team's ask has no page of its own (askHasPage): its place on the
+	// Attention view is where it is shown whole.
+	page := askWholePage(a, viewer)
 	title, source := s.askMentionHead(ctx, a)
 	c := ui.AskCard{ID: a.ID, Title: title, Body: askCardBody(a), Source: source, Asked: a.CreatedAt, Now: s.now(),
 		Status: askMentionStatus(a.Status), Href: attentionOpenURL(attentionAskKey(a.ID))}
@@ -94,8 +106,9 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		return c, true
 	}
 	switch {
-	case a.StepUp != nil || (a.OwnerCard && s.cardStepUpWhy(ctx, a) != ""):
-		// Answered only after a fresh sign-in: its own page, where that runs.
+	case a.StepUp != nil:
+		// A host step-up card: answered only from the paired phone or with a
+		// passkey ceremony made for it, on its own page.
 		if askHasPage(a, viewer) {
 			c.StepUpHref = askPagePath(a.ID)
 		}
@@ -103,18 +116,68 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		// Files attached: the card cannot show them, so it is not answered
 		// without them — Open (the ask's page shows them).
 	case who == askCardOwn && askAnswersInline(a, viewer),
-		who == askCardOfficer && askKindAnswersInline(a, true) && !teamWatcherOf(ctx, a.Owner):
+		who == askCardOfficer && askKindAnswersInline(a, true) && !teamWatcherOf(ctx, a.Owner),
+		who == askCardChief && askKindAnswersInline(a, false) && readerMayRead(ctx, a.Owner) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
-	case who == askCardOwn && s.ownerCardAnswersInline(ctx, a, viewer):
-		// The chief's own question (ask_owner): answered on its card like any
-		// plain ask — in the chat it was asked in, as the owner's next message
-		// naming it (InChat), what the ask_owner card's own buttons send.
+	case (who == askCardOwn || who == askCardChief) && chiefAskAnswersInline(ctx, a):
+		// A card the chief raised (or muster raised for it): answered on its
+		// card through the answer route, which checks it all again.
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
-		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
-		c.InChat = askedInThisChat(ctx, a)
+		c.Multi = a.Multi
+		// 🔴 THE ASKS PAGE'S OWN OPTIONS: a proposal whose body could not be
+		// read offers no accept (withoutProposalStarts, as withAskBoxes).
+		c.Options = withoutProposalStarts(s.proposalKickoffBody(ctx, a), append([]string(nil), a.Options...))
+		// 🔴 A FRESH SIGN-IN FIRST where the route demands one (cardStepUpWhy:
+		// a dispatch approval, a team's card): the page's "Confirm it's you".
+		c.StepUpWhy = s.cardStepUpWhy(ctx, a)
+		if s.ownerCardAnswersInline(ctx, a, viewer) && !s.startsSomething(ctx, a) {
+			// The chief's own question (ask_owner): in the chat it was asked
+			// in, sent as the owner's next message naming it (InChat), what
+			// the ask_owner card's own buttons send — never for a card the
+			// route alone may answer on a fresh sign-in.
+			c.InChat = c.StepUpWhy == "" && askedInThisChat(ctx, a)
+		} else {
+			// The rest (a proposal, a call invite, a page share, a dispatch
+			// hold, a task's card, a team's card) is summarised: whole on its
+			// page.
+			c.Details = page
+		}
+	case a.OwnerCard && s.cardStepUpWhy(ctx, a) != "":
+		// Answered only after a fresh sign-in, and not here: its own page.
+		if askHasPage(a, viewer) {
+			c.StepUpHref = askPagePath(a.ID)
+		}
 	}
 	return c, true
+}
+
+// chiefAskAnswersInline is THE rule for which of the asks the chief raises —
+// beside the plain ones askAnswersInline answers — an inline card answers in
+// place, through the answer route (operator decision: every ask the chief
+// raises is answerable in its chat): an open question raised by an agent that
+// is an OWNER CARD (its ask_owner question, a proposal, a routing rule, a
+// call invite, a page share, a dispatch hold) or a TASK's card
+// (task_route_attention, its Release options), that the reader answers on the
+// Asks list — their own, or a team's they operate or manage (readerMayRead,
+// teamWatcherOf: the list's own rules). Never a step-up card (askCardOf's
+// earlier case), one with files, one put to the chief, a notice. What its
+// answer starts is the answer route's: it checks the proposal's surface, the
+// release, the hold and the step-up again (answerAskFrom), exactly as for
+// the Asks page's card.
+func chiefAskAnswersInline(ctx context.Context, a attention.Ask) bool {
+	return a.Status == attention.Open && a.Kind == attention.KindAsk && a.StepUp == nil && !a.ToChief &&
+		len(a.Attachments) == 0 && a.Asker.AgentID > 0 && (a.OwnerCard || a.TaskID != 0) &&
+		readerMayRead(ctx, a.Owner) && !teamWatcherOf(ctx, a.Owner)
+}
+
+// askWholePage is where ask a is shown whole for viewer: its own page, or — a
+// team's ask, which has none (askHasPage) — its place on the Attention view.
+func askWholePage(a attention.Ask, viewer int64) string {
+	if askHasPage(a, viewer) {
+		return askPagePath(a.ID)
+	}
+	return attentionOpenURL(attentionAskKey(a.ID))
 }
 
 // ownerCardAnswersInline is THE rule for which of the chief's OWNER CARDS an
@@ -262,9 +325,10 @@ func (s *Server) askAnswererWords(ctx context.Context, a attention.Ask) string {
 // askKindAnswersInline is THE rule for which KINDS of ask are answered in
 // place, away from the ask's own page: an open question (KindAsk) that is NOT
 // a step-up card, an owner card (a chief's proposal, a dispatch approval, a
-// rule card: their answer starts something; the chief's own question card has
-// a rule of its own, ownerCardAnswersInline), a task's ask (its Release
-// option) or one put to the chief. system: muster's own asks may be answered
+// rule card: their answer starts something), a task's ask (its Release
+// option) or one put to the chief. An inline CARD answers the owner cards and
+// task asks an agent raised too, by a rule of its own (chiefAskAnswersInline),
+// through the answer route; a notification's buttons never do. system: muster's own asks may be answered
 // too (an officer's question, verified by its caller); otherwise only a
 // session's or an agent's.
 //
@@ -327,6 +391,21 @@ func (s *Server) askCardsForChat(ctx context.Context, session agents.ChatSession
 	}
 	var out map[string]ui.AskCard
 	used := map[int64]bool{}
+	// Every named ask, and what its card reads, once for all of them
+	// (ask_card_facts.go).
+	var ids []int64
+	for _, l := range results {
+		if id, ok := ui.ReadAskToolResult(l.Content); ok {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) > 0 {
+		var named []attention.Ask
+		for _, a := range s.readAsksForCards(ctx, ids) {
+			named = append(named, a)
+		}
+		ctx = s.withAskCardFacts(ctx, named)
+	}
 	for _, l := range results {
 		id, ok := ui.ReadAskToolResult(l.Content)
 		if !ok {
@@ -379,6 +458,9 @@ func (s *Server) chatAskCard(ctx context.Context, agentID, id int64) (ui.AskCard
 func (s *Server) readAskForCard(ctx context.Context, id int64) (attention.Ask, bool) {
 	if s.ext.Attention == nil || id <= 0 {
 		return attention.Ask{}, false
+	}
+	if a, ok := cachedAsk(ctx, id); ok {
+		return a, true
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
 	if err != nil {

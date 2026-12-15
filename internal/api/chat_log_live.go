@@ -103,6 +103,32 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	if err != nil {
 		s.logger.Printf("chat log: agent %d: could not decide whether it is the chief: %v", session.AgentID, err)
 	}
+	// Every other ask the agent's calls raised — a call invite, a task's card,
+	// a proposal, a page share, a held start … — under its call, and, in the
+	// chief's chat, its asks still open that no call here draws, pinned at the
+	// top (chief_chat_asks.go).
+	back := ""
+	if a.Name != "" {
+		back = ui.AgentSessionHref(a.Name, session.ID)
+	}
+	// Not in the session view's chief strip either: the view draws its own
+	// proposal card whole (#mv-proposal-card), and a second copy in the
+	// strip, fixed above the composer, grew over it and took its taps.
+	var raised map[string]ui.AskCard
+	if v.Surface != ui.ChatSurfaceViewStrip {
+		raised = s.chiefRaisedCards(ctx, session, v.Messages, back)
+	}
+	for tool, c := range raised {
+		if v.AskCards == nil {
+			v.AskCards = map[string]ui.AskCard{}
+		}
+		v.AskCards[tool] = c
+	}
+	// Not where the pin is not drawn (the session view's chief strip): its
+	// reads would be thrown away.
+	if chief && v.Surface != ui.ChatSurfaceViewStrip {
+		v.PinnedAsks = s.chiefPinnedAsks(ctx, session, a.ID, chiefChatPlaced(v), back)
+	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)
 	v.UnfoldNewest = chief
@@ -138,8 +164,13 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 	}
 	var out map[string]ui.OwnerCardState
 	used := map[int64]bool{}
+	// Every named result's ask in one read (ask_card_facts.go). A held
+	// dispatch's card is not here: it is an inline ask card, answered through
+	// the answer route (chiefRaisedCards), never a question card.
+	named := map[string]int64{}
+	var ids []int64
 	for _, l := range lines {
-		if l.Kind != "tool_result" || l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
+		if l.Kind != "tool_result" || l.ToolID == "" || !ui.MusterToolIs(l.ToolName, askOwnerTool) {
 			continue
 		}
 		id, ok := ui.ReadOwnerCardResult(l.Content)
@@ -147,17 +178,19 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 			continue
 		}
 		used[id] = true
-		a, err := s.ext.Attention.Get(ctx, id)
-		if err != nil {
-			if !errors.Is(err, attention.ErrNotFound) {
-				s.logger.Printf("ask_owner: card %d: %v", id, err)
-			}
+		named[l.ToolID] = id
+		ids = append(ids, id)
+	}
+	asks := s.readAsksForCards(ctx, ids)
+	for tool, id := range named {
+		a, ok := asks[id]
+		if !ok {
 			continue
 		}
 		if out == nil {
 			out = map[string]ui.OwnerCardState{}
 		}
-		out[l.ToolID] = ownerCardState(a)
+		out[tool] = ownerCardState(a)
 	}
 	agentID := session.AgentID
 	calls := unnamedAskCalls(lines, askOwnerTool, ownerAskCallKey)
@@ -178,10 +211,11 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 }
 
 // startsSomething reports whether owner card a is one whose answer starts
-// something muster shows whole on its own page: a chief proposal's or a
-// routing rule's card (isProposalCard), a page share's (pageAskOpen), or an
-// agent_dispatch hold's card (its hold names it; a hold that cannot be read
-// counts as one — fail closed).
+// something muster shows whole on its own page (the chat draws it as a
+// summary with Details, chief_chat_asks.go — never as an ask_owner question
+// card): a chief proposal's or a routing rule's card (isProposalCard), a page
+// share's (pageAskOpen), or an agent_dispatch hold's card (its hold names it;
+// a hold that cannot be read counts as one — fail closed).
 func (s *Server) startsSomething(ctx context.Context, a attention.Ask) bool {
 	if s.isProposalCard(ctx, a) || s.pageAskOpen(ctx, a.ID) != "" {
 		return true
@@ -189,6 +223,9 @@ func (s *Server) startsSomething(ctx context.Context, a attention.Ask) bool {
 	st := s.hostDispatches()
 	if st == nil {
 		return false
+	}
+	if _, found, cached := cachedHold(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
 	}
 	_, err := st.CardHoldByAsk(ctx, a.ID)
 	return !errors.Is(err, plugins.ErrHoldNotFound)

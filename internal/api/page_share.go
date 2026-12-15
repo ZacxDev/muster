@@ -196,6 +196,13 @@ func (s *Server) pageAskOpen(ctx context.Context, id int64) string {
 	if !s.pagesOn() || id <= 0 {
 		return ""
 	}
+	if l, found, cached := cachedLink(ctx, id); cached {
+		// Read once for the draw's cards (ask_card_facts.go).
+		if !found || l.PageID <= 0 {
+			return ""
+		}
+		return pageViewPath(l.PageID)
+	}
 	l, err := s.ext.Pages.LinkByAsk(ctx, id)
 	if err != nil || l.PageID <= 0 {
 		return ""

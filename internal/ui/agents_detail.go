@@ -221,8 +221,17 @@ type AgentDetailView struct {
 	OwnerCards map[string]OwnerCardState
 	// AskCards is each attention_ask call's ask, as its inline card (ask_card.go),
 	// by the call's tool id (internal/api askCardsForChat): drawn under the
-	// call, where it was asked. A call with none draws its plain row alone.
+	// call, where it was asked. A call with none draws its plain row alone. In
+	// the chief's chat it also holds the ask every other raising call of the
+	// chief's names (internal/api chiefRaisedCards: call_invite,
+	// task_route_attention, a proposal, a page share, a dispatch hold …).
 	AskCards map[string]AskCard
+	// PinnedAsks are the chief's asks still OPEN that no call in this chat
+	// draws: raised in its earlier chats (a fresh primary replaced the one
+	// they were asked in), or by muster for it with no call at all (the slots
+	// card). Drawn first, as "Open from earlier chats" (internal/api
+	// chiefPinnedAsks); empty draws nothing.
+	PinnedAsks []AskCard
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
 	// order given (sorted by Before). An officer chat's ask cards and the work
@@ -1919,6 +1928,9 @@ func chatLogInner(v AgentDetailView) g.Node {
 	}
 	msgs := groupToolRuns(items)
 	return g.Group{
+		// The chief's asks still open from its earlier chats (PinnedAsks): at
+		// the top, before the conversation, answerable here.
+		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(v.PinnedAsks)),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT
 		// PLACEMENT IS WHAT MAKES IT DISAPPEAR. The panel body is fetched on OPEN
 		// only; #chat-log re-fetches this very partial on every `sse:chat.reply`. An
@@ -2061,6 +2073,12 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		if result != nil && !result.ToolOK {
 			return nil, false
 		}
+		// A question that PROPOSES a route: its stored ask as the inline ask
+		// card (AskCards), answered there through the ask's own answer route,
+		// with Details to its page where the text is drawn whole.
+		if c, ok := v.AskCards[m.ToolID]; ok && ask.Proposes != nil && result != nil {
+			return g.Raw(AskCardRow(c, AskCardRowID(c.ID))), true
+		}
 		// ONE CARD PER ANSWER (#496), stored or not: a second ask_owner since the
 		// owner last typed (two in one turn — a claude-code chief's CLI is not
 		// stopped call by call) is drawn as its plain row, never as a second
@@ -2098,9 +2116,15 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 		}
 		return ownerAskCard(m.ToolID, ask, false, ""), true
 	case musterToolIs(m.ToolName, AgentDispatchTool) && result != nil:
-		// A HELD mirrored dispatch: muster raised a card for the owner's answer.
-		if st, ok := v.OwnerCards[m.ToolID]; ok {
-			return StoredOwnerCard(m.ToolID, st), true
+		// A HELD dispatch: muster raised a card for the owner's answer, drawn as
+		// the inline ask card (AskCards) and answered through the ask's own
+		// answer route — the Asks page's, with its step-up. 🔴 NEVER AS A
+		// QUESTION CARD whose tap is a chat line: that line would settle the
+		// approval in session, past the route's step-up. A hold the server
+		// composed no card for here (a call past the chat's window) is the
+		// pinned group's, or its plain row.
+		if c, ok := v.AskCards[m.ToolID]; ok {
+			return g.Raw(AskCardRow(c, AskCardRowID(c.ID))), true
 		}
 		if c, ok := v.DispatchCards[m.ToolID]; ok {
 			return DispatchAgentCard(c), true

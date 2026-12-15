@@ -115,6 +115,8 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`e2e/mkchat/main.go appendMessages → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
 		`e2e/mkchat/main.go createThreads → AddChatMessage(role not a literal: m, TypedBy -)`:  chatE2ESeed,
 		`e2e/seed/main.go run → AddChatMessage(role not a literal: m, TypedBy -)`:              chatE2ESeed,
+		// The chief-chat-asks spec's chief chat (its line, its calls).
+		`e2e/chiefaskfix/main.go seed → AddChatMessage(role not a literal: m, TypedBy -)`: chatE2ESeed,
 		// The public demo's seed (internal/demoseed): a seeded agent's
 		// invented transcript, its rows from the seeder's own content.
 		`internal/demoseed/demoseed.go (*Seeder).seedUser → AddChatMessage(role not a literal: m, TypedBy -)`: chatDemoSeed,

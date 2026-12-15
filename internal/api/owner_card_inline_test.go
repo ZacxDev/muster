@@ -47,6 +47,10 @@ func (m ownerCardAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
 	return attention.Ask{}, attention.ErrNotFound
 }
 
+func (m ownerCardAsks) Open(ctx context.Context) ([]attention.Ask, error) {
+	return openRowsOf(ctx, m.rows), nil
+}
+
 func (m ownerCardAsks) SessionAsks(_ context.Context, q attention.SessionAsksQuery) ([]attention.Ask, error) {
 	var out []attention.Ask
 	for _, a := range m.rows {
@@ -98,6 +102,19 @@ func chiefChatLog(t *testing.T, s *Server, key string, lines []ui.ChatLine) stri
 	return string(body)
 }
 
+// withoutPin is html less the chief chat's pinned group (ui askPinGroup).
+func withoutPin(html string) string {
+	i := strings.Index(html, `<section data-ask-pin=""`)
+	if i < 0 {
+		return html
+	}
+	j := strings.Index(html[i:], "</section>")
+	if j < 0 {
+		return html[:i]
+	}
+	return html[:i] + html[i+j+len("</section>"):]
+}
+
 // optionValueRe is an option button's value (ui askCardControls' markup).
 var optionValueRe = regexp.MustCompile(`name="option" value="([^"]+)" data-ask-card-option=""`)
 
@@ -125,7 +142,9 @@ func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 	id := strconv.FormatInt(ocCard, 10)
 	form := `<form id="akf-` + id + `" method="post" action="/attention/asks/` + id + `/answer" hidden hx-boost="false" data-ask-card-form="` + id + `"`
 
-	here := chiefChatLog(t, s, ocSession, reply)
+	// The chat's own cards: the chief's other open asks of ck-a, which no call
+	// here draws, are pinned above it (chief_chat_asks_test.go).
+	here := withoutPin(chiefChatLog(t, s, ocSession, reply))
 	if got := strings.Join(cardOptions(here), "|"); got != "Stable|Beta|Hold it" {
 		t.Fatalf("the card's options are %q, want Stable|Beta|Hold it:\n%s", got, here)
 	}

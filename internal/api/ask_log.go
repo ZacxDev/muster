@@ -1031,6 +1031,26 @@ func (w askLoggingAttention) FollowedAsks(ctx context.Context, ids []int64) (map
 	return rd.FollowedAsks(ctx, ids)
 }
 
+// AsksByIDs forwards the chat cards' one read of their asks
+// (ask_card_facts.go); a store without it is read ask by ask, as Get.
+func (w askLoggingAttention) AsksByIDs(ctx context.Context, ids []int64) ([]attention.Ask, error) {
+	if rd, ok := w.Store.(askBatchReader); ok {
+		return rd.AsksByIDs(ctx, ids)
+	}
+	var out []attention.Ask
+	for _, id := range ids {
+		a, err := w.Store.Get(ctx, id)
+		switch {
+		case errors.Is(err, attention.ErrNotFound):
+		case err != nil:
+			return nil, err
+		default:
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
 func (w askLoggingAttention) AddChiefSlotsAgents(ctx context.Context, id int64, ids []int64) (attention.Ask, error) {
 	st, ok := w.Store.(chiefSlotsAdder)
 	if !ok {

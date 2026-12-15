@@ -594,11 +594,22 @@ func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bo
 	if st == nil || s.ext.Attention == nil {
 		return heldDetail{}, false, nil
 	}
-	a, err := s.ext.Attention.Get(ctx, id)
+	a, ok := cachedAsk(ctx, id)
+	var err error
+	if !ok {
+		a, err = s.ext.Attention.Get(ctx, id)
+	}
 	if err != nil || !a.OwnerCard || !slices.Contains(a.Options, declineLabel) {
 		return heldDetail{}, false, nil
 	}
-	h, err := st.CardHoldByAsk(ctx, id)
+	// Read once for the draw's cards (ask_card_facts.go), else now.
+	h, found, cached := cachedHold(ctx, id)
+	switch {
+	case cached && !found:
+		err = plugins.ErrHoldNotFound
+	case !cached:
+		h, err = st.CardHoldByAsk(ctx, id)
+	}
 	if errors.Is(err, plugins.ErrHoldNotFound) {
 		return heldDetail{}, false, nil // an owner card the chief raised with those words: not a dispatch card
 	}

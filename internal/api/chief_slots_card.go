@@ -281,8 +281,10 @@ type chiefSlotsView struct {
 	rows      []chiefSlotRow
 	// unread: the budget could not be read; the card says so, with no rows.
 	unread bool
-	// back is where a Stop lands: the ask's page or the Asks feed.
+	// back is where a Stop lands: the ask's page, the Asks feed, or the
+	// chief's chat the card is pinned in (chiefSlotsBackChat: chat, its page).
 	back string
+	chat string
 	// now is when it was read: the rows' ages are drawn from it.
 	now time.Time
 }
@@ -309,7 +311,17 @@ type chiefSlotRow struct {
 const (
 	chiefSlotsBackFeed = "feed"
 	chiefSlotsBackPage = "page"
+	chiefSlotsBackChat = "chat"
 )
+
+// chiefSlotsChatReturn is where a Stop tapped in the chief's chat lands: the
+// chat's own page it posted (an agent page, a local path only), else "".
+func chiefSlotsChatReturn(v string) string {
+	if v == "" || safeReturnTo(v) != v || !strings.HasPrefix(v, "/agents/") {
+		return ""
+	}
+	return v
+}
 
 // chiefSlotsViewFor is ask a's card as ctx's principal reads it now; nil when
 // a is not the reader's slots card. back is chiefSlotsBackFeed or
@@ -464,9 +476,13 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 			b.WriteString(`<div class="break-words text-sm text-fg2">` + strings.Join(facts, " · ") + `</div>`)
 		}
 		if r.stoppable {
+			ret := ""
+			if v.back == chiefSlotsBackChat && v.chat != "" {
+				ret = `<input type="hidden" name="return" value="` + esc(v.chat) + `">`
+			}
 			form := func(button string) string {
 				return `<form method="POST" action="` + esc(action(r.agentID)) + `" hx-boost="false" class="contents"><input type="hidden" name="back" value="` +
-					esc(v.back) + `">` + button + `</form>`
+					esc(v.back) + `">` + ret + button + `</form>`
 			}
 			if r.working {
 				// A turn in flight: one more step before it is cut off.
@@ -546,7 +562,10 @@ func (s *Server) handleChiefSlotsStop(w http.ResponseWriter, r *http.Request) {
 	s.agentChangedFor(ag.OwnerID, ag.Name)
 	closed := s.chiefSlotsAfterStop(ctx, ag.ID, slotsByCard)
 	switch {
-	case r.PostFormValue("back") == chiefSlotsBackPage:
+	case r.PostFormValue("back") == chiefSlotsBackChat && chiefSlotsChatReturn(r.PostFormValue("return")) != "":
+		// Tapped in the chief's chat (its pinned group): back to that chat.
+		http.Redirect(w, r, chiefSlotsChatReturn(r.PostFormValue("return")), http.StatusSeeOther)
+	case r.PostFormValue("back") == chiefSlotsBackPage, r.PostFormValue("back") == chiefSlotsBackChat:
 		http.Redirect(w, r, askPagePath(askID), http.StatusSeeOther)
 	case closed:
 		http.Redirect(w, r, attentionPath+"?settled="+strconv.FormatInt(askID, 10)+"#"+attentionAskKey(askID), http.StatusSeeOther)

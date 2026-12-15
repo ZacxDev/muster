@@ -3207,6 +3207,12 @@ func (s *Server) chiefCardAnswered(ctx context.Context, asker attention.Asker, i
 	if err != nil || !a.OwnerCard || a.Asker.AgentID != asker.AgentID || s.teamDispatchCardKept(ctx, a) {
 		return
 	}
+	// 🔴 A CARD WHOSE ANSWER STARTS SOMETHING (a held start, a proposal, a
+	// rule, a page share, a proposed route) is answered only through the
+	// answer route, with its step-up: a chat line naming it settles nothing.
+	if a.Proposes != nil || s.startsSomething(ctx, a) {
+		return
+	}
 	a, err = s.ext.Attention.AnswerCardInSession(ctx, asker, id, message)
 	if err != nil {
 		if !errors.Is(err, attention.ErrNotOpen) {
