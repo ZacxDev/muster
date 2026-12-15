@@ -1,4 +1,4 @@
--- muster 0240 — HOW LONG EACH TOOL CALL TOOK (internal/agents transcript.go
+-- muster 0241 — HOW LONG EACH TOOL CALL TOOK (internal/agents transcript.go
 -- PartCollector; docs/chief.md "How long each step took").
 --
 --   chat_messages.tool_ms
@@ -14,7 +14,7 @@
 -- the row (agents.PGStore.AddChatMessage): no extra statement per call.
 --
 -- The column inherits the table's row-level security; no policy changes.
--- Must apply after 0239 (the contiguity test refuses a gap). Idempotent.
+-- Must apply after 0240 (the contiguity test refuses a gap). Idempotent.
 -- 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
@@ -22,7 +22,7 @@
 -- [rollback-sql]
 --   ALTER TABLE public.chat_messages DROP CONSTRAINT IF EXISTS chat_messages_tool_ms_shape;
 --   ALTER TABLE public.chat_messages DROP COLUMN IF EXISTS tool_ms;
---   DELETE FROM schema_migrations WHERE version = 240;
+--   DELETE FROM schema_migrations WHERE version = 241;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';

@@ -334,7 +334,7 @@ type chatMessageJSON struct {
 	ToolOK   bool   `json:"toolOk"`   // tool_result only: did the dispatch succeed
 	// ToolMS (tool_result only) is how long the call took, in milliseconds,
 	// from its call to its result as the turn's stream delivered them
-	// (migration 0240). Absent when not measured. Every row of a turn carries
+	// (migration 0241). Absent when not measured. Every row of a turn carries
 	// the turn's END as createdAt, so this is what breaks a slow turn down.
 	ToolMS    int64     `json:"toolMs,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`

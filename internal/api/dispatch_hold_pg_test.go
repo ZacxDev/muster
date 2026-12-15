@@ -283,7 +283,7 @@ func TestDispatchRequestValidatesLikeAgentDispatch(t *testing.T) {
 		want string
 	}{
 		{"no target", base(map[string]any{"target": nil}), dispatchRequestNoTarget},
-		{"mirrored", base(map[string]any{"target": "mirrored"}), dispatchRequestMirrored},
+		{"mirrored", base(map[string]any{"target": "mirrored"}), "a mirrored start names its host and runtime: host/<host>/claude"},
 		{"a host target", base(map[string]any{"target": "host/box-a/claude"}), `host "box-a" cannot start agents now`},
 		{"unknown target", base(map[string]any{"target": "pod/robot"}), `target "pod/robot" is not one of:`},
 		{"a request_key (the request has none)", base(map[string]any{"request_key": "k-1"}), dispatchRequestArgs},

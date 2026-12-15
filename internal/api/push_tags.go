@@ -51,6 +51,7 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"agent-*-outcome":               {Informational: "an agent the owner started finished, failed or went quiet"},
 	"chief-reply-*":                 {Informational: "the chief finished a reply to its owner, who was away from that chat; a newer reply in the chat replaces it"},
 	"dispatch-approved-*":           {Informational: "a dispatch the owner asked for was approved"},
+	"dispatch-approved-host-*":      {Informational: "a mirrored start the owner's session asked for was approved"},
 	"host-dispatch-*-outcome":       {Informational: "a host dispatch's outcome"},
 	"morning.PushTag":               {Informational: "the morning report: counts, once a day"},
 	"muster-security":               {Informational: "a security notice about the owner's account"},

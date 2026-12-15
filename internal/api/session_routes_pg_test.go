@@ -57,6 +57,9 @@ type routeMirror struct {
 	// host running that conversation: one of the owner's sessions that is NOT
 	// a route's target.
 	otherSession string
+	// thirdSession, when set, is a third Claude Code window (@6) on the same
+	// host running that conversation.
+	thirdSession string
 	// state, when set, is the window's Claude Code status (AgentState);
 	// otherwise idle since an unknown time.
 	state *mirror.AgentState
@@ -80,6 +83,10 @@ func (m *routeMirror) Hosts(context.Context) []mirror.HostView {
 	if m.otherSession != "" {
 		raw = append(raw, mirror.Window{Session: "work", ID: "@5", Index: 2, Claude: true,
 			ClaudeSession: m.otherSession, Status: mirror.StatusIdle, StatusSince: 1})
+	}
+	if m.thirdSession != "" {
+		raw = append(raw, mirror.Window{Session: "work", ID: "@6", Index: 3, Claude: true,
+			ClaudeSession: m.thirdSession, Status: mirror.StatusIdle, StatusSince: 1})
 	}
 	ws := mirror.NormalizeWindows(raw, 0)
 	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: m.interactive,

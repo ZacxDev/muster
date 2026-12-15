@@ -1310,7 +1310,7 @@ func scanChatMessage(row pgx.Row) (ChatMessage, error) {
 	return m, err
 }
 
-// toolMSArg is m's tool_ms (migration 0240): NULL unless m is a tool_result
+// toolMSArg is m's tool_ms (migration 0241): NULL unless m is a tool_result
 // row with a measured duration (ToolMS > 0).
 func toolMSArg(m ChatMessage) any {
 	if m.ToolMS <= 0 || m.Kind != "tool_result" {

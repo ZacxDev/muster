@@ -23,12 +23,13 @@ import (
 // codenameFirstSurfaces are the functions whose push title names a mirrored
 // session, and so declare its codename-first title.
 var codenameFirstSurfaces = map[string]string{
-	"attention.go attentionNotification":                "every attention item's push: a mirrored session's agent question, a held question, a chief notice, a waiting window's fixed title",
-	"session_push.go Server.episodeNotification":        "a stalled / waiting session's push: \"… needs you\", \"… is stalled\" (and its ask's, through attentionNotification)",
-	"host_dispatch_done.go Server.announceHostOutcome":  "a host dispatch's agent window, when a host lists it (no front for an unlisted one): \"agents:3@atlas · Claude Code is waiting for you: …\"",
-	"succession.go Server.armSuccessionPush":            "the successor's window, when a host lists it: \"plum:4@atlas · Your new session started\"",
-	"session_route_notify.go Server.notifyChiefRouted":  "the target window: \"mango:1@laptop · Chief routed it here\"",
-	"dispatch_hold_tools.go Server.pushSessionDispatch": "the dispatching session's window: \"mango:1@laptop · Agent dispatched from your session\"",
+	"attention.go attentionNotification":                   "every attention item's push: a mirrored session's agent question, a held question, a chief notice, a waiting window's fixed title",
+	"session_push.go Server.episodeNotification":           "a stalled / waiting session's push: \"… needs you\", \"… is stalled\" (and its ask's, through attentionNotification)",
+	"host_dispatch_done.go Server.announceHostOutcome":     "a host dispatch's agent window, when a host lists it (no front for an unlisted one): \"agents:3@atlas · Claude Code is waiting for you: …\"",
+	"succession.go Server.armSuccessionPush":               "the successor's window, when a host lists it: \"plum:4@atlas · Your new session started\"",
+	"session_route_notify.go Server.notifyChiefRouted":     "the target window: \"mango:1@laptop · Chief routed it here\"",
+	"dispatch_hold_tools.go Server.pushSessionDispatch":    "the dispatching session's window: \"mango:1@laptop · Agent dispatched from your session\"",
+	"dispatch_hold_host.go Server.pushSessionHostDispatch": "the dispatching session's window, as for a pod start: \"mango:1@laptop · Agent dispatched from your session\"",
 }
 
 // noCodenameFirst is every OTHER function with a push title, with why the

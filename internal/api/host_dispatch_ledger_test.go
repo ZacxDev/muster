@@ -70,8 +70,9 @@ func assertCallers(t *testing.T, dir, name string, want []string) {
 }
 
 // TestHostSpawnHasOneDoor: the ONLY code that asks a host to start an agent is
-// agent_dispatch's host path (spawnReserved, from toolHostDispatch). No HTTP
-// route, token or CLI verb reaches it.
+// agent_dispatch's host path (spawnReserved, from toolHostDispatch), the owner's
+// tap on a succession's card, and the owner's own session's dispatch_approve of
+// a host start it held. No other HTTP route, token or CLI verb reaches it.
 func TestHostSpawnHasOneDoor(t *testing.T) {
 	// 🔴 The second door is the officer runtime's: a host officer's instance
 	// (officer_host.go hostStart), reached only from the wake loop's
@@ -85,7 +86,18 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 	// decision, chief-in-agent-view phase 2): an HTTP route reaches a host
 	// spawn there, but only through the owner's own door (answerAskFrom's
 	// proposal hook, attention.IsOwnerDoor), never a token.
-	assertCallers(t, ".", "spawnReserved", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession"})
+	// 🔴 The third caller is the owner's own session's approval of a host
+	// start it held (dispatch_hold_host.go approveHostHold, operator decision
+	// "dispatch and then another verb to approve the dispatch"): reached only
+	// from dispatch_approve on the mirror door (toolDispatchApprove, from
+	// dispatchHoldTool, from handleMirrorMCP), never an HTTP route of its own.
+	assertCallers(t, ".", "spawnReserved", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession",
+		"dispatch_hold_host.go:approveHostHold"})
+	assertCallers(t, ".", "approveHostHold", []string{"dispatch_hold_tools.go:toolDispatchApprove"})
+	assertCallers(t, ".", "toolDispatchApprove", []string{"dispatch_hold_tools.go:dispatchHoldTool"})
+	// (and from the step-up gate's run of the same call, once the owner
+	// confirmed it on their phone: runStepUpTool, from hostDecisionForAnswer)
+	assertCallers(t, ".", "dispatchHoldTool", []string{"mirror_mcp.go:handleMirrorMCP", "host_stepup.go:runStepUpTool"})
 	assertCallers(t, ".", "reserveSuccession", []string{"succession.go:startSuccession"})
 	assertCallers(t, ".", "startSuccession", []string{"succession.go:acceptSuccession"})
 	assertCallers(t, ".", "acceptSuccession", []string{"chief_proposal.go:acceptProposal"})
@@ -106,7 +118,8 @@ func TestTheHostDispatchWritersAreALedger(t *testing.T) {
 	assertCallers(t, ".", "EndHostDispatch", []string{"host_dispatch.go:endHostDispatch"})
 	assertCallers(t, ".", "endHostDispatch", []string{"agent_destroy_tool.go:destroyHostDispatch",
 		"host_dispatch_reconcile.go:applySpawnReply", "host_dispatch_reconcile.go:reconcileListing", "host_dispatch_reconcile.go:sweepHostDispatches"})
-	assertCallers(t, ".", "ReserveHostDispatch", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession"})
+	assertCallers(t, ".", "ReserveHostDispatch", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession",
+		"dispatch_hold_host.go:approveHostHold"})
 	// MarkHostDispatchDone (0097: done_at/done_summary only, never ended) is
 	// agent_report_done's on the mirror door alone.
 	assertCallers(t, ".", "MarkHostDispatchDone", []string{"host_dispatch_done.go:toolHostReportDone"})

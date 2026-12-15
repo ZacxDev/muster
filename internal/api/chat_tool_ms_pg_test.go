@@ -14,7 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// HOW LONG EACH OF THE CHIEF'S TOOL CALLS TOOK (migration 0240,
+// HOW LONG EACH OF THE CHIEF'S TOOL CALLS TOOK (migration 0241,
 // chat_messages.tool_ms), through the real turn runner and Postgres: a chief
 // turn whose stream carries two tool calls is timed by the server's clock as
 // each event arrives, stored on the tool_result rows in the same INSERT, read

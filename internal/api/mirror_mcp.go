@@ -344,7 +344,10 @@ func (s *Server) mirrorSessionOf(ctx context.Context, host, sid string) (mirror.
 // operator tearing down one of their agents — with the attention tools;
 // agents_list — the owner reading their agents — with the agent store; and
 // dispatch_request / dispatch_approve — the operator starting an agent in two
-// verbs — with the chief's dispatch on. No
+// verbs — with the chief's dispatch on; session_route / session_route_answers
+// — the operator routing a request to their other sessions — with session
+// routing on too; and fleet_view / fleet_search / fleet_focus_history — the
+// operator reading their sessions' focus — with the focus store. No
 // dispatched agent is offered any operator tool, and their handlers refuse any caller but a mirrored
 // session.
 //
@@ -377,6 +380,13 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	// session (agents_list_tool.go) — with the agent store.
 	if s.ext.Agents != nil {
 		out = append(out, agentsListToolDef())
+	}
+	// fleet_view / fleet_search / fleet_focus_history — the owner reading
+	// their sessions' focus from their own session (fleet_view_tools.go), the
+	// chief's fleet_list and focus_search under this door's names — with the
+	// focus store.
+	if s.fleetViewToolsOn() {
+		out = append(out, fleetViewToolDefs(s.ext.FleetDigest)...)
 	}
 	// officer_item_enqueue — the owner queueing work for one of their officers
 	// through their own session, recorded as asked for by it
@@ -419,6 +429,13 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	// call (chiefDispatchDeploymentRefusal), with its own sentence.
 	if s.dispatchHoldToolsOn() && !s.featureOff(features.TaskRouting) {
 		out = append(out, dispatchHoldToolDefs()...)
+	}
+	// session_route / session_route_answers — the owner routing a request from
+	// their own session to their other sessions, and reading the answers
+	// (session_route_tools.go) — with session routing on and the chief's
+	// dispatch on: the same opt-in as dispatch_request.
+	if s.sessionRouteToolsOn() && !s.featureOff(features.SessionRouting) && !s.featureOff(features.TaskRouting) {
+		out = append(out, sessionRouteToolDefs()...)
 	}
 	// The page tools (page_tools.go) — a session publishing pages for its
 	// owner and asking for a link — with the page store and the feature on.
@@ -677,6 +694,10 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			if name == agentsListTool {
 				return s.toolAgentsList(ctx, c, args)
 			}
+			// So are the fleet reads (listed only with fleetViewToolsOn).
+			if text, ok := s.fleetViewToolCall(ctx, c, name, args); ok {
+				return text
+			}
 			// So is officer_item_enqueue (listed only with the officer store).
 			if name == officerItemEnqueueTool {
 				return s.toolOfficerItemEnqueue(ctx, c, args)
@@ -695,6 +716,11 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			// agent and no chief can name them; each refuses any caller but a
 			// mirrored session again inside.
 			if text, ok := s.dispatchHoldTool(ctx, c, name, args); ok {
+				return text
+			}
+			// And session_route / session_route_answers (listed only with
+			// sessionRouteToolsOn), for the same reasons.
+			if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
 				return text
 			}
 			// agent_report_done here is the host-dispatch form (listed only with

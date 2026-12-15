@@ -96,6 +96,7 @@ var teamHostTools = map[string]teamHostRule{
 	dispatchApproveTool:              teamRefused(whyOwnerAuthority),
 	routeReplyToolName:               teamRefused(whyOwnerAuthority + "; and it relays text to an outside party as the team with no manager's approval (operator decision G2)"),
 	pluginMessageRouteTool:           teamRefused(whyOwnerAuthority),
+	sessionRouteTool:                 teamRefused(whyOwnerAuthority),
 	pluginRequestDecideTool:          teamRefused(whyOwnerAuthority),
 	pluginOutboundBatchDecideTool:    teamRefused(whyOwnerAuthority),
 	pluginContentSetDecideTool:       teamRefused(whyOwnerAuthority),
@@ -111,6 +112,10 @@ var teamHostTools = map[string]teamHostRule{
 	pluginRequestsListTool:     teamRefused(whyEstateRead),
 	pluginOutboundBatchGetTool: teamRefused(whyEstateRead),
 	pluginContentSetsGetTool:   teamRefused(whyEstateRead),
+	sessionRouteAnswersTool:    teamRefused(whyEstateRead),
+	fleetViewTool:              teamRefused(whyEstateRead),
+	fleetSearchTool:            teamRefused(whyEstateRead),
+	fleetFocusHistoryTool:      teamRefused(whyEstateRead),
 	// Starting work as the owner, and the owner's chief.
 	dispatchRequestTool: teamRefused("starts an agent as the owner: a team agent is started by a manager"),
 	chiefAskTool:        teamRefused("a question to the owner's chief: a team chief does not bind to team hosts in 2b (G4)"),

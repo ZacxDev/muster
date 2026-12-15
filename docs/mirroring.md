@@ -1882,7 +1882,10 @@ on a machine can set it, a spawned agent included. So muster does not take
 the owner-authority tools (`attention_answer`, `connector_request_decide`,
 `plugin_draft_decide`, `plugin_request_decide`, `plugin_message_route`,
 `plugin_outbound_batch_decide`, `route_reply`, `dispatch_approve`,
-`agent_destroy`, `officer_item_enqueue`) from such a machine as your decision. On a
+`agent_destroy`, `officer_item_enqueue` and the rest of the step-up ledger,
+`hostStepUpTools`) from such a machine as your decision. (`session_route` is
+exempt by operator decision, and so is a `route_reply` to a session's route:
+[chief.md](chief.md#routing-from-your-own-session).) On a
 machine that **starts agents for the chief**, each of them is a **confirmation
 card**, whichever of your sessions the call names, and nothing runs until you
 answer Confirm on your paired phone (a signed action) —
@@ -2625,8 +2628,10 @@ the admin tools above. The call is also refused:
 
 **An owner-authority tool always needs the owner's phone.** These are
 `attention_answer`, `agent_destroy`, `connector_request_decide`,
-`plugin_draft_decide`, `plugin_request_decide` and `dispatch_approve` (the
-step-up ledger, `hostStepUpTools`). `chief_restart` is not one of them: a
+`plugin_draft_decide`, `plugin_request_decide` and `dispatch_approve` (of the
+step-up ledger, `hostStepUpTools`, the ones a remote caller is offered;
+`session_route` is not offered to one: a route targets a session this muster
+mirrors). `chief_restart` is not one of them: a
 remote caller's restart runs at once, as a local one's does
 ([below](#chief_restart-is-not-gated)). That instance cannot see whether the
 caller's machine runs a host officer, because officers are declared on the

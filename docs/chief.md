@@ -1236,7 +1236,7 @@ of your turns to make an `owner_asked` call.
 A chief turn's rows are all stored when the turn ends, so every row of a turn
 carries the same time and a slow turn could not be broken down. muster now
 stores each tool call's time on its result's row (`chat_messages.tool_ms`,
-migration `0240`, written in the row's own insert: nothing more per call):
+migration `0241`, written in the row's own insert: nothing more per call):
 
 - **A Claude Code chief** runs its tools itself,
   and ccd writes the whole turn when it ends, so the call and its result reach
@@ -1566,7 +1566,7 @@ have their own door instead, in **two verbs, with no tap** (operator decision:
 click anything"*):
 
 1. `dispatch_request {target, prompt, model?, repo?, base?, task_id?,
-   worker_pool?, cc_account?}` checks the start and **holds** it. Nothing runs yet. It answers `{hold_id, summary,
+   worker_pool?, cc_account?, clone?}` checks the start and **holds** it. Nothing runs yet. It answers `{hold_id, summary,
    expires_at}`. It takes no idempotency key: a repeated request files a second
    hold, which starts nothing and lapses after 15 minutes.
 2. `dispatch_approve {hold_id}` starts **exactly** what was held, once, within 15
@@ -1581,9 +1581,13 @@ that is not one of your mirrored sessions.
 The checks are `agent_dispatch`'s, minus the chief's own:
 
 - `target` is required, with no default: `pod/claude-code` (Claude Code; a
-  `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`) or
-  `pod/gateway` with `model`. `mirrored` and `host/…` are refused, as
-  for `agent_dispatch`.
+  `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`),
+  `pod/gateway` with `model`, or `host/<host>/claude` — a
+  [mirrored start](#a-mirrored-start-from-your-own-session), below.
+  `mirrored` and a host target with a blank (`host/?/claude`,
+  `host/<host>/?`) are refused, naming the hosts that can start one now:
+  on this door nobody is asked to choose a host. `host/<host>/opencode` is
+  refused too: a session's mirrored start runs Claude Code.
 - `model` goes through the same model check as `agent_dispatch`: a catalogue
   id or a display name naming exactly one model resolves to
   `openrouter/<id>`, and anything else is refused with the closest ids.
@@ -1627,11 +1631,131 @@ row, and each approval a `chief.dispatch_approved` row. Both name the host, the
 session, the target, the model and the SHA-256 of the prompt. The reservation
 row (`task.chief_dispatch`) names the hold it consumed (`detail.held`).
 
+### A mirrored start from your own session
+
+With `target: host/<host>/claude`, the start is a **Claude Code window on
+one of your own hosts** instead of a pod, through `agent_dispatch`'s own
+host path from the reservation on (the chief's ledger and caps, the
+`host_dispatches` row, the host's spawn and its refusals, the reconciler).
+
+- The host must be one of yours that can start Claude Code now (online,
+  interactive, `-agent-spawn` with `claude`); an offline or unknown host is
+  refused, and nothing is queued.
+- `repo` is required (or the task's): one you connected, sent to the host
+  by its own name. The host's own allow-list (`-agent-spawn-repos`) is asked
+  at the request when the host lists its clones; a repository it does not
+  allow is refused before anything is held, and in any case the host refuses
+  it at the spawn.
+- When the host has several clones of the repository, the request is refused
+  listing them; pass `clone` (its path) as you named it.
+- It takes no `model` (the host's Claude Code runs its own), no
+  `worker_pool` and no `cc_account`.
+- The window's first message is muster's spawn preface, your session's
+  prompt fenced and marked as relayed from one of your sessions, the task
+  (when there is one), and muster's rules last: a draft pull request at
+  most; without a task, `agent_report_done` when finished.
+- `dispatch_approve`'s answer is the host's: the window, its worktree and
+  branch, and `host_dispatch_id`. A host's refusal (`no_repo`, `bad_base`,
+  …) ends the row and frees the slot, with its code's sentence; the hold is
+  used. The approval row names the host dispatch; you get one notification,
+  *"&lt;session&gt; dispatched a Claude Code window on &lt;host&gt;
+  (&lt;target&gt;)"*, which opens the new window.
+- The window is one muster started for the chief: it is refused
+  `session_route`, the session door's other tools that act as you, and
+  routing into it, as every host-dispatched window is.
+
 The tools' reference is in
 [attention.md](attention.md#mirrored-claude-code-sessions), with the accepted
 risk: a prompt-injected model in one of your mirrored sessions could call both
 verbs. The design note is in
 [design/chief-dispatch.md](design/chief-dispatch.md#29-held-dispatches-from-the-owners-sessions).
+
+## Routing from your own session
+
+`route_to_session` and `route_many` are the chief's, and need a turn you
+typed in its chat (`owner_asked`), which a mirrored session never has. Your
+own mirrored sessions have their own route instead, so one of them can do
+what you ask of it across your fleet — hand one of them a task, ask one
+something only it knows — with **no tap**. (To learn which task each session
+works on, it does not ask them: it reads `fleet_view`, `fleet_search` and
+`fleet_focus_history`, below.)
+
+- `session_route {subjects, text, deadline_minutes?}` sends **one** request to
+  one or more of your **other** live mirrored Claude Code sessions
+  (`mirror:<claude session id>`, at most 50). Each target is made by
+  `route_many`'s own path: the same target check and reason codes
+  (`window_gone`, `host_not_interactive`, `queue_unavailable`,
+  `dispatched_window` — a window muster started for the chief, **the chief's
+  own window on a host included**), the same `session_routes` row and audit,
+  and the same send-queue paste once the session is idle, fenced as data. A
+  target that cannot take it is refused in the call's result; the calling
+  session itself is refused; a dispatched agent or an opencode session is
+  skipped. It answers `{routed, refused, skipped, batch_id, deadline_at}`.
+- The paste says it is a request from **another of your sessions** (naming it
+  by its subject and host), that the words are that session's, not yours,
+  and that its answer goes back to that session only; muster's view draws it
+  as a card from *"another of your sessions"*.
+- The target answers with `route_reply`, as for any route. The answer goes
+  **nowhere but the route**: not to the chief, not to anyone outside muster.
+- `session_route_answers {batch_id}` reads a batch back: each session's state
+  (`waiting`, `answered`, `no_reply` with why) and every answer, each fenced
+  under its own nonce, in `route_many`'s digest form, with `done` once every
+  session has answered or its deadline passed (default 60 minutes). It is a
+  read: call it again for answers still waiting. Only the session that sent
+  a batch reads it (the same host and Claude session); any other session —
+  the target that answered included — and a chief's `route_many` batch read
+  as missing.
+- **At most 50 routes waiting per sending session**, across its batches. Past
+  it a target is refused `route_cap` (nothing is made for it); the session
+  reads its answers, and routes again once some are answered or past their
+  deadline.
+
+Both are offered with session routing and the chief's dispatch on, as
+`dispatch_request` is, and each call is refused unless you opted in
+(`MUSTER_CHIEF_DISPATCH_OWNERS`) and the caller is one of your own mirrored
+Claude Code sessions that muster did not start for the chief. No dispatched
+agent, and not the chief, is offered either.
+
+**One verb, not a hold and an approval.** A start is held and approved
+because it spends your agent budget and runs code; the summary is read back
+before it is spent. A route spends nothing and starts nothing, and only puts a
+fenced, labelled request in front of a session that weighs it as data, so a
+second verb the same session would call straight after adds a round trip and
+no check.
+
+**No phone confirmation, on any machine** (operator decision: *"exempt
+both"*). On a machine that starts agents for the chief or runs a host
+officer, the owner-authority tools are confirmation cards on your phone
+([mirroring.md](mirroring.md#a-machine-that-starts-agents-is-step-up-gated));
+`session_route` is not one of them, and neither is a target's `route_reply`
+to a session's route, whatever the "answer without confirming" switch says.
+The reason: the route starts, spends and sends nothing, and its answer only
+reaches the session that asked. The accepted risk: on such a machine an agent
+muster started there can name one of your sessions and route a labelled
+request to your others, or answer one, with no card; each call and route is
+an audit row naming the session it claimed. `plugin_message_route` and a
+reply to any other route stay as they were.
+
+**A session answering a session's route cannot start an agent** (operator
+decision). While a route another of your sessions sent it waits for its
+answer, the session's `dispatch_request` and `dispatch_approve` are refused:
+*"this session has a request from another of your owner's sessions waiting
+for its answer: answer it with route_reply first…"*. It may again once it has
+answered, or once the route's deadline has passed. This bounds the chain the
+two exemptions would otherwise allow with no tap — one session routes "start
+an agent" to another, which holds and approves the start. Every other
+session, the sender included, is unaffected.
+
+Each route is a `session_route.routed` audit row naming the sending session
+(`from`), and each call one `session_route.sent` row (the host, the session,
+the batch, how many sessions took it and how many were refused, and the
+text's SHA-256). The design note is in
+[design/chief-dispatch.md](design/chief-dispatch.md#210-routing-from-the-owners-sessions).
+
+To match your tasks to your sessions by what each has actually been doing,
+not only what it declared with `track_task`, the session reads your fleet
+with `fleet_view`, `fleet_search` and `fleet_focus_history`
+([attention.md](attention.md#mirrored-claude-code-sessions)).
 
 ## Asking the chief from a session's view
 

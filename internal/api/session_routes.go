@@ -565,6 +565,19 @@ type routedRequest struct {
 	// (call_invite.go): the paste is muster's call-invite prompt
 	// (renderCallInvitePrompt), never text. nil on every other route.
 	invite *callInvite
+	// from is the owner's own mirrored session that SENT the request
+	// (session_route_tools.go), as the mirror door bound it: the route is then
+	// a session's request route (plugins.Route.IsSessionRequest), with no
+	// chief and no owner message (owner is empty). nil on every chief's route.
+	from *routeSender
+}
+
+// routeSender is a session's request route's sender, as the mirror door
+// bound it: its host and its Claude session id. The paste names the sender by
+// these (its subject and host), never by its window's label, which is the
+// host's words.
+type routeSender struct {
+	host, session string
 }
 
 func (it routedItem) isTask() bool    { return it.task.ID != 0 }
@@ -593,6 +606,12 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 	var err error
 	what := "message " + strconv.FormatInt(it.msg.ID, 10)
 	switch {
+	case it.isRequest() && it.req.from != nil:
+		// A request one of the owner's own sessions sent (session_route_tools.go):
+		// no chief, no owner message; the sender is its provenance.
+		what = "a request from session " + it.req.from.host + "/" + it.req.from.session
+		r, err = s.ext.Routes.CreateSessionRequestRoute(ctx, ownerID, plugins.SessionRouteRequest{Text: it.req.text,
+			FromHost: it.req.from.host, FromSession: it.req.from.session, BatchID: it.req.batchID}, target, s.routeTimeout(origin, it))
 	case it.isRequest():
 		what = "the owner's request (chat message " + strconv.FormatInt(it.req.owner.ID, 10) + ")"
 		req := plugins.RouteRequest{Text: it.req.text, MessageID: it.req.owner.ID, SessionID: it.req.owner.SessionID, BatchID: it.req.batchID}
@@ -791,6 +810,8 @@ func (s *Server) injectRoute(ctx context.Context, r plugins.Route, p plugins.Plu
 	switch {
 	case item.isRequest() && item.req.invite != nil:
 		text = renderCallInvitePrompt(r, *item.req.invite, fence.NewNonce())
+	case item.isRequest() && item.req.from != nil:
+		text = renderSessionRoutedRequest(r, fence.NewNonce())
 	case item.isRequest():
 		text = renderRoutedRequest(r, item.req.owner, item.req.answer, fence.NewNonce())
 	case item.isTask():
@@ -1314,6 +1335,8 @@ func (s *Server) answerRoute(ctx context.Context, r plugins.Route, body string) 
 		out["task_id"] = a.TaskID
 	case a.IsRequest():
 		out["next"] = "your answer goes to your owner's chief, which tells your owner"
+	case a.IsSessionRequest():
+		out["next"] = "your answer goes back to the session of your owner's that asked; nothing else is told"
 	case a.HeadsUp:
 		out["next"] = "your answer goes to your owner's chief only; the message's sender is not contacted — your owner decides their reply"
 	case a.OneWay:
@@ -1372,6 +1395,15 @@ func (s *Server) relayRoute(ctx context.Context, r plugins.Route) (plugins.Route
 	switch {
 	case r.IsTask():
 		got, err := s.relayTaskRoute(ctx, r)
+		return got, plugins.Draft{}, err
+	case r.IsSessionRequest():
+		// A request one of the owner's sessions sent: the answer stays on the
+		// route for that session to read (session_route_answers). Nothing is
+		// delivered and nothing is owed.
+		got, err := s.ext.Routes.FinishSessionRoute(ctx, r.RouteID)
+		if err != nil {
+			s.logger.Printf("routes: %s: finish: %v (state %s)", r.RouteID, err, got.State)
+		}
 		return got, plugins.Draft{}, err
 	case r.AnswersToChief():
 		// A request route, or a one-way route: the answer is the chief's, never a
@@ -1854,6 +1886,20 @@ func (s *Server) failCancelledRoute(ctx context.Context, routeID string) {
 // cleared only after the answer is on record in the chief's chat.
 func (s *Server) deliverHandBack(ctx context.Context, routeID string) {
 	if r, err := s.ext.Routes.Route(ctx, routeID); err == nil {
+		if r.IsSessionRequest() {
+			// A session's request route has no chief to hand anything back to: a
+			// route that ended without an answer (timed out, failed) is read as
+			// "no reply" by its sender (session_route_answers). Whatever the end
+			// wrote is cleared, so the sweep stops offering it. ⚠ A DEFENCE, NOT
+			// A TESTED PATH: a batched session route's hand-back is cleared by the
+			// batch path below anyway (it finds no chief), so no test can tell
+			// this branch from its absence; it keeps a session's route off every
+			// chief path by its own predicate rather than by that accident.
+			if _, _, _, err := s.ext.Routes.TakeHandBack(ctx, routeID); err != nil {
+				s.logger.Printf("routes: %s: clear a session route's hand-back: %v", routeID, err)
+			}
+			return
+		}
 		if r.BatchID != "" {
 			// A route_many member: never by itself — its batch's one digest.
 			s.deliverRouteBatch(ctx, r.BatchID)

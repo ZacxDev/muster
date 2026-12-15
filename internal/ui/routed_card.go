@@ -65,10 +65,12 @@ func routedFrom(rb plugins.RoutedBlock) (from, line string) {
 	if who == "" {
 		who = "muster"
 	}
-	switch rb.Kind {
-	case plugins.RoutedKindRequest:
+	switch {
+	case rb.Kind == plugins.RoutedKindRequest && rb.Via == plugins.RoutedViaSession:
+		return "another of your sessions", routedSessionRequestLine
+	case rb.Kind == plugins.RoutedKindRequest:
 		return "your chief", routedRequestLine
-	case plugins.RoutedKindTask:
+	case rb.Kind == plugins.RoutedKindTask:
 		return who, "Task #" + strconv.FormatInt(rb.TaskID, 10)
 	}
 	from = routedAppFrom(rb.Source)
@@ -102,9 +104,12 @@ func routedAppFrom(label string) string {
 // two parts — the owner's own message and the chief's relay of it, both shown,
 // since the session is told to weigh one against the other.
 const (
-	routedRequestLine       = "Your request, passed on"
-	routedOwnerTypedLabel   = "You wrote"
-	routedChiefRelayedLabel = "Your chief passed it on as"
+	routedRequestLine = "Your request, passed on"
+	// routedSessionRequestLine is a request another of the owner's sessions
+	// sent: there is no message of the owner's to show beside it.
+	routedSessionRequestLine = "A request passed on by another of your sessions"
+	routedOwnerTypedLabel    = "You wrote"
+	routedChiefRelayedLabel  = "Your chief passed it on as"
 )
 
 // routedPart is one labelled text of a card's body ("" label: unlabelled).
@@ -117,7 +122,7 @@ type routedPart struct{ label, text string }
 func routedPromptCard(rb plugins.RoutedBlock, raw, id, sheetID string) g.Node {
 	from, line := routedFrom(rb)
 	parts := []routedPart{{"", rb.Body}}
-	if rb.Kind == plugins.RoutedKindRequest {
+	if rb.Kind == plugins.RoutedKindRequest && rb.Via != plugins.RoutedViaSession {
 		parts = []routedPart{{routedOwnerTypedLabel, rb.OwnerTyped}, {routedChiefRelayedLabel, rb.Body}}
 	}
 	icon := routedIconMessage

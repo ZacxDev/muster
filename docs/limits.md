@@ -209,8 +209,9 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   decision.** The step-up window is a browser session's; these doors hold no
   session, and each is its own credential with its own rule:
   - a mirrored Claude Code session's `attention_answer`,
-    `connector_request_decide` and the dispatch tools (`dispatch_request`,
-    `dispatch_approve`): the host's mirror token decides as you
+    `connector_request_decide`, the dispatch tools (`dispatch_request`,
+    `dispatch_approve`) and `session_route` (which no machine cards, by
+    operator decision): the host's mirror token decides as you
     ([auth.md](auth.md#machine-credentials), the accepted risk there). On a
     host that starts agents for the chief they file a confirmation card for
     your paired phone instead;
