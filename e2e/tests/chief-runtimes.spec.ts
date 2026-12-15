@@ -32,6 +32,8 @@ let server: Running | undefined;
 // continueSides: the side chat each Continue case continues, by viewport — a
 // chat of its own, so one case's outcome never decides what the next can use.
 const continueSides: Record<string, string> = { phone: 'continue from a phone', desktop: 'continue from a desktop' };
+// confirmSides: the side chat each inline-confirm case opens Continue on.
+const confirmSides: Record<string, string> = { phone: 'confirm on a phone', desktop: 'confirm on a desktop' };
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -61,6 +63,7 @@ test.beforeAll(async () => {
   mkchat(chief, [
     { title: 'the original', hoursAgo: 2, messages: [{ role: 'user', content: 'hello chief' }] },
     ...Object.values(continueSides).map((title, i) => ({ title, hoursAgo: 3 + i, messages: [{ role: 'user', content: 'read around for ' + title }] })),
+    ...Object.values(confirmSides).map((title, i) => ({ title, hoursAgo: 6 + i, messages: [{ role: 'user', content: 'read around for ' + title }] })),
   ], {
     MUSTER_E2E_DISPLAY_NAME: 'chief',
     MUSTER_E2E_THREADS: '1',
@@ -176,7 +179,7 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 // of the list's own) — on the chief page and in the panel — with the "+"
 // menu's runtime and models, posting to that chat's continue route the way
 // each surface answers. Then it is SUBMITTED from inside the ⋯ popover, on
-// each surface: a model picked in the form, the confirm accepted, and the
+// each surface: a model picked in the form, the menu's confirm taken, and the
 // view lands on a NEW chat stored on that model (the panel's body swaps to it;
 // the page navigates to it). The handover itself — one final turn in the old
 // chat — fails on this server (no runtime answers turns), which leaves the old
@@ -232,12 +235,13 @@ for (const vp of [
       await expect(pform).toHaveAttribute('hx-post', new RegExp(`/sessions/${sid}/continue\\?surface=chief-panel$`));
       await expect(pform).toHaveAttribute('hx-target', '#chief-panel-body');
 
-      // Submit it from the popover, in the panel: haiku picked, the confirm
-      // accepted — the panel's body is now a NEW chat, stored on haiku.
+      // Submit it from the popover, in the panel: haiku picked, then the
+      // confirm in the menu (chiefInlineConfirm) — the panel's body is now a
+      // NEW chat, stored on haiku.
       const active = page.locator('[data-chief-active-session]');
       await pform.locator('select[name="model"]').selectOption('haiku');
-      page.once('dialog', (d) => void d.accept());
       await tap(pform.getByRole('button', { name: 'Continue' }));
+      await tap(pgroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await expect(active).toHaveAttribute('data-chief-active-session', /^\d+$/);
       await expect(active).not.toHaveAttribute('data-chief-active-session', sid);
       const next = (await active.getAttribute('data-chief-active-session'))!;
@@ -254,8 +258,8 @@ for (const vp of [
       const nform = ngroup.locator('form[data-chief-continue-form="claude-code"]');
       await expect(nform).toBeVisible();
       await nform.locator('select[name="model"]').selectOption('opus');
-      page.once('dialog', (d) => void d.accept());
       await tap(nform.getByRole('button', { name: 'Continue' }));
+      await tap(ngroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await page.waitForURL((u) => {
         const at = new URL(u.toString()).searchParams.get('session');
         return !!at && at !== next && at !== sid;
@@ -264,6 +268,164 @@ for (const vp of [
       expect(chatModel(chief, landed), 'the page\'s continued chat is stored on the picked model').toBe('opus');
       await openSessions(tab, vp.use.hasTouch);
       await expect(tab.locator(`[data-chief-chat-row="${landed}"]`)).toHaveAttribute('aria-current', 'true');
+    });
+  });
+}
+
+// THE INLINE CONFIRM (internal/ui chiefInlineConfirm; docs/chief.md "Primary
+// and side chats"): a Primary model pick and Continue in a new session
+// confirm INSIDE the ⋯ menu, as Fresh primary does — never a native
+// confirm(), which was easy to miss on a phone (an owner decision). The
+// owner's click path, at a phone (390x844, touch) and a desktop (1280x800):
+// open the ⋯, pick, read the step (what it does and the pick), Cancel (nothing
+// is sent, the choices are back), Escape (the menu closes and with it the
+// step: the next open starts at the choices), then the step's button — the
+// request is sent, with the pick. Both routes are answered HERE (409), never
+// by the server: what is under test is what the UI sends, and a real fresh
+// primary or continue would change the chats the other cases read.
+//
+// 🔴 RED AT THE BASE: both asked a native confirm (hx-confirm) — the dialog
+// listener fired, and no step was drawn.
+const PRIMARY_MODEL_WORDS = "Run your chief's primary chat on this model from now on? A fresh primary chat starts on it: " +
+  'this one is archived (its history is kept), the chief writes a short handover here and starts the new one with ' +
+  'it, and every delivery goes to the new chat.';
+const CONTINUE_WORDS = 'Continue this chat in a new session? This chat writes a handover for it, the new session ' +
+  'starts from that handover, and this chat is then archived (Unarchive brings it back).';
+
+// onScreen: menu is wholly inside the viewport, and so is each control in it,
+// a 44px-tall target.
+async function onScreen(page: Page, menu: Locator, controls: Locator[]) {
+  const vp = page.viewportSize()!;
+  const inside = (b: { x: number; y: number; width: number; height: number } | null) =>
+    !!b && b.x >= -0.5 && b.y >= -0.5 && b.x + b.width <= vp.width + 0.5 && b.y + b.height <= vp.height + 0.5;
+  await expect.poll(async () => inside(await menu.boundingBox()), { message: 'the menu is on screen' }).toBe(true);
+  for (const c of controls) {
+    const b = await c.boundingBox();
+    const name = (await c.textContent())?.trim();
+    expect(inside(b), `${name} is on screen`).toBe(true);
+    expect(b!.height, `${name} is a 44px target`).toBeGreaterThanOrEqual(44);
+  }
+}
+
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the inline confirm on a ${vp.name}`, () => {
+    test.use(vp.use);
+    test('a Primary model pick and Continue confirm inside the ⋯ menu: Cancel and Escape send nothing, the step\'s button sends the pick, no native dialog', async ({ page }) => {
+      test.setTimeout(90_000);
+      const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      await signIn(page, origin);
+      const dialogs: string[] = [];
+      page.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message()); void d.dismiss(); });
+      const sent: { path: string; form: URLSearchParams }[] = [];
+      await page.route(/\/sessions\/(primary-model|\d+\/continue)(\?|$)/, (route) => {
+        const r = route.request();
+        if (r.method() !== 'POST') return route.continue();
+        sent.push({ path: new URL(r.url()).pathname, form: new URLSearchParams(r.postData() ?? '') });
+        return route.fulfill({ status: 409, body: 'held by the spec' });
+      });
+      const tab = sessionsTab(page, 'page');
+
+      // PRIMARY MODEL, on the primary's ⋯ (whichever chat is primary now).
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const prim = tab.locator('[data-chief-chip-kind="primary"]');
+      await expect(prim).toHaveCount(1);
+      const pid = (await prim.getAttribute('data-chief-chip'))!;
+      const dots = prim.locator('button[aria-haspopup="menu"]');
+      const menu = page.locator(`#chief-chat-menu-${pid}`);
+      const section = menu.locator('[data-chief-primary-model]');
+      const sonnet = section.getByRole('menuitem', { name: 'Sonnet' });
+      const step = section.getByRole('group', { name: 'Confirm' });
+      const go = step.getByRole('button', { name: 'Use this model' });
+      const cancel = step.getByRole('button', { name: 'Cancel' });
+      await tap(dots);
+      await expect(menu).toBeVisible();
+      await expect(step, 'the confirm is a second step').toBeHidden();
+      await tap(sonnet);
+      await expect(step).toBeVisible();
+      await expect(step).toContainText(PRIMARY_MODEL_WORDS);
+      await expect(step).toContainText('Model: Sonnet');
+      await expect(sonnet, 'the step takes the choices\' place').toBeHidden();
+      await expect(go).toBeFocused();
+      await onScreen(page, menu, [go, cancel]);
+      // Cancel: the choices are back, the focus on the pick, nothing sent.
+      await tap(cancel);
+      await expect(step).toBeHidden();
+      await expect(sonnet).toBeVisible();
+      await expect(sonnet).toBeFocused();
+      await expect(menu, 'Cancel leaves the menu open').toBeVisible();
+      // Escape: the menu closes, and the step with it.
+      await tap(sonnet);
+      await expect(go).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await tap(dots);
+      await expect(menu).toBeVisible();
+      await expect(step, 'the next open starts at the choices').toBeHidden();
+      await expect(sonnet).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(sent, 'a pick, Cancel and Escape send nothing').toEqual([]);
+      // POSITIVE CONTROL: the step's button sends the pick.
+      await tap(sonnet);
+      await tap(go);
+      await expect.poll(() => sent.length, { message: 'Use this model sends' }).toBe(1);
+      expect(sent[0].path).toMatch(/^\/agents\/\d+\/sessions\/primary-model$/);
+      expect(sent[0].form.get('model')).toBe('sonnet');
+      sent.length = 0;
+
+      // CONTINUE, on the side chat on screen.
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const side = tab.locator('[data-chief-chip]').filter({ has: page.locator(`[data-chief-chat-row][title="${confirmSides[vp.name]}"]`) });
+      const sid = (await side.getAttribute('data-chief-chip'))!;
+      await page.goto(origin + '/agents/' + chief + '?session=' + sid);
+      await openSessions(tab, vp.use.hasTouch);
+      const cdots = tab.locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`);
+      const cmenu = page.locator(`#chief-chat-menu-${sid}`);
+      const group = cmenu.locator('[data-chief-continue]');
+      const form = group.locator('form[data-chief-continue-form="claude-code"]');
+      const submit = form.getByRole('button', { name: 'Continue' });
+      const cstep = group.getByRole('group', { name: 'Confirm' });
+      const cgo = cstep.getByRole('button', { name: 'Continue' });
+      const ccancel = cstep.getByRole('button', { name: 'Cancel' });
+      await tap(cdots);
+      await tap(group.locator('summary'));
+      await form.locator('select[name="model"]').selectOption('haiku');
+      await tap(submit);
+      await expect(cstep).toBeVisible();
+      await expect(cstep).toContainText(CONTINUE_WORDS);
+      await expect(cstep).toContainText('Model: haiku');
+      await expect(form).toBeHidden();
+      await expect(cgo).toBeFocused();
+      await onScreen(page, cmenu, [cgo, ccancel]);
+      await tap(ccancel);
+      await expect(cstep).toBeHidden();
+      await expect(submit).toBeVisible();
+      await expect(submit).toBeFocused();
+      // Escape closes the menu and the step; the next open starts at the form.
+      await tap(submit);
+      await expect(cgo).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(cmenu).toBeHidden();
+      await tap(cdots);
+      await tap(group.locator('summary'));
+      await expect(cstep).toBeHidden();
+      await expect(submit).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(sent, 'Continue, Cancel and Escape send nothing').toEqual([]);
+      // POSITIVE CONTROL: the step's button sends the runtime and the model.
+      await form.locator('select[name="model"]').selectOption('haiku');
+      await tap(submit);
+      await tap(cgo);
+      await expect.poll(() => sent.length, { message: 'Continue sends' }).toBe(1);
+      expect(sent[0].path).toMatch(new RegExp(`^/agents/\\d+/sessions/${sid}/continue$`));
+      expect(sent[0].form.get('runtime')).toBe('claude-code');
+      expect(sent[0].form.get('model')).toBe('haiku');
+
+      expect(dialogs, 'no native dialog').toEqual([]);
     });
   });
 }

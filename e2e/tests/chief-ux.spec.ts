@@ -1081,7 +1081,7 @@ for (const vp of [
       const go = menu(primary).getByRole('button', { name: 'Start fresh primary' });
       await expect(go).toBeVisible();
       await expect(menu(primary)).toContainText('Start a fresh primary chat? This one is archived');
-      await page.keyboard.press('Tab');
+      // The step takes the item's place, the focus on its send button.
       await expect(go).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(menu(primary).getByRole('button', { name: 'Cancel' })).toBeFocused();
