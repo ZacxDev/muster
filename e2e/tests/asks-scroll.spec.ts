@@ -169,6 +169,9 @@ for (const vp of [
     });
 
     test('a History tab switch lands at the top of the new tab, and drops a link\'s fragment', async ({ page }) => {
+      // A window where Done scrolls: at most two columns of its cards (the
+      // grid fills a wide window with more), and not tall.
+      await page.setViewportSize({ width: Math.min(vp.use.viewport.width, 1024), height: 600 });
       await signIn(page, origin);
       await page.goto(origin + '/attention/history');
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');

@@ -190,7 +190,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		uncounted = " data-asks-uncounted"
 	}
 	b.WriteString(`<li id="` + esc(it.Key) + `" class="` + ui.AsksFeedCardClass + `" data-attention-item data-kind="` + esc(it.Kind) +
-		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="true" tabindex="-1">
+		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" ` + ui.AsksOpenWideAttr + ` tabindex="-1">
 `)
 	// THE HEAD: badge, who, how long — one toggle. An ask leads with its
 	// SENDER LINE (ask_headline.go): its push's own title, bold and wrapping,
@@ -250,11 +250,14 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if it.AskID > 0 && (it.Kind == attentionKindAsk || it.Kind == attentionKindNotice) {
 		chip = ui.AskIDChipHTML(it.AskID)
 	}
-	// 🔴 DRAWN OPEN (operator decision: a long card's full text is readable
-	// in place, never behind a tap that navigates): the more region shown and
-	// the clamp off; its chevron folds it (the feed's script keeps the fold
-	// across the live refresh).
-	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page, Open: true}) + "\n")
+	// 🔴 OPEN ON A WIDE SCREEN (operator decision: a long card's full text is
+	// readable in place, never behind a tap that navigates): the card carries
+	// ui.AsksOpenWideAttr and the feed's script opens it where the grid has
+	// room (its more region shown, the clamp off); its chevron folds it, and
+	// the fold outlives the live refresh. A phone keeps it folded — the feed's
+	// density there is an earlier decision — and its chevron is the one-tap
+	// expand in place.
+	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page}) + "\n")
 	// AN ASK'S OR A NOTICE'S SOURCE ROW (ask_source.go), right under who:
 	// View in session, the task, the officer, the earlier ask, its officer
 	// work — in place of the footer's links. Any other card keeps its

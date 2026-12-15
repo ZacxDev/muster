@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -102,7 +103,10 @@ func htmlUnescape(s string) string {
 // a reply box — a card form behind the fresh-sign-in gate — and what it
 // posts, typed text added, is pasted into THAT window (host ws, session
 // main, window @1), never its neighbour @2. RED at origin/main: the card
-// had no form at all.
+// had no form at all. (The fake host takes the paste; the real hub's Claude
+// prompt guard refuses one while the window reports waiting — the e2e
+// asks-one-feed.spec.ts drives that refusal in the card, then the send once
+// the prompt is answered.)
 func TestAWaitingWindowsReplyReachesThatWindow(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: inlineWindows(1792000001111)}
 	s, ts := attentionServer(t, fm)
@@ -314,19 +318,28 @@ func TestAStalledRowIsDismissedStoppedOrRepliedToInPlace(t *testing.T) {
 	}
 }
 
-// TestTheFeedsCardsAreDrawnOpen: a feed card's full text is readable in
-// place — drawn expanded, its toggle saying so — never behind a tap that
-// opens its page. RED at origin/main: every card was drawn collapsed.
-func TestTheFeedsCardsAreDrawnOpen(t *testing.T) {
+// TestTheFeedsCardsOpenOnAWideScreen: a feed card's full text is readable in
+// place on a wide screen — every feed card carries the mark the feed's
+// script opens (data-asks-open-wide), drawn folded so a phone keeps its
+// density — and the script opens exactly those where the side nav is beside
+// the page (musterNavDrawer false), unless the reader folded one. The e2e asks-feed.spec.ts
+// measures it in a browser. RED at origin/main: no card carried the mark.
+func TestTheFeedsCardsOpenOnAWideScreen(t *testing.T) {
 	out, _ := askFeedHTML(designItems(), "", 0, designNow)
 	for _, key := range []string{"ask-1", "ask-2", "ask-5", "session-bbbbbbbbbbbbbbbb", "task-3"} {
 		li := itemLi(t, out, key)
 		open := li[:strings.Index(li, ">")]
-		if !strings.Contains(open, `data-expanded="true"`) {
-			t.Errorf("%s is drawn collapsed: %s", key, open)
+		if !strings.Contains(open, ` data-asks-open-wide `) || !strings.Contains(open, `data-expanded="false"`) {
+			t.Errorf("%s is not drawn folded with the wide screen's mark: %s", key, open)
 		}
-		if !strings.Contains(li, `aria-expanded="true"`) || strings.Contains(li, `aria-expanded="false"`) {
-			t.Errorf("%s's toggle does not say it is open", key)
+	}
+	js, err := os.ReadFile("../ui/asks_card.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`if (!window.musterNavDrawer || window.musterNavDrawer()) return;`, `CARD + '[` + "` + AsksOpenWideAttr + `" + `]'`, `if (c.id && collapsed[c.id]) return;`} {
+		if !strings.Contains(string(js), want) {
+			t.Errorf("the feed's script lacks %q", want)
 		}
 	}
 }

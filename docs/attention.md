@@ -145,13 +145,16 @@ once the page can scroll past its own top: while it cannot, every snap
 position is the same offset, and the browser would pick the first card and
 pull the page down to it as soon as it could scroll.
 
-- **Every card is drawn open**: its full text is readable in place — the
-  question and the why-it's-here line unclamped, and the more it has (an ask's
-  full question, a second line, a proposal's body) shown — never behind a tap
-  that leaves the page. Its chevron (or a tap on a card with no page) folds it,
-  and a fold you made outlives the live refresh. **View in session** stays at
-  the card's bottom either way. A card with nothing more to show (no second
-  line, nothing its clamp would cut) draws no chevron: the browser measures the
+- **On a wide screen every card is open** (where the side nav sits beside the
+  page): its full text is readable in place — the question and the
+  why-it's-here line unclamped, and the more it has (an ask's full question, a
+  second line, a proposal's body) shown — never behind a tap that leaves the
+  page. Its chevron (or a tap on a card with no page) folds it, and a fold you
+  made outlives the live refresh. On a phone a card is drawn folded, so more of
+  them fit the screen, and its chevron opens it in place with one tap (a tap on
+  the rest of an ask's card opens its page). **View in session** stays at the
+  card's bottom either way. A card with nothing more to show (no second line,
+  nothing its clamp would cut) draws no chevron: the browser measures the
   clamp, so a card can gain the chevron at a narrower width.
 - **A decided card stays where it was, settled.** **Answer** or **Dismiss** a
   card — or **Reject** or **Approve** the draft on a step-up card — and the

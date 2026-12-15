@@ -102,7 +102,8 @@ for (const vp of [
       expect(await counts('kind')).toEqual(['Question in chat 4', 'Question with choices 1', "Agent's question 1", 'Permission (opencode) 1']);
       expect(await counts('outcome')).toEqual(['Answered 5', 'No answer 1', 'Declined 1']);
       expect(await counts('answered_by')).toEqual(['You 5', 'The chief 1', 'Nobody 1']);
-      await expect(page.locator('[data-asks-open-count]')).toHaveText(/^\d+ open$/);
+      // The open count is the feed's heading's, never on History.
+      await expect(page.locator('[data-asks-open-count]')).toHaveCount(0);
       await expect(panel.getByText(/\bopen\b/i), 'the log never says "open"').toHaveCount(0);
       await expect(panel.locator('[data-asklog-summary] [data-count].rounded-full, [data-asklog-summary] span.rounded-full'), 'no count is drawn as a pill').toHaveCount(0);
       const heads = panel.locator('h2[data-asks-group-label]');

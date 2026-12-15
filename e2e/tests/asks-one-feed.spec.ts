@@ -88,7 +88,9 @@ async function openFeed(page: Page) {
 // document's sideways overflow.
 const layout = (page: Page) =>
   page.evaluate(() => {
-    const g = document.querySelector('[data-asks-feed-grid]') as HTMLElement | null;
+    // The feed's grid: its wrapper (the one feed), else the queue's list
+    // itself (a page from before it, where the list was the grid).
+    const g = (document.querySelector('[data-asks-feed-grid]') ?? document.getElementById('attention-items')) as HTMLElement | null;
     if (!g) return { cols: 0, right: 0, overflow: -1 };
     const cols = getComputedStyle(g).gridTemplateColumns.split(' ').filter(Boolean).length;
     return { cols, right: Math.round(g.getBoundingClientRect().right), overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
@@ -112,7 +114,11 @@ test.describe('wide desktop 1504×900', () => {
     });
     expect(lefts.length, `cards side by side in the first row: ${lefts}`).toBe(3);
 
-    // A REPLY TO A WAITING WINDOW, IN PLACE.
+    // A REPLY TO A WAITING WINDOW, IN PLACE — through the session page's own
+    // send route, so under its own gates. While Claude Code reports the
+    // window WAITING (a permission prompt, a question) the hub's prompt guard
+    // types nothing (Enter would answer the prompt): the card says so in the
+    // route's own words, keeps the typed text, and the page stays put.
     const plum = sessionCard(page, PLUM);
     const box = plum.locator('textarea[name="text"]');
     await expect(box).toBeVisible();
@@ -120,6 +126,19 @@ test.describe('wide desktop 1504×900', () => {
     const pasted = transcripts[PLUM] + '.pasted';
     const before = fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '';
     await box.fill('Ship it, then stop.');
+    const refused = page.waitForResponse((r) => new URL(r.url()).pathname === '/mirror/view/send' && r.request().method() === 'POST');
+    await plum.locator('[data-asks-reply-send]').click();
+    expect((await refused).status(), 'the prompt guard refused it').toBe(409);
+    await expect(plum.locator('[data-asks-card-refusal]')).toContainText('Claude is waiting on a permission prompt');
+    await expect(box, 'the typed reply is kept').toHaveValue('Ship it, then stop.');
+    expect(page.url(), 'the page never navigated').toBe(url0);
+    expect((fs.existsSync(pasted) ? fs.readFileSync(pasted, 'utf8') : '').slice(before.length), 'nothing was typed into the prompt').toBe('');
+    // The prompt is answered in the terminal (Claude Code back at its idle
+    // prompt), and the same Send lands in THAT window.
+    writeFileAtomic(transcripts[PLUM] + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() }));
+    // (The live refresh, which would take the card off now, waits: its box
+    // holds text. The host's next report is within its 300ms refresh.)
+    await page.waitForTimeout(1_500);
     const sent = page.waitForResponse((r) => new URL(r.url()).pathname === '/mirror/view/send' && r.request().method() === 'POST');
     await plum.locator('[data-asks-reply-send]').click();
     expect((await sent).status(), 'the send route took it').toBe(204);

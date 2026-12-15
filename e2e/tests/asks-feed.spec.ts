@@ -82,10 +82,20 @@ const openCount = (page: Page) => page.locator('[data-asks-open-count]');
 // relative to the one read here, never as absolutes.
 const openN = async (page: Page) => Number(((await openCount(page).textContent()) ?? '').replace(' open', ''));
 
-async function openFeed(page: Page, path = '/attention') {
+// openFeed signs in and opens path. On a wide screen the feed opens its cards
+// (their full text in place: ui.AsksOpenWideAttr); unless open is set, every
+// card it opened is folded again by its own chevron — a reader's tap, which
+// the page remembers through a live refresh — so a test starts from the
+// folded card a phone draws.
+async function openFeed(page: Page, path = '/attention', open = false) {
   await signIn(page, origin);
   await page.goto(origin + path);
   await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
+  if (open) return;
+  await page.evaluate(() => {
+    document.querySelectorAll('[data-asks-open-wide][data-expanded="true"]').forEach((c) => (c.querySelector('[data-asks-toggle]') as HTMLElement | null)?.click());
+  });
+  await expect(page.locator('[data-asks-open-wide][data-expanded="true"]')).toHaveCount(0);
 }
 
 for (const vp of [
@@ -95,24 +105,44 @@ for (const vp of [
   test.describe(vp.name, () => {
     test.use({ ...vp.use, storageState: { cookies: [], origins: [] }, permissions: ['microphone'] });
 
-    test('a card is drawn open; the chevron folds it in place and opens it again; View in session is in its source row, above the question', async ({ page }) => {
+    // OPEN ON A WIDE SCREEN (operator decision: a long card's full text is
+    // readable in place, never behind a tap that navigates); folded on a
+    // phone, whose chevron is the one-tap expand in place. RED at the base:
+    // every card was drawn folded.
+    test('a wide screen opens a long card in place; a phone keeps it folded', async ({ page }) => {
+      await openFeed(page, '/attention', true);
+      const card = page.locator(`#ask-${ids.deploy}`);
+      const full = card.locator('[data-ask-full-question]');
+      const wide = vp.use.viewport.width >= 1024;
+      await expect(card).toHaveAttribute('data-expanded', wide ? 'true' : 'false');
+      await expect(card.locator('[data-asks-toggle]')).toHaveAttribute('aria-expanded', wide ? 'true' : 'false');
+      if (wide) await expect(full).toBeVisible();
+      else await expect(full).toBeHidden();
+      // A card with nothing more to show is never "open" (no chevron).
+      await expect(page.locator(`#ask-${ids.rotate}`)).toHaveAttribute('data-expanded', 'false');
+      // The reader's fold outlives the live refresh (another card dismissed elsewhere).
+      if (wide) {
+        await card.locator('[data-asks-toggle]').click();
+        await expect(card).toHaveAttribute('data-expanded', 'false');
+        const r = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+        expect(r.status()).toBeLessThan(400);
+        await expect(page.locator(`#ask-${ids.notice}`), 'the refresh ran').toHaveCount(0);
+        await expect(card, 'the refresh re-opened a card the reader folded').toHaveAttribute('data-expanded', 'false');
+      }
+    });
+
+    test('the chevron expands a card in place and collapses it; View in session is in its source row, above the question', async ({ page }) => {
       await openFeed(page);
       const card = page.locator(`#ask-${ids.deploy}`);
       const toggle = card.locator('[data-asks-toggle]');
       const question = card.locator('[data-ask-headline]');
-      // DRAWN OPEN (operator decision: a long card's full text is readable
-      // in place, never behind a tap that leaves the page).
-      await expect(card).toHaveAttribute('data-expanded', 'true');
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      // A tap on the chevron folds it in place, and opens it again (a tap
-      // on the rest of an ask's card opens its page: "a card with a page",
-      // below).
-      await toggle.tap();
       await expect(card).toHaveAttribute('data-expanded', 'false');
-      await expect(page).toHaveURL(`${origin}/attention`);
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      // A tap on the chevron expands it in place (a tap on the rest of an
+      // ask's card opens its page: "a card with a page", below).
       await toggle.tap();
       await expect(card).toHaveAttribute('data-expanded', 'true');
+      await expect(page).toHaveURL(`${origin}/attention`);
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       // View in session: the asking agent's page, the first chip of the
       // card's source row, right under who and above the question
@@ -152,16 +182,12 @@ for (const vp of [
       const headline = card.locator('[data-ask-headline]');
       await expect(headline).toHaveText('Deploy the importer to staging now?');
       const full = card.locator('[data-ask-full-question]');
-      // Drawn open: the full question is readable in place.
-      await expect(full, 'drawn open, the full question is shown').toBeVisible();
-      const chevron = card.locator('[data-asks-toggle]');
-      await chevron.click();
-      await expect(card).toHaveAttribute('data-expanded', 'false');
-      await expect(full, 'folded, the full question is not shown').toBeHidden();
+      await expect(full, 'collapsed, the full question is not shown').toBeHidden();
       // The headline is above the options.
       const hBox = (await headline.boundingBox())!;
       const oBox = (await card.getByRole('button', { name: 'Deploy now', exact: true }).boundingBox())!;
       expect(hBox.y + hBox.height).toBeLessThanOrEqual(oBox.y + 1);
+      const chevron = card.locator('[data-asks-toggle]');
       await chevron.click();
       await expect(card).toHaveAttribute('data-expanded', 'true');
       await expect(page, 'the expand opened the page').toHaveURL(`${origin}/attention`);
@@ -209,10 +235,7 @@ for (const vp of [
       await expect(long).not.toHaveAttribute('data-asks-nomore', /.*/);
       await expect(long.locator('.asks-chevron')).toBeVisible();
       const q = long.locator('[data-ask-full-question]');
-      await expect(q, 'drawn open, the full question is shown').toBeVisible();
-      await long.locator('[data-asks-toggle]').click();
-      await expect(long).toHaveAttribute('data-expanded', 'false');
-      await expect(q, 'folded, the full question is not shown').toBeHidden();
+      await expect(q, 'collapsed, the full question is not shown').toBeHidden();
       await long.locator('[data-asks-toggle]').click();
       await expect(long).toHaveAttribute('data-expanded', 'true');
       await expect(q).toBeVisible();
@@ -839,16 +862,15 @@ for (const vp of [
       await expect(link).toHaveCount(1);
       await expect(link).toHaveAttribute('href', `/attention/asks/${ids.deploy}`);
       expect(await link.evaluate((el) => (el as HTMLElement).tabIndex), 'the link is in the tab order').toBe(0);
-      // The chevron folds and opens the card (drawn open), and goes nowhere.
+      // The chevron expands and collapses the card, and goes nowhere.
       const toggle = card.locator('[data-asks-toggle]');
       await expect(toggle).toHaveAccessibleName('Expand');
-      await expect(card).toHaveAttribute('data-expanded', 'true');
       await press(toggle);
       await page.waitForTimeout(400);
       await expect(page, 'the chevron navigated').toHaveURL(`${origin}/attention`);
-      await expect(card).toHaveAttribute('data-expanded', 'false');
-      await press(toggle);
       await expect(card).toHaveAttribute('data-expanded', 'true');
+      await press(toggle);
+      await expect(card).toHaveAttribute('data-expanded', 'false');
       // A tap on the headline (not a control) opens the ask's page.
       await press(card.locator('[data-ask-headline]'), { x: 6, y: 6 });
       await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);

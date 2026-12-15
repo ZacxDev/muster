@@ -193,9 +193,6 @@ type AsksHead struct {
 	// on the card that is not a control follows too (the feed's script) — and
 	// a toggle's expand is the chevron alone, a button of its own beside it.
 	Href string
-	// Open draws a toggle expanded (aria-expanded="true"): the card it heads
-	// is drawn data-expanded="true".
-	Open bool
 }
 
 // AsksHeadHTML is head h as the card's top row (AsksCardTopHTML): the head —
@@ -216,7 +213,7 @@ func AsksHeadHTML(h AsksHead) string {
 			if h.More != "" {
 				controls = ` aria-controls="` + html.EscapeString(h.More) + `"`
 			}
-			toggle = `<button type="button" class="` + AsksCardChevronButtonClass + `" aria-expanded="` + strconv.FormatBool(h.Open) + `"` + controls + ` aria-label="` + AsksCardExpandLabel +
+			toggle = `<button type="button" class="` + AsksCardChevronButtonClass + `" aria-expanded="false"` + controls + ` aria-label="` + AsksCardExpandLabel +
 				`" aria-describedby="` + who + `" data-asks-toggle>` + AsksCardChevron + `</button>`
 		}
 		return `<div class="` + AsksCardTopClass + `" data-asks-top>` + link + toggle + h.End + h.Chip + `</div>`
@@ -227,7 +224,7 @@ func AsksHeadHTML(h AsksHead) string {
 			controls = ` aria-controls="` + html.EscapeString(h.More) + `"`
 		}
 		who := html.EscapeString(h.ID) + `-who`
-		head = `<button type="button" class="` + AsksCardHeadClass + `" aria-expanded="` + strconv.FormatBool(h.Open) + `"` + controls + ` aria-label="` + AsksCardToggleLabel +
+		head = `<button type="button" class="` + AsksCardHeadClass + `" aria-expanded="false"` + controls + ` aria-label="` + AsksCardToggleLabel +
 			`" aria-describedby="` + who + `" data-asks-head data-asks-toggle>` + h.Badge + `<span id="` + who + `" class="` + AsksCardWhoClass + `">` + h.Who + `</span>` + AsksCardChevron + `</button>`
 	} else {
 		// A <span> (display: flex), not a <div>: the head is phrasing content
@@ -383,6 +380,13 @@ const (
 	AsksCollapsedEvent = "asks:collapsed"
 )
 
+// AsksOpenWideAttr marks a feed card the feed's script opens on a wide
+// screen — where the side nav is beside the page, not a drawer
+// (musterNavDrawer, the ONE answer to that width) and the feed has columns
+// to spare: its full text readable in place (operator decision), unless the
+// reader folded it.
+const AsksOpenWideAttr = "data-asks-open-wide"
+
 // AsksSentToastPrefix leads the toast an accepted answer shows: "Sent to
 // <the session's name>" (the card's data-asks-who).
 const AsksSentToastPrefix = "Sent to "
@@ -482,10 +486,8 @@ var asksFeedJS = `(function () {
     for (var i = 0; i < cl.length; i++) if (cl[i].scrollHeight > cl[i].clientHeight + 1) return true;
     return false;
   }
-  // 🔴 A CARD DRAWN OPEN (the Asks feed's: every card's full text is
-  // readable in place, internal/api askFeedCardHTML) is measured closed — the
-  // clamp only cuts a closed card — and opened again in the same task, before
-  // a paint.
+  // 🔴 A CARD THAT IS OPEN is measured closed — the clamp only cuts a closed
+  // card — and opened again in the same task, before a paint.
   function markMore(root) {
     Array.prototype.forEach.call((root || document).querySelectorAll(CARD), function (c) {
       if (c.hasAttribute('data-asks-fixed') || c.offsetParent === null) return;
@@ -504,6 +506,19 @@ var asksFeedJS = `(function () {
         if (t) { t.setAttribute('aria-disabled', 'true'); t.removeAttribute('aria-expanded'); }
       }
     });
+  }
+  // openWide: on a wide screen, the feed's cards (AsksOpenWideAttr) are
+  // opened — their full text readable in place — unless the reader folded
+  // one, or it has nothing more to show.
+  function openWide(root) {
+    // Wide: the side nav is beside the page, not a drawer (musterNavDrawer:
+    // the one answer to that width, appScript's).
+    if (!window.musterNavDrawer || window.musterNavDrawer()) return;
+    Array.prototype.forEach.call((root || document).querySelectorAll(CARD + '[` + AsksOpenWideAttr + `]'), function (c) {
+      if (c.id && collapsed[c.id]) return;
+      if (c.getAttribute('data-expanded') !== 'true') { c.classList.add('asks-instant'); setExpanded(c, true); }
+    });
+    requestAnimationFrame(function () { Array.prototype.forEach.call(document.querySelectorAll('.asks-instant'), function (c) { c.classList.remove('asks-instant'); }); });
   }
   var markTimer = 0;
   function markSoon() { clearTimeout(markTimer); markTimer = setTimeout(function () { markMore(document); }, 50); }
@@ -894,7 +909,6 @@ var asksFeedJS = `(function () {
     }
     Array.prototype.forEach.call(list.querySelectorAll(CARD), function (c) {
       if (expanded[c.id]) { c.classList.add('asks-instant'); setExpanded(c, true); }
-      else if (collapsed[c.id] && c.getAttribute('data-expanded') === 'true') { c.classList.add('asks-instant'); setExpanded(c, false); }
       if (known[list.id] && !known[list.id][c.id] && !reduced()) { c.classList.add('asks-enter'); setTimeout(function () { c.classList.remove('asks-enter'); }, 400); }
     });
     requestAnimationFrame(function () { Array.prototype.forEach.call(list.querySelectorAll('.asks-instant'), function (c) { c.classList.remove('asks-instant'); }); });
@@ -916,6 +930,7 @@ var asksFeedJS = `(function () {
     }
     if (open) count();
     markMore(list);
+    openWide(list);
   });
   // Which card had focus when a refresh replaced it (focusout fires first),
   // per feed.
@@ -948,8 +963,8 @@ var asksFeedJS = `(function () {
   document.addEventListener('click', function (e) { if (e.target && e.target.closest && e.target.closest('#asks-tabs [role="tab"]')) setTimeout(slide, 0); });
   document.addEventListener('keydown', function (e) { if (e.target && e.target.closest && e.target.closest('#asks-tabs [role="tab"]')) setTimeout(slide, 0); });
   function remember() { Array.prototype.forEach.call(document.querySelectorAll('[data-asks-feed][id]'), function (l) { known[l.id] = ids(l); }); }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { watchTabs(); remember(); keepDrawn(); markMore(document); });
-  else { watchTabs(); remember(); keepDrawn(); markMore(document); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { watchTabs(); remember(); keepDrawn(); markMore(document); openWide(document); });
+  else { watchTabs(); remember(); keepDrawn(); markMore(document); openWide(document); }
   document.addEventListener('htmx:load', function () { watchTabs(); remember(); keepDrawn(); markSoon(); });
 
 })();
