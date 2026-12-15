@@ -1687,6 +1687,14 @@ host path from the reservation on (the chief's ledger and caps, the
   it at the spawn.
 - When the host has several clones of the repository, the request is refused
   listing them; pass `clone` (its path) as you named it.
+- When the host lists **no** clone of the repository, the request is refused
+  with the host's `no_repo` sentence, before anything is held: no card, no tap,
+  for a start the host could only refuse. The host finds a clone only when the
+  clone, or a worktree of it, is a **direct child** of a directory in its
+  `-agent-spawn-roots`; a clone nested deeper (say two levels under a root) is
+  found once its parent directory is added to `-agent-spawn-roots`
+  ([mirroring.md](mirroring.md#starting-agents-for-the-chief--agent-spawn)). The chief's
+  `agent_dispatch` refuses the same way.
 - It takes no `model` (the host's Claude Code runs its own), no
   `worker_pool` and no `cc_account`.
 - The window's first message is muster's spawn preface, your session's
@@ -1696,7 +1704,11 @@ host path from the reservation on (the chief's ledger and caps, the
 - `dispatch_approve`'s answer is the host's: the window, its worktree and
   branch, and `host_dispatch_id`. A host's refusal (`no_repo`, `bad_base`,
   …) ends the row and frees the slot, with its code's sentence; the hold is
-  used. The approval row names the host dispatch; you get one notification,
+  used. When `dispatch_approve` ran from a step-up card you confirmed, the
+  session's notice relays that sentence for `no_repo`, `unavailable` and
+  `bad_clone` (the host's own fixed words and the repository's name); any
+  other refusal of `dispatch_approve` is still withheld, since it can quote an
+  outside party's words. The approval row names the host dispatch; you get one notification,
   *"&lt;session&gt; dispatched a Claude Code window on &lt;host&gt;
   (&lt;target&gt;)"*, which opens the new window.
 - The window is one muster started for the chief: it is refused

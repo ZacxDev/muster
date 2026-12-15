@@ -334,6 +334,8 @@ func stepUpNoRefusalWhy(tool string) string {
 	case stepUpRelayUnmarked:
 		return "muster does not relay a refusal of this tool that quotes an outside party's words (a plugin's own reason), " +
 			"and recorded no other reason for this one"
+	case stepUpRelayOwnMarked:
+		return "muster relays only a host's refusal of this tool's start, and this refusal was not one"
 	}
 	return "muster does not relay this tool's refusal"
 }

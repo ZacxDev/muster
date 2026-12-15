@@ -1691,7 +1691,13 @@ repository, a base branch, the prompt and a display name. The host:
 - refuses a repository not on `-agent-spawn-repos` before any git command, and
   needs exactly one clone of it directly under a root (matched by its configured
   `origin` URL). A worktree of that clone counts as the clone, and the new
-  worktree is cut from the clone itself;
+  worktree is cut from the clone itself. Only a root's **direct children** are
+  read: a clone nested deeper is found only through a worktree of it that is a
+  direct child of a root (it resolves to its main working tree, which must
+  itself be under a root), so a clone two levels under a root with no such
+  worktree is not found at all. To make it one the host finds, add its parent
+  directory to `-agent-spawn-roots`. A host that lists no clone of a
+  repository has its start refused by muster before anything is held;
 - with **several** clones of it under the roots, cuts from the one muster names
   — and only when that is one of the clones it finds itself. Before a start,
   muster asks the host (`agent-clones`) for its clones of the repository; the

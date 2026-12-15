@@ -1395,6 +1395,29 @@ func spawnName(task notes.Note, onTask bool, prompt string) string {
 	return strings.Join(f, " ")
 }
 
+// spawnOwnWordsCodes is the host refusal codes whose detail is the host's own
+// fixed text plus the repository's name and counts (mirrorhost's refuseSpawn
+// calls for them): no_repo, unavailable and bad_clone. Any other code's detail
+// can carry an outside party's words (bad_base and failed quote git's output,
+// bad_model an OpenRouter catalogue's ids), and is never marked.
+var spawnOwnWordsCodes = map[string]bool{mirror.SpawnNoRepo: true, mirror.SpawnUnavailable: true, mirror.SpawnBadClone: true}
+
+// spawnRefusal is dispatchRefusal for a host's refusal of a reserved spawn
+// with code: the same {error, budget?}, plus toolErrOwnTextKey when the
+// refusal is in muster's and the owner's host's own words (spawnOwnWordsCodes)
+// — the mark that lets a confirmed dispatch_approve relay it to its session
+// (stepUpRefusalRelay's stepUpRelayOwnMarked).
+func spawnRefusal(code, sentence string, b *plugins.ChiefBudget) string {
+	out := map[string]any{"error": sentence}
+	if b != nil {
+		out["budget"] = b
+	}
+	if spawnOwnWordsCodes[code] {
+		out[toolErrOwnTextKey] = true
+	}
+	return toolJSON(out)
+}
+
 // spawnReserved sends the spawn for reserved host dispatch hd and answers the
 // chief: the window, a refusal (the row ended, the start released), or an
 // unconfirmed start (the row stays pending; the reconciler settles it).
@@ -1403,7 +1426,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 	sp, ok := s.ext.Mirror.(mirrorSpawner)
 	if !ok {
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "this muster cannot reach hosts"})
-		return dispatchRefusal(spawnRefusalSentence(mirror.SpawnUnavailable, t.Host, t.Runtime, req.Repo, req.Base, "this muster cannot reach hosts"), s.chiefBudgetNow(ctx))
+		return spawnRefusal(mirror.SpawnUnavailable, spawnRefusalSentence(mirror.SpawnUnavailable, t.Host, t.Runtime, req.Repo, req.Base, "this muster cannot reach hosts"), s.chiefBudgetNow(ctx))
 	}
 	w, err := sp.SpawnAgent(ctx, t.Host, hd.ID, req)
 	var refused *mirror.SpawnRefusedError
@@ -1420,7 +1443,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 		out["next"] = "The host started the window but has not listed it yet; muster tracks it. Do not start another."
 	case errors.As(err, &refused):
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: refused.Code, Error: refused.Detail})
-		return dispatchRefusal(spawnRefusalSentence(refused.Code, t.Host, t.Runtime, req.Repo, req.Base, refused.Detail), s.chiefBudgetNow(ctx))
+		return spawnRefusal(refused.Code, spawnRefusalSentence(refused.Code, t.Host, t.Runtime, req.Repo, req.Base, refused.Detail), s.chiefBudgetNow(ctx))
 	case errors.Is(err, mirror.ErrSpawnUnconfirmed):
 		out["status"] = "starting"
 		out["next"] = "muster has not heard back from " + t.Host + " yet; the agent may be starting. It is tracked and counted; " +
@@ -1429,7 +1452,7 @@ func (s *Server) spawnReserved(ctx context.Context, owner int64, t hostTarget, h
 		// Not sent (the host went offline between the check and the send): the
 		// row ends, and the start is released, as a refusal is.
 		s.applySpawnReply(ctx, owner, t.Host, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: hd.ID, Refusal: mirror.SpawnUnavailable, Error: "the host went offline"})
-		return dispatchRefusal(fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
+		return spawnRefusal(mirror.SpawnUnavailable, fmt.Sprintf(agentDispatchHostOff, t.Host), s.chiefBudgetNow(ctx))
 	}
 	if taskID > 0 {
 		out["task_id"] = taskID

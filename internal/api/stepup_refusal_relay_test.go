@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/sessionwake"
 )
 
@@ -147,11 +148,45 @@ func TestAWithheldToolsRefusalIsNotRelayed(t *testing.T) {
 		t.Fatalf("a tool outside the ledger had its refusal kept: %q", got)
 	}
 	w := sessionwake.Wake{Kind: sessionwake.KindStepUpDecided, AskID: 1250, Component: withheld, Decision: sessionwake.DecisionConfirmedFailed}
+	why := "muster does not relay this tool's refusal"
+	if stepUpRefusalRelay[withheld].mode == stepUpRelayOwnMarked {
+		why = "muster relays only a host's refusal of this tool's start, and this refusal was not one"
+	}
 	want := "muster: you confirmed step-up card #1250, which this session's " + withheld + " call raised: muster ran that call once, " +
-		"and the tool refused it. muster does not relay this tool's refusal; check the call against the tool's description, " +
+		"and the tool refused it. " + why + "; check the call against the tool's description, " +
 		"and do not ask again unchanged."
 	if got := renderWake(w); got != want {
 		t.Fatalf("the withheld line:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestDispatchApproveRelaysOnlyItsMarkedHostRefusal: 🔴 measured live — a
+// confirmed dispatch_approve the host refused (no_repo) told its session only
+// that muster does not relay the refusal. dispatch_approve now relays exactly
+// the refusals spawnRefusal marks as muster's and the owner's host's own
+// words (no_repo, unavailable, bad_clone), and still withholds every other:
+// an unmarked refusal, a host code whose detail can quote outside text
+// (bad_base: git's output), and a refusal marked as outside text.
+func TestDispatchApproveRelaysOnlyItsMarkedHostRefusal(t *testing.T) {
+	const sentence = `repo acme/widgets has no single clone on host "builder": words-81`
+	for _, code := range []string{mirror.SpawnNoRepo, mirror.SpawnUnavailable, mirror.SpawnBadClone} {
+		out := spawnRefusal(code, sentence, nil)
+		if !isToolErr(out) {
+			t.Fatalf("%s: the marked refusal is not a tool error: %s", code, out)
+		}
+		if got := stepUpToolRefusal(dispatchApproveTool, out); got != sentence {
+			t.Errorf("%s: relayed %q; want %q", code, got, sentence)
+		}
+	}
+	for name, out := range map[string]string{
+		"unmarked":     toolErr("%s", sentence),
+		"bad_base":     spawnRefusal(mirror.SpawnBadBase, sentence, nil),
+		"failed":       spawnRefusal(mirror.SpawnFailed, sentence, nil),
+		"outside text": toolErrOutsideText("%s", sentence),
+	} {
+		if got := stepUpToolRefusal(dispatchApproveTool, out); got != "" {
+			t.Errorf("%s: dispatch_approve relayed %q", name, got)
+		}
 	}
 }
 

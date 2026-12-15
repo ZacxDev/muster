@@ -337,15 +337,22 @@ func (s *Server) wakeStepUpRan(ctx context.Context, a attention.Ask, decision, t
 // for a refusal the tool MARKED as quoting an outside party's free text
 // (toolErrOutsideText: plugin_draft_decide's draft the plugin refused at its
 // check), whatever the tool's entry says.
+//
+// A stepUpRelayOwnMarked tool (dispatch_approve) relays only a refusal it
+// MARKED as muster's and the owner's host's own words (toolErrOwnTextKey:
+// spawnRefusal's, the host refusing the start, e.g. no_repo); every other
+// refusal of it is withheld, as before.
 func stepUpToolRefusal(tool, out string) string {
-	if c, ok := stepUpRefusalRelay[tool]; !ok || !c.relays() || !isToolErr(out) {
+	c, ok := stepUpRefusalRelay[tool]
+	if !ok || c.mode == stepUpRelayNone || !isToolErr(out) {
 		return ""
 	}
 	var r struct {
 		Error       string `json:"error"`
 		OutsideText bool   `json:"outside_text"`
+		OwnText     bool   `json:"own_text"`
 	}
-	if json.Unmarshal([]byte(out), &r) != nil || r.OutsideText {
+	if json.Unmarshal([]byte(out), &r) != nil || r.OutsideText || (c.mode == stepUpRelayOwnMarked && !r.OwnText) {
 		return ""
 	}
 	return strings.TrimSpace(mirror.OneLine(r.Error, sessionwake.MaxStepUpReasonRunes))
@@ -363,6 +370,10 @@ const (
 	// stepUpRelayUnmarked: every refusal is relayed except the ones the tool
 	// marks as quoting an outside party's free text (toolErrOutsideText).
 	stepUpRelayUnmarked
+	// stepUpRelayOwnMarked: only the refusals the tool marks as muster's and
+	// the owner's host's own words (toolErrOwnTextKey) are relayed; every
+	// other is withheld. Fail-closed: an unmarked refusal is never relayed.
+	stepUpRelayOwnMarked
 )
 
 // stepUpRelayClass is one owner-authority tool's entry in stepUpRefusalRelay.
@@ -371,8 +382,11 @@ type stepUpRelayClass struct {
 	why  string
 }
 
-// relays reports whether any refusal of the tool can reach its session.
-func (c stepUpRelayClass) relays() bool { return c.mode != stepUpRelayNone }
+// relays reports whether an UNMARKED refusal of the tool reaches its session
+// (a stepUpRelayOwnMarked tool relays only its marked ones).
+func (c stepUpRelayClass) relays() bool {
+	return c.mode == stepUpRelayAll || c.mode == stepUpRelayUnmarked
+}
 
 // stepUpRefusalRelay is THE LEDGER of whether a confirmed step-up call's
 // refusal reaches its session (stepUpToolRefusal), for every tool in
@@ -387,7 +401,10 @@ func (c stepUpRelayClass) relays() bool { return c.mode != stepUpRelayNone }
 // can carry an outside party's FREE TEXT is withheld: its session is told the
 // tool refused, and that muster does not relay why — unless the tool marks
 // exactly those refusals (toolErrOutsideText), when it is relayed and only the
-// marked refusals are withheld, per refusal (plugin_draft_decide). The relayed
+// marked refusals are withheld, per refusal (plugin_draft_decide) — or, the
+// other way round, marks the refusals that ARE its own words
+// (toolErrOwnTextKey), when only those are relayed (dispatch_approve: a host's
+// refusal of the start, stepUpRelayOwnMarked). The relayed
 // text is fenced as untrusted on the line whatever this says (renderWake).
 //
 // 🔴 THE LEDGER TEST CHECKS WHICH TOOLS ARE LISTED, NOT WHAT THEIR ERRORS SAY
@@ -402,8 +419,10 @@ var stepUpRefusalRelay = map[string]stepUpRelayClass{
 	pluginDraftDecideTool: {stepUpRelayUnmarked, "muster's text (hash mismatch, expired, not checked, ...), except a draft the plugin refused " +
 		"at its check, refused saying the PLUGIN's own reason (plugins.RefusalText(d.Detail)): that one is marked " +
 		"(draftDecisionRefusalQuoting → toolErrOutsideText) and withheld"},
-	agentDestroyTool:    {stepUpRelayAll, "fixed text, the session's own agent label or dispatch id, and muster's own end reasons"},
-	dispatchApproveTool: {stepUpRelayNone, "a refusal can carry a plugin task's upstream claimant names and model ids from a remote model catalogue"},
+	agentDestroyTool: {stepUpRelayAll, "fixed text, the session's own agent label or dispatch id, and muster's own end reasons"},
+	dispatchApproveTool: {stepUpRelayOwnMarked, "a refusal can carry a plugin task's upstream claimant names and model ids from a " +
+		"remote model catalogue, so only the host's refusal of a host start is relayed: marked by spawnRefusal for the codes " +
+		"whose detail is the owner's own host's fixed text plus the repository's name (no_repo, unavailable, bad_clone)"},
 	routeReplyToolName: {stepUpRelayAll, "muster's text (the outbound screen names what it found, never the body's words); a review whose " +
 		"reviewer takes no mail names its pull request as owner/repo#n parsed from the routed message, held to " +
 		"prroute.RepoPattern, GitHub's 39/100-character owner/name bounds (noMailReviewPR) and an integer, which the routed " +
