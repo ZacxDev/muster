@@ -425,6 +425,9 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	if bad != "" {
 		return bad
 	}
+	if why := s.sessionMidRoute(ctx, c); why != "" {
+		return why
+	}
 	in, ok := decodeDispatchRequest(arguments)
 	if !ok {
 		return toolErr("%s", dispatchRequestArgs)
@@ -613,6 +616,9 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 	owner, bad := s.dispatchHoldCaller(ctx, c, dispatchApproveTool)
 	if bad != "" {
 		return bad
+	}
+	if why := s.sessionMidRoute(ctx, c); why != "" {
+		return why
 	}
 	var in struct {
 		HoldID string `json:"hold_id"`

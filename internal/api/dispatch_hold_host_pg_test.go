@@ -126,7 +126,7 @@ func TestASessionHoldsAMirroredStartAndApprovesItOnTheHost(t *testing.T) {
 		t.Errorf("the window's first message:\n%s", p)
 	}
 	if row, err := h.plugins.HostDispatchByID(h.asOwner, out.ID); err != nil || row.Host != "builder" || row.Runtime != mirror.SpawnRuntimeClaude ||
-		row.Repo != "acme/widgets" || row.ReservationID <= 0 {
+		row.Repo != "acme/widgets" || row.ReservationID <= 0 || row.HeldID != held.HoldID {
 		t.Errorf("the host dispatch row: %+v %v; want builder, claude, acme/widgets, reserved", row, err)
 	}
 	objs := h.dispatchObjects(t)

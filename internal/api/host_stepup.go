@@ -66,19 +66,24 @@ import (
 // clear its own window's dispatch tag, or read the host's token and call this
 // door directly — from anywhere, with a connection of its own: whichever
 // window a call names, with such a token it proves nothing about who decided.
-// The one carve-out (routeReplySpared): route_reply to the route the chief
-// sent to the calling session itself files no card on such a machine while no
-// agent muster started there runs (operator decision) — and, by the owner's
-// own switch (on by default, never for a team), on ANY covered machine when
-// its answer stays inside muster (the chief's chat, a local task's comment),
-// each such skip audited.
+// The route_reply carve-outs (routeReplySpared), each for a reply to a route
+// sent to the calling session itself: a reply to a route one of the owner's
+// own sessions sent (session_route) files no card on ANY covered machine
+// (operator decision on #1429, "exempt both": its answer only reaches that
+// session); a reply to a route the chief sent files none on such a machine
+// while no agent muster started there runs (operator decision) — and, by the
+// owner's own switch (on by default, never for a team), on ANY covered
+// machine when its answer stays inside muster (the chief's chat, a local
+// task's comment), each such skip audited.
 //
 // What is NOT gated: the owner deciding in muster's own web UI (the Reply
 // drafts tab, Connectors, Attention), which is the owner's signed-in browser;
 // any machine mirrored HERE with no host officer declared on it that does not
-// start agents for the chief; the read tools; and chief_restart, on every
+// start agents for the chief; the read tools; chief_restart, on every
 // machine, force included (operator decision "fully ungated"; its accepted
-// risk is stated at its entry in hostStepUpExempt).
+// risk is stated at its entry in hostStepUpExempt); and session_route, on
+// every machine, with the reply to a session's route above (operator decision
+// "exempt both"; its accepted risk is at its entry in hostStepUpExempt).
 // ---------------------------------------------------------------------------
 
 // hostStepUpTools is THE LEDGER of the mirror door's owner-authority tools, by
@@ -140,6 +145,11 @@ var hostStepUpExempt = map[string]string{
 	// accepted risk: on a covered machine a header-named caller (an agent
 	// muster started there) can put such a request in front of the owner's
 	// other sessions with no card; each call and route is audited, naming it.
+	// What bounds the chain that follows (a routed session told to start an
+	// agent, then to approve it, with no tap): a session that a session's
+	// route waits on is refused dispatch_request and dispatch_approve until it
+	// has answered (sessionMidRoute, operator decision, round 1), and one
+	// sending session has at most sessionRouteWaitingCap routes waiting.
 	sessionRouteTool: "an owner decision: a labelled, fenced request into the owner's own sessions that starts, spends and sends nothing; audited per call and per route",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief

@@ -97,6 +97,11 @@ type RouteStore interface {
 	// session_route call (its batch, the sender, the counts), as the
 	// principal: the call's own record, routed or not.
 	AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error
+	// WaitingSessionRoutes counts the principal's session routes still
+	// waiting for an answer (routed, before their deadline) that mirrored
+	// session (host, session) SENT (sent true), or that were routed TO it
+	// (sent false).
+	WaitingSessionRoutes(ctx context.Context, host, session string, sent bool) (int, error)
 	// FinishTaskRoute ends an answered task route relayed, once its answer is
 	// on the task as a comment.
 	FinishTaskRoute(ctx context.Context, routeID string) (Route, error)
@@ -787,6 +792,20 @@ func (s *PGStore) CreateSessionRequestRoute(ctx context.Context, ownerID int64, 
 			"timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339), "batch_id": r.BatchID})
 	})
 	return r, err
+}
+
+// WaitingSessionRoutes: see RouteStore. Row-level security scopes it to the
+// principal's routes.
+func (s *PGStore) WaitingSessionRoutes(ctx context.Context, host, session string, sent bool) (int, error) {
+	q := `SELECT count(*) FROM session_routes WHERE from_host = $1 AND from_session = $2
+		AND state = 'routed' AND timeout_at > now()`
+	if !sent {
+		q = `SELECT count(*) FROM session_routes WHERE from_session IS NOT NULL AND target_kind = 'mirror'
+			AND target_host = $1 AND target_key = $2 AND state = 'routed' AND timeout_at > now()`
+	}
+	var n int
+	err := s.pool.QueryRow(ctx, q, host, session).Scan(&n)
+	return n, err
 }
 
 // SessionRouteSentAction is a session_route call's own audit action.

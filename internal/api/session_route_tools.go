@@ -72,6 +72,19 @@ const (
 // sessionRouteAuditAction is the call's own audit row.
 const sessionRouteAuditAction = plugins.SessionRouteSentAction
 
+// sessionRouteWaitingCap is how many routes one sending session may have
+// waiting for an answer at once, across all its batches (a var for tests).
+var sessionRouteWaitingCap = 50
+
+// RefusedRouteCap: a target refused because the sending session already has
+// sessionRouteWaitingCap routes waiting.
+const RefusedRouteCap = "route_cap"
+
+// sessionMidRouteRefusal refuses dispatch_request / dispatch_approve from a
+// session that a session's route waits on (sessionMidRoute).
+const sessionMidRouteRefusal = "this session has a request from another of your owner's sessions waiting for its answer: answer " +
+	"it with route_reply first, then start an agent if your owner asked you to. Nothing was held or started"
+
 // The refusals, each its own sentence.
 const (
 	sessionRouteArgs = "arguments are {subjects: [\"mirror:<claude session id>\", ...], text, deadline_minutes?}: 1 to %d subjects, " +
@@ -184,6 +197,12 @@ func (s *Server) toolSessionRoute(ctx context.Context, c toolCaller, arguments s
 	skipped := []routeManyRefused{}
 	seen := map[string]bool{}
 	deadline := time.Time{}
+	// THE CAP: the sender's routes still waiting, across its batches.
+	waiting, err := s.ext.Routes.WaitingSessionRoutes(ctx, from.host, from.session, true)
+	if err != nil {
+		s.logger.Printf("routes: count %s/%s's waiting session routes: %v", from.host, from.session, err)
+		return toolErr("this session's waiting routes could not be counted; nothing was routed, try again later")
+	}
 	for _, raw := range in.Subjects {
 		sub, err := focus.ParseSubject(raw)
 		switch {
@@ -205,6 +224,12 @@ func (s *Server) toolSessionRoute(ctx context.Context, c toolCaller, arguments s
 			refused = append(refused, routeManyRefused{Subject: sub.String(), Refused: RefusedBadArguments, Error: sessionRouteSelf})
 			continue
 		}
+		if waiting >= sessionRouteWaitingCap {
+			refused = append(refused, routeManyRefused{Subject: sub.String(), Refused: RefusedRouteCap,
+				Error: fmt.Sprintf("this session already has %d waiting routes (at most %d): read their answers with "+
+					"session_route_answers, and route again once some are answered or past their deadline", waiting, sessionRouteWaitingCap)})
+			continue
+		}
 		// THE ROUTE: route_many's member, made by the same routeItem — the
 		// target check (resolveRouteTarget), the row, the fenced paste — with
 		// the sender as its provenance instead of the owner's chat message.
@@ -222,6 +247,7 @@ func (s *Server) toolSessionRoute(ctx context.Context, c toolCaller, arguments s
 		routed = append(routed, map[string]any{"subject": sub.String(), "route_id": r.RouteID, "session": t.label})
 		routeIDs = append(routeIDs, r.RouteID)
 		deadline = r.TimeoutAt
+		waiting++
 	}
 	// SEALED as route_many seals its batch: a route made and then refused
 	// leaves it.
@@ -274,7 +300,12 @@ func (s *Server) toolSessionRouteAnswers(ctx context.Context, c toolCaller, argu
 		s.logger.Printf("routes: session batch %s: read: %v", id, err)
 		return toolErr("the batch could not be read; try again later")
 	}
-	if len(b.Members) == 0 || !b.Members[0].IsSessionRequest() {
+	// 🔴 THE SENDER'S ALONE: row-level security is the owner's, so every
+	// session of the owner's — the target that answered included — could read
+	// the batch; only the session that sent it (its host and Claude session
+	// id, as the door bound it) does. Any other reads it as missing.
+	if len(b.Members) == 0 || !b.Members[0].IsSessionRequest() ||
+		b.Members[0].FromHost != c.asker.MirrorHost || b.Members[0].FromSession != c.asker.MirrorSession {
 		return toolErr(sessionRouteNoBatch, id)
 	}
 	done, answered := true, 0
@@ -305,6 +336,28 @@ func (s *Server) toolSessionRouteAnswers(ctx context.Context, c toolCaller, argu
 			b.Members[0].TimeoutAt.UTC().Format(time.RFC3339) + "."
 	}
 	return toolJSON(out)
+}
+
+// sessionMidRoute is THE guard on the chained no-tap path (operator decision
+// on #1429, round 1): a session that a session's route waits on — it is
+// answering a request another of the owner's sessions sent it — may not hold
+// or approve a start until it has answered (or the route's deadline passed).
+// The refusal (sessionMidRouteRefusal), or "" when it may. A count that
+// cannot be read refuses: the safe direction. dispatch_request and
+// dispatch_approve run it after their caller check; nothing else does.
+func (s *Server) sessionMidRoute(ctx context.Context, c toolCaller) string {
+	if !routesOn(s.ext) {
+		return ""
+	}
+	n, err := s.ext.Routes.WaitingSessionRoutes(ctx, c.asker.MirrorHost, c.asker.MirrorSession, false)
+	if err != nil {
+		s.logger.Printf("dispatch: count the session routes waiting on %s/%s: %v", c.asker.MirrorHost, c.asker.MirrorSession, err)
+		return toolErr("whether this session has a request waiting for its answer could not be read; nothing was held or started, try again later")
+	}
+	if n > 0 {
+		return toolErr("%s", sessionMidRouteRefusal)
+	}
+	return ""
 }
 
 // renderSessionBatchDigest is a session batch's answers in route_many's

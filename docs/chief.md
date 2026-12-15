@@ -1627,8 +1627,14 @@ works on, it does not ask them: it reads `fleet_view`, `fleet_search` and
   (`waiting`, `answered`, `no_reply` with why) and every answer, each fenced
   under its own nonce, in `route_many`'s digest form, with `done` once every
   session has answered or its deadline passed (default 60 minutes). It is a
-  read: call it again for answers still waiting. Only a batch a session sent
-  is read here; a chief's `route_many` batch reads as missing.
+  read: call it again for answers still waiting. Only the session that sent
+  a batch reads it (the same host and Claude session); any other session —
+  the target that answered included — and a chief's `route_many` batch read
+  as missing.
+- **At most 50 routes waiting per sending session**, across its batches. Past
+  it a target is refused `route_cap` (nothing is made for it); the session
+  reads its answers, and routes again once some are answered or past their
+  deadline.
 
 Both are offered with session routing and the chief's dispatch on, as
 `dispatch_request` is, and each call is refused unless you opted in
@@ -1655,6 +1661,16 @@ muster started there can name one of your sessions and route a labelled
 request to your others, or answer one, with no card; each call and route is
 an audit row naming the session it claimed. `plugin_message_route` and a
 reply to any other route stay as they were.
+
+**A session answering a session's route cannot start an agent** (operator
+decision). While a route another of your sessions sent it waits for its
+answer, the session's `dispatch_request` and `dispatch_approve` are refused:
+*"this session has a request from another of your owner's sessions waiting
+for its answer: answer it with route_reply first…"*. It may again once it has
+answered, or once the route's deadline has passed. This bounds the chain the
+two exemptions would otherwise allow with no tap — one session routes "start
+an agent" to another, which holds and approves the start. Every other
+session, the sender included, is unaffected.
 
 Each route is a `session_route.routed` audit row naming the sending session
 (`from`), and each call one `session_route.sent` row (the host, the session,

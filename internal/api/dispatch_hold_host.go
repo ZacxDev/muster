@@ -255,7 +255,9 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 	if dispatchApproveBeforeReserve != nil {
 		dispatchApproveBeforeReserve()
 	}
-	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID}
+	// HeldID names the hold the row's start consumed (0093's held_id: a card
+	// hold's on the chief's path, this session hold's here).
+	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
 	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
 	var refusal errTaskDispatch
 	switch {

@@ -1452,7 +1452,13 @@ migration 0240).
   (`hostStepUpExempt`), and so is a target's `route_reply` to a session's
   route (`routeReplySpared`'s rule 0), by operator decision (*"exempt both"*,
   #1429 round 0): neither reaches a chief, a task or anyone outside muster.
-  `plugin_message_route` and replies to every other route stay gated.
+  `plugin_message_route` and replies to every other route stay gated. What
+  bounds the chained no-tap path (a session routes "start an agent" to
+  another, which holds and approves it): a session that a session's route
+  waits on is refused both dispatch verbs until it answers or the deadline
+  passes (`sessionMidRoute`, round 1), and a sending session has at most 50
+  routes waiting (`sessionRouteWaitingCap`). `session_route_answers` reads a
+  batch for the session that sent it only.
 - **Answers are read, not pushed.** `session_route_answers` reads the batch
   (`BatchRoutes`) and renders route_many's digest (`renderBatchDigestWith`);
   nothing is pasted into the sending session, which may be busy, cleared or
