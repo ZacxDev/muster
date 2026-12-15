@@ -98,6 +98,7 @@ GET /attention/asks/{id}	csp1	pp2
 GET /attention/asks/{id}/attachments/{upload}	csp1	pp2
 GET /attention/badge	csp1	pp2
 GET /attention/drafts	csp1	pp2
+GET /attention/history	csp1	pp2
 GET /attention/items	csp1	pp2
 GET /attention/log	csp1	pp2
 GET /attention/open/{key}	csp1	pp2
