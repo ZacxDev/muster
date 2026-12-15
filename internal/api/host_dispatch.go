@@ -1236,9 +1236,17 @@ func spawnPromptFor(runtime, host, repo, prompt string, task notes.Note, onTask 
 		how := *approved
 		render = func(text string, onTask bool) string { return renderApprovedBrief(text, onTask, how) }
 	}
+	return spawnPromptWith(runtime, host, repo, prompt, task, onTask, render, spawnRules(runtime, onTask), skip)
+}
+
+// spawnPromptWith is a host-spawned agent's first message with the brief
+// rendered by render and closed by rules: spawnPromptFor's (the chief's relay,
+// or a brief the owner approved, and spawnRules), or a start the owner's own
+// session approved (dispatch_hold_tools.go: renderSessionRelay and its rules).
+// The preface and the rules are never cut (spawnPrompt's header).
+func spawnPromptWith(runtime, host, repo, prompt string, task notes.Note, onTask bool, render func(string, bool) string, rules string, skip bool) string {
 	head := mirror.SpawnPreface + " on " + host + ", in a fresh git worktree of " + repo +
 		" (a branch of its own, cut from the remote). " + spawnPermissionSentence(runtime, skip)
-	rules := spawnRules(runtime, onTask)
 	room := mirror.MaxSpawnPrompt - len(head) - len("\n\n") - len(rules)
 	var relay string
 	if prompt != "" {

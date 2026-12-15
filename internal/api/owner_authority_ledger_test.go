@@ -20,8 +20,9 @@ var ownerAuthorityCallers = map[string][]string{
 	"connector_decide_tools.go:toolConnectorRequestsList":  {connectorRequestsListTool},
 	// The step-up gate itself: a call the tool refuses as a spawned agent's
 	// files no card. It serves no tool of its own.
-	"host_stepup.go:hostStepUpGate":                        nil,
-	"dispatch_hold_tools.go:dispatchHoldCaller":            {dispatchRequestTool, dispatchApproveTool},
+	"host_stepup.go:hostStepUpGate": nil,
+	"dispatch_hold_tools.go:dispatchHoldCaller": {dispatchRequestTool, dispatchApproveTool, sessionRouteTool, sessionRouteAnswersTool,
+		fleetViewTool, fleetSearchTool, fleetFocusHistoryTool},
 	"officer_item_enqueue_tool.go:toolOfficerItemEnqueue":  {officerItemEnqueueTool},
 	"outreach_batch.go:toolOutboundBatchDecide":            {pluginOutboundBatchDecideTool},
 	"outreach_batch.go:toolOutboundBatchGet":               {pluginOutboundBatchGetTool},
@@ -50,6 +51,10 @@ var ownerAuthorityCallers = map[string][]string{
 // its reason is in hostStepUpExempt).
 var ownerAuthorityNotGated = []string{agentsListTool, chiefRestartTool, connectorRequestsListTool, dispatchRequestTool, pluginDraftRetryTool, pluginDraftsListTool,
 	pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
+	// the session door's route (operator decision on #1429, Q1: its reason is
+	// in hostStepUpExempt) and its reads: the answers to its own routed
+	// request, and the fleet (fleet_view_tools.go)
+	sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool,
 	// content sets (content_sets.go): the read, and the two stop switches,
 	// which only stop posts (their reasons are in hostStepUpExempt)
 	pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
@@ -92,7 +97,8 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 		connectorRequestsListTool, dispatchApproveTool, dispatchRequestTool, pluginDraftDecideTool, pluginDraftRetryTool, pluginDraftsListTool,
 		pluginMessageRouteTool, pluginMessagesListTool, pluginOutboundBatchDecideTool, pluginOutboundBatchGetTool,
 		pluginRequestDecideTool, pluginRequestsListTool, routeReplyToolName, officerItemEnqueueTool,
-		pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
+		pluginContentSetsGetTool, pluginContentSetDecideTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
+		sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	slices.Sort(refusedWant)
 	if !slices.Equal(refused, refusedWant) {
 		t.Errorf("the refused-to-spawned set = %v\nwant %v", refused, refusedWant)
@@ -127,7 +133,8 @@ func TestEveryOwnerAuthorityToolIsStepUpGated(t *testing.T) {
 	}
 	notGatedWant := []string{agentsListTool, chiefRestartTool, connectorRequestsListTool, dispatchRequestTool, pluginDraftRetryTool, pluginDraftsListTool,
 		pluginMessagesListTool, pluginOutboundBatchGetTool, pluginRequestsListTool,
-		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
+		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
+		sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	if !slices.Equal(slices.Sorted(slices.Values(ownerAuthorityNotGated)), slices.Sorted(slices.Values(notGatedWant))) {
 		t.Errorf("the not-gated set = %v, want %v", ownerAuthorityNotGated, notGatedWant)
 	}

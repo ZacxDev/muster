@@ -280,6 +280,7 @@ func toolFeatures(door mcpDoor) map[string]string {
 		add(features.Plugins, pluginDraftToolDefs()...)
 		add(features.SessionRouting, routeReplyToolDef())
 		add(features.SessionRouting, pluginMessageRouteToolDefs()...)
+		add(features.SessionRouting, sessionRouteToolDefs()...)
 		add(features.Dispatch, chiefRestartToolDef())
 		add(features.TaskRouting, dispatchHoldToolDefs()...)
 		add(features.Pages, mirrorPageToolDefs()...)

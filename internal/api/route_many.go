@@ -461,6 +461,17 @@ func renderBatchDigest(batchID string, members []plugins.Route) string {
 	head := routeBatchHead(batchID) + " (your owner's request, their chat message " + strconv.FormatInt(members[0].RequestMessageID, 10) +
 		", sent to " + strconv.Itoa(len(members)) + " sessions): " + strconv.Itoa(answered) + " answered, " +
 		strconv.Itoa(len(members)-answered) + " no reply. This is the whole batch: no answer comes separately."
+	return renderBatchDigestWith(head, members)
+}
+
+// renderBatchDigestWith is a batch's digest under muster's head line: each
+// member's answer fenced under its own nonce (routeBatchAnswerPreface), or
+// muster's line for a member without one — "no reply (<why>)" for one that
+// ended, "no answer yet" for one still open (only a session's own read of its
+// batch, session_route_answers, renders a batch before every member ended) —
+// capped at routeBatchDigestMaxBytes. route_many's digest and
+// session_route_answers' answers are this one function.
+func renderBatchDigestWith(head string, members []plugins.Route) string {
 	parts := []string{head}
 	size := len(head)
 	var cut []string
@@ -470,6 +481,8 @@ func renderBatchDigest(batchID string, members []plugins.Route) string {
 		if routeBatchAnswered(m) {
 			part = fence.Block{Preface: routeBatchAnswerPreface(who), Marker: routeBatchDigestMarker, Count: 1,
 				Lines: []string{"  answer: " + fence.Sanitize(fence.Cut(m.ReplyBody, routeManyAnswerRunes))}}.Render(fence.NewNonce())
+		} else if m.State == plugins.RouteRouted || m.State == plugins.RouteAnswered {
+			part = who + " no answer yet."
 		} else {
 			why := m.Error
 			if why == "" {

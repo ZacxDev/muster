@@ -66,19 +66,24 @@ import (
 // clear its own window's dispatch tag, or read the host's token and call this
 // door directly — from anywhere, with a connection of its own: whichever
 // window a call names, with such a token it proves nothing about who decided.
-// The one carve-out (routeReplySpared): route_reply to the route the chief
-// sent to the calling session itself files no card on such a machine while no
-// agent muster started there runs (operator decision) — and, by the owner's
-// own switch (on by default, never for a team), on ANY covered machine when
-// its answer stays inside muster (the chief's chat, a local task's comment),
-// each such skip audited.
+// The route_reply carve-outs (routeReplySpared), each for a reply to a route
+// sent to the calling session itself: a reply to a route one of the owner's
+// own sessions sent (session_route) files no card on ANY covered machine
+// (operator decision on #1429, "exempt both": its answer only reaches that
+// session); a reply to a route the chief sent files none on such a machine
+// while no agent muster started there runs (operator decision) — and, by the
+// owner's own switch (on by default, never for a team), on ANY covered
+// machine when its answer stays inside muster (the chief's chat, a local
+// task's comment), each such skip audited.
 //
 // What is NOT gated: the owner deciding in muster's own web UI (the Reply
 // drafts tab, Connectors, Attention), which is the owner's signed-in browser;
 // any machine mirrored HERE with no host officer declared on it that does not
-// start agents for the chief; the read tools; and chief_restart, on every
+// start agents for the chief; the read tools; chief_restart, on every
 // machine, force included (operator decision "fully ungated"; its accepted
-// risk is stated at its entry in hostStepUpExempt).
+// risk is stated at its entry in hostStepUpExempt); and session_route, on
+// every machine, with the reply to a session's route above (operator decision
+// "exempt both"; its accepted risk is at its entry in hostStepUpExempt).
 // ---------------------------------------------------------------------------
 
 // hostStepUpTools is THE LEDGER of the mirror door's owner-authority tools, by
@@ -125,11 +130,27 @@ var hostStepUpExempt = map[string]string{
 	pluginContentTemplateSuspendTool: "a stop switch: a template it suspends approves no more DMs, and nothing is approved or sent (resuming is the browser's only)",
 	pluginMessagesListTool:           "a read",
 	dispatchRequestTool:              "files a held start that starts nothing; dispatch_approve is the decision",
+	sessionRouteAnswersTool:          "a read of the answers to the session's own routed request",
+	fleetViewTool:                    "a read",
+	fleetSearchTool:                  "a read",
+	fleetFocusHistoryTool:            "a read",
 	pageCreateTool:                   "the session's own page; a link needs the owner's tap",
 	pageUpdateTool:                   "the session's own page",
 	pageGetTool:                      "a read",
 	pageListTool:                     "a read",
 	agentReportDoneTool:              "the session's own dispatch",
+	// session_route is exempt BY DECISION (operator, #1429 Q1: "exempt
+	// both"): it pastes a fenced request labelled as another session's words
+	// into the owner's own sessions, and starts, spends and sends nothing. The
+	// accepted risk: on a covered machine a header-named caller (an agent
+	// muster started there) can put such a request in front of the owner's
+	// other sessions with no card; each call and route is audited, naming it.
+	// What bounds the chain that follows (a routed session told to start an
+	// agent, then to approve it, with no tap): a session that a session's
+	// route waits on is refused dispatch_request and dispatch_approve until it
+	// has answered (sessionMidRoute, operator decision, round 1), and one
+	// sending session has at most sessionRouteWaitingCap routes waiting.
+	sessionRouteTool: "an owner decision: a labelled, fenced request into the owner's own sessions that starts, spends and sends nothing; audited per call and per route",
 	// chief_restart is exempt BY DECISION (operator decision "fully
 	// ungated"): the owner wants a mirrored session to restart their chief
 	// without a phone confirmation. 🔴 THE ACCEPTED RISK: on a machine this
@@ -451,7 +472,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// queues such an answer upstream (relayTaskRoute).
 	if name == routeReplyToolName {
 		switch s.routeReplySpared(ctx, c, args, len(ids) > 0) {
-		case routeSparedNoAgentRunning:
+		case routeSparedNoAgentRunning, routeSparedSessionRoute:
 			return "", false
 		case routeSparedBySwitch:
 			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
@@ -852,6 +873,9 @@ const (
 	// routeSparedBySwitch: rule 2 — the gate runs the call itself, its answer
 	// marked as one no card confirmed (plugins.WithAnswerUnconfirmed).
 	routeSparedBySwitch
+	// routeSparedSessionRoute: rule 0 — a reply to a session's own route
+	// (session_route); the call runs as any uncovered call.
+	routeSparedSessionRoute
 )
 
 // routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
@@ -862,6 +886,13 @@ const (
 // the binding again), and c is not a remote caller (its machine is not
 // mirrored here, so nothing about it can be read). Then either:
 //
+//  0. A REPLY TO A SESSION'S ROUTE (operator decision on #1429, Q1: "exempt
+//     both"): a route one of the owner's own sessions sent with session_route
+//     (plugins.Route.IsSessionRequest), still waiting. Its answer stays on the
+//     route for that session to read — it reaches no chief, no task and no
+//     one outside muster — so it runs on ANY covered machine, whatever the
+//     switch says. Only that kind of route: a plugin message's, a task's and
+//     a chief's request route keep rules 1 and 2.
 //  1. THE MACHINE ONLY STARTS AGENTS AND RUNS NONE NOW (operator decision):
 //     no host officer on it, and no agent muster started there is still
 //     running. Any destination.
@@ -893,6 +924,11 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 	r, err := s.ext.Routes.Route(ctx, in.RouteID)
 	if err != nil || !r.SentToMirrorSessionOn(c.asker.MirrorHost, c.asker.MirrorSession) {
 		return routeCarded
+	}
+	// Rule 0: a session's route, still waiting (one that is not is refused by
+	// the tool itself).
+	if r.IsSessionRequest() && r.State == plugins.RouteRouted {
+		return routeSparedSessionRoute
 	}
 	// Rule 1. 🔴 NOT WHILE AN AGENT MUSTER STARTED MAY BE RUNNING THERE. The
 	// session a caller names is its claim, and a spawned agent on this very

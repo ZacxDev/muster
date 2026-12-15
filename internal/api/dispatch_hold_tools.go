@@ -36,8 +36,9 @@ import (
 // don't need to click anything."
 //
 //   - dispatch_request runs every check agent_dispatch runs that does not need
-//     a chief — the opt-in and the deployment, the target (pod/claude-code, or
-//     pod/gateway with a model; mirrored and host targets refused, as there),
+//     a chief — the opt-in and the deployment, the target (pod/claude-code,
+//     pod/gateway with a model, or host/<host>/claude: a MIRRORED START, below;
+//     a target that leaves the host or runtime to choose is refused),
 //     the model, the prompt, the task, the repository, the budget — and FILES
 //     A HOLD (plugins.FileDispatchHold): the request exactly as it will start.
 //     It reserves, spends and starts nothing.
@@ -46,6 +47,18 @@ import (
 //     one-start-per-task), then startReserved — the SAME create, record and
 //     release agent_dispatch takes — then an audit row and one push to the
 //     owner.
+//
+// A MIRRORED START (host/<host>/claude): a Claude Code window on one of the
+// owner's own hosts that can start agents (-agent-spawn; the repository on
+// that host's own allow-list), through agent_dispatch's host path from the
+// reservation on: ReserveHostDispatch (the chief's ledger and caps, the
+// host_dispatches row), then spawnReserved (the host's spawn, its refusals,
+// the reconciler). Its target names the host and the runtime — the chief's
+// host and model cards have no place on this door, so a target with a blank
+// ("mirrored", host/?/claude) is refused naming the hosts that can start one,
+// and a repository with several clones there is refused naming them (pass
+// clone). The window's first message is the held prompt, relayed from the
+// owner's session (renderSessionRelay), and muster's rules last.
 //
 // There is no request_key: a repeated request files another hold, which starts
 // nothing and lapses in 15 minutes, and a hold starts at most once (single use
@@ -97,16 +110,22 @@ const (
 // The refusals, each its own sentence.
 const (
 	dispatchHoldMirrorOnly = "%s is available only to your owner's own mirrored Claude Code sessions"
-	dispatchRequestArgs    = "arguments are {target, prompt, model?, repo?, base?, task_id?, worker_pool?, cc_account?}"
+	dispatchRequestArgs    = "arguments are {target, prompt, model?, repo?, base?, task_id?, worker_pool?, cc_account?, clone?}"
 	dispatchApproveArgs    = "arguments are {hold_id}"
 
 	dispatchRequestOptOut   = "your owner has not opted in to muster starting agents for them (MUSTER_CHIEF_DISPATCH_OWNERS): nothing was held"
 	dispatchRequestNoTarget = "target is required and has no default: pod/claude-code (Claude Code; a Claude model your owner " +
 		"named, or none) or pod/gateway " +
 		"(with model, an OpenRouter id openrouter/<provider>/<model>). Use the one your owner named; never choose one for them"
-	dispatchRequestMirrored = "mirrored dispatch (an agent in one of your owner's own tmux sessions) is not available yet: nothing " +
-		"was held, and no cluster agent was held in its place. Tell your owner so"
-	dispatchRequestPrompt = "prompt is required without task_id (a worker_pool agent takes none): the work your owner asked for"
+	// dispatchRequestHostBlank refuses a mirrored target that does not name
+	// its host and runtime: on this door nobody is asked to choose them.
+	dispatchRequestHostBlank = "a mirrored start names its host and runtime: host/<host>/claude, on a host your owner named. Hosts " +
+		"that can start one now: %s. Nothing was held, and no cluster agent was held in its place"
+	dispatchRequestHostRuntime = "a mirrored start from a session runs Claude Code: target host/%s/claude. Nothing was held"
+	dispatchRequestHostAccount = "a host target takes no cc_account: the window runs as the host's own Claude Code"
+	dispatchRequestHostClones  = "host %q has several clones of %s: pass clone, the one your owner named, from %s. Nothing was held"
+	dispatchRequestHostClone   = "clone %q is not one of host %q's clones of %s (%s). Nothing was held"
+	dispatchRequestPrompt      = "prompt is required without task_id (a worker_pool agent takes none): the work your owner asked for"
 	// dispatchRequestPoolPrompt refuses a worker_pool request with a prompt.
 	dispatchRequestPoolPrompt = "a worker_pool agent takes no prompt from a session: it needs none (it starts with no first turn " +
 		"and serves its pool's machine jobs), and a session may not give a pool's worker instructions of its own. Omit prompt: " +
@@ -141,10 +160,14 @@ func dispatchRequestToolDef() agents.ToolDef {
 			"With worker_pool (pod/claude-code only, no task_id) the agent is a machine-job worker in that pool: it serves the pool's " +
 			"jobs, takes NO prompt (a request with one is refused: it starts with no first turn, waits for jobs, and a session may " +
 			"not give a pool's worker instructions) and opens no pull request. " +
-			"cc_account (pod/claude-code only) pins the Claude account it runs on; omit it for muster's own choice. Otherwise the " +
-			"agent opens a draft pull request at most. Your owner is notified when it starts.",
+			"cc_account (pod/claude-code only) pins the Claude account it runs on; omit it for muster's own choice. " +
+			"target host/<host>/claude starts it MIRRORED instead: a Claude Code window on that host of your owner's (one that " +
+			"can start agents, the repository on its own list), in a fresh worktree of repo (required, or the task's), with no " +
+			"model, worker_pool or cc_account; when the host has several clones of the repository, pass clone (its path) as " +
+			"your owner named it. Otherwise the agent opens a draft pull request at most. Your owner is notified when it starts.",
 		Parameters: objSchema(map[string]any{
-			"target": strProp("pod/claude-code or pod/gateway, from what your owner said. Required; there is no default."),
+			"target": strProp("pod/claude-code, pod/gateway, or host/<host>/claude (a mirrored Claude Code window on that host), " +
+				"from what your owner said. Required; there is no default."),
 			"prompt": map[string]any{"type": "string", "maxLength": chiefPromptMax,
 				"description": "The work, in your owner's words, at most 8 KiB. Required without task_id; refused with worker_pool " +
 					"(a pool worker takes no prompt). The agent receives it marked as relayed from your owner's session."},
@@ -159,6 +182,8 @@ func dispatchRequestToolDef() agents.ToolDef {
 				"(1-63 of [a-z0-9-]), as your owner named it. A pool worker holds a live slot for as long as it runs."),
 			"cc_account": strProp("For pod/claude-code only: the Claude account to run on, one of your owner's, as your owner named " +
 				"it. Omit it for muster's own choice."),
+			"clone": strProp("For host/<host>/claude only, when the host has several clones of the repository: the clone's path, " +
+				"as the refusal lists them. Omit it otherwise."),
 		}, "target")}
 }
 
@@ -225,6 +250,7 @@ type dispatchRequestIn struct {
 	TaskID     int64  `json:"task_id"`
 	WorkerPool string `json:"worker_pool"`
 	CCAccount  string `json:"cc_account"`
+	Clone      string `json:"clone"`
 }
 
 // heldDispatch is a hold's detail: the request exactly as it will start, and
@@ -248,6 +274,9 @@ type heldDispatch struct {
 	// "" is muster's own choice, made at the create.
 	WorkerPool string `json:"worker_pool,omitempty"`
 	CCAccount  string `json:"cc_account,omitempty"`
+	// Clone is a host start's clone (hostHoldKind): the one the host listed,
+	// or the one the request named from its list; "" for the host's own rule.
+	Clone string `json:"clone,omitempty"`
 	// Prompt is the cleaned prompt, in full: what the agent will be told.
 	Prompt       string `json:"prompt,omitempty"`
 	PromptSHA256 string `json:"prompt_sha256"`
@@ -279,6 +308,12 @@ func sessionLabel(c toolCaller) string {
 
 // holdRuntime is where a held start runs, in the owner's words.
 func holdRuntime(h heldDispatch) string {
+	if h.Kind == hostHoldKind {
+		if t, ok := parseHostTarget(h.Target); ok && t.Host != "" {
+			return "a Claude Code window on " + t.Host
+		}
+		return "a Claude Code window on a host"
+	}
 	label := dispatchRuntimeLabel(h.Kind, h.Model)
 	if h.Model != "" && !strings.Contains(label, h.Model) {
 		label += ", " + h.Model
@@ -304,6 +339,9 @@ func holdSummary(h heldDispatch) string {
 		if h.Base != "" {
 			b.WriteString(" from " + h.Base)
 		}
+		if h.Clone != "" {
+			b.WriteString(" (clone " + h.Clone + ")")
+		}
 	}
 	if h.Prompt != "" {
 		b.WriteString(", told: " + strconv.Quote(mirror.OneLine(h.Prompt, 160)))
@@ -322,6 +360,7 @@ func decodeDispatchRequest(arguments string) (dispatchRequestIn, bool) {
 	in.Target, in.Model = strings.TrimSpace(in.Target), strings.TrimSpace(in.Model)
 	in.Repo, in.Base = strings.TrimSpace(in.Repo), strings.TrimSpace(in.Base)
 	in.WorkerPool, in.CCAccount = strings.TrimSpace(in.WorkerPool), strings.TrimSpace(in.CCAccount)
+	in.Clone = strings.TrimSpace(in.Clone)
 	return in, true
 }
 
@@ -386,6 +425,9 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	if bad != "" {
 		return bad
 	}
+	if why := s.sessionMidRoute(ctx, c); why != "" {
+		return why
+	}
 	in, ok := decodeDispatchRequest(arguments)
 	if !ok {
 		return toolErr("%s", dispatchRequestArgs)
@@ -396,11 +438,15 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	// The target: required, never defaulted; mirrored refused (as agent_dispatch
 	// refuses it), and podKindOf for the rest — its pod-kind and host sentences.
-	switch {
-	case in.Target == "":
+	if in.Target == "" {
 		return refuse(dispatchRequestNoTarget)
-	case isMirroredTarget(in.Target):
-		return refuse(dispatchRequestMirrored)
+	}
+	// A MIRRORED START: agent_dispatch's host path (requestHostHold).
+	if t, ok := parseHostTarget(in.Target); ok {
+		return s.requestHostHold(ctx, c, owner, in, t)
+	}
+	if in.Clone != "" {
+		return refuse(dispatchRequestCloneHostOnly)
 	}
 	kindArg, why := s.podKindOf(ctx, in.Target)
 	if why != "" {
@@ -571,6 +617,9 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 	if bad != "" {
 		return bad
 	}
+	if why := s.sessionMidRoute(ctx, c); why != "" {
+		return why
+	}
 	var in struct {
 		HoldID string `json:"hold_id"`
 	}
@@ -606,6 +655,9 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 	}
 	if why := s.dispatchRequestDeploymentRefusal(owner); why != "" {
 		return refuse(why)
+	}
+	if h.Kind == hostHoldKind {
+		return s.approveHostHold(ctx, c, owner, hold, h)
 	}
 	// 🔴 A pool worker with a prompt is refused here too, before the hold is
 	// spent: dispatch_request never files one, so such a hold came some other
