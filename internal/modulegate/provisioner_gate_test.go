@@ -73,6 +73,7 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/agent_rm.go (*Server).handleAPIAgentRemove lifecycleServed()":              1, // `muster agent rm`: destroy an EXISTING provisioned agent (never the chief); a host officer row needs no provisioner and skips this check
 	"internal/api/officer_declared.go (*Server).teardownInstanceWith lifecycleServed()":      1, // a deleted or moved DB-declared officer's EXISTING instance agents, destroyed as `muster agent rm` does (never the chief)
 	"internal/api/phone_decisions.go (*Server).phoneRestart Provisioner==nil":                1, // the phone's Continue on an officer instance held in error: the agent page's stop and start of an EXISTING instance, never a dispatch
+	"internal/api/asks_inline.go (*Server).episodeRowActions lifecycleServed()":              1, // a stalled agent row's Stop on the Asks page: the agent page's own Stop of an EXISTING agent, never a dispatch
 	"internal/api/chief_toggle.go (*Server).handleAccountChief Provisioner!=nil":             2, // the switch's Start and Stop
 	"internal/api/chief_toggle.go (*Server).handleAccountChief Provisioner==nil":             1, // the switch's create
 	"internal/api/ext.go (Extensions).defects Provisioner!=nil":                              1, // the namespace-prefix wiring check

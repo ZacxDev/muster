@@ -314,6 +314,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 		"POST /attention/wakes/{id}/retry",
 		"POST /attention/opencode/answer",
+		// A waiting window's Done and a stalled row's Dismiss on the Asks
+		// page (asks_inline.go): the session's own window and episode.
+		"POST /attention/sessions/done",
+		"POST /attention/episodes/{id}/dismiss",
 		"GET /account",
 		// The step-up confirm (stepup.go): the SESSION's user, re-proven.
 		"POST /auth/confirm",

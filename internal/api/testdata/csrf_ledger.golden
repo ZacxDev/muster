@@ -194,7 +194,9 @@ cookie POST /attention/asks/{id}/redeliver
 cookie POST /attention/asks/{id}/stepup/passkey/options
 cookie POST /attention/asks/{id}/stepup/passkey/verify
 cookie POST /attention/chief-slots/{ask}/agents/{id}/stop
+cookie POST /attention/episodes/{id}/dismiss
 cookie POST /attention/opencode/answer
+cookie POST /attention/sessions/done
 cookie POST /attention/wakes/{id}/retry
 cookie POST /auth/confirm
 cookie POST /auth/confirm/passkey/options

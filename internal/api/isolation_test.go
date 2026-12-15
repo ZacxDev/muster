@@ -915,6 +915,12 @@ var isolationClasses = map[string]routeClass{
 	// A session wake's Retry delivery (migration 0177): one of the caller's
 	// wakes by id, under row-level security.
 	"POST /attention/wakes/{id}/retry": classParam,
+	// A waiting window's Done (asks_inline.go): the window is the session's
+	// own, read as it (waitingSessions); another's key is not found.
+	"POST /attention/sessions/done": classList,
+	// A stalled row's Dismiss (asks_inline.go): the episode read under the
+	// session's row-level security and checked to be its own.
+	"POST /attention/episodes/{id}/dismiss": classParam,
 	// Dictation (transcribe.go) names no object: it turns the caller's recording
 	// into text for the caller and reads or writes no row.
 	"POST /transcribe": classList,
@@ -2506,6 +2512,11 @@ var sideEffectControlled = map[string]string{
 	// ghost alike. That another owner's Retry of A's wake reads nothing and
 	// queues nothing is TestAnotherOwnerNeitherSeesNorRetriesAWake.
 	"POST /attention/wakes/{id}/retry": "the walk's server has no session wakes: controlled in TestAnotherOwnerNeitherSeesNorRetriesAWake",
+	// A stalled row's Dismiss (asks_inline.go): the walk's server runs no
+	// session state, so every id answers 404 for A and the ghost alike. That
+	// another owner's Dismiss of A's episode is refused and ends nothing is
+	// TestAStalledRowIsDismissedStoppedOrRepliedToInPlace.
+	"POST /attention/episodes/{id}/dismiss": "the walk's server has no session state: controlled in TestAStalledRowIsDismissedStoppedOrRepliedToInPlace",
 	// The knock's withdrawal (plugin_notify.go): {ref} names no stored row. The
 	// tag it withdraws, and the record of which knocks are out, are the
 	// PRESENTING token's own plugin's, and the resolved goes to that token's
