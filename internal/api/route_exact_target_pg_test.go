@@ -273,7 +273,7 @@ func TestAWordOnlyMessageRouteIsRefusedAndAsked(t *testing.T) {
 		m.ID).Scan(&q); err != nil {
 		t.Fatalf("the message's ask: %v", err)
 	}
-	want := "Example inbox: someone@example.test (unverified sender)\n\nNot routed to a session: no pull request, branch " +
+	want := "Example inbox: someone@example.test (unverified)\n\nNot routed to a session: no pull request, branch " +
 		"or task link names a live session. muster routes a message only to a session a pull request or branch it names " +
 		"points to, or to the one live session on a repository it names.\n\nFrom: "
 	if len(q) < len(want) || q[:len(want)] != want {

@@ -278,10 +278,10 @@ type ChatMessage struct {
 	ToolName string `json:"toolName,omitempty"` // function name (tool_call/tool_result)
 	ToolOK   bool   `json:"toolOk,omitempty"`   // tool_result: dispatch success
 	// ToolMS is a tool_result row's duration in milliseconds: from its call
-	// to its result, as the turn's stream delivered them (migration 0241,
+	// to its result, as the turn's stream delivered them (migration 0242,
 	// chat_messages.tool_ms; PartCollector measures it). 0 when not measured:
 	// every other row, a result whose call the turn did not carry, and rows
-	// from before 0241.
+	// from before 0242.
 	ToolMS int64 `json:"toolMs,omitempty"`
 
 	// TypedBy is the user who TYPED this turn into muster's chat (migration

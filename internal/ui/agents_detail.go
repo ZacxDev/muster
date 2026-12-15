@@ -43,7 +43,7 @@ type ChatLine struct {
 	ToolName string
 	ToolOK   bool
 	// ToolMS is a tool_result line's duration in milliseconds (the stored
-	// row's tool_ms, migration 0241); 0 when not measured. Its row shows it,
+	// row's tool_ms, migration 0242); 0 when not measured. Its row shows it,
 	// and a run's group its total (tool_groups.go).
 	ToolMS int64
 	// ToolTarget is a tool_call's one-line summary (the file, the command). ""

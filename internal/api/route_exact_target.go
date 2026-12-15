@@ -330,13 +330,18 @@ func unresolvedRouteWhy(x exactTargets) string {
 // task_route_attention card ("Task #N needs you", with its actions); a message
 // as an ask linked to it (one OPEN per message, attention_asks_one_open_per_plugin_message),
 // which settles the message when answered and closes once the message is acted
-// on (the unrouted-message sweep).
+// on (the unrouted-message sweep) — except a message that needs no answer
+// (messageNeedsNoAnswer: its plugin marked it a status message), which is
+// recorded as a notice filed closed and settled (noteMessage): nothing is left
+// open.
 //
 // It returns the refusal's last sentence, which says what is TRUE now:
 // unresolvedSurfaced only when a card or ask about the item is open to the
 // owner; for a task its upstream or a session has claimed, that no card was
 // raised and why (someone is on it); for a settled message, that nothing was
-// raised because it needs nothing more (unresolvedSettled); otherwise
+// raised because it needs nothing more (unresolvedSettled); for a message
+// recorded as a notice, that it was and whether it is settled (notedSaid);
+// otherwise
 // unresolvedNotSurfaced, which
 // tells the chief to tell its owner.
 func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent, it routedItem, why string) string {
@@ -360,8 +365,17 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 		return unresolvedSurfaced
 	}
 	octx := s.attentionPrincipal(ctx, it.msg.OwnerID)
-	question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
-	switch err := s.raiseMessageAsk(octx, it.msg, question, headline); {
+	var err error
+	if messageNeedsNoAnswer(it.msg) {
+		err = s.noteMessage(octx, it.msg, notedRouteWhere(why))
+	} else {
+		question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
+		err = s.raiseMessageAsk(octx, it.msg, question, headline)
+	}
+	if said := notedSaid(err); said != "" {
+		return said
+	}
+	switch {
 	case errors.Is(err, errMessageSettled):
 		return unresolvedSettled
 	case err != nil:
@@ -381,11 +395,7 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 // Most such messages belong to no session (a person's direct message, a
 // status notice), so the owner reads WHO sent WHAT before why it reached them.
 func (s *Server) unresolvedRouteQuestion(ctx context.Context, m plugins.Message, why string) (question, headline string) {
-	label := "a plugin"
-	if p, err := s.ext.Plugins.Plugin(ctx, m.PluginID); err == nil {
-		label = fence.Sanitize(p.Label)
-	}
-	head := messageHeadline(label, m)
+	head := messageHeadline(s.pluginLabel(ctx, m), m)
 	q := head + "\n\nNot routed to a session: " + fence.Sanitize(why) + ". muster routes a message only to a session " +
 		"a pull request or branch it names points to, or to the one live session on a repository it names.\n\n" + messageAskBody(m)
 	return fence.Cut(q, attention.MaxQuestionRunes), head

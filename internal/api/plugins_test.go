@@ -456,8 +456,8 @@ func (v *validatingPlugins) Submit(ctx context.Context, id int64, in plugins.Mes
 func TestAValidMessageIsReadWhateverItsJSONEscaping(t *testing.T) {
 	// The read cap is the route's DoS bound, so its VALUE is pinned as a literal:
 	// the "over the read cap" row pads by the constant and so follows any value.
-	if plugins.MaxRequestBytes != 105328 {
-		t.Fatalf("MaxRequestBytes = %d; want 105328 (6×16384 + 12×200 + 12×200 + 6×200 + 1024)", plugins.MaxRequestBytes)
+	if plugins.MaxRequestBytes != 107728 {
+		t.Fatalf("MaxRequestBytes = %d; want 107728 (6×16384 + 12×200 + 12×200 + 12×200 + 6×200 + 1024)", plugins.MaxRequestBytes)
 	}
 	store := &validatingPlugins{}
 	_, h, _ := newPluginsDoorServer(t, store)
@@ -473,7 +473,7 @@ func TestAValidMessageIsReadWhateverItsJSONEscaping(t *testing.T) {
 	esc := func(hex string) string { return string(rune(92)) + "u" + hex }
 	surrogates := strings.Repeat(esc("d83d")+esc("de00"), plugins.MaxSenderRunes) // U+1F600 as a surrogate pair, 200 runes
 	worst := `{"external_id":"` + strings.Repeat(esc("0041"), plugins.MaxExternalIDLen) +
-		`","sender":"` + surrogates + `","subject":"` + surrogates +
+		`","sender":"` + surrogates + `","sender_name":"` + surrogates + `","subject":"` + surrogates +
 		`","body":"` + strings.Repeat(esc("0001"), plugins.MaxBodyBytes) + `","received_at":"2000-01-02T03:04:05Z"}`
 	for _, c := range []struct {
 		name, body string
