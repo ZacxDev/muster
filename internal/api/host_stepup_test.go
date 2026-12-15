@@ -54,6 +54,8 @@ var mirrorToolDefFuncs = map[string]func() []agents.ToolDef{
 	"routeReplyToolDef":          func() []agents.ToolDef { return []agents.ToolDef{routeReplyToolDef()} },
 	"pluginMessageRouteToolDefs": pluginMessageRouteToolDefs,
 	"dispatchHoldToolDefs":       dispatchHoldToolDefs,
+	"sessionRouteToolDefs":       sessionRouteToolDefs,
+	"fleetViewToolDefs":          func() []agents.ToolDef { return fleetViewToolDefs(true) },
 	"mirrorPageToolDefs":         mirrorPageToolDefs,
 	"pageAssetToolDefs":          pageAssetToolDefs,
 	"agentReportDoneToolDef":     func() []agents.ToolDef { return []agents.ToolDef{agentReportDoneToolDef()} },
@@ -121,7 +123,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 	// left it (operator decision "fully ungated").
 	want := []string{agentDestroyTool, attentionAnswerTool, connectorRequestDecideTool, dispatchApproveTool,
 		pluginDraftDecideTool, pluginMessageRouteTool, routeReplyToolName, pluginRequestDecideTool, pluginOutboundBatchDecideTool,
-		officerItemEnqueueTool, pluginContentSetDecideTool}
+		officerItemEnqueueTool, pluginContentSetDecideTool, sessionRouteTool}
 	slices.Sort(want)
 	if got := hostStepUpToolNames(); !slices.Equal(got, want) {
 		t.Errorf("the gated set = %v, want %v", got, want)
@@ -136,7 +138,8 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
 		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
-		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool}
+		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
+		sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	slices.Sort(exemptWant)
 	if got := slices.Sorted(maps.Keys(hostStepUpExempt)); !slices.Equal(got, exemptWant) {
 		t.Errorf("the exempt set = %v\nwant %v", got, exemptWant)

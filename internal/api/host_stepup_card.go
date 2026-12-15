@@ -324,6 +324,8 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Kind         string      `json:"kind"`
 		SubjectKey   string      `json:"subject_key"`
 		SetID        json.Number `json:"set_id"`
+		Text         string      `json:"text"`
+		Subjects     []string    `json:"subjects"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
@@ -381,6 +383,14 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 				"with no click, once the entry's media are bound and its veto window has passed.", "Content set #" + in.SetID.String()
 		}
 		return "Reject a content set?", "Reject content set #" + in.SetID.String() + ".", "Content set #" + in.SetID.String()
+	case sessionRouteTool:
+		n := len(in.Subjects)
+		sessions := "sessions"
+		if n == 1 {
+			sessions = "session"
+		}
+		return "Send a request to your sessions?", in.Text, fmt.Sprintf("To %d %s: %s", n, sessions,
+			fence.Cut(strings.Join(in.Subjects, ", "), 400))
 	case pluginOutboundBatchDecideTool:
 		n := distinctIDs(in.ApproveIDs)
 		entries := "entries"

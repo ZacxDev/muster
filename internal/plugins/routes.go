@@ -84,6 +84,19 @@ type RouteStore interface {
 	// RouteOneWayAnswerOwed) in the same transaction; the sweep delivers it,
 	// at least once.
 	FinishAnswerToChiefRoute(ctx context.Context, routeID string) (Route, error)
+	// CreateSessionRequestRoute opens a request route SENT BY one of the
+	// owner's own mirrored sessions (req.FromHost / req.FromSession, migration
+	// 0240): no chief, no owner message, always a batch member. Its answer
+	// stays on the row for the sender to read (FinishSessionRoute).
+	CreateSessionRequestRoute(ctx context.Context, ownerID int64, req SessionRouteRequest, target RouteTarget, timeout time.Duration) (Route, error)
+	// FinishSessionRoute ends an answered session request route relayed,
+	// owing NOTHING to anyone: its answer stays on the row (reply_body), where
+	// the sending session reads it.
+	FinishSessionRoute(ctx context.Context, routeID string) (Route, error)
+	// AuditSessionRouteSent writes one session_route.sent audit row for a
+	// session_route call (its batch, the sender, the counts), as the
+	// principal: the call's own record, routed or not.
+	AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error
 	// FinishTaskRoute ends an answered task route relayed, once its answer is
 	// on the task as a comment.
 	FinishTaskRoute(ctx context.Context, routeID string) (Route, error)
@@ -247,6 +260,11 @@ type Route struct {
 	// muster's fixed call-invite prompt, which muster re-checks with HQ at the
 	// moment of the paste. 0 on every other route.
 	CallInviteID int64
+	// FromHost and FromSession are the mirrored session that SENT a session
+	// request route (migration 0240; IsSessionRequest): its host and Claude
+	// session id. "" on every other route.
+	FromHost    string
+	FromSession string
 	// PasteSHA256 is the SHA-256 of the block muster pasted into the target
 	// session (RoutedPasteSHA256; migration 0155), set with SendQueueID; ""
 	// for a route that pasted nothing or was made before 0155. A mirrored
@@ -284,8 +302,16 @@ const RouteTargetMirror = "mirror"
 // IsTask reports whether r carries a task rather than a plugin message.
 func (r Route) IsTask() bool { return r.TaskID != 0 }
 
-// IsRequest reports whether r carries the owner's own request (0084).
+// IsRequest reports whether r carries the owner's own request as their CHIEF
+// relayed it (0084): a request route with the owner's chat message. A request
+// one of the owner's sessions sent is IsSessionRequest instead, never this.
 func (r Route) IsRequest() bool { return r.RequestMessageID != 0 }
+
+// IsSessionRequest reports whether r carries a request one of the owner's own
+// mirrored sessions sent (0240: FromSession set): its answer goes back to
+// that session's read (session_route_answers), never to a chief, a sender or
+// a task.
+func (r Route) IsSessionRequest() bool { return r.FromSession != "" }
 
 // IsCallInvite reports whether r is a call-invite route (0239): a request
 // route carrying an HQ call invite (CallInviteID).
@@ -309,6 +335,17 @@ type RouteRequest struct {
 	// CallInviteID makes the route a call-invite route (Route.CallInviteID; 0
 	// for none).
 	CallInviteID int64
+}
+
+// SessionRouteRequest is a request one of the owner's mirrored sessions sends
+// (CreateSessionRequestRoute): Text, what is pasted; FromHost and FromSession,
+// the sender as the mirror door bound it; BatchID, the call's batch (required:
+// a session's route is always read by batch).
+type SessionRouteRequest struct {
+	Text        string
+	FromHost    string
+	FromSession string
+	BatchID     string
 }
 
 // MaxRouteRequestBytes bounds a request route's text (0084's cap).
@@ -465,14 +502,14 @@ const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coale
 	coalesce(request_text, ''), coalesce(request_message_id, 0), coalesce(chief_session_id, 0), agent_id, target_kind, target_key, target_label, send_queue_id,
 	state, created_at, timeout_at, answered_at, finished_at, coalesce(reply_body, ''), draft_id, error, owner_replied_at,
 	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
-	answered_unconfirmed, coalesce(call_invite_id, 0)`
+	answered_unconfirmed, coalesce(call_invite_id, 0), coalesce(from_host, ''), coalesce(from_session, '')`
 
 func scanRoute(row pgx.Row) (Route, error) {
 	var r Route
 	var st string
 	err := row.Scan(&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
 		&r.SendQueueID, &st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID)
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession)
 	r.State = RouteState(st)
 	return r, err
 }
@@ -714,6 +751,81 @@ func (s *PGStore) CreateRequestRouteFrom(ctx context.Context, chiefID, ownerID i
 		var err error
 		r, err = insertRouteTx(ctx, tx, chiefID, ownerID, "request_message_id", "owner_message_id", req.MessageID, target, timeout, RouteOrigin{}, &req, false, false)
 		return err
+	})
+	return r, err
+}
+
+// CreateSessionRequestRoute: see RouteStore. The caller (internal/api's
+// session_route) has already bound req.FromHost / req.FromSession to a
+// mirrored session of the owner's through the host's token; the store checks
+// the shape. The row has no chief (agent_id NULL) and no owner message: the
+// session is its provenance (0240's session_routes_request_check), and its
+// audit row names it.
+func (s *PGStore) CreateSessionRequestRoute(ctx context.Context, ownerID int64, req SessionRouteRequest, target RouteTarget, timeout time.Duration) (Route, error) {
+	switch {
+	case ownerID <= 0:
+		return Route{}, invalid("a session's request route needs its owner")
+	case req.FromHost == "" || req.FromSession == "":
+		return Route{}, invalid("a session's request route names the session that sent it")
+	case strings.TrimSpace(req.Text) == "" || len(req.Text) > MaxRouteRequestBytes:
+		return Route{}, invalid("a request route's text is 1 to %d bytes", MaxRouteRequestBytes)
+	case !ValidBatchID(req.BatchID):
+		return Route{}, invalid("a session's request route is a batch member: its batch id is rb_ and 24 hex digits")
+	}
+	var r Route
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		if r, err = scanRoute(tx.QueryRow(ctx, `INSERT INTO session_routes (owner_id, route_id, target_kind, target_key, target_label,
+				timeout_at, request_text, batch_id, target_host, from_host, from_session)
+			VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6), $7, $8, nullif($9, ''), $10, $11) RETURNING `+routeCols,
+			ownerID, NewRouteID(), target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), req.Text, req.BatchID,
+			target.Host, req.FromHost, req.FromSession)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "session_route.routed", RouteObject(r.RouteID), map[string]any{
+			"from": req.FromHost + "/" + req.FromSession, "target": target.Kind + ":" + target.Key,
+			"timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339), "batch_id": r.BatchID})
+	})
+	return r, err
+}
+
+// SessionRouteSentAction is a session_route call's own audit action.
+const SessionRouteSentAction = "session_route.sent"
+
+// AuditSessionRouteSent: see RouteStore.
+func (s *PGStore) AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		return audit(ctx, tx, SessionRouteSentAction, "route-batch:"+batchID, detail)
+	})
+}
+
+// FinishSessionRoute: see RouteStore. internal/api's relayRoute calls it once a
+// session's request route is answered: relayed, with NO hand-back — nothing
+// is delivered anywhere; the answer stays on the row for the sending session.
+// A route already relayed is returned as it is; one not answered is
+// ErrRouteNotAnswered, any other route ErrRouteNotFound.
+func (s *PGStore) FinishSessionRoute(ctx context.Context, routeID string) (Route, error) {
+	var r Route
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := lockRoute(ctx, tx, routeID)
+		if err != nil {
+			return err
+		}
+		r = cur
+		switch {
+		case !cur.IsSessionRequest():
+			return ErrRouteNotFound
+		case cur.State == RouteRelayed:
+			return nil
+		case cur.State != RouteAnswered:
+			return ErrRouteNotAnswered
+		}
+		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'relayed', finished_at = now(), handback = NULL
+			WHERE route_id = $1 RETURNING `+routeCols, routeID)); err != nil {
+			return err
+		}
+		return audit(ctx, tx, "session_route.relayed", RouteObject(routeID), map[string]any{
+			"from": cur.FromHost + "/" + cur.FromSession, "batch_id": cur.BatchID})
 	})
 	return r, err
 }
@@ -992,11 +1104,12 @@ func (s *PGStore) AnswerRoute(ctx context.Context, routeID, body string) (r Rout
 // answerDenyWords is the deny words route r's answer is screened against: the
 // deployment's own names for a route whose answer may leave muster (a message
 // route's reply draft; a task route's comment, which a task reference may queue
-// to its upstream), none for a route whose answer reaches only the owner's
-// chief (Route.AnswersToChief: a request route, a one-way route). The rest of ScreenDraft (hidden characters, the agent-text
+// to its upstream), none for a route whose answer stays inside muster: the
+// owner's chief's (Route.AnswersToChief: a request route, a one-way route) or
+// the sending session's (Route.IsSessionRequest). The rest of ScreenDraft (hidden characters, the agent-text
 // patterns such as a credential, the size cap) applies to every route.
 func (s *PGStore) answerDenyWords(r Route) []string {
-	if r.AnswersToChief() {
+	if r.AnswersToChief() || r.IsSessionRequest() {
 		return nil
 	}
 	return s.denyWords

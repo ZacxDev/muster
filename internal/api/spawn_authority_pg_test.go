@@ -429,6 +429,16 @@ func spawnRefusedTools(s *Server, ctx context.Context, c toolCaller) map[string]
 	m[officerItemEnqueueTool] = func() string {
 		return s.toolOfficerItemEnqueue(ctx, c, `{"officer": "x", "kind": "k", "subject_key": "s"}`)
 	}
+	// The session door's route and reads (session_route_tools.go,
+	// fleet_view_tools.go): dispatchHoldCaller's rule.
+	m[sessionRouteTool] = func() string { return s.toolSessionRoute(ctx, c, `{"subjects": ["mirror:x"], "text": "t"}`) }
+	m[sessionRouteAnswersTool] = func() string { return s.toolSessionRouteAnswers(ctx, c, `{"batch_id": "rb_x"}`) }
+	for _, tool := range []string{fleetViewTool, fleetSearchTool, fleetFocusHistoryTool} {
+		m[tool] = func() string {
+			out, _ := s.fleetViewToolCall(ctx, c, tool, `{"query": "q", "subject": "mirror:x"}`)
+			return out
+		}
+	}
 	return m
 }
 

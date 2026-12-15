@@ -297,6 +297,18 @@ given after a mirrored session asked to start one and had no way to:
     exactly the held one), and nothing else gets them
     ([2.9](#29-held-dispatches-from-the-owners-sessions)).
 
+The owner's decision on reconciling the fleet from one of their own
+sessions, given after a mirrored session asked to message the sessions on
+tasks and start sessions for tasks with none, and had no way to:
+
+20. **Through the MCP.** *"That seems like a gap we need to fix so that it can
+    be done via the MCP."* The session door's `dispatch_request` holds a
+    mirrored start too (`host/<host>/claude`), and the door gets a route of its
+    own, `session_route`, with `session_route_answers` to read the answers
+    ([2.10](#210-routing-from-the-owners-sessions)); and a read of the fleet
+    (`fleet_view`, `fleet_search`, `fleet_focus_history`), so a session
+    matches tasks to sessions by their focus, not by what each declared.
+
 ---
 
 ## 1. Current state
@@ -1363,8 +1375,8 @@ agents.
 
 - **`dispatch_request`** runs `agent_dispatch`'s checks that need no chief,
   through the same predicates: the opt-in and the deployment
-  (`chiefDispatchDeploymentRefusal`), the target (`podKindOf`; mirrored and host
-  targets refused as there), the prompt cap, the task (`chiefDispatchTaskBlock`),
+  (`chiefDispatchDeploymentRefusal`), the target (`podKindOf` for a pod; a
+  host target through [2.10](#210-routing-from-the-owners-sessions)'s path), the prompt cap, the task (`chiefDispatchTaskBlock`),
   the repository (`connectedRepo`), the kind (`resolveKind`), the budget (the
   caps' own predicates), and the model. It then files a **hold** and starts
   nothing. It takes no idempotency key (Round 0 dropped it): a repeated
@@ -1407,6 +1419,55 @@ is the owner's own sessions only; each request and approval is an audit row
 naming the host and the session; each start pushes the owner; the chief's caps
 apply; and the started agent opens a draft
 pull request at most.
+
+### 2.10 Routing from the owner's sessions
+
+**Built** (decision 20; `internal/api/session_route_tools.go`,
+`internal/api/dispatch_hold_host.go`, `internal/api/fleet_view_tools.go`,
+migration 0240).
+
+- **A mirrored start on the session door.** `dispatch_request` takes
+  `host/<host>/claude`: agent_dispatch's host checks that need no chief
+  (`hostSpawnable`, `connectedRepoName`, `decideClone` — the host's own
+  allow-list and clones —, the task, the budget), and a hold. A target with a
+  blank is refused naming the hosts that can start one: the host and model
+  cards are the chief's, answered by a tap, and this door has no card.
+  `dispatch_approve` runs agent_dispatch's host start from the reservation on:
+  `ReserveHostDispatch` (the hold consumed under the owner's reservation lock,
+  as for a pod start), then `spawnReserved`. The window's brief is
+  `renderSessionRelay`'s, through `spawnPromptWith` (spawnPrompt's one body).
+  The seam ledger (`TestHostSpawnHasOneDoor`) names `approveHostHold` as the
+  third caller of `spawnReserved` and `ReserveHostDispatch`, reached only from
+  `dispatch_approve` on the mirror door (and the step-up gate's run of it).
+- **`session_route`, one verb.** route_many's member path (`routeItem`:
+  `resolveRouteTarget`, the row, the fenced send-queue paste), with the sending
+  session as the request's provenance instead of the owner's chat message.
+  The route is a request route with no chief (`Route.IsSessionRequest`,
+  0240's `from_host`/`from_session`): `relayRoute` ends it relayed owing
+  nothing (`FinishSessionRoute`), and `deliverHandBack` clears whatever its end
+  wrote rather than look for a chief. No hold and approval: a route spends and
+  starts nothing, and its paste is data to the session that gets it — a
+  second verb called by the same session would check nothing (2.9's residual
+  risk is the same for both verbs). It is in the step-up gate's
+  owner-authority ledger (`hostStepUpTools`), like `plugin_message_route`.
+- **Answers are read, not pushed.** `session_route_answers` reads the batch
+  (`BatchRoutes`) and renders route_many's digest (`renderBatchDigestWith`);
+  nothing is pasted into the sending session, which may be busy, cleared or
+  gone by the time the last answer comes.
+- **The fleet read.** `fleet_view` and `fleet_search` are the chief's
+  `toolFleetList` and `toolFocusSearch`, as the owner, under the door's own
+  names (the chief's are chief-only by name on every mirror call:
+  `hostChiefMirrorTool`); `fleet_focus_history` is the "Focus history" tab's
+  read (`focus.Store.History`, `focusHistoryVisible`).
+
+**Residual risk, accepted with decision 20.** A prompt-injected model in one
+of the owner's mirrored sessions can now also put a labelled request in front
+of the owner's other sessions, and read their answers and the fleet's focus.
+What bounds it: the owner's opt-in; the owner's own sessions only, never a
+window muster started; every route and call an audit row naming the sender;
+the paste names its sender and says the words are a session's; and on a
+machine that starts agents or runs a host officer, every `session_route` is a
+card on the owner's phone.
 
 ---
 

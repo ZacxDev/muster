@@ -97,6 +97,7 @@ var hostStepUpTools = map[string]string{
 	pluginOutboundBatchDecideTool: "approve the ticked follows and likes of an outreach batch, and reject the rest, as you",
 	officerItemEnqueueTool:        "queue an item for one of your officers as you (an owner item, which a spent daily budget does not hold back)",
 	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
+	sessionRouteTool:              "send a request to your other sessions as you",
 }
 
 // hostStepUpExempt is every other mirror door tool, with why it is not an
@@ -125,6 +126,10 @@ var hostStepUpExempt = map[string]string{
 	pluginContentTemplateSuspendTool: "a stop switch: a template it suspends approves no more DMs, and nothing is approved or sent (resuming is the browser's only)",
 	pluginMessagesListTool:           "a read",
 	dispatchRequestTool:              "files a held start that starts nothing; dispatch_approve is the decision",
+	sessionRouteAnswersTool:          "a read of the answers to the session's own routed request",
+	fleetViewTool:                    "a read",
+	fleetSearchTool:                  "a read",
+	fleetFocusHistoryTool:            "a read",
 	pageCreateTool:                   "the session's own page; a link needs the owner's tap",
 	pageUpdateTool:                   "the session's own page",
 	pageGetTool:                      "a read",
@@ -760,6 +765,9 @@ func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, n
 		return text
 	}
 	if text, ok := s.dispatchHoldTool(ctx, c, name, args); ok {
+		return text
+	}
+	if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
 		return text
 	}
 	if text, ok := s.dispatchCallerTool(ctx, c, name, args); ok {
