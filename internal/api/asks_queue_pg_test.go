@@ -109,7 +109,7 @@ func (f *asksQueueFixture) pasted() []string {
 // card is window @n's card on the Asks list as served now.
 func (f *asksQueueFixture) card(t *testing.T, window string) string {
 	t.Helper()
-	resp, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	resp, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET the list: %d\n%s", resp.StatusCode, list)
 	}
@@ -245,7 +245,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	if code, body := inlinePost(t, f.srv, f.ts, action, fields); code != http.StatusNoContent {
 		t.Fatalf("Done: %d %q, want 204", code, body)
 	}
-	_, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("the card Done cleared is still listed")
 	}
@@ -254,7 +254,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	if restarted.srv == f.srv || restarted.pool == f.pool {
 		t.Fatal("control: the restart reused the first server or pool")
 	}
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if !strings.Contains(list, `<li id="`+sessionKey("ws", "main", "@2")+`"`) {
 		t.Fatalf("control: the restarted server does not list the other waiting window:\n%s", list)
 	}
@@ -269,7 +269,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	fm.mu.Lock()
 	fm.windows[0].StatusSince = asksQueueWait + 120_000
 	fm.mu.Unlock()
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if !strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("a new wait of the window Done cleared is not listed")
 	}

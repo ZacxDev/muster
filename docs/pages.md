@@ -706,7 +706,7 @@ an asset.
 `[text](url)` is a link when `url` is an `http(s)` address or a **path that
 names one of this server's own screens**: one `/`, then a path whose first
 segment is a route muster serves to a browser, such as `/pages/12/view`
-(another of your pages), `/tasks?x=1` or `/attention`. The set of first
+(another of your pages), `/tasks?x=1` or `/asks`. The set of first
 segments is not written down anywhere: the server derives it from its own
 route list (every `GET` route, minus `/api` and the machine-only routes the
 browser listener refuses), so a path like `/usr/src/notes.md` or

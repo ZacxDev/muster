@@ -790,7 +790,7 @@ test('ask-flow.gif frames — two machines, a question, an answer, the agent con
   await page.waitForTimeout(250);
   await tapDot(page, asks, 0.5, askFlow);
   await asks.click();
-  await page.waitForURL((u) => u.pathname === '/attention');
+  await page.waitForURL((u) => u.pathname === '/asks');
   const item = page.locator('[data-attention-item]', { hasText: 'Tag v2.4.0' });
   await expect(item).toBeVisible({ timeout: 20_000 });
   await page.addStyleTag({ content: HIDE });

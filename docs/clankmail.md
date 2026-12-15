@@ -40,7 +40,7 @@ What stays in muster, and is documented here:
   ([configuration](configuration.md)), so an entry must use the name you minted it with (the
   plugin's own repository uses `clankmail`).
 - **Approving replies** is muster's draft flow: each draft is a card on
-  `/attention` ([plugins](plugins.md#deciding-a-draft-from-your-own-session)).
+  `/asks` ([plugins](plugins.md#deciding-a-draft-from-your-own-session)).
 - **Who can reach the chief key.** Anyone with `pods/exec` and `secrets` in the plugin's
   namespace, which under the default [provisioner RBAC](provisioner.md#kubernetes-rbac) includes
   muster-server's own service account. Run the plugin in a different cluster from muster, or add

@@ -79,7 +79,7 @@ for (const vp of [
 
     test('typing an id goes straight to the ask, and Back returns to the page', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       // The box is on the heading's row ("Asks · N open"), not a line of its own.
       const form = (await page.locator('[data-asks-search]').boundingBox())!;
       const h1 = (await page.getByRole('heading', { level: 1, name: 'Asks' }).boundingBox())!;
@@ -90,32 +90,32 @@ for (const vp of [
       await noSideways(page);
 
       await search(page, String(ids.rotate));
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.rotate}`);
       const chip = page.locator('[data-asks-page-card] [data-id-copy]');
       await expect(chip).toHaveText(`Ask #${ids.rotate}`);
       await page.goBack();
-      await expect(page).toHaveURL(`${origin}/attention`);
+      await expect(page).toHaveURL(`${origin}/asks`);
       await expect(box(page)).toBeVisible();
 
       // "Ask #N" and "#N" are ids too.
       await search(page, `Ask #${ids.freetext}`);
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.freetext}`);
-      await page.goto(origin + '/attention');
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.freetext}`);
+      await page.goto(origin + '/asks');
       await search(page, `#${ids.deploy}`);
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
       // A draft's id goes to its card on the Drafts tab.
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await search(page, `draft ${ids.draft}`);
-      await expect(page).toHaveURL(new RegExp(`/attention\\?tab=drafts&draft=${ids.draft}#draft-${ids.draft}$`));
+      await expect(page).toHaveURL(new RegExp(`/asks\\?tab=drafts&draft=${ids.draft}#draft-${ids.draft}$`));
       await expect(page.locator(`#draft-${ids.draft} [data-id-copy]`)).toHaveText(`Draft #${ids.draft}`);
     });
 
     test('words list the matching asks with a count; nothing found is one line', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       // Who asked: every one of the fixture agent's asks, answered too.
       await search(page, agent.toUpperCase());
-      await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(agent.toUpperCase())}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${encodeURIComponent(agent.toUpperCase())}`);
       const results = page.locator('[data-asks-search-result]');
       await expect(results).toHaveCount(4);
       const got = await results.evaluateAll((els) => els.map((e) => e.getAttribute('data-ask-id')).sort());
@@ -125,7 +125,7 @@ for (const vp of [
       await noSideways(page);
       // A result opens its ask.
       await page.locator(`#search-ask-${ids.rotate} [data-asks-search-open]`).click();
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.rotate}`);
       await page.goBack();
       await expect(results).toHaveCount(4);
 
@@ -150,13 +150,13 @@ for (const vp of [
       const empty = page.locator('[data-asks-search-empty]');
       await expect(empty).toHaveText(`No asks match “no-such-words-${stamp}”. Clear`);
       await empty.getByRole('link', { name: 'Clear' }).click();
-      await expect(page).toHaveURL(`${origin}/attention`);
+      await expect(page).toHaveURL(`${origin}/asks`);
       await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('typing searches in place: no button, no navigation, focus stays in the box', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       // The box has no Search button: typing is the search.
       await expect(page.locator('[data-asks-search] button')).toHaveCount(0);
       await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
@@ -181,7 +181,7 @@ for (const vp of [
       await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
       // The address says the search (a reload or a link keeps it), with no
       // new history entry per keystroke.
-      await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(words)}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${encodeURIComponent(words)}`);
       expect(await page.evaluate(() => history.length)).toBe(hist);
       expect(await kept(), 'the page navigated').toBe(42);
       await expect(box(page)).toBeFocused();
@@ -196,7 +196,7 @@ for (const vp of [
       // An id is LISTED, never jumped to (typing 12 on the way to 123 must
       // not open ask 12): the page stays the Asks page.
       await box(page).fill(String(ids.rotate));
-      await expect(page).toHaveURL(`${origin}/attention?q=${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${ids.rotate}`);
       await expect(page.locator(`#search-ask-${ids.rotate}`)).toBeVisible();
       await expect(page.locator('[data-asks-search-count]')).toHaveText(/^1 result\s*Clear$/);
       expect(await kept(), 'the page navigated').toBe(42);
@@ -204,7 +204,7 @@ for (const vp of [
 
       // Emptied: the page as it was, with no reload.
       await box(page).fill('');
-      await expect(page).toHaveURL(`${origin}/attention`);
+      await expect(page).toHaveURL(`${origin}/asks`);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(0);
       await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
       await expect(page.locator(`#ask-${ids.rotate}`)).toBeVisible();
@@ -215,25 +215,25 @@ for (const vp of [
       // after the typing has already listed it — and Back comes to the page,
       // not round to the ask again.
       await box(page).fill(String(ids.rotate));
-      await expect(page).toHaveURL(`${origin}/attention?q=${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${ids.rotate}`);
       await expect(page.locator(`#search-ask-${ids.rotate}`)).toBeVisible();
       await box(page).press('Enter');
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.rotate}`);
       await page.goBack();
-      await expect(page).toHaveURL(`${origin}/attention`);
+      await expect(page).toHaveURL(`${origin}/asks`);
       await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('a result opened from a typed search comes Back to that search', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const words = agent.toUpperCase();
       await box(page).fill(words);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
       await page.locator(`#search-ask-${ids.rotate} [data-asks-search-open]`).click();
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.rotate}`);
       await page.goBack();
-      await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(words)}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${encodeURIComponent(words)}`);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
       // The box says what the results are for.
       await expect(box(page)).toHaveValue(words);
@@ -242,13 +242,13 @@ for (const vp of [
 
     test('a slow earlier search never lands over a newer one, and the box shows it is searching', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const slow = 'noon works';
       let release!: () => void;
       const held = new Promise<void>((r) => { release = r; });
       // Hold the FIRST live request (the slow one) until released.
       await page.route(
-        (u) => u.pathname === '/attention' && u.searchParams.get('q') === slow,
+        (u) => u.pathname === '/asks' && u.searchParams.get('q') === slow,
         async (route) => {
           await held;
           try { await route.continue(); } catch { /* aborted by the newer search */ }
@@ -268,7 +268,7 @@ for (const vp of [
       await page.waitForTimeout(800);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
       await expect(page.locator(`#search-draft-${ids.draft}`)).toHaveCount(0);
-      await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(agent.toUpperCase())}`);
+      await expect(page).toHaveURL(`${origin}/asks?q=${encodeURIComponent(agent.toUpperCase())}`);
     });
 
     // A RESULT IS ITS PAGE'S LINK (#948): a tap on a result's words, not
@@ -276,19 +276,19 @@ for (const vp of [
     // fixed card, and only its head link opened anything.
     test('a tap on a result opens its ask', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await search(page, agent.toUpperCase());
       const result = page.locator(`#search-ask-${ids.deploy}`);
-      await expect(result.locator('[data-asks-card-link]')).toHaveAttribute('href', `/attention/asks/${ids.deploy}`);
+      await expect(result.locator('[data-asks-card-link]')).toHaveAttribute('href', `/asks/asks/${ids.deploy}`);
       const text = result.locator('[data-asks-search-text]');
       await (vp.use.hasTouch ? text.tap({ position: { x: 6, y: 6 } }) : text.click({ position: { x: 6, y: 6 } }));
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
     });
 
     test('the id copies at a tap or a key, and never expands its card', async ({ page, context }) => {
       await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const cardEl = page.locator(`#ask-${ids.deploy}`);
       await expect(cardEl).toBeVisible();
       await page.waitForLoadState('load');
@@ -346,19 +346,19 @@ test.describe('no script', () => {
 
   test('the id is plain text, and a search still works', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const chip = page.locator(`#ask-${ids.rotate} [data-id-copy]`);
     await expect(chip).toHaveText(`Ask #${ids.rotate}`);
     expect(await chip.evaluate((e) => e.tagName)).toBe('SPAN');
     await expect(page.locator(`#ask-${ids.rotate}`).getByRole('button', { name: /Copy/ })).toHaveCount(0);
-    await page.goto(`${origin}/attention?q=${ids.rotate}`);
-    await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
+    await page.goto(`${origin}/asks?q=${ids.rotate}`);
+    await expect(page).toHaveURL(`${origin}/asks/asks/${ids.rotate}`);
     // Enter submits the box: the results, and the page's tabs hidden under
     // them (the stylesheet, not a script).
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     await box(page).fill(agent.toUpperCase());
     await box(page).press('Enter');
-    await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(agent.toUpperCase())}`);
+    await expect(page).toHaveURL(`${origin}/asks?q=${encodeURIComponent(agent.toUpperCase())}`);
     await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
     await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
   });

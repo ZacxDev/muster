@@ -115,7 +115,7 @@ func TestAWaitingWindowsReplyReachesThatWindow(t *testing.T) {
 	ext := s.ext
 	ext.Attention = inlineAttention{}
 	s.UseExtensions(ext)
-	resp, list := mirrorGet(t, s, ts, "/attention/items")
+	resp, list := mirrorGet(t, s, ts, "/asks/items")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET the list: %d\n%s", resp.StatusCode, list)
 	}
@@ -147,7 +147,7 @@ func TestAWaitingWindowsReplyReachesThatWindow(t *testing.T) {
 	// A host that takes no typed input draws no box (its send is refused).
 	fm2 := &fakeMirror{online: true, interactive: false, statusReport: true, v2: &fakeMirrorV2{}, windows: inlineWindows(1792000001111)}
 	s2, ts2 := attentionServer(t, fm2)
-	_, list2 := mirrorGet(t, s2, ts2, "/attention/items")
+	_, list2 := mirrorGet(t, s2, ts2, "/asks/items")
 	if c := itemLi(t, list2, sessionKey("ws", "main", "@1")); strings.Contains(c, "data-asks-reply") {
 		t.Fatalf("a read-only host's window draws a reply box:\n%s", c)
 	}
@@ -173,8 +173,8 @@ func TestDoneClearsAWaitingWindowUntilItWaitsAgain(t *testing.T) {
 	if !strings.Contains(card, "data-asks-done") {
 		t.Fatalf("the waiting card has no Done:\n%s", card)
 	}
-	action, fields, tag := inlineForm(t, card, `action="/attention/sessions/done"`)
-	if action != "/attention/sessions/done" || !strings.Contains(tag, `data-asks-card-form="`+key+`"`) || fields.Get("key") != key || fields.Get("since") != "1792000001111" {
+	action, fields, tag := inlineForm(t, card, `action="/asks/sessions/done"`)
+	if action != "/asks/sessions/done" || !strings.Contains(tag, `data-asks-card-form="`+key+`"`) || fields.Get("key") != key || fields.Get("since") != "1792000001111" {
 		t.Fatalf("Done's form: %s %v", tag, fields)
 	}
 	// A Done for another wait than the one shown: refused, the card stays.
@@ -192,7 +192,7 @@ func TestDoneClearsAWaitingWindowUntilItWaitsAgain(t *testing.T) {
 	if !strings.Contains(page, ">1 open<") || !strings.Contains(page, `<li id="`+sessionKey("ws", "main", "@2")+`"`) {
 		t.Fatalf("the other window's card or the count is wrong after Done")
 	}
-	_, list := mirrorGet(t, s, ts, "/attention/items")
+	_, list := mirrorGet(t, s, ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("the live list still draws the card Done cleared")
 	}
@@ -200,7 +200,7 @@ func TestDoneClearsAWaitingWindowUntilItWaitsAgain(t *testing.T) {
 	fm.mu.Lock()
 	fm.windows = inlineWindows(1792000009999)
 	fm.mu.Unlock()
-	_, list = mirrorGet(t, s, ts, "/attention/items")
+	_, list = mirrorGet(t, s, ts, "/asks/items")
 	if !strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("a new wait of the window Done cleared is not listed")
 	}
@@ -388,8 +388,8 @@ func TestAStalledRowIsDismissedStoppedOrRepliedToInPlace(t *testing.T) {
 
 	_, page := mirrorGet(t, s, ts, attentionPath)
 	mirrorRow := itemLi(t, page, "episode-31")
-	action, _, tag := inlineForm(t, mirrorRow, `action="/attention/episodes/31/dismiss"`)
-	if action != "/attention/episodes/31/dismiss" || !strings.Contains(tag, `data-asks-card-form="episode-31"`) || !strings.Contains(mirrorRow, "data-asks-episode-dismiss") {
+	action, _, tag := inlineForm(t, mirrorRow, `action="/asks/episodes/31/dismiss"`)
+	if action != "/asks/episodes/31/dismiss" || !strings.Contains(tag, `data-asks-card-form="episode-31"`) || !strings.Contains(mirrorRow, "data-asks-episode-dismiss") {
 		t.Fatalf("the stalled row's Dismiss: %s\n%s", tag, mirrorRow)
 	}
 	ra, rf, _ := inlineForm(t, mirrorRow, "data-asks-reply")
@@ -401,7 +401,7 @@ func TestAStalledRowIsDismissedStoppedOrRepliedToInPlace(t *testing.T) {
 	}
 	agentRow := itemLi(t, page, "episode-32")
 	sa, _, stag := inlineForm(t, agentRow, `action="/agents/8/stop"`)
-	if sa != "/agents/8/stop" || !strings.Contains(stag, `data-asks-then="/attention/episodes/32/dismiss"`) || !strings.Contains(agentRow, "data-asks-episode-stop") {
+	if sa != "/agents/8/stop" || !strings.Contains(stag, `data-asks-then="/asks/episodes/32/dismiss"`) || !strings.Contains(agentRow, "data-asks-episode-stop") {
 		t.Fatalf("the stalled agent's Stop: %s\n%s", stag, agentRow)
 	}
 	if strings.Contains(agentRow, "data-asks-reply") {
@@ -429,7 +429,7 @@ func TestAStalledRowIsDismissedStoppedOrRepliedToInPlace(t *testing.T) {
 	eps.eps = append(eps.eps, sessionstate.Episode{ID: 33, Owner: 99, Kind: sessionstate.KindMirror, Key: "team-key", Host: "ws", TmuxSession: "main", Window: "@1",
 		State: sessionstate.StateStalled, OpenedAt: opened})
 	eps.mu.Unlock()
-	if code, _ := inlinePost(t, s, ts, "/attention/episodes/33/dismiss", url.Values{}); code != http.StatusNotFound {
+	if code, _ := inlinePost(t, s, ts, "/asks/episodes/33/dismiss", url.Values{}); code != http.StatusNotFound {
 		t.Fatalf("another owner's Dismiss: %d, want 404", code)
 	}
 	if len(eps.ended) != 1 {

@@ -15,7 +15,7 @@ import { withMCPSession } from '../lib/localmcp';
 //
 //   a Claude Code session in a mirrored window asks through its host's loopback
 //   MCP endpoint (attention_ask) and does NOT wait → the operator taps an
-//   option on /attention → muster queues one message for that window's send
+//   option on /asks → muster queues one message for that window's send
 //   queue → the window is idle, so the queue pastes it through the tunnel into
 //   the window's Claude Code pane (a real muster-mirror, -tags e2emirror, whose
 //   tmux is played: the paste lands in <transcript>.pasted) → the Answered card
@@ -134,10 +134,10 @@ for (const vp of [
       const before = read(tr + '.pasted');
 
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const item = page.locator(`#ask-${id}`);
       await expect(item.locator('[data-attention-text]')).toHaveText(question);
-      await Promise.all([page.waitForURL(origin + '/attention'), item.getByRole('button', { name: answer }).click()]);
+      await Promise.all([page.waitForURL(origin + '/asks'), item.getByRole('button', { name: answer }).click()]);
       // The card settles in place (internal/api asks_done.go).
       await expect(page.locator(`#ask-${id}`)).toHaveAttribute('data-asks-settled', '');
 
@@ -155,7 +155,7 @@ for (const vp of [
       writeFileAtomic(tr + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() }));
 
       // Where it went, on History's Done.
-      await page.goto(origin + '/attention/history');
+      await page.goto(origin + '/asks/history');
       const answered = page.locator(`#answered-${id}`);
       await expect(answered).toHaveAttribute('data-delivery', 'wake-delivered', { timeout: 30_000 });
       await expect(answered.locator('[data-attention-delivery-pill]')).toHaveText('Sent to the session');

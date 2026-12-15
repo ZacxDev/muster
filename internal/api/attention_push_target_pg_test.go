@@ -10,7 +10,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// tap is the operator tapping key's notification: GET /attention/open/<key>,
+// tap is the operator tapping key's notification: GET /asks/open/<key>,
 // and where it redirects.
 func (f *answerFixture) tap(t *testing.T, key string) string {
 	t.Helper()
@@ -44,7 +44,7 @@ func TestAnAskOverEachDoorPushesItsSession(t *testing.T) {
 	mirrored, chiefAsk := attentionAskKey(mirroredID), attentionAskKey(chiefID)
 	got := urls()
 	for _, k := range []string{mirrored, chiefAsk} {
-		if got[attentionTag(k)] != "/attention/open/"+k {
+		if got[attentionTag(k)] != "/asks/open/"+k {
 			t.Fatalf("%s's push carries %q (pushes %v)", k, got[attentionTag(k)], got)
 		}
 	}
@@ -76,7 +76,7 @@ func TestAnAskOverEachDoorPushesItsSession(t *testing.T) {
 	f.srv.BroadcastAgentsChangedFor(1)
 	pastWaitingGrace(f.srv) // its push waits the grace (since #463's follow-up)
 	waiting := sessionKey("ws", "main", "@1")
-	if got := urls()[attentionTag(waiting)]; got != "/attention/open/"+waiting {
+	if got := urls()[attentionTag(waiting)]; got != "/asks/open/"+waiting {
 		t.Fatalf("the waiting window's push carries %q", got)
 	}
 	if loc, want := f.tap(t, waiting), "/mirror/view?host=ws&session=main&window=%401"; loc != want {
@@ -125,7 +125,7 @@ func TestATapResolvesWhenTappedNotWhenSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []string{waiting, chiefAsk, attentionAskKey(answered)} {
-		if loc := f.tap(t, k); loc != "/attention#"+k {
+		if loc := f.tap(t, k); loc != "/asks#"+k {
 			t.Errorf("a tap on %s after it went stale opens %q, want its queue item", k, loc)
 		}
 	}
@@ -139,10 +139,10 @@ func TestATapResolvesWhenTappedNotWhenSent(t *testing.T) {
 	// Another owner's ask: the queue, exactly as for a missing id.
 	theirs := attentionAskKey(f.ask(t, f.workerTok, "A member's question?"))
 	missing := "ask-987654321"
-	if loc := f.tap(t, theirs); loc != "/attention#"+theirs || strings.Contains(loc, f.worker.Name) {
+	if loc := f.tap(t, theirs); loc != "/asks#"+theirs || strings.Contains(loc, f.worker.Name) {
 		t.Errorf("another owner's ask opens %q", loc)
 	}
-	if loc := f.tap(t, missing); loc != "/attention#"+missing {
+	if loc := f.tap(t, missing); loc != "/asks#"+missing {
 		t.Errorf("a missing ask opens %q", loc)
 	}
 	for _, bad := range []string{"draft-1", "ask-0", "ask-1x", "session-zz", "ask-1%0d%0aSet-Cookie:x=1"} {

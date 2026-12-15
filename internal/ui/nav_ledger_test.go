@@ -13,7 +13,7 @@ import (
 //
 // 🔴 IT IS KEYED BY THE SOURCE-DERIVED SET OF Doctype EMITTERS, SO IT FAILS
 // WHEN THE SET GROWS OR SHRINKS. A new document with no decision is not
-// "probably fine" — it is the exact shape that left /attention, /account and
+// "probably fine" — it is the exact shape that left /asks, /account and
 // the mirrored views without a way back to the rest of the app. The api half
 // (internal/api TestEveryAPIDocumentIsNavOrNamedBare) holds the string
 // documents internal/api writes itself.

@@ -108,7 +108,7 @@ func (f *askChatFixture) chat(t *testing.T, sess agents.ChatSession, fresh bool)
 // signed-in browser (fresh: a sign-in from just now).
 func (f *askChatFixture) answerFromCard(t *testing.T, action, option string, fresh bool) *httptest.ResponseRecorder {
 	t.Helper()
-	m := regexp.MustCompile(`^/attention/asks/([0-9]+)/answer$`).FindStringSubmatch(action)
+	m := regexp.MustCompile(`^/asks/asks/([0-9]+)/answer$`).FindStringSubmatch(action)
 	if m == nil {
 		t.Fatalf("the card's form posts to %q, not the answer route", action)
 	}
@@ -329,10 +329,10 @@ func TestEveryAskTheChiefRaisesIsACardAtItsCall(t *testing.T) {
 		if !titleOK || strings.Join(options, "|") != strings.Join(c.options, "|") {
 			t.Errorf("%s: the card reads %q %q\nwant %q %q", c.name, title, options, c.title, c.options)
 		}
-		if want := "/attention/asks/" + strconv.FormatInt(c.id, 10) + "/answer"; action != want {
+		if want := "/asks/asks/" + strconv.FormatInt(c.id, 10) + "/answer"; action != want {
 			t.Errorf("%s: the card posts to %q, want the ask's answer route %q", c.name, action, want)
 		}
-		if !strings.Contains(row, `href="/attention/asks/`+strconv.FormatInt(c.id, 10)+`" hx-boost="false" data-ask-card-details=""`) {
+		if !strings.Contains(row, `href="/asks/asks/`+strconv.FormatInt(c.id, 10)+`" hx-boost="false" data-ask-card-details=""`) {
 			t.Errorf("%s: no Details link to the ask's page:\n%s", c.name, row)
 		}
 	}

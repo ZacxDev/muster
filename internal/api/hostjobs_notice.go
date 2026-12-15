@@ -427,7 +427,7 @@ const (
 // hostJobNoticeActionPath is the route a job notice's buttons post to.
 const hostJobNoticeActionPath = attentionPath + "/asks/{id}/job"
 
-// handleHostJobNoticeAction is POST /attention/asks/{id}/job (do=run, pause
+// handleHostJobNoticeAction is POST /asks/asks/{id}/job (do=run, pause
 // or resume): a job notice's button. The job is the one item id's run
 // recorded it on, read as the caller (row-level security): another user's
 // item, an item that is no job's, or a job no longer there is 404. Answers

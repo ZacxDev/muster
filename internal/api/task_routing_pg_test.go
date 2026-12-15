@@ -634,7 +634,7 @@ func (f *taskRouteFixture) taskEvents(t *testing.T, pluginID int64) []plugins.Me
 //   - a new comment (a new upstream event) on a task no agent works → filed,
 //     not routed (TestAnUpdateRoutesOnlyWhileALiveAgentWorksTheTask has both
 //     branches);
-//   - with no chief to take it, the task is on /attention as "Task to route",
+//   - with no chief to take it, the task is on /asks as "Task to route",
 //     and it leaves once the chief takes the event;
 //   - nothing is started by the hand-off itself.
 func TestRouteToChiefHandsTheTaskToTheChiefOnce(t *testing.T) {
@@ -703,7 +703,7 @@ func TestRouteToChiefHandsTheTaskToTheChiefOnce(t *testing.T) {
 	items, _ = f.srv.attentionItems(f.asOwner)
 	for _, it := range items {
 		if it.Kind == attentionKindTask {
-			t.Fatalf("the task is still on /attention after the chief took its events: %+v", it)
+			t.Fatalf("the task is still on /asks after the chief took its events: %+v", it)
 		}
 	}
 	if got := len(f.agentsOn(t, taskID)); got != 0 || f.prov.calls(0) != 0 {

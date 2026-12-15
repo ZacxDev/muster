@@ -2145,7 +2145,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
   // press fetches the card's passkey options, and the tap — once they are
   // here — runs the prompt in the gesture (stepUpCardScript).
   async function reachAndTap(page: Page, btn: import('@playwright/test').Locator, card: number) {
-    const options = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${card}/stepup/passkey/options`);
+    const options = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${card}/stepup/passkey/options`);
     await btn.dispatchEvent('pointerdown');
     await options;
     await btn.tap();
@@ -2187,9 +2187,9 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     expect(fix('status', '1', String(x)), 'nothing ran yet').toBe('open');
     const verifies: number[] = [];
     page.on('response', (r) => {
-      if (new URL(r.url()).pathname === `/attention/asks/${card}/stepup/passkey/verify`) verifies.push(r.status());
+      if (new URL(r.url()).pathname === `/asks/asks/${card}/stepup/passkey/verify`) verifies.push(r.status());
     });
-    await page.goto(`${browserURL}/attention/asks/${card}`);
+    await page.goto(`${browserURL}/asks/asks/${card}`);
     const box = page.locator('[data-ask-stepup-web]');
     await expect(box.locator('[data-ask-stepup-phone]')).toHaveText('Confirm here with your passkey, or on your phone.');
     const confirm = box.getByRole('button', { name: 'Confirm', exact: true });
@@ -2203,7 +2203,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     // relaxed in flight so the authenticator answers at all; muster's own UV
     // guard is what refuses it).
     await setUserVerified(auth, false);
-    await page.route(`**/attention/asks/${card}/stepup/passkey/options`, async (route) => {
+    await page.route(`**/asks/asks/${card}/stepup/passkey/options`, async (route) => {
       const resp = await route.fetch();
       const body = await resp.json();
       if (body.options) body.options.userVerification = 'discouraged';
@@ -2213,7 +2213,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     await expect(box.locator('[data-stepup-error]')).toContainText('did not verify you');
     expect(fix('status', '1', String(x)), 'a ceremony without user verification ran the call').toBe('open');
     expect(fix('status', '1', String(card))).toBe('open');
-    await page.unroute(`**/attention/asks/${card}/stepup/passkey/options`);
+    await page.unroute(`**/asks/asks/${card}/stepup/passkey/options`);
     await setUserVerified(auth, true);
 
     // A tap before the options are here asks for another, and prompts nothing.
@@ -2229,7 +2229,7 @@ test.describe('a step-up card confirmed in the browser with a passkey (390×844)
     // 2. Refuse, on the Asks feed: the card closes refused, its call never runs.
     const y = Number(fix('ask', '1'));
     const card2 = await gatedAnswer(token, y);
-    await page.goto(browserURL + '/attention');
+    await page.goto(browserURL + '/asks');
     const feed = page.locator(`#ask-${card2} [data-ask-stepup-web]`);
     await expect(feed.locator('[data-ask-stepup-phone]')).toHaveText('Confirm here with your passkey, or on your phone.');
     await reachAndTap(page, feed.getByRole('button', { name: 'Refuse', exact: true }), card2);

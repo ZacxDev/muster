@@ -188,6 +188,17 @@ cookie POST /agents/{name}/send
 cookie POST /api/push/stale-tags
 cookie POST /api/push/subscribe
 cookie POST /api/push/unsubscribe
+cookie POST /asks/asks/{id}/answer
+cookie POST /asks/asks/{id}/cancel
+cookie POST /asks/asks/{id}/job
+cookie POST /asks/asks/{id}/redeliver
+cookie POST /asks/asks/{id}/stepup/passkey/options
+cookie POST /asks/asks/{id}/stepup/passkey/verify
+cookie POST /asks/chief-slots/{ask}/agents/{id}/stop
+cookie POST /asks/episodes/{id}/dismiss
+cookie POST /asks/opencode/answer
+cookie POST /asks/sessions/done
+cookie POST /asks/wakes/{id}/retry
 cookie POST /attention/asks/{id}/answer
 cookie POST /attention/asks/{id}/cancel
 cookie POST /attention/asks/{id}/job
@@ -195,9 +206,7 @@ cookie POST /attention/asks/{id}/redeliver
 cookie POST /attention/asks/{id}/stepup/passkey/options
 cookie POST /attention/asks/{id}/stepup/passkey/verify
 cookie POST /attention/chief-slots/{ask}/agents/{id}/stop
-cookie POST /attention/episodes/{id}/dismiss
 cookie POST /attention/opencode/answer
-cookie POST /attention/sessions/done
 cookie POST /attention/wakes/{id}/retry
 cookie POST /auth/confirm
 cookie POST /auth/confirm/passkey/options

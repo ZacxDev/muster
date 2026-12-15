@@ -573,7 +573,7 @@ const SHADE_TEXT = {
 async function answerFromShade(note, data, a) {
   let state = 'failed';
   try {
-    const res = await fetch('/attention/asks/' + a.ask + '/answer', {
+    const res = await fetch('/asks/asks/' + a.ask + '/answer', {
       method: 'POST',
       credentials: 'include',
       redirect: 'manual',

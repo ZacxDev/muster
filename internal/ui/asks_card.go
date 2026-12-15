@@ -187,7 +187,7 @@ type AsksHead struct {
 	// Chip is the card's id chip (AskIDChipHTML, DraftIDChipHTML), "" for
 	// none.
 	Chip string
-	// Href is the card's own page (an ask's /attention/asks/<id>), "" for a
+	// Href is the card's own page (an ask's /asks/asks/<id>), "" for a
 	// card with none. With one, the head's badge and who are ONE real link to
 	// it (data-asks-card-link) — the card's way in, which a tap anywhere else
 	// on the card that is not a control follows too (the feed's script) — and
@@ -366,7 +366,7 @@ var asksFeedScriptSrc = staticJS("asks-feed", asksFeedJS)
 
 // AsksFeedScriptHTML is the feed script's tag. It is written once, by the Asks
 // page alone (internal/api renderAsksPage, after the page's other scripts);
-// the ask page (/attention/asks/<id>) draws the card always expanded and does
+// the ask page (/asks/asks/<id>) draws the card always expanded and does
 // not include it.
 func AsksFeedScriptHTML() string { return nodeString(staticScript(asksFeedScriptSrc)) }
 

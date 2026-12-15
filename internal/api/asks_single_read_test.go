@@ -90,14 +90,14 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 	}}
 	s.UseExtensions(ext)
 
-	for _, path := range []string{"/attention/items", attentionPath, asksHistoryPath} {
+	for _, path := range []string{"/asks/items", attentionPath, asksHistoryPath} {
 		// The page (not the partial) also draws the GLOBAL switcher bar and
 		// the sidebar's first rows from one build (navFeatures, internal/ui
 		// switcher_global.go): a separate component with its own reads of the
 		// hosts (agentsListEntries', as on every session page). Measured here by building it alone, and allowed for,
 		// so the claim stays the LIST's: one snapshot for every part of it.
 		barReads := 0
-		if path != "/attention/items" {
+		if path != "/asks/items" {
 			m.take()
 			if s.navFeatures(httptest.NewRequest("GET", attentionPath, nil).WithContext(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}))).Switcher == nil {
 				t.Fatal("the global bar did not build")

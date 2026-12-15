@@ -81,8 +81,8 @@ reason is in Gaps. `d:`/`m:` split a cell where the two viewports differ.
 | `account-apps` Account → Apps | `/account/apps` | P | captured | n/a | n/a | n/a | gap | gap | n/a |
 | `account-teams` Account → Teams | `/account/teams` | G | captured | n/a | n/a | n/a | gap | captured | n/a |
 | `account-passkeys` Account → Passkeys | `/account/passkeys` | G | captured | captured | d: captured / m: n/a | n/a | gap | n/a | n/a |
-| `attention` Asks queue | `/attention` | P | captured | captured | d: gap / m: n/a | gap | gap | captured | n/a |
-| `attention-ask` One ask | `/attention/asks/{id}` | P | captured | captured | d: captured / m: n/a | gap | captured | n/a | n/a |
+| `attention` Asks queue | `/asks` | P | captured | captured | d: gap / m: n/a | gap | gap | captured | n/a |
+| `attention-ask` One ask | `/asks/asks/{id}` | P | captured | captured | d: captured / m: n/a | gap | captured | n/a | n/a |
 | `answers` Answer attempts | `/answers` | P | captured | n/a | n/a | n/a | gap | gap | n/a |
 | `pages` Pages list | `/pages` | P | captured | n/a | n/a | n/a | gap | captured | n/a |
 | `page-detail` One page | `/pages/{id}` | P | captured | captured | d: captured / m: n/a | n/a | captured | n/a | n/a |
@@ -243,8 +243,8 @@ pass shot several of these as if they were views.
 | `GET /mirror/view/complete`, `/suggest`, `/proposal`, `/successor` | JSON for the view's composer, proposals and succession. |
 | `GET /mirror/view/send`, `/mirror/terminal/send`, `/agents/{name}/send` | Redirects back to the view. |
 | `GET /mirror/connect`, `GET /events`, `.../ws`, `.../logs/stream` | The host tunnel, the event stream, websockets. |
-| `GET /`, `GET /attention/open/{key}`, `GET /notify/open`, `GET /pages/{id}/preview` | Redirects. |
-| `GET /attention/items`, `/attention/badge`, `/attention/log`, `/attention/asker`, `/attention/drafts`, `/account/devices/live` | Partials, fragments and JSON the pages fetch. |
+| `GET /`, `GET /asks/open/{key}`, `GET /notify/open`, `GET /pages/{id}/preview` | Redirects. |
+| `GET /asks/items`, `/asks/badge`, `/asks/log`, `/asks/asker`, `/asks/drafts`, `/account/devices/live` | Partials, fragments and JSON the pages fetch. |
 | `GET /ui/*` | htmx partials; their result is in the shell pages' shots. |
 | `GET /api/*`, `/agent/*`, `/plugin/v1/*`, `/llm/*`, `/runner/*` | Machine APIs. |
 | `GET /login/app/status`, `/account/passkeys/proof/status` | Status polls (JSON). |

@@ -24,12 +24,12 @@ func navAgentFixture() []AgentCardView {
 	return []AgentCardView{
 		{ID: 41, Name: "pinned-old", DisplayName: "pinned-old", Pinned: true, LastActiveAt: ago(50 * time.Minute)},
 		{ID: 42, Name: "asker", DisplayName: "asker", LastActiveAt: ago(4 * time.Hour),
-			Attention: &CardAttention{Count: 1, Kind: "ask", Kinds: []string{"ask"}, Href: "/attention#ask-1"}},
+			Attention: &CardAttention{Count: 1, Kind: "ask", Kinds: []string{"ask"}, Href: "/asks#ask-1"}},
 		{ID: 43, Name: "chief-a", DisplayName: "chief-a", IsChief: true, LastActiveAt: ago(5 * time.Hour)},
 		{ID: 44, Name: "approver", DisplayName: "approver", AwaitingApproval: true, LastActiveAt: ago(6 * time.Hour)},
 		// A reply draft is counted, but nothing is blocked on it: not waiting.
 		{ID: 45, Name: "drafter", DisplayName: "drafter", LastActiveAt: ago(20 * time.Minute),
-			Attention: &CardAttention{Count: 2, Kind: "plugin", Kinds: []string{"plugin"}, Href: "/attention#d-1"}},
+			Attention: &CardAttention{Count: 2, Kind: "plugin", Kinds: []string{"plugin"}, Href: "/asks#d-1"}},
 	}
 }
 
@@ -39,7 +39,7 @@ func navMirrorFixture() []MirrorCardView {
 		{Host: "laptop", Session: "s-fresh", Window: "@8", Label: "fresh:1", Online: true, Claude: true,
 			ActiveAt: navNow.Add(-time.Minute), Color: "#3366cc"},
 		{Host: "laptop", Session: "s-prompt", Window: "@9", Label: "prompt:1", Online: true, Claude: true,
-			ActiveAt: navNow.Add(-3 * time.Hour), Attention: &CardAttention{Count: 1, Kind: "session", Kinds: []string{"session"}, Href: "/attention#w-1"}},
+			ActiveAt: navNow.Add(-3 * time.Hour), Attention: &CardAttention{Count: 1, Kind: "session", Kinds: []string{"session"}, Href: "/asks#w-1"}},
 	}
 }
 

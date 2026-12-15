@@ -91,7 +91,7 @@ const sessionCard = (page: Page, name: string) => page.locator('#attention-items
 async function openFeed(page: Page) {
   await rig.login(page);
   await rig.waitListed(page, PLUM);
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   await expect(sessionCard(page, PLUM)).toBeVisible({ timeout: 20_000 });
   await expect(sessionCard(page, KIWI)).toBeVisible();
 }
@@ -181,7 +181,7 @@ test.describe('wide desktop 1504×900', () => {
     expect(page.url(), 'Cancel never navigated').toBe(url0);
 
     // DONE: the card leaves, and a reload does not bring it back.
-    const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/attention/sessions/done');
+    const done = page.waitForResponse((r) => new URL(r.url()).pathname === '/asks/sessions/done');
     await kiwi.locator('[data-asks-done]').click();
     expect((await done).status()).toBe(204);
     await expect(sessionCard(page, KIWI)).toHaveCount(0);
@@ -201,7 +201,7 @@ test.describe('wide desktop 1504×900', () => {
 
     // HISTORY reaches Done.
     await page.locator('[data-asks-history-link]').click();
-    await expect(page).toHaveURL(origin + '/attention/history');
+    await expect(page).toHaveURL(origin + '/asks/history');
     await expect(page.locator('#asks-tabs [role="tab"][aria-selected="true"]')).toHaveAttribute('data-tab', 'done');
     await expect(page.locator(`#answered-${ids.answered}`)).toBeVisible();
   });

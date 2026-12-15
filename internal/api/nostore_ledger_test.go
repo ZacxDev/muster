@@ -205,7 +205,7 @@ func TestTheSecretPagesAreNoStoreAndOnlyTheViewsAreRestorable(t *testing.T) {
 	f.s.gt.Accounts = &memAccounts{rows: f.store}
 	sub := f.member("admin@example.com", authz.OperatorUserID, authz.RoleAdmin)
 	at, rt, _ := f.fake.Mint(sub)
-	signedIn := []string{"/attention", "/account", "/account/tokens", ui.CredentialsPath, "/account/passkeys",
+	signedIn := []string{"/asks", "/account", "/account/tokens", ui.CredentialsPath, "/account/passkeys",
 		"/plugins", "/flows", "/admin/users", "/admin/invites"}
 	for _, path := range signedIn {
 		w := do(f.edge, "GET", path, nil, withCookies(at, rt), asNavigation)

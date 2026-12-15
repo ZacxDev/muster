@@ -23,7 +23,7 @@ import (
 // item").
 //
 // 🔴 RESOLVED WHEN TAPPED, NOT WHEN SENT. Every `attention` push carries ONE
-// url, attentionOpenURL(key) — GET /attention/open/<key> — and that route
+// url, attentionOpenURL(key) — GET /asks/open/<key> — and that route
 // decides the target at the moment of the tap (pushTargetFor) and redirects.
 // A target fixed at send time goes stale: the window closes, the host drops,
 // the agent is destroyed, and the tap lands on a 404 where the queue item
@@ -35,7 +35,7 @@ import (
 // inline in attention_ask or a task ask.
 //
 // 🔴 ONE RULE, ONE PLACE: pushTargetFor.
-//   - AN OPEN ASK OPENS ITS OWN PAGE, /attention/asks/<id> (operator decision:
+//   - AN OPEN ASK OPENS ITS OWN PAGE, /asks/asks/<id> (operator decision:
 //     the landing is a phone-first ask page — attention_ask_page.go): the
 //     question, its options and suggested replies, the answer box, and a link
 //     to the asking session or agent for context (attentionSessionPath — what
@@ -71,7 +71,7 @@ const pushTargetLookupTimeout = 3 * time.Second
 // attentionItemPath is an item's place on the queue page: the fallback target.
 func attentionItemPath(key string) string { return attentionPath + "#" + key }
 
-// handleAttentionOpen is GET /attention/open/{key}: the item's target now.
+// handleAttentionOpen is GET /asks/open/{key}: the item's target now.
 func (s *Server) handleAttentionOpen(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
 	if s.ext.Attention == nil || !attentionOpenKey.MatchString(key) {

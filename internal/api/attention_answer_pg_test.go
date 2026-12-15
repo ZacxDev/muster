@@ -115,7 +115,7 @@ func (f *answerFixture) provenance(t *testing.T, id int64) (string, string, stri
 // answers it over MCP; the ask is answered BY THE OPERATOR with its provenance
 // (mcp, ws, that session) on the row; the answer is delivered into the chief's
 // default session exactly as a browser answer is, its preface saying it came
-// via MCP from ws/<session>; the Answered item on /attention says so too. The
+// via MCP from ws/<session>; the Answered item on /asks says so too. The
 // CONTROL is an ask answered on the view: same delivery, no provenance, and no
 // "via MCP" in its turn — so the line is conditional on the door, not constant.
 func TestAMirroredSessionAnswersTheChiefsAskAndTheChiefSeesWhereFrom(t *testing.T) {
@@ -145,7 +145,7 @@ func TestAMirroredSessionAnswersTheChiefsAskAndTheChiefSeesWhereFrom(t *testing.
 			t.Errorf("the chief's turn lacks %q:\n%s", want, turns[0])
 		}
 	}
-	item := answeredItem(f.page(t, "/attention/history"), id)
+	item := answeredItem(f.page(t, "/asks/history"), id)
 	if !strings.Contains(item, "data-attention-answered-via") || !strings.Contains(item, "ws/"+focusSID) {
 		t.Errorf("the Answered item does not say where the answer came from:\n%s", item)
 	}
@@ -165,7 +165,7 @@ func TestAMirroredSessionAnswersTheChiefsAskAndTheChiefSeesWhereFrom(t *testing.
 	if len(all) != 2 || strings.Contains(all[1], "via MCP") || !strings.Contains(all[1], "your owner answered attention #"+strconv.FormatInt(viewed, 10)+", which you asked.") {
 		t.Fatalf("control: the view answer's turn: %q", all)
 	}
-	if item := answeredItem(f.page(t, "/attention/history"), viewed); item == "" || strings.Contains(item, "data-attention-answered-via") {
+	if item := answeredItem(f.page(t, "/asks/history"), viewed); item == "" || strings.Contains(item, "data-attention-answered-via") {
 		t.Fatalf("control: the view answer's item:\n%s", item)
 	}
 }

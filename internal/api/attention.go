@@ -56,7 +56,9 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	attentionPath = "/attention"
+	// attentionPath is the Asks page (it was /asks: asks_legacy.go
+	// answers every old address).
+	attentionPath = "/asks"
 	// attentionSweepInterval is how often lapsed asks are expired.
 	attentionSweepInterval = 30 * time.Second
 	// attentionMaxWait bounds one attention_wait call (the long poll).
@@ -2034,6 +2036,8 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	// listed slots, and stops through the agent page's own lifecycle.
 	// The pattern is spelled literally (provisioner_seam_test derives the
 	// provisioner's routes from literal patterns); it equals chiefSlotsStopPath.
+	mux.HandleFunc("POST /asks/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
+	// …and at its old address (asks_legacy.go), spelled literally too.
 	mux.HandleFunc("POST /attention/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
 	// A step-up card's Confirm or Refuse in the browser, each behind a passkey
 	// ceremony made for that card (stepup_web_confirm.go).
@@ -2046,9 +2050,12 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+asksWaitDonePath, s.requireOperatorWrite(s.handleAsksWaitDone))
 	mux.HandleFunc("POST "+asksEpisodeDismissPath, s.requireOperatorWrite(s.handleAsksEpisodeDismiss))
 	mux.HandleFunc("POST "+attentionOpenCodePath, s.requireOperatorWrite(s.handleAttentionOpenCodeAnswer))
+	// THE OLD ADDRESS, /asks (asks_legacy.go): every page under it
+	// redirects to its /asks address; its forms' posts are still taken.
+	s.registerLegacyAttentionRoutes(mux)
 }
 
-// handleAttentionPage is GET /attention, the Asks page: ONE feed of
+// handleAttentionPage is GET /asks, the Asks page: ONE feed of
 // everything waiting on the owner (asks_history.go). An old ?tab= naming
 // what is no longer waiting (Done, the decided drafts, Nudges, the Log) goes
 // to the History page on that tab (asksTabDestination).
@@ -2262,7 +2269,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 // attentionPageScript keeps the queue's list live (ui.AttentionLiveScript),
 // drawn at the stream's mark.
 func attentionPageScript(mark string) string {
-	return ui.AttentionLiveScript("attention-items", "/attention/items", EventAttentionChanged, mark)
+	return ui.AttentionLiveScript("attention-items", attentionPath+"/items", EventAttentionChanged, mark)
 }
 
 func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
@@ -2303,7 +2310,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(s.askListHTML(r.Context(), items, rd, now)))
 }
 
-// handleAttentionDone is GET /attention/items?part=done[&before=…]: the Done
+// handleAttentionDone is GET /asks/items?part=done[&before=…]: the Done
 // tab's feed, its filter and page kept, for the page's live refresh
 // (asksPageScript).
 func (s *Server) handleAttentionDone(w http.ResponseWriter, r *http.Request) {
@@ -2353,7 +2360,7 @@ func attentionItemsHTML(items []attentionItem, now time.Time) string {
 
 // attentionItemsHTMLTo is attentionItemsHTML whose ask forms send the browser
 // back to returnTo once answered or dismissed ("" = the queue): THE item and
-// answer partial, shared by /attention and the session pages
+// answer partial, shared by /asks and the session pages
 // (attention_asker.go). A form on a session page opts out of htmx's boost, so
 // it is a plain POST whose redirect reloads that page.
 func attentionItemsHTMLTo(items []attentionItem, now time.Time, returnTo string) string {

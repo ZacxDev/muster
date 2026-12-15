@@ -199,7 +199,7 @@ for (const vp of vps) {
       await noSidewaysScroll(page);
 
       // The Asks page: the same form, the box on its own line too.
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const card = page.locator('li', { hasText: QUESTION }).first();
       await answerBoxOnItsOwnLine(card.locator('textarea[name=answer]'), 'the Asks page');
       await noSidewaysScroll(page);

@@ -111,7 +111,7 @@ func TestAWaitingWindowPushesOnceAtOnceWithNoSessionText(t *testing.T) {
 			t.Fatalf("session text in the push: %q", s)
 		}
 	}
-	if p.Data["url"] != "/attention/open/episode-"+strconv.FormatInt(e.ID, 10) {
+	if p.Data["url"] != "/asks/open/episode-"+strconv.FormatInt(e.ID, 10) {
 		t.Fatalf("url %q", p.Data["url"])
 	}
 	f.statePass(t)
@@ -371,19 +371,19 @@ func TestTheRepushFloorDelaysButNeverDropsAPush(t *testing.T) {
 	}
 }
 
-// TestAnEpisodesTapOpensItsSession (regression): GET /attention/open/
+// TestAnEpisodesTapOpensItsSession (regression): GET /asks/open/
 // episode-<id> resolves the session's window when tapped; an id that is no
 // episode falls back to the queue.
 func TestAnEpisodesTapOpensItsSession(t *testing.T) {
 	f := newStateFixture(t, false)
 	f.statePass(t)
 	e := f.oneEpisode(t)
-	w := f.call(t, http.MethodGet, "/attention/open/episode-"+strconv.FormatInt(e.ID, 10), nil, f.operator())
+	w := f.call(t, http.MethodGet, "/asks/open/episode-"+strconv.FormatInt(e.ID, 10), nil, f.operator())
 	if want := (ui.MirrorRef{Host: "ws", Session: "main", Window: "@1"}).ViewPath(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
 		t.Fatalf("tap: %d %q, want %q", w.Code, w.Header().Get("Location"), want)
 	}
-	w = f.call(t, http.MethodGet, "/attention/open/episode-999999999", nil, f.operator())
-	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/attention#episode-999999999" {
+	w = f.call(t, http.MethodGet, "/asks/open/episode-999999999", nil, f.operator())
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/asks#episode-999999999" {
 		t.Fatalf("missing episode: %d %q", w.Code, loc)
 	}
 }
@@ -395,14 +395,14 @@ func TestTheAsksPageDrawsStalledAndWaitingRows(t *testing.T) {
 	f := newStateFixture(t, false)
 	f.statePass(t)
 	e := f.oneEpisode(t)
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	i := strings.Index(body, `data-testid="attention-episodes"`)
 	if i < 0 {
 		t.Fatalf("no section:\n%s", body)
 	}
 	sec := body[i:]
 	sec = sec[:strings.Index(sec, "</section>")]
-	for _, want := range []string{`id="episode-` + strconv.FormatInt(e.ID, 10) + `"`, "Stalled", "main:1 @ ws", `href="/attention/open/episode-`} {
+	for _, want := range []string{`id="episode-` + strconv.FormatInt(e.ID, 10) + `"`, "Stalled", "main:1 @ ws", `href="/asks/open/episode-`} {
 		if !strings.Contains(sec, want) {
 			t.Fatalf("section lacks %q:\n%s", want, sec)
 		}
@@ -531,8 +531,8 @@ func TestATapNeverOpensAnotherOwnersEpisode(t *testing.T) {
 	e := f.oneEpisode(t)
 	f.srv.ext.Episodes = foreignEpisodes{f.eps}
 	key := "episode-" + strconv.FormatInt(e.ID, 10)
-	w := f.call(t, http.MethodGet, "/attention/open/"+key, nil, f.operator())
-	if loc := w.Header().Get("Location"); loc != "/attention#"+key {
+	w := f.call(t, http.MethodGet, "/asks/open/"+key, nil, f.operator())
+	if loc := w.Header().Get("Location"); loc != "/asks#"+key {
 		t.Fatalf("tap: %d %q", w.Code, loc)
 	}
 }
@@ -568,7 +568,7 @@ func TestAWaitingWindowWithNoSessionKeyKeepsTodaysPush(t *testing.T) {
 		t.Fatalf("episodes: %+v", list)
 	}
 	// …and it stays a list item on the page: no episode row stands in for it.
-	if body := f.page(t, "/attention"); !strings.Contains(body, `data-kind="session"`) {
+	if body := f.page(t, "/asks"); !strings.Contains(body, `data-kind="session"`) {
 		t.Fatalf("the keyless window is not on the list:\n%s", body)
 	}
 }
@@ -719,14 +719,14 @@ func TestTheAsksListMovesAWaitingWindowIntoTheSectionLive(t *testing.T) {
 	f := newStateFixture(t, false)
 	f.seenIdleThenWaiting()
 	e := f.oneEpisode(t)
-	for _, path := range []string{"/attention", "/attention/items"} {
+	for _, path := range []string{"/asks", "/asks/items"} {
 		body := f.page(t, path)
 		// The LIST's items: on the page, inside the feed — the page's global
 		// switcher bar (internal/ui switcher_global.go) carries the window's
 		// waiting mark too, as an inert <template> of its pill, which is not
 		// an item of the list.
 		items := body
-		if path == "/attention" {
+		if path == "/asks" {
 			if items = askList(body); items == "" {
 				t.Fatalf("%s: no feed:\n%s", path, body)
 			}
@@ -739,7 +739,7 @@ func TestTheAsksListMovesAWaitingWindowIntoTheSectionLive(t *testing.T) {
 		}
 		// The feed itself (the page also carries the All clear state as the
 		// feed script's inert <template>, which says nothing).
-		if feed := askList(body); path == "/attention" && strings.Contains(feed, `data-testid="attention-empty"`) || path != "/attention" && strings.Contains(body, `data-testid="attention-empty"`) {
+		if feed := askList(body); path == "/asks" && strings.Contains(feed, `data-testid="attention-empty"`) || path != "/asks" && strings.Contains(body, `data-testid="attention-empty"`) {
 			t.Fatalf("%s: says nothing is waiting beside a row:\n%s", path, body)
 		}
 	}
@@ -757,7 +757,7 @@ func TestAQuietRowIsDrawnMutedWithItsReason(t *testing.T) {
 	f.pass(t)
 	f.statePass(t)
 	e := f.oneEpisode(t)
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	i := strings.Index(body, `id="episode-`+strconv.FormatInt(e.ID, 10)+`"`)
 	if i < 0 {
 		t.Fatalf("no row:\n%s", body)
@@ -779,8 +779,8 @@ func TestATapOnAnotherOwnersRealEpisodeFallsBack(t *testing.T) {
 		t.Fatalf("open: %v %v", claimed, err)
 	}
 	key := "episode-" + strconv.FormatInt(ep.ID, 10)
-	w := f.call(t, http.MethodGet, "/attention/open/"+key, nil, f.operator())
-	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/attention#"+key {
+	w := f.call(t, http.MethodGet, "/asks/open/"+key, nil, f.operator())
+	if loc := w.Header().Get("Location"); w.Code != http.StatusSeeOther || loc != "/asks#"+key {
 		t.Fatalf("tap: %d %q", w.Code, loc)
 	}
 }

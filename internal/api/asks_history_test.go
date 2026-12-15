@@ -14,7 +14,7 @@ import (
 // History at its tab, the rest of its query kept. Paths and values are
 // literals: these pin the contract a phone's old notification relies on.
 
-// TestEveryOldTabLinkLandsWhereItNowLives: GET /attention with each old
+// TestEveryOldTabLinkLandsWhereItNowLives: GET /asks with each old
 // ?tab= value — the feed's (drawn, 200) or a 302 to the History page on its
 // tab with the rest of the query. RED at origin/main: every one drew the
 // page on that tab (200).
@@ -29,16 +29,16 @@ func TestEveryOldTabLinkLandsWhereItNowLives(t *testing.T) {
 		{"?tab=drafts&draft=9", ""},
 		{"?tab=junk", ""},
 		// What is no longer waiting: History, at its tab, the query kept.
-		{"?tab=done", "/attention/history?tab=done"},
-		{"?tab=answered", "/attention/history?tab=done"},
-		{"?tab=done&before=1797000000000-12", "/attention/history?before=1797000000000-12&tab=done"},
-		{"?tab=archived", "/attention/history?tab=archived"},
-		{"?tab=archived&draft=9", "/attention/history?draft=9&tab=archived"},
-		{"?tab=nudges", "/attention/history?tab=nudges"},
-		{"?tab=log", "/attention/history?tab=log"},
-		{"?tab=log&kind=attention_ask&since=7d", "/attention/history?kind=attention_ask&since=7d&tab=log"},
+		{"?tab=done", "/asks/history?tab=done"},
+		{"?tab=answered", "/asks/history?tab=done"},
+		{"?tab=done&before=1797000000000-12", "/asks/history?before=1797000000000-12&tab=done"},
+		{"?tab=archived", "/asks/history?tab=archived"},
+		{"?tab=archived&draft=9", "/asks/history?draft=9&tab=archived"},
+		{"?tab=nudges", "/asks/history?tab=nudges"},
+		{"?tab=log", "/asks/history?tab=log"},
+		{"?tab=log&kind=attention_ask&since=7d", "/asks/history?kind=attention_ask&since=7d&tab=log"},
 	} {
-		resp, body := mirrorGet(t, s, ts, "/attention"+c.query)
+		resp, body := mirrorGet(t, s, ts, "/asks"+c.query)
 		if c.to == "" {
 			if resp.StatusCode != http.StatusOK || !strings.Contains(body, `data-testid="attention-page"`) {
 				t.Errorf("/attention%s: %d, want the feed drawn", c.query, resp.StatusCode)
@@ -51,10 +51,10 @@ func TestEveryOldTabLinkLandsWhereItNowLives(t *testing.T) {
 	}
 	// The History page itself: Done selected by default, each tab by name.
 	for _, c := range []struct{ query, tab string }{{"", "done"}, {"?tab=done", "done"}, {"?tab=answered", "done"}, {"?tab=junk", "done"}} {
-		resp, body := mirrorGet(t, s, ts, "/attention/history"+c.query)
+		resp, body := mirrorGet(t, s, ts, "/asks/history"+c.query)
 		sel := regexp.MustCompile(`<button[^>]* id="asks-tabs-tab-([a-z]+)"[^>]*aria-selected="true"`).FindStringSubmatch(body)
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `data-testid="asks-history-page"`) || sel == nil || sel[1] != c.tab {
-			t.Errorf("/attention/history%s: %d, selected %v, want the History page on %s", c.query, resp.StatusCode, sel, c.tab)
+			t.Errorf("/asks/history%s: %d, selected %v, want the History page on %s", c.query, resp.StatusCode, sel, c.tab)
 		}
 	}
 }
@@ -65,13 +65,13 @@ func TestEveryOldTabLinkLandsWhereItNowLives(t *testing.T) {
 // at origin/main: the page was tabs, with chips and a swipe.
 func TestTheFeedHasNoTabsNoChipsAndAHistoryLink(t *testing.T) {
 	s, ts := attentionServer(t, &fakeMirror{})
-	_, page := mirrorGet(t, s, ts, "/attention")
+	_, page := mirrorGet(t, s, ts, "/asks")
 	for _, bad := range []string{`id="asks-tabs"`, `role="tablist" aria-label="Asks"`, "data-asks-chips", "data-asks-chip=", "data-asks-swipe", "data-tab-swipe=\"asks-tabs\"", `id="attention-answered"`} {
 		if strings.Contains(page, bad) {
 			t.Errorf("the feed draws %q", bad)
 		}
 	}
-	for _, want := range []string{`<a href="/attention/history" class="`, `data-asks-history-link>History</a>`, `data-asks-search`, `data-asks-open-count`, `id="attention-items"`, `id="asks-drafts-pending"`} {
+	for _, want := range []string{`<a href="/asks/history" class="`, `data-asks-history-link>History</a>`, `data-asks-search`, `data-asks-open-count`, `id="attention-items"`, `id="asks-drafts-pending"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the feed lacks %q", want)
 		}

@@ -326,7 +326,7 @@ func (s *Server) withoutWaitsDone(ctx context.Context, owner int64, items []atte
 	return out
 }
 
-// handleAsksWaitDone is POST /attention/sessions/done (key, since): the
+// handleAsksWaitDone is POST /asks/sessions/done (key, since): the
 // reader's Done of a waiting window's card. The window is the reader's own
 // and waiting that wait NOW (read as the reader, so another owner's key is
 // not found), else 404. A card's post is answered 204 (the card leaves); a
@@ -408,7 +408,7 @@ func (s *Server) asksInlineGone(w http.ResponseWriter, r *http.Request, why stri
 	s.renderAttentionPage(w, r, http.StatusNotFound, why)
 }
 
-// handleAsksEpisodeDismiss is POST /attention/episodes/{id}/dismiss: a
+// handleAsksEpisodeDismiss is POST /asks/episodes/{id}/dismiss: a
 // stalled row's Dismiss. The episode is the reader's own and open (read
 // under their row-level security), else 404. It ends as opening the session
 // ends it (endEpisodeViewed): the stop it shows is handled, and not reopened

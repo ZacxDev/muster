@@ -728,7 +728,7 @@ type SessionAsk struct {
 	Answer string
 	// When is when it was asked, in words (ui.PlainWhen).
 	When string
-	// Page is the ask's own page (/attention/asks/{id}), "" where its reader
+	// Page is the ask's own page (/asks/asks/{id}), "" where its reader
 	// may not open one (api askHasPage): it is then listed unlinked.
 	Page string
 }

@@ -22,7 +22,7 @@ func TestTheGlobalBarIsOnTheAsksAndPagesScreensAndNotOnAPage(t *testing.T) {
 	link := f.liveLink(t, f.owner, id)
 	agentHref := `href="/agents/` + f.agent.Name + `"`
 
-	for _, path := range []string{"/attention", "/pages", "/pages/" + sid} {
+	for _, path := range []string{"/asks", "/pages", "/pages/" + sid} {
 		w := f.get(t, path, f.ownerHdr())
 		page := w.Body.String()
 		if w.Code != 200 {

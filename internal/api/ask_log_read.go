@@ -26,8 +26,8 @@ import (
 //
 //   - GET /api/asks/log      the owner's asks, newest first, filtered, paged
 //   - GET /api/asks/summary  counts, time to answer, the most repeated questions
-//   - GET /attention/log     the Asks page's Log tab, as a fragment
-//   - /attention?tab=log     the Asks page drawn on its Log tab
+//   - GET /asks/log     the Asks page's Log tab, as a fragment
+//   - /asks?tab=log     the Asks page drawn on its Log tab
 //
 // 🔴 THE OWNER'S OWN ROWS, AND ONLY BY ROW-LEVEL SECURITY. Every read runs as
 // the request's principal on asks' forced policy (asklog.PG.Page/Summarize);
@@ -270,7 +270,7 @@ func (s *Server) handleAPIAsksSummary(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAskLogPanel is GET /attention/log: the Log tab's panel, for the page's
+// handleAskLogPanel is GET /asks/log: the Log tab's panel, for the page's
 // script to put in place when the tab is first opened.
 func (s *Server) handleAskLogPanel(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -304,7 +304,7 @@ func askLogHref(q url.Values) string {
 }
 
 // askLogLazyHTML is the Log tab's panel before it is opened: a placeholder the
-// page's script fills from GET /attention/log, saying "Loading…" meanwhile —
+// page's script fills from GET /asks/log, saying "Loading…" meanwhile —
 // a line drawn hidden that the script reveals as it fetches, so a browser that
 // runs no script never shows a load that never comes — and, for that browser,
 // a plain link to the page on the tab (<noscript>). A failed load says so with a Retry (asksPageScript loadLog).

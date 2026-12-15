@@ -558,7 +558,7 @@ func choiceOf(answer string) (ownerChoice, bool) {
 // answer behind it, the newest answer binds as before.
 //
 // It only ever NARROWS a dispatch without owner_asked — the path an owner's
-// click on /attention reaches the chief by, a turn the owner did not type — to
+// click on /asks reaches the chief by, a turn the owner did not type — to
 // exactly the target they clicked. It never lets anything through that the
 // guards would refuse, so it opens nothing R1 closed.
 func (s *Server) ownersChosenTarget(ctx context.Context, owner, taskID int64) (ownerChoice, error) {

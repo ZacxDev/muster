@@ -29,7 +29,7 @@ The whole loop:
    session, which writes the reply, and only with routing on
    ([chief.md](chief.md#on-the-docker-compose-install)).
 4. You approve or reject each draft on the **Asks** page's **Drafts** tab
-   (`/attention`, its feed; see [attention.md](attention.md#reply-drafts)).
+   (`/asks`, its feed; see [attention.md](attention.md#reply-drafts)).
 5. The plugin claims an approved draft (`POST /plugin/v1/drafts/claim`), sends
    it, and reports the result (`POST /plugin/v1/drafts/{id}/result`). A plugin
    minted with [`draft_checks`](#check-a-reply-before-it-can-be-approved) also
@@ -40,7 +40,7 @@ The whole loop:
 
 | door | who | routes |
 |---|---|---|
-| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/attention` (the Asks page's feed): approve or reject reply drafts; `/attention/history?tab=archived` (its History's Drafts tab): see what became of each |
+| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/asks` (the Asks page's feed): approve or reject reply drafts; `/asks/history?tab=archived` (its History's Drafts tab): see what became of each |
 | The **plugin** | an `mpl_` plugin token | `POST /plugin/v1/messages`, `POST /plugin/v1/drafts/claim`, `POST /plugin/v1/drafts/{id}/result`, `POST /plugin/v1/drafts/{id}/renew`, `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and `POST /plugin/v1/drafts/{id}/media` (with `draft_checks`), `POST /plugin/v1/tasks` (with `messages` or `tasks`), `GET /plugin/v1/self` |
 | A plugin **pairing** | none (then a poll secret) | `POST /plugin/v1/pair`, `GET /plugin/v1/pair/{request_id}`: [pairing a plugin](#pairing-a-plugin-without-handling-its-token) |
 
@@ -2936,7 +2936,7 @@ it. The flow:
 
 | tool | does | refused when |
 |---|---|---|
-| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/attention` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, *"agent_dispatch on pod/claude-code: start a new agent on it"*, since the tool has no default target), returned to the chief as `actions_offered`. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
+| `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/asks` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, *"agent_dispatch on pod/claude-code: start a new agent on it"*, since the tool has no default target), returned to the chief as `actions_offered`. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
 | `task_forward {task_id, note}` | Sends the agent already working the task (the newest running one) a message from muster naming the task, with the chief's note fenced as data. The agent re-reads the task itself. | the task is not yours; no running agent works it |
 | `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
 
@@ -2945,7 +2945,7 @@ to the chief never starts anything by itself: only `agent_dispatch` does, or
 [auto-start](#auto-start) for a plugin you opted in, which is judged by
 `agent_dispatch`'s own checks and spends the same budget.
 
-**Until your chief routes the task** the task is listed on `/attention` as
+**Until your chief routes the task** the task is listed on `/asks` as
 **Task to route**: while you have no chief or it is not running, busy or
 unreachable (the event stays queued and is retried at each plugin claim), and
 also when the chief took the event and did not act on it (its turn failed, it
@@ -3005,7 +3005,7 @@ raises the card all the same, naming the question and who is working the task. T
 
 A task the chief files with `task_create_gated` — typically feedback a plugin
 message brought — stays gated until you release it. When the chief routes it
-to you (`task_route_attention`), the ask on `/attention` and on your phone
+to you (`task_route_attention`), the ask on `/asks` and on your phone
 offers, beside Dismiss:
 
 - **Release & dispatch on `<target>`, repo `<owner/name>`** (or *no
@@ -3136,8 +3136,8 @@ Each refusal has its own sentence, in this order:
    **your own words**: not, verbatim, your answer to an attention ask linked
    to **this** task. An ask is linked to its task only when muster filed it on
    the task's behalf (`task_route_attention`, or a mention's route to
-   `/attention`) — never by its question's text, which any asker can write.
-   The answer must be given **through that ask** — on `/attention`, or from
+   `/asks`) — never by its question's text, which any asker can write.
+   The answer must be given **through that ask** — on `/asks`, or from
    one of your mirrored sessions' `attention_answer`, which counts the same
    (operator decision; the accepted risk is in
    [attention.md](attention.md#mirrored-claude-code-sessions)) — while a
@@ -3723,7 +3723,7 @@ written by a session the chief [routed the message to](#routing-a-message-to-a-s
 {"message_id": 42, "body": "Thanks, noon works."}
 ```
 
-- **Nothing is sent.** The tool files a draft. You read it on the Asks page, a card of its feed (`/attention`), and
+- **Nothing is sent.** The tool files a draft. You read it on the Asks page, a card of its feed (`/asks`), and
   approve or reject it.
 - `message_id` must be a plugin message delivered, or being delivered, to this
   chief (so the chief can draft on the turn that delivers it), and not marked
@@ -3744,7 +3744,7 @@ card.
 
 ### The card
 
-Each draft is a card of the Asks page's feed (`/attention`; decided ones on its History's Drafts tab, `/attention/history?tab=archived`):
+Each draft is a card of the Asks page's feed (`/asks`; decided ones on its History's Drafts tab, `/asks/history?tab=archived`):
 
 - The message it answers, from the outside sender, is shown escaped as a
   quote, labelled untrusted.
@@ -4244,7 +4244,7 @@ before.
      claim and result routes;
    - otherwise — an unverified sender, the same address arriving through
      another plugin, an address that is not plain ASCII — it is an ordinary
-     **pending** draft that you approve on the Asks page (`/attention`), with the usual push. It
+     **pending** draft that you approve on the Asks page (`/asks`), with the usual push. It
      counts toward the chief's 20 pending drafts, like any draft; at that limit
      the route fails and the message is handed back to the chief (a turn, or
      a note when it is not running), as when a route times out. A relay that

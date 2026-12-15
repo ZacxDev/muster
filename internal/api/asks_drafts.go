@@ -23,16 +23,15 @@ import (
 // the ONE feed (asks_history.go: its drafts list, beside the queue's, in one
 // grid); decided, it is on the History page's Drafts tab.
 //
-// 🔴 THE ROUTE STAYS /attention, AND THAT IS THE DESIGN, NOT AN OVERSIGHT. A
-// URL fragment never reaches the server, so a redirect from /attention to a
-// new path could not carry `#ask-12` along in any way the server can see — it
-// survives a 30x only by browser convention, and a link that already lives on
-// a phone (a push notification's tap target, an agent card's badge, the chief's
-// attention_list) is exactly the link that must not break. Keeping the path
-// and renaming the page (heading, title, sidebar) costs nothing and breaks no
-// link. An old ?tab= is in the QUERY, so it IS seen by the server: the feed's
-// is drawn, the rest go to History on their tab (asksTabDestination), and the
-// fragment then lands on the card.
+// THE PAGE MOVED FROM /attention TO /asks (operator decision), and every old
+// address still lands (asks_legacy.go): a GET is a 301 to the same address
+// under /asks — a redirect carries no fragment, so the browser keeps the
+// link's own (#ask-12, #draft-4) and it lands on its card — and a form's POST
+// is still taken at its old address, never redirected. A link that already
+// lives on a phone (a push notification's tap target, an agent card's badge,
+// the chief's attention_list) is exactly the link that must not break. An old
+// ?tab= is in the QUERY, so it IS seen by the server: the feed's is drawn, the
+// rest go to History on their tab (asksTabDestination).
 //
 // A DRAFT LEAVES THE FEED THE MOMENT IT IS DECIDED: archived means "not
 // pending" (nothing is stored for it — no migration), and History's Drafts
@@ -611,7 +610,7 @@ func (s *Server) asksHistoryTabsHTML(answered string, drafts bool, archived []pl
 	return b.String()
 }
 
-// handleAsksDrafts is GET /attention/drafts[?draft=N]: the drafts awaiting a
+// handleAsksDrafts is GET /asks/drafts[?draft=N]: the drafts awaiting a
 // decision as the feed draws them, their ids, and the decided ones as the
 // History page's Drafts tab draws them, as JSON, for the pages' live refresh.
 func (s *Server) handleAsksDrafts(w http.ResponseWriter, r *http.Request) {

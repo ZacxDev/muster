@@ -87,7 +87,7 @@ const openN = async (page: Page) => Number(((await openCount(page).textContent()
 // card it opened is folded again by its own chevron — a reader's tap, which
 // the page remembers through a live refresh — so a test starts from the
 // folded card a phone draws.
-async function openFeed(page: Page, path = '/attention', open = false) {
+async function openFeed(page: Page, path = '/asks', open = false) {
   await signIn(page, origin);
   await page.goto(origin + path);
   await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
@@ -110,7 +110,7 @@ for (const vp of [
     // phone, whose chevron is the one-tap expand in place. RED at the base:
     // every card was drawn folded.
     test('a wide screen opens a long card in place; a phone keeps it folded', async ({ page }) => {
-      await openFeed(page, '/attention', true);
+      await openFeed(page, '/asks', true);
       const card = page.locator(`#ask-${ids.deploy}`);
       const full = card.locator('[data-ask-full-question]');
       const wide = vp.use.viewport.width >= 1024;
@@ -124,7 +124,7 @@ for (const vp of [
       if (wide) {
         await card.locator('[data-asks-toggle]').click();
         await expect(card).toHaveAttribute('data-expanded', 'false');
-        const r = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+        const r = await page.request.post(`${origin}/asks/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
         expect(r.status()).toBeLessThan(400);
         await expect(page.locator(`#ask-${ids.notice}`), 'the refresh ran').toHaveCount(0);
         await expect(card, 'the refresh re-opened a card the reader folded').toHaveAttribute('data-expanded', 'false');
@@ -142,7 +142,7 @@ for (const vp of [
       // ask's card opens its page: "a card with a page", below).
       await toggle.tap();
       await expect(card).toHaveAttribute('data-expanded', 'true');
-      await expect(page).toHaveURL(`${origin}/attention`);
+      await expect(page).toHaveURL(`${origin}/asks`);
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       // View in session: the asking agent's page, the first chip of the
       // card's source row, right under who and above the question
@@ -190,7 +190,7 @@ for (const vp of [
       const chevron = card.locator('[data-asks-toggle]');
       await chevron.click();
       await expect(card).toHaveAttribute('data-expanded', 'true');
-      await expect(page, 'the expand opened the page').toHaveURL(`${origin}/attention`);
+      await expect(page, 'the expand opened the page').toHaveURL(`${origin}/asks`);
       await expect(full).toBeVisible();
       await expect(full).toContainText('A rollback is one command.');
       // ... and the full question sits right under the headline, above the options.
@@ -200,7 +200,7 @@ for (const vp of [
       await expect(card).toHaveAttribute('data-expanded', 'false');
       // The ask's page: the same sender as its heading, the same headline,
       // the full question behind its Read more.
-      await page.goto(`${origin}/attention/asks/${ids.deploy}`);
+      await page.goto(`${origin}/asks/asks/${ids.deploy}`);
       await expect(page.locator('h1').first()).toHaveText(`${agent} asks`);
       await expect(page.locator('[data-ask-headline]')).toHaveText('Deploy the importer to staging now?');
       const q = page.locator('[data-ask-question]');
@@ -261,7 +261,7 @@ for (const vp of [
       // next card may scroll).
       const pageTop = () => rotate.evaluate((el) => Math.round(el.getBoundingClientRect().top + window.scrollY));
       const top0 = await pageTop();
-      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${ids.rotate}/answer` && r.request().method() === 'POST');
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${ids.rotate}/answer` && r.request().method() === 'POST');
       await rotate.getByRole('button', { name: 'Rotate it', exact: true }).click();
       expect((await posted).status(), 'the answer is taken, with the settled card').toBe(200);
       // Still on screen, in its place, settled: its outcome, no answer row.
@@ -271,16 +271,16 @@ for (const vp of [
       await expect(rotate.locator('[data-attention-answer-text]')).toHaveText('Your answer: Rotate it');
       await expect(rotate.getByRole('button', { name: 'Rotate it', exact: true })).toHaveCount(0);
       await expect(rotate.locator('[data-asks-view-session]')).toHaveAttribute('href', `/agents/${agent}`);
-      await expect(rotate.locator('[data-asks-ask-link]')).toHaveAttribute('href', `/attention/asks/${ids.rotate}`);
+      await expect(rotate.locator('[data-asks-ask-link]')).toHaveAttribute('href', `/asks/asks/${ids.rotate}`);
       expect(Math.abs((await pageTop()) - top0), 'it stayed where it was').toBeLessThan(8);
       await expect(next).toBeFocused();
       await expect(openCount(page)).toHaveText(`${n0 - 1} open`);
-      await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
+      await expect.poll(async () => (await page.request.get(`${origin}/asks/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
       // A reload takes it off the feed; it is on History's Done, one tap away.
       await page.reload();
       await expect(page.locator(`#attention-items #ask-${ids.rotate}`)).toHaveCount(0);
       await page.locator('[data-asks-history-link]').click();
-      await expect(page).toHaveURL(`${origin}/attention/history`);
+      await expect(page).toHaveURL(`${origin}/asks/history`);
       await expect(page.locator(`#answered-${ids.rotate}`)).toBeVisible();
       await expect(page.locator(`#answered-${ids.rotate} [data-asks-view-session]`)).toHaveAttribute('href', `/agents/${agent}`);
     });
@@ -315,7 +315,7 @@ for (const vp of [
         }, { capture: true, once: true });
       }, id);
       const top0 = await rotate.evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
-      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${ids.rotate}/answer` && r.request().method() === 'POST');
+      const posted = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${ids.rotate}/answer` && r.request().method() === 'POST');
       await rotate.getByRole('button', { name: 'Rotate it', exact: true }).click();
       expect((await posted).status(), 'the answer is taken (200, the settled card)').toBe(200);
       const frames = await page.waitForFunction(() => {
@@ -365,7 +365,7 @@ for (const vp of [
       await info.evaluate((el) => el.remove());
       const freetext = page.locator(`#ask-${ids.freetext}`);
       expect(((await freetext.getAttribute('data-asks-who')) ?? '').trim(), 'the dismissed card has a name a toast could say').toBeTruthy();
-      const sent = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${ids.freetext}/cancel`);
+      const sent = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${ids.freetext}/cancel`);
       await freetext.getByRole('button', { name: 'Dismiss without answering' }).click();
       expect((await sent).status()).toBe(200);
       await page.waitForTimeout(500);
@@ -407,7 +407,7 @@ for (const vp of [
       // is on the page is what count() left (it runs as the card leaves).
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      await page.route(`**/attention/asks/${ids.rotate}/answer`, async (route) => { await gate; await route.continue(); });
+      await page.route(`**/asks/asks/${ids.rotate}/answer`, async (route) => { await gate; await route.continue(); });
       await page.locator(`#ask-${ids.rotate}`).getByRole('button', { name: 'Rotate it', exact: true }).click();
       // In flight: out of the count (count() has run), still on screen.
       await expect(page.locator(`#ask-${ids.rotate}`)).toHaveAttribute('aria-busy', 'true');
@@ -547,7 +547,7 @@ for (const vp of [
       const card = page.locator(`#ask-${ids.freetext}`);
       const nextId = await card.locator('xpath=following-sibling::li[1]').getAttribute('id');
       const n0 = await openN(page);
-      const sent = page.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${ids.freetext}/cancel` && r.request().method() === 'POST');
+      const sent = page.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${ids.freetext}/cancel` && r.request().method() === 'POST');
       await card.getByRole('button', { name: 'Dismiss without answering' }).click();
       expect((await sent).status(), 'the card post is answered with the settled card').toBe(200);
       await expect(card).toHaveAttribute('data-status', 'cancelled');
@@ -556,8 +556,8 @@ for (const vp of [
       await expect(page.locator(`[id="${nextId}"]`)).toBeFocused();
       await expect(openCount(page)).toHaveText(`${n0 - 1} open`);
       await expect(page.locator('[data-asks-toast]'), 'no Undo toast').toHaveCount(0);
-      expect((await page.request.get(`${origin}/attention/asks/${ids.freetext}`)).ok()).toBe(true);
-      await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${ids.freetext}`)).text()).toContain('Dismissed');
+      expect((await page.request.get(`${origin}/asks/asks/${ids.freetext}`)).ok()).toBe(true);
+      await expect.poll(async () => (await page.request.get(`${origin}/asks/asks/${ids.freetext}`)).text()).toContain('Dismissed');
     });
 
     // 🔴 A LIVE REFRESH WAITS FOR A POST IN FLIGHT, THEN KEEPS THE SETTLED
@@ -573,18 +573,18 @@ for (const vp of [
       const rotate = page.locator(`#ask-${ids.rotate}`);
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      await page.route(`**/attention/asks/${ids.rotate}/answer`, async (route) => {
+      await page.route(`**/asks/asks/${ids.rotate}/answer`, async (route) => {
         await gate;
         await route.continue();
       });
       let refreshes = 0;
       page.on('response', (r) => {
         const u = new URL(r.url());
-        if (u.pathname === '/attention/items' && u.search === '') refreshes++;
+        if (u.pathname === '/asks/items' && u.search === '') refreshes++;
       });
       await rotate.getByRole('button', { name: 'Rotate it', exact: true }).click();
       await expect(rotate).toHaveAttribute('aria-busy', 'true');
-      const dismissed = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const dismissed = await page.request.post(`${origin}/asks/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(dismissed.status(), await dismissed.text()).toBeLessThan(400);
       await page.waitForTimeout(600);
       expect(refreshes, 'no refresh ran while the post was in flight').toBe(0);
@@ -592,7 +592,7 @@ for (const vp of [
       await expect(page.locator(`#ask-${ids.notice}`), 'the held refresh has not run').toHaveCount(1);
       const refreshed = page.waitForResponse((r) => {
         const u = new URL(r.url());
-        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+        return u.pathname === '/asks/items' && u.search === '' && r.status() === 200;
       });
       release();
       // Positive control: the held refresh runs, and no longer lists the card.
@@ -601,14 +601,14 @@ for (const vp of [
       await expect(page.locator(`#ask-${ids.notice}`), 'the refresh was applied').toHaveCount(0);
       await expect(rotate, 'the settled card is kept through the refresh').toHaveAttribute('data-asks-settled', '');
       await expect(rotate).toBeVisible();
-      await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
+      await expect.poll(async () => (await page.request.get(`${origin}/asks/asks/${ids.rotate}`)).text()).toContain('Your answer: Rotate it');
     });
 
     // 🔴 A CHANGE MADE WHILE THE PAGE LOADS IS CAUGHT UP ONCE ITS STREAM
     // OPENS (ui.AttentionLiveScript's mark). The list is drawn before the
     // page's /events stream subscribes, and an event published in between
     // reached neither: the page kept the stale list until the minute's
-    // backstop (routing-rules.spec's phone variant, which opens /attention as
+    // backstop (routing-rules.spec's phone variant, which opens /asks as
     // the chief's proposal is filed, failed on it in CI). Here the stream is
     // held in the network while the queue changes, then let through: the
     // stream's hello names a later mark than the page was drawn at, and the
@@ -623,16 +623,16 @@ for (const vp of [
         await gate;
         await route.continue();
       });
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${ids.notice}`), 'drawn before the change').toBeVisible();
       await expect.poll(() => held, { message: 'the page asked for its stream, and it is held' }).toBe(1);
-      const dismissed = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const dismissed = await page.request.post(`${origin}/asks/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(dismissed.status(), await dismissed.text()).toBeLessThan(400);
       // Bounded well inside the page's 60 s backstop, which would re-read the
       // list with no catch-up at all.
       const refreshed = page.waitForResponse((r) => {
         const u = new URL(r.url());
-        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+        return u.pathname === '/asks/items' && u.search === '' && r.status() === 200;
       }, { timeout: 15_000 });
       release();
       expect(await (await refreshed).text(), 'the catch-up no longer lists the dismissed card').not.toContain(`id="ask-${ids.notice}"`);
@@ -661,10 +661,11 @@ for (const vp of [
 
     test('every old ?tab= value and a draft deep link still land', async ({ page }) => {
       await signIn(page, origin);
+      // Each from the OLD address (/attention: a 301 to /asks, asks_legacy.go).
       // What waits: the feed itself, no tabs.
       for (const q of ['', '?tab=ask', '?tab=open', '?tab=drafts', '?tab=nonsense']) {
         await page.goto(`${origin}/attention${q}`);
-        await expect(page, q || '(none)').toHaveURL(`${origin}/attention${q}`);
+        await expect(page, q || '(none)').toHaveURL(`${origin}/asks${q}`);
         await expect(page.locator('#asks-tabs'), q || '(none)').toHaveCount(0);
         await expect(page.locator(`#ask-${ids.deploy}`), q || '(none)').toBeVisible();
       }
@@ -679,11 +680,13 @@ for (const vp of [
         ['?tab=log', '?tab=log', 'done'],
       ]) {
         await page.goto(`${origin}/attention${q}`);
-        await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search; }, { message: q }).toBe('/attention/history' + to);
+        await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.search; }, { message: q }).toBe('/asks/history' + to);
         await expect(page.locator('#asks-tabs [role="tab"][aria-selected="true"]'), q).toHaveAttribute('data-tab', tab);
       }
-      // The push deep link of a pending draft: the feed, on its card.
+      // The push deep link of a pending draft, as an old notification holds it:
+      // the feed, on its card — the fragment kept through the redirect.
       await page.goto(`${origin}/attention?tab=drafts#draft-${ids.draft}`);
+      await expect(page).toHaveURL(`${origin}/asks?tab=drafts#draft-${ids.draft}`);
       await expect(page.locator(`#asks-drafts-pending #draft-${ids.draft}`)).toBeVisible();
       // An old Answered (or Done) link to an ask that is STILL OPEN: History
       // does not hold it, so the page goes on to the feed, on its card.
@@ -701,9 +704,9 @@ for (const vp of [
       const n0 = await openN(page);
       const refreshed = page.waitForResponse((r) => {
         const u = new URL(r.url());
-        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+        return u.pathname === '/asks/items' && u.search === '' && r.status() === 200;
       });
-      const r = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const r = await page.request.post(`${origin}/asks/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(r.status()).toBeLessThan(400);
       await refreshed;
       await expect(page.locator(`#ask-${ids.notice}`), 'the refresh was applied').toHaveCount(0);
@@ -742,9 +745,9 @@ for (const vp of [
       await expect(card.getByRole('button', { name: 'Answer', exact: true })).toBeDisabled();
       await box.fill('main, please');
       await expect(card.getByRole('button', { name: 'Answer', exact: true })).toBeEnabled();
-      const r = await page.request.post(`${origin}/attention/asks/${ids.freetext}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const r = await page.request.post(`${origin}/asks/asks/${ids.freetext}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(r.status()).toBeLessThan(400);
-      const refused = page.waitForResponse((x) => new URL(x.url()).pathname === `/attention/asks/${ids.freetext}/answer`);
+      const refused = page.waitForResponse((x) => new URL(x.url()).pathname === `/asks/asks/${ids.freetext}/answer`);
       await card.getByRole('button', { name: 'Answer', exact: true }).click();
       expect((await refused).status(), 'the server refuses the answer').toBe(409);
       await expect(card).toBeVisible();
@@ -754,14 +757,14 @@ for (const vp of [
       // Not the server's fragment: a 403 with JSON, then a dropped connection.
       // (A 401 is the shell's auth gate's: it navigates to the sign-in.)
       const rotate = page.locator(`#ask-${ids.rotate}`), rslot = rotate.locator('[data-asks-card-error]');
-      await page.route(`**/attention/asks/${ids.rotate}/answer`, (route) =>
+      await page.route(`**/asks/asks/${ids.rotate}/answer`, (route) =>
         route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"forbidden"}' }),
       );
       await rotate.getByRole('button', { name: 'Rotate it', exact: true }).click();
       await expect(rslot).toHaveText('Not sent: muster refused it. Reload the page and try again.');
       await expect(rslot).not.toContainText('{');
-      await page.unroute(`**/attention/asks/${ids.rotate}/answer`);
-      await page.route(`**/attention/asks/${ids.rotate}/answer`, (route) => route.abort('connectionfailed'));
+      await page.unroute(`**/asks/asks/${ids.rotate}/answer`);
+      await page.route(`**/asks/asks/${ids.rotate}/answer`, (route) => route.abort('connectionfailed'));
       await rotate.getByRole('button', { name: 'Leave it', exact: true }).click();
       await expect(rslot).toHaveText('Not sent: muster could not be reached. Try again.');
       await expect(rotate).toBeVisible();
@@ -777,7 +780,7 @@ for (const vp of [
       const rotate = page.locator(`#ask-${ids.rotate}`);
       let release!: () => void;
       const gate = new Promise<void>((r) => (release = r));
-      await page.route(`**/attention/asks/${ids.rotate}/answer`, async (route) => {
+      await page.route(`**/asks/asks/${ids.rotate}/answer`, async (route) => {
         await gate;
         await route.continue();
       });
@@ -785,9 +788,9 @@ for (const vp of [
       await expect(rotate).toHaveAttribute('aria-busy', 'true');
       const refreshed = page.waitForResponse((r) => {
         const u = new URL(r.url());
-        return u.pathname === '/attention/items' && u.search === '' && r.status() === 200;
+        return u.pathname === '/asks/items' && u.search === '' && r.status() === 200;
       });
-      const r = await page.request.post(`${origin}/attention/asks/${ids.rotate}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const r = await page.request.post(`${origin}/asks/asks/${ids.rotate}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(r.status()).toBeLessThan(400);
       release();
       expect(await (await refreshed).text(), 'the refresh no longer lists it').not.toContain(`id="ask-${ids.rotate}"`);
@@ -821,7 +824,7 @@ for (const vp of [
     // THE DONE FEED'S REFRESH KEEPS WHAT YOU HAD (round 1, N4).
     test('the Done refresh keeps an expanded card and its focus', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(`${origin}/attention/history`);
+      await page.goto(`${origin}/asks/history`);
       const card = page.locator(`#answered-${ids.answered}`);
       await card.locator('[data-asks-toggle]').click();
       await expect(card).toHaveAttribute('data-expanded', 'true');
@@ -831,9 +834,9 @@ for (const vp of [
       await card.evaluate((el) => ((el as unknown as { __old: boolean }).__old = true));
       const refreshed = page.waitForResponse((r) => {
         const u = new URL(r.url());
-        return u.pathname === '/attention/items' && u.search === '?part=done' && r.status() === 200;
+        return u.pathname === '/asks/items' && u.search === '?part=done' && r.status() === 200;
       });
-      const r = await page.request.post(`${origin}/attention/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+      const r = await page.request.post(`${origin}/asks/asks/${ids.notice}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
       expect(r.status()).toBeLessThan(400);
       await refreshed;
       await expect.poll(() => card.evaluate((el) => !!(el as unknown as { __old?: boolean }).__old), { message: 'the card was redrawn' }).toBe(false);
@@ -867,32 +870,32 @@ for (const vp of [
       const link = card.locator('[data-asks-card-link]');
       // One real link to the page, reachable by Tab.
       await expect(link).toHaveCount(1);
-      await expect(link).toHaveAttribute('href', `/attention/asks/${ids.deploy}`);
+      await expect(link).toHaveAttribute('href', `/asks/asks/${ids.deploy}`);
       expect(await link.evaluate((el) => (el as HTMLElement).tabIndex), 'the link is in the tab order').toBe(0);
       // The chevron expands and collapses the card, and goes nowhere.
       const toggle = card.locator('[data-asks-toggle]');
       await expect(toggle).toHaveAccessibleName('Expand');
       await press(toggle);
       await page.waitForTimeout(400);
-      await expect(page, 'the chevron navigated').toHaveURL(`${origin}/attention`);
+      await expect(page, 'the chevron navigated').toHaveURL(`${origin}/asks`);
       await expect(card).toHaveAttribute('data-expanded', 'true');
       await press(toggle);
       await expect(card).toHaveAttribute('data-expanded', 'false');
       // A tap on the headline (not a control) opens the ask's page.
       await press(card.locator('[data-ask-headline]'), { x: 6, y: 6 });
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
       await expect(page.locator('[data-ask-headline]')).toBeVisible();
       // The keyboard: the link focused, Enter opens it.
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await link.focus();
       await page.keyboard.press('Enter');
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
       // The Done tab's card (opened by its old name) opens its page the same way.
-      await page.goto(origin + '/attention?tab=answered');
+      await page.goto(origin + '/asks?tab=answered');
       const answered = page.locator(`#answered-${ids.answered}`);
       await expect(answered).toBeVisible();
       await press(answered.locator('[data-attention-text]'), { x: 6, y: 6 });
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.answered}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.answered}`);
     });
 
     test('a link in the question, the reply box, the id chip and an option never open the card', async ({ page }) => {
@@ -910,7 +913,7 @@ for (const vp of [
       await expect(free.locator('[data-ask-clip]')).toHaveText('2:00');
       const [tab] = await Promise.all([page.context().waitForEvent('page'), press(qlink)]);
       await tab.close();
-      await expect(page, 'the question’s link opened the card').toHaveURL(`${origin}/attention`);
+      await expect(page, 'the question’s link opened the card').toHaveURL(`${origin}/asks`);
       // The reply box takes the tap.
       const box = free.locator('textarea');
       await press(box);
@@ -922,10 +925,10 @@ for (const vp of [
       await press(rotate.getByRole('button', { name: 'Leave it', exact: true }));
       await expect(rotate).toHaveAttribute('data-asks-settled', '');
       await page.waitForTimeout(400);
-      await expect(page, 'a control opened the card').toHaveURL(`${origin}/attention`);
+      await expect(page, 'a control opened the card').toHaveURL(`${origin}/asks`);
       // Control: a tap on the same card's words (not its link) does open it.
       await press(free.locator('[data-ask-headline]'), { x: 6, y: 6 });
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.freetext}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.freetext}`);
     });
 
     test('a text selection on the card does not open it; a click does', async ({ page }) => {
@@ -937,13 +940,13 @@ for (const vp of [
       await page.mouse.move(b.x + Math.min(180, b.width - 8), b.y + 8, { steps: 10 });
       await page.mouse.up();
       await page.waitForTimeout(400);
-      await expect(page, 'ending a selection opened the card').toHaveURL(`${origin}/attention`);
+      await expect(page, 'ending a selection opened the card').toHaveURL(`${origin}/asks`);
       // ... and the drag did select text (so the guard above was reached).
       expect(await page.evaluate(() => String(window.getSelection())), 'the drag selected text').not.toBe('');
       // Control: with no selection, a plain click at the same point opens it.
       await page.evaluate(() => window.getSelection()!.removeAllRanges());
       await page.mouse.click(b.x + 4, b.y + 8);
-      await expect(page).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
     });
 
     if (!vp.use.hasTouch) {
@@ -952,9 +955,9 @@ for (const vp of [
         const q = page.locator(`#ask-${ids.deploy} [data-ask-headline]`);
         for (const click of [{ modifiers: ['ControlOrMeta' as const] }, { button: 'middle' as const }]) {
           const [tab] = await Promise.all([page.context().waitForEvent('page'), q.click({ position: { x: 6, y: 6 }, ...click })]);
-          await tab.waitForURL(`${origin}/attention/asks/${ids.deploy}`);
+          await tab.waitForURL(`${origin}/asks/asks/${ids.deploy}`);
           await tab.close();
-          await expect(page, `${JSON.stringify(click)} moved this tab`).toHaveURL(`${origin}/attention`);
+          await expect(page, `${JSON.stringify(click)} moved this tab`).toHaveURL(`${origin}/asks`);
         }
       });
     }
@@ -965,11 +968,11 @@ for (const vp of [
       const ctx = await browser.newContext({ ...vp.use, javaScriptEnabled: false, storageState: state });
       try {
         const p = await ctx.newPage();
-        await p.goto(origin + '/attention');
+        await p.goto(origin + '/asks');
         const link = p.locator(`#ask-${ids.deploy} [data-asks-card-link]`);
         await expect(link).toBeVisible();
         await (vp.use.hasTouch ? link.tap() : link.click());
-        await expect(p).toHaveURL(`${origin}/attention/asks/${ids.deploy}`);
+        await expect(p).toHaveURL(`${origin}/asks/asks/${ids.deploy}`);
       } finally {
         await ctx.close();
       }
@@ -1039,9 +1042,9 @@ test.describe('the catch-up on the stream hello', () => {
   // may have missed anything, so its hello re-reads with nothing changed too.
   // RED with a catch-up on every hello: the first hello fetched the list.
   test('a load with no change fetches nothing on its hello; a reconnect with no change re-reads', async ({ page }) => {
-    const m = await instrument(page, '/attention/items');
+    const m = await instrument(page, '/asks/items');
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
     await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
     expect((await m.read()).fetchAt, 'the first hello, at the drawn mark, fetched the list').toEqual([]);
@@ -1053,9 +1056,9 @@ test.describe('the catch-up on the stream hello', () => {
   // before the ask (handleAskPage), so a load with nothing changed does not
   // swap #ask-live on its hello. RED with the page drawn at no mark.
   test("an ask's page with no change does not re-read its live region on the hello", async ({ page }) => {
-    const m = await instrument(page, `/attention/asks/${ids.deploy}?part=live`);
+    const m = await instrument(page, `/asks/asks/${ids.deploy}?part=live`);
     await signIn(page, origin);
-    await page.goto(origin + `/attention/asks/${ids.deploy}`);
+    await page.goto(origin + `/asks/asks/${ids.deploy}`);
     await expect(page.locator('#ask-live')).toHaveCount(1);
     await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
     expect((await m.read()).fetchAt, 'the first hello, at the drawn mark, fetched the live region').toEqual([]);
@@ -1067,7 +1070,7 @@ test.describe('the catch-up on the stream hello', () => {
   // the 3 s the board waits for its hello too. RED without the bound: the
   // list waited for the minute's backstop.
   test('a stream that never says hello still catches up', async ({ page }) => {
-    const m = await instrument(page, '/attention/items');
+    const m = await instrument(page, '/asks/items');
     await signIn(page, origin);
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -1075,7 +1078,7 @@ test.describe('the catch-up on the stream hello', () => {
       await gate;
       await route.abort();
     });
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
     await expect.poll(async () => (await m.read()).fetchAt.length, { message: 'the list was re-read with no hello', timeout: 15_000 }).toBe(1);
     expect((await m.read()).hellos, 'control: no hello reached the page').toBe(0);
@@ -1090,9 +1093,9 @@ test.describe('the catch-up on the stream hello', () => {
   // hello (two within milliseconds), and with a throttle that drops the
   // burst's end (none after the last hello).
   test('a stream that keeps reconnecting re-reads at most once per window, and the last time after its last hello', async ({ page }) => {
-    const m = await instrument(page, '/attention/items');
+    const m = await instrument(page, '/asks/items');
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     await expect(page.locator(`#ask-${ids.deploy}`)).toBeVisible();
     await expect.poll(async () => (await m.read()).hellos, { message: 'the stream said hello' }).toBe(1);
     for (let i = 0; i < 4; i++) await m.reconnect();

@@ -5,14 +5,24 @@ to ask you something and wait for the answer instead of stopping.
 
 ## What is in it
 
-`/attention` — the **Asks** page (**All asks** at the foot of the sidebar's
+`/asks` — the **Asks** page (**All asks** at the foot of the sidebar's
 **Asks** tab) — is ONE **feed of cards** ([below](#the-card-feed)) of
 everything waiting on you, the reply drafts awaiting your decision among
 them, laid out in as many columns as fit (the page fills the window; a phone
 gets one column). Its heading carries **N open**, a **History** link and the
-search box. **History** (`/attention/history`) is what is no longer waiting,
+search box. **History** (`/asks/history`) is what is no longer waiting,
 in tabs: **Done · Drafts · Nudges · Log** (Drafts — the decided ones — with
 plugins on, Nudges with nudges on, Log with the ask log on).
+
+**It was `/attention`.** Every old address still lands: a GET of `/attention`
+or anything under it (an ask's page, its attachment, a notification's tap
+target, a bookmark) is a permanent redirect (301) to the same address under
+`/asks`, its query kept and its `#fragment` kept by the browser; an old
+`?tab=` for History goes straight to that tab. A form's POST to an old
+address is never redirected — it is taken there as at its `/asks` address,
+so a page or a service worker from before the move still answers. The
+machine doors keep their addresses: `/api/attention/summary` and the paired
+phone's `/api/device/actions/attention/…`.
 
 **The sidebar's Asks tab.** The sidebar has an **Asks** tab beside **Agents**
 and **Officers** (only with the queue on). It lists what waits on you, one
@@ -171,7 +181,7 @@ pull the page down to it as soon as it could scroll.
   saying why, which the card shows); while it is in flight the card is dimmed
   and the live refresh waits for it. A plain form that lands back on the page
   (a step-up card's draft decision, a team card's confirmed answer, a form
-  with no script) lands on `/attention?settled=<id>#ask-<id>`, which draws
+  with no script) lands on `/asks?settled=<id>#ask-<id>`, which draws
   that one closed ask settled in its old spot; the address then drops
   `settled`, so a reload lets it go. When what comes back is not that line (a
   network failure, a refusal from outside the queue), the card says so in a
@@ -205,7 +215,7 @@ with the ask log off) falls back to Done. A fragment (`#draft-12`,
 `#answered-12`) is kept through the hop and lands on its card; on History it
 opens the tab holding it.
 
-An ask's own page, `/attention/asks/<id>` (where its notification lands), is
+An ask's own page, `/asks/asks/<id>` (where its notification lands), is
 the same card, always expanded, with the answer box pinned to the bottom of the
 screen.
 
@@ -375,7 +385,7 @@ chat draws the ask as a compact card:
 The card shows the ask's question (its first line; a step-up card's title),
 who asked as the card's head here names them, how long ago, and its state in
 words: **open**, **answered**, **expired** or **cancelled**. A tap opens the
-ask on this view (`/attention/open/ask-<id>`, which resolves when tapped: an
+ask on this view (`/asks/open/ask-<id>`, which resolves when tapped: an
 open ask's own page, otherwise its card here). The card and each option are
 44 px tall and wrap on a phone.
 
@@ -399,7 +409,7 @@ by its id or its words: [mirroring.md](mirroring.md), under **Search**.)
 
 The box on the page heading's row searches your asks — open, answered,
 dismissed, expired, notices too — and your plugin drafts. The
-search is the page's own query, `/attention?q=…`, so a search is a link and
+search is the page's own query, `/asks?q=…`, so a search is a link and
 **Back** leaves it; an empty box is the page as before.
 
 It **searches as you type**: there is no Search button. A moment after you
@@ -416,7 +426,7 @@ an id names (below). Without JavaScript, Enter is the whole search.
   copies), `draft 484`, `Draft #484` — is looked up **by id only**, never as
   text. A bare number is either kind's: the ask with that id and the draft
   with that id. `draft 484` finds the draft **and every step-up card that
-  confirms it**. When a submitted id (Enter, or a `/attention?q=…` link)
+  confirms it**. When a submitted id (Enter, or a `/asks?q=…` link)
   finds exactly one thing, the page goes straight to it: the ask's page, or
   the draft's card in the feed.
 - **An id finds anything you can already open** there: an ask whose page
@@ -445,7 +455,7 @@ an id names (below). Without JavaScript, Enter is the whole search.
 ### The Nudges tab
 
 With [stall nudges](chief-nudges.md) on (`MUSTER_CHIEF_NUDGES=1`), the History
-page has a **Nudges** tab (`/attention/history?tab=nudges`, with or without plugins):
+page has a **Nudges** tab (`/asks/history?tab=nudges`, with or without plugins):
 every decision your chief took about one of your stalled sessions, newest
 first. A live decision to point you at a stalled session is a
 [notice](#notices) on the feed ([how](chief-nudges.md#live-mode)).
@@ -453,7 +463,7 @@ first. A live decision to point you at a stalled session is a
 ### The Log tab
 
 With the [ask log](asks.md) on (`MUSTER_ASK_LOG=1`), the History page has a
-**Log** tab (`/attention/history?tab=log`): the [ask log](asks.md#reading-the-log) read back —
+**Log** tab (`/asks/history?tab=log`): the [ask log](asks.md#reading-the-log) read back —
 what your agents asked you, how you answered and how long it took, with a
 summary on top and the questions asked most often. Its panel is read when you
 open the tab. Its *How it ended* counts are the log's own breakdown and add
@@ -639,7 +649,7 @@ was down has its notification closed.
   `Needs you · idle 12m` (`just now` under a minute). **No session text**:
   no tool, command, focus title or anything the session said (the codename
   is the host's, from its labels file, not the session's). Tapping it opens the
-  session (`/attention/open/episode-<id>`, resolved when tapped), else the row.
+  session (`/asks/open/episode-<id>`, resolved when tapped), else the row.
   **Except a stop waiting on a question muster can answer** when it is pushed:
   its push is that question's own notification (`<where> is asking`, the
   question and its options in full, as an ask's), under the episode's tag and
@@ -695,8 +705,8 @@ Off, everything on this page is as above.
 ### Reply drafts
 
 With plugins on, every draft awaiting a decision is a card of the feed
-(`/attention?tab=drafts`, an old link, lands there), and the decided ones are
-History's **Drafts** tab (`/attention/history?tab=archived`):
+(`/asks?tab=drafts`, an old link, lands there), and the decided ones are
+History's **Drafts** tab (`/asks/history?tab=archived`):
 
 - **Awaiting decision** — each pending draft's card on the feed: titled by who drafted it
   (the agent's display name, as the sidebar names it), with pills for the
@@ -744,7 +754,7 @@ History's **Drafts** tab (`/attention/history?tab=archived`):
   approval**. The status follows the plugin's claim and result without a
   reload. Nothing is stored for "archived": it is simply "not pending". It
   shows the 50 most recent; a decision lands on its card
-  (`/attention/history?tab=archived&draft=<id>#draft-<id>`), which is drawn first
+  (`/asks/history?tab=archived&draft=<id>#draft-<id>`), which is drawn first
   even when it is older than those.
 
 **What you approve is what you saw.** The feed's drafts are never
@@ -754,7 +764,7 @@ says *Drafts changed since you opened this list* with **Show the latest**.
 Approving a card that was replaced meanwhile is refused, never turned into an
 approval of its replacement.
 
-A draft's notification (`/attention?tab=drafts#draft-<id>`) lands on its card
+A draft's notification (`/asks?tab=drafts#draft-<id>`) lands on its card
 in the feed; a link that names a draft decided since (`?draft=<id>`) goes on
 to History's Drafts tab, where its card is. An old `/plugins#draft-<id>` link
 is sent on to the Asks page the same way.
@@ -794,7 +804,7 @@ the field.
 
 **Notifications** (event `attention` on Account → Notifications, on by default):
 one per new question or newly waiting session, withdrawn when the item is
-answered (on `/attention` or in the session), dismissed, expires or stops
+answered (on `/asks` or in the session), dismissed, expires or stops
 waiting. **A question's notification carries the question itself, on the lock
 screen too** (operator decision "Full text always", which replaced the earlier
 "Summary only — WHO and WHERE, never WHAT" for asks and held questions), so it
@@ -868,16 +878,16 @@ is the Android app's own cut, so the browser and a paired phone are sent the
 same lines and the phone cuts nothing more. What the phone shows of them: since muster-android #16 (`7af3250b7`, v0.1.5), and still at v0.4.0, the Android app cuts the body at 200 characters (`PayloadV2.MAX_BODY`) and shows it in full as expanded text (`BigTextStyle`); it reads `ask` and `actions` and draws the ask's **options as notification buttons**, plus Dismiss, at most three in all (`AndroidNotifier.kt:104-110`, `AskPush.kt` `buttons()`; a suggested reply never becomes a button); and it reads `update`, so the suggestions' re-push replaces the notification without alerting again (`setOnlyAlertOnce(update)`). A reply draft's notification is unchanged (who and where only, below).
 Each item has one tag, so a notification is replaced, never stacked.
 
-**A tap opens the question's own page** (`/attention/asks/<id>`, below) while
+**A tap opens the question's own page** (`/asks/asks/<id>`, below) while
 it is open; any other item opens its session when it has one, on the browser
 and the paired phone alike, decided when you tap, not when it was sent (the
-notification opens `/attention/open/<key>`, which resolves it then — a window
-that closed or an ask answered meanwhile opens its item on `/attention` instead
+notification opens `/asks/open/<key>`, which resolves it then — a window
+that closed or an ask answered meanwhile opens its item on `/asks` instead
 of a dead page): a waiting window or a held question opens that window's
-rendered view. Everything else opens its item on `/attention`: a question that
+rendered view. Everything else opens its item on `/asks`: a question that
 is no longer open (`internal/api/attention_push_target.go`, the one rule).
 
-**The question's page, `/attention/asks/<id>`,** is a phone app screen, inside
+**The question's page, `/asks/asks/<id>`,** is a phone app screen, inside
 the Android app's WebView as in a browser: a top bar with a back arrow to Asks
 and who is asking; the question, large; the asker's options as full-width
 buttons that answer at once; the [suggested replies](#suggested-replies-to-an-ask)
@@ -892,7 +902,7 @@ the keyboard and inside the safe-area insets, with the
 **Answer** sends). It is the feed's card, always expanded
 ([the card feed](#the-card-feed)); each question on the Asks list carries the
 same mic, and its card's **View in session** links the same session. The page
-posts to the same answer and dismiss routes as `/attention` and comes back to
+posts to the same answer and dismiss routes as `/asks` and comes back to
 itself, showing the answer and where it went. It follows the queue live: chips
 that arrive after it opened appear, and a question answered elsewhere shows as
 answered (`internal/api/attention_ask_page.go`). Beside options, the answer box
@@ -909,7 +919,7 @@ runs, never another asker's. It counts what waits on you, as every other
 count does: a team's question you only watch is not counted, nor is a
 session's question to its chief or a notice. The page draws no list of them and no answer form:
 **tap the badge** to open the Asks page filtered to them,
-`/attention?from=<asker>`, where they are answered, dismissed and listed like
+`/asks?from=<asker>`, where they are answered, dismissed and listed like
 every other card. The count follows the queue live (an ask answered anywhere,
 or a new one, moves it without a reload), and with nothing open the badge is
 not drawn (`internal/api/attention_asker.go`).
@@ -955,7 +965,7 @@ also counts the session's open asks, and is drawn for a session that has
 asked anything, even with no previews or pages. Its panel's **Asks** tab
 lists the session's asks: the open ones first, newest first, each marked
 *Waiting on your answer*, then the answered ones, newest first, each with its
-answer. Tap one to open its own page (`/attention/asks/<id>`), where an open one
+answer. Tap one to open its own page (`/asks/asks/<id>`), where an open one
 is answered. Nothing is answered in the tab itself, and nothing is drawn on the
 session page until the panel is opened.
 
@@ -967,7 +977,7 @@ session page until the panel is opened.
 - **Left out:** a session's question to its chief, a notice, and an ask
   dismissed or expired without an answer. At most 50 are listed; past that
   the tab's last line, **More on the Asks page**, opens the Asks page filtered
-  to the session (`/attention?from=…`). The button's numbers are counted, not
+  to the session (`/asks?from=…`). The button's numbers are counted, not
   capped.
 - **The count is the open ones.** A session whose asks are all answered still
   draws the button, without a count. On a phone, the page of an agent of your
@@ -1026,7 +1036,7 @@ a multi-select ask, and a box for an answer in your own words with **Send**. An
 answered one shows the answer and who gave it.
 
 **One answer path.** The card posts to the ask's own route,
-`POST /attention/asks/{id}/answer` — the ask page's and this view's — with every
+`POST /asks/asks/{id}/answer` — the ask page's and this view's — with every
 check an answer here has: signed in, same origin, your own ask, the step-up a
 card needs, still open. The first answer wins; a second one, from the card or
 anywhere else, is refused with the same sentence this view gives, and the card
@@ -1111,7 +1121,7 @@ from the question and its options, grounded in them by the same filter:
   chips (the app draws the options as buttons, never a suggestion), leaving out any a secret scan would
   redact (a chip is sent whole or not at all), and dropping the suggestions
   first, then the options, when a push would not fit in its 4096-byte record —
-  never the question. The page itself, behind the sign-in like `/attention`,
+  never the question. The page itself, behind the sign-in like `/asks`,
   draws the asker's options as written.
 - **On a paired phone an option answers.** Each option
   and suggestion is also a notification button (payload v2's `actions`):
@@ -1201,7 +1211,7 @@ called by name):
 
 | tool | does |
 |---|---|
-| `attention_list` | The whole queue, as the view shows it, newest first: each item's `text` (the question; what a session waits on; a draft's inbound message), `detail` (a session's last words; the draft) and `focus`, with `focus_set_at` and, past a day, `focus_age` ([focus.md](focus.md#how-old-a-focus-is)). Read-only: the chief cannot answer an ask (no dispatched agent can); only the operator does — on `/attention`, or through one of their own mirrored sessions' `attention_answer` (below). |
+| `attention_list` | The whole queue, as the view shows it, newest first: each item's `text` (the question; what a session waits on; a draft's inbound message), `detail` (a session's last words; the draft) and `focus`, with `focus_set_at` and, past a day, `focus_age` ([focus.md](focus.md#how-old-a-focus-is)). Read-only: the chief cannot answer an ask (no dispatched agent can); only the operator does — on `/asks`, or through one of their own mirrored sessions' `attention_answer` (below). |
 | `fleet_list` | (Existing.) Now also carries a mirrored session's `host`. |
 | `answer_session_question {id, answer}` | Answers a question a mirrored session put to the chief with `chief_ask` ([below](#asking-the-chief)), as the chief's (`answered_by: "chief"`). Only a question put to the chief: any other ask, another owner's, or a missing id is *"no such session question: N"*; one already answered, cancelled or expired is *"is no longer open (it is …)"*. |
 
@@ -1210,7 +1220,7 @@ their host's `muster-mirror` — [below](#mirrored-claude-code-sessions)):
 
 | tool | does |
 |---|---|
-| `attention_answer {id \| task_id, answer}` | Answers one of the owner's OPEN asks as the operator: free text or one of its options, the same validation as the `/attention` form (blank refused, at most 8000 characters). The ask is named by **exactly one** of `id` (the ask's id) or `task_id` (the task it is about — the chief's *"Task #776 needs you"* is `{task_id: 776}`); `task_id` must have exactly one open ask of yours (*"task N has no open ask"* — also what another owner's task reads — or *"task N has K open asks (ids …): answer one by id"*). It takes the form's own answer path, so the notification is withdrawn, waiters wake and an agent's answer is [delivered](#delivery) exactly as a browser answer is. The row records where it came from (`answered_via = 'mcp'`, the calling host and the Claude session it named, migration 0034); `answered_by` is still `operator`. **It counts as your own words for `agent_dispatch` instructions**, exactly as a browser answer does (operator decision; see the risk [below](#mirrored-claude-code-sessions)); the started agent's first message and the `task.chief_dispatch` audit row then say it came via MCP from `<host>`/`<session>` ([chief.md](chief.md)). Refused: an open ask raised by **any mirrored session on the calling host** (*"was raised by a mirrored session on this host"*), an ask that is no longer open (*"is no longer open (it is …)"* — also for a same-host ask once it has closed), and another owner's ask or a missing id (both *"no such ask: N"*). |
+| `attention_answer {id \| task_id, answer}` | Answers one of the owner's OPEN asks as the operator: free text or one of its options, the same validation as the `/asks` form (blank refused, at most 8000 characters). The ask is named by **exactly one** of `id` (the ask's id) or `task_id` (the task it is about — the chief's *"Task #776 needs you"* is `{task_id: 776}`); `task_id` must have exactly one open ask of yours (*"task N has no open ask"* — also what another owner's task reads — or *"task N has K open asks (ids …): answer one by id"*). It takes the form's own answer path, so the notification is withdrawn, waiters wake and an agent's answer is [delivered](#delivery) exactly as a browser answer is. The row records where it came from (`answered_via = 'mcp'`, the calling host and the Claude session it named, migration 0034); `answered_by` is still `operator`. **It counts as your own words for `agent_dispatch` instructions**, exactly as a browser answer does (operator decision; see the risk [below](#mirrored-claude-code-sessions)); the started agent's first message and the `task.chief_dispatch` audit row then say it came via MCP from `<host>`/`<session>` ([chief.md](chief.md)). Refused: an open ask raised by **any mirrored session on the calling host** (*"was raised by a mirrored session on this host"*), an ask that is no longer open (*"is no longer open (it is …)"* — also for a same-host ask once it has closed), and another owner's ask or a missing id (both *"no such ask: N"*). |
 | `agent_destroy {name \| id}` | Destroys one of the owner's agents through the agent page's own teardown ([provisioner.md](provisioner.md#destroying-an-agent)), named by **exactly one** of `name` (its slug) or `id`. The pod and the row go in the background; its open asks go with the row; a running turn is cut off. **The task is kept**: once the agent is gone, a task still `in_progress` with no other live agent is back to `open`, so the chief can `agent_dispatch` it — and if the chief started the destroyed agent, the chief may start **one** new agent on the task again (see [chief.md](chief.md); the browser's Delete releases it too). **No audit row** is written: where the call came from (the host the token proves, the session the caller named) is in muster's server log only. Find a name with `muster agent ls`. Refused: the chief (*"the chief agent cannot be deleted…; to replace the chief use `muster chief replace`"*), and another owner's agent, an unknown name or a missing id (all *"no such agent: X"*). Operator decision ("Build agent_destroy MCP": mirrored owner sessions only). |
 | `agents_list {worker_pool?}` | Lists the owner's agents, **only theirs**, read as `muster agent ls` reads them (`GET /api/agents`' store read, under the owner's row-level security, with the owner compared again as `agent_destroy` does), newest first: `{agents: [{id, name, display_name, kind, worker_pool, cc_account, status, task_id, created_at}], count}`. `name` is the slug `agent_destroy` takes; `worker_pool` is a machine-job worker's pool (`""` for none) and `cc_account` a claude-code agent's Claude account name (`""` otherwise). `worker_pool` filters to that pool's workers (and is echoed back). Read-only; **no audit row**. Refused: any argument but `worker_pool`. Listed with the agent store. Not offered, and unknown, to every dispatched agent, the chief included. |
 | `officer_item_enqueue {officer, kind, subject_key, payload?, tier?, priority?, not_before?, expect_session?}` | Queues an item for one of the owner's officers **as the owner**, the item `muster officer item enqueue` makes (an owner item: a spent daily budget does not hold it back unless its kind is routine; one live item per officer, kind and subject, `created: false` for the live one). It also **records this session as the item's requester** (migration 0178), so the owner's decision on a draft the officer files for it — and that draft's outcome — is [pasted into this session](#officer-items-a-session-enqueues). The requester is the session muster bound the call to, never an argument (any argument not listed is refused) or the payload; the first session to ask for a live item keeps it. `expect_session` only refuses: a call bound to any other session than the one it names queues and records nothing. Returns `{id, created, requested_by_this_session}`. Refused: an officer the owner does not define (*"your owner has no officer …"*). On a machine the step-up gate covers it is a card on the owner's phone. Listed with the built-in officer store. Not offered, and unknown, to every dispatched agent, the chief included; refused to an opencode session and a team host. |
@@ -1301,7 +1311,7 @@ there reaches nobody. The attention tools stay offered to it.
 
 An agent's ask can carry **files** (a screenshot, a diagram, a log, a PDF) and
 a **why** — what it was doing and what the answer unblocks. Both are drawn
-under the question on its Asks card and on `/attention/asks/<id>`, and both are
+under the question on its Asks card and on `/asks/asks/<id>`, and both are
 in `attention_list`'s items (`why`, `attachments`: name, type and size).
 
 **Files.** muster cannot read an agent's disk, so a file is sent from where it
@@ -1371,7 +1381,7 @@ sniffed from the bytes, never the name: PNG, JPEG, GIF, WebP, PDF, plain text
 (Markdown, CSV, JSON, logs), XML (an SVG) and ZIP (Office files). HTML and
 anything unrecognised are refused.
 
-**Who sees a file.** `GET /attention/asks/<id>/attachments/<upload id>` needs a
+**Who sees a file.** `GET /asks/asks/<id>/attachments/<upload id>` needs a
 signed-in session and serves only a file the ask names, to whoever may read the
 ask — its owner, or a member (viewer and above) of the team that owns it —
 and 404 to everyone else, for a missing ask and an upload the ask does not name
@@ -1870,7 +1880,7 @@ What a mirror token reaches through it, and the accepted risk: [auth.md](auth.md
 
 ## Delivery
 
-When you answer an ask — on `/attention`, or through a mirrored session's
+When you answer an ask — on `/asks`, or through a mirrored session's
 `attention_answer` — the answer goes to whoever asked (migration 0031,
 `internal/api/attention_delivery.go`):
 
@@ -1907,7 +1917,7 @@ did not take (busy, not ready) stays queued.
 to read it* (a team's or an opencode session, which muster does not type into),
 a mirrored session's own lines ([below](#waking-a-mirrored-session)), or
 *Delivery failed: …* with **Retry delivery**
-(`POST /attention/asks/{id}/redeliver`, your own asks only), which queues it
+(`POST /asks/asks/{id}/redeliver`, your own asks only), which queues it
 once more. An answer given through `attention_answer` also reads *Given via MCP
 from your mirrored session `<host>`/`<session>`*.
 
@@ -2067,7 +2077,7 @@ and the draft's card say it: *Waiting for <session> to be idle*, *Waiting to
 send it to <session>: no window shows the session now*, *Sent to <session>*,
 *<session> read it while waiting for it*, *Sign in again to send to <session>*
 with **Send to the session**, or *Not delivered: …* with **Retry delivery**
-(`POST /attention/wakes/{id}/retry`; a line carrying your words asks for a
+(`POST /asks/wakes/{id}/retry`; a line carrying your words asks for a
 fresh sign-in first), which queues it once more. Page responses
 are not drawn anywhere yet.
 
@@ -2077,8 +2087,8 @@ to be queued (the attention sweep, every 30 seconds, queues it).
 
 ## Answering
 
-Only the operator answers: on `/attention` — `POST /attention/asks/{id}/answer`
-(`option` or `answer`) and `POST /attention/asks/{id}/cancel`,
+Only the operator answers: on `/asks` — `POST /asks/asks/{id}/answer`
+(`option` or `answer`) and `POST /asks/asks/{id}/cancel`,
 session-authenticated and same-origin — or through one of their own mirrored
 Claude Code sessions' `attention_answer` ([who can, and how](#the-agent-tools)).
 No dispatched agent's tool answers an ask, the chief's included.
@@ -2177,7 +2187,7 @@ you, your mirror hosts' busy and idle Claude windows, and your
   "items": [
     {"key": "ask-5", "kind": "ask", "host": "", "title": "chief", "why": "Ship it?",
      "since": 1799999940, "age_secs": 60, "offline": false,
-     "url": "https://muster.example.test/attention/open/ask-5"}
+     "url": "https://muster.example.test/asks/open/ask-5"}
   ]
 }
 ```
@@ -2196,6 +2206,6 @@ you, your mirror hosts' busy and idle Claude windows, and your
 | `items[].since`, `items[].age_secs` | When it started waiting (Unix seconds) and `ts` minus that; `0` and `0` when unknown. |
 | `items[].offline` | A session item whose host dropped within the last 5 minutes, shown as last seen. |
 | `items[].target` | A `notice`'s window as tmux takes it, `<session>:<window index>`, resolved when the summary is built. Absent for every other kind, and for a notice whose session no window shows now. With `host`, it is what [`muster nudge next`](cli.md#jumping-to-a-chief-nudge) switches to. |
-| `items[].url` | Where to act on it, on `MUSTER_PUBLIC_URL`: the [tap route](push.md) `/attention/open/<key>` for an ask or a session (resolved when opened), the item's own page for a draft or a task. **`""` when `MUSTER_PUBLIC_URL` is not set**: the summary names no origin it was not told. |
+| `items[].url` | Where to act on it, on `MUSTER_PUBLIC_URL`: the [tap route](push.md) `/asks/open/<key>` for an ask or a session (resolved when opened), the item's own page for a draft or a task. **`""` when `MUSTER_PUBLIC_URL` is not set**: the summary names no origin it was not told. |
 
 Fields may be added; none is renamed or removed.

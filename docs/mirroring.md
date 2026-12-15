@@ -2155,14 +2155,14 @@ The card's page and its card on the Asks feed offer **Confirm** and
 phone.* Each runs a **passkey ceremony for that one decision**:
 
 1. Reaching for a button (a press, or focus) asks muster for a passkey
-   challenge for that card (`POST /attention/asks/{id}/stepup/passkey/options`).
+   challenge for that card (`POST /asks/asks/{id}/stepup/passkey/options`).
    muster records it as minted for you and for that card. An account with no
    passkey is told so and no challenge is minted.
 2. The tap runs the browser's passkey prompt, which must verify you (a PIN,
    a fingerprint, a face): an assertion without user verification is
    refused.
 3. The assertion goes back with the answer
-   (`POST /attention/asks/{id}/stepup/passkey/verify`). muster spends the
+   (`POST /asks/asks/{id}/stepup/passkey/verify`). muster spends the
    challenge, refuses it unless it was minted for you and for **this** card,
    has GoTrue verify the assertion against its own single-use challenge,
    refuses a passkey of another account, and signs out the session GoTrue
