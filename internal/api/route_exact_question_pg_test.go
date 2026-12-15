@@ -53,7 +53,7 @@ func (f *routeFixture) unresolvedMessage(t *testing.T, name, label string, in pl
 // owner read as an error, and its notification led with that sentence.
 func TestAnUnroutedMessageAskLeadsWithTheMessage(t *testing.T) {
 	const note = "\n\nNot routed to a session: no pull request, branch or task link names a live session. " +
-		"muster routes a message only to a session a pull request or branch it names points to.\n\n"
+		"muster routes a message only to a session a pull request or branch it names points to, or to the one live session on a repository it names.\n\n"
 	const settles = "\n\nYour answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
 		"To reply, ask your chief to draft one."
 	for _, tc := range []struct {

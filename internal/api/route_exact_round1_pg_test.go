@@ -78,7 +78,7 @@ func TestAnAskPastItsExpiryIsNotCalledSurfaced(t *testing.T) {
 	}
 	r := parseRefusal(t, f.chiefRoute(t, routeArgs(m, "")))
 	want := "no exact identifier names exactly one live session for this message (no pull request, branch or task link names a " +
-		"live session), so muster routes it nowhere: focus titles, repo names and other words are never a target. muster " +
+		"live session), so muster routes it nowhere: focus titles, folder names and other words are never a target. muster " +
 		"could not put it in front of your owner: tell your owner, naming it."
 	if r.Refused != RefusedNoExactTarget || r.Error != want {
 		t.Fatalf("refusal:\n got %q\nwant %q", r.Error, want)
@@ -97,7 +97,7 @@ func TestAClaimedTaskWithNoExactTargetIsNotCalledSurfaced(t *testing.T) {
 	}
 	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
 	want := "no exact identifier names exactly one live session for this task (no pull request, branch or task link names a " +
-		"live session), so muster routes it nowhere: focus titles, repo names and other words are never a target. no card was " +
+		"live session), so muster routes it nowhere: focus titles, folder names and other words are never a target. no card was " +
 		"raised: Archive bot already claimed this task, so someone is on it; nothing more to do."
 	if r.Refused != RefusedNoExactTarget || r.Error != want {
 		t.Fatalf("refusal:\n got %q\nwant %q", r.Error, want)

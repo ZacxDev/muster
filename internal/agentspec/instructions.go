@@ -582,7 +582,8 @@ happens to a task event, hand it to the live session already on it when you have
 ` + "`route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
 with no subject. muster picks the session itself, by an exact identifier only — a pull
 request or branch it names that a session created or pushed, or a session muster linked
-to the task as working or creating it — never by words: the block headed "Sessions that
+to the task as working or creating it, or, naming none of those, the one live session on a
+repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster
@@ -922,7 +923,8 @@ happens to a task event, hand it to the live session already on it when you have
 ` + "`mcp__muster__route_to_session`" + `: a message by its message_id, a task event's task by its task_id,
 with no subject. muster picks the session itself, by an exact identifier only — a pull
 request or branch it names that a session created or pushed, or a session muster linked
-to the task as working or creating it — never by words: the block headed "Sessions that
+to the task as working or creating it, or, naming none of those, the one live session on a
+repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`mcp__muster__focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
 one-way heads-up: the session's answer comes back to you, never to the sender. muster

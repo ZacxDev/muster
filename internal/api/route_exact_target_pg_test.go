@@ -148,7 +148,7 @@ func TestAWordOnlyTaskRouteIsRefusedAndPutInFrontOfTheOwner(t *testing.T) {
 	n := f.taskWith(t, "Rotate the desktop wallpaper hourly", "Pick a new wallpaper every hour.")
 	id := strconv.FormatInt(n.ID, 10)
 	wantErr := "no exact identifier names exactly one live session for this task (no pull request, branch or task link " +
-		"names a live session), so muster routes it nowhere: focus titles, repo names and other words are never a target." +
+		"names a live session), so muster routes it nowhere: focus titles, folder names and other words are never a target." +
 		exactSurfaced
 	for name, args := range map[string]string{
 		"the chief's pick": `{"task_id":` + id + `,"subject":"mirror:` + routeSID + `"}`,
@@ -246,7 +246,7 @@ func TestAnArcTaggedTaskThatNothingElseNamesAsksTheOwner(t *testing.T) {
 	r := parseRefusal(t, f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`))
 	want := "no exact identifier names exactly one live session for this task (no pull request, branch or task link names a " +
 		"live session; its arc:wallpaper-rotation cannot be resolved here (muster's server has no cairn client)), so muster " +
-		"routes it nowhere: focus titles, repo names and other words are never a target." + exactSurfaced
+		"routes it nowhere: focus titles, folder names and other words are never a target." + exactSurfaced
 	if r.Refused != RefusedNoExactTarget || r.Error != want {
 		t.Fatalf("refusal: %+v", r)
 	}
@@ -275,7 +275,7 @@ func TestAWordOnlyMessageRouteIsRefusedAndAsked(t *testing.T) {
 	}
 	want := "Example inbox: someone@example.test (unverified sender)\n\nNot routed to a session: no pull request, branch " +
 		"or task link names a live session. muster routes a message only to a session a pull request or branch it names " +
-		"points to.\n\nFrom: "
+		"points to, or to the one live session on a repository it names.\n\nFrom: "
 	if len(q) < len(want) || q[:len(want)] != want {
 		t.Fatalf("the ask:\n got %q\nwant it to begin %q", q, want)
 	}

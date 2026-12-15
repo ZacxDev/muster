@@ -1023,9 +1023,12 @@ more of:
 | `branch` (the exact name) | muster recorded it creating a pull request from that branch, or pushing it |
 | `task` (a task id) | muster linked it to the task as working it, or as creating it while it holds or completed a claim: the [routes' own rule](plugins.md#routing-by-an-exact-identifier) |
 
-The pull request, branch and task lookups are the very function a
-`route_to_session` of a message or task resolves its target with, so the two
-cannot disagree. Only your **online** mirrored Claude Code sessions are
+The lookups are the very function a `route_to_session` of a message or task
+resolves its target with ([plugins.md](plugins.md#routing-by-an-exact-identifier)),
+so the two cannot disagree: a route goes by a pull request, a branch or a task
+link first and, only when none names a live session and the item names no pull
+request, to the ONE live session on a repository it names as `owner/name` (your
+decision; with several it comes to you with them as candidates). Only your **online** mirrored Claude Code sessions are
 listed, active within `active_within_hours` (default 24, at most 720; a window
 whose host reports no activity is kept, since it is online now). Each answer
 row is `{subject, name, host, where, title, active_at, matched_by, why}`:

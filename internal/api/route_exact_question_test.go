@@ -39,7 +39,7 @@ func TestTheUnresolvedRouteQuestionLeadsWithTheMessage(t *testing.T) {
 				Body: "Are the renders for the spring catalogue done yet?"},
 			question: "Discord: Robin Vale\n\n" +
 				"Not routed to a session: no pull request, branch or task link names a live session. " +
-				"muster routes a message only to a session a pull request or branch it names points to.\n\n" +
+				"muster routes a message only to a session a pull request or branch it names points to, or to the one live session on a repository it names.\n\n" +
 				"From: Robin Vale\nSubject: (none)\nMessage: 4127\n\n" +
 				"Are the renders for the spring catalogue done yet?" + settles,
 			head: "Discord: Robin Vale",
@@ -51,7 +51,7 @@ func TestTheUnresolvedRouteQuestionLeadsWithTheMessage(t *testing.T) {
 				Subject: "Soak green: promote build 812 to stable?", Body: "Six hours clean on canary."},
 			question: "Agent mail: soak-watch@agents.example.test (unverified sender) — Soak green: promote build 812 to stable?\n\n" +
 				"Not routed to a session: 2 sessions are named: mirror:aaa by example/app#12; mirror:bbb by example/app#13. " +
-				"muster routes a message only to a session a pull request or branch it names points to.\n\n" +
+				"muster routes a message only to a session a pull request or branch it names points to, or to the one live session on a repository it names.\n\n" +
 				"From: soak-watch@agents.example.test " + plugins.UnverifiedSenderMark + "\n" +
 				"Subject: Soak green: promote build 812 to stable?\nMessage: 9310\n\n" +
 				"Six hours clean on canary." + settles,

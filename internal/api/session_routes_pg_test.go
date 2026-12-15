@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,9 @@ type routeMirror struct {
 	// dispatch is the host dispatch window @4 lists (a window muster started
 	// for the chief); 0 for none.
 	dispatch int64
+	// origins is each window's checkout origin as its host reports it
+	// (HostView.GitHubRepos, by window id: "@4", "@5"); nil for none.
+	origins map[string]string
 }
 
 func (m *routeMirror) Hosts(context.Context) []mirror.HostView {
@@ -79,7 +83,7 @@ func (m *routeMirror) Hosts(context.Context) []mirror.HostView {
 	}
 	ws := mirror.NormalizeWindows(raw, 0)
 	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: m.interactive,
-		PanePaste: m.interactive, StatusReport: m.statusReport}
+		PanePaste: m.interactive, StatusReport: m.statusReport, GitHubRepos: maps.Clone(m.origins)}
 	h.Sessions, h.Claude, h.Labels, h.Activity = mirror.SessionsOf(ws)
 	return []mirror.HostView{h}
 }

@@ -192,7 +192,6 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 	now := s.now()
 	keep := fleetListFilter{ActiveWithinHours: hours}
 	live := map[string]mirror.SessionView{}
-	var keys []string
 	for _, e := range s.mirrorClaudeEntries(ctx) {
 		if _, seen := live[e.ClaudeSession]; seen {
 			continue
@@ -202,7 +201,6 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 			continue
 		}
 		live[e.ClaudeSession] = e
-		keys = append(keys, e.ClaudeSession)
 	}
 	found := map[string]*fleetFindRow{}
 	match := func(sid, by, why string) {
@@ -220,27 +218,6 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		}
 		r.Why = append(r.Why, why)
 	}
-	if repo != "" {
-		for _, sid := range keys {
-			if live[sid].GitHubRepo == repo {
-				match(sid, fleetFindByRepo, "repo "+repo+": its checkout's origin")
-			}
-		}
-		if s.ext.PRSessions != nil && len(keys) > 0 {
-			by, err := s.ext.PRSessions.SessionPRs(ctx, keys, now.Add(-plugins.PRSessionRetention))
-			if err != nil {
-				s.logger.Printf("fleet_find: the sessions' pull requests: %v", err)
-				return nil, toolErr("muster could not read the sessions' pull requests; try again")
-			}
-			for _, sid := range keys {
-				for _, ref := range by[sid] {
-					if strings.HasPrefix(ref, repo+"#") {
-						match(sid, fleetFindByRepo, "repo "+repo+": created pull request "+ref)
-					}
-				}
-			}
-		}
-	}
 	byExact := func(by string, eq exactQuery) bool {
 		x := s.exactSessionTargets(ctx, eq)
 		if x.failed {
@@ -256,6 +233,11 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 			}
 		}
 		return true
+	}
+	// The repository first: the routes' own rule (addRepoTargets), as the
+	// routes' fallback reads it.
+	if repo != "" && !byExact(fleetFindByRepo, exactQuery{repos: []string{repo}}) {
+		return nil, toolErr("muster could not read the sessions' pull requests; try again")
 	}
 	if len(mentions) > 0 {
 		byExact(fleetFindByPR, exactQuery{mentions: mentions, limit: plugins.MaxSessionRefs})

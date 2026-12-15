@@ -4060,7 +4060,18 @@ identifier names:
   `fleet_list`). A session that only read the task is not linked for this,
   and neither is one that claimed the task and then released the claim (set it
   back to open, or its upstream claim was released): it dropped the task. A
-  session that only filed a task, often to hand it off, is not its owner.
+  session that only filed a task, often to hand it off, is not its owner;
+- **only when none of those names a live session, and the item names no pull
+  request**: a repository the item names as `owner/name` or as its
+  `github.com/owner/name` URL (or a task's own repo field), when **exactly
+  one** of your live sessions is on it: its checkout's origin is that
+  repository, as its host reports it, or muster recorded it creating a pull
+  request of it. With two or more on it, it is refused and put in front of you
+  with them as candidates. A bare word ("HQ", a folder's name) never names a
+  repository. This is your decision to relax the first version's "a repository
+  never routes" rule for the single-session case only: an item naming a pull
+  request still never falls back to its repository, so a follow-up for one
+  pull request cannot reach the session on another of the same repository.
 
 The chief can ask the same question outright, without routing anything:
 [`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
@@ -4087,7 +4098,8 @@ person's direct message, a status notice), so this is information, not an
 error. The refusal says what is true: that it is in front of you,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
-repository names and other words are never a target. A task tagged
+folder names and other words are never a target (a repository counts only as
+above: named as `owner/name` or its URL, with one live session on it). A task tagged
 `arc:<slug>` is resolved by the identifiers above only: the server has no
 client for the store that knows an arc's session, so such a task with no
 other identifier comes to you, and the card says the arc could not be

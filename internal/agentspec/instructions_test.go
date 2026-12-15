@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "774c6b0cb8f54b9ecc6240d53eac7d9f9faf0209abde392b4bf1ae11f9aedf4e",
+			want: "f7148f8009256dc0ab35bad3bea9a10bf126b15ee226a8e42b419852512ae15e",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "cd4a1222088d31e11470c2c1d12b9b0519da53b3a7406453355d5e8f72b0c7bd",
+			want: "34ebfd3c864b90ba8c756797273e5e90416b94f24bf0d3d4a4361f42cfa04fbc",
 			min:  1000,
 		},
 		{
@@ -920,7 +920,8 @@ func TestTheChiefRoutesFeedbackAndTasksFirst(t *testing.T) {
 			"hand it to the live session already on it when you have `" + p + "route_to_session`: a message by its message_id, " +
 			"a task event's task by its task_id, with no subject. muster picks the session itself, by an exact identifier only " +
 			"— a pull request or branch it names that a session created or pushed, or a session muster linked to the task as " +
-			"working or creating it — never by words: the block headed \"Sessions that may already be on this\" and `" + p +
+			"working or creating it, or, naming none of those, the one live session on a repository it names as owner/name " +
+			"(or its URL) — never by words: the block headed \"Sessions that may already be on this\" and `" + p +
 			"focus_search` are context, never a target. A busy session gets it once it is idle. A message that cannot be " +
 			"answered goes too, as a one-way heads-up: the session's answer comes back to you, never to the sender. muster " +
 			"tells your owner which session got it; you need not. When it refuses with no_exact_target, no session is named " +

@@ -35,11 +35,24 @@ import (
 //     it, or CREATED it and claiming it now (task_sessions; fleet_list's
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
+//   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM NAMES NO PULL
+//     REQUEST: a repository the item names STRUCTURALLY — an "<owner>/<name>"
+//     token or a github.com/<owner>/<name> URL in its text, or a task's own
+//     repo field — that one of the owner's online sessions is on: its
+//     checkout's origin is that repository (the host's report), or muster
+//     recorded it creating a pull request of it (route_exact_repo.go). Never a
+//     bare word ("HQ", a folder's name). 🔴 THE OWNER'S DECISION, relaxing this
+//     change's first rule ("repo names are never a target") for ONE case only:
+//     a repository routes the item only when EXACTLY ONE live session is on
+//     it; with several it is refused and surfaced like any ambiguity, naming
+//     them. The misroute this banner opens with stays closed: an item naming a
+//     pull request never falls back to its repository, so a follow-up for one
+//     pull request cannot reach the session on another of the same repository.
 //
 // Exactly one distinct session: the route goes there (the chief may omit
 // subject; a subject naming any other session is refused). None, or more than
 // one: there is no target, muster puts the item in front of the owner itself
-// (surfaceUnresolvedRoute), and the chief is told so. Focus titles, repo
+// (surfaceUnresolvedRoute), and the chief is told so. Focus titles, folder
 // names and every other word match are never a target.
 //
 // ⚠ AN arc:<slug> TAG IS NOT RESOLVED. The arc's session would be read from
@@ -86,6 +99,9 @@ type exactTargets struct {
 	targets []exactTarget
 	arcs    []string
 	failed  bool
+	// failedRepos: the failed read was the repository fallback's (the
+	// sessions' pull requests), not the task's links.
+	failedRepos bool
 }
 
 func (x *exactTargets) add(subject, by string) {
@@ -106,20 +122,23 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	if it.isTask() {
 		text = it.task.Title + "\n" + it.task.Body
 	}
-	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text)}
+	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text), repos: textRepos(text)}
 	if it.isTask() {
 		q.task = &it.task
+		q.repos = appendRepo(q.repos, it.task.Repo)
 	}
 	return s.exactSessionTargets(ctx, q)
 }
 
 // exactQuery is what exactSessionTargets looks sessions up by: pull requests,
-// branches, and a task (nil for none). limit bounds the sessions the pull
-// requests and branches list (0: plugins.MaxHintSessions, the hint's).
+// branches, a task (nil for none), and repositories (the fallback:
+// addRepoTargets). limit bounds the sessions the pull requests and branches
+// list (0: plugins.MaxHintSessions, the hint's).
 type exactQuery struct {
 	mentions []prroute.Mention
 	branches []string
 	task     *notes.Note
+	repos    []string
 	limit    int
 }
 
@@ -128,9 +147,21 @@ type exactQuery struct {
 // item's text) and fleet_find (fleet_find.go, which is given q outright): the
 // sessions muster recorded creating a pull request of q.mentions or pushing a
 // branch of q.branches (prHintsFor), then, for q.task, the sessions linked to
-// it that own it (taskLinkOwns), with the task's arc tags it cannot resolve.
-// ctx acts as the owner.
+// it that own it (taskLinkOwns), with the task's arc tags it cannot resolve;
+// and ONLY when those name no session and q names no pull request, the
+// sessions on q.repos (addRepoTargets: the banner's repository rule). ctx acts
+// as the owner.
 func (s *Server) exactSessionTargets(ctx context.Context, q exactQuery) exactTargets {
+	x := s.exactIDTargets(ctx, q)
+	if !x.failed && len(x.targets) == 0 && len(q.mentions) == 0 && len(q.repos) > 0 {
+		s.addRepoTargets(ctx, q.repos, &x)
+	}
+	return x
+}
+
+// exactIDTargets is exactSessionTargets before its repository fallback: the
+// pull requests, branches and task link.
+func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets {
 	var x exactTargets
 	limit := q.limit
 	if limit <= 0 {
@@ -225,6 +256,9 @@ func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
 // (surfaceUnresolvedRoute) and the refusal says whether it was.
 func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it routedItem, asked string) (focus.Subject, string) {
 	x := s.exactRouteTargets(ctx, it)
+	if x.failedRepos {
+		return focus.Subject{}, toolErr("muster could not read which sessions are on the repository it names; nothing was routed. Try again")
+	}
 	if x.failed {
 		return focus.Subject{}, toolErr("muster could not read which sessions are linked to the task; nothing was routed. Try again")
 	}
@@ -245,7 +279,7 @@ func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it r
 	}
 	why := unresolvedRouteWhy(x)
 	msg := "no exact identifier names exactly one live session for this " + routeItemNoun(it) + " (" + why +
-		"), so muster routes it nowhere: focus titles, repo names and other words are never a target. "
+		"), so muster routes it nowhere: focus titles, folder names and other words are never a target. "
 	msg += s.surfaceUnresolvedRoute(ctx, chief, it, why)
 	// Only isToolErr's keys, so MCP flags it an error.
 	out := map[string]any{"refused": RefusedNoExactTarget, "error": msg}
@@ -348,6 +382,6 @@ func (s *Server) unresolvedRouteQuestion(ctx context.Context, m plugins.Message,
 	}
 	head := messageHeadline(label, m)
 	q := head + "\n\nNot routed to a session: " + fence.Sanitize(why) + ". muster routes a message only to a session " +
-		"a pull request or branch it names points to.\n\n" + messageAskBody(m)
+		"a pull request or branch it names points to, or to the one live session on a repository it names.\n\n" + messageAskBody(m)
 	return fence.Cut(q, attention.MaxQuestionRunes), head
 }
