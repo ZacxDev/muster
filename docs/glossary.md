@@ -37,8 +37,9 @@ through muster's proxy without seeing it. [connectors.md](connectors.md).
 the opposite of a mirrored session. [provisioner.md](provisioner.md),
 [mirroring.md](mirroring.md#mirrored-sessions-and-dispatched-agents).
 
-**Episode.** One stop of a session (waiting on you, or stalled), pushed once
-when it needs you; a stalled one is not pushed, only marked in the agent list.
+**Episode.** One stop of a session (waiting on you, or stalled), pushed once;
+a stall the classifier judged (it asked nothing) is not pushed unless the
+chief says notify, only marked in the agent list.
 [features.md](features.md#session-state).
 
 **Features page.** `/account/features`: every feature by a plain name, what it

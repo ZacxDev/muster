@@ -40,9 +40,10 @@ const (
 	// a step-up confirmation card, a content set, a chief's proposal, an
 	// officer's dispatch approval card. Never an acting button.
 	KindConfirm Kind = "confirm"
-	// KindSession: a mirrored session waits at a prompt or needs you, or the
-	// chief noticed one may be waiting. A STALLED session is never pushed
-	// (internal/api session_push.go): it is marked in the agent list instead.
+	// KindSession: a mirrored session waits at a prompt or is stalled, or the
+	// chief noticed one may be waiting. A stall the classifier judged is not
+	// pushed unless the chief said notify (internal/api session_push.go,
+	// stallMarkOnly): it is marked in the agent list instead.
 	KindSession Kind = "session"
 	// KindAttention: anything else in the attention queue (the event's
 	// default, for a push that names no finer kind).
@@ -118,7 +119,7 @@ func badgePath(k Kind) string { return "/static/badges/" + string(k) + "-96.png"
 var Kinds = []KindSpec{
 	{KindAsk, "an agent's or a session's question", badgePath(KindAsk), ActionsAskOptions},
 	{KindConfirm, "a step-up confirmation, a content set, a proposal, a dispatch approval", badgePath(KindConfirm), ActionsOpen},
-	{KindSession, "a session waiting at a prompt, or noticed by the chief", badgePath(KindSession), ActionsOpen},
+	{KindSession, "a session waiting at a prompt, stalled, or noticed by the chief", badgePath(KindSession), ActionsOpen},
 	{KindAttention, "anything else in the attention queue", badgePath(KindAttention), ActionsOpen},
 	{KindTask, "a task ready for review, created, commented on, or its agent up", badgePath(KindTask), ActionsOpen},
 	{KindAgent, "an agent finished, failed, went quiet, or notified you", badgePath(KindAgent), ActionsOpen},
