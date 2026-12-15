@@ -196,7 +196,7 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	switch {
 	case a.Status != attention.Open:
 		// A settled ask is not asking any more: its state is the heading.
-		heading = askClosedState(a.Status)
+		heading = askClosedState(a)
 	case a.StepUp != nil:
 		// A step-up card is muster's own: its action is the heading.
 		heading = textplain.Title(stepUpTitleText(a.StepUp))
@@ -425,10 +425,17 @@ func askStepUpPhoneHTML(size string) string {
 	return `<p class="break-words ` + size + ` text-fg2" data-ask-stepup-phone>` + askStepUpPhoneLine + `</p>`
 }
 
-// askClosedState is a settled ask's state in words: the ask page's heading and
-// its live region's outcome line.
-func askClosedState(st attention.Status) string {
-	switch st {
+// askNotedState is a noted message's state (attention.Ask.NotedMessage): it
+// was filed closed, never asked, so nobody dismissed it.
+const askNotedState = "No action needed"
+
+// askClosedState is a settled ask's state in words: the ask page's heading,
+// its live region's outcome line, the Done card's and a search result's.
+func askClosedState(a attention.Ask) string {
+	if a.NotedMessage() {
+		return askNotedState
+	}
+	switch a.Status {
 	case attention.Answered:
 		return "Answered"
 	case attention.AnsweredInSession:
@@ -458,7 +465,7 @@ func askLiveHTML(a attention.Ask, it attentionItem) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	if a.Status != attention.Open {
-		state := askClosedState(a.Status)
+		state := askClosedState(a)
 		b.WriteString(`<div class="flex flex-col gap-2 rounded-2xl bg-s1 px-4 py-3 ring-1 ring-line" data-ask-closed data-status="` + esc(string(a.Status)) + `">
 <p class="text-base font-semibold text-fg">` + esc(state) + `</p>
 `)

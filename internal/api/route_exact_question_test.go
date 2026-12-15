@@ -49,13 +49,13 @@ func TestTheUnresolvedRouteQuestionLeadsWithTheMessage(t *testing.T) {
 			why: "2 sessions are named: mirror:aaa by example/app#12; mirror:bbb by example/app#13",
 			m: plugins.Message{ID: 9310, PluginID: 5, Sender: "soak-watch@agents.example.test",
 				Subject: "Soak green: promote build 812 to stable?", Body: "Six hours clean on canary."},
-			question: "Agent mail: soak-watch@agents.example.test (unverified sender) — Soak green: promote build 812 to stable?\n\n" +
+			question: "Agent mail: soak-watch@agents.example.test (unverified) — Soak green: promote build 812 to stable?\n\n" +
 				"Not routed to a session: 2 sessions are named: mirror:aaa by example/app#12; mirror:bbb by example/app#13. " +
 				"muster routes a message only to a session a pull request or branch it names points to.\n\n" +
 				"From: soak-watch@agents.example.test " + plugins.UnverifiedSenderMark + "\n" +
 				"Subject: Soak green: promote build 812 to stable?\nMessage: 9310\n\n" +
 				"Six hours clean on canary." + settles,
-			head: "Agent mail: soak-watch@agents.example.test (unverified sender) — Soak green: promote build 812 to stable?",
+			head: "Agent mail: soak-watch@agents.example.test (unverified) — Soak green: promote build 812 to stable?",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,7 +77,7 @@ func TestTheUnresolvedRouteQuestionLeadsWithTheMessage(t *testing.T) {
 func TestALongUnresolvedRouteHeadlineIsCutAsStored(t *testing.T) {
 	head := messageHeadline("Agent mail", plugins.Message{Sender: "soak-watch@agents.example.test",
 		Subject: "Soak green: promote build 812 to stable?"})
-	const want = "Agent mail: soak-watch@agents.example.test (unverified sender) — Soak green: pr…"
+	const want = "Agent mail: soak-watch@agents.example.test (unverified) — Soak green: promote b…"
 	if got := attention.CleanHeadline(head); got != want {
 		t.Fatalf("stored headline: got %q, want %q", got, want)
 	}

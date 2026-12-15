@@ -167,6 +167,15 @@ async function script(body: { input?: { type?: string; content?: string; call_id
       usage: { input_tokens: 330_000, output_tokens: 777, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 2_345 },
     };
   }
+  // A turn whose context is the number it names (CTX-FILL-<tokens>), all of
+  // it input: the header's chip of THAT chat reads it back.
+  const fill = /CTX-FILL-(\d+)/.exec(first);
+  if (fill) {
+    return {
+      text: 'GOT: ' + first.slice(-200),
+      usage: { input_tokens: Number(fill[1]), output_tokens: 555, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+    };
+  }
   const hold = /HOLD-ME-(\w+)/.exec(first);
   if (hold) {
     await gate(hold[1]).wait();
@@ -1149,6 +1158,100 @@ for (const vp of [
       expect(page.url(), 'the grid stays').toBe(grid);
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       expect(sw).toBeLessThanOrEqual(cw);
+    });
+  });
+}
+
+// The header's context chip on the chief page, after the page's other tests:
+// it leaves a reading on the PRIMARY, and the panel's sessions trigger carries
+// the panel's chip, so the panel test's tap on the trigger's centre would land
+// on that chip if this ran before it.
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the chief page's header chip on a ${vp.name}`, () => {
+    test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
+
+    // The header's context chip is the OPEN chat's: a chat with no reading
+    // shows none (never the primary's), and switching chats moves the chip to
+    // the chat switched to, live. Each chat's fill is its own number (no fake
+    // model window is known, so the chip shows the count and its popover the
+    // exact tokens). An invariant guard (green where it was written); red when
+    // the chip's partial reads the primary's row for every chat.
+    test('the header\'s context chip follows the chat on screen: none before its first reading, its own after', async ({ page }) => {
+      test.setTimeout(120_000);
+      const tap = (l: ReturnType<Page['locator']>) => (vp.use.hasTouch ? l.tap() : l.click());
+      const chip = page.locator('header #chief-context-chip');
+      const detail = page.locator('#chief-context-detail [data-ctx-detail]');
+      const socket = () => expect.poll(() => page.evaluate(() => (window as any).__cgChat?.ws?.readyState ?? -1), { timeout: 15_000 }).toBe(1);
+      const open = async (sid: string) => {
+        await openSessions(chats(page), vp.use.hasTouch);
+        await tap(chats(page).locator(`[data-chief-chat-row="${sid}"]`));
+        await page.waitForURL((u) => sessionOf(u.toString()) === sid);
+        await expect(chats(page).locator(`[data-chief-chat-row="${sid}"]`)).toHaveAttribute('aria-current', 'true');
+      };
+      await openChiefPage(page);
+      const primary = await currentId(chats(page));
+      // The primary's reading: 271,828 tokens.
+      await sendOnPage(page, `primary fill CTX-FILL-271828 (${vp.name})`);
+      await expect(pageLog(page)).toContainText(`GOT: primary fill CTX-FILL-271828 (${vp.name})`, { timeout: 20_000 });
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('272k', { timeout: 10_000 });
+      await expect(detail).toContainText('271,828 tokens');
+
+      // + opens a chat with no reading yet: NO chip — not the primary's.
+      await openSessions(chats(page), vp.use.hasTouch);
+      const url0 = page.url();
+      // The new chat's own context answer: the chip is judged after it came.
+      const answered = page.waitForResponse((r) => r.url().includes('/chat-context?') && !r.url().includes('session=' + primary + '&') && !r.url().endsWith('session=' + primary));
+      await tap(chats(page).locator('button[data-chief-side-chat]'));
+      await page.waitForURL((u) => u.toString() !== url0);
+      const side = sessionOf(page.url())!;
+      expect(side).not.toBe(primary);
+      expect((await answered).url(), 'the slot asked for the open chat').toContain('session=' + side);
+      await expect(page.locator('header #chief-context')).toHaveAttribute('data-chief-context-slot', side);
+      await expect(chip, 'a chat with no reading shows no chip').toHaveCount(0);
+
+      // Its own reading: 141,421 tokens.
+      await socket();
+      await sendOnPage(page, `side fill CTX-FILL-141421 (${vp.name})`);
+      await expect(pageLog(page)).toContainText(`GOT: side fill CTX-FILL-141421 (${vp.name})`, { timeout: 20_000 });
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await expect(detail).toContainText('141,421 tokens');
+
+      // A turn of the PRIMARY while the side chat is on screen (the CLI's
+      // door, which answers in the primary): its end refreshes the chip, and
+      // the refresh is still the side chat's.
+      const slot = page.locator('header #chief-context');
+      await expect(slot).toHaveAttribute('hx-get', new RegExp(`[?&]session=${side}(&|$)`));
+      const refreshed = page.waitForResponse((r) => r.url().includes('/chat-context?'), { timeout: 20_000 });
+      const asked = await api('POST', `/api/agents/${chiefName}/messages`, { message: `primary again CTX-FILL-333777 (${vp.name})` });
+      expect(asked.status).toBe(200);
+      expect((await refreshed).url(), 'the refresh asks for the side chat').toContain('session=' + side);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k');
+      await expect(detail).toContainText('141,421 tokens');
+
+      // A direct load of the side chat's URL, and a reload: its own.
+      await page.goto(origin + '/agents/' + chiefName + '?session=' + side);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await page.reload();
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await expect(detail).toContainText('141,421 tokens');
+
+      // Back to the primary: its chip (its newest reading), then the side
+      // chat's again.
+      await open(primary);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('334k', { timeout: 10_000 });
+      await expect(detail).toContainText('333,777 tokens');
+      await open(side);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await expect(detail).toContainText('141,421 tokens');
+      await expect(chip).toBeVisible();
+      // The browser's Back (the history the switch pushed): the primary's again.
+      await page.goBack();
+      await page.waitForURL((u) => sessionOf(u.toString()) === primary);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('334k', { timeout: 10_000 });
+      await expect(detail).toContainText('333,777 tokens');
     });
   });
 }

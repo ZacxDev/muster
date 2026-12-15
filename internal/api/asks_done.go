@@ -420,7 +420,7 @@ func closedState(a attention.Ask) string {
 	if a.StepUp != nil && a.Status == attention.Answered && strings.TrimSpace(a.Answer) != "" {
 		return a.Answer
 	}
-	return askClosedState(a.Status)
+	return askClosedState(a)
 }
 
 // closedCardHTML is THE CLOSED CARD (see the file's header), keyed key: the

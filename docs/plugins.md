@@ -777,11 +777,13 @@ this route is how a plugin learns of either.
 | `external_id` | yes | 1 to 200 bytes, no spaces or control characters. The idempotency key, unique per plugin. |
 | `body` | yes | 1 byte to 16 KiB |
 | `sender`, `subject` | no | 200 characters each |
+| `sender_name` | no | Your display name for `sender`, one line, 200 characters: a channel's name (`#build-chat`), a person's name. An ask about the message leads with it instead of `sender`, which its **From** line keeps (with any ids your `sender` carries) ([below](#routing-a-message-to-a-session)). Default: none, and the ask leads with `sender`. |
 | `received_at` | no | RFC 3339 |
 | `no_reply` | no | `true` marks a message nobody may answer (see below). Default `false`. |
 | `sender_verified` | no | `true` asserts that YOU authenticated `sender` (see below). Default `false`. |
 | `thread` | no | The upstream's thread id: 1 to 200 bytes, no spaces or control characters, matched exactly. A reply on a thread one of your mirrored sessions started goes to that session ([below](#a-reply-on-a-thread-a-session-started)). |
 | `human_conversation` | no | `true` marks the sender as a person writing in a direct conversation (a chat DM): a route of the message waits 4 hours instead of 30 minutes ([below](#routing-a-message-to-a-session)). Default `false`. |
+| `class` | no | `"status"` marks a status message: it reports something and asks nothing of your owner (see below). Any other value is refused. Default: none. |
 
 | answer | meaning |
 |---|---|
@@ -808,6 +810,26 @@ from an address that does not take replies. Then:
   the session's answer goes to the chief, never to the sender;
 - the database refuses any reply draft for it, whatever writes it;
 - the mark cannot be changed once the message is stored.
+
+`no_reply` does **not** mean the message needs nothing: a message nobody may
+reply to can still need your owner (a release approval, a review request), and
+it raises an ask like any other. To say a message needs nothing, send
+[`class: "status"`](#class-status).
+
+#### `class: "status"`
+
+Set `class: "status"` on a message that reports something and asks nothing of
+your owner: a status update, a soak or build report, channel chatter you relay
+for the record. When your chief routes it to no session, or (from a
+[`threads`](#capabilities) plugin) does not act on it, muster records it for
+your owner as a closed notice instead of an open ask
+([below](#routing-a-message-to-a-session)): no notification, nothing to
+dismiss, its state *No action needed*. It changes nothing else: it may be
+`no_reply` or not, and is routed, drafted and settled as any other message.
+Like every field, it cannot be changed once the message is stored.
+
+🔴 **Until your plugin sends the mark, its messages keep raising asks**, status
+or not: muster never guesses it from the text, the sender or `no_reply`.
 
 #### `sender_verified`
 
@@ -4008,7 +4030,10 @@ awaiting a disposition **15 minutes** after its
 delivery is put in front of you by muster: the attention sweep (every 30 s)
 raises an [ask](attention.md), asked by `muster`, showing the sender (with the
 **UNVERIFIED** mark unless the plugin verified the sender), the subject, the
-plugin and id, and the first 600 characters. Messages from every other plugin,
+plugin and id, and the first 600 characters — except a message its plugin sent
+with [`class: "status"`](#class-status), which is recorded as a closed notice
+and settled instead, with no ask and no notification
+([how](#routing-a-message-to-a-session)). Messages from every other plugin,
 whatever it is named, never raise one: Discord DMs, for one, you already read in Discord, and a
 chief that answers few of them would otherwise turn each into an ask. An
 unconfirmed delivery (its turn was cut off) is not judged either: it waits on
@@ -4075,11 +4100,37 @@ while one is open raises none) and a message as an ask (one OPEN ask per
 message, migration `0231`: a message whose earlier ask expired or was answered
 gets a new one). The message's ask leads with the message: its first line, its
 headline and its notification's first line are the plugin, the sender and the
-subject (`Discord: Robin Vale`, `Agent mail: bot@example.test (unverified
-sender) — Approve v2.4.0 for release`). Under it, "Not routed to a session:"
-and why, then the message itself. Most such messages belong to no session (a
+subject (`Discord: Robin Vale`, `Agent mail: bot@example.test (unverified) —
+Approve v2.4.0 for release`). The sender there is the plugin's
+[`sender_name`](#post-pluginv1messages-an-inbound-message) when it sent one
+(`#build-chat`, a person's name), else the raw `sender`, with no id. A sender
+the plugin did not verify keeps a short **(unverified)** mark there, display
+name or not, so a notification cannot pass as the person it names; a verified
+sender has none. The **From** line under it keeps the raw `sender` and the
+full UNVERIFIED mark. Under the first line, "Not routed to a session:" and
+why, then the message itself. Most such messages belong to no session (a
 person's direct message, a status notice), so this is information, not an
-error. The refusal says what is true: that it is in front of you,
+error.
+
+**A status message is noted, not asked.** When that message was sent with
+[`class: "status"`](#class-status) (it reports something and asks nothing),
+muster raises no ask: it records the message as a
+[notice](attention.md#notices) **filed closed** — on the Asks page's **Done**
+tab (and the **Notices** filter and search), with the whole message, its
+state *No action needed* — and settles the message (`muster: a status message
+that asks nothing of the owner …`). It is never open: it is not counted, needs
+no Dismiss and sends no notification. At most one notice is filed per message,
+however many routes race (`attention_asks_one_notice_per_plugin_message`), and
+a later route of it raises nothing. The chief is told so, and that if you must
+act on it, it should file a task (`task_create_gated`) or ask you
+(`ask_owner`); if the settle failed, the chief is told that instead of "it is
+now settled". The line is the plugin's own `class` field, never the message's
+words. **`no_reply` is not that line:** it says nobody may reply, not that
+nobody needs to act (a release approval can arrive `no_reply`), so a
+`no_reply` message without the mark raises its open ask and notification like
+any other.
+
+The refusal says what is true: that it is in front of you, that it was noted,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
 repository names and other words are never a target. A task tagged

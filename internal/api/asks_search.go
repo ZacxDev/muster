@@ -246,7 +246,7 @@ func asksSearchHTML(raw string, res asksSearchResult, now time.Time) string {
 func askSearchState(a attention.Ask) string {
 	state := "Open"
 	if a.Status != attention.Open {
-		state = askClosedState(a.Status)
+		state = askClosedState(a)
 	}
 	if a.Kind == attention.KindNotice {
 		return "Notice · " + state

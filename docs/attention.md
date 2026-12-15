@@ -96,7 +96,7 @@ filtered to that asker (below).
 | kind | what | where it comes from | how you act on it |
 |---|---|---|---|
 | Notice | A pointer at one of your sessions that looks like it is waiting on you, raised by a live [chief nudge](chief-nudges.md#live-mode) ([below](#notices)). Shown titled by its window's name, with its tmux target ([`<where>`](#how-a-window-is-named), resolved when drawn) on the card head's second line, then its focus title and the chief's short message. | `attention_asks` rows of kind `notice` (migration 0071), joined to the chief's decision for the session. | **View in session** goes to it, or **Dismiss**. It has **no answer box**: there is nothing to answer. It leaves the list when the session moves on. |
-| Question | An agent called `attention_ask`, or muster raised one itself, shown as asked by `muster`: a plugin's mention of an in-progress task when you have no chief ([task routing](plugins.md#routing-a-task-to-the-chief)), or a message from a plugin with the [`threads`](plugins.md#capabilities) capability (agent-to-agent mail) your chief did not act on ([plugins](plugins.md#a-message-the-chief-does-not-act-on)); nothing waits on its answer. | `attention_asks` (migration 0025; muster's own asker, 0028; the message link, 0051) | Tap one of the agent's options (full-width, first); or tap a **suggested reply** (where [suggestions](#suggested-replies-to-an-ask) are on) to put it in the answer box, or type or dictate into the box (every question card has it, with its mic); **Answer** sends it, and nothing is sent before. **Dismiss without answering** withdraws it. |
+| Question | An agent called `attention_ask`, or muster raised one itself, shown as asked by `muster`: a plugin's mention of an in-progress task when you have no chief ([task routing](plugins.md#routing-a-task-to-the-chief)), or a message from a plugin with the [`threads`](plugins.md#capabilities) capability (agent-to-agent mail) your chief did not act on ([plugins](plugins.md#a-message-the-chief-does-not-act-on)), or a message your chief could route to no session ([plugins](plugins.md#routing-a-message-to-a-session); one its plugin sent with `class: "status"` is a [noted message](#notices) instead, never a question); nothing waits on its answer. | `attention_asks` (migration 0025; muster's own asker, 0028; the message link, 0051) | Tap one of the agent's options (full-width, first); or tap a **suggested reply** (where [suggestions](#suggested-replies-to-an-ask) are on) to put it in the answer box, or type or dictate into the box (every question card has it, with its mic); **Answer** sends it, and nothing is sent before. **Dismiss without answering** withdraws it. |
 | Session waiting | A mirrored Claude Code or **opencode** window whose session reports `waiting` (a permission prompt, a question; for opencode a **permission request**). Shown with **what it waits on** (below) as its one line, its focus title, its exact tmux target ([`<where>`](#how-a-window-is-named)) and its age. | The mirror hub's live window list; nothing is stored. | **View in session** opens it (the rendered view). An opencode **permission request** on an `-interactive` host offers **Allow once** / **Reject** (never "always"), answered through opencode's API ([mirroring.md](mirroring.md#opencodes-permission-requests-and-questions)). On a host that does not relay, the card says the answer can't be relayed from here. It leaves the list when the session stops waiting — answered here, or in the terminal. |
 | Session question | A mirrored session's `AskUserQuestion`, registered by the `muster-mirror ask` hook and shown in the terminal and the rendered view at once — or an **opencode** window's question-tool form, read by the host from opencode's server. | The open question (`internal/askq`), live; an opencode question from the hub's live window list. It leaves the queue once answered in either place, dismissed, replaced by a newer question, or its session is gone. It survives a muster restart: muster reads it open again in its waiting session's transcript ([mirroring.md](mirroring.md#a-question-survives-a-muster-restart-and-a-host-reconnect)). Such a window is this ONE item — its question, or, when it asks several, each one's first line, numbered (an opencode form: its first question and how many more) — never also "Session waiting". | **View in session** opens the rendered view, where the question card is (a Claude Code question's card says **Answer in session**). An opencode question of ONE single-select question (at most 4 options) offers its options on the card when its host is `-interactive`; any other is answered in the terminal, and the card says so. |
 | Task to route | A plugin handed a task to your chief ([task routing](plugins.md#routing-a-task-to-the-chief)) and the chief has not routed it: there is no chief, it is not running or busy, or it took the event and did not act. Shown as the task's number and title. | `plugin_messages` task events with no routing or start recorded for their task at or after the event's latest delivery attempt, or its creation if it has had none (audit rows), whose task is not complete or dismissed; nothing is copied. | **Open task** opens it. It leaves the list when the chief routes the task or starts an agent on it, or the task is complete or dismissed. No notification of its own: the task's "New task" push already went. |
@@ -474,8 +474,9 @@ its ⓘ. With the ask log off there is no Log tab.
 
 ### Notices
 
-A **notice** is an item that points at a session and asks nothing. Today only a
-live [chief nudge](chief-nudges.md#live-mode) raises one. It is stored as an
+A **notice** is an item that points at a session and asks nothing. A live
+[chief nudge](chief-nudges.md#live-mode) raises one; a plugin's status
+message is recorded as one, filed closed (a *noted message*, below). It is stored as an
 `attention_asks` row of kind `notice` (migration 0071), and it differs from a
 question in four ways:
 
@@ -503,7 +504,25 @@ question in four ways:
 - **Withdrawn when the session moves on**, as a nudge ask was. **Dismiss**
   withdraws it at once. Otherwise it expires after 24 hours.
 
-Its notification's title is `<where> may be waiting on you`.
+**A noted**A noted message** is the one notice that is never open. When a plugin
+message would become a question — your chief routed it and no session is
+named, or (from a `threads` plugin) nobody acted on it within 15 minutes — and
+its plugin sent it with [`class: "status"`](plugins.md#class-status) (it
+reports something and asks nothing of you), muster files a notice **already
+closed** instead of a question
+([plugins](plugins.md#routing-a-message-to-a-session)): it is on the **Done**
+tab, the **Notices** filter and search, never on the Open tab, never in the
+open count, with no Dismiss and no notification. Its state reads *No action
+needed* — true by the plugin's own declaration, and not *Dismissed*: nobody
+dismissed it. It leads with the message (`Discord: #build-chat
+(unverified)`), then why nothing was asked, then the message with its full
+**From** line. The rule is the plugin's `class` field, never the message's
+words and never `no_reply` (which says nobody may reply, not that nobody needs
+to act); until a plugin sends the mark, its messages keep raising questions.
+The row is a notice that names its message (`attention_asks.plugin_message_id`),
+which only a noted message is, and there is at most one per message
+(`attention_asks_one_notice_per_plugin_message`).
+fication's title is `<where> may be waiting on you`.
 Its body is the session's focus title and the chief's message. It carries no
 `ask` payload, so a paired phone draws no buttons for it; an Android app that
 predates notices does the same, because it draws buttons only from `ask`

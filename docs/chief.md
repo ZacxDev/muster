@@ -2239,9 +2239,12 @@ mirrored session's header has. The **context chip** shows the model the chat's
 latest turn ran on and how much of its context window the chat uses —
 **sonnet · 38%** — tinted amber from 70% and red from 90%. Tap it for the exact
 numbers: the model's whole id, the tokens and the window (**sonnet — 76,400 of
-200,000 tokens (38%)**; hovering shows the same). It shows nothing until a turn
-of that chat has reported its usage, and updates when a turn of the chief
-starts or ends or a reply is stored. The **ⓘ** beside it says which model the
+200,000 tokens (38%)**; hovering shows the same). The chip is always the chat
+on screen's: on a side chat it shows that chat's model and fill, never the
+primary's, and when you switch chats (the sessions list, or the browser's Back)
+it shows the chat you switched to. It shows nothing until a turn of that chat
+has reported its usage (a new chat has no chip, even when the primary has one),
+and updates when a turn of the chief starts or ends or a reply is stored. The **ⓘ** beside it says which model the
 chat is set to (or its runtime's default), the model its latest turn ran on, its
 runtime, which chat it is, and the agent's and session's ids. In the chief
 panel, which has no such header, the chip is on the bar's trigger instead, and
