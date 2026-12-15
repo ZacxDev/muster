@@ -4086,12 +4086,17 @@ identifier names:
   and neither is one that claimed the task and then released the claim (set it
   back to open, or its upstream claim was released): it dropped the task. A
   session that only filed a task, often to hand it off, is not its owner;
-- **only when none of those names a live session, and the item names no pull
-  request in any shape** (`owner/repo#N` or its URL, and also `#N`, `PR N`,
-  `PR #N`, `pr1431`, `pull/N`, `pull request N`): a repository the item names
+- **only when none of those names a live session, and the item does not
+  mention a pull request at all**: no `owner/repo#N` or its URL, none of the
+  words PR, PRs, MR, MRs, pull, pull request or merge request (any case, as
+  a whole word, or `pr1431`), and no `#` or `!` right before a digit (spaces
+  and digits read as Unicode, so a non-breaking space or full-width digits
+  count). A text that says "pull" in passing is refused too, on purpose: a
+  refusal puts the item in front of you. Then: a repository the item names
   as `owner/name` or as its `https://github.com/owner/name` URL in its prose
-  (not inside a fenced code block, a quoted or indented line, or a stack
-  trace's scheme-less path), or a task's own repo field, when **exactly
+  (not inside a fenced code block, an HTML `<pre>` or `<blockquote>`, an
+  inline code span, a quoted or indented line, or a stack trace's
+  scheme-less path), or a task's own repo field, when **exactly
   one** of your live sessions is on it: its checkout's origin is that
   repository, as its host reports it, or muster recorded it creating a pull
   request of it. With two or more on it, it is refused and put in front of you
