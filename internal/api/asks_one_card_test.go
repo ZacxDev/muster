@@ -93,8 +93,8 @@ func TestEveryAsksListItemIsACard(t *testing.T) {
 	// A plugin pairing request is an Open card of its own (draftsTabItem).
 	pair := attentionItem{Key: pairKey(9), Kind: attentionKindPlugin, Source: "plugin pairing", Text: "A plugin asks for a token", Link: pairLink(9), Since: now}
 	open, _ := askFeedHTML(append(designItems(), pair), `<ul data-attention-episodes>`+
-		episodeCardHTML("episode-1", sessionstate.StateNeedsYou, "Ledger cleanup", "", "", "", now.Add(-time.Hour), now)+
-		episodeCardHTML("episode-2", sessionstate.StateStalled, "Billing", ui.AsksQuietCardClass, "", "", now.Add(-time.Hour), now)+`</ul>`, 2, now)
+		episodeCardHTML("episode-1", sessionstate.StateNeedsYou, "Ledger cleanup", "", "", "", now.Add(-time.Hour), now, episodeActions{})+
+		episodeCardHTML("episode-2", sessionstate.StateStalled, "Billing", ui.AsksQuietCardClass, "", "", now.Add(-time.Hour), now, episodeActions{})+`</ul>`, 2, now)
 	b.WriteString(open)
 	clear, _ := askFeedHTML(nil, "", 0, now)
 	b.WriteString(clear)

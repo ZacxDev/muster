@@ -208,7 +208,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		uncounted = " data-asks-uncounted"
 	}
 	b.WriteString(`<li id="` + esc(it.Key) + `" class="` + ui.AsksFeedCardClass + `" data-attention-item data-kind="` + esc(it.Kind) +
-		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" tabindex="-1">
+		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="true" tabindex="-1">
 `)
 	// THE HEAD: badge, who, how long — one toggle. An ask leads with its
 	// SENDER LINE (ask_headline.go): its push's own title, bold and wrapping,
@@ -268,7 +268,11 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if it.AskID > 0 && (it.Kind == attentionKindAsk || it.Kind == attentionKindNotice) {
 		chip = ui.AskIDChipHTML(it.AskID)
 	}
-	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page}) + "\n")
+	// 🔴 DRAWN OPEN (operator decision: a long card's full text is readable
+	// in place, never behind a tap that navigates): the more region shown and
+	// the clamp off; its chevron folds it (the feed's script keeps the fold
+	// across the live refresh).
+	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page, Open: true}) + "\n")
 	// AN ASK'S OR A NOTICE'S SOURCE ROW (ask_source.go), right under who:
 	// View in session, the task, the officer, the earlier ask, its officer
 	// work — in place of the footer's links. Any other card keeps its
@@ -387,6 +391,10 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 			rowDismiss = dismiss
 		}
 		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true, drawnProposal: proposal}))
+	case it.reply != nil:
+		// A WAITING WINDOW's reply box (asks_inline.go): sent to that window,
+		// as its session page's composer sends.
+		b.WriteString(sessionReplyFormHTML(it.Key, it.reply))
 	case it.openCode != nil:
 		b.WriteString(`<div data-asks-controls>` + openCodeAskHTML(it) + `</div>
 `)
@@ -408,6 +416,12 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if inRow {
 		footDismiss = ""
 	}
+	// A WAITING WINDOW's Done (asks_inline.go) ends its footer, as Dismiss
+	// ends an ask's: its own hidden form, after the footer.
+	doneForm := ""
+	if waitDoneable(it) {
+		footDismiss, doneForm = asksWaitDoneHTML(it)
+	}
 	if len(links) > 0 || footDismiss != "" {
 		b.WriteString(`<div class="` + ui.AsksCardFooterClass + `" data-asks-footer>` + strings.Join(links, "") + `<span class="flex-1"></span>` + footDismiss + `</div>
 `)
@@ -416,6 +430,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		b.WriteString(`<form id="` + dismissForm + `" method="POST" action="` + attentionPath + `/asks/` + id + `/cancel" hidden` + asksCardFormAttrs(it.Key, attentionPath+`/asks/`+id+`/cancel`) + `></form>
 `)
 	}
+	b.WriteString(doneForm)
 	b.WriteString("</li>\n")
 	return b.String()
 }

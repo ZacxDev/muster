@@ -1145,6 +1145,13 @@ type episodeRow struct {
 	// hub read), nil for none muster can name.
 	wait   *attentionItem
 	opened time.Time
+	// ep is the episode itself; own: it is the reader's own (not a team's);
+	// reply its mirrored window's reply target (sessionReplyTo), nil for none;
+	// act the row's controls (episodeRowActions), drawn on the Asks page.
+	ep    sessionstate.Episode
+	own   bool
+	reply *sessionReply
+	act   episodeActions
 }
 
 // episodeRowsExcept is the open episodes ctx's owner's Asks list draws as
@@ -1198,10 +1205,14 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 			hosts = teamHosts[ep.Owner]
 		}
 		who, _, _, _ := s.episodeWho(ctx, ep, hosts)
-		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt}
+		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt, ep: ep, own: ep.Owner == own}
 		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
 			row.wait = &it
 		}
+		if row.own && ep.Kind == sessionstate.KindMirror {
+			row.reply = sessionReplyTo(rd.hosts, ep.Host, ep.TmuxSession, ep.Window)
+		}
+		row.act = s.episodeRowActions(row)
 		rows = append(rows, row)
 	}
 	return rows, nil
@@ -1233,7 +1244,7 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 		if r.wait != nil {
 			line = attentionWaitLineHTML(*r.wait)
 		}
-		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now))
+		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now, r.act))
 	}
 	b.WriteString("</ul>\n")
 	return b.String()
@@ -1245,7 +1256,11 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 // session in its footer — the way in, through the tap route. extra is a class
 // added to the card (a quiet episode's dimming), quiet the sub line's quiet
 // reason.
-func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now time.Time) string {
+//
+// act is the row's controls (episodeRowActions; the zero value for none): its
+// reply box under what it waits on, and Stop and Dismiss ending its footer,
+// after View in session.
+func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now time.Time, act episodeActions) string {
 	esc := html.EscapeString
 	words, tone := "Stalled", "stalled"
 	if state == sessionstate.StateNeedsYou {
@@ -1259,7 +1274,17 @@ func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now tim
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(tone, words), Who: ui.AsksWhoHTML(
 		`<span class="`+ui.AsksTitleClass+`" data-attention-episode-where>`+esc(who)+`</span>`,
 		`<span class="sr-only" data-attention-episode-state>`+esc(words)+`</span><time datetime="`+opened.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(opened)))+`</time>`+quiet)}) +
-		line + `
-<div class="` + ui.AsksCardFooterClass + `" data-asks-footer><a href="` + esc(attentionOpenURL(key)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session data-attention-episode-open>` + askViewInSession + `</a></div></li>
+		line + act.reply + `
+<div class="` + ui.AsksCardFooterClass + `" data-asks-footer><a href="` + esc(attentionOpenURL(key)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session data-attention-episode-open>` + askViewInSession + `</a>` +
+		episodeFooterEnd(act) + `</div>` + act.forms + `</li>
 `
+}
+
+// episodeFooterEnd is a stalled row's footer's end: Stop and Dismiss, pushed
+// to the right; "" for a row with neither.
+func episodeFooterEnd(act episodeActions) string {
+	if act.stop == "" && act.dismiss == "" {
+		return ""
+	}
+	return `<span class="flex-1"></span>` + act.stop + act.dismiss
 }

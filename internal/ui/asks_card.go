@@ -198,6 +198,9 @@ type AsksHead struct {
 	// on the card that is not a control follows too (the feed's script) — and
 	// a toggle's expand is the chevron alone, a button of its own beside it.
 	Href string
+	// Open draws a toggle expanded (aria-expanded="true"): the card it heads
+	// is drawn data-expanded="true".
+	Open bool
 }
 
 // AsksHeadHTML is head h as the card's top row (AsksCardTopHTML): the head —
@@ -218,7 +221,7 @@ func AsksHeadHTML(h AsksHead) string {
 			if h.More != "" {
 				controls = ` aria-controls="` + html.EscapeString(h.More) + `"`
 			}
-			toggle = `<button type="button" class="` + AsksCardChevronButtonClass + `" aria-expanded="false"` + controls + ` aria-label="` + AsksCardExpandLabel +
+			toggle = `<button type="button" class="` + AsksCardChevronButtonClass + `" aria-expanded="` + strconv.FormatBool(h.Open) + `"` + controls + ` aria-label="` + AsksCardExpandLabel +
 				`" aria-describedby="` + who + `" data-asks-toggle>` + AsksCardChevron + `</button>`
 		}
 		return `<div class="` + AsksCardTopClass + `" data-asks-top>` + link + toggle + h.End + h.Chip + `</div>`
@@ -229,7 +232,7 @@ func AsksHeadHTML(h AsksHead) string {
 			controls = ` aria-controls="` + html.EscapeString(h.More) + `"`
 		}
 		who := html.EscapeString(h.ID) + `-who`
-		head = `<button type="button" class="` + AsksCardHeadClass + `" aria-expanded="false"` + controls + ` aria-label="` + AsksCardToggleLabel +
+		head = `<button type="button" class="` + AsksCardHeadClass + `" aria-expanded="` + strconv.FormatBool(h.Open) + `"` + controls + ` aria-label="` + AsksCardToggleLabel +
 			`" aria-describedby="` + who + `" data-asks-head data-asks-toggle>` + h.Badge + `<span id="` + who + `" class="` + AsksCardWhoClass + `">` + h.Who + `</span>` + AsksCardChevron + `</button>`
 	} else {
 		// A <span> (display: flex), not a <div>: the head is phrasing content
@@ -470,7 +473,10 @@ var asksFeedJS = `(function () {
   window.__asksFeedInit = true;
   var CARD = '[data-asks-card]';
   var CONTROLS = 'a,button,input,textarea,select,label,summary,details,[contenteditable],[data-id-copy],[data-asks-media],[data-asks-controls]';
-  var expanded = {}, lastTab = -1;
+  // expanded / collapsed: the cards the reader opened or closed, by id — a
+  // live refresh draws each card as the server does (a feed card open), and
+  // keeps the reader's choice.
+  var expanded = {}, collapsed = {}, lastTab = -1;
   function reduced() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
   function feed() { return document.getElementById('attention-items'); }
   // openCards: every card (and stalled row) of list that is not settled in
@@ -491,7 +497,7 @@ var asksFeedJS = `(function () {
   }
   function visibleList() {
     var p = document.querySelector('[data-asks-tabs] [role="tabpanel"]:not([hidden])');
-    return p ? (p.querySelector('[data-asks-feed]') || p) : document.querySelector('[data-asks-page-card]');
+    return p ? (p.querySelector('[data-asks-feed]') || p) : (document.querySelector('[data-asks-page-card]') || feed());
   }
   // NOTHING MORE TO SHOW: a collapsed card with no more region whose clamped
   // lines (the question, the context line) already fit shows nothing new when
@@ -505,15 +511,25 @@ var asksFeedJS = `(function () {
     for (var i = 0; i < cl.length; i++) if (cl[i].scrollHeight > cl[i].clientHeight + 1) return true;
     return false;
   }
+  // 🔴 A CARD DRAWN OPEN (the Asks feed's: every card's full text is
+  // readable in place, internal/api askFeedCardHTML) is measured closed — the
+  // clamp only cuts a closed card — and opened again in the same task, before
+  // a paint.
   function markMore(root) {
     Array.prototype.forEach.call((root || document).querySelectorAll(CARD), function (c) {
-      if (c.hasAttribute('data-asks-fixed') || c.getAttribute('data-expanded') === 'true' || c.offsetParent === null) return;
+      if (c.hasAttribute('data-asks-fixed') || c.offsetParent === null) return;
+      var open = c.getAttribute('data-expanded') === 'true';
       var t = c.querySelector('[data-asks-toggle]');
-      if (hasMore(c)) {
+      if (open) c.setAttribute('data-expanded', 'false');
+      var more = hasMore(c);
+      if (open) c.setAttribute('data-expanded', 'true');
+      if (more) {
         c.removeAttribute('data-asks-nomore');
-        if (t) { t.removeAttribute('aria-disabled'); t.setAttribute('aria-expanded', 'false'); }
+        if (t) { t.removeAttribute('aria-disabled'); t.setAttribute('aria-expanded', open ? 'true' : 'false'); }
       } else {
+        // Nothing more to show: not "open" either (its text fits whole).
         c.setAttribute('data-asks-nomore', '');
+        if (open) c.setAttribute('data-expanded', 'false');
         if (t) { t.setAttribute('aria-disabled', 'true'); t.removeAttribute('aria-expanded'); }
       }
     });
@@ -527,7 +543,7 @@ var asksFeedJS = `(function () {
     card.setAttribute('data-expanded', on ? 'true' : 'false');
     var t = card.querySelector('[data-asks-toggle]');
     if (t) t.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (card.id) { if (on) expanded[card.id] = true; else delete expanded[card.id]; }
+    if (card.id) { if (on) { expanded[card.id] = true; delete collapsed[card.id]; } else { delete expanded[card.id]; collapsed[card.id] = true; } }
   }
   // count: THE ONE OPEN COUNT (internal/api asksPendingOf), as the page has
   // it now — the Open feed's cards and stalled rows that wait on the reader
@@ -658,10 +674,20 @@ var asksFeedJS = `(function () {
   // Only the server's own card fragment (asksCardFailed: text/html carrying
   // data-asks-card-refusal) is drawn as sent; anything else — a 401's JSON, a
   // 403, a network failure (status 0) — is one plain sentence, never raw.
-  function refusal(x) {
+  function refusal(x, plain) {
     var st = x ? x.status : 0, ct = '';
     try { ct = (x && x.getResponseHeader('Content-Type')) || ''; } catch (e) {}
     var body = x && typeof x.responseText === 'string' ? x.responseText : '';
+    // A reply box's refusal (the session send route answers in one plain
+    // sentence: not interactive, not confirmed, the prompt guard), as said.
+    if (plain && st >= 400 && ct.indexOf('text/plain') === 0 && body.trim() && body.length < 400) {
+      var pn = document.createElement('p');
+      pn.setAttribute('role', 'alert');
+      pn.setAttribute('data-asks-card-refusal', '');
+      pn.className = '` + AsksCardErrorClass + `';
+      pn.textContent = body.trim();
+      return pn;
+    }
     if (st >= 400 && ct.indexOf('text/html') === 0 && body.indexOf('data-asks-card-refusal') >= 0) {
       var t = document.createElement('template');
       t.innerHTML = body;
@@ -682,7 +708,7 @@ var asksFeedJS = `(function () {
   // post failed, never silently.
   function refused(id, x) {
     var l = leaving[id]; delete leaving[id];
-    var why = refusal(x), list = feed();
+    var why = refusal(x, l && l.plain), list = feed();
     var c = document.getElementById(id);
     if (!c && l && list && (!l.refreshed || l.listed)) {
       c = l.node;
@@ -737,7 +763,10 @@ var asksFeedJS = `(function () {
   document.addEventListener('htmx:beforeRequest', function (e) {
     var form = e.detail && e.detail.elt, card = feedCard(form);
     if (!card) return;
-    if (form.hasAttribute('data-attention-answer')) {
+    // An ANSWER: an ask's answer form, or a waiting session's reply box
+    // (data-asks-reply, internal/api asks_inline.go). A blank one is not sent.
+    var answering = form.hasAttribute('data-attention-answer') || form.hasAttribute('data-asks-reply');
+    if (answering) {
       var box = form.querySelector('textarea'), params = e.detail.requestConfig && e.detail.requestConfig.parameters;
       var opt = params && (params.get ? params.get('option') : params.option);
       if (!(opt && String(opt).trim()) && !(box && box.value.trim())) { e.preventDefault(); if (box) box.focus(); return; }
@@ -754,12 +783,19 @@ var asksFeedJS = `(function () {
     var id = form.getAttribute('data-asks-card-form');
     // An ANSWER (never a dismissal) says where it went once it is taken:
     // the card's session name (data-asks-who, the card head's own title).
-    if (leaving[id] && form.hasAttribute('data-attention-answer')) leaving[id].who = card.getAttribute('data-asks-who') || '';
+    if (leaving[id] && answering) leaving[id].who = card.getAttribute('data-asks-who') || '';
+    // A reply's refusal is the session send route's own sentence (plain text).
+    if (leaving[id] && form.hasAttribute('data-asks-reply')) leaving[id].plain = true;
+    // data-asks-then: once this post is taken, a second one to that route (a
+    // stalled agent's Stop, then its row's Dismiss).
+    var then = form.getAttribute('data-asks-then');
     form.addEventListener('htmx:afterRequest', function (ev) {
       if (ev.target !== form || !leaving[id]) return;
       var x = ev.detail && ev.detail.xhr;
-      if (x && x.status >= 200 && x.status < 300) settle(id, x);
-      else refused(id, x);
+      if (x && x.status >= 200 && x.status < 300) {
+        if (then) try { fetch(then, { method: 'POST', credentials: 'same-origin', headers: { 'HX-Request': 'true', '` + AsksCardHeader + `': '1' } }).catch(function () {}); } catch (err) {}
+        settle(id, x);
+      } else refused(id, x);
     }, { once: true });
   });
 
@@ -893,6 +929,7 @@ var asksFeedJS = `(function () {
     }
     Array.prototype.forEach.call(list.querySelectorAll(CARD), function (c) {
       if (expanded[c.id]) { c.classList.add('asks-instant'); setExpanded(c, true); }
+      else if (collapsed[c.id] && c.getAttribute('data-expanded') === 'true') { c.classList.add('asks-instant'); setExpanded(c, false); }
       if (known[list.id] && !known[list.id][c.id] && !reduced()) { c.classList.add('asks-enter'); setTimeout(function () { c.classList.remove('asks-enter'); }, 400); }
     });
     requestAnimationFrame(function () { Array.prototype.forEach.call(list.querySelectorAll('.asks-instant'), function (c) { c.classList.remove('asks-instant'); }); });

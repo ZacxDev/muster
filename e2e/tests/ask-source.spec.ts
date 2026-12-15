@@ -199,8 +199,9 @@ for (const vp of vps) {
       await expect(li).toBeVisible();
       const feedChips = await checkRow(li, li.locator('[data-attention-text]'), officer, String(ids.earlier), `${vp.key} Asks feed`);
       await noSidewaysScroll(page, `${vp.key} Asks feed`);
+      const drawn = await li.getAttribute('data-expanded');
       sheet = await openWork(page, feedChips.nth(0), PLAN_LINE, officer, vp.touch, `${vp.key} Asks feed, the plan`);
-      await expect(li, 'a tap on a work chip never expands the card').toHaveAttribute('data-expanded', 'false');
+      expect(await li.getAttribute('data-expanded'), 'a tap on a work chip never toggles the card').toBe(drawn);
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
     });

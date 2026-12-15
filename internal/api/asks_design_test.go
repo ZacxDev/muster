@@ -60,9 +60,9 @@ func itemLi(t *testing.T, out, key string) string {
 // cardBadgeLink is the same for a card with a page (an ask's, a notice's):
 // its head is the link to the page, holding the badge and the who line, and
 // the toggle is the chevron, a button of its own after it.
-var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/attention/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="false"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
+var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/attention/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
 
-var cardBadge = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*(?:<div class="[^"]*" data-asks-top>)?<button type="button" class="[^"]*" aria-expanded="false"(?: aria-controls="([^"]+)")? aria-label="Details" aria-describedby="([^"]+)" data-asks-head data-asks-toggle>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)"`)
+var cardBadge = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*(?:<div class="[^"]*" data-asks-top>)?<button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Details" aria-describedby="([^"]+)" data-asks-head data-asks-toggle>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)"`)
 
 // TestTheOpenFeedOrdersCardsByKindWithABadgeEach: one flat feed, in the
 // order questions, notices, waiting sessions, tasks to route; each card opens

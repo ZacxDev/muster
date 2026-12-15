@@ -1,0 +1,367 @@
+package api
+
+import (
+	"context"
+	"html"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/sessionstate"
+	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
+)
+
+// ---------------------------------------------------------------------------
+// EVERY CARD IS ADDRESSED FROM THE PAGE (operator decision: work through the
+// whole Asks list without opening any card). Measured live before: 19 of 28
+// open cards had an inline answer control; the other 9 — mirrored windows
+// waiting on the owner, and session state's stalled rows — only linked to
+// their session. Now:
+//
+//   - A WAITING WINDOW's card (attentionKindSession, a mirrored window of the
+//     reader's own, its host -interactive) draws a reply box that sends to
+//     THAT window through the session page's own send route
+//     (ui.MirrorSendPath, mirrorSend: the same host, -interactive and
+//     fresh-sign-in gates — the box is a data-step-up-form, so a stale
+//     sign-in asks "Confirm it's you" before it posts), and a Done that clears
+//     the card from the open list (asksWaitDone) until the window waits again.
+//   - A STALLED ROW (an episode of the reader's own) draws a Dismiss — the
+//     same end as opening the session (episodeViewed: end_reason 'viewed', so
+//     the same stop is not reopened) — and, for a mirrored window, the same
+//     reply box; for an agent's conversation, the agent page's own Stop
+//     (POST /agents/{id}/stop), after which its row is dismissed too.
+//
+// 🔴 A BOX BEING TYPED INTO OUTLIVES THE LIVE REFRESH: every box here is a
+// <textarea> inside the feed, so the list's refresh (ui.AttentionLiveScript's
+// busy: a textarea focused or holding text) waits, exactly as for an ask's
+// answer box.
+//
+// Every form is a card form (asksCardFormAttrs): htmx posts it with nothing
+// swapped and the feed's script settles the card on a 2xx (the card leaves;
+// a reply says "Sent to <session>") or puts the refusal in its error slot.
+// ---------------------------------------------------------------------------
+
+// The inline routes' paths (registerAttentionRoutes).
+const (
+	asksWaitDonePath       = attentionPath + "/sessions/done"
+	asksEpisodeDismissPath = attentionPath + "/episodes/{id}/dismiss"
+)
+
+// asksEpisodeDismissURL is episode id's Dismiss route.
+func asksEpisodeDismissURL(id int64) string {
+	return strings.Replace(asksEpisodeDismissPath, "{id}", strconv.FormatInt(id, 10), 1)
+}
+
+// sessionReply is where a card's reply box sends: a mirrored window of the
+// reader's own, on a host that takes typed input (-interactive). nil on an
+// item with no box.
+type sessionReply struct {
+	host, session, window string
+}
+
+// sessionReplyTo is the reply target for window (session, window) on host,
+// over hs (the render's one hub read), nil when that host is not the
+// reader's own, not online or not -interactive — the send would be refused.
+func sessionReplyTo(hs []mirror.HostView, host, session, window string) *sessionReply {
+	if host == "" || session == "" {
+		return nil
+	}
+	for _, h := range hs {
+		if h.Host != host {
+			continue
+		}
+		// Hosts' own entries leave Owner 0 (mirrorEntry): a team's host is not
+		// the reader's own, and its send needs the team's owner= — not drawn.
+		if h.Owner != 0 || !h.Online || !h.Interactive {
+			return nil
+		}
+		return &sessionReply{host: host, session: session, window: window}
+	}
+	return nil
+}
+
+// withSessionReplies sets the reply target of every waiting window's card in
+// items (a mirrored window, not an opencode one: its asks are relayed),
+// over hs. The Asks page's renders only (renderAsksPage, its live list).
+func withSessionReplies(items []attentionItem, hs []mirror.HostView) {
+	for i := range items {
+		it := &items[i]
+		if it.Kind != attentionKindSession || it.openCode != nil || it.card.ref.Host == "" {
+			continue
+		}
+		it.reply = sessionReplyTo(hs, it.card.ref.Host, it.card.ref.Session, it.card.ref.Window)
+	}
+}
+
+// asksReplyPlaceholder is a reply box's placeholder.
+const asksReplyPlaceholder = "Reply to the session…"
+
+// sessionReplyFormHTML is card key's reply box: a card form posting to the
+// session page's send route (ui.MirrorSendPath) — the host, session, window,
+// a fresh nonce (the route sends one message once) and the text — gated on a
+// fresh sign-in (data-step-up-form, ui.StepUpWhy's sentence).
+func sessionReplyFormHTML(key string, rp *sessionReply) string {
+	if rp == nil {
+		return ""
+	}
+	esc := html.EscapeString
+	box := "reply-" + key
+	hidden := func(name, value string) string {
+		return `<input type="hidden" name="` + name + `" value="` + esc(value) + `">`
+	}
+	fields := hidden("host", rp.host) + hidden("session", rp.session)
+	if rp.window != "" {
+		fields += hidden("window", rp.window)
+	}
+	fields += hidden("nonce", newSendNonce())
+	return `<form method="POST" action="` + ui.MirrorSendPath + `" class="flex min-w-0 flex-col gap-2" data-asks-reply data-asks-controls` +
+		asksCardFormAttrs(key, ui.MirrorSendPath) + ` data-step-up-form data-step-up-why="` + esc(ui.StepUpWhy(stepup.WindowText())) + `">` + fields + `
+<label for="` + esc(box) + `" class="sr-only">Reply to the session</label>
+<div class="` + ui.AskFormAnswerRowClass + `" data-asks-answer-row><textarea id="` + esc(box) + `" name="text" rows="1" placeholder="` + asksReplyPlaceholder + `" maxlength="` + strconv.Itoa(mirror.MaxPaste) + `" class="` + ui.AskFormAnswerInputClass + `" data-asks-reply-box></textarea>` +
+		`<div class="` + ui.AskFormBoxActionsClass + `" data-asks-answer-actions><button type="submit" class="` + ui.AsksCardSendClass + `" data-asks-reply-send>Send</button></div></div>
+</form>
+`
+}
+
+// asksWaitDoneHTML is waiting card it's Done: a button that sits in its
+// footer, joined by form= to its own hidden card form (so it never carries a
+// typed reply), which clears the card from the open list (handleAsksWaitDone)
+// for as long as the window keeps waiting the wait it shows (its Since).
+func asksWaitDoneHTML(it attentionItem) (button, form string) {
+	esc := html.EscapeString
+	id := it.Key + "-done"
+	button = `<button type="submit" form="` + esc(id) + `" class="` + ui.AsksSecondaryButtonClass + `" data-asks-done>` + asksDoneWord + `</button>`
+	form = `<form id="` + esc(id) + `" method="POST" action="` + asksWaitDonePath + `" hidden` + asksCardFormAttrs(it.Key, asksWaitDonePath) + `>` +
+		`<input type="hidden" name="key" value="` + esc(it.Key) + `"><input type="hidden" name="since" value="` + strconv.FormatInt(waitSince(it), 10) + `"></form>
+`
+	return button, form
+}
+
+// waitDoneable reports whether item it's card draws Done: a mirrored window
+// waiting on the reader (waitingSessionsIn's, its Done keyed there), never an
+// opencode window's ask (answered by its relayed answers) or an agent's
+// approval card.
+func waitDoneable(it attentionItem) bool {
+	return it.Kind == attentionKindSession && it.openCode == nil && it.card.ref.Host != "" && strings.HasPrefix(it.Key, "session-")
+}
+
+// asksDoneWord is what a waiting card's Done says.
+const asksDoneWord = "Done"
+
+// waitSince is the wait waiting item it shows, as the Done record keys it:
+// its Since in Unix milliseconds, 0 for none known.
+func waitSince(it attentionItem) int64 {
+	if it.Since.IsZero() {
+		return 0
+	}
+	return it.Since.UnixMilli()
+}
+
+// asksWaitDone is each owner's waiting windows they marked Done, by item key:
+// the wait (waitSince) each was Done for. A window waiting that same wait is
+// left out of the queue (waitingSessionsIn); one that stopped waiting, or
+// waits a new one, drops its record. In this process's memory: a restart
+// shows a still-waiting window again (never hides a new one).
+type asksWaitDone map[int64]map[string]int64
+
+// markWaitDone records owner's Done of key at since.
+func (s *Server) markWaitDone(owner int64, key string, since int64) {
+	s.attention.mu.Lock()
+	defer s.attention.mu.Unlock()
+	if s.attention.waitDone == nil {
+		s.attention.waitDone = asksWaitDone{}
+	}
+	if s.attention.waitDone[owner] == nil {
+		s.attention.waitDone[owner] = map[string]int64{}
+	}
+	s.attention.waitDone[owner][key] = since
+}
+
+// withoutWaitsDone is items (owner's waiting windows, waitingSessionsIn's,
+// every one the hub lists now) without those owner marked Done for the wait
+// they still show — and owner's records pruned to those. An item session
+// state covers (an episode: its row has its own Dismiss) is never left out.
+func (s *Server) withoutWaitsDone(owner int64, items []attentionItem, covered func(attentionItem) bool) []attentionItem {
+	s.attention.mu.Lock()
+	defer s.attention.mu.Unlock()
+	done := s.attention.waitDone[owner]
+	if len(done) == 0 {
+		return items
+	}
+	out := items[:0:0]
+	seen := map[string]bool{}
+	for _, it := range items {
+		since, ok := done[it.Key]
+		if !ok {
+			out = append(out, it)
+			continue
+		}
+		if since == waitSince(it) && !covered(it) {
+			seen[it.Key] = true
+			continue
+		}
+		out = append(out, it)
+	}
+	for k := range done {
+		if !seen[k] {
+			delete(done, k)
+		}
+	}
+	return out
+}
+
+// handleAsksWaitDone is POST /attention/sessions/done (key, since): the
+// reader's Done of a waiting window's card. The window is the reader's own
+// and waiting that wait NOW (read as the reader, so another owner's key is
+// not found), else 404. A card's post is answered 204 (the card leaves); a
+// plain form goes back to the page.
+func (s *Server) handleAsksWaitDone(w http.ResponseWriter, r *http.Request) {
+	if s.ext.Attention == nil || s.ext.Mirror == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	key := r.PostFormValue("key")
+	since, err := strconv.ParseInt(r.PostFormValue("since"), 10, 64)
+	owner := requestOwner(r.Context())
+	if key == "" || err != nil || owner <= 0 {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	found := false
+	for _, it := range s.waitingSessions(r.Context()) {
+		if it.Key == key && it.Kind == attentionKindSession && waitSince(it) == since {
+			found = true
+			break
+		}
+	}
+	if !found {
+		s.asksInlineGone(w, r, "That session is no longer waiting on you.")
+		return
+	}
+	s.markWaitDone(owner, key, since)
+	// The queue's diff clears the card's notification and every open page
+	// re-reads its list.
+	s.attentionMirrorChanged(owner)
+	s.attentionChanged(owner, key)
+	s.asksInlineDone(w, r)
+}
+
+// asksInlineDone answers an inline action that was taken: 204 to a card's
+// post, else back to the Asks page.
+func (s *Server) asksInlineDone(w http.ResponseWriter, r *http.Request) {
+	if asksCardRequest(r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, attentionPath, http.StatusSeeOther)
+}
+
+// asksInlineGone answers an inline action on a card that is no longer there:
+// 404 with why — the card's error fragment, or the page with the problem.
+func (s *Server) asksInlineGone(w http.ResponseWriter, r *http.Request, why string) {
+	if asksCardRequest(r) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(ui.AsksCardErrorHTML(why)))
+		return
+	}
+	s.renderAttentionPage(w, r, http.StatusNotFound, why)
+}
+
+// handleAsksEpisodeDismiss is POST /attention/episodes/{id}/dismiss: a
+// stalled row's Dismiss. The episode is the reader's own and open (read
+// under their row-level security), else 404. It ends as opening the session
+// ends it (endEpisodeViewed): the stop it shows is handled, and not reopened
+// while the session sits on it.
+func (s *Server) handleAsksEpisodeDismiss(w http.ResponseWriter, r *http.Request) {
+	if !s.sessionStateOn() {
+		http.NotFound(w, r)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	owner := requestOwner(r.Context())
+	if err != nil || id <= 0 || owner <= 0 {
+		s.asksInlineGone(w, r, "No such session.")
+		return
+	}
+	ep, ok, err := s.ext.Episodes.Get(r.Context(), id)
+	if err != nil {
+		s.logger.Printf("session state: dismiss episode %d: %v", id, err)
+		http.Error(w, "could not read the session", http.StatusInternalServerError)
+		return
+	}
+	if !ok || ep.Owner != owner || !ep.EndedAt.IsZero() {
+		s.asksInlineGone(w, r, "That session is no longer stalled.")
+		return
+	}
+	s.endEpisodeViewed(r.Context(), ep, s.episodeStreakNow(r.Context(), ep))
+	s.asksInlineDone(w, r)
+}
+
+// episodeStreakNow is episode ep's session's streak now, as the state pass
+// keys it ("" when it cannot be read: the stored one is kept).
+func (s *Server) episodeStreakNow(ctx context.Context, ep sessionstate.Episode) string {
+	switch ep.Kind {
+	case sessionstate.KindMirror:
+		if s.ext.Mirror == nil || ep.Host == "" || ep.TmuxSession == "" || ep.Window == "" {
+			return ""
+		}
+		return windowStreakKey(s.ext.Mirror.AgentState(ctx, ep.Host, ep.TmuxSession, ep.Window))
+	case sessionstate.KindAgent:
+		if s.ext.Agents == nil || ep.ChatSessionID <= 0 {
+			return ""
+		}
+		last, err := s.ext.Agents.ListRecentChatMessages(ctx, ep.ChatSessionID, 1)
+		if err != nil || len(last) == 0 {
+			return ""
+		}
+		return agentStreakKey(last[len(last)-1])
+	}
+	return ""
+}
+
+// episodeActions are a stalled row's controls (episodeCardHTML): a reply
+// box, Stop and Dismiss with their forms, each "" for none.
+type episodeActions struct {
+	reply, stop, dismiss, forms string
+}
+
+// episodeRowActions is row r's controls for its reader: none for a team's
+// episode (its row is the team's: a member opens it to act); else Dismiss,
+// a reply box for a mirrored window the reader may type into, and Stop for
+// an agent's conversation when agents can be stopped here (the agent page's
+// own Stop route, its row dismissed after it).
+func (s *Server) episodeRowActions(r episodeRow) episodeActions {
+	if !r.own || r.ep.ID <= 0 {
+		return episodeActions{}
+	}
+	esc := html.EscapeString
+	var a episodeActions
+	dismissURL := asksEpisodeDismissURL(r.ep.ID)
+	dismissForm := r.key + "-dismiss"
+	a.dismiss = `<button type="submit" form="` + esc(dismissForm) + `" class="` + ui.AsksSecondaryButtonClass + `" data-asks-episode-dismiss>` + askDismissWord + `</button>`
+	a.forms = `<form id="` + esc(dismissForm) + `" method="POST" action="` + esc(dismissURL) + `" hidden` + asksCardFormAttrs(r.key, dismissURL) + `></form>
+`
+	a.reply = sessionReplyFormHTML(r.key, r.reply)
+	if r.ep.Kind == sessionstate.KindAgent && r.ep.AgentID > 0 && s.lifecycleServed() {
+		stopForm := r.key + "-stop"
+		stopURL := "/agents/" + strconv.FormatInt(r.ep.AgentID, 10) + "/stop"
+		a.stop = `<button type="submit" form="` + esc(stopForm) + `" class="` + ui.AsksSecondaryButtonClass + `" data-asks-episode-stop>` + asksStopWord + `</button>`
+		// data-asks-then: once the stop is taken, the feed's script posts the
+		// row's Dismiss too, so the stopped session's row does not come back
+		// with the next refresh while the state pass has yet to see it gone.
+		a.forms += `<form id="` + esc(stopForm) + `" method="POST" action="` + esc(stopURL) + `" hidden` + asksCardFormAttrs(r.key, stopURL) + ` data-asks-then="` + esc(dismissURL) + `"></form>
+`
+	}
+	return a
+}
+
+// asksStopWord is what a stalled agent's Stop says.
+const asksStopWord = "Stop"

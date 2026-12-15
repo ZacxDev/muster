@@ -103,9 +103,10 @@ func TestAWaitingEpisodeRowSaysWhatItWaitsOn(t *testing.T) {
 			}
 		}
 		// THE FEED CARD (the design review): a card, its way in the footer's
-		// View in session (the tap route), never a form.
+		// View in session (the tap route), never an ASK's answer form — its
+		// controls are the row's own (asks_inline.go: a reply, Dismiss).
 		if !strings.Contains(row, `data-asks-card data-asks-fixed`) || !strings.Contains(row, `data-asks-view-session data-attention-episode-open>`+askViewInSession+`</a>`) ||
-			strings.Contains(row, "<form") {
+			strings.Contains(row, "data-attention-answer") {
 			t.Errorf("the row is not a feed card with View in session:\n%s", row)
 		}
 	})

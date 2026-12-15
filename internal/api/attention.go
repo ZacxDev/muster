@@ -152,6 +152,9 @@ type attentionState struct {
 	// diffMu serialises attentionMirrorChanged's read-and-commit, so a
 	// recompute that read an older hub state can never commit after a newer one.
 	diffMu sync.Mutex
+	// waitDone is each owner's waiting windows marked Done on the Asks page
+	// (asks_inline.go asksWaitDone), under mu.
+	waitDone asksWaitDone
 	// suggesting tracks the asks' suggestion generations this process started
 	// (attention_suggest.go), so a test — and the shutdown, bounded — can wait.
 	suggesting sync.WaitGroup
@@ -450,6 +453,10 @@ type attentionItem struct {
 	// pages that draw cards (withAskSenders); "" draws askSenderTitle's
 	// default (no codename first).
 	sender string
+	// reply is where a waiting window's card's reply box sends
+	// (withSessionReplies: the reader's own window, its host -interactive),
+	// nil for no box. Set for the Asks page only; not serialised.
+	reply *sessionReply
 	// settledHTML, when set, is this ask closed by a decision just made,
 	// drawn settled in its old spot on the Open feed (asks_done.go
 	// settledFeedItem) in place of its open card, and not counted.
@@ -792,6 +799,19 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 			it.Since = time.UnixMilli(wt.since)
 		}
 		out = append(out, it)
+	}
+	// A window its owner marked Done on the Asks page, still waiting the wait
+	// it was Done for, is out of the queue — of the page, the count and the
+	// diff, whose push it clears (asks_inline.go). One session state covers is
+	// an episode's, never left out here.
+	if owner := requestOwner(ctx); owner > 0 {
+		out = s.withoutWaitsDone(owner, out, func(it attentionItem) bool {
+			if !s.sessionStateOn() {
+				return false
+			}
+			_, _, _, ok := episodeCover(hs, it)
+			return ok
+		})
 	}
 	// 🔴 NAMED HERE, NOT ONLY IN withFocus: a held question or a waiting
 	// window is PUSHED from this list directly (the queue's diff, an
@@ -2006,6 +2026,9 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/redeliver", s.requireOperatorWrite(s.handleAttentionRedeliverForm))
 	// A session wake's Retry delivery (session_wake.go): a draft card's.
 	mux.HandleFunc("POST "+attentionPath+"/wakes/{id}/retry", s.requireOperatorWrite(s.handleSessionWakeRetry))
+	// A waiting window's Done and a stalled row's Dismiss (asks_inline.go).
+	mux.HandleFunc("POST "+asksWaitDonePath, s.requireOperatorWrite(s.handleAsksWaitDone))
+	mux.HandleFunc("POST "+asksEpisodeDismissPath, s.requireOperatorWrite(s.handleAsksEpisodeDismiss))
 	mux.HandleFunc("POST "+attentionOpenCodePath, s.requireOperatorWrite(s.handleAttentionOpenCodeAnswer))
 }
 
@@ -2066,6 +2089,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	withSessionReplies(items, rd.hosts)
 	if err != nil {
 		s.logger.Printf("attention: page: %v", err)
 		if problem == "" {
@@ -2258,6 +2282,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	}
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	withSessionReplies(items, rd.hosts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	now := s.now() // as renderAsksPage

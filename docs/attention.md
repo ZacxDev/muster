@@ -97,7 +97,7 @@ filtered to that asker (below).
 |---|---|---|---|
 | Notice | A pointer at one of your sessions that looks like it is waiting on you, raised by a live [chief nudge](chief-nudges.md#live-mode) ([below](#notices)). Shown titled by its window's name, with its tmux target ([`<where>`](#how-a-window-is-named), resolved when drawn) on the card head's second line, then its focus title and the chief's short message. | `attention_asks` rows of kind `notice` (migration 0071), joined to the chief's decision for the session. | **View in session** goes to it, or **Dismiss**. It has **no answer box**: there is nothing to answer. It leaves the list when the session moves on. |
 | Question | An agent called `attention_ask`, or muster raised one itself, shown as asked by `muster`: a plugin's mention of an in-progress task when you have no chief ([task routing](plugins.md#routing-a-task-to-the-chief)), or a message from a plugin with the [`threads`](plugins.md#capabilities) capability (agent-to-agent mail) your chief did not act on ([plugins](plugins.md#a-message-the-chief-does-not-act-on)), or a message your chief could route to no session ([plugins](plugins.md#routing-a-message-to-a-session); one its plugin sent with `class: "status"` is a [noted message](#notices) instead, never a question); nothing waits on its answer. | `attention_asks` (migration 0025; muster's own asker, 0028; the message link, 0051) | Tap one of the agent's options (full-width, first); or tap a **suggested reply** (where [suggestions](#suggested-replies-to-an-ask) are on) to put it in the answer box, or type or dictate into the box (every question card has it, with its mic); **Answer** sends it, and nothing is sent before. **Dismiss without answering** withdraws it. |
-| Session waiting | A mirrored Claude Code or **opencode** window whose session reports `waiting` (a permission prompt, a question; for opencode a **permission request**). Shown with **what it waits on** (below) as its one line, its focus title, its exact tmux target ([`<where>`](#how-a-window-is-named)) and its age. | The mirror hub's live window list; nothing is stored. | **View in session** opens it (the rendered view). An opencode **permission request** on an `-interactive` host offers **Allow once** / **Reject** (never "always"), answered through opencode's API ([mirroring.md](mirroring.md#opencodes-permission-requests-and-questions)). On a host that does not relay, the card says the answer can't be relayed from here. It leaves the list when the session stops waiting — answered here, or in the terminal. |
+| Session waiting | A mirrored Claude Code or **opencode** window whose session reports `waiting` (a permission prompt, a question; for opencode a **permission request**). Shown with **what it waits on** (below) as its one line, its focus title, its exact tmux target ([`<where>`](#how-a-window-is-named)) and its age. | The mirror hub's live window list; nothing is stored. | **Reply** in the card's box: it is sent to THAT window as the session page's composer sends it (the same route, so the same gates: your own host, `-interactive`, and a fresh sign-in — the card asks *Confirm it's you* first when yours is not), without leaving the page; the box is drawn only when the host takes typed input. **Done** takes the card off the open list (and clears its notification) until the window waits again — a new wait brings it back; it is kept in muster's memory, so a restart shows a window still waiting again. **View in session** opens it (the rendered view). An opencode **permission request** on an `-interactive` host offers **Allow once** / **Reject** (never "always"), answered through opencode's API ([mirroring.md](mirroring.md#opencodes-permission-requests-and-questions)). On a host that does not relay, the card says the answer can't be relayed from here. It leaves the list when the session stops waiting — answered here, or in the terminal. |
 | Session question | A mirrored session's `AskUserQuestion`, registered by the `muster-mirror ask` hook and shown in the terminal and the rendered view at once — or an **opencode** window's question-tool form, read by the host from opencode's server. | The open question (`internal/askq`), live; an opencode question from the hub's live window list. It leaves the queue once answered in either place, dismissed, replaced by a newer question, or its session is gone. It survives a muster restart: muster reads it open again in its waiting session's transcript ([mirroring.md](mirroring.md#a-question-survives-a-muster-restart-and-a-host-reconnect)). Such a window is this ONE item — its question, or, when it asks several, each one's first line, numbered (an opencode form: its first question and how many more) — never also "Session waiting". | **View in session** opens the rendered view, where the question card is (a Claude Code question's card says **Answer in session**). An opencode question of ONE single-select question (at most 4 options) offers its options on the card when its host is `-interactive`; any other is answered in the terminal, and the card says so. |
 | Task to route | A plugin handed a task to your chief ([task routing](plugins.md#routing-a-task-to-the-chief)) and the chief has not routed it: there is no chief, it is not running or busy, or it took the event and did not act. Shown as the task's number and title. | `plugin_messages` task events with no routing or start recorded for their task at or after the event's latest delivery attempt, or its creation if it has had none (audit rows), whose task is not complete or dismissed; nothing is copied. | **Open task** opens it. It leaves the list when the chief routes the task or starts an agent on it, or the task is complete or dismissed. No notification of its own: the task's "New task" push already went. |
 | Reply draft | Your chief drafted a reply to a plugin message. Shown as the message's sender and its first 160 characters, and the draft reply's first 160. | `plugin_reply_drafts`, pending ones; nothing is copied. | Not on the Open tab: with [plugins](plugins.md) on, the page has a **Drafts** tab ([below](#the-reply-drafts-tab)), whose label carries the count ("Drafts (2)"). The draft is still in the open count, the Open tab's empty state, its push and `attention_list`. |
@@ -152,14 +152,14 @@ once the page can scroll past its own top: while it cannot, every snap
 position is the same offset, and the browser would pick the first card and
 pull the page down to it as soon as it could scroll.
 
-- **Tap a card** (anywhere outside its buttons, box and links) to **expand** it
-  in place: the question and the why-it's-here line unclamp, and the card shows
-  more — when it started waiting, a second line, a proposal's body, an
-  officer's context. Tap it again (or its head) to collapse it. **View in
-  session** stays at the card's bottom either way. A card with nothing more to
-  show (no second line, nothing its clamp cuts) draws no chevron and does not
-  expand: the browser measures the clamp, so a card can gain the chevron at a
-  narrower width.
+- **Every card is drawn open**: its full text is readable in place — the
+  question and the why-it's-here line unclamped, and the more it has (an ask's
+  full question, a second line, a proposal's body) shown — never behind a tap
+  that leaves the page. Its chevron (or a tap on a card with no page) folds it,
+  and a fold you made outlives the live refresh. **View in session** stays at
+  the card's bottom either way. A card with nothing more to show (no second
+  line, nothing its clamp would cut) draws no chevron: the browser measures the
+  clamp, so a card can gain the chevron at a narrower width.
 - **Swipe sideways** on the feed to move one tab, in the swipe's direction;
   the address follows. A swipe locks to one axis after a few pixels, so a
   vertical scroll never changes the tab, and a swipe that starts in the answer
@@ -575,7 +575,14 @@ is (its window's [`<where>`](#how-a-window-is-named), resolved when drawn, or
 the agent), with how long, and — for a window waiting on a prompt — what it
 waits on (the pending call or question's first line its host already sent, as
 the window's own item would show it). Its footer's **View in session** opens
-the session. It has **no answer box**. A
+the session. It has no ask's answer box, but it is handled where it is: a
+mirrored window's row has a **reply box** sending to that window (the session
+page's own send, with its gates, as a waiting window's card); an agent's row
+has the agent page's own **Stop**; and every row of your own has **Dismiss**,
+which ends its episode exactly as opening the session does (the stop is
+handled and not opened again while the session sits on it). muster has no
+stop for a mirrored tmux window, so its row has none. A team's row is the
+team's: it keeps only its **View in session**. A
 waiting window muster cannot answer is a row here instead of a "Session
 waiting" item (one muster cannot key, from an older host that sends no Claude
 session id, stays a "Session waiting" item with today's push, held the same 60
