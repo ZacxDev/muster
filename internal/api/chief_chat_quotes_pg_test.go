@@ -119,6 +119,7 @@ func (f *nudgeFixture) lastPrompt(t *testing.T) string {
 // (suppressed:quote_unverified).
 func TestAnOwnerTypedChiefChatTurnIsACoveringQuote(t *testing.T) {
 	f := chiefChatFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	id := f.typeToChief(t, chiefChatTyped)
 	f.gw.set(chiefChatReply(id, "chief_chat", chiefChatQuote))
 	queued0 := f.queuedRows(t)
@@ -218,6 +219,7 @@ func TestANonOwnerChiefChatTurnNeverCounts(t *testing.T) {
 	} {
 		t.Run(c.kind, func(t *testing.T) {
 			f := chiefChatFixture(t, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			needsYouLive(f.nudgeFixture, authz.OperatorUserID)
 			chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
 			c.write(t, f, chiefChatTyped)
@@ -290,6 +292,7 @@ func TestAFailedChiefChatReadGivesNothing(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := chiefChatFixture(t, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			id := f.typeToChief(t, chiefChatTyped)
 			if c.fail {
 				failChiefChatRead(t, f.nudgeFixture)
@@ -368,6 +371,7 @@ func TestAnUnverifiableChiefChatQuoteIsSuppressedAndPushes(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := chiefChatFixture(t, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
 			id := f.typeToChief(t, chiefChatTyped)
 			f.gw.set(chiefChatReply(id, c.source, c.quote))
@@ -408,6 +412,7 @@ func TestAnUnverifiedChiefChatQuoteIsNeverTheUntimedEscalation(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := chiefChatFixture(t, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			f.mu.Lock()
 			f.script[0].At = time.Time{} // the owner's session message carries no time
 			f.mu.Unlock()
@@ -451,6 +456,7 @@ func TestTheChiefChatQuoteGate(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, _ := newNeedsYouFixture(t, c.p, c.live)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			if c.needsYou {
 				needsYouLive(f.nudgeFixture, authz.OperatorUserID)
 			}
@@ -484,6 +490,7 @@ func TestTheChiefChatQuoteGate(t *testing.T) {
 // nothing was queued.
 func TestTheChiefChatGateIsReadAgainAtThePaste(t *testing.T) {
 	f := chiefChatFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
 	id := f.typeToChief(t, chiefChatTyped)
 	f.gw.set(chiefChatReply(id, "chief_chat", chiefChatQuote))
@@ -573,6 +580,7 @@ func TestAWholeDecisionWithTheChiefChatInViewIsShadow(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := chiefChatFixture(t, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			if c.chiefChat {
 				chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
 			}
@@ -628,6 +636,7 @@ func TestASameSessionQuoteWithNoChiefChatInViewIsGatedAsBefore(t *testing.T) {
 // stop pushed. RED at the base: pasted (no such gate).
 func TestTheChatInViewGateIsReadAgainAtThePaste(t *testing.T) {
 	f := chiefChatFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
 	f.typeToChief(t, chiefChatTyped)
 	f.judge(t)

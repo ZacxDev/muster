@@ -471,6 +471,7 @@ func TestASessionMinderWithoutSessionStateSuppressesNothing(t *testing.T) {
 // first pass, no push.
 func TestAMindedOwnersStopPushesWithoutWaitingOnTheChief(t *testing.T) {
 	ctl := newMinderRig(t, true)
+	ctl.stallsPush() // the push mechanics, driven by a stalled stop
 	ctl.live()
 	ctl.statePass(t)
 	if got := ctl.episodePushes(); len(got) != 0 {
@@ -478,6 +479,7 @@ func TestAMindedOwnersStopPushesWithoutWaitingOnTheChief(t *testing.T) {
 	}
 
 	r := newMinderRig(t, true)
+	r.stallsPush() // the push mechanics, driven by a stalled stop
 	r.live()
 	r.declare(t, authz.OperatorUserID, minderID)
 	r.statePass(t)

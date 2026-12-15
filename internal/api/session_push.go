@@ -336,7 +336,7 @@ func (s *Server) settleEpisode(octx context.Context, ep sessionstate.Episode, f 
 		return
 	}
 	f.Grace = s.waitingGrace
-	f.Stalled = ep.State == sessionstate.StateStalled
+	f.Stalled = ep.State == sessionstate.StateStalled && !s.pushStalls
 	if !f.Waiting && f.ChiefJudges && !f.OwnerLast {
 		f.D, f.Decided = s.streakDecision(octx, ep)
 	}

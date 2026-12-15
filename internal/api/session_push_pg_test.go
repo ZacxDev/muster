@@ -181,6 +181,7 @@ func TestAStalledStopIsNotPushedButAWaitingOneIs(t *testing.T) {
 // have said.
 func TestShadowModeNeverQuietsAStop(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	j := withJev(t, f.nudgeFixture)
 	j.set(200, 0.02, 0.03, 0.95) // it asked nothing: only shadow mode can keep it pushed
 	f.gw.set(`{"decision":"leave","reason":"nothing to do"}`)
@@ -270,6 +271,7 @@ func TestAQueuedNudgeHoldsThePushAndASentOneKeepsItQuiet(t *testing.T) {
 // counts as handled — the stop pushes.
 func TestAFailedNudgePushes(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	f.pass(t)
@@ -286,6 +288,7 @@ func TestAFailedNudgePushes(t *testing.T) {
 // TestAQueuedNudgeNotSentInTimePushes (regression): the hold is bounded.
 func TestAQueuedNudgeNotSentInTimePushes(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	f.pass(t)
@@ -301,6 +304,7 @@ func TestAQueuedNudgeNotSentInTimePushes(t *testing.T) {
 // episodeChiefWait.
 func TestAStopTheChiefNeverJudgesPushesAfterItsBound(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	f.statePass(t)
 	if got := f.episodePushes(); len(got) != 0 {
@@ -318,6 +322,7 @@ func TestAStopTheChiefNeverJudgesPushesAfterItsBound(t *testing.T) {
 // uncleared row) is closed by the next pass.
 func TestAnEndedStopClosesItsNotification(t *testing.T) {
 	f := newStateFixture(t, false)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	e := f.oneEpisode(t)
 	tag := "attention-episode-" + strconv.FormatInt(e.ID, 10)
@@ -346,6 +351,7 @@ func TestAnEndedStopClosesItsNotification(t *testing.T) {
 // hour of passes.
 func TestTheRepushFloorDelaysButNeverDropsAPush(t *testing.T) {
 	f := newStateFixture(t, false)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	first := f.oneEpisode(t)
 	// The first stop ends at once, as gone-and-back would, its notification
@@ -483,6 +489,7 @@ func TestSessionStateOffKeepsTodaysPushes(t *testing.T) {
 // asked (sessionstate.Asked), and a failure cannot quiet it: the stop pushes.
 func TestALiveLeaveWhenTheClassifierFailedPushes(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.live()
 	j := withJev(t, f.nudgeFixture)
 	j.set(502, 0, 0, 0)
@@ -521,6 +528,7 @@ func TestTwoProcessesThatReadAStopUnpushedPushItOnce(t *testing.T) {
 // chief judges the stop live, so its push does not wait for a decision.
 func TestAShadowOwnersStopPushesWithoutWaiting(t *testing.T) {
 	f := newStateFixture(t, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.statePass(t)
 	if got := f.episodePushes(); len(got) != 1 {
 		t.Fatalf("pushes: %v", got)

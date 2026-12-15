@@ -112,9 +112,11 @@ func (f *stateFixture) openStill(t *testing.T, id int64, when string) {
 func episodeTag(id int64) string { return "attention attention-episode-" + strconv.FormatInt(id, 10) }
 
 // pushedStop runs the first pass: a stalled window, pushed at once (the
-// chief's nudges off). It returns the episode.
+// chief's nudges off; pushed only through the test seam, stallsPush). It
+// returns the episode.
 func pushedStop(t *testing.T, f *stateFixture) sessionstate.Episode {
 	t.Helper()
+	f.stallsPush()
 	f.statePass(t)
 	e := f.oneEpisode(t)
 	if got := f.sentEpisodes(); len(got) != 1 || got[0] != episodeTag(e.ID) {

@@ -204,6 +204,7 @@ func TestANeedsYouNudgeQueuedBeforeItsOwnerLeftTheListIsNotPasted(t *testing.T) 
 // through into a stop nobody judged, and the stop stayed quiet.
 func TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.judge(t)
 	first := f.oneEpisode(t)
 	if d := f.one(t); d.Outcome != chiefnudge.OutcomeQueued {
@@ -267,6 +268,7 @@ func TestAQueuedNudgeIsDroppedWhenItsStreakChanges(t *testing.T) {
 // again, said leave again, and the stop stayed quiet.
 func TestAnEpisodeIsJudgedAtMostOnce(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.gw.set(`{"decision":"leave","reason":"it is done"}`)
 	f.judge(t)
 	e := f.oneEpisode(t)
@@ -391,6 +393,7 @@ func TestAFailedCheckIsANotifyNeverALeave(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, _ := newNeedsYouFixture(t, jevNothing, true)
+			f.stallsPush() // the push mechanics, driven by a stalled stop
 			c.setup(f)
 			f.judge(t)
 			if d := f.one(t); d.Outcome != chiefnudge.Suppressed(c.guard) {
@@ -462,6 +465,7 @@ func TestAWaitingWindowIsNeverNudged(t *testing.T) {
 func TestACancelledOrCappedNudgePushes(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
+		f.stallsPush() // the push mechanics, driven by a stalled stop
 		f.judge(t)
 		d := f.one(t)
 		if d.Outcome != chiefnudge.OutcomeQueued || d.SendQueueID == 0 {
@@ -481,6 +485,7 @@ func TestACancelledOrCappedNudgePushes(t *testing.T) {
 	})
 	t.Run("capped", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
+		f.stallsPush() // the push mechanics, driven by a stalled stop
 		f.cfg.HourlyCap = 1
 		if _, ok, err := f.nudges.Insert(asUser(authz.OperatorUserID), chiefnudge.Decision{Kind: chiefnudge.KindMirror,
 			Key: "synthetic-other-session", StreakKey: "since:1", Decision: chiefnudge.DecisionNudge, Mode: chiefnudge.ModeLive,
@@ -603,6 +608,7 @@ func TestAnAsksPermissionNudgeIsNeedsYou(t *testing.T) {
 func TestAStopWhoseClassifierFailedKeepsTheOldList(t *testing.T) {
 	failed := func(t *testing.T) *stateFixture {
 		f, j := newNeedsYouFixture(t, jevNothing, true)
+		f.stallsPush() // the push mechanics, driven by a stalled stop
 		j.set(502, 0, 0, 0)
 		return f
 	}

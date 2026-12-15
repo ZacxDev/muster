@@ -43,6 +43,7 @@ func resumedAndTyped(t *testing.T, f *stateFixture, before func(id int64)) (int6
 // pushed_at, so `resolved` went at once, racing the re-show.
 func TestAResumedStopEndedDuringItsReshowIsHeldUntilTheReshowIsOut(t *testing.T) {
 	f := newStateFixture(t, false)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	id, tag := resumedAndTyped(t, f, nil)
 	if n := f.resolvedCount(tag); n != 0 || f.cleared(t, id) {
 		t.Fatalf("withdrawn 1 s after its re-show (%d resolved, cleared %v): it could overtake the re-show", n, f.cleared(t, id))
@@ -64,6 +65,7 @@ func TestAResumedStopEndedDuringItsReshowIsHeldUntilTheReshowIsOut(t *testing.T)
 // opened and re-showed it — holds the withdrawal instead.
 func TestAResumedStopReshownByAnotherProcessIsHeldFromItsOpening(t *testing.T) {
 	f := newStateFixture(t, false)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	id, tag := resumedAndTyped(t, f, func(id int64) {
 		f.srv.clearRetry.forgetReshow(id) // another process re-showed it
 		f.mu.Lock()

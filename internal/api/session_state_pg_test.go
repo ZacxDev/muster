@@ -383,3 +383,12 @@ func TestRacingStatePassesOpenOneEpisode(t *testing.T) {
 	wg.Wait()
 	f.oneEpisode(t)
 }
+
+// stallsPush turns on the test seam Server.pushStalls: the fixture's stalled
+// stop is pushed as a needs-you idle stop is. Production never pushes a stall
+// (session_push.go, verdictStalled); the tests that call this are about the
+// push's mechanics — its claim, its withdrawal, its reshow and repush floor,
+// and the chief's decisions over it — which a needs-you idle stop shares, and
+// the fixture has no classifier to make its stop needs-you. The stall rule
+// itself is TestAStalledStopIsNotPushedButAWaitingOneIs's.
+func (f *stateFixture) stallsPush() { f.srv.pushStalls = true }

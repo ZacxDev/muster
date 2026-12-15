@@ -131,6 +131,7 @@ func TestANudgeQueuedBeforeTheDeployIsHeldToTheNeedsYouRule(t *testing.T) {
 // nudge is dropped (superseded). RED at 8620057e: pasted after the push.
 func TestANudgeStillQueuedWhenItsStopWasPushedIsNeverPasted(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.judge(t)
 	if d := f.one(t); d.Outcome != chiefnudge.OutcomeQueued {
 		t.Fatalf("precondition: %+v", d)
@@ -161,6 +162,7 @@ func TestANudgeStillQueuedWhenItsStopWasPushedIsNeverPasted(t *testing.T) {
 // keeps the chief's decision — TestAQuietedStopBackFromGoneStaysQuiet.)
 func TestAnOldStopsDecisionNeverQuietsANewStop(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.stallsPush() // the push mechanics, driven by a stalled stop
 	f.gw.set(`{"decision":"leave","reason":"it is done"}`)
 	f.judge(t)
 	first := f.oneEpisode(t)
