@@ -2045,7 +2045,15 @@ be filed is refused then, naming its key.
    the draft already filed for it, and its bound media in order (a
    carousel's, the cover first): each medium's `ref` (`<entry key>/<n>`,
    1-based), its `sha256`, its `content_type` and the `path` its bytes are
-   read from. The officer files an ordinary `officer_post_draft` with the
+   read from. Each entry also carries `set_day_left`: how many more entries
+   of its set on its venue muster would still approve with no click today —
+   the set's `max_per_day_per_venue` less the entries of that set on that
+   venue already consumed on today's date **in the entry's `tz`** (the very
+   count the daily cap in step 5 is checked against), never below 0. An
+   approved entry drops out of the listing, so this is how an officer on a
+   second pass the same day sees that a first pass spent the set's cap:
+   **skip an entry whose `set_day_left` is 0** (a draft filed for it would
+   only wait for the owner) and file it on a later day. The officer files an ordinary `officer_post_draft` with the
    entry's exact body, those refs as `media` in that order, and
    `content_entry`. At its check, the plugin reads each medium from
    `GET /plugin/v1/content-entries/{id}/media/{n}` (n 1-based) and uploads the

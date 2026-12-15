@@ -939,6 +939,12 @@ type DueContentEntry struct {
 	VetoEnds  *time.Time        `json:"veto_ends_at,omitempty"`
 	DraftID   *int64            `json:"draft_id,omitempty"`
 	DraftNote string            `json:"draft,omitempty"`
+	// SetDayLeft is how many more entries of this entry's set on this
+	// entry's venue muster would still approve with no click today: the
+	// set's max_per_day_per_venue less the ones already consumed on today's
+	// date in THIS entry's zone (contentConsumedToday, the cap rule's own
+	// count), never below 0. At 0 a draft filed for it waits for the owner.
+	SetDayLeft int `json:"set_day_left"`
 }
 
 // DueContentMedia is one bound medium as officer_content_due lists it.
@@ -1001,8 +1007,9 @@ func (s *PGStore) ContentMediaForPlugin(ctx context.Context, pluginID, id int64,
 
 // ContentDue is officer's entries whose day has come (in their zones) and
 // that may still go out, across its owner's approved, unexpired sets: each
-// with its state (due, waiting_for_media or in_veto) and the live draft
-// already filed for it, if any. Read as ctx's principal (the officer's
+// with its state (due, waiting_for_media or in_veto), the live draft
+// already filed for it, if any, and how many more its set may still approve
+// today on its venue (SetDayLeft). Read as ctx's principal (the officer's
 // owner).
 func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time) ([]DueContentEntry, error) {
 	sets, err := s.ContentSets(ctx, officer, []string{ContentSetApproved}, 200)
@@ -1010,6 +1017,11 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 		return nil, err
 	}
 	names := map[int64]string{}
+	type dayKey struct {
+		set       int64
+		venue, tz string
+	}
+	consumed := map[dayKey]int{}
 	var out []DueContentEntry
 	for _, cs := range sets {
 		if !now.Before(cs.ExpiresAt) {
@@ -1029,6 +1041,15 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 			}
 			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
 				PostOn: e.PostOnText(), TZ: e.TZ, State: st, MediaN: len(e.MediaSHA256), Media: dueMediaOf(e), VetoEnds: VetoEndsAt(cs, e)}
+			k := dayKey{cs.ID, e.Venue, e.TZ}
+			n, ok := consumed[k]
+			if !ok {
+				if n, err = contentConsumedToday(ctx, s.pool, cs.ID, e.Venue, e.TZ); err != nil {
+					return nil, err
+				}
+				consumed[k] = n
+			}
+			d.SetDayLeft = max(cs.MaxPerDayPerVenue-n, 0)
 			var draft int64
 			var status string
 			err := s.pool.QueryRow(ctx, `SELECT id, status FROM plugin_reply_drafts WHERE content_entry_id = $1 AND status IN ('pending', 'approved')
@@ -1105,10 +1126,8 @@ func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) 
 	if err != nil {
 		return d, "", err
 	}
-	var today int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM plugin_content_entries
-		WHERE set_id = $1 AND venue = $2 AND consumed_at IS NOT NULL
-		  AND (consumed_at AT TIME ZONE $3)::date = (now() AT TIME ZONE $3)::date`, cs.ID, e.Venue, e.TZ).Scan(&today); err != nil {
+	today, err := contentConsumedToday(ctx, tx, cs.ID, e.Venue, e.TZ)
+	if err != nil {
 		return d, "", err
 	}
 	var now time.Time
@@ -1143,6 +1162,20 @@ func (s *PGStore) autoApproveContentTx(ctx context.Context, tx pgx.Tx, d Draft) 
 	}
 	approved.ContentApproved = true
 	return approved, "", nil
+}
+
+// contentConsumedToday is how many entries of set setID on venue were
+// consumed (approved with no click) on today's date in zone tz, by the
+// database's clock: the count ContentAutoApprovalRefusal receives as
+// consumedToday, and the one officer_content_due's set_day_left is computed
+// from (ContentDue). 🔴 ONE QUERY for both, so the number an officer reads is
+// the number the cap is checked against.
+func contentConsumedToday(ctx context.Context, q rowQuerier, setID int64, venue, tz string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT count(*) FROM plugin_content_entries
+		WHERE set_id = $1 AND venue = $2 AND consumed_at IS NOT NULL
+		  AND (consumed_at AT TIME ZONE $3)::date = (now() AT TIME ZONE $3)::date`, setID, venue, tz).Scan(&n)
+	return n, err
 }
 
 // contentSentTx records, in a sent result's transaction, the post's
