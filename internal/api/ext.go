@@ -823,7 +823,11 @@ func (s *Server) UseExtensions(ext Extensions) {
 			// names only tools it holds.
 			Tools: s.ChiefTurnTools,
 			// The chief's PRIMARY chat: the one place a delivery's session is picked.
-			Primary: s.primarySession})
+			Primary: s.primarySession,
+			// The gap between two delivered turns, under the claim: a primary
+			// past the rollover's hard limit is rolled here
+			// (chief_primary_rollover.go), and the turn runs in the new one.
+			BeforeTurn: s.rollPrimaryBeforeDelivery})
 		if err != nil {
 			s.logger.Printf("plugins: no deliverer: %v", err)
 		}

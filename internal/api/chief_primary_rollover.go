@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -49,6 +50,37 @@ import (
 // so a primary another replica replaced meanwhile is never replaced again
 // (agents.ErrPrimaryMoved).
 //
+// 🔴 PAST THE HARD LIMIT (rolloverHardLimit: 1.5 × the threshold, derived)
+// THE IDLE RULE GIVES WAY, BUT NEVER TO A RUNNING TURN. A chief that is busy,
+// or has a delivery queued, at every tick is never idle, so the rule above
+// alone let a primary grow until the provider refused every turn of it. Past
+// the hard limit the primary is rolled at the next GAP BETWEEN TURNS, whatever
+// is queued, whatever the owner typed lately and whatever page shows it
+// (rolloverGate with pastHardLimit). What still refuses: a turn running on the
+// chief or in the primary, the chief not running, ChiefRolloverMinAge, and
+// another fresh primary under way. A turn is never cancelled; the roll waits.
+//
+// The gap is reached at TWO deterministic points, both under the chief's
+// session claim (agents.Store.ClaimKickoffForDelivery: the claim a plugin
+// delivery holds from picking its session to the end of its turn — muster's
+// other delivered turns take it too — and which loses while the owner's typed
+// turn runs), so no plugin delivery can pick the old primary and then run in
+// it after the switch:
+//
+//  1. BEFORE EACH PLUGIN DELIVERY'S TURN (rollPrimaryBeforeDelivery, the
+//     Deliverer's BeforeTurn): the delivery has won the claim, the turn before
+//     it has ended, and its session is not picked yet; so a chief working
+//     through a queue is rolled between two of its messages and the next one
+//     runs in the new primary — the same attempt, once.
+//  2. THE SWEEP (rollChiefPrimary): it takes the claim itself for the gate and
+//     the switch (a claim it cannot take is a turn under way: tried at the
+//     next delivery or tick), releases it, and starts a retry of the owner's
+//     queued messages, which are delivered to the new primary.
+//
+// A queued plugin message is bound to its OWNER, not to a chat: its session is
+// picked when it is delivered (plugins.Deliverer's Primary, under the claim),
+// so none is moved, lost or sent twice by a switch.
+//
 // 🔴 NEVER IN A LOOP: a primary younger than ChiefRolloverMinAge is not
 // rolled, whatever its fill and whatever the threshold (whose bounds the
 // server's configuration enforces too), so at most one rollover per chief per
@@ -68,6 +100,9 @@ const DefaultChiefPrimaryRolloverTokens int64 = 150_000
 
 // Why a primary over its threshold was not rolled this tick (rolloverGate).
 const (
+	// rolloverClaimHeld: past the hard limit, the chief's session claim is
+	// held — a delivered turn is under way (or about to pick its session).
+	rolloverClaimHeld       = "claim_held"
 	rolloverTurnRunning     = "turn_running"
 	rolloverDeliveryQueued  = "delivery_queued"
 	rolloverChiefNotRunning = "chief_not_running"
@@ -162,6 +197,27 @@ func (s *Server) ChiefPrimaryRolloverPass(ctx context.Context) (int, error) {
 	return rolled, nil
 }
 
+// rolloverClaimPrefix names the sweep's hold of a chief's session claim
+// (rollPrimaryPastHardLimit), so a holder read elsewhere says whose it is.
+const rolloverClaimPrefix = "chief-rollover/"
+
+// rolloverClaimTTL bounds the sweep's hold of the claim: the gate and the
+// store's one switch, never a turn.
+const rolloverClaimTTL = 2 * time.Minute
+
+// rolloverHardLimit is THE HARD LIMIT: 1.5 × threshold, derived (no setting
+// of its own).
+func rolloverHardLimit(threshold int64) int64 {
+	return threshold + threshold/2
+}
+
+// rolloverPastHardLimit is THE HARD-LIMIT RULE: whether a primary whose latest
+// recorded context fill is tokens (found false: none recorded) is past
+// rolloverHardLimit(threshold) — strictly above it. threshold <= 0: never.
+func rolloverPastHardLimit(threshold, tokens int64, found bool) bool {
+	return threshold > 0 && found && tokens > rolloverHardLimit(threshold)
+}
+
 // rolloverDue is THE threshold rule: whether a primary whose latest recorded
 // context fill is tokens (found false: none recorded) is over threshold.
 // threshold <= 0: never.
@@ -192,9 +248,12 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 	if !rolloverDue(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found) {
 		return false
 	}
+	if rolloverPastHardLimit(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found) {
+		return s.rollPrimaryPastHardLimit(octx, chief, primary, fill.tokens, false)
+	}
 	trigger := "context " + strconv.FormatInt(fill.tokens, 10) + " tokens"
 	old, fresh, err := s.startFreshPrimary(octx, chief, primary.ID, FreshPrimaryRolloverHandoverPrompt,
-		func() string { return s.rolloverGate(octx, chief, primary) },
+		func() string { return s.rolloverGate(octx, chief, primary, false) },
 		func(old, fresh agents.ChatSession, wrote bool) {
 			s.logger.Printf("chief rollover: %s (chief %d): handover from primary %d to fresh primary %d ended (handover written: %v)",
 				chief.Name, chief.ID, old.ID, fresh.ID, wrote)
@@ -223,26 +282,127 @@ func (s *Server) rollChiefPrimary(octx context.Context, chief agents.Agent) bool
 	return true
 }
 
+// rollPrimaryPastHardLimit rolls chief's primary, whose latest recorded fill
+// (tokens) is past the hard limit, at this gap between turns: rolloverGate
+// with pastHardLimit, so a queued delivery, the owner's recent typing and an
+// open page do not hold it back, and a running turn still does. claimHeld: the
+// caller holds the chief's session claim (a delivery, in BeforeTurn); else it
+// is taken here for the gate and the switch, released, and the owner's queued
+// messages are then retried — into the new primary. It reports whether it
+// rolled, and logs and counts every decision (result "hard_limit" when it
+// rolled).
+func (s *Server) rollPrimaryPastHardLimit(octx context.Context, chief agents.Agent, primary agents.ChatSession, tokens int64, claimHeld bool) bool {
+	hard := rolloverHardLimit(s.ext.ChiefPrimaryRolloverTokens)
+	trigger := "context " + strconv.FormatInt(tokens, 10) + " tokens; hard limit " + strconv.FormatInt(hard, 10)
+	release := func() {}
+	if !claimHeld {
+		holder := rolloverClaimPrefix + randomHex(6)
+		won, err := s.ext.Agents.ClaimKickoffForDelivery(octx, chief.ID, holder, rolloverClaimTTL)
+		if err != nil || !won {
+			why := rolloverClaimHeld
+			if err != nil {
+				why += ": " + err.Error()
+			}
+			s.logger.Printf("chief rollover: %s: primary %d is past the hard limit (%s) but not between turns (%s); rolled at the next gap",
+				chief.Name, primary.ID, trigger, why)
+			metrics.ChiefPrimaryRollovers.WithLabelValues("not_idle").Inc()
+			return false
+		}
+		var once sync.Once
+		release = func() {
+			once.Do(func() {
+				rctx, cancel := context.WithTimeout(context.WithoutCancel(octx), 10*time.Second)
+				defer cancel()
+				if err := s.ext.Agents.ReleaseKickoffClaim(rctx, chief.ID, holder); err != nil {
+					s.logger.Printf("chief rollover: %s: release the session claim: %v", chief.Name, err)
+				}
+			})
+		}
+		defer release()
+	}
+	old, fresh, err := s.startFreshPrimary(octx, chief, primary.ID, FreshPrimaryRolloverHandoverPrompt,
+		func() string { return s.rolloverGate(octx, chief, primary, true) },
+		func(old, fresh agents.ChatSession, wrote bool) {
+			s.logger.Printf("chief rollover: %s (chief %d): handover from primary %d to fresh primary %d ended (handover written: %v)",
+				chief.Name, chief.ID, old.ID, fresh.ID, wrote)
+		})
+	var notIdle freshPrimaryNotIdle
+	switch {
+	case errors.As(err, &notIdle):
+		s.logger.Printf("chief rollover: %s: primary %d is past the hard limit (%s) but not between turns (%s); rolled at the next gap",
+			chief.Name, primary.ID, trigger, notIdle.why)
+		metrics.ChiefPrimaryRollovers.WithLabelValues("not_idle").Inc()
+		return false
+	case errors.Is(err, agents.ErrFreshPrimaryBusy), errors.Is(err, agents.ErrPrimaryMoved):
+		s.logger.Printf("chief rollover: %s: primary %d is past the hard limit (%s) but it is being or was already replaced: %v",
+			chief.Name, primary.ID, trigger, err)
+		metrics.ChiefPrimaryRollovers.WithLabelValues("not_idle").Inc()
+		return false
+	case err != nil:
+		s.logger.Printf("chief rollover: %s: primary %d is past the hard limit (%s); the rollover failed: %v",
+			chief.Name, primary.ID, trigger, err)
+		metrics.ChiefPrimaryRollovers.WithLabelValues("failed").Inc()
+		return false
+	}
+	s.logger.Printf("chief rollover: %s (chief %d): primary %d is past the hard limit and was rolled over to fresh primary %d without waiting for idle (%s; threshold %d)",
+		chief.Name, chief.ID, old.ID, fresh.ID, trigger, s.ext.ChiefPrimaryRolloverTokens)
+	metrics.ChiefPrimaryRollovers.WithLabelValues("hard_limit").Inc()
+	if !claimHeld {
+		// A delivery that met the claim meanwhile stayed queued: hand the
+		// owner's queue on now, to the new primary (the claim released first,
+		// or every one of them would meet it again).
+		release()
+		s.retryQueuedForOwner(octx, chief.OwnerID)
+	}
+	return true
+}
+
+// rollPrimaryBeforeDelivery is the plugin Deliverer's BeforeTurn: a delivery
+// to chief has won the chief's session claim and is about to pick its
+// session. A primary past the hard limit is rolled here (rollPrimaryPastHardLimit
+// with the claim held), so the turn runs in the new primary; under the hard
+// limit nothing happens (the idle rule is the sweep's, and a delivery is by
+// definition not idle).
+func (s *Server) rollPrimaryBeforeDelivery(ctx context.Context, chief agents.Agent) {
+	if !s.chiefPrimaryRolloverOn() || !chief.Provisioned() {
+		return
+	}
+	primary, err := s.primarySession(ctx, chief)
+	if err != nil {
+		s.logger.Printf("chief rollover: %s: read the primary before a delivery: %v", chief.Name, err)
+		return
+	}
+	fill, found := s.chatContext(ctx, primary)
+	if !rolloverPastHardLimit(s.ext.ChiefPrimaryRolloverTokens, fill.tokens, found) {
+		return
+	}
+	s.rollPrimaryPastHardLimit(ctx, chief, primary, fill.tokens, true)
+}
+
 // rolloverGate is the rollover's IDLE check, run by startFreshPrimary once the
 // chief's fresh-primary hold is taken: why the chief is not idle, "" when it
 // is. It takes nothing: the switch that follows is the owner's Fresh
 // primary's, exactly.
-func (s *Server) rolloverGate(ctx context.Context, chief agents.Agent, primary agents.ChatSession) string {
+//
+// pastHardLimit (rollPrimaryPastHardLimit) asks only for a GAP BETWEEN TURNS:
+// the owner's recent typing, an open page and a queued delivery are skipped;
+// the age, the chief running and no turn running still refuse.
+func (s *Server) rolloverGate(ctx context.Context, chief agents.Agent, primary agents.ChatSession, pastHardLimit bool) string {
 	now := s.now()
 	if now.Sub(primary.CreatedAt) < ChiefRolloverMinAge {
 		return rolloverTooNew
 	}
-	if s.ownerTypedSince(ctx, primary, now.Add(-ChiefRolloverOwnerQuiet)) {
+	if !pastHardLimit && s.ownerTypedSince(ctx, primary, now.Add(-ChiefRolloverOwnerQuiet)) {
 		return rolloverOwnerRecent
 	}
-	if s.chiefReply.viewing(chief.ID, primary.ID, now) {
+	if !pastHardLimit && s.chiefReply.viewing(chief.ID, primary.ID, now) {
 		return rolloverChatOpen
 	}
 	if !agentCanBeSent(s.liveStatus(ctx, chief)) || agents.KickoffOwed(chief) {
 		// The handover could not run, and the new primary could not start.
 		return rolloverChiefNotRunning
 	}
-	if s.ownerDeliveriesQueued(ctx, chief.OwnerID) {
+	if !pastHardLimit && s.ownerDeliveriesQueued(ctx, chief.OwnerID) {
 		return rolloverDeliveryQueued
 	}
 	// A turn of the chief's (any chat, a delivery's included) or one running
@@ -314,7 +474,7 @@ func (s *Server) returnChiefPrimary(octx context.Context, chief agents.Agent, pr
 		return false
 	}
 	old, fresh, err := s.startFreshPrimary(octx, chief, primary.ID, FreshPrimaryReturnHandoverPrompt,
-		func() string { return s.rolloverGate(octx, chief, primary) }, nil)
+		func() string { return s.rolloverGate(octx, chief, primary, false) }, nil)
 	if err != nil {
 		var notIdle freshPrimaryNotIdle
 		if !errors.As(err, &notIdle) && !errors.Is(err, agents.ErrFreshPrimaryBusy) && !errors.Is(err, agents.ErrPrimaryMoved) {

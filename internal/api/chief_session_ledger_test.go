@@ -104,8 +104,12 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		// primary to tell whether it is already on the pick.
 		"internal/api/chief_primary_model.go (*Server).handleChiefPrimaryModel → primarySession": "OWNER (a read: is the primary already on the model picked)",
 		"internal/api/chief_primary_rollover.go (*Server).rollChiefPrimary → primarySession":     "PRIMARY (a read of the primary whose context is judged)",
-		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":          "OWNER (elects the primary first, so it is refused as a source)",
-		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":             "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
+		// The plugin Deliverer's BeforeTurn: under the delivery's claim, the
+		// primary whose fill is judged against the hard limit; the delivery
+		// itself then picks its session through the Deliverer's Primary.
+		"internal/api/chief_primary_rollover.go (*Server).rollPrimaryBeforeDelivery → primarySession": "PRIMARY (a read of the primary whose context is judged against the hard limit, before a delivery picks its session)",
+		"internal/api/chief_continue.go (*Server).handleChiefContinue → primarySession":               "OWNER (elects the primary first, so it is refused as a source)",
+		"internal/api/chief_limit.go (*Server).handleChiefFallback → primarySession":                  "OWNER (elects the primary first, so the OpenRouter chat cannot be taken for it)",
 
 		// --- not a delivery into a chief's chat
 		"internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → LatestOrCreateSession": "NOT-A-DELIVERY (a new agent's first turn: its first session)",

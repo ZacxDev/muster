@@ -111,7 +111,9 @@ func TestTheRolloverRollsAChiefOnTheRealStores(t *testing.T) {
 // loses none and duplicates none — each lands in exactly one of the two chats
 // — every one started after the sweep returned lands in the new primary, and
 // the chief ends with exactly one primary. The sweep holds nothing of its
-// own: the store's one transaction is the guarantee, as for the owner's.
+// own: the store's one transaction is the guarantee, as for the owner's. The
+// fill is under the hard limit (225000): past it the sweep holds the chief's
+// session claim for the switch (chief_primary_rollover.go).
 func TestTheRolloverIsAtomicForAConcurrentDelivery(t *testing.T) {
 	f := newChatsFixture(t, "")
 	f.srv.ext.ChiefPrimaryRolloverTokens = 150_000
@@ -121,7 +123,7 @@ func TestTheRolloverIsAtomicForAConcurrentDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	agePrimary(t, f, old.ID)
-	recordChiefTurn(t, f, old.ID, chiefusage.Turn{Outcome: chiefusage.OutcomeOther, Known: true, ContextTokens: 400_000})
+	recordChiefTurn(t, f, old.ID, chiefusage.Turn{Outcome: chiefusage.OutcomeOther, Known: true, ContextTokens: 201_234})
 	const writers, each = 8, 25
 	var wg sync.WaitGroup
 	var mu sync.Mutex
