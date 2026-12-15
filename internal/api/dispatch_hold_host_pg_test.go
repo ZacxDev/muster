@@ -31,6 +31,8 @@ type spawnOwnersMirror struct {
 	mu    sync.Mutex
 	calls []spawnCall
 	reply func(host string, dispatch int64, req mirror.AgentSpawnReq) (mirror.AgentSpawned, error)
+	// clones is each listing host's clone list (listClones).
+	clones map[string][]mirror.AgentClone
 }
 
 func (m *spawnOwnersMirror) Hosts(ctx context.Context) []mirror.HostView {
@@ -51,6 +53,34 @@ func (m *spawnOwnersMirror) SpawnAgent(ctx context.Context, host string, dispatc
 	}
 	return mirror.AgentSpawned{Session: "agents", Window: "@71", Worktree: "/w/71", Branch: "muster/71",
 		AgentSession: "0b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b"}, nil
+}
+
+// AgentClones answers a host's clone list from clones (a host with no entry
+// lists none muster can use: ErrClonesUnsupported). Only a host whose view
+// advertises AgentSpawnClones is asked.
+func (m *spawnOwnersMirror) AgentClones(ctx context.Context, host, repo string) ([]mirror.AgentClone, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cl, ok := m.clones[host]
+	if !ok {
+		return nil, mirror.ErrClonesUnsupported
+	}
+	return append([]mirror.AgentClone{}, cl...), nil
+}
+
+// listClones makes host advertise AgentSpawnClones and list exactly clones.
+func (m *spawnOwnersMirror) listClones(host string, clones ...mirror.AgentClone) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.clones == nil {
+		m.clones = map[string][]mirror.AgentClone{}
+	}
+	m.clones[host] = clones
+	for i := range m.extra {
+		if m.extra[i].Host == host {
+			m.extra[i].AgentSpawnClones = true
+		}
+	}
 }
 
 func (m *spawnOwnersMirror) spawnCalls() []spawnCall {
@@ -229,6 +259,11 @@ func TestAHostsRefusalOfASessionsStartEndsItsRowAndSaysWhy(t *testing.T) {
 		!strings.HasPrefix(errorText(t, text), want) {
 		t.Fatalf("approval answered %s\nwant %q", text, want)
 	}
+	// The SEAM: this approval's own answer, confirmed on a step-up card, is
+	// relayed to the session in words (stepUpToolRefusal), not withheld.
+	if got := stepUpToolRefusal(dispatchApproveTool, text); got != errorText(t, text) {
+		t.Errorf("the step-up wake relays %q; want the host's refusal %q", got, errorText(t, text))
+	}
 	rows, err := h.plugins.HostDispatchesForHost(h.asOwner, "builder")
 	if err != nil || len(rows) != 1 || rows[0].Status != plugins.HostDispatchEnded || rows[0].EndedWhy != "refused" {
 		t.Fatalf("rows %+v %v: want one, ended refused", rows, err)
@@ -242,6 +277,47 @@ func TestAHostsRefusalOfASessionsStartEndsItsRowAndSaysWhy(t *testing.T) {
 	text, isErr, _ = h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": held.HoldID})
 	if !isErr || !strings.Contains(errorText(t, text), "was already approved") || len(m.spawnCalls()) != 1 {
 		t.Fatalf("a second approval: %s (%d spawns)", text, len(m.spawnCalls()))
+	}
+}
+
+// hostNoCloneWant is the refusal of a start on builder that lists no clone of
+// acme/widgets, as the session reads it: the host's no_repo sentence, how a
+// clone becomes one the host finds, and that nothing was held.
+const hostNoCloneWant = `host "builder" lists no clone of acme/widgets: it finds a clone only when the clone, or a ` +
+	`worktree of it, is a direct child of a directory in its -agent-spawn-roots and its origin remote is the repository's ` +
+	`GitHub URL. For a clone nested deeper, add its parent directory to -agent-spawn-roots. Ask your owner which ` +
+	`repository, or which host. Nothing was held`
+
+// TestASessionsStartOnAHostWithNoCloneIsRefusedBeforeItIsHeld: 🔴 measured
+// live — builder LISTS its clones of acme/widgets and the list is EMPTY. The
+// request used to hold the start anyway (no clone decided nothing), so the
+// owner confirmed a card and the host then refused it no_repo. It is refused
+// at the request now, with or without a clone argument, and nothing is held
+// or sent to the host. The control: the same request once builder lists one
+// clone is held, with that clone.
+func TestASessionsStartOnAHostWithNoCloneIsRefusedBeforeItIsHeld(t *testing.T) {
+	h, m := newHoldHostFixture(t)
+	m.listClones("builder")
+	for name, args := range map[string]map[string]any{
+		"no clone": hostHoldRequest(),
+		"a clone":  func() map[string]any { a := hostHoldRequest(); a["clone"] = "/srv/fixture-n/nested-checkout"; return a }(),
+	} {
+		text, isErr, _ := h.tool(t, h.ws, focusSID, dispatchRequestTool, args)
+		if !isErr || errorText(t, text) != hostNoCloneWant {
+			t.Errorf("%s: %s\nwant %q", name, text, hostNoCloneWant)
+		}
+	}
+	if n := h.auditRows(t, plugins.ActionDispatchHeld); n != 0 {
+		t.Errorf("%d hold(s) filed for a host with no clone", n)
+	}
+	if n := len(m.spawnCalls()); n != 0 {
+		t.Errorf("%d spawn request(s) reached the host", n)
+	}
+	const only = "/srv/fixture-n/the-one-clone"
+	m.listClones("builder", mirror.AgentClone{Path: only})
+	held := h.request(t, hostHoldRequest())
+	if !strings.Contains(held.Summary, only) {
+		t.Errorf("the control's hold names no clone: %q", held.Summary)
 	}
 }
 

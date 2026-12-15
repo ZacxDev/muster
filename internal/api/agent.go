@@ -256,6 +256,12 @@ func toolErr(format string, args ...any) string {
 // (stepUpToolRefusal), whatever its tool's entry in stepUpRefusalRelay says.
 const toolErrOutsideTextKey = "outside_text"
 
+// toolErrOwnTextKey marks a tool refusal whose "error" is muster's own words
+// plus the owner's own host's fixed text (spawnRefusal's, for a host's
+// refusal of a start): the only refusals a stepUpRelayOwnMarked tool's
+// confirmed step-up call relays to its session (stepUpToolRefusal).
+const toolErrOwnTextKey = "own_text"
+
 // toolErrOutsideText is toolErr for a refusal that quotes an outside party's
 // free text: the same {error}, plus toolErrOutsideTextKey: true.
 func toolErrOutsideText(format string, args ...any) string {

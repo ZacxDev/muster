@@ -104,6 +104,29 @@ func (d cloneDecision) isFor(host, repo string) bool {
 	return d.Decided && d.Host == host && d.Repo == repo
 }
 
+// hostNoClone is the refusal of a start whose host listed, COMPLETELY, no
+// clone of the repository (a listing that ran out of time is not a list: the
+// host reports it as unreadable, mirror.ClonesIncomplete), and how a clone
+// becomes one the host finds. Both causes are named: a clone too deep, and an
+// origin that is not the repository's GitHub URL.
+const hostNoClone = "host %q lists no clone of %s: it finds a clone only when the clone, or a worktree of it, is a direct " +
+	"child of a directory in its -agent-spawn-roots and its origin remote is the repository's GitHub URL. For a clone nested " +
+	"deeper, add its parent directory to -agent-spawn-roots. Ask your owner which repository, or which host"
+
+// noCloneRefusal is the refusal for a start the host listed NO clone of the
+// repository for — the start it would refuse as no_repo after the owner's tap
+// — or "" when d is no such list (a non-empty one, or none: an older host
+// muster asked nothing). 🔴 THE ONE RULE both host doors refuse it by, before
+// anything is held or reserved: mirror.ChooseClone's "no clones" decides
+// nothing, and without this the hold, its card and the owner's tap all came
+// first, for a start the host could only refuse.
+func noCloneRefusal(d cloneDecision, host, runtime string) string {
+	if !d.Listed || len(d.List) > 0 {
+		return ""
+	}
+	return fmt.Sprintf(hostNoClone, host, d.Repo)
+}
+
 // agentDispatchClonesUnread: the host lists its clones but did not answer now.
 // Nothing was held or reserved, so the same call again is clean.
 const agentDispatchClonesUnread = "host %q's clone list can't be read right now: nothing was held or started; retry with the same request_key"
@@ -212,6 +235,13 @@ func (s *Server) chooseClone(ctx context.Context, t hostTarget, repo, given, key
 	if !ok {
 		var why string
 		if d, why = s.decideClone(ctx, t.Host, t.Runtime, repo); why != "" {
+			return cloneChoice{refusal: why}
+		}
+		// Decided now: the key stores no decision for this host and
+		// repository, so nothing was reserved for this start yet (a card
+		// hold may exist under the key, filed before the owner filled its
+		// host or repository; it decided no clone).
+		if why := noCloneRefusal(d, t.Host, t.Runtime); why != "" {
 			return cloneChoice{refusal: why}
 		}
 	}

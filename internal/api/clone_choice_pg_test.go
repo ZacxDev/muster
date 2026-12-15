@@ -405,3 +405,38 @@ func TestAnOlderHostAndAnUnreadableListAreTwoRefusals(t *testing.T) {
 		t.Fatalf("once the list answers: %+v", calls)
 	}
 }
+
+// TestAHostThatListsNoCloneIsRefusedBeforeAnythingIsHeld: the chief's door
+// shares the session door's rule (noCloneRefusal) — host-bravo LISTS its
+// clones and has none of the repository: in the owner's typed turn and
+// outside it, the call is refused with the host's no_repo sentence and how a
+// clone becomes one the host finds; no card, reservation or spawn. The
+// control: once host-bravo lists one clone, the same call starts in it.
+func TestAHostThatListsNoCloneIsRefusedBeforeAnythingIsHeld(t *testing.T) {
+	f := newApprovalFixture(t)
+	cm := f.withClones(t)
+	want := `host "host-bravo" lists no clone of ` + apRealRepo + `: it finds a clone only when the clone, or a worktree of ` +
+		`it, is a direct child of a directory in its -agent-spawn-roots and its origin remote is the repository's GitHub URL. ` +
+		`For a clone nested deeper, add its parent directory to -agent-spawn-roots. Ask your owner which repository, or which host`
+	f.ownerTurn(t, f.chief, f.owner, "Start it mirrored on host-bravo with Claude.")
+	typed := apCall("host/host-bravo/claude", apRealRepo, "none-1")
+	typed["owner_asked"] = true
+	if got := errorText(t, f.callRaw(f.chief, agentDispatchTool, typed)); got != want {
+		t.Errorf("typed: %q\nwant %q", got, want)
+	}
+	f.untypedTurn(t)
+	if got := errorText(t, f.callRaw(f.chief, agentDispatchTool, apCall("host/host-bravo/claude", apRealRepo, "none-2"))); got != want {
+		t.Errorf("outside the typed turn: %q\nwant %q", got, want)
+	}
+	if len(f.m.spawnCalls()) != 0 || f.allReservations(t) != 0 || len(f.cards(t)) != 0 {
+		t.Fatal("a host with no clone held, reserved or spawned")
+	}
+	cm.set("host-bravo", dead(ccThird))
+	f.ownerTurn(t, f.chief, f.owner, "Start it mirrored on host-bravo with Claude.")
+	again := apCall("host/host-bravo/claude", apRealRepo, "none-3")
+	again["owner_asked"] = true
+	hostDispatchIDOf(t, f.callRaw(f.chief, agentDispatchTool, again))
+	if calls := f.m.spawnCalls(); len(calls) != 1 || calls[0].req.Clone != ccThird {
+		t.Fatalf("the control's spawn: %+v; want clone %s", calls, ccThird)
+	}
+}
