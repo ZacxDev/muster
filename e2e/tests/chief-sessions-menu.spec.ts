@@ -316,13 +316,15 @@ for (const vp of [
       // a low row's menu had to open ABOVE its ⋯, and a high one's below.
       expect(sides.below, 'some menu opened below its ⋯').toBeGreaterThan(0);
       if (vp.name === 'phone') expect(sides.above, 'some menu opened above its ⋯').toBeGreaterThan(0);
-      // NEGATIVE CONTROL of menuReport: a menu pushed half off the right edge
-      // (the placement's own top kept, so nothing re-places it) is reported.
+      // NEGATIVE CONTROL of menuReport: a menu shifted off the right edge is
+      // reported. Shifted by a transform, which the placement never writes
+      // and which changes no layout size (no ResizeObserver), so nothing puts
+      // it back before the read (moving its `left` raced the placement in CI).
       await tap(dotsOf(page, alpha));
       await expect.poll(() => menuReport(page, alpha), { timeout: 3000 }).toEqual([]);
       await page.evaluate((sid) => {
         const m = document.getElementById('chief-chat-menu-' + sid)!;
-        m.style.left = (document.documentElement.clientWidth - 40) + 'px';
+        m.style.transform = `translateX(${document.documentElement.clientWidth}px)`;
       }, alpha);
       const broken = await menuReport(page, alpha);
       expect(broken.some((p) => p.includes('leaves the')), `the report sees a menu off the edge: ${JSON.stringify(broken)}`).toBe(true);
