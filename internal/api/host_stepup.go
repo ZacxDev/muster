@@ -1068,6 +1068,7 @@ var hostChiefStepUpExempt = map[string]string{
 	"officer_spawn_share":        hostChiefTrusted + "; lends or takes back the owner's own host officer spawn rows to a team the owner operates",
 	"fleet_list":                 hostChiefTrusted + "; a read of the owner's fleet",
 	"focus_search":               hostChiefTrusted + "; a read of the owner's sessions' focus",
+	"fleet_find":                 hostChiefTrusted + "; a read of which of the owner's sessions muster recorded on a repo, pull request, branch or task",
 	"sessions_overview":          hostChiefTrusted + "; a read of the owner's live sessions, transcripts included",
 	"session_context":            hostChiefTrusted + "; a read of one of the owner's sessions",
 	"session_arc":                hostChiefTrusted + "; a read of one of the owner's sessions' Cairn arc, made by that session's own host, returned as fenced data",

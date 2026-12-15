@@ -400,13 +400,13 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefComposeToolsSection, routing on",
 			text: chiefComposeToolsSection(ComposeChiefTools(true)),
-			want: "4afdf4480931fb1a49bed7037c1e58607f532945cb609ebb580a7352d4002873",
+			want: "fa8aeb5abc3a84f1df8d667626c563f01912944bfcc97a5b1f47632ef895defe",
 			min:  600,
 		},
 		{
 			name: "chiefComposeToolsSection, routing off",
 			text: chiefComposeToolsSection(ComposeChiefTools(false)),
-			want: "6c5c21bdc09016b69acda41bca48047951ecc5bd1281f071d0f3c3e2c31a4897",
+			want: "a5af63ef99516fc00f1f47a4eed351da70478c4f1ef85b985727b80d0695aac2",
 			min:  600,
 		},
 		{
@@ -442,7 +442,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefCallInviteSectionClaudeCode",
 			text: chiefCallInviteSectionClaudeCode,
-			want: "d8c5f1a0c5e8ea8039b418df523030cecec93924dd84996260e2f8159bd2be13",
+			want: "efb042ac1e080b1f5b0014e4b407065cf05b79a153def9624d34908ea5ded53a",
 			min:  1000,
 		},
 	} {

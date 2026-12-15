@@ -198,7 +198,7 @@ permission prompt in its container (there is no approval gate and no terminal
 muster can reach), so:
 
 - these run **without a prompt**: `sessions_overview`, `fleet_list`,
-  `focus_search`, `fleet_report`, `tasks_list`, `task_get`, `attention_list`,
+  `fleet_find`, `focus_search`, `fleet_report`, `tasks_list`, `task_get`, `attention_list`,
   `ask_owner` and, with session routing on, `route_to_session`;
 - **they are the only muster tools it is offered.** muster's MCP server lists
   the chief nothing else (not `task_comment`, `task_set_status`,
@@ -609,7 +609,7 @@ The chief is offered these tools, and no other agent is:
 | tool | needs |
 |---|---|
 | `task_create_gated`, `reply_draft`, `plugin_message_settle` | plugins on |
-| `fleet_list`, `focus_search`, `sessions_overview`, `fleet_report` | session focus |
+| `fleet_list`, `focus_search`, `fleet_find` ([which session is on a repo, pull request, branch or task](#finding-the-session-on-a-repo-pull-request-branch-or-task)), `sessions_overview`, `fleet_report` | session focus |
 | `route_to_session` (an idea you typed in its chat: [plugins.md](plugins.md#routing-your-own-request-to-a-session); one of your tasks: [plugins.md](plugins.md#routing-a-task-to-a-session); or a plugin message) | session routing (a plugin message also needs plugins) |
 | `route_many` (one request you typed to several sessions, answered in [one digest](#route_many)); Claude Code chief only, not the Compose chief | session routing |
 | `call_invite` (pull one of your sessions into the HQ call the chief is in: [below](#pulling-a-session-into-a-call)); Claude Code chief only, not the Compose chief | session routing and the connector store (your `hq` connector checks the invite) |
@@ -1004,19 +1004,59 @@ To turn it on:
 If the chief has no `mcp__hq__` tools it says so; check the four steps above
 (`ccd seed` logs which one is missing when the pod starts).
 
+### Finding the session on a repo, pull request, branch or task
+
+"Which of my sessions is working on X" has an exact answer whenever X is a
+repository, a pull request, a branch or a task, and the chief asks muster for
+it with `fleet_find` rather than searching words (`focus_search`) or reading
+the whole fleet (`fleet_list`). Its standing instructions say so: `fleet_find`
+first for a named repo, pull request, branch or task; `focus_search` and
+`fleet_list` only for an open-ended question.
+
+`fleet_find {repo?, pr?, branch?, task?, active_within_hours?}` takes one or
+more of:
+
+| argument | a session matches when |
+|---|---|
+| `repo` (`owner/name`) | its checkout's `remote.origin.url` names that GitHub repository, as its host reports it (the `github_repo` of [Which repository](#which-repository); the checkout **folder's** name is not matched), or muster recorded it creating a pull request of that repository (`session_prs`). A branch it only pushed, with no pull request, does not make it the repository's |
+| `pr` (`owner/repo#N` or its URL) | muster recorded it creating that pull request (`session_prs`, as a host's hook reported it) |
+| `branch` (the exact name) | muster recorded it creating a pull request from that branch, or pushing it |
+| `task` (a task id) | muster linked it to the task as working it, or as creating it while it holds or completed a claim: the [routes' own rule](plugins.md#routing-by-an-exact-identifier) |
+
+The pull request, branch and task lookups are the very function a
+`route_to_session` of a message or task resolves its target with, so the two
+cannot disagree. Only your **online** mirrored Claude Code sessions are
+listed, active within `active_within_hours` (default 24, at most 720; a window
+whose host reports no activity is kept, since it is online now). Each answer
+row is `{subject, name, host, where, title, active_at, matched_by, why}`:
+`subject` (`mirror:<claude session id>`) is what `route_to_session` and
+`call_invite` take, `matched_by` lists which of `repo`, `pr`, `branch` and
+`task` matched, and `why` the record behind each. Several identifiers list
+every session **any** of them matches, the most identifiers matched first,
+then the most recently active. When nothing matches, the answer is an empty
+list with a one-line hint (check the identifier, widen the window, or ask
+you): muster never falls back to words.
+
 ### Pulling a session into a call
 
 When the chief is in an HQ call with you (it joined with the `hq` server's
 `call_agent_join`), you can ask it to bring in another agent: "figure out which
 session worked on this and pull them in". The chief:
 
-1. finds the session with `focus_search` and `fleet_list` (each row's pull
-   requests and linked tasks). It never invents one: when none matches or
-   several might, it says so in the call and names the candidates;
+1. finds the session: with [`fleet_find`](#finding-the-session-on-a-repo-pull-request-branch-or-task)
+   when the call names a repository, a pull request, a branch or a task, and
+   with `focus_search` and `fleet_list` only for an open-ended subject. It
+   never invents one: when none matches or several might, it says so in the
+   call and names the candidates;
 2. asks HQ for a single-use invite (`call_agent_invite`, with the ask id of the
    call question it is answering);
-3. calls muster's `call_invite` with the session (`mirror:<claude session id>`),
-   the invite's id and code, and a one-line reason (at most 200 characters,
+3. calls muster's `call_invite` with the session (`mirror:<claude session id>`)
+   — or, instead of it, the `repo`, `pr`, `branch` or `task` it would give
+   `fleet_find`: muster resolves them with `fleet_find`'s own resolver and
+   invites only when exactly ONE live session matches, refusing otherwise
+   before HQ is asked (`no_matching_session`, or `several_matching_sessions`
+   listing the candidates, each with its `matched_by`); naming both a session
+   and identifiers is refused too — the invite's id and code, and a one-line reason (at most 200 characters,
    with no line breaks, tabs or other control characters: such a reason is
    refused, not cleaned);
 4. tells the call the result in one short sentence: queued, waiting for your

@@ -4062,6 +4062,11 @@ identifier names:
   back to open, or its upstream claim was released): it dropped the task. A
   session that only filed a task, often to hand it off, is not its owner.
 
+The chief can ask the same question outright, without routing anything:
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+answers which live sessions a pull request, a branch or a task names by this
+very lookup (and a repository by its sessions' checkout origin).
+
 Before it resolves anything, a message or task already routed and not yet
 answered, or a message whose reply is already on its way, is refused as
 `already_routed` / `reply_in_flight`, and nothing is put in front of you for it.
@@ -4887,8 +4892,11 @@ whoever is on the changelog" — the chief hands it straight to the mirrored
 session already on it: `route_to_session {text, subject, owner_asked: true}`.
 No task is filed, and **plugins are not needed**: session routing
 (`MUSTER_SESSION_ROUTING=1`, with a database) is enough. A **claude-code**
-chief's standing instructions tell it to find the session with `focus_search`
-and `fleet_list` (or `sessions_overview`), to route only when one session is
+chief's standing instructions tell it to find the session with
+[`fleet_find`](chief.md#finding-the-session-on-a-repo-pull-request-branch-or-task)
+when you name a repository, a pull request, a branch or a task, and with
+`focus_search` and `fleet_list` (or `sessions_overview`) only for an
+open-ended subject, to route only when one session is
 clearly on it, and otherwise to ask you which, naming the candidates. A
 **gateway** chief is not told to: its tool calls run inside muster, which the
 check below always refuses. A chief already running loads the new instructions

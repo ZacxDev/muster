@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/prroute"
 )
 
 // ---------------------------------------------------------------------------
@@ -101,20 +102,50 @@ func (x *exactTargets) add(subject, by string) {
 // the owner's online mirrored sessions an exact identifier names (see the
 // banner), pull-request matches first. ctx acts as the owner.
 func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTargets {
-	var x exactTargets
 	text := it.msg.Subject + "\n" + it.msg.Body
 	if it.isTask() {
 		text = it.task.Title + "\n" + it.task.Body
 	}
-	for _, h := range s.prHints(ctx, text) {
+	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text)}
+	if it.isTask() {
+		q.task = &it.task
+	}
+	return s.exactSessionTargets(ctx, q)
+}
+
+// exactQuery is what exactSessionTargets looks sessions up by: pull requests,
+// branches, and a task (nil for none). limit bounds the sessions the pull
+// requests and branches list (0: plugins.MaxHintSessions, the hint's).
+type exactQuery struct {
+	mentions []prroute.Mention
+	branches []string
+	task     *notes.Note
+	limit    int
+}
+
+// exactSessionTargets is THE exact lookup of the owner's online mirrored
+// sessions, shared by the routes (exactRouteTargets, which reads q out of the
+// item's text) and fleet_find (fleet_find.go, which is given q outright): the
+// sessions muster recorded creating a pull request of q.mentions or pushing a
+// branch of q.branches (prHintsFor), then, for q.task, the sessions linked to
+// it that own it (taskLinkOwns), with the task's arc tags it cannot resolve.
+// ctx acts as the owner.
+func (s *Server) exactSessionTargets(ctx context.Context, q exactQuery) exactTargets {
+	var x exactTargets
+	limit := q.limit
+	if limit <= 0 {
+		limit = plugins.MaxHintSessions
+	}
+	for _, h := range s.prHintsFor(ctx, q.mentions, q.branches, limit) {
 		for _, pr := range h.PRs {
 			x.add(h.ID, "pull request or branch "+pr)
 		}
 	}
-	if !it.isTask() {
+	if q.task == nil {
 		return x
 	}
-	for _, tag := range it.task.Tags {
+	task := *q.task
+	for _, tag := range task.Tags {
 		if strings.HasPrefix(tag, arcTagPrefix) {
 			x.arcs = append(x.arcs, tag)
 		}
@@ -122,9 +153,9 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	if s.ext.Notes == nil {
 		return x
 	}
-	links, err := s.ext.Notes.SessionsForTask(ctx, it.task.ID)
+	links, err := s.ext.Notes.SessionsForTask(ctx, task.ID)
 	if err != nil {
-		s.logger.Printf("routes: task %d: the sessions linked to it: %v", it.task.ID, err)
+		s.logger.Printf("routes: task %d: the sessions linked to it: %v", task.ID, err)
 		x.failed = true
 		return x
 	}
@@ -132,7 +163,7 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	for _, e := range s.mirrorClaudeEntries(ctx) {
 		online[e.ClaudeSession] = true
 	}
-	n := it.task
+	n := task
 	n.Sessions = links
 	claimed := map[string]bool{}
 	for _, c := range notes.Claims(n) {
@@ -142,7 +173,7 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	}
 	for _, l := range links {
 		if online[l.SessionID] && taskLinkOwns(l, claimed[l.SessionID]) {
-			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(it.task.ID, 10)+" ("+l.Role+")")
+			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(task.ID, 10)+" ("+l.Role+")")
 		}
 	}
 	return x

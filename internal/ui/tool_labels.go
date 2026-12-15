@@ -70,6 +70,7 @@ var musterToolLabels = map[string]string{
 
 	// Sessions and agents.
 	"fleet_list":           "Looked over your sessions",
+	"fleet_find":           "Found the session on it",
 	"fleet_report":         "Reported on your sessions",
 	"focus_search":         "Looked up what sessions are working on",
 	"sessions_overview":    "Checked what your sessions are doing",

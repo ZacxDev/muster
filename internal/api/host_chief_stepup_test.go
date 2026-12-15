@@ -26,6 +26,7 @@ var chiefToolDefFuncs = map[string]func() []agents.ToolDef{
 	"routingRuleProposeToolDef":    oneDef(routingRuleProposeToolDef),
 	"officerSpawnShareToolDef":     oneDef(officerSpawnShareToolDef),
 	"focusToolDefs":                func() []agents.ToolDef { return focusToolDefs(true) },
+	"fleetFindToolDef":             oneDef(fleetFindToolDef),
 	"sessionsOverviewToolDef":      oneDef(sessionsOverviewToolDef),
 	"sessionContextToolDef":        oneDef(sessionContextToolDef),
 	"sessionArcToolDef":            oneDef(sessionArcToolDef),

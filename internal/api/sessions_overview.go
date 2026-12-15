@@ -352,10 +352,16 @@ func mergeHints(limit int, lists ...[]plugins.SessionHint) []plugins.SessionHint
 // as much that session's as one naming an open one. Rows unseen for
 // PRSessionRetention are never read.
 func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint {
+	return s.prHintsFor(ctx, prroute.Mentions(text), prroute.BranchCandidates(text), plugins.MaxHintSessions)
+}
+
+// prHintsFor is prHints for pull requests and branches already read out of a
+// text (or named outright: fleet_find's pr and branch), at most limit
+// sessions: the same sessions, rows and order.
+func (s *Server) prHintsFor(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) []plugins.SessionHint {
 	if s.ext.PRSessions == nil {
 		return nil
 	}
-	mentions, branches := prroute.Mentions(text), prroute.BranchCandidates(text)
 	if len(mentions) == 0 && len(branches) == 0 {
 		return nil // nothing the text could name: no query
 	}
@@ -379,7 +385,7 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 		s.logger.Printf("plugins: session hint by pull request: %v", err)
 		return nil
 	}
-	return matchPRHints(mentions, branches, rows, entries, plugins.MaxHintSessions)
+	return matchPRHints(mentions, branches, rows, entries, limit)
 }
 
 // matchPRHints is prHints' matching over rows (most recently seen first) for
