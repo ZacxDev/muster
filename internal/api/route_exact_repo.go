@@ -41,15 +41,19 @@ import (
 // REPOSITORY (namesPullRequest). Not a list of shapes — a list of shapes is
 // walked by the next shape ("PR number 9917", "The 9917 PR", "MR 9917", a
 // non-breaking space, full-width digits): the fallback is OFF whenever the
-// text, its full-width ASCII read as ASCII ("ＰＲ 9917"), holds
+// text, its full-width ASCII read as ASCII ("ＰＲ 9917"; the full-width '＿'
+// excepted, which stays a side), holds
 //
 //   - as a whole word in any case, PR, PRs, MR or MRs, or pull — "whole"
 //     meaning no letter, digit or '_' on either side, where a Han, Hiragana,
-//     Katakana or Hangul character counts as a side, not a letter ("的PR9917
-//     需要", "PRをレビュー");
+//     Katakana or Hangul character, or the prolonged sound mark 'ー' (or its
+//     half-width 'ｰ'), counts as a side, not a letter ("的PR9917需要",
+//     "PRをレビュー", "サーバーPR9917");
 //   - pull request or merge request, in any case, the two words apart or
 //     joined by spaces, '_' or '-' ("pull_request", "PullRequest",
-//     "merge-requests"), after such a side;
+//     "merge-requests"), after such a side, or as Japanese, Chinese or
+//     Korean write them (プルリク, プルリクエスト, マージリクエスト, 拉取请求,
+//     合并请求, 合併請求, 풀 리퀘스트, 머지 리퀘스트);
 //   - "pr"/"mr" glued to a number ("pr1431", "MR-12"), GitHub's autolink
 //     "GH-N", or "pulls/N" (an API path), after such a side;
 //   - a '#' or '!' right before a digit;
@@ -77,6 +81,7 @@ var (
 	prWord = regexp.MustCompile(`(?i)` + prSide + `(?:prs?|mrs?|pull)(?:$|` + prSideChar + `)` +
 		`|` + prSide + `(?:pull|merge)[\s\p{Z}_-]*requests?` +
 		`|` + prSide + `(?:(?:pr|mr)[#:_-]*|gh-|pulls/)\p{Nd}` +
+		`|` + prNativeWords +
 		`|[#!]\p{Nd}`)
 )
 
@@ -85,16 +90,25 @@ const (
 	// letter, digit or '_' (by Unicode), or a Han, Hiragana, Katakana or Hangul
 	// character — those scripts write no space between words, so "的PR9917"
 	// holds the word PR.
-	prSideChar = `[^\p{L}\p{N}_]|[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]`
+	// The katakana prolonged sound mark (U+30FC, and its half-width U+FF70)
+	// is a letter of Script=Common, so it is listed by hand: "サーバーPR9917".
+	prSideChar = `[^\p{L}\p{N}_]|[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\x{30FC}\x{FF70}]`
+	// prNativeWords is "pull request" or "merge request" as Japanese,
+	// Chinese and Korean write them: プルリク(エスト), マージリクエスト, 拉取请求
+	// (請求), 合并请求, 合併請求, 풀 리퀘스트, 머지 리퀘스트 (spaced or not). Those
+	// scripts need no side: the words are distinctive by themselves.
+	prNativeWords = `(?:プルリク|マージリクエスト|拉取[请請]求|合[并併][请請]求|(?:풀|머지)[\s\p{Z}]*리퀘스트)`
 	// prSide is the start of the text or a prSideChar.
 	prSide = `(?:^|` + prSideChar + `)`
 )
 
 // fullWidthToASCII is text with every full-width ASCII form (U+FF01–U+FF5E:
-// "ＰＲ", "＃", "９") read as its ASCII character.
+// "ＰＲ", "＃", "９") read as its ASCII character, except the full-width low
+// line '＿' (U+FF3F): it stays a word's side, as it was before this read
+// ("x＿PR 9917"), where '_' would join "x" and "PR" into one word.
 func fullWidthToASCII(text string) string {
 	return strings.Map(func(r rune) rune {
-		if r >= 0xFF01 && r <= 0xFF5E {
+		if r >= 0xFF01 && r <= 0xFF5E && r != 0xFF3F {
 			return r - 0xFEE0
 		}
 		return r

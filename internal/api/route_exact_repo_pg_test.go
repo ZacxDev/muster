@@ -214,6 +214,11 @@ func TestAPullRequestInAnyShapeNeverFallsBackToItsRepo(t *testing.T) {
 		"underscored pull_request N": {"Review comments", "pull_request 9917 on " + rrLedger + " needs a rebase."},
 		"PullRequest":                {"Review comments", "The PullRequest on " + rrLedger + " needs a rebase."},
 		"/pulls/N":                   {"Review comments", "On " + rrLedger + ", see /pulls/9917 for the rebase."},
+		// #1440's round 1: CJK words for a pull request, the prolonged mark.
+		"ja プルリク":   {"Review comments", "リポジトリ " + rrLedger + " のプルリク9917をレビュー"},
+		"zh 拉取请求":   {"Review comments", "仓库 " + rrLedger + " 的拉取请求9917需要rebase"},
+		"ko 풀 리퀘스트": {"Review comments", "저장소 " + rrLedger + " 풀 리퀘스트 9917 확인 부탁"},
+		"after ー":   {"Review comments", "リポジトリ " + rrLedger + " のサーバーPR9917を確認"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newExactRouteFixture(t)

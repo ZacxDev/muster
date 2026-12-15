@@ -39,7 +39,8 @@ import (
 //     PULL REQUEST (namesPullRequest, route_exact_repo.go's rule: a
 //     "<owner>/<repo>#N" or its URL; PR, PRs, MR, MRs or pull as a word, a CJK
 //     character counting as a word's side ("的PR9917"); pull or merge request
-//     however joined ("pull_request", "PullRequest"); "pr"/"mr" glued to a
+//     however joined ("pull_request", "PullRequest") or in CJK words
+//     ("プルリク", "合并请求", "풀 리퀘스트"); "pr"/"mr" glued to a
 //     number, "GH-N", "pulls/N"; a '#' or '!' before a digit — full-width
 //     ASCII read as ASCII, digits and spaces by Unicode): a
 //     repository the item names STRUCTURALLY — an "<owner>/<name>"
