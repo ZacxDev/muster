@@ -256,3 +256,40 @@ func TestOnlyAGatedToolsResultNamesAStepUpCard(t *testing.T) {
 		}
 	}
 }
+
+// TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin: the session view's chief
+// strip is a compact chat fixed above the view's composer, and the view
+// draws its own proposal card whole. A card drawn there again (the end or
+// succession proposal's) grew the strip over the view's own card and took
+// its taps (e2e chief-end-session, chief-succession), so the strip draws no
+// raised card and no pin. The control: the same rows on the page surface.
+func TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin(t *testing.T) {
+	f := newAskChatFixture(t)
+	invite := &attention.Proposal{Approve: callInviteApprove, Tool: callInviteToolName, Subject: "mirror:3c4d5e6f-0000-4000-8000-00000000a7e1",
+		SubjectName: "weir-gate", Text: "it drew the plan", InviteID: 7741, InviteCode: "cai_" + strings.Repeat("S", 43),
+		InviteRecordingID: 8851, InviteExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)}
+	inv, err := f.srv.raiseCard(f.in(f.primary), f.chief, callInviteCardQuestion, proposalOptions(invite), true, "", 0, nil, invite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.seedCall(t, f.primary, "Strip marker.", "call_strip", "mcp__muster__call_invite", `{}`,
+		ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": inv.ID}))
+	if _, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
+		Question: "Pinned for the strip?", Options: []string{"Strip yes"}, OwnerCard: true}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := f.st.ListChatMessages(f.asOwner, f.primary.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		surface ui.ChatSurface
+		cards   bool
+	}{{ui.ChatSurfaceViewStrip, false}, {"", true}} {
+		v := ui.AgentDetailView{Name: f.chief.Name, Status: "running", Messages: chatLinesOf(msgs), Surface: c.surface}
+		f.srv.withChatLogLive(f.asOwner, &v, f.primary)
+		if got := len(v.AskCards) > 0 && len(v.PinnedAsks) > 0; got != c.cards || (!c.cards && (len(v.AskCards) > 0 || len(v.PinnedAsks) > 0)) {
+			t.Errorf("surface %q: raised cards %d, pinned %d; want both %v", c.surface, len(v.AskCards), len(v.PinnedAsks), c.cards)
+		}
+	}
+}

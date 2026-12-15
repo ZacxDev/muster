@@ -111,7 +111,14 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	if a.Name != "" {
 		back = ui.AgentSessionHref(a.Name, session.ID)
 	}
-	for tool, c := range s.chiefRaisedCards(ctx, session, v.Messages, back) {
+	// Not in the session view's chief strip either: the view draws its own
+	// proposal card whole (#mv-proposal-card), and a second copy in the
+	// strip, fixed above the composer, grew over it and took its taps.
+	var raised map[string]ui.AskCard
+	if v.Surface != ui.ChatSurfaceViewStrip {
+		raised = s.chiefRaisedCards(ctx, session, v.Messages, back)
+	}
+	for tool, c := range raised {
 		if v.AskCards == nil {
 			v.AskCards = map[string]ui.AskCard{}
 		}
