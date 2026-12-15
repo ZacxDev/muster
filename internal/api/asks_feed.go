@@ -14,34 +14,16 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE ASKS CARD FEED (operator decision "Vertical card feed"; the component's
-// anatomy and motion are internal/ui/asks_card.go's, its documentation
-// docs/attention.md "The card feed"). Every item the Asks page lists is one
-// card in a vertically scrolling feed per tab:
-//
-//	Open      questions, then notices, then waiting sessions (and session
-//	          state's stalled rows), then tasks to route — askGroups' order,
-//	          each card carrying its old group's name as a kind badge;
-//	Done      everything closed, newest first, paged (asks_done.go) — the
-//	          tab that was "Answered";
-//	Drafts    the reply drafts (plugins on), with its own Awaiting decision /
-//	          Archived views;
-//	Nudges    the chief's nudge decisions (the feature on);
-//	Log       the ask log.
-//
-// 🔴 EVERY OLD ?tab= STILL OPENS WHERE IT DID (asksTab): "ask" — the Open
-// tab's old name — and anything unknown open the Open tab; "answered" — the
-// Done tab's old name — opens Done; "drafts" the
-// Drafts tab on Awaiting decision; "archived" the Drafts tab on its Archived
-// view (the view a decided draft lands on: draftDecidedLink); "nudges" and
-// "log" their tabs. A tab that is not drawn (Drafts with plugins off, Nudges
-// with the feature off) falls back to Open. The fragment (#draft-<id>,
-// #ask-<id>, #answered-<id>) is followed by the page's script to whichever
-// panel holds it (asksPageScript reveal).
-
-// asksTabOpen is the Open tab: what is waiting on the owner now. (The Done
-// tab's names are asks_done.go's.)
-const asksTabOpen = "open"
+// THE ASKS CARD FEED (operator decisions "Vertical card feed" and "one
+// feed"; the component's anatomy and motion are internal/ui/asks_card.go's,
+// its documentation docs/attention.md "The card feed"). Every item waiting on
+// the owner is one card of ONE feed, an auto-fill grid of cards
+// (ui.AsksFeedGridClass): questions, then notices, then waiting sessions (and
+// session state's stalled rows), then tasks to route — askGroups' order, each
+// card carrying its old group's name as a kind badge — and the reply drafts
+// awaiting a decision (asks_drafts.go), cards of the same grid. What is no
+// longer waiting is the History page's (asks_history.go): Done, the decided
+// drafts, Nudges, the Log. Every old ?tab= still lands (asksTabDestination).
 
 // asksCardID is the id of a card's more region.
 func asksCardMoreID(key string) string { return key + "-more" }
@@ -864,7 +846,9 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 	case count == 0 && drafts == 0:
 		return settled + ui.AsksAllClearHTML + marker, 0
 	case count == 0:
-		return settled + ui.AsksDraftsWaitHTML(drafts) + marker, 0
+		// The drafts are cards of the same feed (#asks-drafts-pending): no
+		// empty state stands in front of them.
+		return settled + marker, 0
 	}
 	return b.String() + marker, count
 }

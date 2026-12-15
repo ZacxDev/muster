@@ -136,7 +136,7 @@ func TestChiefNudgeLanesFullPastTheBoundIsRecorded(t *testing.T) {
 	if got := strings.Count(buf.String(), "the chief refused the check (lanes_full)"); got != 1 {
 		t.Fatalf("the refusal was logged %d times, want once:\n%s", got, buf.String())
 	}
-	if body := f.page(t, "/attention?tab=nudges"); !strings.Contains(body, "the chief&#39;s lanes stayed full") {
+	if body := f.page(t, "/attention/history?tab=nudges"); !strings.Contains(body, "the chief&#39;s lanes stayed full") {
 		t.Fatalf("the Chief nudges tab does not show the lanes_full decision")
 	}
 }

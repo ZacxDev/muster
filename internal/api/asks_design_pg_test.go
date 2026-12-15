@@ -23,10 +23,12 @@ func TestTheAsksPageIsACardFeedWithItsCountAndScript(t *testing.T) {
 	page := f.page(t, "/attention")
 	for _, want := range []string{
 		`<section class="flex flex-col gap-3" data-testid="attention-page">`,
-		// The ask and the fixture's waiting window; the search box ends the row.
-		`>Asks</h1>` + ui.AsksOpenCountHTML(2) + ui.AsksSearchFormHTML("/attention", "") + `</div>`,
-		`<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
-		`<ul id="attention-answered" class="` + ui.AsksFeedGridClass + `" data-testid="attention-answered" data-asks-feed>`,
+		// The ask and the fixture's waiting window; the way to History and
+		// the search box end the row.
+		`>Asks</h1>` + ui.AsksOpenCountHTML(2) + asksHistoryLinkHTML() + ui.AsksSearchFormHTML("/attention", "") + `</div>`,
+		// THE ONE FEED: one grid, the queue's list and the drafts' list parts of it.
+		`<div class="` + ui.AsksFeedGridClass + `" data-asks-feed-grid>`,
+		`<ul id="attention-items" class="` + ui.AsksFeedPartClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
 		`<template id="asks-empty-tpl">` + ui.AsksAllClearHTML + `</template>`,
 		// A question carries no kind badge (the default card); the waiting
 		// window does.

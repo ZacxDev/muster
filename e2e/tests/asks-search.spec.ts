@@ -151,7 +151,7 @@ for (const vp of [
       await expect(empty).toHaveText(`No asks match “no-such-words-${stamp}”. Clear`);
       await empty.getByRole('link', { name: 'Clear' }).click();
       await expect(page).toHaveURL(`${origin}/attention`);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('typing searches in place: no button, no navigation, focus stays in the box', async ({ page }) => {
@@ -159,7 +159,7 @@ for (const vp of [
       await page.goto(origin + '/attention');
       // The box has no Search button: typing is the search.
       await expect(page.locator('[data-asks-search] button')).toHaveCount(0);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
       // A marker on the window: a navigation (a reload, a redirect) loses it.
       await page.evaluate(() => { (window as unknown as { __kept: number }).__kept = 42; });
       const kept = () => page.evaluate(() => (window as unknown as { __kept?: number }).__kept);
@@ -178,7 +178,7 @@ for (const vp of [
       const got = await results.evaluateAll((els) => els.map((e) => e.getAttribute('data-ask-id')).sort());
       expect(got).toEqual([ids.answered, ids.deploy, ids.freetext, ids.rotate].map(String).sort());
       await expect(page.locator('[data-asks-search-count]')).toHaveText(/^4 results\s*Clear$/);
-      await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
       // The address says the search (a reload or a link keeps it), with no
       // new history entry per keystroke.
       await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(words)}`);
@@ -206,7 +206,7 @@ for (const vp of [
       await box(page).fill('');
       await expect(page).toHaveURL(`${origin}/attention`);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(0);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
       await expect(page.locator(`#ask-${ids.rotate}`)).toBeVisible();
       expect(await kept(), 'the page navigated').toBe(42);
       await expect(box(page)).toBeFocused();
@@ -221,7 +221,7 @@ for (const vp of [
       await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
       await page.goBack();
       await expect(page).toHaveURL(`${origin}/attention`);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('a result opened from a typed search comes Back to that search', async ({ page }) => {
@@ -237,7 +237,7 @@ for (const vp of [
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
       // The box says what the results are for.
       await expect(box(page)).toHaveValue(words);
-      await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
     });
 
     test('a slow earlier search never lands over a newer one, and the box shows it is searching', async ({ page }) => {
@@ -355,6 +355,6 @@ test.describe('no script', () => {
     await box(page).press('Enter');
     await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(agent.toUpperCase())}`);
     await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
-    await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+    await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
   });
 });

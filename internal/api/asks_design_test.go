@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -369,93 +368,6 @@ func TestCardTextIsEscapedEverywhere(t *testing.T) {
 		if !strings.Contains(out, frag) {
 			t.Errorf("the %s is not drawn escaped (want %q):\n%s", name, frag, out)
 		}
-	}
-}
-
-// TestEveryTabValueOpensWhereItDid: the tab a request names, through
-// asksTab and asksTabsHTML, as the selected top tab (and, for the Drafts
-// tab, its selected view) — every new name, every old one, junk, and a tab
-// that is not drawn. Pinned literally, request by request. RED at origin/main:
-// no Open or Answered tab ("ask" was the first), "answered" unknown.
-func TestEveryTabValueOpensWhereItDid(t *testing.T) {
-	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
-	sel := regexp.MustCompile(`id="asks-tabs-tab-([a-z]+)" [^>]*aria-selected="true"|aria-selected="true"[^>]* id="asks-tabs-tab-([a-z]+)"`)
-	arch := regexp.MustCompile(`<section id="asks-drafts-archived-section"[^>]*>`)
-	draw := func(query string, drafts bool, nudges string) (top, view string) {
-		r := httptest.NewRequest("GET", "/attention"+query, nil)
-		out := s.asksTabsHTML("<ul></ul>", "<ul></ul>", drafts, nil, nil, nudges, "log", asksTab(r))
-		for _, b := range regexp.MustCompile(`<button[^>]*role="tab"[^>]*>`).FindAllString(out, -1) {
-			if !strings.Contains(b, `aria-selected="true"`) {
-				continue
-			}
-			if m := sel.FindStringSubmatch(b); m != nil {
-				top = m[1] + m[2]
-			}
-		}
-		// The Drafts tab's view: its archived list shown ("archived") or not
-		// ("drafts"); "" when the tab is not drawn. No second tab strip.
-		if sec := arch.FindString(out); sec != "" {
-			view = "drafts"
-			if !strings.Contains(sec, " hidden") {
-				view = "archived"
-			}
-		}
-		if strings.Contains(out, `id="asks-drafts-tabs"`) {
-			t.Errorf("%q: the Drafts tab draws a second tab strip", query)
-		}
-		return top, view
-	}
-	for _, c := range []struct {
-		query, top, view string
-		drafts           bool
-		nudges           string
-	}{
-		{"", "open", "drafts", true, "n"},
-		{"?tab=open", "open", "drafts", true, "n"},
-		{"?tab=ask", "open", "drafts", true, "n"},
-		// The Done tab's old name still opens it.
-		{"?tab=answered", "done", "drafts", true, "n"},
-		{"?tab=done", "done", "drafts", true, "n"},
-		{"?tab=drafts", "drafts", "drafts", true, "n"},
-		{"?tab=archived", "drafts", "archived", true, "n"},
-		{"?tab=drafts&draft=9", "drafts", "drafts", true, "n"},
-		{"?tab=nudges", "nudges", "drafts", true, "n"},
-		{"?tab=log", "log", "drafts", true, "n"},
-		{"?tab=junk", "open", "drafts", true, "n"},
-		// Not drawn: Drafts with plugins off, Nudges with the feature off.
-		{"?tab=drafts", "open", "", false, ""},
-		{"?tab=archived", "open", "", false, ""},
-		{"?tab=nudges", "open", "", false, ""},
-	} {
-		// view is the Drafts tab's own selected view, "" when it is not drawn.
-		if top, view := draw(c.query, c.drafts, c.nudges); top != c.top || view != c.view {
-			t.Errorf("%q (drafts %v, nudges %q): top %q view %q, want %q %q", c.query, c.drafts, c.nudges, top, view, c.top, c.view)
-		}
-	}
-	// The ask log off (no Log panel): no Log tab, and ?tab=log opens Open.
-	off := s.asksTabsHTML("<ul></ul>", "<ul></ul>", true, nil, nil, "n", "", asksTab(httptest.NewRequest("GET", "/attention?tab=log", nil)))
-	if strings.Contains(off, `id="asks-tabs-tab-log"`) || !regexp.MustCompile(`id="asks-tabs-tab-open" [^>]*aria-selected="true"|aria-selected="true"[^>]* id="asks-tabs-tab-open"`).MatchString(off) {
-		t.Errorf("with the ask log off ?tab=log draws a Log tab or does not open Open:\n%s", off)
-	}
-	// The labels and their order: Open · Done · Drafts · Nudges · Log.
-	out := s.asksTabsHTML("", "", true, []plugins.DraftCard{{}, {}}, nil, "n", "log", asksTabOpen)
-	var labels []string
-	for _, m := range regexp.MustCompile(`role="tab"[^>]*>([^<]+)</button>`).FindAllStringSubmatch(out, -1) {
-		labels = append(labels, m[1])
-	}
-	if got := strings.Join(labels, " · "); !strings.HasPrefix(got, "Open · Done · Drafts (2) · Nudges · Log") {
-		t.Errorf("the tabs read %q", got)
-	}
-	// The draft deep link (a push's tap target) names the Drafts tab and the card.
-	if got := draftLink(9); got != "/attention?tab=drafts#draft-9" {
-		t.Errorf("draftLink(9) = %q", got)
-	}
-	if got := draftDecidedLink(9); got != "/attention?tab=archived&draft=9#draft-9" {
-		t.Errorf("draftDecidedLink(9) = %q", got)
-	}
-	// The panels are the swipe area.
-	if !strings.Contains(out, `<div class="`+ui.AsksSwipeAreaClass+`" data-asks-swipe data-tab-swipe="asks-tabs" data-tabs-in-flow><div id="asks-tabs-panel-open"`) {
-		t.Errorf("the panels are not in the swipe area:\n%s", out)
 	}
 }
 

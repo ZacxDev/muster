@@ -818,13 +818,15 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-rules-usage">Messages your chief would place the same way every time can skip it: <a href="` +
 		routingRulesPath + `" class="text-accent underline">Routing rules</a>. What your chief costs: <a href="` + usagePath + `" class="text-accent underline">Usage</a>.</p>
 `)
-	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-drafts-moved">Reply drafts are decided on the <a href="` + attentionPath + `?` +
-		asksTabParam + `=` + asksTabDrafts + `" class="text-accent underline">Asks page</a>, under Drafts.</p>
+	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-drafts-moved">Reply drafts are decided on the <a href="` + attentionPath +
+		`" class="text-accent underline">Asks page</a>, among what waits on you.</p>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section></div>
 <script>
 (function () {
-  if (/^#draft-[0-9]+$/.test(window.location.hash)) window.location.replace('` + attentionPath + `?` + asksTabParam + `=` + asksTabDrafts + `' + window.location.hash);
+  // ?draft= names it, so a draft decided since lands on History's Drafts
+  // (renderAsksPage), a pending one on the feed.
+  if (/^#draft-[0-9]+$/.test(window.location.hash)) window.location.replace('` + attentionPath + `?` + asksTabParam + `=` + asksTabDrafts + `&` + asksDraftParam + `=' + window.location.hash.slice(7) + window.location.hash);
 })();
 </script>`)
 	s.writeNavDocument(w, r, code, "Plugins", "", true, b.String())

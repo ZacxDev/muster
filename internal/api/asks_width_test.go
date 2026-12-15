@@ -103,7 +103,8 @@ func TestTheAsksPageFillsTheWidth(t *testing.T) {
 // (navFull), and why. A page joining or leaving without a line here fails
 // TestTheFullWidthPagesAreEnumerated.
 var fullWidthPages = map[string]string{
-	"renderAsksPage": "the Asks feed: cards in an auto-fill grid, as many columns as fit (operator decision)",
+	"renderAsksPage":    "the Asks feed: cards in an auto-fill grid, as many columns as fit (operator decision)",
+	"renderAsksHistory": "the Asks History page: its Done feed is the same auto-fill grid of cards",
 }
 
 // TestTheFullWidthPagesAreEnumerated holds the set of functions passing

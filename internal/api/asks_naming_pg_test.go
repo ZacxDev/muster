@@ -40,7 +40,7 @@ func TestAnAnsweredCardIsTitledByTheSessionsName(t *testing.T) {
 	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
-	card := itemLi(t, f.page(t, "/attention?tab=answered"), "answered-"+strconv.FormatInt(a.ID, 10))
+	card := itemLi(t, f.page(t, "/attention/history?tab=answered"), "answered-"+strconv.FormatInt(a.ID, 10))
 	for _, want := range []string{
 		`data-attention-title>Ledger cleanup</span>`,
 		// Where it runs in words; the exact target in the card's ⓘ.

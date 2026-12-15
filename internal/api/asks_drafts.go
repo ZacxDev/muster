@@ -18,9 +18,10 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE ASKS PAGE'S TABS: "Ask" (everything /attention listed before, its
-// Answered section — now the Done tab — included) and, with plugins served, "Reply drafts" — the
-// drafts that used to sit at the bottom of /plugins, decided here.
+// THE REPLY DRAFTS ON THE ASKS PAGE: the drafts that used to sit at the
+// bottom of /plugins, decided here. Awaiting a decision, a draft is a card of
+// the ONE feed (asks_history.go: its drafts list, beside the queue's, in one
+// grid); decided, it is on the History page's Drafts tab.
 //
 // 🔴 THE ROUTE STAYS /attention, AND THAT IS THE DESIGN, NOT AN OVERSIGHT. A
 // URL fragment never reaches the server, so a redirect from /attention to a
@@ -29,21 +30,21 @@ import (
 // a phone (a push notification's tap target, an agent card's badge, the chief's
 // attention_list) is exactly the link that must not break. Keeping the path
 // and renaming the page (heading, title, sidebar) costs nothing and breaks no
-// link. The tab is in the QUERY (?tab=drafts, ?tab=archived), so it IS seen by
-// the server and the page is drawn on the right tab with no script; the
+// link. An old ?tab= is in the QUERY, so it IS seen by the server: the feed's
+// is drawn, the rest go to History on their tab (asksTabDestination), and the
 // fragment then lands on the card.
 //
-// A DRAFT LEAVES "Awaiting decision" THE MOMENT IT IS DECIDED: archived means
-// "not pending" (nothing is stored for it — no migration), and the Archived
-// view draws every other draft with its LIVE status (draftStatusText, read on
+// A DRAFT LEAVES THE FEED THE MOMENT IT IS DECIDED: archived means "not
+// pending" (nothing is stored for it — no migration), and History's Drafts
+// tab draws every other draft with its LIVE status (draftStatusText, read on
 // every render and refreshed on the queue's event), keeping Withdraw while an
 // approval is still unclaimed.
 //
 // THE BADGE STILL COUNTS PENDING DRAFTS: attentionItems is unchanged and still
-// returns them; only the Ask tab's list leaves them out (askTabItems). The
-// Reply drafts tab's label carries their count ("Reply drafts (2)").
+// returns them; only the queue's list leaves them out (askTabItems) — they are
+// the drafts list's cards.
 //
-// 🔴 APPROVE WHAT YOU SAW: the Awaiting decision list is NEVER re-drawn in
+// 🔴 APPROVE WHAT YOU SAW: the feed's drafts list is NEVER re-drawn in
 // place when its SET of drafts changed (asksPageScript). A newer draft for the
 // same message supersedes the one on screen; re-drawn under the owner's thumb,
 // "Approve and send" would approve text they never read. Instead the stale
@@ -78,7 +79,7 @@ func draftLink(id int64) string {
 // now in Archived — named in ?draft= too, so it is drawn even when it is not
 // among the pluginDraftsShown most recent (readDraftViews).
 func draftDecidedLink(id int64) string {
-	return attentionPath + "?" + asksTabParam + "=" + asksTabArchived + "&" + asksDraftParam + "=" +
+	return asksHistoryPath + "?" + asksTabParam + "=" + asksTabArchived + "&" + asksDraftParam + "=" +
 		strconv.FormatInt(id, 10) + "#" + draftCardAnchor(id)
 }
 
@@ -92,21 +93,6 @@ func asksFocus(r *http.Request) int64 {
 		return 0
 	}
 	return id
-}
-
-// asksTab is the tab a request names (asks_feed.go's mapping): drafts,
-// archived, done, nudges and log as named; asksTabDone for "answered" (the
-// Done tab's old name: a link already on a phone still lands there);
-// asksTabOpen for none, for "ask" (the Open tab's old name), for "open" and
-// for anything unknown.
-func asksTab(r *http.Request) string {
-	switch v := r.URL.Query().Get(asksTabParam); v {
-	case asksTabDrafts, asksTabArchived, asksTabDone, asksTabNudges, asksTabLog:
-		return v
-	case asksTabAnswered:
-		return asksTabDone
-	}
-	return asksTabOpen
 }
 
 // askTabItems is items without what the Drafts tab lists (draftsTabItem).
@@ -205,15 +191,6 @@ const (
 	draftsPendingEmpty  = "No reply drafts await your decision."
 	draftsArchivedEmpty = "No decided drafts yet."
 )
-
-// draftsTabLabel is the Drafts tab's label: its pending count when there is
-// one (the page's script keeps it current).
-func draftsTabLabel(n int) string {
-	if n <= 0 {
-		return "Drafts"
-	}
-	return "Drafts (" + strconv.Itoa(n) + ")"
-}
 
 // readDraftViews is ctx's principal's drafts as the two views; ok false when
 // they could not be read (logged). focus, when not 0, is a draft that must be
@@ -547,74 +524,72 @@ func draftIDs(cards []plugins.DraftCard) string {
 	return strings.Join(ids, ",")
 }
 
-// draftsPanelWith is the Drafts tab's panel: ONE list — the drafts awaiting a
-// decision — and under it a "Show archived" toggle over the decided ones
-// (round 0 of #768: no second tab strip inside the swipe area). sub
-// asksTabArchived (?tab=archived, where a decision lands: draftDecidedLink)
-// draws it with the archived list shown; the page's script keeps ?tab= in
-// step with the toggle and opens it for a #draft-<id> inside it.
-//
-// content ("" for none) is the content-set cards, above the pending list: its
-// own list, which the live refresh leaves alone. p is the place the cards are
-// drawn in (the Asks page's, its microphone set: Server.withDictation).
-func draftsPanelWith(content string, pending, archived []plugins.DraftCard, sub string, p cardPlace) g.Node {
-	// No intro prose (the design pass): each pending card's reply box says
-	// what approving sends, and an approved card's Withdraw is its own offer.
-	pendingList := `<p id="asks-drafts-changed" role="status" class="flex flex-wrap items-center gap-2 rounded-md bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line" data-testid="drafts-changed" hidden>
-<span>Drafts changed since you opened this list. The cards below are as you saw them.</span>
-<button type="button" class="` + ui.AsksSecondaryButtonClass + `" data-drafts-show-latest>Show the latest</button></p>
-<ul id="asks-drafts-pending" class="` + ui.AsksGroupListClass + `" data-testid="drafts-pending" data-draft-ids="` + draftIDs(pending) + `">` +
-		draftListHTMLIn(pending, draftsPendingEmpty, p) + `</ul>`
-	open := sub == asksTabArchived
-	expanded, hidden, label := "false", " hidden", draftsShowArchived
-	if open {
-		expanded, hidden, label = "true", "", draftsHideArchived
+// feedDrafts is the drafts awaiting a decision the feed's drafts list draws:
+// cards less each draft a session's open request stands for (c.Request,
+// withConfirmAsks) — ONE DRAFT, ONE CARD: that draft is drawn in its
+// request's place in the queue's list (askMergedDraftCardHTML), with the
+// request's own parts. Under a filter that keeps the draft and not its
+// request (?type=draft: the request is a confirmation), the draft is drawn
+// here, so it is never drawn nowhere.
+func feedDrafts(cards []plugins.DraftCard, f asksFilter) []plugins.DraftCard {
+	if f.typ == askTypeDraft {
+		return cards
 	}
-	toggle := `<button type="button" id="asks-drafts-archived-toggle" class="` + ui.AsksSecondaryButtonClass + ` self-start" aria-expanded="` + expanded +
-		`" aria-controls="asks-drafts-archived-section" data-drafts-show-archived>` + label + `</button>`
-	archivedSection := `<section id="asks-drafts-archived-section" class="flex flex-col gap-2" aria-labelledby="asks-drafts-archived-label" data-drafts-archived-section` + hidden + `>` +
-		ui.AsksGroupLabel("asks-drafts-archived-label", "Archived", len(archived)) +
-		`<ul id="asks-drafts-archived" class="` + ui.AsksGroupListClass + `" data-testid="drafts-archived">` + draftListHTMLIn(archived, draftsArchivedEmpty, p) + `</ul></section>`
-	return g.Raw(`<div class="flex flex-col gap-2 pt-3">` + content + pendingList + toggle + archivedSection + `</div>`)
+	out := cards[:0:0]
+	for _, c := range cards {
+		if c.Request == nil {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
-// The Drafts tab's archived toggle, shut and open.
-const (
-	draftsShowArchived = "Show archived"
-	draftsHideArchived = "Hide archived"
-)
-
-// asksTabsHTML is the page's tabs (asks_feed.go): Open (askList, its feed's
-// <ul>), Done (answered, its feed's <ul>: asks_done.go), Drafts when drafts (plugins are
-// served), Nudges when nudges is not "" (its panel: the feature is on), and
-// always Log (logPanel: the ask log's panel, or its placeholder —
-// ask_log_read.go), the tab the request named selected (asksTab) — Open when
-// that tab is not drawn. The panels sit in the swipe area (data-asks-swipe,
-// the shared tab swipe's area over #asks-tabs): a sideways swipe there moves
-// one tab (ui/tab_swipe.go).
-func (s *Server) asksTabsHTML(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, nudges, logPanel, tab string) string {
-	return s.asksTabsHTMLWith(askList, answered, drafts, pending, archived, "", nudges, logPanel, tab)
+// draftsFeedHTML is the drafts awaiting a decision as cards of the ONE feed
+// (asks_history.go): cards (feedDrafts') <li>s drawn in place p, nothing for
+// none — the feed's own empty state says when nothing at all waits. The live
+// refresh (handleAsksDrafts' "pending") draws the same.
+func draftsFeedHTML(cards []plugins.DraftCard, p cardPlace) string {
+	if len(cards) == 0 {
+		return ""
+	}
+	return draftListHTMLIn(cards, "", p)
 }
 
-// asksTabsHTMLWith is asksTabsHTML with content, the content-set cards
-// (content_sets_ui.go), drawn at the top of the Drafts tab.
-func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending, archived []plugins.DraftCard, content, nudges, logPanel, tab string) string {
-	top := asksTabOpen
+// draftsFeedChangedHTML is the line the feed shows when its drafts changed
+// since they were drawn (APPROVE WHAT YOU SAW, the file header): the cards on
+// screen stay, and "Show the latest" re-draws them.
+const draftsFeedChangedHTML = `<p id="asks-drafts-changed" role="status" class="flex flex-wrap items-center gap-2 rounded-md bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line" data-testid="drafts-changed" hidden>
+<span>Drafts changed since you opened this list. The cards below are as you saw them.</span>
+<button type="button" class="` + ui.AsksSecondaryButtonClass + `" data-drafts-show-latest>Show the latest</button></p>`
+
+// draftsArchivedPanel is the History page's Drafts tab: every decided draft
+// (archived: not pending), each with its LIVE status, where a decision lands
+// (draftDecidedLink). p is the place its cards are drawn in.
+func draftsArchivedPanel(archived []plugins.DraftCard, p cardPlace) g.Node {
+	return g.Raw(`<div class="flex flex-col gap-2 pt-3"><ul id="asks-drafts-archived" class="` + ui.AsksGroupListClass + `" data-testid="drafts-archived">` +
+		draftListHTMLIn(archived, draftsArchivedEmpty, p) + `</ul></div>`)
+}
+
+// asksHistoryTabsHTML is the History page's tabs (asks_history.go): Done
+// (answered, its feed's <ul>: asks_done.go), Drafts — the decided ones — when
+// drafts (plugins are served), Nudges when nudges is not "" (its panel: the
+// feature is on), and Log when logPanel is not "" (the ask log's panel, or its
+// placeholder — ask_log_read.go), the tab named selected (asksHistoryTabOf) —
+// Done when that tab is not drawn.
+func (s *Server) asksHistoryTabsHTML(answered string, drafts bool, archived []plugins.DraftCard, nudges, logPanel, tab string) string {
+	top := asksTabDone
 	switch {
-	case tab == asksTabDone, tab == asksTabLog && logPanel != "":
-		top = tab
+	case tab == asksTabLog && logPanel != "":
+		top = asksTabLog
 	case tab == asksTabNudges && nudges != "":
 		top = asksTabNudges
-	case (tab == asksTabDrafts || tab == asksTabArchived) && drafts:
-		top = asksTabDrafts
+	case tab == asksTabArchived && drafts:
+		top = asksTabArchived
 	}
 	panel := func(inner string) g.Node { return g.Raw(`<div class="flex flex-col gap-2 pt-2">` + inner + `</div>`) }
-	tabs := []ui.Tab{
-		{ID: asksTabOpen, Label: "Open", Panel: panel(askList)},
-		{ID: asksTabDone, Label: "Done", Panel: panel(answered)},
-	}
+	tabs := []ui.Tab{{ID: asksTabDone, Label: "Done", Panel: panel(answered)}}
 	if drafts {
-		tabs = append(tabs, ui.Tab{ID: asksTabDrafts, Label: draftsTabLabel(len(pending)), Panel: draftsPanelWith(content, pending, archived, tab, s.withDictation(cardPlace{}))})
+		tabs = append(tabs, ui.Tab{ID: asksTabArchived, Label: "Drafts", Panel: draftsArchivedPanel(archived, s.withDictation(cardPlace{}))})
 	}
 	if nudges != "" {
 		tabs = append(tabs, ui.Tab{ID: asksTabNudges, Label: "Nudges",
@@ -626,18 +601,19 @@ func (s *Server) asksTabsHTMLWith(askList, answered string, drafts bool, pending
 	if logPanel != "" {
 		tabs = append(tabs, ui.Tab{ID: asksTabLog, Label: "Log", Panel: g.Raw(`<div class="flex flex-col gap-2 pt-3" data-testid="log-panel">` + logPanel + `</div>`)})
 	}
-	t := ui.TabsSelected("asks-tabs", "", "Asks", top, tabs...)
+	t := ui.TabsSelected("asks-tabs", "", "Asks history", top, tabs...)
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col" data-asks-tabs><div class="flex overflow-x-auto border-b border-line">`)
-	nodes := g.Group{t.List, g.Raw(`</div><div class="` + ui.AsksSwipeAreaClass + `" data-asks-swipe ` + ui.TabSwipeAttr + `="asks-tabs" ` + ui.TabsInFlowAttr + `>`), t.Panels, g.Raw(`</div></div>`), ui.TabsScript()}
+	nodes := g.Group{t.List, g.Raw(`</div><div class="flex min-w-0 flex-col" ` + ui.TabsInFlowAttr + `>`), t.Panels, g.Raw(`</div></div>`), ui.TabsScript()}
 	if err := nodes.Render(&b); err != nil {
-		s.logger.Printf("asks: render the tabs: %v", err)
+		s.logger.Printf("asks: render the history tabs: %v", err)
 	}
 	return b.String()
 }
 
-// handleAsksDrafts is GET /attention/drafts[?draft=N]: the two lists, the
-// pending list's ids and the tab's label as JSON, for the page's live refresh.
+// handleAsksDrafts is GET /attention/drafts[?draft=N]: the drafts awaiting a
+// decision as the feed draws them, their ids, and the decided ones as the
+// History page's Drafts tab draws them, as JSON, for the pages' live refresh.
 func (s *Server) handleAsksDrafts(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Plugins == nil {
 		http.NotFound(w, r)
@@ -649,16 +625,17 @@ func (s *Server) handleAsksDrafts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The page's filter (asks_filter.go): the same lists it drew.
-	if flt := s.requestAsksFilter(r, nil); flt.on() {
+	flt := s.requestAsksFilter(r, nil)
+	if flt.on() {
 		x := s.readAskSources(r.Context(), append(append([]plugins.DraftCard{}, pending...), archived...))
 		pending, archived = flt.draftCards(x, pending), flt.draftCards(x, archived)
 	}
+	pending = feedDrafts(pending, flt)
 	w.Header().Set("Cache-Control", "no-store")
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"pending":     draftListHTMLIn(pending, draftsPendingEmpty, s.withDictation(cardPlace{})),
+		"pending":     draftsFeedHTML(pending, s.withDictation(cardPlace{})),
 		"pending_ids": draftIDs(pending),
 		"archived":    draftListHTMLIn(archived, draftsArchivedEmpty, s.withDictation(cardPlace{})),
-		"label":       draftsTabLabel(len(pending)),
 	})
 }
 
@@ -667,27 +644,22 @@ func (s *Server) handleAsksDrafts(w http.ResponseWriter, r *http.Request) {
 // position of its own.
 const asksSnapAttr = "data-asks-snap"
 
-// asksPageScript is the page's own behaviour around the tabs (the cards' —
-// expand, answer and dismiss, keys, swipe — is ui/asks_card.go's):
+// asksPageScript is the Asks feed's own behaviour around its cards (the
+// cards' — expand, answer and dismiss, keys — is ui/asks_card.go's; the
+// History page's tabs are asksHistoryScript's):
 //
-//   - the tab is kept in the URL (?tab=), replaced not pushed, so a reload or
-//     a shared link opens the same tab. The PATH is always /attention: a
-//     refusal drawn in answer to a decision's POST (/plugins/drafts/N/approve)
-//     must not leave a POST-only address behind for a reload to 405 on. A tab
-//     CHANGE also drops the fragment and lands at the top of the page;
-//   - the live lists re-read with the address's filter (?type=, ?from=:
-//     asks_filter.go), filterQuery;
-//   - a fragment naming a card inside a hidden panel opens that panel's tabs
-//     and scrolls to it (a push opened on ?tab=drafts for a draft that was
-//     decided meanwhile lands on it in Archived);
-//   - the drafts lists follow the queue's event (asks:changed, dispatched by
-//     attentionPageScript, whose 60 s backstop fires it too) — never while
-//     the confirm dialog is open, so the form it will submit is still in the
-//     page. 🔴 Awaiting decision is re-drawn in place ONLY when its set of
-//     drafts is unchanged (data-draft-ids); otherwise the cards on screen stay
-//     and #asks-drafts-changed offers "Show the latest" (see the file header).
-//     Archived is re-drawn, less any card still drawn in Awaiting decision (an
-//     id names one element).
+//   - the feed's scroll snap is armed once the page's top is a snap position
+//     of its own (web/css/input.css);
+//   - a card a decision just closed (?settled=) is landed on and ?settled= is
+//     dropped from the address;
+//   - the drafts in the feed follow the queue's event (asks:changed,
+//     dispatched by attentionPageScript, whose 60 s backstop fires it too) —
+//     never while the confirm dialog is open, so the form it will submit is
+//     still in the page. 🔴 They are re-drawn in place ONLY when their set is
+//     unchanged (data-draft-ids); otherwise the cards on screen stay and
+//     #asks-drafts-changed offers "Show the latest" (see the file header).
+//     The live lists re-read with the address's filter (?type=, ?from=:
+//     asks_filter.go).
 const asksPageScript = `<script>
 (function () {
   // 🔴 THE FEED'S SNAP IS ARMED ONLY ONCE THE PAGE'S TOP IS A SNAP POSITION OF
@@ -715,8 +687,6 @@ const asksPageScript = `<script>
     ro.observe(document.body);
     window.addEventListener('resize', again);
   })();
-  var root = document.querySelector('[data-asks-tabs]');
-  if (!root) return;
   // filterQuery: the address's filter (?type=, ?from=: asks_filter.go) as a
   // query to add after sep, "" for none — what every live list re-reads with.
   function filterQuery(sep) {
@@ -727,111 +697,11 @@ const asksPageScript = `<script>
     } catch (e) {}
     return out.length ? sep + out.join('&') : '';
   }
-  function selected(id) {
-    var list = document.getElementById(id);
-    var t = list && list.querySelector('[role="tab"][aria-selected="true"]');
-    return t ? t.getAttribute('data-tab') : '';
-  }
-  // shown: the tab on screen, so syncURL can tell a tab CHANGE from a
-  // toggle inside one.
-  var shown = selected('asks-tabs');
-  function syncURL() {
-    var arch = document.getElementById('asks-drafts-archived-section');
-    var top = selected('asks-tabs'), v = top === '` + asksTabOpen + `' ? '' : (top === '` + asksTabNudges + `' || top === '` + asksTabLog + `' || top === '` + asksTabDone + `' ? top : (arch && !arch.hidden ? '` + asksTabArchived + `' : '` + asksTabDrafts + `'));
-    var moved = top !== shown;
-    shown = top;
-    try {
-      var u = new URL(window.location.href);
-      u.pathname = '` + attentionPath + `';
-      if (v) u.searchParams.set('` + asksTabParam + `', v); else u.searchParams.delete('` + asksTabParam + `');
-      // The Done tab's page (?before=) is that tab's: another tab drops it.
-      if (top !== '` + asksTabDone + `') u.searchParams.delete('` + asksBeforeParam + `');
-      // 🔴 A TAB CHANGE DROPS THE FRAGMENT: it named a card of the tab left
-      // (#draft-12, where a decision landed), and kept it re-opened THAT tab
-      // and scrolled to that card on the next reload, whatever tab was chosen.
-      if (moved) u.hash = '';
-      if (u.href !== window.location.href) history.replaceState(history.state, '', u.href);
-    } catch (e) {}
-    // 🔴 A NEW TAB OPENS AT ITS TOP: the page kept the offset the last tab was
-    // scrolled to, so a long tab opened part-way down its list.
-    if (moved && window.scrollY > 0) window.scrollTo(0, 0);
-    if (top === '` + asksTabLog + `') loadLog();
-    if (window.muAsksChips) window.muAsksChips(v);
-  }
-  // The Log tab's panel is fetched the first time the tab is opened
-  // (ask_log_read.go): the page's own render reads nothing from the log.
-  function loadLog() {
-    var lazy = root.querySelector('[data-asklog-lazy]');
-    if (!lazy || lazy.hasAttribute('data-loading')) return;
-    lazy.setAttribute('data-loading', '');
-    // Drawn hidden (askLogLazyHTML): only a page that runs this says Loading….
-    var shown = lazy.querySelector('[data-asklog-loading]');
-    if (shown) shown.hidden = false;
-    fetch(lazy.getAttribute('data-src'), { credentials: 'same-origin' }).then(function (r) {
-      if (!r.ok) throw new Error(String(r.status));
-      return r.text();
-    }).then(function (h) {
-      var t = document.createElement('template');
-      t.innerHTML = h;
-      lazy.replaceWith(t.content);
-    }).catch(function () {
-      lazy.removeAttribute('data-loading');
-      var p = lazy.querySelector('[data-asklog-loading]');
-      if (!p) return;
-      // What failed, and a Retry: a link to the tab's own page (it works
-      // without this script), which here loads the panel again.
-      var a = document.createElement('a');
-      a.className = 'underline';
-      a.href = lazy.getAttribute('data-href') || '';
-      a.textContent = 'Retry';
-      a.setAttribute('data-asklog-retry', '');
-      a.addEventListener('click', function (ev) {
-        ev.preventDefault();
-        p.textContent = "` + askLogLoadingText + `";
-        loadLog();
-      });
-      p.textContent = "` + askLogFailedText + ` ";
-      p.appendChild(a);
-    });
-  }
-  if (window.location.pathname !== '` + attentionPath + `') syncURL();
-  root.addEventListener('click', function (e) {
-    if (e.target && e.target.closest && e.target.closest('[role="tab"]')) setTimeout(syncURL, 0);
-  });
-  root.addEventListener('keydown', function () { setTimeout(syncURL, 0); });
-  // The Drafts tab's "Show archived" (draftsPanelWith): shows or hides the
-  // decided drafts, and the address says which (?tab=archived / drafts).
-  function showArchived(on) {
-    var sec = document.getElementById('asks-drafts-archived-section'), b = document.getElementById('asks-drafts-archived-toggle');
-    if (!sec || !b) return;
-    sec.hidden = !on;
-    b.setAttribute('aria-expanded', on ? 'true' : 'false');
-    b.textContent = on ? '` + draftsHideArchived + `' : '` + draftsShowArchived + `';
-  }
-  root.addEventListener('click', function (e) {
-    if (!e.target || !e.target.closest || !e.target.closest('[data-drafts-show-archived]')) return;
-    var sec = document.getElementById('asks-drafts-archived-section');
-    showArchived(!!(sec && sec.hidden));
-    setTimeout(syncURL, 0);
-  });
-  function reveal() {
-    var id = decodeURIComponent((window.location.hash || '').slice(1));
-    var el = id && document.getElementById(id);
-    if (!el || !root.contains(el) || !window.muTabs) return;
-    if (el.closest('[data-drafts-archived-section]')) showArchived(true);
-    for (var p = el.parentElement; p; p = p.parentElement) {
-      if (p.getAttribute && p.getAttribute('role') === 'tabpanel' && p.hidden) {
-        var tab = document.getElementById(p.getAttribute('aria-labelledby'));
-        if (tab) window.muTabs.select(tab.closest('[data-tabs]'), tab, {});
-      }
-    }
-    // The tab the jump opened is the tab on screen now (shown), as a tap
-    // would make it: a later tap on the tab it left is a tab CHANGE (top of
-    // the page, the fragment dropped). The address names the tab; the jump
-    // keeps its fragment.
-    shown = selected('asks-tabs');
-    syncURL();
-    el.scrollIntoView({ block: 'start' });
+  // A REFUSAL DRAWN IN ANSWER TO A POST (a decision's /plugins/drafts/N/…)
+  // is this page: the address moves to the page's own, never a POST-only one
+  // for a reload to 405 on.
+  if (window.location.pathname !== '` + attentionPath + `') {
+    try { var a = new URL(window.location.href); a.pathname = '` + attentionPath + `'; history.replaceState(history.state, '', a.href); } catch (e) {}
   }
   // A CARD A DECISION JUST CLOSED (?settled=, internal/api asks_done.go) is
   // drawn settled in its old spot: the page lands on it — with or without
@@ -852,29 +722,9 @@ const asksPageScript = `<script>
     c.scrollIntoView({ block: 'center' });
     try { c.focus({ preventScroll: true }); } catch (e) {}
   })();
-  reveal();
-  window.addEventListener('hashchange', reveal);
-  // The Done feed follows the queue's event too (it has no field to keep),
-  // on the page the address names (?before=).
-  var answered = document.getElementById('attention-answered');
-  if (answered) document.addEventListener('asks:changed', function () {
-    var before = '';
-    try { var bv = new URL(window.location.href).searchParams.get('` + asksBeforeParam + `'); if (bv) before = '&` + asksBeforeParam + `=' + encodeURIComponent(bv); } catch (e) {}
-    fetch('` + attentionPath + `/items?part=` + asksTabDone + `' + before + filterQuery('&'), { credentials: 'same-origin' }).then(function (r) {
-      return r.ok ? r.text() : null;
-    }).then(function (h) {
-      if (h === null) return;
-      answered.innerHTML = h;
-      // The card feed's script keeps expanded cards and focus (its reveal
-      // handler serves every feed).
-      try { answered.dispatchEvent(new Event(` + "'" + ui.DictateRevealEvent + "'" + `, { bubbles: true })); } catch (e) {}
-    }).catch(function () {});
-  });
   var pendingList = document.getElementById('asks-drafts-pending');
-  var archivedList = document.getElementById('asks-drafts-archived');
   var changed = document.getElementById('asks-drafts-changed');
-  var draftsTab = document.getElementById('asks-tabs-tab-drafts');
-  if (!pendingList || !archivedList) return;
+  if (!pendingList) return;
   // reasonBusy: the owner is writing a reason in list — a reason box focused
   // or holding text, or its mic recording (the answer boxes' rule,
   // ui.AttentionLiveScript's busy) — so a re-draw would eat it.
@@ -903,16 +753,6 @@ const asksPageScript = `<script>
     } else if (changed) {
       changed.hidden = false;
     }
-    if (!reasonBusy(archivedList)) {
-      var t = document.createElement('template');
-      t.innerHTML = j.archived;
-      Array.prototype.forEach.call(t.content.querySelectorAll('li[id]'), function (li) {
-        if (pendingList.querySelector('[id="' + li.id + '"]')) li.remove();
-      });
-      archivedList.replaceChildren(t.content);
-      revealMics(archivedList);
-    }
-    if (draftsTab) draftsTab.textContent = j.label;
   }
   function load(latest) {
     var dlg = document.getElementById('term-confirm');

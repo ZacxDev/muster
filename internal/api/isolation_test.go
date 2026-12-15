@@ -877,6 +877,8 @@ var isolationClasses = map[string]routeClass{
 	"GET /attention":        classList,
 	"GET /attention/items":  classList,
 	"GET /attention/drafts": classList,
+	// The Asks History page (asks_history.go): the caller's own.
+	"GET /attention/history": classList,
 	// The Log tab's panel reads the caller's own asks (row-level security;
 	// TestTheAskLogReadsAreTheCallersOwn drives B against A's rows).
 	"GET /attention/log": classList,

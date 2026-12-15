@@ -288,6 +288,9 @@ var routeVias = map[authz.Via][]string{
 		"GET /attention",
 		"GET /attention/items",
 		"GET /attention/drafts",
+		// The Asks History page (asks_history.go): the caller's own Done,
+		// decided drafts, nudges and log.
+		"GET /attention/history",
 		// The Asks page's Log tab (ask_log_read.go): the caller's own asks.
 		"GET /attention/log",
 		// A session page's asks badge (attention_asker.go).

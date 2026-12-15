@@ -154,8 +154,8 @@ for (const vp of [
       // A turn ends after the paste, as Claude Code's would: a newer status.
       writeFileAtomic(tr + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() }));
 
-      // Where it went, on the Answered tab.
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
+      // Where it went, on History's Done.
+      await page.goto(origin + '/attention/history');
       const answered = page.locator(`#answered-${id}`);
       await expect(answered).toHaveAttribute('data-delivery', 'wake-delivered', { timeout: 30_000 });
       await expect(answered.locator('[data-attention-delivery-pill]')).toHaveText('Sent to the session');

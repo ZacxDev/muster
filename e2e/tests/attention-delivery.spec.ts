@@ -131,17 +131,18 @@ test('the operator answers the chief on /attention and the chief\'s session rece
 
   await page.goto(origin + '/attention');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
-  await expect(page.getByRole('tab', { name: 'Open', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Drafts', exact: true })).toHaveAttribute('aria-selected', 'false');
+  // One feed: no tabs.
+  await expect(page.locator('#asks-tabs')).toHaveCount(0);
   const item = page.locator(`#ask-${id}`);
   await expect(item.locator('[data-attention-text]')).toHaveText('Who should take task 42?');
   await Promise.all([page.waitForURL(origin + '/attention'), item.getByRole('button', { name: 'dispatch a new agent' }).click()]);
   // The card stays where it was, settled (internal/api asks_done.go).
   await expect(page.locator(`#ask-${id}`)).toHaveAttribute('data-asks-settled', '');
 
-  // Where the answer went, live on the Done tab (after the waiter's grace).
-  await page.getByRole('tab', { name: 'Done', exact: true }).click();
-  await expect(page).toHaveURL(origin + '/attention?tab=done');
+  // Where the answer went, live on History's Done (after the waiter's
+  // grace): one tap on History, at the top of the page.
+  await page.locator('[data-asks-history-link]').click();
+  await expect(page).toHaveURL(origin + '/attention/history');
   const answered = page.locator(`#answered-${id}`);
   await expect(answered.locator('[data-attention-answer-text]')).toHaveText('Your answer: dispatch a new agent');
   await expect(answered).toHaveAttribute('data-delivery', 'delivered', { timeout: 30_000 });
@@ -150,8 +151,8 @@ test('the operator answers the chief on /attention and the chief\'s session rece
   await expect(page.locator('#asks-tabs-panel-done').locator(`#answered-${id}`)).toBeVisible();
   await page.getByRole('tab', { name: 'Drafts', exact: true }).click();
   await expect(answered).toBeHidden();
-  await expect(page.locator('#asks-drafts-pending [data-drafts-empty]')).toBeVisible();
-  await expect(page).toHaveURL(origin + '/attention?tab=drafts');
+  await expect(page.locator('#asks-drafts-archived [data-drafts-empty]')).toBeVisible();
+  await expect(page).toHaveURL(origin + '/attention/history?tab=archived');
 
   // The runtime got exactly one turn carrying it, fenced.
   const carrying = turns.filter((b) => b.includes(`your owner answered attention #${id}`));
@@ -281,9 +282,9 @@ for (const vp of [
           count.click(),
         ]);
       }
-      // Whose asks these are: the chief's chip, active; and ONE predicate —
-      // the badge's last number (1) is the number of cards the tap lists.
-      await expect(page.locator('[data-asks-chips] a[aria-current="true"][data-asks-chip="from"]')).toHaveCount(1);
+      // Whose asks these are: the filter's line; and ONE predicate — the
+      // badge's last number (1) is the number of cards the tap lists.
+      await expect(page.locator('[data-testid="asks-filter"]')).toBeVisible();
       await expect(page.locator('#attention-items > li[data-asks-card]')).toHaveCount(1);
       const item = page.locator(`#attention-items #ask-${id}`);
       await expect(item.locator('[data-attention-text]')).toHaveText(`Who takes task 43 (${vp.name})?`);

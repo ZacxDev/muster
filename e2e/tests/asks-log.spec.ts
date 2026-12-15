@@ -68,14 +68,14 @@ for (const vp of [
     test.use({ ...vp.use, storageState: { cookies: [], origins: [] } });
     test('the Log tab shows the summary, the repeated question and the list, and filters by kind', async ({ page }, testInfo) => {
       await signIn(page, origin);
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/attention/history`);
       const tab = page.getByRole('tab', { name: 'Log' });
       await expect(tab).toBeVisible();
       // The panel is fetched when the tab is opened, not before.
       const fetched = page.waitForResponse((r) => new URL(r.url()).pathname === '/attention/log' && r.status() === 200);
       await tab.click();
       await fetched;
-      await expect(page).toHaveURL(`${origin}/attention?tab=log`);
+      await expect(page).toHaveURL(`${origin}/attention/history?tab=log`);
       const panel = page.getByTestId('asklog-panel');
       await expect(panel).toBeVisible();
 
@@ -215,7 +215,7 @@ test.describe('long lines', () => {
 
       test('no facts line ends with "·"', async ({ page }, testInfo) => {
         await signIn(page, origin);
-        await page.goto(`${origin}/attention?tab=log`);
+        await page.goto(`${origin}/attention/history?tab=log`);
         const panel = page.getByTestId('asklog-panel');
         const facts = panel.locator('[data-asklog-top-row] [data-asklog-top-facts]');
         await expect(facts).toHaveText('3 times · you answered 2 · always “continue with the plan” · answered in about 11s');
@@ -259,7 +259,7 @@ test.describe('long lines', () => {
 
       test("a row's age is never cut by a long place", async ({ page }, testInfo) => {
         await signIn(page, origin);
-        await page.goto(`${origin}/attention?tab=log`);
+        await page.goto(`${origin}/attention/history?tab=log`);
         const panel = page.getByTestId('asklog-panel');
         // The newest row's age: its text box lies inside every ancestor that
         // clips (overflow other than visible) up to the card, and inside the
@@ -314,7 +314,7 @@ test.describe('long lines', () => {
       test('no place is cut to a stub', async ({ page }, testInfo) => {
         const STUB_MIN = 6;
         await signIn(page, origin);
-        await page.goto(`${origin}/attention?tab=log`);
+        await page.goto(`${origin}/attention/history?tab=log`);
         const panel = page.getByTestId('asklog-panel');
         await expect(panel.locator('[data-asklog-row]')).toHaveCount(9);
         const rows = await panel.locator('[data-asklog-row]').evaluateAll((cards) => {
@@ -460,7 +460,7 @@ test.describe('log loading and error, phone 390×844', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
   test('the Log tab says Loading…, then on a failure offers a Retry that loads it', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(`${origin}/attention`);
+    await page.goto(`${origin}/attention/history`);
     let release = () => {};
     const held = new Promise<void>((r) => (release = r));
     let fail = true;
@@ -482,7 +482,7 @@ test.describe('log loading and error, phone 390×844', () => {
     await line.getByRole('link', { name: 'Retry' }).click();
     await fetched;
     await expect(page.getByTestId('asklog-panel')).toBeVisible();
-    await expect(page).toHaveURL(`${origin}/attention?tab=log`);
+    await expect(page).toHaveURL(`${origin}/attention/history?tab=log`);
   });
 
   // With scripting off nothing ever fetches the panel, so its "Loading…" is
@@ -493,7 +493,7 @@ test.describe('log loading and error, phone 390×844', () => {
     const ctx = await browser.newContext({ storageState: await page.context().storageState(), javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
     try {
       const off = await ctx.newPage();
-      await off.goto(`${origin}/attention`);
+      await off.goto(`${origin}/attention/history`);
       const line = off.locator('[data-asklog-loading]');
       await expect(line).toHaveCount(1);
       await expect(line).toHaveAttribute('hidden', '');
@@ -506,17 +506,17 @@ test.describe('log loading and error, phone 390×844', () => {
 });
 
 // With the ask log off there is no Log tab at all (it used to be a tab of
-// setup prose: "set MUSTER_ASK_LOG=1 and restart"), and ?tab=log opens Open.
+// setup prose: "set MUSTER_ASK_LOG=1 and restart"), and History's ?tab=log opens Done.
 // RED at origin/main d1ff2dbe: the tab was drawn, with that prose. The
 // positive control is this file's own log-on server, whose Log tab the tests
 // above open.
 test('with the ask log off there is no Log tab', async ({ page }) => {
   await signIn(page, baseURL);
-  await page.goto(`${baseURL}/attention`);
-  await expect(page.getByRole('tab', { name: 'Open', exact: true })).toBeVisible();
+  await page.goto(`${baseURL}/attention/history`);
+  await expect(page.getByRole('tab', { name: 'Done', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Log' })).toHaveCount(0);
-  await page.goto(`${baseURL}/attention?tab=log`);
-  await expect(page.locator('#asks-tabs [role="tab"][aria-selected="true"]')).toHaveAttribute('data-tab', 'open');
+  await page.goto(`${baseURL}/attention/history?tab=log`);
+  await expect(page.locator('#asks-tabs [role="tab"][aria-selected="true"]')).toHaveAttribute('data-tab', 'done');
   await expect(page.locator('[data-asklog-off]')).toHaveCount(0);
   await expect(page.getByText('MUSTER_ASK_LOG')).toHaveCount(0);
 });

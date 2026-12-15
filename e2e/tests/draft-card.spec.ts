@@ -442,11 +442,11 @@ for (const vp of [
       // (The agent's page opens on its latest session: ?session=N.)
       await expect(page).toHaveURL(new RegExp(`^${origin}/agents/${agentName}(\\?session=\\d+)?$`));
 
-      // THE DONE TAB lists it, with the reason.
+      // HISTORY's Done lists it, with the reason: one tap from the feed.
       await page.goto(`${origin}/attention`);
-      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the Open tab').toHaveCount(0);
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
-      await expect(page).toHaveURL(`${origin}/attention?tab=done`);
+      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the feed').toHaveCount(0);
+      await page.locator('[data-asks-history-link]').click();
+      await expect(page).toHaveURL(`${origin}/attention/history`);
       const done = page.locator(`#answered-${cardID}`);
       await expect(done).toBeVisible();
       await expect(done.locator('[data-asks-outcome-state]')).toHaveText('Rejected in the web UI');

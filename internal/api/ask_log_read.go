@@ -293,14 +293,14 @@ func askLogQuery(q url.Values, before int64) url.Values {
 	return out
 }
 
-// askLogHref is the Asks page on its Log tab with q.
+// askLogHref is the History page on its Log tab with q (asks_history.go).
 func askLogHref(q url.Values) string {
 	v := url.Values{}
 	for k, vs := range q {
 		v[k] = vs
 	}
 	v.Set(asksTabParam, asksTabLog)
-	return attentionPath + "?" + v.Encode()
+	return asksHistoryPath + "?" + v.Encode()
 }
 
 // askLogLazyHTML is the Log tab's panel before it is opened: a placeholder the
@@ -540,7 +540,7 @@ func askLogFormHTML(q url.Values) string {
 		label += " (" + strconv.Itoa(set) + ")"
 	}
 	return `<details class="` + ui.AsksDetailsClass + `" data-asklog-filters><summary class="` + ui.AsksSecondaryButtonClass + ` cursor-pointer list-none [&::-webkit-details-marker]:hidden" data-asklog-filters-toggle>` + esc(label) + `</summary>
-<form method="get" action="` + attentionPath + `" class="flex flex-col gap-2 pt-2" data-asklog-form aria-label="Filter the ask log">
+<form method="get" action="` + asksHistoryPath + `" class="flex flex-col gap-2 pt-2" data-asklog-form aria-label="Filter the ask log">
 <input type="hidden" name="` + asksTabParam + `" value="` + asksTabLog + `">
 <div class="` + ui.AsksLogFormClass + `">` + sel("kind", "Kind", kinds) + sel("outcome", "Outcome", outcomes) + sel("answered_by", "Answered by", bys) +
 		sel("since", "When", since) + sel("runtime", "App", runtimes) + text("host", "Host", "any") + text("repo", "Project", "any") +

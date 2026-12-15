@@ -90,14 +90,14 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 	}}
 	s.UseExtensions(ext)
 
-	for _, path := range []string{"/attention/items", attentionPath} {
+	for _, path := range []string{"/attention/items", attentionPath, asksHistoryPath} {
 		// The page (not the partial) also draws the GLOBAL switcher bar and
 		// the sidebar's first rows from one build (navFeatures, internal/ui
 		// switcher_global.go): a separate component with its own reads of the
 		// hosts (agentsListEntries', as on every session page). Measured here by building it alone, and allowed for,
 		// so the claim stays the LIST's: one snapshot for every part of it.
 		barReads := 0
-		if path == attentionPath {
+		if path != "/attention/items" {
 			m.take()
 			if s.navFeatures(httptest.NewRequest("GET", attentionPath, nil).WithContext(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession}))).Switcher == nil {
 				t.Fatal("the global bar did not build")
@@ -116,11 +116,13 @@ func TestTheAsksListReadsTheHostsOncePerRender(t *testing.T) {
 		// episode's row, named by the live window's codename (episodeWho over
 		// the snapshot's hosts; with no hosts it falls back to the stored
 		// "tmux main:1 @ ws"), with its window's wait line.
-		row := itemLi(t, body, "episode-7")
-		if !strings.Contains(row, "data-attention-episode-where>mango:1 · tmux main:1 @ ws<") || !strings.Contains(row, `data-attention-text>Waiting on you`) {
-			t.Fatalf("%s: the episode row lacks its place or its wait line:\n%s", path, row)
+		if path != asksHistoryPath {
+			row := itemLi(t, body, "episode-7")
+			if !strings.Contains(row, "data-attention-episode-where>mango:1 · tmux main:1 @ ws<") || !strings.Contains(row, `data-attention-text>Waiting on you`) {
+				t.Fatalf("%s: the episode row lacks its place or its wait line:\n%s", path, row)
+			}
 		}
-		if path == attentionPath {
+		if path == asksHistoryPath {
 			// Positive control: the Done page drew both closed mirrored asks,
 			// each with its window's View in session — what the snapshot feeds.
 			for _, id := range []string{"9101", "9102"} {

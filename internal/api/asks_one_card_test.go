@@ -139,18 +139,27 @@ func TestTheAsksPageIsCardsOnly(t *testing.T) {
 	f := newAttnFixture(t)
 	f.ask(t, f.opTok, "Ship it?")
 	f.pendingDraft(t, "Thanks, it ships Friday.")
-	for _, path := range []string{"/attention", "/attention?tab=drafts", "/attention?tab=answered"} {
-		page := f.page(t, path)
-		i := strings.Index(page, `data-testid="attention-page"`)
+	for _, c := range []struct {
+		path, testid string
+		cards        int
+	}{
+		// The feed: the ask, the waiting window and the draft at least.
+		{"/attention", "attention-page", 3},
+		{"/attention?tab=drafts", "attention-page", 3},
+		// History (its Done, the decided drafts, the Log): every item a card.
+		{"/attention/history?tab=answered", "asks-history-page", 0},
+	} {
+		page := f.page(t, c.path)
+		i := strings.Index(page, `data-testid="`+c.testid+`"`)
 		if i < 0 {
-			t.Fatalf("%s: no Asks page", path)
+			t.Fatalf("%s: no Asks page", c.path)
 		}
 		stray, cards := asksStrayItems(t, page[i:])
 		for _, s := range stray {
-			t.Errorf("%s: an Asks list item that is not a card: %s", path, s)
+			t.Errorf("%s: an Asks list item that is not a card: %s", c.path, s)
 		}
-		if cards < 3 {
-			t.Errorf("%s: %d cards, want the ask, the waiting window and the draft at least", path, cards)
+		if cards < c.cards {
+			t.Errorf("%s: %d cards, want %d at least", c.path, cards, c.cards)
 		}
 	}
 }

@@ -264,14 +264,17 @@ func inVeto(cs plugins.ContentSet, now time.Time) []plugins.ContentEntry {
 	return out
 }
 
-// contentCardsHTML is the Drafts tab's content-set cards (nothing when there
+// contentCardsListHTML is the Asks feed's content-set cards (nothing when there
 // are none), each in place p.
-func contentCardsHTML(pending, review []plugins.ContentSet, now time.Time, p cardPlace) string {
+//
+// cls is its list's class (the Asks feed's: a part of its grid,
+// ui.AsksFeedPartClass).
+func contentCardsListHTML(pending, review []plugins.ContentSet, now time.Time, p cardPlace, cls string) string {
 	if len(pending)+len(review) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<ul id="asks-content-sets" class="` + ui.AsksGroupListClass + `" data-testid="content-sets">`)
+	b.WriteString(`<ul id="asks-content-sets" class="` + cls + `" data-testid="content-sets">`)
 	for _, cs := range pending {
 		b.WriteString(contentSetCardHTML(cs, p))
 	}

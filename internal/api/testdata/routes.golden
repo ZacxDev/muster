@@ -140,6 +140,7 @@ GET /attention/asks/{id}
 GET /attention/asks/{id}/attachments/{upload}
 GET /attention/badge
 GET /attention/drafts
+GET /attention/history
 GET /attention/items
 GET /attention/log
 GET /attention/open/{key}

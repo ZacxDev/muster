@@ -148,188 +148,87 @@ func idsIn(s, prefix string) map[int64]bool {
 	return out
 }
 
-// chipRe is one chip link: its kind, key, active state and label.
-var chipRe = regexp.MustCompile(`<a href="([^"]*)" class="[^"]*"( aria-current="true")? data-asks-chip="(type|from)" data-asks-chip-key="([^"]*)"><span class="[^"]*">([^<]*)</span>`)
-
-type chipSeen struct {
-	href, kind, key, label string
-	active                 bool
-}
-
-func chipsOf(page string) []chipSeen {
-	var out []chipSeen
-	for _, m := range chipRe.FindAllStringSubmatch(page, -1) {
-		out = append(out, chipSeen{href: strings.ReplaceAll(m[1], "&amp;", "&"), active: m[2] != "", kind: m[3], key: m[4], label: m[5]})
-	}
-	return out
-}
-
-func sourceChip(t *testing.T, page, key string) (chipSeen, bool) {
-	t.Helper()
-	for _, c := range chipsOf(page) {
-		if c.kind == "from" && c.key == key {
-			return c, true
-		}
-	}
-	return chipSeen{}, false
-}
-
-// TestTheChipRowNamesTheTypesAndTheSources: the row is under the search box,
-// with the four type chips in order and a chip per source, called by its
-// name, busiest first BY THE NUMBER EACH CHIP SHOWS (its open items; ties by
-// name): the marketing officer's 2 open items put it among the leaders, and
-// no source chip shows more than the one before it. CHANGED (B25 round 2):
-// the row sorted on every item, so marketing's answered question and its
-// card counted (4) and it led alone.
-func TestTheChipRowNamesTheTypesAndTheSources(t *testing.T) {
+// TestTheAsksPageDrawsNoFilterChips: the one feed draws no chip row — not
+// on the feed, not on a filtered feed, not on the History page — while the
+// address's filter still narrows the feed (the control: the filter is not
+// dead, only its chips are). RED at origin/main: the row was under the
+// search box.
+func TestTheAsksPageDrawsNoFilterChips(t *testing.T) {
 	f := newFiltFix(t)
-	page := f.page(t, "/attention")
-	row := regexp.MustCompile(`(?s)<nav class="[^"]*" aria-label="Filter asks" data-asks-chips>.*?</nav>`).FindString(page)
-	if row == "" {
-		t.Fatal("no chip row")
-	}
-	if strings.Index(page, row) < strings.Index(page, `data-asks-search>`) {
-		t.Error("the chip row is above the search box")
-	}
-	var types []string
-	for _, c := range chipsOf(row) {
-		if c.kind == "type" {
-			types = append(types, c.label)
+	q := "?from=" + url.QueryEscape(filtMkt)
+	for _, path := range []string{"/attention", "/attention" + q, "/attention?type=question", "/attention/history", "/attention/history" + q} {
+		page := f.page(t, path)
+		for _, bad := range []string{"data-asks-chips", "data-asks-chip=", "data-asks-chip-key", "data-asks-chips-clear", `aria-label="Filter asks"`} {
+			if strings.Contains(page, bad) {
+				t.Errorf("%s draws %q", path, bad)
+			}
 		}
 	}
-	if strings.Join(types, ",") != "Questions,Confirmations,Drafts,Notices" {
-		t.Errorf("type chips %v", types)
-	}
-	mkt, ok := sourceChip(t, row, filtMkt)
-	if !ok || mkt.label != "Marketing — Acme" || mkt.href != "/attention?from=officer%3A1%3Amarketing%3Aacme" || mkt.active {
-		t.Fatalf("the marketing chip: %+v %v", mkt, ok)
-	}
-	// Its NUMBER is its open items (UI audit B25: THE ONE OPEN SET, so it
-	// never reads as disagreeing with "N open"): its open question and its
-	// pending draft — not the answered question, and the step-up card is
-	// counted once with its draft. CHANGED: it showed all 4.
-	if !strings.Contains(row, `data-asks-chip-key="officer:1:marketing:acme"><span class="`+ui.AsksChipLabelClass+`">Marketing — Acme</span><span class="`+ui.AsksChipCountClass+`" data-asks-chip-count>2</span>`) {
-		t.Errorf("the marketing chip does not count its 2 open items: %s", row)
-	}
-	// The source chips in row order, each with the number it shows (none: 0).
-	srcRe := regexp.MustCompile(`data-asks-chip="from" data-asks-chip-key="([^"]*)"><span class="[^"]*">([^<]*)</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`)
-	type shown struct {
-		key, label string
-		n          int
-	}
-	var srcs []shown
-	for _, m := range srcRe.FindAllStringSubmatch(row, -1) {
-		n, _ := strconv.Atoi(m[3])
-		srcs = append(srcs, shown{m[1], m[2], n})
-	}
-	if len(srcs) < 4 {
-		t.Fatalf("source chips %+v; want marketing, product, the agent and the session", srcs)
-	}
-	for i := 1; i < len(srcs); i++ {
-		a, b := srcs[i-1], srcs[i]
-		if b.n > a.n || (b.n == a.n && strings.ToLower(b.label) < strings.ToLower(a.label)) {
-			t.Errorf("source chip %d (%s, %d) is ordered after %s (%d): not busiest first by the shown number: %+v", i, b.key, b.n, a.key, a.n, srcs)
-		}
-	}
-	lead := -1
-	for i, c := range srcs {
-		if c.key == filtMkt {
-			lead = i
-		}
-	}
-	if lead < 0 || srcs[lead].n != srcs[0].n {
-		t.Errorf("the marketing source (2 open) is not among the busiest: %+v", srcs)
-	}
-	for _, k := range []string{"officer:1:product:acme", "agentid:" + strconv.FormatInt(f.op.ID, 10)} {
-		if _, ok := sourceChip(t, page, k); !ok {
-			t.Errorf("no chip for %s", k)
-		}
-	}
-	// No id or address on a chip's face.
-	for _, c := range chipsOf(row) {
-		if strings.Contains(c.label, ":") || strings.Contains(c.label, "@") {
-			t.Errorf("a chip's face shows an id or an address: %q", c.label)
-		}
+	// The control: ?from= still narrows the feed to the source's items.
+	if got := f.mine(idsIn(pageBetween(f.page(t, "/attention"+q), "attention-items", "asks-drafts-pending"), "ask-")); got[f.productAsk] || !got[f.mktAsk] {
+		t.Errorf("control: the Marketing filter lists %v", got)
 	}
 }
 
-// TestOneTapOnASourceKeepsOnlyItsItemsOnEveryTab: ?from=officer:marketing
-// keeps, on Open, its question and the step-up card a session filed for its
-// draft (and nothing else); on Answered, its answered question; on Drafts,
-// its draft. Its chip is active and links back to the unfiltered page; Clear
-// does too. The live lists re-read with the filter.
-func TestOneTapOnASourceKeepsOnlyItsItemsOnEveryTab(t *testing.T) {
+// TestAFromFilterKeepsOnlyItsItemsOnTheFeedAndHistory: ?from=officer:marketing
+// keeps, on the feed, its question and the step-up card a session filed for
+// its draft — drawn as the draft's own card in the request's place, so the
+// drafts list does not draw the draft a second time — and nothing else; on
+// History's Done, its answered question. The filter line says whose asks
+// these are and links back to all of them; the live lists re-read with the
+// filter.
+func TestAFromFilterKeepsOnlyItsItemsOnTheFeedAndHistory(t *testing.T) {
 	f := newFiltFix(t)
 	all := f.page(t, "/attention")
 	for _, id := range []int64{f.mktAsk, f.productAsk, f.agentAsk, f.sessionAsk, f.mktCard} {
-		if !idsIn(pageBetween(all, "attention-items", "attention-answered"), "ask-")[id] {
-			t.Fatalf("control: ask %d is not on the unfiltered Open tab", id)
+		if !idsIn(pageBetween(all, "attention-items", "asks-drafts-pending"), "ask-")[id] {
+			t.Fatalf("control: ask %d is not on the unfiltered feed", id)
 		}
 	}
 	q := "?from=" + url.QueryEscape(filtMkt)
 	page := f.page(t, "/attention"+q)
-	open := f.mine(idsIn(pageBetween(page, "attention-items", "attention-answered"), "ask-"))
+	open := f.mine(idsIn(pageBetween(page, "attention-items", "asks-drafts-pending"), "ask-"))
 	if len(open) != 2 || !open[f.mktAsk] || !open[f.mktCard] {
-		t.Errorf("Open under Marketing lists %v, want only %d (its question) and %d (the step-up card for its draft)", open, f.mktAsk, f.mktCard)
+		t.Errorf("the feed under Marketing lists %v, want only %d (its question) and %d (the step-up card for its draft)", open, f.mktAsk, f.mktCard)
 	}
-	if got := f.mine(idsIn(pageBetween(page, "attention-answered", "asks-tabs-panel-drafts"), "answered-")); len(got) != 1 || !got[f.mktAnswered] {
-		t.Errorf("Answered under Marketing lists %v, want only %d", got, f.mktAnswered)
-	}
-	if got := idsIn(pageBetween(page, "asks-drafts-pending", "asks-drafts-archived-toggle"), "draft-"); len(got) != 1 || !got[f.mktDraft] {
-		t.Errorf("Drafts under Marketing lists %v, want only %d", got, f.mktDraft)
+	// ONE DRAFT, ONE CARD: the draft is drawn in its request's place, not again.
+	if got := idsIn(pendingList(page), "draft-"); got[f.mktDraft] {
+		t.Errorf("the drafts list draws draft %d beside its request's card: %v", f.mktDraft, got)
 	}
 	// THE ONE OPEN COUNT over what the filter keeps: its question and its
-	// pending draft — the step-up card is a session's request to decide that
-	// draft, drawn as the draft's own card, and counted once with it.
-	// CHANGED: it counted 3 (one draft, one card: asks_drafts.go).
+	// pending draft, the step-up card counted once with it.
 	if !strings.Contains(page, ui.AsksOpenCountHTML(2)) {
 		t.Error("the open count is not the filtered list's 2")
 	}
-	chip, _ := sourceChip(t, page, filtMkt)
-	if !chip.active || chip.href != "/attention" {
-		t.Errorf("the active chip: %+v (a tap on it must clear it)", chip)
-	}
-	// The active chip leads the row (it scrolls sideways: after the types it
-	// was off a phone's screen).
-	if cs := chipsOf(page); len(cs) == 0 || cs[0].key != filtMkt {
-		t.Errorf("the row does not start with the active chip: %+v", cs)
-	}
-	// The type chips number what the source keeps OPEN (UI audit B25), a part
-	// of the header's 2: Marketing's open question and its draft. Its answered
-	// question is not open, and its step-up card is counted once, with the
-	// draft — so Confirmations draws no number. CHANGED: 2, 1, 1.
-	for typ, want := range map[string]string{askTypeQuestion: "1", askTypeConfirm: "", askTypeDraft: "1"} {
-		m := regexp.MustCompile(`data-asks-chip-key="` + typ + `"><span class="[^"]*">[^<]*</span>(?:<span class="[^"]*" data-asks-chip-count>(\d+)</span>)?`).FindStringSubmatch(page)
-		if m == nil || m[1] != want {
-			t.Errorf("under Marketing the %s chip counts %v, want %q", typ, m, want)
-		}
-	}
-	if !strings.Contains(page, `href="/attention" class="`+ui.AsksChipsClearClass+`" data-asks-chips-clear>Clear</a>`) {
-		t.Error("no Clear")
+	line := regexp.MustCompile(`(?s)<p [^>]*data-testid="asks-filter">.*?</p>`).FindString(page)
+	if !strings.Contains(line, `href="/attention" data-asks-filter-all>Show all</a>`) {
+		t.Errorf("the filter line: %q", line)
 	}
 	if !strings.Contains(page, strconv.Quote("/attention/items?from=officer%3A1%3Amarketing%3Aacme")) {
-		t.Error("the Open feed's live refresh does not keep the filter")
+		t.Error("the feed's live refresh does not keep the filter")
+	}
+	hist := f.page(t, "/attention/history"+q)
+	if got := f.mine(idsIn(pageBetween(hist, "attention-answered", "asks-tabs-panel-archived"), "answered-")); len(got) != 1 || !got[f.mktAnswered] {
+		t.Errorf("History's Done under Marketing lists %v, want only %d", got, f.mktAnswered)
 	}
 	// The live lists themselves.
 	if got := f.mine(idsIn(f.page(t, "/attention/items"+q), "ask-")); len(got) != 2 || !got[f.mktAsk] || !got[f.mktCard] {
-		t.Errorf("the live Open list under Marketing lists %v", got)
+		t.Errorf("the live feed under Marketing lists %v", got)
 	}
 	if got := f.mine(idsIn(f.page(t, "/attention/items"+q+"&part=answered"), "answered-")); len(got) != 1 || !got[f.mktAnswered] {
-		t.Errorf("the live Answered list under Marketing lists %v", got)
-	}
-	if body := f.page(t, "/attention/drafts"+q); !strings.Contains(body, `"pending_ids":"`+strconv.FormatInt(f.mktDraft, 10)+`"`) {
-		t.Errorf("the live Drafts list under Marketing: %s", body)
+		t.Errorf("the live Done list under Marketing lists %v", got)
 	}
 }
 
-// TestATypeChipAloneAndWithASource: ?type=confirmation keeps the step-up card
-// only; ?type=question&from=marketing keeps the officer's question but not
-// its step-up card; ?type=draft empties Open and Answered and keeps every
-// draft.
-func TestATypeChipAloneAndWithASource(t *testing.T) {
+// TestATypeFilterAloneAndWithASource: ?type=confirmation keeps the step-up
+// card only; ?type=question&from=marketing keeps the officer's question but
+// not its step-up card; ?type=draft empties the queue's list (no line
+// pointing elsewhere: the drafts are cards of the same feed) and History's
+// Done, and keeps the drafts.
+func TestATypeFilterAloneAndWithASource(t *testing.T) {
 	f := newFiltFix(t)
 	open := func(path string) map[int64]bool {
-		return f.mine(idsIn(pageBetween(f.page(t, path), "attention-items", "attention-answered"), "ask-"))
+		return f.mine(idsIn(pageBetween(f.page(t, path), "attention-items", "asks-drafts-pending"), "ask-"))
 	}
 	if got := open("/attention?type=confirmation"); len(got) != 1 || !got[f.mktCard] {
 		t.Errorf("Confirmations lists %v, want only %d", got, f.mktCard)
@@ -339,23 +238,15 @@ func TestATypeChipAloneAndWithASource(t *testing.T) {
 		t.Errorf("Questions from Marketing lists %v, want only %d", got, f.mktAsk)
 	}
 	page := f.page(t, "/attention?type=draft")
-	if got := idsIn(pageBetween(page, "attention-items", "attention-answered"), "ask-"); len(got) != 0 || !strings.Contains(pageBetween(page, "attention-items", "attention-answered"), "data-asks-drafts-wait") {
-		t.Errorf("Drafts leaves Open with %v and no pointer to the drafts", got)
+	if got := idsIn(pageBetween(page, "attention-items", "asks-drafts-pending"), "ask-"); len(got) != 0 || strings.Contains(page, "data-asks-drafts-wait") {
+		t.Errorf("Drafts leaves the queue's list with %v, or points elsewhere for the drafts", got)
 	}
-	if got := idsIn(pageBetween(page, "attention-answered", "asks-tabs-panel-drafts"), "answered-"); len(got) != 0 || !strings.Contains(pageBetween(page, "attention-answered", "asks-tabs-panel-drafts"), asksFilterEmptyLine) {
-		t.Errorf("Drafts leaves Answered with %v (or without its empty line)", got)
+	hist := f.page(t, "/attention/history?type=draft")
+	if got := idsIn(pageBetween(hist, "attention-answered", "asks-tabs-panel-archived"), "answered-"); len(got) != 0 || !strings.Contains(pageBetween(hist, "attention-answered", "asks-tabs-panel-archived"), asksFilterEmptyLine) {
+		t.Errorf("Drafts leaves History's Done with %v (or without its empty line)", got)
 	}
-	if got := idsIn(pageBetween(page, "asks-drafts-pending", "asks-drafts-archived-toggle"), "draft-"); !got[f.mktDraft] {
+	if got := idsIn(pendingList(page), "draft-"); len(got) == 0 {
 		t.Errorf("Drafts keeps no draft: %v", got)
-	}
-	chip := ""
-	for _, c := range chipsOf(page) {
-		if c.active {
-			chip = c.key
-		}
-	}
-	if chip != askTypeDraft {
-		t.Errorf("the active chip is %q", chip)
 	}
 	// An unknown type is no filter.
 	if got := open("/attention?type=nonsense"); !got[f.agentAsk] || !got[f.mktAsk] {
@@ -363,16 +254,17 @@ func TestATypeChipAloneAndWithASource(t *testing.T) {
 	}
 }
 
-// TestAnotherOwnersOfficerIsNeverAChipOrAResult: OWNER SCOPING. The member
-// has a "sales:zeta" officer and their own "marketing:acme"; the operator's
-// page draws no Sales chip, its Marketing chip is the operator's items only, and ?from=officer:sales:zeta lists none of the member's items —
-// while the member's own page draws Sales (the control: the chip exists for
-// its owner) and their Marketing lists only their own question.
-func TestAnotherOwnersOfficerIsNeverAChipOrAResult(t *testing.T) {
+// TestAnotherOwnersOfficerIsNeverAResult: OWNER SCOPING. The member has a
+// "sales:zeta" officer and their own "marketing:acme"; the operator's page
+// names neither of the member's, and ?from=officer:sales:zeta lists none of
+// the member's items — while the member's own filter lists their Sales
+// question (the control: the filter finds it for its owner) and their
+// Marketing only their own question.
+func TestAnotherOwnersOfficerIsNeverAResult(t *testing.T) {
 	f := newFiltFix(t)
 	page := f.page(t, "/attention")
 	memberSales := "officer:" + strconv.FormatInt(f.member, 10) + ":sales:zeta"
-	if _, ok := sourceChip(t, page, memberSales); ok || strings.Contains(page, "Sales") || strings.Contains(page, "MEMBER:") {
+	if strings.Contains(page, "Sales") || strings.Contains(page, "MEMBER:") {
 		t.Error("OWNER SCOPING: the operator's page names the member's officer or their items")
 	}
 	sales := f.page(t, "/attention?from="+url.QueryEscape(memberSales))
@@ -383,22 +275,21 @@ func TestAnotherOwnersOfficerIsNeverAChipOrAResult(t *testing.T) {
 	if got := idsIn(mkt, "ask-"); got[f.memberMkt] {
 		t.Errorf("OWNER SCOPING: the operator's Marketing lists the member's marketing question %d", f.memberMkt)
 	}
-	// The control: the member sees their own officers.
-	theirs := f.pageAs(t, f.member, "/attention")
-	if c, ok := sourceChip(t, theirs, memberSales); !ok || c.label != "Sales — Zeta" {
-		t.Fatalf("control: the member's page has no Sales chip: %+v %v", c, ok)
+	// The control: the member's own Sales filter lists their Sales question.
+	theirSales := f.pageAs(t, f.member, "/attention?from="+url.QueryEscape(memberSales))
+	if got := idsIn(pageBetween(theirSales, "attention-items", "asks-drafts-pending"), "ask-"); !got[f.memberSales] {
+		t.Fatalf("control: the member's Sales filter lists %v, want their %d", got, f.memberSales)
 	}
 	theirMkt := f.pageAs(t, f.member, "/attention?from="+url.QueryEscape("officer:"+strconv.FormatInt(f.member, 10)+":"+filtMarketing))
-	if got := f.mine(idsIn(pageBetween(theirMkt, "attention-items", "attention-answered"), "ask-")); len(got) != 1 || !got[f.memberMkt] {
+	if got := f.mine(idsIn(pageBetween(theirMkt, "attention-items", "asks-drafts-pending"), "ask-")); len(got) != 1 || !got[f.memberMkt] {
 		t.Errorf("the member's Marketing lists %v, want only their %d", got, f.memberMkt)
 	}
 }
 
 // TestTheFilterRoundTripsWithASearch: ?q= and ?from= together — the results
-// are the search's narrowed to the source, every chip link keeps ?q=, Clear
-// keeps it too, the search form carries the filter (a submit keeps it), and
-// the box's live request answers the narrowed results with an address that
-// keeps both.
+// are the search's narrowed to the source, the filter line's Show all keeps
+// ?q=, the search form carries the filter (a submit keeps it), and the box's
+// live request answers the narrowed results with an address that keeps both.
 func TestTheFilterRoundTripsWithASearch(t *testing.T) {
 	f := newFiltFix(t)
 	plain := f.page(t, "/attention?q=launch")
@@ -417,14 +308,8 @@ func TestTheFilterRoundTripsWithASearch(t *testing.T) {
 	if got := idsIn(res, "search-draft-"); len(got) != 0 {
 		t.Errorf("the Questions search lists drafts %v", got)
 	}
-	for _, c := range chipsOf(page) {
-		u, err := url.Parse(c.href)
-		if err != nil || u.Query().Get("q") != "launch" {
-			t.Errorf("chip %s does not keep q: %s", c.key, c.href)
-		}
-	}
-	if !strings.Contains(page, `href="/attention?q=launch" class="`+ui.AsksChipsClearClass+`"`) {
-		t.Error("Clear does not keep the search")
+	if !strings.Contains(page, `href="/attention?q=launch" data-asks-filter-all>Show all</a>`) {
+		t.Error("the filter line's Show all does not keep the search")
 	}
 	for _, want := range []string{`<input type="hidden" name="type" value="question" data-asks-search-keep>`,
 		`<input type="hidden" name="from" value="officer:1:marketing:acme" data-asks-search-keep>`, `hx-include="closest form"`} {
@@ -563,12 +448,12 @@ func TestAStepUpCardOnAnotherOwnersDraftIsNotTheirOfficers(t *testing.T) {
 	f := newFiltFix(t)
 	card := f.stepUpFor(t, 1, f.memberDraft, "a card on the member's draft")
 	page := f.page(t, "/attention")
-	if !idsIn(pageBetween(page, "attention-items", "attention-answered"), "ask-")[card] {
+	if !idsIn(pageBetween(page, "attention-items", "asks-drafts-pending"), "ask-")[card] {
 		t.Fatalf("control: the card %d is not on the operator's page", card)
 	}
 	sales := "officer:" + strconv.FormatInt(f.member, 10) + ":sales:zeta"
-	if _, ok := sourceChip(t, page, sales); ok || strings.Contains(page, "Sales") {
-		t.Errorf("OWNER SCOPING: the card on the member's draft made their officer a chip")
+	if strings.Contains(page, "Sales") {
+		t.Errorf("OWNER SCOPING: the card on the member's draft names their officer")
 	}
 	if got := idsIn(f.page(t, "/attention?from="+url.QueryEscape(sales)), "ask-"); got[card] {
 		t.Errorf("OWNER SCOPING: the member's officer's filter lists the operator's card %d", card)

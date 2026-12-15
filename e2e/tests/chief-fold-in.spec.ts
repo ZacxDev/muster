@@ -286,20 +286,21 @@ for (const vp of [
       // and not the dispatched agent's open one.
       const asks = page.locator('#attention-items [data-attention-item]');
       await Promise.all([page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + NAME), openBadge(page)]);
-      // Whose asks these are: the agent's chip, active, leading the row.
-      const chip = page.locator('[data-asks-chips] a[aria-current="true"][data-asks-chip="from"]');
-      await expect(chip).toHaveCount(1);
-      await expect(chip).toContainText('chief');
-      await expect(page.locator('[data-asks-chips] a[data-asks-chip]').first()).toHaveAttribute('aria-current', 'true');
+      // Whose asks these are: the filter's line, naming the agent (the chip
+      // row is gone: the one feed).
+      const line = page.locator('[data-testid="asks-filter"]');
+      await expect(line).toBeVisible();
+      await expect(line).toContainText('chief');
+      await expect(page.locator('[data-asks-chips]')).toHaveCount(0);
       await expect(asks).toHaveCount(ASKS);
       // ONE predicate: the badge's number is the number of cards its tap lists.
       expect(await asks.count(), 'the badge counts what the filter lists').toBe(ASKS);
       for (let i = 0; i < ASKS; i++) await expect(asks.filter({ hasText: `Fold question ${i + 1}:` })).toHaveCount(1);
       await expect(page.locator('#attention-items').getByText('Dispatched question'), 'not another session\'s ask').toHaveCount(0);
       await expect(page.locator('[data-asks-open-count]')).toHaveText(`${ASKS} open`);
-      // Clear is the whole queue: the other session's ask is there (the
+      // Show all is the whole queue: the other session's ask is there (the
       // control that it was open and listable).
-      await press(page, '[data-asks-chips-clear]');
+      await press(page, '[data-asks-filter-all]');
       await page.waitForURL((u) => u.pathname === '/attention' && !u.searchParams.has('from'));
       await expect(page.locator('#attention-items [data-attention-item]').filter({ hasText: 'Dispatched question' })).toHaveCount(1);
 
@@ -309,7 +310,7 @@ for (const vp of [
       await badgeShown(page, 1);
       await Promise.all([page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + DISPATCHED), openBadge(page)]);
       await expect(asks).toHaveCount(1);
-      await expect(page.locator('[data-asks-chips] a[aria-current="true"][data-asks-chip="from"]')).toHaveCount(1);
+      await expect(page.locator('[data-testid="asks-filter"]')).toBeVisible();
       await expect(asks.first()).toContainText('Dispatched question: retry the flaky job?');
       await expect(page.locator('#attention-items').getByText('Fold question'), 'not the chief\'s asks').toHaveCount(0);
     });

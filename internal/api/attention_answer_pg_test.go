@@ -145,7 +145,7 @@ func TestAMirroredSessionAnswersTheChiefsAskAndTheChiefSeesWhereFrom(t *testing.
 			t.Errorf("the chief's turn lacks %q:\n%s", want, turns[0])
 		}
 	}
-	item := answeredItem(f.page(t, "/attention"), id)
+	item := answeredItem(f.page(t, "/attention/history"), id)
 	if !strings.Contains(item, "data-attention-answered-via") || !strings.Contains(item, "ws/"+focusSID) {
 		t.Errorf("the Answered item does not say where the answer came from:\n%s", item)
 	}
@@ -165,7 +165,7 @@ func TestAMirroredSessionAnswersTheChiefsAskAndTheChiefSeesWhereFrom(t *testing.
 	if len(all) != 2 || strings.Contains(all[1], "via MCP") || !strings.Contains(all[1], "your owner answered attention #"+strconv.FormatInt(viewed, 10)+", which you asked.") {
 		t.Fatalf("control: the view answer's turn: %q", all)
 	}
-	if item := answeredItem(f.page(t, "/attention"), viewed); item == "" || strings.Contains(item, "data-attention-answered-via") {
+	if item := answeredItem(f.page(t, "/attention/history"), viewed); item == "" || strings.Contains(item, "data-attention-answered-via") {
 		t.Fatalf("control: the view answer's item:\n%s", item)
 	}
 }

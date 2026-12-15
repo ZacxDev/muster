@@ -3,7 +3,6 @@ package ui
 import (
 	"html"
 	"strconv"
-	"strings"
 
 	g "maragu.dev/gomponents"
 )
@@ -42,10 +41,6 @@ import (
 // prefers-reduced-motion: reduce.
 
 const (
-	// AsksSwipeAreaClass is the tab panels' wrapper, the swipe area: at least
-	// most of a screen tall, so a sideways swipe on the empty space under a
-	// short feed still switches tabs.
-	AsksSwipeAreaClass = "flex min-h-[60dvh] min-w-0 flex-col"
 	// AsksFeedClass is a tab's feed: the <ul> of cards.
 	AsksFeedClass = "asks-feed flex flex-col gap-2"
 	// AsksFeedGridClass is the Asks page's own feeds: the same feed, its cards
@@ -293,17 +288,6 @@ var AsksAllClearHTML = AsksEmptyHTML(` data-testid="attention-empty" data-asks-e
 	`<svg class="h-8 w-8 text-st-complete-fg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg>`,
 	"All clear", "Nothing is waiting on you.", "")
 
-// AsksDraftsWaitHTML is the Open feed's empty state while reply drafts wait
-// (n > 0): NOT "All clear" — something is still pending, on the Drafts tab.
-// The same empty state, no check mark, and a link to the tab. Its count is its
-// own element (data-asks-drafts-n), so the feed's script can draw it from its
-// template (asks-drafts-wait-tpl) with the live number.
-func AsksDraftsWaitHTML(n int) string {
-	return strings.Replace(AsksEmptyHTML(` data-asks-empty="drafts"`, "", "Nothing else is open", AsksDraftsWaitWords(n),
-		`<a href="/attention?tab=drafts" class="`+AsksCardLinkClass+`" data-asks-drafts-link>Review drafts</a>`),
-		`<p class="text-sm text-fg2">`, `<p class="text-sm text-fg2" data-asks-drafts-wait>`, 1)
-}
-
 // AsksFixedCardAttrs are the attributes of an Asks card that does not expand
 // (a draft, an outreach batch, a nudge, a log row, a stalled session): it IS
 // a card (data-asks-card: the feed's keys reach it, and
@@ -319,15 +303,6 @@ func AsksWhoHTML(title, sub string) string {
 		return title
 	}
 	return title + `<span class="` + AsksSubClass + `">` + sub + `</span>`
-}
-
-// AsksDraftsWaitWords is the drafts empty state's sentence for n drafts.
-func AsksDraftsWaitWords(n int) string {
-	// "drafts", not "reply drafts": an officer's outbound post is one too.
-	if n == 1 {
-		return `<span data-asks-drafts-n>1</span> draft waits for your decision.`
-	}
-	return `<span data-asks-drafts-n>` + strconv.Itoa(n) + `</span> drafts wait for your decision.`
 }
 
 // AsksDraftsMarkerHTML is the Open feed's hidden note of how many reply drafts
@@ -398,8 +373,6 @@ var asksFeedScriptSrc = staticJS("asks-feed", asksFeedJS)
 // not include it.
 func AsksFeedScriptHTML() string { return nodeString(staticScript(asksFeedScriptSrc)) }
 
-// The swipe's thresholds are the shared tab swipe's (tab_swipe.go).
-
 // AsksCollapsingAttr marks a feed card whose answer or dismissal is in
 // flight (the feed script's leave); the Open feed's live refresh
 // (AttentionLiveScript) is held while one is, and runs on AsksCollapsedEvent,
@@ -464,8 +437,6 @@ const AsksFeedNoticeHTML = `<p id="asks-feed-notice" role="alert" class="` + Ask
 //   - KEYBOARD (desktop): j/k or ↓/↑ (↓/↑ only from a card) move focus between
 //     cards, Enter expands, a focuses the answer box, d dictates, Esc
 //     collapses (or leaves the answer box for its card).
-//   - SWIPE: a horizontal swipe on the feed area switches tabs: the shared
-//     tab swipe (tab_swipe.go), the feed area its [data-tab-swipe].
 //   - TAB SLIDE: every tab change slides the new panel in from the side it
 //     came from (data-asks-slide; CSS).
 var asksFeedJS = `(function () {
@@ -559,20 +530,14 @@ var asksFeedJS = `(function () {
     // The FEED's own empty state, a direct child: a nested empty line (the
     // stalled rows' "could not be read") is not it.
     var empty = list.querySelector(':scope > [data-asks-empty]');
-    // The empty state only when the Open feed holds nothing open (a card on
-    // its way out still counts as there until its post lands; a card settled
-    // in place does not): All clear with nothing pending at all, the drafts'
-    // state while drafts wait — under the settled cards.
-    if (!openCards(list).length) {
-      var want = d > 0 ? 'drafts' : '';
-      if (empty && (empty.getAttribute('data-asks-empty') || '') !== want) { empty.remove(); empty = null; }
+    // All clear only when nothing at all is open (a card on its way out
+    // still counts as there until its post lands; a card settled in place
+    // does not) and no draft waits: the drafts are cards of the same feed
+    // (#asks-drafts-pending), so no empty state stands in front of them.
+    if (!openCards(list).length && d === 0) {
       if (!empty) {
-        var tpl = document.getElementById(d > 0 ? 'asks-drafts-wait-tpl' : 'asks-empty-tpl');
-        if (tpl) {
-          var node = tpl.content.cloneNode(true), dn = node.querySelector('[data-asks-drafts-wait]');
-          if (dn) dn.innerHTML = d === 1 ? '` + AsksDraftsWaitWords(1) + `' : '` + AsksDraftsWaitWords(0) + `'.replace('>0<', '>' + d + '<');
-          list.insertBefore(node, m);
-        }
+        var tpl = document.getElementById('asks-empty-tpl');
+        if (tpl) list.insertBefore(tpl.content.cloneNode(true), m);
       }
     } else if (empty) empty.remove();
   }
@@ -987,7 +952,5 @@ var asksFeedJS = `(function () {
   else { watchTabs(); remember(); keepDrawn(); markMore(document); }
   document.addEventListener('htmx:load', function () { watchTabs(); remember(); keepDrawn(); markSoon(); });
 
-  // THE SWIPE is the shared tab swipe's (tab_swipe.go): the feed area is
-  // its [data-tab-swipe] over #asks-tabs.
 })();
 `

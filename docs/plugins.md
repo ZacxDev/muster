@@ -29,7 +29,7 @@ The whole loop:
    session, which writes the reply, and only with routing on
    ([chief.md](chief.md#on-the-docker-compose-install)).
 4. You approve or reject each draft on the **Asks** page's **Drafts** tab
-   (`/attention?tab=drafts`; see [attention.md](attention.md#the-reply-drafts-tab)).
+   (`/attention`, its feed; see [attention.md](attention.md#reply-drafts)).
 5. The plugin claims an approved draft (`POST /plugin/v1/drafts/claim`), sends
    it, and reports the result (`POST /plugin/v1/drafts/{id}/result`). A plugin
    minted with [`draft_checks`](#check-a-reply-before-it-can-be-approved) also
@@ -40,7 +40,7 @@ The whole loop:
 
 | door | who | routes |
 |---|---|---|
-| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/attention?tab=drafts` (the Asks page's Drafts tab): approve or reject reply drafts, and see what became of each under Archived |
+| The **pages** | you, signed in | `/plugins`: create and revoke plugin tokens. `/attention` (the Asks page's feed): approve or reject reply drafts; `/attention/history?tab=archived` (its History's Drafts tab): see what became of each |
 | The **plugin** | an `mpl_` plugin token | `POST /plugin/v1/messages`, `POST /plugin/v1/drafts/claim`, `POST /plugin/v1/drafts/{id}/result`, `POST /plugin/v1/drafts/{id}/renew`, `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and `POST /plugin/v1/drafts/{id}/media` (with `draft_checks`), `POST /plugin/v1/tasks` (with `messages` or `tasks`), `GET /plugin/v1/self` |
 | A plugin **pairing** | none (then a poll secret) | `POST /plugin/v1/pair`, `GET /plugin/v1/pair/{request_id}`: [pairing a plugin](#pairing-a-plugin-without-handling-its-token) |
 
@@ -3723,7 +3723,7 @@ written by a session the chief [routed the message to](#routing-a-message-to-a-s
 {"message_id": 42, "body": "Thanks, noon works."}
 ```
 
-- **Nothing is sent.** The tool files a draft. You read it on the Asks page's Drafts tab (`/attention?tab=drafts`) and
+- **Nothing is sent.** The tool files a draft. You read it on the Asks page, a card of its feed (`/attention`), and
   approve or reject it.
 - `message_id` must be a plugin message delivered, or being delivered, to this
   chief (so the chief can draft on the turn that delivers it), and not marked
@@ -3744,7 +3744,7 @@ card.
 
 ### The card
 
-Each draft is a card on the Asks page's Drafts tab (`/attention?tab=drafts`; decided ones under Archived):
+Each draft is a card of the Asks page's feed (`/attention`; decided ones on its History's Drafts tab, `/attention/history?tab=archived`):
 
 - The message it answers, from the outside sender, is shown escaped as a
   quote, labelled untrusted.
@@ -4238,7 +4238,7 @@ before.
      claim and result routes;
    - otherwise — an unverified sender, the same address arriving through
      another plugin, an address that is not plain ASCII — it is an ordinary
-     **pending** draft that you approve on the Asks page (`/attention?tab=drafts`), with the usual push. It
+     **pending** draft that you approve on the Asks page (`/attention`), with the usual push. It
      counts toward the chief's 20 pending drafts, like any draft; at that limit
      the route fails and the message is handed back to the chief (a turn, or
      a note when it is not running), as when a route times out. A relay that

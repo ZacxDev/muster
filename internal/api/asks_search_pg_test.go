@@ -174,17 +174,17 @@ func TestATextSearchListsTheOwnersAsksNewestFirst(t *testing.T) {
 	if got := tagless(liByID(page, "search-ask-"+strconv.FormatInt(dismissed.ID, 10))); !strings.Contains(got, "Dismissed · ") {
 		t.Errorf("the dismissed result reads %q", got)
 	}
-	// The box holds the query. The results fill the region, and the tabs are
+	// The box holds the query. The results fill the region, and the feed is
 	// drawn AFTER it, in the wrapper the stylesheet hides while the region
-	// holds anything (so emptying the box shows them with no reload).
+	// holds anything (so emptying the box shows it with no reload).
 	if !strings.Contains(page, `name="q" value="zebra"`) {
 		t.Errorf("the box does not hold the query")
 	}
 	region := strings.Index(page, `<div id="asks-search-region" class="contents" data-asks-search-region><section `)
 	main := strings.Index(page, `<div class="contents" data-asks-main>`)
-	tabs := strings.Index(page, "data-asks-tabs")
+	tabs := strings.Index(page, "data-asks-feed-grid")
 	if region < 0 || main < region || tabs < main {
-		t.Errorf("not results in the region, then the tabs in their wrapper: region %d, wrapper %d, tabs %d", region, main, tabs)
+		t.Errorf("not results in the region, then the feed in its wrapper: region %d, wrapper %d, feed %d", region, main, tabs)
 	}
 	// One match is a list too.
 	code, loc, page = f.searchGet(t, "something ELSE")
@@ -212,13 +212,13 @@ func TestASearchThatFindsNothingSaysSoInOneLine(t *testing.T) {
 }
 
 // TestAnEmptySearchIsThePageAsBefore: no ?q=, a blank one, or spaces: the
-// tabs, no results — with the box over them, empty.
+// feed, no results — with the box over it, empty.
 func TestAnEmptySearchIsThePageAsBefore(t *testing.T) {
 	f := newAttnFixture(t)
 	f.mirrorAsk(t, "Anything?")
 	for _, path := range []string{"/attention", "/attention?q=", "/attention?q=%20%20"} {
 		page := f.page(t, path)
-		if !strings.Contains(page, "data-asks-tabs") || strings.Contains(page, "asks-search-results") {
+		if !strings.Contains(page, "data-asks-feed-grid") || strings.Contains(page, "asks-search-results") {
 			t.Errorf("%s: not the page as before", path)
 		}
 		// The region is there, EMPTY to the byte (the stylesheet's :empty).
@@ -304,13 +304,15 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 	if !top.MatchString(li) {
 		t.Errorf("the Open card's chip is not on its top row after its toggle:\n%s", li)
 	}
-	if got := chipsIn(liByID(page, "answered-"+an)); strings.Join(got, ",") != "Ask #"+an+"|ask|"+an+"|Ask #"+an {
+	// The Answered card is History's (its Done tab).
+	hist := f.page(t, asksHistoryPath)
+	if got := chipsIn(liByID(hist, "answered-"+an)); strings.Join(got, ",") != "Ask #"+an+"|ask|"+an+"|Ask #"+an {
 		t.Errorf("the Answered card's chip: %v", got)
 	}
 	// Each card's head is the link to its own ask's page (askHasPage: the
-	// reader's own asks), on the Open feed and the Answered tab alike.
-	for key, id := range map[string]string{"ask-" + on: on, "answered-" + an: an} {
-		if li := liByID(page, key); !regexp.MustCompile(`<a href="/attention/asks/` + id + `" class="[^"]*" data-asks-head data-asks-card-link>`).MatchString(li) {
+	// reader's own asks), on the feed and History's Done alike.
+	for key, c := range map[string]struct{ id, page string }{"ask-" + on: {on, page}, "answered-" + an: {an, hist}} {
+		if li := liByID(c.page, key); !regexp.MustCompile(`<a href="/attention/asks/` + c.id + `" class="[^"]*" data-asks-head data-asks-card-link>`).MatchString(li) {
 			t.Errorf("%s's head is not the link to its page:\n%s", key, li)
 		}
 	}
@@ -449,7 +451,7 @@ func TestTheLiveSearchListsAnIdAndNeverJumps(t *testing.T) {
 	h := f.operator()
 	h["HX-History-Restore-Request"] = "true"
 	w := f.call(t, http.MethodGet, "/attention?q="+id, nil, h)
-	if w.Code != http.StatusOK || strings.Join(searchResults(w.Body.String()), ",") != "ask:"+id || !strings.Contains(w.Body.String(), "data-asks-tabs") {
+	if w.Code != http.StatusOK || strings.Join(searchResults(w.Body.String()), ",") != "ask:"+id || !strings.Contains(w.Body.String(), "data-asks-feed-grid") {
 		t.Errorf("history restore of ?q=%s: %d %q %v, want the page listing the ask", id, w.Code, w.Header().Get("Location"), searchResults(w.Body.String()))
 	}
 }
