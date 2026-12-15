@@ -49,6 +49,16 @@ func TestEpisodeVerdict(t *testing.T) {
 			D: chiefnudge.Decision{Mode: chiefnudge.ModeShadow, Outcome: chiefnudge.OutcomeWouldSend}}, verdictPush},
 		{"leave, asked nothing, is quiet", episodeFacts{ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
 		{"leave on a stop that asked pushes", episodeFacts{Asked: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, verdictPush},
+		// A STALL IS NEVER PUSHED (operator decision): what would push is
+		// verdictStalled; its quiet reasons and holds are unchanged.
+		{"a stall with no chief is not pushed", episodeFacts{Stalled: true}, verdictStalled},
+		{"a stall the chief notified is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live("notified")}, verdictStalled},
+		{"a stall in shadow mode is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: shadow}, verdictStalled},
+		{"a stall past the chief's wait is not pushed", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: episodeChiefWait + time.Second}, verdictStalled},
+		{"a stall undecided still holds", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: time.Minute}, verdictHold},
+		{"a stall nudged is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeSent)}, sessionstate.QuietNudged},
+		{"a stall left is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
+		{"a waiting stop is pushed whatever its stall flag", episodeFacts{Stalled: true, Waiting: true}, verdictPush},
 	} {
 		if got := episodeVerdict(c.f); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

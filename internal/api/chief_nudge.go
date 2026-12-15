@@ -71,7 +71,10 @@ import (
 // short message — with no options and no answer. The owner goes to the session
 // (or a host's jump key, `muster nudge next`, takes them there); the notice is
 // withdrawn when the session moves on. It does not count toward the open-ask
-// cap.
+// cap. 🔴 IT IS NOT PUSHED (operator decision: a stalled session's
+// notification was rarely actionable): the notice is on the Asks list, and the
+// stalled session is marked on its row in the sidebar, but no phone or browser
+// notification is sent for it (stallNoticeFiled).
 //
 // 🔴 NOTHING IS RELAYED. A notice cannot be answered (the store refuses it,
 // attention.ErrNotice, and 0071's CHECK refuses it again), and the relay of an
@@ -1639,8 +1642,18 @@ func (s *Server) actAsk(ctx context.Context, c nudgeCandidate, d chiefnudge.Deci
 		}
 		return false
 	}
-	s.askFiled(ask)
+	s.stallNoticeFiled(ask)
 	return true
+}
+
+// stallNoticeFiled is askFiled for a chief's notice about a stalled session
+// (actAsk): the open views redraw, and NOTHING IS PUSHED — a stalled session
+// is no longer a notification (the file's header). The rest of askFiled has
+// nothing to do for it: a notice has no suggested replies
+// (startAskSuggestions), and muster raised it, not a chief's turn
+// (noteChiefAsk reads only an agent asker).
+func (s *Server) stallNoticeFiled(a attention.Ask) {
+	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 }
 
 // actNotify records d as a NOTIFY (session state on; step 3a): the chief, or a

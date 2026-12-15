@@ -142,18 +142,37 @@ func TestTheHookAndThePassPushAStopOnce(t *testing.T) {
 	}
 }
 
-// TestAStallWithNoChiefPushesOnce (regression): MUSTER_CHIEF_NUDGES off, so
-// nobody judges the stop: it is pushed at once, as stalled, once.
-func TestAStallWithNoChiefPushesOnce(t *testing.T) {
+// TestAStalledStopIsNotPushedButAWaitingOneIs (regression; operator decision:
+// a stalled session is no longer a notification, only a mark in the agent
+// list). MUSTER_CHIEF_NUDGES off, so nobody judges the stop and no classifier
+// reads it: the idle stop is STALLED. Before this change it was pushed at
+// once ("… is stalled"); now it stays an open, unpushed episode — still the
+// Asks page's row — and nothing reaches the device. The positive control, in
+// the same test: the same session then waits on a prompt (needs you), and is
+// pushed once its grace has passed, as before.
+func TestAStalledStopIsNotPushedButAWaitingOneIs(t *testing.T) {
 	f := newStateFixture(t, false)
 	f.statePass(t)
 	f.statePass(t)
 	e := f.oneEpisode(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
+	if e.State != sessionstate.StateStalled || !e.PushedAt.IsZero() {
+		t.Fatalf("the stop: state %q pushed at %v, want stalled and unpushed", e.State, e.PushedAt)
 	}
-	if p := f.payloads()[0]; p.Title != "Gold:1 · tmux main:1 @ ws is stalled" || !strings.HasPrefix(p.Body, "Stalled · idle ") {
-		t.Fatalf("payload: %q / %q (episode %+v)", p.Title, p.Body, e)
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("a stalled stop was pushed: %v", got)
+	}
+	if page := f.page(t, "/attention"); !strings.Contains(page, `id="episode-`+strconv.FormatInt(e.ID, 10)+`"`) {
+		t.Fatal("the stalled stop has no row on the Asks page")
+	}
+	// The positive control: it needs you now.
+	f.status(mirror.StatusWaiting, 5*time.Second)
+	f.statePass(t)
+	f.pastGrace(t)
+	if got := f.episodePushes(); len(got) != 1 || got[0] != "attention attention-episode-"+strconv.FormatInt(e.ID, 10) {
+		t.Fatalf("a waiting stop's pushes: %v, want its one push", got)
+	}
+	if p := f.payloads()[0]; p.Title != "Gold:1 · tmux main:1 @ ws needs you" || !strings.HasPrefix(p.Body, "Needs you") {
+		t.Fatalf("payload: %q / %q", p.Title, p.Body)
 	}
 }
 
