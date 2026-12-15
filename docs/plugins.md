@@ -777,6 +777,7 @@ this route is how a plugin learns of either.
 | `external_id` | yes | 1 to 200 bytes, no spaces or control characters. The idempotency key, unique per plugin. |
 | `body` | yes | 1 byte to 16 KiB |
 | `sender`, `subject` | no | 200 characters each |
+| `sender_name` | no | Your display name for `sender`, one line, 200 characters: a channel's name (`#build-chat`), a person's name. An ask about the message leads with it instead of `sender`, which its **From** line keeps (with any ids your `sender` carries) ([below](#routing-a-message-to-a-session)). Default: none, and the ask leads with `sender`. |
 | `received_at` | no | RFC 3339 |
 | `no_reply` | no | `true` marks a message nobody may answer (see below). Default `false`. |
 | `sender_verified` | no | `true` asserts that YOU authenticated `sender` (see below). Default `false`. |
@@ -4075,11 +4076,29 @@ while one is open raises none) and a message as an ask (one OPEN ask per
 message, migration `0231`: a message whose earlier ask expired or was answered
 gets a new one). The message's ask leads with the message: its first line, its
 headline and its notification's first line are the plugin, the sender and the
-subject (`Discord: Robin Vale`, `Agent mail: bot@example.test (unverified
-sender) — Approve v2.4.0 for release`). Under it, "Not routed to a session:"
-and why, then the message itself. Most such messages belong to no session (a
-person's direct message, a status notice), so this is information, not an
-error. The refusal says what is true: that it is in front of you,
+subject (`Discord: Robin Vale`, `Agent mail: bot@example.test — Approve
+v2.4.0 for release`). The sender there is the plugin's
+[`sender_name`](#post-pluginv1messages-an-inbound-message) when it sent one
+(`#build-chat`, a person's name), else the raw `sender`, with no id and no
+UNVERIFIED mark: the **From** line under it keeps the raw `sender` and the
+mark. Under the first line, "Not routed to a session:" and why, then the
+message itself. Most such messages belong to no session (a person's direct
+message, a status notice), so this is information, not an error.
+
+**A message nobody can answer is noted, not asked.** When that message is
+[`no_reply`](#no_reply) (a channel post, a notification), there is nothing to
+answer and no reply can be drafted, so muster raises no ask: it records the
+message as a [notice](attention.md#notices) **filed closed** — on the Asks
+page's **Done** tab (and the **Notices** filter and search), with the whole
+message, its state *No action needed* — and settles the message
+(`muster: no answer is possible …`). It is never open: it is not counted,
+needs no Dismiss and sends no notification. A later route of it raises nothing.
+The chief is told so, and that if you must act on it, it should file a task
+(`task_create_gated`) or ask you (`ask_owner`). The line is the plugin's own
+`no_reply` field, never the message's words; a message that can be answered
+keeps its open ask.
+
+The refusal says what is true: that it is in front of you, that it was noted,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
 repository names and other words are never a target. A task tagged

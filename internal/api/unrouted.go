@@ -195,16 +195,82 @@ func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, questi
 	return nil
 }
 
+// messageNeedsNoAnswer is THE rule for whether a message muster would put in
+// front of the owner needs no answer from them: its plugin marked it no_reply
+// (plugins.MessageIn.NoReply), so nobody may answer it — no reply draft can
+// be filed for it — and an ask about it could only be acknowledged. A plugin
+// field, never a reading of the message's words. The unrouted-message sweep
+// holds the same line in SQL: a no_reply message never awaits a disposition
+// (internal/plugins awaitsDisposition), so only an unresolved route reaches
+// here with one.
+func messageNeedsNoAnswer(m plugins.Message) bool { return m.NoReply }
+
+// errMessageNoted: the message needed no answer (messageNeedsNoAnswer), so it
+// was recorded as a closed notice (noteMessage), not asked.
+var errMessageNoted = errors.New("the message needs no answer: it was recorded as a notice, not asked")
+
+// noteMessage records message m — one that needs no answer
+// (messageNeedsNoAnswer), which the chief could not route (why) — for the
+// owner as a NOTICE FILED CLOSED (attention.New.Closed): on the Done tab, the
+// Notices filter and search, with the whole message, its state "No action
+// needed" (attention.Ask.NotedMessage). It is never open, so it is not
+// counted, needs no Dismiss and pushes nothing. The message is then settled
+// as muster (plugins.SettledByMuster), so a later route of it raises nothing
+// again (errMessageSettled). As octx's principal (m's owner).
+func (s *Server) noteMessage(octx context.Context, m plugins.Message, why string) error {
+	if m.SettleReason != nil {
+		return errMessageSettled
+	}
+	question, headline := s.notedMessageQuestion(octx, m, why)
+	a, err := s.ext.Attention.Create(octx, attention.New{
+		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
+		Question:        question,
+		Headline:        headline,
+		Notice:          true,
+		Closed:          true,
+		PluginMessageID: m.ID,
+	})
+	if err != nil {
+		s.logger.Printf("plugins: record message %d as a notice: %v", m.ID, err)
+		return err
+	}
+	if settler, ok := s.ext.Plugins.(plugins.PRReviewSettler); ok {
+		reason := plugins.SettledByMuster + "no answer is possible (its plugin marked it no_reply); recorded for the owner as notice " +
+			strconv.FormatInt(a.ID, 10)
+		if err := settler.SettleAsMuster(octx, m.ID, reason, "noted"); err != nil {
+			s.logger.Printf("plugins: settle message %d after recording it as notice %d: %v", m.ID, a.ID, err)
+		}
+	}
+	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	return errMessageNoted
+}
+
+// notedMessageQuestion is the notice noteMessage files for message m, and its
+// headline: the message first (messageHeadline, as an ask about a message
+// leads), then why nothing is asked and why it went to no session, then the
+// message (messageDetails).
+func (s *Server) notedMessageQuestion(ctx context.Context, m plugins.Message, why string) (question, headline string) {
+	head := messageHeadline(s.pluginLabel(ctx, m), m)
+	q := head + "\n\nNo action needed: its plugin marked it as a message nobody can answer, so muster recorded it here " +
+		"and asked you nothing. Not routed to a session: " + fence.Sanitize(why) + ".\n\n" + messageDetails(m)
+	return fence.Cut(q, attention.MaxQuestionRunes), head
+}
+
+// pluginLabel is the label of message m's plugin, sanitised, as a sentence
+// names it ("a plugin" when it cannot be read).
+func (s *Server) pluginLabel(ctx context.Context, m plugins.Message) string {
+	if p, err := s.ext.Plugins.Plugin(ctx, m.PluginID); err == nil {
+		return fence.Sanitize(p.Label)
+	}
+	return "a plugin"
+}
+
 // unroutedQuestion is the ask for message m: muster's sentence, then who sent
 // it (with the UNVERIFIED mark unless the plugin verified the sender), its
 // subject, its plugin and id, and a bounded preview of
 // its body — every outside field sanitised.
 func (s *Server) unroutedQuestion(ctx context.Context, m plugins.Message) string {
-	label := "a plugin"
-	if p, err := s.ext.Plugins.Plugin(ctx, m.PluginID); err == nil {
-		label = fence.Sanitize(p.Label)
-	}
-	return unroutedQuestionText(label, m)
+	return unroutedQuestionText(s.pluginLabel(ctx, m), m)
 }
 
 // unroutedIntro starts every unrouted-message ask's question: the marker
@@ -224,6 +290,16 @@ func unroutedQuestionText(label string, m plugins.Message) string {
 // sent it, its subject and id, a bounded preview of its body (every outside
 // field sanitised), and what an answer does.
 func messageAskBody(m plugins.Message) string {
+	return messageDetails(m) + "\n\n" +
+		"Your answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
+		"To reply, ask your chief to draft one."
+}
+
+// messageDetails is message m as every record of it shows it: who sent it
+// (its raw sender, with the UNVERIFIED mark unless the plugin verified it: the
+// full provenance), its subject and id, and a bounded preview of its body,
+// every outside field sanitised.
+func messageDetails(m plugins.Message) string {
 	subject := fence.Sanitize(m.Subject)
 	if strings.TrimSpace(subject) == "" {
 		subject = "(none)"
@@ -231,22 +307,24 @@ func messageAskBody(m plugins.Message) string {
 	return "From: " + plugins.SenderText(m) + "\n" +
 		"Subject: " + subject + "\n" +
 		"Message: " + strconv.FormatInt(m.ID, 10) + "\n\n" +
-		fence.Sanitize(fence.Cut(m.Body, unroutedPreviewRunes)) + "\n\n" +
-		"Your answer settles the message, with your answer as the reason; it sends nothing to the sender. " +
-		"To reply, ask your chief to draft one."
+		fence.Sanitize(fence.Cut(m.Body, unroutedPreviewRunes))
 }
 
 // messageHeadline is message m of the plugin labelled label (already
 // sanitised) on one line, as an ask about it leads: "<label>: <sender> —
 // <subject>", or "<label>: <sender>" when it has no subject. The sender is
-// sanitised and, unless the plugin verified it, followed by the one-line
-// note the Asks page and the unrouted push use (unverifiedSenderNote); the
-// full mark is on the body's From line (messageAskBody).
+// the plugin's display name for it (sender_name) when it sent one, else the
+// raw sender, sanitised either way; no provenance on this line (no id, no
+// UNVERIFIED mark): the body's From line carries the raw sender and the mark
+// (messageDetails).
 func messageHeadline(label string, m plugins.Message) string {
-	h := label + ": " + fence.Sanitize(m.Sender)
-	if !m.SenderVerified {
-		h += " " + unverifiedSenderNote
+	who := fence.Sanitize(m.Sender)
+	if m.SenderName != nil {
+		if name := strings.TrimSpace(fence.Sanitize(*m.SenderName)); name != "" {
+			who = name
+		}
 	}
+	h := label + ": " + who
 	if subject := strings.TrimSpace(fence.Sanitize(m.Subject)); subject != "" {
 		h += " — " + subject
 	}

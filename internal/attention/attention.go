@@ -365,6 +365,18 @@ type Ask struct {
 	// were added (New.ChiefSlotsAgents, AddChiefSlotsAgents); empty for every
 	// other ask.
 	ChiefSlotsAgents []int64 `json:"-"`
+	// PluginMessageID is the plugin message the ask was raised about
+	// (New.PluginMessageID, migration 0051), 0 for none.
+	PluginMessageID int64 `json:"-"`
+}
+
+// NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
+// record of a plugin message that needed no answer, filed closed. THE one
+// reading of it, for every surface that words a closed ask's state: Clean
+// files a notice about a plugin message only closed, so a notice that names
+// one is such a record.
+func (a Ask) NotedMessage() bool {
+	return a.Kind == KindNotice && a.PluginMessageID > 0
 }
 
 // Delivery is where an answer stands on its way to the asker (migration 0031).
@@ -508,6 +520,15 @@ type New struct {
 	// ChiefSlotsAgents are the agents a new slots card lists (its occupants
 	// when raised); Clean refuses them on any other ask.
 	ChiefSlotsAgents []int64
+	// Closed files the row ALREADY SETTLED (status cancelled, resolved at
+	// once): a record for the owner's Done tab that never waited on anyone.
+	// Set ONLY by internal/api noteMessage, for a plugin message that needs
+	// no answer (Ask.NotedMessage). Clean allows it on a notice about a
+	// plugin message only, and a notice may name a plugin message only when
+	// it is closed. Like every notice it is not counted toward the caps; it
+	// is never open, so it is never pushed, listed on the Open tab or counted
+	// as open.
+	Closed bool
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
@@ -609,9 +630,12 @@ func Clean(n New) (New, error) {
 			return n, fmt.Errorf("%w: a notice is muster's own", ErrInvalid)
 		case len(n.Options) > 0:
 			return n, fmt.Errorf("%w: a notice has no options", ErrInvalid)
-		case n.ToChief || n.TaskID > 0 || n.PluginMessageID > 0 || n.RouteID != "":
+		case n.ToChief || n.TaskID > 0 || n.RouteID != "" || (n.PluginMessageID > 0 && !n.Closed):
 			return n, fmt.Errorf("%w: a notice is about a session only", ErrInvalid)
 		}
+	}
+	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
+		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
 	switch {
 	case n.Timeout <= 0:
@@ -877,7 +901,8 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	coalesce(answered_via, ''), coalesce(answered_via_host, ''), coalesce(answered_via_session, ''),
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
-	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents`
+	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
+	coalesce(plugin_message_id, 0)`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -889,7 +914,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -1127,10 +1152,12 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		phone = raw
 	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
-			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[])
+			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents,
+			status, resolved_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[],
+			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents)))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {
