@@ -131,6 +131,11 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 	if why != "" {
 		return refuse(why)
 	}
+	// A host that lists NO clone of it would refuse the start (no_repo) only
+	// after the hold, its card and the owner's tap: refused here instead.
+	if why := noCloneRefusal(d, t.Host, t.Runtime); why != "" {
+		return refuse(why + ". Nothing was held")
+	}
 	clone := in.Clone
 	paths := func() string {
 		var p []string

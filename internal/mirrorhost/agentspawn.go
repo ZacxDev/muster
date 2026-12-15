@@ -944,7 +944,10 @@ func githubRepoOf(raw string) string {
 // single clone, is bad_clone: the host never cuts from a directory it did not
 // itself find, and never falls back to a guess.
 func resolveClone(ctx context.Context, git string, roots []string, repo, hint string) (string, error) {
-	found := clonesOf(ctx, git, roots, repo)
+	found, err := clonesOf(ctx, git, roots, repo)
+	if err != nil {
+		return "", refuseSpawn(mirror.SpawnUnavailable, "this host could not finish listing its clones of repo %s in time; try again", repo)
+	}
 	if hint != "" {
 		// Compared exactly as the host lists it (clonesOf: realpaths), never
 		// resolved on this filesystem: a path from the server touches nothing.
@@ -972,7 +975,12 @@ func resolveClone(ctx context.Context, git string, roots []string, repo, hint st
 // The repository's MAIN working tree (the common dir's parent) must itself be
 // under a root. THE ONE enumeration a spawn resolves against and an
 // agent-clones-list answers with (clones.go).
-func clonesOf(ctx context.Context, git string, roots []string, repo string) []string {
+//
+// 🔴 A LISTING THAT RAN OUT OF TIME IS NO LIST: each git read fails once ctx
+// is done, so the entries after it would be skipped silently and a PARTIAL
+// (often empty) list read as the host's whole answer — "no clone" for a clone
+// that exists. errClonesIncomplete instead, with no list.
+func clonesOf(ctx context.Context, git string, roots []string, repo string) ([]string, error) {
 	want := strings.ToLower(repo)
 	underARoot := func(p string) bool {
 		for _, r := range roots {
@@ -990,6 +998,9 @@ func clonesOf(ctx context.Context, git string, roots []string, repo string) []st
 			continue
 		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return nil, errClonesIncomplete
+			}
 			dir := filepath.Join(root, e.Name())
 			if fi, err := os.Stat(filepath.Join(dir, ".git")); err != nil || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 				continue
@@ -1014,8 +1025,14 @@ func clonesOf(ctx context.Context, git string, roots []string, repo string) []st
 			}
 		}
 	}
-	return found
+	if ctx.Err() != nil {
+		return nil, errClonesIncomplete
+	}
+	return found, nil
 }
+
+// errClonesIncomplete: clonesOf ran out of time before it read every entry.
+var errClonesIncomplete = errors.New("the clone listing did not finish in time")
 
 // newSessionID is a fresh UUIDv4, minted here: claude's --session-id.
 func newSessionID() string {

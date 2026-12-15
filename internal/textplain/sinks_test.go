@@ -182,6 +182,9 @@ var uiExempt = map[string]exemption{
 	"switcher.go mirrorCodeName m.Label":                 {2, "a presence/equality test (is there a codename that is not the session name?); the label the pill draws goes through plainOr"},
 	"agent_actions.go agentRenameFields a.DisplayName":   {1, whyForm},
 	"switcher_pin.go newSwitcherPin e.agent.DisplayName": {1, whyForm},
+	// The sessions dropdown's Rename box: the chief chat's title as stored, so
+	// an unchanged Save does not rewrite its markdown.
+	"chief_chats.go chiefRenameForm sess.Title": {1, whyForm},
 	// A progress bar's accessible name (aria-label): muster's own words
 	// ("Spent today", the officer page's spend bar), never a title.
 	"progress_bar.go ProgressBarHTML p.Label":           {1, whyStatic},

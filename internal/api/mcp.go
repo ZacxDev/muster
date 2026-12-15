@@ -125,11 +125,13 @@ func isToolErr(text string) bool {
 	// (plugin_message_route's subject refusals), `retryable` (an officer
 	// tool's HQ failure HQ says to retry, officerToolResult),
 	// `model_suggestions` (the model check's closest ids, dispatchModelRefusal),
-	// `current_definition` (serveMCP's, on any of them) and `outside_text`
-	// (toolErrOutsideText's mark) — nothing else.
+	// `current_definition` (serveMCP's, on any of them), `outside_text`
+	// (toolErrOutsideText's mark) and `own_text` (spawnRefusal's mark) —
+	// nothing else.
 	for k := range m {
 		switch k {
-		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition", toolErrOutsideTextKey:
+		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition",
+			toolErrOutsideTextKey, toolErrOwnTextKey:
 		default:
 			return false
 		}
