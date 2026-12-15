@@ -2,7 +2,7 @@ import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
 import { chiefRuntimesPort, versionTerm } from '../lib/env';
-import { chatModel, chatUsage, mkchat } from '../lib/mirrorhost';
+import { chatModel, chatUsage, clearChatUsage, mkchat } from '../lib/mirrorhost';
 import { startServer, Running } from '../lib/server';
 import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-sessions';
 
@@ -417,3 +417,71 @@ test('the header\'s context chip: a tap opens its popover naming the model, and 
   await page.waitForTimeout(300);
   await expect(picker(page, 'panel'), 'the tap does not open the panel\'s sessions list').not.toHaveAttribute('open', '');
 });
+
+// THE HEADER CHIP IS THE OPEN CHAT'S, on a claude-code chief (its folded
+// header), on a phone and a desktop: the primary at 62,468 tokens on opus
+// (31%), a side chat opened from the sessions list with no reading (no chip,
+// not the primary's), then 144,123 on sonnet (72%, warn) once a turn of it
+// reported; a switch through the sessions list moves the chip each way. The
+// readings are the fixture's usage rows (no runtime answers turns here); the
+// refresh is the real trigger, sse:chat.turn for this chief.
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the header chip on a ${vp.name}`, () => {
+    test.use(vp.use);
+    test('follows the chat on screen: the side chat\'s own reading or none, never the primary\'s', async ({ page }) => {
+      const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      const tab = sessionsTab(page, 'page');
+      const chip = page.locator('header #chief-context-chip');
+      const detail = page.locator('#chief-context-detail [data-ctx-detail]');
+      const sessionOf = (u: string) => new URL(u).searchParams.get('session');
+      await signIn(page, origin);
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const primary = (await tab.locator('[data-chief-chip-kind="primary"]').getAttribute('data-chief-chip'))!;
+      expect(primary).toBeTruthy();
+      chatUsage(chief, primary, 62_468, 'opus');
+      await page.goto(origin + '/agents/' + chief + '?session=' + primary);
+      await expect(detail).toHaveText('opus — 62,468 of 200,000 tokens (31%)', { timeout: 10_000 });
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('31%');
+
+      // A side chat with no reading (the fixture clears any an earlier test
+      // wrote), opened from the sessions list: no chip.
+      await openSessions(tab, vp.use.hasTouch);
+      const side = (await tab.locator('[data-chief-chip-kind="side"]').first().getAttribute('data-chief-chip'))!;
+      expect(side).toBeTruthy();
+      expect(side).not.toBe(primary);
+      clearChatUsage(chief, side);
+      const answered = page.waitForResponse((r) => r.url().includes('/chat-context?') && !new RegExp(`session=${primary}(&|$)`).test(r.url()));
+      await tap(tab.locator(`[data-chief-chat-row="${side}"]`));
+      await page.waitForURL((u) => sessionOf(u.toString()) === side);
+      expect((await answered).url()).toContain('session=' + side);
+      await expect(page.locator('header #chief-context')).toHaveAttribute('data-chief-context-slot', side);
+      await expect(chip, 'a chat with no reading shows no chip').toHaveCount(0);
+
+      // A turn of it reports: its own reading.
+      chatUsage(chief, side, 144_123, 'sonnet');
+      const redrawn = page.waitForResponse((r) => r.url().includes('/chat-context?session=' + side));
+      await page.evaluate((name) => {
+        document.body.dispatchEvent(new CustomEvent('sse:chat.turn', { detail: { data: JSON.stringify({ id: name }) } }));
+      }, chief);
+      await redrawn;
+      await expect(detail).toHaveText('sonnet — 144,123 of 200,000 tokens (72%)');
+      await expect(chip).toHaveAttribute('data-level', 'warn');
+
+      // The sessions list: the primary's, then the side chat's again.
+      for (const [sid, want] of [[primary, 'opus — 62,468 of 200,000 tokens (31%)'], [side, 'sonnet — 144,123 of 200,000 tokens (72%)']]) {
+        await openSessions(tab, vp.use.hasTouch);
+        await tap(tab.locator(`[data-chief-chat-row="${sid}"]`));
+        await page.waitForURL((u) => sessionOf(u.toString()) === sid);
+        await expect(page.locator('header #chief-context')).toHaveAttribute('data-chief-context-slot', sid);
+        await expect(detail).toHaveText(want, { timeout: 10_000 });
+      }
+      await expect(chip).toBeVisible();
+      // Its reading was the fixture's: the chat goes back to having none.
+      clearChatUsage(chief, side);
+    });
+  });
+}

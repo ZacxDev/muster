@@ -1219,10 +1219,30 @@ for (const vp of [
       await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
       await expect(detail).toContainText('141,421 tokens');
 
-      // Back to the primary: its chip, then the side chat's again.
+      // A turn of the PRIMARY while the side chat is on screen (the CLI's
+      // door, which answers in the primary): its end refreshes the chip, and
+      // the refresh is still the side chat's.
+      const slot = page.locator('header #chief-context');
+      await expect(slot).toHaveAttribute('hx-get', new RegExp(`[?&]session=${side}(&|$)`));
+      const refreshed = page.waitForResponse((r) => r.url().includes('/chat-context?'), { timeout: 20_000 });
+      const asked = await api('POST', `/api/agents/${chiefName}/messages`, { message: `primary again CTX-FILL-333777 (${vp.name})` });
+      expect(asked.status).toBe(200);
+      expect((await refreshed).url(), 'the refresh asks for the side chat').toContain('session=' + side);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k');
+      await expect(detail).toContainText('141,421 tokens');
+
+      // A direct load of the side chat's URL, and a reload: its own.
+      await page.goto(origin + '/agents/' + chiefName + '?session=' + side);
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await page.reload();
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
+      await expect(detail).toContainText('141,421 tokens');
+
+      // Back to the primary: its chip (its newest reading), then the side
+      // chat's again.
       await open(primary);
-      await expect(chip.locator('[data-ctx-count]')).toHaveText('272k', { timeout: 10_000 });
-      await expect(detail).toContainText('271,828 tokens');
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('334k', { timeout: 10_000 });
+      await expect(detail).toContainText('333,777 tokens');
       await open(side);
       await expect(chip.locator('[data-ctx-count]')).toHaveText('141k', { timeout: 10_000 });
       await expect(detail).toContainText('141,421 tokens');
@@ -1230,8 +1250,8 @@ for (const vp of [
       // The browser's Back (the history the switch pushed): the primary's again.
       await page.goBack();
       await page.waitForURL((u) => sessionOf(u.toString()) === primary);
-      await expect(chip.locator('[data-ctx-count]')).toHaveText('272k', { timeout: 10_000 });
-      await expect(detail).toContainText('271,828 tokens');
+      await expect(chip.locator('[data-ctx-count]')).toHaveText('334k', { timeout: 10_000 });
+      await expect(detail).toContainText('333,777 tokens');
     });
   });
 }
