@@ -168,7 +168,8 @@
     "tests/sidebar-tabs.spec.ts": 95.0,
     "tests/chief-failed-notice.spec.ts": 25.0,
     "tests/chief-chat-width.spec.ts": 20.0,
-    "tests/officer-starter-tap.spec.ts": 12.0
+    "tests/officer-starter-tap.spec.ts": 12.0,
+    "tests/chief-chat-asks.spec.ts": 30.0
   },
   "legs": {
     "1": [
@@ -182,6 +183,7 @@
       "tests/chief-mention-links.spec.ts",
       "tests/chief-openrouter-session.spec.ts",
       "tests/chief-runtimes.spec.ts",
+      "tests/chief-chat-asks.spec.ts",
       "tests/chief-slots-card.spec.ts",
       "tests/claude-code-polish.spec.ts",
       "tests/gotrue-login.spec.ts",

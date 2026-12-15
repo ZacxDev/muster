@@ -21,7 +21,11 @@ import (
 // an ask inside a conversation:
 //
 //   - an agent's chat — a dispatched agent's and the chief's — under the
-//     attention_ask call that raised it (internal/api askCardsForChat);
+//     attention_ask call that raised it (internal/api askCardsForChat), and
+//     under every other call that raised one (a call invite, a task's card, a
+//     proposal, a page share, a held start: internal/api chiefRaisedCards);
+//   - the chief's chat's pinned "Open from earlier chats" group (askPinGroup:
+//     its asks still open that no call there draws);
 //   - a mirrored session's Rendered view, under its attention_ask call
 //     (MirrorTranscript.AskCard, internal/api mirrorAskCard);
 //   - an officer's Chat tab, where the officer asked (officer_chat_asks.go);
@@ -40,9 +44,10 @@ import (
 // in (AskCard.InChat): there its answer is the owner's next message naming the
 // card, what the question card's own buttons send (agentChatScript). The
 // server sets AnswerPath only when the viewer may answer it here (internal/api
-// askAnswersInline, ownerCardAnswersInline); every other card is read-only, with Open (its place on
-// the Attention view) or, for a card that needs a fresh sign-in, "Confirm it's
-// you" (its own page, where the step-up runs).
+// askAnswersInline, chiefAskAnswersInline); every other card is read-only, with Open (its place on
+// the Attention view) or, for a host step-up card, "Confirm it's you" (its own
+// page, where its passkey ceremony runs). An answerable card whose answer needs
+// a fresh sign-in (StepUpWhy) asks the page's own "Confirm it's you" first.
 //
 // 🔴 LIVE, BOTH WAYS. askCardJS re-reads every OPEN card on the page when the
 // queue changes (the event stream's attention_queue.changed, or the page's

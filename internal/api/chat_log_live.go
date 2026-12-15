@@ -195,10 +195,11 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 }
 
 // startsSomething reports whether owner card a is one whose answer starts
-// something muster shows whole on its own page: a chief proposal's or a
-// routing rule's card (isProposalCard), a page share's (pageAskOpen), or an
-// agent_dispatch hold's card (its hold names it; a hold that cannot be read
-// counts as one — fail closed).
+// something muster shows whole on its own page (the chat draws it as a
+// summary with Details, chief_chat_asks.go — never as an ask_owner question
+// card): a chief proposal's or a routing rule's card (isProposalCard), a page
+// share's (pageAskOpen), or an agent_dispatch hold's card (its hold names it;
+// a hold that cannot be read counts as one — fail closed).
 func (s *Server) startsSomething(ctx context.Context, a attention.Ask) bool {
 	if s.isProposalCard(ctx, a) || s.pageAskOpen(ctx, a.ID) != "" {
 		return true

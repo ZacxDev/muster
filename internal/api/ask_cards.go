@@ -30,8 +30,9 @@ import (
 //     naming an ask (ask_mention_cards.go): the same card.
 //
 // 🔴 ONE CARD, ONE RULE, ONE ANSWER PATH. askCardOf composes every card;
-// askAnswersInline (and, for the chief's own question card,
-// ownerCardAnswersInline) decides which of them carry answer controls; and
+// askAnswersInline (and, for the cards the chief raises — its question card,
+// a proposal, a call invite, a page share, a held start, a task's card —
+// chiefAskAnswersInline) decides which of them carry answer controls; and
 // those controls post to askAnswerPath — the ask page's and the Asks queue's
 // own handler (handleAttentionAnswerForm → answerAsk), whose session,
 // same-origin, ownership, step-up and once-only checks stand for an inline
@@ -299,9 +300,10 @@ func (s *Server) askAnswererWords(ctx context.Context, a attention.Ask) string {
 // askKindAnswersInline is THE rule for which KINDS of ask are answered in
 // place, away from the ask's own page: an open question (KindAsk) that is NOT
 // a step-up card, an owner card (a chief's proposal, a dispatch approval, a
-// rule card: their answer starts something; the chief's own question card has
-// a rule of its own, ownerCardAnswersInline), a task's ask (its Release
-// option) or one put to the chief. system: muster's own asks may be answered
+// rule card: their answer starts something), a task's ask (its Release
+// option) or one put to the chief. An inline CARD answers the owner cards and
+// task asks an agent raised too, by a rule of its own (chiefAskAnswersInline),
+// through the answer route; a notification's buttons never do. system: muster's own asks may be answered
 // too (an officer's question, verified by its caller); otherwise only a
 // session's or an agent's.
 //
