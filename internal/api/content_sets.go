@@ -717,7 +717,9 @@ func contentDueToolDef() agents.ToolDef {
 		Description: "List the entries of your owner's APPROVED CONTENT SETS for your officer whose day has come: posts your owner approved once, " +
 			"for you to file on their day. Each names its content_entry, plugin, venue, the EXACT body, post_on and tz, how many media it has, and " +
 			"its state: due (file it now), waiting_for_media or in_veto (not yet: its media are not bound, or your owner may still veto it until " +
-			"veto_ends_at). draft is set when a draft is already filed for it: never file a second. To post one, call officer_post_draft with its " +
+			"veto_ends_at). draft is set when a draft is already filed for it: never file a second. set_day_left is how many more entries of " +
+			"its set on its venue muster would still approve with no click today (the set's max_per_day_per_venue less those already approved " +
+			"today, by the entry's tz): at 0 skip it — a draft filed for it waits for your owner — and file it on a later day. To post one, call officer_post_draft with its " +
 			"plugin, venue, target {kind: post}, the body EXACTLY as listed, media as the entry's media refs in order (media[].ref), and content_entry; " +
 			"its plugin reads each medium's bytes from media[].path and uploads them at its check. muster approves it with no click only if " +
 			"it is exactly the entry; otherwise it waits for your owner like any draft. You never choose or change the content. " +
@@ -752,7 +754,7 @@ func (s *Server) officerContentDue(ctx context.Context, o officers.Officer) stri
 		return toolErr("the approved templates could not be read")
 	}
 	return toolJSON(map[string]any{"entries": due, "templates": templates,
-		"note": "file only state due entries without a draft; use the body exactly as listed. A template's step 1 is a person's FIRST DM; step N " +
+		"note": "file only state due entries without a draft and with set_day_left above 0; use the body exactly as listed. A template's step 1 is a person's FIRST DM; step N " +
 			"follows step N-1 only after the person answered it: file officer_post_draft {target: {kind: dm, handle}, because_ref, " +
 			"template: {id, vars}} with no body. Filing is NOT posting: say so."})
 }
