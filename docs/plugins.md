@@ -4062,8 +4062,11 @@ identifier names:
   back to open, or its upstream claim was released): it dropped the task. A
   session that only filed a task, often to hand it off, is not its owner;
 - **only when none of those names a live session, and the item names no pull
-  request**: a repository the item names as `owner/name` or as its
-  `github.com/owner/name` URL (or a task's own repo field), when **exactly
+  request in any shape** (`owner/repo#N` or its URL, and also `#N`, `PR N`,
+  `PR #N`, `pr1431`, `pull/N`, `pull request N`): a repository the item names
+  as `owner/name` or as its `https://github.com/owner/name` URL in its prose
+  (not inside a fenced code block, a quoted or indented line, or a stack
+  trace's scheme-less path), or a task's own repo field, when **exactly
   one** of your live sessions is on it: its checkout's origin is that
   repository, as its host reports it, or muster recorded it creating a pull
   request of it. With two or more on it, it is refused and put in front of you

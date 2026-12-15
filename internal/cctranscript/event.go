@@ -144,6 +144,10 @@ type Event struct {
 	// a tool_result and on a task notice: the time a parent signal is compared
 	// with the subagent's last row by.
 	At int64 `json:"-"`
+	// CallAt is a tool CALL's record timestamp (Unix ms; 0 when it has none):
+	// when the model issued it. ccd times the call from it to its result's
+	// At (cmd/ccd wire.go toolItem). Never on the wire, like At.
+	CallAt int64 `json:"-"`
 	// Agent and Async are a tool_result's toolUseResult, when the record
 	// carries exactly one result and that result names a subagent (agentId):
 	// its id, and whether the result is only the LAUNCH of a background agent
@@ -251,7 +255,8 @@ func Events(r Record) []Event {
 				}
 			case "tool_use":
 				ev := Event{Kind: KindToolCall, ToolID: b.ID, Tool: b.Name,
-					Target: ToolTarget(b.Name, string(b.Input)), Input: CapInput(string(b.Input)), Bytes: len(b.Input)}
+					Target: ToolTarget(b.Name, string(b.Input)), Input: CapInput(string(b.Input)), Bytes: len(b.Input),
+					CallAt: r.Time()}
 				if b.Name == askq.ToolName {
 					if qs, err := askq.ParseInput(b.Input); err == nil {
 						ev.Ask = &Ask{Questions: qs}

@@ -2,6 +2,7 @@ package agents
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -74,6 +75,39 @@ func TestPartCollectorTimesEachToolCall(t *testing.T) {
 	}
 	want := map[string]int64{"c1": 112000, "c2": 3200, "orphan": 0, "c3": 1, "c4": 5000, "c5": 6000}
 	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("tool_result ToolMS = %v, want %v", got, want)
+	}
+}
+
+// TestARuntimesToolCallIsTimedFromItsTranscriptNotTheStream: a ccd-style
+// batch — the runtime writes the whole turn at its end, so each native tool
+// item's call and result arrive back to back while the collector's clock
+// moves on its own — is timed from the item's transcript times: 90 s for the
+// first call, whatever the stream's gaps; a call with no times (opencode's)
+// is not timed (0, stored NULL), never the stream's 1 ms.
+//
+// RED on bd158284c: both read 1 ms (the stream's back-to-back events). RED by
+// mutation: the collector's own clock used for a native call.
+func TestARuntimesToolCallIsTimedFromItsTranscriptNotTheStream(t *testing.T) {
+	const batch = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\",\"output\":[]}}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":" +
+		"{\"type\":\"native_tool_call\",\"id\":\"ntc_a\",\"call_id\":\"a\",\"name\":\"mcp__hq__call_agent_wait\",\"arguments\":\"{}\"," +
+		"\"status\":\"completed\",\"output\":\"pending\",\"started_at\":946684800000,\"ended_at\":946684890000}}\n\n" +
+		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":" +
+		"{\"type\":\"native_tool_call\",\"id\":\"ntc_b\",\"call_id\":\"b\",\"name\":\"bash\",\"arguments\":\"{}\",\"status\":\"completed\"}}\n\n" +
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
+	at := time.Unix(3_000_000, 0)
+	pc := &PartCollector{Now: func() time.Time { at = at.Add(7 * time.Second); return at }}
+	if _, err := parseResponsesSSE(strings.NewReader(batch), pc.Observe); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, p := range pc.Parts() {
+		if p.Kind == "tool_result" {
+			got[p.ToolID] = p.ToolMS
+		}
+	}
+	if want := map[string]int64{"a": 90000, "b": 0}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("tool_result ToolMS = %v, want %v", got, want)
 	}
 }

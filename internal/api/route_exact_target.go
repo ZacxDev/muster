@@ -36,7 +36,8 @@ import (
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
 //   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM NAMES NO PULL
-//     REQUEST: a repository the item names STRUCTURALLY — an "<owner>/<name>"
+//     REQUEST IN ANY SHAPE ("#N", "PR N", "pull/N", … : namesPullRequest): a
+//     repository the item names STRUCTURALLY — an "<owner>/<name>"
 //     token or a github.com/<owner>/<name> URL in its text, or a task's own
 //     repo field — that one of the owner's online sessions is on: its
 //     checkout's origin is that repository (the host's report), or muster
@@ -122,7 +123,8 @@ func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTarg
 	if it.isTask() {
 		text = it.task.Title + "\n" + it.task.Body
 	}
-	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text), repos: textRepos(text)}
+	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text), repos: textRepos(text),
+		namesPR: namesPullRequest(text)}
 	if it.isTask() {
 		q.task = &it.task
 		q.repos = appendRepo(q.repos, it.task.Repo)
@@ -139,7 +141,10 @@ type exactQuery struct {
 	branches []string
 	task     *notes.Note
 	repos    []string
-	limit    int
+	// namesPR: the item names a pull request in any shape
+	// (namesPullRequest), which rules the repository fallback out.
+	namesPR bool
+	limit   int
 }
 
 // exactSessionTargets is THE exact lookup of the owner's online mirrored
@@ -153,7 +158,7 @@ type exactQuery struct {
 // as the owner.
 func (s *Server) exactSessionTargets(ctx context.Context, q exactQuery) exactTargets {
 	x := s.exactIDTargets(ctx, q)
-	if !x.failed && len(x.targets) == 0 && len(q.mentions) == 0 && len(q.repos) > 0 {
+	if !x.failed && len(x.targets) == 0 && len(q.mentions) == 0 && !q.namesPR && len(q.repos) > 0 {
 		s.addRepoTargets(ctx, q.repos, &x)
 	}
 	return x

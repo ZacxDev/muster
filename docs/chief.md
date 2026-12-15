@@ -1036,7 +1036,10 @@ row is `{subject, name, host, where, title, active_at, matched_by, why}`:
 `call_invite` take, `matched_by` lists which of `repo`, `pr`, `branch` and
 `task` matched, and `why` the record behind each. Several identifiers list
 every session **any** of them matches, the most identifiers matched first,
-then the most recently active. When nothing matches, the answer is an empty
+then the most recently active, except that with a `pr`, `branch` or `task`
+given a session matching only the `repo` is not listed: the more specific
+identifier decides, and the repository only ranks (so `call_invite` with a
+repo and a pull request nobody created invites nobody). When nothing matches, the answer is an empty
 list with a one-line hint (check the identifier, widen the window, or ask
 you): muster never falls back to words.
 
@@ -1232,15 +1235,22 @@ of your turns to make an `owner_asked` call.
 
 A chief turn's rows are all stored when the turn ends, so every row of a turn
 carries the same time and a slow turn could not be broken down. muster now
-times each tool call as the turn runs: when the turn's stream delivers a call,
-and when it delivers that call's result, by muster's own clock. The time
-between them is stored on the result's row (`chat_messages.tool_ms`, migration
-`0240`, written in the row's own insert: nothing more per call). It covers every
-tool the turn ran, the chief's other MCP servers' included (an `hq` call is
-timed too), because it is read from the turn's stream, not from muster's MCP
-door, which sees only muster's own tools. Two calls in flight at once are each
-timed against their own call. A result whose call the turn did not carry has
-no time.
+stores each tool call's time on its result's row (`chat_messages.tool_ms`,
+migration `0240`, written in the row's own insert: nothing more per call):
+
+- **A Claude Code chief** runs its tools itself,
+  and ccd writes the whole turn when it ends, so the call and its result reach
+  muster together. The time is the one in Claude Code's own transcript: from
+  the call's record to its result's. It covers every tool the turn ran, the
+  chief's other MCP servers' included (an `hq` call is timed too), which
+  muster's MCP door never sees.
+- **An opencode chief**'s messages carry no time per tool, so its steps have
+  none: nothing is stored and nothing is shown, never a made-up 1 ms.
+- **A gateway chief**, whose tools muster dispatches itself, is timed by
+  muster's own clock, from the call's event to its result's. Two calls in
+  flight at once are each timed against their own call.
+
+A result whose call the turn did not carry has no time.
 
 - **`muster agent messages`** (`GET /api/agents/{name}/messages`) answers it
   as `toolMs` on each `tool_result` row that has one.

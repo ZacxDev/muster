@@ -39,9 +39,10 @@ import (
 //     session muster recorded creating that pull request or pushing that
 //     branch, or linked to the task as owning it (taskLinkOwns).
 //
-// Several identifiers may be given; a session is listed when ANY matches, with
-// matched_by naming each that did, most matched first, then the most recently
-// active. Nothing matching is an empty answer with a hint: there is no
+// Several identifiers may be given; a session is listed when ANY of pr,
+// branch and task matches (a repository alone counts only when none of them
+// was given: the more specific identifier decides), with matched_by naming
+// each that did, most matched first, then the most recently active. Nothing matching is an empty answer with a hint: there is no
 // fallback to words.
 // ---------------------------------------------------------------------------
 
@@ -84,7 +85,8 @@ func fleetFindToolDef() agents.ToolDef {
 			"Give one or more of " + fleetFindIdentifiersDoc + ". Only online mirrored Claude Code sessions active within " +
 			"active_within_hours are listed. Answers sessions [{subject (\"mirror:<claude session id>\", what route_to_session " +
 			"and call_invite take), name, host, where, title (its focus), active_at, matched_by (which of repo, pr, branch, task " +
-			"matched), why}], the most identifiers matched first, then the most recently active. No match is an empty list with " +
+			"matched), why}], the most identifiers matched first, then the most recently active. With a pr, branch or task given, " +
+			"a session matching only the repo is not listed (the more specific identifier decides). No match is an empty list with " +
 			"a hint: do not then pick a session by its words." + sessionCardToolNote + focusUntrustedTail,
 		Parameters: objSchema(map[string]any{
 			"repo":   strProp(`A GitHub repository, "<owner>/<name>".`),
@@ -164,7 +166,13 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 	var mentions []prroute.Mention
 	if pr := strings.TrimSpace(q.PR); pr != "" {
 		if mentions = prroute.Mentions(pr); len(mentions) != 1 {
-			return nil, routeRefusal(RefusedBadArguments, `pr is ONE pull request, "<owner>/<repo>#N" or its github.com URL`)
+			why := `pr is ONE pull request, "<owner>/<repo>#N" or its github.com URL`
+			if len(mentions) == 0 && namesPullRequest(pr) {
+				// "#12", "PR 12": a number with no repository names no pull
+				// request muster can find (namesPullRequest, the routes' rule).
+				why = `pr names no repository: give it as "<owner>/<repo>#N" or its github.com URL`
+			}
+			return nil, routeRefusal(RefusedBadArguments, why)
 		}
 	}
 	branch := strings.TrimSpace(q.Branch)
@@ -249,6 +257,17 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		return nil, toolErr("muster could not read which sessions are linked to the task; try again")
 	}
 
+	// 🔴 THE MORE SPECIFIC IDENTIFIER DECIDES. With a pr, a branch or a task
+	// given, a session matching only the repository is not listed: it is on
+	// the repository, not on what was asked (the routes' own order, where a
+	// repository counts only when nothing more specific was named). The
+	// repository then only ranks the sessions that match the rest.
+	specific := len(mentions) > 0 || branch != "" || task != nil
+	for sid, r := range found {
+		if specific && !slices.ContainsFunc(r.MatchedBy, func(by string) bool { return by != fleetFindByRepo }) {
+			delete(found, sid)
+		}
+	}
 	rows := make([]fleetFindRow, 0, len(found))
 	var fi focusIndex
 	if len(found) > 0 {

@@ -215,9 +215,22 @@ func TestFleetFindMatchesEachIdentifierExactly(t *testing.T) {
 func TestFleetFindSortsByIdentifiersMatchedThenActivity(t *testing.T) {
 	f := newExactRouteFixture(t)
 	task, _ := f.withFleetFindWindows(t)
-	got := f.fleetFind(t, map[string]any{"repo": "acme-labs/ledger-core", "pr": ffPR, "branch": ffBranch})
-	if want := []string{"mirror:" + ffPRSID, "mirror:" + ffBranchSID, "mirror:" + ffRepoSID}; !reflect.DeepEqual(got.subjects(), want) {
+	got := f.fleetFind(t, map[string]any{"pr": ffPR, "branch": ffBranch})
+	if want := []string{"mirror:" + ffPRSID, "mirror:" + ffBranchSID}; !reflect.DeepEqual(got.subjects(), want) {
 		t.Errorf("one identifier each: got %v, want %v (most recently active first)", got.subjects(), want)
+	}
+	// With a pr or branch given, the repository's own session (matching only
+	// the repo) is not listed: the more specific identifier decides.
+	got = f.fleetFind(t, map[string]any{"repo": "acme-labs/ledger-core", "pr": ffPR, "branch": ffBranch})
+	if want := []string{"mirror:" + ffPRSID, "mirror:" + ffBranchSID}; !reflect.DeepEqual(got.subjects(), want) {
+		t.Errorf("a repo beside a pr and a branch: got %v, want %v (no repo-only session)", got.subjects(), want)
+	}
+	got = f.fleetFind(t, map[string]any{"repo": "acme-labs/ledger-core", "pr": "acme-labs/ledger-core#4242"})
+	if len(got.Sessions) != 0 || got.Hint != fleetFindNoMatchHint {
+		t.Errorf("a repo beside a pr nobody created: got %v, want none", got.subjects())
+	}
+	if got := f.fleetFind(t, map[string]any{"pr": "PR #812"}); got.Refused != RefusedBadArguments {
+		t.Errorf("a pr with no repository: %+v", got)
 	}
 	got = f.fleetFind(t, map[string]any{"repo": "acme-labs/parcel-ui", "pr": ffPR, "task": task.ID})
 	if want := []string{"mirror:" + ffPRSID, "mirror:" + ffTaskSID}; !reflect.DeepEqual(got.subjects(), want) {
@@ -281,12 +294,18 @@ func TestACallInviteByRepoInvitesTheOneMatchingSession(t *testing.T) {
 	if r := refused(text); !isErr || r.Refused != RefusedNoMatchingSession || len(r.Candidates) != 0 {
 		t.Errorf("no match: %s", text)
 	}
-	text, isErr = invite(map[string]any{"repo": "acme-labs/ledger-core", "task": task.ID})
+	text, isErr = invite(map[string]any{"pr": ffPR, "task": task.ID})
 	r := refused(text)
 	if !isErr || r.Refused != RefusedSeveralSessions || len(r.Candidates) != 2 ||
 		r.Candidates[0].Subject != "mirror:"+ffTaskSID || !reflect.DeepEqual(r.Candidates[0].MatchedBy, []string{"task"}) ||
-		r.Candidates[1].Subject != "mirror:"+ffRepoSID || !reflect.DeepEqual(r.Candidates[1].MatchedBy, []string{"repo"}) {
+		r.Candidates[1].Subject != "mirror:"+ffPRSID || !reflect.DeepEqual(r.Candidates[1].MatchedBy, []string{"pr"}) {
 		t.Errorf("two matches: %s", text)
+	}
+	// A repo beside a pull request nobody created: the repo's one session
+	// does not count, so nobody is invited.
+	text, isErr = invite(map[string]any{"repo": "acme-labs/ledger-core", "pr": "acme-labs/ledger-core#4242"})
+	if r := refused(text); !isErr || r.Refused != RefusedNoMatchingSession {
+		t.Errorf("a repo beside an unmatched pr: %s", text)
 	}
 	text, isErr = invite(map[string]any{"session": "mirror:" + ffRepoSID, "repo": "acme-labs/ledger-core"})
 	if r := refused(text); !isErr || r.Refused != RefusedBadArguments {

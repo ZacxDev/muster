@@ -9,6 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/prroute"
 )
 
 // ---------------------------------------------------------------------------
@@ -28,19 +29,61 @@ import (
 // folder, not a repository, and the same word can name both.
 //
 // A repository is read out of a text STRUCTURALLY only (textRepos): an
-// "<owner>/<name>" token, or a github.com/<owner>/<name> URL. A bare word
-// ("HQ", "ledger") names none, and a token that names no repository one of the
-// owner's live sessions is on finds nothing.
+// "<owner>/<name>" token, or an http(s)://github.com/<owner>/<name> URL, in
+// the text's prose — never inside a fenced code block or a quoted or indented
+// line (a log, a Go stack trace's "github.com/<owner>/<name>/pkg.Func", which
+// also has no scheme). A bare word ("HQ", "ledger") names none, and a token
+// that names no repository one of the owner's live sessions is on finds
+// nothing.
+//
+// 🔴 A TEXT THAT NAMES A PULL REQUEST IN ANY SHAPE NEVER ROUTES BY ITS
+// REPOSITORY (namesPullRequest): not only "<owner>/<repo>#N" and its URL
+// (prroute.Mentions) but "PR #9917", "#9917", "pull/9917", "PR 1431",
+// "pr1431", "pull request 9917". Such an item is about one pull request; the
+// repository's one live session may be on another of its pull requests, the
+// misroute the exact route was built against.
 // ---------------------------------------------------------------------------
 
 var (
-	// repoURL is a GitHub repository's URL, any path after it.
-	repoURL = regexp.MustCompile(`(?i)\bgithub\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)`)
+	// repoURL is a GitHub repository's URL, with its scheme, any path after it.
+	repoURL = regexp.MustCompile(`(?i)\bhttps?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)`)
 	// repoToken is an "<owner>/<name>" token standing alone: not part of a
 	// longer path or URL on either side, and not a pull request mention
 	// ("<owner>/<repo>#N", which prroute.Mentions reads).
 	repoToken = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.\-/:@])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:$|[^A-Za-z0-9_.\-/#@])`)
+	// prLike is a pull request named in any shape prroute.Mentions does not
+	// read: "#N", "pull/N", "PR N" / "PR #N" / "PRs 3", "pr1431" / "pr-1431",
+	// "pull request N" / "pull-request #N", "merge request !N", "!N".
+	prLike = regexp.MustCompile(`(?i)(?:#\d+|\bpull/\d+|\bprs?[\s:#-]*\d+\b|\bpull[\s-]*requests?[\s:#-]*\d+|\bmerge[\s-]*requests?[\s:!#-]*\d+|(?:^|\s)!\d+\b)`)
 )
+
+// namesPullRequest reports whether text names a pull request in ANY shape:
+// prroute.Mentions' ("<owner>/<repo>#N", its URL) or prLike's. THE one
+// predicate the repository fallback and fleet_find's pr argument share.
+func namesPullRequest(text string) bool {
+	return len(prroute.Mentions(text)) > 0 || prLike.MatchString(text)
+}
+
+// proseLines is text without what is not prose: fenced code blocks (```
+// or ~~~), and quoted (">") or indented (a tab, or four spaces) lines — where
+// logs, stack traces and pasted output sit.
+func proseLines(text string) string {
+	var b strings.Builder
+	fenced := false
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if fenced || strings.HasPrefix(t, ">") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "    ") {
+			continue
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
 
 // maxTextRepos bounds how many repositories textRepos reads from one text: a
 // message is bounded work however many paths it spells.
@@ -50,6 +93,7 @@ const maxTextRepos = 20
 // distinct, in order (URLs first), at most maxTextRepos. A trailing '.' ends a
 // sentence, not the name.
 func textRepos(text string) []string {
+	text = proseLines(text)
 	var out []string
 	add := func(owner, name string) {
 		out = appendRepo(out, owner+"/"+strings.TrimRight(name, "."))

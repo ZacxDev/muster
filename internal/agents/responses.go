@@ -122,6 +122,12 @@ type StreamEvent struct {
 	ToolArgs   string // tool_call: raw JSON arguments
 	ToolOutput string // tool_result: dispatch output (truncated)
 	ToolOK     bool   // tool_result: whether the dispatch reported success
+	// Native: a tool the runtime ran itself (cctranscript.NativeToolItem),
+	// whose events arrive together when the runtime writes its turn. Its
+	// tool_result's time is ToolMS, the runtime's own (0: not known), never
+	// the time between the events (PartCollector).
+	Native bool
+	ToolMS int64
 }
 
 // StreamEmit receives streaming events during a turn. It is always nil-safe at
@@ -177,6 +183,19 @@ type responsesOutputItem struct {
 	// type=cctranscript.NativeToolItem (ccd): a call the runtime already RAN.
 	Status string `json:"status,omitempty"`
 	Output string `json:"output,omitempty"`
+	// StartedAt and EndedAt (Unix ms): the runtime's own times for the call
+	// (podagent.NativeToolItem); 0 when it does not know.
+	StartedAt int64 `json:"started_at,omitempty"`
+	EndedAt   int64 `json:"ended_at,omitempty"`
+}
+
+// nativeToolMS is a native tool item's duration from the runtime's own times,
+// at least 1 ms; 0 (not measured) unless both are known and in order.
+func nativeToolMS(it responsesOutputItem) int64 {
+	if it.StartedAt <= 0 || it.EndedAt < it.StartedAt {
+		return 0
+	}
+	return max(it.EndedAt-it.StartedAt, 1)
 }
 
 type responsesResponse struct {
@@ -599,10 +618,14 @@ func handleResponsesEvent(ev sseEvent, emit StreamEmit, final **responsesRespons
 		// response, and this item is neither of those (see
 		// cctranscript.NativeToolItem).
 		if emit != nil && env.Item.CallID != "" {
-			emit(StreamEvent{Kind: "tool_call", ToolID: env.Item.CallID, ToolName: env.Item.Name, ToolArgs: env.Item.Arguments})
+			// Native: the runtime wrote the turn at its end, so the two events
+			// arrive back to back; the row's time is the runtime's own
+			// (nativeToolMS), never the stream's.
+			emit(StreamEvent{Kind: "tool_call", ToolID: env.Item.CallID, ToolName: env.Item.Name, ToolArgs: env.Item.Arguments, Native: true})
 			if env.Item.Status == "completed" || env.Item.Status == "failed" {
 				emit(StreamEvent{Kind: "tool_result", ToolID: env.Item.CallID, ToolName: env.Item.Name,
-					ToolOK: env.Item.Status == "completed", ToolOutput: truncateForStream(env.Item.Output, toolResultMaxBytes)})
+					ToolOK: env.Item.Status == "completed", ToolOutput: truncateForStream(env.Item.Output, toolResultMaxBytes),
+					Native: true, ToolMS: nativeToolMS(env.Item)})
 			}
 		}
 		// ⚠ lastTextIndex is left alone ON PURPOSE: a text-only consumer

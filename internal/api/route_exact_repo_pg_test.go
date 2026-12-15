@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/notes"
@@ -166,4 +167,65 @@ func TestATaskWithARepoFieldRoutesByTheSameRule(t *testing.T) {
 			t.Fatalf("the owner's cards: %q, want 1", asks)
 		}
 	})
+}
+
+// TestAPullRequestInAnyShapeNeverFallsBackToItsRepo (REGRESSION, round 1's
+// F1): routeSID is the only session on acme-labs/ledger-core and no session
+// created pull request 9917. A message naming that pull request in a shape
+// prroute.Mentions does not read ("PR #9917", "pull/9917", "PR 1431",
+// "pr1431", "pull request 9917") is about one pull request, so it is refused
+// and put in front of the owner — never routed to the repository's session.
+// Nor does a repository named only inside a fenced block, an indented or
+// quoted line, or a stack trace's scheme-less path count.
+//
+// RED on bd158284c: every phrasing routed to routeSID.
+func TestAPullRequestInAnyShapeNeverFallsBackToItsRepo(t *testing.T) {
+	for name, c := range map[string]struct{ subject, body string }{
+		"PR #N":          {"Review comments", "Review on " + rrLedger + " PR #9917: please fix the nil check."},
+		"[repo] (PR #N)": {"[" + rrLedger + "] Fix the import (PR #9917)", "Thanks."},
+		"pull/N":         {"Review comments", "On " + rrLedger + ", see pull/9917 for the nil check."},
+		"PR N on repo":   {"Review comments", "PR 1431 on " + rrLedger + " needs a rebase."},
+		"prN":            {"Review comments", rrLedger + ": pr1431 needs a rebase."},
+		"pull request N": {"Review comments", "The pull request 9917 on " + rrLedger + " needs a rebase."},
+		"fenced block":   {"Nightly build failed", "The import panicked:\n```\nat " + rrLedger + " main.go:12\n```\nCan someone look?"},
+		"indented line":  {"Nightly build failed", "The import panicked:\n\tgithub.com/" + rrLedger + "/internal/load.Run(...)\nCan someone look?"},
+		"stack trace":    {"Nightly build failed", "panic in github.com/" + rrLedger + "/internal/load.Run(0x1)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newExactRouteFixture(t)
+			f.withOrigins(rrLedger, rrParcel)
+			_, m := f.pluginMessageWith(t, "pr-shape-"+strings.ReplaceAll(name, " ", "-"), c.subject, c.body)
+			r := parseRefusal(t, f.chiefRoute(t, messageRoute(m.ID)))
+			if r.Refused != RefusedNoExactTarget || !r.surfaced() {
+				t.Fatalf("refusal: %+v", r)
+			}
+			if got := f.routeTargets(t); len(got) != 0 {
+				t.Fatalf("routed to %v", got)
+			}
+		})
+	}
+}
+
+// TestATaskLinkBeatsItsRepoField (round 1's F4): the task is linked to
+// routeSID (it worked it) and its repo field is acme-labs/parcel-ui, which
+// only otherRouteSID's checkout is on. The link decides: it routes to
+// routeSID, and the repository is never consulted.
+//
+// RED by mutation: the fallback taken whatever the identifiers found (two
+// targets, refused).
+func TestATaskLinkBeatsItsRepoField(t *testing.T) {
+	f := newExactRouteFixture(t)
+	f.withOrigins(rrLedger, rrParcel)
+	n, err := f.srv.ext.Notes.Create(f.asOwner, notes.Note{Title: "Tidy the parcel labels", Body: "They overflow.",
+		Status: "open", Repo: rrParcel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.linkTask(t, n, routeSID, notes.RoleWorked)
+	if text := f.chiefRoute(t, `{"task_id":`+strconv.FormatInt(n.ID, 10)+`}`); refusedAs(text) != "" {
+		t.Fatalf("route: %s", text)
+	}
+	if got := f.routeTargets(t); !reflect.DeepEqual(got, []string{routeSID}) {
+		t.Fatalf("routed to %v, want the linked session [%s]", got, routeSID)
+	}
 }

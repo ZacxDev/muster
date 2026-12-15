@@ -29,12 +29,13 @@ type TurnPart struct {
 // stored separately; thinking is ephemeral), but 'thinking' flushes pending text
 // so a text→thinking→text turn keeps its ordering.
 //
-// It also TIMES each tool call: a tool_result's ToolMS is the time from its
-// tool_call's event to its own, by Now (nil: time.Now) as each event is
-// observed. The stream delivers a call when the model has issued it and its
-// result when the tool has answered, so this is how long the tool took, as
-// muster saw it — every tool the turn ran, not only muster's own (an MCP
-// server's calls never pass through muster).
+// It also TIMES each tool call. A call muster's own tool loop dispatched is
+// timed from its tool_call's event to its tool_result's, by Now (nil:
+// time.Now) as each is observed. A call the RUNTIME ran itself (ev.Native: a
+// Claude Code or opencode chief's, every tool it has, MCP servers' included)
+// arrives with its result only when the runtime writes the turn, so the gap
+// between the events is nothing; its time is the one the runtime read from
+// its own transcript (ev.ToolMS), and none (0) when it has none.
 type PartCollector struct {
 	parts []TurnPart
 	buf   strings.Builder
@@ -62,7 +63,7 @@ func (pc *PartCollector) Observe(ev StreamEvent) {
 	case "tool_call":
 		pc.flush()
 		pc.parts = append(pc.parts, TurnPart{Kind: "tool_call", ToolID: ev.ToolID, ToolName: ev.ToolName, Content: ev.ToolArgs})
-		if ev.ToolID != "" {
+		if ev.ToolID != "" && !ev.Native {
 			if pc.started == nil {
 				pc.started = map[string]time.Time{}
 			}
@@ -70,7 +71,9 @@ func (pc *PartCollector) Observe(ev StreamEvent) {
 		}
 	case "tool_result":
 		part := TurnPart{Kind: "tool_result", ToolID: ev.ToolID, ToolName: ev.ToolName, ToolOK: ev.ToolOK, Content: ev.ToolOutput}
-		if at, ok := pc.started[ev.ToolID]; ok && ev.ToolID != "" {
+		if ev.Native {
+			part.ToolMS = ev.ToolMS // the runtime's own time, or none: never the stream's
+		} else if at, ok := pc.started[ev.ToolID]; ok && ev.ToolID != "" {
 			part.ToolMS = max(pc.now().Sub(at).Milliseconds(), 1)
 			delete(pc.started, ev.ToolID)
 		}

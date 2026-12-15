@@ -128,6 +128,13 @@ type NativeToolItem struct {
 	// turn ended).
 	Status string `json:"status"`
 	Output string `json:"output,omitempty"`
+	// StartedAt and EndedAt are when the call was issued and when its result
+	// came back, Unix ms, from the runtime's own transcript; 0 when it does
+	// not know (opencode's messages carry no per-tool time). muster times the
+	// row from them: the stream is written only at the turn's end, so its
+	// arrival times say nothing about the tool.
+	StartedAt int64 `json:"started_at,omitempty"`
+	EndedAt   int64 `json:"ended_at,omitempty"`
 }
 
 // NewNativeToolItem is a NativeToolItem for call id with the given fields.
