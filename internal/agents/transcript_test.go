@@ -86,8 +86,9 @@ func TestPartCollectorTimesEachToolCall(t *testing.T) {
 // first call, whatever the stream's gaps; a call with no times (opencode's)
 // is not timed (0, stored NULL), never the stream's 1 ms.
 //
-// RED on bd158284c: both read 1 ms (the stream's back-to-back events). RED by
-// mutation: the collector's own clock used for a native call.
+// RED on bd158284c: both read 7000 (the collector's clock, which moves 7 s per
+// read, timing the stream's back-to-back events). RED by mutation: the
+// collector's own clock used for a native call.
 func TestARuntimesToolCallIsTimedFromItsTranscriptNotTheStream(t *testing.T) {
 	const batch = "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\",\"output\":[]}}\n\n" +
 		"event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":" +

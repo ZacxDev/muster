@@ -3,11 +3,14 @@
 --
 --   chat_messages.tool_ms
 --       on a tool_result row: the milliseconds between its tool call and its
---       result arriving in the turn's stream, as muster observed them while the
---       turn ran (the call's event, then the result's). NULL on every other
---       row, on a result whose call muster did not see in the same turn, and on
---       every row written before this migration. A measured call shorter than a
---       millisecond is stored as 1, so 0 is never written.
+--       result — for a tool the runtime ran itself (Claude Code), from the
+--       call's record to its result's in the runtime's own transcript; for one
+--       muster's tool loop dispatched, by muster's clock between the two
+--       events — at most a day (agents.MaxToolMS). NULL on every other row,
+--       for a runtime that reports no times (opencode), on a result whose call
+--       muster did not see in the same turn, and on every row written before
+--       this migration. A measured call shorter than a millisecond is stored
+--       as 1, so 0 is never written.
 --
 -- A turn's rows are all stored when the turn ends, so their created_at cannot
 -- break a slow turn down; this column can. It is written in the same INSERT as

@@ -1311,13 +1311,19 @@ func scanChatMessage(row pgx.Row) (ChatMessage, error) {
 }
 
 // toolMSArg is m's tool_ms (migration 0242): NULL unless m is a tool_result
-// row with a measured duration (ToolMS > 0).
+// row with a measured duration (ToolMS > 0), at most MaxToolMS — the column
+// is a 32-bit INTEGER, and a clock that stepped (a host's, a transcript's)
+// must never make the row's insert fail.
 func toolMSArg(m ChatMessage) any {
 	if m.ToolMS <= 0 || m.Kind != "tool_result" {
 		return nil
 	}
-	return m.ToolMS
+	return min(m.ToolMS, MaxToolMS)
 }
+
+// MaxToolMS is the longest tool time stored: a day. Past it the clock, not
+// the tool, is what moved.
+const MaxToolMS = int64(24 * 60 * 60 * 1000)
 
 // aboutArg is m's about (migration 0098): NULL unless m is a USER row with a
 // subject's key (only runEnteredTurn sets one, from the view's chief door).

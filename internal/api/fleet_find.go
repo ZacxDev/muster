@@ -228,7 +228,7 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 	}
 	byExact := func(by string, eq exactQuery) bool {
 		x := s.exactSessionTargets(ctx, eq)
-		if x.failed {
+		if x.failed || x.failedPRs {
 			return false
 		}
 		for _, t := range x.targets {
@@ -248,10 +248,14 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		return nil, toolErr("muster could not read the sessions' pull requests; try again")
 	}
 	if len(mentions) > 0 {
-		byExact(fleetFindByPR, exactQuery{mentions: mentions, limit: plugins.MaxSessionRefs})
+		if !byExact(fleetFindByPR, exactQuery{mentions: mentions, limit: plugins.MaxSessionRefs}) {
+			return nil, toolErr("muster could not read which sessions created that pull request; try again")
+		}
 	}
 	if branch != "" {
-		byExact(fleetFindByBranch, exactQuery{branches: []string{branch}, limit: plugins.MaxSessionRefs})
+		if !byExact(fleetFindByBranch, exactQuery{branches: []string{branch}, limit: plugins.MaxSessionRefs}) {
+			return nil, toolErr("muster could not read which sessions pushed that branch; try again")
+		}
 	}
 	if task != nil && !byExact(fleetFindByTask, exactQuery{task: task}) {
 		return nil, toolErr("muster could not read which sessions are linked to the task; try again")

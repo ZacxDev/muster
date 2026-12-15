@@ -190,6 +190,20 @@ func TestAPullRequestInAnyShapeNeverFallsBackToItsRepo(t *testing.T) {
 		"fenced block":   {"Nightly build failed", "The import panicked:\n```\nat " + rrLedger + " main.go:12\n```\nCan someone look?"},
 		"indented line":  {"Nightly build failed", "The import panicked:\n\tgithub.com/" + rrLedger + "/internal/load.Run(...)\nCan someone look?"},
 		"stack trace":    {"Nightly build failed", "panic in github.com/" + rrLedger + "/internal/load.Run(0x1)"},
+		// Round 2's: shapes a list of shapes walked past.
+		"PR number N":             {"Review comments", "PR number 9917 on " + rrLedger + " needs a rebase."},
+		"pull request number N":   {"Review comments", "The pull request number 9917 on " + rrLedger + " needs a rebase."},
+		"PR no. N":                {"Review comments", "PR no. 9917 on " + rrLedger + " needs a rebase."},
+		"the N PR":                {"Review comments", "The 9917 PR on " + rrLedger + " needs a rebase."},
+		"PR, non-breaking space":  {"Review comments", "PR\u00a09917 on " + rrLedger + " needs a rebase."},
+		"MR N":                    {"Review comments", "MR 9917 on " + rrLedger + " needs a rebase."},
+		"PR #, full-width digits": {"Review comments", "PR #９９１７ on " + rrLedger + " needs a rebase."},
+		"#, full-width digits":    {"Review comments", "Item #９９１７ on " + rrLedger + " needs a rebase."},
+		"(!N)":                    {"Review comments", "The fix on " + rrLedger + " (!9917) needs a rebase."},
+		"html pre":                {"Nightly build failed", "It failed:<pre>see " + rrLedger + " build log</pre>Can someone look?"},
+		"html blockquote":         {"Nightly build failed", "<blockquote>" + rrLedger + " is red</blockquote>Can someone look?"},
+		"inline code":             {"Nightly build failed", "The import of `" + rrLedger + "` panicked. Can someone look?"},
+		"nbsp-indented line":      {"Nightly build failed", "It failed:\n\u00a0\u00a0at " + rrLedger + " main.go:12\nCan someone look?"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newExactRouteFixture(t)

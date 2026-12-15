@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -36,12 +37,18 @@ import (
 // that names no repository one of the owner's live sessions is on finds
 // nothing.
 //
-// 🔴 A TEXT THAT NAMES A PULL REQUEST IN ANY SHAPE NEVER ROUTES BY ITS
-// REPOSITORY (namesPullRequest): not only "<owner>/<repo>#N" and its URL
-// (prroute.Mentions) but "PR #9917", "#9917", "pull/9917", "PR 1431",
-// "pr1431", "pull request 9917". Such an item is about one pull request; the
+// 🔴 A TEXT THAT MENTIONS A PULL REQUEST AT ALL NEVER ROUTES BY ITS
+// REPOSITORY (namesPullRequest). Not a list of shapes — a list of shapes is
+// walked by the next shape ("PR number 9917", "The 9917 PR", "MR 9917", a
+// non-breaking space, full-width digits): the fallback is OFF whenever the
+// text holds, as a whole word in any case, PR, PRs, MR, MRs, pull, pull
+// request or merge request ("pr1431" too), or a '#' or '!' right before a
+// digit — spaces and digits read as Unicode — or a "<owner>/<repo>#N" or its
+// URL (prroute.Mentions). Such an item may be about one pull request; the
 // repository's one live session may be on another of its pull requests, the
-// misroute the exact route was built against.
+// misroute the exact route was built against. A text that only says "pull"
+// or "Mr" in passing is refused too, ON PURPOSE: a refusal puts the item in
+// front of the owner, the safe side.
 // ---------------------------------------------------------------------------
 
 var (
@@ -51,23 +58,37 @@ var (
 	// longer path or URL on either side, and not a pull request mention
 	// ("<owner>/<repo>#N", which prroute.Mentions reads).
 	repoToken = regexp.MustCompile(`(?:^|[^A-Za-z0-9_.\-/:@])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:$|[^A-Za-z0-9_.\-/#@])`)
-	// prLike is a pull request named in any shape prroute.Mentions does not
-	// read: "#N", "pull/N", "PR N" / "PR #N" / "PRs 3", "pr1431" / "pr-1431",
-	// "pull request N" / "pull-request #N", "merge request !N", "!N".
-	prLike = regexp.MustCompile(`(?i)(?:#\d+|\bpull/\d+|\bprs?[\s:#-]*\d+\b|\bpull[\s-]*requests?[\s:#-]*\d+|\bmerge[\s-]*requests?[\s:!#-]*\d+|(?:^|\s)!\d+\b)`)
+	// prWord is a mention of a pull request (namesPullRequest's rule): one of
+	// its words standing alone (no letter, digit or '_' on either side, by
+	// Unicode), "pr"/"mr" glued to a number ("pr1431", "MR-12"), or a '#' or
+	// '!' (or their full-width forms) right before a digit.
+	prWord = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])(?:prs?|mrs?|pull|merge[\s\p{Z}_-]*requests?)(?:$|[^\p{L}\p{N}_])` +
+		`|(?:^|[^\p{L}\p{N}_])(?:pr|mr)[#:_-]*\p{Nd}|[#!＃！]\p{Nd}`)
 )
 
-// namesPullRequest reports whether text names a pull request in ANY shape:
-// prroute.Mentions' ("<owner>/<repo>#N", its URL) or prLike's. THE one
-// predicate the repository fallback and fleet_find's pr argument share.
+// namesPullRequest reports whether text mentions a pull request at all (the
+// banner's rule: prroute.Mentions, or prWord). THE one predicate the
+// repository fallback and fleet_find's pr argument share.
 func namesPullRequest(text string) bool {
-	return len(prroute.Mentions(text)) > 0 || prLike.MatchString(text)
+	return len(prroute.Mentions(text)) > 0 || prWord.MatchString(text)
 }
 
-// proseLines is text without what is not prose: fenced code blocks (```
-// or ~~~), and quoted (">") or indented (a tab, or four spaces) lines — where
-// logs, stack traces and pasted output sit.
+var (
+	// htmlPre and htmlQuote are an HTML <pre> and <blockquote> element, its
+	// content included (RE2 has no backreference, so one pattern each).
+	htmlPre   = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre\s*>`)
+	htmlQuote = regexp.MustCompile(`(?is)<blockquote\b[^>]*>.*?</blockquote\s*>`)
+	// inlineCode is a Markdown code span on one line.
+	inlineCode = regexp.MustCompile("`[^`\n]*`")
+)
+
+// proseLines is text without what is not prose — where logs, stack traces
+// and pasted output sit: HTML <pre> and <blockquote> elements, fenced code
+// blocks (``` or ~~~), quoted (">") or indented lines (a tab, four spaces, or
+// any indent with a non-ASCII space such as a non-breaking one), and inline
+// code spans.
 func proseLines(text string) string {
+	text = htmlQuote.ReplaceAllString(htmlPre.ReplaceAllString(text, "\n"), "\n")
 	var b strings.Builder
 	fenced := false
 	for _, line := range strings.Split(text, "\n") {
@@ -76,13 +97,30 @@ func proseLines(text string) string {
 			fenced = !fenced
 			continue
 		}
-		if fenced || strings.HasPrefix(t, ">") || strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "    ") {
+		if fenced || strings.HasPrefix(t, ">") || indentedLine(line) {
 			continue
 		}
-		b.WriteString(line)
+		b.WriteString(inlineCode.ReplaceAllString(line, " "))
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// indentedLine reports whether line is indented as code or a quoted log is:
+// its leading space holds a tab or a non-ASCII space (a non-breaking one),
+// or is four spaces or more.
+func indentedLine(line string) bool {
+	n := 0
+	for _, r := range line {
+		if !unicode.IsSpace(r) {
+			break
+		}
+		if r == '\t' || r > unicode.MaxASCII {
+			return true
+		}
+		n++
+	}
+	return n >= 4
 }
 
 // maxTextRepos bounds how many repositories textRepos reads from one text: a

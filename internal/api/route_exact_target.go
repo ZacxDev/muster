@@ -103,6 +103,9 @@ type exactTargets struct {
 	// failedRepos: the failed read was the repository fallback's (the
 	// sessions' pull requests), not the task's links.
 	failedRepos bool
+	// failedPRs: the pull-request/branch read failed. The routes go on as
+	// before (no target from it); fleet_find refuses rather than answer none.
+	failedPRs bool
 }
 
 func (x *exactTargets) add(subject, by string) {
@@ -172,7 +175,9 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	if limit <= 0 {
 		limit = plugins.MaxHintSessions
 	}
-	for _, h := range s.prHintsFor(ctx, q.mentions, q.branches, limit) {
+	hints, err := s.prHintsRead(ctx, q.mentions, q.branches, limit)
+	x.failedPRs = err != nil
+	for _, h := range hints {
 		for _, pr := range h.PRs {
 			x.add(h.ID, "pull request or branch "+pr)
 		}
