@@ -31,7 +31,7 @@ import (
 //	                                                   only with an archived chat
 //	[+ New session]
 //	★ Primary
-//	side chats, most recent first…  ●  ⋯   (the ⋯ on the OPEN row only)
+//	side chats, most recent first…  ●  ⋯   (a ⋯ on every row)
 //	archived chats (while the toggle shows them)
 //	MATCHES IN MESSAGES   (while a search finds words in a chat's messages)
 //	  a chat's title / "…the words around the match…"
@@ -40,10 +40,15 @@ import (
 // 🔴 A LEAN LIST (an operator ask: the list was too busy). The filter chips
 // (All, Unread, one per OpenRouter model) are gone, and the Archived toggle
 // sits on the search's line; a row is its title, the unread dot and the ★ —
-// no model badge;
-// "Continue in a new session" is the open chat's ⋯ entry, not a button of the
-// list's own; and only the OPEN row has a ⋯: another chat's actions (Make
-// primary, Archive, Unarchive) are one tap away — open it, then its ⋯.
+// no model badge; and "Continue in a new session" is the open chat's ⋯ entry,
+// not a button of the list's own.
+//
+// 🔴 A ⋯ ON EVERY ROW (an owner decision that reverses the lean list's "only
+// the OPEN row has a ⋯": opening a chat first, to act on it, cost a whole
+// switch). Each row's ⋯ holds that chat's own actions, and acting on a chat
+// that is not the one on screen leaves the operator where they are (every
+// action names the open chat: ChiefCurrentParam). The ⋯ draws its dots alone,
+// muted off the open row, on a 44px target.
 //
 // The trigger names the chat on screen: ★ "Primary" on the primary, else its
 // title ("New chat" until its first line titles it) — in the chief PANEL then
@@ -56,11 +61,14 @@ import (
 // The order is agents.SwitcherOrder's (the server's chiefChatViews hands the
 // sessions over in it); the renderer only places them. A tap on a row switches
 // to its chat and shuts the list; the row of the chat on screen is
-// aria-current="true". That row's actions are in its ⋯ menu (a popover,
-// floatingMenuScript): Fresh primary (with its confirm) on the primary; Make
-// primary, Archive and Continue in a new session on a side chat; Unarchive on
-// an archived one — and after one of them (Continue aside: its answer is a new
-// chat) the list is open again, so the next action is one tap away. A
+// aria-current="true". Each row's actions are in its ⋯ menu (a popover,
+// floatingMenuScript): Fresh primary (its confirm in the menu, two steps:
+// chiefFreshPrimaryStep) and Primary model on the primary; Make primary,
+// Archive, Rename and — on the chat on screen — Continue in a new session on
+// a side chat; Unarchive and Rename on an archived one. Rename turns the row
+// itself into a text box (chiefRenameForm). After an action (Continue aside:
+// its answer is a new chat) the list is open again, so the next action is one
+// tap away. A
 // member in a team's shared room (ChiefChatBar.SharedRoom) gets the rows to
 // switch with, and nothing else.
 //
@@ -80,8 +88,8 @@ import (
 // the chief panel's own thread list, a second list with its own search, "New
 // session" picker and "Continue", was folded into this list). Its message search
 // is the one above; "+ New session" offers the runtimes and models its picker
-// did; "Continue in a new session" and "Make primary" are the open side chat's
-// ⋯; and a list read that failed says so here.
+// did; "Continue in a new session" is the open side chat's ⋯, "Make primary"
+// every side chat's; and a list read that failed says so here.
 // 🔴 THE SEARCH APPLIES TO EVERY ROW ALIKE, THE CHAT ON SCREEN'S INCLUDED: the
 // bar over the transcript names that chat whatever the search hides.
 //
@@ -128,10 +136,11 @@ type ChiefChatBar struct {
 	// SharedRoom: the viewer is a member on a TEAM's chief, which has ONE
 	// shared conversation (internal/api memberOnTeamAgent). The server refuses
 	// a member every chat-making and chat-managing route on it (New side chat,
-	// Fresh primary, Make primary, Archive, Unarchive: internal/api
+	// Fresh primary, Make primary, Archive, Unarchive, Rename: internal/api
 	// teamAgentRoutes), so the chief PAGE's sessions dropdown draws none of them:
-	// no "+", no ⋯; the rows switch, and that is all. (The chief PANEL never opens a
-	// team's chief: it is the viewer's own, chiefAgent.)
+	// no "+", no ⋯, no rename form; the rows switch, and that is all. (The
+	// chief PANEL never opens a team's chief: it is the viewer's own,
+	// chiefAgent.)
 	SharedRoom bool
 	// NewChatModels are the models the "+" menu offers a new side chat on,
 	// after its Default (the chief's own model): agents.ClaudeCodeModels, the
@@ -191,6 +200,19 @@ const (
 	chiefArchivedChipAttr = "data-chief-archived-chip"
 	chiefSideChatAttr     = "data-chief-side-chat"
 	chiefFreshPrimaryAttr = "data-chief-fresh-primary"
+	// chiefFreshPrimaryStepAttr marks Fresh primary's two-step <details> in the
+	// primary's ⋯ (its summary is the Fresh primary item); chiefFreshPrimaryGoAttr
+	// its "Start fresh primary", the one control that posts, and
+	// chiefFreshPrimaryCancelAttr its Cancel.
+	chiefFreshPrimaryStepAttr   = "data-chief-fresh-primary-step"
+	chiefFreshPrimaryGoAttr     = "data-chief-fresh-primary-go"
+	chiefFreshPrimaryCancelAttr = "data-chief-fresh-primary-cancel"
+	// chiefRenameAttr marks a ⋯'s Rename item, valued with its chat's id;
+	// chiefRenameFormAttr the row's own rename form it shows, and
+	// chiefRenameCancelAttr that form's Cancel.
+	chiefRenameAttr       = "data-chief-rename"
+	chiefRenameFormAttr   = "data-chief-rename-form"
+	chiefRenameCancelAttr = "data-chief-rename-cancel"
 	chiefArchiveAttr      = "data-chief-archive"
 	chiefUnarchiveAttr    = "data-chief-unarchive"
 	chiefUnreadAttr       = "data-chief-unread"
@@ -245,8 +267,14 @@ func ChiefArchivePath(agentID, sid int64, archived bool) string {
 	return agentSessionsPath(agentID) + "/" + strconv.FormatInt(sid, 10) + verb
 }
 
+// ChiefRenamePath is chat sid's rename route (internal/api
+// handleChiefChatRename): POST name.
+func ChiefRenamePath(agentID, sid int64) string {
+	return agentSessionsPath(agentID) + "/" + strconv.FormatInt(sid, 10) + "/rename"
+}
+
 // ChiefCurrentParam names the chat the operator is ON when a chip's action
-// (archive, unarchive, make primary) acts on another one: the answer leaves
+// (archive, unarchive, make primary, rename) acts on another one: the answer leaves
 // them on it (internal/api stayOnCurrent) instead of moving them.
 const ChiefCurrentParam = "current"
 
@@ -738,10 +766,10 @@ func chiefOpenChat(b *ChiefChatBar, sessions []SessionView) (open SessionView, l
 // chiefChip is one chat's row in the sessions dropdown: a tap switches to it (a boosted
 // link on the page, an hx-get of the panel body in the panel), current when it
 // is the chat on screen, with the ★ on the primary and the unread dot — and,
-// on the OPEN row only and unless the viewer is in a team's shared room, its ⋯
-// menu BESIDE the link, never inside it: a form in a link is not valid HTML,
-// and a tap meant to open the chat must not archive it. hidden: an archived
-// chat's row, behind "Archived (n)".
+// unless the viewer is in a team's shared room, its ⋯ menu BESIDE the link,
+// never inside it (a form in a link is not valid HTML, and a tap meant to open
+// the chat must not archive it), and its rename form (hidden until its ⋯'s
+// Rename). hidden: an archived chat's row, behind "Archived (n)".
 func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurface, hidden bool) g.Node {
 	title := textplain.Title(sess.Title)
 	if title == "" {
@@ -759,9 +787,10 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		label = "Primary"
 	}
 	id := strconv.FormatInt(sess.ID, 10)
-	// The ⋯ is the OPEN row's only (the lean list): another chat's actions are
-	// one tap away — open it, then its ⋯.
-	menu := !b.SharedRoom && sess.Active
+	// 🔴 A ⋯ ON EVERY ROW (an owner decision, reversing the lean list's "the
+	// open row's alone"): another chat is archived, renamed or made primary
+	// from its own row, without opening it first. None in a team's shared room.
+	menu := !b.SharedRoom
 	cls := "press flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-3 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus "
 	if menu {
 		cls += "pr-1 "
@@ -814,6 +843,58 @@ func chiefChip(name string, b *ChiefChatBar, sess SessionView, surface ChatSurfa
 		Class("flex min-h-[44px] items-center rounded-lg ring-1 ring-inset transition "+ring),
 		link,
 		g.If(menu, chiefChipMenu(b, sess, kind, label, surface)),
+		g.If(menu && chiefRenamable(kind), chiefRenameForm(b, sess, surface)),
+	)
+}
+
+// chiefRenamable reports whether a row of kind has Rename in its ⋯: a side
+// chat and an archived one. The primary's row is labelled "Primary" whatever
+// its title, so a name given there would show nowhere on it.
+func chiefRenamable(kind string) bool { return kind != ChiefChatKindPrimary }
+
+// chiefRenameForm is chat sess's row's own rename form (its ⋯'s Rename shows
+// it IN PLACE of the row's link and ⋯: chiefSessionsScript), prefilled with
+// the chat's stored title (empty for a chat still "New chat") — posting
+// name to the chat's rename route with the open chat as ChiefCurrentParam, so
+// the answer leaves the operator where they are. Enter or Save submits; Escape
+// or Cancel puts the row back. Hidden as drawn.
+func chiefRenameForm(b *ChiefChatBar, sess SessionView, surface ChatSurface) g.Node {
+	id := "chief-rename-" + strconv.FormatInt(sess.ID, 10)
+	if surface == ChatSurfaceChiefPanel {
+		id = "chief-panel-rename-" + strconv.FormatInt(sess.ID, 10)
+	}
+	// The title AS STORED, not as the row draws it (textplain.Title strips
+	// markdown): an unchanged Save must keep "C++ *notes*", not rewrite it to
+	// "C++ notes".
+	title := sess.Title
+	return Form(
+		g.Attr(chiefRenameFormAttr, strconv.FormatInt(sess.ID, 10)),
+		g.Attr("hidden", ""),
+		chiefChatPost(surface, withCurrent(onSurface(surface, ChiefRenamePath(b.AgentID, sess.ID)), b.SessionID)),
+		hx("hx-disabled-elt", "find button"),
+		Class("min-w-0 flex-1"),
+		Div(
+			Class("flex items-center gap-1.5 p-1"),
+			Label(For(id), Class("sr-only"), g.Text("Session name")),
+			Input(
+				ID(id),
+				Type("text"),
+				Name("name"),
+				Value(title),
+				Placeholder(ChiefNewChatLabel),
+				g.Attr("autocomplete", "off"),
+				g.Attr("maxlength", strconv.Itoa(SessionNameMaxRunes)),
+				g.Attr("enterkeyhint", "done"),
+				// text-base: 16px, so a phone does not zoom the page on focus.
+				Class("min-h-[40px] w-full min-w-0 flex-1 rounded-lg border-0 bg-bg px-3 py-2 text-base text-fg ring-1 ring-inset ring-edge placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-focus"),
+			),
+			Button(Type("submit"),
+				Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90 disabled:opacity-60"),
+				g.Text("Save")),
+			Button(Type("button"), g.Attr(chiefRenameCancelAttr, ""),
+				Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg px-3 text-sm font-medium text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2"),
+				g.Text("Cancel")),
+		),
 	)
 }
 
@@ -826,13 +907,16 @@ func chiefChipID(surface ChatSurface, sid int64) string {
 	return "chief-chip-" + strconv.FormatInt(sid, 10)
 }
 
-// chiefChipMenu is the open chip's ⋯ menu: Fresh primary (with its confirm) on
-// the primary; Make primary (where the deployment offers it), Archive and
+// chiefChipMenu is a chip's ⋯ menu: Fresh primary (two steps in the menu:
+// chiefFreshPrimaryStep) and Primary model on the primary; Make primary (where
+// the deployment offers it), Archive, Rename and — on the chat on screen only —
 // Continue in a new session (where a runtime is offered) on a side chat;
-// Unarchive on an archived one. Every action names the chat on screen
-// (ChiefCurrentParam), so acting on another chat leaves the operator where they
-// are. A popover in the top layer, placed by floatingMenuScript, so the dropdown's
-// scroller never clips it; Escape and a tap outside close it (the browser's).
+// Unarchive and Rename on an archived one. Every action names the chat on
+// screen (ChiefCurrentParam), so acting on another chat leaves the operator
+// where they are — except where the action is to move: Fresh primary's answer
+// is the NEW primary, wherever it was started from. A popover in the top
+// layer, placed by floatingMenuScript, so the dropdown's scroller never clips
+// it; Escape and a tap outside close it (the browser's).
 //
 // label is the chip's own (its chat's title, or "Primary"): the ⋯ is named
 // "Actions for <label>", so a screen reader tells one chip's ⋯ from another's.
@@ -843,21 +927,24 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 		prefix = "chief-panel-chat-menu-"
 	}
 	id := prefix + strconv.FormatInt(sess.ID, 10)
-	action := func(path, attr, label, confirm string) g.Node {
+	const itemCls = "press flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	action := func(path, attr, label string) g.Node {
 		return Form(
 			chiefChatPost(surface, withCurrent(onSurface(surface, path), b.SessionID)),
-			g.If(confirm != "", hx("hx-confirm", confirm)),
 			Class("contents"),
-			Button(Type("submit"), g.Attr(attr, ""), g.Attr("role", "menuitem"),
-				Class("press flex min-h-[44px] w-full items-center rounded-lg px-3 text-left text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-				g.Text(label)),
+			Button(Type("submit"), g.Attr(attr, ""), g.Attr("role", "menuitem"), Class(itemCls), g.Text(label)),
 		)
 	}
+	// Rename: shows the row's own form (chiefRenameForm) in place of the row,
+	// closing the menu as it is picked (data-menu-close, floatingMenuScript).
+	rename := Button(Type("button"), g.Attr(chiefRenameAttr, strconv.FormatInt(sess.ID, 10)), g.Attr("role", "menuitem"),
+		g.Attr("data-menu-close", ""), Class(itemCls), g.Text("Rename"))
 	var items []g.Node
 	width := "w-48"
 	switch kind {
 	case ChiefChatKindPrimary:
-		items = append(items, action(ChiefFreshPrimaryPathFor(b.AgentID, sess.ID), chiefFreshPrimaryAttr, "Fresh primary", FreshPrimaryConfirm))
+		items = append(items, chiefFreshPrimaryStep(b, sess, surface, itemCls))
+		width = "w-72"
 		// "Primary model": the "+ New session" menu's own choices
 		// (chiefModelChoices), each storing the primary's model and starting a
 		// fresh primary on it, after the confirm. Where the "+" menu offers a
@@ -876,23 +963,28 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 			}
 		}
 	case ChiefChatKindArchived:
-		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, false), chiefUnarchiveAttr, "Unarchive", ""))
+		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, false), chiefUnarchiveAttr, "Unarchive"), rename)
 	default:
 		// Not on an OpenRouter chat: the primary's model is chosen only with
 		// Primary model (internal/api refuses Make primary there too).
 		if sess.DefaultPath != "" && sess.Runtime != OpenRouterRuntime {
-			items = append(items, action(sess.DefaultPath, chiefMakePrimaryAttr, "Make primary", ""))
+			items = append(items, action(sess.DefaultPath, chiefMakePrimaryAttr, "Make primary"))
 		}
-		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, true), chiefArchiveAttr, "Archive", ""))
-		// "Continue in a new session", for the side chat on screen (the ⋯ is
-		// only ever the open row's): its runtime + model forms make the menu
-		// wider, as the "+" menu's OpenRouter search does.
+		items = append(items, action(ChiefArchivePath(b.AgentID, sess.ID, true), chiefArchiveAttr, "Archive"), rename)
+		// "Continue in a new session", for the side chat ON SCREEN only (its
+		// route continues the chat the bar is on, and its answer is a new chat
+		// started from that one's handover): its runtime + model forms make the
+		// menu wider, as the "+" menu's OpenRouter search does.
 		if sess.ID == b.SessionID {
 			if cont := chiefContinuePicker(b, surface); cont != nil {
 				items = append(items, Div(Class("my-1 border-t border-line")), cont)
 				width = "w-80"
 			}
 		}
+	}
+	dots := "text-muted"
+	if sess.Active {
+		dots = "text-fg2"
 	}
 	return g.Group{
 		Button(
@@ -902,11 +994,51 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 			g.Attr("aria-expanded", "false"),
 			g.Attr("aria-label", name),
 			g.Attr("title", name),
-			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+			// A 44px target that draws little: the dots alone, muted on a row
+			// that is not the chat on screen (every row has one now).
+			Class("press inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus "+dots),
 			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>`),
 		),
 		chiefPopoverMenuWidth(id, chiefChatMenuAttr, name, width, items),
 	}
+}
+
+// chiefFreshPrimaryStep is the primary's ⋯ "Fresh primary", in TWO STEPS
+// INSIDE THE MENU (an owner decision: the native confirm() was easy to miss
+// on a phone, and a standalone PWA may not show one at all): its item is the
+// summary of a <details> that opens, in the menu, the same explanation
+// (FreshPrimaryConfirm) with "Start fresh primary" — the ONLY control that
+// posts — and Cancel, which closes the step. A stray tap on the item posts
+// nothing. Closing the menu, by any route, closes the step too
+// (floatingMenuScript), so the next open starts at step 1.
+func chiefFreshPrimaryStep(b *ChiefChatBar, sess SessionView, surface ChatSurface, itemCls string) g.Node {
+	return g.El("details",
+		g.Attr(chiefFreshPrimaryStepAttr, ""),
+		Class("w-full"),
+		g.El("summary",
+			g.Attr(chiefFreshPrimaryAttr, ""),
+			g.Attr("role", "menuitem"),
+			Class(itemCls+" cursor-pointer list-none [&::-webkit-details-marker]:hidden"),
+			g.Text("Fresh primary"),
+		),
+		Div(
+			Class("mt-1 flex flex-col gap-2 rounded-lg bg-bg p-2 ring-1 ring-inset ring-line"),
+			P(Class("text-xs leading-snug text-fg2"), g.Text(FreshPrimaryConfirm)),
+			Div(
+				Class("flex items-center gap-2"),
+				Form(
+					chiefChatPost(surface, withCurrent(onSurface(surface, ChiefFreshPrimaryPathFor(b.AgentID, sess.ID)), b.SessionID)),
+					Class("contents"),
+					Button(Type("submit"), g.Attr(chiefFreshPrimaryGoAttr, ""),
+						Class("press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+						g.Text("Start fresh primary")),
+				),
+				Button(Type("button"), g.Attr(chiefFreshPrimaryCancelAttr, ""),
+					Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg px-3 text-sm font-medium text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+					g.Text("Cancel")),
+			),
+		),
+	)
 }
 
 // chiefPopoverMenuWidth is the sessions dropdown's popover menu (a chip's ⋯,
@@ -1145,8 +1277,17 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //   - "Archived (n)", on the search's line, toggles the archived rows under
 //     the others (aria-expanded).
 //
-//   - A ⋯ ACTION'S ANSWER OPENS THE DROPDOWN AGAIN, THE FOCUS ON ITS TRIGGER:
-//     the action's request records the dropdown (chiefSessionsReopenKey,
+//   - A ⋯'S RENAME TURNS ITS ROW INTO THE ROW'S RENAME FORM (chiefRenameForm):
+//     the row's link and ⋯ step aside, the box holds the name as stored,
+//     focused and selected. Enter or Save posts it; Escape in the form, or its
+//     Cancel, puts the row back (the box reset, the focus on the row's ⋯) and
+//     does nothing else — the dropdown stays open.
+//
+//   - FRESH PRIMARY'S CANCEL CLOSES ITS STEP (chiefFreshPrimaryStep), the focus
+//     back on the Fresh primary item; nothing is posted.
+//
+//   - A ⋯ ACTION'S ANSWER — A RENAME'S TOO — OPENS THE DROPDOWN AGAIN, THE
+//     FOCUS ON ITS TRIGGER: the action's request records the dropdown (chiefSessionsReopenKey,
 //     sessionStorage, with the time), and the page or panel body that answers
 //     opens it. A record
 //     older than 15s, or one whose request failed, is dropped, so a later load
@@ -1161,6 +1302,8 @@ func chiefSessionsScript() g.Node {
   var SEARCH = '` + chiefSessionsSearchAttr + `', NONE = '` + chiefSessionsNoneAttr + `';
   var KEY = '` + chiefSessionsReopenKey + `', LIST = '` + chiefSessionsListAttr + `';
   var MATCH = '` + chiefMessageMatchAttr + `', MATCHES = '` + chiefMessageMatchesAttr + `', STATE = '` + chiefMessageMatchesStateAttr + `';
+  var REN = '` + chiefRenameAttr + `', REN_FORM = '` + chiefRenameFormAttr + `', REN_CANCEL = '` + chiefRenameCancelAttr + `';
+  var FP_STEP = '` + chiefFreshPrimaryStepAttr + `', FP_CANCEL = '` + chiefFreshPrimaryCancelAttr + `';
   if (window.__musterChiefSessions) return;
   window.__musterChiefSessions = true;
   function ss() { try { return window.sessionStorage; } catch (e) { return null; } }
@@ -1196,6 +1339,32 @@ func chiefSessionsScript() g.Node {
     var s = trigger(d);
     if (s) s.setAttribute('aria-expanded', d.open ? 'true' : 'false');
     if (d.open) fit(d);
+  }, true);
+  // renaming shows (on) or hides row's rename form IN PLACE of its link and
+  // its ⋯; shown, the box holds the name as stored, focused and selected;
+  // hidden, the box is reset and the focus goes back to the row's ⋯.
+  function renaming(row, on) {
+    var f = row && row.querySelector('form[' + REN_FORM + ']');
+    if (!f) return;
+    var link = row.querySelector('[' + ROW + ']'), more = row.querySelector(':scope > button[popovertarget]');
+    var box = f.querySelector('input[name="name"]');
+    f.hidden = !on;
+    if (link) link.style.display = on ? 'none' : '';
+    if (more) more.style.display = on ? 'none' : '';
+    if (box) box.value = box.defaultValue;
+    if (on) {
+      if (box) { try { box.focus({ preventScroll: true }); box.select(); } catch (e) {} }
+    } else if (more) { try { more.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  // Escape pressed in a row's rename form cancels the rename and nothing else:
+  // registered before the dropdown's own (below), which then sees it prevented.
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    var rf = ev.target && ev.target.closest ? ev.target.closest('form[' + REN_FORM + ']') : null;
+    if (!rf) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    renaming(rf.closest('[' + CHIP + ']'), false);
   }, true);
   // Escape is the dropdown's only when it is pressed INSIDE it: with the focus
   // elsewhere (the composer's slash menu, the chat search) it is theirs.
@@ -1276,6 +1445,23 @@ func chiefSessionsScript() g.Node {
     if (!t || !t.closest) return;
     var tab = t.closest(TAB);
     if (!tab) return;
+    // A ⋯'s Rename: its row's form, in place (the menu closes itself:
+    // data-menu-close). The form's Cancel puts the row back.
+    var rn = t.closest('[' + REN + ']');
+    if (rn) { renaming(rn.closest('[' + CHIP + ']'), true); return; }
+    var rc = t.closest('[' + REN_CANCEL + ']');
+    if (rc) { renaming(rc.closest('[' + CHIP + ']'), false); return; }
+    // Fresh primary's Cancel closes its step and posts nothing.
+    var fc = t.closest('[' + FP_CANCEL + ']');
+    if (fc) {
+      var st = fc.closest('details[' + FP_STEP + ']');
+      if (st) {
+        st.open = false;
+        var sm = st.querySelector('summary');
+        if (sm) { try { sm.focus({ preventScroll: true }); } catch (err) {} }
+      }
+      return;
+    }
     var a = t.closest('button[' + ARCH + ']');
     if (a) {
       a.setAttribute('aria-expanded', a.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
@@ -1341,7 +1527,7 @@ func chiefSessionsScript() g.Node {
   }
   document.addEventListener('htmx:beforeRequest', function (e) {
     var el = e.target;
-    if (!el || !el.closest || !el.closest('[' + MENU + ']')) return;
+    if (!el || !el.closest || !el.closest('[' + MENU + '], form[' + REN_FORM + ']')) return;
     // Continue's answer is a NEW chat: nothing to reopen the list for.
     if (el.closest('[' + CONT + ']')) return;
     var d = el.closest(PICKER);

@@ -122,6 +122,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{id}/sessions/{sid}/default":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/archive":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/unarchive":   teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/rename":      teamAgentRefused,
 
 	// A row's Stop on the chief's slots card (chief_slots_card.go): the card
 	// is its owner's own (card.Owner == the reader) and lists its owner's own

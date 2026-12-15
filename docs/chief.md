@@ -487,7 +487,7 @@ account the admin's agents found exhausted, and the reverse.
 
 A member sees the team chief's one shared conversation and its earlier chats,
 and the sessions list switches between them, but it has no **+ New session**
-and no **⋯** (Fresh primary, Make primary, Archive, Unarchive): the
+and no **⋯** (Fresh primary, Make primary, Archive, Unarchive, Rename): the
 server refuses those to every member. Opening a team agent's page is not recorded in the member's
 **recently viewed**.
 
@@ -1893,6 +1893,8 @@ sends you to Claude Code's `/rename`, which muster does not read.
 - The chief is found by its `chief` label, so the tool refuses to give any
   session that name (in any case) and refuses to rename the chief itself. You
   can still rename your chief on its page.
+- It does not rename the chief's own chats. Those are named from the sessions
+  list: **Rename** in a chat's ⋯ ([primary and side chats](#primary-and-side-chats)).
 - A session of another user is refused as if it did not exist. So is a team's
   agent, even when you asked from your own browser chat, which can see your
   teams' agents: no one renames a team's agent from its page either. A team's
@@ -2029,8 +2031,8 @@ conversation instead of one per plugin. This is so whether or not
 `MUSTER_CHIEF_SESSION_RUNTIMES` is set; that setting only adds the runtime
 picker. Until you choose one, it is the chief's original
 session (the one keyed `agent:<name>:webchat`, or the oldest). Move it with
-`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in the ⋯ of the
-chat you are on, in the sessions list).
+`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in a side chat's
+⋯, in the sessions list).
 
 **Tool names.** The gateway runtime refuses a whole turn when one of the tools
 muster offers has the name of one of its built-in tools. `agents_list` was such
@@ -2229,7 +2231,7 @@ sheet with two tabs, **Your messages** and **What it worked on**.
     [ Search sessions…          ] [Archived (n)]
     [+ New session]
     ★ Primary
-    side chats, most recent first…   ●     ⋯   (the ⋯ on the chat you are on)
+    side chats, most recent first…   ●     ⋯   (a ⋯ on every row)
     archived chats (while Archived (n) shows them)
 
 - **Tap a row** to switch to its chat; the list shuts and the bar names the
@@ -2250,7 +2252,8 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   works in the browser, on the rows the page already has; the message search
   asks the server.
 - **+ New session** opens a new side chat and puts the cursor in its message
-  box. While the newest side chat is still empty, it takes you back to that one
+  box. While the newest side chat is still empty (and you have not named it),
+  it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
   cursor in its box.
 - **Pick a model from New session.** Where the deployment offers the Claude Code
@@ -2272,10 +2275,17 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   Tap it to show the archived chats' rows under the others, and again to hide
   them. The chat you are on is never hidden there. While a search is on, the
   archived chats that match are listed with the others.
-- **⋯** on the row of the chat you are on holds its actions (keyboard: Enter
-  opens it, Tab moves through it, Escape closes it); no other row has one. To
-  act on another chat — make it the primary, archive or unarchive it — open
-  it, then use its ⋯. After an action the list is open again.
+- **⋯** on every row holds that chat's actions (keyboard: Enter opens it, Tab
+  moves through it, Escape closes it). Acting on a chat you are not on — make
+  it the primary, archive, unarchive or rename it — leaves you on the chat you
+  are on; only **Fresh primary** and **Primary model** move you, to the new
+  primary they start. After an action the list is open again.
+- **Rename** in a row's ⋯ turns that row into a text box holding the chat's
+  title. Type the new name and press Enter (or **Save**); Escape (or
+  **Cancel**) puts the row back unchanged. A name is 1 to 60 characters of
+  plain text, the same rule as a session's name. The new name is the row's
+  and, on that chat, the bar's. The primary's row has no **Rename**: it is
+  labelled **★ Primary** whatever its title.
 
 Escape or a tap outside the list shuts it; Escape puts the focus back on the
 bar. Escape with a ⋯ menu open closes only the menu, and Escape on the list in
@@ -2285,12 +2295,13 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 | on | action | where | what it does |
 |---|---|---|---|
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
-| the primary | **Fresh primary** | the primary row's ⋯, while you are on it | after a confirm, starts a new primary chat (below) |
-| the primary | **Primary model** | the primary row's ⋯, while you are on it (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
-| a side chat | **Make primary** | its row's ⋯, while you are on it (not on an OpenRouter chat: use **Primary model**) | makes it the primary (you stay on it), and clears a chosen primary model |
-| a side chat | **Archive** | its row's ⋯, while you are on it | puts it behind **Archived (n)** and keeps its history, and takes you to the primary |
-| an archived chat | **Unarchive** | its row's ⋯, while you are on it (show it with **Archived (n)**, then open it) | puts it back among the side chats |
-| a side chat | **Continue in a new session** | its row's ⋯, while you are on it (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
+| the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
+| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |
+| a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history; archiving the chat you are on takes you to the primary, archiving another leaves you where you are |
+| an archived chat | **Unarchive** | its row's ⋯ (show it with **Archived (n)**) | puts it back among the side chats; you stay on the chat you are on |
+| a side or archived chat | **Rename** | its row's ⋯ | turns the row into a text box: Enter or **Save** names the chat, Escape or **Cancel** leaves it as it was |
+| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
 
 The primary cannot be archived. The sessions list puts the primary first, marked
 **★ Primary**, then the side chats by last activity, and the archived chats
@@ -2513,6 +2524,7 @@ count starts the moment the server reads your message.
 
 The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/{sid}/archive` and `…/unarchive`, `POST
+/agents/{id}/sessions/{sid}/rename` (form field `name`), `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
 /ui/agents/{name}/chat-context?session=N` for the context chip. Each answers
 only for your own chief.
