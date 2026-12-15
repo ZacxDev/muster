@@ -29,10 +29,10 @@ import (
 //     for the slots card and a host step-up card, muster's own for it), the
 //     viewer's own.
 //   - PINNED (chiefPinnedAsks): every one of the chief's asks still OPEN that
-//     no call in this chat draws — raised in an archived chat (a fresh
-//     primary replaced it), in no chat at all (a task's card, a page share),
-//     or by muster for it with no call (the slots card) — at the top of the
-//     primary, as "Open from earlier chats", until it closes.
+//     no call in THIS chat draws — raised in another chat (live or archived),
+//     in no chat at all (a task's card, a page share), or by muster for it
+//     with no call (the slots card) — at the top of EVERY chief chat, primary
+//     and side alike, as "Open asks", until it closes.
 //
 // 🔴 ONE ANSWER PATH: every one of these cards posts to the ask's own answer
 // route (askAnswerPath → handleAttentionAnswerForm → answerAsk), the Asks
@@ -231,18 +231,20 @@ func (s *Server) chiefAskCard(ctx context.Context, a attention.Ask, back string)
 }
 
 // chiefPinnedAsks is the chief's (agent chiefID's) asks still OPEN that no
-// call in session's chat draws (placed: the asks it draws), as their cards,
-// newest first, at most ui.AskCardsMax:
-//
-//   - in its PRIMARY chat: every one asked in no chat that is live now — an
-//     archived chat's (a fresh primary replaced it), or none (a task's card, a
-//     page share, the slots card muster raised for it);
-//   - in a side chat: only its own that no call there draws (a result stored
-//     empty, a call that fell out of the window).
+// call in THIS chat draws (placed: the asks it draws), as their cards, newest
+// first, at most ui.AskCardsMax — in EVERY one of its chats, the primary and
+// each side chat alike (operator decision: the chief page opens on the chat
+// last viewed, and a side chat that pinned only its own unplaced asks hid
+// every ask raised in the primary). Which chat raised an ask does not matter:
+// one raised in another chat, live or archived, in no chat at all (a task's
+// card, a page share), or by muster for the chief with no call (the slots
+// card) is pinned here unless a call here draws it. An ask drawn at its call
+// in chat A is pinned in chat B; answering it in either closes it in both
+// (the one answer route refuses a second answer).
 //
 // The viewer's own only (askCardOf). A read that fails pins nothing (logged).
-func (s *Server) chiefPinnedAsks(ctx context.Context, session agents.ChatSession, chiefID int64, placed map[int64]bool, back string) []ui.AskCard {
-	if s.ext.Attention == nil || s.ext.Agents == nil || chiefID <= 0 || session.SessionKey == "" {
+func (s *Server) chiefPinnedAsks(ctx context.Context, chiefID int64, placed map[int64]bool, back string) []ui.AskCard {
+	if s.ext.Attention == nil || chiefID <= 0 {
 		return nil
 	}
 	open, err := s.ext.Attention.Open(ctx)
@@ -250,7 +252,7 @@ func (s *Server) chiefPinnedAsks(ctx context.Context, session agents.ChatSession
 		s.logger.Printf("chief chat: the open asks for chief %d's pin: %v", chiefID, err)
 		return nil
 	}
-	var mine []attention.Ask
+	var pinned []attention.Ask
 	for _, a := range open {
 		if placed[a.ID] || a.Status != attention.Open || a.ToChief || !(a.Asker.AgentID == chiefID || a.ChiefSlots) {
 			continue
@@ -258,39 +260,14 @@ func (s *Server) chiefPinnedAsks(ctx context.Context, session agents.ChatSession
 		if a.Kind != attention.KindAsk && !a.ChiefSlots {
 			continue
 		}
-		mine = append(mine, a)
-	}
-	if len(mine) == 0 {
-		return nil
-	}
-	// The chief's chats that are live now (not archived), but this one.
-	live := map[string]bool{}
-	list, err := s.ext.Agents.ListSessions(ctx, chiefID)
-	if err != nil {
-		s.logger.Printf("chief chat: chief %d's chats for its pin: %v", chiefID, err)
-		return nil
-	}
-	primary := false
-	for _, c := range list {
-		if c.ID == session.ID || c.SessionKey == session.SessionKey {
-			primary = c.IsDefault
-			continue
-		}
-		if c.ArchivedAt == nil {
-			live[c.SessionKey] = true
-		}
-	}
-	sort.SliceStable(mine, func(i, j int) bool { return mine[i].ID > mine[j].ID })
-	var pinned []attention.Ask
-	for _, a := range mine {
-		here := a.AskedSession != "" && a.AskedSession == session.SessionKey
-		if !here && !(primary && !live[a.AskedSession]) {
-			continue
-		}
 		pinned = append(pinned, a)
-		if len(pinned) >= ui.AskCardsMax {
-			break
-		}
+	}
+	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].ID > pinned[j].ID })
+	if len(pinned) > ui.AskCardsMax {
+		pinned = pinned[:ui.AskCardsMax]
+	}
+	if len(pinned) == 0 {
+		return nil
 	}
 	// Everything their cards read, once for all of them (ask_card_facts.go).
 	ctx = s.withAskCardFacts(ctx, pinned)

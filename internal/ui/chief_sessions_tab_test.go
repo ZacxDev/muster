@@ -145,7 +145,20 @@ func TestTheChiefsSessionsAreTheBarsDropdown(t *testing.T) {
 		var rows []string
 		for _, li := range allAttr(panel, "data-chief-chip") {
 			rows = append(rows, attrOf(li, "data-chief-chip"))
-			if li.Data != "li" || findTag(li, "details") != nil || findTag(li, "summary") != nil {
+			// A row is not a collapsible: no <details>/<summary> of its own
+			// (its ⋯ menu's two-step Fresh primary is the popover's, not the
+			// row's).
+			collapsible := false
+			walkNodes(li, func(c *html.Node) bool {
+				if c.Type == html.ElementNode && hasAttr(c, "data-chief-chat-menu") {
+					return false
+				}
+				if c.Type == html.ElementNode && (c.Data == "details" || c.Data == "summary") {
+					collapsible = true
+				}
+				return true
+			})
+			if li.Data != "li" || collapsible {
 				t.Errorf("%s: row %s is not a plain row of the one list", surface, attrOf(li, "data-chief-chip"))
 			}
 		}
@@ -270,18 +283,6 @@ func TestNoSessionsDrawerIsLeft(t *testing.T) {
 			}
 		}
 	}
-}
-
-// findTag is the first element named tag under n (n included).
-func findTag(n *html.Node, tag string) *html.Node {
-	var out *html.Node
-	walkNodes(n, func(c *html.Node) bool {
-		if out == nil && c.Type == html.ElementNode && c.Data == tag {
-			out = c
-		}
-		return out == nil
-	})
-	return out
 }
 
 // chiefTrigger is surface's dropdown trigger (its <summary>).

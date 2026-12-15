@@ -491,6 +491,34 @@ func TestTaskCommentTrimsBodyBeforeComparing(t *testing.T) {
 	}
 }
 
+// TestTaskCommentOnAReferenceComparesTheQueuedWrite: 🔴 measured live — a
+// comment on a task REFERENCE is queued for the upstream (202, the body under
+// write.body, none at the top level), and the CLI warned that the server had
+// stored 0 runes of it. The queued body is what is compared: the whole body
+// queued is silent, and a queued body that IS shorter still warns (the
+// control: the warning still reads the queued write).
+func TestTaskCommentOnAReferenceComparesTheQueuedWrite(t *testing.T) {
+	const body = "posted to the upstream in full"
+	h := newHarness(t)
+	h.json("POST /api/tasks/8/comments", http.StatusAccepted,
+		`{"queued":true,"message":"sent to the upstream","write":{"id":4,"task_id":8,"key":"up:42","kind":"comment","body":"`+body+`"}}`)
+	got := h.runCLI("task", "comment", "8", "--body", body+"\n")
+	if got.code != exitOK {
+		t.Fatalf("exit = %d, stderr=%q", got.code, got.stderr)
+	}
+	if strings.Contains(got.stderr, "TRUNCATED") {
+		t.Fatalf("a fully queued comment produced a truncation warning: %q", got.stderr)
+	}
+
+	h = newHarness(t)
+	h.json("POST /api/tasks/8/comments", http.StatusAccepted,
+		`{"queued":true,"message":"sent to the upstream","write":{"id":4,"task_id":8,"key":"up:42","kind":"comment","body":"posted"}}`)
+	got = h.runCLI("task", "comment", "8", "--body", body)
+	if !strings.Contains(got.stderr, "TRUNCATED") || !strings.Contains(got.stderr, "sent 30") || !strings.Contains(got.stderr, "stored 6") {
+		t.Fatalf("a shortened queued body: stderr %q, want a warning naming sent 30, stored 6", got.stderr)
+	}
+}
+
 // TestTaskCommentSilentWhenNotTruncated is the negative control for the warning
 // above: one that fired unconditionally would satisfy the previous test while
 // being worthless.

@@ -684,7 +684,9 @@ async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label
   if (await strip.isVisible()) {
     const vw = page.viewportSize()!.width;
     const boxes = await strip
-      .locator('[data-chief-chip]:not([hidden]) > *:not([popover]), button[data-chief-side-chat], button[data-chief-archived]:visible')
+      // A row's children that can be tapped: not its ⋯'s popover, nor its
+      // rename form while it is hidden.
+      .locator('[data-chief-chip]:not([hidden]) > *:not([popover]):not([hidden]), button[data-chief-side-chat], button[data-chief-archived]:visible')
       .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, h: r.height, w: r.width, what: e.outerHTML.slice(0, 60) }; }));
     expect(boxes.length, `${label}: the sessions dropdown has targets`).toBeGreaterThan(2);
     for (const b of boxes) {
@@ -961,9 +963,9 @@ for (const vp of [
       expect(control.total, 'positive control: an injected shift above the strip is measured').toBeGreaterThan(0.01);
     });
 
-    // 5. The open chip's ⋯ by keyboard (the lean list: only the open row has
-    // one, so each action first opens its chat). Red at main: no chips.
-    test('the open chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s confirm, Escape', async ({ page }) => {
+    // 5. The open chip's ⋯ by keyboard (every row has one; this drives the
+    // open chat's). Red at main: no chips.
+    test('the open chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s inline confirm, Escape', async ({ page }) => {
       test.setTimeout(120_000);
       await openChiefPage(page);
       const primary = await currentId(chats(page));
@@ -993,10 +995,12 @@ for (const vp of [
         await page.waitForURL((u) => sessionOf(u.toString()) === sid);
       };
       await openChat(side);
-      // The lean list: the open row alone has a ⋯.
+      // Every row has its own ⋯ (the primary's included), not the open row's
+      // alone.
       await openSessions(chats(page));
-      await expect(chats(page).locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(1);
-      await expect(menuOf(primary)).toHaveCount(0);
+      await expect(chats(page).locator('[data-chief-chip]:visible button[aria-haspopup="menu"]')).toHaveCount(
+        await chats(page).locator('[data-chief-chip]:visible').count());
+      await expect(menuOf(primary)).toHaveCount(1);
       await page.keyboard.press('Escape');
 
       // Archive the open chat: you land on the primary, and it is behind
@@ -1059,19 +1063,37 @@ for (const vp of [
       await reloaded;
       await expect(chats(page).locator(`[data-chief-chip="${primary}"]`)).toHaveAttribute('data-chief-chip-kind', 'primary');
 
-      // Fresh primary, on the primary's ⋯, asks its confirm (dismissed:
-      // nothing happens); Escape then closes the menu.
+      // Fresh primary, on the primary's ⋯, opens its confirm INSIDE the menu
+      // (no native dialog): the explanation, Start fresh primary and Cancel,
+      // by keyboard; Cancel closes the step and posts nothing; Escape then
+      // closes the menu.
       const here = page.url();
+      const asked: string[] = [];
+      const onDialog = (d: { type(): string; message(): string; dismiss(): Promise<void> }) => { asked.push(d.type() + ':' + d.message()); void d.dismiss(); };
+      page.on('dialog', onDialog);
+      let posted = 0;
+      const onRequest = (r: { method(): string; url(): string }) => { if (r.method() === 'POST' && r.url().includes('/sessions/fresh-primary')) posted++; };
+      page.on('request', onRequest);
       await openByKeyboard(primary);
       await page.keyboard.press('Tab');
       await expect(menu(primary).getByRole('menuitem', { name: 'Fresh primary' })).toBeFocused();
-      const asked: string[] = [];
-      page.once('dialog', (d) => { asked.push(d.type() + ':' + d.message()); void d.dismiss(); });
       await page.keyboard.press('Enter');
-      await expect.poll(() => asked.length, { message: 'Fresh primary asks its confirm' }).toBe(1);
-      expect(asked[0]).toMatch(/^confirm:Start a fresh primary chat\?/);
+      const go = menu(primary).getByRole('button', { name: 'Start fresh primary' });
+      await expect(go).toBeVisible();
+      await expect(menu(primary)).toContainText('Start a fresh primary chat? This one is archived');
+      await page.keyboard.press('Tab');
+      await expect(go).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(menu(primary).getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(go).toBeHidden();
+      await expect(menu(primary).getByRole('menuitem', { name: 'Fresh primary' })).toBeFocused();
       await page.waitForTimeout(300);
-      expect(page.url(), 'a dismissed confirm leaves the page where it was').toBe(here);
+      expect(asked, 'no native dialog').toEqual([]);
+      expect(posted, 'Cancel posts nothing').toBe(0);
+      expect(page.url(), 'Cancel leaves the page where it was').toBe(here);
+      page.off('dialog', onDialog);
+      page.off('request', onRequest);
       await page.keyboard.press('Escape');
       await expect(menu(primary)).toBeHidden();
       await expect(menuOf(primary)).toHaveAttribute('aria-expanded', 'false');
@@ -1136,12 +1158,11 @@ for (const vp of [
       await expect(strip.locator(`[data-chief-chat-row="${primary}"]`)).toHaveAttribute('aria-current', 'true');
       expect(page.url()).toBe(grid);
 
-      // The lean list: on the primary, p1's row has no ⋯. Back on p1,
-      // archive it from its own ⋯: the panel lands on the primary, the list
-      // open again on the answer, p1 behind Archived (n), which expands
-      // inline.
+      // On the primary, p1's row has its own ⋯ too. Back on p1, archive it
+      // from its own ⋯: the panel lands on the primary, the list open again
+      // on the answer, p1 behind Archived (n), which expands inline.
       await openSessions(strip, vp.use.hasTouch);
-      await expect(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await expect(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
       await tap(strip.locator(`[data-chief-chat-row="${p1}"]`));
       await expect(active).toHaveAttribute('data-chief-active-session', p1);
       await openSessions(strip, vp.use.hasTouch);

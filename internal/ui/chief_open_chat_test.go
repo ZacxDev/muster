@@ -7,15 +7,15 @@ import (
 	"time"
 )
 
-// TestTheOpenChatsMenuIsReachableWhenTheListMissesIt: the ⋯ is the open row's
-// alone (the lean list), so a list that does not hold the open chat — its read
+// TestTheOpenChatsMenuIsReachableWhenTheListMissesIt: a list that does not
+// hold the open chat — its read
 // FAILED (no rows at all), or it returned the others without this one — must
 // still draw the open chat's row from the bar's own (ChiefChatBar.Open, as
 // internal/api chiefChatBarFor fills it), under its title, with its ⋯ and that
 // chat's own actions (Fresh primary, Archive or Unarchive, by its kind; Make
 // primary where the row has its DefaultPath), current, on both surfaces, and
-// the trigger must name it as the chat on screen. Exactly one ⋯, the open
-// chat's. RED at the base (which has no Open): no ⋯ at all, the actions
+// the trigger must name it as the chat on screen. The open chat's ⋯ first,
+// then each listed row's own. RED at the base (which has no Open): no ⋯ at all, the actions
 // unreachable.
 func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 	now := time.Now()
@@ -52,8 +52,14 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 						menus = append(menus, attrOf(b, "popovertarget"))
 					}
 				}
-				if got := strings.Join(menus, ","); got != prefix+id {
-					t.Errorf("%s: row ⋯ menus %q, want %q", name, got, prefix+id)
+				// The open chat's row first (it is not among the rows the
+				// list holds), then each listed row's own ⋯.
+				want := prefix + id
+				for _, o := range list.sessions {
+					want += "," + prefix + strconv.FormatInt(o.ID, 10)
+				}
+				if got := strings.Join(menus, ","); got != want {
+					t.Errorf("%s: row ⋯ menus %q, want %q", name, got, want)
 					continue
 				}
 				menu := findAttr(doc, "data-chief-chat-menu")
@@ -95,7 +101,7 @@ func TestTheOpenChatsMenuIsReachableWhenTheListMissesIt(t *testing.T) {
 				if got := focusNodeText(trig); !strings.HasPrefix(got, "Session: ") || !strings.Contains(got, label) {
 					t.Errorf("%s: the trigger reads %q, want it to name %q", name, got, label)
 				}
-				// The others are still listed, each without a ⋯.
+				// The others are still listed.
 				if n := len(allAttr(doc, "data-chief-chip")); n != len(list.sessions)+1 {
 					t.Errorf("%s: %d rows, want %d", name, n, len(list.sessions)+1)
 				}

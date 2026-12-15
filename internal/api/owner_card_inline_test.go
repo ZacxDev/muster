@@ -158,7 +158,13 @@ func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 	}
 
 	// Another of the chief's chats: answered on the card, through the route.
-	there := chiefChatLog(t, s, "ck-b", reply)
+	// It pins the chief's other open asks too, whichever chat asked them
+	// (chiefPinnedAsks: every chief chat pins them all).
+	full := chiefChatLog(t, s, "ck-b", reply)
+	if got := strings.Join(cardOptions(ccPin(full)), "|"); got != "east|west|Fine|Rename|Keep" {
+		t.Errorf("in another chat the pin's options are %q", got)
+	}
+	there := withoutPin(full)
 	if got := strings.Join(cardOptions(there), "|"); got != "Stable|Beta|Hold it" {
 		t.Errorf("in another chat the card's options are %q", got)
 	}

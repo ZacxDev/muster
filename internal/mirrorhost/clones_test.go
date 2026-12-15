@@ -120,3 +120,30 @@ func TestTheCloneListMarksTheLiveSessionsClone(t *testing.T) {
 		t.Errorf("spawning off: %v", err)
 	}
 }
+
+// TestACloneListingThatRunsOutOfTimeIsNoList: 🔴 the audit's case — the host's
+// clone listing has a deadline, and once it passes every git read fails, so
+// the entries were skipped and a PARTIAL (here empty) list went back as the
+// host's whole answer: muster then refused "no clone" for a clone that exists.
+// With the deadline already passed, the list is refused clones_incomplete
+// (muster: "can't read the clones right now") and a spawn is refused
+// unavailable, never no_repo. CONTROL: the same root, in time, lists the clone.
+func TestACloneListingThatRunsOutOfTimeIsNoList(t *testing.T) {
+	u := newSpawnUnit(t)
+	root := u.c.cfg.AgentSpawn.Roots[0]
+	only := widgetsClone(t, filepath.Join(root, "ledger-only"))
+	b := &windowsBackend{}
+	if got, err := u.c.listClones(context.Background(), b, "acme/widgets"); err != nil || len(got) != 1 || got[0].Path != only {
+		t.Fatalf("control, in time: %+v %v", got, err)
+	}
+	done, cancel := context.WithCancel(context.Background())
+	cancel()
+	var e *errSpawn
+	got, err := u.c.listClones(done, b, "acme/widgets")
+	if !errors.As(err, &e) || e.code != mirror.ClonesIncomplete || got != nil {
+		t.Fatalf("a listing out of time: %+v %v; want %s and no list", got, err, mirror.ClonesIncomplete)
+	}
+	if _, err := resolveClone(done, gitPath(t), []string{root}, "acme/widgets", ""); !errors.As(err, &e) || e.code != mirror.SpawnUnavailable {
+		t.Fatalf("a spawn's resolve out of time: %v; want %s", err, mirror.SpawnUnavailable)
+	}
+}

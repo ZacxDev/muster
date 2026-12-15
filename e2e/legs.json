@@ -340,6 +340,7 @@
       "tests/bfcache.spec.ts",
       "tests/chief-fleet-digest.spec.ts",
       "tests/chief-mobile.spec.ts",
+      "tests/chief-sessions-menu.spec.ts",
       "tests/chief-ux.spec.ts",
       "tests/cls.spec.ts",
       "tests/connectors.spec.ts",

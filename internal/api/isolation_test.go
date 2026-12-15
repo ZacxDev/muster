@@ -428,6 +428,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/{id}/sessions/{sid}/switch-back": classParam,
 	"POST /agents/{id}/sessions/{sid}/archive":     classParam,
 	"POST /agents/{id}/sessions/{sid}/unarchive":   classParam,
+	"POST /agents/{id}/sessions/{sid}/rename":      classParam,
 	"GET /ui/agents/{name}/chat-context":           classParam,
 	"POST /ui/agents/{name}/chat-presence":         classParam,
 	"POST /agents/{id}/start":                      classParam,
@@ -2097,7 +2098,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		strings.HasSuffix(path, "/sessions/primary-model") ||
 		strings.HasSuffix(path, "/sessions/{sid}/continue") || strings.HasSuffix(path, "/sessions/{sid}/fallback") ||
 		strings.HasSuffix(path, "/sessions/{sid}/switch-back") ||
-		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
+		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive") ||
+		strings.HasSuffix(path, "/sessions/{sid}/rename"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
 	// The failed-turn notice's × (agent_outcome_dismiss.go) names a CHIEF:
 	// any other agent is a 404 even to its owner, so A's own answer would not

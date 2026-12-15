@@ -435,7 +435,9 @@ for (const vp of [
       expect.soft(sb.y, 'the bar starts under the header').toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
       expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
       const trig = page.locator('#chief-sessions-picker-open');
-      await expect(strip.locator('summary')).toHaveCount(1);
+      // One disclosure on the bar, its trigger (a row's ⋯ menu — a popover —
+      // holds Fresh primary's two-step <details>, which is the menu's, not the bar's).
+      await expect(strip.locator('summary:not([popover] summary)')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');
       // What of it can be seen and tapped: nothing clipped, nothing over it.
@@ -458,7 +460,8 @@ for (const vp of [
       await expect(tab.locator('[data-chief-chat-row][aria-current="true"]')).toContainText('★Primary');
       const vw = page.viewportSize()!.width;
       const targets = await tab
-        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]), button[data-chief-side-chat]')
+        // Not a row's ⋯ popover, nor its rename form while it is hidden.
+        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]):not([hidden]), button[data-chief-side-chat]')
         .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, h: r.height, w: r.width }; }));
       expect(targets.length, 'the primary\'s link, its ⋯, and + New session').toBe(3);
       for (const t of targets) {
