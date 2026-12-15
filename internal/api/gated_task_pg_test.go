@@ -85,7 +85,11 @@ func (g *gatedFixture) newMember(t *testing.T) int64 {
 	}
 	t.Cleanup(func() {
 		sys := authz.System(context.Background())
-		for _, q := range []string{`DELETE FROM notes WHERE owner_id = $1`, `DELETE FROM plugins WHERE owner_id = $1`,
+		// Every row a member's own tests leave that names them comes first —
+		// their asks and pages too — or the last DELETE fails on its foreign
+		// key and leaves the user behind for every later test in the package.
+		for _, q := range []string{`DELETE FROM attention_asks WHERE owner_id = $1`, `DELETE FROM pages WHERE owner_id = $1`,
+			`DELETE FROM notes WHERE owner_id = $1`, `DELETE FROM plugins WHERE owner_id = $1`,
 			`DELETE FROM agents WHERE owner_id = $1`, `DELETE FROM audit_log WHERE user_id = $1`, `DELETE FROM users WHERE id = $1`} {
 			_, _ = g.pool.Exec(sys, q, id)
 		}

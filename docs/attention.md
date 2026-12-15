@@ -1059,7 +1059,11 @@ asked in.
 
 **Who sees it.** Only your own asks are drawn, and only in the chat of the
 agent or session that raised it — a call's result naming another session's ask
-draws nothing. A team's ask stays in this queue. On a session share link the
+draws nothing. A team's ask stays in this queue, except in a **team chief's
+chat**: there the asks the team's chief raised are drawn for every member of
+the team, as this view draws them — answerable by an operator or a manager,
+read-only for a viewer, and nothing for anyone outside the team; **Details**
+opens the ask on this view (a team's ask has no page of its own). On a session share link the
 holder watches: the card is read-only, with no answer control and no link.
 
 ### Suggested replies to an ask

@@ -2118,13 +2118,13 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 	case musterToolIs(m.ToolName, AgentDispatchTool) && result != nil:
 		// A HELD dispatch: muster raised a card for the owner's answer, drawn as
 		// the inline ask card (AskCards) and answered through the ask's own
-		// answer route — the Asks page's, with its step-up. The stored owner
-		// card is the fallback for a renderer that composed none.
+		// answer route — the Asks page's, with its step-up. 🔴 NEVER AS A
+		// QUESTION CARD whose tap is a chat line: that line would settle the
+		// approval in session, past the route's step-up. A hold the server
+		// composed no card for here (a call past the chat's window) is the
+		// pinned group's, or its plain row.
 		if c, ok := v.AskCards[m.ToolID]; ok {
 			return g.Raw(AskCardRow(c, AskCardRowID(c.ID))), true
-		}
-		if st, ok := v.OwnerCards[m.ToolID]; ok {
-			return StoredOwnerCard(m.ToolID, st), true
 		}
 		if c, ok := v.DispatchCards[m.ToolID]; ok {
 			return DispatchAgentCard(c), true

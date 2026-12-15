@@ -542,12 +542,15 @@ var askCardJS = `(function () {
         if (href) { window.location.assign(href); return; }
         say(card, why); release(); return;
       }
+      // The dialog's sentence is this card's while it asks, and the page's
+      // own again once it is answered or closed (another form asks with it).
       var whyEl = document.getElementById('term-confirm-why');
       if (whyEl && whyEl.firstChild) {
         if (whyEl.musterPageWhy === undefined) whyEl.musterPageWhy = whyEl.firstChild.nodeValue;
         whyEl.firstChild.nodeValue = why + ' ';
       }
-      su.ask('', then, release);
+      function restore() { if (whyEl && whyEl.firstChild && whyEl.musterPageWhy !== undefined) whyEl.firstChild.nodeValue = whyEl.musterPageWhy; }
+      su.ask('', function () { restore(); then(); }, function () { restore(); release(); });
     }
     if (why !== null && window.musterStepUp && !window.musterStepUp.fresh()) { confirmFirst(function () { send(false); }); return; }
     send(false);

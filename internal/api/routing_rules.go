@@ -366,6 +366,9 @@ func (s *Server) isRuleCard(ctx context.Context, a attention.Ask) bool {
 	if st == nil || !a.OwnerCard || a.Asker.AgentID <= 0 {
 		return false
 	}
+	if found, cached := cachedRule(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
+	}
 	_, err := st.RuleByAsk(ctx, a.ID)
 	return err == nil
 }

@@ -70,7 +70,17 @@ func raisedAskOf(tool, output string) (id int64, stepUp, slots, ok bool) {
 	}
 	var status string
 	if json.Unmarshal(obj["status"], &status) == nil && status == hostStepUpAwaiting {
-		if json.Unmarshal(obj["card"], &id) == nil && id > 0 {
+		// Only a gated tool's own result (hostStepUpTools, the gate's
+		// ledger) names a step-up card: any other tool's output that merely
+		// spells the same JSON names nothing.
+		gated := false
+		for base := range hostStepUpTools {
+			if ui.MusterToolIs(tool, base) {
+				gated = true
+				break
+			}
+		}
+		if gated && json.Unmarshal(obj["card"], &id) == nil && id > 0 {
 			return id, true, false, true
 		}
 		return 0, false, false, false
@@ -138,9 +148,21 @@ func (s *Server) chiefRaisedCards(ctx context.Context, session agents.ChatSessio
 	if len(calls) > ui.AskCardsMax {
 		calls = calls[len(calls)-ui.AskCardsMax:]
 	}
-	var out map[string]ui.AskCard
+	// The calls' asks, then everything their cards read, once for all of them
+	// (ask_card_facts.go).
+	ids := make([]int64, 0, len(calls))
 	for _, c := range calls {
-		a, ok := s.readAskForCard(ctx, c.id)
+		ids = append(ids, c.id)
+	}
+	asks := s.readAsksForCards(ctx, ids)
+	type drawn struct {
+		tool string
+		ask  attention.Ask
+	}
+	var draw []drawn
+	var shown []attention.Ask
+	for _, c := range calls {
+		a, ok := asks[c.id]
 		if !ok || !raisedFor(a, session.AgentID, c.stepUp, c.slots) {
 			continue
 		}
@@ -149,7 +171,13 @@ func (s *Server) chiefRaisedCards(ctx context.Context, session agents.ChatSessio
 		if a.Proposes == nil && isOwnerAskCall(lines, c.tool) {
 			continue
 		}
-		card, ok := s.chiefAskCard(ctx, a, back)
+		draw = append(draw, drawn{c.tool, a})
+		shown = append(shown, a)
+	}
+	ctx = s.withAskCardFacts(ctx, shown)
+	var out map[string]ui.AskCard
+	for _, c := range draw {
+		card, ok := s.chiefAskCard(ctx, c.ask, back)
 		if !ok {
 			continue
 		}
@@ -189,7 +217,7 @@ func raisedFor(a attention.Ask, agentID int64, stepUp, slots bool) bool {
 // composer), with the slots card's rows and their Stops, which land back on
 // the chat (back).
 func (s *Server) chiefAskCard(ctx context.Context, a attention.Ask, back string) (ui.AskCard, bool) {
-	c, ok := s.askCardOf(ctx, a, askCardOwn)
+	c, ok := s.askCardOf(ctx, a, askCardChief)
 	if !ok {
 		return c, false
 	}
@@ -253,20 +281,26 @@ func (s *Server) chiefPinnedAsks(ctx context.Context, session agents.ChatSession
 		}
 	}
 	sort.SliceStable(mine, func(i, j int) bool { return mine[i].ID > mine[j].ID })
-	var out []ui.AskCard
+	var pinned []attention.Ask
 	for _, a := range mine {
 		here := a.AskedSession != "" && a.AskedSession == session.SessionKey
 		if !here && !(primary && !live[a.AskedSession]) {
 			continue
 		}
+		pinned = append(pinned, a)
+		if len(pinned) >= ui.AskCardsMax {
+			break
+		}
+	}
+	// Everything their cards read, once for all of them (ask_card_facts.go).
+	ctx = s.withAskCardFacts(ctx, pinned)
+	var out []ui.AskCard
+	for _, a := range pinned {
 		c, ok := s.chiefAskCard(ctx, a, back)
 		if !ok || c.Status != ui.AskCardOpen {
 			continue
 		}
 		out = append(out, c)
-		if len(out) >= ui.AskCardsMax {
-			break
-		}
 	}
 	return out
 }

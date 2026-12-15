@@ -840,7 +840,15 @@ only by a tap, a release, a hold), and the fresh sign-in a start approval
 needs. On a stale sign-in the card asks **Confirm it's you** first, in the
 page's own dialog, and sends your answer once you confirm. The chief's plain
 `ask_owner` question keeps its own card: in the chat it was asked in, your tap
-is sent as your next message, as before.
+is sent as your next message, as before. A card whose answer starts something
+(a held start, a proposal, a rule, a page share, a proposed route) is never
+answered by a chat message: a line naming it settles nothing, and a held start
+whose call is older than the newest 32 the chat draws cards for is pinned
+instead (below), still answered through the route.
+
+**A team's chief.** In a team chief's chat its cards are drawn for every
+member of the team: an operator or a manager answers them there, a viewer
+reads them, as on the Asks page.
 
 **Asks from earlier chats.** When a fresh primary replaces the chief's primary
 ([automatic primary rollover](#automatic-primary-rollover)), the cards still

@@ -280,7 +280,14 @@ func (s *Server) proposalKickoffBody(ctx context.Context, a attention.Ask) *prop
 	if st == nil || !a.OwnerCard || a.Asker.AgentID <= 0 || a.Owner != requestOwner(ctx) {
 		return nil
 	}
-	x, err := st.ProposalByAsk(ctx, a.ID)
+	x, found, cached := cachedProposal(ctx, a.ID)
+	var err error
+	switch {
+	case cached && !found:
+		err = plugins.ErrProposalNotFound
+	case !cached:
+		x, err = st.ProposalByAsk(ctx, a.ID)
+	}
 	switch {
 	case errors.Is(err, plugins.ErrProposalNotFound):
 		return nil // an owner card that is no proposal's
@@ -306,6 +313,9 @@ func (s *Server) isProposalCard(ctx context.Context, a attention.Ask) bool {
 	st := s.proposals()
 	if st == nil || !a.OwnerCard || a.Asker.AgentID <= 0 {
 		return false
+	}
+	if _, found, cached := cachedProposal(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
 	}
 	_, err := st.ProposalByAsk(ctx, a.ID)
 	return err == nil

@@ -162,7 +162,14 @@ func (s *Server) teamCardStepUpWhy(ctx context.Context, a attention.Ask) string 
 		return TeamRouteCardWhy()
 	}
 	if st := s.proposals(); st != nil {
-		x, err := st.ProposalByAsk(s.attentionPrincipal(ctx, a.Owner), a.ID)
+		x, found, cached := cachedProposal(ctx, a.ID)
+		var err error
+		switch {
+		case cached && !found:
+			err = plugins.ErrProposalNotFound
+		case !cached:
+			x, err = st.ProposalByAsk(s.attentionPrincipal(ctx, a.Owner), a.ID)
+		}
 		if err == nil && x.Kind == plugins.ProposalEndSession {
 			return TeamEndCardWhy()
 		}
@@ -197,6 +204,9 @@ func (s *Server) teamCardHold(ctx context.Context, a attention.Ask) (bool, error
 	st := s.hostDispatches()
 	if st == nil || !a.OwnerCard || a.ID <= 0 {
 		return false, nil
+	}
+	if _, found, cached := cachedHold(ctx, a.ID); cached {
+		return found, nil // read as its owner, once for the draw's cards (ask_card_facts.go)
 	}
 	_, err := st.CardHoldByAsk(s.attentionPrincipal(ctx, a.Owner), a.ID)
 	switch {

@@ -253,16 +253,6 @@ type OwnerCardState struct {
 	Options  []string
 }
 
-// StoredOwnerCard draws a card from its stored ask alone (a card muster raised
-// for the chief: no ask_owner call holds its question).
-func StoredOwnerCard(toolID string, st OwnerCardState) g.Node {
-	ask := OwnerAsk{Question: st.Question}
-	for _, o := range st.Options {
-		ask.Options = append(ask.Options, OwnerAskOption{Label: o})
-	}
-	return storedOwnerAskCard(toolID, ask, st)
-}
-
 // OwnerAskClosed is a stored card that closed unanswered (data-owner-ask-state).
 const OwnerAskClosed = "closed"
 

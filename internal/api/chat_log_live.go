@@ -117,7 +117,9 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 		}
 		v.AskCards[tool] = c
 	}
-	if chief {
+	// Not where the pin is not drawn (the session view's chief strip): its
+	// reads would be thrown away.
+	if chief && v.Surface != ui.ChatSurfaceViewStrip {
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, session, a.ID, chiefChatPlaced(v), back)
 	}
 	// A team's shared chat names who typed each line (chatTypers).
@@ -155,8 +157,13 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 	}
 	var out map[string]ui.OwnerCardState
 	used := map[int64]bool{}
+	// Every named result's ask in one read (ask_card_facts.go). A held
+	// dispatch's card is not here: it is an inline ask card, answered through
+	// the answer route (chiefRaisedCards), never a question card.
+	named := map[string]int64{}
+	var ids []int64
 	for _, l := range lines {
-		if l.Kind != "tool_result" || l.ToolID == "" || (!ui.MusterToolIs(l.ToolName, askOwnerTool) && !isAgentDispatchCall(l.ToolName)) {
+		if l.Kind != "tool_result" || l.ToolID == "" || !ui.MusterToolIs(l.ToolName, askOwnerTool) {
 			continue
 		}
 		id, ok := ui.ReadOwnerCardResult(l.Content)
@@ -164,17 +171,19 @@ func (s *Server) ownerCardsFor(ctx context.Context, session agents.ChatSession, 
 			continue
 		}
 		used[id] = true
-		a, err := s.ext.Attention.Get(ctx, id)
-		if err != nil {
-			if !errors.Is(err, attention.ErrNotFound) {
-				s.logger.Printf("ask_owner: card %d: %v", id, err)
-			}
+		named[l.ToolID] = id
+		ids = append(ids, id)
+	}
+	asks := s.readAsksForCards(ctx, ids)
+	for tool, id := range named {
+		a, ok := asks[id]
+		if !ok {
 			continue
 		}
 		if out == nil {
 			out = map[string]ui.OwnerCardState{}
 		}
-		out[l.ToolID] = ownerCardState(a)
+		out[tool] = ownerCardState(a)
 	}
 	agentID := session.AgentID
 	calls := unnamedAskCalls(lines, askOwnerTool, ownerAskCallKey)
@@ -207,6 +216,9 @@ func (s *Server) startsSomething(ctx context.Context, a attention.Ask) bool {
 	st := s.hostDispatches()
 	if st == nil {
 		return false
+	}
+	if _, found, cached := cachedHold(ctx, a.ID); cached {
+		return found // read once for the draw's cards (ask_card_facts.go)
 	}
 	_, err := st.CardHoldByAsk(ctx, a.ID)
 	return !errors.Is(err, plugins.ErrHoldNotFound)
