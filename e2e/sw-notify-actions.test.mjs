@@ -124,7 +124,7 @@ const ASK = {
   tag: 'attention-ask-12',
   title: 'worker-7 asks',
   body: 'Ship it?\nOptions: Ship · Hold',
-  data: { url: '/attention/open/ask-12' },
+  data: { url: '/asks/open/ask-12' },
   kind: 'ask',
   badge: '/static/badges/ask-96.png',
   actions: [
@@ -166,7 +166,7 @@ test('an option button answers the ask once through its own route and says so, w
   await click(env, shown, 'answer-1');
   assert.equal(env.seen.fetched.length, 1);
   const { url, init } = env.seen.fetched[0];
-  assert.equal(url, '/attention/asks/12/answer');
+  assert.equal(url, '/asks/asks/12/answer');
   assert.equal(init.method, 'POST');
   assert.equal(init.credentials, 'include');
   assert.equal(init.headers['X-Muster-Push-Answer'], '1');
@@ -177,7 +177,7 @@ test('an option button answers the ask once through its own route and says so, w
   assert.equal(after.options.tag, 'attention-ask-12');
   assert.deepEqual(JSON.parse(JSON.stringify(after.options.actions)), []);
   assert.equal(after.options.silent, true);
-  assert.equal(after.options.data.url, '/attention/open/ask-12', 'a tap on the result still opens the ask');
+  assert.equal(after.options.data.url, '/asks/open/ask-12', 'a tap on the result still opens the ask');
   assert.deepEqual(env.seen.navigated, []);
   assert.deepEqual(env.seen.opened, []);
   assert.equal(env.seen.focused, 0);
@@ -210,7 +210,7 @@ test('Open and the body tap focus the open muster tab at the item, and answer no
     const shown = await push(env, { ...ASK, actions: [{ action: 'open', title: 'Open' }] });
     await click(env, shown, action);
     assert.deepEqual(env.seen.fetched, [], JSON.stringify(action));
-    assert.deepEqual(env.seen.navigated, ['/attention/open/ask-12'], JSON.stringify(action));
+    assert.deepEqual(env.seen.navigated, ['/asks/open/ask-12'], JSON.stringify(action));
     assert.equal(env.seen.focused, 1, JSON.stringify(action));
     assert.deepEqual(env.seen.opened, []);
   }
@@ -220,7 +220,7 @@ test('with no muster tab open, the tap opens a window at the item', async () => 
   const env = load({ tabs: 0 });
   const shown = await push(env, ASK);
   await click(env, shown, '');
-  assert.deepEqual(env.seen.opened, ['/attention/open/ask-12']);
+  assert.deepEqual(env.seen.opened, ['/asks/open/ask-12']);
   assert.deepEqual(env.seen.fetched, []);
 });
 

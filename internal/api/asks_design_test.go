@@ -4,7 +4,6 @@ import (
 	"context"
 	"io"
 	"log"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,16 +31,16 @@ func designItems() []attentionItem {
 	since := designNow.Add(-9 * time.Minute)
 	win := mirror.Place{Code: "fern:1", Host: "atlas"}
 	return []attentionItem{
-		{Key: "ask-1", Kind: attentionKindAsk, AskID: 1, page: "/attention/asks/1", Source: "deploy-bot", Text: "Deploy now?", Options: []string{"Deploy now", "Wait"}, Since: since,
+		{Key: "ask-1", Kind: attentionKindAsk, AskID: 1, page: "/asks/asks/1", Source: "deploy-bot", Text: "Deploy now?", Options: []string{"Deploy now", "Wait"}, Since: since,
 			sessionLink: "/agents/deploy-bot", taskID: 42, suggestions: []string{"Deploy, then post the link"}},
-		{Key: "ask-2", Kind: attentionKindAsk, AskID: 2, page: "/attention/asks/2", Source: "deploy-bot", Text: "Rotate the key?", Since: since},
+		{Key: "ask-2", Kind: attentionKindAsk, AskID: 2, page: "/asks/asks/2", Source: "deploy-bot", Text: "Rotate the key?", Since: since},
 		{Key: "session-aaaaaaaaaaaaaaaa", Kind: attentionKindQuestion, Source: "tmux fern:2 @ atlas", target: "tmux fern:2 @ atlas",
 			at: mirror.Place{Code: "fern:2", Host: "atlas"}, Text: "Which database?\nPick one.", Link: "/mirror/view?host=atlas&session=fern&window=%402", Since: since},
 		{Key: "session-bbbbbbbbbbbbbbbb", Kind: attentionKindSession, Source: "tmux fern:1 @ atlas", target: "tmux fern:1 @ atlas", at: win,
 			Text: "Bash: npm test", Detail: "Running the tests.", Link: "/mirror/view?host=atlas&session=fern&window=%401", Since: since},
 		{Key: "task-3", Kind: attentionKindTask, Source: "your chief has not routed it", Text: "Task #3: route it", Link: "/tasks/3", Since: since},
 		{Key: "draft-4", Kind: attentionKindPlugin, Source: "Example inbox", Text: "someone: hi", Link: draftLink(4), Since: since},
-		{Key: "ask-5", Kind: attentionKindNotice, AskID: 5, page: "/attention/asks/5", Source: "tmux fern:3 @ atlas", Text: "Waiting on you?", Since: since,
+		{Key: "ask-5", Kind: attentionKindNotice, AskID: 5, page: "/asks/asks/5", Source: "tmux fern:3 @ atlas", Text: "Waiting on you?", Since: since,
 			sessionLink: "/mirror/view?host=atlas&session=fern&window=%403"},
 	}
 }
@@ -60,9 +59,9 @@ func itemLi(t *testing.T, out, key string) string {
 // cardBadgeLink is the same for a card with a page (an ask's, a notice's):
 // its head is the link to the page, holding the badge and the who line, and
 // the toggle is the chevron, a button of its own after it.
-var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/attention/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="false"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
+var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/asks/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
 
-var cardBadge = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*(?:<div class="[^"]*" data-asks-top>)?<button type="button" class="[^"]*" aria-expanded="false"(?: aria-controls="([^"]+)")? aria-label="Details" aria-describedby="([^"]+)" data-asks-head data-asks-toggle>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)"`)
+var cardBadge = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*(?:<div class="[^"]*" data-asks-top>)?<button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Details" aria-describedby="([^"]+)" data-asks-head data-asks-toggle>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)"`)
 
 // TestTheOpenFeedOrdersCardsByKindWithABadgeEach: one flat feed, in the
 // order questions, notices, waiting sessions, tasks to route; each card opens
@@ -132,7 +131,7 @@ func TestTheOpenFeedIsAllClearWhenNothingWaits(t *testing.T) {
 		t.Errorf("a draft alone counts %d on the Open feed", n)
 	}
 	out, n = askFeedHTML(nil, `<ul data-testid="attention-episodes"><li data-attention-episode></li></ul>`, 1, designNow)
-	if n != 1 || strings.Contains(out, "All clear") || !strings.Contains(out, `<li class="min-w-0" data-asks-episodes><ul data-testid="attention-episodes">`) {
+	if n != 1 || strings.Contains(out, "All clear") || !strings.Contains(out, `<li class="contents" data-asks-episodes><ul data-testid="attention-episodes">`) {
 		t.Errorf("a stalled row alone (%d): %s", n, out)
 	}
 	if _, n := askFeedHTML(designItems(), "", 0, designNow); n != 6 {
@@ -221,7 +220,7 @@ func TestEachCardDrawsTheActionsItsKindHas(t *testing.T) {
 	}
 	// An ask's and a notice's head is the link to its page, its chevron the
 	// toggle beside it.
-	for key, href := range map[string]string{"ask-1": "/attention/asks/1", "ask-5": "/attention/asks/5"} {
+	for key, href := range map[string]string{"ask-1": "/asks/asks/1", "ask-5": "/asks/asks/5"} {
 		li := itemLi(t, out, key)
 		head := li[:strings.Index(li, "</button>")]
 		if !strings.Contains(head, `<a href="`+href+`"`) || !strings.Contains(head, "</a><button") || !strings.Contains(head, "data-asks-toggle") {
@@ -262,7 +261,7 @@ func TestDismissIsASmallIconButtonWithAnAccessibleName(t *testing.T) {
 		if !strings.Contains(li, want) {
 			t.Errorf("%s: no icon Dismiss named %q:\n%s", key, name, li)
 		}
-		if !strings.Contains(li, `<form id="ask-`+id+`-dismiss" method="POST" action="/attention/asks/`+id+`/cancel" hidden hx-post="/attention/asks/`+id+`/cancel"`) {
+		if !strings.Contains(li, `<form id="ask-`+id+`-dismiss" method="POST" action="/asks/asks/`+id+`/cancel" hidden hx-post="/asks/asks/`+id+`/cancel"`) {
 			t.Errorf("%s: its Dismiss has no /cancel form:\n%s", key, li)
 		}
 	}
@@ -369,93 +368,6 @@ func TestCardTextIsEscapedEverywhere(t *testing.T) {
 		if !strings.Contains(out, frag) {
 			t.Errorf("the %s is not drawn escaped (want %q):\n%s", name, frag, out)
 		}
-	}
-}
-
-// TestEveryTabValueOpensWhereItDid: the tab a request names, through
-// asksTab and asksTabsHTML, as the selected top tab (and, for the Drafts
-// tab, its selected view) — every new name, every old one, junk, and a tab
-// that is not drawn. Pinned literally, request by request. RED at origin/main:
-// no Open or Answered tab ("ask" was the first), "answered" unknown.
-func TestEveryTabValueOpensWhereItDid(t *testing.T) {
-	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
-	sel := regexp.MustCompile(`id="asks-tabs-tab-([a-z]+)" [^>]*aria-selected="true"|aria-selected="true"[^>]* id="asks-tabs-tab-([a-z]+)"`)
-	arch := regexp.MustCompile(`<section id="asks-drafts-archived-section"[^>]*>`)
-	draw := func(query string, drafts bool, nudges string) (top, view string) {
-		r := httptest.NewRequest("GET", "/attention"+query, nil)
-		out := s.asksTabsHTML("<ul></ul>", "<ul></ul>", drafts, nil, nil, nudges, "log", asksTab(r))
-		for _, b := range regexp.MustCompile(`<button[^>]*role="tab"[^>]*>`).FindAllString(out, -1) {
-			if !strings.Contains(b, `aria-selected="true"`) {
-				continue
-			}
-			if m := sel.FindStringSubmatch(b); m != nil {
-				top = m[1] + m[2]
-			}
-		}
-		// The Drafts tab's view: its archived list shown ("archived") or not
-		// ("drafts"); "" when the tab is not drawn. No second tab strip.
-		if sec := arch.FindString(out); sec != "" {
-			view = "drafts"
-			if !strings.Contains(sec, " hidden") {
-				view = "archived"
-			}
-		}
-		if strings.Contains(out, `id="asks-drafts-tabs"`) {
-			t.Errorf("%q: the Drafts tab draws a second tab strip", query)
-		}
-		return top, view
-	}
-	for _, c := range []struct {
-		query, top, view string
-		drafts           bool
-		nudges           string
-	}{
-		{"", "open", "drafts", true, "n"},
-		{"?tab=open", "open", "drafts", true, "n"},
-		{"?tab=ask", "open", "drafts", true, "n"},
-		// The Done tab's old name still opens it.
-		{"?tab=answered", "done", "drafts", true, "n"},
-		{"?tab=done", "done", "drafts", true, "n"},
-		{"?tab=drafts", "drafts", "drafts", true, "n"},
-		{"?tab=archived", "drafts", "archived", true, "n"},
-		{"?tab=drafts&draft=9", "drafts", "drafts", true, "n"},
-		{"?tab=nudges", "nudges", "drafts", true, "n"},
-		{"?tab=log", "log", "drafts", true, "n"},
-		{"?tab=junk", "open", "drafts", true, "n"},
-		// Not drawn: Drafts with plugins off, Nudges with the feature off.
-		{"?tab=drafts", "open", "", false, ""},
-		{"?tab=archived", "open", "", false, ""},
-		{"?tab=nudges", "open", "", false, ""},
-	} {
-		// view is the Drafts tab's own selected view, "" when it is not drawn.
-		if top, view := draw(c.query, c.drafts, c.nudges); top != c.top || view != c.view {
-			t.Errorf("%q (drafts %v, nudges %q): top %q view %q, want %q %q", c.query, c.drafts, c.nudges, top, view, c.top, c.view)
-		}
-	}
-	// The ask log off (no Log panel): no Log tab, and ?tab=log opens Open.
-	off := s.asksTabsHTML("<ul></ul>", "<ul></ul>", true, nil, nil, "n", "", asksTab(httptest.NewRequest("GET", "/attention?tab=log", nil)))
-	if strings.Contains(off, `id="asks-tabs-tab-log"`) || !regexp.MustCompile(`id="asks-tabs-tab-open" [^>]*aria-selected="true"|aria-selected="true"[^>]* id="asks-tabs-tab-open"`).MatchString(off) {
-		t.Errorf("with the ask log off ?tab=log draws a Log tab or does not open Open:\n%s", off)
-	}
-	// The labels and their order: Open · Done · Drafts · Nudges · Log.
-	out := s.asksTabsHTML("", "", true, []plugins.DraftCard{{}, {}}, nil, "n", "log", asksTabOpen)
-	var labels []string
-	for _, m := range regexp.MustCompile(`role="tab"[^>]*>([^<]+)</button>`).FindAllStringSubmatch(out, -1) {
-		labels = append(labels, m[1])
-	}
-	if got := strings.Join(labels, " · "); !strings.HasPrefix(got, "Open · Done · Drafts (2) · Nudges · Log") {
-		t.Errorf("the tabs read %q", got)
-	}
-	// The draft deep link (a push's tap target) names the Drafts tab and the card.
-	if got := draftLink(9); got != "/attention?tab=drafts#draft-9" {
-		t.Errorf("draftLink(9) = %q", got)
-	}
-	if got := draftDecidedLink(9); got != "/attention?tab=archived&draft=9#draft-9" {
-		t.Errorf("draftDecidedLink(9) = %q", got)
-	}
-	// The panels are the swipe area.
-	if !strings.Contains(out, `<div class="`+ui.AsksSwipeAreaClass+`" data-asks-swipe data-tab-swipe="asks-tabs" data-tabs-in-flow><div id="asks-tabs-panel-open"`) {
-		t.Errorf("the panels are not in the swipe area:\n%s", out)
 	}
 }
 

@@ -284,7 +284,11 @@ and `muster server mirror token ls` lists them).
   it waits on you ([officers-builtin.md](officers-builtin.md#the-officers-page)).
 - **What a row says.** Besides its name: how many things wait on you there, a
   dot when it waits on you with nothing to count (an agent at a permission
-  prompt), **offline** while its host is not serving it, and how many
+  prompt), a small amber **Stalled** mark with how long (`Stalled · 12m`)
+  when the stall classifier judged it stalled (idle, and not asking you
+  anything: [attention.md](attention.md#stalled--waiting-session-state); such
+  a stall sends no notification, so this is where you see it),
+  **offline** while its host is not serving it, and how many
   subagents and background shells it has running, and a small browser-window
   mark when it has a web server to preview or a preview open
   ([previews.md](previews.md)). A long name is cut; the
@@ -1241,7 +1245,8 @@ How it works:
   conversation, not a box over it: scroll up to read what led to the question.
   It has one section per question: the question's header, its
   options with their descriptions (radio buttons, or checkboxes for a
-  multi-select question), and an **Other** box for your own answer. One
+  multi-select question), and an **Other** box for your own answer, with
+  the [microphone](dictation.md) when dictation is on. One
   **Submit** sends every answer. The question is also one item in the
   attention queue.
 - **Answering in muster types your answer into the terminal's picker.** The
@@ -2155,14 +2160,14 @@ The card's page and its card on the Asks feed offer **Confirm** and
 phone.* Each runs a **passkey ceremony for that one decision**:
 
 1. Reaching for a button (a press, or focus) asks muster for a passkey
-   challenge for that card (`POST /attention/asks/{id}/stepup/passkey/options`).
+   challenge for that card (`POST /asks/asks/{id}/stepup/passkey/options`).
    muster records it as minted for you and for that card. An account with no
    passkey is told so and no challenge is minted.
 2. The tap runs the browser's passkey prompt, which must verify you (a PIN,
    a fingerprint, a face): an assertion without user verification is
    refused.
 3. The assertion goes back with the answer
-   (`POST /attention/asks/{id}/stepup/passkey/verify`). muster spends the
+   (`POST /asks/asks/{id}/stepup/passkey/verify`). muster spends the
    challenge, refuses it unless it was minted for you and for **this** card,
    has GoTrue verify the assertion against its own single-use challenge,
    refuses a passkey of another account, and signs out the session GoTrue
@@ -2204,7 +2209,7 @@ calls are cards too. Deciding in muster's web UI (Attention, Connectors, the
 Reply drafts tab) is never gated.
 A `plugin_draft_decide` card is drawn on the Asks page **as its draft's own
 card** — on the Open tab in the card's place, and on the Drafts tab — naming
-the request ([attention.md](attention.md#the-reply-drafts-tab)); your Approve or
+the request ([attention.md](attention.md#reply-drafts)); your Approve or
 Reject there decides the draft, closes the card and tells the session that
 asked. The phone's Confirm still works until then, and is refused as not open
 after.

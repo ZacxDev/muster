@@ -174,7 +174,7 @@ var personalOwned = []string{
 	// 0210: an officer's read-back requests to its bound plugin; only the
 	// owner's principal (the officer's tool, the owner's plugin) writes it.
 	"plugin_readbacks",
-	// 0243: an owner's auto-approval policies for content sets; only the
+	// 0245: an owner's auto-approval policies for content sets; only the
 	// owner's principal proposes, enables or disables one (a team has none).
 	"plugin_content_policies",
 	// 0211: a mirrored session's share links; only the session's owner makes,
@@ -183,7 +183,10 @@ var personalOwned = []string{
 	// 0228: chat inside a preview; only the preview owner's principal (the
 	// gateway's plugin token, a chat token acting as the owner) writes them.
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
-	"preview_chat_llm_usage", }
+	"preview_chat_llm_usage",
+	// 0243: a waiting window's Done on the Asks page; a team's windows draw
+	// no Done.
+	"asks_wait_done", }
 
 // lentOwned is EVERY owned table that is PERSONAL — owner_isolation, only its
 // owner writes a row — but whose owner may LEND one row to ONE team

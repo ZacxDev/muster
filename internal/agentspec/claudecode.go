@@ -204,13 +204,20 @@ func ComposeChiefAllowed(name string) bool {
 	return slices.Contains(ComposeChiefAllowedMCPTools, name)
 }
 
-// claudeCodeResourcesFor is ClaudeCodeResources, or none for the Compose
+// claudeCodeResourcesFor is ClaudeCodeResources (with the configured
+// ephemeral-storage request and limit, ClaudeCodeConfig.EphemeralStorage), or
+// none for the Compose
 // container (Config.ComposeContainer: its driver cannot enforce limits).
 func claudeCodeResourcesFor(cfg Config) provision.Resources {
 	if cfg.ComposeContainer {
 		return provision.Resources{}
 	}
-	return ClaudeCodeResources
+	r := ClaudeCodeResources
+	if cfg.ClaudeCode != nil && cfg.ClaudeCode.EphemeralStorage != "" {
+		r.EphemeralStorageRequest = cfg.ClaudeCode.EphemeralStorage
+		r.EphemeralStorageLimit = cfg.ClaudeCode.EphemeralStorage
+	}
+	return r
 }
 
 // EnvClaudeDisableNonessentialTraffic is the Claude Code CLI's switch for its
@@ -333,6 +340,12 @@ type ClaudeCodeConfig struct {
 	Accounts map[string]string
 	// StorageSize is the /data volume's size. Empty means [DefaultClaudeCodeStorage].
 	StorageSize string
+	// EphemeralStorage is the agent container's ephemeral-storage request AND
+	// limit (its writable layer: the image's Nix store and every download into
+	// it, caches, logs), a Kubernetes quantity. Empty sets none. Over it, the
+	// kubelet evicts that one pod — its /data volume survives — instead of
+	// the node reaching DiskPressure and evicting everything on it.
+	EphemeralStorage string
 	// BypassPools names the worker pools whose agents' JOB lanes run with
 	// permissions bypassed (MUSTER_AGENT_CC_BYPASS_POOLS): see [JobBypassListed].
 	// Empty is none, the default.
@@ -655,7 +668,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		// into CCD_WORKSPACE, and ccd starts the CLI there
 		// (images/claude-code-agent/entrypoint.sh).
 		Runtime: provision.Runtime{Image: ccImage(cc, opts.ClaudeCodeSession)},
-		Env:     claudeCodeEnv(cfg, repo, JobBypassListed(a, cfg) && opts.JobBypassVeto == ""),
+		Env:     claudeCodeEnv(cfg, a.Name, opts.GitAuthorEmail, repo, JobBypassListed(a, cfg) && opts.JobBypassVeto == ""),
 		// 🔴 THE ONLY PLACE EnvClaudeOAuthToken IS EVER WRITTEN (claudeCodeSecrets).
 		//
 		// 🔴 NO EnvGatewayToken (HOOKS_TOKEN): ccd takes its bearer from
@@ -843,10 +856,18 @@ var TurnCredentialEnv = []string{EnvGatewayBearer, EnvCCDGatewayUpstreamBearer, 
 // With bypassJobs ([JobBypassListed] and no Options.JobBypassVeto), ccd is told to start the pod's JOB lanes with
 // permissions bypassed ([EnvCCDJobPermissionMode]). Without it the variable is
 // absent, never set to some "off" value: ccd refuses every value but the one.
-func claudeCodeEnv(cfg Config, repo provision.Repo, bypassJobs bool) []provision.EnvVar {
+//
+// Every claude-code pod is told its agent's name ([EnvCCDAgentName]), and, when
+// gitEmail is set, the email its commits are authored with ([EnvCCDGitEmail]):
+// `ccd seed` makes them the pod's global git identity (cmd/ccd/gitidentity.go).
+func claudeCodeEnv(cfg Config, agentName, gitEmail string, repo provision.Repo, bypassJobs bool) []provision.EnvVar {
 	env := []provision.EnvVar{
 		{Name: EnvAPIURL, Value: cfg.APIBaseURL},
 		{Name: EnvGitTerminalPrompt, Value: "0"},
+		{Name: EnvCCDAgentName, Value: agentName},
+	}
+	if gitEmail != "" {
+		env = append(env, provision.EnvVar{Name: EnvCCDGitEmail, Value: gitEmail})
 	}
 	if cfg.ClaudeCodeMCPOffered() {
 		env = append(env, provision.EnvVar{Name: EnvConnectURL, Value: cfg.ConnectURL})
@@ -876,6 +897,18 @@ func claudeCodeEnv(cfg Config, repo provision.Repo, bypassJobs bool) []provision
 const (
 	EnvCCDJobPermissionMode = "CCD_JOB_PERMISSION_MODE"
 	CCDJobPermissionBypass  = "bypassPermissions"
+)
+
+// The variables that give a claude-code pod's commits an author. ccd reads them
+// (cmd/ccd/gitidentity.go); TestCcdReadsTheGitIdentityVariablesAgentspecWrites
+// pins the spellings on both sides.
+const (
+	// EnvCCDAgentName is the agent's muster name (its slug): the git author
+	// name is "<it> (muster agent)", and the fallback email's local part.
+	EnvCCDAgentName = "CCD_AGENT_NAME"
+	// EnvCCDGitEmail is the git author email, when muster has one to give
+	// (Options.GitAuthorEmail): the GitHub App's bot noreply address.
+	EnvCCDGitEmail = "CCD_GIT_EMAIL"
 )
 
 // The variables that hand a claude-code pod its repository. ccd reads them

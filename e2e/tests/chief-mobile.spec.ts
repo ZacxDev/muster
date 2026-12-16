@@ -213,7 +213,7 @@ test.describe('on a phone', () => {
   // The answer box is the Asks card's now (the session page has none).
   test('the answer box grows as it is typed into, up to its cap', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const box = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' }).locator('textarea[name="answer"]');
     await box.scrollIntoViewIfNeeded();
     const h0 = (await box.boundingBox())!.height;
@@ -255,12 +255,12 @@ async function wordsAreWhole(card: ReturnType<Page['locator']>) {
   }
 }
 
-// theQueueDrawsTheCompactForm: the Asks queue (/attention) draws its card
+// theQueueDrawsTheCompactForm: the Asks queue (/asks) draws its card
 // feed's answer form (internal/api askFeedAnswerFormHTML): the options, then a
 // one-line box beside its mic and Answer, Dismiss the small icon in the card's
 // footer, nothing wider than the page.
 async function theQueueDrawsTheCompactForm(page: Page, name: string) {
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const card = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' });
   await expect(card).toHaveCount(1);
   await card.scrollIntoViewIfNeeded();
@@ -436,7 +436,7 @@ for (const vp of [
       expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
       const trig = page.locator('#chief-sessions-picker-open');
       // One disclosure on the bar, its trigger (a row's ⋯ menu — a popover —
-      // holds Fresh primary's two-step <details>, which is the menu's, not the bar's).
+      // may hold Continue's <details>, which is the menu's, not the bar's).
       await expect(strip.locator('summary:not([popover] summary)')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');

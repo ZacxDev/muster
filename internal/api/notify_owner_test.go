@@ -25,7 +25,7 @@ func TestNotifyLinkValidation(t *testing.T) {
 		{"", "", ""},
 		{"/tasks/42", "/tasks/42", ""},
 		{"/pages/7/preview?v=3", "/pages/7/preview?v=3", ""},
-		{"/attention?tab=drafts#draft-3", "/attention?tab=drafts#draft-3", ""},
+		{"/asks?tab=drafts#draft-3", "/asks?tab=drafts#draft-3", ""},
 		{"/agents/build%20bot", "/agents/build%20bot", ""},
 		{"  /tasks/9  ", "/tasks/9", ""},
 		{"https://docs.example.com/guide?x=1#top", open("https://docs.example.com/guide?x=1#top"), "https://docs.example.com/guide?x=1#top"},

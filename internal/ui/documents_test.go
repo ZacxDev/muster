@@ -228,7 +228,7 @@ var standaloneDocuments = []documentRenderer{
 		// Account, Plugins, …) is this document around its own markup. The full
 		// render is the Attention page's shape: its entry marked, a list in the
 		// content; the empty one belongs to no entry (Plugins, Browser flows).
-		fn: "NavDocument", label: "a server-authored signed-in page (/attention, /account, /plugins, …)",
+		fn: "NavDocument", label: "a server-authored signed-in page (/asks, /account, /plugins, …)",
 		render: func(w io.Writer) error {
 			return RenderNavDocument(w, NavDocumentView{Title: "Attention", Entry: NavAttention, Feat: featuresAllOn,
 				Main: `<section data-testid="attention-page"><h1>Attention</h1><ul><li>Asked: <b>which</b> branch?</li><li>Waiting at a prompt</li></ul></section>`})
@@ -313,7 +313,7 @@ func allDocumentsFrom(rows []documentRenderer) []namedDoc {
 func sampleAppScreen() NavDocumentView {
 	return NavDocumentView{Title: "Question", Entry: NavAttention, Feat: featuresAllOn,
 		Main: `<section data-testid="ask-page"><p>Deploy the importer?</p><button type="submit" form="f">deploy</button></section>`,
-		App:  &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
+		App:  &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "worker-7 is asking"}}
 }
 
 // featuresAllOn is the widest shell: every optional subsystem wired.

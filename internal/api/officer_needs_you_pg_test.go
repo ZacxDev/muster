@@ -273,13 +273,13 @@ func TestNeedsYouAnswersTheOfficersAsk(t *testing.T) {
 	}
 	aid := strconv.FormatInt(asks[0].ID, 10)
 	nd := needsYou(w.officerPage())
-	for _, want := range []string{`action="/attention/asks/` + aid + `/answer"`, `name="option" value="Yes, today"`, `name="return" value="` + tOfficerBack + `"`,
+	for _, want := range []string{`action="/asks/asks/` + aid + `/answer"`, `name="option" value="Yes, today"`, `name="return" value="` + tOfficerBack + `"`,
 		"Post the launch thread today?", `data-needs-count="1"`} {
 		if !strings.Contains(nd, want) {
 			t.Errorf("Needs you lacks %q", want)
 		}
 	}
-	rec := w.post("/attention/asks/"+aid+"/answer", withBack(url.Values{"option": {"Yes, today"}}))
+	rec := w.post("/asks/asks/"+aid+"/answer", withBack(url.Values{"option": {"Yes, today"}}))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tOfficerBack {
 		t.Fatalf("answer from the officer page: %d %q", rec.Code, rec.Header().Get("Location"))
 	}

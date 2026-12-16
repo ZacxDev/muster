@@ -40,8 +40,9 @@ var apiNavWriters = []string{
 	"renderAccountHosts",           // /account/hosts (add a machine by its join code)
 	"renderCredentials",            // /account/credentials
 	"renderAccountPasskeys",        // /account/passkeys
-	"renderAsksPage",               // /attention (the Asks page)
-	"renderAskPageAt",              // /attention/asks/{id} (one ask, an app screen)
+	"renderAsksPage",               // /asks (the Asks page)
+	"renderAsksHistory",            // /asks/history (the Asks page's History: Done, decided drafts, Nudges, Log)
+	"renderAskPageAt",              // /asks/asks/{id} (one ask, an app screen)
 	"renderPluginsPage",            // /plugins
 	"renderFlowsPage",              // /flows
 	"renderRulesPage",              // /rules (the chief's routing rules)
@@ -236,7 +237,7 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		path, current string
 		faro          bool
 	}{
-		{"/attention", "sidebar-attention", true},
+		{"/asks", "sidebar-attention", true},
 		{"/account", "sidebar-account", true},
 		{"/account/tokens", "sidebar-account", false},
 		{ui.CredentialsPath, "sidebar-account", false},
@@ -264,9 +265,9 @@ func TestEverySignedInPageDrawsTheSideNav(t *testing.T) {
 		} else if got {
 			faroSeen++
 		}
-		// The nav opens no stream: /attention holds exactly the one its own
+		// The nav opens no stream: /asks holds exactly the one its own
 		// list script opens, every other page none — as before the nav.
-		if n, want := streamCount(body), map[bool]int{true: 1, false: 0}[p.path == "/attention"]; n != want {
+		if n, want := streamCount(body), map[bool]int{true: 1, false: 0}[p.path == "/asks"]; n != want {
 			t.Errorf("GET %s opens %d /events stream(s), want %d", p.path, n, want)
 		}
 		nav := body[strings.Index(body, `id="sidebar"`):]
@@ -419,6 +420,7 @@ var apiNavSecret = map[string]bool{
 	"handleAppearancePage":         false, // the server's name, logo and theme: no secret
 	"renderFeatureOff":             false, // the feature's plain name; an admin's ⓘ holds variable names, never a value
 	"renderAsksPage":               false, // the queue; the shell beside it has Faro already
+	"renderAsksHistory":            false, // closed asks, decided drafts, nudge decisions, the ask log: no secret
 	"renderAskPageAt":              false, // one ask and its answer box
 	"renderNotice":                 false, // one sentence
 	"refuseSessionLink":            false, // the bad-link card: two sentences and the way back

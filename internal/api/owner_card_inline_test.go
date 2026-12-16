@@ -140,7 +140,7 @@ func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 		ui.ChatLine{ID: 10, Role: "user", Content: "which one?", Typed: true},
 		ui.ChatLine{ID: 11, Role: "assistant", Content: "Pick one: " + askMarker(ocCard)})
 	id := strconv.FormatInt(ocCard, 10)
-	form := `<form id="akf-` + id + `" method="post" action="/attention/asks/` + id + `/answer" hidden hx-boost="false" data-ask-card-form="` + id + `"`
+	form := `<form id="akf-` + id + `" method="post" action="/asks/asks/` + id + `/answer" hidden hx-boost="false" data-ask-card-form="` + id + `"`
 
 	// The chat's own cards: the chief's other open asks of ck-a, which no call
 	// here draws, are pinned above it (chief_chat_asks_test.go).
@@ -174,7 +174,7 @@ func TestTheChiefsOwnCardNamedInItsChatIsAnsweredThere(t *testing.T) {
 
 	// Off any chat (the cards' live read, handleAskCards): the route.
 	c, ok := s.askMentionCard(cardsAs(1), ocCard)
-	if !ok || c.AnswerPath != "/attention/asks/"+id+"/answer" || c.InChat || len(c.Options) != 3 {
+	if !ok || c.AnswerPath != "/asks/asks/"+id+"/answer" || c.InChat || len(c.Options) != 3 {
 		t.Errorf("off any chat: %+v %v", c, ok)
 	}
 	// Another agent's owner card, asked in a session of the same key: never
@@ -215,7 +215,7 @@ func TestOnlyTheCardTheChatDrawsIsAnsweredAsAMessage(t *testing.T) {
 	html := chiefChatLog(t, s, ocSession, lines)
 	form := func(id int64) string {
 		sid := strconv.FormatInt(id, 10)
-		return `<form id="akf-` + sid + `" method="post" action="/attention/asks/` + sid + `/answer" hidden hx-boost="false" data-ask-card-form="` + sid + `"`
+		return `<form id="akf-` + sid + `" method="post" action="/asks/asks/` + sid + `/answer" hidden hx-boost="false" data-ask-card-form="` + sid + `"`
 	}
 	if !strings.Contains(html, form(ocCard)+` `+ui.AskCardInChatAttr+`=""></form>`) {
 		t.Errorf("the card the chat draws is not answered as a message:\n%s", html)

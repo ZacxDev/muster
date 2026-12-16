@@ -9,7 +9,7 @@ import (
 )
 
 // TestTheSidebarCallsTheQueueAsks: the queue's nav entry reads "Asks"
-// (operator decision "Rename to Asks"), still at /attention — the name the
+// (operator decision "Rename to Asks"), still at /asks — the name the
 // palette finds it by and the sidebar's Asks TAB carries (nav_tabs.go). Its
 // sidebar link left More for the foot of that tab, where it reads "All asks"
 // (it sits under the tab's own list of asks).
@@ -21,13 +21,13 @@ func TestTheSidebarCallsTheQueueAsks(t *testing.T) {
 			entry = &p
 		}
 	}
-	if entry == nil || entry.Href != "/attention" || entry.Label != "Asks" || entry.Kind != navAsks {
-		t.Fatalf("the Asks nav entry: %+v; want /attention labelled Asks, kind navAsks", entry)
+	if entry == nil || entry.Href != "/asks" || entry.Label != "Asks" || entry.Kind != navAsks {
+		t.Fatalf("the Asks nav entry: %+v; want /asks labelled Asks, kind navAsks", entry)
 	}
 	link := renderString(t, navAllAsks(feat, "", ""))
 	m := regexp.MustCompile(`<a id="sidebar-attention" href="([^"]*)"[^>]*>.*?<span>([^<]*)</span>`).FindStringSubmatch(link)
-	if m == nil || m[1] != "/attention" || m[2] != "All asks" {
-		t.Fatalf("the Asks tab's link: %q; want href /attention labelled All asks", m)
+	if m == nil || m[1] != "/asks" || m[2] != "All asks" {
+		t.Fatalf("the Asks tab's link: %q; want href /asks labelled All asks", m)
 	}
 	tab := renderString(t, navMiddle(false, feat, "", ""))
 	if !regexp.MustCompile(`<button[^>]* id="` + NavTabsID + `-tab-asks"[^>]*>Asks<`).MatchString(tab) {

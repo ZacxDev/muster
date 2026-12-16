@@ -40,7 +40,7 @@ import (
 //
 // 🔴 ONE CARD, ONE ANSWER PATH. Each ask is THE inline ask card every chat
 // draws (ui/ask_card.go, askCardOf): its controls post to the Attention
-// view's own route (POST /attention/asks/{id}/answer: answerAsk, its checks
+// view's own route (POST /asks/asks/{id}/answer: answerAsk, its checks
 // and its principal) with `return` naming this tab; nothing here records an
 // answer. Its text box is kept across the log's live re-read (hx-preserve,
 // a stable id).

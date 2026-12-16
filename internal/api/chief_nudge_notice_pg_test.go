@@ -75,10 +75,10 @@ func TestChiefNudgeALiveNudgeIsNeverAnsweredNorRelayed(t *testing.T) {
 	}
 	d := f.one(t)
 	rd, hdr := form(url.Values{"answer": {"main"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
 		t.Fatalf("an answer to the nudge: %d, want 409", w.Code)
 	}
-	card := noticeCard(f.page(t, "/attention"), d.AskID)
+	card := noticeCard(f.page(t, "/asks"), d.AskID)
 	if card == "" || !strings.Contains(card, `data-attention-title>Gold</span>`) || !strings.Contains(card, `data-attention-source>on ws</span>`) || strings.Contains(card, "data-attention-answer") || strings.Contains(card, "<textarea") {
 		t.Fatalf("the nudge's card (want the host and tmux target, no answer box):\n%s", card)
 	}
@@ -193,7 +193,7 @@ func TestChiefNudgeAnOpencodePaneIsANudgeCandidate(t *testing.T) {
 	if q := f.queuedRows(t); q != 0 {
 		t.Fatalf("%d message(s) queued for a view-only pane", q)
 	}
-	if card := noticeCard(f.page(t, "/attention"), d.AskID); !strings.Contains(card, "tmux oc:2 @ ws") {
+	if card := noticeCard(f.page(t, "/asks"), d.AskID); !strings.Contains(card, "tmux oc:2 @ ws") {
 		t.Fatalf("the notice does not name tmux oc:2 on ws:\n%s", card)
 	}
 }

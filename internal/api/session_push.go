@@ -25,8 +25,9 @@ import (
 // today's (the waiting diff's, the chief's notice).
 //
 // ONE PUSH PER EPISODE — one stop of one session — whatever the stop does in
-// between (a permission prompt let through, then a stall): stall pushes and
-// waiting pushes collapse into it. It is CLAIMED on the episode's pushed_at
+// between (a permission prompt let through, then a stall): its waiting push
+// and any later push collapse into it (a stall the classifier judged is not
+// pushed: below). It is CLAIMED on the episode's pushed_at
 // (sessionstate.Store.ClaimPush), so the waiting hook, the state pass and two
 // replicas can never both send it, and it survives a restart: an open episode
 // that pushed never pushes again, and one that never pushed is pushed by the
@@ -69,6 +70,20 @@ import (
 //     opened_at on every pass, not kept in a timer: a restart mid-hold loses
 //     nothing, and the claim below still sends it once. Never through the
 //     chief.
+//   - 🔴 A stop the stall classifier JUDGED STALLED (a successful verdict of
+//     "asks nothing": stallMarkOnly) IS NOT PUSHED (operator decision: a stall
+//     is often not actionable, and a notification for every one was noise),
+//     unless the chief judged it "notify" (chiefNotified), which still pushes.
+//     It stays an episode — its row on the Asks page, and a "Stalled" mark on
+//     its row in the sidebar's Agents list (nav_stalled.go) — and the rules
+//     below still decide whether it is quiet (a sent nudge, a leave, the
+//     owner spoke last) or held; only the push they would end in is dropped
+//     (verdictStalled). 🔴 A STOP NO CLASSIFIER JUDGED — none configured, a
+//     failed call, a streak not classified yet — counts as asked and pushes
+//     exactly as below: a failure never quiets a stop. A stop that NEEDS
+//     YOU — a window waiting on a prompt, or an idle stop the classifier read
+//     as asking (needs_you) — pushes exactly as below, and a judged stall
+//     that later becomes one is pushed then (its pushed_at is still empty).
 //   - an IDLE stop, when the owner's chief judges stops (the feature on, the
 //     owner live, a chief): on the chief's decision for the stop's streak —
 //     a SENT nudge never pushes; a "leave" quiets the stop only when the
@@ -156,6 +171,11 @@ var episodeIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 type episodeFacts struct {
 	// Waiting: the session waits on a prompt muster cannot answer.
 	Waiting bool
+	// Stalled: the stop's state now is sessionstate.StateStalled (idle, and
+	// not read as asking the owner anything). With Asked false — the
+	// classifier's own verdict — it is a mark-only stall (stallMarkOnly).
+	// settleEpisode sets it from the episode's state.
+	Stalled bool
 	// Asked: the leave rule's input (sessionstate.Asked) — a classifier that
 	// failed or never ran counts as asked.
 	Asked bool
@@ -182,10 +202,50 @@ type episodeFacts struct {
 const (
 	verdictPush = "push"
 	verdictHold = "hold" // not now: a later pass decides
+	// verdictStalled: the stop would be pushed, but it is a mark-only stall
+	// (stallMarkOnly), which is not pushed (the file's header). Nothing is
+	// written: the episode stays open and unpushed, so a later pass that
+	// finds it needing the owner (waiting, or read as asking) still pushes it.
+	verdictStalled = "stalled"
 )
 
+// stallMarkOnly is THE ONE RULE for a stop that is marked "Stalled" in the
+// agent list instead of pushed: an idle stop (not waiting) whose state is
+// stalled AND that the stall classifier actually judged as asking nothing
+// (asked false: a successful verdict). 🔴 A FAILURE NEVER QUIETS A STOP: with
+// no classifier (the chief's nudges off, no chief, no key: jevNotConfigured),
+// a classifier that failed, or a streak not classified yet, the stop counts
+// as asked (sessionstate.Asked) and is pushed exactly as before stalls were
+// marked. episodeVerdict reads it over a pass's facts; the sidebar's mark
+// (episodeMarkedStalled) over the stored episode, with "asked" read as this
+// rule reads it (episodeAsked: a streak not classified yet counts as asked,
+// whatever the previous streak's answer was) — one predicate over the same
+// inputs, so the list never marks a stop the push rule would push.
+func stallMarkOnly(stalled, waiting, asked bool) bool {
+	return stalled && !waiting && !asked
+}
+
+// chiefNotified reports whether f's stop carries the chief's notify decision
+// (chiefnudge.OutcomeNotified, recorded in either mode): the chief judged the
+// stop worth the owner's attention, so even a mark-only stall is pushed
+// (operator decision). 🔴 ONLY WHERE THE CHIEF JUDGES THE OWNER LIVE: a
+// decision is read (settleEpisode) only when f.ChiefJudges — the owner on the
+// chief's live-nudge list — so for an owner the chief only shadows there is
+// no decision here and a notify pushes nothing: a shadow chief changes no
+// outcome.
+func chiefNotified(f episodeFacts) bool {
+	return f.Decided && f.D.Outcome == chiefnudge.OutcomeNotified
+}
+
 // episodeVerdict is what one open, unpushed episode does now: verdictPush,
-// verdictHold, or a sessionstate.Quiet* reason (a quiet row, no push).
+// verdictHold, verdictStalled, or a sessionstate.Quiet* reason (a quiet row,
+// no push).
+//
+// 🔴 A JUDGED STALL IS NOT PUSHED: a stop the classifier judged stalled
+// (stallMarkOnly) whose rules below end in verdictPush is verdictStalled
+// instead — unless the chief judged it "notify" (chiefNotified), which still
+// pushes. Its quiet reasons and holds are unchanged, so its Asks row still
+// says why.
 //
 // 🔴 A FAILURE NEVER QUIETS A STOP: only a sent nudge, a "leave" on a stop
 // that asked nothing, and the owner having spoken last are quiet; everything
@@ -193,6 +253,16 @@ const (
 // grace is HELD (verdictHold), never quiet: the first pass after the grace
 // pushes it, unless it ended first.
 func episodeVerdict(f episodeFacts) string {
+	v := episodePushVerdict(f)
+	if v == verdictPush && stallMarkOnly(f.Stalled, f.Waiting, f.Asked) && !chiefNotified(f) {
+		return verdictStalled
+	}
+	return v
+}
+
+// episodePushVerdict is episodeVerdict before its stall rule: what the stop
+// would do if every stop that needs a push were pushed.
+func episodePushVerdict(f episodeFacts) string {
 	switch {
 	case f.Waiting:
 		if insideGrace(f.OpenFor, f.Grace) {
@@ -301,11 +371,12 @@ func (s *Server) settleEpisode(octx context.Context, ep sessionstate.Episode, f 
 		return
 	}
 	f.Grace = s.waitingGrace
+	f.Stalled = ep.State == sessionstate.StateStalled
 	if !f.Waiting && f.ChiefJudges && !f.OwnerLast {
 		f.D, f.Decided = s.streakDecision(octx, ep)
 	}
 	switch v := episodeVerdict(f); v {
-	case verdictHold:
+	case verdictHold, verdictStalled:
 	case verdictPush:
 		s.pushEpisode(octx, ep, idle, hosts)
 	default:
@@ -1145,6 +1216,13 @@ type episodeRow struct {
 	// hub read), nil for none muster can name.
 	wait   *attentionItem
 	opened time.Time
+	// ep is the episode itself; own: it is the reader's own (not a team's);
+	// reply its mirrored window's reply target (sessionReplyTo), nil for none;
+	// act the row's controls (episodeRowActions), drawn on the Asks page.
+	ep    sessionstate.Episode
+	own   bool
+	reply *sessionReply
+	act   episodeActions
 }
 
 // episodeRowsExcept is the open episodes ctx's owner's Asks list draws as
@@ -1198,9 +1276,19 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 			hosts = teamHosts[ep.Owner]
 		}
 		who, _, _, _ := s.episodeWho(ctx, ep, hosts)
-		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt}
+		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt, ep: ep, own: ep.Owner == own}
 		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
 			row.wait = &it
+		}
+		// The row's controls, for the Asks page's renders only (rd.inline):
+		// a count or a badge draws no row, so it builds no form and reads
+		// no queue.
+		if rd.inline {
+			if row.own && ep.Kind == sessionstate.KindMirror {
+				row.reply = sessionReplyTo(rd.hosts, ep.Host, ep.TmuxSession, ep.Window)
+				s.withQueued(ctx, row.reply)
+			}
+			row.act = s.episodeRowActions(row)
 		}
 		rows = append(rows, row)
 	}
@@ -1214,7 +1302,7 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<ul class="` + ui.AsksFeedGridClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
+	b.WriteString(`<ul class="` + ui.AsksFeedPartClass + `" aria-label="Stalled and waiting sessions" data-testid="attention-episodes" data-attention-episodes>
 `)
 	if err != nil {
 		b.WriteString(ui.AsksEmptyHTML(` data-asks-empty="episodes-error" data-attention-episodes-error`, "", "", "The stalled and waiting sessions could not be read.", "") + "\n")
@@ -1233,7 +1321,7 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 		if r.wait != nil {
 			line = attentionWaitLineHTML(*r.wait)
 		}
-		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now))
+		b.WriteString(episodeCardHTML(r.key, r.state, r.who, cls, quiet, line, r.opened, now, r.act))
 	}
 	b.WriteString("</ul>\n")
 	return b.String()
@@ -1245,7 +1333,11 @@ func episodeRowsListHTML(rows []episodeRow, err error, now time.Time) string {
 // session in its footer — the way in, through the tap route. extra is a class
 // added to the card (a quiet episode's dimming), quiet the sub line's quiet
 // reason.
-func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now time.Time) string {
+//
+// act is the row's controls (episodeRowActions; the zero value for none): its
+// reply box under what it waits on, and Stop and Dismiss ending its footer,
+// after View in session.
+func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now time.Time, act episodeActions) string {
 	esc := html.EscapeString
 	words, tone := "Stalled", "stalled"
 	if state == sessionstate.StateNeedsYou {
@@ -1259,7 +1351,17 @@ func episodeCardHTML(key, state, who, extra, quiet, line string, opened, now tim
 ` + ui.AsksHeadHTML(ui.AsksHead{Badge: ui.AsksKindBadge(tone, words), Who: ui.AsksWhoHTML(
 		`<span class="`+ui.AsksTitleClass+`" data-attention-episode-where>`+esc(who)+`</span>`,
 		`<span class="sr-only" data-attention-episode-state>`+esc(words)+`</span><time datetime="`+opened.UTC().Format(time.RFC3339)+`">`+esc(attentionAge(now.Sub(opened)))+`</time>`+quiet)}) +
-		line + `
-<div class="` + ui.AsksCardFooterClass + `" data-asks-footer><a href="` + esc(attentionOpenURL(key)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session data-attention-episode-open>` + askViewInSession + `</a></div></li>
+		line + act.reply + `
+<div class="` + ui.AsksCardFooterClass + `" data-asks-footer><a href="` + esc(attentionOpenURL(key)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session data-attention-episode-open>` + askViewInSession + `</a>` +
+		episodeFooterEnd(act) + `</div>` + act.forms + `</li>
 `
+}
+
+// episodeFooterEnd is a stalled row's footer's end: Stop and Dismiss, pushed
+// to the right; "" for a row with neither.
+func episodeFooterEnd(act episodeActions) string {
+	if act.stop == "" && act.dismiss == "" {
+		return ""
+	}
+	return `<span class="flex-1"></span>` + act.stop + act.dismiss
 }

@@ -457,12 +457,12 @@ for (const vp of [
       await page.goto(origin + '/account');
       await expect(page.locator('[data-testid="notify-tmux"]')).toHaveAttribute('data-state', 'off');
       await expect(page.locator('[data-testid="notify-tmux"]')).toContainText('Show technical session names');
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(name);
 
       // 2. On: persists, and the row names where the session is.
       await setSwitch(page, true);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(`${name} · cobalt:${w} @ ${host}`);
 
       // A LIVE refresh keeps it: another window starts waiting, the server's
@@ -485,7 +485,7 @@ for (const vp of [
 
       // 3. Off again: exactly the name again.
       await setSwitch(page, false);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(askRow(page, w)).toHaveText(name);
     });
 
@@ -528,7 +528,7 @@ for (const vp of [
         await flip(true);
         await expect(button).toHaveText('Turn off');
         await expect(button).toHaveAccessibleName('Turn off: Start notifications with the computer and session name');
-        await page.goto(origin + '/attention');
+        await page.goto(origin + '/asks');
         await expect(askRow(page, w), 'a list is not a push title: exactly the name').toHaveText(name);
 
         await flip(false);
@@ -567,7 +567,7 @@ test.describe('phone 390×844 touch: plain session names', () => {
     await rig.waitListed(page, `cobalt:${windows.phone}`);
 
     // THE ASKS CARD.
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const card = page.locator('[data-attention-item][data-kind="session"]', { has: page.locator('[data-attention-name]', { hasText: names.phone }) });
     await expect(card).toBeVisible();
     await shot(page, 'asks-card');

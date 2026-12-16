@@ -112,7 +112,7 @@ func TestAnAgentsFileReachesItsAskAndOnlyWhoMayReadTheAskFetchesIt(t *testing.T)
 	}
 	// The ask page and the Asks list draw it as a thumbnail on that route.
 	thumb := `<img src="` + path + `"`
-	for _, page := range []string{askPagePath(ask.ID), "/attention"} {
+	for _, page := range []string{askPagePath(ask.ID), "/asks"} {
 		if body := w.do(w.h, http.MethodGet, page, "", cred{sessionUser: w.a.uid}).Body.String(); !strings.Contains(body, thumb) ||
 			!strings.Contains(body, `data-ask-why="agent"`) || !strings.Contains(body, "Checking the new header before I ship it") {
 			t.Errorf("%s does not draw the thumbnail and the why:\n%.2000s", page, body)

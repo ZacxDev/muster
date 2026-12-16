@@ -28,7 +28,6 @@ var teamSweepClasses = map[string]string{
 	"session_push.go Server.episodeNotification":             "session episodes",
 	"host_dispatch_done.go Server.announceHostOutcome":       "never: host dispatches are personal (host_dispatches is personal)",
 	"succession.go Server.armSuccessionPush":                 "never: succession is a person's chief's; refused on team sessions (G4)",
-	"session_route_notify.go Server.notifyChiefRouted":       "never withdrawn: information only, replaced by its tag",
 	"dispatch_hold_tools.go Server.pushSessionDispatch":      "never withdrawn: information only, replaced by its tag",
 	"dispatch_hold_host.go Server.pushSessionHostDispatch":   "never withdrawn: information only, replaced by its tag; host dispatches are personal",
 	"morning_report.go Server.morningReportFor":              "never withdrawn: information only, replaced by its tag; a person's own report (morning_reports is personal)",

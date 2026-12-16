@@ -638,6 +638,7 @@ var bannerExempt = map[string]string{
 	envAgentCCAccounts:    "printed on the claude-code arm of the `agent kinds:` line (names only); same reason as " + envAgentCCImage,
 	envAgentCCTokenPrefix: "a PREFIX naming subscription credentials: the banner names the prefix and never a value (TestTheKindsBannerLineNamesAccountsNeverTokens)",
 	envAgentCCStorage:     "an optional size for the claude-code volume; refused at boot without the kind, defaulted with it (agentspec.DefaultClaudeCodeStorage)",
+	envAgentCCEphemeral:   "an optional ephemeral-storage budget for claude-code containers; refused at boot without the kind or unparseable, defaulted with it (defaultAgentCCEphemeral)",
 	envAgentCCCooldown: "an optional limit of the claude-code account pool; refused at boot without the kind, defaulted " +
 		"with it (ccpool.DefaultCooldown, config.ccPoolLimits), so there is no OFF state to announce",
 	envAgentCCMaxJobs: "an optional, opt-in limit of the claude-code account pool (unset is no cap, config.ccPoolLimits); " +

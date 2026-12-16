@@ -335,7 +335,7 @@ func TestAPageFromCreationToAStrangersResponse(t *testing.T) {
 
 	// The owner taps Approve link on the Attention view's real form.
 	body, hdr := form(url.Values{"option": {pageShareApproveLabel}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("approve: %d %s", w.Code, w.Body.String())
 	}
 	// page_get never shows it again, approved or not.

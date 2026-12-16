@@ -1,4 +1,4 @@
--- muster 0243 — AN OWNER'S AUTO-APPROVAL POLICY FOR CONTENT SETS
+-- muster 0245 — AN OWNER'S AUTO-APPROVAL POLICY FOR CONTENT SETS
 -- (internal/plugins content_policies.go; internal/api content_policies.go;
 -- docs/plugins.md "Auto-approval policies").
 --
@@ -33,7 +33,7 @@
 -- deleted by muster (only disabled), and a plugin's deletion removes its
 -- policies and its sets alike (both cascade from plugins).
 --
--- Must apply after its predecessor, 0242 (the contiguity test refuses a gap).
+-- Must apply after its predecessor, 0244 (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT (and db.contentPoliciesMigrationVersion) at merge if main
 -- moved.
 --
@@ -46,7 +46,7 @@
 --   ALTER TABLE public.plugin_content_sets DROP COLUMN IF EXISTS policy_id, DROP COLUMN IF EXISTS author_task_id,
 --     DROP COLUMN IF EXISTS author_agent_id, DROP COLUMN IF EXISTS author_officer;
 --   DROP TABLE IF EXISTS public.plugin_content_policies;
---   DELETE FROM schema_migrations WHERE version = 243;
+--   DELETE FROM schema_migrations WHERE version = 245;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';

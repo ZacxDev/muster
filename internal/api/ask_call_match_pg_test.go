@@ -237,3 +237,35 @@ func TestAHeldDispatchCardIsNeverAQuestionsCard(t *testing.T) {
 		t.Errorf("the question's call took the held dispatch card %d", st.AskID)
 	}
 }
+
+// TestAStoredQuestionWithAFieldTheToolNeverReceivedIsStillItsCard: an
+// opencode runtime records the arguments its model WROTE, and its MCP client
+// sends the tool only the fields the tool declares, so a chief whose model
+// added a field of its own ("context", attention_ask's) had its question
+// filed while the stored call kept the extra field. The chat must draw that
+// call as the chief's question card, bound to the card it filed (so it is
+// answered in the chat and never pinned as an unplaced ask). RED at
+// origin/main: the strict reading drew a plain tool row bound to nothing.
+func TestAStoredQuestionWithAFieldTheToolNeverReceivedIsStillItsCard(t *testing.T) {
+	f := newMatchFixture(t)
+	f.begin(t)
+	a := f.raise(t, true, "Which build should ship?", "Stable", "Beta")
+	const args = `{"question":"Which build should ship?","context":"Release notes are ready for both.",` +
+		`"options":[{"label":"Stable","description":"The tested one"},{"label":"Beta"}],"multi":false}`
+	v := f.drawn(t, emptyCall(askOwnerTool, "c_build", args)...)
+	if got := v.OwnerCards["c_build"].AskID; got != a {
+		t.Errorf("the call's card is ask %d, want %d", got, a)
+	}
+	if !ui.OwnerAskCardsDrawn(v.Messages)["c_build"] {
+		t.Error("the chat does not draw the call as the chief's question card")
+	}
+	for _, c := range v.PinnedAsks {
+		if c.ID == a {
+			t.Errorf("ask %d is pinned as unplaced, though its call draws it", a)
+		}
+	}
+	// The tool itself still refuses a field it does not take.
+	if _, err := ui.DecodeOwnerAsk(args); err == nil {
+		t.Error("control: the tool's reading accepted a field it does not take")
+	}
+}

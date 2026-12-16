@@ -78,13 +78,13 @@ var (
 )
 
 // TestAnAnswersDeliveryLineNamesTheExactTmuxTarget: the Answered tab's feed
-// (GET /attention/items?part=answered, its live refresh), each card's source
+// (GET /asks/items?part=answered, its live refresh), each card's source
 // and delivery line whole.
 func TestAnAnswersDeliveryLineNamesTheExactTmuxTarget(t *testing.T) {
 	s := whereServer(t)
 	s.ext.Attention = whereAnswered{answered: whereAnsweredAsks()}
 	rec := httptest.NewRecorder()
-	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/attention/items?part=answered", nil).WithContext(s.attentionPrincipal(context.Background(), 1)))
+	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/asks/items?part=answered", nil).WithContext(s.attentionPrincipal(context.Background(), 1)))
 	chunks := strings.Split(rec.Body.String(), `<li id="answered-`)[1:]
 	if len(chunks) != len(whereDeliveries) {
 		t.Fatalf("%d answered cards, want %d:\n%s", len(chunks), len(whereDeliveries), rec.Body.String())

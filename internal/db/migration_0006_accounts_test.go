@@ -132,7 +132,8 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
 //   - session_shares (0211, a mirrored session's share links).
-//   - plugin_content_policies (0243, an owner's auto-approval policies for content sets).
+//   - asks_wait_done (0243, a waiting window's Done on the Asks page).
+//   - plugin_content_policies (0245, an owner's auto-approval policies for content sets).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -183,6 +184,7 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"session_shares",
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
 	"preview_chat_llm_usage",
+	"asks_wait_done",
 	"plugin_content_policies"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
@@ -280,7 +282,7 @@ var wantForeignKeys = []string{
 	// 0210: a read-back goes with its owner and with its plugin.
 	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
-	// 0243: an auto-approval policy goes with its owner and with its plugin.
+	// 0245: an auto-approval policy goes with its owner and with its plugin.
 	"plugin_content_policies|plugin_content_policies_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_content_policies|plugin_content_policies_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
 	// 0211: a share link goes with its owner and its maker; the account a
@@ -297,6 +299,8 @@ var wantForeignKeys = []string{
 	"preview_chat_messages|preview_chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"preview_chat_messages|preview_chat_messages_chat_owner_fkey|FOREIGN KEY (chat_id, owner_id) REFERENCES preview_chats(id, owner_id) ON DELETE CASCADE",
 	"preview_chat_llm_usage|preview_chat_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0243: a waiting window's Done goes with its owner.
+	"asks_wait_done|asks_wait_done_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0213: a share's preview hand-off goes with its share.
 	"plugin_handoffs|plugin_handoffs_share_id_fkey|FOREIGN KEY (share_id) REFERENCES session_shares(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
@@ -435,6 +439,10 @@ var wantForeignKeys = []string{
 	// 0226: the owner-asks key that raised the ask (set only from the
 	// authenticated key, so always the ask owner's own key).
 	"attention_asks|attention_asks_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
+	// 0244: the owner's typed message a chief's question was filed under
+	// (internal/api chief_say_so.go): written by muster's own check, and the
+	// message re-read as the chief's own, in the asking chat, when it is used.
+	"attention_asks|attention_asks_say_so_message_id_fkey|FOREIGN KEY (say_so_message_id) REFERENCES chat_messages(id) ON DELETE SET NULL",
 	"pins|pins_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
 	"pins|pins_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"uploads|uploads_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

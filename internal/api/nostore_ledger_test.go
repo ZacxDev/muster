@@ -99,6 +99,7 @@ var noStoreLiterals = map[string]string{
 	"staticCacheControl":        "another build's /static/ bytes, or a page script's bare path (a CDN rewrites no-cache)",
 	"staticHandler":             "a missing /static/ file (an edge must not keep a script's 404)",
 	"handleAgentChatLog":        "the chat-log partial",
+	"serveChatTurnAsks":         "the chat-log partial's running-turn asks (?part=turn-asks, chat_turn_asks.go)",
 	"handleChiefChatContext":    "the chief chat's context chip",
 	"handleOfficerChatLog":      "an officer's chat-log partial (its Chat tab polls it)",
 	"handleContentEntryDetail":  "a content entry's detail sheet (its state and veto window move)",
@@ -109,6 +110,9 @@ var noStoreLiterals = map[string]string{
 	"handleAttentionDone":       "the Asks page's Done feed",
 	"writeAsksSearchLive":       "the Asks search box's results as you type",
 	"asksCardFailed":            "an Asks card's refusal fragment",
+	"asksInlineGone":            "an Asks card's refusal fragment (an inline action on a card that is gone)",
+	"asksInlineFailed":          "an Asks card's refusal fragment (an inline action the server could not take)",
+	"handleLegacyAttention":     "the old /attention address's 301 (never cached: a rollback must not strand cached links)",
 	"writeSettledCard":          "an Asks card settled in place",
 	"handleAttentionOpen":       "an ask opened from a push",
 	"handleAttentionSummary":    "the attention summary a status bar polls",
@@ -203,7 +207,7 @@ func TestTheSecretPagesAreNoStoreAndOnlyTheViewsAreRestorable(t *testing.T) {
 	f.s.gt.Accounts = &memAccounts{rows: f.store}
 	sub := f.member("admin@example.com", authz.OperatorUserID, authz.RoleAdmin)
 	at, rt, _ := f.fake.Mint(sub)
-	signedIn := []string{"/attention", "/account", "/account/tokens", ui.CredentialsPath, "/account/passkeys",
+	signedIn := []string{"/asks", "/account", "/account/tokens", ui.CredentialsPath, "/account/passkeys",
 		"/plugins", "/flows", "/admin/users", "/admin/invites"}
 	for _, path := range signedIn {
 		w := do(f.edge, "GET", path, nil, withCookies(at, rt), asNavigation)

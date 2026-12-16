@@ -48,9 +48,11 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /connectors': { where: 'full', url: '/connectors', ready: '#panel-connectors button' },
   // Account → Hosts (join a machine by its code): the mirror is on there.
   'GET /account/hosts': { where: 'full', url: '/account/hosts', ready: '#host-join-code' },
-  'GET /attention': { where: 'shared', url: '/attention', ready: '[data-testid="attention-items"] li' },
+  'GET /asks': { where: 'shared', url: '/asks', ready: '[data-testid="attention-items"] li' },
+  // The Asks page's History (Done, decided Drafts, Nudges, Log), on its Done tab.
+  'GET /asks/history': { where: 'shared', url: '/asks/history', ready: '#asks-tabs [role="tab"][aria-selected="true"]' },
   // An open ask's own page (ASK: one made for the measurement, removed after).
-  'GET /attention/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
+  'GET /asks/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
   'GET /flows': { where: 'shared', url: '/flows', ready: 'main form button[type="submit"], main form button:not([type])' },
   'GET /share': { where: 'shared', url: '/share?title=Layout%20probe&text=hello', ready: '#task-modal textarea[name="body"]' },
   'GET /account': { where: 'shared', url: '/account', ready: '#notifications' },
@@ -212,20 +214,22 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /shared/{id}': 'measured in session-guest.spec.ts (a guest\'s shared session)',
   'GET /shared/{id}/asks': 'an HTML fragment (the shared session\'s own questions, polled into the page)',
   'GET /send-queue': 'an htmx partial (the queue list)',
-  'GET /attention/items': 'an html partial (the attention list)',
-  'GET /attention/badge': 'an htmx partial (the attention count badge)',
+  'GET /asks/items': 'an html partial (the attention list)',
+  'GET /asks/badge': 'an htmx partial (the attention count badge)',
+  'GET /attention': 'a 301 to /asks, the Asks page\'s former address (no document of its own)',
+  'GET /attention/{rest...}': 'a 301 to the same address under /asks (no document of its own)',
   'GET /account/devices/live': 'an htmx partial (Account → Devices\' list, re-fetched live)',
-  'GET /attention/drafts': 'JSON (the Asks page\'s Reply drafts lists, re-fetched live)',
-  'GET /attention/log': 'an HTML fragment (the Asks page\'s Log tab panel, fetched when the tab is opened)',
-  'GET /attention/asker': 'an HTML fragment (a session page\'s asks badge, re-fetched live)',
-  'GET /attention/open/{key}': 'a redirect (a notification\'s tap, resolved to its session or its Asks item)',
+  'GET /asks/drafts': 'JSON (the Asks page\'s Reply drafts lists, re-fetched live)',
+  'GET /asks/log': 'an HTML fragment (the Asks page\'s Log tab panel, fetched when the tab is opened)',
+  'GET /asks/asker': 'an HTML fragment (a session page\'s asks badge, re-fetched live)',
+  'GET /asks/open/{key}': 'a redirect (a notification\'s tap, resolved to its session or its Asks item)',
   'GET /notify/open': 'a redirect (an agent\'s notification tap to an allowlisted address, re-checked on every tap; no document of its own)',
   'GET /static/': 'static files',
   'GET /sw.js': 'service worker script',
   'GET /tasks/{id}/attachments/{aid}': 'a file download',
   'GET /f/{id}': 'a file download (the signed link an agent fetches)',
   'GET /uploads/{id}/file': 'a file download (the owner\'s attachment thumbnail)',
-  'GET /attention/asks/{id}/attachments/{upload}': 'a file download, not a rendered page (an ask\'s attachment: its thumbnail and full-size view)',
+  'GET /asks/asks/{id}/attachments/{upload}': 'a file download, not a rendered page (an ask\'s attachment: its thumbnail and full-size view)',
   'GET /plugins/drafts/{id}/media/{n}': 'a file download (an outbound draft\'s image or video, on its card)',
   'GET /plugins/content-entries/{id}/media/{n}': 'a file download (a content entry\'s bound image or video, on its card)',
   // Shareable pages need MUSTER_PAGES and an agent-made page, which no server
@@ -351,7 +355,7 @@ for (const vp of viewports) {
       try {
         for (const [route, p] of Object.entries(PAGES)) {
           if (p.where !== 'shared') continue;
-          const url = p.url === 'ASK' ? `/attention/asks/${askID}` : p.url;
+          const url = p.url === 'ASK' ? `/asks/asks/${askID}` : p.url;
           const r = await measure(page, url, p.ready);
           seen.push(`${route} ${r.total}`);
           if (r.total >= BAR) bad.push(report(`${route} (${url})`, r));

@@ -116,6 +116,12 @@ type NavDocumentView struct {
 	// TestTheKeptNarrowPagesAreEnumerated): one cannot join or leave it
 	// unnoticed.
 	Narrow bool
+	// Full drops the column's cap (NavDocumentFullClass): the content takes
+	// the whole width beside the side nav, on every screen. ONLY for a page
+	// whose cards flow into as many columns as fit (the Asks page: its feed
+	// is an auto-fill grid, ui.AsksFeedGridClass), never for a page of
+	// sentences. Its ledger is internal/api's TestTheFullWidthPagesAreEnumerated.
+	Full bool
 }
 
 // 🔴 EVERY NAV PAGE IS WIDE BY DEFAULT (operator decision: widen by default).
@@ -134,6 +140,12 @@ type NavDocumentView struct {
 var NavDocumentColumnClass = contentMaxW() + " min-w-0 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
 
 const NavDocumentNarrowClass = "mx-auto w-full max-w-sm px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-6"
+
+// NavDocumentFullClass is a full-width page's column (NavDocumentView.Full):
+// the default column's gutter and padding without its width ladder
+// (contentMaxW), so the page fills the window beside the side nav. On a phone
+// it is the same box as the default column there (the window's width).
+const NavDocumentFullClass = "w-full min-w-0 px-4 pb-[calc(4rem+env(safe-area-inset-bottom))] pt-4"
 
 // NavCardGridClass lays a page's cards out in columns as its column widens:
 // one on a phone or tablet, two on a laptop, three on a big desktop, four on
@@ -285,11 +297,14 @@ func navColumnBody(v NavDocumentView) g.Node {
 	)
 }
 
-// navColumnClass is the column's class: the wide default, or a kept-narrow
-// page's.
+// navColumnClass is the column's class: the wide default, a kept-narrow
+// page's, or a full-width page's.
 func navColumnClass(v NavDocumentView) string {
-	if v.Narrow {
+	switch {
+	case v.Narrow:
 		return NavDocumentNarrowClass
+	case v.Full:
+		return NavDocumentFullClass
 	}
 	return NavDocumentColumnClass
 }

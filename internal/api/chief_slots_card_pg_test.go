@@ -84,7 +84,7 @@ func (f *slotsFixture) openNotices(t *testing.T) []int64 {
 
 // stopFromCard posts a row's Stop as ctx's principal.
 func (f *slotsFixture) stopFromCard(ctx context.Context, card, agent int64, back string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/attention/chief-slots/"+strconv.FormatInt(card, 10)+"/agents/"+strconv.FormatInt(agent, 10)+"/stop",
+	req := httptest.NewRequest(http.MethodPost, "/asks/chief-slots/"+strconv.FormatInt(card, 10)+"/agents/"+strconv.FormatInt(agent, 10)+"/stop",
 		strings.NewReader(url.Values{"back": {back}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req = req.WithContext(ctx)
@@ -208,7 +208,7 @@ func TestTheSlotsCardListsTheOccupants(t *testing.T) {
 		if !strings.Contains(row, "slot fixture "+strconv.Itoa(i)) {
 			t.Errorf("row %d does not carry its task's title:\n%s", i, row)
 		}
-		if !strings.Contains(row, "/attention/chief-slots/"+strconv.FormatInt(cards[0], 10)+"/agents/"+strconv.FormatInt(ag.ID, 10)+"/stop") {
+		if !strings.Contains(row, "/asks/chief-slots/"+strconv.FormatInt(cards[0], 10)+"/agents/"+strconv.FormatInt(ag.ID, 10)+"/stop") {
 			t.Errorf("row %d has no Stop for agent %d:\n%s", i, ag.ID, row)
 		}
 		if strings.Contains(row, chiefSlotsWorking) {
@@ -247,7 +247,7 @@ func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 	if rec.Code != http.StatusSeeOther {
 		t.Fatalf("the Stop answered HTTP %d %s", rec.Code, rec.Body)
 	}
-	if loc := rec.Header().Get("Location"); loc != "/attention#ask-"+strconv.FormatInt(cards[0], 10) {
+	if loc := rec.Header().Get("Location"); loc != "/asks#ask-"+strconv.FormatInt(cards[0], 10) {
 		t.Errorf("the Stop landed on %q; want the open card on the feed", loc)
 	}
 	if n := f.sp.stops(victim.ID, 1); n != 1 {
@@ -325,14 +325,14 @@ func TestTheSlotsCardClosesWhenTheLastListedAgentStops(t *testing.T) {
 	}
 	f.mustNotStop(t, late.ID, "a Stop of an agent the card does not list")
 	if rec := f.stopFromCard(f.asOwner, id, pair[0].ID, chiefSlotsBackFeed); rec.Code != http.StatusSeeOther ||
-		rec.Header().Get("Location") != "/attention#ask-"+strconv.FormatInt(id, 10) {
+		rec.Header().Get("Location") != "/asks#ask-"+strconv.FormatInt(id, 10) {
 		t.Fatalf("the first Stop: HTTP %d to %q; want the open card", rec.Code, rec.Header().Get("Location"))
 	}
 	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Open {
 		t.Fatalf("after the first of two Stops the card is %q, want open", a.Status)
 	}
 	rec := f.stopFromCard(f.asOwner, id, pair[1].ID, chiefSlotsBackFeed)
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/attention?settled="+strconv.FormatInt(id, 10)+"#ask-"+strconv.FormatInt(id, 10) {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/asks?settled="+strconv.FormatInt(id, 10)+"#ask-"+strconv.FormatInt(id, 10) {
 		t.Fatalf("the last Stop: HTTP %d to %q; want the card settled on the feed", rec.Code, rec.Header().Get("Location"))
 	}
 	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Cancelled {
@@ -357,7 +357,7 @@ func TestDismissClosesTheSlotsCard(t *testing.T) {
 	if len(cards) != 1 {
 		t.Fatalf("open slots cards %v, want 1", cards)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/attention/asks/"+strconv.FormatInt(cards[0], 10)+"/cancel", nil)
+	req := httptest.NewRequest(http.MethodPost, "/asks/asks/"+strconv.FormatInt(cards[0], 10)+"/cancel", nil)
 	req = req.WithContext(f.asOwner)
 	req.SetPathValue("id", strconv.FormatInt(cards[0], 10))
 	rec := httptest.NewRecorder()
@@ -620,7 +620,7 @@ func TestTheChiefSlotsToolRaisesTheCardAndStopsNothing(t *testing.T) {
 // registered under (provisioner_seam_test derives routes from literals) is
 // the path the card's rows post to.
 func TestTheSlotsStopRouteIsTheRegisteredOne(t *testing.T) {
-	if chiefSlotsStopPath != "/attention/chief-slots/{ask}/agents/{id}/stop" {
-		t.Fatalf("chiefSlotsStopPath = %q; the registered route is /attention/chief-slots/{ask}/agents/{id}/stop", chiefSlotsStopPath)
+	if chiefSlotsStopPath != "/asks/chief-slots/{ask}/agents/{id}/stop" {
+		t.Fatalf("chiefSlotsStopPath = %q; the registered route is /asks/chief-slots/{ask}/agents/{id}/stop", chiefSlotsStopPath)
 	}
 }

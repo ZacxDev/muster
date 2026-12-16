@@ -1079,6 +1079,18 @@ func (w askLoggingAttention) CancelTeamPageCard(ctx context.Context, id int64) (
 	return a, err
 }
 
+// RecordSaySo forwards the say-so stamp (chief_say_so.go saySoStore): with
+// the ask log on, a store that has it must still be found by the assertion,
+// or no chief question is ever stamped and no answer counts. A store without
+// it stamps nothing, as the bare store would.
+func (w askLoggingAttention) RecordSaySo(ctx context.Context, id int64, so attention.SaySo) error {
+	st, ok := w.Store.(saySoStore)
+	if !ok {
+		return nil
+	}
+	return st.RecordSaySo(ctx, id, so)
+}
+
 // askLogAttentionOpened queues the capture of attention ask a.
 func (s *Server) askLogAttentionOpened(a attention.Ask) {
 	s.askLogDo(a.Owner, asklog.KindAttention, func(ctx context.Context) error {

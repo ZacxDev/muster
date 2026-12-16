@@ -282,8 +282,9 @@ func (s *Server) chiefPinnedAsks(ctx context.Context, chiefID int64, placed map[
 	return out
 }
 
-// chiefChatPlaced is the asks a chief's chat draws at a call: its inline ask
-// cards, and the stored question cards it draws as cards (#496's rule).
+// chiefChatPlaced is the asks a chief's chat draws in place: its inline ask
+// cards, the stored question cards it draws as cards (#496's rule), and the
+// running turn's asks at its end (TurnAsks).
 func chiefChatPlaced(v *ui.AgentDetailView) map[int64]bool {
 	placed := map[int64]bool{}
 	for _, c := range v.AskCards {
@@ -291,6 +292,10 @@ func chiefChatPlaced(v *ui.AgentDetailView) map[int64]bool {
 	}
 	for id := range ownerCardsDrawn(v.Messages, v.OwnerCards) {
 		placed[id] = true
+	}
+	// ...and at its end, the asks of the turn still running (chatTurnAsks).
+	for _, c := range v.TurnAsks {
+		placed[c.ID] = true
 	}
 	return placed
 }

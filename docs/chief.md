@@ -627,14 +627,21 @@ The other way round, the chief is the one agent **not** offered
 `browser_flow_status`: its connectors are the standing grants you give it
 (`connectors_list` shows them), and it does not ask for browser flows.
 
+The chief has the [page tools](pages.md#the-agents-tools) every agent has,
+with wider reads. Its `page_list` and `page_get` reach every page you can
+read: your own, whoever made it (you, or any of your agents, officers or
+sessions), and your teams' pages. Each one says `made_by` and whether it is
+the chief's own (`yours`). It can still change, share or read responses only
+on pages it made. Nothing else the chief does reads a team's rows.
+
 On the docker compose install the chief is offered far less: only the tools
 it can run there, the ones pre-allowed in its container ([its
 tools](#on-the-docker-compose-install)).
 
 When the chief needs you to choose something, it asks with `ask_owner`: the
 question appears in its chat as a card with a button per option and an
-"Other" box for your own answer. Tap one (or send Other) and that is sent as
-your next message; the card then shows your answer, and still does after a
+"Other" box for your own answer (with the [microphone](dictation.md) when
+dictation is on). Tap one (or send Other) and that is sent as your next message; the card then shows your answer, and still does after a
 reload. Asking ends the chief's turn.
 
 The card is also an ordinary [attention ask](attention.md) raised by the chief,
@@ -783,7 +790,7 @@ chief, before the task's text and muster's rules (which come last and win).
 With `owner_asked: true` it is the chief's relay of the message you typed.
 Without it (only on a task), it is accepted **only** as your own words:
 verbatim, your answer to an attention ask about that same task ("start a
-Claude Code agent and have it open with skill X") — given on `/attention`, or
+Claude Code agent and have it open with skill X") — given on `/asks`, or
 through one of your mirrored sessions' `attention_answer` (operator decision
 "Just remove the filter": a session fed outside text could therefore write a
 dispatched agent's prompt — the accepted risk is spelled out in
@@ -864,9 +871,62 @@ it closes in all of them at once, and leaves every pin; a second answer, from
 a card drawn before the first, is refused. It also leaves the group once it
 is dismissed or expires.
 
+**While the chief is still waiting.** A turn's rows, the call that raised an
+ask among them, are stored when the turn ends, so a question the chief asks
+and then waits on would have no call to be drawn under. Every question the
+chief asks in a chat (`ask_owner` and `attention_ask` alike) names that chat,
+and while a turn runs in the chat it draws the ones filed since its newest
+stored row at its end, just above "working…", re-read whenever one of your asks changes. Once the
+turn ends, its calls draw them and they leave the end. A stored `ask_owner`
+call whose arguments carry a field the tool does not take (an opencode
+runtime records what its model wrote; its client sends the tool only the
+fields it declares) is still drawn as its question card.
+
+**Opening a notification.** The notification of a question a chief chat
+asked opens that chat, scrolled to its card (wherever the chat draws it: at
+its call, at its end, or pinned), on the phone and the desktop alike. When
+the card cannot be placed there (the chat is gone), it opens the ask's page,
+as every other ask's notification does (a dispatched agent's, a mirrored
+session's).
+
+### Your answer counts as your say-so
+
+When you type "dispatch an agent for it, but ask me what you need first", the
+chief asks, you answer, and your answer is your say-so: the chief starts the
+agent in the turn your answer starts, and does not ask you to type a
+confirmation. muster checks, for `agent_dispatch`, its gate release and a host
+dispatch (`owner_asked: true`):
+
+- the chief's running turn is the delivery of your answer to its question;
+- the chief asked that question in this chat, during a turn that itself
+  counted: your typed message (checked as above, fresh sign-in included), or
+  an earlier answer of the same chain;
+- you answered it yourself (on a team's chief: the member who typed the
+  message the chain starts from, still an operator and not signed out since),
+  from a signed-in browser whose sign-in was inside the step-up window, as an
+  approval card's answer must be; an answer from a phone's notification, a
+  session's `attention_answer` or an API token does not count;
+- nothing else is running for the chief, as for a typed turn.
+
+On a stale sign-in, the card of a question whose answer would count (and its
+page, and its row on the Asks page) asks **Confirm it's you** first; once you
+confirm, your answer is recorded and counts. Every other question stays one
+tap, with no prompt, and on a fresh sign-in nothing changes. A phone's
+notification or another session can still answer such a question; that
+answer just does not count.
+
+What a chained start records names both: the task's comment, the push, and the
+start's audit row (`owner_answer_ask`, `owner_answer`) give the ask whose answer
+started it and that answer, beside your typed message it followed from.
+
+A question the chief asks while handling a plugin, mail or routed message never
+counts, nor does your answer to it, so an outside sender cannot start an agent
+through you by getting the chief to ask you something.
+
 ### Approving a start by tap
 
-A start needs your say-so: a message you typed in the chief's chat
+A start needs your say-so: a message you typed in the chief's chat, or your
+answer chained from one ([above](#your-answer-counts-as-your-say-so))
 (`owner_asked: true`, checked), or — on a task, for a pod — the prompt being
 verbatim your answer to an ask about it. When the chief calls `agent_dispatch`
 **outside** a turn you typed (for example after you answered its question on
@@ -2300,12 +2360,17 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 |---|---|---|---|
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
-| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
 | a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |
 | a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history; archiving the chat you are on takes you to the primary, archiving another leaves you where you are |
 | an archived chat | **Unarchive** | its row's ⋯ (show it with **Archived (n)**) | puts it back among the side chats; you stay on the chat you are on |
 | a side or archived chat | **Rename** | its row's ⋯ | turns the row into a text box: Enter or **Save** names the chat, Escape or **Cancel** leaves it as it was |
-| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
+| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | its **Continue** opens a confirmation inside the menu (what it does, the model you picked, **Continue** and **Cancel**); **Continue** there continues it in a new side chat on that model (below) |
+
+Each of these confirmations is drawn in the menu, in place of its choices:
+there is no browser dialog to miss. **Cancel** puts the choices back and sends
+nothing; Escape closes the menu, and the next time it opens it starts at the
+choices again.
 
 The primary cannot be archived. The sessions list puts the primary first, marked
 **★ Primary**, then the side chats by last activity, and the archived chats
@@ -2470,8 +2535,8 @@ NEW side chat on another model. The use it is built for: do the reading around
 work, starting from a short structured handover instead of the whole recon
 conversation. While on the side chat, open the sessions list (the bar over the transcript, on
 the page or in the panel) and use **Continue in a new session** in that chat's
-**⋯**: pick the runtime and model (the ones **New session** offers) and
-confirm. The route underneath is
+**⋯**: pick the runtime and model (the ones **New session** offers), tap
+**Continue**, and confirm with **Continue** in the menu. The route underneath is
 `POST /agents/{id}/sessions/{sid}/continue` with `runtime` and `model` form
 fields, validated exactly as a new session's are.
 
@@ -2611,7 +2676,7 @@ primary, and in its **⋯** use **Primary model**. It offers exactly what **+ Ne
 session** offers there: **Default**, **Opus**, **Sonnet** and **Haiku**, and
 (where [OpenRouter sessions](#openrouter-sessions-on-opencode) are on) the
 **OpenRouter model** search with your recent models; tap one (for OpenRouter,
-tap a match, then **Use**) and confirm.
+tap a match, then **Use**) and confirm with **Use this model**, in the menu.
 
 - **It takes effect now.** Your choice is saved, and a [fresh
   primary](#primary-and-side-chats) starts on it, with the usual handover

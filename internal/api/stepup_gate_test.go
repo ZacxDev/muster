@@ -513,12 +513,12 @@ func TestAStaleOwnersTypedTurnStartsNoAgent(t *testing.T) {
 		if _, why := s.ownerTurnFor(context.Background(), chief); why != "" {
 			t.Errorf("%s: ownerTurnFor refused %q; a stale owner's turn is still theirs for a route or an end card", c.name, why)
 		}
-		msg, why := s.dispatchTurnFor(context.Background(), chief)
+		so, why := s.dispatchTurnFor(context.Background(), chief)
 		if why != c.want {
 			t.Errorf("%s: dispatchTurnFor = %q, want %q", c.name, why, c.want)
 		}
-		if c.want == "" && msg.ID != 501 {
-			t.Errorf("%s: resolved message %d, want 501", c.name, msg.ID)
+		if c.want == "" && so.msg.ID != 501 {
+			t.Errorf("%s: resolved message %d, want 501", c.name, so.msg.ID)
 		}
 		clear()
 	}
@@ -624,7 +624,7 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 		}
 	}
 	// The refusal's own notice, through the one mapping every return page uses.
-	r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/asks/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_ = r.ParseForm()
 	w := httptest.NewRecorder()

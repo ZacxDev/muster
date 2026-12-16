@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -190,21 +192,16 @@ func TestRenameTurnsItsRowIntoAFormThatPostsToTheRenameRoute(t *testing.T) {
 	}
 }
 
-// TestFreshPrimaryConfirmsInsideItsMenu: the primary's Fresh primary is the
-// summary of a two-step <details> in its ⋯ — it posts nothing itself — whose
-// second step says the confirmation's words and holds "Start fresh primary"
-// (the one control that posts, to the fresh-primary route naming the primary
-// it replaces and the open chat) and a Cancel that posts nothing. No native
-// confirm. On the primary itself (5) and from another chat (8). RED at the
-// base: one submit button carrying hx-confirm (and, from 8, no ⋯ on the
-// primary at all).
+// TestFreshPrimaryConfirmsInsideItsMenu: the primary's Fresh primary is its
+// ⋯'s item, a submit of the one form posting to the fresh-primary route
+// (naming the primary it replaces and the open chat), inside the chiefs' inline
+// confirm (inlineConfirmOf): the step, hidden as drawn, says the
+// confirmation's words, with "Start fresh primary" and Cancel, both plain
+// buttons outside any form. No native confirm. On the primary itself (5) and
+// from another chat (8).
 func TestFreshPrimaryConfirmsInsideItsMenu(t *testing.T) {
 	const words = "Start a fresh primary chat? This one is archived (its history is kept), the chief writes a short " +
 		"handover here and starts the new one with it, and every delivery goes to the new chat from now on."
-	wants := map[int64]string{
-		5: "submit:Start fresh primary→/agents/42/sessions/fresh-primary?primary=5&current=5 button:Cancel→",
-		8: "submit:Start fresh primary→/agents/42/sessions/fresh-primary?primary=5&current=8 button:Cancel→",
-	}
 	for _, open := range []int64{5, 8} {
 		bar := ChiefChatBar{AgentID: 42, SessionID: open, Primary: open == 5}
 		sessions := rowMenuSessions()
@@ -218,39 +215,21 @@ func TestFreshPrimaryConfirmsInsideItsMenu(t *testing.T) {
 			continue
 		}
 		steps := allAttr(menu, "data-chief-fresh-primary-step")
-		if len(steps) != 1 || steps[0].Data != "details" || hasAttr(steps[0], "open") {
-			t.Errorf("on %d: Fresh primary is not one closed <details> in the menu (%d)", open, len(steps))
+		if len(steps) != 1 {
+			t.Errorf("on %d: %d Fresh primary steps in the menu, want 1", open, len(steps))
 			continue
 		}
-		step := steps[0]
-		item := findAttr(step, "data-chief-fresh-primary")
-		if item == nil || item.Data != "summary" || attrOf(item, "role") != "menuitem" || focusNodeText(item) != "Fresh primary" || insideTag(item, "form") {
-			t.Errorf("on %d: Fresh primary's item is not its step's summary, outside any form", open)
+		got := inlineConfirmOf(t, steps[0])
+		want := inlineConfirmShape{
+			Sentence: words, Go: "Start fresh primary", Hidden: true,
+			Forms: []string{"/agents/42/sessions/fresh-primary?primary=5&current=" + strconv.FormatInt(open, 10)},
 		}
-		var says []string
-		for _, p := range allAttr(step, "class") {
-			if p.Data == "p" {
-				says = append(says, focusNodeText(p))
-			}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("on %d: Fresh primary's confirm is\n%+v\nwant\n%+v", open, got, want)
 		}
-		if got := strings.Join(says, " | "); got != words {
-			t.Errorf("on %d: the step says %q, want %q", open, got, words)
-		}
-		var controls []string
-		for _, b := range allAttr(step, "type") {
-			if b.Data != "button" {
-				continue
-			}
-			post := ""
-			for p := b.Parent; p != nil; p = p.Parent {
-				if p.Type == html.ElementNode && p.Data == "form" {
-					post = attrOf(p, "hx-post")
-				}
-			}
-			controls = append(controls, attrOf(b, "type")+":"+focusNodeText(b)+"→"+post)
-		}
-		if got := strings.Join(controls, " "); got != wants[open] {
-			t.Errorf("on %d: the step's controls are %q, want %q", open, got, wants[open])
+		item := findAttr(steps[0], "data-chief-fresh-primary")
+		if item == nil || item.Data != "button" || attrOf(item, "type") != "submit" || attrOf(item, "role") != "menuitem" || focusNodeText(item) != "Fresh primary" {
+			t.Errorf("on %d: Fresh primary's item is not the form's menuitem submit", open)
 		}
 		if n := len(allAttr(doc, "hx-confirm")); n != 0 {
 			t.Errorf("on %d: %d native confirms in the list, want none", open, n)

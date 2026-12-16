@@ -64,7 +64,8 @@ import (
 // read is pushed too — an unknown state while its host still lists it waiting,
 // a host this process has known offline for the grace — the hold delays, it
 // never silences. It also opens one the hook missed, and pushes an idle
-// stop (session_push.go) — a stall is 10 minutes old by then.
+// stop (session_push.go) — a stall is 10 minutes old by then, and a stall the
+// classifier judged is marked, not pushed, unless the chief said notify.
 // ---------------------------------------------------------------------------
 
 // SessionStateInterval is how often the state pass runs.

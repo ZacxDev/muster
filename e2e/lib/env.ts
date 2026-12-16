@@ -794,6 +794,22 @@ export const chiefSlotsPort = port + 880;
 // chat, and the pin of an earlier primary's — its own password-mode server
 // (+890), clear of the blocks above.
 export const chiefChatAsksPort = port + 890;
+// tests/asks-one-feed.spec.ts: the Asks page as the owner works through it —
+// its own password-mode server with the mirror on and a fake host (+900),
+// clear of the blocks above.
+export const asksOneFeedPort = port + 900;
+// tests/chief-turn-asks.spec.ts: a chief's ask in its chat while it still
+// waits, and its notification opening that chat at the card — its own e2eterm
+// server (+910) and the fake chief runtime its turns go to (+911), clear of
+// the blocks above.
+export const chiefTurnAsksPort = port + 910;
+export const chiefTurnAsksFakePort = port + 911;
+// tests/agent-turn-asks.spec.ts: a dispatched agent's ask in its chat while
+// its turn runs, answered there — its own password-mode server (+920) and
+// the connect listener the agent's /mcp door needs (+921), clear of the
+// blocks above.
+export const agentTurnAsksPort = port + 920;
+export const agentTurnAsksConnectPort = port + 921;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

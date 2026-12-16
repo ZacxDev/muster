@@ -42,7 +42,7 @@ const (
 )
 
 func webCardPath(card int64, leaf string) string {
-	return "/attention/asks/" + strconv.FormatInt(card, 10) + "/stepup/passkey/" + leaf
+	return "/asks/asks/" + strconv.FormatInt(card, 10) + "/stepup/passkey/" + leaf
 }
 
 // webRig is the step-up race rig (a host officer's machine, the flaky
@@ -93,7 +93,7 @@ func (r *webRig) challengeFor(t *testing.T, card int64) string {
 // verify presents an assertion for credID (flags) on challenge ch at card's
 // verify route, answering answer.
 func (r *webRig) verify(at, rt string, card int64, ch, credID string, flags byte, answer string) *httptest.ResponseRecorder {
-	body := map[string]any{"challenge_id": ch, "answer": answer, "return": "/attention/asks/" + strconv.FormatInt(card, 10)}
+	body := map[string]any{"challenge_id": ch, "answer": answer, "return": "/asks/asks/" + strconv.FormatInt(card, 10)}
 	if credID != "" {
 		body["credential"] = gotruetest.Assertion(credID, flags)
 	}
@@ -179,7 +179,7 @@ func TestAStepUpCardIsConfirmedInTheBrowserWithAPasskey(t *testing.T) {
 	if ck := setCookies(w)[accessCookieName]; ck != nil {
 		t.Fatalf("the Confirm set a session cookie: %v", ck)
 	}
-	if next := jsonBody(t, w)["next"]; next != "/attention/asks/"+strconv.FormatInt(card, 10) {
+	if next := jsonBody(t, w)["next"]; next != "/asks/asks/"+strconv.FormatInt(card, 10) {
 		t.Fatalf("the Confirm's next page: %v", next)
 	}
 	if got := r.status(t, r.uid, x); got.Status != attention.Answered || got.Answer != "yes" {
@@ -295,8 +295,8 @@ func TestABrowserDecisionNeedsAPasskeyAssertion(t *testing.T) {
 		}
 	}
 	// A fresh sign-in is not enough: the plain answer form.
-	form := do(r.edge, http.MethodPost, "/attention/asks/"+strconv.FormatInt(card, 10)+"/answer",
-		url.Values{"option": {"Confirm"}, "return": {"/attention/asks/" + strconv.FormatInt(card, 10)}}, withCookies(r.at, r.rt))
+	form := do(r.edge, http.MethodPost, "/asks/asks/"+strconv.FormatInt(card, 10)+"/answer",
+		url.Values{"option": {"Confirm"}, "return": {"/asks/asks/" + strconv.FormatInt(card, 10)}}, withCookies(r.at, r.rt))
 	if form.Code >= 500 {
 		t.Fatalf("the answer form: %d", form.Code)
 	}
@@ -560,12 +560,12 @@ func TestTheBrowserOffersAPasskeyDecisionOnlyWhereOneCanWork(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	askPage := "/attention/asks/" + strconv.FormatInt(card, 10)
+	askPage := "/asks/asks/" + strconv.FormatInt(card, 10)
 	confirmBtn := `data-stepup-decide="Confirm"`
 
 	// No passkey: the phone line and where one is added; no Confirm; and the
 	// options mint no challenge.
-	for _, path := range []string{askPage, "/attention"} {
+	for _, path := range []string{askPage, "/asks"} {
 		body := page(path)
 		if strings.Contains(body, confirmBtn) || !strings.Contains(body, webPhoneLine) || !strings.Contains(body, `href="/account/passkeys"`) {
 			t.Fatalf("%s for an account with no passkey: want the phone line, where a passkey is added, and no Confirm", path)
@@ -582,10 +582,10 @@ func TestTheBrowserOffersAPasskeyDecisionOnlyWhereOneCanWork(t *testing.T) {
 	// A passkey added (muster forgets what it cached on an add: setPasskeyFlag).
 	r.fake.AddPasskey(r.subject(), "owner-cred")
 	recordPasskey(t, r.s, r.fake, r.subject(), "owner-cred", true)
-	for _, path := range []string{askPage, "/attention"} {
+	for _, path := range []string{askPage, "/asks"} {
 		body := page(path)
 		if !strings.Contains(body, webPasskeyLine) || !strings.Contains(body, confirmBtn) || !strings.Contains(body, `data-stepup-decide="Refuse"`) ||
-			!strings.Contains(body, `data-path="/attention/asks/`+strconv.FormatInt(card, 10)+`/stepup/passkey"`) {
+			!strings.Contains(body, `data-path="/asks/asks/`+strconv.FormatInt(card, 10)+`/stepup/passkey"`) {
 			t.Fatalf("%s for an account with a passkey draws no passkey Confirm/Refuse", path)
 		}
 	}

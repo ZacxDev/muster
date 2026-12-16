@@ -41,7 +41,9 @@ const (
 	// officer's dispatch approval card. Never an acting button.
 	KindConfirm Kind = "confirm"
 	// KindSession: a mirrored session waits at a prompt or is stalled, or the
-	// chief noticed one may be waiting.
+	// chief noticed one may be waiting. A stall the classifier judged is not
+	// pushed unless the chief said notify (internal/api session_push.go,
+	// stallMarkOnly): it is marked in the agent list instead.
 	KindSession Kind = "session"
 	// KindAttention: anything else in the attention queue (the event's
 	// default, for a push that names no finer kind).
@@ -53,8 +55,10 @@ const (
 	KindChief Kind = "chief"
 	// KindConnector: an agent asks for a connector.
 	KindConnector Kind = "connector"
-	// KindPlugin: a plugin message — a reply draft awaiting approval, or the
-	// chief routing something to a session.
+	// KindPlugin: plugin traffic that needs the owner — a draft awaiting
+	// approval (a reply, an officer's post or reply), an outreach batch, a
+	// pairing request. (A chief's route to a session is no longer pushed:
+	// internal/api session_routes.go.)
 	KindPlugin Kind = "plugin"
 	// KindPage: a page was published, updated, shared or answered.
 	KindPage Kind = "page"
@@ -121,7 +125,7 @@ var Kinds = []KindSpec{
 	{KindAgent, "an agent finished, failed, went quiet, or notified you", badgePath(KindAgent), ActionsOpen},
 	{KindChief, "your chief replied while you were away", badgePath(KindChief), ActionsOpen},
 	{KindConnector, "an agent asks for a connector", badgePath(KindConnector), ActionsOpen},
-	{KindPlugin, "a reply draft awaits approval, or the chief routed something", badgePath(KindPlugin), ActionsOpen},
+	{KindPlugin, "a plugin draft, outreach batch or pairing request needs you", badgePath(KindPlugin), ActionsOpen},
 	{KindPage, "a page published, updated, shared or answered", badgePath(KindPage), ActionsOpen},
 	{KindReport, "the morning report", badgePath(KindReport), ActionsOpen},
 	{KindApp, "an app needs you (a knock)", badgePath(KindApp), ActionsOpen},

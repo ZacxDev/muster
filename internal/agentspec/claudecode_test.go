@@ -79,9 +79,18 @@ func TestTheClaudeCodeSpecPinsItsProfile(t *testing.T) {
 	if len(spec.Files) != 0 || len(spec.Init) != 0 || spec.Config != nil {
 		t.Errorf("a claude-code spec carries files %d / init %d / config %v; it carries none", len(spec.Files), len(spec.Init), spec.Config)
 	}
-	wantEnv := []provision.EnvVar{{Name: "MUSTER_API_URL", Value: "http://muster.example.test:8105"}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"}}
+	// CCD_AGENT_NAME: the agent's name, from which ccd seed makes the pod's git
+	// author identity; no CCD_GIT_EMAIL without Options.GitAuthorEmail.
+	wantEnv := []provision.EnvVar{{Name: "MUSTER_API_URL", Value: "http://muster.example.test:8105"}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"},
+		{Name: "CCD_AGENT_NAME", Value: "harbour-kestrel"}}
 	if !reflect.DeepEqual(spec.Env, wantEnv) {
 		t.Errorf("env = %+v, want %+v", spec.Env, wantEnv)
+	}
+	// With an author email (the GitHub App's bot address), it follows the name.
+	withEmail := mustBuild(t, a, ccConfig(), Options{GitAuthorEmail: "fixture-app[bot]@users.noreply.github.com"})
+	wantEnv = append(wantEnv, provision.EnvVar{Name: "CCD_GIT_EMAIL", Value: "fixture-app[bot]@users.noreply.github.com"})
+	if !reflect.DeepEqual(withEmail.Env, wantEnv) {
+		t.Errorf("env with an author email = %+v, want %+v", withEmail.Env, wantEnv)
 	}
 	wantSecrets := []provision.EnvVar{
 		{Name: "MUSTER_HOOK_TOKEN", Value: a.HooksToken},
@@ -357,5 +366,27 @@ func TestAClaudeCodeAgentsInstructionsAreItsManagedClaudeMD(t *testing.T) {
 	}
 	if gw.Files[0].Path != "/workspace/AGENTS.md" && !strings.HasSuffix(gw.Files[0].Path, "/AGENTS.md") {
 		t.Fatalf("gateway instructions moved: %v", gw.Files[0].Path)
+	}
+}
+
+// TestTheEphemeralStorageBudgetReachesTheContainer: ClaudeCodeConfig's
+// EphemeralStorage is the claude-code container's ephemeral-storage request
+// AND limit, beside the unchanged compute budget; unset sets neither; the
+// Compose container carries no budget at all (its driver refuses one).
+func TestTheEphemeralStorageBudgetReachesTheContainer(t *testing.T) {
+	cfg := ccConfig()
+	cfg.ClaudeCode.EphemeralStorage = "13Gi"
+	spec := mustBuild(t, ccAgent(), cfg, Options{})
+	want := provision.Resources{CPURequest: "250m", MemoryRequest: "512Mi", MemoryLimit: "3Gi",
+		EphemeralStorageRequest: "13Gi", EphemeralStorageLimit: "13Gi"}
+	if spec.Resources != want {
+		t.Fatalf("resources = %+v, want %+v", spec.Resources, want)
+	}
+	if none := mustBuild(t, ccAgent(), ccConfig(), Options{}); none.Resources.EphemeralStorageRequest != "" || none.Resources.EphemeralStorageLimit != "" {
+		t.Fatalf("unset: resources = %+v, want no ephemeral storage", none.Resources)
+	}
+	cfg.ComposeContainer = true
+	if r := claudeCodeResourcesFor(cfg); !r.IsZero() {
+		t.Fatalf("the Compose container carries resources %+v, want none", r)
 	}
 }

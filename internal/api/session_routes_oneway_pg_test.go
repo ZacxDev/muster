@@ -20,8 +20,8 @@ import (
 // ROUTE FIRST, through the real server against a real Postgres (migration
 // 0087): a plugin message its plugin marked no_reply — feedback, a heads-up —
 // can be handed to the session already on it ONE-WAY, its answer reaching the
-// chief and never the sender; the owner is told, once, of every route the chief
-// makes on its own; and an incoming task event's session hint is matched on
+// chief and never the sender; a route the chief makes on its own pushes nothing
+// (information, not a decision); and an incoming task event's session hint is matched on
 // the task's words, leaving out the agents already on it.
 //
 // The expectations are typed literals, not the implementation's constants:
@@ -299,107 +299,55 @@ func TestOnlyTheChiefsOwnRouteTakesATaskEventByItsTask(t *testing.T) {
 	}
 }
 
-// 🔴 TestTheOwnerIsToldOnceOfEachRouteTheChiefMakes: a message route (two-way
-// and one-way) and a task route made by the chief each send the owner exactly
-// ONE `plugin` notification naming the session (its tmux place) and what it
-// got; a refused route sends none. (A request route, the owner's own ask, sends
-// none either: TestTheOwnersOwnRequestRouteSendsNoRouteNotice.)
-func TestTheOwnerIsToldOnceOfEachRouteTheChiefMakes(t *testing.T) {
+// 🔴 TestAChiefRouteSendsNoPushButAReplyDraftDoes (regression; operator
+// decision: a route is information about a session, with nothing to decide, so
+// it is not a notification). A message route (two-way and one-way) and a task
+// route made by the chief send the owner NO push — before this change each
+// sent one, "Chief routed it to <where>", tagged route-<id>. The positive
+// control, in the same test and on the same `plugin` toggle: the routed
+// session answers a sender who is not on the allowlist, and the reply draft
+// that waits for the owner's approval IS pushed (plugin-draft-<id>).
+func TestAChiefRouteSendsNoPushButAReplyDraftDoes(t *testing.T) {
 	f := newRouteFixture(t)
 	pusher, dev := f.withPush(t)
-	gw := f.srv.AgentToolDispatch(f.asOwner, f.chief)
-	where := "tmux work:1 @ tower"
-
-	// A refusal (a subject that is not the message's exact target) sends nothing.
-	two := f.deliveredMessage(t, f.owner, f.chief.ID, "notify-two-way")
-	if text := gw(routeToSessionToolName, routeArgs(two, "mirror:nosuchsession")); !strings.Contains(text, RefusedNotExactTarget) {
-		t.Fatalf("control: %s", text)
-	}
-	if got := routePushes(f, pusher, dev); len(got) != 0 {
-		t.Fatalf("a refused route notified the owner: %+v", got)
-	}
-
-	cases := []struct {
-		name, body string
-		route      func() string
+	for _, c := range []struct {
+		name  string
+		route func() string
 	}{
-		{"two-way message", "Example inbox: about " + routeFixtureRef, func() string { return f.route(t, two) }},
-		{"one-way message", "Example feedback: " + oneWaySubject + " (no reply possible: a heads-up)", func() string {
+		{"two-way message", func() string { return f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "notify-two-way")) }},
+		{"one-way message", func() string {
 			_, m := f.noReplyMessage(t, "notify-one-way", "reporter@example.test", false)
 			return f.route(t, m)
 		}},
-		{"task", "", func() string { return f.routeTask(t, f.newTask(t, f.owner, "Fix the export button")) }},
-	}
-	seen := 0
-	for _, c := range cases {
-		id := c.route()
-		got := routePushes(f, pusher, dev)
-		if len(got) != seen+1 {
-			t.Fatalf("%s: %d route pushes after it, want %d: %+v", c.name, len(got), seen+1, got)
+		{"task", func() string { return f.routeTask(t, f.newTask(t, f.owner, "Fix the export button")) }},
+	} {
+		if id := c.route(); id == "" {
+			t.Fatalf("%s: no route", c.name)
 		}
-		pl := got[seen]
-		seen++
-		if pl.Tag != "route-"+id || pl.Type != "notify" || pl.Title != "Chief routed it to "+where {
-			t.Errorf("%s: push %+v; want tag route-%s, type notify, title naming %q", c.name, pl, id, where)
-		}
-		if c.name == "task" {
-			if !strings.HasPrefix(pl.Body, "Task #") || !strings.HasSuffix(pl.Body, ": Fix the export button") ||
-				!strings.HasPrefix(pl.Data["url"], "/tasks/") {
-				t.Errorf("task: push %+v", pl)
-			}
-			continue
-		}
-		if pl.Body != c.body || !strings.HasPrefix(pl.Data["url"], "/mirror/view?") {
-			t.Errorf("%s: push body %q url %q; want %q and the session's view", c.name, pl.Body, pl.Data["url"], c.body)
+		if got := routePushes(f, pusher, dev); len(got) != 0 {
+			t.Fatalf("%s: the chief's route was pushed: %+v", c.name, got)
 		}
 	}
-	// Exactly once: the sweep, the answer and its relay notify nothing more.
-	if _, err := f.srv.RouteTimeoutPass(context.Background()); err != nil {
-		t.Fatal(err)
+	// The positive control: a reply draft awaiting the owner's approval.
+	_, m := f.pluginMessage(t, "example-inbox", "route-draft", "someone@example.test", true)
+	id := f.route(t, m)
+	code, out := f.reply(t, f.token, id, "Let me check and get back to you.")
+	if code != 200 || out["draft_status"] != "pending" {
+		t.Fatalf("the session's answer: %d %v", code, out)
 	}
-	if got := routePushes(f, pusher, dev); len(got) != seen {
-		t.Fatalf("%d route pushes after the sweep, want %d", len(got), seen)
+	tag := "plugin-draft-" + strconv.FormatInt(int64(out["draft_id"].(float64)), 10)
+	f.srv.WaitForPushes()
+	var drafts []push.Payload
+	for _, pl := range pusher.to(dev) {
+		if pl.Tag == tag {
+			drafts = append(drafts, pl)
+		}
 	}
-}
-
-// TestTheRouteNoticeIsMutedWithThePluginToggle: muting the `plugin` event on
-// /account silences it — the one switch, and no other is needed.
-func TestTheRouteNoticeIsMutedWithThePluginToggle(t *testing.T) {
-	f := newRouteFixture(t)
-	pusher, store := &payloadPusher{}, &memPush{muted: map[int64][]string{}}
-	dev := ep("route-muted-" + strconv.FormatInt(f.owner, 10))
-	claim(t, store, f.owner, dev)
-	store.muted[f.owner] = []string{push.EventPlugin}
-	f.srv.ext.Push = push.NewService(store, pusher, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
-	f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "notify-muted"))
-	if got := routePushes(f, pusher, dev); len(got) != 0 {
-		t.Fatalf("a muted owner got %+v", got)
-	}
-	store.mu.Lock()
-	store.muted[f.owner] = nil
-	store.mu.Unlock()
-	f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "notify-unmuted"))
-	if got := routePushes(f, pusher, dev); len(got) != 1 {
-		t.Fatalf("control, unmuted: %d route pushes, want 1", len(got))
-	}
-}
-
-// TestTheOwnersOwnRequestRouteSendsNoRouteNotice: a request route (the owner
-// typed it, owner_asked) is not the chief's own decision: no notice. CONTROL:
-// in the same fixture, the chief's message route sends one.
-func TestTheOwnersOwnRequestRouteSendsNoRouteNotice(t *testing.T) {
-	f, _ := newRequestRouteFixture(t, true)
-	pusher, dev := f.withPush(t)
-	f.typed(t, f.owner, "Send this to whoever is on the changelog: "+ownersIdea)
-	if text, isErr := f.chiefMCP(t, routeToSessionToolName, requestArgs(ownersIdea, "mirror:"+routeSID)); isErr || !strings.Contains(text, `"state":"routed"`) {
-		t.Fatalf("the owner's request route: %s", text)
+	if len(drafts) != 1 || drafts[0].Type != "plugin" {
+		t.Fatalf("the pending reply draft's pushes: %+v, want one %s", drafts, tag)
 	}
 	if got := routePushes(f, pusher, dev); len(got) != 0 {
-		t.Fatalf("the owner's own request route notified them: %+v", got)
-	}
-	f.route(t, f.deliveredMessage(t, f.owner, f.chief.ID, "notify-control"))
-	if got := routePushes(f, pusher, dev); len(got) != 1 {
-		t.Fatalf("control: the chief's message route sent %d route pushes, want 1", len(got))
+		t.Fatalf("a route push after the answer: %+v", got)
 	}
 }
 

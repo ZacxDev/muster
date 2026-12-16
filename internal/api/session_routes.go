@@ -46,10 +46,12 @@ import (
 // answered. A message route needs the plugin interface; a task or request route
 // needs only session routing (routesOn).
 //
-// 🔴 THE OWNER IS TOLD OF EVERY ROUTE THE CHIEF MAKES ON ITS OWN — a message's or
-// a task's, never a request route the owner asked for — in one short push
-// naming the session and what it got (notifyChiefRouted), sent by the server
-// when the route is made, not left to the chief's prose.
+// 🔴 A ROUTE IS NOT PUSHED (operator decision: information about a session,
+// with nothing for the owner to decide, is no notification). Until then every
+// route the chief made on its own sent the owner a "Chief routed it to <where>"
+// push; it no longer does. What still pushes on the `plugin` toggle is what
+// needs the owner's decision: a reply draft awaiting approval
+// (notifyDraftAwaiting), an officer's post or reply draft.
 //
 //	route_to_session (chief) ──▶ a route, and the message INJECTED into the
 //	   mirrored Claude Code window through the SEND QUEUE
@@ -499,15 +501,16 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 				"do not repeat it; add only what is new (a next step), or nothing. Name the session as " + ui.SessionCardMarker(sub.String()) + "."})
 	}
 	// The chief routed on its own (a message or a task; a request route is the
-	// owner's own ask and returned above): the owner is told, once.
-	s.notifyChiefRouted(ctx, agentOwnerID(chief), r, t, it)
+	// owner's own ask and returned above). 🔴 NO PUSH: the route is
+	// information, with nothing to decide (the header's rule).
+	s.logger.Printf("routes: %s: the chief routed it to %s", r.RouteID, t.label)
 	if it.isTask() {
 		// The chief decided: the task leaves "Task to route" (chiefActedOn).
 		s.recordTaskRouted(ctx, it.task, routeToSessionToolName)
 		return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "task_id": it.task.ID, "subject": sub.String(),
 			"session": t.label, "timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339),
 			"next": "The task is on its way into the session. Its answer is added to the task as a comment; nothing more to do " +
-				"unless it comes back to you. muster notifies your owner which session got it."})
+				"unless it comes back to you."})
 	}
 	if r.HeadsUp {
 		next := "The message is on its way into the session as a one-way heads-up: the session's answer comes back to you " +
@@ -519,8 +522,7 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		if tools := s.routeChiefTools(ctx, r); tools.Has(replyDraftToolName) {
 			next += " with reply_draft"
 		}
-		next += ", once your owner has decided what the message asks of them: put that decision to them if you have not. " +
-			"muster notifies your owner which session got it."
+		next += ", once your owner has decided what the message asks of them: put that decision to them if you have not."
 		return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "subject": sub.String(), "session": t.label,
 			"one_way": true, "heads_up": true, "timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339), "next": next})
 	}
@@ -528,13 +530,12 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "subject": sub.String(), "session": t.label,
 			"one_way": true, "timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339),
 			"next": "The message cannot be answered, so it is on its way into the session as a one-way heads-up: the sender " +
-				"is never contacted. The session's answer comes back to you here, not to the sender. muster notifies your " +
-				"owner which session got it."})
+				"is never contacted. The session's answer comes back to you here, not to the sender."})
 	}
 	return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "subject": sub.String(), "session": t.label,
 		"timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339),
 		"next": "The message is on its way into the session. Its answer is relayed automatically; nothing more to do unless " +
-			"it comes back to you. muster notifies your owner which session got it."})
+			"it comes back to you."})
 }
 
 // routedItem is what a route carries: a plugin message, (task.ID set) one of

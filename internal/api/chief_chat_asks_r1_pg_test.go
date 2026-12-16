@@ -61,7 +61,7 @@ func TestAHoldPastTheWindowIsNeverAChatLineCard(t *testing.T) {
 	if strings.Contains(page, `data-owner-ask-id="`+id+`"`) {
 		t.Fatal("the hold is drawn as a question card whose tap is a chat line")
 	}
-	if _, _, action := ccParts(ccCard(page, hold)); action != "/attention/asks/"+id+"/answer" {
+	if _, _, action := ccParts(ccCard(page, hold)); action != "/asks/asks/"+id+"/answer" {
 		t.Fatalf("the hold's card posts to %q, not its answer route", action)
 	}
 	if ccCard(ccPin(page), hold) == "" {
@@ -121,7 +121,7 @@ func TestATeamChiefsCardIsAnsweredByAMemberAsOnTheAsksPage(t *testing.T) {
 	// The operator: the card, its two buttons, the answer route.
 	row := ccCard(chatAs(w.b.uid), card.ID)
 	title, options, action := ccParts(row)
-	if title != callInviteCardQuestion || strings.Join(options, "|") != "Invite to the call|Don't invite" || action != "/attention/asks/"+id+"/answer" {
+	if title != callInviteCardQuestion || strings.Join(options, "|") != "Invite to the call|Don't invite" || action != "/asks/asks/"+id+"/answer" {
 		t.Fatalf("the operator's card: %q %q %q\n%s", title, options, action, row)
 	}
 	// A viewer of the team: the card, read-only.

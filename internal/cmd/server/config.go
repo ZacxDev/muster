@@ -621,6 +621,10 @@ const (
 	envAgentCCAccounts    = "MUSTER_AGENT_CC_ACCOUNTS"
 	envAgentCCTokenPrefix = "MUSTER_AGENT_CC_TOKEN_"
 	envAgentCCStorage     = "MUSTER_AGENT_CC_STORAGE_SIZE"
+	// envAgentCCEphemeral is a claude-code agent container's ephemeral-storage
+	// request and limit (agentspec.ClaudeCodeConfig.EphemeralStorage). Unset
+	// is defaultAgentCCEphemeral; "0" sets none.
+	envAgentCCEphemeral = "MUSTER_AGENT_CC_EPHEMERAL_STORAGE"
 
 	// The account pool's two limits (internal/ccpool.Limits): how long an
 	// account rests after a `rate_limited` whose message states no readable reset
@@ -1438,6 +1442,9 @@ type config struct {
 	AgentCCTokens       map[string]string
 	// AgentCCStorage is the claude-code kind's /data volume size ("" = 10Gi).
 	AgentCCStorage string
+	// AgentCCEphemeral is MUSTER_AGENT_CC_EPHEMERAL_STORAGE as read ("" =
+	// unset: defaultAgentCCEphemeral; "0" = none). agentCCEphemeral resolves it.
+	AgentCCEphemeral string
 	// AgentCCCooldown and AgentCCMaxJobs are the account pool's limits
 	// (MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN, MUSTER_AGENT_CC_MAX_CONCURRENT_JOBS);
 	// zero is unset: ccpool.DefaultCooldown for the cooldown, and NO cap.
@@ -1944,6 +1951,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		AgentCCImage:              strings.TrimSpace(getenv(envAgentCCImage)),
 		AgentCCAccountNames:       splitList(getenv(envAgentCCAccounts)),
 		AgentCCStorage:            strings.TrimSpace(getenv(envAgentCCStorage)),
+		AgentCCEphemeral:          strings.TrimSpace(getenv(envAgentCCEphemeral)),
 		AgentCCBypassPools:        splitList(getenv(envAgentCCBypassPools)),
 		AgentNetpolFromNS:         strings.TrimSpace(getenv(envAgentNetpolFromNS)),
 		AgentNetpolFromLabels:     strings.TrimSpace(getenv(envAgentNetpolFromLabels)),
@@ -3722,10 +3730,10 @@ func (c config) validateClaudeCodeKind() error {
 				"bypass permissions on, so it would be an armed switch that does nothing. Add %s to %s, or unset it",
 				envAgentCCBypassTasks, envAgentKinds, agents.KindClaudeCode, agents.KindClaudeCode, envAgentKinds)
 		}
-		if c.AgentCCImage != "" || len(c.AgentCCAccountNames) > 0 || c.AgentCCStorage != "" {
-			return fmt.Errorf("%s, %s or %s is set but %s does not include %s: those settings would be "+
+		if c.AgentCCImage != "" || len(c.AgentCCAccountNames) > 0 || c.AgentCCStorage != "" || c.AgentCCEphemeral != "" {
+			return fmt.Errorf("%s, %s, %s or %s is set but %s does not include %s: those settings would be "+
 				"an armed switch that does nothing. Add %s to %s, or unset them",
-				envAgentCCImage, envAgentCCAccounts, envAgentCCStorage, envAgentKinds, agents.KindClaudeCode,
+				envAgentCCImage, envAgentCCAccounts, envAgentCCStorage, envAgentCCEphemeral, envAgentKinds, agents.KindClaudeCode,
 				agents.KindClaudeCode, envAgentKinds)
 		}
 		if c.AgentCCCooldown != 0 || c.AgentCCMaxJobs != 0 {
@@ -3804,6 +3812,11 @@ func (c config) validateClaudeCodeKind() error {
 	if c.AgentCCStorage != "" {
 		if _, err := resource.ParseQuantity(c.AgentCCStorage); err != nil {
 			return fmt.Errorf("invalid %s %q: %v (want a Kubernetes quantity, e.g. 10Gi)", envAgentCCStorage, c.AgentCCStorage, err)
+		}
+	}
+	if c.AgentCCEphemeral != "" {
+		if q, err := resource.ParseQuantity(c.AgentCCEphemeral); err != nil || q.Sign() < 0 {
+			return fmt.Errorf("invalid %s %q: want a Kubernetes quantity, e.g. 20Gi, or 0 for none", envAgentCCEphemeral, c.AgentCCEphemeral)
 		}
 	}
 	if len(c.AgentCCAccountNames) == 0 {
@@ -3949,4 +3962,24 @@ func parseChiefPrimaryRollover(getenv func(string) string) (int64, error) {
 			minChiefPrimaryRolloverTokens, maxChiefPrimaryRolloverTokens)
 	}
 	return n, nil
+}
+
+// defaultAgentCCEphemeral is a claude-code agent container's ephemeral-storage
+// request and limit when MUSTER_AGENT_CC_EPHEMERAL_STORAGE is unset: room for
+// a few toolchains in the image's Nix store and their caches, beside the
+// separate /data volume.
+const defaultAgentCCEphemeral = "20Gi"
+
+// agentCCEphemeral is the configured ephemeral-storage quantity: the default
+// when unset, "" (none) for any zero quantity ("0", "0Gi"), else the value.
+// validateClaudeCodeKind has already refused one that does not parse.
+func (c config) agentCCEphemeral() string {
+	v := c.AgentCCEphemeral
+	if v == "" {
+		return defaultAgentCCEphemeral
+	}
+	if q, err := resource.ParseQuantity(v); err == nil && q.IsZero() {
+		return ""
+	}
+	return v
 }

@@ -18,13 +18,13 @@ var askCardNow = time.Date(2031, 3, 4, 12, 0, 0, 0, time.UTC)
 func askFixtureCards() map[int64]AskCard {
 	return map[int64]AskCard{
 		7: {ID: 7, Title: "Deploy the billing fix tonight?", Source: "fern on build-box", Asked: askCardNow.Add(-5 * time.Minute), Now: askCardNow,
-			Status: AskCardOpen, Href: "/attention/open/ask-7", Options: []string{"Deploy now", "Wait for Monday"}, AnswerPath: "/attention/asks/7/answer"},
+			Status: AskCardOpen, Href: "/asks/open/ask-7", Options: []string{"Deploy now", "Wait for Monday"}, AnswerPath: "/asks/asks/7/answer"},
 		8: {ID: 8, Title: "Which region for the replica?", Source: "release-bot", Asked: askCardNow.Add(-3 * time.Hour), Now: askCardNow,
-			Status: AskCardAnswered, Href: "/attention/open/ask-8", Answer: "east", AnsweredBy: "You"},
+			Status: AskCardAnswered, Href: "/asks/open/ask-8", Answer: "east", AnsweredBy: "You"},
 		9: {ID: 9, Title: "Rotate the staging key?", Source: "ops-helper", Asked: askCardNow.Add(-50 * time.Hour), Now: askCardNow,
-			Status: AskCardExpired, Href: "/attention/open/ask-9"},
+			Status: AskCardExpired, Href: "/asks/open/ask-9"},
 		10: {ID: 10, Title: "Post to the launch channel?", Source: "muster", Asked: askCardNow.Add(-time.Minute), Now: askCardNow,
-			Status: AskCardOpen, Href: "/attention/open/ask-10"},
+			Status: AskCardOpen, Href: "/asks/open/ask-10"},
 	}
 }
 
@@ -63,7 +63,7 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 		`<span data-ask-card-source="">release-bot</span>`,
 		`>3 h ago</time>`,
 		`<span data-ask-card-state="">answered</span>`,
-		`href="/attention/open/ask-8"`,
+		`href="/asks/open/ask-8"`,
 		`aria-label="Open the ask Which region for the replica?, from release-bot, answered"`,
 		`<span data-ask-card-answer-text="" class="whitespace-pre-wrap break-words text-fg">east</span>`,
 	} {
@@ -89,7 +89,7 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 func TestEachStateIsSaidInWords(t *testing.T) {
 	words := map[string]string{AskCardOpen: "open", AskCardAnswered: "answered", AskCardExpired: "expired", AskCardCancelled: "cancelled", "bogus": "open"}
 	for st, w := range words {
-		html, _ := AskCardHTML(AskCard{ID: 3, Title: "Q", Status: st, Href: "/attention/open/ask-3", Asked: askCardNow, Now: askCardNow})
+		html, _ := AskCardHTML(AskCard{ID: 3, Title: "Q", Status: st, Href: "/asks/open/ask-3", Asked: askCardNow, Now: askCardNow})
 		drawn := st
 		if st == "bogus" {
 			drawn = AskCardOpen
@@ -187,7 +187,7 @@ func TestAskMarkersFollowTheSessionMarkersRules(t *testing.T) {
 // the server leaves them unset) draws NO control at all: it only opens.
 func TestOnlyAPlainOpenAskDrawsItsOptions(t *testing.T) {
 	html := markdownHTMLWith("Pick one: [[ask:7]]", askFixture(nil))
-	forms := regexp.MustCompile(`<form id="(akf-7)" method="post" action="/attention/asks/7/answer" hidden hx-boost="false" data-ask-card-form="7"></form>`).FindAllStringSubmatch(html, -1)
+	forms := regexp.MustCompile(`<form id="(akf-7)" method="post" action="/asks/asks/7/answer" hidden hx-boost="false" data-ask-card-form="7"></form>`).FindAllStringSubmatch(html, -1)
 	if len(forms) != 1 {
 		t.Fatalf("want ONE form posting to the answer route:\n%s", html)
 	}
@@ -251,8 +251,8 @@ func TestManyCardsHaveTheirOwnForms(t *testing.T) {
 // its container's width — never truncated into one line nor overflowing.
 func TestALongTitleWraps(t *testing.T) {
 	long := strings.Repeat("supercalifragilistic", 12)
-	c := AskCard{ID: 5, Title: long, Source: long + "-source", Status: AskCardOpen, Href: "/attention/open/ask-5",
-		Options: []string{long + "-option"}, AnswerPath: "/attention/asks/5/answer"}
+	c := AskCard{ID: 5, Title: long, Source: long + "-source", Status: AskCardOpen, Href: "/asks/open/ask-5",
+		Options: []string{long + "-option"}, AnswerPath: "/asks/asks/5/answer"}
 	html, _ := AskCardHTML(c)
 	for _, want := range []string{
 		`class="flex w-full min-w-0 flex-col gap-2 rounded-xl`,

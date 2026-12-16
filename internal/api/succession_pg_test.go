@@ -296,7 +296,7 @@ func TestTheKickoffIsCopiedByteForByte(t *testing.T) {
 	if len(cs) != 1 || strings.Contains(cs[0].Question, "widget parser") || strings.Join(cs[0].Options, "|") != "Start it|Not now" {
 		t.Fatalf("the card: %+v", cs)
 	}
-	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0); !strings.Contains(page,
+	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0); !strings.Contains(page,
 		`data-attention-proposal-kickoff>`+html.EscapeString(sxBlock0)+`</pre>`) {
 		t.Fatalf("the Attention view's card does not show the kickoff whole:\n%s", page)
 	}
@@ -733,7 +733,7 @@ func TestACutKickoffStartsOnlyFromTheView(t *testing.T) {
 // owner's signed-in browser (the handler behind requireOperatorWrite).
 func (f *succFixture) attentionForm(t *testing.T, id int64, v url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", strings.NewReader(v.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", strings.NewReader(v.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	r.SetPathValue("id", strconv.FormatInt(id, 10))
 	r = r.WithContext(authz.WithPrincipal(context.Background(), f.ownerSession()))

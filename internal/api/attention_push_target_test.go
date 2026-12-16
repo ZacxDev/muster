@@ -119,13 +119,13 @@ func TestEachItemOpensItsSessionOrItsItem(t *testing.T) {
 		{"a mirrored session's attention_ask", ask(51, attention.Asker{MirrorHost: "ws", MirrorSession: ptOtherSID, Label: "s"}),
 			"/mirror/view?host=ws&session=main&window=%402"},
 		{"a mirrored session's attention_ask no window runs", ask(52, attention.Asker{MirrorHost: "ws", MirrorSession: "1a2b3c4d-0000-4000-8000-000000000052", Label: "s"}),
-			"/attention#ask-52"},
+			"/asks#ask-52"},
 		{"a mirrored session's attention_ask from a host the owner does not have", ask(53, attention.Asker{MirrorHost: "elsewhere", MirrorSession: focusSID, Label: "s"}),
-			"/attention#ask-53"},
+			"/asks#ask-53"},
 		{"an agent's attention_ask", ask(54, attention.Asker{AgentID: 7, Label: "Worker Seven"}), "/agents/ptworker-7"},
-		{"an ask by another owner's agent", ask(55, attention.Asker{AgentID: 8, Label: "x"}), "/attention#ask-55"},
-		{"an ask by an agent that is gone", ask(56, attention.Asker{AgentID: 9, Label: "x"}), "/attention#ask-56"},
-		{"a task ask muster raised itself", ask(57, attention.Asker{System: true, Label: attention.SystemAskerLabel}), "/attention#ask-57"},
+		{"an ask by another owner's agent", ask(55, attention.Asker{AgentID: 8, Label: "x"}), "/asks#ask-55"},
+		{"an ask by an agent that is gone", ask(56, attention.Asker{AgentID: 9, Label: "x"}), "/asks#ask-56"},
+		{"a task ask muster raised itself", ask(57, attention.Asker{System: true, Label: attention.SystemAskerLabel}), "/asks#ask-57"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.it.Kind == attentionKindAsk {
@@ -186,7 +186,7 @@ func (c *countingAgents) Get(context.Context, int64) (agents.Agent, error) {
 }
 
 // TestEveryAttentionPushCarriesItsTapURLToBothDevices: every item's push —
-// whatever its kind — carries GET /attention/open/<key> to the browser
+// whatever its kind — carries GET /asks/open/<key> to the browser
 // (data.url, what sw.js opens) and the paired phone (payload v2's url) alike,
 // a path the phone's rule accepts; and the send reads NOTHING to build it (no
 // agent row, no host list), so attention_ask and a task ask do no inline
@@ -213,10 +213,10 @@ func TestEveryAttentionPushCarriesItsTapURLToBothDevices(t *testing.T) {
 		it   attentionItem
 		want string
 	}{
-		{session, "/attention/open/" + session.Key},
-		{askItem(attention.Ask{ID: 71, Owner: 1, Asker: attention.Asker{System: true, Label: attention.SystemAskerLabel}, Question: "q"}), "/attention/open/ask-71"},
-		{askItem(attention.Ask{ID: 72, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: "w"}, Question: "q"}), "/attention/open/ask-72"},
-		{askItem(attention.Ask{ID: 73, Owner: 1, Asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID, Label: "s"}, Question: "q"}), "/attention/open/ask-73"},
+		{session, "/asks/open/" + session.Key},
+		{askItem(attention.Ask{ID: 71, Owner: 1, Asker: attention.Asker{System: true, Label: attention.SystemAskerLabel}, Question: "q"}), "/asks/open/ask-71"},
+		{askItem(attention.Ask{ID: 72, Owner: 1, Asker: attention.Asker{AgentID: 7, Label: "w"}, Question: "q"}), "/asks/open/ask-72"},
+		{askItem(attention.Ask{ID: 73, Owner: 1, Asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID, Label: "s"}, Question: "q"}), "/asks/open/ask-73"},
 	} {
 		pusher.mu.Lock()
 		pusher.got = nil
@@ -263,7 +263,7 @@ func TestTheSessionPushPayloadIsWhatTheWorkerReads(t *testing.T) {
 	s.WaitForPushes()
 	var raw json.RawMessage
 	pusher.one(t, ep("pt-pin"), &raw)
-	const want = `{"type":"attention","id":"session-0011223344556677","title":"A session is waiting on you","body":"Waiting: build @ ws","tag":"attention-session-0011223344556677","data":{"url":"/attention/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png","kind":"session","badge":"/static/badges/session-96.png","actions":[{"action":"open","title":"Open"}]}`
+	const want = `{"type":"attention","id":"session-0011223344556677","title":"A session is waiting on you","body":"Waiting: build @ ws","tag":"attention-session-0011223344556677","data":{"url":"/asks/open/session-0011223344556677"},"icon":"/static/icons/icon-192.png","kind":"session","badge":"/static/badges/session-96.png","actions":[{"action":"open","title":"Open"}]}`
 	if string(raw) != want {
 		t.Fatalf("payload:\n%s\nwant:\n%s", raw, want)
 	}

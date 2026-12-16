@@ -294,8 +294,8 @@ func TestTheAskPageIsTheAsksOwn(t *testing.T) {
 	sid := strconv.FormatInt(id, 10)
 	page := f.page(t, askPagePath(id))
 	for _, want := range []string{`data-ask-question>Deploy &lt;the&gt; importer?</div>`, `name="option" value="deploy now"`,
-		`<form id="ask-answer" method="POST" action="/attention/asks/` + sid + `/answer"`,
-		`name="return" value="/attention/asks/` + sid + `"`, `href="/agents/` + f.op.Name + `"`,
+		`<form id="ask-answer" method="POST" action="/asks/asks/` + sid + `/answer"`,
+		`name="return" value="/asks/asks/` + sid + `"`, `href="/agents/` + f.op.Name + `"`,
 		`interactive-widget=resizes-content`, `aria-label="Back to Asks"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the ask page lacks %q:\n%s", want, page)
@@ -305,7 +305,7 @@ func TestTheAskPageIsTheAsksOwn(t *testing.T) {
 	for k, v := range f.operator() {
 		hdr[k] = v
 	}
-	w := f.call(t, http.MethodPost, "/attention/asks/"+sid+"/answer", body, hdr)
+	w := f.call(t, http.MethodPost, "/asks/asks/"+sid+"/answer", body, hdr)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != askPagePath(id) {
 		t.Fatalf("the answer: %d → %q", w.Code, w.Header().Get("Location"))
 	}

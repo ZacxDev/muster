@@ -14,12 +14,12 @@ import { FakeS3, startFakeS3 } from '../lib/fakes3';
 //
 //   the agent's pod sends a PNG to POST /agent/ask-attachments on the connect
 //   door with its own token (what `ccd ask-attach` does) → attention_ask over
-//   /mcp with attachment_ids and a context → on /attention the ask's feed
+//   /mcp with attachment_ids and a context → on /asks the ask's feed
 //   card shows the thumbnail (loaded, through the authorised route) and the
 //   why, on a phone, a tablet and a desktop; tapping the thumbnail opens the
 //   full-size image in the page's own viewer (no navigation, no new tab),
 //   served image/png to the signed-in session, without toggling the card;
-//   /attention/asks/<id> (the same card, expanded) shows them too — and the
+//   /asks/asks/<id> (the same card, expanded) shows them too — and the
 //   same URL without a session is refused.
 //
 // AND A PDF (internal/ui pdf_viewer.go): a 3-page PDF (e2e/testdata/
@@ -121,7 +121,7 @@ async function fileAsk(tag: string, file = { name: 'screen.png', body: PNG, type
   const text = await mcpCall('attention_ask', { question: `Does the header look right? (${tag})`, options: ['ship it', 'fix it'], attachment_ids: [rec.id], context: why });
   const id = (JSON.parse(text) as { id: number }).id;
   asks.push(id);
-  return { id, fileURL: `/attention/asks/${id}/attachments/${rec.id}`, why };
+  return { id, fileURL: `/asks/asks/${id}/attachments/${rec.id}`, why };
 }
 
 // stubBridge stands in for the Android shell's bridge (window.musterApp): what
@@ -194,7 +194,7 @@ for (const vp of viewports) {
       const { id, fileURL, why } = await fileAsk(vp.name);
       await stubBridge(page);
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const card = page.locator(`#ask-${id}`);
       const thumb = card.locator('[data-ask-media-image] img');
       await expect(thumb).toBeVisible();
@@ -237,7 +237,7 @@ for (const vp of viewports) {
       expect(await card.getAttribute('data-expanded'), 'a tap on the thumbnail toggled the card').toBe(before);
 
       // The ask's own page: the same card, expanded, with the same media.
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/asks/${id}`);
       const pageThumb = page.locator('#ask-page [data-ask-media-image] img');
       await expect(pageThumb).toBeVisible();
       await expect(pageThumb).toHaveAttribute('src', fileURL);
@@ -260,7 +260,7 @@ for (const vp of viewports) {
       const { id, fileURL } = await fileAsk(vp.name + ' pdf', { name: 'carousels.pdf', body: PDF, type: 'application/pdf' });
       await stubBridge(page);
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const card = page.locator(`#ask-${id}`);
       const item = card.locator('[data-ask-media-pdf]');
       await expect(item).toBeVisible();
@@ -324,7 +324,7 @@ for (const vp of viewports) {
       expect(await card.getAttribute('data-expanded'), 'a tap on the PDF toggled the card').toBe(before);
 
       // The ask's own page draws it the same way.
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/asks/${id}`);
       await expect(page.locator('#ask-page [data-ask-media-pdf]')).toHaveAttribute('data-pdf-thumb-ready', '3', { timeout: 30_000 });
     });
   });
@@ -346,14 +346,14 @@ for (const vp of [viewports[0], viewports[2]]) {
       await page.goto(origin + '/tasks');
       await page.evaluate(() => {
         const a = document.createElement('a');
-        a.href = '/attention';
+        a.href = '/asks';
         a.id = 'e2e-boosted-asks';
         a.textContent = 'Asks';
         document.querySelector('main')!.prepend(a);
         (window as any).htmx.process(a);
       });
       await page.click('#e2e-boosted-asks');
-      await page.waitForURL((u) => u.pathname === '/attention');
+      await page.waitForURL((u) => u.pathname === '/asks');
       expect(await page.evaluate(() => !!(history.state && (history.state as any).htmx)), 'the Asks page is htmx\'s history entry').toBe(true);
       const len0 = await page.evaluate(() => history.length);
 
@@ -382,7 +382,7 @@ for (const vp of [viewports[0], viewports[2]]) {
         else await viewer.getByRole('button', { name: 'Close full size' }).click();
         await expect(viewer, `${how} closed it`).toBeHidden();
         await page.waitForTimeout(500);
-        expect(new URL(page.url()).pathname, `${how} left the page`).toBe('/attention');
+        expect(new URL(page.url()).pathname, `${how} left the page`).toBe('/asks');
         await expect(answer, `${how} lost the typed answer`).toHaveValue('ship the second one');
         await expect(item, `${how} blanked the thumbnail`).toHaveAttribute('data-pdf-thumb-ready', '3');
         expect((await inked(item.locator('[data-pdf-thumb-canvas]'))).dark, `${how} blanked the thumbnail`).toBeGreaterThan(0);
@@ -404,7 +404,7 @@ test.describe('desktop 1280×800, hostile and scanned PDFs', () => {
     const bomb = await fileAsk('bomb', { name: 'many.pdf', body: fs.readFileSync(path.join(repoRoot, 'e2e/testdata/page-count-bomb.pdf')), type: 'application/pdf' });
     await stubBridge(page);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
 
     const s = page.locator(`#ask-${scan.id} [data-ask-media-pdf]`);
     await expect(s, 'the scanned page never drew').toHaveAttribute('data-pdf-thumb-ready', '1', { timeout: 30_000 });

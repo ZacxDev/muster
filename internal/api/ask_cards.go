@@ -23,7 +23,9 @@ import (
 //   - a dispatched agent's and the chief's chat: under the attention_ask call
 //     that raised it (askCardsForChat, through withChatLogLive — the one
 //     composer of #chat-log, so the page, the chief panel and the refetch
-//     agree);
+//     agree); and at the chat's end while
+//     the turn that raised it is not stored yet (chatTurnAsks,
+//     chat_turn_asks.go);
 //   - a mirrored session's Rendered view: under its attention_ask call
 //     (mirrorAskCards, set on the view's socket);
 //   - an officer's Chat tab (officer_chat_asks.go) and the chief's reply
@@ -120,6 +122,8 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		who == askCardChief && askKindAnswersInline(a, false) && readerMayRead(ctx, a.Owner) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+		// A say-so ask on a stale sign-in confirms first (chief_say_so.go).
+		c.StepUpWhy = s.saySoStepUpWhy(ctx, a)
 	case (who == askCardOwn || who == askCardChief) && chiefAskAnswersInline(ctx, a):
 		// A card the chief raised (or muster raised for it): answered on its
 		// card through the answer route, which checks it all again.
@@ -148,6 +152,11 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		if askHasPage(a, viewer) {
 			c.StepUpHref = askPagePath(a.ID)
 		}
+	}
+	if c.AnswerPath != "" {
+		// An answerable card's box carries the microphone (ui/dictate.go)
+		// while dictation is on.
+		c.Dictate = s.dictatePath()
 	}
 	return c, true
 }

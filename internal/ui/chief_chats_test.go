@@ -309,7 +309,7 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		// open chat (?current=).
 		cur := "?current=" + strconv.FormatInt(c.bar.SessionID, 10)
 		menus := map[string][]string{
-			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents"><button type="submit" ` + chiefFreshPrimaryGoAttr + `=""`},
+			"5": {`<form hx-post="/agents/42/sessions/fresh-primary?primary=5&amp;` + strings.TrimPrefix(cur, "?") + `" hx-swap="none" class="contents" method="dialog"><button type="submit" ` + chiefFreshPrimaryAttr + `="" role="menuitem"`},
 			"6": {`hx-post="/agents/42/sessions/6/default` + cur + `" hx-swap="none"`, `hx-post="/agents/42/sessions/6/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="6"`},
 			"8": {`hx-post="/agents/42/sessions/8/archive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="8"`},
 			"7": {`hx-post="/agents/42/sessions/7/unarchive` + cur + `" hx-swap="none"`, chiefRenameAttr + `="7"`},
@@ -480,7 +480,7 @@ func TestTheComposerIsFocusedOnlyWhenTheServerAsks(t *testing.T) {
 // form per runtime the bar offers (ChiefChatBar.Runtimes), the Claude Code one
 // with the "+" menu's models (NewChatModels), each posting runtime + model to
 // that chat's continue route the way its surface answers (HX-Redirect on the
-// page; the panel body in the panel), with a confirm and its controls disabled
+// page; the panel body in the panel), behind the inline confirm and its controls disabled
 // while the request runs — and on no other chat, nor anywhere when no runtime
 // is offered, nor in a team's shared room. RED before the fold: Continue was
 // under the panel's thread list, never in the tab, never on the page.
@@ -504,7 +504,7 @@ func TestTheContinuePickerIsOnASideChatOnly(t *testing.T) {
 				continue
 			}
 			for _, rt := range []string{"claude-code", "opencode"} {
-				form := regexp.MustCompile(`<form ` + chiefContinueFormAttr + `="` + rt + `" ` + post + ` hx-confirm="[^"]+" hx-disabled-elt="find button, find select"[^>]*>` +
+				form := regexp.MustCompile(`<form ` + chiefContinueFormAttr + `="` + rt + `" ` + post + ` hx-disabled-elt="find button, find select"[^>]*>` +
 					`<input type="hidden" name="runtime" value="` + rt + `">`)
 				if !form.MatchString(html) {
 					t.Errorf("%s side: no %s continue form posting to the chat's continue route:\n%s", surface, rt, html)

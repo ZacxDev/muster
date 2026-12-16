@@ -104,9 +104,9 @@ func TestAnOfficersAskIsACardInItsChat(t *testing.T) {
 	_, a := w.askOnItem("plan-chat-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
 	id := strconv.FormatInt(a.ID, 10)
 	card := chatCardOf(w.chatLog(), a.ID)
-	for _, want := range []string{`data-chat-ask-state="open"`, tAskQuestion, `action="/attention/asks/` + id + `/answer"`,
+	for _, want := range []string{`data-chat-ask-state="open"`, tAskQuestion, `action="/asks/asks/` + id + `/answer"`,
 		`name="option" value="` + tAskPostToday + `"`, `name="option" value="` + tAskKeepHeld + `"`,
-		`name="return" value="` + tChatReturn + `"`, `href="/attention/asks/` + id + `"`} {
+		`name="return" value="` + tChatReturn + `"`, `href="/asks/asks/` + id + `"`} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the chat's card lacks %q\n%.2000s", want, card)
 		}
@@ -121,7 +121,7 @@ func TestAnOfficersAskIsACardInItsChat(t *testing.T) {
 func TestAnAnswerFromTheChatCardIsTheAttentionAnswer(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	_, a := w.askOnItem("plan-chat-2", tAskQuestion, tAskPostToday, tAskKeepHeld)
-	rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}, "return": {tChatReturn}})
+	rec := w.post("/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}, "return": {tChatReturn}})
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tChatReturn {
 		t.Fatalf("answer from the chat's card: %d %q, want 303 to %q", rec.Code, rec.Header().Get("Location"), tChatReturn)
 	}
@@ -148,10 +148,10 @@ func TestAnAnswerElsewhereUpdatesTheChatCard(t *testing.T) {
 	if c := chatCardOf(w.chatLog(), answered.ID); !strings.Contains(c, `data-chat-ask-state="open"`) {
 		t.Fatalf("before any answer the card is not open\n%.1500s", c)
 	}
-	if rec := w.post("/attention/asks/"+strconv.FormatInt(answered.ID, 10)+"/answer", url.Values{"option": {tAskKeepHeld}}); rec.Code != http.StatusSeeOther {
+	if rec := w.post("/asks/asks/"+strconv.FormatInt(answered.ID, 10)+"/answer", url.Values{"option": {tAskKeepHeld}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("answer on the Asks page: %d", rec.Code)
 	}
-	if rec := w.post("/attention/asks/"+strconv.FormatInt(dismissed.ID, 10)+"/cancel", url.Values{}); rec.Code != http.StatusSeeOther {
+	if rec := w.post("/asks/asks/"+strconv.FormatInt(dismissed.ID, 10)+"/cancel", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss on the Asks page: %d", rec.Code)
 	}
 	log := w.chatLog()
@@ -185,7 +185,7 @@ func TestTheWorkAfterTheAnswerFollowsTheCardInTimeOrder(t *testing.T) {
 	send(before)
 	item, a := w.askOnItem("plan-chat-5", tAskQuestion, tAskPostToday, tAskKeepHeld)
 	si := strconv.FormatInt(item, 10)
-	if rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}}); rec.Code != http.StatusSeeOther {
+	if rec := w.post("/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", rec.Code)
 	}
 	w.srv.SweepOfficerAttention(context.Background()) // re-opens the item with the answer
@@ -293,7 +293,7 @@ func TestTheChatDrawsAskTextAsWritten(t *testing.T) {
 		t.Fatalf("asks: %+v", asks)
 	}
 	a := asks[0]
-	if rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {a.Options[0]}}); rec.Code != http.StatusSeeOther {
+	if rec := w.post("/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {a.Options[0]}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", rec.Code)
 	}
 	w.srv.SweepOfficerAttention(context.Background())
@@ -333,7 +333,7 @@ func TestALapsedClaimIsNotWorkingOnIt(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	item, a := w.askOnItem("plan-lapse-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
 	si := strconv.FormatInt(item, 10)
-	if rec := w.post("/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}}); rec.Code != http.StatusSeeOther {
+	if rec := w.post("/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", url.Values{"option": {tAskPostToday}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", rec.Code)
 	}
 	w.srv.SweepOfficerAttention(context.Background())

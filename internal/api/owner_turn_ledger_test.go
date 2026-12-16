@@ -74,6 +74,12 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		// and CHAINS to the callback ctx already carries, as acceptedAfterQueued
 		// does.
 		"internal/api/officers.go (*Server).registerOfficerTurn → WithTurnAccepted(ctx)",
+		// Not a marker setter: an owner's answer's delivery records the ccd
+		// lane it runs in (attention_delivery.go deliverAnswer), which an
+		// answer chained from the owner's typed message is checked against
+		// (chief_say_so.go). It writes no owner_turn_ field and CHAINS to the
+		// callback ctx already carries.
+		"internal/api/attention_delivery.go (*Server).deliverAnswer → WithTurnAccepted(tctx)",
 		// Not a marker setter: a member's message to a team agent answers the
 		// agent's open asks once the runtime takes it (team_agents.go
 		// addressAskerOnAccept). It writes no owner_turn_ field and CHAINS to the

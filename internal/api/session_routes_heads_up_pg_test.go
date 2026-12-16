@@ -58,8 +58,7 @@ func TestAHeadsUpOfAReplyableMessageNeverAnswersTheSender(t *testing.T) {
 	}
 	if res.Next != "The message is on its way into the session as a one-way heads-up: the session's answer comes back to you "+
 		"here, and nothing it writes goes to the sender. The reply is still yours to draft with reply_draft, once your owner "+
-		"has decided what the message asks of them: put that decision to them if you have not. muster notifies your owner "+
-		"which session got it." {
+		"has decided what the message asks of them: put that decision to them if you have not." {
 		t.Fatalf("next: %q", res.Next)
 	}
 	if r, err := f.plugins.Route(f.asOwner, res.RouteID); err != nil || !r.OneWay || !r.HeadsUp {

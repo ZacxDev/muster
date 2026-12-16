@@ -94,7 +94,9 @@ func recorderOf(t *testing.T, name, page, mic, input string, submit, hide []stri
 	t.Helper()
 	var r recorderParts
 	r.mic = regexp.MustCompile(`<button id="` + mic + `" type="button"[^>]*>`).FindString(page)
-	r.wave = regexp.MustCompile(`(?s)<div id="` + mic + `-wave"[^>]*>.*?</canvas><span[^>]*>0:00</span></div>`).FindString(page)
+	// A <div>, or a <span> where the box sits in phrasing content (an inline
+	// ask card: dictateWaveIn).
+	r.wave = regexp.MustCompile(`(?s)<(div|span) id="` + mic + `-wave"[^>]*>.*?</canvas><span[^>]*>0:00</span></(div|span)>`).FindString(page)
 	r.arrow = regexp.MustCompile(`(?s)<button id="` + mic + `-send"[^>]*>.*?</button>`).FindString(page)
 	for _, want := range []string{
 		`data-dictate-input="` + input + `"`,
@@ -306,7 +308,7 @@ func TestTheStringFormsAreTheSameControl(t *testing.T) {
 // RED at origin/main: neither the event nor the mic state was there. The click
 // path is e2e/tests/dictation.spec.ts.
 func TestALiveRefreshRevealsTheMicsItDraws(t *testing.T) {
-	live := AttentionLiveScript("attention-items", "/attention/items", "attention_queue.changed", "")
+	live := AttentionLiveScript("attention-items", "/asks/items", "attention_queue.changed", "")
 	swap := strings.Index(live, "list.innerHTML = html;")
 	reveal := strings.Index(live, `list.dispatchEvent(new Event("`+DictateRevealEvent+`", { bubbles: true }))`)
 	if swap < 0 || reveal < swap {

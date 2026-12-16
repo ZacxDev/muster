@@ -288,35 +288,56 @@ var routeVias = map[authz.Via][]string{
 		// with no chief turn.
 		"GET /fleet-report",
 		// The attention queue (0023): the page, its list, the badge and the forms.
-		"GET /attention",
-		"GET /attention/items",
-		"GET /attention/drafts",
+		"GET /asks",
+		"GET /asks/items",
+		"GET /asks/drafts",
+		// The Asks History page (asks_history.go): the caller's own Done,
+		// decided drafts, nudges and log.
+		"GET /asks/history",
 		// The Asks page's Log tab (ask_log_read.go): the caller's own asks.
-		"GET /attention/log",
+		"GET /asks/log",
 		// A session page's asks badge (attention_asker.go).
-		"GET /attention/asker",
+		"GET /asks/asker",
 		// A notification's tap: its item's target, resolved when tapped.
-		"GET /attention/open/{key}",
+		"GET /asks/open/{key}",
 		// An ask's own page, where its tap lands (attention_ask_page.go).
-		"GET /attention/asks/{id}",
+		"GET /asks/asks/{id}",
 		// An ask's attachment (ask_media.go), to who may read the ask.
-		"GET /attention/asks/{id}/attachments/{upload}",
-		"GET /attention/badge",
-		"POST /attention/asks/{id}/answer",
-		"POST /attention/asks/{id}/cancel",
+		"GET /asks/asks/{id}/attachments/{upload}",
+		"GET /asks/badge",
+		"POST /asks/asks/{id}/answer",
+		"POST /asks/asks/{id}/cancel",
 		// A step-up card decided in the browser behind a passkey ceremony made
 		// for it (stepup_web_confirm.go): the session's own user, re-proven.
+		"POST /asks/asks/{id}/stepup/passkey/options",
+		"POST /asks/asks/{id}/stepup/passkey/verify",
+		"POST /asks/asks/{id}/redeliver",
+		// A scheduled job's notice's buttons (hostjobs_notice.go): Run again,
+		// Pause, Resume, on the job the session's own item names.
+		"POST /asks/asks/{id}/job",
+		// A row's Stop on the chief's slots card (chief_slots_card.go): the
+		// session's own card and one of its own chief's slots.
+		"POST /asks/chief-slots/{ask}/agents/{id}/stop",
+		"POST /asks/wakes/{id}/retry",
+		"POST /asks/opencode/answer",
+		// The Asks page's OLD address (asks_legacy.go): its GETs redirect to
+		// /asks, and its form routes are still taken, each behind the door
+		// its /asks route has.
+		"GET /attention",
+		"GET /attention/{rest...}",
+		"POST /attention/asks/{id}/answer",
+		"POST /attention/asks/{id}/cancel",
 		"POST /attention/asks/{id}/stepup/passkey/options",
 		"POST /attention/asks/{id}/stepup/passkey/verify",
 		"POST /attention/asks/{id}/redeliver",
-		// A scheduled job's notice's buttons (hostjobs_notice.go): Run again,
-		// Pause, Resume, on the job the session's own item names.
 		"POST /attention/asks/{id}/job",
-		// A row's Stop on the chief's slots card (chief_slots_card.go): the
-		// session's own card and one of its own chief's slots.
-		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 		"POST /attention/wakes/{id}/retry",
 		"POST /attention/opencode/answer",
+		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
+		// A waiting window's Done and a stalled row's Dismiss on the Asks
+		// page (asks_inline.go): the session's own window and episode.
+		"POST /asks/sessions/done",
+		"POST /asks/episodes/{id}/dismiss",
 		"GET /account",
 		// The step-up confirm (stepup.go): the SESSION's user, re-proven.
 		"POST /auth/confirm",

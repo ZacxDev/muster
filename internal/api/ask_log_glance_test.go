@@ -15,7 +15,7 @@ import (
 )
 
 // THE LOG TAB AT A GLANCE (ask_log_read.go): what a stranger reads off a phone
-// screenshot of /attention?tab=log. Rendered with no database: the summary and
+// screenshot of /asks?tab=log. Rendered with no database: the summary and
 // the rows come from a fake store, so what is under test is the drawing.
 
 // glanceStore is an asklog.Store whose reads answer fixed values; any other

@@ -358,6 +358,7 @@ func TestEveryQueueTargetNamesItsOwner(t *testing.T) {
 		"Server.injectRoute":           "a routed message, as the route's owner (the caller's own)",
 		"Server.askLogProvenance":      "the ask log's read of the caller's OWN sent bodies",
 		"Server.attachFleetInFlight":   "the fleet reader's read of the caller's OWN windows (Mirror.Hosts; owner 0 = own)",
+		"Server.withQueued":            "the Asks card's list of the reader's OWN window's queue (sessionReplyTo draws no box for a team's host; owner 0 = own)",
 	}
 	found := map[string]int{}
 	files, err := filepath.Glob("*.go")

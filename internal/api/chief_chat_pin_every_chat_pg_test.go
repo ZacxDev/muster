@@ -139,7 +139,7 @@ func TestASideChatPinsTheChiefsOpenAsksFromEveryChat(t *testing.T) {
 		if title != c.title || strings.Join(options, "|") != c.options {
 			t.Errorf("ask %d pinned in A reads %q %q; want %q %q", c.ask.ID, title, options, c.title, c.options)
 		}
-		if want := "/attention/asks/" + strconv.FormatInt(c.ask.ID, 10) + "/answer"; action != want {
+		if want := "/asks/asks/" + strconv.FormatInt(c.ask.ID, 10) + "/answer"; action != want {
 			t.Errorf("ask %d pinned in A posts to %q, want %q", c.ask.ID, action, want)
 		}
 	}

@@ -131,7 +131,7 @@ func (f *rulesFixture) mustPropose(t *testing.T, args map[string]any) plugins.Ru
 func (f *rulesFixture) tapForm(t *testing.T, askID int64, option string) int {
 	t.Helper()
 	body, hdr := form(url.Values{"option": {option}})
-	w := f.call(t, "POST", "/attention/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(hdr, f.operator()))
+	w := f.call(t, "POST", "/asks/asks/"+strconv.FormatInt(askID, 10)+"/answer", body, merge(hdr, f.operator()))
 	return w.Code
 }
 
@@ -445,7 +445,7 @@ func TestAPluginMessageCannotCreateOrApproveARule(t *testing.T) {
 	src := f.source(t, rulesSender, true)
 	r := f.mustPropose(t, map[string]any{"message_id": src.ID, "action": "settle", "reason": "a newsletter", "match_sender": true})
 	b, hdr := form(url.Values{"option": {"Approve rule"}})
-	w := f.call(t, "POST", "/attention/asks/"+strconv.FormatInt(r.AskID, 10)+"/answer", b, merge(hdr, map[string]string{"Authorization": "Bearer " + f.tok}))
+	w := f.call(t, "POST", "/asks/asks/"+strconv.FormatInt(r.AskID, 10)+"/answer", b, merge(hdr, map[string]string{"Authorization": "Bearer " + f.tok}))
 	if w.Code != http.StatusUnauthorized {
 		t.Fatalf("the plugin token on the answer form: %d; want 401", w.Code)
 	}
