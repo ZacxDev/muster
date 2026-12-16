@@ -10,7 +10,7 @@ import { openMore } from '../lib/nav';
 // THE SIDE NAV ON EVERY SIGNED-IN PAGE (internal/ui/nav_layout.go), opened by
 // its own toggle in a real browser, at a phone's size and a desktop's:
 //
-//   - the server-authored pages (/attention, /account, /plugins, /flows) carry
+//   - the server-authored pages (/asks, /account, /plugins, /flows) carry
 //     it, mark the entry they belong to, and keep that mark after the page's
 //     script has run (no fallback onto Tasks);
 //   - the mirrored Rendered view and the terminal carry it as an OVERLAY at
@@ -128,7 +128,7 @@ async function marks(d: Doc, sel: string | null): Promise<void> {
 // The pages internal/api writes, and the entry each belongs to (a selector
 // inside the nav), or null for a page no entry names.
 const authored: { path: string; entry: string | null; content: string }[] = [
-  { path: '/attention', entry: '#sidebar-attention', content: '[data-testid="attention-page"]' },
+  { path: '/asks', entry: '#sidebar-attention', content: '[data-testid="attention-page"]' },
   { path: '/account', entry: '#sidebar-account', content: 'main h1:has-text("Account")' },
   { path: '/plugins', entry: null, content: 'main h1' },
   { path: '/flows', entry: null, content: '[data-testid="flows-page"]' },
@@ -341,9 +341,9 @@ test.describe('phone header', () => {
     await page.context().clearCookies();
     // The badge's refresh, now rather than at its minute: the same route into
     // the same slot through htmx, so the same auth gate sees its answer — 401.
-    const badge = page.waitForResponse((r) => r.url().includes('/attention/badge'));
+    const badge = page.waitForResponse((r) => r.url().includes('/asks/badge'));
     await page.evaluate(() =>
-      (window as unknown as { htmx: { ajax(m: string, u: string, o: object): void } }).htmx.ajax('GET', '/attention/badge', { target: '#attention-badge-slot', swap: 'innerHTML' }),
+      (window as unknown as { htmx: { ajax(m: string, u: string, o: object): void } }).htmx.ajax('GET', '/asks/badge', { target: '#attention-badge-slot', swap: 'innerHTML' }),
     );
     expect((await badge).status()).toBe(401);
     await expect.poll(() => pathOf(page), { message: 'the 401 reloaded the page onto sign-in' }).toBe('/login');
@@ -378,9 +378,9 @@ test.describe('phone header', () => {
     await page.context().clearCookies();
     const handle = await frameEl(page).elementHandle();
     const frame = (await handle!.contentFrame())!;
-    const badge = page.waitForResponse((r) => r.url().includes('/attention/badge'));
+    const badge = page.waitForResponse((r) => r.url().includes('/asks/badge'));
     await frame.evaluate(() =>
-      (window as unknown as { htmx: { ajax(m: string, u: string, o: object): void } }).htmx.ajax('GET', '/attention/badge', { target: '#attention-badge-slot', swap: 'innerHTML' }),
+      (window as unknown as { htmx: { ajax(m: string, u: string, o: object): void } }).htmx.ajax('GET', '/asks/badge', { target: '#attention-badge-slot', swap: 'innerHTML' }),
     );
     expect((await badge).status()).toBe(401);
     await expect.poll(() => pathOf(page), { message: 'the top window is on sign-in' }).toBe('/login');

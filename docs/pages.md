@@ -35,12 +35,25 @@ only on pages its caller made: a dispatched agent on its own pages, a mirrored
 session on the pages made from its **host** (the host is what the mirror token
 proves). Any other page reads as `no such page`.
 
+**The one exception is your [chief](chief.md)'s two reads.** Its `page_list`
+and `page_get` reach every page you can read: your own, whoever made it (you,
+or any of your agents, officers or sessions), and the pages of every team you
+belong to. That includes the chief in its window on one of your machines. Your
+own access still applies, so it never reaches another person's page or a team
+you are not in. On an agent's door, or a machine's, these two reads are the
+only place your team memberships reach the database; every other tool, and
+every other agent's and session's reads, stays on your own pages. Each page it reads says `made_by` (who made it)
+and `yours` (whether the chief did), and `page_get` adds `yours_note` on a page
+it did not make. Everything else stays on the chief's own pages: `page_update`,
+`page_share_request`, `page_responses`, `page_link_revoke` and the asset tools.
+With the chief turned off, it reads only its own pages, like any agent.
+
 | tool | what it does |
 |---|---|
 | `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
 | `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. You are notified of each version: *Page updated: <title> (v<N>)*, opening that version, under its own toggle `page_updated` — at most 6 per 10 minutes from one agent or session, the newer replacing the older on your device ([push.md](push.md#an-agent-notifies-you)). |
 | `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
-| `page_list{}` | The caller's pages. |
+| `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
 | `page_link_revoke{page_id, link_id}` | Revokes a pending or live link at once. Only the page owner's **Let my agents share pages without asking** (on unless they turned it off) lets a tool make a link live. |
@@ -706,7 +719,7 @@ an asset.
 `[text](url)` is a link when `url` is an `http(s)` address or a **path that
 names one of this server's own screens**: one `/`, then a path whose first
 segment is a route muster serves to a browser, such as `/pages/12/view`
-(another of your pages), `/tasks?x=1` or `/attention`. The set of first
+(another of your pages), `/tasks?x=1` or `/asks`. The set of first
 segments is not written down anywhere: the server derives it from its own
 route list (every `GET` route, minus `/api` and the machine-only routes the
 browser listener refuses), so a path like `/usr/src/notes.md` or

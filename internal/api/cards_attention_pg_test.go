@@ -55,15 +55,15 @@ func TestTheCardBadgesAreTheQueuesItems(t *testing.T) {
 		got  *ui.CardAttention
 		want ui.CardAttention
 	}{
-		{"agent op", x.agents[f.op.ID], ui.CardAttention{Count: 3, Kind: attentionKindAsk, Href: "/attention#" + attentionAskKey(opNew),
+		{"agent op", x.agents[f.op.ID], ui.CardAttention{Count: 3, Kind: attentionKindAsk, Href: "/asks#" + attentionAskKey(opNew),
 			Keys: []string{draftKey(draft.ID), attentionAskKey(opNew), attentionAskKey(opOld)}}},
-		{"agent op2", x.agents[f.op2.ID], ui.CardAttention{Count: 1, Kind: attentionKindAsk, Href: "/attention#" + attentionAskKey(op2),
+		{"agent op2", x.agents[f.op2.ID], ui.CardAttention{Count: 1, Kind: attentionKindAsk, Href: "/asks#" + attentionAskKey(op2),
 			Keys: []string{attentionAskKey(op2)}}},
-		{"window @1", x.mirrors[w("@1")], ui.CardAttention{Count: 2, Kind: attentionKindQuestion, Href: "/attention#" + sessionKey("ws", "main", "@1"),
+		{"window @1", x.mirrors[w("@1")], ui.CardAttention{Count: 2, Kind: attentionKindQuestion, Href: "/asks#" + sessionKey("ws", "main", "@1"),
 			Keys: []string{attentionAskKey(mainAsk.ID), sessionKey("ws", "main", "@1")}}},
-		{"window @2", x.mirrors[w("@2")], ui.CardAttention{Count: 1, Kind: attentionKindAsk, Href: "/attention#" + attentionAskKey(twoAsk.ID),
+		{"window @2", x.mirrors[w("@2")], ui.CardAttention{Count: 1, Kind: attentionKindAsk, Href: "/asks#" + attentionAskKey(twoAsk.ID),
 			Keys: []string{attentionAskKey(twoAsk.ID)}}},
-		{"window @3", x.mirrors[w("@3")], ui.CardAttention{Count: 1, Kind: attentionKindSession, Href: "/attention#" + sessionKey("ws", "main", "@3"),
+		{"window @3", x.mirrors[w("@3")], ui.CardAttention{Count: 1, Kind: attentionKindSession, Href: "/asks#" + sessionKey("ws", "main", "@3"),
 			Keys: []string{sessionKey("ws", "main", "@3")}}},
 	} {
 		if c.got == nil {
@@ -111,7 +111,7 @@ func TestTheCardBadgesAreTheQueuesItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := f.srv.cardAttention(ctx).agents[f.op.ID]
-	if after == nil || after.Count != 2 || slices.Contains(after.Keys, attentionAskKey(opNew)) || after.Href != "/attention#"+attentionAskKey(opOld) {
+	if after == nil || after.Count != 2 || slices.Contains(after.Keys, attentionAskKey(opNew)) || after.Href != "/asks#"+attentionAskKey(opOld) {
 		t.Fatalf("after answering %d, op's badge = %+v, want 2 (the older ask and the draft)", opNew, after)
 	}
 	if !slices.ContainsFunc(f.srv.doneAsks(ctx), func(a attention.Ask) bool { return a.ID == opNew }) {

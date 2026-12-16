@@ -120,6 +120,8 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		who == askCardChief && askKindAnswersInline(a, false) && readerMayRead(ctx, a.Owner) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+		// A say-so ask on a stale sign-in confirms first (chief_say_so.go).
+		c.StepUpWhy = s.saySoStepUpWhy(ctx, a)
 	case (who == askCardOwn || who == askCardChief) && chiefAskAnswersInline(ctx, a):
 		// A card the chief raised (or muster raised for it): answered on its
 		// card through the answer route, which checks it all again.
@@ -148,6 +150,11 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		if askHasPage(a, viewer) {
 			c.StepUpHref = askPagePath(a.ID)
 		}
+	}
+	if c.AnswerPath != "" {
+		// An answerable card's box carries the microphone (ui/dictate.go)
+		// while dictation is on.
+		c.Dictate = s.dictatePath()
 	}
 	return c, true
 }

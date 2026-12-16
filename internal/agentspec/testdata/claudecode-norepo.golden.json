@@ -18,6 +18,10 @@
       {
         "Name": "GIT_TERMINAL_PROMPT",
         "Value": "0"
+      },
+      {
+        "Name": "CCD_AGENT_NAME",
+        "Value": "harbour-kestrel"
       }
     ],
     "Secrets": [
@@ -47,7 +51,9 @@
       "CPURequest": "250m",
       "CPULimit": "",
       "MemoryRequest": "512Mi",
-      "MemoryLimit": "3Gi"
+      "MemoryLimit": "3Gi",
+      "EphemeralStorageRequest": "",
+      "EphemeralStorageLimit": ""
     },
     "Workspace": {
       "Path": "/data",
@@ -114,6 +120,10 @@
       {
         "Name": "GIT_TERMINAL_PROMPT",
         "Value": "0"
+      },
+      {
+        "Name": "CCD_AGENT_NAME",
+        "Value": "harbour-kestrel"
       }
     ],
     "Secrets": [
@@ -136,7 +146,9 @@
       "CPURequest": "250m",
       "CPULimit": "",
       "MemoryRequest": "512Mi",
-      "MemoryLimit": "3Gi"
+      "MemoryLimit": "3Gi",
+      "EphemeralStorageRequest": "",
+      "EphemeralStorageLimit": ""
     },
     "Workspace": {
       "Path": "/data",

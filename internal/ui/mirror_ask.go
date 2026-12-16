@@ -245,6 +245,9 @@ type MirrorAskLiveView struct {
 	// typing is sent to the session as an ordinary message
 	// (MirrorAskMessagePath), the picker dismissed first if it is still there.
 	Message bool
+	// Dictate is the microphone path (TranscribePath) every "Other" box of the
+	// card's form carries, "" for none (no speech-to-text service).
+	Dictate string
 }
 
 // agent is who asks, as the card names it.
@@ -386,9 +389,17 @@ const mirrorAsksID = "mv-asks"
 
 // askForm is a pending question set's form: one fieldset per question and
 // one Submit.
+//
+// Each "Other" box carries the microphone (dictate.go) when v.Dictate is set:
+// ✓ puts the transcript in the box (which chooses "Other", as typing does),
+// and ↑ — drawn in the Submit's place, every box's before it — puts it there
+// and clicks THIS Submit, so a spoken answer is sent exactly as a typed one,
+// step-up and all (askScript's send).
 func askForm(v MirrorAskLiveView) g.Node {
 	base := "ask" + MirrorAskRowID(v.ToolID)[2:]
+	submitID := base + "-submit"
 	sets := make([]g.Node, 0, len(v.Questions))
+	var arrows []g.Node
 	for i, q := range v.Questions {
 		idx := strconv.Itoa(i)
 		kind := "radio"
@@ -416,16 +427,22 @@ func askForm(v MirrorAskLiveView) g.Node {
 		// answer of one's own (askq.Question.Previews): no "Other" here either.
 		if !q.Previews() && !v.NoOther && !(i < len(v.NoOtherFor) && v.NoOtherFor[i]) {
 			otherID := base + "-" + idx + "-other"
+			textID := otherID + "-text"
+			mic := dictateBoxFor(v.Dictate, textID, otherID+"-dictate", submitID, DictateSendPill, false)
+			arrows = append(arrows, mic.send)
 			opts = append(opts, Div(Class("flex flex-col gap-1 rounded-lg px-2 py-2"),
 				Label(For(otherID), Class("flex min-h-[44px] cursor-pointer items-center gap-2"),
 					Input(Type(kind), ID(otherID), Name(name), Value(askq.OtherValue),
 						Class("h-5 w-5 shrink-0 cursor-pointer rounded border-edge bg-s2 text-accent"+focusRing)),
 					Span(Class("text-fg"), g.Text("Other"))),
-				Textarea(Name("o"+idx), Rows("2"), MaxLength(strconv.Itoa(askq.MaxFreeText)),
-					g.Attr("data-ask-other-text", ""), g.Attr("data-ask-other-for", otherID),
-					g.Attr("aria-label", "Your own answer: "+q.Question),
-					g.Attr("placeholder", "Type your own answer"),
-					Class("w-full min-w-0 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
+				Div(Class("flex min-w-0 items-end gap-2"),
+					Textarea(ID(textID), Name("o"+idx), Rows("2"), MaxLength(strconv.Itoa(askq.MaxFreeText)),
+						g.Attr("data-ask-other-text", ""), g.Attr("data-ask-other-for", otherID),
+						g.Attr("aria-label", "Your own answer: "+q.Question),
+						g.Attr("placeholder", "Type your own answer"),
+						Class("w-full min-w-0 flex-1 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
+					mic.wave, mic.mic),
+				mic.note,
 			))
 		}
 		sets = append(sets, FieldSet(g.Attr("data-ask-question", ""), Class("flex min-w-0 flex-col gap-1"),
@@ -450,7 +467,8 @@ func askForm(v MirrorAskLiveView) g.Node {
 			Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(v.Error)),
 		g.Group(sets),
 		Div(Class("flex flex-wrap items-center gap-2"),
-			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), g.Text(submit)),
+			g.Group(arrows),
+			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), ID(submitID), g.Text(submit)),
 			Span(Class("text-xs text-muted"), g.Text("The terminal shows this question too — whichever is answered first counts."))),
 	)
 }
@@ -653,7 +671,12 @@ func askScript() g.Node {
     });
     region.querySelectorAll('[data-ask-live]').forEach(function (c) { if (!seen[c.getAttribute('data-ask-tool')]) c.remove(); });
     tidy();
+    revealMics();
   }
+  // A card drawn here is put in by this script, not by htmx: its "Other"
+  // boxes' mics are shown by the dictation script's reveal event (dictate.go
+  // DictateRevealEvent), which also lets go of a recording whose card went.
+  function revealMics() { try { region.dispatchEvent(new Event('`+DictateRevealEvent+`', { bubbles: true })); } catch (e) {} }
   function poll() {
     if (busy || document.hidden) return;
     busy = true;
@@ -689,7 +712,7 @@ func askScript() g.Node {
         }
         return r.text().then(function (t) {
           var got = r.headers.get('X-Ask-State') ? frag(t).querySelector('[data-ask-live]') : null;
-          if (got && card) { card.replaceWith(got); tidy(); return; }
+          if (got && card) { card.replaceWith(got); tidy(); revealMics(); return; }
           if (!r.ok) say(t.trim() || ('Not sent (HTTP ' + r.status + ')'));
         });
       }, function () { say(navigator.onLine === false ? 'You are offline — the answers were not sent.' : 'The answers were not sent.'); })
@@ -733,7 +756,7 @@ func askScript() g.Node {
         return r.text().then(function (t) {
           if (dlg && dlg.open) dlg.close();
           var got = r.headers.get('X-Ask-State') ? frag(t).querySelector('[data-ask-live]') : null;
-          if (got && card) { card.replaceWith(got); tidy(); return; }
+          if (got && card) { card.replaceWith(got); tidy(); revealMics(); return; }
           if (!r.ok) say(t.trim() || ('Not sent (HTTP ' + r.status + ')'));
         });
       }, function () { if (dlg && dlg.open) dlg.close(); say('Not sent — check your connection.'); })

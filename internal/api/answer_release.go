@@ -19,7 +19,7 @@ import (
 //
 // The chief files untrusted feedback with task_create_gated and puts it in
 // front of its owner with task_route_attention. agent_dispatch refuses a gated
-// task, and the owner's tap on /attention or their phone reaches the chief as a
+// task, and the owner's tap on /asks or their phone reaches the chief as a
 // turn the owner did not type, so owner_asked cannot release it either: until
 // this, the ask could only say "it is yours to handle".
 //

@@ -3,13 +3,24 @@
 Every message box can carry a microphone: a mirrored window's Rendered and
 Terminal views, a dispatched agent's chat and Terminal views, and the chief
 panel. So does every answer box of the [Asks](attention.md) queue: the
-question's own page (`/attention/asks/<id>`), each question on the Asks list,
+question's own page (`/asks/asks/<id>`), each question on the Asks list,
 and the questions shown on a session's page. In your own view of a
 [page](pages.md#dictating-an-answer) with no `html` block, so does every text
 box of the page's own components (a chat's feedback note, a form's textarea,
 an approval's comment), and the page's Feedback panel on every page. There
 the box's own send button reads **Transcribe & send** while the mic records,
 in place of the ↑ ([Pages](pages.md#dictating-an-answer)).
+
+So does every box on a question card for an answer of your own: each
+**Other** box of a mirrored session's question card in its Rendered view
+(Claude Code's own questions, [Mirroring](mirroring.md)), the **Other** box of
+the chief's question card in its chat ([Chief](chief.md)), and the answer box
+of an [ask card in a chat](attention.md#asks-in-the-chat) (an agent's chat,
+the chief's, a mirrored session's Rendered view). There the ↑ stands in for
+the card's own **Submit** or **Send**, so a spoken answer is sent exactly as a
+typed one; on a mirrored session's card, words in an **Other** box choose
+**Other**, as typing does. While dictation is off these card boxes draw no
+mic at all. An officer's Chat tab has no microphone, on its ask cards either.
 
 To use it, tap the mic and speak. While it records, the box is replaced by a
 **live waveform** of your microphone, the time recorded so far, and a **×**.

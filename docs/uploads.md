@@ -138,7 +138,7 @@ function, `uploads.SetServeHeaders`:
 | `GET /f/{id}?exp=…&sig=…` | anyone with the signed link (an agent) | an upload, from the object store |
 | `GET /uploads/{id}/file` | the owner's session (thumbnails, Open) | an upload, from the object store |
 | `GET /tasks/{id}/attachments/{aid}` | a session | a task's attachment, from Postgres |
-| `GET /attention/asks/{id}/attachments/{upload id}` | a session that may read the ask | an ask's attachment, from the object store ([below](#an-asks-attachments)) |
+| `GET /asks/asks/{id}/attachments/{upload id}` | a session that may read the ask | an ask's attachment, from the object store ([below](#an-asks-attachments)) |
 | `GET /s/{token}/assets/{id}` | a page's live share link (its shell) | an author asset the page's current version uses ([pages.md](pages.md#images-and-video)) |
 | `GET /pages/{id}/versions/{v}/assets/{asset id}` | the page owner's session (their view's shell) | an author asset version `v` uses |
 
@@ -212,7 +212,7 @@ They are served to people through the ask, never through a signed link:
 
 | Route | Who | Bytes |
 |---|---|---|
-| `GET /attention/asks/{id}/attachments/{upload id}` | a session that may read the ask (its owner, or a member of the team that owns it) | an upload the ask names, from the object store |
+| `GET /asks/asks/{id}/attachments/{upload id}` | a session that may read the ask (its owner, or a member of the team that owns it) | an upload the ask names, from the object store |
 
 with the same headers as every other route here. The route reads the upload's
 row on every request: revoked or past its 7 days is 404, whether or not the

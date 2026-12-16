@@ -937,7 +937,9 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	// above (a failed load already refused), never from a second read.
 	officerCard := onTask && isOfficerTask(task)
 	if in.OwnerAsked && !officerCard {
-		typedMsg, typedWhy = s.dispatchTurnFor(ctx, a)
+		var so saySo
+		so, typedWhy = s.dispatchTurnFor(ctx, a)
+		typedMsg = so.msg
 	}
 	typed := in.OwnerAsked && typedWhy == "" && !officerCard
 	// A blank (or "?") repository is the approval card's to choose — outside
@@ -1118,7 +1120,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if !needCard {
-			msg, why := s.dispatchTurnFor(ctx, a)
+			so, why := s.dispatchTurnFor(ctx, a)
+			msg := so.msg
 			if why != "" {
 				k := ownerAskedNoTask
 				if onTask {
@@ -1130,6 +1133,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				return errTaskDispatch(ownerAskedRefusal(why, k))
 			}
 			detail["owner_message"] = msg.ID
+			saySoDetail(detail, so)
 		}
 		if !onTask {
 			if needCard {

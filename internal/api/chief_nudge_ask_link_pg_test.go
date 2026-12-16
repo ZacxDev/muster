@@ -72,7 +72,7 @@ func TestALiveNudgeNoticeAboutAMirroredSessionLinksItsWindow(t *testing.T) {
 	if strings.Contains(page, `id="ask-dictate"`) || strings.Contains(page, `id="ask-input"`) {
 		t.Error("the notice's page draws an answer box or a mic")
 	}
-	list := f.page(t, "/attention")
+	list := f.page(t, "/asks")
 	if got := attentionCardLink(list, d.AskID); got != want {
 		t.Errorf("the Asks list's card links %q, want %q", got, want)
 	}
@@ -81,7 +81,7 @@ func TestALiveNudgeNoticeAboutAMirroredSessionLinksItsWindow(t *testing.T) {
 		t.Error("the notice's card draws an answer box or a mic")
 	}
 	// The live refresh's fragment draws the same card.
-	if got := attentionCardLink(f.page(t, "/attention/items"), d.AskID); got != want {
+	if got := attentionCardLink(f.page(t, "/asks/items"), d.AskID); got != want {
 		t.Errorf("the list's live refresh links %q, want %q", got, want)
 	}
 }
@@ -103,7 +103,7 @@ func TestALiveNudgeNoticeAboutAnAgentLinksTheConversationAskedAbout(t *testing.T
 	if got := askPageLink(f.page(t, askPagePath(d.AskID))); got != want {
 		t.Errorf("the ask page links %q, want %q", got, want)
 	}
-	if got := attentionCardLink(f.page(t, "/attention"), d.AskID); got != want {
+	if got := attentionCardLink(f.page(t, "/asks"), d.AskID); got != want {
 		t.Errorf("the Asks list's card links %q, want %q", got, want)
 	}
 }
@@ -122,7 +122,7 @@ func TestASystemAskLinksOnlyItsOwnersDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := func() (string, string) {
-		return askPageLink(f.page(t, askPagePath(a.ID))), attentionCardLink(f.page(t, "/attention"), a.ID)
+		return askPageLink(f.page(t, askPagePath(a.ID))), attentionCardLink(f.page(t, "/asks"), a.ID)
 	}
 	if p, c := links(); p != "" || c != "" {
 		t.Fatalf("with no decision: page %q, card %q", p, c)

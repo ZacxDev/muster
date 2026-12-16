@@ -896,7 +896,9 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "hostChiefToolDefs", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool",
 		// PR 5b round 1, F4: chief_ask refuses the chief's own window.
-		"chief_ask_tool.go:toolChiefAsk"})
+		"chief_ask_tool.go:toolChiefAsk",
+		// The chief's wider page reads (page_list, page_get) in its window.
+		"page_tools.go:pageReadsOwners"})
 	// PR 5b round 1, F2: a replaced spawn's window is closed from its late reply only.
 	assertCallers(t, ".", "closeReplacedChiefWindow", []string{"chief_host.go:applyChiefSpawnReply"})
 	assertCallers(t, ".", "hostChiefSpawnSent", []string{"chief_host.go:startHostChief"})
@@ -936,4 +938,14 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "SwapForHostRow", []string{"chief_host_move.go:moveChiefToHost"})
 	assertCallers(t, ".", "DeleteHostRow", []string{"chief_host_move.go:retireHostChiefRow"})
 	assertCallers(t, ".", "quiesceChief", []string{"chief_replace.go:replaceChief", "chief_host_move.go:moveChiefToHost"})
+}
+
+// TestTheChiefsTeamPageReadIsALedger: the owner's team memberships reach the
+// database on an agent's or a machine's door only through
+// chiefPageReadContext (authz's own ledger pins that), and that only from the
+// chief's two page reads; the decision whose reads they are is made once,
+// pageReadsOwners, from the page tools' dispatch alone.
+func TestTheChiefsTeamPageReadIsALedger(t *testing.T) {
+	assertCallers(t, ".", "chiefPageReadContext", []string{"page_tools.go:toolPageGet", "page_tools.go:toolPageList"})
+	assertCallers(t, ".", "pageReadsOwners", []string{"page_tools.go:dispatchPageTool"})
 }

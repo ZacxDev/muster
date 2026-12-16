@@ -140,7 +140,7 @@ func featureCatalog() []features.Feature {
 			Description: "Agents that run the Claude Code CLI in a pod, on your Claude subscription accounts.",
 			Enable: []features.Var{is(envAgentKinds, "gateway,claude-code"), v(envAgentCCImage, "claude-code agent image"),
 				v(envAgentCCAccounts, "account names"), v(envAgentCCTokenPrefix+"<NAME>", "claude setup-token")},
-			Settings: []string{envAgentCCStorage, envAgentCCCooldown, envAgentCCMaxJobs, envAgentCCFailover, envAgentCCBypassPools, envAgentCCBypassTasks,
+			Settings: []string{envAgentCCStorage, envAgentCCEphemeral, envAgentCCCooldown, envAgentCCMaxJobs, envAgentCCFailover, envAgentCCBypassPools, envAgentCCBypassTasks,
 				envAgentCCPoolDeployKeys, envAgentCCEgressLockedPools, envAgentNetpolFromNS, envAgentNetpolFromLabels,
 				envOfficerEgressCIDRs, envOfficerEgressDNS, envCheckoutWaitTimeout,
 				envChiefLLM, envCCUsagePoll, envCCUsagePollInterval, envCCUsagePushURL, envCCUsagePushToken, envCCUsagePushInstance,

@@ -10,7 +10,7 @@ import { startServer, Running } from '../lib/server';
 // the operator's click path, every muster hop real:
 //
 //   the chief asks over the real /mcp door (attention_ask, with options) and
-//   does NOT wait → /attention lists it → the operator taps an option → muster
+//   does NOT wait → /asks lists it → the operator taps an option → muster
 //   pushes the answer into the chief's default session as a turn, through the
 //   real agent gateway, to a FAKE RUNTIME this spec runs (the e2eterm build's
 //   MUSTER_E2E_AGENT_ENDPOINT points every agent endpoint at it) → the item's
@@ -119,7 +119,7 @@ async function openChiefPanel(page: Page) {
   await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
 }
 
-test('the operator answers the chief on /attention and the chief\'s session receives the answer as a turn, once', async ({ page }) => {
+test('the operator answers the chief on /asks and the chief\'s session receives the answer as a turn, once', async ({ page }) => {
   test.setTimeout(120_000);
   await signIn(page, origin);
 
@@ -129,19 +129,20 @@ test('the operator answers the chief on /attention and the chief\'s session rece
   const { id, next } = JSON.parse(asked.text) as { id: number; next: string };
   expect(next).toContain('you do not need to wait');
 
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
-  await expect(page.getByRole('tab', { name: 'Open', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Drafts', exact: true })).toHaveAttribute('aria-selected', 'false');
+  // One feed: no tabs.
+  await expect(page.locator('#asks-tabs')).toHaveCount(0);
   const item = page.locator(`#ask-${id}`);
   await expect(item.locator('[data-attention-text]')).toHaveText('Who should take task 42?');
-  await Promise.all([page.waitForURL(origin + '/attention'), item.getByRole('button', { name: 'dispatch a new agent' }).click()]);
+  await Promise.all([page.waitForURL(origin + '/asks'), item.getByRole('button', { name: 'dispatch a new agent' }).click()]);
   // The card stays where it was, settled (internal/api asks_done.go).
   await expect(page.locator(`#ask-${id}`)).toHaveAttribute('data-asks-settled', '');
 
-  // Where the answer went, live on the Done tab (after the waiter's grace).
-  await page.getByRole('tab', { name: 'Done', exact: true }).click();
-  await expect(page).toHaveURL(origin + '/attention?tab=done');
+  // Where the answer went, live on History's Done (after the waiter's
+  // grace): one tap on History, at the top of the page.
+  await page.locator('[data-asks-history-link]').click();
+  await expect(page).toHaveURL(origin + '/asks/history');
   const answered = page.locator(`#answered-${id}`);
   await expect(answered.locator('[data-attention-answer-text]')).toHaveText('Your answer: dispatch a new agent');
   await expect(answered).toHaveAttribute('data-delivery', 'delivered', { timeout: 30_000 });
@@ -150,8 +151,8 @@ test('the operator answers the chief on /attention and the chief\'s session rece
   await expect(page.locator('#asks-tabs-panel-done').locator(`#answered-${id}`)).toBeVisible();
   await page.getByRole('tab', { name: 'Drafts', exact: true }).click();
   await expect(answered).toBeHidden();
-  await expect(page.locator('#asks-drafts-pending [data-drafts-empty]')).toBeVisible();
-  await expect(page).toHaveURL(origin + '/attention?tab=drafts');
+  await expect(page.locator('#asks-drafts-archived [data-drafts-empty]')).toBeVisible();
+  await expect(page).toHaveURL(origin + '/asks/history?tab=archived');
 
   // The runtime got exactly one turn carrying it, fenced.
   const carrying = turns.filter((b) => b.includes(`your owner answered attention #${id}`));
@@ -201,7 +202,7 @@ test('the Open button catches up with an ask whose event the page missed (390×8
   else await expect(open).toHaveAttribute('data-open-asks', String(before));
   // The badge's catch-up (within its minute) re-reads, and the button with it.
   await expect(open, 'the Open button caught up').toHaveAttribute('data-open-asks', String(before + 1), { timeout: 75_000 });
-  const r = await page.request.post(origin + `/attention/asks/${id}/answer`, { form: { answer: 'caught up' }, headers: { Origin: origin }, maxRedirects: 0 });
+  const r = await page.request.post(origin + `/asks/asks/${id}/answer`, { form: { answer: 'caught up' }, headers: { Origin: origin }, maxRedirects: 0 });
   expect(r.status()).toBe(303);
 });
 
@@ -222,8 +223,8 @@ for (const vp of [
       const onChief = (u: URL) => u.pathname === '/agents/' + chiefName;
       // The notification's URL (the tap route) resolves to the ask's own page,
       // whose context link is the chief's page.
-      await page.goto(origin + `/attention/open/ask-${id}`);
-      await page.waitForURL(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/open/ask-${id}`);
+      await page.waitForURL(origin + `/asks/asks/${id}`);
       await page.locator('[data-ask-context]').click();
       await page.waitForURL(onChief);
       const count = page.locator('header [data-asker-asks-link]');
@@ -237,7 +238,7 @@ for (const vp of [
 
       // LIVE, both ways, with no reload: a second ask raises the count, and
       // answered somewhere else (here: the queue's own answer route, as the
-      // /attention page or another device would post it) lowers it; the
+      // /asks page or another device would post it) lowers it; the
       // shell's badge follows.
       let navigations = 0;
       const nav = (f: Frame) => {
@@ -250,7 +251,7 @@ for (const vp of [
       await expect(count).toHaveAttribute('data-count', '2', { timeout: 15_000 });
       await expect(shell).toHaveAttribute('data-count', '2', { timeout: 15_000 });
       await expect(open, 'the Open button follows a new ask').toHaveAttribute('data-open-asks', '2', { timeout: 15_000 });
-      const answered = await page.request.post(origin + `/attention/asks/${id2}/answer`, {
+      const answered = await page.request.post(origin + `/asks/asks/${id2}/answer`, {
         form: { answer: 'later' },
         headers: { Origin: origin },
         maxRedirects: 0,
@@ -272,18 +273,18 @@ for (const vp of [
         await expect(page.locator('header #preview-toggle')).toHaveAttribute('data-open-asks', '1', { timeout: 15_000 });
         const href = await count.getAttribute('href');
         await Promise.all([
-          page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + chiefName),
+          page.waitForURL((u) => u.pathname === '/asks' && u.searchParams.get('from') === 'agent:' + chiefName),
           page.goto(origin + href!),
         ]);
       } else {
         await Promise.all([
-          page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + chiefName),
+          page.waitForURL((u) => u.pathname === '/asks' && u.searchParams.get('from') === 'agent:' + chiefName),
           count.click(),
         ]);
       }
-      // Whose asks these are: the chief's chip, active; and ONE predicate —
-      // the badge's last number (1) is the number of cards the tap lists.
-      await expect(page.locator('[data-asks-chips] a[aria-current="true"][data-asks-chip="from"]')).toHaveCount(1);
+      // Whose asks these are: the filter's line; and ONE predicate — the
+      // badge's last number (1) is the number of cards the tap lists.
+      await expect(page.locator('[data-testid="asks-filter"]')).toBeVisible();
       await expect(page.locator('#attention-items > li[data-asks-card]')).toHaveCount(1);
       const item = page.locator(`#attention-items #ask-${id}`);
       await expect(item.locator('[data-attention-text]')).toHaveText(`Who takes task 43 (${vp.name})?`);

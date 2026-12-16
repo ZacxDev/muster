@@ -58,6 +58,8 @@
 #      why, and no CLI session is started.
 #  13. the pinned opencode is on PATH with ripgrep, and `ccd opencode-check`
 #      runs an opencode lane end to end against a FAKE muster in ccd itself.
+#  14. (runs early, after step 2) the pinned Nix runs as uid 1000 and owns its
+#      store, evaluates a flake, and builds a derivation unsandboxed.
 #
 # ⚠ IT NEEDS NO REAL CREDENTIAL AND MUST NEVER BE GIVEN ONE, AND IT SENDS NO TURN TO
 # A REAL MODEL (step 13's turns go to a fake muster inside ccd):
@@ -90,6 +92,26 @@ if ghw="$(gh pr merge 1 --repo example-org/example 2>&1)"; then fail "gh pr merg
 if ghw="$(CCD_REPO=example-org/example gh pr create --title t --head x 2>&1)"; then fail "gh pr create without --draft exited 0: $ghw"; fi
 [[ "$ghw" == *"without --draft"*"refused, nothing was sent"* ]] || fail "gh pr create without --draft said '$ghw', expected the shim's refusal"
 echo "cc-smoke: gh on PATH is ccd's shim; writes other than pr create --draft are refused"
+
+# 14. Nix (the Dockerfile's Nix step): the pinned version runs as uid 1000,
+# owns its store, evaluates a FLAKE (so nix-command and flakes are enabled) and
+# builds a derivation with no sandbox and no build users. Offline: the flake has
+# no inputs and the derivation needs nothing from a cache.
+want_nix="nix (Nix) ${NIX_VERSION:?the image sets NIX_VERSION}"
+got_nix="$(nix --version 2>/tmp/nix.err)" || fail "nix --version: $(cat /tmp/nix.err)"
+[[ "$got_nix" == "$want_nix" ]] || fail "nix --version is '$got_nix', want '$want_nix'"
+[[ "$(stat -c %u /nix/store /nix/var/nix/db | sort -u)" == 1000 ]] || fail "/nix is not owned by uid 1000: $(stat -c '%n %u' /nix/store /nix/var/nix/db)"
+mkdir -p /tmp/smoke-flake
+printf '{\n  outputs = { self }: { answer = 6 * 7; };\n}\n' >/tmp/smoke-flake/flake.nix
+ans="$(nix eval path:/tmp/smoke-flake#answer 2>/tmp/nix.err)" || fail "nix eval of a flake: $(cat /tmp/nix.err)"
+[[ "$ans" == 42 ]] || fail "a flake's eval answered '$ans', want 42"
+built="$(nix build --no-link --print-out-paths --impure --expr \
+  'derivation { name = "cc-smoke"; system = builtins.currentSystem; builder = "/bin/sh"; args = [ "-c" "echo built > $out" ]; }' 2>/tmp/nix.err)" \
+  || fail "nix build: $(cat /tmp/nix.err)"
+[[ "$built" == /nix/store/*-cc-smoke && "$(cat "$built")" == built && "$(stat -c %u "$built")" == 1000 ]] \
+  || fail "nix build gave '$built' ($(cat "$built" 2>&1))"
+rm -rf /tmp/smoke-flake /tmp/nix.err
+echo "cc-smoke: $got_nix as uid 1000; a flake evaluates; a local build ran unsandboxed"
 
 export CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-sk-ant-oat01-SMOKE-DELIBERATELY-INVALID}"
 export HOOKS_TOKEN="${HOOKS_TOKEN:-smoke-hooks-token}"

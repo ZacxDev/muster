@@ -26,7 +26,7 @@ var globalBarDocuments = map[string]func(Features) g.Node{
 	// The same document as a phone app screen (the ask page): another body.
 	"NavDocument/app": func(f Features) g.Node {
 		return NavDocument(NavDocumentView{Title: "Question", Entry: NavAttention, Feat: f, Main: `<p>q</p>`,
-			App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "Question"}})
+			App: &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "Question"}})
 	},
 	"TaskDetailPage":   func(f Features) g.Node { return TaskDetailPage(sampleTaskDetailView(), f) },
 	"TaskNotFoundPage": func(f Features) g.Node { return TaskNotFoundPage("7", f) },

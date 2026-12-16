@@ -1099,7 +1099,7 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// linked-agent chip + the sidebar's agent list appear live (best-effort).
 	s.agentChangedFor(requestOwner(ctx), rec.Name)
 	// A claude-code agent with a repository asks for `github` NOW, so its
-	// owner approves the push before the agent needs it (githubAtDispatch).
+	// owner approves the push before the agent needs it (publishesToGitHub, requestGitHubAtDispatch).
 	s.requestGitHubAtDispatch(ctx, rec)
 	// 🔴 A SAVE STARTS NO BACKGROUND STEP. The row is already `stopped` (above),
 	// which is all Provisioner.Dispatch(kickoff=false) would write — and it writes
@@ -1816,6 +1816,11 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	status := s.liveStatus(ctx, a)
 	active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
+	// The running turn's asks alone (ui.TurnAsksSlot's re-read).
+	if r.URL.Query().Get("part") == ui.TurnAsksPart {
+		s.serveChatTurnAsks(w, r, a, active)
+		return
+	}
 	msgs, _ := s.ext.Agents.ListRecentChatMessages(ctx, active.ID, chatHistoryCap)
 	lines := chatLinesOf(msgs)
 	noteID, taskStatus := s.agentTaskStatus(ctx, a)
@@ -2836,15 +2841,20 @@ func githubAtDispatchReason(repo string) string {
 	return "dispatched with " + repo + ": to push its branch and open a draft pull request"
 }
 
-// githubAtDispatch reports whether agent a, just created, has its `github`
-// connector request filed AT DISPATCH (requestGitHubAtDispatch): a
-// claude-code agent with a repository, on a deployment with a connector store
-// whose GitHub access is not read-only (MUSTER_GITHUB_APP_ACCESS=read: the
-// agent reports its branch instead of pushing, readOnlyCloseOut), and not a
-// worker-pool member (every approval door refuses it a GitHub grant,
-// refusePoolWorkerGitHubGrant), the chief or an officer instance (each has
-// its own connector rules).
-func (s *Server) githubAtDispatch(a agents.Agent) bool {
+// publishesToGitHub is THE predicate for "an agent that publishes its work to
+// GitHub": a claude-code agent with a repository, on a deployment with a
+// connector store whose GitHub access is not read-only
+// (MUSTER_GITHUB_APP_ACCESS=read: the agent reports its branch instead,
+// readOnlyCloseOut), and not a worker-pool member (every approval door
+// refuses it a GitHub grant, refusePoolWorkerGitHubGrant), the chief or an
+// officer instance (each has its own connector rules).
+//
+// 🔴 ONE PREDICATE, TWO DOORS: it decides both whether the agent's `github`
+// request is filed at dispatch (requestGitHubAtDispatch) and whether its MCP
+// instructions tell it to push and open a draft (mcpPushNote, and the CI
+// clause after mcpToolchainNote) — so no agent is told its request was filed
+// when it was not, nor filed one it is never told to use.
+func (s *Server) publishesToGitHub(a agents.Agent) bool {
 	switch {
 	case s.ext.Connectors == nil, agents.ResolveKind(a.Kind) != agents.KindClaudeCode, strings.TrimSpace(a.Repo) == "",
 		a.WorkerPool != "", s.githubAppReadOnly(), agents.IsChiefName(a.Name):
@@ -2855,7 +2865,7 @@ func (s *Server) githubAtDispatch(a agents.Agent) bool {
 }
 
 // requestGitHubAtDispatch files agent a's `github` connector request at its
-// create, when githubAtDispatch says so: THE SAME request the agent's own
+// create, when publishesToGitHub says so: THE SAME request the agent's own
 // connector_request tool, and ccd when a clone fails with no grant, file
 // (AgentRequestConnector) — it finds a request or grant already there rather
 // than filing a second. Every create door reaches it, because every one goes
@@ -2867,7 +2877,7 @@ func (s *Server) githubAtDispatch(a agents.Agent) bool {
 // cannot be filed is logged and the dispatch goes on: the clone-failure path
 // and the agent's own connector_request remain.
 func (s *Server) requestGitHubAtDispatch(ctx context.Context, a agents.Agent) {
-	if !s.githubAtDispatch(a) {
+	if !s.publishesToGitHub(a) {
 		return
 	}
 	v, created, err := s.AgentRequestConnector(ctx, a, officers.GitHubConnector, githubAtDispatchReason(a.Repo))

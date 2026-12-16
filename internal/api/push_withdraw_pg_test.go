@@ -78,7 +78,7 @@ func TestEverySettlePathWithdrawsTheNotificationFromEveryDevice(t *testing.T) {
 		rd, ct := form(v)
 		return f.call(t, http.MethodPost, path, rd, merge(merge(f.operator(), ct), extra)).Code
 	}
-	answerPath := func(id int64) string { return "/attention/asks/" + strconv.FormatInt(id, 10) + "/answer" }
+	answerPath := func(id int64) string { return "/asks/asks/" + strconv.FormatInt(id, 10) + "/answer" }
 	for _, c := range []struct {
 		name   string
 		settle func(id int64)

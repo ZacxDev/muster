@@ -271,7 +271,7 @@ Reference: [Delivery to your chief](plugins.md#delivery-to-your-chief),
 
 ## 5. Approve the draft
 
-Open the Asks page's **Drafts** tab, `$MUSTER/attention?tab=drafts`. The card
+Open the Asks page, `$MUSTER/asks`: the draft is a card of its feed. The card
 quotes the message, and shows the reply **exactly as it will be sent**, drawn
 as the post reads, with every hidden or bidi character marked by a visible
 flag (`U+202E`). Press **Approve and send**. It

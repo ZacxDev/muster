@@ -181,7 +181,7 @@ func TestNoGitHubRequestAtDispatchWhenReadOnlyOrAlreadyAsked(t *testing.T) {
 func TestGitHubAtDispatchLeavesOfficersAndTheChiefAlone(t *testing.T) {
 	s, _, _, _ := dispatchGrantServer(t, githubapp.AccessWrite)
 	base := agents.Agent{ID: 1, Name: "quiet-otter", Kind: agents.KindClaudeCode, Repo: "example-org/widget"}
-	if !s.githubAtDispatch(base) {
+	if !s.publishesToGitHub(base) {
 		t.Fatal("control: a claude-code agent with a repository is not asked for")
 	}
 	chief := base
@@ -189,12 +189,12 @@ func TestGitHubAtDispatchLeavesOfficersAndTheChiefAlone(t *testing.T) {
 	gw := base
 	gw.Kind = agents.KindGateway
 	for name, a := range map[string]agents.Agent{"chief": chief, "gateway": gw} {
-		if s.githubAtDispatch(a) {
+		if s.publishesToGitHub(a) {
 			t.Errorf("%s: asked for github at dispatch", name)
 		}
 	}
 	s.ext.Connectors = nil
-	if s.githubAtDispatch(base) {
+	if s.publishesToGitHub(base) {
 		t.Error("no connector store: asked for github at dispatch")
 	}
 
@@ -204,12 +204,12 @@ func TestGitHubAtDispatchLeavesOfficersAndTheChiefAlone(t *testing.T) {
 	r.s.ext.Connectors = &dispatchGrantStore{}
 	inst := r.addInstance(r.a, 1, 803)
 	inst.Repo = "example-org/widget"
-	if r.s.githubAtDispatch(inst) {
+	if r.s.publishesToGitHub(inst) {
 		t.Error("an officer instance: asked for github at dispatch")
 	}
 	plain := inst
 	plain.Name = "quiet-otter"
-	if !r.s.githubAtDispatch(plain) {
+	if !r.s.publishesToGitHub(plain) {
 		t.Error("control: the same row under a task agent's name is not asked for")
 	}
 }
@@ -228,12 +228,17 @@ func TestATaskAgentIsToldHowToPushAndOpenADraft(t *testing.T) {
 		"then retry — do not report the refusal as a blocker before that."
 	s, chief, worker := chiefAndWorkerServer(t)
 	ctx := context.Background()
+	worker.Kind = agents.KindClaudeCode // the MCP server is served to claude-code agents only
 	withRepo := worker
 	withRepo.Repo = "example-org/widget"
 	if in := s.mcpInstructionsFor(ctx, withRepo); !strings.Contains(in, want) {
 		t.Fatalf("a task agent with a repository is not told how to push:\n%s", in)
 	}
-	for name, a := range map[string]agents.Agent{"no repository": worker, "the chief": chief} {
+	// A worker-pool member with a repository is filed no request at dispatch
+	// (publishesToGitHub), so it is not told to push or that one was filed.
+	pooled := withRepo
+	pooled.WorkerPool = "reviewers"
+	for name, a := range map[string]agents.Agent{"no repository": worker, "the chief": chief, "a pool worker": pooled} {
 		if in := s.mcpInstructionsFor(ctx, a); strings.Contains(in, "gh pr create") {
 			t.Errorf("%s is told to open a pull request:\n%s", name, in)
 		}
@@ -245,9 +250,26 @@ func TestATaskAgentIsToldHowToPushAndOpenADraft(t *testing.T) {
 
 	// An officer instance, even with a repository on its row.
 	r := newOfficerRig(t)
+	r.s.ext.Connectors = &dispatchGrantStore{} // the push note needs the store: without it the officer case would pass vacuously
 	inst := r.addInstance(r.a, 1, 804)
 	inst.Repo = "example-org/widget"
 	if in := r.s.mcpInstructionsFor(ctx, inst); strings.Contains(in, "gh pr create") {
 		t.Errorf("an officer instance is told to open a pull request:\n%s", in)
+	}
+}
+
+// TestATaskAgentWithARepositoryGetsBothNotes: a claude-code task agent with a
+// repository and public egress is told BOTH where its tools come from (the
+// toolchain note, with the push-to-CI clause) AND how to push and open a
+// draft (the push note): the two are appended independently, never as two
+// cases of one switch, which would give it only the first that matched.
+func TestATaskAgentWithARepositoryGetsBothNotes(t *testing.T) {
+	s, _, worker := chiefAndWorkerServer(t)
+	worker.Kind, worker.Repo = agents.KindClaudeCode, "example-org/widget"
+	in := s.mcpInstructionsFor(context.Background(), worker)
+	for name, note := range map[string]string{"toolchain": mcpToolchainNote, "CI": mcpCINote, "push": mcpPushNote} {
+		if !strings.Contains(in, note) {
+			t.Errorf("a task agent with a repository lacks the %s note:\n%s", name, in)
+		}
 	}
 }

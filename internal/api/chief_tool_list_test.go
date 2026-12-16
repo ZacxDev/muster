@@ -9,6 +9,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/githubapp"
 )
 
 // chiefMCPToolList is the claude-code chief's WHOLE tool list over /mcp with
@@ -114,5 +115,55 @@ func TestTheChiefsMCPInstructionsNameNoToolItIsNotOffered(t *testing.T) {
 	}
 	if w := s.mcpInstructionsFor(ctx, worker); !strings.Contains(w, "connector_request") {
 		t.Errorf("a worker's MCP instructions no longer teach connector_request:\n%s", w)
+	}
+}
+
+// TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom: a claude-code
+// worker whose pod has public egress is told, whole, that its tools come from
+// Nix (`nix develop`, `nix shell nixpkgs#…`) and that a test needing a
+// service the pod cannot run is CI's — the image carries no Go, make or
+// python3. The chief's instructions do not carry it, nor do an egress-locked
+// pool worker's (it cannot reach the public cache).
+func TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom(t *testing.T) {
+	s, chief, worker := chiefAndWorkerServer(t)
+	ctx := context.Background()
+	const want = "Build and test tools are not preinstalled: get them from Nix. In a repository with a flake.nix, " +
+		"run `nix develop` (or `nix develop -c <command>`) for its own dev shell; otherwise " +
+		"`nix shell nixpkgs#<package> … -c <command>` (e.g. nixpkgs#go nixpkgs#gnumake nixpkgs#python3). " +
+		"Packages download from the public binary cache on first use."
+	const push = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+		"run in the repository's CI: push your branch and read CI's result rather than reporting the missing service as a blocker."
+	const noPush = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+		"cannot run here: name them in your report as not run, rather than as a blocker."
+	withRepo := worker
+	withRepo.Repo, withRepo.Kind = "example-org/widget", agents.KindClaudeCode
+	// The note, then the CI clause: push only for an agent with a repository
+	// on a deployment that lets it push.
+	if w := s.mcpInstructionsFor(ctx, withRepo); !strings.Contains(w, want+" "+push) {
+		t.Errorf("a worker with a repository is not told to push and read CI:\n%s", w)
+	}
+	if w := s.mcpInstructionsFor(ctx, worker); !strings.Contains(w, want+" "+noPush) || strings.Contains(w, "push your branch") {
+		t.Errorf("a worker with no repository is told to push, or lacks the note:\n%s", w)
+	}
+	s.ext.GitHubApp = &listingApp{access: githubapp.AccessRead}
+	if w := s.mcpInstructionsFor(ctx, withRepo); !strings.Contains(w, want+" "+noPush) || strings.Contains(w, "push your branch") {
+		t.Errorf("read-only access: a worker with a repository is told to push (readOnlyCloseOut says never), or lacks the note:\n%s", w)
+	}
+	s.ext.GitHubApp = nil
+	if c := s.mcpInstructionsFor(ctx, chief); strings.Contains(c, "nix develop") {
+		t.Errorf("the chief's MCP instructions carry the worker's toolchain note:\n%s", c)
+	}
+	// A worker of an egress-locked pool reaches no public host, so it is not
+	// pointed at the public cache; a worker of another pool still is.
+	locked := worker
+	locked.WorkerPool = "locked-pool"
+	open := worker
+	open.WorkerPool = "open-pool"
+	s.ext.PoolEgressLocked = func(a agents.Agent) bool { return a.WorkerPool == "locked-pool" }
+	if w := s.mcpInstructionsFor(ctx, locked); strings.Contains(w, "nix develop") {
+		t.Errorf("an egress-locked pool's worker is told to fetch from the public cache:\n%s", w)
+	}
+	if w := s.mcpInstructionsFor(ctx, open); !strings.Contains(w, want) {
+		t.Errorf("control: an unlocked pool's worker lacks the toolchain note:\n%s", w)
 	}
 }

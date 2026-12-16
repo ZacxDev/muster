@@ -517,8 +517,9 @@ func writeAuthDocument(w http.ResponseWriter, code int, brand ui.Brand, title, i
 // app, when given, lays the page out as a phone app screen (ui.NavApp: the ask
 // page a notification opens).
 //
-// opts lay the page out: a *ui.NavApp (a phone app screen), or navNarrow (the
-// kept-narrow column: one small form or one message by design). With neither
+// opts lay the page out: a *ui.NavApp (a phone app screen), navNarrow (the
+// kept-narrow column: one small form or one message by design), or navFull
+// (no column cap: the Asks page's auto-fill feed). With none
 // the page has the wide column every page gets by default
 // (ui.NavDocumentColumnClass). Who passes navNarrow is a ledger:
 // TestTheKeptNarrowPagesAreEnumerated.
@@ -548,6 +549,7 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 			v.App = o
 		case navLayout:
 			v.Narrow = o == navNarrow
+			v.Full = o == navFull
 		}
 	}
 	writeDocumentHeaders(w, code)
@@ -557,10 +559,15 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 }
 
 // navLayout is a writeNavDocument option: navNarrow keeps the page in the
-// narrow column (ui.NavDocumentView.Narrow).
+// narrow column (ui.NavDocumentView.Narrow); navFull drops the column's cap
+// (ui.NavDocumentView.Full: a page of cards in an auto-fill grid). Who passes
+// navFull is a ledger too: TestTheFullWidthPagesAreEnumerated.
 type navLayout int
 
-const navNarrow navLayout = 1
+const (
+	navNarrow navLayout = 1
+	navFull   navLayout = 2
+)
 
 // writeDocumentHeaders is the header set both document writers send, then the
 // status.

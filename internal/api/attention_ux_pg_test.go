@@ -115,7 +115,7 @@ func TestTheQueueIsNewestFirstAcrossSources(t *testing.T) {
 	// The page's Open feed draws them WITHOUT the draft (drafts are the
 	// Drafts tab's, asks_drafts.go), in askGroups' order (questions, then
 	// waiting — each card its badge) and newest first within each.
-	page := f.page(t, "/attention/items")
+	page := f.page(t, "/asks/items")
 	if strings.Contains(page, `id="`+draftKey(d.ID)+`"`) {
 		t.Fatalf("the Ask list draws the reply draft: %s", page)
 	}
@@ -165,7 +165,7 @@ func TestAWaitingSessionShowsWhatItWaitsOn(t *testing.T) {
 	if len(items) != 1 || items[0].Text != "Bash: npm publish --tag next" || items[0].Detail != "Tests pass. Publishing [31mnow [0m." {
 		t.Fatalf("the waiting window's substance: %+v", items)
 	}
-	page := f.page(t, "/attention/items")
+	page := f.page(t, "/asks/items")
 	for _, want := range []string{"Bash: npm publish --tag next", `data-attention-detail>Tests pass. Publishing [31mnow [0m.</span>`,
 		`data-attention-focus>Publish the CLI release</span>`, `data-attention-source>on ws</span>`, `data-info-code="">tmux main:1 @ ws</code>`} {
 		if !strings.Contains(page, want) {
@@ -251,7 +251,7 @@ func TestAMessageToTheSessionAnswersItsAsks(t *testing.T) {
 	if !containsStr(f.pushes(), "resolved attention-"+attentionAskKey(a.ID)) {
 		t.Fatalf("its notification was not cleared: %v", f.pushes())
 	}
-	if strings.Contains(f.page(t, "/attention/items"), `id="`+attentionAskKey(a.ID)+`"`) {
+	if strings.Contains(f.page(t, "/asks/items"), `id="`+attentionAskKey(a.ID)+`"`) {
 		t.Fatal("the answered ask is still listed")
 	}
 	// An ask the session raises AFTER the message is not answered by it.
@@ -413,7 +413,7 @@ func TestAHostThatDroppedIsListedAndNotifiedAlikeUntilItsGraceEnds(t *testing.T)
 	f.srv.BroadcastAgentsChangedFor(1)
 	clock = clock.Add(attentionOfflineGrace - time.Second)
 	f.srv.recheckOfflineHosts()
-	page := f.page(t, "/attention/items")
+	page := f.page(t, "/asks/items")
 	if !strings.Contains(page, `id="`+key+`"`) || !strings.Contains(page, "data-attention-offline") {
 		t.Fatalf("within the grace the dropped host's window left the page: %s", page)
 	}
@@ -422,7 +422,7 @@ func TestAHostThatDroppedIsListedAndNotifiedAlikeUntilItsGraceEnds(t *testing.T)
 	}
 	clock = clock.Add(2 * time.Second)
 	f.srv.recheckOfflineHosts()
-	if page := f.page(t, "/attention/items"); strings.Contains(page, `id="`+key+`"`) {
+	if page := f.page(t, "/asks/items"); strings.Contains(page, `id="`+key+`"`) {
 		t.Fatalf("past the grace the window is still listed: %s", page)
 	}
 	if got := since(); len(got) != 1 || got[0] != "resolved attention-"+key {

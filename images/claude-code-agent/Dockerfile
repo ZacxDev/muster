@@ -113,6 +113,62 @@ RUN set -eu; \
     HOME=/tmp/opencode-version opencode --version | grep -F "${OPENCODE_VERSION}"; \
     rm -rf /tmp/opencode-version
 
+# Nix: an agent's toolchain, fetched on demand. The image carries no Go, make,
+# python3 or compiler, and an agent cannot apt-get (uid 1000, no root); with Nix
+# it runs `nix develop` in a repository that has a flake, or
+# `nix shell nixpkgs#go nixpkgs#gnumake …` in one that does not, and the
+# packages come from the public binary cache over HTTPS. That needs public
+# egress (DNS and TCP 443), which a task agent's pod has and an EGRESS-LOCKED
+# pod does not: an officer instance, or a worker of a locked or deploy-key
+# pool. Only agents with public egress are told to use it (internal/api
+# mcpToolchainNote); in a locked pod nix runs but cannot fetch.
+#
+# 🔴 SINGLE-USER, OWNED BY uid 1000. There is no daemon and no root at run
+# time, so /nix belongs to the agent's own user. `sandbox = false` and no
+# build-users-group: the pod has no user namespaces and no build users; a build
+# runs as uid 1000 in the open, like any other process the agent starts.
+# filter-syscalls is off because installing its seccomp filter is not
+# guaranteed inside a container's own seccomp profile.
+#
+# 🔴 THE STORE IS IN THE IMAGE, NOT ON THE /data VOLUME: a pod restart
+# downloads again what the last one fetched. Nix refuses a /nix that is a
+# symlink, the binary cache only serves paths under /nix/store, and a bind or
+# subPath mount at /nix is a provisioner change (both drivers) — so persisting
+# the store is its own change. What a restart costs is the download, not
+# correctness.
+#
+# 🔴 PINNED BY VERSION AND DIGEST, like opencode above: upstream's release
+# tarball (releases.nixos.org), its sha256 checked before it is unpacked. Bump
+# deliberately: the version and both digests, then cc-smoke's Nix step.
+ARG NIX_VERSION=2.35.6
+ARG NIX_SHA256_AMD64=b12ab64a291e41846b9da37b7f56eafa7683deaa267bafb2ed43440ab2f45f13
+ARG NIX_SHA256_ARM64=1f177b572baadf8c09750028f047fe943a3615a34f3e4a43927367a1e0120801
+ENV NIX_VERSION=${NIX_VERSION}
+COPY images/claude-code-agent/nix.conf /etc/nix/nix.conf
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) sys=x86_64-linux; sum="${NIX_SHA256_AMD64}" ;; \
+      arm64) sys=aarch64-linux; sum="${NIX_SHA256_ARM64}" ;; \
+      *) echo "no Nix release for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends xz-utils; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL -o /tmp/nix.tar.xz "https://releases.nixos.org/nix/nix-${NIX_VERSION}/nix-${NIX_VERSION}-${sys}.tar.xz"; \
+    echo "${sum}  /tmp/nix.tar.xz" | sha256sum -c -; \
+    mkdir -p /tmp/nix-unpack; \
+    tar -xJf /tmp/nix.tar.xz -C /tmp/nix-unpack; \
+    src="/tmp/nix-unpack/nix-${NIX_VERSION}-${sys}"; \
+    nix="$(sed -n 's/^nix="\(\/nix\/store\/[a-z0-9]*-nix-[^"]*\)"$/\1/p' "$src/install")"; \
+    [ -n "$nix" ] && [ -x "$src/store/${nix#/nix/store/}/bin/nix" ] || { echo "no nix store path in the installer" >&2; exit 1; }; \
+    mkdir -p /nix/store /nix/var/nix; \
+    cp -a "$src/store/." /nix/store/; \
+    "$nix/bin/nix-store" --load-db < "$src/.reginfo"; \
+    for b in "$nix"/bin/*; do ln -s "$b" "/usr/local/bin/$(basename "$b")"; done; \
+    chown -R 1000:1000 /nix; \
+    rm -rf /tmp/nix.tar.xz /tmp/nix-unpack; \
+    nix --version | grep -F "${NIX_VERSION}"
+
 # The `hq` context (above) lands in its own directory, and ONLY a file named
 # `hq` is linked onto PATH: anything else a context carries stays inert, and
 # nothing in it can replace ccd or the entrypoint. Absent, /opt/hq is empty.

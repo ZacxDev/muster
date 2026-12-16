@@ -36,9 +36,9 @@ import (
 //
 // 🔴 READ-ONLY. The job and the page read muster's own rows and never act:
 // no nudge, no message, no ask, no task write. The page's open questions are
-// the Asks queue's own cards (attentionItemsHTMLTo, the SAME function /attention
+// the Asks queue's own cards (attentionItemsHTMLTo, the SAME function /asks
 // draws them with), so the owner answers one in place through the queue's own
-// answer route, and the answer lands as it would on /attention.
+// answer route, and the answer lands as it would on /asks.
 //
 // 🔴 ONE REPORT PER OWNER PER DAY, IN THE DATABASE (morning_reports, 0161):
 // the day's row is inserted before anything is pushed, and the push is

@@ -167,10 +167,10 @@ type ToolResult = { isError: boolean; body: Record<string, unknown> };
 // already be open, and returns once the answer is recorded. The card's form
 // posts through htmx (200 with the card settled in place, no navigation:
 // asks_feed.go asksCardRequest, asks_done.go), so
-// the page never leaves /attention and a waitForURL there settles at once;
+// the page never leaves /asks and a waitForURL there settles at once;
 // the answer's own response is the signal that the link is live.
 async function approveLink(p: Page, askID: number) {
-  const posted = p.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${askID}/answer` && r.request().method() === 'POST');
+  const posted = p.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${askID}/answer` && r.request().method() === 'POST');
   await p.locator(`#ask-${askID}`).getByRole('button', { name: 'Approve link', exact: true }).click();
   expect((await posted).status(), 'the approval is taken (200, the settled card)').toBe(200);
 }
@@ -301,7 +301,7 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   const url = req.body.url as string;
   expect(url, JSON.stringify(req.body)).toMatch(new RegExp(`^${origin}/s/[A-Za-z0-9_-]{43}$`));
   expect((await page.request.get(url, { maxRedirects: 0 })).status()).toBe(404);
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const card = page.locator(`#ask-${askID}`);
   // The page by its title, in words; the page one tap away on the card,
   // never an address in its text.
@@ -561,7 +561,7 @@ test('a mirrored session attaches a 2 MB image and a 2 MB video from its working
   const req = await call('page_share_request', { page_id: pageID, reason: 'to pick a creative' });
   expect(req.isError, JSON.stringify(req.body)).toBe(false);
   const url = req.body.url as string;
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   await approveLink(page, req.body.ask_id as number);
   const stranger = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const sp = await stranger.newPage();

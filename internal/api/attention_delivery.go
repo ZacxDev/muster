@@ -25,7 +25,7 @@ import (
 // Until this, an agent's ask was answered PULL-ONLY: only attention_wait
 // returned the answer, so an agent that asked and ended its turn — the chief
 // routing a task to its owner, then "I'm not waiting on an answer" — never saw
-// it. Now, when the operator answers an AGENT's ask on /attention, muster pushes
+// it. Now, when the operator answers an AGENT's ask on /asks, muster pushes
 // the answer into that agent's DEFAULT chat session (0030's is_default: the
 // chief's pinned session, any other agent's default) as a turn of its own, so
 // the agent acts on it without polling.
@@ -46,7 +46,7 @@ import (
 // pull, delivering or unconfirmed → waited; an in-flight one loses its lease). A restart re-reads the owed rows (DueDeliveries) and delivers each
 // once; a delivery whose lease lapsed mid-turn (its process died) settles
 // UNCONFIRMED and is never resent on its own — the plugin deliverer's rule, and
-// the operator's Retry on /attention puts it back.
+// the operator's Retry on /asks puts it back.
 //
 // 🔴 AN AGENT WAITING IN attention_wait GETS IT THERE, NOT TWICE. A wait in
 // flight on the ask (waitingOn) skips the push, the claim only takes an answer
@@ -387,6 +387,18 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	defer cancel()
 	// The owner's answer, delivered (chief_usage.go): the turn's trigger.
 	tctx = chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: a.ID})
+	// The ccd lane the delivery runs in, once ccd took it (its 103): what an
+	// answer chained from the owner's typed message is checked against
+	// (chief_say_so.go answerSaySo). Not a marker: nothing here is the owner's
+	// turn.
+	// It CHAINS to any callback tctx already carries (acceptedAfterQueued's
+	// pattern).
+	outer := tctx
+	tctx = agents.WithTurnAccepted(tctx, func(acc agents.TurnAcceptance) {
+		s.answerLanes.set(a.ID, acc.Lane)
+		agents.MarkTurnAccepted(outer, acc)
+	})
+	defer s.answerLanes.clear(a.ID)
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	parts, err := s.answerTurn(tctx, ag, sess, renderAttentionAnswer(a), nil)
 	if reason := agentgateway.Unsent(err); reason != "" {

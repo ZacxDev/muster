@@ -39,6 +39,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dictation-'));
 const windowsFile = path.join(dir, 'windows');
 const pasteFile = path.join(dir, 'pasted');
 const transcript = path.join(dir, 'cccccccc-0001.jsonl');
+// A window of its own for the question card's spec (the end of this file), so
+// its open question is in no other test's view.
+const askTranscript = path.join(dir, 'dddddddd-0002.jsonl');
+let mirrorToken = '';
 let server: Running | undefined;
 let mirrorProc: ChildProcess | undefined;
 let mirrorLog = '';
@@ -88,6 +92,7 @@ interface Win {
 const now = Math.floor(Date.now() / 1000);
 const claudeWin: Win = { session: 'dict', id: '@1', index: 1, active: true, command: 'claude', activity: now - 60, claude: transcript };
 const shellWin: Win = { session: 'dict', id: '@2', index: 2, active: false, command: 'zsh', activity: now - 600 };
+const askWin: Win = { session: 'dict', id: '@3', index: 3, active: false, command: 'claude', activity: now - 120, claude: askTranscript };
 const q = (w: Win) => `host=${encodeURIComponent(host)}&session=${encodeURIComponent(w.session)}&window=${encodeURIComponent(w.id)}`;
 const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 
@@ -120,8 +125,10 @@ test.beforeAll(async () => {
     .toString()
     .trim();
   expect(token.startsWith('mmt_'), 'a mirror token was minted').toBe(true);
+  mirrorToken = token;
   fs.writeFileSync(transcript, JSON.stringify({ type: 'user', promptId: 'p-1', message: { role: 'user', content: 'the dictation window' } }) + '\n');
-  writeFileAtomic(windowsFile, [claudeWin, shellWin].map((w) => [w.session, w.id, w.index, w.active ? 1 : 0, w.command, w.activity, w.claude ?? ''].join('|')).join('\n') + '\n');
+  fs.writeFileSync(askTranscript, JSON.stringify({ type: 'user', promptId: 'p-1', message: { role: 'user', content: 'the question window' } }) + '\n');
+  writeFileAtomic(windowsFile, [claudeWin, shellWin, askWin].map((w) => [w.session, w.id, w.index, w.active ? 1 : 0, w.command, w.activity, w.claude ?? ''].join('|')).join('\n') + '\n');
   mirrorProc = spawn(mirrorBin, [], {
     env: {
       ...process.env,
@@ -663,7 +670,7 @@ test.describe('an ask’s answer boxes', () => {
   function answers(page: Page, id: number): () => number {
     let n = 0;
     page.on('request', (r) => {
-      if (r.method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`) n++;
+      if (r.method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`) n++;
     });
     return () => n;
   }
@@ -707,7 +714,7 @@ test.describe('an ask’s answer boxes', () => {
         const posted = await routeTranscribe(page);
         const sent = answers(page, id);
         await signIn(page, origin);
-        await page.goto(`${origin}/attention/asks/${id}`);
+        await page.goto(`${origin}/asks/asks/${id}`);
         await expect(page.locator('[data-ask-context]'), 'the ask links its asker’s session').toHaveText('View in session');
         await expect(page.locator('[data-ask-context]')).toHaveAttribute('href', `/agents/${asker}`);
         await fill(page, { input: '#ask-input', mic: '#ask-dictate', note: '#ask-dictate-note', send: '#ask-send' }, vp.use.viewport.width, posted, sent);
@@ -722,7 +729,7 @@ test.describe('an ask’s answer boxes', () => {
         const posted = await routeTranscribe(page);
         const sent = answers(page, mine);
         await signIn(page, origin);
-        await page.goto(origin + '/attention');
+        await page.goto(origin + '/asks');
         const card = page.locator(`#ask-${mine}`);
         // The card names its asker; its footer's View in session is the link.
         await expect(card.locator('[data-attention-title]')).toContainText(asker);
@@ -734,7 +741,7 @@ test.describe('an ask’s answer boxes', () => {
         // A live refresh (the other ask dismissed elsewhere) REPLACES the list;
         // the new card's mic must be shown, not left hidden.
         await mic.evaluate((el) => ((el as unknown as { __old: boolean }).__old = true));
-        const r = await page.request.post(`${origin}/attention/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+        const r = await page.request.post(`${origin}/asks/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
         expect(r.status(), await r.text()).toBeLessThan(400);
         await expect(page.locator(`#ask-${other}`), 'the refresh ran').toHaveCount(0);
         expect(await mic.evaluate((el) => !!(el as unknown as { __old?: boolean }).__old), 'the card was redrawn').toBe(false);
@@ -743,7 +750,7 @@ test.describe('an ask’s answer boxes', () => {
         await card.getByRole('button', { name: 'Answer', exact: true }).click();
         await expect.poll(sent, { message: 'answered' }).toBe(1);
         await expect
-          .poll(async () => (await page.request.get(`${origin}/attention/asks/${mine}`)).text())
+          .poll(async () => (await page.request.get(`${origin}/asks/asks/${mine}`)).text())
           .toContain(`please ${FAKE_TEXT} now`);
       });
     });
@@ -756,7 +763,7 @@ test.describe('an ask’s answer boxes', () => {
     const id = Number(fix('ask', '1', asker, 'Which region?', 'eu-west', 'us-east'));
     const sent = answers(page, id);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const card = page.locator(`#ask-${id}`);
     await expect(card.locator('[data-attention-option]')).toHaveCount(2);
     const box = page.locator(`#answer-${id}`);
@@ -764,7 +771,7 @@ test.describe('an ask’s answer boxes', () => {
     await expect(box).toBeVisible();
     await expect(mic, 'the box has its mic').toBeVisible();
     // Both boxes are read in ONE pass, retried: a live refresh of the feed
-    // (an SSE /attention/items, measured landing between two separate
+    // (an SSE /asks/items, measured landing between two separate
     // boundingBox() calls in CI) swaps the card, and a box read from the
     // node it replaced is null — a race in the reading, not the layout.
     const boxUnderOptions = () => page.evaluate((askId) => {
@@ -780,7 +787,7 @@ test.describe('an ask’s answer boxes', () => {
     expect(sent(), 'typing sent nothing').toBe(0);
     await card.getByRole('button', { name: 'Answer', exact: true }).click();
     await expect.poll(sent, { message: 'answered' }).toBe(1);
-    await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${id}`)).text()).toContain('ap-south');
+    await expect.poll(async () => (await page.request.get(`${origin}/asks/asks/${id}`)).text()).toContain('ap-south');
   });
 
   // dismissElsewhere dismisses ask id from outside the page and resolves once
@@ -788,7 +795,7 @@ test.describe('an ask’s answer boxes', () => {
   // refresh's busy check), so what follows is the refresh's decision.
   async function dismissElsewhere(page: Page, id: number) {
     const heard = page.evaluate(() => new Promise<void>((res) => document.addEventListener('asks:changed', () => res(), { once: true })));
-    const r = await page.request.post(`${origin}/attention/asks/${id}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+    const r = await page.request.post(`${origin}/asks/asks/${id}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
     expect(r.status(), await r.text()).toBeLessThan(400);
     await heard;
     await page.waitForTimeout(500);
@@ -810,7 +817,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed while the mic opens?');
     await routeTranscribe(page);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     const input = page.locator(`#answer-${mine}`);
     await expect(mic).toBeVisible();
@@ -832,7 +839,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed during the silent recording?');
     await routeTranscribe(page, ' ');
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     await expect(mic).toBeVisible();
     await mic.click();
@@ -849,7 +856,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed mid-recording?');
     await routeTranscribe(page);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     const input = page.locator(`#answer-${mine}`);
     await expect(mic).toBeVisible();
@@ -859,7 +866,7 @@ test.describe('an ask’s answer boxes', () => {
     // The queue changes while recording: the page hears it (asks:changed is
     // dispatched before the busy check) but must not swap the list.
     const heard = page.evaluate(() => new Promise<void>((res) => document.addEventListener('asks:changed', () => res(), { once: true })));
-    const r = await page.request.post(`${origin}/attention/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+    const r = await page.request.post(`${origin}/asks/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
     expect(r.status(), await r.text()).toBeLessThan(400);
     await heard;
     await page.waitForTimeout(500);
@@ -875,7 +882,7 @@ test.describe('an ask’s answer boxes', () => {
     await routeTranscribe(page);
     const sent = answers(page, id);
     await signIn(page, origin);
-    await page.goto(`${origin}/attention/asks/${id}`);
+    await page.goto(`${origin}/asks/asks/${id}`);
     const mic = page.locator('#ask-dictate'), up = page.locator('#ask-dictate-send'), answer = page.locator('#ask-send');
     await expect(page.locator('#ask-input'), 'beside options the box is open').toBeVisible();
     await expect(mic).toBeVisible();
@@ -909,12 +916,12 @@ test.describe('an ask’s answer boxes', () => {
         const sent = answers(page, id);
         let release!: () => void;
         const gate = new Promise<void>((r) => (release = r));
-        await page.route(`**/attention/asks/${id}/answer`, async (r) => {
+        await page.route(`**/asks/asks/${id}/answer`, async (r) => {
           await gate;
           await r.continue();
         });
         await signIn(page, origin);
-        await page.goto(`${origin}/attention/asks/${id}`);
+        await page.goto(`${origin}/asks/asks/${id}`);
         const input = page.locator('#ask-input');
         const mic = page.locator('#ask-dictate');
         const up = page.locator('#ask-dictate-send');
@@ -933,7 +940,7 @@ test.describe('an ask’s answer boxes', () => {
         // Answer is back lands on Answer.
         const cx = spot.x + spot.width / 2, cy = spot.y + spot.height / 2;
         expect(cx >= ab.x && cx <= ab.x + ab.width && cy >= ab.y && cy <= ab.y + ab.height, `the ↑ ${JSON.stringify(spot)} sits on Answer ${JSON.stringify(ab)}`).toBe(true);
-        const posted = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`);
+        const posted = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`);
         // The double tap: two presses on the ↑, back to back.
         await page.mouse.click(cx, cy);
         await page.mouse.click(cx, cy);
@@ -1560,4 +1567,99 @@ test.describe('the recorder: a live waveform, ✓ inserts, ↑ sends, × discard
       });
     });
   }
+});
+
+// A MIRRORED SESSION'S QUESTION CARD (Claude Code's AskUserQuestion, drawn in
+// the Rendered view): its "Other" box carries the mic, and the ↑ sends the
+// transcript through the card's own Submit — the post a typed "Other" answer
+// makes (askScript's send, ui/mirror_ask.go), once. The question is
+// registered by the real hook (`muster-mirror ask`); the answer's post is
+// intercepted (nothing is typed into a terminal: there is no picker here) and
+// the question is then ended the way the CLI records an answer.
+test.describe('a mirrored session’s question card', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  const askSession = path.basename(askTranscript, '.jsonl');
+  const questions = [
+    { question: 'What should the project be called?', header: 'Name', options: [{ label: 'Alpha', description: 'First' }, { label: 'Beta', description: 'Second' }], multiSelect: false },
+  ];
+  function hook(toolUseID: string): Promise<{ code: number | null; err: string }> {
+    const p = spawn(mirrorBin, ['ask'], {
+      env: { ...process.env, MUSTER_MIRROR_URL: origin, MUSTER_MIRROR_ALLOW_HTTP: '1', MUSTER_MIRROR_TOKEN: mirrorToken },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let err = '';
+    p.stderr?.on('data', (d) => (err += d));
+    p.stdin?.end(
+      JSON.stringify({
+        session_id: askSession,
+        transcript_path: askTranscript,
+        cwd: dir,
+        permission_mode: 'default',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions },
+        tool_use_id: toolUseID,
+      }),
+    );
+    return new Promise((r) => p.once('exit', (code) => r({ code, err })));
+  }
+
+  test('the Other box’s ↑ transcribes and sends once through the card’s Submit', async ({ page }) => {
+    await signIn(page, origin);
+    await page.goto(origin + '/mirror/view?' + q(askWin));
+    await expect(page.locator('#mv-status'), `the rendered view is live (log:\n${mirrorLog})`).toHaveText('Live', { timeout: 20_000 });
+    const tool = 'toolu_dict_' + Date.now().toString(36);
+    const got = await hook(tool);
+    expect(got.code, got.err).toBe(0);
+    const card = page.locator(`#mv-asks [data-ask-live][data-ask-tool="${tool}"]`);
+    await expect(card, `the question is drawn (log:\n${mirrorLog})`).toHaveAttribute('data-ask-state', 'pending', { timeout: 15_000 });
+
+    const said = `${FAKE_TEXT} ${Date.now().toString(36)}`;
+    let transcribed = 0;
+    await page.route('**/transcribe', async (r) => {
+      if (r.request().method() !== 'POST') return r.continue();
+      transcribed++;
+      await r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: said });
+    });
+    const posts: URLSearchParams[] = [];
+    await page.route('**/mirror/view/ask', async (r) => {
+      if (r.request().method() !== 'POST') return r.continue();
+      posts.push(new URLSearchParams(r.request().postData() ?? ''));
+      await r.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: 'e2e: not typed' });
+    });
+
+    const box = card.locator('textarea[data-ask-other-text]');
+    const mic = card.locator('button[data-dictate]');
+    const up = card.locator('button[data-dictate-send]');
+    const submit = card.locator('button[data-ask-submit]');
+    await expect(mic, 'the dictation script revealed the Other box’s mic').toBeVisible();
+    expect(await mic.getAttribute('data-dictate-input'), 'the mic addresses the Other box').toBe(await box.getAttribute('id'));
+    await expect(up).toBeHidden();
+    await mic.click();
+    await expect(mic).toHaveAttribute('data-state', 'recording');
+    await expect(card.locator('[data-dictate-wave-for]')).toBeVisible();
+    await expect(box).toBeHidden();
+    await expect(up, 'the ↑ stands in for Submit').toBeVisible();
+    await expect(submit).toBeHidden();
+    await page.waitForTimeout(800);
+    await up.click();
+    await expect.poll(() => posts.length, { message: 'the card’s answer was posted' }).toBe(1);
+    expect(posts[0].get('tool')).toBe(tool);
+    expect(posts[0].get('a0'), 'the transcript chose Other').toBe('__other__');
+    expect(posts[0].get('o0')).toBe(said);
+    await expect(card.locator('[data-ask-error]')).toHaveText('e2e: not typed');
+    await expect(submit).toBeVisible();
+    await expect(up).toBeHidden();
+    await page.waitForTimeout(1500);
+    expect(posts.length, 'sent once').toBe(1);
+    expect(transcribed, 'one recording posted').toBe(1);
+
+    // The CLI's record of the question ending, so it is open nowhere after.
+    fs.appendFileSync(
+      askTranscript,
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: tool, name: 'AskUserQuestion', input: { questions } }] } }) + '\n' +
+        JSON.stringify({ type: 'user', promptId: 'p', message: { content: [{ type: 'tool_result', tool_use_id: tool, content: 'Your questions have been answered.' }] }, toolUseResult: { questions, answers: { [questions[0].question]: 'Alpha' } } }) + '\n',
+    );
+  });
 });

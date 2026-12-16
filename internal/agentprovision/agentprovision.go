@@ -416,6 +416,9 @@ type Adapter struct {
 	// GitHub (connectors.GitHubGrantLookup); set by UseGitHubGrants. nil is
 	// UNKNOWN, and vetoes job-lane bypass (jobBypassVeto).
 	githubGrant func(ctx context.Context, agentID int64) (string, error)
+	// gitEmail answers a claude-code pod's git author email; set by
+	// UseGitAuthorEmail. nil (or "") = none, ccd's fallback.
+	gitEmail func() string
 	// ccSession answers a claude-code agent's per-agent session settings (the
 	// officer runtime's pre-allowed tools, model and permission bypass); nil =
 	// none for anyone.
@@ -508,6 +511,32 @@ func (a *Adapter) UsePullHeads(f PullHeadReader) {
 // WITHOUT bypass (fail closed).
 func (a *Adapter) UseGitHubGrants(f func(ctx context.Context, agentID int64) (string, error)) {
 	a.githubGrant = f
+}
+
+// PoolEgressLocked reports whether ag's pod is built egress-locked because of
+// its worker pool (agentspec.PoolEgressLocked over the deployment's spec
+// configuration: a deploy-key pool, or one MUSTER_AGENT_CC_EGRESS_LOCKED_POOLS
+// lists). Such a pod reaches nothing public, so what it is told must not
+// assume it does (internal/api's toolchain note).
+func (a *Adapter) PoolEgressLocked(ag agents.Agent) bool {
+	return agentspec.PoolEgressLocked(ag, a.spec)
+}
+
+// UseGitAuthorEmail wires where a claude-code pod's git author email comes
+// from (agentspec.Options.GitAuthorEmail): asked each time a spec is built, so
+// a value learnt after boot reaches the next pod started. Without it, or while
+// it answers "", the spec carries none and ccd uses its own fallback under a
+// reserved domain (cmd/ccd/gitidentity.go). Call it before the adapter serves.
+func (a *Adapter) UseGitAuthorEmail(f func() string) {
+	a.gitEmail = f
+}
+
+// gitAuthorEmail is UseGitAuthorEmail's answer, "" with none wired.
+func (a *Adapter) gitAuthorEmail() string {
+	if a.gitEmail == nil {
+		return ""
+	}
+	return a.gitEmail()
 }
 
 // jobBypassVeto is why ag's job lanes must not run with permissions bypassed
@@ -1557,6 +1586,7 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 		if !officer && ag.Model != "" {
 			opts.ClaudeCodeSession.Model = ag.Model
 		}
+		opts.GitAuthorEmail = a.gitAuthorEmail()
 		return agentspec.Build(ag, cfg, opts)
 	}
 	if !cfg.ClaudeCodeMCPOffered() {
@@ -1591,7 +1621,7 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 	} else {
 		instructions = agentspec.ChiefInstructionsClaudeCode(cfg.Plugins, cfg.SessionRouting, team, sections)
 	}
-	return agentspec.Build(ag, cfg, agentspec.Options{Instructions: instructions,
+	return agentspec.Build(ag, cfg, agentspec.Options{Instructions: instructions, GitAuthorEmail: a.gitAuthorEmail(),
 		ClaudeCodeSession: agentspec.ClaudeCodeSession{HQMCP: !cfg.ComposeContainer, ChiefBypass: !cfg.ComposeContainer,
 			LLMRoute: route}})
 }

@@ -25,7 +25,7 @@ func TestACardPostIsAnsweredWithTheSettledCardOrItsRefusalFragment(t *testing.T)
 	post := func(id int64, verb string, v url.Values, hdr map[string]string) (int, string, string) {
 		t.Helper()
 		rd, ct := form(v)
-		w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/"+verb, rd, merge(merge(f.operator(), ct), hdr))
+		w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/"+verb, rd, merge(merge(f.operator(), ct), hdr))
 		return w.Code, w.Body.String(), w.Header().Get("Location")
 	}
 
@@ -85,7 +85,7 @@ func TestACardPostIsAnsweredWithTheSettledCardOrItsRefusalFragment(t *testing.T)
 		"boosted":        {"HX-Request": "true", "HX-Boosted": "true", asksCardHeader: "1"},
 	} {
 		id := f.ask(t, f.opTok, "Plain? "+name)
-		want := "/attention?settled=" + strconv.FormatInt(id, 10) + "#ask-" + strconv.FormatInt(id, 10)
+		want := "/asks?settled=" + strconv.FormatInt(id, 10) + "#ask-" + strconv.FormatInt(id, 10)
 		if code, _, loc := post(id, "answer", url.Values{"answer": {"yes"}}, hdr); code != http.StatusSeeOther || loc != want {
 			t.Errorf("%s: %d -> %q, want 303 to %s", name, code, loc, want)
 		}
@@ -110,8 +110,8 @@ func TestACardsFormsCarryTheirHtmxPost(t *testing.T) {
 	out := attentionItemsHTML(items, designNow)
 	li := itemLi(t, out, "ask-1")
 	for _, want := range []string{
-		`<form method="POST" action="/attention/asks/1/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-post="/attention/asks/1/answer" hx-swap="none" hx-headers='{"X-Muster-Asks-Card": "1"}' data-asks-card-form="ask-1">`,
-		`<form id="ask-1-dismiss" method="POST" action="/attention/asks/1/cancel" hidden hx-post="/attention/asks/1/cancel" hx-swap="none" hx-headers='{"X-Muster-Asks-Card": "1"}' data-asks-card-form="ask-1"></form>`,
+		`<form method="POST" action="/asks/asks/1/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-post="/asks/asks/1/answer" hx-swap="none" hx-headers='{"X-Muster-Asks-Card": "1"}' data-asks-card-form="ask-1">`,
+		`<form id="ask-1-dismiss" method="POST" action="/asks/asks/1/cancel" hidden hx-post="/asks/asks/1/cancel" hx-swap="none" hx-headers='{"X-Muster-Asks-Card": "1"}' data-asks-card-form="ask-1"></form>`,
 	} {
 		if !strings.Contains(li, want) {
 			t.Errorf("the card lacks %q:\n%s", want, li)

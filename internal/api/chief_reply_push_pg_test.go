@@ -442,7 +442,7 @@ func TestAnAskAnsweredBeforeTheTurnEndsDoesNotHoldTheReplyBack(t *testing.T) {
 }
 
 // TestTheReplyAfterAnAnsweredAskIsPushedWhenAway (round 0, Q1): the owner
-// answers the chief's ask on /attention; the answer is delivered as a turn and
+// answers the chief's ask on /asks; the answer is delivered as a turn and
 // the chief replies. Away: one push, tagged and opening the chat the answer
 // went to. With that chat on screen: none (and the control after hiding: one).
 func TestTheReplyAfterAnAnsweredAskIsPushedWhenAway(t *testing.T) {

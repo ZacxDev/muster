@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,7 +56,9 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	attentionPath = "/attention"
+	// attentionPath is the Asks page (it was /attention: asks_legacy.go
+	// answers every old address).
+	attentionPath = "/asks"
 	// attentionSweepInterval is how often lapsed asks are expired.
 	attentionSweepInterval = 30 * time.Second
 	// attentionMaxWait bounds one attention_wait call (the long poll).
@@ -187,6 +190,10 @@ type attentionItem struct {
 	// ownerCard: a chief's owner card (attention.Ask.OwnerCard), which may be
 	// a proposal's card (withAskBoxes looks).
 	ownerCard bool
+	// saySoAsk: an open ask whose answer would be its owner's say-so
+	// (chief_say_so.go saySoAsk), read from the ask as the item is built, so
+	// drawing its step-up reads nothing more.
+	saySoAsk bool
 	// proposal is a chief proposal card's body (proposalKickoffBody: its
 	// kickoff, read from the proposal row), drawn under the question; set by
 	// withAskBoxes for the owner's pages only, nil everywhere else (a push,
@@ -450,6 +457,13 @@ type attentionItem struct {
 	// pages that draw cards (withAskSenders); "" draws askSenderTitle's
 	// default (no codename first).
 	sender string
+	// reply is where a waiting window's card's reply box sends
+	// (withSessionReplies: the reader's own window, its host -interactive),
+	// nil for no box. Set for the Asks page only; not serialised.
+	reply *sessionReply
+	// doneKept: a Done of this waiting window can be kept (the Done store is
+	// on, asks_inline.go). Set with reply; no Done is drawn without it.
+	doneKept bool
 	// settledHTML, when set, is this ask closed by a decision just made,
 	// drawn settled in its old spot on the Open feed (asks_done.go
 	// settledFeedItem) in place of its open card, and not counted.
@@ -614,7 +628,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
+		ownerCard: a.OwnerCard, saySoAsk: saySoAsk(a), owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
 		headline: a.Headline, headlineSummary: a.HeadlineSummary}
 	if a.Asker.System {
 		it.systemAsk = true
@@ -793,6 +807,19 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 		}
 		out = append(out, it)
 	}
+	// A window its owner marked Done on the Asks page, still waiting the wait
+	// it was Done for, is out of the queue — of the page, the count and the
+	// diff, whose push it clears (asks_inline.go). One session state covers is
+	// an episode's, never left out here.
+	if owner := requestOwner(ctx); owner > 0 {
+		out = s.withoutWaitsDone(ctx, owner, out, func(it attentionItem) bool {
+			if !s.sessionStateOn() {
+				return false
+			}
+			_, _, _, ok := episodeCover(hs, it)
+			return ok
+		})
+	}
 	// 🔴 NAMED HERE, NOT ONLY IN withFocus: a held question or a waiting
 	// window is PUSHED from this list directly (the queue's diff, an
 	// episode's ask), with no withFocus in between — so its push title
@@ -917,6 +944,19 @@ func (s *Server) attentionItems(ctx context.Context) ([]attentionItem, error) {
 type asksRead struct {
 	hosts   []mirror.HostView
 	waiting []attentionItem
+	// inline: the read is for a render that draws the cards' controls — the
+	// Asks page and its live list (asksPageRead). The counts and the badges
+	// read the same rows without them: no reply form is built and no send
+	// queue is read for a row nobody draws.
+	inline bool
+}
+
+// asksPageRead is readAsks for the Asks page and its live list: the rows'
+// inline controls drawn (asksRead.inline).
+func (s *Server) asksPageRead(ctx context.Context) asksRead {
+	rd := s.readAsks(ctx)
+	rd.inline = true
+	return rd
 }
 
 // readAsks is the one asksRead of an Asks render.
@@ -1122,6 +1162,15 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// The step-up cards whose draft the reader may decide here: their drafts
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
+	// Whether the viewer's browser sign-in is stale now, read once (a say-so
+	// ask's step-up, below).
+	stale, staleRead := false, false
+	staleSignIn := func() bool {
+		if !staleRead {
+			stale, staleRead = s.staleBrowserSignIn(ctx), true
+		}
+		return stale
+	}
 	for i := range items {
 		if (len(items[i].refs) > 0 || items[i].Context != nil) && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
 			// Its reference cards and work chips, the item it was raised from
@@ -1179,6 +1228,12 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = proposalUnreadBody
 			}
 			items[i].Options = withoutProposalStarts(items[i].proposal, items[i].Options)
+		} else if items[i].saySoAsk && owner > 0 && items[i].owner == owner && items[i].watchOnly == "" && staleSignIn() {
+			// A plain question whose answer would be the owner's say-so, on
+			// a stale sign-in, confirms first (chief_say_so.go). The stamp
+			// came with the item (askItem): no read here, so a list composed
+			// without a full store draws as before.
+			items[i].stepUpWhy = SaySoAskStepUpWhy()
 		}
 		if links && owner > 0 {
 			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
@@ -1981,6 +2036,8 @@ func (s *Server) expireAsks(ctx context.Context) {
 func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("GET "+attentionPath, s.requireSession(s.handleAttentionPage))
 	mux.HandleFunc("GET "+attentionPath+"/items", s.requireSession(s.handleAttentionItems))
+	// The History page (asks_history.go): Done, the decided drafts, Nudges, the Log.
+	mux.HandleFunc("GET "+asksHistoryPath, s.requireSession(s.handleAsksHistory))
 	mux.HandleFunc("GET "+asksDraftsPath, s.requireSession(s.handleAsksDrafts))
 	mux.HandleFunc("GET "+attentionAskerPath, s.requireSession(s.handleAttentionAsker))
 	mux.HandleFunc("GET "+attentionOpenPath+"{key}", s.requireSession(s.handleAttentionOpen))
@@ -1998,6 +2055,8 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	// listed slots, and stops through the agent page's own lifecycle.
 	// The pattern is spelled literally (provisioner_seam_test derives the
 	// provisioner's routes from literal patterns); it equals chiefSlotsStopPath.
+	mux.HandleFunc("POST /asks/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
+	// …and at its old address (asks_legacy.go), spelled literally too.
 	mux.HandleFunc("POST /attention/chief-slots/{ask}/agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.requireSameOrigin(s.handleChiefSlotsStop))))
 	// A step-up card's Confirm or Refuse in the browser, each behind a passkey
 	// ceremony made for that card (stepup_web_confirm.go).
@@ -2006,11 +2065,19 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+attentionPath+"/asks/{id}/redeliver", s.requireOperatorWrite(s.handleAttentionRedeliverForm))
 	// A session wake's Retry delivery (session_wake.go): a draft card's.
 	mux.HandleFunc("POST "+attentionPath+"/wakes/{id}/retry", s.requireOperatorWrite(s.handleSessionWakeRetry))
+	// A waiting window's Done and a stalled row's Dismiss (asks_inline.go).
+	mux.HandleFunc("POST "+asksWaitDonePath, s.requireOperatorWrite(s.handleAsksWaitDone))
+	mux.HandleFunc("POST "+asksEpisodeDismissPath, s.requireOperatorWrite(s.handleAsksEpisodeDismiss))
 	mux.HandleFunc("POST "+attentionOpenCodePath, s.requireOperatorWrite(s.handleAttentionOpenCodeAnswer))
+	// THE OLD ADDRESS, /attention (asks_legacy.go): every page under it
+	// redirects to its /asks address; its forms' posts are still taken.
+	s.registerLegacyAttentionRoutes(mux)
 }
 
-// handleAttentionPage is GET /attention, the Asks page (asks_drafts.go):
-// served when the queue or plugins (its Reply drafts tab) is.
+// handleAttentionPage is GET /asks, the Asks page: ONE feed of
+// everything waiting on the owner (asks_history.go). An old ?tab= naming
+// what is no longer waiting (Done, the decided drafts, Nudges, the Log) goes
+// to the History page on that tab (asksTabDestination).
 func (s *Server) handleAttentionPage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil && s.ext.Plugins == nil && !s.chiefNudgesOn() {
 		http.NotFound(w, r)
@@ -2023,18 +2090,28 @@ func (s *Server) handleAttentionPage(w http.ResponseWriter, r *http.Request) {
 		s.writeAsksSearchLive(w, r)
 		return
 	}
+	if to := asksTabDestination(r.URL.Query()); to != "" {
+		http.Redirect(w, r, to, http.StatusFound)
+		return
+	}
 	s.renderAttentionPage(w, r, http.StatusOK, "")
 }
 
-// renderAttentionPage is the Asks page on the tab the request names.
+// renderAttentionPage is the Asks page the request names: the feed, or — for
+// a ?tab= that names one of its tabs — the History page.
 func (s *Server) renderAttentionPage(w http.ResponseWriter, r *http.Request, code int, problem string) {
-	s.renderAsksPage(w, r, code, problem, asksTab(r), asksFocus(r))
+	s.renderAsksPage(w, r, code, problem, r.URL.Query().Get(asksTabParam), asksFocus(r))
 }
 
-// renderAsksPage writes the Asks page on tab: with plugins served, the Ask
-// and Reply drafts tabs (asks_drafts.go); without, the Ask list alone. focus
-// (0 for none) is a draft drawn whatever the views' cut (readDraftViews).
+// renderAsksPage writes the Asks page for tab — the History page on its tab
+// when tab names one of them (asksHistoryTabOf: Done, the decided drafts,
+// Nudges, the Log), else the feed. focus (0 for none) is a draft drawn
+// whatever the views' cut (readDraftViews).
 func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int, problem, tab string, focus int64) {
+	if h := asksHistoryTabOf(tab); h != "" {
+		s.renderAsksHistory(w, r, code, problem, h)
+		return
+	}
 	// THE STREAM'S MARK, read BEFORE any list below: the live script re-reads
 	// the list when its stream's hello says an event was published since
 	// (ui.AttentionLiveScript). Read after, an ask filed in between would be
@@ -2042,7 +2119,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	mark := s.streamMark(r.Context())
 	// THE SEARCH (asks_search.go): ?q= on the page itself. Submitted (Enter,
 	// or a link), an id that finds exactly one thing goes straight to it;
-	// anything else lists its results where the tabs would be. (The box's
+	// anything else lists its results where the feed would be. (The box's
 	// live request never reaches here: handleAttentionPage answers it.)
 	searchRaw, search, searching := asksSearchRequest(r)
 	var found asksSearchResult
@@ -2051,7 +2128,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	} else {
 		searching = false
 	}
-	rd := s.readAsks(r.Context()) // the render's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the render's one hub read (asksRead)
 	// THE FILTER (asks_filter.go): ?type= and ?from=, over every list below.
 	flt := s.requestAsksFilter(r, func() []mirror.HostView { return rd.hosts })
 	if searching {
@@ -2066,6 +2143,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	s.withSessionReplies(r.Context(), items, rd.hosts)
 	if err != nil {
 		s.logger.Printf("attention: page: %v", err)
 		if problem == "" {
@@ -2074,26 +2152,30 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	}
 	var b strings.Builder
 	now := s.now() // the server's clock: a focus title's age is the chief's and the push's (FocusAgeOf)
-	// The lists the filter and its chips read: the drafts, the answers.
+	// The drafts awaiting a decision: cards of the feed.
 	var pending, archived []plugins.DraftCard
 	draftsOK := true
 	if s.ext.Plugins != nil {
 		pending, archived, draftsOK = s.readDraftViews(r.Context(), focus)
 	}
-	// THE DONE TAB's page (asks_done.go): ?before= names it, the filter
-	// narrows it.
-	done := s.readDone(r.Context(), parseDoneCursor(r.URL.Query().Get(asksBeforeParam)), flt, func() []mirror.HostView { return rd.hosts })
+	// A DECIDED draft a link names (?draft=, an old ?tab=drafts#draft-4 for
+	// a draft decided meanwhile) is no longer in the feed: it is the History
+	// page's, where its card is.
+	if focus > 0 && code == http.StatusOK && problem == "" && !searching && slices.ContainsFunc(archived, func(c plugins.DraftCard) bool { return c.Draft.ID == focus }) &&
+		!slices.ContainsFunc(pending, func(c plugins.DraftCard) bool { return c.Draft.ID == focus }) {
+		http.Redirect(w, r, draftDecidedLink(focus), http.StatusFound)
+		return
+	}
 	var searchItems []attentionItem
 	for _, a := range found.asks {
 		searchItems = append(searchItems, searchItem(a))
 	}
-	seen := make([]plugins.DraftCard, 0, len(pending)+len(archived)+len(found.drafts))
-	seen = append(append(append(seen, pending...), archived...), found.drafts...)
-	x := s.readAskSources(r.Context(), seen, items, done.read, searchItems)
+	seen := make([]plugins.DraftCard, 0, len(pending)+len(found.drafts))
+	seen = append(append(seen, pending...), found.drafts...)
+	x := s.readAskSources(r.Context(), seen, items, searchItems)
 	var feed string
 	var open int
-	// The Open feed's items (askFeedNow's): read once, for the feed and the
-	// chips.
+	// The feed's items (askFeedNow's): read once, for the feed and the count.
 	page, rows, rowsN := s.asksPage(r.Context(), items, rd, now)
 	// A card a decision just closed (?settled=, asks_done.go): drawn settled
 	// in its old spot, never counted, whatever the filter.
@@ -2119,78 +2201,51 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		}
 		feed, _ = askFeedHTML(page, rows, rowsN, now)
 	}
-	// THE CARD FEED (asks_feed.go): the heading and the open count, then the
-	// tabs, each a feed of cards.
+	// THE HEADING: the name, the open count, the way to History and the
+	// search box (asks_search.go) — on one row, so the feed starts right
+	// under it. A filter rides along on the search's submit and its live
+	// search.
 	b.WriteString(`<section class="flex flex-col gap-3" data-testid="attention-page">
 <div class="flex items-center gap-2 px-1"><h1 class="text-balance text-base font-semibold text-fg">Asks</h1>` + ui.AsksOpenCountHTML(open) +
-		// THE SEARCH BOX ends the heading's row (asks_search.go): on it, not
-		// under it, so the feed starts where it did but for a few pixels. A
-		// filter rides along on its submit and its live search.
-		ui.AsksSearchFormHTML(attentionPath, searchRaw, asksSearchKeep(flt)...) + `</div>
+		asksHistoryLinkHTML() + ui.AsksSearchFormHTML(attentionPath, searchRaw, asksSearchKeep(flt)...) + `</div>
 `)
-	// THE CHIPS (asks_filter.go), under the search box: drawn for what the
-	// page shows — the search's results while it searches, else the Open,
-	// Done (the page of it read) and Drafts tabs — and, off a search, each
-	// numbered by the open items it holds (addOpen: THE ONE OPEN SET, the
-	// header's own) and the sources ordered by that number.
-	counts := newAsksChipCounts(flt)
-	if searching {
-		counts.addItems(x, searchItems)
-		counts.addDrafts(x, found.drafts)
-	} else {
-		counts.addItems(x, askTabItems(withoutSettled(page)))
-		counts.addItems(x, done.read)
-		counts.addDrafts(x, pending)
-		counts.addDrafts(x, archived)
-		counts.addOpen(x, asksCounted(r.Context(), withoutSettled(page)))
-	}
-	b.WriteString(ui.AsksChipsHTML(asksChipsView(flt, counts, r.URL.Query())))
 	b.WriteString(problemNode(problem))
-	// THE RESULTS REGION, then THE PAGE (tabs and what goes over them), both
-	// always drawn: while the region holds results the stylesheet hides the
-	// page, so the search as you type can empty it and the page is back, live,
-	// with no reload (ui/asks_search.go).
+	// THE RESULTS REGION, then THE FEED (and what goes over it), both always
+	// drawn: while the region holds results the stylesheet hides the feed, so
+	// the search as you type can empty it and the feed is back, live, with no
+	// reload (ui/asks_search.go).
 	results := ""
 	if searching {
 		results = asksSearchHTML(searchRaw, searchFiltered(found, flt, x), now)
 	}
 	b.WriteString(ui.AsksSearchRegionHTML(results))
 	b.WriteString(`<div class="` + ui.AsksMainClass + `" data-asks-main>`)
-	if flt.window != nil {
-		// A session page's badge (a window: no chip names it) says whose asks
-		// these are.
-		b.WriteString(ui.AsksFilterHTML(flt.label, asksChipHref(r.URL.Query(), flt.typ, "")))
+	if flt.on() {
+		// The address's filter (a session page's badge links with ?from=)
+		// says whose asks these are, and how to see all of them.
+		b.WriteString(ui.AsksFilterHTML(flt.label, asksFilterHref(attentionPath, r.URL.Query(), "", "")))
 	}
 	b.WriteString(attentionNotice(r))
 	// The feed's notice: a card post refused after the card left the page.
 	b.WriteString(ui.AsksFeedNoticeHTML)
-	askList := `<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`
-	// The Done feed keeps its old id (#attention-answered): asks_done.go.
-	answered := `<ul id="attention-answered" class="` + ui.AsksFeedGridClass + `" data-testid="attention-answered" data-asks-feed>` + doneFeedHTML(done, flt, r.URL.Query(), now) + `</ul>`
-	// ALWAYS TABS (Open and Done at least). The Log tab
-	// (ask_log_read.go) is drawn only with the ask log on.
 	if !draftsOK && problem == "" {
 		b.WriteString(problemNode("The reply drafts could not be read."))
 	}
-	pending, archived = flt.draftCards(x, pending), flt.draftCards(x, archived)
-	nudges := ""
-	if s.chiefNudgesOn() {
-		nudges = s.chiefNudgesPanelHTML(r.Context(), now)
-	}
-	// The log is read only when the page is opened ON its tab; otherwise the
-	// panel is a placeholder the page's script fills when the tab is opened.
-	logPanel := ""
-	switch {
-	case s.askLogStore() == nil:
-		// The ask log off: no Log tab (asksTabsHTML), and ?tab=log opens Open.
-	case tab == asksTabLog:
-		logPanel = s.askLogPanelHTML(r.Context(), r.URL.Query())
-	default:
-		logPanel = askLogLazyHTML(r.URL.Query())
-	}
+	b.WriteString(draftsFeedChangedHTML)
+	pending = feedDrafts(flt.draftCards(x, pending), flt)
 	contentPending, contentReview := s.readContentCards(r.Context())
-	content := contentCardsHTML(contentPending, contentReview, time.Now(), cardPlace{})
-	b.WriteString(s.asksTabsHTMLWith(askList, answered, s.ext.Plugins != nil, pending, archived, content, nudges, logPanel, tab))
+	// THE ONE FEED (asks_history.go): one auto-fill grid (ui.AsksFeedGridClass)
+	// whose cards are three lists' — the content sets, the queue's
+	// (#attention-items, kept live by the queue's event) and the reply
+	// drafts awaiting a decision (#asks-drafts-pending, re-drawn only when
+	// their set is unchanged: APPROVE WHAT YOU SAW, asks_drafts.go) — each a
+	// part of the grid (display: contents), so they read as one list.
+	b.WriteString(`<div class="` + ui.AsksFeedGridClass + `" data-asks-feed-grid>`)
+	b.WriteString(contentCardsListHTML(contentPending, contentReview, time.Now(), cardPlace{}, ui.AsksFeedPartClass))
+	b.WriteString(`<ul id="attention-items" class="` + ui.AsksFeedPartClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` + feed + `</ul>`)
+	b.WriteString(`<ul id="asks-drafts-pending" class="` + ui.AsksFeedPartClass + `" data-testid="drafts-pending" data-draft-ids="` + draftIDs(pending) + `">` +
+		draftsFeedHTML(pending, s.withDictation(cardPlace{})) + `</ul>`)
+	b.WriteString(`</div>`)
 	empty := ui.AsksAllClearHTML
 	if flt.on() {
 		empty = asksFilterEmptyHTML("")
@@ -2198,11 +2253,10 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	b.WriteString(`</div>
 </section>
 <template id="asks-empty-tpl">` + empty + `</template>
-<template id="asks-drafts-wait-tpl">` + ui.AsksDraftsWaitHTML(2) + `</template>
 `)
 	if flt.on() {
 		// The live lists keep the filter.
-		b.WriteString(ui.AttentionLiveScript("attention-items", "/attention/items?"+flt.query(), EventAttentionChanged, mark))
+		b.WriteString(ui.AttentionLiveScript("attention-items", attentionPath+"/items?"+flt.query(), EventAttentionChanged, mark))
 	} else {
 		b.WriteString(attentionPageScript(mark))
 	}
@@ -2210,17 +2264,14 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	// refresh's new boxes are shown by ui.DictateRevealEvent).
 	b.WriteString(ui.DictateScriptHTML(s.dictatePath()))
 	b.WriteString(asksPageScript)
-	b.WriteString(ui.AsksChipsScriptHTML())
 	b.WriteString(ui.AsksFeedScriptHTML())
 	// The cards' id chips (ui/ask_id.go): plain text until this runs.
 	b.WriteString(ui.IDCopyScriptHTML())
-	// The feed area's tab swipe (ui/tab_swipe.go, the session panel's too).
-	b.WriteString(ui.TabSwipeScriptHTML())
 	// The search box's script (ui/asks_search.go).
 	b.WriteString(ui.AsksSearchScriptHTML())
 	// The confirm dialog, ALWAYS: a gated form can arrive with the list's live
-	// refresh (a team's card), not only with the drafts tab. Its default
-	// sentence is the drafts'; a team card's form carries its own.
+	// refresh (a team's card, a reply box), not only with the drafts. Its
+	// default sentence is the drafts'; a gated form carries its own.
 	b.WriteString(s.draftStepUpHTML(r))
 	// A step-up card's Confirm and Refuse behind a passkey, ALWAYS: a card can
 	// arrive with the live refresh (stepup_web_confirm.go).
@@ -2229,14 +2280,15 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	if searching {
 		title = "Search asks"
 	}
-	// The Asks page is a page of cards: the wide column on a desktop.
-	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String())
+	// The Asks page is a page of cards in an auto-fill grid
+	// (ui.AsksFeedGridClass): it fills the width, no column cap (navFull).
+	s.writeNavDocument(w, r, code, title, ui.NavAttention, false, b.String(), navFull)
 }
 
 // attentionPageScript keeps the queue's list live (ui.AttentionLiveScript),
 // drawn at the stream's mark.
 func attentionPageScript(mark string) string {
-	return ui.AttentionLiveScript("attention-items", "/attention/items", EventAttentionChanged, mark)
+	return ui.AttentionLiveScript("attention-items", attentionPath+"/items", EventAttentionChanged, mark)
 }
 
 func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
@@ -2250,13 +2302,14 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 		s.handleAttentionDone(w, r)
 		return
 	}
-	rd := s.readAsks(r.Context()) // the refresh's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the refresh's one hub read (asksRead)
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	if err != nil {
 		s.logger.Printf("attention: items: %v", err)
 	}
 	s.withFocus(r.Context(), items)
 	s.withAskBoxes(r.Context(), items, true)
+	s.withSessionReplies(r.Context(), items, rd.hosts)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	now := s.now() // as renderAsksPage
@@ -2276,7 +2329,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(s.askListHTML(r.Context(), items, rd, now)))
 }
 
-// handleAttentionDone is GET /attention/items?part=done[&before=…]: the Done
+// handleAttentionDone is GET /asks/items?part=done[&before=…]: the Done
 // tab's feed, its filter and page kept, for the page's live refresh
 // (asksPageScript).
 func (s *Server) handleAttentionDone(w http.ResponseWriter, r *http.Request) {
@@ -2326,7 +2379,7 @@ func attentionItemsHTML(items []attentionItem, now time.Time) string {
 
 // attentionItemsHTMLTo is attentionItemsHTML whose ask forms send the browser
 // back to returnTo once answered or dismissed ("" = the queue): THE item and
-// answer partial, shared by /attention and the session pages
+// answer partial, shared by /asks and the session pages
 // (attention_asker.go). A form on a session page opts out of htmx's boost, so
 // it is a plain POST whose redirect reloads that page.
 func attentionItemsHTMLTo(items []attentionItem, now time.Time, returnTo string) string {
@@ -2757,6 +2810,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.approvalSurfaceRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// An ask whose answer would be the owner's say-so (chief_say_so.go): a
+	// stale browser sign-in confirms first, as an approval card's does.
+	if err := s.saySoSurfaceRefusal(ctx, id); err != nil {
+		return a, err
+	}
 	// An officer's hand-off card whose task changed since it was filed
 	// (officer_card.go): its approval is refused on every door, the
 	// card left open, because the brief it shows is no longer what would start.
@@ -2832,6 +2890,9 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		// The route that card proposed, made once, now — before the answer's
 		// delivery can start, which tells the chief what was done.
 		s.routeApprovedProposal(ctx, &a)
+		// Given on a fresh sign-in: the answer may count as the owner's
+		// say-so (chief_say_so.go), noted before its delivery can start.
+		s.noteFreshAnswer(ctx, a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err

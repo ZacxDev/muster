@@ -60,7 +60,7 @@ func badgeOf(t *testing.T, page string) (string, int) {
 // chip, its hide — and no answer form for an ask.
 func noAsksBlock(t *testing.T, name, page string) {
 	t.Helper()
-	for _, bad := range []string{`id="asker-asks"`, `id="asker-asks-chip"`, "data-asker-asks-hide", "Hide until next ask", `action="/attention/asks/`} {
+	for _, bad := range []string{`id="asker-asks"`, `id="asker-asks-chip"`, "data-asker-asks-hide", "Hide until next ask", `action="/asks/asks/`} {
 		if strings.Contains(page, bad) {
 			t.Errorf("%s draws %q: the asks block is gone", name, bad)
 		}
@@ -103,7 +103,7 @@ func TestAnAgentPageCountsItsOwnOpenAsksInItsHeader(t *testing.T) {
 	page := f.pageFollow(t, "/agents/"+f.op.Name)
 	noAsksBlock(t, "the agent page", page)
 	href, n := badgeOf(t, page)
-	if want := "/attention?from=" + url.QueryEscape("agent:"+f.op.Name); href != want || n != 2 {
+	if want := "/asks?from=" + url.QueryEscape("agent:"+f.op.Name); href != want || n != 2 {
 		t.Errorf("the badge: %q counting %d, want %q counting 2", href, n, want)
 	}
 	// The badge is in the header, before the chat pane.
@@ -112,7 +112,7 @@ func TestAnAgentPageCountsItsOwnOpenAsksInItsHeader(t *testing.T) {
 	}
 	// Live: re-read on the queue's own SSE event, from inside the pane's SSE
 	// section, into the header's slot.
-	for _, want := range []string{`hx-get="/attention/asker?from=` + url.QueryEscape("agent:"+f.op.Name) + `"`,
+	for _, want := range []string{`hx-get="/asks/asker?from=` + url.QueryEscape("agent:"+f.op.Name) + `"`,
 		`hx-trigger="sse:` + EventAttentionChanged + ` delay:50ms, every 60s" hx-target="#` + ui.AskerAsksBadgeID + `"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
@@ -123,7 +123,7 @@ func TestAnAgentPageCountsItsOwnOpenAsksInItsHeader(t *testing.T) {
 		t.Errorf("the other agent's badge counts %d, want 1", n)
 	}
 	// The live refresh answers the same badge.
-	if _, n := badgeOf(t, f.page(t, "/attention/asker?from="+url.QueryEscape("agent:"+f.op.Name))); n != 2 {
+	if _, n := badgeOf(t, f.page(t, "/asks/asker?from="+url.QueryEscape("agent:"+f.op.Name))); n != 2 {
 		t.Errorf("the fragment counts %d, want 2", n)
 	}
 }
@@ -170,7 +170,7 @@ func TestAWindowViewCountsItsSessionsOpenAsksOnly(t *testing.T) {
 	page := f.pageFollow(t, view)
 	noAsksBlock(t, "the view", page)
 	href, n := badgeOf(t, page)
-	if want := "/attention?from=" + url.QueryEscape("window:ws:@1:main"); href != want || n != 3 {
+	if want := "/asks?from=" + url.QueryEscape("window:ws:@1:main"); href != want || n != 3 {
 		t.Errorf("@1's badge: %q counting %d, want %q counting 3", href, n, want)
 	}
 	// In the header, kept live by the Asks page's own script on its slot.
@@ -191,10 +191,10 @@ func TestAWindowViewCountsItsSessionsOpenAsksOnly(t *testing.T) {
 	}
 }
 
-// TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks: /attention?from=<key>
+// TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks: /asks?from=<key>
 // — where the badge goes — lists that asker's open asks and no one else's,
 // says so with a "Showing asks from <name> · Show all" line, and its live list
-// (/attention/items?from=) keeps the filter. Without ?from= the page lists
+// (/asks/items?from=) keeps the filter. Without ?from= the page lists
 // them all (the control that the others are open and listable).
 //
 // 🔴 RED at origin/main: ?from= was ignored — every ask listed, no line.
@@ -204,7 +204,7 @@ func TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks(t *testing.T) {
 	a2 := f.ask(t, f.opTok, "And tag it?")
 	b1 := f.ask(t, f.op2Tok, "Rotate the other key?")
 	w1 := f.mirrorAsk(t, "Merge the schema change?").ID
-	all := asksListed(f.page(t, "/attention"))
+	all := asksListed(f.page(t, "/asks"))
 	for _, id := range []int64{a1, a2, b1, w1} {
 		if !all[id] {
 			t.Fatalf("control: ask %d is not on the unfiltered page: %v", id, all)
@@ -223,8 +223,8 @@ func TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks(t *testing.T) {
 		{"window:ws:@1:main", "", []int64{w1}, "window:ws:@1:main"},
 	} {
 		q := "?from=" + url.QueryEscape(c.key)
-		page := f.page(t, "/attention"+q)
-		for name, got := range map[string]map[int64]bool{"the page": asksListed(page), "the live list": asksListed(f.page(t, "/attention/items"+q))} {
+		page := f.page(t, "/asks"+q)
+		for name, got := range map[string]map[int64]bool{"the page": asksListed(page), "the live list": asksListed(f.page(t, "/asks/items"+q))} {
 			if len(got) != len(c.want) {
 				t.Errorf("%s %s lists %v, want %v", c.key, name, got, c.want)
 			}
@@ -234,25 +234,21 @@ func TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks(t *testing.T) {
 				}
 			}
 		}
-		// WHOSE ASKS THESE ARE (asks_filter.go): an agent is a source chip,
-		// drawn active, named, with Clear; a window — which no chip names —
-		// keeps the line saying so, with Show all.
-		if strings.HasPrefix(c.key, askerKeyAgent) {
-			chip := activeSourceChip(page)
-			if !strings.Contains(chip, `data-asks-chip-key="`+c.live+`"`) || !strings.Contains(chip, ">"+c.label+"</span>") || !strings.Contains(page, `href="/attention" class="`+ui.AsksChipsClearClass+`" data-asks-chips-clear>Clear</a>`) {
-				t.Errorf("%s: the active source chip: %q", c.key, chip)
-			}
-		} else {
-			line := regexp.MustCompile(`(?s)<p [^>]*data-testid="asks-filter">.*?</p>`).FindString(page)
-			if !strings.Contains(line, "Showing asks from <strong") || !strings.Contains(line, `href="/attention" data-asks-filter-all>Show all</a>`) {
-				t.Errorf("%s: the filter line: %q", c.key, line)
-			}
-			if c.label != "" && !strings.Contains(line, ">"+c.label+"</strong>") {
-				t.Errorf("%s: the filter line does not name %q: %q", c.key, c.label, line)
-			}
+		// WHOSE ASKS THESE ARE (asks_filter.go): the line saying so, naming
+		// the agent, with Show all — for an agent's key and a window's alike
+		// (the chips that once named an agent are gone: the one feed).
+		line := regexp.MustCompile(`(?s)<p [^>]*data-testid="asks-filter">.*?</p>`).FindString(page)
+		if !strings.Contains(line, "Showing asks from <strong") || !strings.Contains(line, `href="/asks" data-asks-filter-all>Show all</a>`) {
+			t.Errorf("%s: the filter line: %q", c.key, line)
+		}
+		if c.label != "" && !strings.Contains(line, ">"+c.label+"</strong>") {
+			t.Errorf("%s: the filter line does not name %q: %q", c.key, c.label, line)
+		}
+		if strings.Contains(page, "data-asks-chip") {
+			t.Errorf("%s: the page draws a filter chip", c.key)
 		}
 		// The page's live list re-reads the filtered list.
-		if !strings.Contains(page, strconv.Quote("/attention/items?from="+url.QueryEscape(c.live))) {
+		if !strings.Contains(page, strconv.Quote("/asks/items?from="+url.QueryEscape(c.live))) {
 			t.Errorf("%s: the live list does not keep the filter", c.key)
 		}
 		// The open count is the filtered list's.
@@ -261,7 +257,7 @@ func TestTheAsksPageFilterListsOnlyTheNamedSessionsAsks(t *testing.T) {
 		}
 	}
 	// A malformed key is no filter.
-	if p := f.page(t, "/attention?from=nonsense"); strings.Contains(p, `data-testid="asks-filter"`) || len(asksListed(p)) != len(all) {
+	if p := f.page(t, "/asks?from=nonsense"); strings.Contains(p, `data-testid="asks-filter"`) || len(asksListed(p)) != len(all) {
 		t.Errorf("a malformed ?from= filtered the page")
 	}
 }
@@ -277,14 +273,14 @@ func TestTheAsksFilterIgnoresASessionTheViewerDoesNotOwn(t *testing.T) {
 	mine := f.ask(t, f.opTok, "My own question?")
 	theirs := f.ask(t, f.workerTok, "The member's worker asks?")
 	q := url.Values{askerFromParam: {"agent:" + f.worker.Name}}
-	page := f.page(t, "/attention?"+q.Encode())
+	page := f.page(t, "/asks?"+q.Encode())
 	if strings.Contains(page, `data-testid="asks-filter"`) || strings.Contains(page, f.worker.Name) {
 		t.Errorf("OWNER SCOPING: the operator's page filtered to, or named, another person's agent %q", f.worker.Name)
 	}
 	if got := asksListed(page); !got[mine] || got[theirs] {
 		t.Errorf("OWNER SCOPING: the operator's page with another person's ?from= lists %v, want their own %d and not %d", got, mine, theirs)
 	}
-	if frag := f.page(t, "/attention/asker?"+q.Encode()); frag != "" {
+	if frag := f.page(t, "/asks/asker?"+q.Encode()); frag != "" {
 		t.Errorf("OWNER SCOPING: the badge fragment for another person's agent: %q", frag)
 	}
 	if _, ok := f.srv.asksFilter(asUser(1), q, nil); ok {
@@ -295,18 +291,12 @@ func TestTheAsksFilterIgnoresASessionTheViewerDoesNotOwn(t *testing.T) {
 	if !ok || k.agentID != f.worker.ID || k.label != f.worker.Name {
 		t.Fatalf("control: the member's own agent does not resolve for them: %+v %v", k, ok)
 	}
-	r := httptest.NewRequest(http.MethodGet, "/attention?"+q.Encode(), nil).WithContext(asUser(f.member))
+	r := httptest.NewRequest(http.MethodGet, "/asks?"+q.Encode(), nil).WithContext(asUser(f.member))
 	w := httptest.NewRecorder()
 	f.srv.handleAttentionPage(w, r)
-	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(activeSourceChip(body), f.worker.Name) || !asksListed(body)[theirs] {
-		t.Errorf("control: the member's filtered page: %d, active chip %q, lists %v", w.Code, activeSourceChip(body), asksListed(body))
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(regexp.MustCompile(`(?s)<p [^>]*data-testid="asks-filter">.*?</p>`).FindString(body), f.worker.Name) || !asksListed(body)[theirs] {
+		t.Errorf("control: the member's filtered page: %d, lists %v", w.Code, asksListed(body))
 	}
-}
-
-// activeSourceChip is the page's active source chip (asks_filter.go), "" for
-// none.
-func activeSourceChip(page string) string {
-	return regexp.MustCompile(`<a [^>]*aria-current="true" data-asks-chip="from"[^>]*>.*?</a>`).FindString(page)
 }
 
 // TestAnAnswerFromTheFilteredAsksPageIsRecorded: the filtered page's card
@@ -319,23 +309,23 @@ func TestAnAnswerFromTheFilteredAsksPageIsRecorded(t *testing.T) {
 	id := f.ask(t, f.opTok, "Ship the migration tonight?", "ship it", "wait")
 	other := f.ask(t, f.opTok, "And tag it?")
 	q := "?from=" + url.QueryEscape("agent:"+f.op.Name)
-	page := f.page(t, "/attention"+q)
+	page := f.page(t, "/asks"+q)
 	sid := strconv.FormatInt(id, 10)
-	if !strings.Contains(page, `hx-post="/attention/asks/`+sid+`/answer"`) {
+	if !strings.Contains(page, `hx-post="/asks/asks/`+sid+`/answer"`) {
 		t.Fatalf("the filtered page draws no answer form for ask %d", id)
 	}
 	body, hdr := form(url.Values{"option": {"ship it"}})
-	w := f.call(t, http.MethodPost, "/attention/asks/"+sid+"/answer", body, merge(merge(f.operator(), hdr), map[string]string{asksCardHeader: "1"}))
+	w := f.call(t, http.MethodPost, "/asks/asks/"+sid+"/answer", body, merge(merge(f.operator(), hdr), map[string]string{asksCardHeader: "1"}))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `<li id="ask-`+sid+`" `) || !strings.Contains(w.Body.String(), "data-asks-settled") {
 		t.Fatalf("the card's answer: %d %s", w.Code, w.Body)
 	}
 	if a := f.askStatus(t, id); a.Status != attention.Answered || a.Answer != "ship it" {
 		t.Errorf("the ask is %s %q, want answered \"ship it\"", a.Status, a.Answer)
 	}
-	if got := asksListed(f.page(t, "/attention/items"+q)); got[id] || !got[other] {
+	if got := asksListed(f.page(t, "/asks/items"+q)); got[id] || !got[other] {
 		t.Errorf("after the answer the filtered list holds %v, want %d alone", got, other)
 	}
-	if _, n := badgeOf(t, f.page(t, "/attention/asker"+q)); n != 1 {
+	if _, n := badgeOf(t, f.page(t, "/asks/asker"+q)); n != 1 {
 		t.Errorf("after the answer the badge counts %d, want 1", n)
 	}
 }
@@ -343,7 +333,7 @@ func TestAnAnswerFromTheFilteredAsksPageIsRecorded(t *testing.T) {
 // TestAReturnToASessionPageLandsOnTheQueue: a session page draws no answer
 // form any more, so a `return` naming one (an agent's page, a window's view)
 // is not followed — the answer is recorded and the browser lands on the queue,
-// as a form on /attention does, with the closed ask drawn settled in its old
+// as a form on /asks does, with the closed ask drawn settled in its old
 // spot (?settled=<id>#ask-<id>: asks_done.go settledLink; it was the bare
 // queue, where the card had vanished) — and neither is any other page that
 // draws no form; an ask's own page still is.
@@ -352,7 +342,7 @@ func TestAReturnToASessionPageLandsOnTheQueue(t *testing.T) {
 	post := func(id int64, verb string, v url.Values) string {
 		t.Helper()
 		body, hdr := form(v)
-		w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/"+verb, body, merge(f.operator(), hdr))
+		w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/"+verb, body, merge(f.operator(), hdr))
 		if w.Code != http.StatusSeeOther {
 			t.Fatalf("%s %d: %d %s", verb, id, w.Code, w.Body)
 		}
@@ -373,7 +363,7 @@ func TestAReturnToASessionPageLandsOnTheQueue(t *testing.T) {
 		if c.ret != "" {
 			v.Set("return", c.ret)
 		}
-		want := "/attention?settled=" + strconv.FormatInt(id, 10) + "#ask-" + strconv.FormatInt(id, 10)
+		want := "/asks?settled=" + strconv.FormatInt(id, 10) + "#ask-" + strconv.FormatInt(id, 10)
 		if got := post(id, c.verb, v); got != want {
 			t.Errorf("%s with return %q lands on %q, want %q", c.verb, c.ret, got, want)
 		}
@@ -421,7 +411,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 		t.Fatalf("the chief's page: %d", w.Code)
 	}
 	href, count := badgeOf(t, w.Body.String())
-	if count != 1 || href != "/attention?from="+url.QueryEscape("agent:"+f.chief.Name) {
+	if count != 1 || href != "/asks?from="+url.QueryEscape("agent:"+f.chief.Name) {
 		t.Fatalf("the chief's badge: %q counting %d", href, count)
 	}
 	r := httptest.NewRequest(http.MethodGet, href, nil).WithContext(f.asOwner)
@@ -431,7 +421,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 	if !asksListed(page)[out.ID] {
 		t.Fatalf("the chief's filtered Asks page does not list its ask %d", out.ID)
 	}
-	for _, want := range []string{`data-attention-option>agent_dispatch on pod/`, `hx-post="/attention/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
+	for _, want := range []string{`data-attention-option>agent_dispatch on pod/`, `hx-post="/asks/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the chief's filtered Asks page lacks %q", want)
 		}

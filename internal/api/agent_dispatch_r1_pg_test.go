@@ -22,7 +22,7 @@ import (
 // TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt: the click path.
 // task_route_attention offers agent_dispatch once per target that exists now
 // (each label names its target); the owner picks the pod/gateway one on
-// /attention; that answer reaches the chief on a turn the owner did not type,
+// /asks; that answer reaches the chief on a turn the owner did not type,
 // so owner_asked cannot be passed — and agent_dispatch on the task, with no
 // owner_asked and EXACTLY the target the owner chose, starts that agent. Any
 // other target on that task is refused with the owner's choice named.

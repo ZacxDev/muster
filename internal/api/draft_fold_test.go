@@ -110,7 +110,7 @@ func TestTheOpenDraftCardDrawsMediaAsTheFeedDoes(t *testing.T) {
 	if card == "" {
 		t.Fatal("the request is not drawn as its draft's card")
 	}
-	for _, want := range []string{"data-stepup-video-thumb", `data-stepup-image`, `href="/attention/asks/8107"`, "data-asks-card-link",
+	for _, want := range []string{"data-stepup-video-thumb", `data-stepup-image`, `href="/asks/asks/8107"`, "data-asks-card-link",
 		`<li id="ask-8107"`, strings.TrimSpace(body[:60])} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the Open card lacks %q", want)

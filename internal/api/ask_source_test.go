@@ -156,7 +156,7 @@ func TestTheSourceRowLinksWhereTheAskCameFrom(t *testing.T) {
 		`<a href="/tasks/42" class="`, `data-asks-task>Open task #42</a>`,
 		`<a href="/officers/marketing:example" class="`, `data-ask-officer-page>Officer&#39;s page</a>`,
 		`<a href="/mirror/view?host=atlas&amp;session=fern&amp;window=%401" class="`, `data-ask-about-session>Session it is about</a>`,
-		`<a href="/attention/asks/1362" class="`, `data-ask-follows>Follows ask #1362</a>`,
+		`<a href="/asks/asks/1362" class="`, `data-ask-follows>Follows ask #1362</a>`,
 		`>Plan · waiting</button>`,
 	}
 	rowRe := regexp.MustCompile(`(?s)<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</button><div id="ask-1365-work-0"`)

@@ -107,8 +107,8 @@ func TestTheAsksTabsRowsAreTheAsksPages(t *testing.T) {
 		got = append(got, strings.Join([]string{r.Key, r.Who, r.Text, r.Href, r.Age}, " | "))
 	}
 	want := []string{
-		"ask-11 | Release desk | Which branch | /attention/asks/11 | 5m ago",
-		"ask-14 | Docs desk | Ship the guide? | /attention/asks/14 | 3h ago",
+		"ask-11 | Release desk | Which branch | /asks/asks/11 | 5m ago",
+		"ask-14 | Docs desk | Ship the guide? | /asks/asks/14 | 3h ago",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the rows are\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))

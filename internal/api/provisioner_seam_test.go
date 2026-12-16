@@ -139,6 +139,8 @@ var provisionerDeps = []provisionerDep{
 			"POST /api/chief/replace",
 			// A row's Stop on the chief's slots card (chief_slots_card.go),
 			// through the agent page's own lifecycle (lifecycleNow).
+			"POST /asks/chief-slots/{ask}/agents/{id}/stop",
+			// …and its old address (asks_legacy.go).
 			"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 			"POST /chief/provision",
 			// The team chief's manager door (team_admin.go).
