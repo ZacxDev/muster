@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -215,8 +216,14 @@ func TestASettledAsksStepUpRetryHasItsConfirmDialog(t *testing.T) {
 	if !strings.Contains(page, ui.StepUpFormScript) {
 		t.Errorf("the page draws a step-up Retry but not the confirm dialog's script")
 	}
+	if !stepUpFormTag.MatchString(page) {
+		t.Fatalf("CONTROL: stepUpFormTag does not see the step-up Retry's form")
+	}
 	page = askPageBody(t, s, bare, askPagePath(bare.ID))
-	if !strings.Contains(page, ">Retry delivery</button>") || strings.Contains(page, "data-step-up-form") {
+	// A step-up FORM is what is looked for, not the attribute's name anywhere
+	// on the page: the page's own answer script names it (askPageScript
+	// yields to such a form's dialog).
+	if !strings.Contains(page, ">Retry delivery</button>") || stepUpFormTag.MatchString(page) {
 		t.Fatalf("CONTROL: the plain Retry is missing, or is a step-up form:\n%s", page)
 	}
 	if strings.Contains(page, ui.StepUpFormScript) {
@@ -262,3 +269,6 @@ func TestTheAskPagesLiveRegionIsNeverInsideAForm(t *testing.T) {
 		}
 	}
 }
+
+// stepUpFormTag matches a <form> start tag carrying data-step-up-form.
+var stepUpFormTag = regexp.MustCompile(`<form\b[^>]*\bdata-step-up-form\b`)

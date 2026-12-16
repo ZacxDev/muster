@@ -678,6 +678,14 @@ jobs:
       - name: the step-up form script keeps the tapped button
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/stepup-form.test.mjs
+      # The ask page's submit listeners together (the rendered scripts in
+      # e2e/testdata, kept current by internal/api
+      # TestTheAskPageSubmitScriptsFixtureIsCurrent): a stale tap on a step-up
+      # answer form asks first and posts nothing until the confirm, in either
+      # listener order. Node only, < 1 s.
+      - name: the ask page waits for the step-up confirm before it answers
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/ask-page-stepup.test.mjs
       # A team agent's terminal (its whole attach behind a fresh sign-in) rides
       # out a restart with the ordinary backoff and asks only when the sign-in
       # is stale: the rendered script (e2e/testdata, kept current by
