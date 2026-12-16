@@ -200,13 +200,25 @@ const (
 	chiefArchivedChipAttr = "data-chief-archived-chip"
 	chiefSideChatAttr     = "data-chief-side-chat"
 	chiefFreshPrimaryAttr = "data-chief-fresh-primary"
-	// chiefFreshPrimaryStepAttr marks Fresh primary's two-step <details> in the
-	// primary's ⋯ (its summary is the Fresh primary item); chiefFreshPrimaryGoAttr
-	// its "Start fresh primary", the one control that posts, and
-	// chiefFreshPrimaryCancelAttr its Cancel.
-	chiefFreshPrimaryStepAttr   = "data-chief-fresh-primary-step"
-	chiefFreshPrimaryGoAttr     = "data-chief-fresh-primary-go"
-	chiefFreshPrimaryCancelAttr = "data-chief-fresh-primary-cancel"
+	// chiefFreshPrimaryStepAttr marks Fresh primary's inline confirm
+	// (chiefInlineConfirm) in the primary's ⋯.
+	chiefFreshPrimaryStepAttr = "data-chief-fresh-primary-step"
+	// The inline confirm (chiefInlineConfirm): chiefConfirmAttr marks one,
+	// chiefConfirmBodyAttr what it holds (the forms it asks for),
+	// chiefConfirmPanelAttr its step (hidden as drawn), chiefConfirmPickedAttr
+	// the step's line naming the pick, chiefConfirmChoiceAttr a form's own
+	// words for its pick, chiefConfirmGoAttr the step's button that sends the
+	// form and chiefConfirmCancelAttr its Cancel.
+	chiefConfirmAttr       = "data-chief-confirm"
+	chiefConfirmBodyAttr   = "data-chief-confirm-body"
+	chiefConfirmPanelAttr  = "data-chief-confirm-panel"
+	chiefConfirmPickedAttr = "data-chief-confirm-picked"
+	chiefConfirmChoiceAttr = "data-chief-confirm-choice"
+	chiefConfirmGoAttr     = "data-chief-confirm-go"
+	chiefConfirmCancelAttr = "data-chief-confirm-cancel"
+	// chiefConfirmReadyAttr is set on a step's send button once it takes a
+	// press (a moment after the step opens: no double tap sends).
+	chiefConfirmReadyAttr = "data-chief-confirm-ready"
 	// chiefRenameAttr marks a ⋯'s Rename item, valued with its chat's id;
 	// chiefRenameFormAttr the row's own rename form it shows, and
 	// chiefRenameCancelAttr that form's Cancel.
@@ -954,9 +966,11 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 			items = append(items, Div(Class("my-1 border-t border-line")),
 				Div(g.Attr(chiefPrimaryModelAttr, ""), Class("flex flex-col gap-1"),
 					Span(Class("px-3 pt-1 text-xs font-semibold text-fg2"), g.Text(ChiefPrimaryModelLabel)),
-					g.Group(chiefModelChoices(b, chiefModelChoice{post: post, fieldID: id + "-primary-or",
-						modelAttr: chiefPrimaryModelEntryAttr, openRouterAttr: chiefPrimaryModelOpenRouterAttr,
-						confirm: PrimaryModelConfirm, start: "Use"})),
+					chiefInlineConfirm(PrimaryModelConfirm, ChiefPrimaryModelGo, true, nil,
+						Div(Class("flex flex-col gap-1"),
+							g.Group(chiefModelChoices(b, chiefModelChoice{post: post, fieldID: id + "-primary-or",
+								modelAttr: chiefPrimaryModelEntryAttr, openRouterAttr: chiefPrimaryModelOpenRouterAttr,
+								confirm: true, start: "Use"})))),
 				))
 			if b.OpenRouter {
 				width = "w-80"
@@ -1003,37 +1017,72 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 	}
 }
 
-// chiefFreshPrimaryStep is the primary's ⋯ "Fresh primary", in TWO STEPS
-// INSIDE THE MENU (an owner decision: the native confirm() was easy to miss
-// on a phone, and a standalone PWA may not show one at all): its item is the
-// summary of a <details> that opens, in the menu, the same explanation
-// (FreshPrimaryConfirm) with "Start fresh primary" — the ONLY control that
-// posts — and Cancel, which closes the step. A stray tap on the item posts
-// nothing. Closing the menu, by any route, closes the step too
-// (floatingMenuScript), so the next open starts at step 1.
+// chiefFreshPrimaryStep is the primary's ⋯ "Fresh primary", confirmed INSIDE
+// THE MENU (chiefInlineConfirm): its item posts nothing by itself; it opens the
+// explanation (FreshPrimaryConfirm) with "Start fresh primary", which sends it,
+// and Cancel.
 func chiefFreshPrimaryStep(b *ChiefChatBar, sess SessionView, surface ChatSurface, itemCls string) g.Node {
-	return g.El("details",
-		g.Attr(chiefFreshPrimaryStepAttr, ""),
-		Class("w-full"),
-		g.El("summary",
-			g.Attr(chiefFreshPrimaryAttr, ""),
-			g.Attr("role", "menuitem"),
-			Class(itemCls+" cursor-pointer list-none [&::-webkit-details-marker]:hidden"),
-			g.Text("Fresh primary"),
+	return chiefInlineConfirm(FreshPrimaryConfirm, ChiefFreshPrimaryGo, false, g.Attr(chiefFreshPrimaryStepAttr, ""),
+		Form(
+			chiefChatPost(surface, withCurrent(onSurface(surface, ChiefFreshPrimaryPathFor(b.AgentID, sess.ID)), b.SessionID)),
+			Class("contents"),
+			Method("dialog"),
+			Button(Type("submit"), g.Attr(chiefFreshPrimaryAttr, ""), g.Attr("role", "menuitem"), Class(itemCls),
+				g.Text("Fresh primary")),
 		),
+	)
+}
+
+// The inline confirms' send buttons (chiefInlineConfirm).
+const (
+	ChiefFreshPrimaryGo = "Start fresh primary"
+	ChiefPrimaryModelGo = "Use this model"
+	ChiefContinueGo     = "Continue"
+)
+
+// chiefInlineConfirm is THE CONFIRMATION OF THE CHIEF'S CHATS, in place of a
+// native confirm() (an owner decision: it was easy to miss on a phone, and a
+// standalone PWA may not show one at all): Fresh primary, a Primary model pick
+// and Continue in a new session. body holds the forms it asks for; a form in
+// it that is sent (a tap, Enter, a picked match) is HELD (htmx:confirm,
+// chiefSessionsScript) and the body gives way, in place, to the step: sentence,
+// the pick (picked: a "Model: …" line, from the form's chiefConfirmChoiceAttr
+// or its model field), go — the only control that sends the held form — and
+// Cancel, which puts the body back with the focus on what was tapped. Escape
+// is the menu's (the browser closes a ⋯ menu, which closes the step: the next
+// open starts at the choices); in a step outside a menu (the budget card's
+// Continue) Escape is Cancel. mark, when set, marks the whole.
+//
+// 🔴 IT FAILS CLOSED WITHOUT ITS SCRIPT. The step is chiefSessionsScript's,
+// and a view can draw a confirm without it (the budget card, in a transcript
+// drawn before the chat was known to be a chief's). So the body is drawn
+// hx-disable — htmx neither binds nor sends anything in it — and each form in
+// it is method="dialog", so a native submit outside a <dialog> does nothing:
+// a tap posts NOTHING until the script arms the body (removes hx-disable, has
+// htmx process it), which it does for every confirm it sees.
+//
+// Nothing hidden here carries a display class: Tailwind's [hidden] rule would
+// lose to it.
+func chiefInlineConfirm(sentence, goLabel string, picked bool, mark g.Node, body ...g.Node) g.Node {
+	return Div(
+		mark,
+		g.Attr(chiefConfirmAttr, ""),
+		Class("w-full"),
+		Div(g.Attr(chiefConfirmBodyAttr, ""), g.Attr("hx-disable", ""), g.Group(body)),
 		Div(
-			Class("mt-1 flex flex-col gap-2 rounded-lg bg-bg p-2 ring-1 ring-inset ring-line"),
-			P(Class("text-xs leading-snug text-fg2"), g.Text(FreshPrimaryConfirm)),
+			g.Attr(chiefConfirmPanelAttr, ""),
+			g.Attr("hidden", ""),
+			g.Attr("role", "group"),
+			g.Attr("aria-label", "Confirm"),
+			Class("space-y-2 rounded-lg bg-bg p-2 ring-1 ring-inset ring-line"),
+			P(Class("text-xs leading-snug text-fg2"), g.Text(sentence)),
+			g.If(picked, P(g.Attr(chiefConfirmPickedAttr, ""), g.Attr("hidden", ""), Class("break-words text-xs font-semibold text-fg"))),
 			Div(
 				Class("flex items-center gap-2"),
-				Form(
-					chiefChatPost(surface, withCurrent(onSurface(surface, ChiefFreshPrimaryPathFor(b.AgentID, sess.ID)), b.SessionID)),
-					Class("contents"),
-					Button(Type("submit"), g.Attr(chiefFreshPrimaryGoAttr, ""),
-						Class("press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
-						g.Text("Start fresh primary")),
-				),
-				Button(Type("button"), g.Attr(chiefFreshPrimaryCancelAttr, ""),
+				Button(Type("button"), g.Attr(chiefConfirmGoAttr, ""),
+					Class("press inline-flex min-h-[44px] flex-1 items-center justify-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
+					g.Text(goLabel)),
+				Button(Type("button"), g.Attr(chiefConfirmCancelAttr, ""),
 					Class("press inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-lg px-3 text-sm font-medium text-fg2 ring-1 ring-inset ring-edge transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"),
 					g.Text("Cancel")),
 			),
@@ -1130,8 +1179,9 @@ type chiefModelChoice struct {
 	// modelAttr marks each Claude entry (valued with its model, "" Default);
 	// openRouterAttr the OpenRouter form.
 	modelAttr, openRouterAttr string
-	// confirm, when set, is asked before any of them posts.
-	confirm string
+	// confirm: the caller asks before any of them posts (chiefInlineConfirm
+	// around them); each Claude entry names its pick for the step.
+	confirm bool
 	// start is the OpenRouter form's button.
 	start string
 }
@@ -1146,8 +1196,9 @@ type chiefModelChoice struct {
 func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
 	entry := func(model, label string) g.Node {
 		return Form(
+			g.If(c.confirm, Method("dialog")),
 			c.post,
-			g.If(c.confirm != "", hx("hx-confirm", c.confirm)),
+			g.If(c.confirm, g.Attr(chiefConfirmChoiceAttr, label)),
 			Class("contents"),
 			g.If(model != "", Input(Type("hidden"), Name("model"), Value(model))),
 			Button(Type("submit"), g.Attr(c.modelAttr, model), g.Attr("role", "menuitem"),
@@ -1168,8 +1219,8 @@ func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
 		items = append(items,
 			Div(Class("my-1 border-t border-line")),
 			Form(
+				g.If(c.confirm, Method("dialog")),
 				c.post,
-				g.If(c.confirm != "", hx("hx-confirm", c.confirm)),
 				g.Attr(c.openRouterAttr, ""),
 				Class("flex flex-col gap-1.5 px-1 pb-1"),
 				Input(Type("hidden"), Name("runtime"), Value(OpenRouterRuntime)),
@@ -1283,8 +1334,15 @@ const chiefSessionsReopenKey = "muster.chief.v1.sessions-reopen"
 //     Cancel, puts the row back (the box reset, the focus on the row's ⋯) and
 //     does nothing else — the dropdown stays open.
 //
-//   - FRESH PRIMARY'S CANCEL CLOSES ITS STEP (chiefFreshPrimaryStep), the focus
-//     back on the Fresh primary item; nothing is posted.
+//   - AN INLINE CONFIRM HOLDS ITS FORM (chiefInlineConfirm): a form in one
+//     that is sent is held on htmx:confirm (htmx fires it before it sends) and
+//     the step takes the body's place, the focus on its send button, which
+//     sends the held request (issueRequest) once it has been on screen a
+//     moment (no double tap sends); Cancel puts the body back, the
+//     focus on what was tapped, and nothing is posted. A ⋯ menu that closes
+//     closes its steps; Escape in a step outside a menu is Cancel. Bound on
+//     the document, not the dropdown: the budget card's Continue is in the
+//     transcript.
 //
 //   - A ⋯ ACTION'S ANSWER — A RENAME'S TOO — OPENS THE DROPDOWN AGAIN, THE
 //     FOCUS ON ITS TRIGGER: the action's request records the dropdown (chiefSessionsReopenKey,
@@ -1303,7 +1361,9 @@ func chiefSessionsScript() g.Node {
   var KEY = '` + chiefSessionsReopenKey + `', LIST = '` + chiefSessionsListAttr + `';
   var MATCH = '` + chiefMessageMatchAttr + `', MATCHES = '` + chiefMessageMatchesAttr + `', STATE = '` + chiefMessageMatchesStateAttr + `';
   var REN = '` + chiefRenameAttr + `', REN_FORM = '` + chiefRenameFormAttr + `', REN_CANCEL = '` + chiefRenameCancelAttr + `';
-  var FP_STEP = '` + chiefFreshPrimaryStepAttr + `', FP_CANCEL = '` + chiefFreshPrimaryCancelAttr + `';
+  var CF = '` + chiefConfirmAttr + `', CF_BODY = '` + chiefConfirmBodyAttr + `', CF_PANEL = '` + chiefConfirmPanelAttr + `';
+  var CF_PICKED = '` + chiefConfirmPickedAttr + `', CF_CHOICE = '` + chiefConfirmChoiceAttr + `';
+  var CF_GO = '` + chiefConfirmGoAttr + `', CF_CANCEL = '` + chiefConfirmCancelAttr + `', CF_READY = '` + chiefConfirmReadyAttr + `';
   if (window.__musterChiefSessions) return;
   window.__musterChiefSessions = true;
   function ss() { try { return window.sessionStorage; } catch (e) { return null; } }
@@ -1392,6 +1452,126 @@ func chiefSessionsScript() g.Node {
     for (var i = 0; i < ds.length; i++) if (!(t && t.nodeType === 1 && ds[i].contains(t))) shut(ds[i], false);
   }, true);
 
+  // The inline confirm (chiefInlineConfirm). cfPart is confirm gr's own
+  // part attr; cfClose puts its body back and forgets the held request, the
+  // focus (focus) on what was tapped, else the body's first control.
+  var cfN = 0;
+  function cfPart(gr, attr) { return gr.querySelector('[' + attr + ']'); }
+  function cfClose(gr, focus) {
+    var body = cfPart(gr, CF_BODY), panel = cfPart(gr, CF_PANEL), go = cfPart(gr, CF_GO), back = gr.__cfBack;
+    clearTimeout(gr.__cfT);
+    gr.__cfIssue = null;
+    gr.__cfBack = null;
+    if (go) go.removeAttribute(CF_READY);
+    if (body) body.hidden = false;
+    if (panel) panel.hidden = true;
+    if (!focus) return;
+    var to = back && body && body.contains(back) ? back : body && body.querySelector('button, input, select');
+    if (to) { try { to.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  // arm hands every confirm body under root (root included) to htmx: drawn
+  // hx-disable, so that without this script nothing in it posts. htmx not
+  // loaded yet (a full load runs this first) processes it on its own start.
+  function arm(root) {
+    if (!root || !root.querySelectorAll) return;
+    var sel = '[' + CF_BODY + '][hx-disable]', bs = [].slice.call(root.querySelectorAll(sel));
+    if (root.matches && root.matches(sel)) bs.push(root);
+    for (var i = 0; i < bs.length; i++) {
+      bs[i].removeAttribute('hx-disable');
+      if (window.htmx && window.htmx.process) { try { window.htmx.process(bs[i]); } catch (e) {} }
+    }
+  }
+  arm(document);
+  document.addEventListener('htmx:load', function (e) { arm(e.target); });
+  // A form sent from a body not armed yet (a swap htmx:load did not name) is
+  // stopped, its body armed, and sent again: then it is held as any other.
+  document.addEventListener('submit', function (e) {
+    var f = e.target, bd = f && f.closest ? f.closest('[' + CF_BODY + '][hx-disable]') : null;
+    if (!bd) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!window.htmx) return;
+    arm(bd);
+    var sub = e.submitter && e.submitter.form === f ? e.submitter : undefined;
+    setTimeout(function () { try { f.requestSubmit(sub); } catch (err) {} }, 0);
+  }, true);
+  document.addEventListener('htmx:confirm', function (ev) {
+    var f = ev.target;
+    if (!f || f.tagName !== 'FORM' || !f.closest) return;
+    var gr = f.closest('[' + CF + ']');
+    if (!gr) return;
+    // Held whatever follows: a form in a confirm never posts unasked.
+    ev.preventDefault();
+    var body = cfPart(gr, CF_BODY), panel = cfPart(gr, CF_PANEL), d = ev.detail || {};
+    if (!body || !panel || !d.issueRequest) return;
+    // One step open at a time in a menu (Fresh primary, Primary model).
+    var scope = gr.closest('[popover]') || gr.parentNode, others = scope ? scope.querySelectorAll('[' + CF + ']') : [];
+    for (var i = 0; i < others.length; i++) if (others[i] !== gr) cfClose(others[i], false);
+    var te = d.triggeringEvent;
+    gr.__cfIssue = d.issueRequest;
+    gr.__cfBack = (te && te.submitter) || (document.activeElement && f.contains(document.activeElement) ? document.activeElement : null);
+    var pk = cfPart(gr, CF_PICKED);
+    if (pk) {
+      var m = f.querySelector('[name="model"]');
+      var w = f.getAttribute(CF_CHOICE) || (m && m.value ? m.value.trim() : '');
+      pk.textContent = w ? 'Model: ' + w : '';
+      pk.hidden = !w;
+    }
+    var go = cfPart(gr, CF_GO), says = panel.querySelector('p');
+    if (says) {
+      if (!says.id) says.id = 'chief-confirm-says-' + (++cfN);
+      panel.setAttribute('aria-describedby', says.id);
+      if (go) go.setAttribute('aria-describedby', says.id);
+    }
+    // The send button opens where the pick was tapped: a double tap (or a
+    // double Enter) would send at once. It takes no press until it has been
+    // on screen a moment (CF_READY).
+    if (go) {
+      go.removeAttribute(CF_READY);
+      clearTimeout(gr.__cfT);
+      gr.__cfT = setTimeout(function () { go.setAttribute(CF_READY, ''); }, 500);
+    }
+    // Shown and focused before the body goes, so the focus never drops to
+    // <body> on the way.
+    panel.hidden = false;
+    if (go) { try { go.focus({ preventScroll: true }); } catch (e) {} }
+    body.hidden = true;
+  });
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var go = t.closest('[' + CF_GO + ']'), cancel = !go && t.closest('[' + CF_CANCEL + ']');
+    var gr = (go || cancel) && (go || cancel).closest('[' + CF + ']');
+    if (!gr) return;
+    if (cancel) { cfClose(gr, true); return; }
+    if (!go.hasAttribute(CF_READY)) return;
+    var issue = gr.__cfIssue;
+    cfClose(gr, false);
+    if (issue) issue(true);
+  });
+  // Escape in a step outside any popover (the budget card) is its Cancel; in
+  // a ⋯ menu it is the browser's, closing the menu (and so the step, below).
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    var pn = ev.target && ev.target.closest ? ev.target.closest('[' + CF_PANEL + ']') : null;
+    if (!pn || pn.hidden || pn.closest('[popover]')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cfClose(pn.closest('[' + CF + ']'), true);
+  }, true);
+  // A menu (or a <details>: Continue's group) that closes, by any route,
+  // closes its steps: the next open starts at the choices, and a held request
+  // is never sent later.
+  document.addEventListener('toggle', function (e) {
+    var m = e.target;
+    if (!m || !m.matches) return;
+    if (m.matches('details')) { if (m.open) return; }
+    else if (!m.matches('[popover]')) return;
+    else { try { if (m.matches(':popover-open')) return; } catch (err) { return; } }
+    var gs = m.querySelectorAll('[' + CF + ']');
+    for (var i = 0; i < gs.length; i++) cfClose(gs[i], false);
+  }, true);
+
   // words: what a row's search matches — its link's text and its title (the
   // chat's own, which the primary's "Primary" label hides), by textContent
   // and an attribute's value: never markup.
@@ -1451,17 +1631,6 @@ func chiefSessionsScript() g.Node {
     if (rn) { renaming(rn.closest('[' + CHIP + ']'), true); return; }
     var rc = t.closest('[' + REN_CANCEL + ']');
     if (rc) { renaming(rc.closest('[' + CHIP + ']'), false); return; }
-    // Fresh primary's Cancel closes its step and posts nothing.
-    var fc = t.closest('[' + FP_CANCEL + ']');
-    if (fc) {
-      var st = fc.closest('details[' + FP_STEP + ']');
-      if (st) {
-        st.open = false;
-        var sm = st.querySelector('summary');
-        if (sm) { try { sm.focus({ preventScroll: true }); } catch (err) {} }
-      }
-      return;
-    }
     var a = t.closest('button[' + ARCH + ']');
     if (a) {
       a.setAttribute('aria-expanded', a.getAttribute('aria-expanded') === 'true' ? 'false' : 'true');
@@ -1600,8 +1769,7 @@ func chiefContinuePicker(b *ChiefChatBar, surface ChatSurface) g.Node {
 // chiefContinueGroup is chiefContinuePicker on runtimes and claudeModels (the
 // budget card's: Claude Code alone, spendCapCard).
 func chiefContinueGroup(b *ChiefChatBar, runtimes []SessionRuntimeView, claudeModels []string, surface ChatSurface) g.Node {
-	forms := runtimeModelForms(runtimes, claudeModels, surface, ChiefContinuePath(b.AgentID, b.SessionID), chiefContinueFormAttr, "Continue",
-		hx("hx-confirm", ContinueConfirm))
+	forms := runtimeModelForms(runtimes, claudeModels, surface, ChiefContinuePath(b.AgentID, b.SessionID), chiefContinueFormAttr, "Continue")
 	if len(forms) == 0 {
 		return nil
 	}
@@ -1613,9 +1781,12 @@ func chiefContinueGroup(b *ChiefChatBar, runtimes []SessionRuntimeView, claudeMo
 			g.Text("Continue in a new session"),
 		),
 		Div(
-			Class("mt-2 flex flex-col gap-2 rounded-lg bg-s1 p-2 ring-1 ring-inset ring-line"),
-			P(Class("text-xs text-muted"), g.Text("A new side chat on the model you pick starts from this chat's handover; this chat is then archived.")),
-			g.Group(forms),
+			Class("mt-2 rounded-lg bg-s1 p-2 ring-1 ring-inset ring-line"),
+			chiefInlineConfirm(ContinueConfirm, ChiefContinueGo, true, nil,
+				Div(Class("flex flex-col gap-2"),
+					P(Class("text-xs text-muted"), g.Text("A new side chat on the model you pick starts from this chat's handover; this chat is then archived.")),
+					g.Group(forms),
+				)),
 		),
 	)
 }

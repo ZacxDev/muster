@@ -48,7 +48,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Focus](#focus) | a title and summary per session, searchable | an OpenRouter key | off until the key is set | the same line |
 | [Agent ask tool](#agent-ask-tool) | a session asks you a question and waits for the answer | per-machine setup of `muster-mirror` and Claude Code | off | per machine |
 | [Ask cards](#ask-cards) | Claude Code's multiple-choice questions answered from muster | a Claude Code hook per machine | off | per machine |
-| [Session state](#session-state) | one push per stop; stalled / waiting rows on the Asks page | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
+| [Session state](#session-state) | one push per stop (none for a stall the classifier judged); stalled / waiting rows on the Asks page; a Stalled mark in the agent list | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
 | [Fleet digest](#fleet-digest) | a card at the top of the chief panel grouping every one of your sessions by what it needs, with a drill-in per session | session state, the chief; for the pull-request groups, session routing + PR mail routing and the GitHub App | off | 1 line |
 | [Fleet Cairn](#fleet-cairn) | the chief can say which recorded Cairn work arc one of your sessions belongs to, and what its summary says is next | the chief, the mirror, and on each host the `cairn` client with `MUSTER_MIRROR_CAIRN=1` | off | 1 line + per machine |
 | [Morning report](#morning-report) | one notification each morning, on days something happened overnight, opening a page of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
@@ -550,8 +550,11 @@ chief only.
 ### Session state
 
 Every stop of a session becomes an episode, pushed **once** (naming the
-session, never quoting it), and open stops are listed as rows of the Asks page's
-**Waiting** group ([attention.md](attention.md#stalled--waiting-session-state)).
+session, never quoting it) — except a stall the stall classifier judged as
+asking nothing, which is not pushed unless the chief says notify: its session
+is marked **Stalled** in the sidebar's Agents list instead. A stop no
+classifier judged (none runs, or its call failed) is pushed. Open stops are listed as rows of the Asks page's **Waiting** group
+([attention.md](attention.md#stalled--waiting-session-state)).
 
 - **On by default in the Compose stack.** The compose file sets
   `MUSTER_SESSION_STATE=1` unless `.env` says otherwise. (The server binary on

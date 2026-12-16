@@ -120,6 +120,15 @@ func (e listEntry) waiting() bool {
 	return slices.Contains(strings.Fields(words), waitingToken)
 }
 
+// stalledSince is when the entry's open stop was judged stalled (its view's
+// StalledSince, set by the server), zero for none.
+func (e listEntry) stalledSince() time.Time {
+	if e.agent != nil {
+		return e.agent.StalledSince
+	}
+	return e.mirror.StalledSince
+}
+
 // chief reports whether the entry is the viewer's chief agent
 // (AgentCardView.IsChief, internal/api's one chief predicate). A mirrored
 // window is never the chief.

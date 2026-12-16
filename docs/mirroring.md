@@ -284,7 +284,11 @@ and `muster server mirror token ls` lists them).
   it waits on you ([officers-builtin.md](officers-builtin.md#the-officers-page)).
 - **What a row says.** Besides its name: how many things wait on you there, a
   dot when it waits on you with nothing to count (an agent at a permission
-  prompt), **offline** while its host is not serving it, and how many
+  prompt), a small amber **Stalled** mark with how long (`Stalled · 12m`)
+  when the stall classifier judged it stalled (idle, and not asking you
+  anything: [attention.md](attention.md#stalled--waiting-session-state); such
+  a stall sends no notification, so this is where you see it),
+  **offline** while its host is not serving it, and how many
   subagents and background shells it has running, and a small browser-window
   mark when it has a web server to preview or a preview open
   ([previews.md](previews.md)). A long name is cut; the

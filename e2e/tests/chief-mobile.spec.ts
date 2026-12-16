@@ -436,7 +436,7 @@ for (const vp of [
       expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
       const trig = page.locator('#chief-sessions-picker-open');
       // One disclosure on the bar, its trigger (a row's ⋯ menu — a popover —
-      // holds Fresh primary's two-step <details>, which is the menu's, not the bar's).
+      // may hold Continue's <details>, which is the menu's, not the bar's).
       await expect(strip.locator('summary:not([popover] summary)')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');

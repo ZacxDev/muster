@@ -714,6 +714,9 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			navOutcome(e.agent),
 			navWork(e.work()),
 			navPreviewOf(e),
+			// A wait on the viewer outranks a stall (the fleet's own order,
+			// fleet.StateOf): a row waiting on you is never also "Stalled".
+			g.If(!e.waiting(), navStalledMark(e.stalledSince(), now)),
 			entryWaitMark(it),
 		),
 	)

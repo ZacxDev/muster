@@ -4011,8 +4011,9 @@ look for the live session already on it: the
 clearly on it, the chief hands it to that session with `route_to_session` — a
 message by its `message_id` (one that cannot be answered goes as a
 [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered)),
-a task event's task by its `task_id` — and muster
-[tells you where it went](#you-are-told-where-the-chief-routed-it). When no
+a task event's task by its `task_id` — with
+[no notification to you](#where-the-chief-routed-it): you see it in that
+session. When no
 session is, or several might be, it puts the item in front of you instead, as
 below.
 
@@ -4417,20 +4418,20 @@ What differs:
   `no_reply` message it changes nothing (that message is already one-way).
 - Your notification says *"(a heads-up: the reply is still yours)"*.
 
-### You are told where the chief routed it
+### Where the chief routed it
 
-Every route the chief makes **on its own** — a plugin message's (two-way or
-one-way) or a task's — sends you one notification when the route is made:
-*"Chief routed it to `<tmux place>`"*, its body the plugin's label and the
-message's subject (*"(no reply possible: a heads-up)"* for a one-way route),
-or the task's number and title. A tap opens the session (or the task). It is
-sent by muster on the route's creation, not left to the chief's prose: never
-for a refused route, and never for
-[your own request](#routing-your-own-request-to-a-session), which you asked for.
-It is information, with nothing to answer, on the `plugin` notification toggle
-on `/account` ([push.md](push.md)) — muting that toggle silences it. The body
-quotes the message's subject: outside text, shown on one line and never acted
-on.
+A route the chief makes **on its own** — a plugin message's (two-way or
+one-way) or a task's — sends you **no notification** (operator decision: a
+route is information about a session, with nothing for you to decide). The
+message or task is pasted into the session it was routed to once that session
+is idle, so you see it there; a task routed this way also leaves
+**Task to route** on the Asks page. The chief is told it need not report each
+route to you either.
+
+What still notifies you on the `plugin` toggle is what needs **your
+decision**: a reply draft waiting for your approval (the routed session's
+answer to a sender who is not on your allowlist comes back as one), and an
+officer's post or reply draft ([push.md](push.md)).
 
 ### When the owner answers it directly
 

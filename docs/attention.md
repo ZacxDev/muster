@@ -16,13 +16,14 @@ plugins on, Nudges with nudges on, Log with the ask log on).
 
 **It was `/attention`.** Every old address still lands: a GET of `/attention`
 or anything under it (an ask's page, its attachment, a notification's tap
-target, a bookmark) is a permanent redirect (301) to the same address under
-`/asks`, its query kept and its `#fragment` kept by the browser; an old
-`?tab=` for History goes straight to that tab. A form's POST to an old
-address is never redirected — it is taken there as at its `/asks` address,
-so a page or a service worker from before the move still answers. The
-machine doors keep their addresses: `/api/attention/summary` and the paired
-phone's `/api/device/actions/attention/…`.
+target, a bookmark) is a permanent redirect (301, never cached, so a rollback
+cannot strand a browser's old links) to the same address under `/asks`, its
+query kept and its `#fragment` kept by the browser; an old `?tab=` for
+History then goes on to that tab. A form's POST to an old address is never
+redirected — it is taken there as at its `/asks` address, so a page or a
+service worker from before the move still answers. The machine doors keep
+their addresses: `/api/attention/summary` and the paired phone's
+`/api/device/actions/attention/…`.
 
 **The sidebar's Asks tab.** The sidebar has an **Asks** tab beside **Agents**
 and **Officers** (only with the queue on). It lists what waits on you, one
@@ -595,7 +596,20 @@ push is the question's own full-text notification. An opencode question muster
 cannot relay keeps its card, which says to answer it in the terminal (and no
 second row), but its push is a plain wait's text-free one.
 
-**One push per stop.** Each episode is pushed **once**, however the stop moves
+**A stall the classifier judged is not pushed.** An idle stop that the
+[stall classifier](chief-nudges.md#the-stall-classifier) read and judged as
+asking you nothing sends no notification, unless your chief, judging your
+stops live, judged it **notify**: stalls were rarely actionable, so you see them in the list
+instead (operator decision). Its row stays on this page, and its session's
+row in the sidebar's Agents list carries a small amber **Stalled** mark with
+how long (`Stalled · 12m`; read out as "Stalled for 12 minutes"). **A stop no
+classifier judged is pushed as before** — no classifier runs (the chief's
+nudges off, no chief, no key), its call failed, or it has not been read yet:
+a failure never quiets a stop, so it counts as asking you, is pushed, and is
+not marked. A judged stall that later needs you (its window starts waiting,
+or it is read again as asking) is pushed then, once, and its mark goes.
+
+**One push per stop.** Each episode is pushed at most **once**, however the stop moves
 between waiting and idle, and its notification closes when the stop ends:
 **you acted in the session** (you sent it a message of your own after the stop
 began, or answered the prompt it was waiting on; a chief nudge muster sent
@@ -692,7 +706,12 @@ was down has its notification closed.
   queued one holds the push (up to 10 minutes) and a nudge that failed, was
   capped or moved on pushes; **leave** quiets the stop only when the stall
   classifier says it asked nothing; anything else pushes. With no decision
-  within 6 minutes, it pushes.
+  within 6 minutes, it pushes. A stop the classifier **judged stalled**
+  follows the same decisions (a sent nudge or a leave still makes it a quiet
+  row), but where they would push it, nothing is sent and it is marked
+  instead — except the chief's **notify**, which still pushes it (only for
+  an owner whose stops the chief judges live; a chief that only shadows you
+  changes nothing).
 - A quiet stop is drawn muted, saying why (`left`, `nudged`, `you spoke last`,
   or **held** because the session was pushed under 2 minutes ago: the repush
   floor delays a push, it never drops one). A conversation of an agent's whose
@@ -816,7 +835,7 @@ command, path or URL, never what Claude said.
 |---|---|---|
 | a question (an agent's, the chief's, an officer's, muster's own) | `<asker> asks` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question) |
 | a held question (a session's `AskUserQuestion`) | `<where> is asking` | the question (each one's first line, numbered, when it asks several), then one question's choices (in the push only: `attention_list` carries no `options` for it, as it is answered on its question card, not with `attention_answer`) |
-| a session's stop, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state)) | `<where> needs you` / `<where> is stalled` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
+| a session's stop, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state); a stall the classifier judged is not pushed unless the chief said notify) | `<where> needs you` / `<where> is stalled` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
 | a waiting session | `A session is waiting on you` | `Waiting: <tool name> · <where>`, or `Waiting: <where>` when its host names no tool |
 | a [notice](#notices) | `<where> may be waiting on you` | the session's focus title (with its age past a day, ` · 2d`: [focus.md](focus.md#how-old-a-focus-is)), then the chief's message; no options and no `ask` payload |
 

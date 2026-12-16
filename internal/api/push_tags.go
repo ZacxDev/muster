@@ -64,7 +64,6 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"page-*-shared":                 {Informational: "an agent made one of the owner's pages public"},
 	"page-*-updated":                {Informational: "an agent published a new version of a page"},
 	"proposalEventID()":             {Informational: "a new session started in place of one that ended (succession)"},
-	"route-*":                       {Informational: "the chief routed a message or a task to a session"},
 	"task-*-comment":                {Informational: "a machine commented on a task"},
 	"tasks-comments":                {Informational: "several machine comments, coalesced"},
 	"tasks-new":                     {Informational: "a machine created tasks"},
