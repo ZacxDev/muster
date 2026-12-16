@@ -311,6 +311,10 @@ func viewChiefScript() g.Node {
     }).then(function (html) {
       if (html === null || html === undefined) return;
       log.innerHTML = html;
+      // A question card the strip drew (the chief's ask_owner card, an inline
+      // ask card) carries a mic on its box: show it, as every surface a script
+      // fills does (dictate.go DictateRevealEvent).
+      try { log.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
       log.scrollTop = log.scrollHeight;
       if (window.musterPinMeasure) window.musterPinMeasure();
     }).catch(function () {});

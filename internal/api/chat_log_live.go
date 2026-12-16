@@ -87,6 +87,10 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	// Every card below is drawn IN this chat: an owner card asked in it is
 	// answered here (askedInThisChat).
 	ctx, chat := withAskCardChat(ctx, session)
+	// The chief's question cards' "Other" box carries the microphone while
+	// dictation is on (ui owner_ask.go), on the page and on every refetch of
+	// its log alike: a refetch that drew it without one took the mic away.
+	v.Dictate = s.dictatePath()
 	v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
 	v.DispatchCards = s.dispatchCardsFor(ctx, v.Messages)
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
