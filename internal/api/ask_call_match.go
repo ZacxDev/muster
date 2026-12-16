@@ -83,9 +83,11 @@ func attentionAskCallKey(arguments string) string {
 // ownerAskCallKey is an ask_owner call's arguments' key: its question and its
 // options' labels ("" for arguments the tool refuses, and for a call that
 // proposes a route — its buttons are muster's, and its card is opened on its
-// own page).
+// own page). The stored call is read as the chat draws it (ui.ReadOwnerAskCall:
+// a field the tool does not take, which the runtime's client never sent, is
+// ignored), so a call drawn as a card is matched to its ask.
 func ownerAskCallKey(arguments string) string {
-	ask, err := ui.DecodeOwnerAsk(arguments)
+	ask, err := ui.ReadOwnerAskCall(arguments)
 	if err != nil || ask.Proposes != nil {
 		return ""
 	}
