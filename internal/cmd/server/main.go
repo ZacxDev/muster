@@ -832,14 +832,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			heads = gapp
 		}
 		prov.UsePullHeads(jobPullHeads(heads, github.APIBaseURL))
-		// A claude-code pod's commits are authored as the App's bot when there
-		// is an App (gitBotEmail, read in the background); otherwise ccd's
-		// fallback address.
+		// The App's bot as the pods' git author, and which pods reach nothing
+		// public (wireAgentPodFacts).
+		var bot botIdentity
 		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
-			prov.UseGitAuthorEmail(gitBotEmail(ctx, gapp, logger))
+			bot = gapp
 		}
-		// Which pods reach nothing public (the toolchain note's audience).
-		ext.PoolEgressLocked = prov.PoolEgressLocked
+		wireAgentPodFacts(ctx, &ext, prov, bot, logger)
 	}
 	if gw != nil {
 		ext.Gateway = gw

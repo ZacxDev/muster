@@ -237,7 +237,8 @@ func richSpec(name string) provision.Spec {
 		{Path: "/root/.config/creds", Content: []byte("credential-content-8421"), Secret: true},
 	}
 	s.Init = []string{"mkdir -p /data/workspace/cache"}
-	s.Resources = provision.Resources{CPURequest: "250m", CPULimit: "2", MemoryRequest: "512Mi", MemoryLimit: "3Gi"}
+	s.Resources = provision.Resources{CPURequest: "250m", CPULimit: "2", MemoryRequest: "512Mi", MemoryLimit: "3Gi",
+		EphemeralStorageRequest: "6Gi", EphemeralStorageLimit: "9Gi"}
 	s.Workspace = provision.Workspace{Path: "/data/workspace", Size: "7Gi", Persist: true}
 	s.Repo = provision.Repo{URL: "https://git.example.test/org/repo.git", Branch: "trunk", Path: "/data/workspace/repo"}
 	s.Config = map[string]any{"model": "some-model"}
@@ -355,6 +356,10 @@ func testRendersTheMinimalObjectSet(t *testing.T, m nsMode) {
 	c := pod.Containers[0]
 	if c.Resources.Limits.Memory().String() != "3Gi" || c.Resources.Requests.Cpu().String() != "250m" {
 		t.Errorf("resources not rendered: %+v", c.Resources)
+	}
+	// Ephemeral storage: the request and the limit, each where it was given.
+	if r, l := c.Resources.Requests.StorageEphemeral().String(), c.Resources.Limits.StorageEphemeral().String(); r != "6Gi" || l != "9Gi" {
+		t.Errorf("ephemeral-storage request %s, limit %s; want 6Gi and 9Gi", r, l)
 	}
 	if len(c.EnvFrom) != 1 || c.EnvFrom[0].SecretRef == nil || c.EnvFrom[0].SecretRef.Name != "rich-env" {
 		t.Errorf("secrets must arrive by envFrom, got %+v", c.EnvFrom)

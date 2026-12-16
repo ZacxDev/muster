@@ -368,3 +368,25 @@ func TestAClaudeCodeAgentsInstructionsAreItsManagedClaudeMD(t *testing.T) {
 		t.Fatalf("gateway instructions moved: %v", gw.Files[0].Path)
 	}
 }
+
+// TestTheEphemeralStorageBudgetReachesTheContainer: ClaudeCodeConfig's
+// EphemeralStorage is the claude-code container's ephemeral-storage request
+// AND limit, beside the unchanged compute budget; unset sets neither; the
+// Compose container carries no budget at all (its driver refuses one).
+func TestTheEphemeralStorageBudgetReachesTheContainer(t *testing.T) {
+	cfg := ccConfig()
+	cfg.ClaudeCode.EphemeralStorage = "13Gi"
+	spec := mustBuild(t, ccAgent(), cfg, Options{})
+	want := provision.Resources{CPURequest: "250m", MemoryRequest: "512Mi", MemoryLimit: "3Gi",
+		EphemeralStorageRequest: "13Gi", EphemeralStorageLimit: "13Gi"}
+	if spec.Resources != want {
+		t.Fatalf("resources = %+v, want %+v", spec.Resources, want)
+	}
+	if none := mustBuild(t, ccAgent(), ccConfig(), Options{}); none.Resources.EphemeralStorageRequest != "" || none.Resources.EphemeralStorageLimit != "" {
+		t.Fatalf("unset: resources = %+v, want no ephemeral storage", none.Resources)
+	}
+	cfg.ComposeContainer = true
+	if r := claudeCodeResourcesFor(cfg); !r.IsZero() {
+		t.Fatalf("the Compose container carries resources %+v, want none", r)
+	}
+}

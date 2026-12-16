@@ -51,7 +51,9 @@
       "CPURequest": "250m",
       "CPULimit": "",
       "MemoryRequest": "512Mi",
-      "MemoryLimit": "3Gi"
+      "MemoryLimit": "3Gi",
+      "EphemeralStorageRequest": "",
+      "EphemeralStorageLimit": ""
     },
     "Workspace": {
       "Path": "/data",
@@ -144,7 +146,9 @@
       "CPURequest": "250m",
       "CPULimit": "",
       "MemoryRequest": "512Mi",
-      "MemoryLimit": "3Gi"
+      "MemoryLimit": "3Gi",
+      "EphemeralStorageRequest": "",
+      "EphemeralStorageLimit": ""
     },
     "Workspace": {
       "Path": "/data",

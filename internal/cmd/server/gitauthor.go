@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/officership"
 )
 
@@ -52,13 +54,24 @@ func gitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger) func(
 
 // runGitBotEmail is gitBotEmail's loop, with its clock (after) and its store
 // injected.
+//
+// 🔴 A FAILED RE-READ NEVER REPLACES A GOOD ADDRESS. A complete read (slug
+// and bot user id) is stored and kept for gitBotEmailRefresh. A partial one
+// (no id: the id-less form) is stored only while nothing has been — better
+// than ccd's fallback — and retried after gitBotEmailRetry; once an address
+// is held, a partial or failed read leaves it as it is.
 func runGitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger, after func(time.Duration) <-chan time.Time, store func(string)) {
+	held := ""
 	for {
-		wait := gitBotEmailRefresh
-		if email, ok := readGitBotEmail(ctx, app, logger); ok {
+		wait := gitBotEmailRetry
+		email, complete := readGitBotEmail(ctx, app, logger)
+		switch {
+		case email != "" && complete:
 			store(email)
-		} else {
-			wait = gitBotEmailRetry
+			held, wait = email, gitBotEmailRefresh
+		case email != "" && held == "":
+			store(email)
+			held = email
 		}
 		select {
 		case <-ctx.Done():
@@ -68,9 +81,10 @@ func runGitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger, af
 	}
 }
 
-// readGitBotEmail is one read of the App's bot address: its slug (required)
-// and its bot user id (without which the id-less form is used).
-func readGitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger) (string, bool) {
+// readGitBotEmail is one read of the App's bot address: its slug (required:
+// "" without it) and its bot user id (without which it is the id-less form,
+// and complete is false).
+func readGitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger) (email string, complete bool) {
 	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	slug, err := app.Slug(rctx)
@@ -80,13 +94,31 @@ func readGitBotEmail(ctx context.Context, app botIdentity, logger *log.Logger) (
 	}
 	id, err := app.BotUserID(rctx, slug)
 	if err != nil {
-		logger.Printf("github app: could not read the App's bot user id (%v): agents' git author email is the id-less noreply form", err)
+		logger.Printf("github app: could not read the App's bot user id (%v); retrying in %s", err, gitBotEmailRetry)
 		id = 0
 	}
-	email := officership.BotNoreplyEmail(slug, id)
+	email = officership.BotNoreplyEmail(slug, id)
 	if email == "" {
 		logger.Printf("github app: the App's slug %q cannot name its bot: agents' git author email stays ccd's fallback", slug)
-		return "", false
 	}
-	return email, true
+	return email, email != "" && id > 0
+}
+
+// agentPodFacts is what wireAgentPodFacts needs of the provisioner
+// (agentprovision.Adapter).
+type agentPodFacts interface {
+	UseGitAuthorEmail(func() string)
+	PoolEgressLocked(agents.Agent) bool
+}
+
+// wireAgentPodFacts hands buildApp's provisioner and extensions the two
+// facts about claude-code pods this change adds: their git author email (the
+// App's bot, when bot is non-nil: gitBotEmail) and which pods are
+// egress-locked by their pool (api.Extensions.PoolEgressLocked, the
+// toolchain note's audience). One function, so a test reaches both wirings.
+func wireAgentPodFacts(ctx context.Context, ext *api.Extensions, prov agentPodFacts, bot botIdentity, logger *log.Logger) {
+	if bot != nil {
+		prov.UseGitAuthorEmail(gitBotEmail(ctx, bot, logger))
+	}
+	ext.PoolEgressLocked = prov.PoolEgressLocked
 }

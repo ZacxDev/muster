@@ -204,13 +204,20 @@ func ComposeChiefAllowed(name string) bool {
 	return slices.Contains(ComposeChiefAllowedMCPTools, name)
 }
 
-// claudeCodeResourcesFor is ClaudeCodeResources, or none for the Compose
+// claudeCodeResourcesFor is ClaudeCodeResources (with the configured
+// ephemeral-storage request and limit, ClaudeCodeConfig.EphemeralStorage), or
+// none for the Compose
 // container (Config.ComposeContainer: its driver cannot enforce limits).
 func claudeCodeResourcesFor(cfg Config) provision.Resources {
 	if cfg.ComposeContainer {
 		return provision.Resources{}
 	}
-	return ClaudeCodeResources
+	r := ClaudeCodeResources
+	if cfg.ClaudeCode != nil && cfg.ClaudeCode.EphemeralStorage != "" {
+		r.EphemeralStorageRequest = cfg.ClaudeCode.EphemeralStorage
+		r.EphemeralStorageLimit = cfg.ClaudeCode.EphemeralStorage
+	}
+	return r
 }
 
 // EnvClaudeDisableNonessentialTraffic is the Claude Code CLI's switch for its
@@ -333,6 +340,12 @@ type ClaudeCodeConfig struct {
 	Accounts map[string]string
 	// StorageSize is the /data volume's size. Empty means [DefaultClaudeCodeStorage].
 	StorageSize string
+	// EphemeralStorage is the agent container's ephemeral-storage request AND
+	// limit (its writable layer: the image's Nix store and every download into
+	// it, caches, logs), a Kubernetes quantity. Empty sets none. Over it, the
+	// kubelet evicts that one pod — its /data volume survives — instead of
+	// the node reaching DiskPressure and evicting everything on it.
+	EphemeralStorage string
 	// BypassPools names the worker pools whose agents' JOB lanes run with
 	// permissions bypassed (MUSTER_AGENT_CC_BYPASS_POOLS): see [JobBypassListed].
 	// Empty is none, the default.

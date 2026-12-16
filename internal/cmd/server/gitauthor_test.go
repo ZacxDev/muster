@@ -3,11 +3,17 @@ package server
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/api"
 )
 
 // fakeBot is the App's identity as gitBotEmail reads it: a slug and a bot
@@ -76,8 +82,8 @@ func TestTheGitBotEmailIsTheAppsAttributedAddressAndFollowsARename(t *testing.T)
 	if got := recvOne(t, stored, "first address"); got != "4242+fixture-app[bot]@users.noreply.github.com" {
 		t.Fatalf("first address %q", got)
 	}
-	if d := recvOne(t, waits, "refresh wait"); d != gitBotEmailRefresh {
-		t.Fatalf("after a read it waits %s, want %s", d, gitBotEmailRefresh)
+	if d := recvOne(t, waits, "refresh wait"); d != 6*time.Hour {
+		t.Fatalf("after a read it waits %s, want 6h", d)
 	}
 	app.set("renamed-app", nil, 4242)
 	tick <- time.Time{}
@@ -97,8 +103,8 @@ func TestTheGitBotEmailFallsBackWithoutAnIDAndRetriesWithoutASlug(t *testing.T) 
 
 	bad := &fakeBot{slugErr: errors.New("no route to GitHub")}
 	waits, tick, stored := botLoop(t, bad)
-	if d := recvOne(t, waits, "retry wait"); d != gitBotEmailRetry {
-		t.Fatalf("after a failed read it waits %s, want %s", d, gitBotEmailRetry)
+	if d := recvOne(t, waits, "retry wait"); d != 5*time.Minute {
+		t.Fatalf("after a failed read it waits %s, want 5m", d)
 	}
 	select {
 	case s := <-stored:
@@ -144,3 +150,120 @@ func (b blockingBot) Slug(ctx context.Context) (string, error) {
 }
 
 func (blockingBot) BotUserID(context.Context, string) (int64, error) { return 9, nil }
+
+// TestAFailedReReadKeepsTheLastGoodAddress: once the id-prefixed address is
+// held, a re-read whose bot user id fails (and one whose slug fails) stores
+// nothing — the id-less form never replaces it — and retries after 5m; the
+// next complete read stores again.
+func TestAFailedReReadKeepsTheLastGoodAddress(t *testing.T) {
+	app := &fakeBot{slug: "fixture-app", id: 4242}
+	waits, tick, stored := botLoop(t, app)
+	if got := recvOne(t, stored, "first address"); got != "4242+fixture-app[bot]@users.noreply.github.com" {
+		t.Fatalf("first address %q", got)
+	}
+	recvOne(t, waits, "refresh wait")
+	app.mu.Lock()
+	app.idErr = errors.New("rate limited")
+	app.mu.Unlock()
+	tick <- time.Time{}
+	if d := recvOne(t, waits, "retry wait after a partial read"); d != 5*time.Minute {
+		t.Fatalf("after a partial re-read it waits %s, want 5m", d)
+	}
+	select {
+	case s := <-stored:
+		t.Fatalf("a partial re-read replaced the held address with %q", s)
+	default:
+	}
+	app.mu.Lock()
+	app.idErr = nil
+	app.mu.Unlock()
+	tick <- time.Time{}
+	if got := recvOne(t, stored, "address after recovery"); got != "4242+fixture-app[bot]@users.noreply.github.com" {
+		t.Fatalf("after recovery %q", got)
+	}
+}
+
+// podFactsProv records what wireAgentPodFacts hands the provisioner.
+type podFactsProv struct {
+	mu     sync.Mutex
+	source func() string
+}
+
+func (p *podFactsProv) UseGitAuthorEmail(f func() string) { p.mu.Lock(); p.source = f; p.mu.Unlock() }
+func (p *podFactsProv) PoolEgressLocked(a agents.Agent) bool {
+	return a.WorkerPool == "locked-pool"
+}
+
+// TestWireAgentPodFactsWiresBoth: with an App, the provisioner's git author
+// source answers the App's bot address; the extensions' PoolEgressLocked is
+// the provisioner's own (it answers as the provisioner does, for a locked
+// pool and another). Without an App no email source is wired, and the egress
+// fact still is. Each wiring line, deleted, fails here.
+func TestWireAgentPodFactsWiresBoth(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logger := log.New(io.Discard, "", 0)
+
+	var ext api.Extensions
+	prov := &podFactsProv{}
+	wireAgentPodFacts(ctx, &ext, prov, &fakeBot{slug: "fixture-app", id: 31}, logger)
+	prov.mu.Lock()
+	src := prov.source
+	prov.mu.Unlock()
+	if src == nil {
+		t.Fatal("no git author email source was handed to the provisioner")
+	}
+	deadline := time.Now().Add(10 * time.Second) // a failure backstop
+	for src() == "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := src(); got != "31+fixture-app[bot]@users.noreply.github.com" {
+		t.Fatalf("the wired source answers %q", got)
+	}
+	if ext.PoolEgressLocked == nil {
+		t.Fatal("Extensions.PoolEgressLocked was not wired")
+	}
+	if !ext.PoolEgressLocked(agents.Agent{WorkerPool: "locked-pool"}) || ext.PoolEgressLocked(agents.Agent{WorkerPool: "open-pool"}) {
+		t.Fatal("Extensions.PoolEgressLocked does not answer as the provisioner does")
+	}
+
+	var noApp api.Extensions
+	bare := &podFactsProv{}
+	wireAgentPodFacts(ctx, &noApp, bare, nil, logger)
+	if bare.source != nil {
+		t.Fatal("without an App, an email source was wired")
+	}
+	if noApp.PoolEgressLocked == nil {
+		t.Fatal("without an App, Extensions.PoolEgressLocked was not wired")
+	}
+}
+
+// TestBuildAppCallsWireAgentPodFactsOnce: buildApp — the assembly no unit test
+// above runs — calls wireAgentPodFacts exactly once, so the wirings
+// TestWireAgentPodFactsWiresBoth pins are the ones a booted server has. A
+// STRUCTURAL guard on the call (parsed, not grepped): the behaviour behind it
+// is TestWireAgentPodFactsWiresBoth's.
+func TestBuildAppCallsWireAgentPodFactsOnce(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	for _, d := range f.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "buildApp" {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "wireAgentPodFacts" {
+					calls++
+				}
+			}
+			return true
+		})
+	}
+	if calls != 1 {
+		t.Fatalf("buildApp calls wireAgentPodFacts %d time(s), want exactly 1", calls)
+	}
+}

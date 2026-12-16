@@ -279,7 +279,10 @@ those agents with a build that still has the kind before upgrading.
   left to CI. An egress-locked pod (an officer instance, or a worker of a locked
   or deploy-key pool) cannot reach the cache and is not told to use it. The
   store is in the image, not on the volume, so a pod restart downloads again
-  whatever the last one fetched.
+  whatever the last one fetched. On Kubernetes the container's writable layer is
+  budgeted by `MUSTER_AGENT_CC_EPHEMERAL_STORAGE` (default `20Gi`, request and
+  limit). An agent that fills it is evicted on its own, its `/data` volume
+  intact, rather than pushing the node into DiskPressure.
 
   **Commits.** `ccd seed` gives the pod a git identity named after the agent,
   `<agent> (muster agent)`. The email is the GitHub App's bot noreply address
