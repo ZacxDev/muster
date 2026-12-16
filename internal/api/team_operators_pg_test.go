@@ -350,15 +350,15 @@ func TestOnlyItsQueuerOrAManagerChangesATeamSend(t *testing.T) {
 // 🔴 RED at c6df10bf: handleMirrorAskMessage built its own literal.
 func TestEveryQueueTargetNamesItsOwner(t *testing.T) {
 	want := map[string]string{
-		"queueTargetOf":                "a mirrored entry's queue: its address and its owner (a team entry's is the team's)",
-		"Server.sendQueueNotePaste":    "the window ctx's mirror calls touch (windowOwner)",
-		"Server.forwardToHostDispatch": "a chief's forward, as the chief's owner (the caller's own)",
-		"Server.queueNudgeText":        "a chief nudge, as the nudge's owner (the caller's own)",
-		"Server.handWake":              "a session wake's line, as the wake's owner (the caller's own; session_wakes is personal, a team owner files none)",
-		"Server.injectRoute":           "a routed message, as the route's owner (the caller's own)",
-		"Server.askLogProvenance":      "the ask log's read of the caller's OWN sent bodies",
-		"Server.attachFleetInFlight":   "the fleet reader's read of the caller's OWN windows (Mirror.Hosts; owner 0 = own)",
-		"Server.withQueued":            "the Asks card's list of the reader's OWN window's queue (sessionReplyTo draws no box for a team's host; owner 0 = own)",
+		"queueTargetOf":              "a mirrored entry's queue: its address and its owner (a team entry's is the team's)",
+		"Server.sendQueueNotePaste":  "the window ctx's mirror calls touch (windowOwner)",
+		"Server.queueChiefForward":   "a chief's forward (task_forward's, and the owner's request route_to_session forwards), as the chief's owner (the caller's own)",
+		"Server.queueNudgeText":      "a chief nudge, as the nudge's owner (the caller's own)",
+		"Server.handWake":            "a session wake's line, as the wake's owner (the caller's own; session_wakes is personal, a team owner files none)",
+		"Server.injectRoute":         "a routed message, as the route's owner (the caller's own)",
+		"Server.askLogProvenance":    "the ask log's read of the caller's OWN sent bodies",
+		"Server.attachFleetInFlight": "the fleet reader's read of the caller's OWN windows (Mirror.Hosts; owner 0 = own)",
+		"Server.withQueued":          "the Asks card's list of the reader's OWN window's queue (sessionReplyTo draws no box for a team's host; owner 0 = own)",
 	}
 	found := map[string]int{}
 	files, err := filepath.Glob("*.go")
