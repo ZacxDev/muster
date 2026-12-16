@@ -129,6 +129,14 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
+	// A dispatched agent's chat: the asks of its turn not stored yet, after
+	// the conversation (agent_turn_asks.go), and the log re-reads when the
+	// queue changes so a new one appears. Not the chief's (its pin), nor an
+	// agent whose kind could not be read.
+	if err == nil && a.ID > 0 && !chief {
+		v.TurnAsks = s.turnAsksFor(ctx, session, v.Messages, askCardsPlaced(v.AskCards))
+		v.TurnAsksLive = s.ext.Attention != nil
+	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)
 	v.UnfoldNewest = chief

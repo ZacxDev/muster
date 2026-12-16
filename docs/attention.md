@@ -1036,6 +1036,14 @@ where it was asked, so you can answer it without leaving the chat:
   one chat is pinned in the others; answered in any of them it closes in all,
   and a second answer is refused. A pinned card leaves the group as soon as it
   is answered, dismissed or expires;
+- **a dispatched agent's chat, while the turn that asked is still running**: a
+  turn's rows are stored when it ends, so until then there is no call to draw
+  the card under, and an agent waiting on your answer is in exactly that turn.
+  Its asks of that turn are drawn after the conversation, open or answered
+  (with the answer), your own only, in the agent's latest chat; the chat
+  re-reads when the ask queue changes, and on the page streaming the turn the
+  card appears as the `attention_ask` result arrives. Once the turn is stored
+  the card is under its call instead;
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
   appears);
