@@ -59,6 +59,10 @@ func newAsksQueueFixture(t *testing.T, fm *fakeMirror, truncate bool) *asksQueue
 	})
 	if truncate {
 		dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE send_queue, asks_wait_done`)
+		// And after: a reply this test SENT stays in send_queue as the
+		// window's last paste, and a later test queueing to the same
+		// address (ws/main/@1) would wait behind its turn for good.
+		t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE send_queue, asks_wait_done`) })
 	}
 	f.ts = httptest.NewServer(f.h)
 	t.Cleanup(f.ts.Close)
@@ -349,12 +353,15 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	}
 }
 
-// asksQueueEpisodes empties session state for a test, and again after it: an
-// episode left open would be a row (and a count) on every later test's page.
+// asksQueueEpisodes removes the fixture windows' episodes (ws/main/@1 and
+// @2) before a test and again after it: an episode left open would be a row
+// (and a count) on every later test's page. Only those rows: a TRUNCATE
+// would cascade into the ask log, which other tests' rows live in.
 func asksQueueEpisodes(t *testing.T) {
 	t.Helper()
-	dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE session_episodes CASCADE`)
-	t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE session_episodes CASCADE`) })
+	const q = `DELETE FROM session_episodes WHERE mirror_host = 'ws' AND mirror_session = 'main' AND mirror_window IN ('@1', '@2')`
+	dbtest.OwnerExec(t, dbtest.DSN(t), q)
+	t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), q) })
 }
 
 // countingQueue is the send queue, counting its List reads.
