@@ -145,3 +145,21 @@ func TestABadAddressIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestAWaitWithNoTimeIsNeverDone: a Done names its wait by the status time,
+// so one with no time (0) would match every later untimed wait and hide the
+// window for good. The store refuses it, and so does the table's CHECK
+// (written past the store); a timed Done is the control.
+func TestAWaitWithNoTimeIsNeverDone(t *testing.T) {
+	pool := pgPool(t)
+	s := NewPG(pool)
+	if err := s.Mark(as(2), win, 0); err == nil {
+		t.Fatal("Mark stored a Done with no wait time")
+	}
+	if _, err := pool.Exec(as(2), `INSERT INTO asks_wait_done (mirror_host, mirror_session, mirror_window, wait_since) VALUES ('laptop', 'main', '@7', 0)`); err == nil {
+		t.Fatal("the table took a Done with no wait time")
+	}
+	if err := s.Mark(as(2), win, 1); err != nil {
+		t.Fatalf("control: a timed Done: %v", err)
+	}
+}

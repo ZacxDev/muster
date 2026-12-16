@@ -96,8 +96,8 @@ func (s *PGStore) Mark(ctx context.Context, w Window, since int64) error {
 	if err := w.Valid(); err != nil {
 		return err
 	}
-	if since < 0 {
-		return fmt.Errorf("waitdone: negative wait time %d", since)
+	if since <= 0 {
+		return fmt.Errorf("waitdone: no wait time (%d): a Done names a wait by its time", since)
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO asks_wait_done (mirror_host, mirror_session, mirror_window, wait_since) VALUES ($1, $2, $3, $4)

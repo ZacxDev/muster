@@ -938,6 +938,19 @@ func (s *Server) attentionItems(ctx context.Context) ([]attentionItem, error) {
 type asksRead struct {
 	hosts   []mirror.HostView
 	waiting []attentionItem
+	// inline: the read is for a render that draws the cards' controls — the
+	// Asks page and its live list (asksPageRead). The counts and the badges
+	// read the same rows without them: no reply form is built and no send
+	// queue is read for a row nobody draws.
+	inline bool
+}
+
+// asksPageRead is readAsks for the Asks page and its live list: the rows'
+// inline controls drawn (asksRead.inline).
+func (s *Server) asksPageRead(ctx context.Context) asksRead {
+	rd := s.readAsks(ctx)
+	rd.inline = true
+	return rd
 }
 
 // readAsks is the one asksRead of an Asks render.
@@ -2089,7 +2102,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	} else {
 		searching = false
 	}
-	rd := s.readAsks(r.Context()) // the render's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the render's one hub read (asksRead)
 	// THE FILTER (asks_filter.go): ?type= and ?from=, over every list below.
 	flt := s.requestAsksFilter(r, func() []mirror.HostView { return rd.hosts })
 	if searching {
@@ -2263,7 +2276,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 		s.handleAttentionDone(w, r)
 		return
 	}
-	rd := s.readAsks(r.Context()) // the refresh's one hub read (asksRead)
+	rd := s.asksPageRead(r.Context()) // the refresh's one hub read (asksRead)
 	items, err := s.attentionItemsWith(r.Context(), rd.hosts, rd.waiting)
 	if err != nil {
 		s.logger.Printf("attention: items: %v", err)

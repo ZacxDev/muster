@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS public.asks_wait_done (
     mirror_host    TEXT        NOT NULL CHECK (char_length(mirror_host) BETWEEN 1 AND 63),
     mirror_session TEXT        NOT NULL CHECK (octet_length(mirror_session) BETWEEN 1 AND 128),
     mirror_window  TEXT        NOT NULL CHECK (mirror_window = '' OR mirror_window ~ '^@[0-9]{1,10}$'),
-    wait_since     BIGINT      NOT NULL CHECK (wait_since >= 0),
+    wait_since     BIGINT      NOT NULL CHECK (wait_since > 0),
     done_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (owner_id, mirror_host, mirror_session, mirror_window)
 );

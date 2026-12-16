@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -236,6 +237,34 @@ func (m *memWaitDone) Mark(ctx context.Context, w waitdone.Window, since int64) 
 	return nil
 }
 
+// TestAWaitWithNoTimeDrawsNoDone: a window its host reports waiting with no
+// status time draws no Done (a Done names its wait by that time, and one at
+// 0 would hide every later untimed wait), and a Done posted for it is
+// refused; its neighbour, waiting with a time, draws Done (the control).
+func TestAWaitWithNoTimeDrawsNoDone(t *testing.T) {
+	ws := inlineWindows(0)
+	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: ws}
+	s, ts := attentionServer(t, fm)
+	ext := s.ext
+	store := &memWaitDone{}
+	ext.WaitDone = store
+	s.UseExtensions(ext)
+	key := sessionKey("ws", "main", "@1")
+	_, page := mirrorGet(t, s, ts, attentionPath)
+	if c := itemLi(t, page, sessionKey("ws", "main", "@2")); !strings.Contains(c, "data-asks-done") {
+		t.Fatalf("control: the timed wait draws no Done:\n%s", c)
+	}
+	if c := itemLi(t, page, key); strings.Contains(c, "data-asks-done") {
+		t.Fatalf("a wait with no time draws Done:\n%s", c)
+	}
+	if code, _ := inlinePost(t, s, ts, asksWaitDonePath, url.Values{"key": {key}, "since": {"0"}}); code != http.StatusBadRequest {
+		t.Fatalf("Done for a wait with no time: %d, want 400", code)
+	}
+	if got, _ := store.List(context.Background(), 1); len(got) != 0 {
+		t.Fatalf("a Done with no time was stored: %v", got)
+	}
+}
+
 // TestAWaitingCardDrawsNoDoneWithoutAStore: with no Done store (no
 // database) a waiting card draws no Done, and the route is not there — a
 // Done that a restart would forget is never offered.
@@ -299,6 +328,41 @@ func (e *inlineEpisodes) EndViewed(_ context.Context, id int64, _ string, at tim
 		}
 	}
 	return false, nil
+}
+
+// failingEpisodes is session state whose EndViewed fails (the database
+// refused the write).
+type failingEpisodes struct{ *inlineEpisodes }
+
+func (failingEpisodes) EndViewed(context.Context, int64, string, time.Time) (bool, error) {
+	return false, errors.New("the write failed")
+}
+
+// TestADismissThatFailsSaysSo: a stalled row's Dismiss whose store write
+// fails is answered 500 with the card's refusal, never the 204 that would
+// take the card away as if it were dismissed; the same row with a working
+// store is the control (204).
+func TestADismissThatFailsSaysSo(t *testing.T) {
+	ws := []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Command: "claude", Claude: true,
+		ClaudeSession: "0b1e5c2a-1111-4a4a-8b8b-000000000021", Status: mirror.StatusIdle, StatusSince: 1792000001111}}
+	fm := &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{}, windows: ws}
+	key, _ := stateWindowKey(ws[0])
+	s, ts := attentionServer(t, fm)
+	base := &inlineEpisodes{eps: []sessionstate.Episode{{ID: 31, Owner: 1, Kind: sessionstate.KindMirror, Key: key, Host: "ws", TmuxSession: "main",
+		Window: "@1", Index: 1, State: sessionstate.StateStalled, OpenedAt: time.Now().Add(-time.Hour)}}}
+	ext := s.ext
+	ext.Episodes = failingEpisodes{base}
+	s.UseExtensions(ext)
+	path := asksEpisodeDismissURL(31)
+	code, body := inlinePost(t, s, ts, path, url.Values{})
+	if code != http.StatusInternalServerError || !strings.Contains(body, "data-asks-card-refusal") || !strings.Contains(body, "Could not dismiss it") {
+		t.Fatalf("a Dismiss whose write failed: %d %q, want 500 and the card's refusal", code, body)
+	}
+	ext.Episodes = base
+	s.UseExtensions(ext)
+	if code, body := inlinePost(t, s, ts, path, url.Values{}); code != http.StatusNoContent {
+		t.Fatalf("control: Dismiss with a working store: %d %q", code, body)
+	}
 }
 
 // TestAStalledRowIsDismissedStoppedOrRepliedToInPlace: a stalled row of

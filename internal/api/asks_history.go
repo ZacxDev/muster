@@ -186,6 +186,8 @@ func asksFilterHref(path string, q url.Values, typ, from string) string {
 //   - the Log tab's panel is fetched the first time the tab is opened;
 //   - a fragment naming a card inside a hidden panel opens that panel's tab
 //     and scrolls to it (an old ?tab=archived#draft-4 link);
+//   - a fragment naming an ask History does not hold (#ask-N, still open)
+//     goes to the feed, where its card is;
 //   - the decided drafts follow the queue's event (asks:changed, which the
 //     live Done feed dispatches) — never while the confirm dialog is open or
 //     a reason is being written.
@@ -193,6 +195,15 @@ const asksHistoryScript = `<script>
 (function () {
   var root = document.querySelector('[data-asks-tabs]');
   if (!root) return;
+  // AN OPEN ASK'S LINK LANDS ON ITS CARD. An old ?tab=answered#ask-N (or
+  // ?tab=done) link is sent here, but an ask still open is on the feed, not
+  // on History: a fragment naming an ask this page does not hold goes to the
+  // feed, where its card is.
+  var frag = window.location.hash;
+  if (/^#ask-[0-9]+$/.test(frag) && !document.getElementById(frag.slice(1))) {
+    window.location.replace('` + attentionPath + `' + frag);
+    return;
+  }
   function filterQuery(sep) {
     var out = [];
     try {

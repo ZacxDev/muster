@@ -1209,11 +1209,16 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
 			row.wait = &it
 		}
-		if row.own && ep.Kind == sessionstate.KindMirror {
-			row.reply = sessionReplyTo(rd.hosts, ep.Host, ep.TmuxSession, ep.Window)
-			s.withQueued(ctx, row.reply)
+		// The row's controls, for the Asks page's renders only (rd.inline):
+		// a count or a badge draws no row, so it builds no form and reads
+		// no queue.
+		if rd.inline {
+			if row.own && ep.Kind == sessionstate.KindMirror {
+				row.reply = sessionReplyTo(rd.hosts, ep.Host, ep.TmuxSession, ep.Window)
+				s.withQueued(ctx, row.reply)
+			}
+			row.act = s.episodeRowActions(row)
 		}
-		row.act = s.episodeRowActions(row)
 		rows = append(rows, row)
 	}
 	return rows, nil

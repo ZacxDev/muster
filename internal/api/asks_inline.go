@@ -258,9 +258,12 @@ func asksWaitDoneHTML(it attentionItem) (button, form string) {
 // waitDoneable reports whether item it's card draws Done: a mirrored window
 // waiting on the reader (waitingSessionsIn's, its Done keyed there), never an
 // opencode window's ask (answered by its relayed answers) or an agent's
-// approval card — and only where the Done can be kept (doneKept).
+// approval card — and only where the Done can be kept (doneKept), and only
+// for a wait with a known time. 🔴 A Done names the wait by its status time;
+// a window whose host gives none (waitSince 0) would match every later wait
+// at 0 too, and its Done would hide that window for good.
 func waitDoneable(it attentionItem) bool {
-	return it.doneKept && it.Kind == attentionKindSession && it.openCode == nil && it.card.ref.Host != "" && strings.HasPrefix(it.Key, "session-")
+	return it.doneKept && waitSince(it) > 0 && it.Kind == attentionKindSession && it.openCode == nil && it.card.ref.Host != "" && strings.HasPrefix(it.Key, "session-")
 }
 
 // asksDoneWord is what a waiting card's Done says.
@@ -288,6 +291,20 @@ func waitWindow(it attentionItem) waitdone.Window {
 // left out. No store, or a failed read: every item stays (never hides one).
 func (s *Server) withoutWaitsDone(ctx context.Context, owner int64, items []attentionItem, covered func(attentionItem) bool) []attentionItem {
 	if s.ext.WaitDone == nil || len(items) == 0 {
+		return items
+	}
+	// The store is read only when an item could be Done (a window with a
+	// wait time that session state does not cover): with session state on,
+	// every keyable waiting window is an episode row, so a count or a badge
+	// poll reads nothing here.
+	candidate := false
+	for _, it := range items {
+		if it.Kind == attentionKindSession && waitSince(it) > 0 && !covered(it) {
+			candidate = true
+			break
+		}
+	}
+	if !candidate {
 		return items
 	}
 	done, err := s.ext.WaitDone.List(ctx, owner)
@@ -326,7 +343,8 @@ func (s *Server) handleAsksWaitDone(w http.ResponseWriter, r *http.Request) {
 	key := r.PostFormValue("key")
 	since, err := strconv.ParseInt(r.PostFormValue("since"), 10, 64)
 	owner := requestOwner(r.Context())
-	if key == "" || err != nil || owner <= 0 {
+	// A wait with no known time is never Done (waitDoneable): refused.
+	if key == "" || err != nil || since <= 0 || owner <= 0 {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
@@ -362,6 +380,19 @@ func (s *Server) asksInlineDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, attentionPath, http.StatusSeeOther)
+}
+
+// asksInlineFailed answers an inline action the server could not take: 500
+// with why — the card's error fragment, or the page with the problem.
+func (s *Server) asksInlineFailed(w http.ResponseWriter, r *http.Request, why string) {
+	if asksCardRequest(r) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(ui.AsksCardErrorHTML(why)))
+		return
+	}
+	s.renderAttentionPage(w, r, http.StatusInternalServerError, why)
 }
 
 // asksInlineGone answers an inline action on a card that is no longer there:
@@ -403,7 +434,11 @@ func (s *Server) handleAsksEpisodeDismiss(w http.ResponseWriter, r *http.Request
 		s.asksInlineGone(w, r, "That session is no longer stalled.")
 		return
 	}
-	s.endEpisodeViewed(r.Context(), ep, s.episodeStreakNow(r.Context(), ep))
+	if err := s.endEpisodeViewed(r.Context(), ep, s.episodeStreakNow(r.Context(), ep)); err != nil {
+		// Not dismissed: the card says so (its error slot), never a 204.
+		s.asksInlineFailed(w, r, "Could not dismiss it. Try again.")
+		return
+	}
 	s.asksInlineDone(w, r)
 }
 

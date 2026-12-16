@@ -685,6 +685,13 @@ for (const vp of [
       // The push deep link of a pending draft: the feed, on its card.
       await page.goto(`${origin}/attention?tab=drafts#draft-${ids.draft}`);
       await expect(page.locator(`#asks-drafts-pending #draft-${ids.draft}`)).toBeVisible();
+      // An old Answered (or Done) link to an ask that is STILL OPEN: History
+      // does not hold it, so the page goes on to the feed, on its card.
+      for (const q of ['?tab=answered', '?tab=done']) {
+        await page.goto(`${origin}/attention${q}#ask-${ids.deploy}`);
+        await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.hash; }, { message: q }).toBe(`/attention#ask-${ids.deploy}`);
+        await expect(page.locator(`#attention-items #ask-${ids.deploy}`), q).toBeVisible();
+      }
     });
 
     // THE COUNT IS THE FEED'S (round 1, Y1): a live refresh keeps "N open",
