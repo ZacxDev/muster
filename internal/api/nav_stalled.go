@@ -15,11 +15,14 @@ import (
 //
 // 🔴 ONE RULE: a row is marked when its session's open stop is a MARK-ONLY
 // stall — the push rule's own predicate (stallMarkOnly, session_push.go: idle,
-// stalled, and judged by the classifier as asking nothing) over the stored
-// episode — and that stop has not been pushed. So the mark and the push never
-// both speak for one stop: a stop no classifier judged (none configured, a
-// failed call) is pushed and never marked, and a judged stall the chief
-// judged "notify" is pushed and then unmarked. Nothing is worked out in the
+// stalled, and judged by the classifier as asking nothing ON ITS CURRENT
+// STREAK) over the stored episode — and no push speaks for its current state
+// (pushedForState). So the mark and the push never both speak for one stop:
+// a stop no classifier judged (none configured, a failed call, a new streak
+// not read yet) is pushed and never marked, and a judged stall the chief
+// judged "notify" is pushed and then unmarked. A stop pushed when it asked
+// that then stalls again in the same episode is marked: that push was for
+// the ask, and the stall is never pushed. Nothing is worked out in the
 // browser. A wait the host shows on screen is the waiting mark's, never this
 // one's (navAgentRow draws the stalled mark only on a row that does not wait
 // on you).
@@ -64,7 +67,7 @@ type stalledKey struct {
 
 // stalledSinceOf is when each session's open stop (open, oldest first, as
 // OpenEpisodes reads them) opened, for each session whose stop is a mark-only
-// stall that has not been pushed (episodeMarkedStalled). own is the viewer; shown says whether a team's
+// stall no push speaks for (episodeMarkedStalled). own is the viewer; shown says whether a team's
 // episodes are shown to them. An agent's stop is its OLDEST open
 // conversation's, as the fleet reads it (attachFleetEpisodes).
 func stalledSinceOf(open []sessionstate.Episode, own int64, shown func(team int64) bool) map[stalledKey]time.Time {
@@ -101,8 +104,38 @@ func stalledSinceOf(open []sessionstate.Episode, own int64, shown func(team int6
 
 // episodeMarkedStalled reports whether open episode ep is drawn with the
 // stalled mark: a mark-only stall (stallMarkOnly over what the episode
-// stores: its state, whether it waits, and the classifier's asked) that has
-// not been pushed.
+// stores: its state, whether it waits, and episodeAsked) that no push speaks
+// for (pushedForState).
 func episodeMarkedStalled(ep sessionstate.Episode) bool {
-	return ep.PushedAt.IsZero() && stallMarkOnly(ep.State == sessionstate.StateStalled, ep.Waiting, ep.Asked)
+	return !pushedForState(ep) && stallMarkOnly(ep.State == sessionstate.StateStalled, ep.Waiting, episodeAsked(ep))
+}
+
+// episodeAsked is the push rule's "asked" (sessionstate.Asked, as
+// sessionStateStep feeds episodeVerdict) read from the stored episode.
+//
+// 🔴 THE STORED ANSWER IS ONLY THE CURRENT STREAK'S WHEN IT WAS CLASSIFIED ON
+// IT: a pass that sees the session stop again (a new streak) writes the new
+// streak (Observe) but leaves asked as the old streak's until the new one is
+// classified (SetClassification). Until then the push rule counts the stop as
+// asked (classified false), so the mark must too — or a stop on an
+// unclassified streak whose stored answer is the previous streak's "asks
+// nothing" would be marked while the push rule pushes it.
+func episodeAsked(ep sessionstate.Episode) bool {
+	return ep.Asked || ep.ClassifiedStreak != ep.StreakKey
+}
+
+// pushedForState reports whether ep's push speaks for the state it is in now:
+// it was pushed at or after the state began (StateSince moves only when the
+// state changes, Observe). A stop pushed when it asked (needs you) that then
+// stopped again inside the same episode as a judged stall was pushed for the
+// earlier state: its stall is marked, and the push rule never pushes it again (one
+// push per episode, ClaimPush). 🔴 A STOP BACK FROM 'gone' carries the ended
+// episode's push (PG.Open, resumedReasons) from before it opened: that push
+// speaks for the state the new episode opened in, so it counts until the
+// state changes after the opening.
+func pushedForState(ep sessionstate.Episode) bool {
+	if ep.PushedAt.IsZero() {
+		return false
+	}
+	return !ep.PushedAt.Before(ep.StateSince) || !ep.StateSince.After(ep.OpenedAt)
 }

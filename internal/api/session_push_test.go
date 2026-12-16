@@ -59,7 +59,9 @@ func TestEpisodeVerdict(t *testing.T) {
 		{"a judged stall undecided still holds", episodeFacts{Stalled: true, ChiefJudges: true, OpenFor: time.Minute}, verdictHold},
 		{"a judged stall nudged is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeSent)}, sessionstate.QuietNudged},
 		{"a judged stall left is still quiet", episodeFacts{Stalled: true, ChiefJudges: true, Decided: true, D: live(chiefnudge.OutcomeLeft)}, sessionstate.QuietLeft},
-		// ...but a chief's notify on it pushes, in either mode (operator
+		// ...but a chief's notify on it pushes, whichever mode the decision
+		// was recorded in, wherever the chief judges the owner live
+		// (ChiefJudges: a decision is read at all only then; operator
 		// decision), and a stall no classifier judged — none configured, a
 		// failed call, not classified yet: Asked — pushes as before (a
 		// failure never quiets a stop).
@@ -135,6 +137,56 @@ func TestEpisodeMarkedStalled(t *testing.T) {
 		{"a judged stall already pushed", sessionstate.Episode{State: sessionstate.StateStalled, PushedAt: pushed}, false},
 		{"a stall seen waiting", sessionstate.Episode{State: sessionstate.StateStalled, Waiting: true}, false},
 		{"needs you", sessionstate.Episode{State: sessionstate.StateNeedsYou}, false},
+	} {
+		if got := episodeMarkedStalled(c.ep); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestTheMarkReadsAskedAsThePushRuleDoes (regression; audit round 1 🟢-1):
+// the stored "asked" is the classified streak's. A stop whose current streak
+// was not classified yet counts as asked for the push rule (sessionstate.Asked,
+// classified false), so it is not marked — even when the previous streak's
+// stored answer is "asks nothing". RED before episodeAsked: marked.
+func TestTheMarkReadsAskedAsThePushRuleDoes(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ep   sessionstate.Episode
+		want bool
+	}{
+		{"a judged stall on its classified streak", sessionstate.Episode{State: sessionstate.StateStalled, StreakKey: "since:2", ClassifiedStreak: "since:2"}, true},
+		{"a new streak not classified yet, the old one judged nothing", sessionstate.Episode{State: sessionstate.StateStalled, StreakKey: "since:2", ClassifiedStreak: "since:1"}, false},
+		{"a streak never classified", sessionstate.Episode{State: sessionstate.StateStalled, StreakKey: "since:2"}, false},
+	} {
+		if got := episodeMarkedStalled(c.ep); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestAStallAfterAnEarlierPushIsMarked (regression; audit round 1 🟢-3): a
+// push marks out only the state it was sent for. A stop pushed while it
+// asked (needs you), whose state then became a judged stall (StateSince
+// after the push), is marked; a push at or after the stall began, or one a
+// stop back from 'gone' carries for the state it opened in, still unmarks it.
+// RED before pushedForState: any push unmarked it.
+func TestAStallAfterAnEarlierPushIsMarked(t *testing.T) {
+	opened := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	at := func(m int) time.Time { return opened.Add(time.Duration(m) * time.Minute) }
+	stall := func(pushed, since time.Time) sessionstate.Episode {
+		return sessionstate.Episode{State: sessionstate.StateStalled, OpenedAt: opened, StateSince: since, PushedAt: pushed}
+	}
+	for _, c := range []struct {
+		name string
+		ep   sessionstate.Episode
+		want bool
+	}{
+		{"pushed when it asked, stalled since", stall(at(2), at(7)), true},
+		{"pushed for this stall", stall(at(9), at(7)), false},
+		{"pushed the instant the stall began", stall(at(7), at(7)), false},
+		{"back from gone carrying the stall's push", stall(at(-5), opened), false},
+		{"back from gone carrying an ask's push, stalled since", stall(at(-5), at(3)), true},
 	} {
 		if got := episodeMarkedStalled(c.ep); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)

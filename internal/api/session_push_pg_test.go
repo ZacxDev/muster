@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -279,6 +280,93 @@ func TestAChiefNotifyOnAJudgedStallPushes(t *testing.T) {
 	}
 	if n := f.stalledMarks(t); n != 0 {
 		t.Fatalf("%d stalled marks on a stop that was pushed, want 0", n)
+	}
+}
+
+// TestANewStreakNotReadYetIsNotMarked (regression; audit round 1 🟢-1): the
+// mark reads "asked" as the push rule does. The classifier judges the stop's
+// first streak as asking nothing (marked; the operator's chief judges live,
+// so its push is held for the chief). The session then stops again on a new
+// streak whose transcript cannot be read: unclassified, it counts as asked,
+// and its push is held for the chief too — so it must not be marked, even
+// though the episode still stores the first streak's "asks nothing". Past the
+// chief's wait it is pushed once. RED before episodeAsked: 1 mark on the new
+// streak.
+func TestANewStreakNotReadYetIsNotMarked(t *testing.T) {
+	f, _ := newNeedsYouFixture(t, jevNothing, true)
+	f.statePass(t)
+	e := f.oneEpisode(t)
+	if e.State != sessionstate.StateStalled || e.Asked || e.ClassifiedStreak != e.StreakKey {
+		t.Fatalf("the first stop: %+v, want a judged stall on its streak", e)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on the judged stall, want 1", n)
+	}
+	f.mu.Lock()
+	f.readErr = errors.New("transcript unreadable")
+	f.mu.Unlock()
+	f.statusSince(mirror.StatusIdle, nudgeSince+60_000, 20*time.Minute)
+	f.statePass(t)
+	e2 := f.oneEpisode(t)
+	if e2.ID != e.ID || e2.StreakKey == e.StreakKey || e2.ClassifiedStreak != e.StreakKey || e2.Asked {
+		t.Fatalf("the stop on its new streak: %+v, want the same episode on a new, unclassified streak", e2)
+	}
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("pushes while the chief's decision is awaited: %v", got)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a stop the push rule counts as asked, want 0", n)
+	}
+	f.advance(episodeChiefWait + time.Minute)
+	f.statePass(t)
+	if got := f.episodePushes(); len(got) != 1 {
+		t.Fatalf("pushes past the chief's wait: %v, want the stop's one push", got)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a pushed stop, want 0", n)
+	}
+}
+
+// TestAJudgedStallAfterAnEarlierPushIsMarked (regression; audit round 1
+// 🟢-3): the classifier reads the stop as ASKING, and with no chief judging
+// it live it is pushed ("needs you"). The session then stops again on a new
+// streak inside the same episode — nothing the owner wrote, no work long
+// enough to end it — and the classifier reads that stop as asking nothing.
+// That stall is never pushed (one push per episode), so it carries the
+// Stalled mark: the earlier push was for the state before it. RED before
+// pushedForState: the earlier push unmarked it (0 marks).
+//
+// (A mirrored window pushed while WAITING cannot stall inside the same
+// episode: once its status is known and not waiting, the prompt was answered
+// and the episode ends — sessionstate.OwnerActed, WasWaiting.)
+func TestAJudgedStallAfterAnEarlierPushIsMarked(t *testing.T) {
+	f, j := newNeedsYouFixture(t, jevAsked, false)
+	f.statePass(t)
+	e := f.oneEpisode(t)
+	if e.State != sessionstate.StateNeedsYou || !e.Asked {
+		t.Fatalf("the first stop: %+v, want needs you, asked", e)
+	}
+	if got := f.episodePushes(); len(got) != 1 {
+		t.Fatalf("the asking stop's pushes: %v, want its one push", got)
+	}
+	if n := f.stalledMarks(t); n != 0 {
+		t.Fatalf("%d stalled marks on a stop that asked, want 0", n)
+	}
+	j.set(200, jevNothing[0], jevNothing[1], jevNothing[2])
+	f.advance(time.Minute)
+	f.statusSince(mirror.StatusIdle, nudgeSince+60_000, 20*time.Minute)
+	f.statePass(t)
+	f.statePass(t)
+	e2 := f.oneEpisode(t)
+	if e2.ID != e.ID || e2.State != sessionstate.StateStalled || e2.Waiting || e2.Asked || e2.PushedAt.IsZero() ||
+		e2.ClassifiedStreak != e2.StreakKey || e2.StreakKey == e.StreakKey {
+		t.Fatalf("the stop: %+v, want the same pushed episode, now a judged stall on a new streak", e2)
+	}
+	if got := f.episodePushes(); len(got) != 1 {
+		t.Fatalf("pushes: %v, want only the asking stop's", got)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on a judged stall after an earlier push, want 1", n)
 	}
 }
 

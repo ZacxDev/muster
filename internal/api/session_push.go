@@ -217,16 +217,22 @@ const (
 // a classifier that failed, or a streak not classified yet, the stop counts
 // as asked (sessionstate.Asked) and is pushed exactly as before stalls were
 // marked. episodeVerdict reads it over a pass's facts; the sidebar's mark
-// (stalledSinceOf) over the stored episode — one predicate, so the list never
-// marks a stop the push rule would push.
+// (episodeMarkedStalled) over the stored episode, with "asked" read as this
+// rule reads it (episodeAsked: a streak not classified yet counts as asked,
+// whatever the previous streak's answer was) — one predicate over the same
+// inputs, so the list never marks a stop the push rule would push.
 func stallMarkOnly(stalled, waiting, asked bool) bool {
 	return stalled && !waiting && !asked
 }
 
 // chiefNotified reports whether f's stop carries the chief's notify decision
-// (chiefnudge.OutcomeNotified, in either mode): the chief judged the stop
-// worth the owner's attention, so even a mark-only stall is pushed (operator
-// decision).
+// (chiefnudge.OutcomeNotified, recorded in either mode): the chief judged the
+// stop worth the owner's attention, so even a mark-only stall is pushed
+// (operator decision). 🔴 ONLY WHERE THE CHIEF JUDGES THE OWNER LIVE: a
+// decision is read (settleEpisode) only when f.ChiefJudges — the owner on the
+// chief's live-nudge list — so for an owner the chief only shadows there is
+// no decision here and a notify pushes nothing: a shadow chief changes no
+// outcome.
 func chiefNotified(f episodeFacts) bool {
 	return f.Decided && f.D.Outcome == chiefnudge.OutcomeNotified
 }
