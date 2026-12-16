@@ -77,23 +77,19 @@ got="$(claude --version 2>/dev/null || true)"
 [[ "$got" == "$want "* ]] || fail "claude --version is '$got', expected '$want …'"
 echo "cc-smoke: claude $got ok"
 
-# The read-only gh shim (cmd/ccd/ghshim.go) is OPT-IN: 🔴 this image puts NO
-# `gh` on PATH (a script that probes `command -v gh` must keep finding none).
-# An officer that wants it runs its own image that links ccd as gh
-# (docs/officers.md "Reading pull requests with gh"); that link is made here in
-# a scratch directory, exactly as such an image makes it, and checked: it
-# answers its version, and a write is refused (exit 1) without sending
-# anything (no proxy environment is set here, so a write that tried would fail
-# differently: the refusal text is what is checked).
-if command -v gh >/dev/null 2>&1; then fail "gh is on PATH ($(command -v gh)): the shim must be opt-in, not in every image"; fi
-mkdir -p /tmp/smoke-gh-bin
-ln -s /usr/local/bin/ccd /tmp/smoke-gh-bin/gh
-ghv="$(/tmp/smoke-gh-bin/gh --version 2>&1 || true)"
-[[ "$ghv" == *"read-only shim"* ]] || fail "a gh link to ccd: --version is '$ghv', expected muster's read-only shim"
-if ghw="$(/tmp/smoke-gh-bin/gh pr merge 1 --repo example-org/example 2>&1)"; then fail "gh pr merge exited 0: $ghw"; fi
+# The gh shim (cmd/ccd/ghshim.go) is the `gh` on PATH, linked to ccd: it
+# answers its version, a write other than `pr create --draft` is refused (exit
+# 1), and `pr create` without --draft is refused — each without sending
+# anything (no proxy environment is set here, so a request that tried would
+# fail differently: the refusal text is what is checked).
+[[ "$(readlink -f "$(command -v gh)")" == /usr/local/bin/ccd ]] || fail "gh on PATH is '$(command -v gh || true)', not ccd's shim"
+ghv="$(gh --version 2>&1 || true)"
+[[ "$ghv" == *"read-only shim"*"gh pr create --draft"* ]] || fail "gh --version is '$ghv', expected muster's shim"
+if ghw="$(gh pr merge 1 --repo example-org/example 2>&1)"; then fail "gh pr merge exited 0: $ghw"; fi
 [[ "$ghw" == *"refused, nothing was sent"* ]] || fail "gh pr merge said '$ghw', expected the shim's refusal"
-rm -rf /tmp/smoke-gh-bin
-echo "cc-smoke: no gh on PATH by default; a gh link to ccd is the read-only shim"
+if ghw="$(CCD_REPO=example-org/example gh pr create --title t --head x 2>&1)"; then fail "gh pr create without --draft exited 0: $ghw"; fi
+[[ "$ghw" == *"without --draft"*"refused, nothing was sent"* ]] || fail "gh pr create without --draft said '$ghw', expected the shim's refusal"
+echo "cc-smoke: gh on PATH is ccd's shim; writes other than pr create --draft are refused"
 
 export CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-sk-ant-oat01-SMOKE-DELIBERATELY-INVALID}"
 export HOOKS_TOKEN="${HOOKS_TOKEN:-smoke-hooks-token}"

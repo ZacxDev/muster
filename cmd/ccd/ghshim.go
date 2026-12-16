@@ -36,27 +36,45 @@ import (
 //	gh api <path> [--paginate] [-X|--method GET] [-H|--header 'Accept: …']
 //	gh --version | gh version | gh auth status
 //
-// 🔴 IT WRITES NOTHING. Every other command — `gh pr comment`, `merge`,
-// `close`, `edit`, `ready`, `create`, `review`, `checkout`, `gh issue …`,
+// and EXACTLY ONE WRITE, a task agent's draft pull request:
+//
+//	gh pr create --draft --title <t> [--body <b> | --body-file <f|->] [--base <b>] [--head <h>] [--repo|-R owner/name]
+//
+// POSTed to repos/{owner}/{repo}/pulls with "draft": true through the same
+// proxy with the same token, so the proxy decides it exactly as it would the
+// agent's curl: no approved `github` grant, or a read-only token
+// (MUSTER_GITHUB_APP_ACCESS=read), and GitHub's refusal comes back as the
+// error it is. 🔴 IT TARGETS ONLY THE POD'S OWN REPOSITORY (CCD_REPO, the one
+// the agent was dispatched with), checked here before anything is sent — the
+// App's token is scoped to it at the proxy as well. A pod with no repository
+// of its own — an officer instance (whose row never carries one), the chief —
+// is refused: an officer's writes go only through muster's gated tools and
+// push gate. Without --draft it is refused.
+//
+// 🔴 EVERYTHING ELSE WRITES NOTHING. Every other command — `gh pr comment`,
+// `merge`, `close`, `edit`, `ready`, `review`, `checkout`, `gh issue …`,
 // `gh repo …` — and every `gh api` with a method other than GET, a body
 // (`-f`/`-F`/`--field`/`--raw-field`/`--input`) or the GraphQL endpoint is
-// refused before any request is sent (exit 1). An officer's writes go only
-// through muster's gated tools and push gate.
+// refused before any request is sent (exit 1).
 //
-// 🔴 IT IS OPT-IN. images/claude-code-agent puts no `gh` on PATH; an image
-// built FROM it that wants the shim links /usr/local/bin/gh to ccd (main
-// dispatches on the program name). `ccd gh …` reaches it in any image.
+// images/claude-code-agent links /usr/local/bin/gh to ccd (main dispatches on
+// the program name), so every claude-code pod has it on PATH. `ccd gh …`
+// reaches it too.
 // ---------------------------------------------------------------------------
 
-const ghShimVersion = "gh version 0.0.0-muster (read-only shim over muster's connector proxy)"
+const ghShimVersion = "gh version 0.0.0-muster (read-only shim over muster's connector proxy; one write: gh pr create --draft)"
 
 // ghShim is one invocation's environment: where the proxy is, the token, and
 // how to read the checkout's origin (for a command naming no repository).
 type ghShim struct {
 	stdout, stderr io.Writer
-	getenv         func(string) string
-	origin         func() (string, error)
-	http           *http.Client
+	// stdin is read by `pr create --body-file -`.
+	stdin  io.Reader
+	getenv func(string) string
+	// branch is the checkout's current branch (`pr create` with no --head).
+	branch func() (string, error)
+	origin func() (string, error)
+	http   *http.Client
 }
 
 // runGH is `gh` (argv after the program name). Exit 0 on success, 1 on any
@@ -65,13 +83,18 @@ func runGH(args []string, stdout, stderr io.Writer) int {
 	// 🔴 NO REDIRECTS, like every other ccd client (noRedirects): Go's client
 	// resends custom headers — X-Muster-Token — to a redirect's target. A
 	// redirect comes back as the non-2xx it is.
-	g := &ghShim{stdout: stdout, stderr: stderr, getenv: os.Getenv, origin: gitOrigin,
+	g := &ghShim{stdout: stdout, stderr: stderr, stdin: os.Stdin, getenv: os.Getenv, origin: gitOrigin, branch: gitBranch,
 		http: &http.Client{Timeout: 60 * time.Second, CheckRedirect: noRedirects.CheckRedirect}}
 	return g.run(args)
 }
 
 func gitOrigin() (string, error) {
 	out, err := exec.Command("git", "remote", "get-url", "origin").Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+func gitBranch() (string, error) {
+	out, err := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD").Output()
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -82,12 +105,13 @@ func (g *ghShim) fail(format string, args ...any) int {
 
 func (g *ghShim) refuse(what string) int {
 	return g.fail("gh (muster's read-only shim): %s writes or is not supported — refused, nothing was sent. "+
-		"Reads only: gh pr view --json, gh pr diff, gh api GET. Writes go through muster's gated tools.", what)
+		"Reads: gh pr view --json, gh pr diff, gh api GET; the one write is gh pr create --draft. "+
+		"Other writes go through muster's gated tools.", what)
 }
 
 func (g *ghShim) run(args []string) int {
 	if len(args) == 0 {
-		return g.fail("gh (muster's read-only shim): pr view | pr diff | api — reads only")
+		return g.fail("gh (muster's read-only shim): pr view | pr diff | api — reads; pr create --draft — the one write")
 	}
 	switch args[0] {
 	case "--version", "version":
@@ -108,6 +132,8 @@ func (g *ghShim) run(args []string) int {
 			return g.prView(args[2:])
 		case "diff":
 			return g.prDiff(args[2:])
+		case "create":
+			return g.prCreate(args[2:])
 		}
 		return g.refuse("gh pr " + args[1])
 	case "api":
@@ -242,14 +268,27 @@ func (e *ghHTTPError) Error() string {
 // through the proxy. It returns the body and the next page's path (from the
 // Link header), "" when none.
 func (g *ghShim) get(path, accept string) ([]byte, string, error) {
+	return g.do(http.MethodGet, path, accept, nil)
+}
+
+// do is ONE request through the proxy: get's, or `pr create`'s POST (body
+// JSON). No other method is ever passed.
+func (g *ghShim) do(method, path, accept string, body []byte) ([]byte, string, error) {
 	base, tok, err := g.base()
 	if err != nil {
 		return nil, "", err
 	}
 	path = strings.TrimPrefix(path, "/")
-	req, err := http.NewRequest(http.MethodGet, base+"/"+path, nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, base+"/"+path, rd)
 	if err != nil {
 		return nil, "", err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Muster-Token", tok)
 	if accept == "" {
@@ -270,11 +309,26 @@ func (g *ghShim) get(path, accept string) ([]byte, string, error) {
 		var m struct {
 			Message string `json:"message"`
 			Error   string `json:"error"`
+			Errors  []struct {
+				Message string `json:"message"`
+				Field   string `json:"field"`
+				Code    string `json:"code"`
+			} `json:"errors"`
 		}
 		_ = json.Unmarshal(raw, &m)
 		msg := m.Message
 		if msg == "" {
 			msg = m.Error
+		}
+		// GitHub's 422 says what was invalid in errors[] (e.g. "A pull
+		// request already exists for …").
+		for _, e := range m.Errors {
+			switch {
+			case e.Message != "":
+				msg += "; " + e.Message
+			case e.Field != "":
+				msg += "; " + e.Field + " " + e.Code
+			}
 		}
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
@@ -637,6 +691,114 @@ func (g *ghShim) prDiff(args []string) int {
 		return g.fail("gh pr diff: %v", err)
 	}
 	_, _ = g.stdout.Write(raw)
+	return 0
+}
+
+// --- gh pr create --draft ----------------------------------------------------
+
+// ghPushRefusedHint is what a refused create adds: the usual cause is the
+// agent's `github` grant (none approved yet, or a read-only deployment).
+const ghPushRefusedHint = "if this is a permission refusal, check connector_status{name: \"github\"} and ask your owner to " +
+	"approve the github request in muster"
+
+// prCreate is `gh pr create --draft`: one POST of repos/{repo}/pulls with
+// "draft": true, for the pod's own repository only (see the file header).
+func (g *ghShim) prCreate(args []string) int {
+	pos, vals, err := parseFlags(args,
+		map[string]bool{"--title": true, "-t": true, "--body": true, "-b": true, "--body-file": true, "-F": true,
+			"--base": true, "-B": true, "--head": true, "-H": true, "--repo": true, "-R": true},
+		map[string]bool{"--draft": true, "-d": true})
+	if err != nil {
+		return g.fail("gh pr create: %v (the shim takes --draft, --title, --body or --body-file, --base, --head and --repo)", err)
+	}
+	if len(pos) != 0 {
+		return g.fail("gh pr create: takes no arguments (got %q)", pos)
+	}
+	if last(vals, "--draft", "-d") == "" {
+		return g.refuse("gh pr create without --draft (the shim opens DRAFT pull requests only)")
+	}
+	own := strings.TrimSpace(g.getenv(envRepo))
+	if own == "" {
+		return g.refuse("gh pr create in a pod with no repository of its own (CCD_REPO: an officer's or the chief's pod)")
+	}
+	repo := last(vals, "--repo", "-R")
+	if repo == "" {
+		repo = own
+	}
+	if !ghRepoRE.MatchString(repo) {
+		return g.fail("gh pr create: %q is not owner/name", repo)
+	}
+	if !strings.EqualFold(repo, own) {
+		return g.refuse(fmt.Sprintf("gh pr create on %s, which is not this agent's own repository %s", repo, own))
+	}
+	title := strings.TrimSpace(last(vals, "--title", "-t"))
+	if title == "" {
+		return g.fail("gh pr create: --title is required (the shim does not prompt)")
+	}
+	body := last(vals, "--body", "-b")
+	if f := last(vals, "--body-file", "-F"); f != "" {
+		if last(vals, "--body", "-b") != "" {
+			return g.fail("gh pr create: pass --body or --body-file, not both")
+		}
+		var raw []byte
+		if f == "-" {
+			raw, err = io.ReadAll(io.LimitReader(g.stdin, 1<<20))
+		} else {
+			raw, err = os.ReadFile(f)
+		}
+		if err != nil {
+			return g.fail("gh pr create: reading the body: %v", err)
+		}
+		body = string(raw)
+	}
+	head := strings.TrimSpace(last(vals, "--head", "-H"))
+	if head == "" {
+		if g.branch == nil {
+			return g.fail("gh pr create: pass --head <branch>")
+		}
+		if head, err = g.branch(); err != nil || head == "" || head == "HEAD" {
+			return g.fail("gh pr create: no current branch (detached HEAD?): pass --head <branch>")
+		}
+	}
+	if strings.Contains(head, ":") {
+		return g.refuse("gh pr create --head " + head + " (a branch of another repository)")
+	}
+	base := strings.TrimSpace(last(vals, "--base", "-B"))
+	if base == "" {
+		raw, _, err := g.get("repos/"+repo, "")
+		if err != nil {
+			return g.fail("gh pr create: reading %s's default branch: %v", repo, err)
+		}
+		var r struct {
+			DefaultBranch string `json:"default_branch"`
+		}
+		if json.Unmarshal(raw, &r) != nil || r.DefaultBranch == "" {
+			return g.fail("gh pr create: %s's default branch is unknown: pass --base <branch>", repo)
+		}
+		base = r.DefaultBranch
+	}
+	if base == head {
+		return g.fail("gh pr create: head and base are both %q: push your work to its own branch first", head)
+	}
+	req, err := json.Marshal(map[string]any{"title": title, "body": body, "head": head, "base": base, "draft": true})
+	if err != nil {
+		return g.fail("gh pr create: %v", err)
+	}
+	raw, _, err := g.do(http.MethodPost, "repos/"+repo+"/pulls", "", req)
+	if err != nil {
+		var he *ghHTTPError
+		if errors.As(err, &he) && (he.status == http.StatusUnauthorized || he.status == http.StatusForbidden || he.status == http.StatusNotFound) {
+			return g.fail("gh pr create: %v — %s", err, ghPushRefusedHint)
+		}
+		return g.fail("gh pr create: %v", err)
+	}
+	var pr struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if json.Unmarshal(raw, &pr) != nil || pr.HTMLURL == "" {
+		return g.fail("gh pr create: GitHub's answer carried no pull request URL: %s", strings.TrimSpace(string(raw)))
+	}
+	fmt.Fprintln(g.stdout, pr.HTMLURL)
 	return 0
 }
 

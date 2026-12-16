@@ -91,13 +91,37 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 		return mcpComposeChiefInstructions
 	}
 	in := mcpInstructions()
-	if s.isChiefAgent(ctx, a) {
+	switch {
+	case s.isChiefAgent(ctx, a):
 		in = mcpChiefInstructions()
+	case a.Repo != "" && !s.officerInstance(a) && !s.githubAppReadOnly():
+		// A task agent with a repository: how its work is published.
+		in += " " + mcpPushNote
 	}
 	if s.attentionToolsOn() {
 		return in + " " + s.attentionInstructionFor(a)
 	}
 	return in
+}
+
+// mcpPushNote tells a claude-code task agent with a repository (not the
+// chief, not an officer instance, and not under MUSTER_GITHUB_APP_ACCESS=read,
+// whose close-out reports the branch instead) how to publish its work: push,
+// then a DRAFT pull request through the pod's gh shim (cmd/ccd/ghshim.go, its
+// one write), and what to do when either is refused — its `github` request,
+// filed at dispatch (requestGitHubAtDispatch), is still waiting.
+const mcpPushNote = "To publish your work: commit on a branch, `git push origin <branch>`, then open a DRAFT pull request " +
+	"with `gh pr create --draft --title <title> --body-file <file>` (the `gh` here is muster's: reads, and this one write " +
+	"on your own repository). Both need your `github` grant, which muster requested when you were dispatched. If " +
+	"`git push` or `gh pr create` is refused, call connector_status{name: \"github\"}: while it is pending, ask your " +
+	"owner to approve your github request in muster, wait with connector_status{name: \"github\", wait_seconds: 50}, " +
+	"then retry — do not report the refusal as a blocker before that."
+
+// officerInstance reports whether a is an instance of a declared officer
+// (officerOf).
+func (s *Server) officerInstance(a agents.Agent) bool {
+	_, _, ok := s.officerOf(a)
+	return ok
 }
 
 // mcpGitNote tells a claude-code agent how git follows a grant.

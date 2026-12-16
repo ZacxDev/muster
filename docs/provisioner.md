@@ -312,14 +312,30 @@ same resume (`--resume` of its own conversation by id).
   once the agent holds an approved grant. With a [GitHub App](github-app.md)
   the proxy injects a token limited to the agent's own repository. No token is placed in the pod. A
   public repository clones without one.
+- **The `github` request is filed at dispatch.** When a claude-code agent is
+  created with a repository (`POST /api/agents`, the chief's `agent_dispatch`,
+  a held `dispatch_request` once approved), muster files the agent's `github`
+  request at once. It is the same request the agent's `connector_request` tool
+  files, so the owner can approve the push before the agent needs it. Nothing
+  waits on that approval: a public repository clones and the agent reads
+  straight away, and only `git push` and `gh pr create` need the grant. If a
+  push is refused, the agent is told to check `connector_status` and ask the
+  owner to approve the request. No request is filed for a worker-pool member,
+  an officer instance or the chief, or when `MUSTER_GITHUB_APP_ACCESS=read`
+  (the agent then reports its branch instead of pushing).
+- **A draft pull request.** The `gh` on the pod's PATH is `ccd`'s shim
+  ([officers.md](officers.md#reading-pull-requests-with-gh)). Besides its
+  reads, it has one write: `gh pr create --draft` on the agent's own
+  repository, through the proxy and decided there like a `curl`.
 - **Until the clone succeeds the CLI does not start.** Every turn answers
   `503 not_ready` with the reason (git's error, and what the `github` connector
   needs), so the kickoff's failure on the card says why; `/healthz` stays 200
-  and reports the checkout under `repo`; `ccd` retries every 30 seconds. When
-  the clone fails and the agent holds no `github` grant at all, `ccd` files the
-  agent's request for it **once** (the same request the session's
-  `connector_request` tool would file); approve it under Connectors and the
-  next retry clones. A denied or revoked grant is not asked for again.
+  and reports the checkout under `repo`; `ccd` retries every 30 seconds. The
+  request filed at dispatch is usually already waiting. When the clone fails
+  and the agent holds no `github` grant at all (an agent created before this,
+  or one whose dispatch filed none), `ccd` files the agent's request for it
+  **once** (the same request again). Approve it under Connectors and the next
+  retry clones. A denied or revoked grant is not asked for again.
 - **The first turn waits for the checkout.** While `/healthz` reports the
   checkout as `cloning` or `awaiting_grant` (the agent's `github` request is
   pending), muster does not send the kickoff and does not mark it sent; it
