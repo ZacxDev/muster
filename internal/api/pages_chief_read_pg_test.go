@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefpref"
+	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // THE CHIEF READS EVERY PAGE ITS OWNER CAN (page_tools.go, pageReadsOwners):
@@ -239,6 +242,34 @@ func TestAChiefTurnedOffReadsOnlyItsOwnPages(t *testing.T) {
 	}
 }
 
+// dressAssetBytes is the size dressTeamPage's asset records.
+const dressAssetBytes = 37
+
+// dressTeamPage gives team A's page id a live link, one response and one
+// asset, as the team.
+func (f *teamPageFixture) dressTeamPage(t *testing.T, id int64) {
+	t.Helper()
+	team := f.asTeam(f.teamA)
+	p, err := f.pages.Page(team, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := f.pages.CreateLink(team, id, pages.LinkLive, "you", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pages.AddResponse(team, l, p.CurrentVersion, "q1", pages.KindSubmit, []byte(`{"value":"Tuesday"}`), ""); err != nil {
+		t.Fatal(err)
+	}
+	pid, err := uploads.NewPublicID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pages.AddAsset(team, p.Creator, id, pages.Asset{PublicID: pid, Filename: "chart.png", ContentType: "image/png", Size: dressAssetBytes}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // doorAs is ctx as the agent door builds it for uid: principalFor, the real
 // resolution, so the principal carries uid's team memberships exactly as a
 // live call's does (the fixtures' f.as carries none, which would make a team
@@ -270,6 +301,9 @@ func TestTheChiefReadsItsOwnersTeamsPages(t *testing.T) {
 		t.Fatal("CONTROL: the chief is not acting, or the worker is")
 	}
 	teamA := f.teamPage(t, "Team plan")
+	// Team A's page holds a link, a response and an asset, so page_get's reads
+	// of each are seen to carry the team scope too.
+	f.dressTeamPage(t, teamA)
 	bAgent, err := agents.NewPG(f.pool).Create(f.asTeam(f.teamB), agents.Agent{Name: "tcb-" + lettersSuffix(), Namespace: "devpod-tcb-" + lettersSuffix(),
 		Status: agents.StatusRunning})
 	if err != nil {
@@ -293,6 +327,9 @@ func TestTheChiefReadsItsOwnersTeamsPages(t *testing.T) {
 	got := f.toolAs(t, ctx, callerOfAgent(chief), pageGetTool, map[string]any{"page_id": teamA})
 	if pnum(got["page_id"]) != teamA || got["title"] != "Team plan v2" || got["yours"] != false || pnum(got["versions_total"]) != 2 {
 		t.Errorf("the chief's page_get of team A's page: %v", got)
+	}
+	if ls, _ := got["links"].([]any); len(ls) != 1 || pnum(got["responses"]) != 1 || pnum(got["asset_bytes"]) != dressAssetBytes {
+		t.Errorf("the chief's page_get of team A's page: links %v, responses %v, asset_bytes %v (want 1, 1, %d)", got["links"], got["responses"], got["asset_bytes"], dressAssetBytes)
 	}
 	bid := strconv.FormatInt(teamB, 10)
 	if got := f.toolAs(t, ctx, callerOfAgent(chief), pageGetTool, map[string]any{"page_id": teamB}); got["error"] != "no such page: "+bid {
@@ -322,6 +359,119 @@ func TestTheChiefReadsItsOwnersTeamsPages(t *testing.T) {
 	for _, id := range []int64{teamA, teamB} {
 		if got := f.toolAs(t, ctx, callerOfAgent(worker), pageGetTool, map[string]any{"page_id": id}); got["error"] != "no such page: "+strconv.FormatInt(id, 10) {
 			t.Errorf("a non-chief agent read team page %d: %v", id, got)
+		}
+	}
+}
+
+// TestTheHostChiefReadsATeamPageAsNotItsOwn: the host chief's window, on the
+// mirror door, reads team A's pages — and a team page made from a machine of
+// the SAME NAME as the chief's (a creator clause names a host by its name
+// alone) is still not its own: yours false, with the note, in page_get and
+// page_list, and its writes refused.
+func TestTheHostChiefReadsATeamPageAsNotItsOwn(t *testing.T) {
+	const host, window, session = "workstation", "@41", "0d1e2f3a-aaaa-4bbb-8ccc-000000000031"
+	f := newTeamPageFixture(t)
+	hosts := chiefpref.NewMemHost()
+	f.srv.ext.ChiefHost, f.srv.ext.ChiefPrefs, f.srv.ext.Mirror = hosts, &memChiefPrefs{}, newHostOfficerMirror()
+	f.newPageChief(t, f.creator, host)
+	h, err := hosts.BeginChiefSpawn(context.Background(), f.creator, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := hosts.RecordChiefSpawnWindow(context.Background(), f.creator, h.SpawnID, host, window, session); !ok || err != nil {
+		t.Fatalf("record the chief's window: %v %v", ok, err)
+	}
+	ctx := doorAs(f.srv, f.creator, authz.ViaMirrorHost)
+	chief := toolCaller{asker: attention.Asker{MirrorHost: host, MirrorSession: session, Label: "chief on " + host}, mirrorWindow: window}
+	// CONTROL: the caller is the host chief, and the door's principal carries
+	// team A.
+	if _, ok := f.srv.hostChiefCaller(ctx, host, chief); !ok {
+		t.Fatal("CONTROL: the fixture's window is not the host chief")
+	}
+	if _, in := authz.MustFrom(ctx).Teams.RoleIn(f.teamA); !in {
+		t.Fatal("CONTROL: the creator's principal carries no team A membership")
+	}
+	agentMade := f.teamPage(t, "Team plan")
+	b, n, err := pages.Parse([]byte(`[{"type":"markdown","text":"same-host-canary"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hp, _, err := f.pages.Create(f.asTeam(f.teamA), pages.Creator{MirrorHost: host, Label: "build on " + host}, "Same machine name", b, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostMade := hp.ID
+
+	rows := pageRows(t, f.toolAs(t, ctx, chief, pageListTool, map[string]any{}))
+	if got, want := pageIDs(rows), sortedIDs(agentMade, hostMade); !slices.Equal(got, want) {
+		t.Errorf("the host chief's page_list: %v, want %v", got, want)
+	}
+	for _, id := range []int64{agentMade, hostMade} {
+		if r := rows[id]; r["yours"] != false {
+			t.Errorf("page_list row %d: %v (want yours false)", id, r)
+		}
+	}
+	got := f.toolAs(t, ctx, chief, pageGetTool, map[string]any{"page_id": hostMade})
+	if pnum(got["page_id"]) != hostMade || got["made_by"] != "build on "+host || got["yours"] != false || got["yours_note"] != wantNotYours {
+		t.Errorf("the host chief's page_get of the same-named machine's team page: %v", got)
+	}
+	if got := f.toolAs(t, ctx, chief, pageGetTool, map[string]any{"page_id": agentMade}); pnum(got["page_id"]) != agentMade || got["yours"] != false {
+		t.Errorf("the host chief's page_get of team A's agent's page: %v", got)
+	}
+	hid := strconv.FormatInt(hostMade, 10)
+	if got := f.toolAs(t, ctx, chief, pageUpdateTool, map[string]any{"page_id": hostMade, "blocks": json.RawMessage(`[{"type":"markdown","text":"hijack"}]`)}); got["error"] != "no such page: "+hid {
+		t.Errorf("the host chief updated the team page: %v", got)
+	}
+}
+
+// TestOnlyTheChiefIsToldItReadsWider: on the agent door, page_get's and
+// page_list's descriptions carry the chief sentence for the acting chief and
+// for no other agent; the mirror door, which lists every session of a host
+// alike, carries it conditionally. Pinned whole.
+func TestOnlyTheChiefIsToldItReadsWider(t *testing.T) {
+	const core = "this reads every page your owner can read, whoever made it: their own (made by them, their agents, officers or sessions) " +
+		"and their teams', each with made_by (who made it) and yours (whether you did); you can still change, share and read responses only on yours."
+	f := newPageFixture(t)
+	chief := f.newPageChief(t, f.owner, "")
+	ctx := f.as(f.owner, authz.ViaAgent)
+	descs := func(defs []agents.ToolDef) map[string]string {
+		out := map[string]string{}
+		for _, d := range defs {
+			if d.Name == pageGetTool || d.Name == pageListTool {
+				out[d.Name] = d.Description
+			}
+		}
+		return out
+	}
+	base := descs(pageToolDefs())
+	if len(base) != 2 {
+		t.Fatalf("CONTROL: the page tools hold %d of page_get and page_list", len(base))
+	}
+	for _, name := range []string{pageGetTool, pageListTool} {
+		if strings.Contains(base[name], "chief") {
+			t.Errorf("the agent door's base %s names the chief: %q", name, base[name])
+		}
+	}
+	for door, list := range map[string][]agents.ToolDef{"gateway": f.srv.AgentToolDefsFor(ctx, chief), "mcp": f.srv.MCPToolDefsFor(ctx, chief)} {
+		got := descs(list)
+		for _, name := range []string{pageGetTool, pageListTool} {
+			if got[name] != base[name]+" As your owner's chief, "+core {
+				t.Errorf("the chief's %s %s: %q", door, name, got[name])
+			}
+		}
+	}
+	for door, list := range map[string][]agents.ToolDef{"gateway": f.srv.AgentToolDefsFor(ctx, f.agent), "mcp": f.srv.MCPToolDefsFor(ctx, f.agent)} {
+		got := descs(list)
+		for _, name := range []string{pageGetTool, pageListTool} {
+			if got[name] != base[name] {
+				t.Errorf("a worker's %s %s: %q", door, name, got[name])
+			}
+		}
+	}
+	mirror := descs(mirrorPageToolDefs())
+	for _, name := range []string{pageGetTool, pageListTool} {
+		if mirror[name] != base[name]+" If you are your owner's chief, "+core {
+			t.Errorf("the mirror door's %s: %q", name, mirror[name])
 		}
 	}
 }

@@ -40,9 +40,9 @@ and `page_get` reach every page you can read: your own, whoever made it (you,
 or any of your agents, officers or sessions), and the pages of every team you
 belong to. That includes the chief in its window on one of your machines. Your
 own access still applies, so it never reaches another person's page or a team
-you are not in. These two reads are the only thing on an agent's door, or a
-machine's, that uses your team memberships; every other tool, and every other
-agent's and session's reads, stays on your own pages. Each page it reads says `made_by` (who made it)
+you are not in. On an agent's door, or a machine's, these two reads are the
+only place your team memberships reach the database; every other tool, and
+every other agent's and session's reads, stays on your own pages. Each page it reads says `made_by` (who made it)
 and `yours` (whether the chief did), and `page_get` adds `yours_note` on a page
 it did not make. Everything else stays on the chief's own pages: `page_update`,
 `page_share_request`, `page_responses`, `page_link_revoke` and the asset tools.

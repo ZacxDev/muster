@@ -288,11 +288,29 @@ func pageBlocksPathProp() map[string]any {
 		"Give blocks or blocks_path, not both. It is read on your machine and checked like blocks (the file at most " + strconv.Itoa(pages.MaxBlocksInputBytes>>10) + " KiB).")
 }
 
-// pageChiefReadLine is page_get's and page_list's word on the chief's wider
-// read (pageReadsOwners): one definition for every caller, so it says whom it
-// is for.
-const pageChiefReadLine = "If you are your owner's chief, this reads every page your owner can read, whoever made it: their own (made by them, " +
+// pageChiefRead is page_get's and page_list's word on the chief's wider read
+// (pageReadsOwners), after a lead-in naming whom it is for.
+const pageChiefRead = "this reads every page your owner can read, whoever made it: their own (made by them, " +
 	"their agents, officers or sessions) and their teams', each with made_by (who made it) and yours (whether you did); you can still change, share and read responses only on yours."
+
+// pageChiefReadMirror is the mirror door's form: its tools/list carries no
+// session, so every session of a host is listed the same definitions, the
+// host chief's window included (hostChiefToolDefs), and the sentence says whom
+// it is for.
+const pageChiefReadMirror = " If you are your owner's chief, " + pageChiefRead
+
+// pageChiefReadAgent is the agent door's form, added only to the acting
+// chief's listing (toolsFor, withPageChiefReadNote).
+const pageChiefReadAgent = " As your owner's chief, " + pageChiefRead
+
+// withPageChiefReadNote is d as the acting chief is offered it on the agent
+// door: page_get and page_list say they read wider; every other tool as is.
+func withPageChiefReadNote(d agents.ToolDef) agents.ToolDef {
+	if d.Name == pageGetTool || d.Name == pageListTool {
+		d.Description += pageChiefReadAgent
+	}
+	return d
+}
 
 // pageToolDefs are the page tools as a dispatched agent is offered them.
 func pageToolDefs() []agents.ToolDef { return pageToolDefsFor(false) }
@@ -314,8 +332,9 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 		"blocks":  pageBlocksSchema(),
 	}
 	createReq, updateReq := []string{"title", "blocks"}, []string{"page_id", "blocks"}
-	fromFile := ""
+	fromFile, chiefRead := "", ""
 	if mirror {
+		chiefRead = pageChiefReadMirror
 		createProps["blocks_path"], updateProps["blocks_path"] = pageBlocksPathProp(), pageBlocksPathProp()
 		createReq, updateReq = []string{"title"}, []string{"page_id"}
 		fromFile = " For a large page, write the blocks array to a JSON file in your working directory and pass blocks_path instead of blocks."
@@ -336,11 +355,11 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
-			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has. " +
-				pageChiefReadLine,
+			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
+				chiefRead,
 			Parameters: objSchema(map[string]any{"page_id": id}, "page_id")},
 		{Type: "function", Name: pageListTool,
-			Description: "List your pages, newest activity first: id, title, current version, live and pending links, responses. " + pageChiefReadLine,
+			Description: "List your pages, newest activity first: id, title, current version, live and pending links, responses." + chiefRead,
 			Parameters:  objSchema(map[string]any{})},
 		{Type: "function", Name: pageShareRequestTool,
 			Description: "Share one of your pages: a link anyone can open without a muster account. How depends on your owner's own " +
@@ -734,19 +753,26 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 	if bad != "" {
 		return bad
 	}
+	// rctx is the page's reads: for the chief, with its owner's teams
+	// (chiefPageReadContext). ctx stays plain for the creator scope.
+	rctx := ctx
+	if owners {
+		rctx = chiefPageReadContext(ctx)
+	}
 	var p pages.Page
 	var err error
 	if owners {
-		ctx = chiefPageReadContext(ctx)
-		p, err = s.ext.Pages.Page(ctx, id)
+		p, err = s.ext.Pages.Page(rctx, id)
 	} else {
 		p, err = s.ext.Pages.PageFor(ctx, c, id)
 	}
 	if err != nil {
 		return pageToolRefusal("read", id, err)
 	}
-	// yours is the creator scope's own answer (PageFor), never a second
-	// spelling of it here.
+	// yours is the creator scope's own answer (PageFor) under the PLAIN
+	// context, never a second spelling of it here: the creator clause names a
+	// mirror host by its name alone, so under team scope it would also match a
+	// team page made from a host of the same name — a page every write refuses.
 	yours := true
 	if owners {
 		_, ferr := s.ext.Pages.PageFor(ctx, c, id)
@@ -758,10 +784,10 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 			return toolErr("page %d could not be read whole", id)
 		}
 	}
-	versions, verr := s.ext.Pages.Versions(ctx, id)
-	links, lerr := s.ext.Pages.Links(ctx, id)
-	resps, rerr := s.ext.Pages.Responses(ctx, id, 0, 500)
-	assets, aerr := s.ext.Pages.Assets(ctx, id)
+	versions, verr := s.ext.Pages.Versions(rctx, id)
+	links, lerr := s.ext.Pages.Links(rctx, id)
+	resps, rerr := s.ext.Pages.Responses(rctx, id, 0, 500)
+	assets, aerr := s.ext.Pages.Assets(rctx, id)
 	if err := errors.Join(verr, lerr, rerr, aerr); err != nil {
 		s.logger.Printf("pages: get %d: %v", id, err)
 		return toolErr("page %d could not be read whole", id)
