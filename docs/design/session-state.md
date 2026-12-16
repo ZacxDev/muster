@@ -605,7 +605,11 @@ episode the classifier judged (it asked nothing) is not pushed** unless the
 Chief said `notify` (decision 18): it is a row here and a **Stalled** mark on
 its session's row in the sidebar's Agents list (`internal/api/nav_stalled.go`,
 drawn from the same open episodes through the push rule's own predicate,
-`stallMarkOnly`, and only while the episode is unpushed). A `stalled` episode
+`stallMarkOnly`, with "asked" read as the push rule reads it — a streak not
+classified yet counts as asked, whatever the previous streak's answer — and
+only while no push speaks for the episode's current state: a stop pushed
+when it asked that then stops again in the same episode as a judged stall is
+marked, since that stall is never pushed). A `stalled` episode
 no classifier judged is counted as asked and pushed as before: a failure
 never quiets a stop. A judged stall that later needs you (its window starts
 waiting, or it is read again as asking) is pushed then, once: it was never
@@ -882,7 +886,10 @@ Recorded 2026-11-03.
     audit: a `stalled` episode **no classifier judged** (none configured, a
     failed call, not read yet) is counted as asked and pushed as before — a
     failure never quiets a stop — and is never marked; and the Chief's
-    `notify` on a judged stall still pushes it. A `needs-you` episode is
+    `notify` on a judged stall still pushes it — only where the Chief judges
+    the owner's stops live (`chiefNudgeLive`): for an owner it only shadows,
+    no decision is read, so a shadow Chief changes no outcome and its
+    `notify` pushes nothing. A `needs-you` episode is
     pushed as before. With session state off nothing changes: the Chief's
     live notice about a stalled session is raised and pushed. This narrows
     decision 4 ("One push per `needs-you` or `stalled` episode") by the

@@ -14,7 +14,10 @@ Stalls were rarely actionable, so muster shows them instead: when the
 [stall classifier](#the-stall-classifier) reads an idle stop and judges it as
 asking you nothing, the session's row in the sidebar's Agents list carries a
 small **Stalled** mark with how long (`Stalled · 12m`), and the stop is not
-pushed — unless the chief judges it **notify**, which still pushes. A stop no
+pushed — unless the chief judges it **notify** while it judges your stops
+live (you are on its live-nudge list), which still pushes. A chief that only
+shadows you changes nothing: its notify is recorded, never read, and the
+stall stays marked, not pushed. A stop no
 classifier judged (none runs, or its call failed) is pushed as before, as is
 a session that **needs you**: waiting on a prompt, or read by the classifier
 as asking you something
@@ -190,7 +193,10 @@ no question, no summary, no options. A `notify` raises **no notice** at all:
 it is recorded (`notified`, in either mode) and the stop's episode carries the
 one text-free push ([attention.md](attention.md#stalled--waiting-session-state)),
 even on a stop the classifier judged stalled (the one decision that pushes
-such a stop: every other decision on it ends, at most, in its Stalled mark).
+such a stop: every other decision on it ends, at most, in its Stalled mark) —
+but only where the chief judges your stops live. For an owner it only
+shadows, no decision is read, so a shadow chief changes no outcome: a
+`notify` there pushes nothing, and a judged stall stays marked.
 The push also follows this sweep's other decisions: a nudge counts as handled only
 once its paste is **sent** (the stop is then quiet), a queued one holds its
 push (for at most 10 minutes), one that failed, was cancelled, capped or

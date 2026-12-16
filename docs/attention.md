@@ -589,8 +589,8 @@ second row), but its push is a plain wait's text-free one.
 
 **A stall the classifier judged is not pushed.** An idle stop that the
 [stall classifier](chief-nudges.md#the-stall-classifier) read and judged as
-asking you nothing sends no notification, unless your chief judged it
-**notify**: stalls were rarely actionable, so you see them in the list
+asking you nothing sends no notification, unless your chief, judging your
+stops live, judged it **notify**: stalls were rarely actionable, so you see them in the list
 instead (operator decision). Its row stays on this page, and its session's
 row in the sidebar's Agents list carries a small amber **Stalled** mark with
 how long (`Stalled · 12m`; read out as "Stalled for 12 minutes"). **A stop no
@@ -700,7 +700,9 @@ was down has its notification closed.
   within 6 minutes, it pushes. A stop the classifier **judged stalled**
   follows the same decisions (a sent nudge or a leave still makes it a quiet
   row), but where they would push it, nothing is sent and it is marked
-  instead — except the chief's **notify**, which still pushes it.
+  instead — except the chief's **notify**, which still pushes it (only for
+  an owner whose stops the chief judges live; a chief that only shadows you
+  changes nothing).
 - A quiet stop is drawn muted, saying why (`left`, `nudged`, `you spoke last`,
   or **held** because the session was pushed under 2 minutes ago: the repush
   floor delays a push, it never drops one). A conversation of an agent's whose
