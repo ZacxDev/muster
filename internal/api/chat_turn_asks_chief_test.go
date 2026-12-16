@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -185,5 +186,160 @@ func TestAChiefsStoredAskIsDrawnOnceAtItsCall(t *testing.T) {
 				t.Errorf("claude-code %v, counted %v: the slot's read draws the stored ask:\n%s", cc, counted, body)
 			}
 		}
+	}
+}
+
+// A CARD THE CHIEF'S CALL RAISED, WHOSE RESULT IS STORED EMPTY, IS STILL IN
+// ITS CHAT (chat_turn_asks.go chiefHeldAsk). The fixture: a gateway-route
+// chief's agent_dispatch held its start for the owner's approval — muster
+// filed the approval card (an owner card stamped with the chat), the call's
+// result was stored EMPTY so it names no card — and the chat has moved on
+// since (a later turn stored after it). A claude-code chief's result names the
+// card (ask_id): drawn under its call, and nowhere else.
+
+const (
+	gwHold      = int64(761) // the approval card agent_dispatch's hold raised
+	gwHoldOther = int64(762) // the chief's open ask of another chat
+	gwHoldNone  = int64(763) // the chief's open ask of no chat
+	gwHoldCall  = "call-gw-dispatch"
+)
+
+func gwHoldRows(turnAt time.Time, claudeCode bool) []agents.ChatMessage {
+	pfx, result := "muster_", ""
+	if claudeCode {
+		pfx, result = "mcp__muster__", `{"held":true,"ask_id":761}`
+	}
+	return []agents.ChatMessage{
+		{ID: 1, Role: "user", Content: "Start a helper on the parser.", TypedBy: 1, CreatedAt: turnAt.Add(-time.Minute)},
+		{ID: 2, Role: "assistant", Kind: "tool_call", ToolID: gwHoldCall, ToolName: pfx + "agent_dispatch",
+			Content: `{"target":"pod/gateway","prompt":"fix the parser","request_key":"k-parser","owner_asked":true}`, CreatedAt: turnAt},
+		{ID: 3, Role: "assistant", Kind: "tool_result", ToolID: gwHoldCall, ToolName: pfx + "agent_dispatch", ToolOK: true, Content: result, CreatedAt: turnAt},
+		{ID: 4, Role: "assistant", Content: "Held for your approval.", CreatedAt: turnAt},
+		{ID: 5, Role: "user", Content: "What else is open?", TypedBy: 1, CreatedAt: turnAt.Add(2 * time.Minute)},
+		{ID: 6, Role: "assistant", Content: "Nothing else right now.", CreatedAt: turnAt.Add(3 * time.Minute)},
+	}
+}
+
+func gwHoldFixture(t *testing.T, claudeCode bool) (*Server, []agents.ChatMessage) {
+	t.Helper()
+	s, now := mentionServer(t)
+	turnAt := now.Add(-10 * time.Minute)
+	ask := attention.Ask{ID: gwHold, Kind: attention.KindAsk, Owner: 1, Asker: attention.Asker{AgentID: 40, Label: "chief"}, OwnerCard: true,
+		AskedSession: gwKey, Question: "Start this agent on the parser fix?", Options: []string{"Approve and start", "Don't start"},
+		Status: attention.Open, CreatedAt: turnAt.Add(-5 * time.Second), ExpiresAt: now.Add(time.Hour)}
+	// The chief's other open asks: one stamped with ANOTHER chat (a side
+	// chat's) and one stamped with none (a task's card): never this chat's
+	// end, always its pin.
+	other, none := ask, ask
+	other.ID, other.AskedSession, other.Question = gwHoldOther, gwKey+":side", "Rename the side board?"
+	none.ID, none.AskedSession, none.Question = gwHoldNone, "", "Release the stuck task?"
+	rows := gwHoldRows(turnAt, claudeCode)
+	ext := s.ext
+	ext.Attention = turnAsksStore{mentionAsks{rows: map[int64]attention.Ask{gwHold: ask, gwHoldOther: other, gwHoldNone: none}}}
+	ext.Agents = gwAgents{turnAsksAgents{latest: gwSession, msgs: rows}}
+	s.UseExtensions(ext)
+	return s, rows
+}
+
+func gwHoldLog(t *testing.T, s *Server, rows []agents.ChatMessage) string {
+	t.Helper()
+	v := ui.AgentDetailView{Name: "chief", Status: "running", ActiveSessionID: gwSession, Messages: chatLinesOf(rows)}
+	s.withChatLogLive(cardsAs(1), &v, agents.ChatSession{ID: gwSession, AgentID: 40, SessionKey: gwKey})
+	body, _, err := ui.ChatLogBody(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// gwRow is ask id's card row in html ("" for none): from its row's start to
+// the end of its answer form.
+func gwRow(html string, id int64) string {
+	i := strings.Index(html, `<div id="ask-card-`+strconv.FormatInt(id, 10)+`"`)
+	if i < 0 {
+		return ""
+	}
+	rest := html[i:]
+	if j := strings.Index(rest, "</form></div>"); j >= 0 {
+		return rest[:j+len("</form></div>")]
+	}
+	return rest
+}
+
+const gwHoldCard = `data-ask-card-id="761"`
+
+// TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat: the gateway-route
+// chief's held-start approval card, whose call's result was stored empty, is
+// drawn in the chat that asked — once, at its end (the slot, after the later
+// turn), not only in the pin at the top — and the slot's own read answers it,
+// so a re-read keeps it there.
+// RED before chiefHeldAsk: the card was the pin's alone, and the slot's read
+// answered nothing.
+func TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat(t *testing.T) {
+	s, rows := gwHoldFixture(t, false)
+	html := gwHoldLog(t, s, rows)
+	if n := strings.Count(html, gwHoldCard); n != 1 {
+		t.Fatalf("the approval card is drawn %d times, want once:\n%s", n, html)
+	}
+	later, slot, card := strings.Index(html, "Nothing else right now."), strings.Index(html, `id="chat-turn-asks"`), strings.Index(html, gwHoldCard)
+	if later < 0 || slot < later || card < slot {
+		t.Errorf("the approval card is not at the chat's end (later reply %d, slot %d, card %d):\n%s", later, slot, card, html)
+	}
+	pin := ccPin(html)
+	if strings.Contains(pin, gwHoldCard) {
+		t.Errorf("the approval card is pinned at the top instead:\n%s", html)
+	}
+	for _, id := range []int64{gwHoldOther, gwHoldNone} {
+		mark := `data-ask-card-id="` + strconv.FormatInt(id, 10) + `"`
+		if strings.Count(html, mark) != 1 || !strings.Contains(pin, mark) {
+			t.Errorf("ask %d (another chat's, or none's) is not drawn once, in the pin:\n%s", id, html)
+		}
+	}
+	if body := gwSlot(t, s, false); strings.Count(body, gwHoldCard) != 1 || strings.Contains(body, `data-ask-card-id="762"`) || strings.Contains(body, `data-ask-card-id="763"`) {
+		t.Errorf("the slot's read does not answer the approval card once (and no other chat's ask):\n%s", body)
+	}
+	// Once answered it leaves the end: kept only while OPEN.
+	a := s.ext.Attention.(turnAsksStore).rows[gwHold]
+	a.Status, a.Answer = attention.Answered, "Approve and start"
+	s.ext.Attention.(turnAsksStore).rows[gwHold] = a
+	if html := gwHoldLog(t, s, rows); strings.Contains(html, gwHoldCard) {
+		t.Errorf("the answered approval card is still drawn at the chat's end:\n%s", html)
+	}
+}
+
+// TestAChiefsRaisedCardIsTheCardItsCallDraws: the card kept at the chat's end
+// is byte for byte the card its call draws where the result names it (a
+// claude-code chief): the same answer route, options and "Confirm it's you"
+// (chiefAskCard, the one composer) — so its answer goes through the ask's own
+// answer route, step-up included. And a claude-code chief's card is drawn
+// under its call only: not also at the end, not pinned, not in the slot's
+// read (an INVARIANT GUARD of the "one card" half; green before the fix).
+func TestAChiefsRaisedCardIsTheCardItsCallDraws(t *testing.T) {
+	cs, ccRows := gwHoldFixture(t, true)
+	cc := gwHoldLog(t, cs, ccRows)
+	if n := strings.Count(cc, gwHoldCard); n != 1 {
+		t.Fatalf("claude-code: the approval card is drawn %d times, want once:\n%s", n, cc)
+	}
+	call, held, slot, card := strings.Index(cc, "Start a helper on the parser."), strings.Index(cc, "Held for your approval."),
+		strings.Index(cc, `id="chat-turn-asks"`), strings.Index(cc, gwHoldCard)
+	if card < call || card > held || slot < held {
+		t.Errorf("claude-code: the approval card is not under its call (call %d, card %d, reply %d, slot %d):\n%s", call, card, held, slot, cc)
+	}
+	if strings.Contains(ccPin(cc), gwHoldCard) {
+		t.Errorf("claude-code: the approval card is pinned as well:\n%s", cc)
+	}
+	if body := gwSlot(t, cs, false); strings.Contains(body, gwHoldCard) {
+		t.Errorf("claude-code: the slot's read draws the card its call draws:\n%s", body)
+	}
+	atCall := gwRow(cc, gwHold)
+	if atCall == "" || !strings.Contains(atCall, `action="`+askAnswerPath("761")+`"`) {
+		t.Fatalf("claude-code: no answerable card row under the call:\n%s", cc)
+	}
+	gs, gRows := gwHoldFixture(t, false)
+	if atEnd := gwRow(gwHoldLog(t, gs, gRows), gwHold); atEnd != atCall {
+		t.Errorf("the card at the chat's end is not the card its call draws:\nend:  %s\ncall: %s", atEnd, atCall)
+	}
+	if slotRead := gwSlot(t, gs, false); !strings.Contains(slotRead, atCall) {
+		t.Errorf("the slot's read is not the card its call draws:\nslot: %s\ncall: %s", slotRead, atCall)
 	}
 }

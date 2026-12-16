@@ -136,7 +136,7 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 		// Whether or not a turn is still COUNTED here (TurnInFlight): the
 		// turn that asked is the one whose rows are not stored yet, and a
 		// turn's count ends before its rows land (chat_turn_asks.go).
-		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true)
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true, back)
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
 	// A dispatched agent's chat: the asks of its turn not stored yet, at the
@@ -144,7 +144,7 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	// (chat_turn_asks.go). Not an agent whose kind could not be read.
 	if err == nil && a.ID > 0 && !chief {
 		v.TurnAsksLive = s.ext.Attention != nil
-		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, askCardsPlaced(v.AskCards), false)
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, askCardsPlaced(v.AskCards), false, "")
 	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)

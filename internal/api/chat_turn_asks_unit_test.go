@@ -185,10 +185,10 @@ func TestTheSlotsCardIsTheChatsOwn(t *testing.T) {
 	s.UseExtensions(ext)
 	ctx := teamMember(t, 7, 900, authz.TeamOperator)
 	sess := agents.ChatSession{ID: turnSession, AgentID: 41, SessionKey: "sk-fix-login"}
-	if cards := s.chatTurnAsks(ctx, sess, nil, false, nil, false); len(cards) != 0 {
+	if cards := s.chatTurnAsks(ctx, sess, nil, false, nil, false, ""); len(cards) != 0 {
 		t.Errorf("an agent's chat draws a team's ask: %+v", cards)
 	}
-	cards := s.chatTurnAsks(ctx, sess, nil, false, nil, true)
+	cards := s.chatTurnAsks(ctx, sess, nil, false, nil, true, "")
 	if len(cards) != 1 || cards[0].ID != 690 || cards[0].AnswerPath != askAnswerPath("690") {
 		t.Errorf("the chief's chat: want the team's ask, answerable: %+v", cards)
 	}
