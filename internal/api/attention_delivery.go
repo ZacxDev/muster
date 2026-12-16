@@ -387,6 +387,18 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	defer cancel()
 	// The owner's answer, delivered (chief_usage.go): the turn's trigger.
 	tctx = chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: a.ID})
+	// The ccd lane the delivery runs in, once ccd took it (its 103): what an
+	// answer chained from the owner's typed message is checked against
+	// (chief_say_so.go answerSaySo). Not a marker: nothing here is the owner's
+	// turn.
+	// It CHAINS to any callback tctx already carries (acceptedAfterQueued's
+	// pattern).
+	outer := tctx
+	tctx = agents.WithTurnAccepted(tctx, func(acc agents.TurnAcceptance) {
+		s.answerLanes.set(a.ID, acc.Lane)
+		agents.MarkTurnAccepted(outer, acc)
+	})
+	defer s.answerLanes.clear(a.ID)
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	parts, err := s.answerTurn(tctx, ag, sess, renderAttentionAnswer(a), nil)
 	if reason := agentgateway.Unsent(err); reason != "" {

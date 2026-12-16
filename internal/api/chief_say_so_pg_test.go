@@ -1,0 +1,349 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/stepup"
+)
+
+// YOUR ANSWER COUNTS AS YOUR SAY-SO, CHAINED FROM YOUR TYPED MESSAGE
+// (chief_say_so.go), on a real Postgres, through agent_dispatch's owner_asked
+// gate release (dispatchTurnFor: the one check agent_dispatch, its gate
+// release and a host dispatch share). Each turn is set up the way its door
+// starts it: what started it (the turn record's trigger, chatTurn), the chat
+// it runs in (turnSessions), the owner's marker and fresh sign-in for a typed
+// turn (markOwnerTurn: ownerTurn), and for an answer's delivery its session
+// claim and the lane ccd named (deliverAnswer). The incident: the owner typed
+// "dispatch an agent … ask clarifying questions first", answered both of the
+// chief's questions, and the chief still could not start the agent until the
+// owner typed "Dispatch now.". RED at origin/main: every chained answer was
+// refused chiefReleaseNoOwnerTurn.
+
+// sayFixture is the release fixture with the chief's chat and no delivery of
+// its own: the spec plays every turn.
+type sayFixture struct {
+	*releaseFixture
+	sess agents.ChatSession
+}
+
+func newSayFixture(t *testing.T) *sayFixture {
+	t.Helper()
+	f := newReleaseFixture(t)
+	// The fixture plays the deliveries itself: none starts on its own.
+	long := time.Hour
+	f.srv.attention.graceOverride = &long
+	sess, err := agents.NewPG(f.pool).LatestOrCreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &sayFixture{releaseFixture: f, sess: sess}
+}
+
+// running begins a turn of the chief's in chat key, started as trig says,
+// until the returned func ends it.
+func (f *sayFixture) running(key string, trig chiefusage.Trigger) func() {
+	_, endRec := f.srv.beginTurnRecord(chiefusage.WithTrigger(f.asOwner, trig), f.chief.ID)
+	endSess := f.srv.turnSessions.begin(f.chief.ID, key)
+	return func() { endRec(); endSess() }
+}
+
+// typed is the owner's typed turn in the chief's chat: their row, typed by
+// them (runEnteredTurn writes typed_by), its marker and fresh sign-in (what
+// markOwnerTurn records: ownerTurn's), started by the owner's chat door.
+func (f *sayFixture) typed(t *testing.T, text string) (agents.ChatMessage, func()) {
+	t.Helper()
+	st := agents.NewPG(f.pool)
+	m, err := st.AddChatMessage(f.asOwner, agents.ChatMessage{AgentID: f.chief.ID, SessionID: f.sess.ID, Role: "user", Content: text, TypedBy: f.owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetOwnerTurn(f.asOwner, f.chief.ID, f.owner, m.ID, ownerLane, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.freshTurns.note(m.ID, time.Now().Add(time.Minute))
+	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerOwnerChat})
+	return m, func() {
+		end()
+		if err := agents.NewPG(f.pool).ClearOwnerTurn(f.asOwner, f.chief.ID, m.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// ask is the chief's attention_ask in its running turn: the ask's id.
+func (f *sayFixture) ask(t *testing.T, question string) int64 {
+	t.Helper()
+	text := f.call(f.chief, attentionAskTool, map[string]any{"question": question, "headline": "A choice", "options": []string{"Yes", "No"}})
+	var out struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil || out.ID <= 0 {
+		t.Fatalf("attention_ask: %s", text)
+	}
+	return out.ID
+}
+
+// answer is the owner's answer to ask id from their signed-in browser, on a
+// fresh sign-in or not.
+func (f *sayFixture) answer(t *testing.T, id int64, fresh bool) {
+	t.Helper()
+	ctx := f.asOwner
+	if fresh {
+		ctx = stepup.WithAuthTime(ctx, time.Now())
+	}
+	if _, err := f.srv.answerAsk(ctx, id, "Yes"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// delivering is the delivery of the answer to ask id: a turn in chat key that
+// the answer started, holding the chief's session claim as a delivery does,
+// in the lane ccd named for it (the owner's lane: only it works).
+func (f *sayFixture) delivering(t *testing.T, id int64, key string) func() {
+	t.Helper()
+	st := agents.NewPG(f.pool)
+	by := f.srv.deliveryOwner()
+	if won, err := st.ClaimKickoff(f.asOwner, f.chief.ID, by, time.Minute); err != nil || !won {
+		t.Fatalf("control: the delivery could not take the chief's claim: %v %v", won, err)
+	}
+	f.srv.answerLanes.set(id, ownerLane)
+	end := f.running(key, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: id})
+	return func() {
+		end()
+		f.srv.answerLanes.clear(id)
+		if err := st.ReleaseKickoffClaim(f.asOwner, f.chief.ID, by); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// chained is typed → ask → answered (fresh) → its delivery running: the ask's
+// id, the typed message, and the func ending the delivery.
+func (f *sayFixture) chained(t *testing.T) (int64, agents.ChatMessage, func()) {
+	t.Helper()
+	said, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	f.answer(t, id, true)
+	return id, said, f.delivering(t, id, f.sess.SessionKey)
+}
+
+// TestAnAnswerToTheChiefsQuestionFromTheOwnersTypedTurnIsTheirSaySo: typed →
+// ask → answer counts: the gate is released and the agent starts, on the
+// owner's typed message.
+func TestAnAnswerToTheChiefsQuestionFromTheOwnersTypedTurnIsTheirSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "chained once")
+	// The control: with no typed turn and no delivery, refused.
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseNoOwnerTurn, n)
+	_, said, end := f.chained(t)
+	defer end()
+	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
+	if d := f.reservationDetail(t, n.ID); d["gate_released_by_owner_message"] != float64(said.ID) {
+		t.Errorf("the release does not rest on the owner's typed message %d: %v", said.ID, d)
+	}
+}
+
+// TestASecondAnswerInTheChainIsTheirSaySoToo: typed → ask → answer → ask →
+// answer counts.
+func TestASecondAnswerInTheChainIsTheirSaySoToo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "chained twice")
+	first, said, end := f.chained(t)
+	second := f.ask(t, "And which branch?") // asked while the first answer's delivery runs
+	end()
+	f.answer(t, second, true)
+	defer f.delivering(t, second, f.sess.SessionKey)()
+	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
+	so, err := attention.NewPG(f.pool).SaySoOf(f.asOwner, second)
+	if err != nil || so.RootMessageID != said.ID || so.Depth != 1 {
+		t.Errorf("the second ask's say-so: %+v %v; want the typed message %d at depth 1 (first ask %d)", so, err, said.ID, first)
+	}
+}
+
+// TestAnAskFromARelayedMessagesTurnNeverCounts: the chief asked while handling
+// a plugin message (a relay's turn: no owner marker), the owner answered it
+// on a fresh sign-in — refused.
+func TestAnAskFromARelayedMessagesTurnNeverCounts(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "relay asked")
+	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, Plugin: "mail", MessageID: 41})
+	id := f.ask(t, "Shall I start the work the mail asks for?")
+	end()
+	f.answer(t, id, true)
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+}
+
+// TestARelayedTurnNeverRootsAChainEvenBesideTheOwnersMarker: a relay's turn
+// that runs while the owner's typed marker is live (and only the owner's lane
+// works, so ownerTurnFor itself would pass) still roots nothing: what started
+// THIS turn is a relay. Reaches the trigger check in recordAskSaySo alone.
+func TestARelayedTurnNeverRootsAChainEvenBesideTheOwnersMarker(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "relay beside the marker")
+	said := f.ownerTurn(t, f.chief, f.owner, "Dispatch an agent to do it.")
+	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, Plugin: "mail", MessageID: 42})
+	id := f.ask(t, "Shall I start the work the mail asks for?")
+	end()
+	if err := agents.NewPG(f.pool).ClearOwnerTurn(f.asOwner, f.chief.ID, said.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.answer(t, id, true)
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+}
+
+// TestAnAnswerSomeoneElseGaveIsNotTheOwnersSaySo: the ask's answer recorded
+// as another person's — refused with its own sentence.
+func TestAnAnswerSomeoneElseGaveIsNotTheOwnersSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "someone else answered")
+	id, _, end := f.chained(t)
+	defer end()
+	// A person's ask is the owner's alone to answer (row-level security), so
+	// another person's answer is simulated as ask_answer_authority's test
+	// does: the answerer rewritten by the login role (the actor trigger
+	// allows it), the fresh note left as it was.
+	other := f.newMember(t)
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE attention_asks SET answered_by_user = $2 WHERE id = $1`, id, other)
+	if a, err := f.srv.ext.Attention.Get(f.asOwner, id); err != nil || a.AnsweredByUser != other {
+		t.Fatalf("control: the rewritten answerer %+v (%v)", a, err)
+	}
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotOwners, n)
+}
+
+// TestAnAnswerOnAStaleSignInIsNotTheOwnersSaySo: the owner answered from a
+// browser whose sign-in is outside the step-up window — refused, as an
+// approval card's answer would be.
+func TestAnAnswerOnAStaleSignInIsNotTheOwnersSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "stale answer")
+	said, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	f.answer(t, id, false)
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotFresh, n)
+	_ = said
+}
+
+// TestAnAnswerDeliveredIntoAnotherChatIsNotThisChatsSaySo: the chief asked in
+// one chat, and the answer's delivery runs in ANOTHER of its chats — refused.
+// And an ask another agent of the owner's filed, delivered to the chief's
+// turn, is not the chief's — refused.
+func TestAnAnswerFromAnotherChatOrAgentIsNotTheChiefsSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "another chat")
+	id, _, end := f.chained(t)
+	end()
+	other, err := agents.NewPG(f.pool).CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := f.delivering(t, id, other.SessionKey)
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+	stop()
+
+	theirs, err := attention.NewPG(f.pool).Create(f.asOwner, attention.New{Asker: callerOfAgent(f.worker).asker,
+		Question: "Which repository should it work in?", Options: []string{"Yes", "No"}, AskedSession: f.sess.SessionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.answer(t, theirs.ID, true)
+	defer f.delivering(t, theirs.ID, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+}
+
+// TestTheChainKeepsEveryOtherRefusal: a chained answer's delivery still meets
+// ownerTurnFor's other checks — another lane working, another turn holding
+// the session claim, a call muster made in its own process — and an officer's
+// task still starts only from its card (agent_dispatch's own rule, before the
+// say-so is read).
+func TestTheChainKeepsEveryOtherRefusal(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "other refusals")
+	_, _, end := f.chained(t)
+	defer end()
+	f.pod.only(agents.CLIState{Lane: "agent:chief:webchat:zombie", Known: true, SessionID: "z", Status: "busy"})
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseOtherCLIBusy, n)
+	f.pod.only()
+	st := agents.NewPG(f.pool)
+	if err := st.ReleaseKickoffClaim(f.asOwner, f.chief.ID, f.srv.deliveryOwner()); err != nil {
+		t.Fatal(err)
+	}
+	if won, err := st.ClaimKickoff(f.asOwner, f.chief.ID, "plugin-delivery/test", time.Minute); err != nil || !won {
+		t.Fatalf("control: %v %v", won, err)
+	}
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseOutsideTurn, n)
+	if err := st.ReleaseKickoffClaim(f.asOwner, f.chief.ID, "plugin-delivery/test"); err != nil {
+		t.Fatal(err)
+	}
+	if won, err := st.ClaimKickoff(f.asOwner, f.chief.ID, f.srv.deliveryOwner(), time.Minute); err != nil || !won {
+		t.Fatalf("control: %v %v", won, err)
+	}
+	raw, _ := json.Marshal(f.withTarget(agentDispatchTool, ownerAsked(n.ID)))
+	f.mustRefuseRelease(t, f.srv.AgentToolDispatch(f.asOwner, f.chief)(agentDispatchTool, string(raw)), chiefReleaseNotOverMCP, n)
+	// The control: the same delivery, nothing else running, releases.
+	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
+	if after, err := f.notes.Get(f.asOwner, n.ID); err != nil || notes.IsGated(after.Tags) {
+		t.Errorf("the gate is still on after the chained start: %v %v", after.Tags, err)
+	}
+}
+
+// chainRuntime is the chief's runtime for one delivered answer: ccd takes the
+// turn in the owner's lane (its 103), and the chief's CLI then calls
+// agent_dispatch over MCP — a request of its own, carrying none of the turn's
+// context, as a real CLI's does.
+type chainRuntime struct {
+	*podLanes
+	call func() string
+	mu   sync.Mutex
+	out  []string
+}
+
+func (r *chainRuntime) ChatWithTools(ctx context.Context, _ agents.Agent, _, _, _ string, _ []agents.ToolDef, _ agents.ToolDispatch, _ agents.StreamEmit) (string, error) {
+	agents.MarkTurnAccepted(ctx, agents.TurnAcceptance{Lane: ownerLane})
+	out := r.call()
+	r.mu.Lock()
+	r.out = append(r.out, out)
+	r.mu.Unlock()
+	return "started it", nil
+}
+
+// TestAChainedAnswerDeliveredForRealReleasesTheGate is the seam: the owner's
+// fresh answer is delivered by muster's own delivery (deliverAnswer → the
+// chief's turn), whose lane comes from the runtime's acceptance, and the
+// chief's CLI acts on it over MCP. RED with deliverAnswer's lane record
+// removed (chiefReleaseCLIsUnknown).
+func TestAChainedAnswerDeliveredForRealReleasesTheGate(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "delivered for real")
+	rt := &chainRuntime{podLanes: f.pod}
+	rt.call = func() string { return f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)) }
+	f.srv.ext.Gateway = rt
+	f.srv.answerTurn = f.srv.runDeliveredTurn
+	_, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	none := time.Duration(0)
+	f.srv.attention.graceOverride = &none
+	f.answer(t, id, true)
+	f.srv.WaitForAttentionDeliveries()
+	rt.mu.Lock()
+	outs := append([]string(nil), rt.out...)
+	rt.mu.Unlock()
+	if len(outs) != 1 {
+		t.Fatalf("the delivered answer ran %d chief turns calling agent_dispatch, want 1", len(outs))
+	}
+	f.startedOne(t, outs[0], n.ID)
+}

@@ -2866,6 +2866,9 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		// The route that card proposed, made once, now — before the answer's
 		// delivery can start, which tells the chief what was done.
 		s.routeApprovedProposal(ctx, &a)
+		// Given on a fresh sign-in: the answer may count as the owner's
+		// say-so (chief_say_so.go), noted before its delivery can start.
+		s.noteFreshAnswer(ctx, a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err

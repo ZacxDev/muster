@@ -434,6 +434,10 @@ var wantForeignKeys = []string{
 	// 0226: the owner-asks key that raised the ask (set only from the
 	// authenticated key, so always the ask owner's own key).
 	"attention_asks|attention_asks_api_token_id_fkey|FOREIGN KEY (api_token_id) REFERENCES api_tokens(id) ON DELETE CASCADE",
+	// 0243: the owner's typed message a chief's question was filed under
+	// (internal/api chief_say_so.go): written by muster's own check, and the
+	// message re-read as the chief's own, in the asking chat, when it is used.
+	"attention_asks|attention_asks_say_so_message_id_fkey|FOREIGN KEY (say_so_message_id) REFERENCES chat_messages(id) ON DELETE SET NULL",
 	"pins|pins_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
 	"pins|pins_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"uploads|uploads_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

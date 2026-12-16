@@ -229,8 +229,9 @@ const (
 	chiefReleaseNotChiefsGate = "owner_asked: this task's gate is not one you filed with task_create_gated (your owner set it, " +
 		"or it carries a gate of theirs as well), so only your owner can release it, on the board; use task_route_attention"
 	chiefReleaseNoOwnerTurn = "owner_asked: you are not answering a message your owner typed in your muster chat right now, " +
-		"so muster cannot release the gate on their word (a plugin message, a relayed answer, a note from muster, a turn " +
-		"you started yourself or anything typed in your terminal never counts); ask them in the chat, or use task_route_attention"
+		"nor their answer to a question you asked them in this chat while answering one, so muster cannot release the gate " +
+		"on their word (a plugin message, a note from muster, a turn you started yourself or anything typed in your terminal " +
+		"never counts); ask them in the chat, or use task_route_attention"
 	chiefReleaseNotOwnersTurn = "owner_asked: the message you are answering was not typed by your owner, so muster cannot " +
 		"release the gate on it; use task_route_attention"
 	chiefReleaseOutsideTurn = "owner_asked: muster is also running a turn for you that your owner did not type (a plugin " +
@@ -547,15 +548,14 @@ func (s *Server) ownerTurnFor(ctx context.Context, chief agents.Agent) (agents.C
 // an approval card, whose answer in the browser needs a fresh sign-in too
 // (approvalSurfaceRefusal). Operator decision, "Gate dispatch only": a plain
 // message to an existing agent, a route and an end card stay on ownerTurnFor.
+//
+// Or — no typed turn in flight — THE DELIVERY OF THE OWNER'S ANSWER to a
+// question the chief asked in this chat during a turn that counted, answered
+// by the owner on a fresh sign-in (chief_say_so.go, the chain): the owner's
+// typed message the chain rests on is the say-so returned.
 func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (agents.ChatMessage, string) {
-	msg, why := s.ownerTurnFor(ctx, chief)
-	if why != "" {
-		return msg, why
-	}
-	if !s.freshTurns.fresh(msg.ID, time.Now()) {
-		return agents.ChatMessage{}, chiefReleaseStaleSignIn
-	}
-	return msg, ""
+	so, why := s.ownerSaySo(ctx, chief)
+	return so.msg, why
 }
 
 // verifyGateRelease is agent_dispatch's owner_asked check on open gated task n:

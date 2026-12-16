@@ -354,6 +354,11 @@ type Server struct {
 	// freshTurns: which owner turns were typed on a fresh sign-in
 	// (stepup_gate.go, dispatchTurnFor).
 	freshTurns freshOwnerTurns
+	// freshAnswers: which asks were answered on a fresh sign-in, and
+	// answerLanes the ccd lane each answer's delivery turn runs in
+	// (chief_say_so.go: an answer chained from the owner's typed message).
+	freshAnswers freshOwnerTurns
+	answerLanes  answerLaneRegistry
 	// stepUpActivity is the step-up window's sliding record: per browser
 	// session, its last step-up action that succeeded (stepup.Activity,
 	// stepup_slide.go). In memory, like freshTurns.

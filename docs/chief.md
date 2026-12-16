@@ -864,9 +864,51 @@ it closes in all of them at once, and leaves every pin; a second answer, from
 a card drawn before the first, is refused. It also leaves the group once it
 is dismissed or expires.
 
+**While the chief is still waiting.** A turn's rows, the call that raised an
+ask among them, are stored when the turn ends, so a question the chief asks
+and then waits on would have no call to be drawn under. Every question the
+chief asks in a chat (`ask_owner` and `attention_ask` alike) names that chat,
+and the chat draws the ones filed since its newest stored row at its end,
+just above "working…", re-read whenever one of your asks changes. Once the
+turn ends, its calls draw them and they leave the end. A stored `ask_owner`
+call whose arguments carry a field the tool does not take (an opencode
+runtime records what its model wrote; its client sends the tool only the
+fields it declares) is still drawn as its question card.
+
+**Opening a notification.** The notification of a question a chief chat
+asked opens that chat, scrolled to its card (wherever the chat draws it: at
+its call, at its end, or pinned), on the phone and the desktop alike. When
+the card cannot be placed there (the chat is gone), it opens the ask's page,
+as every other ask's notification does (a dispatched agent's, a mirrored
+session's).
+
+### Your answer counts as your say-so
+
+When you type "dispatch an agent for it, but ask me what you need first", the
+chief asks, you answer, and your answer is your say-so: the chief starts the
+agent in the turn your answer starts, and does not ask you to type a
+confirmation. muster checks, for `agent_dispatch`, its gate release and a host
+dispatch (`owner_asked: true`):
+
+- the chief's running turn is the delivery of your answer to its question;
+- the chief asked that question in this chat, during a turn that itself
+  counted: your typed message (checked as above, fresh sign-in included), or
+  an earlier answer of the same chain (at most 8 answers deep);
+- you answered it yourself (on a team's chief: the member who typed the
+  message the chain starts from, still an operator and not signed out since),
+  from a signed-in browser whose sign-in was inside the step-up window, as an
+  approval card's answer must be; an answer from a phone's notification, a
+  session's `attention_answer` or an API token does not count;
+- nothing else is running for the chief, as for a typed turn.
+
+A question the chief asks while handling a plugin, mail or routed message never
+counts, nor does your answer to it, so an outside sender cannot start an agent
+through you by getting the chief to ask you something.
+
 ### Approving a start by tap
 
-A start needs your say-so: a message you typed in the chief's chat
+A start needs your say-so: a message you typed in the chief's chat, or your
+answer chained from one ([above](#your-answer-counts-as-your-say-so))
 (`owner_asked: true`, checked), or — on a task, for a pod — the prompt being
 verbatim your answer to an ask about it. When the chief calls `agent_dispatch`
 **outside** a turn you typed (for example after you answered its question on

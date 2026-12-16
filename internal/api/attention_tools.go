@@ -629,6 +629,11 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	// The chat whose turn filed it, before askFiled's fallback widens it
 	// (chief_reply_push.go).
 	s.noteChiefAskIn(ctx, a)
+	// The chief's question carries the say-so of the turn that asked it, when
+	// that turn counted (chief_say_so.go).
+	if c.agent != nil && asked != "" {
+		s.recordAskSaySo(ctx, *c.agent, a)
+	}
 	// Filed for its owner; a team owner's push reaches the team's operators
 	// and managers through goNotify's one fan-out (team_notify.go).
 	s.askFiled(a)
