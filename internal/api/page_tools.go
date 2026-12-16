@@ -32,6 +32,16 @@ import (
 // security confines every read to the owner as well, so another owner's page
 // and another creator's page read alike: "no such page".
 //
+// 🔴 THE ONE WIDER READER IS THE OWNER'S CHIEF (pageReadsOwners): its
+// page_list and page_get read every page its OWNER owns, whoever made it —
+// the owner, any of their agents, officers or sessions — under the owner's
+// row-level security on the chief's own door (the caller's principal; never
+// scope-all), each row saying who made it. ⚠ That door carries no team
+// memberships (authz teamVias: a person's session and device only), so a
+// person's chief does not read their teams' pages; a team's chief reads the
+// team's. Only those two reads: every write, page_responses and the link
+// verbs stay on the chief's own pages.
+//
 // 🔴 NO TOOL MAKES A LINK LIVE ON ITS OWN AUTHORITY. page_share_request files a
 // PENDING link and an owner card; only the owner's own door approves it
 // (page_share.go). The one exception is the PAGE OWNER'S own switch, "Let my
@@ -276,6 +286,12 @@ func pageBlocksPathProp() map[string]any {
 		"Give blocks or blocks_path, not both. It is read on your machine and checked like blocks (the file at most " + strconv.Itoa(pages.MaxBlocksInputBytes>>10) + " KiB).")
 }
 
+// pageChiefReadLine is page_get's and page_list's word on the chief's wider
+// read (pageReadsOwners): one definition for every caller, so it says whom it
+// is for.
+const pageChiefReadLine = "If you are your owner's chief, this reads every page your owner owns, whoever made it (your owner, or any of their agents, " +
+	"officers or sessions), each with made_by (who made it) and yours (whether you did); you can still change, share and read responses only on yours."
+
 // pageToolDefs are the page tools as a dispatched agent is offered them.
 func pageToolDefs() []agents.ToolDef { return pageToolDefsFor(false) }
 
@@ -318,10 +334,11 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
-			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has.",
-			Parameters:  objSchema(map[string]any{"page_id": id}, "page_id")},
+			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has. " +
+				pageChiefReadLine,
+			Parameters: objSchema(map[string]any{"page_id": id}, "page_id")},
 		{Type: "function", Name: pageListTool,
-			Description: "List your pages, newest activity first: id, title, current version, live and pending links, responses.",
+			Description: "List your pages, newest activity first: id, title, current version, live and pending links, responses. " + pageChiefReadLine,
 			Parameters:  objSchema(map[string]any{})},
 		{Type: "function", Name: pageShareRequestTool,
 			Description: "Share one of your pages: a link anyone can open without a muster account. How depends on your owner's own " +
@@ -387,9 +404,9 @@ func (s *Server) dispatchPageTool(ctx context.Context, c toolCaller, name, argum
 	case pageUpdateTool:
 		return s.toolPageUpdate(ctx, c, creator, arguments), true
 	case pageGetTool:
-		return s.toolPageGet(ctx, creator, arguments), true
+		return s.toolPageGet(ctx, creator, s.pageReadsOwners(ctx, c), arguments), true
 	case pageListTool:
-		return s.toolPageList(ctx, creator), true
+		return s.toolPageList(ctx, creator, s.pageReadsOwners(ctx, c)), true
 	case pageShareRequestTool:
 		return s.toolPageShareRequest(ctx, c, creator, arguments), true
 	case pageResponsesTool:
@@ -428,6 +445,24 @@ func pageCreatorOf(c toolCaller) (pages.Creator, bool) {
 		return cr, true
 	}
 	return pages.Creator{}, false
+}
+
+// pageReadsOwners reports whether c is its owner's chief, acting
+// (chiefActing: the chief, and not turned off), and so reads every page its
+// owner owns with page_list and page_get. Either of the chief's two shapes: a
+// dispatched or gateway chief (c.agent), or the host chief's own window on the
+// mirror door (hostChiefCaller, the one place a mirrored caller is resolved to
+// it). Every other caller — another agent, any other mirrored session — is
+// false and keeps its creator scope.
+func (s *Server) pageReadsOwners(ctx context.Context, c toolCaller) bool {
+	if c.agent != nil {
+		return c.agent.ID > 0 && s.chiefActing(ctx, *c.agent)
+	}
+	if c.asker.MirrorHost == "" {
+		return false
+	}
+	a, ok := s.hostChiefCaller(ctx, c.asker.MirrorHost, c)
+	return ok && s.chiefActing(ctx, a)
 }
 
 // agentStarter is the chief dispatch store's read of who started an agent
@@ -681,14 +716,36 @@ func pageLinkMaker(l pages.Link, host string) string {
 	return "you"
 }
 
-func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments string) string {
+// toolPageGet reads page id: c's own, or — for the owner's chief (owners) —
+// any page the caller's principal can read (pages.Store.Page: row-level
+// security, never scope-all), with made_by and yours.
+func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, arguments string) string {
 	id, bad := pageIDArg(arguments)
 	if bad != "" {
 		return bad
 	}
-	p, err := s.ext.Pages.PageFor(ctx, c, id)
+	var p pages.Page
+	var err error
+	if owners {
+		p, err = s.ext.Pages.Page(ctx, id)
+	} else {
+		p, err = s.ext.Pages.PageFor(ctx, c, id)
+	}
 	if err != nil {
 		return pageToolRefusal("read", id, err)
+	}
+	// yours is the creator scope's own answer (PageFor), never a second
+	// spelling of it here.
+	yours := true
+	if owners {
+		_, ferr := s.ext.Pages.PageFor(ctx, c, id)
+		switch {
+		case errors.Is(ferr, pages.ErrNotFound):
+			yours = false
+		case ferr != nil:
+			s.logger.Printf("pages: get %d: whose: %v", id, ferr)
+			return toolErr("page %d could not be read whole", id)
+		}
 	}
 	versions, verr := s.ext.Pages.Versions(ctx, id)
 	links, lerr := s.ext.Pages.Links(ctx, id)
@@ -717,8 +774,18 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, arguments str
 	if len(versions) > len(vs) {
 		out["versions_note"] = pageVersionsCutNote(len(vs), len(versions))
 	}
+	if owners {
+		out["made_by"], out["yours"] = p.Creator.Label, yours
+		if !yours {
+			out["yours_note"] = pageNotYoursNote
+		}
+	}
 	return toolJSON(out)
 }
+
+// pageNotYoursNote is what the chief is told of a page it did not make.
+const pageNotYoursNote = "You did not make this page: you can read it, but page_update, page_share_request, page_responses, " +
+	"page_link_revoke and the asset tools act only on pages you made. To change it, ask whoever made it, or your owner."
 
 // pageGetVersions is what page_get lists of versions (newest first): the
 // newest pages.VersionListLimit, and the current one when it is older.
@@ -742,16 +809,38 @@ func pageVersionsCutNote(listed, total int) string {
 		strconv.Itoa(pages.VersionListLimit) + " and the current one. Open an older one in the owner's view with ?v=<version>."
 }
 
-func (s *Server) toolPageList(ctx context.Context, c pages.Creator) string {
-	list, err := s.ext.Pages.PagesFor(ctx, c)
+// toolPageList lists c's pages, or — for the owner's chief (owners) — every
+// page the caller's principal can read (pages.Store.Pages, the owner's Pages
+// screen's query, here under the chief door's principal: row-level security,
+// never scope-all), each with made_by
+// and yours. yours is membership in c's own list (PagesFor, the creator
+// scope's one spelling): both lists are newest first under the same limit, so
+// a page of c's in the wider one is in c's.
+func (s *Server) toolPageList(ctx context.Context, c pages.Creator, owners bool) string {
+	mine, err := s.ext.Pages.PagesFor(ctx, c)
 	if err != nil {
 		s.logger.Printf("pages: list for %s: %v", c.Label, err)
 		return toolErr("your pages could not be read")
 	}
+	list := mine
+	if owners {
+		if list, err = s.ext.Pages.Pages(ctx); err != nil {
+			s.logger.Printf("pages: chief list for %s: %v", c.Label, err)
+			return toolErr("your owner's pages could not be read")
+		}
+	}
+	yours := make(map[int64]bool, len(mine))
+	for _, p := range mine {
+		yours[p.ID] = true
+	}
 	out := make([]map[string]any, 0, len(list))
 	for _, p := range list {
-		out = append(out, map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion,
-			"live_links": p.LiveLinks, "pending_links": p.Pending, "responses": p.Responses, "updated_at": p.UpdatedAt.UTC().Format(time.RFC3339)})
+		row := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion,
+			"live_links": p.LiveLinks, "pending_links": p.Pending, "responses": p.Responses, "updated_at": p.UpdatedAt.UTC().Format(time.RFC3339)}
+		if owners {
+			row["made_by"], row["yours"] = p.Creator.Label, yours[p.ID]
+		}
+		out = append(out, row)
 	}
 	return toolJSON(map[string]any{"pages": out})
 }

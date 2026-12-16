@@ -896,7 +896,9 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "hostChiefToolDefs", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool",
 		// PR 5b round 1, F4: chief_ask refuses the chief's own window.
-		"chief_ask_tool.go:toolChiefAsk"})
+		"chief_ask_tool.go:toolChiefAsk",
+		// The chief's wider page reads (page_list, page_get) in its window.
+		"page_tools.go:pageReadsOwners"})
 	// PR 5b round 1, F2: a replaced spawn's window is closed from its late reply only.
 	assertCallers(t, ".", "closeReplacedChiefWindow", []string{"chief_host.go:applyChiefSpawnReply"})
 	assertCallers(t, ".", "hostChiefSpawnSent", []string{"chief_host.go:startHostChief"})

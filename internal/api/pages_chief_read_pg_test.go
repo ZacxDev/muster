@@ -1,0 +1,240 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/chiefpref"
+)
+
+// THE CHIEF READS EVERY PAGE ITS OWNER CAN (page_tools.go, pageReadsOwners):
+// its page_list and page_get reach a page another agent of the same owner made
+// — under the owner's row-level security, never another owner's — and say who
+// made each; every write stays on the chief's own pages, and every other
+// caller keeps its creator scope. Every name and title is invented.
+
+// wantNotYours is the chief's note on a page it did not make, pinned whole.
+const wantNotYours = "You did not make this page: you can read it, but page_update, page_share_request, page_responses, " +
+	"page_link_revoke and the asset tools act only on pages you made. To change it, ask whoever made it, or your owner."
+
+// newPageChief is owner's chief row: the reserved name and the chief label; on
+// host when host is not "" (a host row: no namespace, the gateway kind,
+// agents_runs_on_host_check).
+func (f *pageFixture) newPageChief(t *testing.T, owner int64, host string) agents.Agent {
+	t.Helper()
+	row := agents.Agent{Name: agents.ChiefNameFor(owner), DisplayName: ChiefDisplayName,
+		Namespace: "devpod-chief-" + strconv.FormatInt(owner, 10), Status: agents.StatusRunning, HooksToken: "chief-token-" + strconv.FormatInt(owner, 10)}
+	if host != "" {
+		row.Namespace, row.Kind, row.RunsOnHost = "", agents.KindGateway, host
+	}
+	a, err := agents.NewPG(f.pool).Create(f.as(owner, authz.ViaSession), row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// pageRows is a page_list answer's rows by page id.
+func pageRows(t *testing.T, list map[string]any) map[int64]map[string]any {
+	t.Helper()
+	raw, ok := list["pages"].([]any)
+	if !ok {
+		t.Fatalf("page_list: %v", list)
+	}
+	out := map[int64]map[string]any{}
+	for _, r := range raw {
+		row := r.(map[string]any)
+		out[pnum(row["page_id"])] = row
+	}
+	return out
+}
+
+// pageIDs is a row set's ids, sorted.
+func pageIDs(rows map[int64]map[string]any) []int64 {
+	ids := make([]int64, 0, len(rows))
+	for id := range rows {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// TestTheChiefReadsAPageItsOwnersWorkerMade: the dispatched chief lists and
+// reads a page a worker of the same owner made, told it is the worker's; it
+// lists exactly its owner's pages (a ledger: the set fails growing or
+// shrinking), never another owner's, and changes nothing of the worker's.
+func TestTheChiefReadsAPageItsOwnersWorkerMade(t *testing.T) {
+	f := newPageFixture(t)
+	chief := f.newPageChief(t, f.owner, "")
+	// CONTROL: the fixture's chief IS the acting chief, and the worker is not
+	// (else every assertion below is about something else).
+	octx := f.as(f.owner, authz.ViaAgent)
+	if !f.srv.chiefActing(octx, chief) || f.srv.chiefActing(octx, f.agent) {
+		t.Fatalf("CONTROL: chief %d acting=%v, worker acting=%v", chief.ID, f.srv.chiefActing(octx, chief), f.srv.chiefActing(octx, f.agent))
+	}
+	worker := f.create(t, f.agent, "Worker's findings", `[{"type":"markdown","text":"worker-canary"}]`)
+	own := f.create(t, chief, "Chief's summary", `[{"type":"markdown","text":"chief-canary"}]`)
+	theirs := f.create(t, f.otherAgent, "Another owner's page", `[{"type":"markdown","text":"other-canary"}]`)
+
+	rows := pageRows(t, f.tool(t, chief, pageListTool, map[string]any{}))
+	if got, want := pageIDs(rows), sortedIDs(worker, own); !slices.Equal(got, want) {
+		t.Errorf("the chief's page_list: ids %v, want %v (the worker's %d, its own %d; never another owner's %d)", got, want, worker, own, theirs)
+	}
+	if r := rows[worker]; r["made_by"] != f.agent.Name || r["yours"] != false {
+		t.Errorf("the worker's row: %v (want made_by %q, yours false)", r, f.agent.Name)
+	}
+	if r := rows[own]; r["made_by"] != chief.Name || r["yours"] != true {
+		t.Errorf("the chief's own row: %v (want made_by %q, yours true)", r, chief.Name)
+	}
+
+	got := f.tool(t, chief, pageGetTool, map[string]any{"page_id": worker})
+	if pnum(got["page_id"]) != worker || got["title"] != "Worker's findings" || got["made_by"] != f.agent.Name || got["yours"] != false || got["yours_note"] != wantNotYours {
+		t.Fatalf("the chief's page_get of the worker's page: %v", got)
+	}
+	if got := f.tool(t, chief, pageGetTool, map[string]any{"page_id": own}); pnum(got["page_id"]) != own || got["yours"] != true || got["yours_note"] != nil {
+		t.Fatalf("the chief's page_get of its own page: %v", got)
+	}
+	sid := strconv.FormatInt(theirs, 10)
+	if got := f.tool(t, chief, pageGetTool, map[string]any{"page_id": theirs}); got["error"] != "no such page: "+sid {
+		t.Fatalf("the chief read another owner's page: %v", got)
+	}
+
+	// Every write, and page_responses, stays on the chief's own pages.
+	wid := strconv.FormatInt(worker, 10)
+	for name, args := range map[string]map[string]any{
+		pageUpdateTool:       {"page_id": worker, "blocks": json.RawMessage(`[{"type":"markdown","text":"hijack"}]`)},
+		pageShareRequestTool: {"page_id": worker},
+		pageResponsesTool:    {"page_id": worker},
+		pageLinkRevokeTool:   {"page_id": worker, "link_id": 1},
+	} {
+		if got := f.tool(t, chief, name, args); got["error"] != "no such page: "+wid {
+			t.Errorf("%s by the chief on the worker's page: %v", name, got)
+		}
+	}
+	p, err := f.pages.Page(f.as(f.owner, authz.ViaSession), worker)
+	if err != nil || p.CurrentVersion != 1 {
+		t.Fatalf("the worker's page after the chief's writes: %+v %v", p, err)
+	}
+	if ls, _ := f.pages.Links(f.as(f.owner, authz.ViaSession), worker); len(ls) != 0 {
+		t.Fatalf("the chief made a link on the worker's page: %+v", ls)
+	}
+	// Its own page it still changes.
+	if got := f.tool(t, chief, pageUpdateTool, map[string]any{"page_id": own, "blocks": json.RawMessage(`[{"type":"markdown","text":"v2"}]`)}); pnum(got["version"]) != 2 {
+		t.Fatalf("the chief's update of its own page: %v", got)
+	}
+}
+
+// TestOnlyTheChiefReadsWiderThanItsOwnPages: with a chief present, another
+// agent of the same owner, a mirrored session, and the other owner's chief
+// keep exactly what they had: their own pages.
+func TestOnlyTheChiefReadsWiderThanItsOwnPages(t *testing.T) {
+	f := newPageFixture(t)
+	f.newPageChief(t, f.owner, "")
+	otherChief := f.newPageChief(t, f.other, "")
+	worker := f.create(t, f.agent, "Worker's findings", `[{"type":"markdown","text":"worker-canary"}]`)
+	mine := f.create(t, f.agent2, "Second agent's page", `[{"type":"markdown","text":"second-canary"}]`)
+	wid := strconv.FormatInt(worker, 10)
+
+	if got := f.tool(t, f.agent2, pageGetTool, map[string]any{"page_id": worker}); got["error"] != "no such page: "+wid {
+		t.Errorf("another agent of the owner read the worker's page: %v", got)
+	}
+	rows := pageRows(t, f.tool(t, f.agent2, pageListTool, map[string]any{}))
+	if got := pageIDs(rows); !slices.Equal(got, []int64{mine}) {
+		t.Errorf("another agent's page_list: %v, want [%d]", got, mine)
+	}
+	if _, ok := rows[mine]["made_by"]; ok {
+		t.Errorf("a non-chief's row carries made_by: %v", rows[mine])
+	}
+	if got := f.tool(t, f.agent2, pageGetTool, map[string]any{"page_id": mine}); got["made_by"] != nil || got["yours"] != nil {
+		t.Errorf("a non-chief's page_get carries the chief's fields: %v", got)
+	}
+
+	ws := mirrorCaller("workstation", "0d1e2f3a-aaaa-4bbb-8ccc-000000000011")
+	mctx := f.as(f.owner, authz.ViaMirrorHost)
+	if got := f.toolAs(t, mctx, ws, pageGetTool, map[string]any{"page_id": worker}); got["error"] != "no such page: "+wid {
+		t.Errorf("a mirrored session read an agent's page: %v", got)
+	}
+	if rows := pageRows(t, f.toolAs(t, mctx, ws, pageListTool, map[string]any{})); len(rows) != 0 {
+		t.Errorf("a mirrored session lists agents' pages: %v", pageIDs(rows))
+	}
+
+	// The other owner's chief is a chief, but of another owner: row-level
+	// security keeps it out.
+	if got := f.tool(t, otherChief, pageGetTool, map[string]any{"page_id": worker}); got["error"] != "no such page: "+wid {
+		t.Errorf("another owner's chief read the page: %v", got)
+	}
+	if rows := pageRows(t, f.tool(t, otherChief, pageListTool, map[string]any{})); len(rows) != 0 {
+		t.Errorf("another owner's chief lists the owner's pages: %v", pageIDs(rows))
+	}
+}
+
+// TestTheHostChiefReadsItsOwnersPages: the chief running in its window on the
+// owner's chosen machine (hostChiefCaller) reads the worker's page too; another
+// session on the same machine does not.
+func TestTheHostChiefReadsItsOwnersPages(t *testing.T) {
+	const host, window, session = "workstation", "@41", "0d1e2f3a-aaaa-4bbb-8ccc-000000000021"
+	f := newPageFixture(t)
+	hosts := chiefpref.NewMemHost()
+	f.srv.ext.ChiefHost, f.srv.ext.ChiefPrefs, f.srv.ext.Mirror = hosts, &memChiefPrefs{}, newHostOfficerMirror()
+	f.newPageChief(t, f.owner, host)
+	h, err := hosts.BeginChiefSpawn(context.Background(), f.owner, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := hosts.RecordChiefSpawnWindow(context.Background(), f.owner, h.SpawnID, host, window, session); !ok || err != nil {
+		t.Fatalf("record the chief's window: %v %v", ok, err)
+	}
+	worker := f.create(t, f.agent, "Worker's findings", `[{"type":"markdown","text":"worker-canary"}]`)
+	wid := strconv.FormatInt(worker, 10)
+	mctx := f.as(f.owner, authz.ViaMirrorHost)
+	chief := toolCaller{asker: attention.Asker{MirrorHost: host, MirrorSession: session, Label: "chief on " + host}, mirrorWindow: window}
+	// CONTROL: the caller resolves to the host chief.
+	if _, ok := f.srv.hostChiefCaller(mctx, host, chief); !ok {
+		t.Fatal("CONTROL: the fixture's window is not the host chief")
+	}
+
+	rows := pageRows(t, f.toolAs(t, mctx, chief, pageListTool, map[string]any{}))
+	if got := pageIDs(rows); !slices.Equal(got, []int64{worker}) || rows[worker]["made_by"] != f.agent.Name || rows[worker]["yours"] != false {
+		t.Fatalf("the host chief's page_list: %v", rows)
+	}
+	if got := f.toolAs(t, mctx, chief, pageGetTool, map[string]any{"page_id": worker}); pnum(got["page_id"]) != worker || got["yours"] != false {
+		t.Fatalf("the host chief's page_get: %v", got)
+	}
+	if got := f.toolAs(t, mctx, chief, pageUpdateTool, map[string]any{"page_id": worker, "blocks": json.RawMessage(`[{"type":"markdown","text":"hijack"}]`)}); got["error"] != "no such page: "+wid {
+		t.Fatalf("the host chief updated the worker's page: %v", got)
+	}
+
+	// Another session on the same machine, in another window: creator scope.
+	other := toolCaller{asker: attention.Asker{MirrorHost: host, MirrorSession: "0d1e2f3a-aaaa-4bbb-8ccc-000000000022", Label: "build on " + host}, mirrorWindow: "@57"}
+	if got := f.toolAs(t, mctx, other, pageGetTool, map[string]any{"page_id": worker}); got["error"] != "no such page: "+wid {
+		t.Errorf("another session on the chief's machine read the worker's page: %v", got)
+	}
+}
+
+// TestAChiefTurnedOffReadsOnlyItsOwnPages: with its owner's chief switch off,
+// the chief row keeps only its creator scope (chiefActing, as every chief-only
+// tool).
+func TestAChiefTurnedOffReadsOnlyItsOwnPages(t *testing.T) {
+	f := newPageFixture(t)
+	chief := f.newPageChief(t, f.owner, "")
+	f.srv.ext.ChiefPrefs = &memChiefPrefs{choice: map[int64]bool{f.owner: false}}
+	octx := f.as(f.owner, authz.ViaAgent)
+	// CONTROL: still the chief, but not acting.
+	if !f.srv.isChiefAgent(octx, chief) || f.srv.chiefActing(octx, chief) {
+		t.Fatalf("CONTROL: chief=%v acting=%v", f.srv.isChiefAgent(octx, chief), f.srv.chiefActing(octx, chief))
+	}
+	worker := f.create(t, f.agent, "Worker's findings", `[{"type":"markdown","text":"worker-canary"}]`)
+	own := f.create(t, chief, "Chief's summary", `[{"type":"markdown","text":"chief-canary"}]`)
+	if got := pageIDs(pageRows(t, f.tool(t, chief, pageListTool, map[string]any{}))); !slices.Equal(got, []int64{own}) {
+		t.Errorf("a chief turned off lists %v, want [%d]", got, own)
+	}
+	if got := f.tool(t, chief, pageGetTool, map[string]any{"page_id": worker}); got["error"] != "no such page: "+strconv.FormatInt(worker, 10) {
+		t.Errorf("a chief turned off read the worker's page: %v", got)
+	}
+}
