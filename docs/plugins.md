@@ -2225,7 +2225,7 @@ approved stays approved until suspended).
 muster content-set policy put <plugin> --posting-officer social:main \
     --author-officer content:main --venue instagram --venue facebook \
     --max-entries 5 --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30 \
-    [--trust-host workbench [--auto-start-repo owner/name --max-starts-per-week 5]]
+    [--trust-host build-box [--auto-start-repo owner/name --max-starts-per-week 5]]
 muster content-set policy ls
 muster content-set policy disable <id>
 ```

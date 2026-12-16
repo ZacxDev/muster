@@ -75,13 +75,11 @@ func (s *PGStore) MintContentAuthorToken(ctx context.Context, id, taskID int64, 
 		return "", err
 	}
 	tok := ContentTokenPrefix + base64.RawURLEncoding.EncodeToString(b[:])
-	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET content_token_hash = $2
-		WHERE id = $1 AND owner_id = `+principalOwner+` AND host = $3 AND task_id = $4 AND content_token_hash IS NULL`,
-		id, HashContentToken(tok), host, taskID)
+	set, err := s.SetHostDispatchContentToken(ctx, id, taskID, host, HashContentToken(tok))
 	if err != nil {
 		return "", err
 	}
-	if tag.RowsAffected() != 1 {
+	if !set {
 		return "", errors.New("plugins: the dispatch row for the launch token was not found")
 	}
 	return tok, nil
