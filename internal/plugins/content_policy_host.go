@@ -46,7 +46,9 @@ func HashContentToken(tok string) string {
 }
 
 // LooksLikeContentToken reports whether tok has a launch token's prefix.
-func LooksLikeContentToken(tok string) bool { return strings.HasPrefix(tok, ContentTokenPrefix) && len(tok) > len(ContentTokenPrefix) }
+func LooksLikeContentToken(tok string) bool {
+	return strings.HasPrefix(tok, ContentTokenPrefix) && len(tok) > len(ContentTokenPrefix)
+}
 
 // TrustsHostFor reports whether the principal has an ENABLED, unexpired
 // policy whose authoring officer is officer and whose trusted host is host.
@@ -177,4 +179,3 @@ func (s *PGStore) HandoffAutoStartHolds(ctx context.Context, handoffID, pid int6
 		  AND h.auto_started_at > now() - interval '1 hour')`, handoffID, pid, officer, host, repo).Scan(&ok)
 	return ok, err
 }
-

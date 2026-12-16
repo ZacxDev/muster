@@ -40,9 +40,15 @@ func TestTheBindingCoversTheTrustedHostAndTheAutoStart(t *testing.T) {
 	for name, mut := range map[string]func(*ContentPolicy){
 		"trusted":    func(p *ContentPolicy) { p.TrustedHost = &h },
 		"other host": func(p *ContentPolicy) { p.TrustedHost = &h2 },
-		"auto-start": func(p *ContentPolicy) { p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo, 3 },
-		"other repo": func(p *ContentPolicy) { p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo2, 3 },
-		"other cap":  func(p *ContentPolicy) { p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo, 4 },
+		"auto-start": func(p *ContentPolicy) {
+			p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo, 3
+		},
+		"other repo": func(p *ContentPolicy) {
+			p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo2, 3
+		},
+		"other cap": func(p *ContentPolicy) {
+			p.TrustedHost, p.AutoStart, p.AutoStartRepo, p.MaxStartsPerWeek = &h, true, &repo, 4
+		},
 	} {
 		p := base
 		mut(&p)
