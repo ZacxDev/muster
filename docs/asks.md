@@ -79,7 +79,7 @@ by default so the volume is measured before the classifier is spent on it.
 The point of the log is to find the questions your agents could have answered
 themselves. Three readers, all of **your own** asks only:
 
-- **The Asks page's Log tab** (`/attention?tab=log`). Every filter — kind,
+- **The Asks History page's Log tab** (`/attention/history?tab=log`). Every filter — kind,
   outcome, who answered, when (the last 24 hours, 7 days, 30 days, or *All
   time*: every row kept), the app (Claude Code, opencode or an agent), host,
   project (repository) and session — is behind one

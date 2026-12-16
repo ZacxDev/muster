@@ -190,10 +190,10 @@ for (const vp of [
       await expect(card(page, id).locator('[data-ask-card-answer-text]')).toHaveText('Publish now');
       await expect(card(page, id).locator('[data-ask-card-option]'), 'nothing more to press').toHaveCount(0);
 
-      // The Asks queue: no longer open; its Done tab lists it answered.
+      // The Asks queue: no longer open; History's Done lists it answered.
       await page.goto(origin + '/attention');
       await expect(page.locator(`#ask-${id}`)).toHaveCount(0);
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
+      await page.goto(origin + '/attention/history');
       await expect(page.locator(`#answered-${id}`)).toContainText('Publish now');
     });
 

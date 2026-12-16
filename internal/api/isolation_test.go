@@ -56,6 +56,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -878,6 +879,8 @@ var isolationClasses = map[string]routeClass{
 	"GET /attention":        classList,
 	"GET /attention/items":  classList,
 	"GET /attention/drafts": classList,
+	// The Asks History page (asks_history.go): the caller's own.
+	"GET /attention/history": classList,
 	// The Log tab's panel reads the caller's own asks (row-level security;
 	// TestTheAskLogReadsAreTheCallersOwn drives B against A's rows).
 	"GET /attention/log": classList,
@@ -916,6 +919,12 @@ var isolationClasses = map[string]routeClass{
 	// A session wake's Retry delivery (migration 0177): one of the caller's
 	// wakes by id, under row-level security.
 	"POST /attention/wakes/{id}/retry": classParam,
+	// A waiting window's Done (asks_inline.go): the window is the session's
+	// own, read as it (waitingSessions); another's key is not found.
+	"POST /attention/sessions/done": classList,
+	// A stalled row's Dismiss (asks_inline.go): the episode read under the
+	// session's row-level security and checked to be its own.
+	"POST /attention/episodes/{id}/dismiss": classParam,
 	// Dictation (transcribe.go) names no object: it turns the caller's recording
 	// into text for the caller and reads or writes no row.
 	"POST /transcribe": classList,
@@ -1727,6 +1736,8 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		Pins:        pins.NewPG(pool),
 		SessionTags: sessiontags.NewPG(pool),
 		Recents:     recents.NewPG(pool),
+		// A waiting window's Done (0243): A's Done must not hide B's window.
+		WaitDone: waitdone.NewPG(pool),
 		// Session routing (0021), on: A's route is a real object B must not reach.
 		Routes:    plugins.NewPG(pool),
 		Routing:   &Routing{},
@@ -2508,6 +2519,11 @@ var sideEffectControlled = map[string]string{
 	// ghost alike. That another owner's Retry of A's wake reads nothing and
 	// queues nothing is TestAnotherOwnerNeitherSeesNorRetriesAWake.
 	"POST /attention/wakes/{id}/retry": "the walk's server has no session wakes: controlled in TestAnotherOwnerNeitherSeesNorRetriesAWake",
+	// A stalled row's Dismiss (asks_inline.go): the walk's server runs no
+	// session state, so every id answers 404 for A and the ghost alike. That
+	// another owner's Dismiss of A's episode is refused and ends nothing is
+	// TestAStalledRowIsDismissedStoppedOrRepliedToInPlace.
+	"POST /attention/episodes/{id}/dismiss": "the walk's server has no session state: controlled in TestAStalledRowIsDismissedStoppedOrRepliedToInPlace",
 	// The knock's withdrawal (plugin_notify.go): {ref} names no stored row. The
 	// tag it withdraws, and the record of which knocks are out, are the
 	// PRESENTING token's own plugin's, and the resolved goes to that token's

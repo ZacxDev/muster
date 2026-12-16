@@ -140,6 +140,7 @@ GET /attention/asks/{id}
 GET /attention/asks/{id}/attachments/{upload}
 GET /attention/badge
 GET /attention/drafts
+GET /attention/history
 GET /attention/items
 GET /attention/log
 GET /attention/open/{key}
@@ -405,7 +406,9 @@ POST /attention/asks/{id}/redeliver
 POST /attention/asks/{id}/stepup/passkey/options
 POST /attention/asks/{id}/stepup/passkey/verify
 POST /attention/chief-slots/{ask}/agents/{id}/stop
+POST /attention/episodes/{id}/dismiss
 POST /attention/opencode/answer
+POST /attention/sessions/done
 POST /attention/wakes/{id}/retry
 POST /auth/claim
 POST /auth/clear-caches

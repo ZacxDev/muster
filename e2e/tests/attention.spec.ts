@@ -199,7 +199,7 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   await page.goto(origin + '/attention');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
   await expect(page).toHaveTitle('Asks · muster');
-  await expect(page.locator('main').getByRole('tab'), 'no plugins, no ask log: Open and Done only').toHaveText(['Open', 'Done']);
+  await expect(page.locator('main').getByRole('tab'), 'one feed: no tabs').toHaveCount(0);
   const askItem = page.locator(`#ask-${id}`);
   await expect(askItem).toBeVisible();
   await expect(askItem.locator('[data-attention-text]')).toHaveText('Deploy the importer to production now?');

@@ -881,7 +881,7 @@ func TestChiefNudgeCoverageLeavesOutOfficersTheChiefAndOtherUsersAgents(t *testi
 func TestChiefNudgesTabListsDecisions(t *testing.T) {
 	f := newNudgeFixture(t, false)
 	f.pass(t)
-	body := f.page(t, "/attention?tab=nudges")
+	body := f.page(t, "/attention/history?tab=nudges")
 	if got := selectedTab(t, body, "asks-tabs-tab-"+asksTabNudges); got != "true" {
 		t.Fatalf("the nudges tab is not selected: %q", got)
 	}
@@ -1107,7 +1107,7 @@ func TestChiefNudgeTheClassifierLineDecidesTheDefault(t *testing.T) {
 	if sent != "CI is green on the PR. Shall I merge it?" {
 		t.Fatalf("the classifier was sent %q, not the session's last message", sent)
 	}
-	body := f.page(t, "/attention?tab=nudges")
+	body := f.page(t, "/attention/history?tab=nudges")
 	if !strings.Contains(body, "Classifier: needs_input · ask score 0.91 (needs_input 0.81, asks_permission 0.10, neither 0.09) · typesafe/jev-1.14-fake") {
 		t.Fatalf("the tab lacks the classification:\n%s", htmlRegion(body, `data-testid="nudges-list"`, `</ul>`))
 	}
@@ -1161,7 +1161,7 @@ func TestChiefNudgeAClassifierFailureFallsBackToTheChief(t *testing.T) {
 	if checks, _ := f.gw.seen(); len(checks) != 1 {
 		t.Fatalf("the chief was not asked: %v", checks)
 	}
-	if body := f.page(t, "/attention?tab=nudges"); !strings.Contains(body, "Classifier: failed (http-502); the chief decided alone") {
+	if body := f.page(t, "/attention/history?tab=nudges"); !strings.Contains(body, "Classifier: failed (http-502); the chief decided alone") {
 		t.Fatal("the tab does not show the classifier's failure")
 	}
 }

@@ -753,7 +753,7 @@ func (s *Server) handleOutreachBatchDecide(w http.ResponseWriter, r *http.Reques
 		http.Redirect(w, r, officerReturnDone(back, "batch-decided"), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, attentionPath+"?"+asksTabParam+"="+asksTabArchived, http.StatusSeeOther)
+	http.Redirect(w, r, asksHistoryPath+"?"+asksTabParam+"="+asksTabArchived, http.StatusSeeOther)
 }
 
 // withBatches is pending (pending drafts without their follows and likes)

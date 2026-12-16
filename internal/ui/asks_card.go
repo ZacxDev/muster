@@ -3,7 +3,6 @@ package ui
 import (
 	"html"
 	"strconv"
-	"strings"
 
 	g "maragu.dev/gomponents"
 )
@@ -42,18 +41,22 @@ import (
 // prefers-reduced-motion: reduce.
 
 const (
-	// AsksSwipeAreaClass is the tab panels' wrapper, the swipe area: at least
-	// most of a screen tall, so a sideways swipe on the empty space under a
-	// short feed still switches tabs.
-	AsksSwipeAreaClass = "flex min-h-[60dvh] min-w-0 flex-col"
 	// AsksFeedClass is a tab's feed: the <ul> of cards.
 	AsksFeedClass = "asks-feed flex flex-col gap-2"
 	// AsksFeedGridClass is the Asks page's own feeds: the same feed, its cards
-	// flowing into columns as the page widens (the card grid's steps,
-	// NavCardGridClass) — one on a phone or tablet, up to four on an
-	// ultrawide. A feed of one card inside another card (the morning report's)
-	// keeps AsksFeedClass.
-	AsksFeedGridClass = "asks-feed grid min-w-0 items-start gap-2 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4"
+	// flowing into AS MANY COLUMNS AS FIT (operator decision: the Asks page
+	// fills the width) — auto-fill columns at least AsksCardMinWidth wide, each
+	// taking an equal share of what is left, so a card is about 340–600px:
+	// three columns in a 1504px window, more on a wider screen, one on a phone
+	// (min(…, 100%): a card is never wider than the feed, so nothing scrolls
+	// sideways). The page drops its column cap for it (internal/api navFull).
+	// A feed of one card inside another card (the morning report's) keeps
+	// AsksFeedClass.
+	AsksFeedGridClass = "asks-feed grid min-w-0 items-start gap-2 grid-cols-[repeat(auto-fill,minmax(min(340px,100%),1fr))]"
+	// AsksFeedPartClass is a list that is PART of the feed grid (the stalled
+	// rows' <li> and <ul>): no box of its own, so its cards are the grid's
+	// own items and flow into its columns, never squeezed into one cell.
+	AsksFeedPartClass = "contents"
 	// AsksFeedCardClass is one card (an <li>). data-expanded drives the more
 	// region and the clamp (input.css).
 	AsksFeedCardClass = "asks-card relative flex min-w-0 flex-col gap-1.5 rounded-2xl bg-s1 p-3 ring-1 ring-inset ring-line focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus data-[expanded=true]:ring-edge"
@@ -282,17 +285,6 @@ var AsksAllClearHTML = AsksEmptyHTML(` data-testid="attention-empty" data-asks-e
 	`<svg class="h-8 w-8 text-st-complete-fg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg>`,
 	"All clear", "Nothing is waiting on you.", "")
 
-// AsksDraftsWaitHTML is the Open feed's empty state while reply drafts wait
-// (n > 0): NOT "All clear" — something is still pending, on the Drafts tab.
-// The same empty state, no check mark, and a link to the tab. Its count is its
-// own element (data-asks-drafts-n), so the feed's script can draw it from its
-// template (asks-drafts-wait-tpl) with the live number.
-func AsksDraftsWaitHTML(n int) string {
-	return strings.Replace(AsksEmptyHTML(` data-asks-empty="drafts"`, "", "Nothing else is open", AsksDraftsWaitWords(n),
-		`<a href="/attention?tab=drafts" class="`+AsksCardLinkClass+`" data-asks-drafts-link>Review drafts</a>`),
-		`<p class="text-sm text-fg2">`, `<p class="text-sm text-fg2" data-asks-drafts-wait>`, 1)
-}
-
 // AsksFixedCardAttrs are the attributes of an Asks card that does not expand
 // (a draft, an outreach batch, a nudge, a log row, a stalled session): it IS
 // a card (data-asks-card: the feed's keys reach it, and
@@ -308,15 +300,6 @@ func AsksWhoHTML(title, sub string) string {
 		return title
 	}
 	return title + `<span class="` + AsksSubClass + `">` + sub + `</span>`
-}
-
-// AsksDraftsWaitWords is the drafts empty state's sentence for n drafts.
-func AsksDraftsWaitWords(n int) string {
-	// "drafts", not "reply drafts": an officer's outbound post is one too.
-	if n == 1 {
-		return `<span data-asks-drafts-n>1</span> draft waits for your decision.`
-	}
-	return `<span data-asks-drafts-n>` + strconv.Itoa(n) + `</span> drafts wait for your decision.`
 }
 
 // AsksDraftsMarkerHTML is the Open feed's hidden note of how many reply drafts
@@ -387,8 +370,6 @@ var asksFeedScriptSrc = staticJS("asks-feed", asksFeedJS)
 // not include it.
 func AsksFeedScriptHTML() string { return nodeString(staticScript(asksFeedScriptSrc)) }
 
-// The swipe's thresholds are the shared tab swipe's (tab_swipe.go).
-
 // AsksCollapsingAttr marks a feed card whose answer or dismissal is in
 // flight (the feed script's leave); the Open feed's live refresh
 // (AttentionLiveScript) is held while one is, and runs on AsksCollapsedEvent,
@@ -399,9 +380,27 @@ const (
 	AsksCollapsedEvent = "asks:collapsed"
 )
 
+// AsksOpenWideAttr marks a feed card the feed's script opens on a wide
+// screen — where the side nav is beside the page, not a drawer
+// (musterNavDrawer, the ONE answer to that width) and the feed has columns
+// to spare: its full text readable in place (operator decision), unless the
+// reader folded it.
+const AsksOpenWideAttr = "data-asks-open-wide"
+
 // AsksSentToastPrefix leads the toast an accepted answer shows: "Sent to
 // <the session's name>" (the card's data-asks-who).
 const AsksSentToastPrefix = "Sent to "
+
+// AsksQueuedToastPrefix leads the toast a queued reply shows (a waiting
+// window's reply box, data-asks-reply-queue): "Queued for <the session's
+// name>".
+const AsksQueuedToastPrefix = "Queued for "
+
+// AsksRefreshEvent, dispatched on the Open feed, asks its live refresh
+// (AttentionLiveScript) to re-read the list now: a card form that keeps its
+// card (data-asks-stay: a queued reply, a queued message's Cancel) fires it
+// once the post is taken, so the card draws what the server holds now.
+const AsksRefreshEvent = "asks:refresh"
 
 // A card post's refusal when the server's own fragment is not what came back
 // (the feed's script: refusal), and the feed notice's lead when the card is
@@ -453,8 +452,6 @@ const AsksFeedNoticeHTML = `<p id="asks-feed-notice" role="alert" class="` + Ask
 //   - KEYBOARD (desktop): j/k or ↓/↑ (↓/↑ only from a card) move focus between
 //     cards, Enter expands, a focuses the answer box, d dictates, Esc
 //     collapses (or leaves the answer box for its card).
-//   - SWIPE: a horizontal swipe on the feed area switches tabs: the shared
-//     tab swipe (tab_swipe.go), the feed area its [data-tab-swipe].
 //   - TAB SLIDE: every tab change slides the new panel in from the side it
 //     came from (data-asks-slide; CSS).
 var asksFeedJS = `(function () {
@@ -462,7 +459,10 @@ var asksFeedJS = `(function () {
   window.__asksFeedInit = true;
   var CARD = '[data-asks-card]';
   var CONTROLS = 'a,button,input,textarea,select,label,summary,details,[contenteditable],[data-id-copy],[data-asks-media],[data-asks-controls]';
-  var expanded = {}, lastTab = -1;
+  // expanded / collapsed: the cards the reader opened or closed, by id — a
+  // live refresh draws each card as the server does (a feed card open), and
+  // keeps the reader's choice.
+  var expanded = {}, collapsed = {}, lastTab = -1;
   function reduced() { try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { return false; } }
   function feed() { return document.getElementById('attention-items'); }
   // openCards: every card (and stalled row) of list that is not settled in
@@ -483,7 +483,7 @@ var asksFeedJS = `(function () {
   }
   function visibleList() {
     var p = document.querySelector('[data-asks-tabs] [role="tabpanel"]:not([hidden])');
-    return p ? (p.querySelector('[data-asks-feed]') || p) : document.querySelector('[data-asks-page-card]');
+    return p ? (p.querySelector('[data-asks-feed]') || p) : (document.querySelector('[data-asks-page-card]') || feed());
   }
   // NOTHING MORE TO SHOW: a collapsed card with no more region whose clamped
   // lines (the question, the context line) already fit shows nothing new when
@@ -497,18 +497,39 @@ var asksFeedJS = `(function () {
     for (var i = 0; i < cl.length; i++) if (cl[i].scrollHeight > cl[i].clientHeight + 1) return true;
     return false;
   }
+  // 🔴 A CARD THAT IS OPEN is measured closed — the clamp only cuts a closed
+  // card — and opened again in the same task, before a paint.
   function markMore(root) {
     Array.prototype.forEach.call((root || document).querySelectorAll(CARD), function (c) {
-      if (c.hasAttribute('data-asks-fixed') || c.getAttribute('data-expanded') === 'true' || c.offsetParent === null) return;
+      if (c.hasAttribute('data-asks-fixed') || c.offsetParent === null) return;
+      var open = c.getAttribute('data-expanded') === 'true';
       var t = c.querySelector('[data-asks-toggle]');
-      if (hasMore(c)) {
+      if (open) c.setAttribute('data-expanded', 'false');
+      var more = hasMore(c);
+      if (open) c.setAttribute('data-expanded', 'true');
+      if (more) {
         c.removeAttribute('data-asks-nomore');
-        if (t) { t.removeAttribute('aria-disabled'); t.setAttribute('aria-expanded', 'false'); }
+        if (t) { t.removeAttribute('aria-disabled'); t.setAttribute('aria-expanded', open ? 'true' : 'false'); }
       } else {
+        // Nothing more to show: not "open" either (its text fits whole).
         c.setAttribute('data-asks-nomore', '');
+        if (open) c.setAttribute('data-expanded', 'false');
         if (t) { t.setAttribute('aria-disabled', 'true'); t.removeAttribute('aria-expanded'); }
       }
     });
+  }
+  // openWide: on a wide screen, the feed's cards (AsksOpenWideAttr) are
+  // opened — their full text readable in place — unless the reader folded
+  // one, or it has nothing more to show.
+  function openWide(root) {
+    // Wide: the side nav is beside the page, not a drawer (musterNavDrawer:
+    // the one answer to that width, appScript's).
+    if (!window.musterNavDrawer || window.musterNavDrawer()) return;
+    Array.prototype.forEach.call((root || document).querySelectorAll(CARD + '[` + AsksOpenWideAttr + `]'), function (c) {
+      if (c.id && collapsed[c.id]) return;
+      if (c.getAttribute('data-expanded') !== 'true') { c.classList.add('asks-instant'); setExpanded(c, true); }
+    });
+    requestAnimationFrame(function () { Array.prototype.forEach.call(document.querySelectorAll('.asks-instant'), function (c) { c.classList.remove('asks-instant'); }); });
   }
   var markTimer = 0;
   function markSoon() { clearTimeout(markTimer); markTimer = setTimeout(function () { markMore(document); }, 50); }
@@ -519,7 +540,7 @@ var asksFeedJS = `(function () {
     card.setAttribute('data-expanded', on ? 'true' : 'false');
     var t = card.querySelector('[data-asks-toggle]');
     if (t) t.setAttribute('aria-expanded', on ? 'true' : 'false');
-    if (card.id) { if (on) expanded[card.id] = true; else delete expanded[card.id]; }
+    if (card.id) { if (on) { expanded[card.id] = true; delete collapsed[card.id]; } else { delete expanded[card.id]; collapsed[card.id] = true; } }
   }
   // count: THE ONE OPEN COUNT (internal/api asksPendingOf), as the page has
   // it now — the Open feed's cards and stalled rows that wait on the reader
@@ -535,20 +556,14 @@ var asksFeedJS = `(function () {
     // The FEED's own empty state, a direct child: a nested empty line (the
     // stalled rows' "could not be read") is not it.
     var empty = list.querySelector(':scope > [data-asks-empty]');
-    // The empty state only when the Open feed holds nothing open (a card on
-    // its way out still counts as there until its post lands; a card settled
-    // in place does not): All clear with nothing pending at all, the drafts'
-    // state while drafts wait — under the settled cards.
-    if (!openCards(list).length) {
-      var want = d > 0 ? 'drafts' : '';
-      if (empty && (empty.getAttribute('data-asks-empty') || '') !== want) { empty.remove(); empty = null; }
+    // All clear only when nothing at all is open (a card on its way out
+    // still counts as there until its post lands; a card settled in place
+    // does not) and no draft waits: the drafts are cards of the same feed
+    // (#asks-drafts-pending), so no empty state stands in front of them.
+    if (!openCards(list).length && d === 0) {
       if (!empty) {
-        var tpl = document.getElementById(d > 0 ? 'asks-drafts-wait-tpl' : 'asks-empty-tpl');
-        if (tpl) {
-          var node = tpl.content.cloneNode(true), dn = node.querySelector('[data-asks-drafts-wait]');
-          if (dn) dn.innerHTML = d === 1 ? '` + AsksDraftsWaitWords(1) + `' : '` + AsksDraftsWaitWords(0) + `'.replace('>0<', '>' + d + '<');
-          list.insertBefore(node, m);
-        }
+        var tpl = document.getElementById('asks-empty-tpl');
+        if (tpl) list.insertBefore(tpl.content.cloneNode(true), m);
       }
     } else if (empty) empty.remove();
   }
@@ -639,6 +654,31 @@ var asksFeedJS = `(function () {
     var a = document.activeElement;
     if (l && l.next && (l.focus || !a || a === document.body)) focusCard(document.getElementById(l.next));
   }
+  // stay: the server took a post that KEEPS its card (data-asks-stay: a
+  // waiting window's queued reply, a queued message's Cancel). The card is
+  // not leaving after all; its box is emptied (a box holding text holds the
+  // live refresh back), and the feed is re-read now, so the card draws what
+  // the queue holds (Queued, with its Cancel) as the server says.
+  function stay(id, form) {
+    var l = leaving[id]; delete leaving[id];
+    var c = document.getElementById(id) || (l && l.node);
+    if (c) {
+      c.removeAttribute('` + AsksCollapsingAttr + `');
+      c.removeAttribute('data-asks-leaving');
+      c.removeAttribute('aria-busy');
+    }
+    var box = form.querySelector('textarea');
+    if (box) {
+      box.value = '';
+      try { box.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      if (document.activeElement === box) box.blur();
+    }
+    if (l && l.who && form.hasAttribute('data-asks-reply-queue') && window.toast) window.toast('` + AsksQueuedToastPrefix + `' + l.who, { tone: 'info' });
+    count();
+    released();
+    var list = feed();
+    if (list) try { list.dispatchEvent(new Event('` + AsksRefreshEvent + `')); } catch (e) {}
+  }
   // keepDrawn: the settled cards the server drew (?settled=: a plain form's
   // landing) are kept too, so the live refresh puts them back as well.
   function keepDrawn() {
@@ -650,10 +690,20 @@ var asksFeedJS = `(function () {
   // Only the server's own card fragment (asksCardFailed: text/html carrying
   // data-asks-card-refusal) is drawn as sent; anything else — a 401's JSON, a
   // 403, a network failure (status 0) — is one plain sentence, never raw.
-  function refusal(x) {
+  function refusal(x, plain) {
     var st = x ? x.status : 0, ct = '';
     try { ct = (x && x.getResponseHeader('Content-Type')) || ''; } catch (e) {}
     var body = x && typeof x.responseText === 'string' ? x.responseText : '';
+    // A reply box's refusal (the session send route answers in one plain
+    // sentence: not interactive, not confirmed, the prompt guard), as said.
+    if (plain && st >= 400 && ct.indexOf('text/plain') === 0 && body.trim() && body.length < 400) {
+      var pn = document.createElement('p');
+      pn.setAttribute('role', 'alert');
+      pn.setAttribute('data-asks-card-refusal', '');
+      pn.className = '` + AsksCardErrorClass + `';
+      pn.textContent = body.trim();
+      return pn;
+    }
     if (st >= 400 && ct.indexOf('text/html') === 0 && body.indexOf('data-asks-card-refusal') >= 0) {
       var t = document.createElement('template');
       t.innerHTML = body;
@@ -674,7 +724,7 @@ var asksFeedJS = `(function () {
   // post failed, never silently.
   function refused(id, x) {
     var l = leaving[id]; delete leaving[id];
-    var why = refusal(x), list = feed();
+    var why = refusal(x, l && l.plain), list = feed();
     var c = document.getElementById(id);
     if (!c && l && list && (!l.refreshed || l.listed)) {
       c = l.node;
@@ -729,7 +779,10 @@ var asksFeedJS = `(function () {
   document.addEventListener('htmx:beforeRequest', function (e) {
     var form = e.detail && e.detail.elt, card = feedCard(form);
     if (!card) return;
-    if (form.hasAttribute('data-attention-answer')) {
+    // An ANSWER: an ask's answer form, or a waiting session's reply box
+    // (data-asks-reply, internal/api asks_inline.go). A blank one is not sent.
+    var answering = form.hasAttribute('data-attention-answer') || form.hasAttribute('data-asks-reply');
+    if (answering) {
       var box = form.querySelector('textarea'), params = e.detail.requestConfig && e.detail.requestConfig.parameters;
       var opt = params && (params.get ? params.get('option') : params.option);
       if (!(opt && String(opt).trim()) && !(box && box.value.trim())) { e.preventDefault(); if (box) box.focus(); return; }
@@ -746,12 +799,20 @@ var asksFeedJS = `(function () {
     var id = form.getAttribute('data-asks-card-form');
     // An ANSWER (never a dismissal) says where it went once it is taken:
     // the card's session name (data-asks-who, the card head's own title).
-    if (leaving[id] && form.hasAttribute('data-attention-answer')) leaving[id].who = card.getAttribute('data-asks-who') || '';
+    if (leaving[id] && answering) leaving[id].who = card.getAttribute('data-asks-who') || '';
+    // A reply's refusal is the session send route's own sentence (plain text).
+    if (leaving[id] && form.hasAttribute('data-asks-reply')) leaving[id].plain = true;
+    // data-asks-then: once this post is taken, a second one to that route (a
+    // stalled agent's Stop, then its row's Dismiss).
+    var then = form.getAttribute('data-asks-then');
     form.addEventListener('htmx:afterRequest', function (ev) {
       if (ev.target !== form || !leaving[id]) return;
       var x = ev.detail && ev.detail.xhr;
-      if (x && x.status >= 200 && x.status < 300) settle(id, x);
-      else refused(id, x);
+      if (x && x.status >= 200 && x.status < 300) {
+        if (form.hasAttribute('data-asks-stay')) { stay(id, form); return; }
+        if (then) try { fetch(then, { method: 'POST', credentials: 'same-origin', headers: { 'HX-Request': 'true', '` + AsksCardHeader + `': '1' } }).catch(function () {}); } catch (err) {}
+        settle(id, x);
+      } else refused(id, x);
     }, { once: true });
   });
 
@@ -906,6 +967,7 @@ var asksFeedJS = `(function () {
     }
     if (open) count();
     markMore(list);
+    openWide(list);
   });
   // Which card had focus when a refresh replaced it (focusout fires first),
   // per feed.
@@ -938,11 +1000,9 @@ var asksFeedJS = `(function () {
   document.addEventListener('click', function (e) { if (e.target && e.target.closest && e.target.closest('#asks-tabs [role="tab"]')) setTimeout(slide, 0); });
   document.addEventListener('keydown', function (e) { if (e.target && e.target.closest && e.target.closest('#asks-tabs [role="tab"]')) setTimeout(slide, 0); });
   function remember() { Array.prototype.forEach.call(document.querySelectorAll('[data-asks-feed][id]'), function (l) { known[l.id] = ids(l); }); }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { watchTabs(); remember(); keepDrawn(); markMore(document); });
-  else { watchTabs(); remember(); keepDrawn(); markMore(document); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { watchTabs(); remember(); keepDrawn(); markMore(document); openWide(document); });
+  else { watchTabs(); remember(); keepDrawn(); markMore(document); openWide(document); }
   document.addEventListener('htmx:load', function () { watchTabs(); remember(); keepDrawn(); markSoon(); });
 
-  // THE SWIPE is the shared tab swipe's (tab_swipe.go): the feed area is
-  // its [data-tab-swipe] over #asks-tabs.
 })();
 `

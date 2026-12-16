@@ -151,7 +151,7 @@ for (const vp of [
       await expect(empty).toHaveText(`No asks match “no-such-words-${stamp}”. Clear`);
       await empty.getByRole('link', { name: 'Clear' }).click();
       await expect(page).toHaveURL(`${origin}/attention`);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('typing searches in place: no button, no navigation, focus stays in the box', async ({ page }) => {
@@ -159,7 +159,7 @@ for (const vp of [
       await page.goto(origin + '/attention');
       // The box has no Search button: typing is the search.
       await expect(page.locator('[data-asks-search] button')).toHaveCount(0);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
       // A marker on the window: a navigation (a reload, a redirect) loses it.
       await page.evaluate(() => { (window as unknown as { __kept: number }).__kept = 42; });
       const kept = () => page.evaluate(() => (window as unknown as { __kept?: number }).__kept);
@@ -178,7 +178,7 @@ for (const vp of [
       const got = await results.evaluateAll((els) => els.map((e) => e.getAttribute('data-ask-id')).sort());
       expect(got).toEqual([ids.answered, ids.deploy, ids.freetext, ids.rotate].map(String).sort());
       await expect(page.locator('[data-asks-search-count]')).toHaveText(/^4 results\s*Clear$/);
-      await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
       // The address says the search (a reload or a link keeps it), with no
       // new history entry per keystroke.
       await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(words)}`);
@@ -206,7 +206,7 @@ for (const vp of [
       await box(page).fill('');
       await expect(page).toHaveURL(`${origin}/attention`);
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(0);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
       await expect(page.locator(`#ask-${ids.rotate}`)).toBeVisible();
       expect(await kept(), 'the page navigated').toBe(42);
       await expect(box(page)).toBeFocused();
@@ -221,7 +221,7 @@ for (const vp of [
       await expect(page).toHaveURL(`${origin}/attention/asks/${ids.rotate}`);
       await page.goBack();
       await expect(page).toHaveURL(`${origin}/attention`);
-      await expect(page.locator('[data-asks-tabs]')).toBeVisible();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeVisible();
     });
 
     test('a result opened from a typed search comes Back to that search', async ({ page }) => {
@@ -237,7 +237,7 @@ for (const vp of [
       await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
       // The box says what the results are for.
       await expect(box(page)).toHaveValue(words);
-      await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+      await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
     });
 
     test('a slow earlier search never lands over a newer one, and the box shows it is searching', async ({ page }) => {
@@ -290,17 +290,22 @@ for (const vp of [
       await signIn(page, origin);
       await page.goto(origin + '/attention');
       const cardEl = page.locator(`#ask-${ids.deploy}`);
-      await expect(cardEl).toHaveAttribute('data-expanded', 'false');
+      await expect(cardEl).toBeVisible();
+      await page.waitForLoadState('load');
+      // Open on a wide screen, folded on a phone: whatever it is drawn, the
+      // chip never changes it.
+      const s0 = (await cardEl.getAttribute('data-expanded')) ?? 'false';
+      const s1 = s0 === 'true' ? 'false' : 'true';
       const chip = cardEl.locator('button[data-id-copy]');
       await expect(chip).toHaveCount(1);
       await expect(chip).toHaveAccessibleName(`Copy Ask #${ids.deploy}`);
       await expect(chip).toHaveText(`Ask #${ids.deploy}`);
-      // Control: this card DOES expand when its head is tapped (so "it did not
-      // expand" below is a claim about the chip).
+      // Control: this card DOES toggle when its chevron is tapped (so "it
+      // did not toggle" below is a claim about the chip).
       await cardEl.locator('[data-asks-toggle]').click();
-      await expect(cardEl).toHaveAttribute('data-expanded', 'true');
+      await expect(cardEl).toHaveAttribute('data-expanded', s1);
       await cardEl.locator('[data-asks-toggle]').click();
-      await expect(cardEl).toHaveAttribute('data-expanded', 'false');
+      await expect(cardEl).toHaveAttribute('data-expanded', s0);
 
       // The copy is announced in ONE polite live region, there before the
       // copy (a region added with its words is not reliably read out).
@@ -314,7 +319,7 @@ for (const vp of [
       // The focused button keeps its name while it says Copied.
       await expect(chip).toHaveAccessibleName(`Copy Ask #${ids.deploy}`);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Ask #${ids.deploy}`);
-      await expect(cardEl).toHaveAttribute('data-expanded', 'false');
+      await expect(cardEl).toHaveAttribute('data-expanded', s0);
       await expect(chip).toHaveText(`Ask #${ids.deploy}`, { timeout: 5_000 });
       await expect(chip).toHaveAccessibleName(`Copy Ask #${ids.deploy}`);
 
@@ -325,7 +330,7 @@ for (const vp of [
       await page.keyboard.press('Enter');
       await expect(chip).toHaveText('Copied');
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`Ask #${ids.deploy}`);
-      await expect(cardEl).toHaveAttribute('data-expanded', 'false');
+      await expect(cardEl).toHaveAttribute('data-expanded', s0);
 
       // The step-up card names its draft in its title, and is an ask with its own id.
       const stepUp = page.locator(`#ask-${card}`);
@@ -355,6 +360,6 @@ test.describe('no script', () => {
     await box(page).press('Enter');
     await expect(page).toHaveURL(`${origin}/attention?q=${encodeURIComponent(agent.toUpperCase())}`);
     await expect(page.locator('[data-asks-search-result]')).toHaveCount(4);
-    await expect(page.locator('[data-asks-tabs]')).toBeHidden();
+    await expect(page.locator('[data-asks-feed-grid]')).toBeHidden();
   });
 });

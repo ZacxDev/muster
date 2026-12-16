@@ -794,6 +794,10 @@ export const chiefSlotsPort = port + 880;
 // chat, and the pin of an earlier primary's — its own password-mode server
 // (+890), clear of the blocks above.
 export const chiefChatAsksPort = port + 890;
+// tests/asks-one-feed.spec.ts: the Asks page as the owner works through it —
+// its own password-mode server with the mirror on and a fake host (+900),
+// clear of the blocks above.
+export const asksOneFeedPort = port + 900;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

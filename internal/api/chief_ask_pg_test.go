@@ -289,7 +289,7 @@ func TestTheAnsweredListNamesTheChiefsAnswer(t *testing.T) {
 	}
 	byOwner := f.mirrorAsk(t, focusSID, "Deploy?")
 	f.answerForm(t, byOwner, "not today")
-	page := f.page(t, "/attention")
+	page := f.page(t, "/attention/history")
 	if item := answeredItem(page, byChief); !strings.Contains(item, "Your chief's answer: release/1.4") || strings.Contains(item, "Your answer:") {
 		t.Errorf("the chief's answer on the Answered list:\n%s", item)
 	}

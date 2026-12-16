@@ -141,6 +141,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		Pins:              stubPins{},
 		SessionTags:       stubSessionTags{},
 		Recents:           stubRecents{},
+		WaitDone:          &memWaitDone{},
 		Focus:             stubFocus{},
 		FocusSummarizer:   stubSummarizer{},
 		CharterSummarizer: &focus.ScaleDown{},

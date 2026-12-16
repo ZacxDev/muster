@@ -298,11 +298,10 @@ for (const vp of [
       const approve = controls.locator('[data-draft-approve]');
       await expectFullLabel(approve, 'Approve and send');
       await expect(controls.locator('[data-draft-reject]')).toBeVisible();
-      // The Drafts tab draws the same draft once, naming the same request.
-      const drafted = page.locator(`li#draft-${draftID}`);
-      await expect(drafted).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-request][data-ask-id="${cardID}"]`)).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-asks] a[data-id="${cardID}"]`)).toHaveCount(1);
+      // ONE DRAFT, ONE CARD on the one feed: the draft is drawn in its
+      // request's place, never again in the feed's drafts list.
+      await expect(page.locator(`li#draft-${draftID}`)).toHaveCount(0);
+      await expect(page.locator(`[data-draft-id="${draftID}"]`)).toHaveCount(1);
       // The card's own Confirm/Refuse are never drawn: it is answered only on the phone.
       await expect(card.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
       await expect(card.getByRole('button', { name: 'Refuse', exact: true })).toHaveCount(0);
@@ -442,11 +441,11 @@ for (const vp of [
       // (The agent's page opens on its latest session: ?session=N.)
       await expect(page).toHaveURL(new RegExp(`^${origin}/agents/${agentName}(\\?session=\\d+)?$`));
 
-      // THE DONE TAB lists it, with the reason.
+      // HISTORY's Done lists it, with the reason: one tap from the feed.
       await page.goto(`${origin}/attention`);
-      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the Open tab').toHaveCount(0);
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
-      await expect(page).toHaveURL(`${origin}/attention?tab=done`);
+      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the feed').toHaveCount(0);
+      await page.locator('[data-asks-history-link]').click();
+      await expect(page).toHaveURL(`${origin}/attention/history`);
       const done = page.locator(`#answered-${cardID}`);
       await expect(done).toBeVisible();
       await expect(done.locator('[data-asks-outcome-state]')).toHaveText('Rejected in the web UI');

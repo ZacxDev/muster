@@ -217,19 +217,16 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   expect((await plugin.post('/plugin/v1/drafts/claim', { data: { wait_seconds: 0 } })).status()).toBe(204);
 
   // 6. REPLY DRAFTS LIVE ON THE ASKS PAGE, not /plugins. /plugins points
-  //    there; the Open tab does not list the draft (it points at the Reply
-  //    drafts tab); the tab, tapped, puts itself in the URL.
+  //    there; the draft is a card of the one feed (its drafts list, beside
+  //    the queue's), no tab to open.
   await page.goto(browserURL + '/plugins');
   await expect(page.locator('[id^="draft-"]'), '/plugins draws no drafts').toHaveCount(0);
   await expect(page.getByTestId('plugins-drafts-moved')).toBeVisible();
   await page.goto(browserURL + '/attention');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
-  await expect(page.getByRole('tab', { name: 'Open', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('#attention-items #draft-' + draftID), 'the Open tab does not list the draft').toHaveCount(0);
-  await expect(page.locator('#attention-items [data-testid="attention-drafts-pointer"]'), 'no drafts line on the Open tab').toHaveCount(0);
-  await expect(card(page, draftID)).toBeHidden();
-  await page.getByRole('tab', { name: 'Drafts (1)' }).tap();
-  await expect(page).toHaveURL(browserURL + '/attention?tab=drafts');
+  await expect(page.locator('#asks-tabs'), 'one feed: no tabs').toHaveCount(0);
+  await expect(page.locator('#attention-items #draft-' + draftID), 'the queue\'s list does not list the draft').toHaveCount(0);
+  await expect(page.locator('#attention-items [data-testid="attention-drafts-pointer"]'), 'no drafts line').toHaveCount(0);
   const c = page.locator('#asks-drafts-pending').locator(`#draft-${draftID}`);
   await expect(c).toBeVisible();
   await expect(c).toHaveAttribute('data-draft-status', 'pending');
@@ -255,11 +252,11 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   await options;
   await expect(page.locator('#term-confirm-passkey')).toBeVisible();
   await Promise.all([
-    page.waitForURL((u) => u.pathname === '/attention' && u.search === `?tab=archived&draft=${draftID}` && u.hash === `#draft-${draftID}`),
+    page.waitForURL((u) => u.pathname === '/attention/history' && u.search === `?tab=archived&draft=${draftID}` && u.hash === `#draft-${draftID}`),
     page.locator('#term-confirm-passkey').tap(),
   ]);
-  //    Decided, it leaves Awaiting decision and is in Archived, waiting for the
-  //    plugin, its approval still withdrawable.
+  //    Decided, it leaves the feed and is on History's Drafts (the decided
+  //    ones), waiting for the plugin, its approval still withdrawable.
   const archived = (id: number) => page.locator('#asks-drafts-archived').locator(`#draft-${id}`);
   await expect(archived(draftID)).toBeVisible();
   await expect(archived(draftID)).toHaveAttribute('data-draft-status', 'approved');
@@ -346,7 +343,6 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     expect(rj.isError, rj.text).toBe(false);
     const rejectID = (JSON.parse(rj.text) as { draft_id: number }).draft_id;
     await dp.goto(browserURL + '/attention');
-    await dp.getByRole('tab', { name: 'Drafts (1)' }).click();
     const pend = dp.locator('#asks-drafts-pending').locator(`#draft-${rejectID}`);
     await expect(pend).toBeVisible();
     await Promise.all([
@@ -357,7 +353,6 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     await expect(darch(rejectID)).toBeVisible();
     await expect(darch(rejectID)).toHaveAttribute('data-draft-status', 'rejected');
     await expect(darch(rejectID).locator('form'), 'a rejected draft offers nothing').toHaveCount(0);
-    await expect(dp.locator('#asks-drafts-pending [data-drafts-empty]')).toHaveCount(1);
 
     const wd = await mcpCall('reply_draft', { message_id: m2ID, body: 'Yes, Friday.' });
     expect(wd.isError, wd.text).toBe(false);
@@ -402,14 +397,12 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     await pendA.locator('[data-draft-approve]').click();
     expect((await refused).status(), 'approving the superseded A is refused').toBe(409);
     await expect(dp.getByRole('alert')).toContainText('no longer awaiting this decision (it is superseded)');
-    // The refusal page leaves no POST-only address behind: it is /attention.
-    await expect(dp).toHaveURL(browserURL + '/attention?tab=archived');
-    // The archived list is shown (?tab=archived); "Hide archived" puts the
-    // address back on the Drafts tab.
-    await dp.locator('[data-drafts-show-archived]').click();
-    await expect(dp).toHaveURL(browserURL + '/attention?tab=drafts');
+    // The refusal page leaves no POST-only address behind: it is History's
+    // Drafts (the decided ones), where A is now.
+    await expect(dp).toHaveURL(browserURL + '/attention/history?tab=archived');
     const reloaded = await dp.reload();
-    expect(reloaded!.status(), 'a reload of the refusal page is a GET of /attention').toBe(200);
+    expect(reloaded!.status(), 'a reload of the refusal page is a GET of the History page').toBe(200);
+    await dp.goto(browserURL + '/attention');
     const pendB = dp.locator('#asks-drafts-pending').locator(`#draft-${bID}`);
     await expect(pendB).toHaveAttribute('data-draft-status', 'pending');
     //    "Show the latest" re-draws the list on request: C supersedes B.
@@ -424,11 +417,11 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     await expect(dp.getByTestId('drafts-changed')).toBeHidden();
 
     // An OLD notification's link (/plugins#draft-N) is sent on to the Asks
-    // page and lands on the card — in Archived, since it was decided.
+    // page and lands on the card — on History's Drafts, since it was decided.
     await dp.goto(browserURL + '/plugins#draft-' + rejectID);
-    await dp.waitForURL((u) => u.pathname === '/attention' && u.hash === `#draft-${rejectID}`);
+    await dp.waitForURL((u) => u.pathname === '/attention/history' && u.hash === `#draft-${rejectID}`);
     await expect(darch(rejectID)).toBeVisible();
-    await expect(dp.locator('[data-drafts-show-archived]')).toHaveAttribute('aria-expanded', 'true');
+    await expect(dp.locator('#asks-tabs-tab-archived')).toHaveAttribute('aria-selected', 'true');
   } finally {
     await desk.close();
   }

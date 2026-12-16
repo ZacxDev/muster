@@ -235,7 +235,7 @@ func TestTheAskLogReadsAreTheCallersOwn(t *testing.T) {
 	if sb.Total != 1 || sa.Total != 3 {
 		t.Fatalf("summaries: B %d A %d; want 1 and 3", sb.Total, sa.Total)
 	}
-	for _, path := range []string{askLogPanelPath, attentionPath + "?tab=log"} {
+	for _, path := range []string{askLogPanelPath, asksHistoryPath + "?tab=log"} {
 		bw, aw := f.session(t, path, f.b), f.session(t, path, f.a)
 		if bw.Code != http.StatusOK || strings.Contains(bw.Body.String(), f.canary) || !strings.Contains(bw.Body.String(), "Run the migration?") {
 			t.Fatalf("B's %s: %d; must hold B's ask and none of A's:\n%s", path, bw.Code, bw.Body)
@@ -323,9 +323,9 @@ func TestTheAskLogAPIFiltersPagesAndSummarises(t *testing.T) {
 // drawn, saying "set MUSTER_ASK_LOG=1 and restart".
 func TestTheLogTabSaysWhetherTheLogIsOffEmptyOrFiltered(t *testing.T) {
 	off := newAskReadFixture(t, false)
-	body := off.session(t, attentionPath+"?tab=log", off.a).Body.String()
+	body := off.session(t, asksHistoryPath+"?tab=log", off.a).Body.String()
 	if strings.Contains(body, `data-tab="log"`) || strings.Contains(body, `data-testid="log-panel"`) || strings.Contains(body, "data-asklog-off") ||
-		strings.Contains(body, "MUSTER_ASK_LOG") || !regexp.MustCompile(`aria-selected="true"[^>]*data-tab="open"|data-tab="open"[^>]*aria-selected="true"`).MatchString(body) {
+		strings.Contains(body, "MUSTER_ASK_LOG") || !regexp.MustCompile(`aria-selected="true"[^>]*data-tab="done"|data-tab="done"[^>]*aria-selected="true"`).MatchString(body) {
 		t.Fatalf("the page with the log off:\n%s", body)
 	}
 	for _, path := range []string{apiAsksLogPath, apiAsksSumPath} {
@@ -366,12 +366,16 @@ func TestTheLogTabSaysWhetherTheLogIsOffEmptyOrFiltered(t *testing.T) {
 func TestTheAsksPageReadsTheLogOnlyOnItsTab(t *testing.T) {
 	f := newAskReadFixture(t, true)
 	f.seedTwoOwners(t)
-	page := f.session(t, attentionPath+"?kind=attention_ask", f.a).Body.String()
+	page := f.session(t, asksHistoryPath+"?kind=attention_ask", f.a).Body.String()
 	if !strings.Contains(page, `data-asklog-lazy data-src="/attention/log?kind=attention_ask"`) || strings.Contains(page, f.canary) ||
-		selectedTab(t, page, "asks-tabs-tab-open") != "true" {
-		t.Fatalf("the Ask tab's page: the log is not a placeholder, or was read:\n%s", page)
+		selectedTab(t, page, "asks-tabs-tab-done") != "true" {
+		t.Fatalf("History on Done: the log is not a placeholder, or was read:\n%s", page)
 	}
-	page = f.session(t, attentionPath+"?tab=log&kind=attention_ask", f.a).Body.String()
+	// The feed draws no log at all.
+	if feed := f.session(t, attentionPath, f.a).Body.String(); strings.Contains(feed, "data-asklog") || strings.Contains(feed, f.canary) {
+		t.Fatalf("the feed draws the log:\n%s", feed)
+	}
+	page = f.session(t, asksHistoryPath+"?tab=log&kind=attention_ask", f.a).Body.String()
 	if selectedTab(t, page, "asks-tabs-tab-log") != "true" || strings.Contains(page, "data-asklog-lazy data-src") ||
 		len(regexp.MustCompile(`data-asklog-row `).FindAllString(page, -1)) != 1 {
 		t.Fatalf("?tab=log: the Log tab is not drawn with its one filtered row:\n%s", page)

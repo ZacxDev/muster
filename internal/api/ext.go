@@ -44,6 +44,7 @@ import (
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // Extensions are the server's optional dependencies. A Server built without
@@ -341,6 +342,11 @@ type Extensions struct {
 	// migration 0018): the session switcher's Recent view, and where home goes
 	// with no chief. nil (no database): no visit is recorded and Recent is empty.
 	Recents recents.Store
+
+	// WaitDone is each user's waiting windows marked Done on the Asks page
+	// (internal/waitdone, migration 0243), kept across a restart until the
+	// window waits again. nil (no database): a waiting card draws no Done.
+	WaitDone waitdone.Store
 
 	// SendQueue is the server-side send queue (internal/sendqueue, migration
 	// 0019). nil (no database): no composer draws Queue, the queue routes answer

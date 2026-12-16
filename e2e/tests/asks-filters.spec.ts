@@ -5,23 +5,22 @@ import { signIn } from '../lib/signin';
 import { asksFiltersPort, dsn, repoRoot, versionA } from '../lib/env';
 import { startServer, Running } from '../lib/server';
 
-// THE ASKS PAGE'S FILTER CHIPS (internal/api asks_filter.go, ui/asks_chips.go;
-// operator decisions "One-tap chips in the URL", source = "The officer or
-// agent"), in a real browser against a real muster-server with plugins on, at
+// THE ASKS PAGE'S FILTER (internal/api asks_filter.go): the address names it
+// (?from=<source>, ?type=<type>) — a session page's asks badge links with
+// ?from= — in a real browser against a real muster-server with plugins on, at
 // a phone (390×844, touch), a desktop (1440×900) and a phone with no script:
 //
-//   - the row sits under the search box: Questions, Confirmations, Drafts,
-//     Notices, then the sources, the marketing officer first (the busiest);
-//   - ONE TAP on the marketing officer's chip keeps only what it raised — its
-//     questions and the step-up card a SESSION filed for its draft on Open,
-//     its answered question on Answered, its draft on Drafts — and the address
-//     says so (?from=officer:…); a tap on the active chip clears it, and Back
-//     undoes the tap;
+//   - the feed draws NO chip row (operator decision: the one feed);
+//   - ?from= the marketing officer keeps only what it raised — its questions
+//     and the step-up card a SESSION filed for its draft (drawn as the draft's
+//     own card, so the drafts list does not draw it again), and on History's
+//     Done its answered question — and its line says whose asks these are,
+//     with Show all back to every one; ?type= narrows it again;
 //   - nothing of the other owner's (the same officer id) is ever listed.
 //
 // The queue is fixture rows (e2e/asksfiltfix), re-seeded before every test.
 //
-// 🔴 RED AT THE BASE: there is no chip row.
+// 🔴 RED AT THE BASE: the feed drew a chip row.
 
 const origin = `http://localhost:${asksFiltersPort}`;
 const stamp = 'filters' + Date.now().toString(36);
@@ -63,7 +62,6 @@ const OWN = ['mkt_ask', 'mkt_ask2', 'mkt_stepup', 'mkt_answered', 'mkt_draft', '
   'session_ask', 'notice', 'other_mkt_ask', 'other_sales_ask', 'other_draft'];
 const mine = (got: number[]) => got.filter((id) => OWN.some((k) => ids[k] === id)).sort((a, b) => a - b);
 const sorted = (...n: number[]) => n.slice().sort((a, b) => a - b);
-const marketingChip = (page: Page) => page.locator('[data-asks-chips] a[data-asks-chip="from"][data-asks-chip-key="officer:1:marketing:acme"]');
 
 for (const vp of [
   { name: 'phone 390×844', js: true, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
@@ -73,62 +71,40 @@ for (const vp of [
   test.describe(vp.name, () => {
     test.use(vp.use);
 
-    test('one tap on the Marketing chip shows only what the marketing officer raised', async ({ page }) => {
+    test('the feed draws no chip row; a ?from= link shows only what the marketing officer raised, and Show all shows every ask', async ({ page }) => {
       await signIn(page, origin);
       await page.goto(origin + '/attention');
-      const row = page.locator('nav[data-asks-chips]');
-      await expect(row).toBeVisible();
-      // Under the search box.
-      const sb = await page.locator('form[data-asks-search]').boundingBox();
-      const rb = await row.boundingBox();
-      expect(rb!.y, 'the chip row is under the search box').toBeGreaterThanOrEqual(sb!.y + sb!.height - 1);
-      await expect(row.locator('a[data-asks-chip="type"] > span:first-child')).toHaveText(['Questions', 'Confirmations', 'Drafts', 'Notices']);
-      const chip = marketingChip(page);
-      await expect(chip).toBeVisible();
-      await expect(chip.locator('span').first()).toHaveText('Marketing — Acme');
-      // The busiest source comes first: the session whose release notes fill
-      // the feed; the marketing officer is inline too, not under More.
-      await expect(row.locator('a[data-asks-chip="from"]').first()).toHaveAttribute('data-asks-chip-key', 'session:ws-filters:Release notes');
-      await expect(row.locator('[data-asks-chips-more] [data-asks-chip-key="officer:1:marketing:acme"]')).toHaveCount(0);
-      // No other owner's officer is a chip, anywhere on the page.
-      await expect(page.locator('[data-asks-chip-key$=":sales:zeta"]')).toHaveCount(0);
+      await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
       await expect(page.locator('body')).not.toContainText('OTHER OWNER');
       const allOpen = mine(await listed(page, '#attention-items', 'ask-'));
-      expect(allOpen.length, 'control: the unfiltered Open tab lists the other sources too').toBeGreaterThan(3);
+      expect(allOpen.length, 'control: the unfiltered feed lists the other sources too').toBeGreaterThan(3);
 
-      // ONE TAP.
-      if (vp.use.hasTouch) await chip.tap();
-      else await chip.click();
-      await expect(page).toHaveURL(/[?&]from=officer%3A1%3Amarketing%3Aacme/);
-      await expect(marketingChip(page)).toHaveAttribute('aria-current', 'true');
-      expect(mine(await listed(page, '#attention-items', 'ask-')), 'Open').toEqual(sorted(ids.mkt_ask, ids.mkt_ask2, ids.mkt_stepup));
-      expect(mine(await listed(page, '#attention-answered', 'answered-')), 'Done').toEqual([ids.mkt_answered]);
-      expect(mine(await listed(page, '#asks-drafts-pending', 'draft-')), 'Drafts').toEqual([ids.mkt_draft]);
+      // A session page's badge's link: ?from= the source.
+      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme');
+      expect(mine(await listed(page, '#attention-items', 'ask-')), 'the feed').toEqual(sorted(ids.mkt_ask, ids.mkt_ask2, ids.mkt_stepup));
+      // ONE DRAFT, ONE CARD: the draft is the step-up card's, not drawn again.
+      expect(mine(await listed(page, '#asks-drafts-pending', 'draft-')), 'the drafts list').toEqual([]);
       await expect(page.locator('body')).not.toContainText('OTHER OWNER');
+      await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
+      // History's Done, under the same filter: its answered question.
+      await page.goto(origin + '/attention/history?from=officer%3A1%3Amarketing%3Aacme');
+      expect(mine(await listed(page, '#attention-answered', 'answered-')), 'Done').toEqual([ids.mkt_answered]);
 
-      // A tap on the active chip clears it.
-      if (vp.use.hasTouch) await marketingChip(page).tap();
-      else await marketingChip(page).click();
+      // Show all clears it.
+      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme');
+      const all = page.locator('[data-testid="asks-filter"] [data-asks-filter-all]');
+      await expect(all).toBeVisible();
+      if (vp.use.hasTouch) await all.tap();
+      else await all.click();
       await expect(page).toHaveURL(origin + '/attention');
       expect(mine(await listed(page, '#attention-items', 'ask-'))).toEqual(allOpen);
-      // Back is the filtered page again.
-      await page.goBack();
-      await expect(page).toHaveURL(/[?&]from=officer%3A1%3Amarketing%3Aacme/);
-      expect(mine(await listed(page, '#attention-items', 'ask-')), 'Back').toEqual(sorted(ids.mkt_ask, ids.mkt_ask2, ids.mkt_stepup));
     });
 
-    test('a type chip and a source chip together, and Clear', async ({ page }) => {
+    test('a type and a source together', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme');
-      const confirmations = page.locator('[data-asks-chips] a[data-asks-chip="type"][data-asks-chip-key="confirmation"]');
-      if (vp.use.hasTouch) await confirmations.tap();
-      else await confirmations.click();
-      await expect(page).toHaveURL(/type=confirmation/);
-      await expect(page).toHaveURL(/from=officer%3A1%3Amarketing%3Aacme/);
+      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme&type=confirmation');
       expect(mine(await listed(page, '#attention-items', 'ask-'))).toEqual([ids.mkt_stepup]);
-      await page.locator('[data-asks-chips-clear]').click();
-      await expect(page).toHaveURL(origin + '/attention');
-      await expect(page.locator('[data-asks-chips] a[aria-current="true"]')).toHaveCount(0);
+      await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
     });
   });
 }

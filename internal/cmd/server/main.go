@@ -112,6 +112,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/usageping"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 const (
@@ -484,6 +485,8 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		ext.SessionTags = sessiontags.NewPG(pool)
 		// The per-user recently viewed entries (migration 0018): the switcher's Recent.
 		ext.Recents = recents.NewPG(pool)
+		// The Asks page's Done of a waiting window (migration 0243).
+		ext.WaitDone = waitdone.NewPG(pool)
 		// The server-side send queue (migration 0019); RunSendQueue delivers it.
 		ext.SendQueue = sendqueue.NewPG(pool)
 		ext.SendQueueIdle = cfg.SendQueueIdle

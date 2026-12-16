@@ -193,7 +193,7 @@ func TestAnInlineAnswerIsTheAskPagesAnswer(t *testing.T) {
 			t.Errorf("%s does not read answered:\n%s", name, b)
 		}
 	}
-	if done := f.page(t, "/attention?tab=done"); !strings.Contains(done, tInlineQuestion) {
+	if done := f.page(t, "/attention/history?tab=done"); !strings.Contains(done, tInlineQuestion) {
 		t.Errorf("the Asks queue's Done tab does not list the ask answered in the chat")
 	}
 }

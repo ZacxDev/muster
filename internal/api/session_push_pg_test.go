@@ -630,8 +630,13 @@ func TestTheAsksPageDrawsStalledAndWaitingRows(t *testing.T) {
 			t.Fatalf("section lacks %q:\n%s", want, sec)
 		}
 	}
-	if strings.Contains(sec, "<textarea") || strings.Contains(sec, "<form") {
-		t.Fatalf("an answer box in the section:\n%s", sec)
+	// No ASK's answer form: a stalled row is not an ask. Its controls are
+	// the row's own (asks_inline.go): Dismiss, and a reply to its window.
+	if strings.Contains(sec, "data-attention-answer") {
+		t.Fatalf("an ask's answer form in the section:\n%s", sec)
+	}
+	if !strings.Contains(sec, "data-asks-episode-dismiss") {
+		t.Fatalf("the stalled row has no Dismiss:\n%s", sec)
 	}
 }
 

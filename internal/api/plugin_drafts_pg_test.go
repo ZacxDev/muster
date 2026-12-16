@@ -307,7 +307,7 @@ func TestAReplyDraftGoesFromTheChiefToThePluginOnceThroughTheRealPlane(t *testin
 
 	// 5. Fresh approval → one claim.
 	if rec := d.do("POST", approve, "", d.session(d.a, false, true)); rec.Code != http.StatusSeeOther ||
-		rec.Header().Get("Location") != "/attention?tab=archived&draft="+strconv.FormatInt(draftID, 10)+"#draft-"+strconv.FormatInt(draftID, 10) {
+		rec.Header().Get("Location") != "/attention/history?tab=archived&draft="+strconv.FormatInt(draftID, 10)+"#draft-"+strconv.FormatInt(draftID, 10) {
 		t.Fatalf("a fresh approval: %d %s; want 303 to the card", rec.Code, rec.Header().Get("Location"))
 	}
 	rec := d.claim(aTok, 0)
@@ -351,7 +351,7 @@ func TestAReplyDraftGoesFromTheChiefToThePluginOnceThroughTheRealPlane(t *testin
 	if rec := d.do("POST", result, `{"ok":false}`, bearerTok(aTok)); rec.Code != http.StatusConflict {
 		t.Fatalf("the conflicting result: %d; want 409", rec.Code)
 	}
-	page = d.do("GET", "/attention?tab=archived", "", d.session(d.a, false, true)).Body.String()
+	page = d.do("GET", "/attention/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
 	if card := cardOf(t, page, draftID); !strings.Contains(card, `data-draft-status="sent"`) || !strings.Contains(card, "up-1") ||
 		strings.Contains(card, "data-draft-approve") {
 		t.Fatalf("the sent card:\n%s", card)
@@ -377,7 +377,7 @@ func TestAReplyDraftGoesFromTheChiefToThePluginOnceThroughTheRealPlane(t *testin
 	if got := d.draft(second); got.Status != plugins.DraftUnconfirmed {
 		t.Fatalf("the lapsed draft is %s; want unconfirmed", got.Status)
 	}
-	page = d.do("GET", "/attention?tab=archived", "", d.session(d.a, false, true)).Body.String()
+	page = d.do("GET", "/attention/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
 	if card := cardOf(t, page, second); strings.Contains(card, "data-step-up-form") || !strings.Contains(card, "It may have been") {
 		t.Fatalf("the unconfirmed card: want the may-have-been-sent warning and NO approval form:\n%s", card)
 	}
@@ -391,7 +391,7 @@ func TestAReplyDraftGoesFromTheChiefToThePluginOnceThroughTheRealPlane(t *testin
 	if third == 0 {
 		t.Fatalf("third draft: %s", out)
 	}
-	page = d.do("GET", "/attention?tab=archived", "", d.session(d.a, false, true)).Body.String()
+	page = d.do("GET", "/attention", "", d.session(d.a, false, true)).Body.String()
 	if card := cardOf(t, page, third); !strings.Contains(card, "data-draft-twice") {
 		t.Fatalf("the new draft's card does not warn that an earlier reply may have gone:\n%s", card)
 	}

@@ -419,6 +419,12 @@ BEGIN
         ALTER TABLE public.officer_task_handoffs DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.officer_task_handoffs ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0243 (asks_wait_done), when this schema has it; same reason as 0011.
+    IF to_regclass('public.asks_wait_done') IS NOT NULL THEN
+        ALTER TABLE public.asks_wait_done NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.asks_wait_done DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.asks_wait_done ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0210 (plugin_readbacks), when this schema has it; same reason as 0011.
     IF to_regclass('public.plugin_readbacks') IS NOT NULL THEN
         ALTER TABLE public.plugin_readbacks NO FORCE ROW LEVEL SECURITY;

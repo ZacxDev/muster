@@ -93,8 +93,8 @@ func TestEveryAsksListItemIsACard(t *testing.T) {
 	// A plugin pairing request is an Open card of its own (draftsTabItem).
 	pair := attentionItem{Key: pairKey(9), Kind: attentionKindPlugin, Source: "plugin pairing", Text: "A plugin asks for a token", Link: pairLink(9), Since: now}
 	open, _ := askFeedHTML(append(designItems(), pair), `<ul data-attention-episodes>`+
-		episodeCardHTML("episode-1", sessionstate.StateNeedsYou, "Ledger cleanup", "", "", "", now.Add(-time.Hour), now)+
-		episodeCardHTML("episode-2", sessionstate.StateStalled, "Billing", ui.AsksQuietCardClass, "", "", now.Add(-time.Hour), now)+`</ul>`, 2, now)
+		episodeCardHTML("episode-1", sessionstate.StateNeedsYou, "Ledger cleanup", "", "", "", now.Add(-time.Hour), now, episodeActions{})+
+		episodeCardHTML("episode-2", sessionstate.StateStalled, "Billing", ui.AsksQuietCardClass, "", "", now.Add(-time.Hour), now, episodeActions{})+`</ul>`, 2, now)
 	b.WriteString(open)
 	clear, _ := askFeedHTML(nil, "", 0, now)
 	b.WriteString(clear)
@@ -139,18 +139,27 @@ func TestTheAsksPageIsCardsOnly(t *testing.T) {
 	f := newAttnFixture(t)
 	f.ask(t, f.opTok, "Ship it?")
 	f.pendingDraft(t, "Thanks, it ships Friday.")
-	for _, path := range []string{"/attention", "/attention?tab=drafts", "/attention?tab=answered"} {
-		page := f.page(t, path)
-		i := strings.Index(page, `data-testid="attention-page"`)
+	for _, c := range []struct {
+		path, testid string
+		cards        int
+	}{
+		// The feed: the ask, the waiting window and the draft at least.
+		{"/attention", "attention-page", 3},
+		{"/attention?tab=drafts", "attention-page", 3},
+		// History (its Done, the decided drafts, the Log): every item a card.
+		{"/attention/history?tab=answered", "asks-history-page", 0},
+	} {
+		page := f.page(t, c.path)
+		i := strings.Index(page, `data-testid="`+c.testid+`"`)
 		if i < 0 {
-			t.Fatalf("%s: no Asks page", path)
+			t.Fatalf("%s: no Asks page", c.path)
 		}
 		stray, cards := asksStrayItems(t, page[i:])
 		for _, s := range stray {
-			t.Errorf("%s: an Asks list item that is not a card: %s", path, s)
+			t.Errorf("%s: an Asks list item that is not a card: %s", c.path, s)
 		}
-		if cards < 3 {
-			t.Errorf("%s: %d cards, want the ask, the waiting window and the draft at least", path, cards)
+		if cards < c.cards {
+			t.Errorf("%s: %d cards, want %d at least", c.path, cards, c.cards)
 		}
 	}
 }

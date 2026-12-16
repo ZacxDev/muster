@@ -132,6 +132,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
 //   - session_shares (0211, a mirrored session's share links).
+//   - asks_wait_done (0243, a waiting window's Done on the Asks page).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -181,7 +182,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"plugin_readbacks",
 	"session_shares",
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
-	"preview_chat_llm_usage"}
+	"preview_chat_llm_usage",
+	"asks_wait_done"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -292,6 +294,8 @@ var wantForeignKeys = []string{
 	"preview_chat_messages|preview_chat_messages_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"preview_chat_messages|preview_chat_messages_chat_owner_fkey|FOREIGN KEY (chat_id, owner_id) REFERENCES preview_chats(id, owner_id) ON DELETE CASCADE",
 	"preview_chat_llm_usage|preview_chat_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	// 0243: a waiting window's Done goes with its owner.
+	"asks_wait_done|asks_wait_done_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0213: a share's preview hand-off goes with its share.
 	"plugin_handoffs|plugin_handoffs_share_id_fkey|FOREIGN KEY (share_id) REFERENCES session_shares(id) ON DELETE CASCADE",
 	"fleet_owner_marks|fleet_owner_marks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

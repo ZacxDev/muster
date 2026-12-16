@@ -68,7 +68,7 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 	// Total): its "No answer" is the rows with no outcome yet — the four stale
 	// rows and the live ask's — never the live open count (audit of #787, 🟡4),
 	// and never worded "Open" (TestTheLogNeverSaysTheHeadersOpenWord).
-	logPanel := f.page(t, "/attention?tab=log")
+	logPanel := f.page(t, "/attention/history?tab=log")
 	if got := regexp.MustCompile(`data-count="open"><dt[^>]*>No answer</dt><dd[^>]*>(\d+)</dd>`).FindStringSubmatch(logPanel); got == nil || got[1] != "5" {
 		t.Errorf("the Log's No answer row: %v, want the log's own 5", got)
 	}
@@ -78,21 +78,20 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 	}
 }
 
-// TestTheOpenFeedSaysDraftsWaitInsteadOfAllClear: with no card on the Open
-// feed and a reply draft pending, the feed draws the drafts' empty state (a
-// link to the Drafts tab, the count in words), never All clear; with nothing
-// at all it is All clear. Both carry the drafts marker the feed's script
-// counts. RED at origin/main: All clear beside "Drafts (1)".
-func TestTheOpenFeedSaysDraftsWaitInsteadOfAllClear(t *testing.T) {
+// TestTheFeedIsNotAllClearWhileADraftWaits: with no other card and a reply
+// draft pending, the queue's list draws no empty state at all — never All
+// clear, and no "drafts wait over there" line: the draft is a card of the same
+// feed (asks_history.go) — only the drafts marker the feed's script counts;
+// with nothing at all it is All clear. CHANGED (the one feed): a "Nothing
+// else is open" state linked to the Drafts tab.
+func TestTheFeedIsNotAllClearWhileADraftWaits(t *testing.T) {
 	draft := designItems()[5:6]
 	out, n := askFeedHTML(draft, "", 0, designNow)
-	if n != 0 || strings.Contains(out, "All clear") || !strings.Contains(out, `data-asks-empty="drafts"`) ||
-		!strings.Contains(out, `<span data-asks-drafts-n>1</span> draft waits for your decision.`) ||
-		!strings.Contains(out, `href="/attention?tab=drafts"`) || !strings.Contains(out, `<li hidden aria-hidden="true" data-asks-drafts="1"></li>`) {
+	if n != 0 || out != `<li hidden aria-hidden="true" data-asks-drafts="1"></li>` {
 		t.Fatalf("a draft alone: %s", out)
 	}
 	two := append(append([]attentionItem{}, draft...), draft...)
-	if out, _ := askFeedHTML(two, "", 0, designNow); !strings.Contains(out, `<span data-asks-drafts-n>2</span> drafts wait`) || !strings.Contains(out, `data-asks-drafts="2"`) {
+	if out, _ := askFeedHTML(two, "", 0, designNow); out != `<li hidden aria-hidden="true" data-asks-drafts="2"></li>` {
 		t.Errorf("two drafts: %s", out)
 	}
 	if out, _ := askFeedHTML(nil, "", 0, designNow); !strings.Contains(out, ">All clear</p>") || strings.Contains(out, "data-asks-drafts") {

@@ -23,10 +23,12 @@ func TestTheAsksPageIsACardFeedWithItsCountAndScript(t *testing.T) {
 	page := f.page(t, "/attention")
 	for _, want := range []string{
 		`<section class="flex flex-col gap-3" data-testid="attention-page">`,
-		// The ask and the fixture's waiting window; the search box ends the row.
-		`>Asks</h1>` + ui.AsksOpenCountHTML(2) + ui.AsksSearchFormHTML("/attention", "") + `</div>`,
-		`<ul id="attention-items" class="` + ui.AsksFeedGridClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
-		`<ul id="attention-answered" class="` + ui.AsksFeedGridClass + `" data-testid="attention-answered" data-asks-feed>`,
+		// The ask and the fixture's waiting window; the way to History and
+		// the search box end the row.
+		`>Asks</h1>` + ui.AsksOpenCountHTML(2) + asksHistoryLinkHTML() + ui.AsksSearchFormHTML("/attention", "") + `</div>`,
+		// THE ONE FEED: one grid, the queue's list and the drafts' list parts of it.
+		`<div class="` + ui.AsksFeedGridClass + `" data-asks-feed-grid>`,
+		`<ul id="attention-items" class="` + ui.AsksFeedPartClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">`,
 		`<template id="asks-empty-tpl">` + ui.AsksAllClearHTML + `</template>`,
 		// A question carries no kind badge (the default card); the waiting
 		// window does.
@@ -93,7 +95,7 @@ func TestAWaitingEpisodeRowSaysWhatItWaitsOn(t *testing.T) {
 		row, page := waitingEpisodeRow(t, &mirror.Pending{Tool: "Bash", Summary: "Bash: npm test", Last: "Running the tests."})
 		// The row is the feed's one entry (its window is covered), counted in
 		// the open count, inside the feed's Waiting place.
-		if !strings.Contains(page, ui.AsksOpenCountHTML(1)) || !strings.Contains(askList(page), `<li class="min-w-0" data-asks-episodes>`) {
+		if !strings.Contains(page, ui.AsksOpenCountHTML(1)) || !strings.Contains(askList(page), `<li class="contents" data-asks-episodes>`) {
 			t.Errorf("the row is not the feed's one counted entry:\n%s", askList(page))
 		}
 		for _, want := range []string{`data-attention-episode-open>`, `href="/attention/open/episode-`, `data-attention-episode-state>Needs you</span>`,
@@ -103,9 +105,10 @@ func TestAWaitingEpisodeRowSaysWhatItWaitsOn(t *testing.T) {
 			}
 		}
 		// THE FEED CARD (the design review): a card, its way in the footer's
-		// View in session (the tap route), never a form.
+		// View in session (the tap route), never an ASK's answer form — its
+		// controls are the row's own (asks_inline.go: a reply, Dismiss).
 		if !strings.Contains(row, `data-asks-card data-asks-fixed`) || !strings.Contains(row, `data-asks-view-session data-attention-episode-open>`+askViewInSession+`</a>`) ||
-			strings.Contains(row, "<form") {
+			strings.Contains(row, "data-attention-answer") {
 			t.Errorf("the row is not a feed card with View in session:\n%s", row)
 		}
 	})

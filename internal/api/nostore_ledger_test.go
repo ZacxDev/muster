@@ -109,6 +109,8 @@ var noStoreLiterals = map[string]string{
 	"handleAttentionDone":       "the Asks page's Done feed",
 	"writeAsksSearchLive":       "the Asks search box's results as you type",
 	"asksCardFailed":            "an Asks card's refusal fragment",
+	"asksInlineGone":            "an Asks card's refusal fragment (an inline action on a card that is gone)",
+	"asksInlineFailed":          "an Asks card's refusal fragment (an inline action the server could not take)",
 	"writeSettledCard":          "an Asks card settled in place",
 	"handleAttentionOpen":       "an ask opened from a push",
 	"handleAttentionSummary":    "the attention summary a status bar polls",

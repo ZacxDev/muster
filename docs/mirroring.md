@@ -2208,7 +2208,7 @@ calls are cards too. Deciding in muster's web UI (Attention, Connectors, the
 Reply drafts tab) is never gated.
 A `plugin_draft_decide` card is drawn on the Asks page **as its draft's own
 card** — on the Open tab in the card's place, and on the Drafts tab — naming
-the request ([attention.md](attention.md#the-reply-drafts-tab)); your Approve or
+the request ([attention.md](attention.md#reply-drafts)); your Approve or
 Reject there decides the draft, closes the card and tells the session that
 asked. The phone's Confirm still works until then, and is refused as not open
 after.

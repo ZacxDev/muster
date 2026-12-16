@@ -41,6 +41,7 @@ var apiNavWriters = []string{
 	"renderCredentials",            // /account/credentials
 	"renderAccountPasskeys",        // /account/passkeys
 	"renderAsksPage",               // /attention (the Asks page)
+	"renderAsksHistory",            // /attention/history (the Asks page's History: Done, decided drafts, Nudges, Log)
 	"renderAskPageAt",              // /attention/asks/{id} (one ask, an app screen)
 	"renderPluginsPage",            // /plugins
 	"renderFlowsPage",              // /flows
@@ -418,6 +419,7 @@ var apiNavSecret = map[string]bool{
 	"handleAppearancePage":         false, // the server's name, logo and theme: no secret
 	"renderFeatureOff":             false, // the feature's plain name; an admin's ⓘ holds variable names, never a value
 	"renderAsksPage":               false, // the queue; the shell beside it has Faro already
+	"renderAsksHistory":            false, // closed asks, decided drafts, nudge decisions, the ask log: no secret
 	"renderAskPageAt":              false, // one ask and its answer box
 	"renderNotice":                 false, // one sentence
 	"refuseSessionLink":            false, // the bad-link card: two sentences and the way back
