@@ -1811,13 +1811,16 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agent", http.StatusInternalServerError)
 		return
 	}
-	status := s.liveStatus(ctx, a)
-	active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
-	// The running turn's asks alone (ui.TurnAsksSlot's re-read).
+	// The running turn's asks alone (ui.TurnAsksSlot's re-read): the agent
+	// and its chat only — never the instance status the full log reads, as
+	// it runs on every change of the owner's asks.
 	if r.URL.Query().Get("part") == ui.TurnAsksPart {
+		active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
 		s.serveChatTurnAsks(w, r, a, active)
 		return
 	}
+	status := s.liveStatus(ctx, a)
+	active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
 	msgs, _ := s.ext.Agents.ListRecentChatMessages(ctx, active.ID, chatHistoryCap)
 	lines := chatLinesOf(msgs)
 	noteID, taskStatus := s.agentTaskStatus(ctx, a)

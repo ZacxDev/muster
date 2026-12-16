@@ -238,9 +238,10 @@ type AgentDetailView struct {
 	// (internal/api chiefPinnedAsks); empty draws nothing.
 	PinnedAsks []AskCard
 	// TurnAsks are the asks this chat's agent filed IN THIS CHAT since its
-	// newest stored row — during the turn that is still running, whose rows
-	// (and so whose calls) are stored only when it ends — drawn at the end of
-	// the chat, so a chief still waiting on its question shows it here
+	// newest stored REPLY row — during the turn that is still running, whose
+	// rows (and so whose calls) are stored only when it ends — open or
+	// answered, drawn at the end of the chat, so an agent (the chief or a
+	// dispatched one) still waiting on its question shows it here
 	// (internal/api chatTurnAsks). TurnAsksLive draws their slot, which
 	// re-reads them whenever an ask changes (TurnAsksSlot), even mid-turn.
 	TurnAsks     []AskCard
