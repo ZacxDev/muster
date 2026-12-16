@@ -17,7 +17,8 @@ import (
 // decision has a row in officerPushButtons — buttons, or a named reason it has
 // none — and no information path has one. The rows are pinned whole, so a
 // button renamed, dropped or added, and an exception added, fails here; the
-// set of exceptions is exactly the cap hold.
+// set of exceptions is exactly the cap hold and the content policy's
+// auto-start (a start already made, whose stop switch is a page's).
 func TestEveryDecidingPushCarriesAButtonRow(t *testing.T) {
 	want := map[officerPush]string{
 		"ask":               "<the question's options>|Dismiss",
@@ -31,6 +32,7 @@ func TestEveryDecidingPushCarriesAButtonRow(t *testing.T) {
 		"cap_hold":          "",
 		"restart_held":      "Continue|Keep held",
 		"dispatch_card":     "Approve and start|Don't start",
+		"auto_start":        "",
 	}
 	for k, decides := range officerPushes {
 		row, ok := officerPushButtons[k]
@@ -57,8 +59,9 @@ func TestEveryDecidingPushCarriesAButtonRow(t *testing.T) {
 			none = append(none, k)
 		}
 	}
-	if !slices.Equal(none, []officerPush{officerPushCapHold}) {
-		t.Errorf("the paths with no button are %v, want exactly [cap_hold]", none)
+	slices.Sort(none)
+	if !slices.Equal(none, []officerPush{officerPushAutoStart, officerPushCapHold}) {
+		t.Errorf("the paths with no button are %v, want exactly [auto_start cap_hold]", none)
 	}
 	for _, k := range []officerPush{officerPushDispatchCard, officerPushDraft} {
 		if officerPushButtons[k].Fewer == "" {

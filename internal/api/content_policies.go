@@ -133,7 +133,7 @@ func (s *Server) requireContentAuthor(next http.HandlerFunc) http.HandlerFunc {
 			s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid agent token"})
 			return
 		}
-		a, err := ps.ContentAuthorByToken(authz.System(r.Context()), tok)
+		a, err := s.contentAuthorByToken(r.Context(), ps, tok)
 		if err != nil {
 			if !errors.Is(err, plugins.ErrContentTokenInvalid) {
 				s.logger.Printf("plugins: content-author token lookup: %v", err)
