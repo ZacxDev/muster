@@ -186,9 +186,11 @@ func TestGitHubAtDispatchLeavesOfficersAndTheChiefAlone(t *testing.T) {
 	}
 	chief := base
 	chief.Name = agents.ChiefName
+	labelled := base
+	labelled.DisplayName = " Chief " // the chief by its label (labelledChief), not its slug
 	gw := base
 	gw.Kind = agents.KindGateway
-	for name, a := range map[string]agents.Agent{"chief": chief, "gateway": gw} {
+	for name, a := range map[string]agents.Agent{"chief": chief, "a labelled chief": labelled, "gateway": gw} {
 		if s.publishesToGitHub(a) {
 			t.Errorf("%s: asked for github at dispatch", name)
 		}
@@ -225,7 +227,9 @@ func TestATaskAgentIsToldHowToPushAndOpenADraft(t *testing.T) {
 		"on your own repository). Both need your `github` grant, which muster requested when you were dispatched. If " +
 		"`git push` or `gh pr create` is refused, call connector_status{name: \"github\"}: while it is pending, ask your " +
 		"owner to approve your github request in muster, wait with connector_status{name: \"github\", wait_seconds: 50}, " +
-		"then retry — do not report the refusal as a blocker before that."
+		"then retry; if it shows no request and no grant at all, file one with connector_request{name: \"github\", " +
+		"reason: \"push <branch> and open a draft pull request\"} and wait the same way — do not report the refusal as a " +
+		"blocker before that."
 	s, chief, worker := chiefAndWorkerServer(t)
 	ctx := context.Background()
 	worker.Kind = agents.KindClaudeCode // the MCP server is served to claude-code agents only

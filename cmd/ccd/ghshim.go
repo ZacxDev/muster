@@ -767,6 +767,10 @@ func (g *ghShim) prCreate(args []string) int {
 	if base == "" {
 		raw, _, err := g.get("repos/"+repo, "")
 		if err != nil {
+			var he *ghHTTPError
+			if errors.As(err, &he) && (he.status == http.StatusUnauthorized || he.status == http.StatusForbidden || he.status == http.StatusNotFound) {
+				return g.fail("gh pr create: reading %s's default branch: %v — %s", repo, err, ghPushRefusedHint)
+			}
 			return g.fail("gh pr create: reading %s's default branch: %v", repo, err)
 		}
 		var r struct {

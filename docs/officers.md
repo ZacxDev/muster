@@ -737,7 +737,10 @@ cannot reach the in-cluster proxy. `ccd` carries a subset of it
 (`cmd/ccd/ghshim.go`), and the `claude-code-agent` image links it as the `gh`
 on PATH, in every pod (`ccd` run under the name `gh` is the shim; `ccd gh …`
 reaches it too). An officer's own [runner image](#a-custom-runner-image-image)
-built `FROM` it has it as well. Every read is a `GET` to
+built `FROM` it has it as well, with nothing to add. ⚠ **Upgrading an image that
+linked it itself:** an image built `FROM` the agent image that ran
+`RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh` (this page's earlier recipe)
+now fails its build with "File exists". Drop that line, or use `ln -sf`. Every read is a `GET` to
 `$MUSTER_CONNECT_URL/connect/github/api.github.com/…` carrying the pod's own
 token (`X-Muster-Token`). The proxy decides it exactly as it would decide the
 instance's `curl`: its grant, its push gate, its read-only or ship token.

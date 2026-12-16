@@ -150,6 +150,20 @@ func TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom(t *testing.T) {
 		t.Errorf("read-only access: a worker with a repository is told to push (readOnlyCloseOut says never), or lacks the note:\n%s", w)
 	}
 	s.ext.GitHubApp = nil
+	// The CI clause is publishesToGitHub's: a pool worker with a repository
+	// (filed no github request) and an agent on a deployment with no
+	// connector store (no way to push) are told the tests cannot run here.
+	pooled := withRepo
+	pooled.WorkerPool = "reviewers"
+	if w := s.mcpInstructionsFor(ctx, pooled); !strings.Contains(w, want+" "+noPush) || strings.Contains(w, "push your branch") {
+		t.Errorf("a pool worker with a repository is told to push, or lacks the note:\n%s", w)
+	}
+	conns := s.ext.Connectors
+	s.ext.Connectors = nil
+	if w := s.mcpInstructionsFor(ctx, withRepo); !strings.Contains(w, want+" "+noPush) || strings.Contains(w, "push your branch") {
+		t.Errorf("no connector store: a worker with a repository is told to push, or lacks the note:\n%s", w)
+	}
+	s.ext.Connectors = conns
 	if c := s.mcpInstructionsFor(ctx, chief); strings.Contains(c, "nix develop") {
 		t.Errorf("the chief's MCP instructions carry the worker's toolchain note:\n%s", c)
 	}

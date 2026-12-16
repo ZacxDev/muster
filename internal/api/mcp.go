@@ -128,7 +128,9 @@ const mcpPushNote = "To publish your work: commit on a branch, `git push origin 
 	"on your own repository). Both need your `github` grant, which muster requested when you were dispatched. If " +
 	"`git push` or `gh pr create` is refused, call connector_status{name: \"github\"}: while it is pending, ask your " +
 	"owner to approve your github request in muster, wait with connector_status{name: \"github\", wait_seconds: 50}, " +
-	"then retry — do not report the refusal as a blocker before that."
+	"then retry; if it shows no request and no grant at all, file one with connector_request{name: \"github\", " +
+	"reason: \"push <branch> and open a draft pull request\"} and wait the same way — do not report the refusal as a " +
+	"blocker before that."
 
 // mcpToolchainNote tells a claude-code agent whose pod has PUBLIC EGRESS
 // (publicEgress; never the chief, whose own prose is separate) where its build

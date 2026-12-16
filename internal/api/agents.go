@@ -2860,7 +2860,10 @@ func githubAtDispatchReason(repo string) string {
 func (s *Server) publishesToGitHub(a agents.Agent) bool {
 	switch {
 	case s.ext.Connectors == nil, agents.ResolveKind(a.Kind) != agents.KindClaudeCode, strings.TrimSpace(a.Repo) == "",
-		a.WorkerPool != "", s.githubAppReadOnly(), agents.IsChiefName(a.Name):
+		a.WorkerPool != "", s.githubAppReadOnly(), agents.IsChiefName(a.Name) || labelledChief(a):
+		// The chief by its reserved slug OR its label (labelledChief, the
+		// comparison chiefAsker shares): read from the row alone, with no
+		// agent list to resolve the owner's one chief from.
 		return false
 	}
 	_, _, officer := s.officerOf(a)

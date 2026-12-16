@@ -189,3 +189,27 @@ func TestGhPrCreateSaysWhatToDoWhenTheProxyRefuses(t *testing.T) {
 		t.Fatalf("rc %d, stdout %q, stderr %q", rc, out, errs)
 	}
 }
+
+// TestGhPrCreateSaysWhatToDoWhenTheDefaultBranchReadIsRefused: with no
+// --base, the default-branch read refused by the proxy (no grant yet) is exit
+// 1 with GitHub's message and the same pointer to connector_status — and no
+// create is sent.
+func TestGhPrCreateSaysWhatToDoWhenTheDefaultBranchReadIsRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, `{"message":"no approved grant"}`)
+	}))
+	defer srv.Close()
+	var out, errb bytes.Buffer
+	env := map[string]string{"MUSTER_CONNECT_URL": srv.URL, "MUSTER_HOOK_TOKEN": crTok, "CCD_REPO": crRepo}
+	g := &ghShim{stdout: &out, stderr: &errb, stdin: strings.NewReader(""), getenv: func(k string) string { return env[k] },
+		http: srv.Client(), branch: func() (string, error) { return crHead, nil }}
+	rc := g.run([]string{"pr", "create", "--draft", "--title", "T"})
+	if rc != 1 || !strings.Contains(errb.String(), "HTTP 403: no approved grant") || !strings.Contains(errb.String(), `connector_status{name: "github"}`) {
+		t.Fatalf("rc %d, stderr %q", rc, errb.String())
+	}
+}
