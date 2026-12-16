@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
@@ -229,8 +230,9 @@ const (
 	chiefReleaseNotChiefsGate = "owner_asked: this task's gate is not one you filed with task_create_gated (your owner set it, " +
 		"or it carries a gate of theirs as well), so only your owner can release it, on the board; use task_route_attention"
 	chiefReleaseNoOwnerTurn = "owner_asked: you are not answering a message your owner typed in your muster chat right now, " +
-		"so muster cannot release the gate on their word (a plugin message, a relayed answer, a note from muster, a turn " +
-		"you started yourself or anything typed in your terminal never counts); ask them in the chat, or use task_route_attention"
+		"nor their answer to a question you asked them in this chat while answering one, so muster cannot release the gate " +
+		"on their word (a plugin message, a note from muster, a turn you started yourself or anything typed in your terminal " +
+		"never counts); ask them in the chat, or use task_route_attention"
 	chiefReleaseNotOwnersTurn = "owner_asked: the message you are answering was not typed by your owner, so muster cannot " +
 		"release the gate on it; use task_route_attention"
 	chiefReleaseOutsideTurn = "owner_asked: muster is also running a turn for you that your owner did not type (a plugin " +
@@ -401,6 +403,9 @@ func (s *Server) signedOutSince(ctx context.Context, person int64, at time.Time)
 type gateRelease struct {
 	gates []string
 	msg   agents.ChatMessage
+	// ask is the ask whose answer authorised a chained release (zero: the
+	// owner's typed turn itself), named beside msg on the task and the push.
+	ask attention.Ask
 }
 
 // gateTags is every gate: tag on tags.
@@ -547,15 +552,13 @@ func (s *Server) ownerTurnFor(ctx context.Context, chief agents.Agent) (agents.C
 // an approval card, whose answer in the browser needs a fresh sign-in too
 // (approvalSurfaceRefusal). Operator decision, "Gate dispatch only": a plain
 // message to an existing agent, a route and an end card stay on ownerTurnFor.
-func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (agents.ChatMessage, string) {
-	msg, why := s.ownerTurnFor(ctx, chief)
-	if why != "" {
-		return msg, why
-	}
-	if !s.freshTurns.fresh(msg.ID, time.Now()) {
-		return agents.ChatMessage{}, chiefReleaseStaleSignIn
-	}
-	return msg, ""
+//
+// Or — no typed turn in flight — THE DELIVERY OF THE OWNER'S ANSWER to a
+// question the chief asked in this chat during a turn that counted, answered
+// by the owner on a fresh sign-in (chief_say_so.go, the chain): the owner's
+// typed message the chain rests on is the say-so returned.
+func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (saySo, string) {
+	return s.ownerSaySo(ctx, chief)
 }
 
 // verifyGateRelease is agent_dispatch's owner_asked check on open gated task n:
@@ -565,11 +568,11 @@ func (s *Server) verifyGateRelease(ctx context.Context, chief agents.Agent, n no
 	if why != "" {
 		return nil, why
 	}
-	msg, why := s.dispatchTurnFor(ctx, chief)
+	so, why := s.dispatchTurnFor(ctx, chief)
 	if why != "" {
 		return nil, why
 	}
-	return &gateRelease{gates: gates, msg: msg}, ""
+	return &gateRelease{gates: gates, msg: so.msg, ask: so.ask}, ""
 }
 
 // sameGates reports whether tags carry exactly the gates rel verified.
@@ -593,18 +596,47 @@ func quoted(msg agents.ChatMessage) string {
 // ownerReleaseComment is that comment: which gate went, on which of the owner's
 // messages — the one whose turn passed the check — quoted VERBATIM: the owner's
 // own words, on the owner's own task, so the board shows why.
-func ownerReleaseComment(chief agents.Agent, agentName string, gates []string, msg agents.ChatMessage) string {
+func ownerReleaseComment(chief agents.Agent, agentName string, gates []string, msg agents.ChatMessage, ask attention.Ask) string {
 	return "muster released the gate (" + strings.Join(gates, ", ") + ") and " + firstNonBlank(chief.DisplayName, chief.Name) +
-		" started " + agentName + " on it, during your own message #" + strconv.FormatInt(msg.ID, 10) + " in its chat:\n\n" +
-		quoted(msg)
+		" started " + agentName + " on it, " + releaseOnWhat(msg, ask) + " in its chat:\n\n" + quoted(msg) + releaseAnswerQuote(ask)
+}
+
+// releaseOnWhat is what a release rested on, in the comment's words: the
+// owner's typed message, or — chained (chief_say_so.go) — their answer to
+// the chief's question that followed from it.
+func releaseOnWhat(msg agents.ChatMessage, ask attention.Ask) string {
+	if ask.ID > 0 {
+		return "on your answer to its question (ask #" + strconv.FormatInt(ask.ID, 10) + "), which followed from your own message #" +
+			strconv.FormatInt(msg.ID, 10)
+	}
+	return "during your own message #" + strconv.FormatInt(msg.ID, 10)
+}
+
+// releaseAnswerQuote is a chained release's answer, quoted verbatim after the
+// message it followed from ("" for a typed turn's own release).
+func releaseAnswerQuote(ask attention.Ask) string {
+	if ask.ID <= 0 {
+		return ""
+	}
+	return "\n\nYour answer to ask #" + strconv.FormatInt(ask.ID, 10) + ":\n\n" + quoted(agents.ChatMessage{Content: ask.Answer})
 }
 
 // ownerReleaseStuckComment is the comment when the agent started but the gate
 // tag could not be removed.
-func ownerReleaseStuckComment(chief agents.Agent, agentName string, gates []string, msg agents.ChatMessage) string {
-	return firstNonBlank(chief.DisplayName, chief.Name) + " started " + agentName + " on this task during your own message #" +
-		strconv.FormatInt(msg.ID, 10) + " in its chat, but muster could not remove the gate (" + strings.Join(gates, ", ") +
-		"): the agent is working while the task still shows it. Remove the gate on the board, or stop the agent.\n\n" + quoted(msg)
+func ownerReleaseStuckComment(chief agents.Agent, agentName string, gates []string, msg agents.ChatMessage, ask attention.Ask) string {
+	return firstNonBlank(chief.DisplayName, chief.Name) + " started " + agentName + " on this task " + releaseOnWhat(msg, ask) +
+		" in its chat, but muster could not remove the gate (" + strings.Join(gates, ", ") +
+		"): the agent is working while the task still shows it. Remove the gate on the board, or stop the agent.\n\n" + quoted(msg) +
+		releaseAnswerQuote(ask)
+}
+
+// releasePushWords is what the release push names and quotes: the owner's
+// message, or a chained release's answer, naming its ask.
+func releasePushWords(rel *gateRelease) (what, words string) {
+	if rel.ask.ID > 0 {
+		return "your answer to ask #" + strconv.FormatInt(rel.ask.ID, 10), mirror.OneLine(rel.ask.Answer, ownerReleasePushBodyMax)
+	}
+	return "your message", mirror.OneLine(rel.msg.Content, ownerReleasePushBodyMax)
 }
 
 // errGateNotRemoved: applyGateRelease could not take the gate off.
@@ -629,16 +661,16 @@ func teamGateReleasePushBody(started, words string, stuck bool) string {
 // cannot be removed is SAID — on the task and in the push — never left silent.
 func (s *Server) applyGateRelease(ctx context.Context, chief agents.Agent, taskID int64, agentName string, rel *gateRelease) error {
 	id := strconv.FormatInt(taskID, 10)
-	body, title, pushBody := ownerReleaseComment(chief, agentName, rel.gates, rel.msg),
+	what, words := releasePushWords(rel)
+	body, title, pushBody := ownerReleaseComment(chief, agentName, rel.gates, rel.msg, rel.ask),
 		"Task #"+id+": your chief released its gate",
-		"Your chief released the gate on task #"+id+" on your message: "+mirror.OneLine(rel.msg.Content, ownerReleasePushBodyMax)
+		"Your chief released the gate on task #"+id+" on "+what+": "+words
 	var failed error
 	if _, err := s.ext.Notes.RemoveTags(ctx, taskID, rel.gates); err != nil {
 		s.logger.Printf("task routing: remove task %d's gate after the start: %v", taskID, err)
 		failed = errGateNotRemoved
-		body, title = ownerReleaseStuckComment(chief, agentName, rel.gates, rel.msg), "Task #"+id+": agent started, gate still on"
-		pushBody = "Your chief started an agent on task #" + id + " on your message, but its gate tag could not be removed: " +
-			mirror.OneLine(rel.msg.Content, ownerReleasePushBodyMax)
+		body, title = ownerReleaseStuckComment(chief, agentName, rel.gates, rel.msg, rel.ask), "Task #"+id+": agent started, gate still on"
+		pushBody = "Your chief started an agent on task #" + id + " on " + what + ", but its gate tag could not be removed: " + words
 	}
 	if _, _, err := s.addTaskComment(ctx, commentByMuster, notes.Comment{NoteID: taskID, Author: ownerReleaseAuthor, Body: body}); err != nil {
 		s.logger.Printf("task routing: record task %d's gate release: %v", taskID, err)

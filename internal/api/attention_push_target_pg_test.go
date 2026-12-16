@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -149,5 +152,64 @@ func TestATapResolvesWhenTappedNotWhenSent(t *testing.T) {
 		if w := f.call(t, http.MethodGet, attentionOpenPath+bad, nil, f.operator()); w.Code != http.StatusNotFound {
 			t.Errorf("GET %s%s: %d, want 404", attentionOpenPath, bad, w.Code)
 		}
+	}
+}
+
+// TestAChiefChatsAskOpensThatChatAtItsCard (operator decision "Chief-chat
+// asks only"): a tap on an open ask a chief chat filed opens THAT chat (its
+// session, not the latest), with the fragment that scrolls it to the ask's
+// card. Every other ask keeps its own page: a dispatched agent's ask naming a
+// chat of its own, a chief ask that names no chat, and a chief ask whose chat
+// is gone. An answered chief ask opens its queue item, as before.
+func TestAChiefChatsAskOpensThatChatAtItsCard(t *testing.T) {
+	f := newAnswerFixture(t)
+	if _, chief, err := f.srv.agentIsChief(asUser(1), f.chief.ID); err != nil || !chief {
+		t.Fatalf("control: the fixture's chief is not the chief (%v, %v)", chief, err)
+	}
+	file := func(asker agents.Agent, session string) int64 {
+		t.Helper()
+		a, err := f.attn.Create(asUser(1), attention.New{Asker: callerOfAgent(asker).asker, Question: "Which build should ship?",
+			Options: []string{"Stable", "Beta"}, OwnerCard: true, AskedSession: session})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.ID
+	}
+	// In the chief's DEFAULT chat, which is not its latest: that chat, not
+	// the latest one.
+	inChat := file(f.chief, f.def.SessionKey)
+	want := "/agents/" + f.chief.Name + "?session=" + strconv.FormatInt(f.def.ID, 10) + "#ask-card-" + strconv.FormatInt(inChat, 10)
+	if loc := f.tap(t, attentionAskKey(inChat)); loc != want {
+		t.Errorf("a tap on the chief chat's ask opens %q, want %q", loc, want)
+	}
+	// A dispatched agent's ask, even one naming a chat of its own: its page.
+	worker := f.agentFor(t, 1, "attnworker-"+strconv.FormatInt(inChat, 36), "worker", "attn-worker-token-"+strconv.FormatInt(inChat, 36))
+	wsess, err := f.agentsStore.CreateSession(asUser(1), worker.ID, worker.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentAsk := file(worker, wsess.SessionKey)
+	if loc := f.tap(t, attentionAskKey(agentAsk)); loc != askPagePath(agentAsk) {
+		t.Errorf("a tap on a dispatched agent's ask opens %q, want its page", loc)
+	}
+	// The chief's ask that names no chat (filed outside a chat's turn): its page.
+	noChat := file(f.chief, "")
+	if loc := f.tap(t, attentionAskKey(noChat)); loc != askPagePath(noChat) {
+		t.Errorf("a tap on a chief ask naming no chat opens %q, want its page", loc)
+	}
+	// Its chat deleted: the card cannot be placed there, so its page.
+	gone := file(f.chief, f.newer.SessionKey)
+	if _, err := f.pool.Exec(authz.System(context.Background()), `DELETE FROM chat_sessions WHERE id = $1`, f.newer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if loc := f.tap(t, attentionAskKey(gone)); loc != askPagePath(gone) {
+		t.Errorf("a tap on a chief ask whose chat is gone opens %q, want its page", loc)
+	}
+	// Answered: its queue item, unchanged.
+	if _, err := f.srv.answerAsk(asUser(1), inChat, "Stable"); err != nil {
+		t.Fatal(err)
+	}
+	if loc := f.tap(t, attentionAskKey(inChat)); loc != attentionItemPath(attentionAskKey(inChat)) {
+		t.Errorf("a tap on the answered chief ask opens %q, want its queue item", loc)
 	}
 }

@@ -73,18 +73,38 @@ type OwnerAskProposal struct {
 	Text    string `json:"text"`
 }
 
-// DecodeOwnerAsk decodes and checks ask_owner's arguments: THE one reading of
-// them, shared by the tool (which refuses on an error) and the card (which draws
-// a plain tool row for anything it cannot read). Unknown fields are refused, text
-// is trimmed, and the error says what to fix.
-func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
+// DecodeOwnerAsk decodes and checks ask_owner's arguments as the TOOL receives
+// them: THE one reading of them (ReadOwnerAskCall is the same reading of a
+// stored call). Unknown fields are refused, text is trimmed, and the error says
+// what to fix.
+func DecodeOwnerAsk(arguments string) (OwnerAsk, error) { return decodeOwnerAsk(arguments, true) }
+
+// ReadOwnerAskCall is DecodeOwnerAsk for a STORED call's arguments, as the
+// chat draws the call (its card) and matches it to its stored ask: every
+// check the same, but a field the tool does not take is ignored.
+//
+// 🔴 A STORED CALL IS NOT WHAT THE TOOL RECEIVED. An opencode runtime records
+// the arguments its model WROTE (ccd's ocTurnOutcome stores opencode's
+// recorded tool input), and its MCP client sends the tool only the fields the
+// tool's schema declares: a model that adds one of its own (a "context" or a
+// "headline", attention_ask's fields) has its question filed, while the
+// stored call keeps the extra field. Read strictly, that call drew a plain
+// tool row and matched no ask: the owner was notified of a question its chat
+// never showed.
+func ReadOwnerAskCall(arguments string) (OwnerAsk, error) { return decodeOwnerAsk(arguments, false) }
+
+// decodeOwnerAsk is the one reading; strict refuses a field the tool does not
+// take.
+func decodeOwnerAsk(arguments string, strict bool) (OwnerAsk, error) {
 	var in OwnerAsk
 	raw := strings.TrimSpace(arguments)
 	if raw == "" {
 		raw = "{}"
 	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(&in); err != nil || dec.More() {
 		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?} or {question, proposes}")
 	}

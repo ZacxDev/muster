@@ -128,6 +128,10 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 		if a.Status == attention.Open {
 			it.stepUpWhy = s.cardStepUpWhy(r.Context(), a)
 		}
+	} else {
+		// A plain question whose answer would be the owner's say-so, on a
+		// stale sign-in (chief_say_so.go).
+		it.stepUpWhy = s.saySoStepUpWhy(r.Context(), a)
 	}
 	// A scheduled job's notice draws the job's card (hostjobs_notice.go);
 	// the chief's slots card, its rows (chief_slots_card.go).

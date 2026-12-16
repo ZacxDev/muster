@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "b9b0ec03a7dbc8a557679cc2ee4da4696c9cd3535c5af81d8e9db5a428458a04",
+			want: "5902f6e826000cb4aa923c7931f9e9ed8bd5da0738ba8db7c6d49f01e0326b5e",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "20e8990a36dafbf622c1a268a915d091280ed14acef481577b350aaab9dc1c99",
+			want: "5365026d5188e8a43f05a37ed3a8f02c179e76afc322d3373a8b4a0450ac8ed4",
 			min:  1000,
 		},
 		{

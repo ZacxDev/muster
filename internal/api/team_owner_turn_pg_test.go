@@ -27,7 +27,9 @@ import (
 var ownerTurnCallers = map[string]string{
 	"Server.toolEndSessionPropose": "end_session_propose: a line typed in the chief's chat names the session",
 	"Server.toolRouteToSession":    "route_to_session with text: the request routed in the owner's (the team's) name",
-	"Server.dispatchTurnFor":       "an agent start's say-so: ownerTurnFor, then the typer's sign-in fresh when typed",
+	// dispatchTurnFor asks it through ownerSaySo (chief_say_so.go): the typed
+	// turn first, then — none in flight — the chained answer.
+	"Server.ownerSaySo": "an agent start's say-so: ownerTurnFor, then the typer's sign-in fresh when typed",
 }
 
 // dispatchTurnCallers are the say-sos that START AN AGENT: they ask
@@ -46,6 +48,9 @@ var dispatchTurnCallers = map[string]string{
 var typerPredicateCallers = map[string]string{
 	"Server.markOwnerTurn": "at typing: a member's marker is set only for a fresh operator or above",
 	"Server.ownerTurnFor":  "at the tool call: the role re-read",
+	// The chained answer's root message (chief_say_so.go): its typer re-read
+	// at the call; the answerer's own team check is teamOperatorNow.
+	"Server.answerSaySo": "at the chained answer's tool call: the typed message's typer re-read",
 }
 
 // TestEverySaySoIsTheOneTypedTurnPredicate is both ledgers' walk (an

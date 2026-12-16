@@ -247,6 +247,23 @@ func askCardFormID(id int64) string { return "akf-" + strconv.FormatInt(id, 10) 
 // is an append).
 func AskCardRowID(id int64) string { return "ask-card-" + strconv.FormatInt(id, 10) }
 
+// AskInChatHref is chat (a chat's page) opened at ask id's card: its fragment
+// is the card row's id (AskCardRowID), which the chat's first layout
+// (agentChatScript __cgLayoutLog) scrolls to wherever the chat draws that ask
+// — at its call, as the chief's question card, at the end of a turn still
+// running, or among the pinned "Open asks" — instead of the chat's end.
+func AskInChatHref(chat string, id int64) string { return chat + "#" + AskCardRowID(id) }
+
+// askInChatAnchorJS is the chat's element drawing the ask a location's
+// fragment names (AskInChatHref), null for none: a card row (data-ask-card-row,
+// at its call, at a turn's end or pinned) or the chief's question card
+// (data-owner-ask-id). Expects `log` (the chat log) in scope.
+const askInChatAnchorJS = `(function () {
+      var m = /^#ask-card-([1-9][0-9]{0,18})$/.exec(location.hash || '');
+      if (!m) return null;
+      return log.querySelector('[data-ask-card-row="' + m[1] + '"]') || log.querySelector('[data-owner-ask-id="' + m[1] + '"]');
+    })()`
+
 // askCardAnswerable reports whether c draws answer controls.
 func askCardAnswerable(c AskCard) bool { return c.Status == AskCardOpen && c.AnswerPath != "" }
 

@@ -190,6 +190,10 @@ type attentionItem struct {
 	// ownerCard: a chief's owner card (attention.Ask.OwnerCard), which may be
 	// a proposal's card (withAskBoxes looks).
 	ownerCard bool
+	// saySoAsk: an open ask whose answer would be its owner's say-so
+	// (chief_say_so.go saySoAsk), read from the ask as the item is built, so
+	// drawing its step-up reads nothing more.
+	saySoAsk bool
 	// proposal is a chief proposal card's body (proposalKickoffBody: its
 	// kickoff, read from the proposal row), drawn under the question; set by
 	// withAskBoxes for the owner's pages only, nil everywhere else (a push,
@@ -624,7 +628,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
+		ownerCard: a.OwnerCard, saySoAsk: saySoAsk(a), owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
 		headline: a.Headline, headlineSummary: a.HeadlineSummary}
 	if a.Asker.System {
 		it.systemAsk = true
@@ -1158,6 +1162,15 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// The step-up cards whose draft the reader may decide here: their drafts
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
+	// Whether the viewer's browser sign-in is stale now, read once (a say-so
+	// ask's step-up, below).
+	stale, staleRead := false, false
+	staleSignIn := func() bool {
+		if !staleRead {
+			stale, staleRead = s.staleBrowserSignIn(ctx), true
+		}
+		return stale
+	}
 	for i := range items {
 		if (len(items[i].refs) > 0 || items[i].Context != nil) && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
 			// Its reference cards and work chips, the item it was raised from
@@ -1215,6 +1228,12 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = proposalUnreadBody
 			}
 			items[i].Options = withoutProposalStarts(items[i].proposal, items[i].Options)
+		} else if items[i].saySoAsk && owner > 0 && items[i].owner == owner && items[i].watchOnly == "" && staleSignIn() {
+			// A plain question whose answer would be the owner's say-so, on
+			// a stale sign-in, confirms first (chief_say_so.go). The stamp
+			// came with the item (askItem): no read here, so a list composed
+			// without a full store draws as before.
+			items[i].stepUpWhy = SaySoAskStepUpWhy()
 		}
 		if links && owner > 0 {
 			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
@@ -2791,6 +2810,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.approvalSurfaceRefusal(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// An ask whose answer would be the owner's say-so (chief_say_so.go): a
+	// stale browser sign-in confirms first, as an approval card's does.
+	if err := s.saySoSurfaceRefusal(ctx, id); err != nil {
+		return a, err
+	}
 	// An officer's hand-off card whose task changed since it was filed
 	// (officer_card.go): its approval is refused on every door, the
 	// card left open, because the brief it shows is no longer what would start.
@@ -2866,6 +2890,9 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		// The route that card proposed, made once, now — before the answer's
 		// delivery can start, which tells the chief what was done.
 		s.routeApprovedProposal(ctx, &a)
+		// Given on a fresh sign-in: the answer may count as the owner's
+		// say-so (chief_say_so.go), noted before its delivery can start.
+		s.noteFreshAnswer(ctx, a)
 		s.answerRecorded(ctx, a)
 	}
 	return a, err

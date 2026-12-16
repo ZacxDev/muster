@@ -110,7 +110,13 @@ var stepUpChannels = map[string]stepUpChannel{
 	// record of whether an owner's typed turn was fresh, which refuses nobody
 	// (dispatchTurnFor reads it; the chief then files the card).
 	"dispatch_approval.go:approvalSurfaceRefusal": {how: "form", proof: "TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn"},
-	"chief_owner_release.go:markOwnerTurn":        {how: "none"},
+	// A say-so ask's answer on a stale browser sign-in (chief_say_so.go): its
+	// card, the ask page and the Asks list draw the form data-step-up-form
+	// (saySoStepUpWhy, through cardStepUpWhy for an owner card).
+	"chief_say_so.go:saySoSurfaceRefusal":  {how: "form", proof: "TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts"},
+	"chief_say_so.go:staleBrowserSignIn":   {how: "none"}, // whether a say-so ask's form is drawn data-step-up-form
+	"chief_say_so.go:noteFreshAnswer":      {how: "none"}, // records whether an answer was given on a fresh sign-in
+	"chief_owner_release.go:markOwnerTurn": {how: "none"},
 
 	// A retired officer's "Delete, including its history" (irreversible): its
 	// form is data-step-up-form on the officer's page, which draws the dialog.

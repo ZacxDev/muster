@@ -810,7 +810,7 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	// serves nothing until the owner approves it.
 	return toolJSON(map[string]any{"page_id": p.ID, "title": p.Title, "link_id": l.ID, "ask_id": a.ID, "status": "pending", "url": s.pageLinkURL(l),
 		"note": "Keep url: it is shown only this once (muster stores only its hash). It opens nothing until your owner approves it, and then opens the page for anyone who has it.",
-		"next": "Your owner decides on the Attention view or their phone. " + askNext(c, a.ID) +
+		"next": "Your owner decides on the Attention view or their phone. " + askNext(c, a) +
 			" When the answer is \"" + pageShareApproveLabel + "\", url is live; page_get{page_id: " + strconv.FormatInt(p.ID, 10) + "} shows its state."})
 }
 

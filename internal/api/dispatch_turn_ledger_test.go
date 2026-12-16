@@ -66,7 +66,7 @@ func TestEveryAgentStartAsksForAFreshTypedTurn(t *testing.T) {
 			"pod_model_card.go:toolPodModelCard",
 		},
 		"ownerTurnFor": {
-			"chief_owner_release.go:dispatchTurnFor",
+			"chief_say_so.go:ownerSaySo",
 			"end_session.go:toolEndSessionPropose",
 			"route_many.go:toolRouteMany",
 			"session_routes.go:toolRouteToSession",

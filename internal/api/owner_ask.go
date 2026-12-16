@@ -154,6 +154,10 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 		if proposes != nil {
 			s.proposalCardFiled(stored)
 			out["next"] = askOwnerNextProposing
+		} else {
+			// The say-so of the turn that asked it, when that turn counted
+			// (chief_say_so.go).
+			s.recordAskSaySo(ctx, a, stored)
 		}
 	}
 	agents.EndTurn(ctx)

@@ -1813,6 +1813,11 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	status := s.liveStatus(ctx, a)
 	active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
+	// The running turn's asks alone (ui.TurnAsksSlot's re-read).
+	if r.URL.Query().Get("part") == ui.TurnAsksPart {
+		s.serveChatTurnAsks(w, r, a, active)
+		return
+	}
 	msgs, _ := s.ext.Agents.ListRecentChatMessages(ctx, active.ID, chatHistoryCap)
 	lines := chatLinesOf(msgs)
 	noteID, taskStatus := s.agentTaskStatus(ctx, a)

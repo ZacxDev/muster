@@ -125,8 +125,15 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 		v.AskCards[tool] = c
 	}
 	// Not where the pin is not drawn (the session view's chief strip): its
-	// reads would be thrown away.
+	// reads would be thrown away. The asks of the chief's turn still running
+	// are drawn at the chat's end (chat_turn_asks.go), so never pinned too.
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
+		v.TurnAsksLive = true
+		// Only while a turn runs in this chat: once none does, an ask no
+		// call draws is the pin's, as before.
+		if v.TurnInFlight {
+			v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, chiefChatPlaced(v))
+		}
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
 	// A team's shared chat names who typed each line (chatTypers).
