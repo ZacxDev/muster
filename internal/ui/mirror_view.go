@@ -1843,6 +1843,10 @@ func mirrorViewScript() g.Node {
     // pending bubble goes in this same task, so the two are never on screen
     // together (composer_pending.go).
     if (window.musterPendingSends) window.musterPendingSends.reconcile();
+    // An inline ask card's box drawn by this batch: its mic is shown by the
+    // dictation script (dictate.go DictateRevealEvent), which also lets go of
+    // a recording whose card a reset or a redraw took away.
+    try { log.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
     if (m.gen) gen = m.gen;
     if (typeof m.offset === 'number') offset = m.offset;
     working.hidden = !m.busy;

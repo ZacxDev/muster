@@ -633,8 +633,8 @@ tools](#on-the-docker-compose-install)).
 
 When the chief needs you to choose something, it asks with `ask_owner`: the
 question appears in its chat as a card with a button per option and an
-"Other" box for your own answer. Tap one (or send Other) and that is sent as
-your next message; the card then shows your answer, and still does after a
+"Other" box for your own answer (with the [microphone](dictation.md) when
+dictation is on). Tap one (or send Other) and that is sent as your next message; the card then shows your answer, and still does after a
 reload. Asking ends the chief's turn.
 
 The card is also an ordinary [attention ask](attention.md) raised by the chief,

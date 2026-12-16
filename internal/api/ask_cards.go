@@ -149,6 +149,11 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 			c.StepUpHref = askPagePath(a.ID)
 		}
 	}
+	if c.AnswerPath != "" {
+		// An answerable card's box carries the microphone (ui/dictate.go)
+		// while dictation is on.
+		c.Dictate = s.dictatePath()
+	}
 	return c, true
 }
 

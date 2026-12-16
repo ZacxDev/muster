@@ -94,7 +94,9 @@ func recorderOf(t *testing.T, name, page, mic, input string, submit, hide []stri
 	t.Helper()
 	var r recorderParts
 	r.mic = regexp.MustCompile(`<button id="` + mic + `" type="button"[^>]*>`).FindString(page)
-	r.wave = regexp.MustCompile(`(?s)<div id="` + mic + `-wave"[^>]*>.*?</canvas><span[^>]*>0:00</span></div>`).FindString(page)
+	// A <div>, or a <span> where the box sits in phrasing content (an inline
+	// ask card: dictateWaveIn).
+	r.wave = regexp.MustCompile(`(?s)<(div|span) id="` + mic + `-wave"[^>]*>.*?</canvas><span[^>]*>0:00</span></(div|span)>`).FindString(page)
 	r.arrow = regexp.MustCompile(`(?s)<button id="` + mic + `-send"[^>]*>.*?</button>`).FindString(page)
 	for _, want := range []string{
 		`data-dictate-input="` + input + `"`,

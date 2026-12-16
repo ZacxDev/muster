@@ -105,7 +105,7 @@ func TestThePendingFormOffersEveryQuestionsChoicesAndOther(t *testing.T) {
 	if n := count(`value="` + askq.OtherValue + `"`); n != 3 {
 		t.Errorf("%d Other choices, want one per question", n)
 	}
-	if n := count(`<textarea name="o[0-2]"`); n != 3 {
+	if n := count(`<textarea id="[^"]+" name="o[0-2]"`); n != 3 {
 		t.Errorf("%d free-text boxes, want one per question", n)
 	}
 	if n := count(`<fieldset`); n != 3 {

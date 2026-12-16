@@ -120,6 +120,9 @@ type AskCard struct {
 	// Extra is server-composed markup drawn in the card's link row (an
 	// officer's "Show session"); "" for none. Never the asker's text.
 	Extra string
+	// Dictate is the microphone path (TranscribePath) an answerable card's
+	// box carries, "" for none (no speech-to-text service).
+	Dictate string
 }
 
 // The card's states, in words (data-ask-card).
@@ -394,6 +397,11 @@ func askCardNode(c AskCard, formID string) g.Node {
 // ask, boxes sent with Send), then a box for an answer of the viewer's own and
 // its Send. The answer route reads exactly these fields (internal/api
 // answerFromForm): option, and answer.
+//
+// The box carries the microphone (dictate.go) when c.Dictate is set: ✓ puts
+// the transcript in the box, ↑ puts it there and clicks THIS Send, so a
+// spoken answer takes the typed one's path — askCardJS's post with its
+// step-up, or an InChat card's chat line. Spans: the card is phrasing content.
 func askCardControls(c AskCard, formID string) g.Node {
 	var opts g.Node
 	if len(c.Options) > 0 {
@@ -416,6 +424,8 @@ func askCardControls(c AskCard, formID string) g.Node {
 		}
 	}
 	textID := formID + "-t"
+	sendID := formID + "-send"
+	mic := dictateBoxFor(c.Dictate, textID, formID+"-dictate", sendID, DictateSendIcon, true)
 	placeholder := "Type your answer"
 	if len(c.Options) > 0 {
 		placeholder = "Or type your own answer"
@@ -427,8 +437,10 @@ func askCardControls(c AskCard, formID string) g.Node {
 			Textarea(ID(textID), Name("answer"), Rows("1"), g.Attr("form", formID), g.Attr("data-ask-card-text", ""),
 				g.Attr("placeholder", placeholder), hx("hx-preserve", "true"),
 				Class(AsksNoteClass+" "+AskFormFitClass)),
-			Button(Type("submit"), g.Attr("form", formID), g.Attr("data-ask-card-send", ""), Class(AsksPrimaryButtonBase+" shrink-0"), g.Text("Send")),
+			mic.wave, mic.mic, mic.send,
+			Button(Type("submit"), g.Attr("form", formID), g.Attr("data-ask-card-send", ""), Class(AsksPrimaryButtonBase+" shrink-0"), ID(sendID), g.Text("Send")),
 		),
+		mic.note,
 		Span(g.Attr("data-ask-card-error", ""), g.Attr("role", "alert"), Class("hidden break-words text-xs text-st-error-fg")),
 	)
 }
@@ -486,6 +498,9 @@ var askCardJS = `(function () {
       var nf = fresh.getAttribute('data-ask-card-form-ref');
       var src = nf && fresh.ownerDocument.getElementById(nf);
       if (src) copy.insertAdjacentElement('afterend', src.cloneNode(true));
+      // Its box's mic is shown by the dictation script (dictate.go), which
+      // also lets go of a recording whose card this replaced.
+      try { copy.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
     }
   }
   function read(ids, force) {

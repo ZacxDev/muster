@@ -291,6 +291,10 @@ func questionCardNamed(h mirror.HostView, e mirror.SessionView, x askq.Entry, na
 // writeAskLive answers with one card of the live region, its state in
 // X-Ask-State.
 func (s *Server) writeAskLive(w http.ResponseWriter, status int, v ui.MirrorAskLiveView) {
+	// Every "Other" box carries the microphone (ui/dictate.go) while
+	// dictation is on: here, and in handleMirrorAsks, the two places a card
+	// is written.
+	v.Dictate = s.dictatePath()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Ask-State", v.State)
@@ -334,6 +338,10 @@ func (s *Server) handleMirrorAsks(w http.ResponseWriter, r *http.Request) {
 			}
 			vs = append(vs, c)
 		}
+	}
+	dict := s.dictatePath()
+	for i := range vs {
+		vs[i].Dictate = dict
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
