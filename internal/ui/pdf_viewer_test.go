@@ -27,10 +27,10 @@ var viewerItemTag = regexp.MustCompile(`<(a|img|button)\b[^>]*\bdata-image-viewe
 
 func TestAnAsksPDFIsAViewerItemNotADownload(t *testing.T) {
 	got := AskMediaStrip([]AskFile{
-		{Name: "shot.png", Type: "image/png", Size: "12 KB", URL: "/attention/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
-		{Name: "carousels.pdf", Type: "application/pdf", Size: "2.4 MB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
+		{Name: "shot.png", Type: "image/png", Size: "12 KB", URL: "/asks/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
+		{Name: "carousels.pdf", Type: "application/pdf", Size: "2.4 MB", URL: "/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
 	})
-	open := `<a role="listitem" data-ask-media-pdf href="/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD" hx-boost="false" class="` + AskChipClass +
+	open := `<a role="listitem" data-ask-media-pdf href="/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD" hx-boost="false" class="` + AskChipClass +
 		`" title="carousels.pdf (2.4 MB)" data-image-viewer data-image-viewer-pdf data-image-viewer-caption="carousels.pdf">` +
 		`<span data-pdf-thumb hidden></span><svg data-pdf-icon class="h-4 w-4 shrink-0" viewBox="0 0 24 24"`
 	tail := `<span class="min-w-0 truncate">carousels.pdf</span><span class="shrink-0 tabular-nums text-fg2" data-pdf-pages>2.4 MB</span></a>`
@@ -43,7 +43,7 @@ func TestAnAsksPDFIsAViewerItemNotADownload(t *testing.T) {
 		}
 	}
 	// The page's strip (large images) draws the PDF the same way.
-	if large := AskMediaStripLarge([]AskFile{{Name: "carousels.pdf", Size: "2.4 MB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}); !strings.Contains(large, open) {
+	if large := AskMediaStripLarge([]AskFile{{Name: "carousels.pdf", Size: "2.4 MB", URL: "/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}); !strings.Contains(large, open) {
 		t.Errorf("the ask page's strip does not draw the PDF as a viewer item:\n%s", large)
 	}
 }
@@ -69,7 +69,7 @@ func TestEveryShellDocumentLinksThePDFScriptButNotTheLibrary(t *testing.T) {
 		}
 	}
 	for name, html := range map[string]string{
-		"ask strip": AskMediaStrip([]AskFile{{Name: "a.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}),
+		"ask strip": AskMediaStrip([]AskFile{{Name: "a.pdf", Size: "1 KB", URL: "/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true}}),
 		"task":      renderRaw(t, noteAttachments([]notes.Attachment{{ID: 8, NoteID: 101, Filename: "brief.pdf", ContentType: "application/pdf"}})),
 	} {
 		if strings.Contains(html, "<script") {
@@ -106,12 +106,12 @@ func TestATasksPDFIsAViewerItemAndItsImageOpensInThePage(t *testing.T) {
 func TestNoViewerItemLeavesThePage(t *testing.T) {
 	surfaces := map[string]string{
 		"ask strip": AskMediaStrip([]AskFile{
-			{Name: "a.png", Size: "1 KB", URL: "/attention/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
-			{Name: "b.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
+			{Name: "a.png", Size: "1 KB", URL: "/asks/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
+			{Name: "b.pdf", Size: "1 KB", URL: "/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
 		}),
 		"ask page strip": AskMediaStripLarge([]AskFile{
-			{Name: "a.png", Size: "1 KB", URL: "/attention/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
-			{Name: "b.pdf", Size: "1 KB", URL: "/attention/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
+			{Name: "a.png", Size: "1 KB", URL: "/asks/asks/9/attachments/AAAAAAAAAAAAAAAAAAAAAA", Image: true},
+			{Name: "b.pdf", Size: "1 KB", URL: "/asks/asks/9/attachments/DDDDDDDDDDDDDDDDDDDDDD", PDF: true},
 		}),
 		"task attachments": renderRaw(t, noteAttachments([]notes.Attachment{
 			{ID: 5, NoteID: 1, Filename: "a.png", ContentType: "image/png"},

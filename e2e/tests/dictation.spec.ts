@@ -663,7 +663,7 @@ test.describe('an ask’s answer boxes', () => {
   function answers(page: Page, id: number): () => number {
     let n = 0;
     page.on('request', (r) => {
-      if (r.method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`) n++;
+      if (r.method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`) n++;
     });
     return () => n;
   }
@@ -707,7 +707,7 @@ test.describe('an ask’s answer boxes', () => {
         const posted = await routeTranscribe(page);
         const sent = answers(page, id);
         await signIn(page, origin);
-        await page.goto(`${origin}/attention/asks/${id}`);
+        await page.goto(`${origin}/asks/asks/${id}`);
         await expect(page.locator('[data-ask-context]'), 'the ask links its asker’s session').toHaveText('View in session');
         await expect(page.locator('[data-ask-context]')).toHaveAttribute('href', `/agents/${asker}`);
         await fill(page, { input: '#ask-input', mic: '#ask-dictate', note: '#ask-dictate-note', send: '#ask-send' }, vp.use.viewport.width, posted, sent);
@@ -722,7 +722,7 @@ test.describe('an ask’s answer boxes', () => {
         const posted = await routeTranscribe(page);
         const sent = answers(page, mine);
         await signIn(page, origin);
-        await page.goto(origin + '/attention');
+        await page.goto(origin + '/asks');
         const card = page.locator(`#ask-${mine}`);
         // The card names its asker; its footer's View in session is the link.
         await expect(card.locator('[data-attention-title]')).toContainText(asker);
@@ -734,7 +734,7 @@ test.describe('an ask’s answer boxes', () => {
         // A live refresh (the other ask dismissed elsewhere) REPLACES the list;
         // the new card's mic must be shown, not left hidden.
         await mic.evaluate((el) => ((el as unknown as { __old: boolean }).__old = true));
-        const r = await page.request.post(`${origin}/attention/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+        const r = await page.request.post(`${origin}/asks/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
         expect(r.status(), await r.text()).toBeLessThan(400);
         await expect(page.locator(`#ask-${other}`), 'the refresh ran').toHaveCount(0);
         expect(await mic.evaluate((el) => !!(el as unknown as { __old?: boolean }).__old), 'the card was redrawn').toBe(false);
@@ -743,7 +743,7 @@ test.describe('an ask’s answer boxes', () => {
         await card.getByRole('button', { name: 'Answer', exact: true }).click();
         await expect.poll(sent, { message: 'answered' }).toBe(1);
         await expect
-          .poll(async () => (await page.request.get(`${origin}/attention/asks/${mine}`)).text())
+          .poll(async () => (await page.request.get(`${origin}/asks/asks/${mine}`)).text())
           .toContain(`please ${FAKE_TEXT} now`);
       });
     });
@@ -756,7 +756,7 @@ test.describe('an ask’s answer boxes', () => {
     const id = Number(fix('ask', '1', asker, 'Which region?', 'eu-west', 'us-east'));
     const sent = answers(page, id);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const card = page.locator(`#ask-${id}`);
     await expect(card.locator('[data-attention-option]')).toHaveCount(2);
     const box = page.locator(`#answer-${id}`);
@@ -764,7 +764,7 @@ test.describe('an ask’s answer boxes', () => {
     await expect(box).toBeVisible();
     await expect(mic, 'the box has its mic').toBeVisible();
     // Both boxes are read in ONE pass, retried: a live refresh of the feed
-    // (an SSE /attention/items, measured landing between two separate
+    // (an SSE /asks/items, measured landing between two separate
     // boundingBox() calls in CI) swaps the card, and a box read from the
     // node it replaced is null — a race in the reading, not the layout.
     const boxUnderOptions = () => page.evaluate((askId) => {
@@ -780,7 +780,7 @@ test.describe('an ask’s answer boxes', () => {
     expect(sent(), 'typing sent nothing').toBe(0);
     await card.getByRole('button', { name: 'Answer', exact: true }).click();
     await expect.poll(sent, { message: 'answered' }).toBe(1);
-    await expect.poll(async () => (await page.request.get(`${origin}/attention/asks/${id}`)).text()).toContain('ap-south');
+    await expect.poll(async () => (await page.request.get(`${origin}/asks/asks/${id}`)).text()).toContain('ap-south');
   });
 
   // dismissElsewhere dismisses ask id from outside the page and resolves once
@@ -788,7 +788,7 @@ test.describe('an ask’s answer boxes', () => {
   // refresh's busy check), so what follows is the refresh's decision.
   async function dismissElsewhere(page: Page, id: number) {
     const heard = page.evaluate(() => new Promise<void>((res) => document.addEventListener('asks:changed', () => res(), { once: true })));
-    const r = await page.request.post(`${origin}/attention/asks/${id}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+    const r = await page.request.post(`${origin}/asks/asks/${id}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
     expect(r.status(), await r.text()).toBeLessThan(400);
     await heard;
     await page.waitForTimeout(500);
@@ -810,7 +810,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed while the mic opens?');
     await routeTranscribe(page);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     const input = page.locator(`#answer-${mine}`);
     await expect(mic).toBeVisible();
@@ -832,7 +832,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed during the silent recording?');
     await routeTranscribe(page, ' ');
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     await expect(mic).toBeVisible();
     await mic.click();
@@ -849,7 +849,7 @@ test.describe('an ask’s answer boxes', () => {
     const other = ask('Dismissed mid-recording?');
     await routeTranscribe(page);
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const mic = page.locator(`#answer-${mine}-dictate`);
     const input = page.locator(`#answer-${mine}`);
     await expect(mic).toBeVisible();
@@ -859,7 +859,7 @@ test.describe('an ask’s answer boxes', () => {
     // The queue changes while recording: the page hears it (asks:changed is
     // dispatched before the busy check) but must not swap the list.
     const heard = page.evaluate(() => new Promise<void>((res) => document.addEventListener('asks:changed', () => res(), { once: true })));
-    const r = await page.request.post(`${origin}/attention/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
+    const r = await page.request.post(`${origin}/asks/asks/${other}/cancel`, { headers: { Origin: origin }, form: { x: '' } });
     expect(r.status(), await r.text()).toBeLessThan(400);
     await heard;
     await page.waitForTimeout(500);
@@ -875,7 +875,7 @@ test.describe('an ask’s answer boxes', () => {
     await routeTranscribe(page);
     const sent = answers(page, id);
     await signIn(page, origin);
-    await page.goto(`${origin}/attention/asks/${id}`);
+    await page.goto(`${origin}/asks/asks/${id}`);
     const mic = page.locator('#ask-dictate'), up = page.locator('#ask-dictate-send'), answer = page.locator('#ask-send');
     await expect(page.locator('#ask-input'), 'beside options the box is open').toBeVisible();
     await expect(mic).toBeVisible();
@@ -909,12 +909,12 @@ test.describe('an ask’s answer boxes', () => {
         const sent = answers(page, id);
         let release!: () => void;
         const gate = new Promise<void>((r) => (release = r));
-        await page.route(`**/attention/asks/${id}/answer`, async (r) => {
+        await page.route(`**/asks/asks/${id}/answer`, async (r) => {
           await gate;
           await r.continue();
         });
         await signIn(page, origin);
-        await page.goto(`${origin}/attention/asks/${id}`);
+        await page.goto(`${origin}/asks/asks/${id}`);
         const input = page.locator('#ask-input');
         const mic = page.locator('#ask-dictate');
         const up = page.locator('#ask-dictate-send');
@@ -933,7 +933,7 @@ test.describe('an ask’s answer boxes', () => {
         // Answer is back lands on Answer.
         const cx = spot.x + spot.width / 2, cy = spot.y + spot.height / 2;
         expect(cx >= ab.x && cx <= ab.x + ab.width && cy >= ab.y && cy <= ab.y + ab.height, `the ↑ ${JSON.stringify(spot)} sits on Answer ${JSON.stringify(ab)}`).toBe(true);
-        const posted = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`);
+        const posted = page.waitForRequest((r) => r.method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`);
         // The double tap: two presses on the ↑, back to back.
         await page.mouse.click(cx, cy);
         await page.mouse.click(cx, cy);

@@ -82,7 +82,7 @@ async function checkRow(card: Locator, question: Locator, officer: string, earli
   expect(rb.y, `${where}: the source row is above the question`).toBeLessThan(qb.y);
   await expect(row.locator('[data-ask-officer-page]')).toHaveAttribute('href', `/officers/${officer}`);
   await expect(row.locator('[data-ask-follows]')).toHaveText(`Follows ask #${earlier}`);
-  await expect(row.locator('[data-ask-follows]')).toHaveAttribute('href', `/attention/asks/${earlier}`);
+  await expect(row.locator('[data-ask-follows]')).toHaveAttribute('href', `/asks/asks/${earlier}`);
   const chips = row.locator('[data-ask-work-chip]');
   await expect(chips).toHaveText(['Plan · waiting', 'Note · waiting']);
   for (const el of [row.locator('[data-ask-officer-page]'), row.locator('[data-ask-follows]'), chips.nth(0), chips.nth(1)]) {
@@ -147,7 +147,7 @@ for (const vp of vps) {
       await signIn(page, origin);
 
       // THE ASK'S OWN PAGE.
-      await page.goto(`${origin}/attention/asks/${ids.ask}`);
+      await page.goto(`${origin}/asks/asks/${ids.ask}`);
       const card = page.locator('[data-asks-page-card]');
       await expect(card.locator('[data-ask-question]')).toHaveText(QUESTION);
       const chips = await checkRow(card, card.locator('[data-ask-question]'), officer, String(ids.earlier), `${vp.key} ask page`);
@@ -194,13 +194,14 @@ for (const vp of vps) {
       await expect(page.locator('#officer-tabs-tab-activity')).toHaveAttribute('aria-selected', 'true');
 
       // THE ASKS FEED.
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const li = page.locator(`#ask-${ids.ask}`);
       await expect(li).toBeVisible();
       const feedChips = await checkRow(li, li.locator('[data-attention-text]'), officer, String(ids.earlier), `${vp.key} Asks feed`);
       await noSidewaysScroll(page, `${vp.key} Asks feed`);
+      const drawn = await li.getAttribute('data-expanded');
       sheet = await openWork(page, feedChips.nth(0), PLAN_LINE, officer, vp.touch, `${vp.key} Asks feed, the plan`);
-      await expect(li, 'a tap on a work chip never expands the card').toHaveAttribute('data-expanded', 'false');
+      expect(await li.getAttribute('data-expanded'), 'a tap on a work chip never toggles the card').toBe(drawn);
       await page.keyboard.press('Escape');
       await expect(sheet).toBeHidden();
     });

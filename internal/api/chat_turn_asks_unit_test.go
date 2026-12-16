@@ -91,12 +91,19 @@ func TestTheSlotsReadDrawsADispatchedAgentsTurnAsks(t *testing.T) {
 	}
 }
 
-// TestTheSlotsReadDrawsTheChiefsStampedAskOnly: in the chief's chat the slot
-// draws the ask the chief stamped with THIS chat (608, the chief's card), and
-// not its unstamped one (607: the pin's).
+// TestTheSlotsReadDrawsTheChiefsStampedAskOnly: in the chief's chat, while a
+// turn runs there, the slot draws the ask the chief stamped with THIS chat
+// (608, the chief's card), and not its unstamped one (607: the pin's); with
+// no turn running it draws nothing (every unplaced ask is the pin's).
 func TestTheSlotsReadDrawsTheChiefsStampedAskOnly(t *testing.T) {
 	s, _ := turnAsksFixture(t, turnSession)
-	html := turnSlot(t, s, cardsAs(1), agents.Agent{ID: 40, Name: "chief", OwnerID: 1}, "sk-chief")
+	chief := agents.Agent{ID: 40, Name: "chief", OwnerID: 1}
+	if html := turnSlot(t, s, cardsAs(1), chief, "sk-chief"); strings.Contains(html, "data-ask-card") {
+		t.Errorf("the chief's slot with no turn running draws an ask:\n%s", html)
+	}
+	_, end := s.sessionTurns.beginEdge("sk-chief")
+	defer end()
+	html := turnSlot(t, s, cardsAs(1), chief, "sk-chief")
 	if !strings.Contains(html, `data-ask-card="open" data-ask-card-id="608"`) || strings.Contains(html, `data-ask-card-id="607"`) {
 		t.Errorf("the chief's slot: want 608 and not 607:\n%s", html)
 	}

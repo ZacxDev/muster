@@ -147,7 +147,8 @@ func askCardsPlaced(cards map[string]ui.AskCard) map[int64]bool {
 
 // serveChatTurnAsks answers GET /ui/agents/{name}/chat-log?part=turn-asks
 // (handleAgentChatLog, after its agent and session checks): the slot's
-// content now, for the chief's chat and a dispatched agent's alike. Only the
+// content now, for the chief's chat (while a turn runs in it) and a dispatched
+// agent's alike. Only the
 // chat's newest turnAsksWindow rows are read: an ask filed after the newest
 // reply among them has no stored call yet to draw it, and one before it is
 // drawn by the log.
@@ -165,6 +166,13 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 		return
 	}
 	chief := s.isChiefAgent(ctx, a)
+	// The chief's slot draws only while a turn runs in this chat: once none
+	// does, an ask no call draws is its pin's (withChatLogLive, the same
+	// rule). A dispatched agent's has no pin, and its first turn (the
+	// kickoff) is not counted in sessionTurns: its slot draws regardless.
+	if chief && !s.sessionTurns.inFlight(session.SessionKey) {
+		return
+	}
 	cards := s.chatTurnAsks(ctx, session, chatLinesOf(msgs), len(msgs) >= turnAsksWindow, nil, chief)
 	_, _ = w.Write([]byte(ui.TurnAsksInner(cards)))
 }

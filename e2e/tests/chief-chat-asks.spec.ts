@@ -91,7 +91,7 @@ for (const [label, viewport] of sizes) {
       await expect(invite.locator('[data-ask-card-title]')).toHaveText(
         'Not confirmed as asked by you: your chief wants to pull one of your sessions into the HQ call. Invite it?');
       await expect(invite.locator('[data-ask-card-option]')).toHaveText(['Invite to the call', "Don't invite"]);
-      await expect(invite.locator('[data-ask-card-details]')).toHaveAttribute('href', `/attention/asks/${s.invite}`);
+      await expect(invite.locator('[data-ask-card-details]')).toHaveAttribute('href', `/asks/asks/${s.invite}`);
       const decline = invite.locator('[data-ask-card-option]', { hasText: "Don't invite" });
       // A real target on either screen (polled: the log may still be laying out).
       await expect.poll(async () => (await decline.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);

@@ -203,7 +203,7 @@ func TestAMirroredOpenCodeSessionAsksAndItsWaitReturnsTheAnswer(t *testing.T) {
 		t.Fatalf("the opencode session's ask is not shown under its window: %q", src)
 	}
 	rd, hdr := form(url.Values{"option": {"yes"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
 	}
 	var delivery string

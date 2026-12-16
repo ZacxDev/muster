@@ -37,7 +37,7 @@ import (
 // with form= (a <form> may not sit inside a paragraph), kept beside it.
 //
 // 🔴 ONE ANSWER PATH. The controls post to THE ask's answer route (internal/api
-// askAnswerPath, POST /attention/asks/{id}/answer): the ask page's and the
+// askAnswerPath, POST /asks/asks/{id}/answer): the ask page's and the
 // Asks queue's own handler, with its session, same-origin, ownership, step-up
 // and once-only checks — the card decides nothing but what it DRAWS. The one
 // exception is the chief's own ask_owner card drawn in the chat it was asked
@@ -246,6 +246,23 @@ func askCardFormID(id int64) string { return "akf-" + strconv.FormatInt(id, 10) 
 // redraws it in place by this id (a "replace" of one the page does not have
 // is an append).
 func AskCardRowID(id int64) string { return "ask-card-" + strconv.FormatInt(id, 10) }
+
+// AskInChatHref is chat (a chat's page) opened at ask id's card: its fragment
+// is the card row's id (AskCardRowID), which the chat's first layout
+// (agentChatScript __cgLayoutLog) scrolls to wherever the chat draws that ask
+// — at its call, as the chief's question card, at the end of a turn still
+// running, or among the pinned "Open asks" — instead of the chat's end.
+func AskInChatHref(chat string, id int64) string { return chat + "#" + AskCardRowID(id) }
+
+// askInChatAnchorJS is the chat's element drawing the ask a location's
+// fragment names (AskInChatHref), null for none: a card row (data-ask-card-row,
+// at its call, at a turn's end or pinned) or the chief's question card
+// (data-owner-ask-id). Expects `log` (the chat log) in scope.
+const askInChatAnchorJS = `(function () {
+      var m = /^#ask-card-([1-9][0-9]{0,18})$/.exec(location.hash || '');
+      if (!m) return null;
+      return log.querySelector('[data-ask-card-row="' + m[1] + '"]') || log.querySelector('[data-owner-ask-id="' + m[1] + '"]');
+    })()`
 
 // askCardAnswerable reports whether c draws answer controls.
 func askCardAnswerable(c AskCard) bool { return c.Status == AskCardOpen && c.AnswerPath != "" }

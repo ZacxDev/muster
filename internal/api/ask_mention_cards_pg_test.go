@@ -29,7 +29,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 
 	c, ok := f.srv.askMentionCard(owner, id)
 	if !ok || c.Status != ui.AskCardOpen || strings.Join(c.Options, ",") != "ship,hold" ||
-		c.AnswerPath != "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer" || c.Href != attentionOpenURL(attentionAskKey(id)) ||
+		c.AnswerPath != "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer" || c.Href != attentionOpenURL(attentionAskKey(id)) ||
 		c.Title != "Ship the card fix?" {
 		t.Fatalf("the open ask's card: %v %+v", ok, c)
 	}
@@ -82,7 +82,7 @@ func TestAnAskCardAnswersOnceThroughTheAttentionViewsOwnRoute(t *testing.T) {
 	}
 	dismissed := f.ask(t, f.opTok, "Dismissed card question?", "y")
 	rd, ct := form(url.Values{"x": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(dismissed, 10)+"/cancel", rd, merge(f.operator(), ct)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(dismissed, 10)+"/cancel", rd, merge(f.operator(), ct)); w.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
 	}
 	if c, ok := f.srv.askMentionCard(owner, dismissed); !ok || c.Status != ui.AskCardCancelled || c.AnswerPath != "" {

@@ -270,7 +270,7 @@ func TestTheEnrolmentCardIsThePhonesAlone(t *testing.T) {
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.Card == 0 {
 		t.Fatalf("the phone proof: %d %s", w.Code, w.Body)
 	}
-	o := postJSON(r.edge, "/attention/asks/"+strconv.FormatInt(out.Card, 10)+"/stepup/passkey/options", map[string]any{}, withCookies(r.at, r.rt))
+	o := postJSON(r.edge, "/asks/asks/"+strconv.FormatInt(out.Card, 10)+"/stepup/passkey/options", map[string]any{}, withCookies(r.at, r.rt))
 	if o.Code != http.StatusForbidden || errorOf(o) != "This card is confirmed only on your paired phone." {
 		t.Fatalf("a passkey's options for the enrolment card: %d %s, want 403", o.Code, o.Body)
 	}

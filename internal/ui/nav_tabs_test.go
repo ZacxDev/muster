@@ -308,8 +308,8 @@ func TestTheAsksListLoadsOnlyWhenShown(t *testing.T) {
 func TestTheAsksTabsRows(t *testing.T) {
 	since := navNow.Add(-90 * time.Minute)
 	rows := ccParse(t, renderString(t, NavAsksList([]NavAsk{
-		{Key: "ask-31", Who: "Release desk", Text: "\n  Which   branch\nshould the rebase target?", Href: "/attention/asks/31", Since: since, Age: "1h ago"},
-		{Key: "episode-7", Who: "fern", Text: "Needs you", Href: "/attention/open/episode-7"},
+		{Key: "ask-31", Who: "Release desk", Text: "\n  Which   branch\nshould the rebase target?", Href: "/asks/asks/31", Since: since, Age: "1h ago"},
+		{Key: "episode-7", Who: "fern", Text: "Needs you", Href: "/asks/open/episode-7"},
 	}, false)))
 	as := ccWithAttr(rows, "data-nav-ask", "")
 	if len(as) != 2 {
@@ -327,8 +327,8 @@ func TestTheAsksTabsRows(t *testing.T) {
 		key, href, who, text string
 		age                  string
 	}{
-		{0, "ask-31", "/attention/asks/31", "Release desk", "Which branch", "1h ago"},
-		{1, "episode-7", "/attention/open/episode-7", "fern", "Needs you", "<none>"},
+		{0, "ask-31", "/asks/asks/31", "Release desk", "Which branch", "1h ago"},
+		{1, "episode-7", "/asks/open/episode-7", "fern", "Needs you", "<none>"},
 	} {
 		a := as[c.i]
 		if k, _ := ccAttr(a, "data-nav-ask"); k != c.key {
@@ -368,7 +368,7 @@ func TestTheAsksTabsRows(t *testing.T) {
 	// "All asks", at the foot of the Asks panel, is the Asks page.
 	panel := renderString(t, navAsksSlot(false, Features{Attention: true}, NavAttention, NavAttention))
 	all := openTagByID(t, panel, "sidebar-attention")
-	if !strings.Contains(all, `href="/attention"`) || !strings.Contains(all, `aria-current="page"`) {
+	if !strings.Contains(all, `href="/asks"`) || !strings.Contains(all, `aria-current="page"`) {
 		t.Errorf("the All asks link: %s", all)
 	}
 	if strings.Index(panel, `id="sidebar-attention"`) < strings.Index(panel, `id="`+NavAsksListID+`"`) {
@@ -447,7 +447,7 @@ func TestAFailedAsksReadSaysSo(t *testing.T) {
 	if !strings.Contains(none, "data-nav-asks-error") || !strings.Contains(none, NavAsksUnreadText) || strings.Contains(none, "data-nav-asks-empty") || strings.Contains(none, "Nothing is waiting") {
 		t.Errorf("a failed read with nothing read: %s", none)
 	}
-	some := renderString(t, NavAsksList([]NavAsk{{Key: "ask-5", Who: "Desk", Text: "Go?", Href: "/attention/asks/5"}}, true))
+	some := renderString(t, NavAsksList([]NavAsk{{Key: "ask-5", Who: "Desk", Text: "Go?", Href: "/asks/asks/5"}}, true))
 	if !strings.Contains(some, NavAsksUnreadText) || !strings.Contains(some, `data-nav-ask="ask-5"`) || strings.Index(some, NavAsksUnreadText) > strings.Index(some, `data-nav-ask="ask-5"`) {
 		t.Errorf("a part read: %s", some)
 	}

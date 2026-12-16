@@ -98,7 +98,7 @@ test.describe('phone 390×844', () => {
     expect(sw, 'no horizontal scroll').toBeLessThanOrEqual(iw);
     // The report's own controls; the question card is the Asks queue's own
     // markup (attentionItemsHTMLTo), unchanged here and measured on /attention.
-    // (Its "Dictation is off" hint link is under 44px on /attention too.)
+    // (Its "Dictation is off" hint link is under 44px on /asks too.)
     const sizes = await report.locator('a:visible, button:visible').evaluateAll((els) =>
       els.filter((e) => !e.closest('[data-testid="morning-question-cards"]'))
         .map((e) => ({ name: (e.textContent || e.getAttribute('aria-label') || '').trim(), h: e.getBoundingClientRect().height })));

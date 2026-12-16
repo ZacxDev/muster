@@ -44,6 +44,7 @@ import (
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // Extensions are the server's optional dependencies. A Server built without
@@ -342,6 +343,11 @@ type Extensions struct {
 	// with no chief. nil (no database): no visit is recorded and Recent is empty.
 	Recents recents.Store
 
+	// WaitDone is each user's waiting windows marked Done on the Asks page
+	// (internal/waitdone, migration 0243), kept across a restart until the
+	// window waits again. nil (no database): a waiting card draws no Done.
+	WaitDone waitdone.Store
+
 	// SendQueue is the server-side send queue (internal/sendqueue, migration
 	// 0019). nil (no database): no composer draws Queue, the queue routes answer
 	// 404, and RunSendQueue does nothing.
@@ -532,7 +538,7 @@ type Extensions struct {
 
 	// Attention is the attention queue's explicit asks (internal/attention,
 	// migration 0025). nil (no database): the attention tools are not offered,
-	// /attention answers 404, and no link is drawn.
+	// /asks answers 404, and no link is drawn.
 	Attention attention.Store
 	// AskLog is the ask log (internal/asklog, migration 0089; MUSTER_ASK_LOG):
 	// every question an agent puts to its owner, with its answer, recorded

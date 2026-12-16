@@ -76,8 +76,8 @@ func TestThePanelHasAnAsksTabOnlyWhileAsksAreListed(t *testing.T) {
 // line. The question is plained, the answer kept as typed, both escaped.
 func TestTheAsksTabListsEachAskLinkedToItsPage(t *testing.T) {
 	list := renderString(t, SessionAsksList([]SessionAsk{
-		{ID: 41, Question: "Ship **it** now?", Open: true, When: "today", Page: "/attention/asks/41"},
-		{ID: 17, Question: "Which branch?", Answer: `the <b>main</b> one & "its" tag`, When: "yesterday", Page: "/attention/asks/17"},
+		{ID: 41, Question: "Ship **it** now?", Open: true, When: "today", Page: "/asks/asks/41"},
+		{ID: 17, Question: "Which branch?", Answer: `the <b>main</b> one & "its" tag`, When: "yesterday", Page: "/asks/asks/17"},
 		{ID: 9, Question: "No page for this one", Answer: "ok"},
 	}, ""))
 	doc := parseFragment(t, list)
@@ -86,7 +86,7 @@ func TestTheAsksTabListsEachAskLinkedToItsPage(t *testing.T) {
 		t.Fatalf("%d rows, want 3:\n%s", len(rows), list)
 	}
 	open, answered, unlinked := rows[0], rows[1], rows[2]
-	if open.Data != "a" || attrOf(open, "href") != "/attention/asks/41" || attrOf(open, "hx-boost") != "false" || attrOf(open, "data-session-ask") != "41" {
+	if open.Data != "a" || attrOf(open, "href") != "/asks/asks/41" || attrOf(open, "hx-boost") != "false" || attrOf(open, "data-session-ask") != "41" {
 		t.Errorf("the open ask's row: <%s href=%q hx-boost=%q>", open.Data, attrOf(open, "href"), attrOf(open, "hx-boost"))
 	}
 	if got := focusNodeText(findAttr(open, "data-session-ask-question")); got != "Ship it now?" {
@@ -95,7 +95,7 @@ func TestTheAsksTabListsEachAskLinkedToItsPage(t *testing.T) {
 	if got := focusNodeText(findAttr(open, "data-session-ask-state")); got != "Waiting on your answer" || findAttr(open, "data-session-ask-answer") != nil {
 		t.Errorf("the open ask's state %q", got)
 	}
-	if answered.Data != "a" || attrOf(answered, "href") != "/attention/asks/17" {
+	if answered.Data != "a" || attrOf(answered, "href") != "/asks/asks/17" {
 		t.Errorf("the answered ask's row: <%s href=%q>", answered.Data, attrOf(answered, "href"))
 	}
 	if got := focusNodeText(findAttr(answered, "data-session-ask-answer")); got != `the <b>main</b> one & "its" tag` {
@@ -118,9 +118,9 @@ func TestTheAsksTabListsEachAskLinkedToItsPage(t *testing.T) {
 	}
 	// More than the tab lists: a last line to the Asks page filtered to the
 	// session, a full navigation.
-	more := parseFragment(t, renderString(t, SessionAsksList([]SessionAsk{{ID: 1, Question: "q", Open: true, Page: "/attention/asks/1"}}, "/attention?from=agent%3Ax")))
+	more := parseFragment(t, renderString(t, SessionAsksList([]SessionAsk{{ID: 1, Question: "q", Open: true, Page: "/asks/asks/1"}}, "/asks?from=agent%3Ax")))
 	m := findAttr(more, "data-session-asks-more")
-	if m == nil || m.Data != "a" || attrOf(m, "href") != "/attention?from=agent%3Ax" || attrOf(m, "hx-boost") != "false" || focusNodeText(m) != SessionAsksMore {
+	if m == nil || m.Data != "a" || attrOf(m, "href") != "/asks?from=agent%3Ax" || attrOf(m, "hx-boost") != "false" || focusNodeText(m) != SessionAsksMore {
 		t.Errorf("the More line: %v", m)
 	}
 }
@@ -131,7 +131,7 @@ func TestTheAsksTabListsEachAskLinkedToItsPage(t *testing.T) {
 // agent of the viewer's), and drawn at every width otherwise — a team
 // agent's (AsksCoverBadge false) included.
 func TestAnAgentsAsksBadgeIsNotDrawnOnAPhoneWhileTheOpenButtonListsItsAsks(t *testing.T) {
-	inner := AskerAsksBadgeHTML(2, "/attention?from=agent%3Ax", false)
+	inner := AskerAsksBadgeHTML(2, "/asks?from=agent%3Ax", false)
 	if got := renderString(t, agentAsksBadge(inner, &PluginChips{AsksOn: true, AsksCoverBadge: true, Agent: "x"})); !strings.Contains(got, `class="`+html.EscapeString(AskerAsksSlotClass)+` max-sm:hidden"`) {
 		t.Errorf("with the Asks tab: %s", got)
 	}

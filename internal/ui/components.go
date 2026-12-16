@@ -1820,7 +1820,7 @@ var appScriptSrc = staticJS("app", `
   // page nor the highlight.
   //
   // 🔴 A DOCUMENT WITH NO PANELS ON A PATH NO TAB NAMES IS LEFT AS THE SERVER
-  // PAINTED IT. /attention, /account, /plugins, the mirrored views: each marks
+  // PAINTED IT. /asks, /account, /plugins, the mirrored views: each marks
   // its own entry (or none) on first paint, and there is no panel here to
   // reconcile — so the DEFAULT_TAB fallback above would only move the accent
   // onto Tasks, beside the entry the page really belongs to.

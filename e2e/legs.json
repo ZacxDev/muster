@@ -22,6 +22,7 @@
     "tests/ask-page.spec.ts": 3.2,
     "tests/ask-source.spec.ts": 12.0,
     "tests/asks-feed.spec.ts": 52.0,
+    "tests/asks-one-feed.spec.ts": 30.0,
     "tests/attention-delivery.spec.ts": 23.7,
     "tests/attention.spec.ts": 19.5,
     "tests/badge.spec.ts": 6.1,
@@ -170,6 +171,7 @@
     "tests/chief-chat-width.spec.ts": 20.0,
     "tests/officer-starter-tap.spec.ts": 12.0,
     "tests/chief-chat-asks.spec.ts": 30.0,
+    "tests/chief-turn-asks.spec.ts": 40.0,
     "tests/agent-turn-asks.spec.ts": 30.0
   },
   "legs": {
@@ -185,6 +187,7 @@
       "tests/chief-openrouter-session.spec.ts",
       "tests/chief-runtimes.spec.ts",
       "tests/chief-chat-asks.spec.ts",
+      "tests/chief-turn-asks.spec.ts",
       "tests/agent-turn-asks.spec.ts",
       "tests/chief-slots-card.spec.ts",
       "tests/claude-code-polish.spec.ts",
@@ -276,6 +279,7 @@
       "tests/agent-open-hops.spec.ts",
       "tests/asks-feed.spec.ts",
       "tests/asks-filters.spec.ts",
+      "tests/asks-one-feed.spec.ts",
       "tests/asks-log.spec.ts",
       "tests/asks-search.spec.ts",
       "tests/attention.spec.ts",

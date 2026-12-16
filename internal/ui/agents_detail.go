@@ -2084,7 +2084,9 @@ func workingClass(inFlight bool) string {
 func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.Node, bool) {
 	switch {
 	case musterToolIs(m.ToolName, OwnerAskTool):
-		ask, err := DecodeOwnerAsk(m.Content)
+		// The STORED call (ReadOwnerAskCall: a field the runtime's client
+		// never sent the tool is ignored).
+		ask, err := ReadOwnerAskCall(m.Content)
 		if err != nil {
 			return nil, false // the tool refused it too: its row says so
 		}
@@ -2191,7 +2193,7 @@ func OwnerAskCardsDrawn(msgs []ChatLine) map[string]bool {
 // askCallOK reports whether the ask_owner call at index i was drawn as a card:
 // its arguments read, and its result (when stored) is not a failure.
 func askCallOK(msgs []ChatLine, i int) bool {
-	if _, err := DecodeOwnerAsk(msgs[i].Content); err != nil {
+	if _, err := ReadOwnerAskCall(msgs[i].Content); err != nil {
 		return false
 	}
 	for j := i + 1; j < len(msgs); j++ {
@@ -3808,7 +3810,9 @@ func chatClientJS(name string, preview bool) string {
     if (!log) return;
     // A MOMENT (?at=, an officer's "Show session"): opened at its marker,
     // and counted as scrolled away so nothing pins the log back to the end.
-    var moment = document.getElementById('session-moment');
+    // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
+    // its chat at it), the same way.
+    var moment = document.getElementById('session-moment') || ` + askInChatAnchorJS + `;
     var cf = document.getElementById('chat-form');
     if (moment) {
       log.scrollTop += moment.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;

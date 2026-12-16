@@ -144,11 +144,11 @@ func TestAMirroredSessionAsksAndItsWaitReturnsTheAnswer(t *testing.T) {
 	if err != nil || a.Asker.MirrorHost != "ws" || a.Asker.MirrorSession != focusSID || a.Asker.AgentID != 0 || !strings.HasSuffix(a.Asker.Label, " @ ws") {
 		t.Fatalf("%v %+v", err, a)
 	}
-	if !strings.Contains(f.page(t, "/attention"), "Keep the old schema?") {
+	if !strings.Contains(f.page(t, "/asks"), "Keep the old schema?") {
 		t.Fatal("the session's ask is not on the view")
 	}
 	rd, hdr := form(url.Values{"option": {"drop"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
 	}
 	_, r, _ = f.mirrorRPC(t, mirrorAs(ws, focusSID), mcpToolCall(attentionWaitTool, map[string]any{"id": out.ID, "wait_seconds": 5}))

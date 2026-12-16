@@ -138,7 +138,7 @@ func TestOnlyAnAskTheReaderMayOpenHasAPage(t *testing.T) {
 	for _, it := range items {
 		got = append(got, it.page)
 	}
-	if want := []string{"/attention/asks/7", "", "", "/attention/asks/10", ""}; strings.Join(got, ",") != strings.Join(want, ",") {
+	if want := []string{"/asks/asks/7", "", "", "/asks/asks/10", ""}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("pages %q, want %q", got, want)
 	}
 	// No reader (a system context): no page at all.
@@ -223,10 +223,10 @@ func TestACardWithAPageIsOneLinkToIt(t *testing.T) {
 		view, frag, href string
 		toggle           bool
 	}{
-		{"open", askFeedCardHTML(paged(askItem(open))[0], now), "/attention/asks/41", true},
-		{"answered", closedFeedHTML(closedCardsOf([]attention.Ask{answered}, paged(askItem(answered)), nil), now), "/attention/asks/42", true},
-		{"log", askLogCardHTML(asklog.Ask{ID: 9, Kind: asklog.KindAttention, SourceRef: "41", Question: "Ship it?", AskedAt: now}, now, asklog.DefaultTextTTL, askPagePath(41)), "/attention/asks/41", false},
-		{"search", askSearchCardHTML(answered, now), "/attention/asks/42", false},
+		{"open", askFeedCardHTML(paged(askItem(open))[0], now), "/asks/asks/41", true},
+		{"answered", closedFeedHTML(closedCardsOf([]attention.Ask{answered}, paged(askItem(answered)), nil), now), "/asks/asks/42", true},
+		{"log", askLogCardHTML(asklog.Ask{ID: 9, Kind: asklog.KindAttention, SourceRef: "41", Question: "Ship it?", AskedAt: now}, now, asklog.DefaultTextTTL, askPagePath(41)), "/asks/asks/41", false},
+		{"search", askSearchCardHTML(answered, now), "/asks/asks/42", false},
 	}
 	for _, c := range withPage {
 		cards := cardsOf(t, c.frag)

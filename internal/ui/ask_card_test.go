@@ -16,8 +16,8 @@ import (
 // openAsk is an answerable card: two options, a body, a source.
 func openAsk() AskCard {
 	return AskCard{ID: 41, Title: "Ship the retry fix?", Body: "It touches the billing path.", Source: "fix-login",
-		Asked: askCardNow.Add(-10 * 60e9), Now: askCardNow, Status: AskCardOpen, Href: "/attention/open/ask-41",
-		AnswerPath: "/attention/asks/41/answer", Options: []string{"Ship it", "Hold"}}
+		Asked: askCardNow.Add(-10 * 60e9), Now: askCardNow, Status: AskCardOpen, Href: "/asks/open/ask-41",
+		AnswerPath: "/asks/asks/41/answer", Options: []string{"Ship it", "Hold"}}
 }
 
 // TestAnAnswerableCardOffersEveryWayToAnswer: its options as buttons that
@@ -26,7 +26,7 @@ func openAsk() AskCard {
 // the ask's answer route. The question's body is drawn too.
 func TestAnAnswerableCardOffersEveryWayToAnswer(t *testing.T) {
 	inline, form := AskCardHTML(openAsk())
-	if form != `<form id="akf-41" method="post" action="/attention/asks/41/answer" hidden hx-boost="false" data-ask-card-form="41"></form>` {
+	if form != `<form id="akf-41" method="post" action="/asks/asks/41/answer" hidden hx-boost="false" data-ask-card-form="41"></form>` {
 		t.Fatalf("the form: %s", form)
 	}
 	for _, want := range []string{
@@ -77,13 +77,13 @@ func TestACardWithoutAnAnswerPathAnswersNothing(t *testing.T) {
 	c.AnswerPath = ""
 	inline, form := AskCardHTML(c)
 	if form != "" || strings.Contains(inline, "<button") || strings.Contains(inline, "<textarea") ||
-		!strings.Contains(inline, `<a href="/attention/open/ask-41" hx-boost="false" data-ask-card-open-link=""`) || !strings.Contains(inline, `>Open</a>`) {
+		!strings.Contains(inline, `<a href="/asks/open/ask-41" hx-boost="false" data-ask-card-open-link=""`) || !strings.Contains(inline, `>Open</a>`) {
 		t.Errorf("a read-only open card:\n%s%s", inline, form)
 	}
-	c.StepUpHref = "/attention/asks/41"
+	c.StepUpHref = "/asks/asks/41"
 	inline, form = AskCardHTML(c)
 	if form != "" || strings.Contains(inline, "<button") || strings.Contains(inline, "data-ask-card-open-link") ||
-		!strings.Contains(inline, `<a href="/attention/asks/41" hx-boost="false" data-ask-card-stepup=""`) || !strings.Contains(inline, `>Confirm it&#39;s you to answer</a>`) {
+		!strings.Contains(inline, `<a href="/asks/asks/41" hx-boost="false" data-ask-card-stepup=""`) || !strings.Contains(inline, `>Confirm it&#39;s you to answer</a>`) {
 		t.Errorf("a step-up card:\n%s%s", inline, form)
 	}
 	w := openAsk()
@@ -166,7 +166,7 @@ func TestAnAgentsChatDrawsItsAskWhereItWasAsked(t *testing.T) {
 		if before < 0 || card < 0 || after < 0 || !(before < card && card < after) {
 			t.Errorf("%s: the card is not between the call and the next words (%d, %d, %d):\n%s", tool, before, card, after, b)
 		}
-		if !strings.Contains(b, `id="ask-card-41"`) || !strings.Contains(b, `action="/attention/asks/41/answer"`) {
+		if !strings.Contains(b, `id="ask-card-41"`) || !strings.Contains(b, `action="/asks/asks/41/answer"`) {
 			t.Errorf("%s: the row or its form is missing:\n%s", tool, b)
 		}
 	}

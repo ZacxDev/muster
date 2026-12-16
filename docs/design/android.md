@@ -415,7 +415,7 @@ an ask, its chips:
 {"v": 2, "type": "attention", "id": "ask-41", "tag": "attention-ask-41",
  "title": "worker-7 is asking",
  "body": "Deploy the importer now?\nOptions: deploy now · wait until Monday",
- "url": "/attention/open/ask-41",
+ "url": "/asks/open/ask-41",
  "ask": {"id": 41, "options": ["deploy now", "wait until Monday"],
          "suggestions": ["Wait until Monday, after the backup"]},
  "update": true}
@@ -703,8 +703,8 @@ confirmed.
 | Cancel a queued message | `POST /send-queue/{id}/cancel` | none | biometric signature |
 | Approve a reply draft | `POST /plugins/drafts/{id}/approve` | fresh sign-in (12 h) | biometric signature |
 | Reject a reply draft | `POST /plugins/drafts/{id}/reject` | none | biometric signature |
-| Answer an ask (option or text) | `POST /attention/asks/{id}/answer` | none | biometric signature |
-| Dismiss an ask | `POST /attention/asks/{id}/cancel` | none | biometric signature |
+| Answer an ask (option or text) | `POST /asks/asks/{id}/answer` | none | biometric signature |
+| Dismiss an ask | `POST /asks/asks/{id}/cancel` | none | biometric signature |
 | Message an agent | `POST /agents/{name}/send` | none | biometric signature |
 | Queue into a mirrored window | `POST /send-queue` | fresh sign-in (12 h) | biometric signature |
 | Approve a connector request | `POST /ui/connector-requests/{id}/approve` | fresh sign-in (12 h) | biometric signature |
@@ -755,7 +755,7 @@ This is the whole contract the app builds against.
 {"v": 2, "type": "attention", "id": "ask-41", "tag": "attention-ask-41",
  "title": "chief is asking",
  "body": "Ship the migration tonight?\nOptions: ship it · wait for Monday",
- "url": "/attention/open/ask-41",
+ "url": "/asks/open/ask-41",
  "ask": {"id": 41, "options": ["ship it", "wait for Monday"],
          "suggestions": ["Wait for Monday, until the backup is verified"]},
  "actions": [
@@ -1202,7 +1202,7 @@ signed action) and its own [decisions.md](../decisions.md) entry (item 25).
   | `attention` (agent question) | the asker's options and the suggested replies (as `actions`; the app shows up to three as buttons), **Answer** (inline reply) and **Dismiss** — built ([the signed ask actions](#the-signed-ask-actions-as-built)) |
   | `attention` (a step-up confirmation card) | **Confirm**, **Refuse** and **Dismiss**: the card's two options as `ask_answer` buttons — built ([mirroring.md](../mirroring.md#confirming-a-card-from-its-notification)) |
   | `connector` (a person's request) | **Approve**, **Deny** — built ([the signed connector actions](#the-signed-connector-actions-as-built)) |
-  | `attention` (mirrored Claude Code question) | Open only. A session's `AskUserQuestion` has no `/attention/asks/{id}/answer` route; it is answered in the session's rendered view |
+  | `attention` (mirrored Claude Code question) | Open only. A session's `AskUserQuestion` has no `/asks/asks/{id}/answer` route; it is answered in the session's rendered view |
   | `attention` (session waiting) | Open |
   | `plugin` | **Approve and send**, **Reject** |
   | `queue` | **Send now** (the next message), **Cancel** |
@@ -1293,7 +1293,7 @@ the app's settings.
 
 - **Jetpack Glance** (1.2.0 stable).
 - **Widget 1, Attention:** the attention count, the review count, and the next
-  item as WHO and WHERE. A tap opens `/attention` in the shell.
+  item as WHO and WHERE. A tap opens `/asks` in the shell.
 - **Widget 2, Agents:** each agent's name and status (running, waiting for
   you, idle, failed). A tap opens that agent.
 - **Updates come from push.** The push handler writes the `state` delta to

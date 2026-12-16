@@ -178,7 +178,7 @@ for (const vp of [
       await placedAfterItsCall(page, id, lead, next);
       // Still in the Asks queue, waiting.
       const queue = await page.context().newPage();
-      await queue.goto(origin + '/attention');
+      await queue.goto(origin + '/asks');
       await expect(queue.locator(`#ask-${id} [data-attention-text]`)).toHaveText(question);
       await queue.close();
 
@@ -190,10 +190,10 @@ for (const vp of [
       await expect(card(page, id).locator('[data-ask-card-answer-text]')).toHaveText('Publish now');
       await expect(card(page, id).locator('[data-ask-card-option]'), 'nothing more to press').toHaveCount(0);
 
-      // The Asks queue: no longer open; its Done tab lists it answered.
-      await page.goto(origin + '/attention');
+      // The Asks queue: no longer open; History's Done lists it answered.
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${id}`)).toHaveCount(0);
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
+      await page.goto(origin + '/asks/history');
       await expect(page.locator(`#answered-${id}`)).toContainText('Publish now');
     });
 
@@ -205,7 +205,7 @@ for (const vp of [
       const c = card(page, id);
       await expect(c).toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const queue = await page.context().newPage();
-      await queue.goto(origin + '/attention');
+      await queue.goto(origin + '/asks');
       const item = queue.locator(`#ask-${id}`);
       await expect(item.locator('[data-attention-text]')).toHaveText(question);
       await item.getByRole('button', { name: 'Leave it' }).click();
@@ -234,7 +234,7 @@ for (const vp of [
       await expect(card(page, id)).toHaveAttribute('data-ask-card', 'answered');
       await expect(card(page, id).locator('[data-ask-card-answer-text]')).toHaveText(words);
       // The ask page says the same.
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/asks/${id}`);
       await expect(page.getByText(words).first()).toBeVisible();
     });
 

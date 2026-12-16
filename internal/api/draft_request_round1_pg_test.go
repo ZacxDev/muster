@@ -61,7 +61,7 @@ func TestTheOpenDraftCardKeepsTheRequestsDismissAndViewInSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		`aria-label="Dismiss without answering"`,
-		`<form id="ask-` + sid + `-dismiss" method="POST" action="/attention/asks/` + sid + `/cancel" hidden`,
+		`<form id="ask-` + sid + `-dismiss" method="POST" action="/asks/asks/` + sid + `/cancel" hidden`,
 		`data-asks-view-session>` + askViewInSession + `</a>`,
 		`data-asks-footer`,
 	} {
@@ -69,7 +69,7 @@ func TestTheOpenDraftCardKeepsTheRequestsDismissAndViewInSession(t *testing.T) {
 			t.Errorf("the merged card lacks %q:\n%s", want, card)
 		}
 	}
-	w := f.ownerForm(t, "/attention/asks/"+sid+"/cancel", url.Values{}, sessionCookieFor(f.srv))
+	w := f.ownerForm(t, "/asks/asks/"+sid+"/cancel", url.Values{}, sessionCookieFor(f.srv))
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("the dismiss: %d %s", w.Code, w.Body)
 	}
@@ -148,7 +148,14 @@ func TestTheOpenDraftCardIsReadLikeTheDraftsTabsCard(t *testing.T) {
 	page := w.Body.String()
 	head := regexp.MustCompile(`data-draft-agent>([^<]*)<`)
 	open := head.FindStringSubmatch(feedCard(page, a.ID))
-	tab := head.FindStringSubmatch(draftCardOf(pageBetween(page, "asks-tabs-panel-drafts", ""), id))
+	// The draft's own card: drawn in the feed's drafts list only where its
+	// request is not (ONE DRAFT, ONE CARD) — under ?type=draft, which keeps
+	// the drafts and not the requests (feedDrafts).
+	if c := draftCardOf(pendingList(page), id); c != "" {
+		t.Fatalf("the feed draws the draft beside its request's card:\n%s", c)
+	}
+	own := f.call(t, http.MethodGet, attentionPath+"?type=draft", nil, map[string]string{"Cookie": sessionCookieFor(f.srv)}).Body.String()
+	tab := head.FindStringSubmatch(draftCardOf(pendingList(own), id))
 	if open == nil || tab == nil {
 		t.Fatalf("a card has no head: open %v, drafts %v", open, tab)
 	}

@@ -64,7 +64,7 @@ func TestAStallNoticeIsStillPushed(t *testing.T) {
 	if got := f.pushes(); len(got) != 1 || got[0] != "attention attention-"+key {
 		t.Fatalf("the stall's notice pushes: %v, want its one push", got)
 	}
-	if page := f.page(t, "/attention"); !strings.Contains(page, `id="`+key+`"`) {
+	if page := f.page(t, "/asks"); !strings.Contains(page, `id="`+key+`"`) {
 		t.Fatal("the stall's notice is not on the Asks page")
 	}
 }

@@ -104,7 +104,7 @@ module.exports = {
     // needs a css-check control.
     './internal/api/api_tokens.go',
     './internal/api/flows.go',
-    // The ask page a notification opens (/attention/asks/{id}): its own
+    // The ask page a notification opens (/asks/asks/{id}): its own
     // classes (the full-width option buttons, the answer box), with a
     // css-check control of its own, `-mt-3` (askPageSourceRowClass),
     // written only there.

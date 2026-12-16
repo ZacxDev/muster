@@ -44,7 +44,7 @@ func TestASessionLinksHolderGetsNoControls(t *testing.T) {
 	s, now := mentionServer(t)
 	a := mentionAskRows(now)[askPlain]
 	own, ok := s.askCardOf(cardsAs(1), a, askCardOwn)
-	if !ok || own.AnswerPath != "/attention/asks/501/answer" || own.Href == "" || own.Source == "" || own.Static {
+	if !ok || own.AnswerPath != "/asks/asks/501/answer" || own.Href == "" || own.Source == "" || own.Static {
 		t.Fatalf("the owner's own card: %+v", own)
 	}
 	w, ok := s.askCardOf(linkWatcher(1), a, askCardOwn)
@@ -79,7 +79,7 @@ func TestATeamViewerReadsAnOfficersAskWithoutControls(t *testing.T) {
 		t.Errorf("a team viewer's officer card: %+v %v", viewer, ok)
 	}
 	op, ok := s.askCardOf(teamMember(t, 7, 900, authz.TeamOperator), a, askCardOfficer)
-	if !ok || op.AnswerPath != "/attention/asks/507/answer" {
+	if !ok || op.AnswerPath != "/asks/asks/507/answer" {
 		t.Errorf("a team operator's officer card: %+v %v", op, ok)
 	}
 	// The same ask is no card at all on a session's chat: only one's OWN asks

@@ -680,6 +680,15 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 				continue
 			}
 		}
+		// page_get and page_list say they read every page the owner can only
+		// to the acting chief, the one caller they do so for (page_tools.go
+		// pageReadsOwners); the mirror door, which cannot tell its sessions
+		// apart in a listing, says so conditionally instead.
+		if t.def.Name == pageGetTool || t.def.Name == pageListTool {
+			if decide(); acting {
+				t.def = withPageChiefReadNote(t.def)
+			}
+		}
 		// The fleet-wide reads say they carry arc lines only under the
 		// predicate the lines themselves are shown by (fleet_arc.go:
 		// fleetArcsOn — the flag on, and not a team's principal).

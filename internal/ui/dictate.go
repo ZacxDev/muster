@@ -96,7 +96,7 @@ const DictateIdleEvent = "muster:dictate-idle"
 
 // THE ANSWER BOXES' MICROPHONE (operator ask: "integrate the stt input option
 // for replying to asks"). The Asks queue's answer boxes — the ask page's
-// pinned composer, every ask card on /attention, and the same cards in a
+// pinned composer, every ask card on /asks, and the same cards in a
 // session page's asks block — are built as raw HTML strings in internal/api,
 // so they cannot hold a g.Node. These three render THE SAME control, note and
 // script to strings: one control, never a second copy of its markup or of the

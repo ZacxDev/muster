@@ -1428,7 +1428,7 @@ func (s *Server) retryWake(ctx context.Context, cur sessionwake.Wake) (sessionwa
 	return w, nil
 }
 
-// handleSessionWakeRetry is POST /attention/wakes/{id}/retry: a wake's Retry
+// handleSessionWakeRetry is POST /asks/wakes/{id}/retry: a wake's Retry
 // delivery, or its Send to the session after a fresh sign-in, back to the
 // Asks page it was on.
 func (s *Server) handleSessionWakeRetry(w http.ResponseWriter, r *http.Request) {

@@ -192,7 +192,7 @@ type openCodeAnswerer interface {
 	AnswerOpenCodeAsk(ctx context.Context, host, session, window, promptID, choice string) error
 }
 
-// handleAttentionOpenCodeAnswer is POST /attention/opencode/answer (host,
+// handleAttentionOpenCodeAnswer is POST /asks/opencode/answer (host,
 // session, window, prompt, choice): relay that answer to the window's opencode
 // ask through its host, then back to the queue.
 func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Request) {

@@ -69,9 +69,9 @@ func TestADraftCardDrawsItsRequestAndCappedAskChips(t *testing.T) {
 		Request: &plugins.DraftRequest{AskID: 9007, Asker: "work:<1>\u202e", Reject: true, Reason: "too <b>long</b>"}}
 	got := draftCardHTMLAt(c, now)
 	for _, want := range []string{
-		`<a href="/attention/asks/9007" class="`, `data-id="9007" aria-label="Open Ask #9007">Ask #9007</a>`,
-		`<a href="/attention/asks/9003" class="`, `data-id="9003" aria-label="Open Ask #9003">Ask #9003</a>`,
-		`<a href="/attention/asks/9005" class="`, `data-id="9005" aria-label="Open Ask #9005">Ask #9005</a>`,
+		`<a href="/asks/asks/9007" class="`, `data-id="9007" aria-label="Open Ask #9007">Ask #9007</a>`,
+		`<a href="/asks/asks/9003" class="`, `data-id="9003" aria-label="Open Ask #9003">Ask #9003</a>`,
+		`<a href="/asks/asks/9005" class="`, `data-id="9005" aria-label="Open Ask #9005">Ask #9005</a>`,
 		`data-id-more="4" title="4 more">+4</span>`,
 		`data-draft-request data-ask-id="9007">work:&lt;1&gt;`,
 		` asked to reject this: too &lt;b&gt;long&lt;/b&gt;. Decide it here, or confirm on your phone.</p>`,

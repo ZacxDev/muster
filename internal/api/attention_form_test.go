@@ -12,7 +12,7 @@ import (
 // answerFormOf is the answer form of ask 9 in out.
 func answerFormOf(t *testing.T, out string) string {
 	t.Helper()
-	f := regexp.MustCompile(`(?s)<form method="POST" action="/attention/asks/9/answer"[^>]*>.*?</form>`).FindString(out)
+	f := regexp.MustCompile(`(?s)<form method="POST" action="/asks/asks/9/answer"[^>]*>.*?</form>`).FindString(out)
 	if f == "" {
 		t.Fatalf("no answer form:\n%s", out)
 	}
@@ -121,7 +121,7 @@ func TestTheAnswerFormsTwoPostsAreUnchanged(t *testing.T) {
 		if strings.Contains(head, "ask-9-dismiss") || strings.Contains(head, "data-attention-dismiss") {
 			t.Errorf("%s: Dismiss in the head", c.name)
 		}
-		dismiss := regexp.MustCompile(`<form id="ask-9-dismiss" method="POST" action="/attention/asks/9/cancel" hidden([^>]*)>([^<]*(?:<input[^>]*>)?)</form>`).FindStringSubmatch(out)
+		dismiss := regexp.MustCompile(`<form id="ask-9-dismiss" method="POST" action="/asks/asks/9/cancel" hidden([^>]*)>([^<]*(?:<input[^>]*>)?)</form>`).FindStringSubmatch(out)
 		if dismiss == nil {
 			t.Fatalf("%s: no dismiss form of that id posting to /cancel:\n%s", c.name, out)
 		}

@@ -16,7 +16,7 @@ import { withMCPSession } from '../lib/localmcp';
 //   an agent asks over the real /mcp door (attention_ask, with options) and
 //   blocks in attention_wait → the shell's Attention badge counts it beside a
 //   mirrored Claude Code window that is waiting at a prompt (a real
-//   muster-mirror over the tunnel, -tags e2emirror) → /attention lists both →
+//   muster-mirror over the tunnel, -tags e2emirror) → /asks lists both →
 //   the operator taps an option → the agent's wait returns that answer, the
 //   item leaves the list and the badge drops. A second ask raised while the
 //   page is open appears without a reload (the queue's SSE event), and Dismiss
@@ -178,7 +178,7 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   // (a fragment with its own `load` trigger once polled every ~25ms).
   let badgeFetches = 0;
   page.on('request', (r) => {
-    if (new URL(r.url()).pathname === '/attention/badge') badgeFetches++;
+    if (new URL(r.url()).pathname === '/asks/badge') badgeFetches++;
   });
   await page.goto(origin + '/tasks');
   const badge = page.locator('#attention-badge');
@@ -188,18 +188,18 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   expect(badgeFetches - settled, 'badge requests while nothing changed').toBeLessThanOrEqual(1);
 
   // The queue is called "Asks" (operator decision "Rename to Asks"), at the
-  // same /attention, so every existing /attention#<key> link still lands. In
+  // same /asks, so every existing /asks#<key> link still lands. In
   // the sidebar it is a tab, Asks, whose "All asks" link is the page
   // (internal/ui/nav_tabs.go). This server serves no plugins and no ask log,
   // so there is no Drafts tab and no Log tab: the page's tabs are Open and
   // Answered — read inside the page, since the sidebar's own tabs are tabs too.
   await expect(page.locator('#sidebar-tabs-tab-asks')).toContainText('Asks');
   await expect(page.locator('#sidebar-attention')).toContainText('All asks');
-  await expect(page.locator('#sidebar-attention')).toHaveAttribute('href', '/attention');
-  await page.goto(origin + '/attention');
+  await expect(page.locator('#sidebar-attention')).toHaveAttribute('href', '/asks');
+  await page.goto(origin + '/asks');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
   await expect(page).toHaveTitle('Asks · muster');
-  await expect(page.locator('main').getByRole('tab'), 'no plugins, no ask log: Open and Done only').toHaveText(['Open', 'Done']);
+  await expect(page.locator('main').getByRole('tab'), 'one feed: no tabs').toHaveCount(0);
   const askItem = page.locator(`#ask-${id}`);
   await expect(askItem).toBeVisible();
   await expect(askItem.locator('[data-attention-text]')).toHaveText('Deploy the importer to production now?');
@@ -248,7 +248,7 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   await clearOf(topRow, dismissBtn, 16);
 
   // The operator taps an option chip: that is the answer.
-  await Promise.all([page.waitForURL(origin + '/attention'), askItem.getByRole('button', { name: 'wait until Monday' }).click()]);
+  await Promise.all([page.waitForURL(origin + '/asks'), askItem.getByRole('button', { name: 'wait until Monday' }).click()]);
   const answer = await waited;
   expect(JSON.parse(answer.text)).toMatchObject({ id, status: 'answered', answer: 'wait until Monday' });
   // The card settles in place (internal/api asks_done.go).
@@ -262,8 +262,8 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
   await expect(second.locator('[data-attention-option]')).toHaveCount(0);
   // Free text, then Dismiss on a third: both leave the list.
   await second.locator('textarea').fill('yes, rotate it');
-  await Promise.all([page.waitForURL(origin + '/attention'), second.getByRole('button', { name: 'Answer', exact: true }).click()]);
-  // The page is already on /attention, so waitForURL can settle before the
+  await Promise.all([page.waitForURL(origin + '/asks'), second.getByRole('button', { name: 'Answer', exact: true }).click()]);
+  // The page is already on /asks, so waitForURL can settle before the
   // answer's post lands: poll for it, as for the dismiss below.
   await expect
     .poll(async () => JSON.parse((await mcpCall('attention_wait', { id: id2, wait_seconds: 0 })).text), { timeout: 15_000 })
@@ -289,7 +289,7 @@ test('an agent asks over MCP, the operator answers in the Attention view, and th
 // calls its host's LOOPBACK MCP endpoint (muster-mirror -mcp-listen) with the
 // host's local secret and its tmux pane (what ${TMUX_PANE} expands to in the
 // MCP config); the host forwards it to muster's /mirror/mcp with the host's
-// mirror token and the pane's Claude session id. The ask shows on /attention
+// mirror token and the pane's Claude session id. The ask shows on /asks
 // as that window's, and the operator's answer reaches the session's wait.
 // It initializes an MCP session first, as Claude Code does (withMCPSession).
 async function localCall(name: string, args: Record<string, unknown>, headers: Record<string, string> = {}): Promise<Response> {
@@ -340,14 +340,14 @@ test('a mirrored Claude Code session asks through its host and gets the operator
   expect(id).toBeGreaterThan(0);
 
   await signIn(page, origin);
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const item = page.locator(`#ask-${id}`);
   await expect(item.locator('[data-attention-text]')).toHaveText('Merge the schema change?');
   await expect(item.locator('[data-attention-source]')).toContainText('on ' + host);
   // The other tmux server's call was never forwarded: no item carries its text.
   await expect(page.locator('[data-attention-text]', { hasText: 'other server?' })).toHaveCount(0);
   const waited = localCall('attention_wait', { id, wait_seconds: 60 }, auth).then((r) => r.json());
-  await Promise.all([page.waitForURL(origin + '/attention'), item.getByRole('button', { name: 'hold' }).click()]);
+  await Promise.all([page.waitForURL(origin + '/asks'), item.getByRole('button', { name: 'hold' }).click()]);
   const got = (await waited) as { result: { content: { text: string }[] } };
   expect(JSON.parse(got.result.content[0].text)).toMatchObject({ id, status: 'answered', answer: 'hold' });
 
@@ -377,7 +377,7 @@ test('a message sent to the asking session answers its ask, live', async ({ page
   const waited = localCall('attention_wait', { id, wait_seconds: 90 }, auth).then((r) => r.json());
 
   await signIn(page, origin);
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const item = page.locator(`#ask-${id}`);
   await expect(item.locator('[data-attention-text]')).toHaveText('Tag the release latest too?');
   // Newest first: this ask heads the list.
@@ -456,12 +456,12 @@ test('a queued message answers the ask, and its Cancel says the answer stays', a
 // clearOpenAsks dismisses every ask open in the queue (the spec shares it: an
 // earlier test may leave one open), so a count below is exact.
 async function clearOpenAsks(page: Page) {
-  const html = await (await page.request.get(origin + '/attention')).text();
+  const html = await (await page.request.get(origin + '/asks')).text();
   for (const m of html.matchAll(/<li id="ask-(\d+)"/g)) {
-    const r = await page.request.post(origin + `/attention/asks/${m[1]}/cancel`, { headers: { Origin: origin }, maxRedirects: 0 });
+    const r = await page.request.post(origin + `/asks/asks/${m[1]}/cancel`, { headers: { Origin: origin }, maxRedirects: 0 });
     expect([303, 409], `dismissing ask ${m[1]}`).toContain(r.status());
   }
-  expect(await (await page.request.get(origin + '/attention')).text(), 'no ask left open').not.toMatch(/<li id="ask-\d+"/);
+  expect(await (await page.request.get(origin + '/asks')).text(), 'no ask left open').not.toMatch(/<li id="ask-\d+"/);
 }
 
 // THE ASKING SESSION'S VIEW COUNTS ITS ASKS (attention_asker.go): a mirrored
@@ -527,7 +527,7 @@ for (const vp of [
 
       // The tap: the Asks page, filtered to this session — its two asks, not the agent's.
       await Promise.all([
-        page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === `window:${host}:@1:work`),
+        page.waitForURL((u) => u.pathname === '/asks' && u.searchParams.get('from') === `window:${host}:@1:work`),
         vp.use.hasTouch ? count.tap() : count.click(),
       ]);
       await expect(page.locator('[data-testid="asks-filter"]')).toBeVisible();

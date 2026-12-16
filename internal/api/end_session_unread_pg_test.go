@@ -20,7 +20,7 @@ func TestAnEndCardWhoseProposalCannotBeReadOffersNoEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	endIt := `value="End it"`
-	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0); !strings.Contains(page, endIt) {
+	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0); !strings.Contains(page, endIt) {
 		t.Fatalf("control: the readable card draws no End it:\n%s", page)
 	}
 	if page := f.ownerGet(t, f.srv.handleAskPage, askPagePath(x.AskID), x.AskID); !strings.Contains(page, endIt) {
@@ -38,7 +38,7 @@ func TestAnEndCardWhoseProposalCannotBeReadOffersNoEnd(t *testing.T) {
 		name, body string
 		note       bool
 	}{
-		{"the Attention view", f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0), true},
+		{"the Attention view", f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0), true},
 		{"the ask page", f.ownerGet(t, f.srv.handleAskPage, askPagePath(x.AskID), x.AskID), true},
 	} {
 		if strings.Contains(pg.body, endIt) || !strings.Contains(pg.body, `value="Not now"`) {

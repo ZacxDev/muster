@@ -16,7 +16,7 @@ type CardAttention struct {
 	// Kind is the most urgent item's kind ("session", "question", "ask",
 	// "plugin": internal/api's attention kinds), which picks the icon.
 	Kind string
-	// Href opens that item on the queue page (/attention#<its key>). Nothing
+	// Href opens that item on the queue page (/asks#<its key>). Nothing
 	// draws it now: the retired card's badge was a link to it, and a sidebar row
 	// is itself a link, so its pill cannot be one.
 	Href string
