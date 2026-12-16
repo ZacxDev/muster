@@ -267,6 +267,10 @@ var pgBackedPackages = []string{
 	// Accounts PR 4: the account store. Its claim redemption's single-use
 	// guarantee IS a Postgres row lock, which no fake can stand in for.
 	"internal/users",
+	// A waiting window's Done on the Asks page (migration 0243): "it outlives
+	// its store" and "one owner's Done is not another's" are claims about a
+	// table and row-level security.
+	"internal/waitdone",
 	// The usage ping's install id (migration 0200): "one database keeps one
 	// id across restarts" and "a user's principal reads nothing" are claims
 	// about an ON CONFLICT insert and row-level security.

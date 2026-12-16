@@ -228,6 +228,10 @@ var tablesWithNoIdentityColumn = []string{
 	// preview_chat_closed is keyed by (owner_id, preview_id): a preview is
 	// closed once (0227), for the agent_retired_names reason.
 	"preview_chat_closed",
+	// asks_wait_done is keyed by (owner_id, host, session, window): one Done
+	// per window per owner (0243), replaced by the next, for the
+	// agent_retired_names reason.
+	"asks_wait_done",
 	// passkey_rules is keyed by `singleton` too: one row, when the server
 	// started recording which passkeys may approve a card (0188).
 	"passkey_rules",

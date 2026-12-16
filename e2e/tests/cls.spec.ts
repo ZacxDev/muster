@@ -49,6 +49,8 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // Account → Hosts (join a machine by its code): the mirror is on there.
   'GET /account/hosts': { where: 'full', url: '/account/hosts', ready: '#host-join-code' },
   'GET /attention': { where: 'shared', url: '/attention', ready: '[data-testid="attention-items"] li' },
+  // The Asks page's History (Done, decided Drafts, Nudges, Log), on its Done tab.
+  'GET /attention/history': { where: 'shared', url: '/attention/history', ready: '#asks-tabs [role="tab"][aria-selected="true"]' },
   // An open ask's own page (ASK: one made for the measurement, removed after).
   'GET /attention/asks/{id}': { where: 'shared', url: 'ASK', ready: '[data-ask-question]' },
   'GET /flows': { where: 'shared', url: '/flows', ready: 'main form button[type="submit"], main form button:not([type])' },
