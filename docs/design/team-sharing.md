@@ -797,7 +797,11 @@ rule the later phases' rows will meet.
   do. A team-scoped token may come later.
   Every agent door (a member's PERSONAL chief included, decision 10), the
   mirror host, connect, relay and every background loop act with none, even
-  though the principal carries the memberships. **Phase 4 extends
+  though the principal carries the memberships. **As amended (operator decision):** a
+  person's chief's `page_list` and `page_get` alone carry the owner's own
+  memberships (`authz.WithTeamRead`, its callers a ledger), so the chief reads
+  its owner's teams' pages; every other read and every write on those doors
+  still acts with none ([pages.md](../pages.md#the-agents-tools)). **Phase 4 extends
   `authz.WithPrincipal` to admit a team principal only for a closed set of
   `Via` values. Phase 3 adds `ViaOfficer`. Phase 2b adds `ViaMirrorHost`,
   `ViaAsk` and `ViaQueue`. All of them go to `teamActingVias`, the doors where

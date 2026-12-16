@@ -238,3 +238,90 @@ func TestAChiefTurnedOffReadsOnlyItsOwnPages(t *testing.T) {
 		t.Errorf("a chief turned off read the worker's page: %v", got)
 	}
 }
+
+// doorAs is ctx as the agent door builds it for uid: principalFor, the real
+// resolution, so the principal carries uid's team memberships exactly as a
+// live call's does (the fixtures' f.as carries none, which would make a team
+// read vacuous).
+func doorAs(s *Server, uid int64, via authz.Via) context.Context {
+	return authz.WithPrincipal(context.Background(), s.principalFor(context.Background(), uid, via))
+}
+
+// TestTheChiefReadsItsOwnersTeamsPages: the chief of a person who belongs to
+// team A lists and reads a page team A's agent made, as read-only; it never
+// reaches a page of team B, which its owner is not in; and a non-chief agent
+// of the same person, whose principal carries the same memberships, reads
+// neither team page.
+func TestTheChiefReadsItsOwnersTeamsPages(t *testing.T) {
+	f := newTeamPageFixture(t)
+	chief := f.newPageChief(t, f.creator, "")
+	worker := f.newAgent(t, f.creator, "tcw-"+lettersSuffix())
+	ctx := doorAs(f.srv, f.creator, authz.ViaAgent)
+	// CONTROLS: the door's principal carries team A and not team B, the chief
+	// is acting, and the worker is not the chief.
+	p := authz.MustFrom(ctx)
+	if _, in := p.Teams.RoleIn(f.teamA); !in {
+		t.Fatalf("CONTROL: the creator's principal carries no team A membership: %q", p.Teams)
+	}
+	if _, in := p.Teams.RoleIn(f.teamB); in {
+		t.Fatalf("CONTROL: the creator's principal carries team B: %q", p.Teams)
+	}
+	if !f.srv.chiefActing(ctx, chief) || f.srv.chiefActing(ctx, worker) {
+		t.Fatal("CONTROL: the chief is not acting, or the worker is")
+	}
+	teamA := f.teamPage(t, "Team plan")
+	bAgent, err := agents.NewPG(f.pool).Create(f.asTeam(f.teamB), agents.Agent{Name: "tcb-" + lettersSuffix(), Namespace: "devpod-tcb-" + lettersSuffix(),
+		Status: agents.StatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := f.toolAs(t, f.asTeam(f.teamB), callerOfAgent(bAgent), pageCreateTool, map[string]any{"title": "Other team", "blocks": json.RawMessage(`[{"type":"markdown","text":"b-canary"}]`)})
+	teamB := pnum(out["page_id"])
+	if teamB <= 0 {
+		t.Fatalf("team B's page_create: %v", out)
+	}
+	own := f.toolAs(t, ctx, callerOfAgent(chief), pageCreateTool, map[string]any{"title": "Chief's own", "blocks": json.RawMessage(`[{"type":"markdown","text":"c"}]`)})
+	ownID := pnum(own["page_id"])
+
+	rows := pageRows(t, f.toolAs(t, ctx, callerOfAgent(chief), pageListTool, map[string]any{}))
+	if got, want := pageIDs(rows), sortedIDs(teamA, ownID); !slices.Equal(got, want) {
+		t.Errorf("the chief's page_list: %v, want %v (team A's %d and its own %d; never team B's %d)", got, want, teamA, ownID, teamB)
+	}
+	if r := rows[teamA]; r["made_by"] != f.teamAgent.Name || r["yours"] != false {
+		t.Errorf("team A's row: %v (want made_by %q, yours false)", r, f.teamAgent.Name)
+	}
+	got := f.toolAs(t, ctx, callerOfAgent(chief), pageGetTool, map[string]any{"page_id": teamA})
+	if pnum(got["page_id"]) != teamA || got["title"] != "Team plan v2" || got["yours"] != false || pnum(got["versions_total"]) != 2 {
+		t.Errorf("the chief's page_get of team A's page: %v", got)
+	}
+	bid := strconv.FormatInt(teamB, 10)
+	if got := f.toolAs(t, ctx, callerOfAgent(chief), pageGetTool, map[string]any{"page_id": teamB}); got["error"] != "no such page: "+bid {
+		t.Errorf("the chief read team B's page: %v", got)
+	}
+
+	// Writes on the team page stay refused.
+	aid := strconv.FormatInt(teamA, 10)
+	for name, args := range map[string]map[string]any{
+		pageUpdateTool:       {"page_id": teamA, "blocks": json.RawMessage(`[{"type":"markdown","text":"hijack"}]`)},
+		pageShareRequestTool: {"page_id": teamA},
+		pageResponsesTool:    {"page_id": teamA},
+		pageLinkRevokeTool:   {"page_id": teamA, "link_id": 1},
+	} {
+		if got := f.toolAs(t, ctx, callerOfAgent(chief), name, args); got["error"] != "no such page: "+aid {
+			t.Errorf("%s by the chief on team A's page: %v", name, got)
+		}
+	}
+	if pg, err := f.pages.Page(f.asTeam(f.teamA), teamA); err != nil || pg.CurrentVersion != 2 {
+		t.Errorf("team A's page after the chief's writes: %+v %v", pg, err)
+	}
+
+	// A non-chief agent of the same person: no team page.
+	if rows := pageRows(t, f.toolAs(t, ctx, callerOfAgent(worker), pageListTool, map[string]any{})); len(rows) != 0 {
+		t.Errorf("a non-chief agent lists %v", pageIDs(rows))
+	}
+	for _, id := range []int64{teamA, teamB} {
+		if got := f.toolAs(t, ctx, callerOfAgent(worker), pageGetTool, map[string]any{"page_id": id}); got["error"] != "no such page: "+strconv.FormatInt(id, 10) {
+			t.Errorf("a non-chief agent read team page %d: %v", id, got)
+		}
+	}
+}

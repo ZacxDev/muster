@@ -33,14 +33,16 @@ import (
 // and another creator's page read alike: "no such page".
 //
 // 🔴 THE ONE WIDER READER IS THE OWNER'S CHIEF (pageReadsOwners): its
-// page_list and page_get read every page its OWNER owns, whoever made it —
-// the owner, any of their agents, officers or sessions — under the owner's
-// row-level security on the chief's own door (the caller's principal; never
-// scope-all), each row saying who made it. ⚠ That door carries no team
-// memberships (authz teamVias: a person's session and device only), so a
-// person's chief does not read their teams' pages; a team's chief reads the
-// team's. Only those two reads: every write, page_responses and the link
-// verbs stay on the chief's own pages.
+// page_list and page_get read every page its OWNER can — the owner's own
+// (whoever made it: the owner, any of their agents, officers or sessions) and
+// the pages of every team the owner belongs to — under the owner's row-level
+// security (the caller's principal, never scope-all), each row saying who made
+// it. The team pages read because these two reads, and nothing else on an
+// agent's or a mirror host's door, carry the owner's team memberships into the
+// database (chiefPageReadContext, authz.WithTeamRead: an operator decision
+// that makes this read the one exception to authz teamVias). Only those two
+// reads: every write, page_responses, the link verbs and the asset tools stay
+// on the chief's own pages.
 //
 // 🔴 NO TOOL MAKES A LINK LIVE ON ITS OWN AUTHORITY. page_share_request files a
 // PENDING link and an owner card; only the owner's own door approves it
@@ -289,8 +291,8 @@ func pageBlocksPathProp() map[string]any {
 // pageChiefReadLine is page_get's and page_list's word on the chief's wider
 // read (pageReadsOwners): one definition for every caller, so it says whom it
 // is for.
-const pageChiefReadLine = "If you are your owner's chief, this reads every page your owner owns, whoever made it (your owner, or any of their agents, " +
-	"officers or sessions), each with made_by (who made it) and yours (whether you did); you can still change, share and read responses only on yours."
+const pageChiefReadLine = "If you are your owner's chief, this reads every page your owner can read, whoever made it: their own (made by them, " +
+	"their agents, officers or sessions) and their teams', each with made_by (who made it) and yours (whether you did); you can still change, share and read responses only on yours."
 
 // pageToolDefs are the page tools as a dispatched agent is offered them.
 func pageToolDefs() []agents.ToolDef { return pageToolDefsFor(false) }
@@ -449,7 +451,7 @@ func pageCreatorOf(c toolCaller) (pages.Creator, bool) {
 
 // pageReadsOwners reports whether c is its owner's chief, acting
 // (chiefActing: the chief, and not turned off), and so reads every page its
-// owner owns with page_list and page_get. Either of the chief's two shapes: a
+// owner can with page_list and page_get (chiefPageReadContext). Either of the chief's two shapes: a
 // dispatched or gateway chief (c.agent), or the host chief's own window on the
 // mirror door (hostChiefCaller, the one place a mirrored caller is resolved to
 // it). Every other caller — another agent, any other mirrored session — is
@@ -464,6 +466,14 @@ func (s *Server) pageReadsOwners(ctx context.Context, c toolCaller) bool {
 	a, ok := s.hostChiefCaller(ctx, c.asker.MirrorHost, c)
 	return ok && s.chiefActing(ctx, a)
 }
+
+// chiefPageReadContext is ctx for the chief's wider page reads: its
+// principal's own team memberships (resolved at the door, principalFor) reach
+// the database, so the pages of a team its owner belongs to read too
+// (authz.WithTeamRead, by operator decision; every other door and tool keeps
+// teamVias). Only toolPageGet and toolPageList, and only for pageReadsOwners,
+// call it — never a write.
+func chiefPageReadContext(ctx context.Context) context.Context { return authz.WithTeamRead(ctx) }
 
 // agentStarter is the chief dispatch store's read of who started an agent
 // (plugins.PGStore.AgentStartedBy).
@@ -727,6 +737,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 	var p pages.Page
 	var err error
 	if owners {
+		ctx = chiefPageReadContext(ctx)
 		p, err = s.ext.Pages.Page(ctx, id)
 	} else {
 		p, err = s.ext.Pages.PageFor(ctx, c, id)
@@ -824,7 +835,7 @@ func (s *Server) toolPageList(ctx context.Context, c pages.Creator, owners bool)
 	}
 	list := mine
 	if owners {
-		if list, err = s.ext.Pages.Pages(ctx); err != nil {
+		if list, err = s.ext.Pages.Pages(chiefPageReadContext(ctx)); err != nil {
 			s.logger.Printf("pages: chief list for %s: %v", c.Label, err)
 			return toolErr("your owner's pages could not be read")
 		}

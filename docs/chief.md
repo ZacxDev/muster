@@ -628,11 +628,11 @@ The other way round, the chief is the one agent **not** offered
 (`connectors_list` shows them), and it does not ask for browser flows.
 
 The chief has the [page tools](pages.md#the-agents-tools) every agent has,
-with wider reads. Its `page_list` and `page_get` reach every page you own,
-whoever made it: you, or any of your agents, officers or sessions (not your
-teams' pages: an agent's door does not carry your team memberships). Each one
-says `made_by` and whether it is the chief's own (`yours`). It can still
-change, share or read responses only on pages it made.
+with wider reads. Its `page_list` and `page_get` reach every page you can
+read: your own, whoever made it (you, or any of your agents, officers or
+sessions), and your teams' pages. Each one says `made_by` and whether it is
+the chief's own (`yours`). It can still change, share or read responses only
+on pages it made. Nothing else the chief does reads a team's rows.
 
 On the docker compose install the chief is offered far less: only the tools
 it can run there, the ones pre-allowed in its container ([its

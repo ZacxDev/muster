@@ -682,7 +682,14 @@ var (
 	authzExports = []string{
 		"From", "IsAdmin", "IsPluginVia", "Membership", "Memberships", "MustFrom", "NewMemberships", "Operator", "OperatorUserID", "Principal", "Role", "RoleAdmin", "RoleMember",
 		"System", "TeamManager", "TeamOperator", "TeamRole", "TeamViewer", "Via", "ViaAgent", "ViaAgentMessage", "ViaAsk", "ViaAttention", "ViaConnect", "ViaDevice", "ViaFocus", "ViaHook", "ViaHostDispatch", "ViaHostJob", "ViaJobQueue", "ViaKickoff", "ViaMirrorHost", "ViaOfficer", "ViaOperator", "ViaPageLink", "ViaPlugin", "ViaQueue", "ViaReap", "ViaRelay", "ViaRoute", "ViaRunner", "ViaServerPlugin", "ViaService",
-		"ViaPreviewChat", "ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal",
+		"ViaPreviewChat", "ViaSession", "ViaSessionLink", "ViaSystem", "ViaTeamAdmin", "ViaToken", "WithPrincipal", "WithTeamRead",
+	}
+	// withTeamReadLedger: every function that lets a principal's team
+	// memberships reach the database on a door outside teamVias. The one
+	// exception (operator decision): a person's chief reading its owner's
+	// pages (page_list, page_get), never a write.
+	withTeamReadLedger = []string{
+		"internal/api.chiefPageReadContext",
 	}
 )
 
@@ -735,6 +742,10 @@ func TestOnlyTestFilesImportDBTest(t *testing.T) {
 
 func TestWithPrincipalIsCalledOnlyByAdmitAndTheSendQueue(t *testing.T) {
 	assertLedger(t, "authz.WithPrincipal", scanModule(t).sites[targetWithPrincipal], withPrincipalLedger)
+}
+
+func TestWithTeamReadIsCalledOnlyForTheChiefsPageReads(t *testing.T) {
+	assertLedger(t, "authz.WithTeamRead", scanModule(t).sites[targetWithTeamRead], withTeamReadLedger)
 }
 
 func TestOnlyTheAuthWrappersCallAdmit(t *testing.T) {
@@ -814,6 +825,7 @@ const (
 	targetOperator      target = "authz.Operator"
 	targetWithPrincipal target = "authz.WithPrincipal"
 	targetAdmit         target = "api.(*Server).admit"
+	targetWithTeamRead  target = "authz.WithTeamRead"
 )
 
 // targetOf reports which door obj is, if any. Objects are matched by package
@@ -832,6 +844,8 @@ func targetOf(obj types.Object) (target, bool) {
 		return targetWithPrincipal, true
 	case fn.Pkg().Path() == authzPath && sig.Recv() == nil && fn.Name() == "Operator":
 		return targetOperator, true
+	case fn.Pkg().Path() == authzPath && sig.Recv() == nil && fn.Name() == "WithTeamRead":
+		return targetWithTeamRead, true
 	case fn.Pkg().Path() == apiPath && sig.Recv() != nil && fn.Name() == "admit":
 		return targetAdmit, true
 	}
