@@ -540,6 +540,12 @@ var (
 		// under that user. A fixture command, never linked into a binary, and
 		// it refuses any database not ending in _e2e.
 		"e2e/stepupfix.run",
+		// The ask-page step-up spec's fixture (e2e/askstepupfix): it writes
+		// and clears one chief's approval card and its card hold through the
+		// real attention store AS the named fixture user, so row-level
+		// security files it under that user. A fixture command, never linked
+		// into a binary, and it refuses any database not ending in _e2e.
+		"e2e/askstepupfix.run",
 		// The public demo's seed (internal/demoseed): each person's demo
 		// tasks, agents and transcripts are written, and the agent that asks
 		// read, through the real stores AS that person (authz.ViaSession, their
