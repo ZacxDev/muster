@@ -3799,7 +3799,9 @@ func chatClientJS(name string, preview bool) string {
     if (!log) return;
     // A MOMENT (?at=, an officer's "Show session"): opened at its marker,
     // and counted as scrolled away so nothing pins the log back to the end.
-    var moment = document.getElementById('session-moment');
+    // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
+    // its chat at it), the same way.
+    var moment = document.getElementById('session-moment') || ` + askInChatAnchorJS + `;
     var cf = document.getElementById('chat-form');
     if (moment) {
       log.scrollTop += moment.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;

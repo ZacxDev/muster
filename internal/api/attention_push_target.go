@@ -40,6 +40,11 @@ import (
 //     question, its options and suggested replies, the answer box, and a link
 //     to the asking session or agent for context (attentionSessionPath — what
 //     the tap opened before the ask page existed).
+//   - EXCEPT AN ASK A CHIEF CHAT FILED (operator decision: "Chief-chat asks
+//     only"): it opens that chat, scrolled to its card (chiefChatAskPath),
+//     on the phone and the desktop alike; when the card cannot be placed
+//     there (the chat is gone), its own page as above. A dispatched agent's
+//     and a mirrored session's asks still open their pages.
 //   - Something else that HAS a session opens that session's page: a waiting
 //     mirrored window and a held question open the window's rendered view
 //     (it.card.ref, the address the queue's own "Open the session" link uses).
@@ -125,6 +130,11 @@ func (s *Server) openTarget(ctx context.Context, key string) string {
 // principal (the tap's request).
 func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionItem) string {
 	if it.Kind == attentionKindAsk && it.AskID > 0 {
+		// An ask a CHIEF CHAT filed: that chat, at its card (operator
+		// decision); every other ask, and one whose chat is gone, its page.
+		if p := s.chiefChatAskPath(ctx, owner, it.AskID); p != "" {
+			return p
+		}
 		return askPagePath(it.AskID)
 	}
 	if it.Kind == attentionKindNotice && it.AskID > 0 {
@@ -139,6 +149,45 @@ func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionIte
 		return p
 	}
 	return attentionItemPath(it.Key)
+}
+
+// chiefChatAskPath is the chief chat that filed owner's ask id, opened at the
+// ask's card (ui.AskInChatHref: the chat scrolls to it), or "" when the ask is
+// not a chief chat's: an ask of a dispatched agent's, a mirrored session's or
+// muster's own, one that names no chat (filed outside a chat turn), one put
+// to the chief, or one whose chat or chief is gone or not owner's.
+//
+// 🔴 THE CARD IS ALWAYS IN THAT CHAT. An open ask of the chief's is drawn in
+// every one of its chats — under the call that raised it, at the end of the
+// chat while the turn that raised it still runs (chiefTurnAsks), or pinned
+// among "Open asks" (chiefPinnedAsks) — so a chat that still exists can
+// always place it. A chat that does not (deleted with its agent, or never
+// the chief's) falls back to the ask's page.
+func (s *Server) chiefChatAskPath(ctx context.Context, owner, id int64) string {
+	st, ok := s.sessionRuntimeStore()
+	if !ok || s.ext.Attention == nil || s.ext.Agents == nil {
+		return ""
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || a.Owner != owner || a.Kind != attention.KindAsk || a.ToChief || a.Asker.AgentID <= 0 || a.AskedSession == "" {
+		return ""
+	}
+	ag, chief, err := s.agentIsChief(ctx, a.Asker.AgentID)
+	if err != nil {
+		s.logger.Printf("attention: the tap target of ask %d: %v (opening its page instead)", id, err)
+		return ""
+	}
+	if !chief || agentOwnerID(ag) != owner {
+		return ""
+	}
+	sess, err := st.SessionByKey(ctx, ag.ID, a.AskedSession)
+	if err != nil || sess.ID <= 0 || sess.AgentID != ag.ID {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			s.logger.Printf("attention: the chat of ask %d: %v (opening its page instead)", id, err)
+		}
+		return ""
+	}
+	return ui.AskInChatHref(ui.AgentSessionHref(ag.Name, sess.ID), id)
 }
 
 // attentionSessionPath is the page of the session it is about, "" when it has
