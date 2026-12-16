@@ -332,7 +332,21 @@ func TestAPolicyAutoStartsOnlyItsOfficersHandOffsWithinItsCap(t *testing.T) {
 	carded("under the disabled policy", w.handoffAs(t, "marketing:example", "officer-task-fixture disabled", copyArgs(host)))
 	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_content_policies SET status = 'enabled', disabled_at = NULL WHERE id = `+strconv.FormatInt(pid, 10))
 	started("the second of the week", w.handoffAs(t, "marketing:example", "officer-task-fixture auto two", copyArgs(host)))
+	// The cap, isolated: the starts so far are ended and moved out of the
+	// day, so no chief or lane cap can be what cards the next one.
+	settle := func() {
+		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE host_dispatches SET status = 'ended', ended_at = now() WHERE owner_id = `+strconv.FormatInt(w.owner, 10)+
+			` AND status <> 'ended'`)
+		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE audit_log SET at = at - interval '2 days' WHERE user_id = `+strconv.FormatInt(w.owner, 10)+
+			` AND action = '`+plugins.ActionChiefDispatch+`'`)
+	}
+	settle()
 	carded("past the weekly cap", w.handoffAs(t, "marketing:example", "officer-task-fixture auto three", copyArgs(host)))
+	// CONTROL: the same hand-off with the cap raised by one starts, so the
+	// cap — nothing else — carded the one before.
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_content_policies SET max_starts_per_week = 3 WHERE id = `+strconv.FormatInt(pid, 10))
+	settle()
+	started("the cap raised by one", w.handoffAs(t, "marketing:example", "officer-task-fixture auto four", copyArgs(host)))
 }
 
 func copyArgs(m map[string]any) map[string]any {
