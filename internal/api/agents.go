@@ -1098,6 +1098,9 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// The agent was just created (provisioning, or stopped when saved): nudge open pages so a task's
 	// linked-agent chip + the sidebar's agent list appear live (best-effort).
 	s.agentChangedFor(requestOwner(ctx), rec.Name)
+	// A claude-code agent with a repository asks for `github` NOW, so its
+	// owner approves the push before the agent needs it (publishesToGitHub, requestGitHubAtDispatch).
+	s.requestGitHubAtDispatch(ctx, rec)
 	// 🔴 A SAVE STARTS NO BACKGROUND STEP. The row is already `stopped` (above),
 	// which is all Provisioner.Dispatch(kickoff=false) would write — and it writes
 	// it UNCONDITIONALLY, so a Start issued between this 201 and that goroutine
@@ -2833,4 +2836,60 @@ func firstNonEmptyLine(s string) string {
 // its host's, and closing it is the officer runtime's).
 func (s *Server) destroyHostRow(ctx context.Context, id int64) error {
 	return s.ext.Agents.Delete(ctx, id)
+}
+
+// githubAtDispatchReason is the reason the request filed at dispatch carries
+// (the owner's card shows it).
+func githubAtDispatchReason(repo string) string {
+	return "dispatched with " + repo + ": to push its branch and open a draft pull request"
+}
+
+// publishesToGitHub is THE predicate for "an agent that publishes its work to
+// GitHub": a claude-code agent with a repository, on a deployment with a
+// connector store whose GitHub access is not read-only
+// (MUSTER_GITHUB_APP_ACCESS=read: the agent reports its branch instead,
+// readOnlyCloseOut), and not a worker-pool member (every approval door
+// refuses it a GitHub grant, refusePoolWorkerGitHubGrant), the chief or an
+// officer instance (each has its own connector rules).
+//
+// 🔴 ONE PREDICATE, TWO DOORS: it decides both whether the agent's `github`
+// request is filed at dispatch (requestGitHubAtDispatch) and whether its MCP
+// instructions tell it to push and open a draft (mcpPushNote, and the CI
+// clause after mcpToolchainNote) — so no agent is told its request was filed
+// when it was not, nor filed one it is never told to use.
+func (s *Server) publishesToGitHub(a agents.Agent) bool {
+	switch {
+	case s.ext.Connectors == nil, agents.ResolveKind(a.Kind) != agents.KindClaudeCode, strings.TrimSpace(a.Repo) == "",
+		a.WorkerPool != "", s.githubAppReadOnly(), agents.IsChiefName(a.Name) || labelledChief(a):
+		// The chief by its reserved slug OR its label (labelledChief, the
+		// comparison chiefAsker shares): read from the row alone, with no
+		// agent list to resolve the owner's one chief from.
+		return false
+	}
+	_, _, officer := s.officerOf(a)
+	return !officer
+}
+
+// requestGitHubAtDispatch files agent a's `github` connector request at its
+// create, when publishesToGitHub says so: THE SAME request the agent's own
+// connector_request tool, and ccd when a clone fails with no grant, file
+// (AgentRequestConnector) — it finds a request or grant already there rather
+// than filing a second. Every create door reaches it, because every one goes
+// through createAndDispatchAgent (POST /api/agents, agent_dispatch and its
+// held-for-approval path, the chief's provision).
+//
+// 🔴 IT BLOCKS NOTHING. A public repository still clones at once and the
+// agent starts reading; only a push waits for the approval. A request that
+// cannot be filed is logged and the dispatch goes on: the clone-failure path
+// and the agent's own connector_request remain.
+func (s *Server) requestGitHubAtDispatch(ctx context.Context, a agents.Agent) {
+	if !s.publishesToGitHub(a) {
+		return
+	}
+	v, created, err := s.AgentRequestConnector(ctx, a, officers.GitHubConnector, githubAtDispatchReason(a.Repo))
+	if err != nil {
+		s.logger.Printf("agents: %s: the github request at dispatch was not filed: %v", a.Name, err)
+		return
+	}
+	s.logger.Printf("agents: %s: github request at dispatch: %s (new: %v)", a.Name, v.Grant, created)
 }

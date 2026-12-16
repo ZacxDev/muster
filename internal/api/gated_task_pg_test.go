@@ -88,7 +88,13 @@ func (g *gatedFixture) newMember(t *testing.T) int64 {
 		// Every row a member's own tests leave that names them comes first —
 		// their asks and pages too — or the last DELETE fails on its foreign
 		// key and leaves the user behind for every later test in the package.
+		// That includes the connector store's: a claude-code dispatch with a
+		// repository files the agent's `github` request (agents.go
+		// requestGitHubAtDispatch), whose audit row names the owner with no
+		// cascade — and a member a test promoted to admin, left behind, is a
+		// third admin that TestTwoAdminsCannotDemoteEachOtherAtOnce counts.
 		for _, q := range []string{`DELETE FROM attention_asks WHERE owner_id = $1`, `DELETE FROM pages WHERE owner_id = $1`,
+			`DELETE FROM connector_audit WHERE owner_id = $1`, `DELETE FROM connector_grants WHERE owner_id = $1`,
 			`DELETE FROM notes WHERE owner_id = $1`, `DELETE FROM plugins WHERE owner_id = $1`,
 			`DELETE FROM agents WHERE owner_id = $1`, `DELETE FROM audit_log WHERE user_id = $1`, `DELETE FROM users WHERE id = $1`} {
 			_, _ = g.pool.Exec(sys, q, id)

@@ -52,12 +52,13 @@ FROM node:22-bookworm-slim
 # through the proxy by routing `ccd serve` keeps in step with the agent's grants
 # (`ccd connect-git` applies it at once). The real `gh` is NOT installed: it only speaks
 # HTTPS to a fixed host, so it cannot be pointed at the plain-HTTP in-cluster proxy.
-# 🔴 NOR IS ANY `gh` ON PATH: ccd carries a READ-ONLY gh subset (`gh pr view --json`,
-# `gh pr diff`, `gh api` GET, through the proxy with the pod's own token, every write
-# refused — cmd/ccd/ghshim.go), but it is OPT-IN. An officer that wants it runs its
-# own image built FROM this one with `RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh`
-# (docs/officers.md "Reading pull requests with gh"); every other pod keeps finding
-# no gh, so a script's `command -v gh` fallback to curl is unchanged. cc-smoke checks.
+# 🔴 THE `gh` ON PATH IS ccd's SHIM (cmd/ccd/ghshim.go), linked below: the reads a
+# script needs (`gh pr view --json`, `gh pr diff`, `gh api` GET) and ONE write, a task
+# agent's `gh pr create --draft` on its own repository, all through the proxy with the
+# pod's own token. Every other write is refused before anything is sent. A task agent
+# that was told to open a draft pull request reached for gh and found none; an officer
+# pod has it too, and its creates are refused (its row carries no repository of its
+# own). cc-smoke checks.
 #
 # openssh-client is for a PRIVATE-repository worker pool's read-only deploy key
 # (MUSTER_AGENT_CC_POOL_DEPLOY_KEYS): the pod's KEY HOLDER — this image, run as
@@ -174,6 +175,7 @@ RUN set -eu; \
 COPY --from=hq / /opt/hq/
 RUN if [ -e /opt/hq/hq ]; then chmod 0755 /opt/hq/hq && ln -s /opt/hq/hq /usr/local/bin/hq; fi
 COPY --from=build /ccd /usr/local/bin/ccd
+RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh
 COPY images/claude-code-agent/settings.json /etc/ccd/settings.json
 COPY images/claude-code-agent/credentials.sh /usr/local/lib/cc/credentials.sh
 COPY --chmod=0755 images/claude-code-agent/entrypoint.sh /usr/local/bin/cc-entrypoint

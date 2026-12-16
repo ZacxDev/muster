@@ -733,24 +733,18 @@ read from the deployment), so the clone is the recipe to prefer.
 ### Reading pull requests with `gh`
 
 The real `gh` is not in the image: it only speaks HTTPS to a fixed host and
-cannot reach the in-cluster proxy. `ccd` carries a **read-only** subset of it
-(`cmd/ccd/ghshim.go`), and 🔴 **it is opt-in**: the `claude-code-agent` image
-puts **no `gh` on PATH**, so every other pod — and any script that probes
-`command -v gh` and falls back to `curl` — behaves as before. An officer that
-wants it runs its own [runner image](#a-custom-runner-image-image) that links
-it:
-
-```dockerfile
-FROM ghcr.io/example-org/claude-code-agent:<the deployment's tag>
-RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh
-```
-
-(`ccd` run under the name `gh` is the shim; `ccd gh …` reaches it in any
-image.) It is a subset whose every request is a `GET`
-to `$MUSTER_CONNECT_URL/connect/github/api.github.com/…` carrying the pod's own
-token (`X-Muster-Token`) — so it is decided by the proxy exactly as the
-instance's `curl` would be: its grant, its push gate, its read-only or ship
-token. It is enough for a script that reads a pull request and its comments:
+cannot reach the in-cluster proxy. `ccd` carries a subset of it
+(`cmd/ccd/ghshim.go`), and the `claude-code-agent` image links it as the `gh`
+on PATH, in every pod (`ccd` run under the name `gh` is the shim; `ccd gh …`
+reaches it too). An officer's own [runner image](#a-custom-runner-image-image)
+built `FROM` it has it as well, with nothing to add. ⚠ **Upgrading an image that
+linked it itself:** an image built `FROM` the agent image that ran
+`RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh` (this page's earlier recipe)
+now fails its build with "File exists". Drop that line, or use `ln -sf`. Every read is a `GET` to
+`$MUSTER_CONNECT_URL/connect/github/api.github.com/…` carrying the pod's own
+token (`X-Muster-Token`). The proxy decides it exactly as it would decide the
+instance's `curl`: its grant, its push gate, its read-only or ship token.
+It is enough for a script that reads a pull request and its comments:
 
 | command | answered from |
 |---|---|
@@ -758,6 +752,7 @@ token. It is enough for a script that reads a pull request and its comments:
 | `gh pr diff <n\|url> [--repo owner/name] [--name-only] [--patch]` | `pulls/{n}` as a diff or patch, or its files |
 | `gh api <path> [--paginate] [-X GET] [-H 'Accept: …']` | the path; `--paginate` follows `Link: rel="next"` and merges JSON arrays, as `gh` does; `{owner}`/`{repo}` are filled from the repository below |
 | `gh --version`, `gh auth status` | the shim itself |
+| `gh pr create --draft --title <t> [--body <b> \| --body-file <f\|->] [--base <b>] [--head <h>] [-R owner/name]` | **the one write**: a `POST` of `repos/{own repo}/pulls` with `"draft": true`; `--head` defaults to the current branch, `--base` to the repository's default branch; prints the pull request's URL |
 
 `--json` fields: `additions`, `author`, `baseRefName`, `baseRefOid`, `body`,
 `changedFiles`, `closedAt`, `comments`, `commits`, `createdAt`, `deletions`,
@@ -771,12 +766,17 @@ refused (exit 1, nothing sent). With no `--repo` and no pull request URL, the
 repository is `GH_REPO`, else the checkout's `origin`. The shim follows no
 redirect: a redirect from the proxy is reported as the non-2xx answer it is.
 
-🔴 **It writes nothing.** Every other command (`gh pr comment`, `merge`,
-`close`, `edit`, `ready`, `create`, `review`, `checkout`, `gh issue …`,
-`gh repo …`, `gh auth login`) and every `gh api` with a method other than
-`GET`, a body flag (`-f`, `-F`, `--field`, `--raw-field`, `--input`) or the
-GraphQL endpoint exits 1 before any request is sent. An officer's writes go
-only through muster's push gate and gated tools.
+🔴 **It has one write, and an officer cannot use it.** `gh pr create --draft`
+opens a draft pull request on the pod's **own** repository (`CCD_REPO`, the
+one a task agent was dispatched with; see
+[provisioner.md](provisioner.md#a-claude-code-agents-repository)). An officer
+instance's row never carries a repository, so its pod has no `CCD_REPO` and the
+create is refused before anything is sent. Every other command (`gh pr comment`,
+`merge`, `close`, `edit`, `ready`, `review`, `checkout`, `gh issue …`,
+`gh repo …`, `gh auth login`), `gh pr create` without `--draft`, and every
+`gh api` with a method other than `GET`, a body flag (`-f`, `-F`, `--field`,
+`--raw-field`, `--input`) or the GraphQL endpoint exits 1 before any request is
+sent. An officer's writes go only through muster's push gate and gated tools.
 
 ## Waking and scaling
 
