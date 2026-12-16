@@ -91,17 +91,24 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 		return mcpComposeChiefInstructions
 	}
 	in := mcpInstructions()
-	switch {
-	case s.isChiefAgent(ctx, a):
+	if s.isChiefAgent(ctx, a) {
 		in = mcpChiefInstructions()
-	case s.publicEgress(a):
-		in += " " + mcpToolchainNote
-		// Leave the database tests to CI by PUSHING: only an agent that has a
-		// repository and may push (readOnlyCloseOut never tells one to).
-		if a.Repo != "" && !s.githubAppReadOnly() {
-			in += " " + mcpCINote
-		} else {
-			in += " " + mcpNoCINote
+	} else {
+		// 🔴 TWO NOTES, TWO AUDIENCES, APPENDED INDEPENDENTLY — never two cases
+		// of one switch: a task agent with a repository and public egress
+		// needs BOTH, and a switch would give it only the first that matched.
+		if s.publicEgress(a) {
+			in += " " + mcpToolchainNote
+			// Leave the database tests to CI by PUSHING only when the agent
+			// publishes to GitHub (readOnlyCloseOut never tells one to push).
+			if s.publishesToGitHub(a) {
+				in += " " + mcpCINote
+			} else {
+				in += " " + mcpNoCINote
+			}
+		}
+		if s.publishesToGitHub(a) {
+			in += " " + mcpPushNote
 		}
 	}
 	if s.attentionToolsOn() {
@@ -109,6 +116,21 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 	}
 	return in
 }
+
+// mcpPushNote tells an agent that publishes to GitHub (publishesToGitHub,
+// the same predicate that files its request at dispatch) how to publish its
+// work: push,
+// then a DRAFT pull request through the pod's gh shim (cmd/ccd/ghshim.go, its
+// one write), and what to do when either is refused — its `github` request,
+// filed at dispatch (requestGitHubAtDispatch), is still waiting.
+const mcpPushNote = "To publish your work: commit on a branch, `git push origin <branch>`, then open a DRAFT pull request " +
+	"with `gh pr create --draft --title <title> --body-file <file>` (the `gh` here is muster's: reads, and this one write " +
+	"on your own repository). Both need your `github` grant, which muster requested when you were dispatched. If " +
+	"`git push` or `gh pr create` is refused, call connector_status{name: \"github\"}: while it is pending, ask your " +
+	"owner to approve your github request in muster, wait with connector_status{name: \"github\", wait_seconds: 50}, " +
+	"then retry; if it shows no request and no grant at all, file one with connector_request{name: \"github\", " +
+	"reason: \"push <branch> and open a draft pull request\"} and wait the same way — do not report the refusal as a " +
+	"blocker before that."
 
 // mcpToolchainNote tells a claude-code agent whose pod has PUBLIC EGRESS
 // (publicEgress; never the chief, whose own prose is separate) where its build
