@@ -875,9 +875,14 @@ is dismissed or expires.
 ask among them, are stored when the turn ends, so a question the chief asks
 and then waits on would have no call to be drawn under. Every question the
 chief asks in a chat (`ask_owner` and `attention_ask` alike) names that chat,
-and while a turn runs in the chat it draws the ones filed since its newest
-stored row at its end, just above "working…", re-read whenever one of your asks changes. Once the
-turn ends, its calls draw them and they leave the end. A stored `ask_owner`
+and the chat draws the ones filed since its newest stored reply at its end,
+just above "working…", re-read whenever one of your asks changes. That is
+decided by what the chat has stored, not by whether a turn is still counted
+as running: a turn's "working…" ends a moment before its rows are stored, and
+a chief that asks in the middle of its turn and goes on working (a chief on
+the gateway route) has its whole turn written in that moment, so the card
+stays at the end until then. Once the turn's rows are stored, its calls draw
+them and they leave the end: one card per ask throughout. A stored `ask_owner`
 call whose arguments carry a field the tool does not take (an opencode
 runtime records what its model wrote; its client sends the tool only the
 fields it declares) is still drawn as its question card.

@@ -29,6 +29,22 @@ import (
 // (serveChatTurnAsks). Once the turn's rows are stored the ask is older than
 // the newest reply row, and its call draws it.
 //
+// 🔴 THE ROWS DECIDE, NEVER THE TURN COUNT. "The turn not stored yet" is read
+// from the chat's rows (turnAsksSince), for the chief exactly as for a
+// dispatched agent. The chief's slot used to draw only while sessionTurns
+// still counted a turn in the chat, but every door ends that count BEFORE it
+// stores the turn's rows (the chat socket, the composer, a delivered answer:
+// persistTurn runs after), and the chat.turn event that ends the turn's
+// "working…" re-fetches the log right then (on the page that sent the
+// message, at its socket's "done": agentChatScript's owed refetch). A render
+// in that gap drew the ask nowhere in view: not at the end (no turn counted),
+// not at its call (not stored), only in the pin at the top of the chat — and
+// a re-read of the slot emptied it. A chief on the gateway route asks in the
+// middle of its turn and goes on working, and its turn's rows are written in
+// one burst when the turn ends, so every one of its questions is exposed to
+// that gap (whether a render lands in it is timing). Now the ask is in the slot from the moment it is filed until the row
+// of its call is stored, then at its call: one card, always in view.
+//
 // 🔴 NO NEW PRIVILEGE, ONE ANSWER PATH. Each card is askCardOf's — askCardOwn
 // in a dispatched agent's chat (the card its call draws), askCardChief in the
 // chief's — and its controls post to askAnswerPath. Nothing here records an
@@ -147,8 +163,7 @@ func askCardsPlaced(cards map[string]ui.AskCard) map[int64]bool {
 
 // serveChatTurnAsks answers GET /ui/agents/{name}/chat-log?part=turn-asks
 // (handleAgentChatLog, after its agent and session checks): the slot's
-// content now, for the chief's chat (while a turn runs in it) and a dispatched
-// agent's alike. Only the
+// content now, for the chief's chat and a dispatched agent's alike. Only the
 // chat's newest turnAsksWindow rows are read: an ask filed after the newest
 // reply among them has no stored call yet to draw it, and one before it is
 // drawn by the log.
@@ -165,14 +180,9 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 		http.Error(w, "could not read the chat", http.StatusInternalServerError)
 		return
 	}
+	// The chief's and a dispatched agent's alike, whether or not a turn is
+	// still counted in this chat (sessionTurns): see "THE ROWS DECIDE" above.
 	chief := s.isChiefAgent(ctx, a)
-	// The chief's slot draws only while a turn runs in this chat: once none
-	// does, an ask no call draws is its pin's (withChatLogLive, the same
-	// rule). A dispatched agent's has no pin, and its first turn (the
-	// kickoff) is not counted in sessionTurns: its slot draws regardless.
-	if chief && !s.sessionTurns.inFlight(session.SessionKey) {
-		return
-	}
 	cards := s.chatTurnAsks(ctx, session, chatLinesOf(msgs), len(msgs) >= turnAsksWindow, nil, chief)
 	_, _ = w.Write([]byte(ui.TurnAsksInner(cards)))
 }

@@ -95,15 +95,25 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 	}
 
 	running()
-	// With no turn running, the same unplaced asks are the pin's (an open
-	// owner card), never the slot's.
-	if v := f.drawn(t); len(v.TurnAsks) != 0 {
-		t.Errorf("with no turn running the slot still draws %v", turnAskIDs(v))
+	// The turn's count has ended and its rows are not stored yet (every door
+	// stores them after its count ends: "THE ROWS DECIDE"). The asks stay in
+	// the slot, at the chat's end — never only the pin's, at the top, out of
+	// view — and the slot's re-read still draws them.
+	v = f.drawn(t)
+	if got := turnAskIDs(v); len(got) != 2 || got[0] != card || got[1] != plain.ID {
+		t.Errorf("between the turn's end and its rows the slot draws %v, want [%d %d]", got, card, plain.ID)
+	}
+	for _, c := range v.PinnedAsks {
+		if c.ID == card || c.ID == plain.ID {
+			t.Errorf("between the turn's end and its rows ask %d is pinned", c.ID)
+		}
 	}
 	w = httptest.NewRecorder()
 	f.srv.serveChatTurnAsks(w, r, f.chief, f.sess)
-	if strings.Contains(w.Body.String(), "data-ask-card-row") {
-		t.Errorf("with no turn running the slot's re-read draws cards:\n%s", w.Body.String())
+	for _, id := range []int64{card, plain.ID} {
+		if !strings.Contains(w.Body.String(), `id="ask-card-`+strconv.FormatInt(id, 10)+`"`) {
+			t.Errorf("between the turn's end and its rows the slot's re-read lacks ask %d:\n%s", id, w.Body.String())
+		}
 	}
 	// The turn ends: its rows are stored, its calls draw the cards, and the
 	// slot is empty.

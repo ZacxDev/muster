@@ -133,11 +133,10 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	// are drawn at the chat's end (chat_turn_asks.go), so never pinned too.
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
 		v.TurnAsksLive = true
-		// Only while a turn runs in this chat: once none does, an ask no
-		// call draws is the pin's, as before.
-		if v.TurnInFlight {
-			v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true)
-		}
+		// Whether or not a turn is still COUNTED here (TurnInFlight): the
+		// turn that asked is the one whose rows are not stored yet, and a
+		// turn's count ends before its rows land (chat_turn_asks.go).
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true)
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
 	// A dispatched agent's chat: the asks of its turn not stored yet, at the

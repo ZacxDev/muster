@@ -507,10 +507,17 @@ func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 	if strings.Contains(page, "sluice") || ccCard(page, workers.ID) != "" {
 		t.Error("another agent's ask is drawn in the chief's chat")
 	}
-	// The side chat pins the old primary's too, and its own (no call there
-	// draws it).
-	if sp := ccPin(f.chat(t, side, true)); ccCard(sp, carried.ID) == "" || ccCard(sp, sided.ID) == "" {
-		t.Errorf("the side chat's pin:\n%s", sp)
+	// The side chat pins the old primary's too. Its own is drawn there once,
+	// at its END: the side chat has stored no reply since it was asked, so it
+	// is the ask of a turn not stored yet (chat_turn_asks.go, "THE ROWS
+	// DECIDE") — in the slot, not the pin.
+	sp := f.chat(t, side, true)
+	if ccCard(ccPin(sp), carried.ID) == "" || ccCard(ccPin(sp), sided.ID) != "" {
+		t.Errorf("the side chat's pin:\n%s", ccPin(sp))
+	}
+	if slot, row := strings.Index(sp, `id="`+ui.TurnAsksID+`"`), strings.Index(sp, `data-ask-card-row="`+strconv.FormatInt(sided.ID, 10)+`"`); slot < 0 || row < slot ||
+		strings.Count(sp, `data-ask-card-row="`+strconv.FormatInt(sided.ID, 10)+`"`) != 1 {
+		t.Errorf("the side chat's own ask is not drawn once at its end (slot %d, card %d):\n%s", slot, row, sp)
 	}
 	// Answered from the pin, through the answer route: it leaves the pin.
 	if w := f.answerFromCard(t, action, "Turn it off", true); w.Code/100 != 2 {
