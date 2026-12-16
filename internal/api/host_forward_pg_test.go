@@ -158,14 +158,14 @@ func TestAChiefForwardIsGatedAtDeliveryAndCarriesItsDispatch(t *testing.T) {
 }
 
 // TestOnlyTaskForwardSetsChiefForwardDispatch: the ledger — the only code in
-// internal/api that sets ChiefForwardDispatch or ChiefForwardRequest on a
+// internal/api that sets ChiefForwardDispatch or ChiefForwardRequestMessage on a
 // send-queue row is queueChiefForward (host_forward.go), and its only callers
 // are forwardToHostDispatch (toolTaskForward's host branch) and
 // forwardRequestToHostDispatch (route_to_session's text into an agent the
 // chief dispatched). It fails when either set grows or shrinks.
 func TestOnlyTaskForwardSetsChiefForwardDispatch(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
-	for _, field := range []string{"ChiefForwardDispatch:", "ChiefForwardRequest:"} {
+	for _, field := range []string{"ChiefForwardDispatch:", "ChiefForwardRequestMessage:"} {
 		var got []string
 		for _, f := range files {
 			if strings.HasSuffix(f, "_test.go") {

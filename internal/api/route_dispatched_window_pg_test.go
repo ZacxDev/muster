@@ -108,7 +108,7 @@ func TestTheOwnersRequestReachesAnAgentTheChiefDispatched(t *testing.T) {
 				t.Fatalf("a forward wrote %d route row(s)", n)
 			}
 			rows := f.forwardRows(t, r.Window)
-			if len(rows) != 1 || rows[0].ChiefForwardDispatch != r.ID || !rows[0].ChiefForwardRequest || rows[0].RouteID != "" {
+			if len(rows) != 1 || rows[0].ChiefForwardDispatch != r.ID || rows[0].ChiefForwardRequestMessage != said.ID || rows[0].RouteID != "" {
 				t.Fatalf("rows %+v; want one chief forward of the owner's request for dispatch %d", rows, r.ID)
 			}
 			body := rows[0].Body
@@ -268,9 +268,91 @@ func TestARequestForwardWaitsAsLongAsARequestRoute(t *testing.T) {
 		t.Fatalf("a request forward past the request deadline: %q", why)
 	}
 	task := it
-	task.ChiefForwardRequest = false
+	task.ChiefForwardRequestMessage = 0
 	task.CreatedAt = time.Now().Add(-11 * time.Minute)
 	if why := f.srv.sendQueueChiefForwardGate(f.asOwner, task); why != chiefForwardStale {
 		t.Fatalf("control: an 11-minute-old task forward: %q", why)
+	}
+}
+
+// TestTheSameRequestIsForwardedOnce: a second route_to_session of the SAME
+// owner message to the same agent is refused already_routed, as a second
+// request route is, and queues nothing; the owner's NEXT message to it is
+// queued (the control).
+func TestTheSameRequestIsForwardedOnce(t *testing.T) {
+	f := newHostFixture(t)
+	r, _ := f.runningDispatch(t, 0, dispatchedSID)
+	first := f.ownerTurn(t, f.chief, f.owner, "Tell it to bump the version.")
+	if out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Bump the version.")); !strings.Contains(out, `"state":"queued"`) {
+		t.Fatalf("the first forward: %s", out)
+	}
+	out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Bump the version, please."))
+	var res struct{ Error, Refused string }
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Refused != RefusedAlreadyRouted || !strings.Contains(res.Error, "already forwarded") {
+		t.Fatalf("the same owner message again: %s; want already_routed", out)
+	}
+	if rows := f.forwardRows(t, r.Window); len(rows) != 1 || rows[0].ChiefForwardRequestMessage != first.ID {
+		t.Fatalf("rows %+v; want only the first forward", rows)
+	}
+	next := f.ownerTurn(t, f.chief, f.owner, "And tell it to tag the release.")
+	if out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Tag the release.")); !strings.Contains(out, `"state":"queued"`) {
+		t.Fatalf("control: the owner's next message: %s", out)
+	}
+	rows := f.forwardRows(t, r.Window)
+	if len(rows) != 2 || (rows[1].ChiefForwardRequestMessage != next.ID && rows[0].ChiefForwardRequestMessage != next.ID) {
+		t.Fatalf("rows %+v; want the next message's forward beside the first", rows)
+	}
+}
+
+// setSpawnable turns host-bravo's agent spawning on or off in the hub's view.
+func (f *hostFixture) setSpawnable(on bool) {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	for i := range f.m.hosts {
+		if f.m.hosts[i].Host == "host-bravo" {
+			f.m.hosts[i].AgentSpawn = nil
+			if on {
+				f.m.hosts[i].AgentSpawn = []string{mirror.SpawnRuntimeClaude}
+			}
+		}
+	}
+}
+
+// TestARunningDispatchNotReachableNowSaysTryAgain: a running dispatch of the
+// owner's whose window a forward cannot reach right now (its host stops
+// offering spawns; then the row is still pending) is refused dispatched_window with the try-again sentence —
+// never the "has ended" one — and nothing is queued; reachable again, the same
+// request is queued (the control).
+func TestARunningDispatchNotReachableNowSaysTryAgain(t *testing.T) {
+	f := newHostFixture(t)
+	r, _ := f.runningDispatch(t, 0, dispatchedSID)
+	f.setSpawnable(false)
+	f.ownerTurn(t, f.chief, f.owner, "Tell it to rerun the tests.")
+	out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Rerun the tests."))
+	var res struct{ Error, Refused string }
+	if err := json.Unmarshal([]byte(out), &res); err != nil || res.Refused != RefusedDispatchedWindow || res.Error != routeDispatchUnreachable {
+		t.Fatalf("an unreachable running dispatch: %s; want the try-again sentence", out)
+	}
+	if rows := f.forwardRows(t, r.Window); len(rows) != 0 || f.routeRows(t) != 0 {
+		t.Fatalf("an unreachable dispatch got %d forward(s) / %d route(s)", len(rows), f.routeRows(t))
+	}
+	// Its host ready again, but the row not running yet (still pending: its
+	// spawn not confirmed): the same sentence, nothing queued.
+	f.setSpawnable(true)
+	sys := authz.System(context.Background())
+	if _, err := f.pool.Exec(sys, `UPDATE host_dispatches SET status = 'pending' WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Rerun the tests.")); !strings.Contains(out, routeDispatchUnreachable) {
+		t.Fatalf("a pending dispatch: %s; want the try-again sentence", out)
+	}
+	if rows := f.forwardRows(t, r.Window); len(rows) != 0 {
+		t.Fatalf("a pending dispatch got %d forward(s)", len(rows))
+	}
+	if _, err := f.pool.Exec(sys, `UPDATE host_dispatches SET status = 'running' WHERE id = $1`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if out := f.callRaw(f.chief, routeToSessionToolName, forwardArgs(dispatchedSID, "Rerun the tests.")); !strings.Contains(out, `"state":"queued"`) {
+		t.Fatalf("control: reachable again: %s", out)
 	}
 }

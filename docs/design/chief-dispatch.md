@@ -3174,9 +3174,10 @@ closed direction.
   **`route_to_session` excludes such windows as targets, too.** Its target
   check, `resolveRouteTarget` (`internal/api/session_routes.go:190`), refuses
   a window whose listing carries a `dispatch` tag, with a new reason,
-  `dispatched_window`. The listings the chief picks targets from
-  (`sessions_overview`, `focus_search`) mark such a window `chief_dispatch:
-  N`, so the chief can see why.
+  `dispatched_window`. (This page proposed that the listings the chief picks
+  targets from mark such a window `chief_dispatch: N`; as built, no listing
+  does. The chief sees the dispatch as `agent_dispatch`'s `host_dispatch_id`
+  and as the session's `dispatch` in `session_context`.)
   - **Amended (as built): the owner's request is FORWARDED, not refused.**
     The refusal first read `"that window runs an agent the chief started; use
     task_forward for its task"`, which left a dispatch with **no task** with
@@ -3190,11 +3191,16 @@ closed direction.
     owner's** — its window and Claude session still the row's
     (`hostForwardReachable`) — is queued as a **chief forward** for that
     dispatch (`forwardRequestToHostDispatch`): the 3.10 row, pasted with
-    `mirror.ForDispatch` under the host's tag check, marked
-    `chief_forward_request` (migration 0245) so its gate waits a request
-    route's 4 hours rather than a task forward's 10 minutes. No route row, no
-    answer: the agent reports as its dispatch does. A tag naming anything else
-    (the host chief's window, an officer's, an ended or another owner's
+    `mirror.ForDispatch` under the host's tag check, carrying the owner's chat
+    message id (`chief_forward_request_message`, migration 0245) so its gate
+    waits a request route's 4 hours rather than a task forward's 10 minutes,
+    and so a partial unique index allows one queued, sending or sent forward
+    per owner message and dispatch (a second is `already_routed`). No route
+    row, no answer: the agent reports as its dispatch does. An open dispatch
+    that cannot be reached right now (pending, its host not spawning, its
+    window or session not the row's in the listing) is refused with a
+    try-again sentence (`routeDispatchUnreachable`). A tag naming anything
+    else (the host chief's window, an officer's, an ended or another owner's
     dispatch) is still refused, as is a message or task route and every
     `route_many` and `session_route` target there; each refusal sentence names
     a path that works (`routeDispatchedWindow`, `routeMusterWindow`). The

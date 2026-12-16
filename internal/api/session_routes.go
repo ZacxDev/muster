@@ -223,8 +223,8 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"message, and refuses otherwise). muster puts the STORED message or task, or your text labelled as your owner's " +
 			"request relayed by you (with their own message quoted beside it), into that session through its send queue, fenced as data. "
 		answer = "A request's answer comes back to you in this chat, to tell your owner — except into an agent you started " +
-			"(its window listed with chief_dispatch): there text is FORWARDED to that agent once it is idle, nothing comes " +
-			"back, and a message or task is refused (task_forward reaches it for its task). "
+			"(agent_dispatch's host_dispatch_id; session_context shows it as the session's dispatch): there text is FORWARDED " +
+			"to that agent once it is idle, nothing comes back, and a message or task is refused (task_forward reaches it for its task). "
 	}
 	return agents.ToolDef{Type: "function", Name: routeToSessionToolName,
 		Description: "Hand one of your owner's MIRRORED Claude Code sessions (find it with focus_search or fleet_list; its id " +
@@ -286,12 +286,21 @@ const routeDispatchedWindow = "that window runs an agent the chief started, and 
 	"come back). The chief reaches it with route_to_session {text, subject, owner_asked: true} for that one session, which " +
 	"forwards your owner's request to the agent, or with task_forward for its task; your owner can also type into it"
 
+// routeDispatchUnreachable is RefusedDispatchedWindow's sentence for a window
+// whose tag is an OPEN dispatch of the owner's that a forward cannot reach
+// right now (chiefDispatchUnreachable): starting, its host briefly not ready,
+// or a listing behind. Trying again later is the path.
+const routeDispatchUnreachable = "that window runs an agent the chief started, but muster cannot reach it right now (it is " +
+	"still starting, its host is not ready for it, or muster has not seen its window's latest listing); nothing was sent. " +
+	"Try again in a minute; if it keeps failing, tell your owner, who can type into it"
+
 // routeMusterWindow is RefusedDispatchedWindow's sentence for any OTHER window
-// muster started (the chief's own window on a host, an officer's, an agent
-// whose dispatch has ended): nothing the chief or a session sends reaches it.
+// muster started (the chief's own window on a host, an officer's, another
+// owner's agent, an agent whose dispatch has ended): nothing the chief or a
+// session sends reaches it.
 const routeMusterWindow = "that window runs a session muster started (the chief's own window, an officer's, or an agent " +
-	"whose dispatch has ended), not a running agent the chief dispatched, so nothing can be routed or forwarded into it; " +
-	"tell your owner, who can type into it"
+	"whose dispatch has ended), not an agent the chief dispatched that is still running, so nothing can be routed or " +
+	"forwarded into it; tell your owner, who can type into it"
 
 // windowDispatch is the dispatch host view h lists window id as carrying, 0
 // for none.
@@ -387,8 +396,11 @@ func (s *Server) resolveRouteTarget(ctx context.Context, sub focus.Subject) (rou
 			return t, routeRefusal(RefusedHostNotInteractve, unprefixed(mirror.ErrInteractiveRefused))
 		}
 		if windowDispatch(t.host, e.Window) > 0 {
-			if _, ok := s.chiefDispatchOfWindow(ctx, e, t.host); ok {
+			switch _, state := s.chiefDispatchOfWindow(ctx, e, t.host); state {
+			case chiefDispatchReachable:
 				return t, routeRefusal(RefusedDispatchedWindow, routeDispatchedWindow)
+			case chiefDispatchUnreachable:
+				return t, routeRefusal(RefusedDispatchedWindow, routeDispatchUnreachable)
 			}
 			return t, routeRefusal(RefusedDispatchedWindow, routeMusterWindow)
 		}
@@ -431,7 +443,7 @@ func (s *Server) forwardIfChiefDispatched(ctx context.Context, chief agents.Agen
 		if h.Host != e.Host || !h.Interactive {
 			continue
 		}
-		if r, ok := s.chiefDispatchOfWindow(ctx, e, h); ok {
+		if r, state := s.chiefDispatchOfWindow(ctx, e, h); state == chiefDispatchReachable {
 			return s.forwardRequestToHostDispatch(ctx, chief, req, sub, s.mirrorLabel(ctx, e), r), true
 		}
 	}

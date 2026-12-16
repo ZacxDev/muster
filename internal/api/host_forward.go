@@ -62,7 +62,7 @@ const chiefRequestForwardStale = "Not sent: the agent was not idle within 4 hour
 // the owner's request waits as long as a request route would; a task forward
 // is stale after chiefForwardMaxAge.
 func chiefForwardMaxAgeFor(it sendqueue.Item) (time.Duration, string) {
-	if it.ChiefForwardRequest {
+	if it.ChiefForwardRequestMessage > 0 {
 		return RequestRouteTimeout, chiefRequestForwardStale
 	}
 	return chiefForwardMaxAge, chiefForwardStale
@@ -112,13 +112,14 @@ func (s *Server) hostForwardTarget(ctx context.Context, taskID int64) (plugins.H
 }
 
 // queueChiefForward queues text for host dispatch r as a chief-forward
-// send-queue row (request: it carries the owner's own request). 🔴 THE ONLY
-// CODE THAT SETS ChiefForwardDispatch OR ChiefForwardRequest, for its two
+// send-queue row (requestMessage > 0: it carries the owner's own request, the
+// chat message that passed owner_asked). 🔴 THE ONLY CODE THAT SETS
+// ChiefForwardDispatch OR ChiefForwardRequestMessage, for its two
 // callers, forwardToHostDispatch and forwardRequestToHostDispatch (a ledger
 // test pins all three).
-func (s *Server) queueChiefForward(ctx context.Context, r plugins.HostDispatch, text string, request bool) (sendqueue.Item, error) {
+func (s *Server) queueChiefForward(ctx context.Context, r plugins.HostDispatch, text string, requestMessage int64) (sendqueue.Item, error) {
 	it := sendqueue.Item{Target: sendqueue.Target{Host: r.Host, Session: mirror.AgentSpawnSession, Window: r.Window},
-		Body: text, StepUpAt: s.stepUpNow(), ChiefForwardDispatch: r.ID, ChiefForwardRequest: request}
+		Body: text, StepUpAt: s.stepUpNow(), ChiefForwardDispatch: r.ID, ChiefForwardRequestMessage: requestMessage}
 	return s.ext.SendQueue.Enqueue(ctx, it)
 }
 
@@ -128,7 +129,7 @@ func (s *Server) forwardToHostDispatch(ctx context.Context, n notes.Note, r plug
 	if s.ext.SendQueue == nil {
 		return toolErr("this server has no send queue, so it cannot forward to an agent on a host")
 	}
-	q, err := s.queueChiefForward(ctx, r, text, false)
+	q, err := s.queueChiefForward(ctx, r, text, 0)
 	if err != nil {
 		s.logger.Printf("task routing: queue a forward for host dispatch %d: %v", r.ID, err)
 		return toolErr("the forward could not be queued for the agent on %s", r.Host)
@@ -170,25 +171,46 @@ func (s *Server) withForwardAuth(ctx context.Context) context.Context {
 	return stepup.WithAuthTime(ctx, s.stepUpNow())
 }
 
-// chiefDispatchOfWindow is the host dispatch the chief started that runs
-// mirrored window e NOW, and whether there is one: the dispatch its listing
-// carries is a row of the OWNER's (HostDispatchByID reads as the principal,
-// so another owner's row reads as missing), a Claude one, on e's host and
-// window, with e's conversation as its session, and reachable as a forward's
-// target (hostForwardReachable). A window whose tag names anything else — the
-// chief's own window on a host, an officer's, a row that ended — is not one.
-func (s *Server) chiefDispatchOfWindow(ctx context.Context, e mirror.SessionView, h mirror.HostView) (plugins.HostDispatch, bool) {
+// windowDispatchState is what a mirrored window's dispatch tag means to the
+// chief (chiefDispatchOfWindow).
+type windowDispatchState int
+
+const (
+	// notChiefDispatch: no tag, or a tag that names no open dispatch of the
+	// owner's — the chief's own window on a host, an officer's, another
+	// owner's, one that has ended.
+	notChiefDispatch windowDispatchState = iota
+	// chiefDispatchUnreachable: an open (pending or running) dispatch of the
+	// owner's that cannot be forwarded to NOW — its host not ready for it, its
+	// window or session not (yet) the row's in the hub's listing.
+	chiefDispatchUnreachable
+	// chiefDispatchReachable: a running dispatch of the owner's that a
+	// forward reaches now (hostForwardReachable) through this window.
+	chiefDispatchReachable
+)
+
+// chiefDispatchOfWindow is the host dispatch the chief started whose tag
+// mirrored window e carries on host h, and what it means: the row is read as
+// the principal (HostDispatchByID: another owner's reads as missing).
+// Reachable needs the row's session to be e's conversation AND the forward's
+// own reachability (hostForwardReachable: the row running, its host
+// spawnable, its recorded window listed with its tag, runtime and session) —
+// which together pin the row's host and window, so they are not compared
+// again here.
+func (s *Server) chiefDispatchOfWindow(ctx context.Context, e mirror.SessionView, h mirror.HostView) (plugins.HostDispatch, windowDispatchState) {
 	d := windowDispatch(h, e.Window)
 	st := s.hostDispatches()
 	if d <= 0 || st == nil {
-		return plugins.HostDispatch{}, false
+		return plugins.HostDispatch{}, notChiefDispatch
 	}
 	r, err := st.HostDispatchByID(ctx, d)
-	if err != nil || r.Host != e.Host || r.Window != e.Window || r.Runtime != mirror.SpawnRuntimeClaude ||
-		r.AgentSession == "" || r.AgentSession != e.ClaudeSession || !s.hostForwardReachable(ctx, r) {
-		return plugins.HostDispatch{}, false
+	switch {
+	case err != nil, r.Status != plugins.HostDispatchRunning && r.Status != plugins.HostDispatchPending:
+		return plugins.HostDispatch{}, notChiefDispatch
+	case r.AgentSession != e.ClaudeSession || !s.hostForwardReachable(ctx, r):
+		return r, chiefDispatchUnreachable
 	}
-	return r, true
+	return r, chiefDispatchReachable
 }
 
 // forwardRequestToHostDispatch is route_to_session's text when its session is
@@ -200,8 +222,13 @@ func (s *Server) forwardRequestToHostDispatch(ctx context.Context, chief agents.
 	if s.ext.SendQueue == nil {
 		return routeRefusal(RefusedQueueUnavailable, "this server has no send queue")
 	}
-	q, err := s.queueChiefForward(ctx, r, renderForwardedRequest(r, req.owner, req.text, fence.NewNonce()), true)
+	q, err := s.queueChiefForward(ctx, r, renderForwardedRequest(r, req.owner, req.text, fence.NewNonce()), req.owner.ID)
 	switch {
+	case errors.Is(err, sendqueue.ErrRequestForwarded):
+		// One forward per owner message and dispatch (0245's index), as one
+		// open route per request and session (already_routed).
+		return routeRefusal(RefusedAlreadyRouted, "your owner's request is already forwarded to that agent (queued or sent); "+
+			"a forward that failed or was cancelled can be sent again")
 	case errors.Is(err, sendqueue.ErrFull):
 		return routeRefusal(RefusedInjectFailed, strings.TrimPrefix(err.Error(), "sendqueue: "))
 	case err != nil:
