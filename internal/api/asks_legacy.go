@@ -17,8 +17,12 @@ import (
 //     to the same address under /asks, the rest of the path and the query
 //     kept (legacyAsksTarget). A redirect carries no fragment, so the browser
 //     keeps the link's own (#ask-12, #draft-4): it lands on its card. An old
-//     ?tab= on the page itself goes straight to where that tab now lives
-//     (asksTabDestination: History, or the feed) in the one hop.
+//     ?tab= is kept like any query: /asks itself sends it on to where that
+//     tab now lives (asksTabDestination) — one rule, in one place.
+//   - 🔴 THE 301 IS NOT CACHED (Cache-Control: no-store). A browser keeps an
+//     uncached 301 indefinitely; if this release were rolled back, every
+//     /attention link a browser had seen would still go to /asks — a 404 on
+//     the older server. Uncached, each old link asks again.
 //   - 🔴 A POST IS NEVER REDIRECTED: a 301 turns a form's POST into a GET and
 //     drops its body. Every form route that existed at the old address is
 //     still taken there, with the same door and the same handler, so a page
@@ -36,16 +40,9 @@ import (
 const legacyAttentionPath = "/attention"
 
 // legacyAsksTarget is where old address u now lives: the same path under
-// attentionPath, its query kept — or, for the page itself with an old ?tab=
-// naming one of History's tabs, that tab's address (asksTabDestination).
+// attentionPath, its query kept.
 func legacyAsksTarget(u *url.URL) string {
-	rest := strings.TrimPrefix(u.EscapedPath(), legacyAttentionPath)
-	if rest == "" {
-		if to := asksTabDestination(u.Query()); to != "" {
-			return to
-		}
-	}
-	to := attentionPath + rest
+	to := attentionPath + strings.TrimPrefix(u.EscapedPath(), legacyAttentionPath)
 	if u.RawQuery != "" {
 		to += "?" + u.RawQuery
 	}
@@ -53,8 +50,9 @@ func legacyAsksTarget(u *url.URL) string {
 }
 
 // handleLegacyAttention is GET /attention and every GET under it: 301 to its
-// /asks address (legacyAsksTarget).
+// /asks address (legacyAsksTarget), never cached.
 func (s *Server) handleLegacyAttention(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, legacyAsksTarget(r.URL), http.StatusMovedPermanently)
 }
 

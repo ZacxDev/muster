@@ -298,7 +298,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 		t.Fatalf("open the episode: %v %v", claimed, err)
 	}
 	rowKey := episodeKey(ep.ID)
-	_, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+sessionKey("ws", "main", "@1")+`"`) {
 		t.Fatalf("with session state on, the window is drawn as a card beside its row")
 	}
@@ -317,7 +317,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	if code, body := inlinePost(t, f.srv, f.ts, action, fields); code != http.StatusNoContent {
 		t.Fatalf("the row's queued reply: %d %q", code, body)
 	}
-	_, list = mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list = mirrorGet(t, f.srv, f.ts, "/asks/items")
 	row = itemLi(t, list, rowKey)
 	for _, want := range []string{`data-asks-queued=`, ">" + asksQueuedWord + "<", "after the prompt, please", "data-asks-queued-cancel"} {
 		if !strings.Contains(row, want) {
@@ -336,7 +336,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	}
 	restarted := newAsksQueueFixture(t, fm, false)
 	restarted.srv.ext.Episodes = sessionstate.NewPG(restarted.pool)
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+rowKey+`"`) {
 		t.Fatalf("after a restart the dismissed row is back")
 	}
@@ -417,7 +417,7 @@ func TestTheBadgesReadNoQueueAndNoDone(t *testing.T) {
 	if q.count() != 0 || d.count() != 0 {
 		t.Fatalf("the badges read the send queue %d and the Done store %d times, want 0 and 0", q.count(), d.count())
 	}
-	mirrorGet(t, f.srv, f.ts, "/attention/items")
+	mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if q.count() == 0 {
 		t.Fatal("control: the Asks list read no queue for its waiting row")
 	}

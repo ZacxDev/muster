@@ -29,7 +29,7 @@
  * The buttons this worker draws are the SERVER'S (payload.actions, from the
  * one kind table: internal/push/kinds.go): Open on most, and — only on a
  * plain ask its owner may answer in place — one button per option, which
- * posts that option to the ask's own answer route, /attention/asks/<id>/answer
+ * posts that option to the ask's own answer route, /asks/asks/<id>/answer
  * (answerFromShade). Nothing else here POSTs. A confirmation, an approval or a
  * proposal never has a button that acts: the server draws none, and the route
  * refuses one anyway.

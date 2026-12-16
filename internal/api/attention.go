@@ -56,7 +56,7 @@ import (
 // ---------------------------------------------------------------------------
 
 const (
-	// attentionPath is the Asks page (it was /asks: asks_legacy.go
+	// attentionPath is the Asks page (it was /attention: asks_legacy.go
 	// answers every old address).
 	attentionPath = "/asks"
 	// attentionSweepInterval is how often lapsed asks are expired.
@@ -2050,7 +2050,7 @@ func (s *Server) registerAttentionRoutes(mux Mux) {
 	mux.HandleFunc("POST "+asksWaitDonePath, s.requireOperatorWrite(s.handleAsksWaitDone))
 	mux.HandleFunc("POST "+asksEpisodeDismissPath, s.requireOperatorWrite(s.handleAsksEpisodeDismiss))
 	mux.HandleFunc("POST "+attentionOpenCodePath, s.requireOperatorWrite(s.handleAttentionOpenCodeAnswer))
-	// THE OLD ADDRESS, /asks (asks_legacy.go): every page under it
+	// THE OLD ADDRESS, /attention (asks_legacy.go): every page under it
 	// redirects to its /asks address; its forms' posts are still taken.
 	s.registerLegacyAttentionRoutes(mux)
 }

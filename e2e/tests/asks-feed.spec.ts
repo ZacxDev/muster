@@ -692,7 +692,7 @@ for (const vp of [
       // does not hold it, so the page goes on to the feed, on its card.
       for (const q of ['?tab=answered', '?tab=done']) {
         await page.goto(`${origin}/attention${q}#ask-${ids.deploy}`);
-        await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.hash; }, { message: q }).toBe(`/attention#ask-${ids.deploy}`);
+        await expect.poll(() => { const u = new URL(page.url()); return u.pathname + u.hash; }, { message: q }).toBe(`/asks#ask-${ids.deploy}`);
         await expect(page.locator(`#attention-items #ask-${ids.deploy}`), q).toBeVisible();
       }
     });
