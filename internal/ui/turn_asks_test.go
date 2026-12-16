@@ -42,7 +42,7 @@ func TestARunningTurnsOpenAskIsAnswerableInItsSlot(t *testing.T) {
 	html := turnAskLog(t, true, turnAskCard(77, AskCardOpen))
 	for _, want := range []string{
 		`id="chat-turn-asks"`, `hx-get="/ui/agents/fix-login/chat-log?session=7&amp;part=turn-asks"`,
-		`hx-trigger="sse:attention_queue.changed from:body"`, `hx-target="this"`,
+		`hx-trigger="sse:attention_queue.changed from:body delay:50ms"`, `hx-target="this"`,
 		`data-ask-card-row="77"`, `id="ask-card-77"`, `data-ask-card="open" data-ask-card-id="77"`,
 		`<form id="akf-77" method="post" action="/asks/77/answer"`, `name="option" value="Merge"`, `name="option" value="Wait"`, `name="answer"`,
 	} {

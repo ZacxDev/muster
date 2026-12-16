@@ -31,7 +31,7 @@ const TurnAsksPart = "turn-asks"
 const AttentionChangedEvent = "attention_queue.changed"
 
 // TurnAsksTrigger is the slot's hx-trigger: every change of the owner's asks.
-const TurnAsksTrigger = "sse:" + AttentionChangedEvent + " from:body"
+const TurnAsksTrigger = "sse:" + AttentionChangedEvent + " from:body delay:50ms"
 
 // TurnAsksSlot is v's slot: its cards now, re-read on TurnAsksTrigger.
 func TurnAsksSlot(v AgentDetailView) g.Node {
