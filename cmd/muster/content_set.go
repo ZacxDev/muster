@@ -105,6 +105,11 @@ token is refused.`,
 // postEntryMedia uploads args[1:], in order, as the media of entry args[0]
 // through route (a template naming {id}).
 func postEntryMedia(cmd *cobra.Command, a *app, route string, args []string) error {
+	return postEntryMediaAs(cmd, a, route, args, credHook)
+}
+
+// postEntryMediaAs is postEntryMedia presenting credential cred.
+func postEntryMediaAs(cmd *cobra.Command, a *app, route string, args []string, cred credential) error {
 	id, err := strconv.ParseInt(strings.TrimSpace(args[0]), 10, 64)
 	if err != nil || id <= 0 {
 		return failf(exitUsage, "entry id %q is not a positive whole number", args[0])
@@ -132,7 +137,7 @@ func postEntryMedia(cmd *cobra.Command, a *app, route string, args []string) err
 		return err
 	}
 	raw, err := a.call(cmd.Context(), request{method: http.MethodPost, path: path, raw: buf.Bytes(),
-		contentType: mw.FormDataContentType(), cred: credHook})
+		contentType: mw.FormDataContentType(), cred: cred})
 	if err != nil {
 		return err
 	}
@@ -165,6 +170,12 @@ qualifies only when an agent working a task that officer handed off files it
       --author-officer content:main --venue instagram --max-entries 5 \
       --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30
 
+--trust-host <host> lets sessions muster launched on that host for the author's
+hand-offs file qualifying sets (any process of your user there could then file
+one); --auto-start-repo owner/name (with --trust-host) starts the author's
+hand-offs to that host in that repository with no tap, at most
+--max-starts-per-week in any 7 days.
+
 put stores the policy as PROPOSED: it approves nothing until you enable it on
 the page it names (/plugins/content-policies), which asks for a recent
 sign-in. Putting new terms stops the old ones until you enable it again.
@@ -180,6 +191,8 @@ func newContentPolicyPutCmd(a *app) *cobra.Command {
 		venues                          []string
 		maxEntries, perDay, perWeek, vh int
 		days                            int
+		trustHost, autoRepo             string
+		maxStarts                       int
 	)
 	cmd := &cobra.Command{
 		Use:   "put <plugin>",
@@ -199,6 +212,12 @@ func newContentPolicyPutCmd(a *app) *cobra.Command {
 			body := map[string]any{"posting_officer": posting, "author_officer": author, "venues": venues,
 				"max_entries_per_set": maxEntries, "max_sets_per_day": perDay, "max_sets_per_week": perWeek, "min_veto_hours": vh,
 				"expires_at": time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour).Format(time.RFC3339)}
+			if trustHost != "" {
+				body["trusted_host"] = trustHost
+			}
+			if autoRepo != "" {
+				body["auto_start"], body["auto_start_repo"], body["max_starts_per_week"] = true, autoRepo, maxStarts
+			}
 			raw, err := a.call(cmd.Context(), request{method: http.MethodPost, path: path, body: body, cred: credHook})
 			if err != nil {
 				return err
@@ -215,6 +234,11 @@ func newContentPolicyPutCmd(a *app) *cobra.Command {
 	f.IntVar(&perWeek, "max-per-week", 5, "the most sets it approves in any 7 days")
 	f.IntVar(&vh, "veto-hours", defaultPolicyVetoHours, "the shortest veto window a set may carry (at least 2)")
 	f.IntVar(&days, "days", 30, "how many days from now the policy expires (at most 180)")
+	f.StringVar(&trustHost, "trust-host", "", "ONE host whose hand-off sessions muster launched may file sets this policy approves "+
+		"(any process of your user on it could then file one)")
+	f.StringVar(&autoRepo, "auto-start-repo", "", "with --trust-host: the author's hand-offs to that host in this repository (owner/name) "+
+		"start with no tap")
+	f.IntVar(&maxStarts, "max-starts-per-week", 5, "with --auto-start-repo: the most hand-offs it starts in any 7 days")
 	return cmd
 }
 
@@ -268,7 +292,11 @@ func newAgentContentSetCmd(a *app) *cobra.Command {
 put files the set; when your owner's auto-approval policy names that officer,
 this plugin and the set's officer, and every term holds, it is approved at
 once, and otherwise it waits for your owner. media binds the media of an
-entry of a set this agent filed that named its media's hashes.`,
+entry of a set this agent filed that named its media's hashes.
+
+The token is MUSTER_AGENT_TOKEN when set (a session muster launched on a host
+your owner's policy trusts, for an officer's hand-off), else the agent's own
+MUSTER_HOOK_TOKEN (a pod agent).`,
 	}
 	put := &cobra.Command{
 		Use:   "put <plugin> --file <set.json>",
@@ -290,7 +318,7 @@ entry of a set this agent filed that named its media's hashes.`,
 			return err
 		}
 		raw, err := a.call(cmd.Context(), request{method: http.MethodPost, path: path, raw: []byte(data),
-			contentType: "application/json", cred: credHook})
+			contentType: "application/json", cred: credContentAuthor})
 		if err != nil {
 			return err
 		}
@@ -301,7 +329,7 @@ entry of a set this agent filed that named its media's hashes.`,
 		Short: "POST /agent/content-entries/{id}/media — bind the named media of an entry of a set this agent filed",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return postEntryMedia(cmd, a, agentContentMediaRoute, args)
+			return postEntryMediaAs(cmd, a, agentContentMediaRoute, args, credContentAuthor)
 		},
 	}
 	cmd.AddCommand(put, media)

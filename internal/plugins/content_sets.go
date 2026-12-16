@@ -230,6 +230,9 @@ type ContentSet struct {
 	// a set the owner decided.
 	AuthorOfficer *string `json:"author_officer,omitempty"`
 	AuthorAgentID *int64  `json:"author_agent_id,omitempty"`
+	// AuthorDispatchID is the host dispatch whose launch token filed it (the
+	// pod agent's AuthorAgentID otherwise).
+	AuthorDispatchID *int64 `json:"author_dispatch_id,omitempty"`
 	AuthorTaskID  *int64  `json:"author_task_id,omitempty"`
 	PolicyID      *int64  `json:"policy_id,omitempty"`
 	// PolicyRefusal is, on the answer to a filing through the agent door
@@ -401,13 +404,13 @@ func (e NewContentEntry) validate() error {
 
 const contentSetCols = `id, owner_id, plugin_id, officer, title, set_sha256, status, requested_by_user, decided_by_user, decided_at,
 	decided_via, decision_reason, suspended_at, created_at, expires_at, veto_hours, max_per_day_per_venue,
-	author_officer, author_agent_id, author_task_id, policy_id`
+	author_officer, author_agent_id, author_task_id, policy_id, author_dispatch_id`
 
 func scanContentSet(row pgx.Row) (ContentSet, error) {
 	var cs ContentSet
 	err := row.Scan(&cs.ID, &cs.OwnerID, &cs.PluginID, &cs.Officer, &cs.Title, &cs.SetSHA256, &cs.Status, &cs.RequestedByUser,
 		&cs.DecidedByUser, &cs.DecidedAt, &cs.DecidedVia, &cs.DecisionReason, &cs.SuspendedAt, &cs.CreatedAt, &cs.ExpiresAt,
-		&cs.VetoHours, &cs.MaxPerDayPerVenue, &cs.AuthorOfficer, &cs.AuthorAgentID, &cs.AuthorTaskID, &cs.PolicyID)
+		&cs.VetoHours, &cs.MaxPerDayPerVenue, &cs.AuthorOfficer, &cs.AuthorAgentID, &cs.AuthorTaskID, &cs.PolicyID, &cs.AuthorDispatchID)
 	return cs, err
 }
 
@@ -561,17 +564,22 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		// 🔴 THE CHAIN IS RE-READ HERE, in the filing's transaction: the
 		// agent, its bound task and that task's hand-off by the officer.
 		var authorOfficer *string
-		var authorAgent, authorTask *int64
+		var authorAgent, authorDispatch, authorTask *int64
 		if in.Author != nil {
 			if err := contentAuthorChainTx(ctx, tx, owner, *in.Author); err != nil {
 				return err
 			}
-			authorOfficer, authorAgent, authorTask = &in.Author.Officer, &in.Author.AgentID, &in.Author.TaskID
+			authorOfficer, authorTask = &in.Author.Officer, &in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				authorDispatch = &in.Author.DispatchID
+			} else {
+				authorAgent = &in.Author.AgentID
+			}
 		}
 		if cs, err = scanContentSet(tx.QueryRow(ctx, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256,
-				created_at, expires_at, veto_hours, max_per_day_per_venue, author_officer, author_agent_id, author_task_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING `+contentSetCols,
-			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay, authorOfficer, authorAgent, authorTask)); err != nil {
+				created_at, expires_at, veto_hours, max_per_day_per_venue, author_officer, author_agent_id, author_task_id, author_dispatch_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+contentSetCols,
+			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay, authorOfficer, authorAgent, authorTask, authorDispatch)); err != nil {
 			return err
 		}
 		for _, e := range entries {
@@ -593,6 +601,9 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay}
 		if in.Author != nil {
 			detail["author_officer"], detail["author_agent_id"], detail["author_task_id"] = in.Author.Officer, in.Author.AgentID, in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				detail["author_dispatch_id"], detail["author_host"] = in.Author.DispatchID, in.Author.Host
+			}
 		}
 		if err := audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), detail); err != nil {
 			return err

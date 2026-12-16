@@ -237,7 +237,7 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenPrefix + claudeWrapper, contentTokenPrefix + claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
@@ -1050,7 +1050,9 @@ func newSessionID() string {
 type spawnPlan struct {
 	clone, dir, branch, baseSHA, prompt string
 	// mcpSecret: the MCP secret file beside the prompt file ("" = none).
-	mcpSecret     string
+	mcpSecret string
+	// contentToken: the content-author token file beside it ("" = none).
+	contentToken  string
 	worktreeAdded bool
 	// scratchMade: this spawn made the scratch directory dir (a scratch
 	// spawn's), which undo removes.
@@ -1070,6 +1072,9 @@ func (p *spawnPlan) undo(git string) {
 	}
 	if p.mcpSecret != "" {
 		_ = os.Remove(p.mcpSecret)
+	}
+	if p.contentToken != "" {
+		_ = os.Remove(p.contentToken)
 	}
 	if p.session != "" && p.oc != nil {
 		p.oc.removeSession(p.session)
@@ -1411,6 +1416,16 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
 		words = append(words, mcp.secret, mcp.config)
 	}
+	// The content-author token muster minted for this dispatch, if any
+	// (agentspawn_token.go): a file beside the prompt file, claude only.
+	tokenFile := ""
+	if req.ContentToken != "" && !opencode {
+		if !validContentToken(req.ContentToken) {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnFailed, "the content-author token is malformed")
+		}
+		tokenFile = promptFile + ".tok"
+		words = append(words, tokenFile)
+	}
 	for _, word := range words {
 		if !hostWordRE.MatchString(word) {
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnFailed, "a spawn word has characters tmux would parse")
@@ -1510,6 +1525,12 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			}
 			plan.mcpSecret = mcp.secret
 		}
+		if tokenFile != "" {
+			if err := writePromptFile(sc.RuntimeDir, tokenFile, req.ContentToken); err != nil {
+				return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))
+			}
+			plan.contentToken = tokenFile
+		}
 	}
 	// 10. THE DEADLINE CHECK, immediately before new-window: the point of no
 	// return.
@@ -1531,6 +1552,11 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
 	argv := spawnArgv(shell, promptFile, bin, sid, mcp, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	if tokenFile != "" {
+		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {
+			return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))
+		}
+	}
 	winID, pane, err := t.newAgentWindow(ctx, winName, dir, argv)
 	if err != nil {
 		return fail(refuseSpawn(mirror.SpawnFailed, "the window could not be started"))

@@ -80,13 +80,24 @@ var (
 
 var officerIDRE = regexp.MustCompile(`^[a-z0-9-]+:[a-z0-9-]+$`)
 
+// policyHostRE is a trusted host's name: mirror.ValidHost's shape (0245's
+// CHECK repeats it).
+var policyHostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// MaxPolicyStartsPerWeek bounds a policy's auto-starts in any 7 days.
+const MaxPolicyStartsPerWeek = 50
+
 // ContentAuthor is the hand-off chain a set filed through the agent door
-// carries: the officer that handed off task TaskID, and agent AgentID, bound
-// to that task, whose own token filed the set. Set by internal/api only.
+// carries: the officer that handed off task TaskID, and EITHER pod agent
+// AgentID, bound to that task, whose own token filed the set, OR host
+// dispatch DispatchID on host Host, launched by muster for that task, whose
+// launch token filed it. Set by internal/api only.
 type ContentAuthor struct {
-	Officer string
-	AgentID int64
-	TaskID  int64
+	Officer    string
+	AgentID    int64
+	DispatchID int64
+	Host       string
+	TaskID     int64
 }
 
 // NewContentPolicy is what PutContentPolicy stores.
@@ -96,6 +107,15 @@ type NewContentPolicy struct {
 	Venues                                          []string
 	MinVetoHours                                    int
 	ExpiresAt                                       time.Time
+	// TrustedHost, when set, is the ONE host whose hand-off sessions muster
+	// launched qualify (the owner accepts the same-host limit).
+	TrustedHost string
+	// AutoStart: the authoring officer's hand-offs to host/<TrustedHost>/
+	// claude in AutoStartRepo start with no tap, at most MaxStartsPerWeek in
+	// any 7 days.
+	AutoStart        bool
+	AutoStartRepo    string
+	MaxStartsPerWeek int
 }
 
 // ContentPolicy is one row of plugin_content_policies.
@@ -118,6 +138,26 @@ type ContentPolicy struct {
 	EnabledAt        *time.Time `json:"enabled_at,omitempty"`
 	EnabledVia       *string    `json:"enabled_via,omitempty"`
 	DisabledAt       *time.Time `json:"disabled_at,omitempty"`
+	TrustedHost      *string    `json:"trusted_host,omitempty"`
+	AutoStart        bool       `json:"auto_start"`
+	AutoStartRepo    *string    `json:"auto_start_repo,omitempty"`
+	MaxStartsPerWeek int        `json:"max_starts_per_week"`
+}
+
+// trustedHost is p's trusted host, "" when none.
+func (p ContentPolicy) trustedHost() string {
+	if p.TrustedHost == nil {
+		return ""
+	}
+	return *p.TrustedHost
+}
+
+// autoStartRepo is p's auto-start repository, "" when none.
+func (p ContentPolicy) autoStartRepo() string {
+	if p.AutoStartRepo == nil {
+		return ""
+	}
+	return *p.AutoStartRepo
 }
 
 // ContentPolicyObject is the audit_log `object` naming a content policy.
@@ -141,6 +181,8 @@ func ContentPolicyVia(id int64) string { return "content policy " + strconv.Form
 //	venues <venues, sorted, joined by ",">
 //	min_veto_hours <n>
 //	expires <expires_at, RFC 3339 UTC to the second>
+//	trusted_host <host, or "-">
+//	auto_start <repo> <max starts per week>   (or "auto_start off")
 //
 // Officers and venues hold no newline or comma (validated). The status is not
 // part of it: the owner enables exactly these terms.
@@ -153,6 +195,16 @@ func ContentPolicySHA256(p ContentPolicy) string {
 		"max_sets_per_week " + strconv.Itoa(p.MaxSetsPerWeek), "venues " + strings.Join(vs, ","),
 		"min_veto_hours " + strconv.Itoa(p.MinVetoHours),
 		"expires " + p.ExpiresAt.UTC().Truncate(time.Second).Format(time.RFC3339)}
+	host := p.trustedHost()
+	if host == "" {
+		host = "-"
+	}
+	lines = append(lines, "trusted_host "+host)
+	if p.AutoStart {
+		lines = append(lines, "auto_start "+strings.ToLower(p.autoStartRepo())+" "+strconv.Itoa(p.MaxStartsPerWeek))
+	} else {
+		lines = append(lines, "auto_start off")
+	}
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
 	return hex.EncodeToString(sum[:])
 }
@@ -163,7 +215,8 @@ func ContentPolicySHA256(p ContentPolicy) string {
 // hours and 7 days. THE TERMS, in the order they are checked:
 //
 //  1. the policy is enabled and not expired;
-//  2. the set's plugin, posting officer and author are the policy's;
+//  2. the set's plugin, posting officer and author are the policy's, and a
+//     set filed from a host session comes from the policy's trusted host;
 //  3. the set is pending and carries posts only (no DM templates);
 //  4. it has 1 to max_entries_per_set entries;
 //  5. every entry's venue is one of the policy's, and names its media's
@@ -172,6 +225,13 @@ func ContentPolicySHA256(p ContentPolicy) string {
 //     expires no later than the policy;
 //  7. the policy's per-day and per-week caps of approved sets are not reached.
 func ContentPolicyRefusal(p ContentPolicy, cs ContentSet, author string, approvedDay, approvedWeek int, now time.Time) string {
+	return ContentPolicyRefusalFrom(p, cs, author, "", approvedDay, approvedWeek, now)
+}
+
+// ContentPolicyRefusalFrom is ContentPolicyRefusal for a set filed from host
+// dispatch session on host (a pod agent's: host ""): a host's session
+// qualifies only on the ONE host the policy trusts (term 2b).
+func ContentPolicyRefusalFrom(p ContentPolicy, cs ContentSet, author, host string, approvedDay, approvedWeek int, now time.Time) string {
 	pid := strconv.FormatInt(p.ID, 10)
 	switch {
 	case p.Status != ContentPolicyEnabled:
@@ -184,6 +244,8 @@ func ContentPolicyRefusal(p ContentPolicy, cs ContentSet, author string, approve
 		return "the set's officer " + cs.Officer + " is not content policy " + pid + "'s posting officer " + p.PostingOfficer
 	case author == "" || author != p.AuthorOfficer:
 		return "the set was not filed through a hand-off of content policy " + pid + "'s authoring officer " + p.AuthorOfficer
+	case host != "" && host != p.trustedHost():
+		return "the set was filed from a session on host " + host + ", which content policy " + pid + " does not trust"
 	case cs.Status != ContentSetPending:
 		return "the set is " + cs.Status + ", not pending"
 	case len(cs.Templates) > 0:
@@ -234,6 +296,16 @@ func (in NewContentPolicy) validate(now time.Time) error {
 		return invalid("min_veto_hours is %d-%d: the owner can always veto an entry before it posts", MinPolicyVetoHours, MaxVetoHours)
 	case !in.ExpiresAt.After(now) || in.ExpiresAt.After(now.Add(MaxContentSetDays*24*time.Hour)):
 		return invalid("expires_at is after now and at most %d days from now", MaxContentSetDays)
+	case in.TrustedHost != "" && !policyHostRE.MatchString(in.TrustedHost):
+		return invalid("trusted_host is a host name (lower-case letters, digits and '-')")
+	case in.AutoStart && in.TrustedHost == "":
+		return invalid("auto_start needs trusted_host: it starts hand-offs to that host only")
+	case in.AutoStart && (len(in.AutoStartRepo) < 3 || len(in.AutoStartRepo) > 200 || !strings.Contains(in.AutoStartRepo, "/") || strings.ContainsAny(in.AutoStartRepo, " \t\n")):
+		return invalid("auto_start_repo is the repository (owner/name) the auto-started hand-offs work in")
+	case in.AutoStart && (in.MaxStartsPerWeek < 1 || in.MaxStartsPerWeek > MaxPolicyStartsPerWeek):
+		return invalid("max_starts_per_week is 1-%d", MaxPolicyStartsPerWeek)
+	case !in.AutoStart && (in.AutoStartRepo != "" || in.MaxStartsPerWeek != 0):
+		return invalid("auto_start_repo and max_starts_per_week go with auto_start")
 	}
 	seen := map[string]bool{}
 	for _, v := range in.Venues {
@@ -249,13 +321,14 @@ func (in NewContentPolicy) validate(now time.Time) error {
 }
 
 const contentPolicyCols = `id, owner_id, plugin_id, posting_officer, author_officer, status, max_entries_per_set, max_sets_per_day,
-	max_sets_per_week, venues, min_veto_hours, expires_at, policy_sha256, created_at, updated_at, enabled_at, enabled_via, disabled_at`
+	max_sets_per_week, venues, min_veto_hours, expires_at, policy_sha256, created_at, updated_at, enabled_at, enabled_via, disabled_at,
+	trusted_host, auto_start, auto_start_repo, max_starts_per_week`
 
 func scanContentPolicy(row pgx.Row) (ContentPolicy, error) {
 	var p ContentPolicy
 	err := row.Scan(&p.ID, &p.OwnerID, &p.PluginID, &p.PostingOfficer, &p.AuthorOfficer, &p.Status, &p.MaxEntriesPerSet, &p.MaxSetsPerDay,
 		&p.MaxSetsPerWeek, &p.Venues, &p.MinVetoHours, &p.ExpiresAt, &p.PolicySHA256, &p.CreatedAt, &p.UpdatedAt, &p.EnabledAt, &p.EnabledVia,
-		&p.DisabledAt)
+		&p.DisabledAt, &p.TrustedHost, &p.AutoStart, &p.AutoStartRepo, &p.MaxStartsPerWeek)
 	return p, err
 }
 
@@ -292,8 +365,17 @@ func (s *PGStore) PutContentPolicy(ctx context.Context, in NewContentPolicy) (Co
 				return err
 			}
 		}
+		var trusted, repo *string
+		if in.TrustedHost != "" {
+			trusted = &in.TrustedHost
+		}
+		if in.AutoStartRepo != "" {
+			r := strings.ToLower(in.AutoStartRepo)
+			repo = &r
+		}
 		probe := ContentPolicy{PluginID: p.ID, PostingOfficer: in.PostingOfficer, AuthorOfficer: in.AuthorOfficer, MaxEntriesPerSet: in.MaxEntriesPerSet,
-			MaxSetsPerDay: in.MaxSetsPerDay, MaxSetsPerWeek: in.MaxSetsPerWeek, Venues: venues, MinVetoHours: in.MinVetoHours, ExpiresAt: in.ExpiresAt}
+			MaxSetsPerDay: in.MaxSetsPerDay, MaxSetsPerWeek: in.MaxSetsPerWeek, Venues: venues, MinVetoHours: in.MinVetoHours, ExpiresAt: in.ExpiresAt,
+			TrustedHost: trusted, AutoStart: in.AutoStart, AutoStartRepo: repo, MaxStartsPerWeek: in.MaxStartsPerWeek}
 		binding := ContentPolicySHA256(probe)
 		cur, err := scanContentPolicy(tx.QueryRow(ctx, `SELECT `+contentPolicyCols+` FROM plugin_content_policies
 			WHERE owner_id = $1 AND plugin_id = $2 AND posting_officer = $3 AND author_officer = $4 FOR UPDATE`,
@@ -301,10 +383,11 @@ func (s *PGStore) PutContentPolicy(ctx context.Context, in NewContentPolicy) (Co
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			out, err = scanContentPolicy(tx.QueryRow(ctx, `INSERT INTO plugin_content_policies (owner_id, plugin_id, posting_officer, author_officer,
-					max_entries_per_set, max_sets_per_day, max_sets_per_week, venues, min_veto_hours, expires_at, policy_sha256)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+contentPolicyCols,
+					max_entries_per_set, max_sets_per_day, max_sets_per_week, venues, min_veto_hours, expires_at, policy_sha256,
+					trusted_host, auto_start, auto_start_repo, max_starts_per_week)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING `+contentPolicyCols,
 				owner, p.ID, in.PostingOfficer, in.AuthorOfficer, in.MaxEntriesPerSet, in.MaxSetsPerDay, in.MaxSetsPerWeek, venues,
-				in.MinVetoHours, in.ExpiresAt, binding))
+				in.MinVetoHours, in.ExpiresAt, binding, trusted, in.AutoStart, repo, in.MaxStartsPerWeek))
 		case err != nil:
 			return err
 		default:
@@ -312,9 +395,11 @@ func (s *PGStore) PutContentPolicy(ctx context.Context, in NewContentPolicy) (Co
 			// change never rides on the owner's earlier confirmation.
 			out, err = scanContentPolicy(tx.QueryRow(ctx, `UPDATE plugin_content_policies
 				SET max_entries_per_set = $2, max_sets_per_day = $3, max_sets_per_week = $4, venues = $5, min_veto_hours = $6,
-				    expires_at = $7, policy_sha256 = $8, status = 'proposed', enabled_at = NULL, enabled_via = NULL, updated_at = now()
+				    expires_at = $7, policy_sha256 = $8, status = 'proposed', enabled_at = NULL, enabled_via = NULL, updated_at = now(),
+				    trusted_host = $9, auto_start = $10, auto_start_repo = $11, max_starts_per_week = $12
 				WHERE id = $1 RETURNING `+contentPolicyCols,
-				cur.ID, in.MaxEntriesPerSet, in.MaxSetsPerDay, in.MaxSetsPerWeek, venues, in.MinVetoHours, in.ExpiresAt, binding))
+				cur.ID, in.MaxEntriesPerSet, in.MaxSetsPerDay, in.MaxSetsPerWeek, venues, in.MinVetoHours, in.ExpiresAt, binding,
+				trusted, in.AutoStart, repo, in.MaxStartsPerWeek))
 		}
 		if err != nil {
 			return err
@@ -322,7 +407,8 @@ func (s *PGStore) PutContentPolicy(ctx context.Context, in NewContentPolicy) (Co
 		return audit(ctx, tx, "plugin.content_policy.proposed", ContentPolicyObject(out.ID), map[string]any{
 			"plugin_id": p.ID, "posting_officer": in.PostingOfficer, "author_officer": in.AuthorOfficer, "policy_sha256": binding,
 			"max_entries_per_set": in.MaxEntriesPerSet, "max_sets_per_day": in.MaxSetsPerDay, "max_sets_per_week": in.MaxSetsPerWeek,
-			"venues": venues, "min_veto_hours": in.MinVetoHours, "expires_at": in.ExpiresAt.Format(time.RFC3339)})
+			"venues": venues, "min_veto_hours": in.MinVetoHours, "expires_at": in.ExpiresAt.Format(time.RFC3339),
+			"trusted_host": in.TrustedHost, "auto_start": in.AutoStart, "auto_start_repo": in.AutoStartRepo, "max_starts_per_week": in.MaxStartsPerWeek})
 	})
 	return out, err
 }
@@ -432,11 +518,25 @@ func (s *PGStore) HandoffOfficerOfTask(ctx context.Context, taskID int64) (strin
 // is ErrNotAttributable.
 func contentAuthorChainTx(ctx context.Context, tx pgx.Tx, owner int64, a ContentAuthor) error {
 	var ok bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs h
-			JOIN notes n ON n.id = h.task_id AND n.owner_id = h.owner_id AND n.deleted_at IS NULL
-			JOIN agents ag ON ag.note_id = h.task_id AND ag.owner_id = h.owner_id
-		WHERE h.owner_id = $1 AND h.task_id = $2 AND h.officer = $3 AND ag.id = $4)`,
-		owner, a.TaskID, a.Officer, a.AgentID).Scan(&ok); err != nil {
+	var err error
+	switch {
+	case a.AgentID > 0 && a.DispatchID == 0:
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs h
+				JOIN notes n ON n.id = h.task_id AND n.owner_id = h.owner_id AND n.deleted_at IS NULL
+				JOIN agents ag ON ag.note_id = h.task_id AND ag.owner_id = h.owner_id
+			WHERE h.owner_id = $1 AND h.task_id = $2 AND h.officer = $3 AND ag.id = $4)`,
+			owner, a.TaskID, a.Officer, a.AgentID).Scan(&ok)
+	case a.DispatchID > 0 && a.AgentID == 0 && a.Host != "":
+		// 🔴 A HOST SESSION: the dispatch muster launched on that host for the
+		// task, still live, the task still open, handed off by the officer.
+		err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_task_handoffs h
+				JOIN notes n ON n.id = h.task_id AND n.owner_id = h.owner_id AND n.deleted_at IS NULL AND n.status <> 'complete'
+				JOIN host_dispatches d ON d.task_id = h.task_id AND d.owner_id = h.owner_id
+			WHERE h.owner_id = $1 AND h.task_id = $2 AND h.officer = $3 AND d.id = $4 AND d.host = $5
+			  AND d.status IN ('pending', 'running') AND d.content_token_hash IS NOT NULL)`,
+			owner, a.TaskID, a.Officer, a.DispatchID, a.Host).Scan(&ok)
+	}
+	if err != nil {
 		return err
 	}
 	if !ok {
@@ -472,7 +572,11 @@ func policyApproveTx(ctx context.Context, tx pgx.Tx, owner int64, cs ContentSet,
 	if cs.AuthorOfficer != nil {
 		author = *cs.AuthorOfficer
 	}
-	if why := ContentPolicyRefusal(p, cs, author, day, week, now); why != "" {
+	host := ""
+	if a.DispatchID > 0 {
+		host = a.Host
+	}
+	if why := ContentPolicyRefusalFrom(p, cs, author, host, day, week, now); why != "" {
 		cs.PolicyRefusal = why
 		return cs, why, audit(ctx, tx, "plugin.content_set.policy_declined", ContentObject(cs.ID), map[string]any{
 			"policy_id": p.ID, "why": why})
@@ -486,5 +590,6 @@ func policyApproveTx(ctx context.Context, tx pgx.Tx, owner int64, cs ContentSet,
 	approved.Entries, approved.Templates = cs.Entries, cs.Templates
 	return approved, "", audit(ctx, tx, "plugin.content_set.auto_approved", ContentObject(cs.ID), map[string]any{
 		"policy_id": p.ID, "policy_sha256": p.PolicySHA256, "set_sha256": cs.SetSHA256, "entries": len(cs.Entries),
-		"author_officer": a.Officer, "author_agent_id": a.AgentID, "author_task_id": a.TaskID, "decided_via": ContentPolicyVia(p.ID)})
+		"author_officer": a.Officer, "author_agent_id": a.AgentID, "author_dispatch_id": a.DispatchID, "author_host": a.Host,
+		"author_task_id": a.TaskID, "decided_via": ContentPolicyVia(p.ID)})
 }

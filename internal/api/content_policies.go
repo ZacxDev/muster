@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/push"
@@ -73,6 +72,19 @@ const AgentContentNotAttributable = "this agent cannot file a content set: muste
 // recent sign-in.
 const ContentPolicyNeedsStepUp = "Enabling an auto-approval policy needs a recent sign-in. Confirm it's you, then enable it again."
 
+// TrustedHostRisk is the sentence the Enable page shows for a policy that
+// trusts host: the risk the owner accepts by enabling it.
+func TrustedHostRisk(host string) string {
+	return "any process on " + host + " running as your user could file a set this policy approves. Sets filed from a session muster " +
+		"launched on " + host + " for this officer's hand-off are approved like a pod agent's."
+}
+
+// AutoStartWords is how the Enable page says a policy's auto-start.
+func AutoStartWords(p plugins.ContentPolicy) string {
+	return "this officer's hand-offs to " + *p.TrustedHost + " in " + *p.AutoStartRepo + " start with no tap from you, at most " +
+		strconv.Itoa(p.MaxStartsPerWeek) + " in any 7 days. You are told of each one."
+}
+
 // ContentPolicyStepUpWhy is the confirm dialog's sentence on the policies
 // page, whose Enable forms are data-step-up-form.
 func ContentPolicyStepUpWhy() string {
@@ -90,16 +102,75 @@ func agentContentNoPolicy(plugin string, n plugins.NewContentSet) string {
 		author + ": file the set with your owner's own token instead, and your owner approves it"
 }
 
-// contentAuthorOf is the hand-off chain agent a files a content set under,
-// or why it has none. The plugin store re-reads the chain in the filing's
+// hostAuthorKey carries, on a request admitted by a host dispatch's launch
+// token (requireContentAuthor), the dispatch that token names.
+type hostAuthorKey struct{}
+
+func hostAuthorFrom(ctx context.Context) (plugins.HostContentAuthor, bool) {
+	a, ok := ctx.Value(hostAuthorKey{}).(plugins.HostContentAuthor)
+	return a, ok && a.DispatchID > 0
+}
+
+// requireContentAuthor admits the agent door of content sets: a POD agent's
+// own token (requireAgentToken, unchanged), or a HOST DISPATCH's launch token
+// (plugins.ContentTokenPrefix), which muster minted when it launched that
+// dispatch for an officer's hand-off to a host the owner's policy trusts and
+// delivered into that session alone. The launch token is resolved to its row
+// as the system scope (as an agent token is: no principal exists yet), and
+// only while the dispatch is live and its task open; the request then acts
+// as the row's owner. A token that resolves to nothing is the same 401 as an
+// unknown agent token.
+func (s *Server) requireContentAuthor(next http.HandlerFunc) http.HandlerFunc {
+	agentDoor := s.requireAgentToken(next)
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok := hookTokenFromRequest(r)
+		if !plugins.LooksLikeContentToken(tok) {
+			agentDoor(w, r)
+			return
+		}
+		ps, ok := s.contentStore()
+		if !ok {
+			s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid agent token"})
+			return
+		}
+		a, err := ps.ContentAuthorByToken(authz.System(r.Context()), tok)
+		if err != nil {
+			if !errors.Is(err, plugins.ErrContentTokenInvalid) {
+				s.logger.Printf("plugins: content-author token lookup: %v", err)
+			}
+			s.writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "invalid agent token"})
+			return
+		}
+		p := s.principalFor(r.Context(), a.Owner, authz.ViaAgent)
+		s.admit(w, r.WithContext(context.WithValue(r.Context(), hostAuthorKey{}, a)), next, p)
+	}
+}
+
+// contentAuthorOf is the hand-off chain of the request's caller — the pod
+// agent its token names, or the host dispatch its launch token names — or
+// why it has none. The plugin store re-reads the chain in the filing's
 // transaction (plugins.contentAuthorChainTx); this read picks the officer and
-// refuses the agents that must never author: the chief, a host officer's or
-// host chief's row, a team's agent, and the officer's own instances.
-func (s *Server) contentAuthorOf(ctx context.Context, ps *plugins.PGStore, a agents.Agent) (plugins.ContentAuthor, string) {
+// refuses the callers that must never author: a team's, the chief, a host
+// officer's or host chief's row, and the officer's own instances.
+func (s *Server) contentAuthorOf(ctx context.Context, ps *plugins.PGStore) (plugins.ContentAuthor, string) {
 	p := authz.MustFrom(ctx)
-	switch {
-	case p.Team:
+	if p.Team {
 		return plugins.ContentAuthor{}, "a team's agent files no content set: a content policy is a person's"
+	}
+	if h, ok := hostAuthorFrom(ctx); ok {
+		officer, err := ps.HandoffOfficerOfTask(ctx, h.TaskID)
+		if err != nil {
+			if !errors.Is(err, plugins.ErrNotAttributable) {
+				s.logger.Printf("plugins: host dispatch %d content set: read its task's hand-off: %v", h.DispatchID, err)
+			}
+			return plugins.ContentAuthor{}, AgentContentNotAttributable
+		}
+		return plugins.ContentAuthor{Officer: officer, DispatchID: h.DispatchID, Host: h.Host, TaskID: h.TaskID}, ""
+	}
+	a, ok := agentFromContext(ctx)
+	switch {
+	case !ok:
+		return plugins.ContentAuthor{}, AgentContentNotAttributable
 	case a.RunsOnHost != "" || s.isChiefAgent(ctx, a):
 		return plugins.ContentAuthor{}, AgentContentNotAttributable
 	case a.NoteID == nil:
@@ -120,17 +191,26 @@ func (s *Server) contentAuthorOf(ctx context.Context, ps *plugins.PGStore, a age
 	return plugins.ContentAuthor{Officer: officer, AgentID: a.ID, TaskID: *a.NoteID}, ""
 }
 
+// authoredByCaller reports whether set cs was filed by the request's caller:
+// the same pod agent, or the same host dispatch.
+func authoredByCaller(ctx context.Context, cs plugins.ContentSet) bool {
+	if h, ok := hostAuthorFrom(ctx); ok {
+		return cs.AuthorDispatchID != nil && *cs.AuthorDispatchID == h.DispatchID
+	}
+	a, ok := agentFromContext(ctx)
+	return ok && cs.AuthorAgentID != nil && *cs.AuthorAgentID == a.ID
+}
+
 // handleAgentContentSetCreate is POST /agent/content-sets/{plugin}: a content
-// set filed by the calling agent under its hand-off chain, approved by its
-// owner's policy when every term holds, or PENDING for the owner.
+// set filed by the caller under its hand-off chain, approved by its owner's
+// policy when every term holds, or PENDING for the owner.
 func (s *Server) handleAgentContentSetCreate(w http.ResponseWriter, r *http.Request) {
 	ps, ok := s.contentStore()
 	if !ok {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "plugins are not configured on this server"})
 		return
 	}
-	a, _ := agentFromContext(r.Context())
-	author, why := s.contentAuthorOf(r.Context(), ps, a)
+	author, why := s.contentAuthorOf(r.Context(), ps)
 	if why != "" {
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": why})
 		return
@@ -148,7 +228,8 @@ func (s *Server) handleAgentContentSetCreate(w http.ResponseWriter, r *http.Requ
 	if approved {
 		s.notifyContentAutoApproved(r.Context(), cs)
 		s.notifyContentReview(r.Context(), cs.ID)
-		s.logger.Printf("plugins: content set %d approved by %s (agent %d, officer %s)", cs.ID, plugins.ContentPolicyVia(*cs.PolicyID), a.ID, author.Officer)
+		s.logger.Printf("plugins: content set %d approved by %s (agent %d, dispatch %d, officer %s)", cs.ID, plugins.ContentPolicyVia(*cs.PolicyID),
+			author.AgentID, author.DispatchID, author.Officer)
 	}
 	out := map[string]any{"set": viewContentSet(cs, time.Now()), "auto_approved": approved}
 	if !approved {
@@ -158,7 +239,7 @@ func (s *Server) handleAgentContentSetCreate(w http.ResponseWriter, r *http.Requ
 }
 
 // handleAgentContentEntryMedia is POST /agent/content-entries/{id}/media: the
-// authoring agent binds an entry's media — only an entry of a set IT filed,
+// authoring caller binds an entry's media — only an entry of a set IT filed,
 // and only one that named its media's hashes, so the bytes are exactly those
 // the set's binding covers (BindContentMedia refuses any other). Anything
 // else is the same 404.
@@ -168,7 +249,6 @@ func (s *Server) handleAgentContentEntryMedia(w http.ResponseWriter, r *http.Req
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": "plugins are not configured on this server"})
 		return
 	}
-	a, _ := agentFromContext(r.Context())
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such content entry of a set this agent filed"})
@@ -177,10 +257,10 @@ func (s *Server) handleAgentContentEntryMedia(w http.ResponseWriter, r *http.Req
 	e, cs, err := ps.ContentEntry(r.Context(), id)
 	switch {
 	case err != nil && !errors.Is(err, plugins.ErrNotFound):
-		s.logger.Printf("plugins: agent %d content entry %d: %v", a.ID, id, err)
+		s.logger.Printf("plugins: content entry %d (agent door): %v", id, err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the entry could not be read"})
 		return
-	case err != nil, cs.AuthorAgentID == nil, *cs.AuthorAgentID != a.ID:
+	case err != nil, !authoredByCaller(r.Context(), cs):
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no such content entry of a set this agent filed"})
 		return
 	case !e.MediaPinned:
@@ -231,6 +311,13 @@ type contentPolicyIn struct {
 	Venues           []string  `json:"venues"`
 	MinVetoHours     int       `json:"min_veto_hours"`
 	ExpiresAt        time.Time `json:"expires_at"`
+	// TrustedHost: the ONE host whose hand-off sessions muster launched may
+	// file sets this policy approves. AutoStart, AutoStartRepo and
+	// MaxStartsPerWeek: that officer's hand-offs to it start with no tap.
+	TrustedHost      string `json:"trusted_host"`
+	AutoStart        bool   `json:"auto_start"`
+	AutoStartRepo    string `json:"auto_start_repo"`
+	MaxStartsPerWeek int    `json:"max_starts_per_week"`
 }
 
 // contentPolicyView is one policy as the API answers it: with where the
@@ -263,12 +350,13 @@ func (s *Server) handleContentPolicyPut(w http.ResponseWriter, r *http.Request) 
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the body is {posting_officer, author_officer, max_entries_per_set, max_sets_per_day, " +
-			"max_sets_per_week, venues: [..], min_veto_hours, expires_at}: " + err.Error()})
+			"max_sets_per_week, venues: [..], min_veto_hours, expires_at, trusted_host?, auto_start?, auto_start_repo?, max_starts_per_week?}: " + err.Error()})
 		return
 	}
 	p, err := ps.PutContentPolicy(r.Context(), plugins.NewContentPolicy{Plugin: r.PathValue("plugin"), PostingOfficer: in.PostingOfficer,
 		AuthorOfficer: in.AuthorOfficer, MaxEntriesPerSet: in.MaxEntriesPerSet, MaxSetsPerDay: in.MaxSetsPerDay, MaxSetsPerWeek: in.MaxSetsPerWeek,
-		Venues: in.Venues, MinVetoHours: in.MinVetoHours, ExpiresAt: in.ExpiresAt})
+		Venues: in.Venues, MinVetoHours: in.MinVetoHours, ExpiresAt: in.ExpiresAt, TrustedHost: in.TrustedHost, AutoStart: in.AutoStart,
+		AutoStartRepo: in.AutoStartRepo, MaxStartsPerWeek: in.MaxStartsPerWeek})
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrNotFound):
@@ -415,7 +503,16 @@ func contentPoliciesHTML(list []plugins.ContentPolicy, names map[int64]string, n
 			strconv.Itoa(p.MaxSetsPerWeek) + ` a week</li>` +
 			`<li>Venues: ` + esc(strings.Join(p.Venues, ", ")) + `</li>` +
 			`<li>Every post waits at least ` + strconv.Itoa(p.MinVetoHours) + ` hours after its media are bound, for your veto</li>` +
-			`<li>Expires ` + esc(p.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")) + `</li></ul><div class="flex flex-wrap gap-2">`)
+			`<li>Expires ` + esc(p.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC")) + `</li>`)
+		if p.TrustedHost != nil {
+			// 🔴 THE RISK, IN PLAIN WORDS, BEFORE THE ENABLE (the owner's decision).
+			b.WriteString(`<li data-content-policy-trusted-host="` + esc(*p.TrustedHost) + `"><strong>Trusts ` + esc(*p.TrustedHost) + `:</strong> ` +
+				esc(TrustedHostRisk(*p.TrustedHost)) + `</li>`)
+		}
+		if p.AutoStart && p.AutoStartRepo != nil {
+			b.WriteString(`<li data-content-policy-auto-start><strong>Starts without asking:</strong> ` + esc(AutoStartWords(p)) + `</li>`)
+		}
+		b.WriteString(`</ul><div class="flex flex-wrap gap-2">`)
 		if p.Status != plugins.ContentPolicyEnabled && now.Before(p.ExpiresAt) {
 			b.WriteString(`<form method="POST" action="` + contentPoliciesPagePath + `/` + id + `/enable" data-step-up-form>` +
 				`<input type="hidden" name="policy_sha256" value="` + esc(p.PolicySHA256) + `">` +
@@ -506,6 +603,6 @@ func (s *Server) registerContentPolicyRoutes(mux Mux) {
 	mux.HandleFunc("POST "+contentPoliciesPagePath+"/{id}/enable", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentPolicyEnable)))
 	mux.HandleFunc("POST "+contentPoliciesPagePath+"/{id}/disable", s.requirePluginsOn(s.requireOperatorWrite(s.handleContentPolicyDisable)))
 	// the agent door: a set under the calling agent's hand-off chain, and its pinned media
-	mux.HandleFunc("POST "+agentContentSetsPath, s.requirePluginsOn(s.requireAgentToken(s.handleAgentContentSetCreate)))
-	mux.HandleFunc("POST "+agentContentEntryMediaPath, s.requirePluginsOn(s.requireAgentToken(s.handleAgentContentEntryMedia)))
+	mux.HandleFunc("POST "+agentContentSetsPath, s.requirePluginsOn(s.requireContentAuthor(s.handleAgentContentSetCreate)))
+	mux.HandleFunc("POST "+agentContentEntryMediaPath, s.requirePluginsOn(s.requireContentAuthor(s.handleAgentContentEntryMedia)))
 }

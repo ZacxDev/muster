@@ -13,12 +13,30 @@
 --       CLI, approves NOTHING), enabled (only the owner's browser confirmation
 --       under the step-up rule, naming policy_sha256), disabled (the owner's
 --       stop switch). Any change of terms puts it back to proposed.
+--       trusted_host (optional, ONE host): sets filed by a session muster
+--       itself launched on that host for a hand-off from the authoring
+--       officer qualify too (see host_dispatches.content_token_hash), the
+--       owner having accepted that any process of their user on that host
+--       could file one. auto_start, auto_start_repo, max_starts_per_week: the
+--       authoring officer's hand-offs to host/<trusted_host>/claude in that
+--       repository start with no owner tap, at most max_starts_per_week in any
+--       7 days (officer_task_handoffs.auto_started_policy_id counts them).
 --
---   plugin_content_sets.author_officer, author_agent_id, author_task_id
---       the hand-off chain a set was filed through (the authoring officer, the
---       agent whose own token filed it, the task that officer handed off and
---       that agent is bound to); NULL for every set the owner's own token
---       filed. Set at INSERT only, by muster, never from a request body.
+--   plugin_content_sets.author_officer, author_agent_id, author_dispatch_id,
+--   author_task_id
+--       the hand-off chain a set was filed through (the authoring officer;
+--       EITHER the pod agent whose own token filed it OR the host dispatch
+--       whose launch token did; the task that officer handed off and that
+--       agent or dispatch is bound to); NULL for every set the owner's own
+--       token filed. Set at INSERT only, by muster, never from a request body.
+--   host_dispatches.content_token_hash
+--       the sha256 of the content-author token muster minted when it launched
+--       this dispatch for a hand-off whose officer an enabled policy trusts
+--       on this host, delivered only into the launched session (the spawn
+--       request's content_token). Valid only while the dispatch is live and
+--       its task is open.
+--   officer_task_handoffs.auto_started_policy_id, auto_started_at
+--       the policy that started this hand-off with no owner tap, and when.
 --   plugin_content_sets.policy_id
 --       the policy that approved the set; NULL for every set the owner
 --       decided. Set only with the move pending -> approved.
@@ -40,11 +58,14 @@
 -- ROLLBACK (after rolling the image back; an older image never reads it, and
 -- the sets a policy approved stay approved, as the owner's own would):
 -- [rollback-sql]
+--   ALTER TABLE public.officer_task_handoffs DROP COLUMN IF EXISTS auto_started_at, DROP COLUMN IF EXISTS auto_started_policy_id;
+--   DROP INDEX IF EXISTS public.host_dispatches_content_token;
+--   ALTER TABLE public.host_dispatches DROP COLUMN IF EXISTS content_token_hash;
 --   DROP TRIGGER IF EXISTS content_set_author_guard ON public.plugin_content_sets;
 --   DROP FUNCTION IF EXISTS public.muster_content_set_author_guard();
 --   ALTER TABLE public.plugin_content_sets DROP CONSTRAINT IF EXISTS plugin_content_sets_author_shape;
 --   ALTER TABLE public.plugin_content_sets DROP COLUMN IF EXISTS policy_id, DROP COLUMN IF EXISTS author_task_id,
---     DROP COLUMN IF EXISTS author_agent_id, DROP COLUMN IF EXISTS author_officer;
+--     DROP COLUMN IF EXISTS author_dispatch_id, DROP COLUMN IF EXISTS author_agent_id, DROP COLUMN IF EXISTS author_officer;
 --   DROP TABLE IF EXISTS public.plugin_content_policies;
 --   DELETE FROM schema_migrations WHERE version = 245;
 -- [/rollback-sql]
@@ -72,6 +93,11 @@ CREATE TABLE IF NOT EXISTS public.plugin_content_policies (
     enabled_at          TIMESTAMPTZ,
     enabled_via         TEXT        CHECK (char_length(enabled_via) <= 200),
     disabled_at         TIMESTAMPTZ,
+    trusted_host        TEXT        CHECK (trusted_host ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'),
+    auto_start          BOOLEAN     NOT NULL DEFAULT false,
+    auto_start_repo     TEXT        CHECK (char_length(auto_start_repo) BETWEEN 3 AND 200),
+    max_starts_per_week INTEGER     NOT NULL DEFAULT 0 CHECK (max_starts_per_week BETWEEN 0 AND 50),
+    CHECK (NOT auto_start OR (trusted_host IS NOT NULL AND auto_start_repo IS NOT NULL AND max_starts_per_week >= 1)),
     CHECK (max_sets_per_week >= max_sets_per_day),
     CHECK (posting_officer <> author_officer),
     CHECK (status <> 'enabled' OR enabled_at IS NOT NULL),
@@ -99,6 +125,7 @@ GRANT SELECT, INSERT, UPDATE ON public.plugin_content_policies TO muster_app;
 
 ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS author_officer  TEXT;
 ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS author_agent_id BIGINT;
+ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS author_dispatch_id BIGINT;
 ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS author_task_id  BIGINT;
 ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS policy_id       BIGINT;
 
@@ -106,8 +133,9 @@ ALTER TABLE public.plugin_content_sets ADD COLUMN IF NOT EXISTS policy_id       
 -- policy. Every existing row has all four NULL, so it passes.
 ALTER TABLE public.plugin_content_sets DROP CONSTRAINT IF EXISTS plugin_content_sets_author_shape;
 ALTER TABLE public.plugin_content_sets ADD CONSTRAINT plugin_content_sets_author_shape CHECK (
-    (author_officer IS NULL) = (author_agent_id IS NULL)
-    AND (author_officer IS NULL) = (author_task_id IS NULL)
+    (author_officer IS NULL) = (author_task_id IS NULL)
+    AND (author_officer IS NULL) = (author_agent_id IS NULL AND author_dispatch_id IS NULL)
+    AND (author_agent_id IS NULL OR author_dispatch_id IS NULL)
     AND (author_officer IS NULL OR author_officer ~ '^[a-z0-9-]+:[a-z0-9-]+$')
     AND (policy_id IS NULL OR author_officer IS NOT NULL));
 
@@ -120,7 +148,7 @@ CREATE OR REPLACE FUNCTION public.muster_content_set_author_guard() RETURNS trig
 AS $$
 BEGIN
     IF NEW.author_officer IS DISTINCT FROM OLD.author_officer OR NEW.author_agent_id IS DISTINCT FROM OLD.author_agent_id
-       OR NEW.author_task_id IS DISTINCT FROM OLD.author_task_id THEN
+       OR NEW.author_task_id IS DISTINCT FROM OLD.author_task_id OR NEW.author_dispatch_id IS DISTINCT FROM OLD.author_dispatch_id THEN
         RAISE EXCEPTION 'plugin_content_sets: set %''s author is fixed', OLD.id
             USING ERRCODE = 'check_violation';
     END IF;
@@ -138,3 +166,19 @@ CREATE TRIGGER content_set_author_guard BEFORE UPDATE ON public.plugin_content_s
 
 CREATE INDEX IF NOT EXISTS plugin_content_sets_policy_decided
     ON public.plugin_content_sets (policy_id, decided_at) WHERE policy_id IS NOT NULL;
+
+-- The launch token of a host dispatch (hash only; the token is the spawned
+-- session's). Plain column + partial unique index: a token names one row.
+ALTER TABLE public.host_dispatches ADD COLUMN IF NOT EXISTS content_token_hash TEXT
+    CHECK (content_token_hash ~ '^[0-9a-f]{64}$');
+CREATE UNIQUE INDEX IF NOT EXISTS host_dispatches_content_token
+    ON public.host_dispatches (content_token_hash) WHERE content_token_hash IS NOT NULL;
+
+-- A hand-off a policy started with no tap, counted per policy per 7 days.
+ALTER TABLE public.officer_task_handoffs ADD COLUMN IF NOT EXISTS auto_started_policy_id BIGINT;
+ALTER TABLE public.officer_task_handoffs ADD COLUMN IF NOT EXISTS auto_started_at TIMESTAMPTZ;
+ALTER TABLE public.officer_task_handoffs DROP CONSTRAINT IF EXISTS officer_task_handoffs_auto_start_shape;
+ALTER TABLE public.officer_task_handoffs ADD CONSTRAINT officer_task_handoffs_auto_start_shape
+    CHECK ((auto_started_policy_id IS NULL) = (auto_started_at IS NULL));
+CREATE INDEX IF NOT EXISTS officer_task_handoffs_auto_started
+    ON public.officer_task_handoffs (auto_started_policy_id, auto_started_at) WHERE auto_started_policy_id IS NOT NULL;

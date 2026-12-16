@@ -69,7 +69,7 @@ func TestEveryOfficerPushIsClassified(t *testing.T) {
 		"ask": true, "escalation": true, "draft": true, "outreach_batch": true, "connector_request": true,
 		"budget": true, "cap_hold": true, "restart_held": true, "draft_retrying": true, "draft_retry_ended": true,
 		"draft_refused": false, "auto_restart": false, "budget_unreadable": false, "unclaimed": false, "page_published": false, "page_shared": false,
-		"page_updated": false, "notify_owner": false, "dispatch_card": true,
+		"page_updated": false, "notify_owner": false, "dispatch_card": true, "auto_start": true,
 	}
 	for k, d := range want {
 		if got, ok := officerPushes[k]; !ok || got != d {
@@ -105,6 +105,7 @@ func TestOfficerDecisionCardsAreTheirCards(t *testing.T) {
 		{officerPushDraftRetrying, officerCardRef{ID: "5341"}, "/asks?tab=drafts#draft-5341"},
 		{officerPushDraftRetryEnded, officerCardRef{ID: "5343"}, "/asks?tab=drafts#draft-5343"},
 		{officerPushDispatchCard, officerCardRef{ID: "ask-4759"}, "/asks/open/ask-4759"},
+		{officerPushAutoStart, officerCardRef{ID: "47"}, "/plugins/content-policies#content-policy-47"},
 	} {
 		if got := officerDecisionCard(c.k, c.ref); got != c.want {
 			t.Errorf("officerDecisionCard(%s, %+v) = %q, want %q", c.k, c.ref, got, c.want)
