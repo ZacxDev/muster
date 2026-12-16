@@ -2124,17 +2124,17 @@ func chiefToolCard(v AgentDetailView, i int, m ChatLine, result *ChatLine) (g.No
 				st, have = OwnerCardState{AskID: id, Status: OwnerCardOpen}, true
 			}
 			if have && !st.Expired {
-				return storedOwnerAskCard(m.ToolID, ask, st), true
+				return storedOwnerAskCard(m.ToolID, ask, st, v.Dictate), true
 			}
 		}
 		// Answered by the next line a person TYPED in the conversation, if any: a
 		// plugin message or a hand-back landing after the question is not an answer.
 		for j := i + 1; j < len(v.Messages); j++ {
 			if n := v.Messages[j]; n.Role == "user" && n.Typed && n.Kind != "tool_result" {
-				return ownerAskCard(m.ToolID, ask, true, n.Content), true
+				return ownerAskCard(m.ToolID, ask, true, n.Content, v.Dictate), true
 			}
 		}
-		return ownerAskCard(m.ToolID, ask, false, ""), true
+		return ownerAskCard(m.ToolID, ask, false, "", v.Dictate), true
 	case musterToolIs(m.ToolName, AgentDispatchTool) && result != nil:
 		// A HELD dispatch: muster raised a card for the owner's answer, drawn as
 		// the inline ask card (AskCards) and answered through the ask's own

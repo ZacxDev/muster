@@ -39,6 +39,10 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dictation-'));
 const windowsFile = path.join(dir, 'windows');
 const pasteFile = path.join(dir, 'pasted');
 const transcript = path.join(dir, 'cccccccc-0001.jsonl');
+// A window of its own for the question card's spec (the end of this file), so
+// its open question is in no other test's view.
+const askTranscript = path.join(dir, 'dddddddd-0002.jsonl');
+let mirrorToken = '';
 let server: Running | undefined;
 let mirrorProc: ChildProcess | undefined;
 let mirrorLog = '';
@@ -88,6 +92,7 @@ interface Win {
 const now = Math.floor(Date.now() / 1000);
 const claudeWin: Win = { session: 'dict', id: '@1', index: 1, active: true, command: 'claude', activity: now - 60, claude: transcript };
 const shellWin: Win = { session: 'dict', id: '@2', index: 2, active: false, command: 'zsh', activity: now - 600 };
+const askWin: Win = { session: 'dict', id: '@3', index: 3, active: false, command: 'claude', activity: now - 120, claude: askTranscript };
 const q = (w: Win) => `host=${encodeURIComponent(host)}&session=${encodeURIComponent(w.session)}&window=${encodeURIComponent(w.id)}`;
 const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
 
@@ -120,8 +125,10 @@ test.beforeAll(async () => {
     .toString()
     .trim();
   expect(token.startsWith('mmt_'), 'a mirror token was minted').toBe(true);
+  mirrorToken = token;
   fs.writeFileSync(transcript, JSON.stringify({ type: 'user', promptId: 'p-1', message: { role: 'user', content: 'the dictation window' } }) + '\n');
-  writeFileAtomic(windowsFile, [claudeWin, shellWin].map((w) => [w.session, w.id, w.index, w.active ? 1 : 0, w.command, w.activity, w.claude ?? ''].join('|')).join('\n') + '\n');
+  fs.writeFileSync(askTranscript, JSON.stringify({ type: 'user', promptId: 'p-1', message: { role: 'user', content: 'the question window' } }) + '\n');
+  writeFileAtomic(windowsFile, [claudeWin, shellWin, askWin].map((w) => [w.session, w.id, w.index, w.active ? 1 : 0, w.command, w.activity, w.claude ?? ''].join('|')).join('\n') + '\n');
   mirrorProc = spawn(mirrorBin, [], {
     env: {
       ...process.env,
@@ -1560,4 +1567,99 @@ test.describe('the recorder: a live waveform, ✓ inserts, ↑ sends, × discard
       });
     });
   }
+});
+
+// A MIRRORED SESSION'S QUESTION CARD (Claude Code's AskUserQuestion, drawn in
+// the Rendered view): its "Other" box carries the mic, and the ↑ sends the
+// transcript through the card's own Submit — the post a typed "Other" answer
+// makes (askScript's send, ui/mirror_ask.go), once. The question is
+// registered by the real hook (`muster-mirror ask`); the answer's post is
+// intercepted (nothing is typed into a terminal: there is no picker here) and
+// the question is then ended the way the CLI records an answer.
+test.describe('a mirrored session’s question card', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  const askSession = path.basename(askTranscript, '.jsonl');
+  const questions = [
+    { question: 'What should the project be called?', header: 'Name', options: [{ label: 'Alpha', description: 'First' }, { label: 'Beta', description: 'Second' }], multiSelect: false },
+  ];
+  function hook(toolUseID: string): Promise<{ code: number | null; err: string }> {
+    const p = spawn(mirrorBin, ['ask'], {
+      env: { ...process.env, MUSTER_MIRROR_URL: origin, MUSTER_MIRROR_ALLOW_HTTP: '1', MUSTER_MIRROR_TOKEN: mirrorToken },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let err = '';
+    p.stderr?.on('data', (d) => (err += d));
+    p.stdin?.end(
+      JSON.stringify({
+        session_id: askSession,
+        transcript_path: askTranscript,
+        cwd: dir,
+        permission_mode: 'default',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'AskUserQuestion',
+        tool_input: { questions },
+        tool_use_id: toolUseID,
+      }),
+    );
+    return new Promise((r) => p.once('exit', (code) => r({ code, err })));
+  }
+
+  test('the Other box’s ↑ transcribes and sends once through the card’s Submit', async ({ page }) => {
+    await signIn(page, origin);
+    await page.goto(origin + '/mirror/view?' + q(askWin));
+    await expect(page.locator('#mv-status'), `the rendered view is live (log:\n${mirrorLog})`).toHaveText('Live', { timeout: 20_000 });
+    const tool = 'toolu_dict_' + Date.now().toString(36);
+    const got = await hook(tool);
+    expect(got.code, got.err).toBe(0);
+    const card = page.locator(`#mv-asks [data-ask-live][data-ask-tool="${tool}"]`);
+    await expect(card, `the question is drawn (log:\n${mirrorLog})`).toHaveAttribute('data-ask-state', 'pending', { timeout: 15_000 });
+
+    const said = `${FAKE_TEXT} ${Date.now().toString(36)}`;
+    let transcribed = 0;
+    await page.route('**/transcribe', async (r) => {
+      if (r.request().method() !== 'POST') return r.continue();
+      transcribed++;
+      await r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: said });
+    });
+    const posts: URLSearchParams[] = [];
+    await page.route('**/mirror/view/ask', async (r) => {
+      if (r.request().method() !== 'POST') return r.continue();
+      posts.push(new URLSearchParams(r.request().postData() ?? ''));
+      await r.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: 'e2e: not typed' });
+    });
+
+    const box = card.locator('textarea[data-ask-other-text]');
+    const mic = card.locator('button[data-dictate]');
+    const up = card.locator('button[data-dictate-send]');
+    const submit = card.locator('button[data-ask-submit]');
+    await expect(mic, 'the dictation script revealed the Other box’s mic').toBeVisible();
+    expect(await mic.getAttribute('data-dictate-input'), 'the mic addresses the Other box').toBe(await box.getAttribute('id'));
+    await expect(up).toBeHidden();
+    await mic.click();
+    await expect(mic).toHaveAttribute('data-state', 'recording');
+    await expect(card.locator('[data-dictate-wave-for]')).toBeVisible();
+    await expect(box).toBeHidden();
+    await expect(up, 'the ↑ stands in for Submit').toBeVisible();
+    await expect(submit).toBeHidden();
+    await page.waitForTimeout(800);
+    await up.click();
+    await expect.poll(() => posts.length, { message: 'the card’s answer was posted' }).toBe(1);
+    expect(posts[0].get('tool')).toBe(tool);
+    expect(posts[0].get('a0'), 'the transcript chose Other').toBe('__other__');
+    expect(posts[0].get('o0')).toBe(said);
+    await expect(card.locator('[data-ask-error]')).toHaveText('e2e: not typed');
+    await expect(submit).toBeVisible();
+    await expect(up).toBeHidden();
+    await page.waitForTimeout(1500);
+    expect(posts.length, 'sent once').toBe(1);
+    expect(transcribed, 'one recording posted').toBe(1);
+
+    // The CLI's record of the question ending, so it is open nowhere after.
+    fs.appendFileSync(
+      askTranscript,
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: tool, name: 'AskUserQuestion', input: { questions } }] } }) + '\n' +
+        JSON.stringify({ type: 'user', promptId: 'p', message: { content: [{ type: 'tool_result', tool_use_id: tool, content: 'Your questions have been answered.' }] }, toolUseResult: { questions, answers: { [questions[0].question]: 'Alpha' } } }) + '\n',
+    );
+  });
 });
