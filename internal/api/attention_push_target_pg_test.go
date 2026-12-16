@@ -209,7 +209,7 @@ func TestAChiefChatsAskOpensThatChatAtItsCard(t *testing.T) {
 	if _, err := f.srv.answerAsk(asUser(1), inChat, "Stable"); err != nil {
 		t.Fatal(err)
 	}
-	if loc := f.tap(t, attentionAskKey(inChat)); loc != "/attention#"+attentionAskKey(inChat) {
+	if loc := f.tap(t, attentionAskKey(inChat)); loc != attentionItemPath(attentionAskKey(inChat)) {
 		t.Errorf("a tap on the answered chief ask opens %q, want its queue item", loc)
 	}
 }

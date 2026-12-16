@@ -79,6 +79,23 @@ func (f *sayFixture) typed(t *testing.T, text string) (agents.ChatMessage, func(
 	}
 }
 
+// marked is the owner's typed row in chat sess with its live marker and fresh
+// sign-in, and NO turn record: what is left in flight beside a turn another
+// door started.
+func (f *sayFixture) marked(t *testing.T, sess agents.ChatSession, text string) agents.ChatMessage {
+	t.Helper()
+	st := agents.NewPG(f.pool)
+	m, err := st.AddChatMessage(f.asOwner, agents.ChatMessage{AgentID: f.chief.ID, SessionID: sess.ID, Role: "user", Content: text, TypedBy: f.owner})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetOwnerTurn(f.asOwner, f.chief.ID, f.owner, m.ID, ownerLane, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.freshTurns.note(m.ID, time.Now().Add(time.Minute))
+	return m
+}
+
 // ask is the chief's attention_ask in its running turn: the ask's id.
 func (f *sayFixture) ask(t *testing.T, question string) int64 {
 	t.Helper()
@@ -170,12 +187,15 @@ func TestASecondAnswerInTheChainIsTheirSaySoToo(t *testing.T) {
 	}
 }
 
-// TestAnAskFromARelayedMessagesTurnNeverCounts: the chief asked while handling
-// a plugin message (a relay's turn: no owner marker), the owner answered it
-// on a fresh sign-in — refused.
+// TestAnAskFromARelayedMessagesTurnNeverCounts: the owner typed in this chat
+// earlier (that turn is over), then the chief asked while handling a plugin
+// message (a relay's turn: no owner marker), and the owner answered it on a
+// fresh sign-in — refused: the ask was not filed during a turn that counted.
 func TestAnAskFromARelayedMessagesTurnNeverCounts(t *testing.T) {
 	f := newSayFixture(t)
 	n := f.fileGated(t, "relay asked")
+	_, done := f.typed(t, "Morning. Anything from the mail?")
+	done()
 	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, Plugin: "mail", MessageID: 41})
 	id := f.ask(t, "Shall I start the work the mail asks for?")
 	end()
@@ -191,7 +211,7 @@ func TestAnAskFromARelayedMessagesTurnNeverCounts(t *testing.T) {
 func TestARelayedTurnNeverRootsAChainEvenBesideTheOwnersMarker(t *testing.T) {
 	f := newSayFixture(t)
 	n := f.fileGated(t, "relay beside the marker")
-	said := f.ownerTurn(t, f.chief, f.owner, "Dispatch an agent to do it.")
+	said := f.marked(t, f.sess, "Dispatch an agent to do it.")
 	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, Plugin: "mail", MessageID: 42})
 	id := f.ask(t, "Shall I start the work the mail asks for?")
 	end()
@@ -244,7 +264,7 @@ func TestAnAnswerOnAStaleSignInIsNotTheOwnersSaySo(t *testing.T) {
 func TestAnAnswerFromAnotherChatOrAgentIsNotTheChiefsSaySo(t *testing.T) {
 	f := newSayFixture(t)
 	n := f.fileGated(t, "another chat")
-	id, _, end := f.chained(t)
+	id, said, end := f.chained(t)
 	end()
 	other, err := agents.NewPG(f.pool).CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
 	if err != nil {
@@ -253,10 +273,34 @@ func TestAnAnswerFromAnotherChatOrAgentIsNotTheChiefsSaySo(t *testing.T) {
 	stop := f.delivering(t, id, other.SessionKey)
 	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
 	stop()
+	// The asking chat's own check, reached alone: an ask naming the first chat
+	// whose stamp names a message the owner typed in the OTHER chat, delivered
+	// there — only "asked in this chat" refuses it.
+	there := f.marked(t, other, "Dispatch it from here.")
+	if err := agents.NewPG(f.pool).ClearOwnerTurn(f.asOwner, f.chief.ID, there.ID); err != nil {
+		t.Fatal(err)
+	}
+	crossed, err := attention.NewPG(f.pool).Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
+		Question: "Which branch?", Options: []string{"Yes", "No"}, AskedSession: f.sess.SessionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attention.NewPG(f.pool).RecordSaySo(f.asOwner, crossed.ID, attention.SaySo{RootMessageID: there.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.answer(t, crossed.ID, true)
+	stop = f.delivering(t, crossed.ID, other.SessionKey)
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+	stop()
 
 	theirs, err := attention.NewPG(f.pool).Create(f.asOwner, attention.New{Asker: callerOfAgent(f.worker).asker,
 		Question: "Which repository should it work in?", Options: []string{"Yes", "No"}, AskedSession: f.sess.SessionKey})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// Stamped as if it rested on the owner's typed message too, so only its
+	// asker (not the chief) refuses it.
+	if err := attention.NewPG(f.pool).RecordSaySo(f.asOwner, theirs.ID, attention.SaySo{RootMessageID: said.ID}); err != nil {
 		t.Fatal(err)
 	}
 	f.answer(t, theirs.ID, true)
