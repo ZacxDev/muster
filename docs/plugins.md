@@ -2185,8 +2185,11 @@ in: an older one ignores it, and that host's sets then wait for the owner.
 start" tap**: at most N in any 7 days, counted per policy under its row lock.
 The start is `agent_dispatch`'s own, so every cap and lane of a start still
 applies, and muster re-reads the claim and the policy at the start itself.
-Each start pushes the owner one notice (no buttons), opening the policies
-page where Disable is. Disabling the policy, or another officer's, repository's
+An auto-start sends **no push**: officer pushes are for decisions only, and a
+start the owner's policy made leaves nothing to decide. It files no card
+either. It is recorded in the audit (the claim, the hand-off, and the start's
+reservation naming the policy), and the policies page is where Disable is.
+Disabling the policy, or another officer's, repository's
 or host's hand-off, files the owner's card as ever. A start that does not
 happen gives its claim back.
 

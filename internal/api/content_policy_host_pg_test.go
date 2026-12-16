@@ -349,6 +349,36 @@ func TestAPolicyAutoStartsOnlyItsOfficersHandOffsWithinItsCap(t *testing.T) {
 	started("the cap raised by one", w.handoffAs(t, "marketing:example", "officer-task-fixture auto four", copyArgs(host)))
 }
 
+// TestAnAutoStartSendsNoPush: the owner chose pushes for decisions only, and
+// an auto-start leaves nothing to decide — so it sends ZERO pushes: no FYI and
+// no dispatch card. CONTROL (same pusher, same fixture): the same officer's
+// hand-off with no auto-start policy pushes its approval card.
+func TestAnAutoStartSendsNoPush(t *testing.T) {
+	w := newHandoffWorld(t)
+	pusher := w.withPush(t)
+	host := map[string]any{"target": "host/host-bravo/claude", "repo": apWidgets}
+	pushes := func() int {
+		w.srv.WaitForPushes()
+		pusher.mu.Lock()
+		defer pusher.mu.Unlock()
+		return len(pusher.got)
+	}
+	if out := w.handoffAs(t, "marketing:example", "officer-task-fixture push control", copyArgs(host)); !strings.Contains(out, "approval card filed") {
+		t.Fatalf("control: the hand-off: %s", out)
+	}
+	control := pushes()
+	if control < 1 {
+		t.Fatalf("control: the approval card pushed %d times; want at least 1 (the pusher sees nothing)", control)
+	}
+	w.handoffPolicy(t, 2)
+	if out := w.handoffAs(t, "marketing:example", "officer-task-fixture push auto", copyArgs(host)); !strings.Contains(out, `"status":"started by your owner's policy"`) {
+		t.Fatalf("the auto-start: %s", out)
+	}
+	if got := pushes(); got != control {
+		t.Fatalf("pushes after the auto-start: %d; want %d (none of its own)", got, control)
+	}
+}
+
 func copyArgs(m map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range m {

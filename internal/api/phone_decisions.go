@@ -220,12 +220,6 @@ var officerPushButtons = map[officerPush]phoneButtons{
 	officerPushCapHold: {None: "no action lifts it: HQ refuses the escalation and muster retries it every pass by itself; " +
 		"the officer's page has no control for it either, so its tap opens that page to read why"},
 	officerPushRestartHeld: {Buttons: []string{PhoneContinue, PhoneKeepHeld}},
-	// An auto-start (content_policy_host.go) has already started: what is
-	// left to decide is whether the policy keeps starting more, and its stop
-	// switch — Disable — is the policies page's, which no phone action reaches
-	// yet; its tap opens that page, at the policy (officerDecisionCard).
-	officerPushAutoStart: {None: "the start already happened; its one stop switch, Disable the policy, is on the policies page and no " +
-		"signed phone action reaches it, so its tap opens that page at the policy"},
 	officerPushDispatchCard: {Buttons: []string{approveLabel, declineLabel},
 		Fewer: "a TEAM's dispatch card: no button — every phone door refuses its answer (refuseTeamDispatchCardOnPhone: a team's agent start is approved in muster in a browser, with a fresh sign-in), so its tap opens the card to review it"},
 }

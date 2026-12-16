@@ -109,10 +109,11 @@ const (
 	// or the chief's (officerCardFiled).
 	officerPushDispatchCard officerPush = "dispatch_card"
 	// officerPushAutoStart: an officer's hand-off its owner's content policy
-	// started with no card (content_policy_host.go). It pushes, by the
-	// owner's own decision: it takes the place of exactly one dispatch_card
-	// push (the card it replaced), and is the owner's one sight of a start
-	// they no longer tap — the policies page, where Disable is.
+	// started with no card (content_policy_host.go). INFORMATION ONLY, by the
+	// owner's decision (pushes are decisions only, and the content is to run
+	// with no per-post involvement): never pushed, and no card is filed
+	// either, so an auto-start sends no push at all. Its record is the audit
+	// rows and the reservation naming the policy.
 	officerPushAutoStart officerPush = "auto_start"
 )
 
@@ -144,7 +145,7 @@ var officerPushes = map[officerPush]bool{
 	officerPushPageUpdated:      false, // the page is in the officer's chat
 	officerPushNotifyOwner:      false, // a decision goes through officer_ask_person instead
 	officerPushDispatchCard:     true,  // approve the agent start, or don't start it
-	officerPushAutoStart:        true,  // a start the policy made in that card's place: keep it, or disable the policy
+	officerPushAutoStart:        false, // a start the owner's policy made: nothing to decide; the policies page and the audit record it
 }
 
 // officerPushSends reports whether path k pushes: its row in officerPushes.
@@ -201,9 +202,6 @@ func officerDecisionCard(k officerPush, r officerCardRef) string {
 		// and retargets this. owner= is always named: the page reads it for
 		// a team's officer and accepts the person's own id.
 		return officerHref(officerScope{Owner: r.Owner, Team: r.Owner > 0}, r.ID, "")
-	case officerPushAutoStart:
-		// The policy's own entry on the policies page, where Disable is.
-		return contentPoliciesPagePath + "#content-policy-" + r.ID
 	}
 	return ""
 }

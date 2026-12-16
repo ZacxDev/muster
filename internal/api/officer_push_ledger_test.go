@@ -57,7 +57,6 @@ var officerRouted = map[string]string{
 	"notify_owner.go Server.pageUpdated -> pushTask":                     string(officerPushPageUpdated),
 	"notify_owner.go Server.toolNotifyOwner -> goNotify":                 string(officerPushNotifyOwner),
 	"officer_card.go Server.officerCardFiled -> attentionNotify":         string(officerPushDispatchCard),
-	"content_policy_host.go Server.notifyAutoStarted -> goNotify":        string(officerPushAutoStart),
 	"phone_decisions.go Server.fileDecisionCard -> attentionNotify":      "a phone decision card: its caller names the path (decisionCard.push: draft, outreach_batch, budget, restart_held, draft_retrying, draft_retry_ended)",
 }
 

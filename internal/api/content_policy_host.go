@@ -4,14 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
-	"github.com/ZacxDev/muster/internal/push"
-	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -144,24 +141,17 @@ func (s *Server) handoffAutoStart(octx context.Context, chief agents.Agent, h bu
 			"muster queues you its task-done item; until then, do not hand it off again."}), true
 }
 
-// notifyAutoStarted pushes the owner ONE decision-free FYI for a hand-off
-// policy pid started: whose task, where, under which policy; its link opens
-// the policies page (Disable is there). No button: nothing to decide.
-func (s *Server) notifyAutoStarted(ctx context.Context, h builtin.Handoff, host, repo string, pid int64) {
+// notifyAutoStarted classifies a hand-off policy pid started: an
+// INFORMATION-ONLY officer path (officerPushAutoStart is false), so it is
+// logged as not pushed and nothing reaches the owner's devices — by the
+// owner's decision, pushes are decisions only. The start is recorded in the
+// audit (officer.task.auto_start_claimed, the reservation's
+// auto_started_by_policy, the hand-off's audit row) and on the policies page.
+func (s *Server) notifyAutoStarted(_ context.Context, h builtin.Handoff, host, repo string, pid int64) {
 	if !s.officerPushSends(officerPushAutoStart, h.Owner, "content-autostart-"+strconv.FormatInt(h.ID, 10)) {
 		return
 	}
-	who := ui.OfficerPlainName("", h.Officer)
-	task := strconv.FormatInt(h.TaskID, 10)
-	it := attentionItem{Key: "content-autostart-" + strconv.FormatInt(h.ID, 10), Kind: attentionKindPlugin, Source: h.Officer,
-		Text:   "Started by your policy: " + who + "'s task #" + task,
-		Detail: who + " handed off task #" + task + " to " + host + " (" + repo + "); " + plugins.ContentPolicyVia(pid) + " started it with no tap.",
-		Since:  time.Now(), Link: officerDecisionCard(officerPushAutoStart, officerCardRef{ID: strconv.FormatInt(pid, 10), Owner: h.Owner}),
-		pushText: who + "'s task #" + task + " started on " + host + " by your content policy. Disable the policy to stop the next one."}
-	note := attentionNotification(it, false)
-	note.Tag = attentionTag(it.Key)
-	note.Data = map[string]string{"url": it.Link}
-	note.pushKind, note.inlineAsk = push.KindConfirm, nil
-	s.goNotify(h.Owner, push.EventAttention, note, nil)
-	_ = ctx
+	// Never reached while the path is information only (the classification
+	// is pinned by TestEveryOfficerPushIsClassified).
+	s.logger.Printf("officers: hand-off %d auto-started on %s (%s) by %s", h.ID, host, repo, plugins.ContentPolicyVia(pid))
 }
