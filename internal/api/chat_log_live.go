@@ -136,9 +136,16 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 		// Only while a turn runs in this chat: once none does, an ask no
 		// call draws is the pin's, as before.
 		if v.TurnInFlight {
-			v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, chiefChatPlaced(v))
+			v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true)
 		}
 		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
+	}
+	// A dispatched agent's chat: the asks of its turn not stored yet, at the
+	// chat's end, in a slot that re-reads them on every change of the asks
+	// (chat_turn_asks.go). Not an agent whose kind could not be read.
+	if err == nil && a.ID > 0 && !chief {
+		v.TurnAsksLive = s.ext.Attention != nil
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, askCardsPlaced(v.AskCards), false)
 	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)
