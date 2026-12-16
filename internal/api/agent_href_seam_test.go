@@ -302,6 +302,10 @@ var agentHrefCallLedger = map[string]int{
 	// The chief's chat's own page (chat_log_live.go): where a Stop on the slots
 	// card pinned in it lands (chief_chat_asks.go).
 	"AgentSessionHref ← internal/api/chat_log_live.go:Server.withChatLogLive": 1,
+	// The same page for the chief's running-turn slot's own read
+	// (chat_turn_asks.go): the back its cards (chiefAskCard) carry, as the
+	// log's.
+	"AgentSessionHref ← internal/api/chat_turn_asks.go:Server.serveChatTurnAsks": 1,
 	// The morning report's Stuck lines (morning_report.go): a failed agent's
 	// bare page, and a stalled conversation's own.
 	"AgentSessionHref ← internal/api/morning_report.go:Server.morningStuck": 1,

@@ -419,7 +419,10 @@ func (s *Server) askOwnerAboutTask(ctx context.Context, asker attention.Asker, n
 	}
 	// TaskID: the structural link agent_dispatch's instructions provenance
 	// trusts (ownerAnswer) — set here, on muster's own task path, only.
-	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID})
+	// The chief's task card names the chat it was asked in
+	// (chiefAskedSession); a mention's (asker muster) names none.
+	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID,
+		AskedSession: s.chiefAskedSession(ctx, asker.AgentID)})
 	if err != nil {
 		return attention.Ask{}, err
 	}

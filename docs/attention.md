@@ -1042,7 +1042,7 @@ where it was asked, so you can answer it without leaving the chat:
   one chat is pinned in the others; answered in any of them it closes in all,
   and a second answer is refused. A pinned card leaves the group as soon as it
   is answered, dismissed or expires;
-- **a dispatched agent's chat, while the turn that asked is still running**: a
+- **a dispatched agent's chat (and the chief's, [chief.md](chief.md#asks-in-the-chiefs-chat)), until the turn that asked is stored**: a
   turn's rows are stored when it ends, so until then there is no call to draw
   the card under, and an agent waiting on your answer is in exactly that turn.
   The asks it filed since its newest stored reply are drawn at the end of the
