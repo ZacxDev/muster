@@ -429,6 +429,33 @@ func TestEnablingNeedsAFreshSignInAndTheShownTerms(t *testing.T) {
 	}
 }
 
+// TestTheContentPolicyEnableConfirmsInPlace: the policies page draws the
+// confirm dialog and marks a proposed policy's Enable data-step-up-form, so a
+// stale Enable is confirmed in place (stepUpChannels' proof). CONTROL: an
+// enabled policy offers no Enable form.
+func TestTheContentPolicyEnableConfirmsInPlace(t *testing.T) {
+	w := newPolicyWorld(t)
+	p := w.putPolicy(t, nil)
+	page := func() string {
+		rec := w.do("GET", "/plugins/content-policies", "", func(r *http.Request) { r.Header.Set("Cookie", staleCookieFor(w.srv)) })
+		if rec.Code != http.StatusOK {
+			t.Fatalf("the policies page: %d", rec.Code)
+		}
+		return rec.Body.String()
+	}
+	form := `action="/plugins/content-policies/` + strconv.FormatInt(p.ID, 10) + `/enable" data-step-up-form`
+	body := page()
+	if !strings.Contains(body, form) || !strings.Contains(body, "musterStepUp") || !strings.Contains(body, p.PolicySHA256) {
+		t.Fatalf("the page lacks the step-up Enable form, the dialog or the shown terms:\n%s", body)
+	}
+	if code := w.enable(p, p.PolicySHA256, true); code != http.StatusSeeOther {
+		t.Fatalf("enable: %d", code)
+	}
+	if strings.Contains(page(), form) {
+		t.Error("control: an enabled policy still offers Enable")
+	}
+}
+
 // TestOnlyTheAuthoringAgentBindsItsPinnedMedia: another agent's token (even
 // one with its own chain) cannot bind an entry of a set it did not file
 // (404); the authoring agent cannot bind an entry whose media are later (403).

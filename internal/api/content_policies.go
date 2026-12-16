@@ -73,6 +73,12 @@ const AgentContentNotAttributable = "this agent cannot file a content set: muste
 // recent sign-in.
 const ContentPolicyNeedsStepUp = "Enabling an auto-approval policy needs a recent sign-in. Confirm it's you, then enable it again."
 
+// ContentPolicyStepUpWhy is the confirm dialog's sentence on the policies
+// page, whose Enable forms are data-step-up-form.
+func ContentPolicyStepUpWhy() string {
+	return "Enabling an auto-approval policy needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
 // agentContentNoPolicy is the agent door's refusal when no policy of the
 // owner names the set's plugin, posting officer and the chain's officer.
 func agentContentNoPolicy(plugin string, n plugins.NewContentSet) string {
@@ -372,7 +378,9 @@ func (s *Server) renderContentPoliciesPage(w http.ResponseWriter, r *http.Reques
 			names[p.ID] = p.Name
 		}
 	}
-	s.writeNavDocument(w, r, code, "Auto-approval policies", ui.NavOfficers, false, contentPoliciesHTML(list, names, notice, time.Now()))
+	// The confirm dialog: a stale Enable confirms in place (stepUpFormsHTML).
+	body := contentPoliciesHTML(list, names, notice, time.Now()) + s.stepUpFormsHTML(r, ContentPolicyStepUpWhy())
+	s.writeNavDocument(w, r, code, "Auto-approval policies", ui.NavOfficers, false, body)
 }
 
 // contentPoliciesHTML is the policies page's body.
