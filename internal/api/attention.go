@@ -26,7 +26,6 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/redact"
 	"github.com/ZacxDev/muster/internal/sessionwake"
-	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -191,6 +190,10 @@ type attentionItem struct {
 	// ownerCard: a chief's owner card (attention.Ask.OwnerCard), which may be
 	// a proposal's card (withAskBoxes looks).
 	ownerCard bool
+	// saySoAsk: an open ask whose answer would be its owner's say-so
+	// (chief_say_so.go saySoAsk), read from the ask as the item is built, so
+	// drawing its step-up reads nothing more.
+	saySoAsk bool
 	// proposal is a chief proposal card's body (proposalKickoffBody: its
 	// kickoff, read from the proposal row), drawn under the question; set by
 	// withAskBoxes for the owner's pages only, nil everywhere else (a push,
@@ -625,7 +628,7 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	src, target, at := askSourceAt(a, hosts)
 	it := attentionItem{Key: attentionAskKey(a.ID), Kind: attentionKindAsk, Source: src, OfficerID: officerAskID(a), target: target, at: at, windowName: windowDisplayName(hosts, at), Text: a.Question,
 		Options: a.Options, multi: a.Multi, Since: a.CreatedAt, Link: attentionPath + "#" + attentionAskKey(a.ID), AskID: a.ID, suggestions: a.Suggestions,
-		ownerCard: a.OwnerCard, owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
+		ownerCard: a.OwnerCard, saySoAsk: saySoAsk(a), owner: a.Owner, toChief: a.ToChief, taskID: a.TaskID, Why: a.Why, Attachments: a.Attachments, refs: a.Refs,
 		headline: a.Headline, headlineSummary: a.HeadlineSummary}
 	if a.Asker.System {
 		it.systemAsk = true
@@ -1159,12 +1162,12 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// The step-up cards whose draft the reader may decide here: their drafts
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
-	// Whether the viewer's sign-in is stale now, read once (a say-so ask's
-	// step-up, below).
+	// Whether the viewer's browser sign-in is stale now, read once (a say-so
+	// ask's step-up, below).
 	stale, staleRead := false, false
 	staleSignIn := func() bool {
 		if !staleRead {
-			stale, staleRead = !stepup.Fresh(ctx, s.stepUpNow()), true
+			stale, staleRead = s.staleBrowserSignIn(ctx), true
 		}
 		return stale
 	}
@@ -1225,13 +1228,12 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = proposalUnreadBody
 			}
 			items[i].Options = withoutProposalStarts(items[i].proposal, items[i].Options)
-		} else if owner > 0 && items[i].watchOnly == "" && items[i].Kind == attentionKindAsk && items[i].card.agentID > 0 && staleSignIn() {
-			// An agent's plain question whose answer would be the owner's
-			// say-so, on a stale sign-in, confirms first (chief_say_so.go).
-			// Read only on a stale sign-in: a fresh one draws nothing new.
-			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
-				items[i].stepUpWhy = s.saySoStepUpWhy(ctx, a)
-			}
+		} else if items[i].saySoAsk && owner > 0 && items[i].owner == owner && items[i].watchOnly == "" && staleSignIn() {
+			// A plain question whose answer would be the owner's say-so, on
+			// a stale sign-in, confirms first (chief_say_so.go). The stamp
+			// came with the item (askItem): no read here, so a list composed
+			// without a full store draws as before.
+			items[i].stepUpWhy = SaySoAskStepUpWhy()
 		}
 		if links && owner > 0 {
 			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])

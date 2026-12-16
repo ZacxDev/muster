@@ -114,9 +114,8 @@ var stepUpChannels = map[string]stepUpChannel{
 	// card, the ask page and the Asks list draw the form data-step-up-form
 	// (saySoStepUpWhy, through cardStepUpWhy for an owner card).
 	"chief_say_so.go:saySoSurfaceRefusal":  {how: "form", proof: "TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts"},
-	"chief_say_so.go:saySoStepUpWhy":       {how: "none"}, // whether a say-so ask's form is drawn data-step-up-form
+	"chief_say_so.go:staleBrowserSignIn":   {how: "none"}, // whether a say-so ask's form is drawn data-step-up-form
 	"chief_say_so.go:noteFreshAnswer":      {how: "none"}, // records whether an answer was given on a fresh sign-in
-	"attention.go:withAskBoxes":            {how: "none"}, // reads once whether to ask saySoStepUpWhy for the list's plain asks
 	"chief_owner_release.go:markOwnerTurn": {how: "none"},
 
 	// A retired officer's "Delete, including its history" (irreversible): its

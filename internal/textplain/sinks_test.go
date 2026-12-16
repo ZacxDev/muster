@@ -172,8 +172,10 @@ var uiExempt = map[string]exemption{
 	"owner_ask.go ownerAskForm o.Description":            {4, whyOption},
 	"owner_ask.go ownerAskCardAs o.Label":                {2, whyOption},
 	"owner_ask.go ownerAskCardAs o.Description":          {2, whyOption},
-	"owner_ask.go DecodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
-	"owner_ask.go DecodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
+	// decodeOwnerAsk is DecodeOwnerAsk's and ReadOwnerAskCall's one reading
+	// (the tool's arguments, and a stored call's): validation only.
+	"owner_ask.go decodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
+	"owner_ask.go decodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
 	"mirror_ask.go askReadOnly o.Description":            {2, whyOption},
 	"subagent_cards.go subagentCallOf in.Description":    {1, "a subagent call's input, copied into the view model; drawn by subagentSummary"},
 	"subagent_cards.go subagentSummary s.Description":    {2, "a subagent's tool-call description, shown as Claude Code wrote it, like the transcript row it summarises"},

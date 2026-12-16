@@ -316,13 +316,18 @@ func (s *Server) saySoSurfaceRefusal(ctx context.Context, id int64) error {
 // ask page then draw "Confirm it's you" before the answer, instead of
 // answering into saySoSurfaceRefusal. A fresh sign-in draws nothing new.
 func (s *Server) saySoStepUpWhy(ctx context.Context, a attention.Ask) string {
-	if !saySoAsk(a) || a.Owner != requestOwner(ctx) {
-		return ""
-	}
-	if p, ok := authz.From(ctx); !ok || p.Via != authz.ViaSession || stepup.Fresh(ctx, s.stepUpNow()) {
+	if !saySoAsk(a) || a.Owner != requestOwner(ctx) || !s.staleBrowserSignIn(ctx) {
 		return ""
 	}
 	return SaySoAskStepUpWhy()
+}
+
+// staleBrowserSignIn reports whether ctx is a signed-in browser whose sign-in
+// is outside the step-up window now: the one case a say-so ask's form asks
+// "Confirm it's you" first (saySoStepUpWhy, the Asks list's rows).
+func (s *Server) staleBrowserSignIn(ctx context.Context) bool {
+	p, ok := authz.From(ctx)
+	return ok && p.Via == authz.ViaSession && !stepup.Fresh(ctx, s.stepUpNow())
 }
 
 // freshAnswerTTL is how long an answer given on a fresh sign-in counts as

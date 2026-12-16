@@ -296,6 +296,18 @@ func TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts(t *testing.T) {
 	if c, ok := f.srv.askCardOf(stepup.WithAuthTime(f.asOwner, time.Now()), a, askCardOwn); !ok || c.StepUpWhy != "" {
 		t.Errorf("on a fresh sign-in the card asks to confirm: %q", c.StepUpWhy)
 	}
+	// Its row on the Asks page too (withAskBoxes, from the stamp the item
+	// carries): the prompt on a stale sign-in, none on a fresh one.
+	rows := []attentionItem{askItem(a)}
+	f.srv.withAskBoxes(f.asOwner, rows, false)
+	if rows[0].stepUpWhy != SaySoAskStepUpWhy() {
+		t.Errorf("on a stale sign-in the Asks row does not ask to confirm first: %q", rows[0].stepUpWhy)
+	}
+	rows = []attentionItem{askItem(a)}
+	f.srv.withAskBoxes(stepup.WithAuthTime(f.asOwner, time.Now()), rows, false)
+	if rows[0].stepUpWhy != "" {
+		t.Errorf("on a fresh sign-in the Asks row asks to confirm: %q", rows[0].stepUpWhy)
+	}
 	if _, err := f.srv.answerAsk(f.asOwner, id, "Yes"); !isStepUpRefusal(err) || !strings.Contains(err.Error(), SaySoAskStepUp) {
 		t.Fatalf("a stale browser answer to a say-so ask: %v; want the step-up refusal", err)
 	}
@@ -321,6 +333,11 @@ func TestAStaleSignInAnswersAnAskWithNoSaySoInOneTap(t *testing.T) {
 	}
 	if c, ok := f.srv.askCardOf(f.asOwner, a, askCardOwn); !ok || c.StepUpWhy != "" {
 		t.Errorf("a plain ask's card asks to confirm: %q", c.StepUpWhy)
+	}
+	rows := []attentionItem{askItem(a)}
+	f.srv.withAskBoxes(f.asOwner, rows, false)
+	if rows[0].stepUpWhy != "" {
+		t.Errorf("a plain ask's Asks row asks to confirm: %q", rows[0].stepUpWhy)
 	}
 	f.answer(t, id, false)
 	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Answered {
