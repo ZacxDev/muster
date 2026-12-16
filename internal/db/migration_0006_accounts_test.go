@@ -133,7 +133,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
 //   - session_shares (0211, a mirrored session's share links).
 //   - asks_wait_done (0243, a waiting window's Done on the Asks page).
-//   - plugin_content_policies (0245, an owner's auto-approval policies for content sets).
+//   - plugin_content_policies (0246, an owner's auto-approval policies for content sets).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -282,7 +282,7 @@ var wantForeignKeys = []string{
 	// 0210: a read-back goes with its owner and with its plugin.
 	"plugin_readbacks|plugin_readbacks_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_readbacks|plugin_readbacks_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
-	// 0245: an auto-approval policy goes with its owner and with its plugin.
+	// 0246: an auto-approval policy goes with its owner and with its plugin.
 	"plugin_content_policies|plugin_content_policies_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_content_policies|plugin_content_policies_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
 	// 0211: a share link goes with its owner and its maker; the account a

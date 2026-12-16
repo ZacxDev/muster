@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// AUTO-APPROVAL POLICIES FOR CONTENT SETS (migration 0245, docs/plugins.md
+// AUTO-APPROVAL POLICIES FOR CONTENT SETS (migration 0246, docs/plugins.md
 // "Auto-approval policies"): the owner lets ONE authoring officer's content
 // sets for ONE plugin and posting officer be approved with no tap, within
 // terms the owner set — so that officer can try formats and iterate without
@@ -48,14 +48,14 @@ import (
 // owner's personal token (the only other door that creates a set) never
 // carries one: a set it files is never approved by a policy.
 
-// Content policy statuses (0245's CHECK).
+// Content policy statuses (0246's CHECK).
 const (
 	ContentPolicyProposed = "proposed"
 	ContentPolicyEnabled  = "enabled"
 	ContentPolicyDisabled = "disabled"
 )
 
-// Bounds of a content policy (0245's CHECKs).
+// Bounds of a content policy (0246's CHECKs).
 const (
 	// MinPolicyVetoHours is the shortest veto window a policy may let a set
 	// carry: the owner can always veto an auto-approved entry before it posts.
@@ -80,7 +80,7 @@ var (
 
 var officerIDRE = regexp.MustCompile(`^[a-z0-9-]+:[a-z0-9-]+$`)
 
-// policyHostRE is a trusted host's name: mirror.ValidHost's shape (0245's
+// policyHostRE is a trusted host's name: mirror.ValidHost's shape (0246's
 // CHECK repeats it).
 var policyHostRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 

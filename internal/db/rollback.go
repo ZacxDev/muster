@@ -622,12 +622,12 @@ const previewChatMigrationVersion = 228
 // merge.
 const asksWaitDoneMigrationVersion = 243
 
-// contentPoliciesMigrationVersion is 0245: plugin_content_policies (an
+// contentPoliciesMigrationVersion is 0246: plugin_content_policies (an
 // owner's auto-approval policies for content sets, internal/plugins
 // content_policies.go), owned and under the same row-level security,
 // personal; same treatment again. Its body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const contentPoliciesMigrationVersion = 245
+const contentPoliciesMigrationVersion = 246
 
 // RLSOn re-applies migration 0007's body (it is idempotent): RLS enabled and
 // forced on every owned table, the policies, owner_id defaulting to the

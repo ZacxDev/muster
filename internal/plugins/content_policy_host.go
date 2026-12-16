@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A POLICY'S TRUSTED HOST AND AUTO-START (migration 0245; docs/plugins.md
+// A POLICY'S TRUSTED HOST AND AUTO-START (migration 0246; docs/plugins.md
 // "Auto-approval policies"): the owner may name ONE host whose hand-off
 // sessions muster launched may file a set the policy approves, and may let
 // the authoring officer's hand-offs to that host start with no tap.

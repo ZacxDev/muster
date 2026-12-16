@@ -225,7 +225,7 @@ type ContentSet struct {
 	// (content_templates.go); none for a set of posts only.
 	Templates []ContentTemplate `json:"templates,omitempty"`
 	// AuthorOfficer, AuthorAgentID and AuthorTaskID are the hand-off chain
-	// it was filed through (migration 0245); nil for a set the owner's own
+	// it was filed through (migration 0246); nil for a set the owner's own
 	// token filed. PolicyID is the content policy that approved it; nil for
 	// a set the owner decided.
 	AuthorOfficer *string `json:"author_officer,omitempty"`
