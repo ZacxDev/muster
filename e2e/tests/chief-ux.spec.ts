@@ -448,6 +448,114 @@ for (const vp of [
       await expect(waiting.locator('[data-owner-ask-answer]')).toHaveText('Your answer: ' + answer);
     });
 
+    // 🔴 REGRESSION: a reload with the panel restored open fetched its body
+    // TWICE (restore() asked again on every settle until the first swap), and
+    // each body starts the chat script: the second closed the first one's
+    // socket and opened its own, and a tap in between was lost (the "Other"
+    // answer above, red once on CI at a phone). Red at e74716c: 2 body fetches
+    // and 2 sockets. The count is read once the body is filled and no fetch of
+    // it is in flight: past that point restore() can no longer ask.
+    test('a reload with the panel open loads its body once and opens one chat socket', async ({ page }) => {
+      await openChief(page);
+      const bodies: string[] = [];
+      let inFlight = 0;
+      const sockets: string[] = [];
+      const isBody = (u: string) => /\/ui\/chief\/panel(\?|$)/.test(u);
+      page.on('request', (r) => {
+        if (isBody(r.url())) { bodies.push(r.url()); inFlight++; }
+      });
+      const done = (r: { url(): string }) => { if (isBody(r.url())) inFlight--; };
+      page.on('requestfinished', done);
+      page.on('requestfailed', done);
+      page.on('websocket', (ws) => { if (/\/ws\?/.test(ws.url())) sockets.push(ws.url()); });
+      await page.reload();
+      await openChiefPanel(page);
+      await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '');
+      await expect.poll(() => inFlight).toBe(0);
+      await expect.poll(() => sockets.length).toBeGreaterThan(0);
+      expect(bodies).toHaveLength(1);
+      expect(sockets).toHaveLength(1);
+    });
+
+    // The body's restore fetch when it is left, or fails: the panel still
+    // loads. With the service worker blocked, so page.route sees the fetch.
+    test.describe('the panel body when its fetch is left or fails', () => {
+      test.use({ serviceWorkers: 'block' });
+      const BODY = /\/ui\/chief\/panel(\?.*)?$/;
+
+      // 🔴 REGRESSION (audit of #1449, F1): a client-set "requested" mark on
+      // the body went into htmx's history snapshot when a boosted link left
+      // the page mid-fetch; Back restored the body marked, on "Loading…", and
+      // nothing asked again. Red at 729184a.
+      test('left mid-fetch by a boosted link, Back draws the chat', async ({ page }) => {
+        test.setTimeout(60_000);
+        await openChief(page);
+        let held = 0;
+        await page.route(BODY, async (route) => {
+          if (++held === 1) await new Promise((r) => setTimeout(r, 4000));
+          await route.continue().catch(() => {});
+        });
+        await page.reload();
+        await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
+        await expect.poll(() => held).toBeGreaterThan(0);
+        // A boosted link away, while the body's fetch is held.
+        await page.evaluate(() => {
+          const a = document.createElement('a');
+          a.href = '/tasks?audit=1';
+          a.setAttribute('hx-boost', 'true');
+          a.id = 'e2e-boosted-away';
+          a.textContent = 'away';
+          document.body.appendChild(a);
+          (window as any).htmx.process(a);
+          a.click();
+        });
+        await expect(page).toHaveURL(/audit=1/);
+        await page.goBack();
+        await expect(page).not.toHaveURL(/audit=1/);
+        await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '', { timeout: 15_000 });
+        await expect(page.locator('#chief-panel #chat-form')).toBeVisible();
+      });
+
+      // (F2) A first fetch that fails leaves nothing that stops the next
+      // restore (the next settle anywhere) from asking: the panel loads. The
+      // test waits for the failed fetch to end, then makes one settle itself
+      // (an htmx swap into a div of its own), so the ask cannot be a settle
+      // that merely happened to come before the failure ended.
+      for (const how of ['aborted', 'a 500'] as const) {
+        test(`a first body fetch that is ${how} is asked again on the next settle, and the panel loads`, async ({ page }) => {
+          test.setTimeout(60_000);
+          await openChief(page);
+          await page.addInitScript(() => {
+            document.addEventListener('htmx:afterRequest', (e) => {
+              if ((e.target as Element | null)?.id === 'chief-panel-body') (window as any).__bodyEnded = ((window as any).__bodyEnded || 0) + 1;
+            });
+          });
+          let n = 0;
+          await page.route(BODY, async (route) => {
+            if (++n === 1) {
+              if (how === 'aborted') await route.abort('failed');
+              else await route.fulfill({ status: 500, body: 'e2e: a failed body fetch' });
+              return;
+            }
+            await route.continue();
+          });
+          await page.reload();
+          await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
+          await expect.poll(() => page.evaluate(() => (window as any).__bodyEnded || 0)).toBeGreaterThan(0);
+          await page.evaluate(() => {
+            const d = document.createElement('div');
+            d.id = 'e2e-settle';
+            d.hidden = true;
+            document.body.appendChild(d);
+            (window as any).htmx.ajax('GET', '/ui/nav/waiting', { target: '#e2e-settle', swap: 'innerHTML' });
+          });
+          await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '', { timeout: 15_000 });
+          await expect(page.locator('#chief-panel #chat-form')).toBeVisible();
+          expect(n).toBeGreaterThanOrEqual(2);
+        });
+      }
+    });
+
     test('tapping an option keeps a half-typed draft in the composer', async ({ page }) => {
       test.setTimeout(90_000);
       await openChief(page);
