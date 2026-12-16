@@ -200,7 +200,8 @@ func TestANeedsYouNudgeQueuedBeforeItsOwnerLeftTheListIsNotPasted(t *testing.T) 
 // TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges (regression; F4): the stop
 // the nudge was decided in ENDS and a new stop opens on the same streak before
 // the paste. The paste is refused (the session moved on), the decision is
-// superseded, and the new stop pushes. RED at the base: the paste went
+// superseded, and the new stop is not quiet — asking nothing, it is a judged
+// stall, so it is marked rather than pushed. RED at the base: the paste went
 // through into a stop nobody judged, and the stop stayed quiet.
 func TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
@@ -226,12 +227,10 @@ func TestAQueuedNudgeIsDroppedWhenItsEpisodeChanges(t *testing.T) {
 		t.Fatalf("decision: %+v", d)
 	}
 	// The old stop's decision is not the new stop's (streakDecision), so the
-	// new stop, unjudged, pushes once the chief's wait has passed.
+	// new stop, unjudged, is not quiet once the chief's wait has passed.
 	f.advance(episodeChiefWait + time.Minute)
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
-	}
+	f.judgedStallNotQuiet(t)
 }
 
 // TestAQueuedNudgeIsDroppedWhenItsStreakChanges — an INVARIANT GUARD (the
@@ -262,9 +261,10 @@ func TestAQueuedNudgeIsDroppedWhenItsStreakChanges(t *testing.T) {
 // TestAnEpisodeIsJudgedAtMostOnce (regression; "Per idle episode, at most
 // once"): the chief leaves a stop that asked nothing (a quiet row). A busy blip
 // shorter than sessionstate.EndAfter keeps the stop, and the session stops
-// again on a new streak: the chief is NOT asked again, and the stop — now
-// unjudged on its new streak — is pushed. RED at the base: the chief was asked
-// again, said leave again, and the stop stayed quiet.
+// again on a new streak: the chief is NOT asked again. The stop, unjudged on
+// its new streak and asking nothing, is a judged stall: marked, not pushed
+// (its "left" stays the episode's: the chief judged this stop once). RED at
+// the base: the chief was asked again.
 func TestAnEpisodeIsJudgedAtMostOnce(t *testing.T) {
 	f, _ := newNeedsYouFixture(t, jevNothing, true)
 	f.gw.set(`{"decision":"leave","reason":"it is done"}`)
@@ -294,8 +294,11 @@ func TestAnEpisodeIsJudgedAtMostOnce(t *testing.T) {
 	}
 	f.advance(episodeChiefWait + time.Minute)
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
+	if got := f.episodePushes(); len(got) != 0 {
+		t.Fatalf("a judged stall was pushed: %v", got)
+	}
+	if n := f.stalledMarks(t); n != 1 {
+		t.Fatalf("%d stalled marks on the judged stall, want 1", n)
 	}
 }
 
@@ -379,7 +382,9 @@ func TestTheChiefIsAskedForNudgeLeaveOrNotifyAndNoQuestion(t *testing.T) {
 
 // TestAFailedCheckIsANotifyNeverALeave — an INVARIANT GUARD: live, on a stop
 // that asked nothing (the one a leave could quiet), a chief call that fails
-// and an answer that cannot be read each push the stop.
+// and an answer that cannot be read each leave the stop unquiet. Asking
+// nothing, it is a judged stall, so it is marked rather than pushed: a failed
+// check is not the chief's notify (chiefNotified).
 func TestAFailedCheckIsANotifyNeverALeave(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -396,8 +401,47 @@ func TestAFailedCheckIsANotifyNeverALeave(t *testing.T) {
 			if d := f.one(t); d.Outcome != chiefnudge.Suppressed(c.guard) {
 				t.Fatalf("decision %+v", d)
 			}
-			if got := f.episodePushes(); len(got) != 1 {
-				t.Fatalf("pushes: %v", got)
+			f.judgedStallNotQuiet(t)
+		})
+	}
+}
+
+// TestANeedsYouStopWithAFailedCheckPushesOnce (audit round 1 🟢-4): a stop
+// the classifier says ASKED, the owner on both live lists, and the chief's
+// check fails (the call, or an unreadable answer). A failed check is not the
+// chief's notify, but the stop asked, so it is no mark-only stall: it is
+// pushed exactly once, through the database's claim — later passes send
+// nothing more — and it is never marked.
+func TestANeedsYouStopWithAFailedCheckPushesOnce(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(*stateFixture)
+		guard string
+	}{
+		{"the call failed", func(f *stateFixture) { f.gw.mu.Lock(); f.gw.fails = 1; f.gw.mu.Unlock() }, chiefnudge.GuardChiefError},
+		{"the answer is unreadable", func(f *stateFixture) { f.gw.set("I think you should leave it.") }, chiefnudge.GuardInvalid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := newNeedsYouFixture(t, jevAsked, true)
+			needsYouLive(f.nudgeFixture, authz.OperatorUserID)
+			c.setup(f)
+			f.judge(t)
+			if d := f.one(t); d.Outcome != chiefnudge.Suppressed(c.guard) {
+				t.Fatalf("decision %+v", d)
+			}
+			e := f.oneEpisode(t)
+			if e.State != sessionstate.StateNeedsYou || !e.Asked {
+				t.Fatalf("the stop: %+v, want needs you, asked", e)
+			}
+			f.statePass(t)
+			f.advance(episodeChiefWait + time.Minute)
+			f.statePass(t)
+			want := "attention attention-episode-" + strconv.FormatInt(e.ID, 10)
+			if got := f.episodePushes(); len(got) != 1 || got[0] != want {
+				t.Fatalf("pushes: %v, want [%s]", got, want)
+			}
+			if n := f.stalledMarks(t); n != 0 {
+				t.Fatalf("%d stalled marks on a needs-you stop, want 0", n)
 			}
 		})
 	}
@@ -457,9 +501,10 @@ func TestAWaitingWindowIsNeverNudged(t *testing.T) {
 	}
 }
 
-// TestACancelledOrCappedNudgePushes — an INVARIANT GUARD: a queued nudge whose
-// row is cancelled, and a nudge the hourly cap refuses, each push the stop.
-func TestACancelledOrCappedNudgePushes(t *testing.T) {
+// TestACancelledOrCappedNudgeNeverQuietsAStop — an INVARIANT GUARD: a queued
+// nudge whose row is cancelled, and a nudge the hourly cap refuses, each leave
+// the stop unquiet. Asking nothing, it is a judged stall: marked, not pushed.
+func TestACancelledOrCappedNudgeNeverQuietsAStop(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
 		f.judge(t)
@@ -475,9 +520,7 @@ func TestACancelledOrCappedNudgePushes(t *testing.T) {
 			t.Fatalf("decision: %+v", d)
 		}
 		f.statePass(t)
-		if got := f.episodePushes(); len(got) != 1 {
-			t.Fatalf("pushes: %v", got)
-		}
+		f.judgedStallNotQuiet(t)
 	})
 	t.Run("capped", func(t *testing.T) {
 		f, _ := newNeedsYouFixture(t, jevNothing, true)
@@ -497,9 +540,7 @@ func TestACancelledOrCappedNudgePushes(t *testing.T) {
 		if d.Outcome != chiefnudge.Suppressed(chiefnudge.GuardHourlyCap) {
 			t.Fatalf("decision: %+v", d)
 		}
-		if got := f.episodePushes(); len(got) != 1 {
-			t.Fatalf("pushes: %v", got)
-		}
+		f.judgedStallNotQuiet(t)
 	})
 }
 

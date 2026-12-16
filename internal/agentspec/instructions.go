@@ -586,8 +586,8 @@ to the task as working or creating it, or, naming none of those, the one live se
 repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
-one-way heads-up: the session's answer comes back to you, never to the sender. muster
-tells your owner which session got it; you need not. When it refuses with
+one-way heads-up: the session's answer comes back to you, never to the sender. You need
+not tell your owner which session got it. When it refuses with
 no_exact_target, no session is named exactly: do not pick a session yourself. When the
 refusal says muster has put it in front of your owner, do nothing more with it: do not
 file it or raise it again. When it says muster could not, do what the refusal says.
@@ -927,8 +927,8 @@ to the task as working or creating it, or, naming none of those, the one live se
 repository it names as owner/name (or its URL) — never by words: the block headed "Sessions that
 may already be on this" and ` + "`mcp__muster__focus_search`" + ` are context, never a target. A busy
 session gets it once it is idle. A message that cannot be answered goes too, as a
-one-way heads-up: the session's answer comes back to you, never to the sender. muster
-tells your owner which session got it; you need not. When it refuses with
+one-way heads-up: the session's answer comes back to you, never to the sender. You need
+not tell your owner which session got it. When it refuses with
 no_exact_target, no session is named exactly: do not pick a session yourself. When the
 refusal says muster has put it in front of your owner, do nothing more with it: do not
 file it or raise it again. When it says muster could not, do what the refusal says.
