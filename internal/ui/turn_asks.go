@@ -38,6 +38,9 @@ func TurnAsksSlot(v AgentDetailView) g.Node {
 	return Div(ID(TurnAsksID), g.Attr("data-turn-asks", ""), Class("flex w-full min-w-0 flex-col gap-2 empty:hidden"),
 		hx("hx-get", "/ui/agents/"+v.Name+"/chat-log?session="+strconv.FormatInt(v.ActiveSessionID, 10)+"&part="+TurnAsksPart),
 		hx("hx-trigger", TurnAsksTrigger),
+		// 🔴 ITS OWN TARGET: #chat-log's hx-target="this" is inherited, and
+		// would swap the whole log for the slot's cards.
+		hx("hx-target", "this"),
 		hx("hx-swap", "innerHTML"),
 		g.Raw(TurnAsksInner(v.TurnAsks)))
 }

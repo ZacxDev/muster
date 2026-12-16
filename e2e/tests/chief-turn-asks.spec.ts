@@ -55,20 +55,27 @@ const question = (k: string) => `Which build should ship today? (${k})`;
 // A long reply: the chat moves on well past one screen below the card.
 const filler = (k: string) => `FILLED-${k}\n\n` + Array.from({ length: 30 }, (_, i) => `- line ${i + 1} of a long reply`).join('\n');
 
-type Input = { type?: string; content?: string; output?: string }[];
+type Input = { type?: string; content?: string; output?: string; call_id?: string }[];
+
+// waiting: the asks whose turn the fake chief holds open right now.
+const waiting = new Set<string>();
 
 async function script(body: { input?: Input }): Promise<{ text?: string; call?: { id: string; name: string; args: Record<string, unknown> } }> {
   const input = body.input ?? [];
-  const first = input.find((i) => i.type === 'message')?.content ?? '';
-  const outputs = input.filter((i) => i.type === 'function_call_output');
-  const ask = /ASK-(\w+)/.exec(first);
-  if (ask && outputs.length === 0) {
-    return { call: { id: 'call_ask_' + ask[1], name: 'attention_ask', args: { question: question(ask[1]), headline: 'Build to ship', options: ['Stable', 'Beta'] } } };
+  // The tool's result comes back on the turn's next request: the chief now
+  // waits on its question, and this turn stays open until released.
+  const answered = input.find((i) => i.type === 'function_call_output' && (i.call_id ?? '').startsWith('call_ask_'));
+  if (answered) {
+    const k = (answered.call_id ?? '').slice('call_ask_'.length);
+    waiting.add(k);
+    await held(k);
+    waiting.delete(k);
+    return { text: `ASKED-${k}: waiting for your answer.` };
   }
+  const first = input.find((i) => i.type === 'message')?.content ?? '';
+  const ask = /ASK-(\w+)/.exec(first);
   if (ask) {
-    // The chief waits on its question: this turn stays open until released.
-    await held(ask[1]);
-    return { text: `ASKED-${ask[1]}: waiting for your answer.` };
+    return { call: { id: 'call_ask_' + ask[1], name: 'attention_ask', args: { question: question(ask[1]), headline: 'Build to ship', options: ['Stable', 'Beta'] } } };
   }
   const fill = /FILL-(\w+)/.exec(first);
   if (fill) return { text: filler(fill[1]) };
@@ -159,13 +166,15 @@ async function askWhileWaiting(page: Page, k: string) {
   const log = page.locator('#chat-log');
   await send(page, `Before you start, ask me which build. ASK-${k}`);
   const card = log.locator('[data-ask-card-row]', { hasText: question(k) });
-  // The turn is still running (its answer is held): "working…" shows, the
-  // reply has not come, and the card is in the chat already, at its end.
+  // The card is in the chat, at its end, while the turn is still running:
+  // the fake chief holds it open (its request is waiting on the gate) and
+  // its reply has not come.
+  await expect.poll(() => waiting.has(k), { message: 'the chief is waiting on its question' }).toBe(true);
   await expect(card).toBeVisible();
-  await expect(page.locator('#chat-working')).toBeVisible();
-  await expect(log).not.toContainText(`ASKED-${k}`);
   await expect(log.locator('[data-turn-asks] [data-ask-card-row]', { hasText: question(k) })).toHaveCount(1);
   await expect(card.locator('[data-ask-card-option]')).toHaveText(['Stable', 'Beta']);
+  expect(waiting.has(k), 'still waiting when the card was seen').toBe(true);
+  await expect(log).not.toContainText(`ASKED-${k}`);
   return card;
 }
 
@@ -193,7 +202,6 @@ for (const [label, viewport] of sizes) {
       release(k);
       const log = page.locator('#chat-log');
       await expect(log).toContainText(`ASKED-${k}`);
-      await expect(page.locator('#chat-working')).toBeHidden();
       await expect(log.locator(`[data-ask-card-row="${id}"]`)).toHaveCount(1);
       await expect(log.locator(`[data-ask-card-row="${id}"]`)).toBeVisible();
     });

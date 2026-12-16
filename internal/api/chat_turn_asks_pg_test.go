@@ -69,8 +69,15 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 	if slot < 0 || row < slot || working < row {
 		t.Errorf("the card is not in the slot at the chat's end (slot %d, card %d, working %d)", slot, row, working)
 	}
-	if !strings.Contains(body, `hx-trigger="`+ui.TurnAsksTrigger+`"`) {
+	tag := body[slot:]
+	tag = tag[:strings.IndexByte(tag, '>')]
+	if !strings.Contains(tag, `hx-trigger="`+ui.TurnAsksTrigger+`"`) {
 		t.Error("the slot is not re-read when an ask changes")
+	}
+	// Its own target: #chat-log's inherited hx-target="this" would swap the
+	// whole log for the slot's cards (seen in the browser before this line).
+	if !strings.Contains(tag, `hx-target="this"`) || !strings.Contains(tag, `hx-swap="innerHTML"`) {
+		t.Errorf("the slot does not swap only itself: %s", tag)
 	}
 
 	// Its re-read (the slot's own request) draws the same two cards.
