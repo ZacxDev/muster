@@ -804,6 +804,13 @@ export const asksOneFeedPort = port + 900;
 // the blocks above.
 export const chiefTurnAsksPort = port + 910;
 export const chiefTurnAsksFakePort = port + 911;
+// tests/ask-page-stepup.spec.ts: a chief's approval card answered on its own
+// page on a stale sign-in, confirmed with a passkey — its gotrue-mode server
+// (+920, the browser listener +921) and its own GoTrue (+922), clear of the
+// blocks above.
+export const askStepUpMainPort = port + 920;
+export const askStepUpBrowserPort = port + 921;
+export const askStepUpGotruePort = Number(process.env.MUSTER_E2E_ASKSTEPUP_GOTRUE_PORT ?? port + 922);
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
