@@ -3,12 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/notes"
@@ -35,9 +38,9 @@ type sayFixture struct {
 	sess agents.ChatSession
 }
 
-func newSayFixture(t *testing.T) *sayFixture {
+func newSayFixture(t *testing.T, extra ...func(ext *Extensions)) *sayFixture {
 	t.Helper()
-	f := newReleaseFixture(t)
+	f := newReleaseFixture(t, extra...)
 	// The fixture plays the deliveries itself: none starts on its own.
 	long := time.Hour
 	f.srv.attention.graceOverride = &long
@@ -156,18 +159,46 @@ func (f *sayFixture) chained(t *testing.T) (int64, agents.ChatMessage, func()) {
 
 // TestAnAnswerToTheChiefsQuestionFromTheOwnersTypedTurnIsTheirSaySo: typed →
 // ask → answer counts: the gate is released and the agent starts, on the
-// owner's typed message.
+// owner's typed message — and the start's record (the reservation's audit
+// row, the result, the task's comment, the push) names the ASK whose answer
+// started it, and that answer, beside the message it followed from.
 func TestAnAnswerToTheChiefsQuestionFromTheOwnersTypedTurnIsTheirSaySo(t *testing.T) {
-	f := newSayFixture(t)
+	pusher, store := &payloadPusher{}, &memPush{}
+	f := newSayFixture(t, withPush(pusher, store))
+	claim(t, store, f.owner, ep("say-so-release"))
 	n := f.fileGated(t, "chained once")
 	// The control: with no typed turn and no delivery, refused.
 	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseNoOwnerTurn, n)
-	_, said, end := f.chained(t)
+	id, said, end := f.chained(t)
 	defer end()
-	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
-	if d := f.reservationDetail(t, n.ID); d["gate_released_by_owner_message"] != float64(said.ID) {
+	text := f.call(f.chief, agentDispatchTool, ownerAsked(n.ID))
+	f.startedOne(t, text, n.ID)
+	var out map[string]any
+	if err := json.Unmarshal([]byte(text), &out); err != nil || out[DetailOwnerAnswerAsk] != float64(id) || out[DetailOwnerAnswer] != "Yes" {
+		t.Errorf("the result does not name ask %d and its answer: %s", id, text)
+	}
+	d := f.reservationDetail(t, n.ID)
+	if d["gate_released_by_owner_message"] != float64(said.ID) || d["owner_message"] != float64(said.ID) {
 		t.Errorf("the release does not rest on the owner's typed message %d: %v", said.ID, d)
 	}
+	if d[DetailOwnerAnswerAsk] != float64(id) || d[DetailOwnerAnswer] != "Yes" {
+		t.Errorf("the reservation's audit row does not name ask %d and its answer: %v", id, d)
+	}
+	cs := f.releaseComments(t, n.ID)
+	ask := "ask #" + strconv.FormatInt(id, 10)
+	if len(cs) != 1 || !strings.Contains(cs[0].Body, "on your answer to its question ("+ask+"), which followed from your own message #"+
+		strconv.FormatInt(said.ID, 10)) || !strings.Contains(cs[0].Body, "Your answer to "+ask+":\n\n> Yes") {
+		t.Errorf("the release comment does not name %s and its answer: %+v", ask, cs)
+	}
+	eventuallyAPI(t, "the release push names the ask", func() bool {
+		for _, p := range pusher.to(ep("say-so-release")) {
+			raw, _ := json.Marshal(p)
+			if strings.Contains(string(raw), "on your answer to "+ask+": Yes") {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // TestASecondAnswerInTheChainIsTheirSaySoToo: typed → ask → answer → ask →
@@ -181,9 +212,9 @@ func TestASecondAnswerInTheChainIsTheirSaySoToo(t *testing.T) {
 	f.answer(t, second, true)
 	defer f.delivering(t, second, f.sess.SessionKey)()
 	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
-	so, err := attention.NewPG(f.pool).SaySoOf(f.asOwner, second)
-	if err != nil || so.RootMessageID != said.ID || so.Depth != 1 {
-		t.Errorf("the second ask's say-so: %+v %v; want the typed message %d at depth 1 (first ask %d)", so, err, said.ID, first)
+	a, err := attention.NewPG(f.pool).Get(f.asOwner, second)
+	if err != nil || a.SaySoMessageID != said.ID {
+		t.Errorf("the second ask's say-so: %d %v; want the typed message %d (first ask %d)", a.SaySoMessageID, err, said.ID, first)
 	}
 }
 
@@ -242,19 +273,160 @@ func TestAnAnswerSomeoneElseGaveIsNotTheOwnersSaySo(t *testing.T) {
 	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotOwners, n)
 }
 
-// TestAnAnswerOnAStaleSignInIsNotTheOwnersSaySo: the owner answered from a
-// browser whose sign-in is outside the step-up window — refused, as an
-// approval card's answer would be.
-func TestAnAnswerOnAStaleSignInIsNotTheOwnersSaySo(t *testing.T) {
+// TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts (operator decision
+// "Prompt on say-so asks only"): the owner answers the chief's chained
+// question from a browser whose sign-in is outside the step-up window — the
+// answer is refused with the step-up before anything is recorded (the ask
+// stays open), and its card draws "Confirm it's you"; once they confirm (a
+// fresh sign-in) the same answer is recorded and counts. On a fresh sign-in
+// the card draws nothing new.
+func TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts(t *testing.T) {
 	f := newSayFixture(t)
 	n := f.fileGated(t, "stale answer")
-	said, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	_, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
 	id := f.ask(t, "Which repository should it work in?")
 	end()
+	a, err := f.srv.ext.Attention.Get(f.asOwner, id)
+	if err != nil || a.SaySoMessageID <= 0 {
+		t.Fatalf("control: the ask is not stamped: %+v %v", a, err)
+	}
+	if c, ok := f.srv.askCardOf(f.asOwner, a, askCardOwn); !ok || c.StepUpWhy != SaySoAskStepUpWhy() {
+		t.Errorf("on a stale sign-in the card does not ask to confirm first: %q", c.StepUpWhy)
+	}
+	if c, ok := f.srv.askCardOf(stepup.WithAuthTime(f.asOwner, time.Now()), a, askCardOwn); !ok || c.StepUpWhy != "" {
+		t.Errorf("on a fresh sign-in the card asks to confirm: %q", c.StepUpWhy)
+	}
+	if _, err := f.srv.answerAsk(f.asOwner, id, "Yes"); !isStepUpRefusal(err) || !strings.Contains(err.Error(), SaySoAskStepUp) {
+		t.Fatalf("a stale browser answer to a say-so ask: %v; want the step-up refusal", err)
+	}
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Open {
+		t.Fatalf("the refused answer was recorded: %s", a.Status)
+	}
+	f.answer(t, id, true) // confirmed: a fresh sign-in
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.startedOne(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), n.ID)
+}
+
+// TestAStaleSignInAnswersAnAskWithNoSaySoInOneTap: an ask that carries no
+// say-so (asked while handling a plugin message) is answered from a stale
+// browser sign-in as before: no step-up, no prompt on its card.
+func TestAStaleSignInAnswersAnAskWithNoSaySoInOneTap(t *testing.T) {
+	f := newSayFixture(t)
+	end := f.running(f.sess.SessionKey, chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, Plugin: "mail", MessageID: 43})
+	id := f.ask(t, "Reply to the mail now?")
+	end()
+	a, err := f.srv.ext.Attention.Get(f.asOwner, id)
+	if err != nil || a.SaySoMessageID != 0 {
+		t.Fatalf("control: the relay turn's ask is stamped: %+v %v", a, err)
+	}
+	if c, ok := f.srv.askCardOf(f.asOwner, a, askCardOwn); !ok || c.StepUpWhy != "" {
+		t.Errorf("a plain ask's card asks to confirm: %q", c.StepUpWhy)
+	}
 	f.answer(t, id, false)
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Answered {
+		t.Errorf("the stale answer to a plain ask was not recorded: %s", a.Status)
+	}
+}
+
+// TestAnAnswerFromADoorThatCannotStepUpIsRecordedButNeverCounts: the owner's
+// answer to a say-so ask from their paired phone's action — carrying a fresh
+// authentication time all the same — is recorded (it is never blocked), but it
+// is no browser sign-in, so it is not their say-so. Only noteFreshAnswer's
+// door check refuses it.
+func TestAnAnswerFromADoorThatCannotStepUpIsRecordedButNeverCounts(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "phone answer")
+	_, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	phone := stepup.WithAuthTime(authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: authz.ViaDevice}), time.Now())
+	if _, err := f.srv.answerAsk(phone, id, "Yes"); err != nil {
+		t.Fatalf("the phone's answer was refused: %v", err)
+	}
+	if a, _ := f.srv.ext.Attention.Get(f.asOwner, id); a.Status != attention.Answered || a.AnsweredByUser != f.owner {
+		t.Fatalf("control: the phone's answer is not the owner's recorded answer: %+v", a)
+	}
 	defer f.delivering(t, id, f.sess.SessionKey)()
 	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotFresh, n)
-	_ = said
+}
+
+// TestOnlyTheAnswerersOwnFreshSignInIsNoted: noteFreshAnswer notes an answer
+// only when the browser that gave it is the very person recorded as its
+// answerer (no DB: the rule alone).
+func TestOnlyTheAnswerersOwnFreshSignInIsNoted(t *testing.T) {
+	s := &Server{}
+	ctx := stepup.WithAuthTime(authz.WithPrincipal(context.Background(), authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaSession}), time.Now())
+	s.noteFreshAnswer(ctx, attention.Ask{ID: 901, AnsweredByUser: 8})
+	if s.freshAnswers.fresh(901, time.Now()) {
+		t.Error("an answer recorded as another person's was noted fresh for this browser")
+	}
+	s.noteFreshAnswer(ctx, attention.Ask{ID: 902, AnsweredByUser: 7})
+	if !s.freshAnswers.fresh(902, time.Now()) {
+		t.Error("control: the answerer's own fresh browser answer was not noted")
+	}
+}
+
+// TestAnAnswerWhoseRootIsInAnotherChatIsNotThisChatsSaySo: an ask asked in
+// this chat whose stamp names a message the owner typed in ANOTHER chat,
+// delivered here — only the root's own chat check refuses it.
+func TestAnAnswerWhoseRootIsInAnotherChatIsNotThisChatsSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "root elsewhere")
+	other, err := agents.NewPG(f.pool).CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there := f.marked(t, other, "Dispatch it from there.")
+	if err := agents.NewPG(f.pool).ClearOwnerTurn(f.asOwner, f.chief.ID, there.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, err := attention.NewPG(f.pool).Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
+		Question: "Which branch?", Options: []string{"Yes", "No"}, AskedSession: f.sess.SessionKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := attention.NewPG(f.pool).RecordSaySo(f.asOwner, a.ID, attention.SaySo{RootMessageID: there.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.answer(t, a.ID, true)
+	defer f.delivering(t, a.ID, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+}
+
+// TestAnAskSettledInTheChatIsNoAnswerToActOn: the chief's say-so ask settled
+// as answered IN the session (the owner wrote to the chief directly:
+// answered_in_session, recorded as theirs, noted fresh) — the delivery turn
+// acting on it is not an answer's: only the status check refuses it.
+func TestAnAskSettledInTheChatIsNoAnswerToActOn(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "settled in session")
+	_, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	settled, err := attention.NewPG(f.pool).AnswerInSession(f.asOwner, callerOfAgent(f.chief).asker, "the main one", 0,
+		func(a attention.Ask) bool { return a.ID != id }) // keep: every OTHER ask stays open
+	if err != nil || len(settled) != 1 || settled[0].Status != attention.AnsweredInSession || settled[0].AnsweredByUser != f.owner {
+		t.Fatalf("control: the in-session settle: %+v %v", settled, err)
+	}
+	f.srv.freshAnswers.note(id, time.Now().Add(time.Minute))
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
+}
+
+// TestATeamChiefsAnswerByTheTeamItselfIsNobodysSaySo: on a TEAM's chief an
+// answer recorded as the team's own id (a team acting principal, never a
+// person) is not the say-so of anyone: the owner shortcut is a person's
+// chief's only. The member who typed the root is (control).
+func TestATeamChiefsAnswerByTheTeamItselfIsNobodysSaySo(t *testing.T) {
+	td := newTeamDispatchWorld(t)
+	root := agents.ChatMessage{ID: 1, AgentID: td.chief.ID, Role: "user", TypedBy: td.w.b.uid}
+	now := time.Now()
+	if why := td.w.srv.chainAnswererRefusal(td.w.sys, td.chief, attention.Ask{ID: 1, AnsweredByUser: td.team, ResolvedAt: now}, root); why != chiefReleaseAnswerNotOwners {
+		t.Errorf("an answer recorded as the team itself: %q, want %q", why, chiefReleaseAnswerNotOwners)
+	}
+	if why := td.w.srv.chainAnswererRefusal(td.w.sys, td.chief, attention.Ask{ID: 1, AnsweredByUser: td.w.b.uid, ResolvedAt: now}, root); why != "" {
+		t.Errorf("control: the operator who typed the root: %q", why)
+	}
 }
 
 // TestAnAnswerDeliveredIntoAnotherChatIsNotThisChatsSaySo: the chief asked in

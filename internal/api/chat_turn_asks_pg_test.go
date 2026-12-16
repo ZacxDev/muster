@@ -46,6 +46,7 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 	}
 
 	// While the turn runs: no row of it is stored yet.
+	running := f.srv.countSessionTurn(f.chief, f.sess.SessionKey)
 	v := f.drawn(t)
 	if !v.TurnAsksLive {
 		t.Fatal("the chief's chat draws no slot for its running turn's asks")
@@ -93,6 +94,17 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 		t.Error("the slot's re-read draws another chat's ask")
 	}
 
+	running()
+	// With no turn running, the same unplaced asks are the pin's (an open
+	// owner card), never the slot's.
+	if v := f.drawn(t); len(v.TurnAsks) != 0 {
+		t.Errorf("with no turn running the slot still draws %v", turnAskIDs(v))
+	}
+	w = httptest.NewRecorder()
+	f.srv.serveChatTurnAsks(w, r, f.chief, f.sess)
+	if strings.Contains(w.Body.String(), "data-ask-card-row") {
+		t.Errorf("with no turn running the slot's re-read draws cards:\n%s", w.Body.String())
+	}
 	// The turn ends: its rows are stored, its calls draw the cards, and the
 	// slot is empty.
 	v = f.drawn(t, append(emptyCall(askOwnerTool, "c_build", mBuildArgs),

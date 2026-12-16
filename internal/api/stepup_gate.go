@@ -289,6 +289,11 @@ func (s *Server) cardStepUpWhy(ctx context.Context, a attention.Ask) string {
 	if why := s.teamCardStepUpWhy(ctx, a); why != "" {
 		return why
 	}
+	// An ask whose answer would be the owner's say-so, on a stale sign-in
+	// (chief_say_so.go saySoStepUpWhy).
+	if why := s.saySoStepUpWhy(ctx, a); why != "" {
+		return why
+	}
 	return s.approvalCardStepUpWhy(ctx, a)
 }
 

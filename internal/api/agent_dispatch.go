@@ -980,6 +980,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 				}
 				rel, ownerMsg = r, r.msg
 				detail["gate_released_by_owner_message"] = r.msg.ID
+				saySoDetail(detail, saySo{msg: r.msg, ask: r.ask})
 			}
 		}
 	}
@@ -1002,15 +1003,17 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
 		} else if in.OwnerAsked && !needCard {
-			msg, why := s.dispatchTurnFor(ctx, a)
+			so, why := s.dispatchTurnFor(ctx, a)
+			msg := so.msg
 			if why != "" {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, why, sayUseOf(taskKind)))
 			}
-			if rel != nil && msg.ID != ownerMsg.ID {
+			if rel != nil && (msg.ID != ownerMsg.ID || so.ask.ID != rel.ask.ID) {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, chiefReleaseChanged, sayUseOf(taskKind)))
 			}
 			// Written into the reservation's row, which is inserted after check.
 			detail["owner_message"] = msg.ID
+			saySoDetail(detail, so)
 			// The PERSON whose typed turn is the say-so: the owner, or on a
 			// team's chief the member who typed it (team sharing 4.7).
 			if msg.TypedBy > 0 {
@@ -1185,6 +1188,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			// The agent exists: NOW the gate goes, recorded and pushed.
 			gateStuck = s.applyGateRelease(ctx, a, in.TaskID, rec.Name, rel) != nil
 			out["gate_released_by_owner_message"] = rel.msg.ID
+			saySoDetail(out, saySo{msg: rel.msg, ask: rel.ask})
 			if gateStuck {
 				out["gate_not_removed"] = true
 			}

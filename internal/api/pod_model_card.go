@@ -149,8 +149,8 @@ func (s *Server) toolPodModelCard(ctx context.Context, a agents.Agent, in agentD
 	// message they typed); otherwise the approval card follows its tap.
 	var ownerMsg int64
 	if in.OwnerAsked && !officer {
-		if msg, why := s.dispatchTurnFor(ctx, a); why == "" {
-			ownerMsg = msg.ID
+		if so, why := s.dispatchTurnFor(ctx, a); why == "" {
+			ownerMsg = so.msg.ID
 		}
 	}
 	return s.fileHeldDispatch(ctx, a, in, nil, []string{blankPodModel}, prompt, ownerMsg, approvalRequest{})

@@ -368,6 +368,11 @@ type Ask struct {
 	// PluginMessageID is the plugin message the ask was raised about
 	// (New.PluginMessageID, migration 0051), 0 for none.
 	PluginMessageID int64 `json:"-"`
+	// SaySoMessageID is the owner's typed chat message whose say-so the
+	// chief's turn carried when it filed this ask (migration 0243,
+	// RecordSaySo), 0 for none: its answer may then be the owner's say-so
+	// too (internal/api chief_say_so.go).
+	SaySoMessageID int64 `json:"-"`
 }
 
 // NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
@@ -902,7 +907,7 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
 	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
-	coalesce(plugin_message_id, 0)`
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0)`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
@@ -914,7 +919,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {

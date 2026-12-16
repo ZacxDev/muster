@@ -35,8 +35,8 @@ import (
 //     started by the owner's chat door — or an earlier answer of this very
 //     chain. The stamp names the typed message, which must be the chief's own
 //     user row in THIS chat, typed by someone who speaks for its owner. The
-//     chain is bounded (maxSaySoChain answers) and cannot loop: each stamp
-//     copies its parent's root and adds one.
+//     chain cannot loop: each stamp copies its parent's root, so the check
+//     reads one stamp and one message, never a walk.
 //  4. THE OWNER ANSWERED X THEMSELVES: X.AnsweredByUser is the chief's owner —
 //     on a team's chief, the member who typed the root message, an operator
 //     of the team now and not signed out since they answered (the team rules
@@ -58,10 +58,6 @@ import (
 // agents through the owner by getting the chief to ask them something.
 // ---------------------------------------------------------------------------
 
-// maxSaySoChain bounds the answers between the owner's typed message and the
-// ask whose answer is acted on.
-const maxSaySoChain = 8
-
 // The chain's refusals, each its own sentence.
 const (
 	chiefReleaseAnswerNotChained = "owner_asked: you are acting on your owner's answer to a question you did not ask in this " +
@@ -79,16 +75,16 @@ const (
 // by assertion. A store without it stamps nothing, and no answer counts.
 type saySoStore interface {
 	RecordSaySo(ctx context.Context, id int64, so attention.SaySo) error
-	SaySoOf(ctx context.Context, id int64) (attention.SaySo, error)
 }
 
 var _ saySoStore = (*attention.PGStore)(nil)
 
-// saySo is a turn's say-so: the owner's typed message it rests on, and how
-// many answers lie between that message and the turn.
+// saySo is a turn's say-so: the owner's typed message it rests on, and — a
+// chained answer's — the ask whose answer authorised it (zero for the typed
+// turn itself), so the start's record names both.
 type saySo struct {
-	msg   agents.ChatMessage
-	depth int
+	msg agents.ChatMessage
+	ask attention.Ask
 }
 
 // ownerSaySo is the owner's say-so the chief's running turn carries to start
@@ -119,10 +115,9 @@ func (s *Server) answerSaySo(ctx context.Context, chief agents.Agent) (saySo, bo
 	if !ok || r.trigger.Kind != chiefusage.TriggerAnswer || r.trigger.AskID <= 0 {
 		return saySo{}, false, ""
 	}
-	st, ok := s.ext.Attention.(saySoStore)
 	turns, ok2 := s.ext.Agents.(ownerTurnStore)
 	rt, ok3 := s.sessionRuntimeStore()
-	if !ok || !ok2 || !ok3 || s.ext.Attention == nil {
+	if !ok2 || !ok3 || s.ext.Attention == nil {
 		return saySo{}, true, chiefReleaseUnverifiable
 	}
 	owner := agentOwnerID(chief)
@@ -142,19 +137,14 @@ func (s *Server) answerSaySo(ctx context.Context, chief agents.Agent) (saySo, bo
 	}
 	// 3. Filed during a turn that counted: its stamp, rooted in the owner's
 	// typed message in THIS chat.
-	so, err := st.SaySoOf(ctx, a.ID)
-	if err != nil {
-		s.logger.Printf("task routing: read ask %d's say-so: %v", a.ID, err)
-		return saySo{}, true, chiefReleaseUnverifiable
-	}
-	if so.RootMessageID <= 0 || so.Depth < 0 || so.Depth >= maxSaySoChain {
+	if a.SaySoMessageID <= 0 {
 		return saySo{}, true, chiefReleaseAnswerNotChained
 	}
 	sess, err := rt.SessionByKey(ctx, chief.ID, key)
 	if err != nil {
 		return saySo{}, true, chiefReleaseAnswerNotChained
 	}
-	root, err := turns.ChatMessage(ctx, so.RootMessageID)
+	root, err := turns.ChatMessage(ctx, a.SaySoMessageID)
 	if err != nil || root.AgentID != chief.ID || root.SessionID != sess.ID || root.Role != "user" || root.TypedBy <= 0 ||
 		!s.typerSpeaksForOwner(ctx, chief, root.TypedBy, false) {
 		return saySo{}, true, chiefReleaseAnswerNotChained
@@ -193,7 +183,26 @@ func (s *Server) answerSaySo(ctx context.Context, chief agents.Agent) (saySo, bo
 	if why := onlyTheOwnersLaneWorks(act, lane); why != "" {
 		return saySo{}, true, why
 	}
-	return saySo{msg: root, depth: so.Depth + 1}, true, ""
+	return saySo{msg: root, ask: a}, true, ""
+}
+
+// The detail keys naming a chained start's authorising answer (beside
+// owner_message / gate_released_by_owner_message, the typed message it
+// followed from): the ask, and the answer, verbatim and capped.
+const (
+	DetailOwnerAnswerAsk = "owner_answer_ask"
+	DetailOwnerAnswer    = "owner_answer"
+	ownerAnswerDetailMax = 500
+)
+
+// saySoDetail adds so's authorising answer to a start's record (detail, a
+// result): nothing for the owner's typed turn itself.
+func saySoDetail(detail map[string]any, so saySo) {
+	if so.ask.ID <= 0 {
+		return
+	}
+	detail[DetailOwnerAnswerAsk] = so.ask.ID
+	detail[DetailOwnerAnswer] = cutRunes(so.ask.Answer, ownerAnswerDetailMax)
 }
 
 // chainAnswererRefusal is "" when ask a's answer was given by the person whose
@@ -205,9 +214,13 @@ func (s *Server) chainAnswererRefusal(ctx context.Context, chief agents.Agent, a
 	switch {
 	case by <= 0:
 		return chiefReleaseAnswerNotOwners
-	case by == owner:
-		return ""
-	case !s.ownerIsTeam(ctx, owner) || by != root.TypedBy || !s.teamOperatorNow(ctx, by, owner):
+	case !s.ownerIsTeam(ctx, owner):
+		// A person's chief: the person themselves, and nobody else.
+		if by == owner {
+			return ""
+		}
+		return chiefReleaseAnswerNotOwners
+	case by != root.TypedBy || !s.teamOperatorNow(ctx, by, owner):
 		return chiefReleaseAnswerNotOwners
 	case a.ResolvedAt.IsZero():
 		return chiefReleaseUnverifiable
@@ -247,12 +260,69 @@ func (s *Server) recordAskSaySo(ctx context.Context, chief agents.Agent, a atten
 	if why != "" || so.msg.ID <= 0 {
 		return
 	}
-	if r.trigger.Kind == chiefusage.TriggerOwnerChat && so.depth != 0 {
+	if r.trigger.Kind == chiefusage.TriggerOwnerChat && so.ask.ID != 0 {
 		return // an owner's typed turn carries its own message, never a chain
 	}
-	if err := st.RecordSaySo(ctx, a.ID, attention.SaySo{RootMessageID: so.msg.ID, Depth: so.depth}); err != nil {
+	if err := st.RecordSaySo(ctx, a.ID, attention.SaySo{RootMessageID: so.msg.ID}); err != nil {
 		s.logger.Printf("chief: stamp ask %d with its say-so: %v", a.ID, err)
 	}
+}
+
+// SaySoAskStepUp refuses, from a signed-in browser on a STALE sign-in, the
+// answer to an ask that would carry the owner's say-so (its stamp: the chain
+// from their typed message), before anything is recorded; SaySoAskStepUpWhy
+// is the confirm dialog's sentence. Operator decision ("Prompt on say-so asks
+// only"): only such an ask prompts "Confirm it's you"; once confirmed, the
+// answer is recorded on a fresh sign-in and counts. Every other ask stays one
+// tap, and a fresh sign-in sees nothing new.
+const SaySoAskStepUp = "Your answer to this question can start work as your say-so, which needs a recent sign-in. " +
+	"Confirm it's you, then answer again."
+
+func SaySoAskStepUpWhy() string {
+	return "Your answer to this question can start work as your say-so, which needs a sign-in from the last " +
+		stepup.WindowText() + "."
+}
+
+// saySoAsk reports whether ask a, still open, would carry its owner's say-so
+// when answered (its stamp, recordAskSaySo).
+func saySoAsk(a attention.Ask) bool {
+	return a.SaySoMessageID > 0 && a.Status == attention.Open && a.Kind == attention.KindAsk
+}
+
+// saySoSurfaceRefusal is answerAskFrom's gate for a say-so ask (SaySoAskStepUp):
+// a signed-in browser (authz.ViaSession) on a stale sign-in is refused with
+// the step-up — the approval card's rule (approvalSurfaceRefusal,
+// stepup.Admit), so a confirmed sign-in answers it fresh. Every other door
+// (a phone's action, a token, a session's attention_answer) answers as before:
+// it cannot step up, and its answer simply never counts (noteFreshAnswer). An
+// ask that cannot be read is left to the answer path's own refusal.
+func (s *Server) saySoSurfaceRefusal(ctx context.Context, id int64) error {
+	p, ok := authz.From(ctx)
+	if !ok || p.Via != authz.ViaSession || s.ext.Attention == nil {
+		return nil
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !saySoAsk(a) {
+		return nil
+	}
+	if !stepup.Admit(ctx, s.stepUpNow()) {
+		return errStepUpRefused(SaySoAskStepUp)
+	}
+	return nil
+}
+
+// saySoStepUpWhy is SaySoAskStepUpWhy when the viewer's own say-so ask a is
+// answered from a sign-in that is stale NOW, "" otherwise: the card and the
+// ask page then draw "Confirm it's you" before the answer, instead of
+// answering into saySoSurfaceRefusal. A fresh sign-in draws nothing new.
+func (s *Server) saySoStepUpWhy(ctx context.Context, a attention.Ask) string {
+	if !saySoAsk(a) || a.Owner != requestOwner(ctx) {
+		return ""
+	}
+	if p, ok := authz.From(ctx); !ok || p.Via != authz.ViaSession || stepup.Fresh(ctx, s.stepUpNow()) {
+		return ""
+	}
+	return SaySoAskStepUpWhy()
 }
 
 // freshAnswerTTL is how long an answer given on a fresh sign-in counts as

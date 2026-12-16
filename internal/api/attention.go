@@ -26,6 +26,7 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/redact"
 	"github.com/ZacxDev/muster/internal/sessionwake"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -1158,6 +1159,15 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 	// The step-up cards whose draft the reader may decide here: their drafts
 	// are read together after the loop (stepUpDraftsFor, one batch, no sweep).
 	var stepUps []int
+	// Whether the viewer's sign-in is stale now, read once (a say-so ask's
+	// step-up, below).
+	stale, staleRead := false, false
+	staleSignIn := func() bool {
+		if !staleRead {
+			stale, staleRead = !stepup.Fresh(ctx, s.stepUpNow()), true
+		}
+		return stale
+	}
 	for i := range items {
 		if (len(items[i].refs) > 0 || items[i].Context != nil) && (items[i].Kind == attentionKindAsk || items[i].Kind == attentionKindNotice) {
 			// Its reference cards and work chips, the item it was raised from
@@ -1215,6 +1225,13 @@ func (s *Server) withAskBoxes(ctx context.Context, items []attentionItem, links 
 				items[i].proposal = proposalUnreadBody
 			}
 			items[i].Options = withoutProposalStarts(items[i].proposal, items[i].Options)
+		} else if owner > 0 && items[i].watchOnly == "" && items[i].Kind == attentionKindAsk && items[i].card.agentID > 0 && staleSignIn() {
+			// An agent's plain question whose answer would be the owner's
+			// say-so, on a stale sign-in, confirms first (chief_say_so.go).
+			// Read only on a stale sign-in: a fresh one draws nothing new.
+			if a, err := s.ext.Attention.Get(ctx, items[i].AskID); err == nil {
+				items[i].stepUpWhy = s.saySoStepUpWhy(ctx, a)
+			}
 		}
 		if links && owner > 0 {
 			items[i].sessionLink = s.attentionSessionPath(ctx, owner, items[i])
@@ -2789,6 +2806,11 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	// from the phone's notification action, which cannot show the brief —
 	// refused before anything is recorded or done; the card stays open.
 	if err := s.approvalSurfaceRefusal(ctx, id, answer); err != nil {
+		return a, err
+	}
+	// An ask whose answer would be the owner's say-so (chief_say_so.go): a
+	// stale browser sign-in confirms first, as an approval card's does.
+	if err := s.saySoSurfaceRefusal(ctx, id); err != nil {
 		return a, err
 	}
 	// An officer's hand-off card whose task changed since it was filed

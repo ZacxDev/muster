@@ -26,8 +26,9 @@ import (
 //
 // So an ask the chat's agent filed IN THIS CHAT (its AskedSession — the chief
 // stamps every question it asks in a chat turn: raiseCard, toolAttentionAsk)
-// AFTER the chat's newest stored row is drawn at the end of the chat
-// (ui.TurnAsksSlot), re-read on every change of the owner's asks. Once the
+// AFTER the chat's newest stored row is drawn at the end of the chat while a
+// turn runs in it (ui.TurnAsksSlot), re-read on every change of the owner's
+// asks. With no turn running, an ask no call draws is pinned, as before. Once the
 // turn's rows are stored the ask is older than the newest row, and its call
 // draws it (or, never placed, the pin does: chiefPinnedAsks).
 // ---------------------------------------------------------------------------
@@ -78,8 +79,8 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 	ctx := r.Context()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	if session.ID <= 0 || !s.isChiefAgent(ctx, a) {
-		return
+	if session.ID <= 0 || !s.sessionTurns.inFlight(session.SessionKey) || !s.isChiefAgent(ctx, a) {
+		return // no turn running here: an ask no call draws is the pin's
 	}
 	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, session.ID, 1)
 	if err != nil {

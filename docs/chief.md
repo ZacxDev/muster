@@ -868,8 +868,8 @@ is dismissed or expires.
 ask among them, are stored when the turn ends, so a question the chief asks
 and then waits on would have no call to be drawn under. Every question the
 chief asks in a chat (`ask_owner` and `attention_ask` alike) names that chat,
-and the chat draws the ones filed since its newest stored row at its end,
-just above "working…", re-read whenever one of your asks changes. Once the
+and while a turn runs in the chat it draws the ones filed since its newest
+stored row at its end, just above "working…", re-read whenever one of your asks changes. Once the
 turn ends, its calls draw them and they leave the end. A stored `ask_owner`
 call whose arguments carry a field the tool does not take (an opencode
 runtime records what its model wrote; its client sends the tool only the
@@ -893,13 +893,24 @@ dispatch (`owner_asked: true`):
 - the chief's running turn is the delivery of your answer to its question;
 - the chief asked that question in this chat, during a turn that itself
   counted: your typed message (checked as above, fresh sign-in included), or
-  an earlier answer of the same chain (at most 8 answers deep);
+  an earlier answer of the same chain;
 - you answered it yourself (on a team's chief: the member who typed the
   message the chain starts from, still an operator and not signed out since),
   from a signed-in browser whose sign-in was inside the step-up window, as an
   approval card's answer must be; an answer from a phone's notification, a
   session's `attention_answer` or an API token does not count;
 - nothing else is running for the chief, as for a typed turn.
+
+On a stale sign-in, the card of a question whose answer would count (and its
+page, and its row on the Asks page) asks **Confirm it's you** first; once you
+confirm, your answer is recorded and counts. Every other question stays one
+tap, with no prompt, and on a fresh sign-in nothing changes. A phone's
+notification or another session can still answer such a question; that
+answer just does not count.
+
+What a chained start records names both: the task's comment, the push, and the
+start's audit row (`owner_answer_ask`, `owner_answer`) give the ask whose answer
+started it and that answer, beside your typed message it followed from.
 
 A question the chief asks while handling a plugin, mail or routed message never
 counts, nor does your answer to it, so an outside sender cannot start an agent
