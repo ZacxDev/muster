@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strconv"
@@ -117,16 +118,39 @@ func (m Memberships) RoleIn(team int64) (TeamRole, bool) {
 // plugin's, a phone's) reaches only its owner's own rows until the phase that
 // shares through it decides otherwise. TestEveryDoorSaysWhetherItCarriesTeams
 // pins every Via to this set or its complement.
+//
+// ⚠ ONE EXCEPTION, BY A LATER OPERATOR DECISION: a person's chief reading its
+// owner's pages (page_list, page_get) carries the owner's teams through
+// WithTeamRead, on the agent or mirror host door. No Via is added; its callers
+// are a ledger, and nothing else on those doors gains team scope.
 var teamVias = map[Via]bool{
 	ViaSession: true,
 	ViaDevice:  true,
 }
 
 // TeamScope is the memberships this principal's database queries may use:
-// Teams for a person's own request doors (teamVias), none otherwise.
+// Teams for a person's own request doors (teamVias), or for the one read
+// WithTeamRead marks; none otherwise.
 func (p Principal) TeamScope() Memberships {
-	if teamVias[p.Via] {
+	if teamVias[p.Via] || p.teamRead {
 		return p.Teams
 	}
 	return ""
+}
+
+// WithTeamRead returns ctx with its principal carrying its OWN team
+// memberships (Teams, resolved at the door like every principal's) into the
+// database, whatever its door: the one exception to teamVias, by operator
+// decision, for a person's CHIEF reading its owner's pages (internal/api
+// page_tools.go). It adds no membership and no door; a context with no
+// principal, a scope-all one or a team's is returned as it is (a team carries
+// no memberships). Its call sites are a ledger (ledger_test.go): every caller
+// is a read a person's chief makes, never a write.
+func WithTeamRead(ctx context.Context) context.Context {
+	p, ok := From(ctx)
+	if !ok || p.All() || p.Team {
+		return ctx
+	}
+	p.teamRead = true
+	return context.WithValue(ctx, principalKey{}, p)
 }
