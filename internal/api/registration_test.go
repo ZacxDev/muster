@@ -78,16 +78,17 @@ func fullyWiredServer(t *testing.T) *Server {
 	t.Helper()
 	s := New(nil, AuthConfig{}, log.New(os.Stderr, "", 0))
 	s.UseExtensions(Extensions{
-		Notes:           stubNotesStore{},
-		Agents:          stubAgentsStore{},
-		GitHubApp:       stubGitHubApp{},
-		GitHubAppTeams:  map[int64]bool{12: true},
-		Users:           stubUsers{},
-		APITokens:       stubAPITokens{},
-		SessionLiveness: stubLiveness{},
-		TagAutoDispatch: true,
-		PluginAutostart: true,
-		Provisioner:     stubProvisioner{},
+		Notes:            stubNotesStore{},
+		Agents:           stubAgentsStore{},
+		GitHubApp:        stubGitHubApp{},
+		GitHubAppTeams:   map[int64]bool{12: true},
+		PoolEgressLocked: func(agents.Agent) bool { return false },
+		Users:            stubUsers{},
+		APITokens:        stubAPITokens{},
+		SessionLiveness:  stubLiveness{},
+		TagAutoDispatch:  true,
+		PluginAutostart:  true,
+		Provisioner:      stubProvisioner{},
 		// The Compose chief's settings: registration must not branch on them
 		// (its refusals live inside handlers, not in which routes exist).
 		ComposeChief: &ComposeChief{Credential: func(context.Context, int64) (ComposeChiefCred, error) { return ComposeChiefClaude, nil }},

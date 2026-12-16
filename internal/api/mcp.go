@@ -91,13 +91,60 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 		return mcpComposeChiefInstructions
 	}
 	in := mcpInstructions()
-	if s.isChiefAgent(ctx, a) {
+	switch {
+	case s.isChiefAgent(ctx, a):
 		in = mcpChiefInstructions()
+	case s.publicEgress(a):
+		in += " " + mcpToolchainNote
+		// Leave the database tests to CI by PUSHING: only an agent that has a
+		// repository and may push (readOnlyCloseOut never tells one to).
+		if a.Repo != "" && !s.githubAppReadOnly() {
+			in += " " + mcpCINote
+		} else {
+			in += " " + mcpNoCINote
+		}
 	}
 	if s.attentionToolsOn() {
 		return in + " " + s.attentionInstructionFor(a)
 	}
 	return in
+}
+
+// mcpToolchainNote tells a claude-code agent whose pod has PUBLIC EGRESS
+// (publicEgress; never the chief, whose own prose is separate) where its build
+// and test tools come from. 🔴 IT IS TRUE BECAUSE OF THE IMAGE AND THE
+// EGRESS: the claude-code-agent image carries Nix, single-user, for uid 1000,
+// and no Go, make, python3 or compiler of its own
+// (images/claude-code-agent/Dockerfile, smoke step 14), and Nix fetches from a
+// public binary cache over 443 — which an egress-locked pod cannot reach, so
+// it is not told to. An agent told nothing reports "no Go" as a blocker; one
+// told this fetches the toolchain. And a test that needs a database or another
+// service the pod cannot start (no root, no Docker) is CI's to run.
+const mcpToolchainNote = "Build and test tools are not preinstalled: get them from Nix. In a repository with a flake.nix, " +
+	"run `nix develop` (or `nix develop -c <command>`) for its own dev shell; otherwise " +
+	"`nix shell nixpkgs#<package> … -c <command>` (e.g. nixpkgs#go nixpkgs#gnumake nixpkgs#python3). " +
+	"Packages download from the public binary cache on first use."
+
+// mcpCINote follows mcpToolchainNote for an agent with a repository on a
+// deployment whose GitHub access is not read-only: the tests this pod cannot
+// run are CI's, reached by pushing.
+const mcpCINote = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+	"run in the repository's CI: push your branch and read CI's result rather than reporting the missing service as a blocker."
+
+// mcpNoCINote follows mcpToolchainNote for every other agent (no repository,
+// or MUSTER_GITHUB_APP_ACCESS=read, whose close-out never pushes).
+const mcpNoCINote = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+	"cannot run here: name them in your report as not run, rather than as a blocker."
+
+// publicEgress reports whether claude-code agent a's pod reaches public hosts
+// (DNS and TCP 443): NOT an officer instance (egress-locked: agentspec
+// ClaudeCodeSession.EgressLocked) and NOT a worker of an egress-locked or
+// deploy-key pool (Extensions.PoolEgressLocked).
+func (s *Server) publicEgress(a agents.Agent) bool {
+	if _, _, officer := s.officerOf(a); officer {
+		return false
+	}
+	return s.ext.PoolEgressLocked == nil || !s.ext.PoolEgressLocked(a)
 }
 
 // mcpGitNote tells a claude-code agent how git follows a grant.

@@ -189,8 +189,9 @@ func CheckSpec(caps Capabilities, s Spec) error {
 		return fmt.Errorf("%w: driver has no persistent storage, and the spec asks for a persistent workspace at %q", ErrUnsupported, s.Workspace.Path)
 	}
 	if !caps.ResourceLimits && !s.Resources.IsZero() {
-		return fmt.Errorf("%w: driver cannot enforce resource limits, and the spec sets them (cpu %q/%q, memory %q/%q)",
-			ErrUnsupported, s.Resources.CPURequest, s.Resources.CPULimit, s.Resources.MemoryRequest, s.Resources.MemoryLimit)
+		return fmt.Errorf("%w: driver cannot enforce resource limits, and the spec sets them (cpu %q/%q, memory %q/%q, ephemeral storage %q/%q)",
+			ErrUnsupported, s.Resources.CPURequest, s.Resources.CPULimit, s.Resources.MemoryRequest, s.Resources.MemoryLimit,
+			s.Resources.EphemeralStorageRequest, s.Resources.EphemeralStorageLimit)
 	}
 	if !caps.NetworkIsolation && s.Network.Isolate {
 		return fmt.Errorf("%w: driver cannot isolate an instance's network, and the spec asks for network isolation; "+
