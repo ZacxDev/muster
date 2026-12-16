@@ -57,9 +57,17 @@ func badgeOf(t *testing.T, page string) (string, int) {
 }
 
 // noAsksBlock: the page draws none of the removed block — its element, its
-// chip, its hide — and no answer form for an ask.
+// chip, its hide — and no answer form for an ask outside the chat's running-
+// turn slot (ui.TurnAsksSlot: the agent's asks of the turn not stored yet, at
+// the chat's end, where an ask is answered in the chat itself — not the
+// removed block, whose element and chip stay refused above it).
 func noAsksBlock(t *testing.T, name, page string) {
 	t.Helper()
+	if i := strings.Index(page, `id="`+ui.TurnAsksID+`"`); i >= 0 {
+		if j := strings.Index(page[i:], `id="chat-working"`); j >= 0 {
+			page = page[:i] + page[i+j:]
+		}
+	}
 	for _, bad := range []string{`id="asker-asks"`, `id="asker-asks-chip"`, "data-asker-asks-hide", "Hide until next ask", `action="/asks/asks/`} {
 		if strings.Contains(page, bad) {
 			t.Errorf("%s draws %q: the asks block is gone", name, bad)
@@ -93,15 +101,35 @@ func asksListed(page string) map[int64]bool {
 // no linked badge.
 func TestAnAgentPageCountsItsOwnOpenAsksInItsHeader(t *testing.T) {
 	f := newAttnFixture(t)
-	f.ask(t, f.opTok, "Ship the migration tonight?", "ship it", "wait for Monday")
-	f.ask(t, f.opTok, "And tag it?")
-	f.ask(t, f.op2Tok, "Rotate the other key?")
+	ship := f.ask(t, f.opTok, "Ship the migration tonight?", "ship it", "wait for Monday")
+	tag := f.ask(t, f.opTok, "And tag it?")
+	other := f.ask(t, f.op2Tok, "Rotate the other key?")
 	answered := f.ask(t, f.opTok, "Already answered?")
 	if _, err := f.srv.answerAsk(asUser(1), answered, "yes"); err != nil {
 		t.Fatal(err)
 	}
 	page := f.pageFollow(t, "/agents/"+f.op.Name)
 	noAsksBlock(t, "the agent page", page)
+	// Its open asks, filed in a turn that stored no reply, are answered in
+	// the chat itself: the running turn's slot (ui.TurnAsksSlot) — this
+	// agent's only.
+	slot := page
+	if i := strings.Index(slot, `id="`+ui.TurnAsksID+`"`); i >= 0 {
+		slot = slot[i:]
+		if j := strings.Index(slot, `id="chat-working"`); j >= 0 {
+			slot = slot[:j]
+		}
+	} else {
+		slot = ""
+	}
+	for _, id := range []int64{ship, tag} {
+		if !strings.Contains(slot, `action="`+askAnswerPath(strconv.FormatInt(id, 10))+`"`) {
+			t.Errorf("the chat's slot does not answer ask %d:\n%s", id, slot)
+		}
+	}
+	if strings.Contains(slot, `data-ask-card-id="`+strconv.FormatInt(other, 10)+`"`) {
+		t.Errorf("the chat's slot draws another agent's ask:\n%s", slot)
+	}
 	href, n := badgeOf(t, page)
 	if want := "/asks?from=" + url.QueryEscape("agent:"+f.op.Name); href != want || n != 2 {
 		t.Errorf("the badge: %q counting %d, want %q counting 2", href, n, want)
