@@ -51,7 +51,7 @@ func TestAQuestionCardsOtherBoxHasTheMicWhileDictationIsOn(t *testing.T) {
 
 // TestAnAnswerableInlineCardCarriesTheMic: askCardOf, THE composer of an
 // inline ask card, hands an answerable card the microphone path while
-// dictation is on — and never a card with no box (a session link's holder).
+// dictation is on, and not while it is off.
 func TestAnAnswerableInlineCardCarriesTheMic(t *testing.T) {
 	s, now := mentionServer(t)
 	a := mentionAskRows(now)[askPlain]
@@ -66,6 +66,10 @@ func TestAnAnswerableInlineCardCarriesTheMic(t *testing.T) {
 	if inline, _ := ui.AskCardHTML(c); !strings.Contains(inline, `data-dictate-input="akf-501-t"`) {
 		t.Errorf("the card's box has no mic:\n%s", inline)
 	}
+	// INVARIANT GUARD, not regression coverage: askCardOf returns a link
+	// holder's card at its ViaSessionLink exit, before the box (AnswerPath)
+	// and so before the mic is ever set, so this cannot go red by a change to
+	// the mic's own guard. It pins only that the early exit stays ahead of it.
 	if w, ok := s.askCardOf(linkWatcher(1), a, askCardOwn); !ok || w.Dictate != "" {
 		t.Errorf("a link holder's card (no box) was handed the mic: %+v", w)
 	}
@@ -75,7 +79,9 @@ func TestAnAnswerableInlineCardCarriesTheMic(t *testing.T) {
 // renderer of #chat-log (the page, the chief panel, the refetch, the view
 // strip), so a waiting ask_owner card's "Other" box keeps its mic on the
 // refetch too — which built its view with no microphone path, and took the
-// mic away from the card the page had drawn.
+// mic away from the card the page had drawn. This builds the refetch's view;
+// the strip's own reveal of the mic its script puts on the page is pinned in
+// internal/ui (TestTheChiefStripShowsItsCardsMics).
 func TestEveryChatLogDrawsTheChiefsCardWithItsMic(t *testing.T) {
 	srv, _ := viewServer(t, nil)
 	srv.ext.Transcriber = stubTranscriber{}

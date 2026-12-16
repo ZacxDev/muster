@@ -111,6 +111,44 @@ func TestTheChiefsQuestionCardsOtherBoxHasTheMicrophone(t *testing.T) {
 	}
 }
 
+// TestTheChiefsStoredQuestionCardHasTheMicrophone: a STORED ask_owner card —
+// its result names its attention ask, or the server's OwnerCards does — is
+// drawn from the ask's state (storedOwnerAskCard), a path the transcript-drawn
+// card above never reaches. While the ask is open, its "Other" box carries
+// exactly one mic, its ↑ clicking the card's Send.
+func TestTheChiefsStoredQuestionCardHasTheMicrophone(t *testing.T) {
+	named := askRows("ask_owner")
+	named[2].Content = `{"` + OwnerCardAskIDKey + `":77}`
+	empty := askRows("ask_owner")
+	empty[2].Content = ""
+	for _, c := range []struct {
+		name string
+		v    AgentDetailView
+	}{
+		{"result names the ask", AgentDetailView{Name: "chief", Messages: named, Dictate: TranscribePath}},
+		{"server's OwnerCards names it", AgentDetailView{Name: "chief", Messages: empty, Dictate: TranscribePath,
+			OwnerCards: map[string]OwnerCardState{"call_ask_1": {AskID: 77, Status: OwnerCardOpen}}}},
+	} {
+		body, _, err := ChatLogBody(c.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := string(body)
+		if !strings.Contains(page, `data-owner-ask-state="`+OwnerAskWaiting+`"`) {
+			t.Fatalf("%s: no waiting card drawn:\n%s", c.name, page)
+		}
+		if n := strings.Count(page, `data-dictate="`+TranscribePath+`"`); n != 1 {
+			t.Errorf("%s: the stored waiting card drew %d mics, want exactly 1", c.name, n)
+			continue
+		}
+		box := regexp.MustCompile(`<textarea id="([^"]+)" name="other"`).FindStringSubmatch(page)
+		if box == nil {
+			t.Fatalf("%s: no Other box with an id:\n%s", c.name, page)
+		}
+		boxRecorder(t, c.name, page, box[1], submitID(t, c.name, page, `data-owner-ask-send`))
+	}
+}
+
 // TestAnInlineAskCardsBoxHasTheMicrophone: an answerable inline ask card's
 // box has the mic, its ↑ clicking the card's Send (askCardJS's post, or an
 // InChat card's chat line), drawn in PHRASING content: the card may sit inside
@@ -160,5 +198,27 @@ func TestCardsRedrawnInPlaceShowTheirMics(t *testing.T) {
 		StepUp: stepUpFixture(), Nonce: "0123456789abcdef", Dictate: TranscribePath}))
 	if !strings.Contains(page, `log.dispatchEvent(new Event('`+DictateRevealEvent+`', { bubbles: true }))`) {
 		t.Error("the Rendered view's batch does not show the mics of the rows it drew")
+	}
+}
+
+// TestTheChiefStripShowsItsCardsMics: a session view's chief strip is drawn by
+// the chat log's own renderer (Surface ChatSurfaceViewStrip), which draws the
+// chief's waiting question card with its mic, and put on the page by
+// viewChiefScript's innerHTML — so the script tells the dictation script to
+// show the mics in what it drew, or the mic stays hidden.
+func TestTheChiefStripShowsItsCardsMics(t *testing.T) {
+	body, _, err := ChatLogBody(AgentDetailView{Name: "chief", Messages: askRows("ask_owner"), Dictate: TranscribePath,
+		Surface: ChatSurfaceViewStrip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(body), `data-dictate="`+TranscribePath+`"`); n != 1 {
+		t.Errorf("the strip's waiting question card drew %d mics, want 1", n)
+	}
+	js := renderString(t, viewChiefScript())
+	fill, reveal := strings.Index(js, `log.innerHTML = html;`),
+		strings.Index(js, `log.dispatchEvent(new Event('`+DictateRevealEvent+`', { bubbles: true }))`)
+	if fill < 0 || reveal < 0 || reveal < fill {
+		t.Errorf("viewChiefScript does not show the mics after it fills the strip (fill at %d, reveal at %d)", fill, reveal)
 	}
 }
