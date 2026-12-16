@@ -8,7 +8,7 @@ import (
 	. "maragu.dev/gomponents/html"
 )
 
-// THE ATTENTION QUEUE's navigation entry: a link to /attention (a standalone
+// THE ATTENTION QUEUE's navigation entry: a link to /asks (a standalone
 // document, rendered by internal/api) with a live count of what is waiting on
 // the owner.
 //
@@ -22,7 +22,7 @@ import (
 // refused mid-test). TestTheBadgeFragmentCannotRetriggerItself pins it.
 
 // AttentionBadgePath is the badge fragment's route.
-const AttentionBadgePath = "/attention/badge"
+const AttentionBadgePath = "/asks/badge"
 
 // attentionBadgeTrigger refreshes the badge on the queue's SSE event (the
 // shell's /events stream; internal/api's EventAttentionChanged), on load, and
@@ -98,7 +98,7 @@ const attentionCatchUpMs = 2000
 // (event: internal/api's EventAttentionChanged) it re-fetches src into it —
 // unless the owner is typing an answer (askBusyFunc), in which case it waits
 // until they leave the field, or an Asks card is collapsing out
-// (AsksCollapsingAttr), in which case it waits for the collapse to end. The /attention page's list and a mirrored
+// (AsksCollapsingAttr), in which case it waits for the collapse to end. The /asks page's list and a mirrored
 // window's asks badge (AskerAsksLive) use it; each is its own document (no
 // htmx), so it opens its own stream.
 //
@@ -107,7 +107,7 @@ const attentionCatchUpMs = 2000
 // stream subscribes later, after the document's scripts run. An event in
 // between reaches neither, and nothing re-read the list until the minute's
 // backstop: an ask filed while the Asks page loaded was missing from it for
-// up to a minute (e2e routing-rules.spec's phone variant, which opens /attention
+// up to a minute (e2e routing-rules.spec's phone variant, which opens /asks
 // just as the chief's proposal is filed, failed on it in CI). So each stream's
 // first event, its hello (StreamHelloEvent: the stream's mark, read after it
 // subscribed), re-reads the list — unless it is the document's first stream
@@ -244,7 +244,7 @@ const askerAsksTrigger = "sse:" + askerAsksEvent + " delay:50ms, every 60s"
 // (suggest_row.go blocked(), the server's own rule: suggest.go withholds them
 // while any ask from the session is open).
 //
-// A full navigation (hx-boost="false"): /attention is a standalone document,
+// A full navigation (hx-boost="false"): /asks is a standalone document,
 // never a body swap of the agent page's shell (attentionLink's rule).
 func AskerAsksBadgeHTML(n int, href string, open bool) string {
 	mark := ""

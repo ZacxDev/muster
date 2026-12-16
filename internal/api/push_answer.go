@@ -12,7 +12,7 @@ import (
 // from the notification").
 //
 // The browser's service worker (web/static/sw.js answerFromShade) posts a
-// pressed option to THE ask's own answer route, POST /attention/asks/{id}/answer
+// pressed option to THE ask's own answer route, POST /asks/asks/{id}/answer
 // — the Attention view's, behind the same session, the same origin check and
 // the same answerAsk — with pushAnswerHeader set, and reads back one word of
 // JSON instead of a page: what to replace the notification with.

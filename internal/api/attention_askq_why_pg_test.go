@@ -38,7 +38,7 @@ func TestAHeldQuestionShowsItsSessionsFocusAndLastWordsAndNoOtherSessions(t *tes
 			t.Fatal(err)
 		}
 	}
-	body := f.page(t, "/attention/items")
+	body := f.page(t, "/asks/items")
 	li := func(key string) string {
 		i := strings.Index(body, `<li id="`+key+`"`)
 		if i < 0 {

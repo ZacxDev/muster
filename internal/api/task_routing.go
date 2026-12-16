@@ -33,7 +33,7 @@ import (
 // event (internal/plugins/task_events.go), and the chief decides, with one of
 // three chief-only tools:
 //
-//	task_route_attention  put it in front of the owner (an ask on /attention)
+//	task_route_attention  put it in front of the owner (an ask on /asks)
 //	task_forward          pass the change to the agent already working it
 //	agent_dispatch         start a new agent on it (MUSTER_CHIEF_DISPATCH_OWNERS:
 //	                      opt-in per owner, capped, idempotent per task)
@@ -41,7 +41,7 @@ import (
 // Until the chief ROUTES a task — there is no chief, it is stopped, busy or
 // unreachable (the event stays queued, retried at each plugin claim), or it took
 // the event and did not act (its turn failed, it called no tool, its call was
-// refused) — the task is listed on /attention as "Task to route": the attention
+// refused) — the task is listed on /asks as "Task to route": the attention
 // queue is the default whenever the chief does not decide.
 //
 // 🔴 WHAT THE TASK SAYS IS DATA. The event is muster's own structured record;

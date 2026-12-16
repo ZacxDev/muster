@@ -164,7 +164,7 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 		// line sent from this chat.
 		body = P(g.Attr("data-owner-ask-proposes", ""), Class("break-words text-xs text-fg2"),
 			g.Text("This question proposes sending a text to one of your sessions. "),
-			g.If(askID > 0, A(Href("/attention/asks/"+strconv.FormatInt(askID, 10)), Class("font-semibold text-accent"),
+			g.If(askID > 0, A(Href("/asks/asks/"+strconv.FormatInt(askID, 10)), Class("font-semibold text-accent"),
 				g.Text("Open it to see the text and decide"))))
 	} else if state == OwnerAskClosed {
 		body = P(g.Attr("data-owner-ask-closed", ""), g.Attr("role", "status"), Class("break-words text-xs text-muted"),

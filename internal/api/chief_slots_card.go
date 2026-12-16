@@ -503,7 +503,7 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 
 // --- the Stop -------------------------------------------------------------------
 
-// handleChiefSlotsStop is POST /attention/chief-slots/{ask}/agents/{id}/stop:
+// handleChiefSlotsStop is POST /asks/chief-slots/{ask}/agents/{id}/stop:
 // a row's Stop. See the file's header for who may. Lands back where it was
 // tapped (back): the ask's page, or the Asks feed at the card (still open,
 // the row now Stopped) — settled there once no agent it lists runs.

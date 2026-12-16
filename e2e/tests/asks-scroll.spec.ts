@@ -74,20 +74,20 @@ for (const vp of [
 
     test('the feed, every History tab, a search and Back land at the top (invariant)', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
       // The page is long enough to scroll (else 0 is no measurement).
       expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(400);
       expect(await settledY(page), 'the feed').toBe(0);
       for (const tab of ['done', 'archived']) {
-        await page.goto(origin + '/attention/history?tab=' + tab);
+        await page.goto(origin + '/asks/history?tab=' + tab);
         await expect(selectedTab(page)).toHaveAttribute('data-tab', tab);
         expect(await settledY(page), tab).toBe(0);
       }
-      await page.goto(origin + '/attention?q=release');
+      await page.goto(origin + '/asks?q=release');
       await expect(page.locator('[data-testid="asks-search-results"]')).toBeVisible();
       expect(await settledY(page), 'a search result page').toBe(0);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await page.goto(origin + '/agents');
       await page.goBack();
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
@@ -106,7 +106,7 @@ for (const vp of [
       const { width, height } = vp.use.viewport;
       await page.setViewportSize({ width, height: 10_000 });
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator(`#ask-${ids.mkt_ask}`)).toBeVisible();
       await page.waitForLoadState('load');
       // Nothing to scroll yet (else this is the invariant above again).
@@ -141,7 +141,7 @@ for (const vp of [
 
     test('a live refresh never pulls the page down to the last focused card', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       // Answer the tenth card: focus moves to the card after it, deep in the
       // feed (the page scrolls there — the reader asked for that).
       const card = page.locator('#attention-items > li[data-asks-card]').nth(9);
@@ -158,7 +158,7 @@ for (const vp of [
       // Another card is dismissed elsewhere: the queue's event, a refresh.
       // (Counted: the open cards; the settled one is kept through it.)
       const before = await page.locator('#attention-items > li[data-asks-card]:not([data-asks-settled])').count();
-      const st = await page.evaluate((id) => fetch('/attention/asks/' + id + '/cancel', { method: 'POST', credentials: 'same-origin' }).then((r) => r.status), ids.product_ask);
+      const st = await page.evaluate((id) => fetch('/asks/asks/' + id + '/cancel', { method: 'POST', credentials: 'same-origin' }).then((r) => r.status), ids.product_ask);
       expect(st, 'the dismissal elsewhere').toBeLessThan(400);
       await expect(page.locator(`#ask-${ids.product_ask}`), 'the refresh ran').toHaveCount(0);
       expect(await page.locator('#attention-items > li[data-asks-card]:not([data-asks-settled])').count()).toBe(before - 1);
@@ -173,7 +173,7 @@ for (const vp of [
       // grid fills a wide window with more), and not tall.
       await page.setViewportSize({ width: Math.min(vp.use.viewport.width, 1024), height: 600 });
       await signIn(page, origin);
-      await page.goto(origin + '/attention/history');
+      await page.goto(origin + '/asks/history');
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
       // Long enough to scroll (else 0 is no measurement).
       expect(await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight)).toBeGreaterThan(400);
@@ -193,11 +193,11 @@ for (const vp of [
 
       // A link's fragment names a card of another tab: the page opens that tab
       // (an old ?tab=archived link to a closed ask); a tab change drops it.
-      await page.goto(origin + `/attention/history?tab=archived#answered-${ids.mkt_answered}`);
+      await page.goto(origin + `/asks/history?tab=archived#answered-${ids.mkt_answered}`);
       await expect(selectedTab(page)).toHaveAttribute('data-tab', 'done');
       await expect(page.locator(`#answered-${ids.mkt_answered}`)).toBeVisible();
       await page.locator('#asks-tabs-tab-archived').click();
-      await expect(page).toHaveURL(origin + '/attention/history?tab=archived');
+      await expect(page).toHaveURL(origin + '/asks/history?tab=archived');
       await page.reload();
       await expect(selectedTab(page), 'the reload re-opened the tab the fragment named').toHaveAttribute('data-tab', 'archived');
       expect(await settledY(page)).toBe(0);
@@ -207,10 +207,10 @@ for (const vp of [
       await signIn(page, origin);
       // An ask's fragment, deep in the Open feed.
       const deep = await (async () => {
-        await page.goto(origin + '/attention');
+        await page.goto(origin + '/asks');
         return page.locator('#attention-items > li[data-asks-card]').nth(12).getAttribute('id');
       })();
-      await page.goto(origin + `/attention#${deep}`);
+      await page.goto(origin + `/asks#${deep}`);
       await expect(page.locator(`[id="${deep}"]`)).toBeVisible();
       expect(await settledY(page), 'the page scrolled to the card').toBeGreaterThan(400);
       // At the top of the screen, under the sticky header (its scroll margin).
@@ -219,7 +219,7 @@ for (const vp of [
       expect(top, 'the card is at the top of the screen').toBeLessThan(160);
       // A search for a draft's id goes to its card in the feed (the agent's
       // reply draft: no step-up card names it, so the id finds one thing).
-      await page.goto(origin + `/attention?q=${encodeURIComponent('draft ' + ids.agent_draft)}`);
+      await page.goto(origin + `/asks?q=${encodeURIComponent('draft ' + ids.agent_draft)}`);
       await expect(page).toHaveURL(new RegExp(`#draft-${ids.agent_draft}$`));
       await expect(page.locator(`#asks-drafts-pending #draft-${ids.agent_draft}`)).toBeInViewport();
     });

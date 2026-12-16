@@ -285,7 +285,7 @@ for (const vp of [
       // The tap: the Asks page, filtered to this session, listing its 3 asks
       // and not the dispatched agent's open one.
       const asks = page.locator('#attention-items [data-attention-item]');
-      await Promise.all([page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + NAME), openBadge(page)]);
+      await Promise.all([page.waitForURL((u) => u.pathname === '/asks' && u.searchParams.get('from') === 'agent:' + NAME), openBadge(page)]);
       // Whose asks these are: the filter's line, naming the agent (the chip
       // row is gone: the one feed).
       const line = page.locator('[data-testid="asks-filter"]');
@@ -301,14 +301,14 @@ for (const vp of [
       // Show all is the whole queue: the other session's ask is there (the
       // control that it was open and listable).
       await press(page, '[data-asks-filter-all]');
-      await page.waitForURL((u) => u.pathname === '/attention' && !u.searchParams.has('from'));
+      await page.waitForURL((u) => u.pathname === '/asks' && !u.searchParams.has('from'));
       await expect(page.locator('#attention-items [data-attention-item]').filter({ hasText: 'Dispatched question' })).toHaveCount(1);
 
       // The other session: its own count, its own one ask.
       await page.goto(origin + '/agents/' + DISPATCHED);
       await expect(badge(page)).toHaveText('1');
       await badgeShown(page, 1);
-      await Promise.all([page.waitForURL((u) => u.pathname === '/attention' && u.searchParams.get('from') === 'agent:' + DISPATCHED), openBadge(page)]);
+      await Promise.all([page.waitForURL((u) => u.pathname === '/asks' && u.searchParams.get('from') === 'agent:' + DISPATCHED), openBadge(page)]);
       await expect(asks).toHaveCount(1);
       await expect(page.locator('[data-testid="asks-filter"]')).toBeVisible();
       await expect(asks.first()).toContainText('Dispatched question: retry the flaky job?');

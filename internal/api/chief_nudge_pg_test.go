@@ -668,7 +668,7 @@ func TestChiefNudgeALiveAskIsANoticeNeverAnsweredNorRelayed(t *testing.T) {
 		a.Question != "Waiting on you: Merge into main or into release?" || len(a.Options) != 0 {
 		t.Fatalf("the notice %+v %v", a, err)
 	}
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	item := body[strings.Index(body, `id="`+attentionAskKey(a.ID)+`"`):]
 	item = item[:strings.Index(item, "</li>")]
 	for _, want := range []string{`data-kind="notice"`, `data-attention-title>Gold<`, `data-attention-source>on ws<`, `data-info-code="">tmux main:1 @ ws</code>`,
@@ -684,7 +684,7 @@ func TestChiefNudgeALiveAskIsANoticeNeverAnsweredNorRelayed(t *testing.T) {
 		t.Fatal("the notice's page has an answer box")
 	}
 	rd, hdr := form(url.Values{"answer": {"main — and squash it."}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusConflict {
 		t.Fatalf("an answer to a notice: %d, want 409", w.Code)
 	}
 	f.pass(t)
@@ -725,7 +725,7 @@ func TestChiefNudgeAnAnsweredLegacyNudgeAskIsClosedNotRelayed(t *testing.T) {
 	}
 	d := f.legacyNudgeAsk(t, f.one(t))
 	rd, hdr := form(url.Values{"answer": {"main — and squash it."}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(d.AskID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
 	f.pass(t)
@@ -763,7 +763,7 @@ func TestAnAgentsOwnAskIsStillDeliveredWithNudgesLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	rd, hdr := form(url.Values{"option": {"cold"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
 	f.srv.WaitForAttentionDeliveries()
@@ -881,7 +881,7 @@ func TestChiefNudgeCoverageLeavesOutOfficersTheChiefAndOtherUsersAgents(t *testi
 func TestChiefNudgesTabListsDecisions(t *testing.T) {
 	f := newNudgeFixture(t, false)
 	f.pass(t)
-	body := f.page(t, "/attention/history?tab=nudges")
+	body := f.page(t, "/asks/history?tab=nudges")
 	if got := selectedTab(t, body, "asks-tabs-tab-"+asksTabNudges); got != "true" {
 		t.Fatalf("the nudges tab is not selected: %q", got)
 	}
@@ -1107,7 +1107,7 @@ func TestChiefNudgeTheClassifierLineDecidesTheDefault(t *testing.T) {
 	if sent != "CI is green on the PR. Shall I merge it?" {
 		t.Fatalf("the classifier was sent %q, not the session's last message", sent)
 	}
-	body := f.page(t, "/attention/history?tab=nudges")
+	body := f.page(t, "/asks/history?tab=nudges")
 	if !strings.Contains(body, "Classifier: needs_input · ask score 0.91 (needs_input 0.81, asks_permission 0.10, neither 0.09) · typesafe/jev-1.14-fake") {
 		t.Fatalf("the tab lacks the classification:\n%s", htmlRegion(body, `data-testid="nudges-list"`, `</ul>`))
 	}
@@ -1161,7 +1161,7 @@ func TestChiefNudgeAClassifierFailureFallsBackToTheChief(t *testing.T) {
 	if checks, _ := f.gw.seen(); len(checks) != 1 {
 		t.Fatalf("the chief was not asked: %v", checks)
 	}
-	if body := f.page(t, "/attention/history?tab=nudges"); !strings.Contains(body, "Classifier: failed (http-502); the chief decided alone") {
+	if body := f.page(t, "/asks/history?tab=nudges"); !strings.Contains(body, "Classifier: failed (http-502); the chief decided alone") {
 		t.Fatal("the tab does not show the classifier's failure")
 	}
 }
@@ -1194,7 +1194,7 @@ func TestChiefNudgeMusterPutsNoSessionTextInTheGenericAsk(t *testing.T) {
 	}
 	queued0 := f.queuedRows(t)
 	rd, hdr := form(url.Values{})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(d.AskID, 10)+"/cancel", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(d.AskID, 10)+"/cancel", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss: %d", w.Code)
 	}
 	f.pass(t)

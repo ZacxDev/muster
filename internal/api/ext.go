@@ -538,7 +538,7 @@ type Extensions struct {
 
 	// Attention is the attention queue's explicit asks (internal/attention,
 	// migration 0025). nil (no database): the attention tools are not offered,
-	// /attention answers 404, and no link is drawn.
+	// /asks answers 404, and no link is drawn.
 	Attention attention.Store
 	// AskLog is the ask log (internal/asklog, migration 0089; MUSTER_ASK_LOG):
 	// every question an agent puts to its owner, with its answer, recorded

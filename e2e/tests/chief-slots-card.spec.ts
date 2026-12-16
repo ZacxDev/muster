@@ -66,7 +66,7 @@ for (const [label, viewport] of sizes) {
     test('the card lists the agents holding the slots, and stops two of them in one sitting', async ({ page }) => {
       const s = JSON.parse(fix('seed', '1', prefix)) as Seeded;
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const card = page.locator(`#ask-${s.card}`);
       await expect(card).toBeVisible();
       await expect(card).toContainText("Chief's slots");
@@ -93,14 +93,14 @@ for (const [label, viewport] of sizes) {
       // row reads Stopped with no button, and every other row keeps its Stop.
       const row = (i: number) => page.locator(`#ask-${s.card} [data-chief-slot][data-agent-id="${s.agents[i]}"]`);
       await stop.click();
-      await page.waitForURL(new RegExp(`/attention#ask-${s.card}$`));
+      await page.waitForURL(new RegExp(`/asks#ask-${s.card}$`));
       await expect(row(1).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
       await expect(row(1).locator('[data-chief-slot-stop]')).toHaveCount(0);
       await expect(row(0).locator('[data-chief-slot-stop]')).toHaveText('Stop');
       await expect(row(2).locator('[data-chief-slot-stop]')).toHaveText('Stop');
 
       await row(2).locator('[data-chief-slot-stop]').click();
-      await page.waitForURL(new RegExp(`/attention#ask-${s.card}$`));
+      await page.waitForURL(new RegExp(`/asks#ask-${s.card}$`));
       await expect(row(2).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
       await expect(row(1).locator('[data-chief-slot-stopped]')).toHaveText('Stopped');
       await expect(row(0).locator('[data-chief-slot-stop]')).toHaveText('Stop');

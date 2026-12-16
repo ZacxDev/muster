@@ -76,7 +76,7 @@ func TestASilentPayloadReachesOnlyDevicesThatShowItQuietly(t *testing.T) {
 // kept the old count and its stale link.
 func TestASilentUpdateReachesPairedPhonesAsAnUpdate(t *testing.T) {
 	p := Payload{Type: "attention", ID: "attention-session-x", Tag: "attention-session-x", Title: "2 sessions waiting",
-		Data: map[string]string{"url": "/attention/open/session-x"}, Update: true, Silent: true}
+		Data: map[string]string{"url": "/asks/open/session-x"}, Update: true, Silent: true}
 	sent := fanOut(t, p)
 	if !strings.Contains(sent[epFCM], `"silent":true`) {
 		t.Fatalf("the FCM browser got %q; want the payload, silent", sent[epFCM])
@@ -85,7 +85,7 @@ func TestASilentUpdateReachesPairedPhonesAsAnUpdate(t *testing.T) {
 	if err := json.Unmarshal([]byte(sent[epNtfy]), &v2); err != nil {
 		t.Fatalf("the paired phone got %q: %v", sent[epNtfy], err)
 	}
-	if !v2.Update || v2.Tag != "attention-session-x" || v2.Title != "2 sessions waiting" || v2.URL != "/attention/open/session-x" {
+	if !v2.Update || v2.Tag != "attention-session-x" || v2.Title != "2 sessions waiting" || v2.URL != "/asks/open/session-x" {
 		t.Fatalf("the paired phone's payload v2: %+v; want the update, in place, under the same tag", v2)
 	}
 	if b, ok := sent[epApple]; ok {

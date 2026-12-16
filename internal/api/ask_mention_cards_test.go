@@ -156,7 +156,7 @@ func TestAnAskMarkerResolvesOnlyTheOwnersOwn(t *testing.T) {
 		`data-ask-card="open" data-ask-card-id="501"`, `data-ask-card="answered" data-ask-card-id="502"`,
 		`data-ask-card="expired" data-ask-card-id="503"`, `data-ask-card="cancelled" data-ask-card-id="504"`,
 		`>Ship the retry fix?</a>`, `>It touches the billing path.</span>`, `<span data-ask-card-source="">fix-login</span>`, `>10 min ago</time>`,
-		`href="/attention/open/ask-501"`,
+		`href="/asks/open/ask-501"`,
 		"; theirs an ask; team an ask; chief an ask; ghost an ask; key <span",
 	} {
 		if !strings.Contains(html, want) {
@@ -217,7 +217,7 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	c, _ := s.askMentionCard(cardsAs(1), askPlain)
 	feed := askAnswerFormHTML(askItem(rows[askPlain]), "501", askFormPlace{})
 	action := regexp.MustCompile(`<form method="POST" action="([^"]+)"`).FindStringSubmatch(feed)
-	if action == nil || action[1] != c.AnswerPath || c.AnswerPath != "/attention/asks/501/answer" {
+	if action == nil || action[1] != c.AnswerPath || c.AnswerPath != "/asks/asks/501/answer" {
 		t.Fatalf("the card posts to %q, the Attention view's form to %v", c.AnswerPath, action)
 	}
 	if c, _ := s.askMentionCard(cardsAs(1), askMulti); !c.Multi || len(c.Options) != 2 {
@@ -227,7 +227,7 @@ func TestOnlyAPlainOpenAskAnswersInPlace(t *testing.T) {
 	if strings.Contains(html, "<button") || strings.Contains(html, "<form") || strings.Contains(html, "<textarea") {
 		t.Errorf("a step-up card draws an answer control:\n%s", html)
 	}
-	if !strings.Contains(html, `href="/attention/asks/506" hx-boost="false" data-ask-card-stepup=""`) {
+	if !strings.Contains(html, `href="/asks/asks/506" hx-boost="false" data-ask-card-stepup=""`) {
 		t.Errorf("the step-up card does not offer its sign-in on its own page:\n%s", html)
 	}
 	if !strings.Contains(html, `>Approve a content set?</a>`) || !strings.Contains(html, `<span data-ask-card-source="">muster</span>`) {

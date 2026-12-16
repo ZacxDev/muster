@@ -19,7 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE ASKS PAGE (asks_drafts.go), on real Postgres: /attention is renamed Asks
+// THE ASKS PAGE (asks_drafts.go), on real Postgres: /asks is renamed Asks
 // and split into an "Ask" tab (the queue without its reply drafts) and a
 // "Reply drafts" tab with two views, Awaiting decision and Archived. A draft
 // leaves Awaiting the moment it is decided and is drawn in Archived with its
@@ -91,7 +91,7 @@ func draftAnchor(id int64) string { return `id="draft-` + strconv.FormatInt(id, 
 // one pending reply draft. The page is "Asks"; the Ask tab lists the ask and
 // the session but NOT the draft (it points at the Reply drafts tab instead);
 // the draft is under Reply drafts → Awaiting decision; the badge still counts
-// all three; the draft's queue link, the tab query and an old /attention#ask-N
+// all three; the draft's queue link, the tab query and an old /asks#ask-N
 // link all land; /plugins no longer draws drafts.
 func TestTheAsksPageSplitsAsksFromReplyDrafts(t *testing.T) {
 	f := newAttnFixture(t)
@@ -99,7 +99,7 @@ func TestTheAsksPageSplitsAsksFromReplyDrafts(t *testing.T) {
 	_, d := f.pendingDraft(t, "Sounds good.")
 	ask, draft := `id="ask-`+strconv.FormatInt(askID, 10)+`"`, draftAnchor(d.ID)
 
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	for _, want := range []string{"<title>Asks · muster</title>", `>Asks</h1>`, `data-asks-history-link>History</a>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
@@ -133,13 +133,13 @@ func TestTheAsksPageSplitsAsksFromReplyDrafts(t *testing.T) {
 	}
 
 	// The live list's fragment is the Ask tab's list too.
-	items := f.page(t, "/attention/items")
+	items := f.page(t, "/asks/items")
 	if strings.Contains(items, draft) || !strings.Contains(items, ask) || strings.Contains(items, "attention-drafts-pointer") {
-		t.Fatalf("/attention/items: want the ask, not the draft or a drafts line:\n%s", items)
+		t.Fatalf("/asks/items: want the ask, not the draft or a drafts line:\n%s", items)
 	}
 
 	// The badge still counts the draft: ask + session + draft.
-	if b := f.page(t, "/attention/badge"); !strings.Contains(b, `data-count="3"`) {
+	if b := f.page(t, "/asks/badge"); !strings.Contains(b, `data-count="3"`) {
 		t.Fatalf("the badge: %s; want 3 (the pending draft still counts)", b)
 	}
 
@@ -155,25 +155,25 @@ func TestTheAsksPageSplitsAsksFromReplyDrafts(t *testing.T) {
 			link = it.Link
 		}
 	}
-	if want := "/attention?tab=drafts#draft-" + strconv.FormatInt(d.ID, 10); link != want {
+	if want := "/asks?tab=drafts#draft-" + strconv.FormatInt(d.ID, 10); link != want {
 		t.Fatalf("the draft's queue link is %q; want %q", link, want)
 	}
 
 	// The old ?tab=drafts draws the feed, the draft a card of it.
-	dp := f.page(t, "/attention?tab=drafts")
+	dp := f.page(t, "/asks?tab=drafts")
 	if strings.Contains(dp, `id="asks-tabs"`) || !strings.Contains(pendingList(dp), draft) {
 		t.Fatal("?tab=drafts does not draw the feed with the draft")
 	}
 	// History's Drafts tab is the decided ones: the pending draft is not there.
-	ap := f.page(t, "/attention/history?tab=archived")
+	ap := f.page(t, "/asks/history?tab=archived")
 	if !archivedShown(t, ap) || strings.Contains(ap, `id="asks-drafts-pending"`) || strings.Contains(archivedList(ap), draft) {
 		t.Fatal("History ?tab=archived does not open the decided drafts alone")
 	}
-	// An old /attention#ask-N link (a phone's notification, an agent card's
+	// An old /asks#ask-N link (a phone's notification, an agent card's
 	// badge): the fragment never reaches the server, so the plain page must
 	// draw that ask.
 	if !strings.Contains(askList(page), ask) {
-		t.Fatal("/attention#ask-N: the ask is not drawn")
+		t.Fatal("/asks#ask-N: the ask is not drawn")
 	}
 
 	// /plugins keeps its plugins and loses the drafts; an old /plugins#draft-N
@@ -182,7 +182,7 @@ func TestTheAsksPageSplitsAsksFromReplyDrafts(t *testing.T) {
 	if strings.Contains(pp, `id="draft-`) || strings.Contains(pp, "data-draft-approve") || strings.Contains(pp, `id="term-confirm"`) {
 		t.Fatal("/plugins still draws reply drafts (or their confirm dialog)")
 	}
-	if !strings.Contains(pp, `data-testid="plugins-drafts-moved"`) || !strings.Contains(pp, `window.location.replace('/attention?tab=drafts&draft=' + window.location.hash.slice(7) + window.location.hash)`) {
+	if !strings.Contains(pp, `data-testid="plugins-drafts-moved"`) || !strings.Contains(pp, `window.location.replace('/asks?tab=drafts&draft=' + window.location.hash.slice(7) + window.location.hash)`) {
 		t.Fatal("/plugins does not send a draft link on to the Asks page")
 	}
 	if !strings.Contains(pp, `data-testid="plugins"`) {
@@ -197,7 +197,7 @@ func TestAsksWithPluginsOffHasNoDraftsTab(t *testing.T) {
 	f := newAttnFixture(t)
 	askID := f.ask(t, f.opTok, "Ship it?")
 	f.srv.ext.Plugins = nil
-	page := f.page(t, "/attention?tab=drafts")
+	page := f.page(t, "/asks?tab=drafts")
 	if !strings.Contains(page, `>Asks</h1>`) || !strings.Contains(askList(page), `id="ask-`+strconv.FormatInt(askID, 10)+`"`) {
 		t.Fatalf("the plugins-off page lacks its heading or the ask:\n%s", page)
 	}
@@ -247,9 +247,9 @@ func TestADecidedDraftMovesToArchivedWithItsLiveStatus(t *testing.T) {
 	}
 	path := func(id int64, how string) string { return "/plugins/drafts/" + strconv.FormatInt(id, 10) + "/" + how }
 	page := func() string {
-		return d.do("GET", "/attention/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
+		return d.do("GET", "/asks/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
 	}
-	feed := func() string { return d.do("GET", "/attention", "", d.session(d.a, false, true)).Body.String() }
+	feed := func() string { return d.do("GET", "/asks", "", d.session(d.a, false, true)).Body.String() }
 	archivedCard := func(id int64) string {
 		t.Helper()
 		p := page()
@@ -265,7 +265,7 @@ func TestADecidedDraftMovesToArchivedWithItsLiveStatus(t *testing.T) {
 	decide := func(id int64, how string) {
 		t.Helper()
 		rec := d.do("POST", path(id, how), "", d.session(d.a, false, true))
-		if want := "/attention/history?tab=archived&draft=" + strconv.FormatInt(id, 10) + "#draft-" + strconv.FormatInt(id, 10); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+		if want := "/asks/history?tab=archived&draft=" + strconv.FormatInt(id, 10) + "#draft-" + strconv.FormatInt(id, 10); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
 			t.Fatalf("%s draft %d: %d → %q; want 303 → %q", how, id, rec.Code, rec.Header().Get("Location"), want)
 		}
 	}
@@ -378,7 +378,7 @@ func TestADecidedDraftMovesToArchivedWithItsLiveStatus(t *testing.T) {
 	}
 
 	// Another member sees none of it.
-	other := d.do("GET", "/attention/history?tab=archived", "", d.session(d.b, false, true)).Body.String()
+	other := d.do("GET", "/asks/history?tab=archived", "", d.session(d.b, false, true)).Body.String()
 	if strings.Contains(other, `id="draft-`) {
 		t.Fatal("another member's Asks page draws this member's drafts")
 	}
@@ -416,14 +416,14 @@ func TestAStaleApprovalOnTheAsksPageIsRefusedWithTheConfirm(t *testing.T) {
 	}
 	// The page's Approve is a step-up form, and the page's script asks by
 	// delegation (cards re-drawn live still ask).
-	page := d.do("GET", "/attention?tab=drafts", "", d.session(d.a, false, true)).Body.String()
+	page := d.do("GET", "/asks?tab=drafts", "", d.session(d.a, false, true)).Body.String()
 	if !strings.Contains(cardOf(t, page, id), `action="/plugins/drafts/`+strconv.FormatInt(id, 10)+`/approve" data-step-up-form`) ||
 		!strings.Contains(page, "document.addEventListener('submit'") {
 		t.Fatal("the Approve is not a step-up form asked for by delegation")
 	}
 }
 
-// TestTheDraftsFragmentAndThePluginsMovesAreLive: GET /attention/drafts is
+// TestTheDraftsFragmentAndThePluginsMovesAreLive: GET /asks/drafts is
 // both views and the pending count (what the page re-draws), the owner's
 // only; and a plugin's claim and result each tell the owner's open pages —
 // the queue's event, naming the draft — and nobody else's.
@@ -447,21 +447,21 @@ func TestTheDraftsFragmentAndThePluginsMovesAreLive(t *testing.T) {
 		t.Fatalf("approve: %d", rec.Code)
 	}
 
-	rec := d.do("GET", "/attention/drafts", "", d.session(d.a, false, false))
+	rec := d.do("GET", "/asks/drafts", "", d.session(d.a, false, false))
 	var j struct {
 		Pending, Archived, Label string
 		PendingIDs               string `json:"pending_ids"`
 		Count                    *int
 	}
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &j) != nil {
-		t.Fatalf("GET /attention/drafts: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("GET /asks/drafts: %d %s", rec.Code, rec.Body.String())
 	}
 	if !strings.Contains(j.Pending, draftAnchor(pend)) || strings.Contains(j.Pending, draftAnchor(done)) ||
 		!strings.Contains(j.Archived, draftAnchor(done)) || strings.Contains(j.Archived, draftAnchor(pend)) ||
 		j.PendingIDs != strconv.FormatInt(pend, 10) || j.Count != nil || j.Label != "" {
 		t.Fatalf("the fragment: %+v", j)
 	}
-	rec = d.do("GET", "/attention/drafts", "", d.session(d.b, false, false))
+	rec = d.do("GET", "/asks/drafts", "", d.session(d.b, false, false))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "draft-") || !strings.Contains(rec.Body.String(), `"pending_ids":""`) {
 		t.Fatalf("another member's fragment: %d %s", rec.Code, rec.Body.String())
 	}
@@ -523,7 +523,7 @@ func TestAFeedWithOnlyADraftWaitingDrawsTheDraft(t *testing.T) {
 	if id == 0 {
 		t.Fatalf("draft: %s", out)
 	}
-	page := d.do("GET", "/attention", "", d.session(d.a, false, true)).Body.String()
+	page := d.do("GET", "/asks", "", d.session(d.a, false, true)).Body.String()
 	want := `<ul id="attention-items" class="` + ui.AsksFeedPartClass + `" data-testid="attention-items" data-asks-feed aria-live="polite">` +
 		ui.AsksDraftsMarkerHTML(1) + `</ul>`
 	if got := askList(page); got != want {
@@ -553,10 +553,10 @@ func TestADecisionLandsOnItsCardBeyondTheArchivedCut(t *testing.T) {
 		SELECT $1, $2, $3, 'x', 'filler ' || g, now() + interval '1 day', 'rejected', now() FROM generate_series(1, 55) g`, d.a, m2, chief.ID)
 	rec := d.do("POST", "/plugins/drafts/"+strconv.FormatInt(old, 10)+"/reject", "", d.session(d.a, false, true))
 	loc := rec.Header().Get("Location")
-	if want := "/attention/history?tab=archived&draft=" + strconv.FormatInt(old, 10) + "#draft-" + strconv.FormatInt(old, 10); rec.Code != http.StatusSeeOther || loc != want {
+	if want := "/asks/history?tab=archived&draft=" + strconv.FormatInt(old, 10) + "#draft-" + strconv.FormatInt(old, 10); rec.Code != http.StatusSeeOther || loc != want {
 		t.Fatalf("reject: %d → %q; want 303 → %q", rec.Code, loc, want)
 	}
-	plain := d.do("GET", "/attention/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
+	plain := d.do("GET", "/asks/history?tab=archived", "", d.session(d.a, false, true)).Body.String()
 	if strings.Contains(plain, draftAnchor(old)) || strings.Count(archivedList(plain), `<li id="draft-`) != 50 {
 		t.Fatal("CONTROL: without ?draft= the old draft is drawn, or Archived is not cut at 50")
 	}
@@ -567,10 +567,10 @@ func TestADecisionLandsOnItsCardBeyondTheArchivedCut(t *testing.T) {
 		t.Fatalf("the decided draft is not drawn first in Archived, once:\n%.600s", a)
 	}
 	// The live fragment keeps it too, and another member's ?draft= draws nothing.
-	if f := d.do("GET", "/attention/drafts?draft="+strconv.FormatInt(old, 10), "", d.session(d.a, false, false)).Body.String(); !strings.Contains(f, `draft-`+strconv.FormatInt(old, 10)) {
+	if f := d.do("GET", "/asks/drafts?draft="+strconv.FormatInt(old, 10), "", d.session(d.a, false, false)).Body.String(); !strings.Contains(f, `draft-`+strconv.FormatInt(old, 10)) {
 		t.Fatal("the live fragment drops the decided draft")
 	}
-	if o := d.do("GET", "/attention/history?tab=archived&draft="+strconv.FormatInt(old, 10), "", d.session(d.b, false, true)).Body.String(); strings.Contains(o, draftAnchor(old)) {
+	if o := d.do("GET", "/asks/history?tab=archived&draft="+strconv.FormatInt(old, 10), "", d.session(d.b, false, true)).Body.String(); strings.Contains(o, draftAnchor(old)) {
 		t.Fatal("another member's ?draft= draws this member's draft")
 	}
 }
@@ -587,13 +587,13 @@ func TestAPendingListCarriesItsIdentity(t *testing.T) {
 	d.rt.expect(chief)
 	m := d.post(tok, "ids-"+d.suffix, "")
 	a, _ := d.replyDraft(chief, m, "A.")
-	page := d.do("GET", "/attention?tab=drafts", "", d.session(d.a, false, true)).Body.String()
+	page := d.do("GET", "/asks?tab=drafts", "", d.session(d.a, false, true)).Body.String()
 	if !strings.Contains(page, `data-testid="drafts-pending" data-draft-ids="`+strconv.FormatInt(a, 10)+`"`) ||
 		!strings.Contains(page, `id="asks-drafts-changed"`) {
 		t.Fatal("the pending list does not carry its ids, or the page has no changed line")
 	}
 	b, _ := d.replyDraft(chief, m, "B, revised.")
-	f := d.do("GET", "/attention/drafts", "", d.session(d.a, false, false)).Body.String()
+	f := d.do("GET", "/asks/drafts", "", d.session(d.a, false, false)).Body.String()
 	if !strings.Contains(f, `"pending_ids":"`+strconv.FormatInt(b, 10)+`"`) {
 		t.Fatalf("the fragment's pending_ids after the supersede: %s", f)
 	}
@@ -613,12 +613,12 @@ func TestAPendingListCarriesItsIdentity(t *testing.T) {
 // load and on every tab switch) — never a POST-only /plugins/drafts/N/...
 // for a reload to 405 on. The e2e drives it.
 func TestARefusalPageLeavesNoPostOnlyAddress(t *testing.T) {
-	for _, want := range []string{"a.pathname = '/attention';", "if (window.location.pathname !== '/attention') {"} {
+	for _, want := range []string{"a.pathname = '/asks';", "if (window.location.pathname !== '/asks') {"} {
 		if !strings.Contains(asksPageScript, want) {
 			t.Errorf("the feed's script lacks %q", want)
 		}
 	}
-	for _, want := range []string{"u.pathname = '/attention/history';", "if (window.location.pathname !== '/attention/history') syncURL();"} {
+	for _, want := range []string{"u.pathname = '/asks/history';", "if (window.location.pathname !== '/asks/history') syncURL();"} {
 		if !strings.Contains(asksHistoryScript, want) {
 			t.Errorf("the History page's script lacks %q", want)
 		}

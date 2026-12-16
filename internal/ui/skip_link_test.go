@@ -46,7 +46,7 @@ func skipLinkDocuments() map[string]g.Node {
 		"components.go (shell /tasks)":  Page("tasks", navFeatures),
 		"components.go (shell /agents)": Page("agents", navFeatures),
 		"nav_layout.go (column page)":   NavDocument(NavDocumentView{Title: "Account", Entry: NavAccount, Feat: navFeatures, Main: "<h1>Account</h1>"}),
-		"nav_layout.go (app screen)":    NavDocument(NavDocumentView{Title: "Ask", Entry: NavAttention, Feat: navFeatures, App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "Ask"}, Main: "<p>An ask.</p>"}),
+		"nav_layout.go (app screen)":    NavDocument(NavDocumentView{Title: "Ask", Entry: NavAttention, Feat: navFeatures, App: &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "Ask"}, Main: "<p>An ask.</p>"}),
 		"agents_detail.go":              AgentDetailPage(sampleAgentDetailView(), navFeatures),
 		"mirror_view.go":                MirrorViewPage(MirrorViewView{Host: "laptop", Session: "work", Interactive: true, Nav: nav}),
 		"terminal.go":                   AgentTerminalPage(AgentTerminalView{Name: "keen-wren", RenderedHref: "/agents/keen-wren", Nav: nav}),

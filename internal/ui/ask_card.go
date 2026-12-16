@@ -37,7 +37,7 @@ import (
 // with form= (a <form> may not sit inside a paragraph), kept beside it.
 //
 // 🔴 ONE ANSWER PATH. The controls post to THE ask's answer route (internal/api
-// askAnswerPath, POST /attention/asks/{id}/answer): the ask page's and the
+// askAnswerPath, POST /asks/asks/{id}/answer): the ask page's and the
 // Asks queue's own handler, with its session, same-origin, ownership, step-up
 // and once-only checks — the card decides nothing but what it DRAWS. The one
 // exception is the chief's own ask_owner card drawn in the chat it was asked

@@ -421,7 +421,7 @@ test.describe.serial('the Open button and its panel', () => {
     await expect(rows).toHaveCount(2);
     // A tap on the open one lands on its ask page.
     await rows.nth(0).click();
-    await expect(page).toHaveURL(`${origin}/attention/asks/${askIDs[D_OPEN]}`);
+    await expect(page).toHaveURL(`${origin}/asks/asks/${askIDs[D_OPEN]}`);
     await expect(page.locator('[data-ask-question]')).toContainText(D_OPEN);
   });
 
@@ -440,7 +440,7 @@ test.describe.serial('the Open button and its panel', () => {
     expect(await page.locator('#preview-panel [data-session-asks-list]').innerText()).not.toContain('delta');
     await rows.nth(0).focus();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(`${origin}/attention/asks/${askIDs[AG_OPEN]}`);
+    await expect(page).toHaveURL(`${origin}/asks/asks/${askIDs[AG_OPEN]}`);
     await expect(page.locator('[data-ask-question]')).toContainText(AG_OPEN);
   });
 
@@ -973,7 +973,7 @@ function page_(title: string, sid: string): string {
 // goes 1 → 2 → 1 with no reload. RED with the slot's trigger reduced to "".
 test.describe('the Open button follows the queue live (390×844)', () => {
   const answer = async (page: Page, id: string, text: string) => {
-    const r = await page.request.post(origin + `/attention/asks/${id}/answer`, { form: { answer: text }, headers: { Origin: origin }, maxRedirects: 0 });
+    const r = await page.request.post(origin + `/asks/asks/${id}/answer`, { form: { answer: text }, headers: { Origin: origin }, maxRedirects: 0 });
     expect(r.status(), `answer ${id}`).toBe(303);
   };
   for (const view of ['rendered', 'terminal'] as const) {

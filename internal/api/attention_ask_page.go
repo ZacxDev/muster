@@ -14,7 +14,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE ASK PAGE, /attention/asks/{id}: where an ask's notification lands
+// THE ASK PAGE, /asks/asks/{id}: where an ask's notification lands
 // (operator ask: "The place it lands on after I open it is not mobile
 // optimized and doesn't feel native"; decision: a phone-width MOBILE WEB page,
 // inside the Android app's WebView as in a browser).
@@ -47,7 +47,7 @@ const askPagePrefix = attentionPath + "/asks/"
 // askPagePath is ask id's page.
 func askPagePath(id int64) string { return askPagePrefix + strconv.FormatInt(id, 10) }
 
-// handleAskPage is GET /attention/asks/{id} (?part=live: its live region only).
+// handleAskPage is GET /asks/asks/{id} (?part=live: its live region only).
 func (s *Server) handleAskPage(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil {
 		http.NotFound(w, r)

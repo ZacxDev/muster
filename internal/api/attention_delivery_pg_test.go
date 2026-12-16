@@ -22,7 +22,7 @@ import (
 
 // AN ANSWER IS DELIVERED TO THE AGENT THAT ASKED (attention_delivery.go,
 // migration 0031), end to end on a real Postgres: the operator answers on
-// /attention, and the asking agent's DEFAULT session gets one turn carrying the
+// /asks, and the asking agent's DEFAULT session gets one turn carrying the
 // answer — or, when it is blocked in attention_wait, the wait returns it and no
 // turn is pushed.
 
@@ -69,11 +69,11 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 	return f
 }
 
-// answerForm answers ask id on /attention as the operator (an option or text).
+// answerForm answers ask id on /asks as the operator (an option or text).
 func (f *deliveryFixture) answerForm(t *testing.T, id int64, answer string) {
 	t.Helper()
 	rd, hdr := form(url.Values{"answer": {answer}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer %d: %d %s", id, w.Code, w.Body)
 	}
 }
@@ -109,7 +109,7 @@ func answeredItem(html string, id int64) string {
 }
 
 // TestAnAnswerToTheChiefIsPushedOnceIntoItsDefaultSession is the bug: the
-// chief asks and does NOT wait; the operator answers on /attention; the chief's
+// chief asks and does NOT wait; the operator answers on /asks; the chief's
 // DEFAULT session (not its latest) gets exactly one turn carrying the question
 // and the answer, fenced, stored in that session; the item says where it went;
 // later sweeps and a direct second delivery push nothing more.
@@ -150,7 +150,7 @@ func TestAnAnswerToTheChiefIsPushedOnceIntoItsDefaultSession(t *testing.T) {
 	if user != 1 || reply == 0 {
 		t.Fatalf("the default session holds %d delivered answer(s) and %d reply part(s); want 1 and some: %+v", user, reply, msgs)
 	}
-	item := answeredItem(f.page(t, "/attention/history"), id)
+	item := answeredItem(f.page(t, "/asks/history"), id)
 	if !strings.Contains(item, `data-delivery="delivered"`) || !strings.Contains(item, "Delivered to chief") {
 		t.Fatalf("the Answered item does not say where the answer went:\n%s", item)
 	}
@@ -197,7 +197,7 @@ func TestAWaitingAgentGetsTheAnswerInItsWaitAndNoTurn(t *testing.T) {
 	if turns := f.gw.seen(); len(turns) != 0 {
 		t.Fatalf("a waiting agent was also pushed a turn: %q", turns)
 	}
-	if item := answeredItem(f.page(t, "/attention/history"), id); !strings.Contains(item, "read it while waiting") {
+	if item := answeredItem(f.page(t, "/asks/history"), id); !strings.Contains(item, "read it while waiting") {
 		t.Fatalf("the Answered item: %s", item)
 	}
 }
@@ -254,22 +254,22 @@ func TestARestartMidDeliveryDeliversOnce(t *testing.T) {
 	if n := len(f.gw.seen()); n != 0 {
 		t.Fatalf("a delivery that may have reached the agent was resent (%d turns)", n)
 	}
-	item := answeredItem(f.page(t, "/attention/history"), id)
-	if !strings.Contains(item, "Delivery failed: ") || !strings.Contains(item, `action="/attention/asks/`+strconv.FormatInt(id, 10)+`/redeliver"`) {
+	item := answeredItem(f.page(t, "/asks/history"), id)
+	if !strings.Contains(item, "Delivery failed: ") || !strings.Contains(item, `action="/asks/asks/`+strconv.FormatInt(id, 10)+`/redeliver"`) {
 		t.Fatalf("the failed item offers no Retry:\n%s", item)
 	}
 	rd, hdr := form(url.Values{})
-	w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr))
+	w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr))
 	// Retry is on an Answered card: it lands back on the Answered tab.
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/attention/history?tab=done" {
-		t.Fatalf("retry: %d -> %q, want 303 to /attention?tab=done: %s", w.Code, w.Header().Get("Location"), w.Body)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/asks/history?tab=done" {
+		t.Fatalf("retry: %d -> %q, want 303 to /asks?tab=done: %s", w.Code, w.Header().Get("Location"), w.Body)
 	}
 	if a := f.delivery(t, id); a.Delivery != attention.DeliveryDelivered {
 		t.Fatalf("after Retry: %q %q", a.Delivery, a.DeliveryDetail)
 	}
 	// Retried again, delivered now: refused, drawn on the Done tab too.
 	rd, hdr = form(url.Values{})
-	w = f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr))
+	w = f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr))
 	if w.Code != http.StatusConflict || selectedTab(t, w.Body.String(), "asks-tabs-tab-done") != "true" ||
 		!strings.Contains(w.Body.String(), "nothing to retry") {
 		t.Fatalf("a refused retry: %d, not drawn on the Done tab with its reason", w.Code)
@@ -321,7 +321,7 @@ func TestABusyOrStoppedAgentKeepsTheAnswerQueuedSayingWhy(t *testing.T) {
 	}
 	// The card says it will arrive (the asks audit: the reason is muster's to
 	// retry, not the owner's; it is kept on the record, DeliveryDetail above).
-	if item := answeredItem(f.page(t, "/attention/history"), id); !strings.Contains(item, "Will reach ") || !strings.Contains(item, " when it&#39;s back.") {
+	if item := answeredItem(f.page(t, "/asks/history"), id); !strings.Contains(item, "Will reach ") || !strings.Contains(item, " when it&#39;s back.") {
 		t.Fatalf("the queued item does not say it will arrive: %s", item)
 	}
 	f.srv.turns.leave(f.chief.ID)
@@ -333,7 +333,7 @@ func TestABusyOrStoppedAgentKeepsTheAnswerQueuedSayingWhy(t *testing.T) {
 		t.Fatalf("while the chief is stopped: %q %q", a.Delivery, a.DeliveryDetail)
 	}
 	// Stopped never clears on its own: the item says so, and what to do.
-	if item := answeredItem(f.page(t, "/attention/history"), id); !strings.Contains(item, " is stopped. Start it again and muster delivers the answer.") || strings.Contains(item, "when it&#39;s back.") {
+	if item := answeredItem(f.page(t, "/asks/history"), id); !strings.Contains(item, " is stopped. Start it again and muster delivers the answer.") || strings.Contains(item, "when it&#39;s back.") {
 		t.Fatalf("the stopped agent's queued item does not say why: %s", item)
 	}
 	if n := len(f.gw.seen()); n != 0 {
@@ -398,7 +398,7 @@ func TestAMirroredOrSystemAsksAnswerIsNotPushed(t *testing.T) {
 	if a := f.delivery(t, m.ID); a.Delivery != attention.DeliveryPull {
 		t.Fatalf("a mirrored answer: %q", a.Delivery)
 	}
-	if item := answeredItem(f.page(t, "/attention/history"), m.ID); !strings.Contains(item, "to read it: a mirrored session reads its answer itself") {
+	if item := answeredItem(f.page(t, "/asks/history"), m.ID); !strings.Contains(item, "to read it: a mirrored session reads its answer itself") {
 		t.Fatalf("the mirrored item: %s", item)
 	}
 	if res := recv(t, f.waitAs(m.Asker, m.ID)); !strings.Contains(res, "run it") {
@@ -409,7 +409,7 @@ func TestAMirroredOrSystemAsksAnswerIsNotPushed(t *testing.T) {
 	}
 	sy := f.askAs(t, attention.Asker{System: true, Label: attention.SystemAskerLabel}, "Task #9 needs you")
 	f.answerForm(t, sy.ID, "noted")
-	if item := answeredItem(f.page(t, "/attention/history"), sy.ID); !strings.Contains(item, "nobody to deliver it to") {
+	if item := answeredItem(f.page(t, "/asks/history"), sy.ID); !strings.Contains(item, "nobody to deliver it to") {
 		t.Fatalf("the system item: %s", item)
 	}
 	f.srv.deliverDueAnswers(context.Background())
@@ -435,7 +435,7 @@ func TestAnotherOwnerCannotAnswerSeeOrRetryAnAnswer(t *testing.T) {
 	member := merge(f.operator(), map[string]string{userHeader: strconv.FormatInt(f.member, 10)})
 	id := f.ask(t, f.chiefTok, "Who takes the pager this week?")
 	rd, hdr := form(url.Values{"answer": {"the member does"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(member, hdr)); w.Code != http.StatusNotFound {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(member, hdr)); w.Code != http.StatusNotFound {
 		t.Fatalf("another owner answering: %d", w.Code)
 	}
 	if a := f.askStatus(t, id); a.Status != attention.Open {
@@ -446,28 +446,28 @@ func TestAnotherOwnerCannotAnswerSeeOrRetryAnAnswer(t *testing.T) {
 	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET delivery = 'unconfirmed', delivery_detail = 'x' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	w := f.call(t, http.MethodGet, "/attention/history", nil, member)
+	w := f.call(t, http.MethodGet, "/asks/history", nil, member)
 	if w.Code != http.StatusOK || answeredItem(w.Body.String(), id) != "" || strings.Contains(w.Body.String(), "the operator does") {
 		t.Fatalf("another owner sees the answer: %d", w.Code)
 	}
-	if w := f.call(t, http.MethodGet, "/attention/items", nil, member); strings.Contains(w.Body.String(), "the operator does") {
+	if w := f.call(t, http.MethodGet, "/asks/items", nil, member); strings.Contains(w.Body.String(), "the operator does") {
 		t.Fatal("another owner's item list carries the answer")
 	}
 	rd, hdr = form(url.Values{})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(member, hdr)); w.Code != http.StatusNotFound {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(member, hdr)); w.Code != http.StatusNotFound {
 		t.Fatalf("another owner retrying: %d", w.Code)
 	}
 	if a := f.askStatus(t, id); a.Delivery != attention.DeliveryUnconfirmed {
 		t.Fatalf("another owner's retry moved it: %q", a.Delivery)
 	}
-	if !strings.Contains(answeredItem(f.page(t, "/attention/history"), id), "the operator does") {
+	if !strings.Contains(answeredItem(f.page(t, "/asks/history"), id), "the operator does") {
 		t.Fatal("control: the owner does not see their own answer")
 	}
 
 	// The member's own chief, answered by the member: delivered as the member.
 	mid := f.ask(t, f.attnFixture.chiefTok, "Which repo?")
 	rd, hdr = form(url.Values{"answer": {"the docs one"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(mid, 10)+"/answer", rd, merge(member, hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(mid, 10)+"/answer", rd, merge(member, hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("the member answering their own: %d %s", w.Code, w.Body)
 	}
 	f.srv.WaitForAttentionDeliveries()
@@ -509,7 +509,7 @@ func TestAnAnswerAStoppedAgentNeverTakesEndsUnconfirmed(t *testing.T) {
 	if a := f.delivery(t, id); a.Delivery != attention.DeliveryUnconfirmed || a.DeliveryAttempts != 2 {
 		t.Fatalf("a given-up answer was retried by the sweep: %q after %d attempts", a.Delivery, a.DeliveryAttempts)
 	}
-	item := answeredItem(f.page(t, "/attention/history"), id)
+	item := answeredItem(f.page(t, "/asks/history"), id)
 	if !strings.Contains(item, "Delivery failed: ") || !strings.Contains(item, "data-attention-redeliver") {
 		t.Fatalf("the given-up answer is not listed with Retry:\n%s", item)
 	}
@@ -517,7 +517,7 @@ func TestAnAnswerAStoppedAgentNeverTakesEndsUnconfirmed(t *testing.T) {
 	// queued again rather than being given up at once; once it runs, it is
 	// delivered.
 	rd, hdr := form(url.Values{})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/redeliver", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("retry: %d", w.Code)
 	}
 	if a := f.delivery(t, id); a.Delivery != attention.DeliveryQueued {

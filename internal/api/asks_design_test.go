@@ -31,16 +31,16 @@ func designItems() []attentionItem {
 	since := designNow.Add(-9 * time.Minute)
 	win := mirror.Place{Code: "fern:1", Host: "atlas"}
 	return []attentionItem{
-		{Key: "ask-1", Kind: attentionKindAsk, AskID: 1, page: "/attention/asks/1", Source: "deploy-bot", Text: "Deploy now?", Options: []string{"Deploy now", "Wait"}, Since: since,
+		{Key: "ask-1", Kind: attentionKindAsk, AskID: 1, page: "/asks/asks/1", Source: "deploy-bot", Text: "Deploy now?", Options: []string{"Deploy now", "Wait"}, Since: since,
 			sessionLink: "/agents/deploy-bot", taskID: 42, suggestions: []string{"Deploy, then post the link"}},
-		{Key: "ask-2", Kind: attentionKindAsk, AskID: 2, page: "/attention/asks/2", Source: "deploy-bot", Text: "Rotate the key?", Since: since},
+		{Key: "ask-2", Kind: attentionKindAsk, AskID: 2, page: "/asks/asks/2", Source: "deploy-bot", Text: "Rotate the key?", Since: since},
 		{Key: "session-aaaaaaaaaaaaaaaa", Kind: attentionKindQuestion, Source: "tmux fern:2 @ atlas", target: "tmux fern:2 @ atlas",
 			at: mirror.Place{Code: "fern:2", Host: "atlas"}, Text: "Which database?\nPick one.", Link: "/mirror/view?host=atlas&session=fern&window=%402", Since: since},
 		{Key: "session-bbbbbbbbbbbbbbbb", Kind: attentionKindSession, Source: "tmux fern:1 @ atlas", target: "tmux fern:1 @ atlas", at: win,
 			Text: "Bash: npm test", Detail: "Running the tests.", Link: "/mirror/view?host=atlas&session=fern&window=%401", Since: since},
 		{Key: "task-3", Kind: attentionKindTask, Source: "your chief has not routed it", Text: "Task #3: route it", Link: "/tasks/3", Since: since},
 		{Key: "draft-4", Kind: attentionKindPlugin, Source: "Example inbox", Text: "someone: hi", Link: draftLink(4), Since: since},
-		{Key: "ask-5", Kind: attentionKindNotice, AskID: 5, page: "/attention/asks/5", Source: "tmux fern:3 @ atlas", Text: "Waiting on you?", Since: since,
+		{Key: "ask-5", Kind: attentionKindNotice, AskID: 5, page: "/asks/asks/5", Source: "tmux fern:3 @ atlas", Text: "Waiting on you?", Since: since,
 			sessionLink: "/mirror/view?host=atlas&session=fern&window=%403"},
 	}
 }
@@ -59,7 +59,7 @@ func itemLi(t *testing.T, out, key string) string {
 // cardBadgeLink is the same for a card with a page (an ask's, a notice's):
 // its head is the link to the page, holding the badge and the who line, and
 // the toggle is the chevron, a button of its own after it.
-var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/attention/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
+var cardBadgeLink = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*<div class="[^"]*" data-asks-top><a href="/asks/asks/[0-9]+" class="[^"]*" data-asks-head data-asks-card-link>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)".*?</a><button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Expand" aria-describedby="([^"]+)" data-asks-toggle>`)
 
 var cardBadge = regexp.MustCompile(`<li id="([^"]+)"[^>]*data-asks-card[^>]*>\s*(?:<div class="[^"]*" data-asks-top>)?<button type="button" class="[^"]*" aria-expanded="(?:true|false)"(?: aria-controls="([^"]+)")? aria-label="Details" aria-describedby="([^"]+)" data-asks-head data-asks-toggle>(?:<span class="[^"]*" data-asks-badge="([a-z]+)">([^<]+)</span>)?<span id="([^"]+)"`)
 
@@ -220,7 +220,7 @@ func TestEachCardDrawsTheActionsItsKindHas(t *testing.T) {
 	}
 	// An ask's and a notice's head is the link to its page, its chevron the
 	// toggle beside it.
-	for key, href := range map[string]string{"ask-1": "/attention/asks/1", "ask-5": "/attention/asks/5"} {
+	for key, href := range map[string]string{"ask-1": "/asks/asks/1", "ask-5": "/asks/asks/5"} {
 		li := itemLi(t, out, key)
 		head := li[:strings.Index(li, "</button>")]
 		if !strings.Contains(head, `<a href="`+href+`"`) || !strings.Contains(head, "</a><button") || !strings.Contains(head, "data-asks-toggle") {
@@ -261,7 +261,7 @@ func TestDismissIsASmallIconButtonWithAnAccessibleName(t *testing.T) {
 		if !strings.Contains(li, want) {
 			t.Errorf("%s: no icon Dismiss named %q:\n%s", key, name, li)
 		}
-		if !strings.Contains(li, `<form id="ask-`+id+`-dismiss" method="POST" action="/attention/asks/`+id+`/cancel" hidden hx-post="/attention/asks/`+id+`/cancel"`) {
+		if !strings.Contains(li, `<form id="ask-`+id+`-dismiss" method="POST" action="/asks/asks/`+id+`/cancel" hidden hx-post="/asks/asks/`+id+`/cancel"`) {
 			t.Errorf("%s: its Dismiss has no /cancel form:\n%s", key, li)
 		}
 	}

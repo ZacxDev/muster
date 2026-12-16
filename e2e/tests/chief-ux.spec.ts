@@ -1446,7 +1446,7 @@ test.describe('an ask the chief names, at 360px', () => {
     expect((await open.boundingBox())!.height, 'the card is a 44px tap target').toBeGreaterThanOrEqual(44);
     await noSideScroll(page);
     await open.tap();
-    await page.waitForURL((u) => u.pathname === `/attention/asks/${id}`);
+    await page.waitForURL((u) => u.pathname === `/asks/asks/${id}`);
     await expect(page.getByText(question).first()).toBeVisible();
   });
 
@@ -1461,7 +1461,7 @@ test.describe('an ask the chief names, at 360px', () => {
     await noSideScroll(page);
     // The card's form posts to the Attention view's own answer route.
     const formId = await card.getAttribute('data-ask-card-form-ref');
-    await expect(page.locator(`form#${formId}`)).toHaveAttribute('action', `/attention/asks/${id}/answer`);
+    await expect(page.locator(`form#${formId}`)).toHaveAttribute('action', `/asks/asks/${id}/answer`);
 
     await east.tap();
     await expect(card).toHaveAttribute('data-ask-card', 'answered');
@@ -1472,7 +1472,7 @@ test.describe('an ask the chief names, at 360px', () => {
     const waited = JSON.parse(await mcp('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
     expect(waited).toMatchObject({ status: 'answered', answer: 'east' });
     // A second post of the same route is refused, and the answer stands.
-    const again = await page.request.post(origin + `/attention/asks/${id}/answer`, {
+    const again = await page.request.post(origin + `/asks/asks/${id}/answer`, {
       form: { option: 'west' },
       headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
     });
@@ -1530,7 +1530,7 @@ for (const vp of [
       await expect(settled).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
       await expect(settled.locator('[data-ask-card-answer-text]')).toHaveText('Next week');
 
-      await page.goto(origin + '/attention?tab=done');
+      await page.goto(origin + '/asks?tab=done');
       await expect(page.locator(`#answered-${id}`)).toContainText('Next week');
     });
 
@@ -1558,7 +1558,7 @@ for (const vp of [
       await page.reload();
       await expect(card(), 'still open in the chief\'s chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const queue = await page.context().newPage();
-      await queue.goto(origin + '/attention');
+      await queue.goto(origin + '/asks');
       await expect(queue.locator(`#ask-${id}`), 'still in the Asks queue').toBeVisible();
 
       // Answered on its card: out of the queue.
@@ -1630,7 +1630,7 @@ for (const vp of [
           expect(askState(id), 'open before the tap').toBe('open||');
           // The positive control of the queue check below: in the queue now.
           const queue = await page.context().newPage();
-          await queue.goto(origin + '/attention');
+          await queue.goto(origin + '/asks');
           await expect(queue.locator(`#ask-${id}`), 'in the Asks queue').toBeVisible();
 
           const url = page.url();
@@ -1730,7 +1730,7 @@ test.describe("the chief's question card answered elsewhere", () => {
 
   // answerOnRoute answers ask id as the ask page does, away from this chat.
   async function answerOnRoute(page: Page, id: string, option: string) {
-    const r = await page.request.post(`${origin}/attention/asks/${id}/answer`, {
+    const r = await page.request.post(`${origin}/asks/asks/${id}/answer`, {
       form: { option },
       headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
     });

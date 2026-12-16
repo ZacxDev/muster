@@ -131,7 +131,7 @@ test.describe('phone', () => {
   test('home opens the chief; the drawer lists the agents; a tap opens one; More reaches Tasks', async ({ page }) => {
     const nav = navRequests(page);
     // The page's own load requests (the Asks badge's) have landed when this does.
-    const badge = page.waitForResponse((r) => r.url().includes('/attention/badge'));
+    const badge = page.waitForResponse((r) => r.url().includes('/asks/badge'));
     await page.goto('/');
     await expect(page, '`/` opens the chief agent').toHaveURL(onAgent(CHIEF));
     await badge;

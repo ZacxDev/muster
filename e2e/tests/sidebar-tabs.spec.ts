@@ -147,7 +147,7 @@ test.describe.serial('the sidebar tabs', () => {
     const all = page.locator('#sidebar-attention');
     await expect(all).toBeVisible();
     await expect(all).toHaveText(/All asks/);
-    await expect(all).toHaveAttribute('href', '/attention');
+    await expect(all).toHaveAttribute('href', '/asks');
 
     // The keyboard contract: focus on the selected tab; the arrows move AND
     // select, wrapping; Home and End go to the ends.
@@ -193,7 +193,7 @@ test.describe.serial('the sidebar tabs', () => {
     await expect(row).toBeVisible();
     await expect(row.locator('[data-nav-ask-text]')).toHaveText(LATER);
     await row.click();
-    await expect(page).toHaveURL(`${origin}/attention/asks/${askIds[1]}`);
+    await expect(page).toHaveURL(`${origin}/asks/asks/${askIds[1]}`);
   });
 
   test('phone: a sideways swipe on the lists changes tab, a vertical drag does not, and the close swipe still closes the drawer', async ({ page }) => {

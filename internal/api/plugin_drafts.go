@@ -29,7 +29,7 @@ import (
 // REPLY DRAFTS, THE OWNER'S AND THE PLUGIN'S HALVES (internal/plugins/drafts.go
 // holds the rules; reply_draft_tool.go is the chief's half).
 //
-//   - The OWNER decides on the Asks page's Reply drafts tab (/attention,
+//   - The OWNER decides on the Asks page's Reply drafts tab (/asks,
 //     asks_drafts.go — they used to be on /plugins): each pending draft is a card showing the
 //     message it answers (untrusted, escaped) and the EXACT text that will be
 //     sent (textscreen.VisibleEscape, with its length). Approve needs a FRESH

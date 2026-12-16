@@ -79,7 +79,7 @@ async function tap(data) {
 }
 
 test('a muster path is opened in the open tab', async () => {
-  for (const url of ['/tasks/42', '/pages/7/preview?v=2', '/attention?tab=drafts#draft-3']) {
+  for (const url of ['/tasks/42', '/pages/7/preview?v=2', '/asks?tab=drafts#draft-3']) {
     const seen = await tap({ type: 'task', url });
     assert.deepEqual(seen.navigated, [url], url);
     assert.deepEqual(seen.opened, [], url);

@@ -57,7 +57,7 @@ test.describe('phone 390×844', () => {
     const id = fix('card', '1');
     await signIn(page, origin);
     await serveMedium(page);
-    await page.goto(`${origin}/attention/asks/${id}`);
+    await page.goto(`${origin}/asks/asks/${id}`);
     const card = page.locator('[data-stepup-card]');
     await expect(card).toBeVisible();
 
@@ -150,7 +150,7 @@ for (const vp of [
       const id = fix('card', '1');
       await signIn(page, origin);
       await serveMedium(page);
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const card = page.locator(`#ask-${id}`);
       await expect(card).toBeVisible();
       // The feed draws the card's title (with the id) and a compact mock of
@@ -179,7 +179,7 @@ for (const vp of [
       };
       for (const where of [line, null]) {
         if (where === null) {
-          await page.goto(`${origin}/attention/asks/${id}`);
+          await page.goto(`${origin}/asks/asks/${id}`);
         }
         const l = where ?? page.locator('[data-ask-stepup-phone]');
         await expect(l).toHaveText('Confirm this on your phone.');
@@ -225,7 +225,7 @@ for (const vp of [
       const id = fix('thread', '1');
       await signIn(page, origin);
       await serveMedium(page);
-      await page.goto(`${origin}/attention/asks/${id}`);
+      await page.goto(`${origin}/asks/asks/${id}`);
       const card = page.locator('[data-stepup-card]');
       const post = card.locator('[data-stepup-post]');
       await expect(post.locator('[data-stepup-post-kind]')).toHaveText('Thread · 20 posts');
@@ -242,7 +242,7 @@ for (const vp of [
       await excerpt.scrollIntoViewIfNeeded();
       await shoot(page, testInfo, 'audit-thread-page');
 
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const fcard = page.locator(`#ask-${id}`);
       await expect(fcard.locator('[data-stepup-post-kind]')).toHaveText('Thread · 20 posts');
       await expect(fcard.locator('[data-stepup-thread-more]')).toHaveText('+19 more posts in this thread');
@@ -261,7 +261,7 @@ for (const vp of [
       await signIn(page, origin);
       await serveMedium(page);
       for (const where of ['page', 'feed']) {
-        await page.goto(where === 'page' ? `${origin}/attention/asks/${id}` : `${origin}/attention`);
+        await page.goto(where === 'page' ? `${origin}/asks/asks/${id}` : `${origin}/asks`);
         const root = where === 'page' ? page.locator('[data-stepup-card]') : page.locator(`#ask-${id}`);
         const marks = root.locator('[data-stepup-post] mark[data-stepup-lookalike]');
         await expect(marks).toHaveText(['pаypal.com/refund', 'S̶A̶L̶E̶']);
@@ -298,7 +298,7 @@ for (const vp of [
       const id = fix('answered', '1');
       await signIn(page, origin);
       await serveMedium(page);
-      await page.goto(`${origin}/attention?tab=answered`);
+      await page.goto(`${origin}/asks?tab=answered`);
       const card = page.locator(`#answered-${id}`);
       await expect(card).toBeVisible();
       // The head: the top row's first child is the shared head — the link to
@@ -307,7 +307,7 @@ for (const vp of [
       const top = card.locator(':scope > [data-asks-top]');
       const head = top.locator(':scope > [data-asks-head][data-asks-card-link]');
       await expect(head).toHaveCount(1);
-      await expect(head).toHaveAttribute('href', `/attention/asks/${id}`);
+      await expect(head).toHaveAttribute('href', `/asks/asks/${id}`);
       await expect(top.locator(':scope > :first-child')).toHaveAttribute('data-asks-card-link', '');
       await expect(top.locator(':scope > button[data-asks-toggle]')).toHaveCount(1);
       await expect(head.locator('[data-asks-toggle]')).toHaveCount(0);

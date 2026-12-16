@@ -3,7 +3,7 @@
 Every message box can carry a microphone: a mirrored window's Rendered and
 Terminal views, a dispatched agent's chat and Terminal views, and the chief
 panel. So does every answer box of the [Asks](attention.md) queue: the
-question's own page (`/attention/asks/<id>`), each question on the Asks list,
+question's own page (`/asks/asks/<id>`), each question on the Asks list,
 and the questions shown on a session's page. In your own view of a
 [page](pages.md#dictating-an-answer) with no `html` block, so does every text
 box of the page's own components (a chat's feedback note, a form's textarea,

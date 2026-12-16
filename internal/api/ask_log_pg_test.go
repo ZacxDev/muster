@@ -170,7 +170,7 @@ func TestAnAttentionAskIsLoggedWhenRaisedAndWhenAnswered(t *testing.T) {
 		t.Fatalf("the raised ask's row: %+v", a)
 	}
 	rd, hdr := form(url.Values{"option": {"ship it"}, "answer": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
 	a = one(t, asksOf(t, f.srv, 1), asklog.KindAttention)
@@ -242,7 +242,7 @@ func TestAnAttentionAskWithTheLogDownStillWorksAndCountsTheFailure(t *testing.T)
 	e0 := captureErrors(asklog.KindAttention, asklog.StageWrite)
 	id := f.ask(t, f.opTok, "Rotate the staging key?", "yes", "no")
 	rd, hdr := form(url.Values{"option": {"no"}, "answer": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer with the log down: %d %s", w.Code, w.Body)
 	}
 	flushAsks(t, f.srv)

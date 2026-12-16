@@ -121,7 +121,7 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 		seen[id] = true
 	}
 
-	w := f.call(t, http.MethodGet, "/attention?tab=drafts", nil, map[string]string{"Cookie": sessionCookieFor(f.srv)})
+	w := f.call(t, http.MethodGet, "/asks?tab=drafts", nil, map[string]string{"Cookie": sessionCookieFor(f.srv)})
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET the Drafts tab: %d", w.Code)
 	}
@@ -136,7 +136,7 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 	}
 
 	o := draftCardOf(page, one)
-	if got := askChipLinks(t, o); len(got) != 1 || got[0] != (askChip{href: "/attention/asks/" + strconv.FormatInt(single.ID, 10), label: "Ask #" + strconv.FormatInt(single.ID, 10), id: single.ID}) {
+	if got := askChipLinks(t, o); len(got) != 1 || got[0] != (askChip{href: "/asks/asks/" + strconv.FormatInt(single.ID, 10), label: "Ask #" + strconv.FormatInt(single.ID, 10), id: single.ID}) {
 		t.Errorf("one confirm ask: %+v\n%s", got, o)
 	}
 	if !strings.Contains(o, ui.DraftIDChipHTML(one)) || strings.Contains(o, "data-id-more") {
@@ -149,8 +149,8 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 	var gotIDs []int64
 	for _, c := range got {
 		gotIDs = append(gotIDs, c.id)
-		if c.href != askPagePath(c.id) || c.href != "/attention/asks/"+strconv.FormatInt(c.id, 10) || c.label != "Ask #"+strconv.FormatInt(c.id, 10) {
-			t.Errorf("chip %+v: want href /attention/asks/%d and label Ask #%d", c, c.id, c.id)
+		if c.href != askPagePath(c.id) || c.href != "/asks/asks/"+strconv.FormatInt(c.id, 10) || c.label != "Ask #"+strconv.FormatInt(c.id, 10) {
+			t.Errorf("chip %+v: want href /asks/asks/%d and label Ask #%d", c, c.id, c.id)
 		}
 	}
 	if !slices.Equal(gotIDs, want) {
@@ -228,7 +228,7 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 			t.Errorf("the Open card lacks %q:\n%s", want, card)
 		}
 	}
-	if chips := askChipLinks(t, card); len(chips) != 1 || chips[0].id != f.card || chips[0].href != "/attention/asks/"+cid {
+	if chips := askChipLinks(t, card); len(chips) != 1 || chips[0].id != f.card || chips[0].href != "/asks/asks/"+cid {
 		t.Errorf("the Open card's ask chips: %+v; want Ask #%s", chips, cid)
 	}
 	n := countRE.FindStringSubmatch(page)
@@ -248,7 +248,7 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 	// The owner approves the draft on the Open card, as its form posts.
 	w := f.ownerForm(t, "/plugins/drafts/"+did+"/approve", url.Values{"return": {attentionPath}, "card": {cid}, "body_sha256": {sha(f.body)},
 		"media_sha256": {sha("launch/hero-7") + "," + sha("launch/demo-8")}}, sessionCookieFor(f.srv))
-	if landing := "/attention?settled=" + cid + "#ask-" + cid; w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
+	if landing := "/asks?settled=" + cid + "#ask-" + cid; w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
 		t.Fatalf("the approve: %d to %q, want 303 to %q (%s)", w.Code, w.Header().Get("Location"), landing, w.Body)
 	}
 	if r := f.row(t, f.draft.ID); r.status != "approved" {

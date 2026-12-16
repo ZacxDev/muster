@@ -624,7 +624,7 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 		}
 	}
 	// The refusal's own notice, through the one mapping every return page uses.
-	r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/asks/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_ = r.ParseForm()
 	w := httptest.NewRecorder()

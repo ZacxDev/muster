@@ -59,6 +59,10 @@ func newAsksQueueFixture(t *testing.T, fm *fakeMirror, truncate bool) *asksQueue
 	})
 	if truncate {
 		dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE send_queue, asks_wait_done`)
+		// And after: a reply this test SENT stays in send_queue as the
+		// window's last paste, and a later test queueing to the same
+		// address (ws/main/@1) would wait behind its turn for good.
+		t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE send_queue, asks_wait_done`) })
 	}
 	f.ts = httptest.NewServer(f.h)
 	t.Cleanup(f.ts.Close)
@@ -109,7 +113,7 @@ func (f *asksQueueFixture) pasted() []string {
 // card is window @n's card on the Asks list as served now.
 func (f *asksQueueFixture) card(t *testing.T, window string) string {
 	t.Helper()
-	resp, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	resp, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET the list: %d\n%s", resp.StatusCode, list)
 	}
@@ -245,7 +249,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	if code, body := inlinePost(t, f.srv, f.ts, action, fields); code != http.StatusNoContent {
 		t.Fatalf("Done: %d %q, want 204", code, body)
 	}
-	_, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("the card Done cleared is still listed")
 	}
@@ -254,7 +258,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	if restarted.srv == f.srv || restarted.pool == f.pool {
 		t.Fatal("control: the restart reused the first server or pool")
 	}
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if !strings.Contains(list, `<li id="`+sessionKey("ws", "main", "@2")+`"`) {
 		t.Fatalf("control: the restarted server does not list the other waiting window:\n%s", list)
 	}
@@ -269,7 +273,7 @@ func TestADoneOutlivesARestartUntilTheWindowWaitsAgain(t *testing.T) {
 	fm.mu.Lock()
 	fm.windows[0].StatusSince = asksQueueWait + 120_000
 	fm.mu.Unlock()
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if !strings.Contains(list, `<li id="`+key+`"`) {
 		t.Fatalf("a new wait of the window Done cleared is not listed")
 	}
@@ -298,7 +302,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 		t.Fatalf("open the episode: %v %v", claimed, err)
 	}
 	rowKey := episodeKey(ep.ID)
-	_, list := mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list := mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+sessionKey("ws", "main", "@1")+`"`) {
 		t.Fatalf("with session state on, the window is drawn as a card beside its row")
 	}
@@ -317,7 +321,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	if code, body := inlinePost(t, f.srv, f.ts, action, fields); code != http.StatusNoContent {
 		t.Fatalf("the row's queued reply: %d %q", code, body)
 	}
-	_, list = mirrorGet(t, f.srv, f.ts, "/attention/items")
+	_, list = mirrorGet(t, f.srv, f.ts, "/asks/items")
 	row = itemLi(t, list, rowKey)
 	for _, want := range []string{`data-asks-queued=`, ">" + asksQueuedWord + "<", "after the prompt, please", "data-asks-queued-cancel"} {
 		if !strings.Contains(row, want) {
@@ -336,7 +340,7 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	}
 	restarted := newAsksQueueFixture(t, fm, false)
 	restarted.srv.ext.Episodes = sessionstate.NewPG(restarted.pool)
-	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/attention/items")
+	_, list = mirrorGet(t, restarted.srv, restarted.ts, "/asks/items")
 	if strings.Contains(list, `<li id="`+rowKey+`"`) {
 		t.Fatalf("after a restart the dismissed row is back")
 	}
@@ -349,12 +353,15 @@ func TestWithSessionStateTheWaitingRowShowsItsPromptAndQueuesItsReply(t *testing
 	}
 }
 
-// asksQueueEpisodes empties session state for a test, and again after it: an
-// episode left open would be a row (and a count) on every later test's page.
+// asksQueueEpisodes removes the fixture windows' episodes (ws/main/@1 and
+// @2) before a test and again after it: an episode left open would be a row
+// (and a count) on every later test's page. Only those rows: a TRUNCATE
+// would cascade into the ask log, which other tests' rows live in.
 func asksQueueEpisodes(t *testing.T) {
 	t.Helper()
-	dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE session_episodes CASCADE`)
-	t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), `TRUNCATE session_episodes CASCADE`) })
+	const q = `DELETE FROM session_episodes WHERE mirror_host = 'ws' AND mirror_session = 'main' AND mirror_window IN ('@1', '@2')`
+	dbtest.OwnerExec(t, dbtest.DSN(t), q)
+	t.Cleanup(func() { dbtest.OwnerExec(t, dbtest.DSN(t), q) })
 }
 
 // countingQueue is the send queue, counting its List reads.
@@ -417,7 +424,7 @@ func TestTheBadgesReadNoQueueAndNoDone(t *testing.T) {
 	if q.count() != 0 || d.count() != 0 {
 		t.Fatalf("the badges read the send queue %d and the Done store %d times, want 0 and 0", q.count(), d.count())
 	}
-	mirrorGet(t, f.srv, f.ts, "/attention/items")
+	mirrorGet(t, f.srv, f.ts, "/asks/items")
 	if q.count() == 0 {
 		t.Fatal("control: the Asks list read no queue for its waiting row")
 	}

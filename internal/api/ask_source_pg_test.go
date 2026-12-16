@@ -73,7 +73,7 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 	note := postPluginWork(t, w, "src-note-1", "note", "\n  Reply to the launch thread  \nmore")
 	earlier := sourceOfficerAsk(t, w, "Draft the thread?", note, note)
 	a := sourceOfficerAsk(t, w, "Post the thread now?", plan, plan, note)
-	follows := `<a href="/attention/asks/` + strconv.FormatInt(earlier.ID, 10) + `" class="`
+	follows := `<a href="/asks/asks/` + strconv.FormatInt(earlier.ID, 10) + `" class="`
 	for name, body := range map[string]string{"the ask page": operatorGet(w, askPagePath(a.ID)), "the Asks feed's card": feedCardOf(t, w, a.ID)} {
 		for _, want := range []string{
 			`>Plan · queued</button>`,

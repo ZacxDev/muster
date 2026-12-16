@@ -356,7 +356,7 @@ func TestAPasskeyAddedWithThePasswordAloneDecidesNoCard(t *testing.T) {
 	if o := r.options(r.at, r.rt, card); o.Code != http.StatusOK || jsonBody(t, o)["available"] != false {
 		t.Fatalf("a card's options for a password-only passkey: %d %s, want available:false", o.Code, o.Body)
 	}
-	page := do(r.edge, http.MethodGet, "/attention/asks/"+strconv.FormatInt(card, 10), nil, withCookies(r.at, r.rt), asNavigation).Body.String()
+	page := do(r.edge, http.MethodGet, "/asks/asks/"+strconv.FormatInt(card, 10), nil, withCookies(r.at, r.rt), asNavigation).Body.String()
 	if strings.Contains(page, `data-stepup-decide="Confirm"`) || !strings.Contains(page, "added with your password alone") {
 		t.Fatal("the card offers a password-only passkey a Confirm, or does not say why not")
 	}

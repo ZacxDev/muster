@@ -73,36 +73,36 @@ for (const vp of [
 
     test('the feed draws no chip row; a ?from= link shows only what the marketing officer raised, and Show all shows every ask', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
       await expect(page.locator('body')).not.toContainText('OTHER OWNER');
       const allOpen = mine(await listed(page, '#attention-items', 'ask-'));
       expect(allOpen.length, 'control: the unfiltered feed lists the other sources too').toBeGreaterThan(3);
 
       // A session page's badge's link: ?from= the source.
-      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme');
+      await page.goto(origin + '/asks?from=officer%3A1%3Amarketing%3Aacme');
       expect(mine(await listed(page, '#attention-items', 'ask-')), 'the feed').toEqual(sorted(ids.mkt_ask, ids.mkt_ask2, ids.mkt_stepup));
       // ONE DRAFT, ONE CARD: the draft is the step-up card's, not drawn again.
       expect(mine(await listed(page, '#asks-drafts-pending', 'draft-')), 'the drafts list').toEqual([]);
       await expect(page.locator('body')).not.toContainText('OTHER OWNER');
       await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
       // History's Done, under the same filter: its answered question.
-      await page.goto(origin + '/attention/history?from=officer%3A1%3Amarketing%3Aacme');
+      await page.goto(origin + '/asks/history?from=officer%3A1%3Amarketing%3Aacme');
       expect(mine(await listed(page, '#attention-answered', 'answered-')), 'Done').toEqual([ids.mkt_answered]);
 
       // Show all clears it.
-      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme');
+      await page.goto(origin + '/asks?from=officer%3A1%3Amarketing%3Aacme');
       const all = page.locator('[data-testid="asks-filter"] [data-asks-filter-all]');
       await expect(all).toBeVisible();
       if (vp.use.hasTouch) await all.tap();
       else await all.click();
-      await expect(page).toHaveURL(origin + '/attention');
+      await expect(page).toHaveURL(origin + '/asks');
       expect(mine(await listed(page, '#attention-items', 'ask-'))).toEqual(allOpen);
     });
 
     test('a type and a source together', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(origin + '/attention?from=officer%3A1%3Amarketing%3Aacme&type=confirmation');
+      await page.goto(origin + '/asks?from=officer%3A1%3Amarketing%3Aacme&type=confirmation');
       expect(mine(await listed(page, '#attention-items', 'ask-'))).toEqual([ids.mkt_stepup]);
       await expect(page.locator('[data-asks-chips], [data-asks-chip]')).toHaveCount(0);
     });

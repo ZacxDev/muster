@@ -98,7 +98,7 @@ func TestAnEpisodesPushStartsWithTheCodenameWhenAsked(t *testing.T) {
 			if len(ps) != 1 || ps[0].Title != want[c.name][0] {
 				t.Fatalf("pushes %+v, want one titled %q", ps, want[c.name][0])
 			}
-			page := f.page(t, "/attention")
+			page := f.page(t, "/asks")
 			if !strings.Contains(page, `data-attention-episode-where>`+want[c.name][1]+`</span>`) {
 				t.Fatalf("the Stalled / waiting row does not read %q:\n%s", want[c.name][1], episodeRows(page))
 			}
@@ -278,7 +278,7 @@ func TestAFiledAsksPushStartsWithTheCodenameWhileTheAsksRowKeepsItsOwn(t *testin
 				t.Fatalf("the ask's push titles %q, want one %q", titles, want)
 			}
 			row := `data-ask-sender data-attention-title>` + want + `</span>`
-			if page := f.page(t, "/attention"); !strings.Contains(page, row) || !strings.Contains(page, `data-attention-source>on ws</span>`) {
+			if page := f.page(t, "/asks"); !strings.Contains(page, row) || !strings.Contains(page, `data-attention-source>on ws</span>`) {
 				i := strings.Index(page, "data-attention-source")
 				t.Fatalf("the Asks row is not %q:\n%s", name, page[max(0, i-100):min(len(page), max(0, i)+300)])
 			}

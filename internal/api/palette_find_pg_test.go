@@ -87,7 +87,7 @@ func TestThePaletteFindsOnlyTheCallersAsksAndPages(t *testing.T) {
 	}
 	if len(out["asks"]) == 1 {
 		a := out["asks"][0]
-		if a["href"] != "/attention/asks/"+strconv.FormatInt(mine.ID, 10) || a["title"] != "Rotate the kestrel keys?" || a["state"] != "Open" || a["open"] != true || a["byId"] != false {
+		if a["href"] != "/asks/asks/"+strconv.FormatInt(mine.ID, 10) || a["title"] != "Rotate the kestrel keys?" || a["state"] != "Open" || a["open"] != true || a["byId"] != false {
 			t.Errorf("the ask hit: %v", a)
 		}
 	}

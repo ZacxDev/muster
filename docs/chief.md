@@ -783,7 +783,7 @@ chief, before the task's text and muster's rules (which come last and win).
 With `owner_asked: true` it is the chief's relay of the message you typed.
 Without it (only on a task), it is accepted **only** as your own words:
 verbatim, your answer to an attention ask about that same task ("start a
-Claude Code agent and have it open with skill X") — given on `/attention`, or
+Claude Code agent and have it open with skill X") — given on `/asks`, or
 through one of your mirrored sessions' `attention_answer` (operator decision
 "Just remove the filter": a session fed outside text could therefore write a
 dispatched agent's prompt — the accepted risk is spelled out in

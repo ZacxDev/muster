@@ -84,7 +84,7 @@ func sentDraftOf(t *testing.T, w *outboundWorld, owner int64, body string) int64
 // askPageOf is ask id's page as user 1 reads it in the browser.
 func askPageOf(t *testing.T, w *outboundWorld, id int64) string {
 	t.Helper()
-	rec := w.do(http.MethodGet, "/attention/asks/"+strconv.FormatInt(id, 10), "", func(r *http.Request) {
+	rec := w.do(http.MethodGet, "/asks/asks/"+strconv.FormatInt(id, 10), "", func(r *http.Request) {
 		r.Header.Set("Cookie", sessionCookieFor(w.srv))
 	})
 	if rec.Code != http.StatusOK {

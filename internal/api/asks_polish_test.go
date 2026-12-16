@@ -145,7 +145,7 @@ func TestTheAskPageAnswerIsDisabledWhileBlank(t *testing.T) {
 	for _, want := range []string{
 		`<button type="submit" id="ask-send" class="press min-h-[44px] shrink-0 rounded-lg px-4 text-sm font-semibold text-fg ring-1 ring-inset ring-edge transition hover:bg-s2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" aria-disabled="true" data-asks-send>Answer</button>`,
 		`data-asks-send>Answer</button>` + askDismissButton("ask-dismiss", "Dismiss without answering", "data-ask-dismiss") + `</div></div>`,
-		`<form id="ask-dismiss" method="POST" action="/attention/asks/31/cancel" hx-boost="false" hidden data-ask-dismiss-form>`,
+		`<form id="ask-dismiss" method="POST" action="/asks/asks/31/cancel" hx-boost="false" hidden data-ask-dismiss-form>`,
 		`function gate(b) { if (window.muAskSendGate) window.muAskSendGate(b); }`,
 		`if (e.submitter && e.submitter.id === 'ask-send' && !b.value.trim() && !gatePick(f)) { e.preventDefault(); b.focus(); return; }`,
 	} {

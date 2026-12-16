@@ -75,7 +75,7 @@ func TestAWaitingEpisodesPushAndRowAddTheTmuxAddressWhenAsked(t *testing.T) {
 			if len(ps) != 1 || ps[0].Title != c.want+" needs you" {
 				t.Fatalf("pushes %+v, want one titled %q", ps, c.want+" needs you")
 			}
-			page := f.page(t, "/attention")
+			page := f.page(t, "/asks")
 			if !strings.Contains(page, `data-attention-episode-where>`+c.want+`</span>`) {
 				t.Fatalf("the Stalled / waiting row does not read %q:\n%s", c.want, episodeRows(page))
 			}
@@ -147,7 +147,7 @@ func TestAHeldQuestionsDiffPushAddsTheTmuxAddressWhenAsked(t *testing.T) {
 }
 
 // TestAWaitingSessionsListRowAndSummaryAddTheTmuxAddressWhenAsked: a named
-// mirrored session waiting on its owner, on the Asks list (GET /attention) and
+// mirrored session waiting on its owner, on the Asks list (GET /asks) and
 // the status bar's summary (GET /api/attention/summary, the bar's API token):
 // with the switch off — the store wired, no row — each names it "Ledger
 // cleanup" exactly as before; on, each reads "Ledger cleanup · main:1 @ ws".
@@ -172,7 +172,7 @@ func TestAWaitingSessionsListRowAndSummaryAddTheTmuxAddressWhenAsked(t *testing.
 		want string
 	}{{false, "Ledger cleanup"}, {true, "Ledger cleanup · main:1 @ ws"}} {
 		f.tmuxPref(t, c.on)
-		page := f.page(t, "/attention")
+		page := f.page(t, "/asks")
 		if !strings.Contains(page, `data-attention-title data-attention-name>`+c.want+`</span>`) || !strings.Contains(page, `data-attention-source>on ws</span>`) {
 			i := strings.Index(page, "data-attention-source")
 			t.Fatalf("on=%v: the Asks list does not name the session %q:\n%s", c.on, c.want, page[max(0, i-200):min(len(page), max(0, i)+400)])
@@ -195,7 +195,7 @@ func TestAWaitingSessionsListRowAndSummaryAddTheTmuxAddressWhenAsked(t *testing.
 
 // TestAMirroredAsksPushAndRowAreTitledByTheSessionsName (regression): an
 // agent question from a NAMED mirrored session, filed through the real path
-// (askFiled: its push) and drawn on the Asks list (GET /attention), is titled
+// (askFiled: its push) and drawn on the Asks list (GET /asks), is titled
 // by the session's stable name like every other notification — "Ledger
 // cleanup is asking", its place in the row's tooltip — and with the switch on
 // it is followed by the window's codename and host, "Ledger cleanup · Gold:1
@@ -232,7 +232,7 @@ func TestAMirroredAsksPushAndRowAreTitledByTheSessionsName(t *testing.T) {
 			if len(titles) != 1 || titles[0] != c.want+" asks" {
 				t.Fatalf("the ask's push titles %q, want one %q", titles, c.want+" asks")
 			}
-			page := f.page(t, "/attention")
+			page := f.page(t, "/asks")
 			// The card's sender line is the push's title (ask_headline.go).
 			row := `data-ask-sender data-attention-title>` + c.want + ` asks</span>`
 			if !strings.Contains(page, row) || !strings.Contains(page, `data-attention-source>on ws</span>`) {

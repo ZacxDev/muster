@@ -61,7 +61,7 @@ func TestTheOpenDraftCardKeepsTheRequestsDismissAndViewInSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		`aria-label="Dismiss without answering"`,
-		`<form id="ask-` + sid + `-dismiss" method="POST" action="/attention/asks/` + sid + `/cancel" hidden`,
+		`<form id="ask-` + sid + `-dismiss" method="POST" action="/asks/asks/` + sid + `/cancel" hidden`,
 		`data-asks-view-session>` + askViewInSession + `</a>`,
 		`data-asks-footer`,
 	} {
@@ -69,7 +69,7 @@ func TestTheOpenDraftCardKeepsTheRequestsDismissAndViewInSession(t *testing.T) {
 			t.Errorf("the merged card lacks %q:\n%s", want, card)
 		}
 	}
-	w := f.ownerForm(t, "/attention/asks/"+sid+"/cancel", url.Values{}, sessionCookieFor(f.srv))
+	w := f.ownerForm(t, "/asks/asks/"+sid+"/cancel", url.Values{}, sessionCookieFor(f.srv))
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("the dismiss: %d %s", w.Code, w.Body)
 	}

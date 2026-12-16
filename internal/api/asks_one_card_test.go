@@ -144,10 +144,10 @@ func TestTheAsksPageIsCardsOnly(t *testing.T) {
 		cards        int
 	}{
 		// The feed: the ask, the waiting window and the draft at least.
-		{"/attention", "attention-page", 3},
-		{"/attention?tab=drafts", "attention-page", 3},
+		{"/asks", "attention-page", 3},
+		{"/asks?tab=drafts", "attention-page", 3},
 		// History (its Done, the decided drafts, the Log): every item a card.
-		{"/attention/history?tab=answered", "asks-history-page", 0},
+		{"/asks/history?tab=answered", "asks-history-page", 0},
 	} {
 		page := f.page(t, c.path)
 		i := strings.Index(page, `data-testid="`+c.testid+`"`)

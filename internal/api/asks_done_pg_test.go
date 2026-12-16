@@ -64,14 +64,14 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 	}
 	const reason = "Too <b>salesy</b> & too long"
 	w := f.ownerForm(t, "/plugins/drafts/"+did+"/reject", url.Values{"return": {attentionPath}, "card": {cid}, "reason": {reason}}, sessionCookieFor(f.srv))
-	landing := "/attention?settled=" + cid + "#ask-" + cid
+	landing := "/asks?settled=" + cid + "#ask-" + cid
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
 		t.Fatalf("the reject: %d to %q, want 303 to %q (%s)", w.Code, w.Header().Get("Location"), landing, w.Body)
 	}
 	if r := f.row(t, f.draft.ID); r.status != "rejected" {
 		t.Fatalf("the draft after the reject: %+v", r)
 	}
-	page := f.page(t, "/attention?settled="+cid)
+	page := f.page(t, "/asks?settled="+cid)
 	settled := feedCard(page, f.card)
 	for _, want := range []string{
 		" data-asks-settled",
@@ -79,7 +79,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 		`data-asks-outcome-state data-attention-answer-text>Rejected in the web UI</p>`,
 		`data-asks-reason>Your reason: Too &lt;b&gt;salesy&lt;/b&gt; &amp; too long</p>`,
 		`<a href="` + html.EscapeString(ui.AgentSessionHref(f.chief.Name, 0)) + `" class="` + ui.AsksCardLinkClass + `" data-asks-view-session>View in session</a>`,
-		`<a href="/attention/asks/` + cid + `" class="` + ui.AsksCardLinkClass + `" data-asks-ask-link>Open ask</a>`,
+		`<a href="/asks/asks/` + cid + `" class="` + ui.AsksCardLinkClass + `" data-asks-ask-link>Open ask</a>`,
 	} {
 		if !strings.Contains(settled, want) {
 			t.Errorf("the settled card lacks %q:\n%s", want, settled)
@@ -114,7 +114,7 @@ func TestRejectingAStepUpCardsDraftLeavesItSettledInPlace(t *testing.T) {
 // settledGet is path's Asks page as uid's browser draws it, in team world td.
 func settledGet(t *testing.T, td *teamDispatchWorld, uid, id int64) string {
 	t.Helper()
-	rec := td.w.do(td.w.h, http.MethodGet, "/attention?settled="+strconv.FormatInt(id, 10), "", cred{sessionUser: uid})
+	rec := td.w.do(td.w.h, http.MethodGet, "/asks?settled="+strconv.FormatInt(id, 10), "", cred{sessionUser: uid})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET ?settled=%d as %d: %d", id, uid, rec.Code)
 	}
@@ -197,8 +197,8 @@ func TestATeamCardConfirmedByAMemberLandsSettled(t *testing.T) {
 		t.Fatal("fixture: no approval card")
 	}
 	id := strconv.FormatInt(ask, 10)
-	rec := td.w.do(td.w.h, http.MethodPost, "/attention/asks/"+id+"/answer", "option="+url.QueryEscape(approveLabel), cred{sessionUser: td.w.b.uid})
-	if want := "/attention?settled=" + id + "#ask-" + id; rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
+	rec := td.w.do(td.w.h, http.MethodPost, "/asks/asks/"+id+"/answer", "option="+url.QueryEscape(approveLabel), cred{sessionUser: td.w.b.uid})
+	if want := "/asks?settled=" + id + "#ask-" + id; rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != want {
 		t.Fatalf("B's confirm: %d to %q, want 303 to %q (%.300s)", rec.Code, rec.Header().Get("Location"), want, rec.Body.String())
 	}
 	if a, err := td.w.srv.ext.Attention.Get(td.teamCtx, ask); err != nil || a.Status != attention.Answered {
@@ -275,7 +275,7 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 	}
 	closeRow(theirs.ID, "cancelled", now.Add(-48*time.Hour-90*time.Second))
 
-	page := f.page(t, "/attention/history?tab=done")
+	page := f.page(t, "/asks/history?tab=done")
 	first := doneSection(page)
 	got1 := orderedIDs(first, "answered-")
 	if !slices.Equal(got1, mine[:25]) {
@@ -304,18 +304,18 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 		}
 	}
 	// The chips: Confirmations alone, then Questions alone.
-	if got := orderedIDs(doneSection(f.page(t, "/attention/history?tab=done&type=confirmation")), "answered-"); !slices.Equal(got, confirms) {
+	if got := orderedIDs(doneSection(f.page(t, "/asks/history?tab=done&type=confirmation")), "answered-"); !slices.Equal(got, confirms) {
 		t.Errorf("Done under Confirmations: %v, want %v", got, confirms)
 	}
-	if got := orderedIDs(doneSection(f.page(t, "/attention/history?tab=done&type=question")), "answered-"); len(got) != 25 || slices.Contains(got, confirms[0]) || got[0] != mine[2] {
+	if got := orderedIDs(doneSection(f.page(t, "/asks/history?tab=done&type=question")), "answered-"); len(got) != 25 || slices.Contains(got, confirms[0]) || got[0] != mine[2] {
 		t.Errorf("Done under Questions: %v, want 25 starting at %d, no confirmation", got, mine[2])
 	}
 	// The old name opens Done; the old live part answers with its feed.
-	alias := f.page(t, "/attention/history?tab=answered")
+	alias := f.page(t, "/asks/history?tab=answered")
 	if !regexp.MustCompile(`id="asks-tabs-tab-done"[^>]*aria-selected="true"|aria-selected="true"[^>]*id="asks-tabs-tab-done"`).MatchString(alias) {
 		t.Errorf("?tab=answered does not open the Done tab")
 	}
-	if got := orderedIDs(f.page(t, "/attention/items?part=answered"), "answered-"); !slices.Equal(got, mine[:25]) {
+	if got := orderedIDs(f.page(t, "/asks/items?part=answered"), "answered-"); !slices.Equal(got, mine[:25]) {
 		t.Errorf("?part=answered: %v, want the Done feed's first page", got)
 	}
 	// EXACTLY ONE PAGE: no Show older.
@@ -324,7 +324,7 @@ func TestTheDoneTabListsEverythingClosedPagedFilteredAndAliased(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exact := doneSection(f.page(t, "/attention/history?tab=done"))
+	exact := doneSection(f.page(t, "/asks/history?tab=done"))
 	if got := orderedIDs(exact, "answered-"); len(got) != 25 || strings.Contains(exact, "data-asks-done-older") {
 		t.Errorf("exactly 25 closed: %d cards, Show older drawn %v", len(got), strings.Contains(exact, "data-asks-done-older"))
 	}
@@ -460,7 +460,7 @@ func TestAnUnconfirmedAnswerHeadsDonesFirstPage(t *testing.T) {
 			_, _ = f.pool.Exec(sys, `DELETE FROM attention_asks WHERE id = $1`, id)
 		}
 	})
-	first := doneSection(f.page(t, "/attention/history?tab=done"))
+	first := doneSection(f.page(t, "/asks/history?tab=done"))
 	got := orderedIDs(first, "answered-")
 	if len(got) == 0 || got[0] != failed {
 		t.Fatalf("Done page 1 starts %v, want the failed answer %d first", got, failed)

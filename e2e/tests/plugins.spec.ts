@@ -24,7 +24,7 @@ import { landedHome } from '../lib/nav';
 //   re-offered, no approval offered → a third draft (its card warns) is
 //   approved, then the second is reported sent late → the third is superseded
 //   and never claimed → a no_reply message's draft is refused. The drafts are
-//   decided on the ASKS page (/attention), Reply drafts tab: /plugins points
+//   decided on the ASKS page (/asks), Reply drafts tab: /plugins points
 //   there, a decision moves the card to Archived with its live status (the
 //   claim and the sent result arrive without a reload), and — at desktop width
 //   in a second window — a reject, a withdraw from Archived, and an old
@@ -222,7 +222,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   await page.goto(browserURL + '/plugins');
   await expect(page.locator('[id^="draft-"]'), '/plugins draws no drafts').toHaveCount(0);
   await expect(page.getByTestId('plugins-drafts-moved')).toBeVisible();
-  await page.goto(browserURL + '/attention');
+  await page.goto(browserURL + '/asks');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Asks');
   await expect(page.locator('#asks-tabs'), 'one feed: no tabs').toHaveCount(0);
   await expect(page.locator('#attention-items #draft-' + draftID), 'the queue\'s list does not list the draft').toHaveCount(0);
@@ -252,7 +252,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   await options;
   await expect(page.locator('#term-confirm-passkey')).toBeVisible();
   await Promise.all([
-    page.waitForURL((u) => u.pathname === '/attention/history' && u.search === `?tab=archived&draft=${draftID}` && u.hash === `#draft-${draftID}`),
+    page.waitForURL((u) => u.pathname === '/asks/history' && u.search === `?tab=archived&draft=${draftID}` && u.hash === `#draft-${draftID}`),
     page.locator('#term-confirm-passkey').tap(),
   ]);
   //    Decided, it leaves the feed and is on History's Drafts (the decided
@@ -284,7 +284,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   expect((await plugin.post(`/plugin/v1/drafts/${draftID}/result`, { data: { ok: true } })).status(), 'the same result again').toBe(200);
   expect((await plugin.post(`/plugin/v1/drafts/${draftID}/result`, { data: { ok: false } })).status(), 'the other result').toBe(409);
   await expect(archived(draftID), 'the sent status arrives live').toHaveAttribute('data-draft-status', 'sent', { timeout: 15_000 });
-  await page.goto(browserURL + '/attention?tab=archived');
+  await page.goto(browserURL + '/asks?tab=archived');
   await expect(card(page, draftID)).toHaveAttribute('data-draft-status', 'sent');
   await expect(card(page, draftID).locator('[data-draft-ref]')).toContainText('upstream-77');
 
@@ -294,7 +294,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   const second = await mcpCall('reply_draft', { message_id: firstBody.id, body: 'Also, see you there.' });
   expect(second.isError, second.text).toBe(false);
   const secondID = (JSON.parse(second.text) as { draft_id: number }).draft_id;
-  await page.goto(browserURL + '/attention?tab=drafts');
+  await page.goto(browserURL + '/asks?tab=drafts');
   await Promise.all([
     page.waitForURL((u) => u.hash === `#draft-${secondID}`),
     card(page, secondID).locator('[data-draft-approve]').tap(),
@@ -305,7 +305,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   expect(((await claim2.json()) as { draft_id: number }).draft_id).toBe(secondID);
   fix('lapse', String(secondID));
   expect((await plugin.post('/plugin/v1/drafts/claim', { data: { wait_seconds: 0 } })).status(), 'a lapsed lease is never re-offered').toBe(204);
-  await page.goto(browserURL + '/attention?tab=archived');
+  await page.goto(browserURL + '/asks?tab=archived');
   await expect(card(page, secondID)).toHaveAttribute('data-draft-status', 'unconfirmed');
   await expect(card(page, secondID).locator('form[data-step-up-form]'), 'an unconfirmed draft offers no approval').toHaveCount(0);
 
@@ -315,7 +315,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   const third = await mcpCall('reply_draft', { message_id: firstBody.id, body: 'One more thing.' });
   expect(third.isError, third.text).toBe(false);
   const thirdID = (JSON.parse(third.text) as { draft_id: number }).draft_id;
-  await page.goto(browserURL + '/attention?tab=drafts');
+  await page.goto(browserURL + '/asks?tab=drafts');
   await expect(card(page, thirdID).locator('[data-draft-twice]')).toBeVisible();
   await Promise.all([
     page.waitForURL((u) => u.hash === `#draft-${thirdID}`),
@@ -326,7 +326,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   expect(late.status()).toBe(200);
   expect(await late.json()).toEqual({ draft_id: secondID, status: 'sent' });
   expect((await plugin.post('/plugin/v1/drafts/claim', { data: { wait_seconds: 0 } })).status(), 'the superseded third is never claimed').toBe(204);
-  await page.goto(browserURL + '/attention?tab=archived');
+  await page.goto(browserURL + '/asks?tab=archived');
   await expect(archived(thirdID)).toHaveAttribute('data-draft-status', 'superseded');
   await expect(archived(thirdID).locator('[data-draft-state]')).toContainText('another reply to this message was reported sent');
 
@@ -342,7 +342,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     const rj = await mcpCall('reply_draft', { message_id: m2ID, body: 'No, sorry.' });
     expect(rj.isError, rj.text).toBe(false);
     const rejectID = (JSON.parse(rj.text) as { draft_id: number }).draft_id;
-    await dp.goto(browserURL + '/attention');
+    await dp.goto(browserURL + '/asks');
     const pend = dp.locator('#asks-drafts-pending').locator(`#draft-${rejectID}`);
     await expect(pend).toBeVisible();
     await Promise.all([
@@ -357,7 +357,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     const wd = await mcpCall('reply_draft', { message_id: m2ID, body: 'Yes, Friday.' });
     expect(wd.isError, wd.text).toBe(false);
     const withdrawID = (JSON.parse(wd.text) as { draft_id: number }).draft_id;
-    await dp.goto(browserURL + '/attention?tab=drafts');
+    await dp.goto(browserURL + '/asks?tab=drafts');
     await Promise.all([
       dp.waitForURL((u) => u.hash === `#draft-${withdrawID}`),
       dp.locator(`#draft-${withdrawID} [data-draft-approve]`).click(),
@@ -382,7 +382,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     const ra = await mcpCall('reply_draft', { message_id: m2ID, body: 'Draft A: Friday at three.' });
     expect(ra.isError, ra.text).toBe(false);
     const aID = (JSON.parse(ra.text) as { draft_id: number }).draft_id;
-    await dp.goto(browserURL + '/attention?tab=drafts');
+    await dp.goto(browserURL + '/asks?tab=drafts');
     const pendA = dp.locator('#asks-drafts-pending').locator(`#draft-${aID}`);
     await expect(pendA.locator('[data-draft-text] [data-stepup-preview-text]')).toHaveText('Draft A: Friday at three.');
     await expect(dp.getByTestId('drafts-changed')).toBeHidden();
@@ -399,10 +399,10 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     await expect(dp.getByRole('alert')).toContainText('no longer awaiting this decision (it is superseded)');
     // The refusal page leaves no POST-only address behind: it is History's
     // Drafts (the decided ones), where A is now.
-    await expect(dp).toHaveURL(browserURL + '/attention/history?tab=archived');
+    await expect(dp).toHaveURL(browserURL + '/asks/history?tab=archived');
     const reloaded = await dp.reload();
     expect(reloaded!.status(), 'a reload of the refusal page is a GET of the History page').toBe(200);
-    await dp.goto(browserURL + '/attention');
+    await dp.goto(browserURL + '/asks');
     const pendB = dp.locator('#asks-drafts-pending').locator(`#draft-${bID}`);
     await expect(pendB).toHaveAttribute('data-draft-status', 'pending');
     //    "Show the latest" re-draws the list on request: C supersedes B.
@@ -419,7 +419,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
     // An OLD notification's link (/plugins#draft-N) is sent on to the Asks
     // page and lands on the card — on History's Drafts, since it was decided.
     await dp.goto(browserURL + '/plugins#draft-' + rejectID);
-    await dp.waitForURL((u) => u.pathname === '/attention/history' && u.hash === `#draft-${rejectID}`);
+    await dp.waitForURL((u) => u.pathname === '/asks/history' && u.hash === `#draft-${rejectID}`);
     await expect(darch(rejectID)).toBeVisible();
     await expect(dp.locator('#asks-tabs-tab-archived')).toHaveAttribute('aria-selected', 'true');
   } finally {

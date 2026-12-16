@@ -1151,7 +1151,7 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerUsageRoutes(mux)
 	// The answer-attempt log's page (answers_page.go): /answers, 404 without a database.
 	s.registerAnswersRoutes(mux)
-	// The attention queue (attention.go): /attention, its list and its badge; 404 without a store.
+	// The attention queue (attention.go): /asks, its list and its badge; 404 without a store.
 	s.registerAttentionRoutes(mux)
 	// Reading the ask log (ask_log_read.go): /api/asks/log, /api/asks/summary and the Asks page's Log tab.
 	s.registerAskLogReadRoutes(mux)

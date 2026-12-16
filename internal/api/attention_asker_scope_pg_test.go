@@ -82,7 +82,7 @@ func TestAWindowKeyNamingAWindowNotTheViewersOwnIsIgnored(t *testing.T) {
 	f.mirror.mu.Unlock()
 	mine := f.ask(t, f.opTok, "My own question?")
 	team := url.Values{askerFromParam: {"window:teamhost:@1:shared"}}
-	page := f.page(t, "/attention?"+team.Encode())
+	page := f.page(t, "/asks?"+team.Encode())
 	if strings.Contains(page, `data-testid="asks-filter"`) {
 		t.Error("OWNER SCOPING: a team host's window filtered the operator's Asks page")
 	}
@@ -92,7 +92,7 @@ func TestAWindowKeyNamingAWindowNotTheViewersOwnIsIgnored(t *testing.T) {
 	if _, ok := f.srv.asksFilter(asUser(1), team, f.srv.ext.Mirror.Hosts(asUser(1))); ok {
 		t.Error("OWNER SCOPING: a team host's window resolved for the operator")
 	}
-	if frag := f.page(t, "/attention/asker?"+team.Encode()); frag != "" {
+	if frag := f.page(t, "/asks/asker?"+team.Encode()); frag != "" {
 		t.Errorf("OWNER SCOPING: the badge fragment for a team host's window: %q", frag)
 	}
 	// Another person's window: the operator's own ws window, named by a member.
@@ -134,7 +134,7 @@ func TestAQuestionToTheChiefKeepsTheSuggestionsAway(t *testing.T) {
 	if !strings.Contains(p, "<span hidden data-asker-asks-open></span>") {
 		t.Error("the view's badge slot does not mark the session's open question to the chief (the chips' block)")
 	}
-	if frag := f.page(t, "/attention/asker?"+askerRef{mirror: ui.MirrorRef{Host: "ws", Session: "main", Window: "@1"}}.query()); !strings.Contains(frag, "data-asker-asks-open") {
+	if frag := f.page(t, "/asks/asker?"+askerRef{mirror: ui.MirrorRef{Host: "ws", Session: "main", Window: "@1"}}.query()); !strings.Contains(frag, "data-asker-asks-open") {
 		t.Errorf("the live refresh drops the mark: %q", frag)
 	}
 }

@@ -23,10 +23,10 @@ import (
 // and this file names no symbol the search added, so it compiles on the
 // commit before it and is RED there by its assertions, not by a build error.
 
-// searchGet is GET /attention?q=raw as the operator (no redirect followed).
+// searchGet is GET /asks?q=raw as the operator (no redirect followed).
 func (f *attnFixture) searchGet(t *testing.T, raw string) (int, string, string) {
 	t.Helper()
-	w := f.call(t, http.MethodGet, "/attention?q="+url.QueryEscape(raw), nil, f.operator())
+	w := f.call(t, http.MethodGet, "/asks?q="+url.QueryEscape(raw), nil, f.operator())
 	return w.Code, w.Header().Get("Location"), w.Body.String()
 }
 
@@ -84,8 +84,8 @@ func TestAnIdSearchGoesStraightToTheAsk(t *testing.T) {
 	id := strconv.FormatInt(a.ID, 10)
 	for _, q := range []string{id, "#" + id, "ask " + id, "Ask #" + id, " ask#" + id + " "} {
 		code, loc, body := f.searchGet(t, q)
-		if code != http.StatusSeeOther || loc != "/attention/asks/"+id {
-			t.Errorf("?q=%q: %d %q, want 303 to /attention/asks/%s\n%.400s", q, code, loc, id, body)
+		if code != http.StatusSeeOther || loc != "/asks/asks/"+id {
+			t.Errorf("?q=%q: %d %q, want 303 to /asks/asks/%s\n%.400s", q, code, loc, id, body)
 		}
 	}
 }
@@ -100,7 +100,7 @@ func TestAnIdSearchFindsOnlyTheOwnersOwnAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, loc, _ := f.searchGet(t, strconv.FormatInt(mine.ID, 10)); code != http.StatusSeeOther || loc != "/attention/asks/"+strconv.FormatInt(mine.ID, 10) {
+	if code, loc, _ := f.searchGet(t, strconv.FormatInt(mine.ID, 10)); code != http.StatusSeeOther || loc != "/asks/asks/"+strconv.FormatInt(mine.ID, 10) {
 		t.Fatalf("control: the operator's own ask: %d %q", code, loc)
 	}
 	for _, q := range []string{strconv.FormatInt(theirs.ID, 10), "heron"} {
@@ -160,7 +160,7 @@ func TestATextSearchListsTheOwnersAsksNewestFirst(t *testing.T) {
 	for _, a := range []attention.Ask{open, answered, dismissed} {
 		n := strconv.FormatInt(a.ID, 10)
 		li := liByID(page, "search-ask-"+n)
-		if !strings.Contains(li, `<a href="/attention/asks/`+n+`"`) {
+		if !strings.Contains(li, `<a href="/asks/asks/`+n+`"`) {
 			t.Errorf("result %s does not link to its page:\n%s", n, li)
 		}
 		if got := chipsIn(li); strings.Join(got, ",") != "Ask #"+n+"|ask|"+n+"|Ask #"+n {
@@ -206,7 +206,7 @@ func TestASearchThatFindsNothingSaysSoInOneLine(t *testing.T) {
 	if got := tagless(`<p ` + line); got != `No asks match “no such "thing"”. Clear` {
 		t.Errorf("the empty line reads %q", got)
 	}
-	if !strings.Contains(line, `<a class="`) || !strings.Contains(line, `href="/attention" data-asks-search-clear>Clear</a>`) {
+	if !strings.Contains(line, `<a class="`) || !strings.Contains(line, `href="/asks" data-asks-search-clear>Clear</a>`) {
 		t.Errorf("Clear does not go back to the page: %s", line)
 	}
 }
@@ -216,7 +216,7 @@ func TestASearchThatFindsNothingSaysSoInOneLine(t *testing.T) {
 func TestAnEmptySearchIsThePageAsBefore(t *testing.T) {
 	f := newAttnFixture(t)
 	f.mirrorAsk(t, "Anything?")
-	for _, path := range []string{"/attention", "/attention?q=", "/attention?q=%20%20"} {
+	for _, path := range []string{"/asks", "/asks?q=", "/asks?q=%20%20"} {
 		page := f.page(t, path)
 		if !strings.Contains(page, "data-asks-feed-grid") || strings.Contains(page, "asks-search-results") {
 			t.Errorf("%s: not the page as before", path)
@@ -225,7 +225,7 @@ func TestAnEmptySearchIsThePageAsBefore(t *testing.T) {
 		if !strings.Contains(page, `<div id="asks-search-region" class="contents" data-asks-search-region></div><div class="contents" data-asks-main>`) {
 			t.Errorf("%s: no empty results region before the page", path)
 		}
-		if !strings.Contains(page, `<form role="search" method="get" action="/attention" hx-boost="false"`) || !strings.Contains(page, `name="q" value=""`) {
+		if !strings.Contains(page, `<form role="search" method="get" action="/asks" hx-boost="false"`) || !strings.Contains(page, `name="q" value=""`) {
 			t.Errorf("%s: no empty search box", path)
 		}
 	}
@@ -240,7 +240,7 @@ func TestADraftIdFindsTheDraftAndItsStepUpCards(t *testing.T) {
 	_, d := f.pendingDraft(t, "Thanks, the walrus ships Friday.")
 	dn := strconv.FormatInt(d.ID, 10)
 	code, loc, _ := f.searchGet(t, "draft "+dn)
-	if code != http.StatusSeeOther || loc != "/attention?tab=drafts&draft="+dn+"#draft-"+dn {
+	if code != http.StatusSeeOther || loc != "/asks?tab=drafts&draft="+dn+"#draft-"+dn {
 		t.Fatalf("a draft alone: %d %q, want 303 to its card", code, loc)
 	}
 	card, err := f.attn.Create(asUser(1), attention.New{Asker: attention.Asker{System: true, Label: attention.SystemAskerLabel}, StepUp: &attention.StepUpCard{
@@ -290,7 +290,7 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 	_, d := f.pendingDraft(t, "Sounds good.")
 	on, an, dn := strconv.FormatInt(open.ID, 10), strconv.FormatInt(answered.ID, 10), strconv.FormatInt(d.ID, 10)
 
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	li := liByID(page, "ask-"+on)
 	if got := chipsIn(li); strings.Join(got, ",") != "Ask #"+on+"|ask|"+on+"|Ask #"+on {
 		t.Errorf("the Open card's chip: %v\n%s", got, li)
@@ -300,7 +300,7 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 	// data-asks-top, before the question — with, between them, only the
 	// ask frame's source row (ask_source.go: right under who, its own row,
 	// never on the top one).
-	top := regexp.MustCompile(`(?s)<div class="[^"]*" data-asks-top><a href="/attention/asks/` + on + `"[^>]*data-asks-card-link>([^<]|<[^ab/]|</[^ab])*</a><button type="button"[^>]*data-asks-toggle><svg[^>]*><path[^>]*/></svg></button><span class="[^"]*" data-id-copy="Ask #` + on + `"[^>]*>Ask #` + on + `</span></div>\s*(?:<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</div>\n\s*)?<p[^>]*data-ask-headline=`)
+	top := regexp.MustCompile(`(?s)<div class="[^"]*" data-asks-top><a href="/asks/asks/` + on + `"[^>]*data-asks-card-link>([^<]|<[^ab/]|</[^ab])*</a><button type="button"[^>]*data-asks-toggle><svg[^>]*><path[^>]*/></svg></button><span class="[^"]*" data-id-copy="Ask #` + on + `"[^>]*>Ask #` + on + `</span></div>\s*(?:<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</div>\n\s*)?<p[^>]*data-ask-headline=`)
 	if !top.MatchString(li) {
 		t.Errorf("the Open card's chip is not on its top row after its toggle:\n%s", li)
 	}
@@ -312,7 +312,7 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 	// Each card's head is the link to its own ask's page (askHasPage: the
 	// reader's own asks), on the feed and History's Done alike.
 	for key, c := range map[string]struct{ id, page string }{"ask-" + on: {on, page}, "answered-" + an: {an, hist}} {
-		if li := liByID(c.page, key); !regexp.MustCompile(`<a href="/attention/asks/` + c.id + `" class="[^"]*" data-asks-head data-asks-card-link>`).MatchString(li) {
+		if li := liByID(c.page, key); !regexp.MustCompile(`<a href="/asks/asks/` + c.id + `" class="[^"]*" data-asks-head data-asks-card-link>`).MatchString(li) {
 			t.Errorf("%s's head is not the link to its page:\n%s", key, li)
 		}
 	}
@@ -324,7 +324,7 @@ func TestEveryAskCardShowsItsLabelledId(t *testing.T) {
 		t.Errorf("the id script is on the page %d times", n)
 	}
 
-	ask := f.page(t, "/attention/asks/"+on)
+	ask := f.page(t, "/asks/asks/"+on)
 	head := htmlRegion(ask, `data-asks-page-card`, `</div>`)
 	if got := chipsIn(head); strings.Join(got, ",") != "Ask #"+on+"|ask|"+on+"|Ask #"+on {
 		t.Errorf("the ask page's header chip: %v\n%s", got, head)
@@ -369,14 +369,14 @@ func TestAnIdSearchFindsATeamDraftTheMemberCanOpen(t *testing.T) {
 	dm, _, _ := fanDrafts(t, w, f.team)
 	dn := strconv.FormatInt(dm, 10)
 	search := func(uid int64, raw string) *httptest.ResponseRecorder {
-		return w.do(w.h, http.MethodGet, "/attention?q="+url.QueryEscape(raw), "", cred{sessionUser: uid})
+		return w.do(w.h, http.MethodGet, "/asks?q="+url.QueryEscape(raw), "", cred{sessionUser: uid})
 	}
 	// Control: the member opens the team's draft on the Drafts tab.
-	if rec := w.do(w.h, http.MethodGet, "/attention?tab=drafts&draft="+dn, "", cred{sessionUser: f.ben}); rec.Code != http.StatusOK || liByID(rec.Body.String(), "draft-"+dn) == "" {
+	if rec := w.do(w.h, http.MethodGet, "/asks?tab=drafts&draft="+dn, "", cred{sessionUser: f.ben}); rec.Code != http.StatusOK || liByID(rec.Body.String(), "draft-"+dn) == "" {
 		t.Fatalf("control: the member's Drafts tab does not draw the team's draft %s (%d)", dn, rec.Code)
 	}
 	for _, q := range []string{"draft " + dn, "Draft #" + dn} {
-		if rec := search(f.ben, q); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/attention?tab=drafts&draft="+dn+"#draft-"+dn {
+		if rec := search(f.ben, q); rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/asks?tab=drafts&draft="+dn+"#draft-"+dn {
 			t.Errorf("the member's ?q=%q: %d %q, want 303 to the team draft's card\n%.300s", q, rec.Code, rec.Header().Get("Location"), rec.Body.String())
 		}
 	}
@@ -403,7 +403,7 @@ func (f *attnFixture) liveSearch(t *testing.T, raw string) *httptest.ResponseRec
 	h := f.operator()
 	h["HX-Request"] = "true"
 	h["HX-Target"] = "asks-search-region"
-	return f.call(t, http.MethodGet, "/attention?q="+url.QueryEscape(raw), nil, h)
+	return f.call(t, http.MethodGet, "/asks?q="+url.QueryEscape(raw), nil, h)
 }
 
 // TestTheLiveSearchListsAnIdAndNeverJumps: typing never navigates away
@@ -417,7 +417,7 @@ func TestTheLiveSearchListsAnIdAndNeverJumps(t *testing.T) {
 	f := newAttnFixture(t)
 	a := f.mirrorAsk(t, "Rotate the heron key?")
 	id := strconv.FormatInt(a.ID, 10)
-	if code, loc, _ := f.searchGet(t, id); code != http.StatusSeeOther || loc != "/attention/asks/"+id {
+	if code, loc, _ := f.searchGet(t, id); code != http.StatusSeeOther || loc != "/asks/asks/"+id {
 		t.Fatalf("control: the submitted id: %d %q, want 303 to the ask", code, loc)
 	}
 	for _, q := range []string{id, "#" + id, "Ask #" + id} {
@@ -438,7 +438,7 @@ func TestTheLiveSearchListsAnIdAndNeverJumps(t *testing.T) {
 		if !strings.Contains(body, `data-asks-search-count="1"><span>1 result</span> <a `) {
 			t.Errorf("live ?q=%q: the count line: %s", q, htmlRegion(body, `data-asks-search-count`, `</p>`))
 		}
-		if got, want := w.Header().Get("HX-Replace-Url"), "/attention?q="+url.QueryEscape(q); got != want {
+		if got, want := w.Header().Get("HX-Replace-Url"), "/asks?q="+url.QueryEscape(q); got != want {
 			t.Errorf("live ?q=%q: HX-Replace-Url %q, want %q", q, got, want)
 		}
 		if v := w.Header().Values("Vary"); !strings.Contains(strings.Join(v, ","), "HX-Target") {
@@ -450,7 +450,7 @@ func TestTheLiveSearchListsAnIdAndNeverJumps(t *testing.T) {
 	// it left — not the ask again.
 	h := f.operator()
 	h["HX-History-Restore-Request"] = "true"
-	w := f.call(t, http.MethodGet, "/attention?q="+id, nil, h)
+	w := f.call(t, http.MethodGet, "/asks?q="+id, nil, h)
 	if w.Code != http.StatusOK || strings.Join(searchResults(w.Body.String()), ",") != "ask:"+id || !strings.Contains(w.Body.String(), "data-asks-feed-grid") {
 		t.Errorf("history restore of ?q=%s: %d %q %v, want the page listing the ask", id, w.Code, w.Header().Get("Location"), searchResults(w.Body.String()))
 	}
@@ -464,15 +464,15 @@ func TestTheLiveSearchEmptiedIsThePageAgain(t *testing.T) {
 	a := f.mirrorAsk(t, "Feed the pelican?")
 	for _, q := range []string{"", "   "} {
 		w := f.liveSearch(t, q)
-		if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("HX-Replace-Url") != "/attention" {
-			t.Errorf("live ?q=%q: %d %q (%d bytes), want 200, empty, /attention", q, w.Code, w.Header().Get("HX-Replace-Url"), w.Body.Len())
+		if w.Code != http.StatusOK || w.Body.Len() != 0 || w.Header().Get("HX-Replace-Url") != "/asks" {
+			t.Errorf("live ?q=%q: %d %q (%d bytes), want 200, empty, /asks", q, w.Code, w.Header().Get("HX-Replace-Url"), w.Body.Len())
 		}
 	}
 	w := f.liveSearch(t, "PELICAN")
 	if got := searchResults(w.Body.String()); w.Code != http.StatusOK || strings.Join(got, ",") != "ask:"+strconv.FormatInt(a.ID, 10) {
 		t.Errorf("live ?q=PELICAN: %d %v", w.Code, got)
 	}
-	if got := w.Header().Get("HX-Replace-Url"); got != "/attention?q=PELICAN" {
+	if got := w.Header().Get("HX-Replace-Url"); got != "/asks?q=PELICAN" {
 		t.Errorf("live ?q=PELICAN: HX-Replace-Url %q", got)
 	}
 }
@@ -485,7 +485,7 @@ func TestTheLiveSearchEmptiedIsThePageAgain(t *testing.T) {
 func TestTheSearchBoxSearchesAsYouType(t *testing.T) {
 	f := newAttnFixture(t)
 	f.mirrorAsk(t, "Anything?")
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	form := htmlRegion(page, `<form role="search"`, `</form>`)
 	if form == "" {
 		t.Fatal("no search form")
@@ -495,12 +495,12 @@ func TestTheSearchBoxSearchesAsYouType(t *testing.T) {
 	}
 	// Typing updates the address; htmx would first save the whole page (the
 	// owner's asks) to localStorage, but for this.
-	if !strings.HasPrefix(form, `<form role="search" method="get" action="/attention" hx-boost="false" hx-history="false" `) {
+	if !strings.HasPrefix(form, `<form role="search" method="get" action="/asks" hx-boost="false" hx-history="false" `) {
 		t.Errorf("the box does not keep the page out of htmx's history cache:\n%.200s", form)
 	}
 	input := htmlRegion(form, `<input type="search"`, `>`)
 	for _, want := range []string{
-		` hx-get="/attention" `,
+		` hx-get="/asks" `,
 		` hx-trigger="input changed delay:300ms" `,
 		` hx-target="#asks-search-region" `,
 		` hx-swap="innerHTML" `,

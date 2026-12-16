@@ -35,7 +35,7 @@ import (
 //     the server no longer lists a closed ask, so a refresh would drop it;
 //   - every plain POST that lands back on the Asks page (a step-up card's
 //     draft Reject or Approve, a team card's step-up answer, a form posted
-//     with no script) is sent to settledLink: /attention?settled=<id>#ask-<id>.
+//     with no script) is sent to settledLink: /asks?settled=<id>#ask-<id>.
 //     The page draws that one closed ask in its old spot on the Open feed
 //     (settledFeedItem) — a request naming it, never a cookie or a session
 //     store — and the page's script drops ?settled= from the address once

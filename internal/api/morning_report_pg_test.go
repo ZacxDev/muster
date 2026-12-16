@@ -327,7 +327,7 @@ func TestEverySectionIsFilledFromItsSource(t *testing.T) {
 	}
 	page := f.page(t, f.asOwner, f.day.Date)
 	for _, want := range []string{
-		"Approve the lantern budget?", `action="/attention/asks/`, `name="return" value="/morning/` + f.day.Date + `"`,
+		"Approve the lantern budget?", `action="/asks/asks/`, `name="return" value="/morning/` + f.day.Date + `"`,
 		"Hang the lanterns over the gate", "Pull request merged at", "Hang the paper lanterns", "Complete task, changed overnight",
 		"failed: the build broke", "idle, nothing running", "Answer within 3h 30m",
 		"Your chief worked 2m and replied 2 times.", "Claude plan 1: short-term limit 37% used, weekly limit 62% used",

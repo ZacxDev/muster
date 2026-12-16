@@ -66,7 +66,7 @@ func asksHistoryLinkHTML() string {
 	return `<a href="` + asksHistoryPath + `" class="` + ui.AsksCardLinkClass + ` shrink-0" data-asks-history-link>History</a>`
 }
 
-// handleAsksHistory is GET /attention/history: the History page on the tab
+// handleAsksHistory is GET /asks/history: the History page on the tab
 // ?tab= names (Done for none).
 func (s *Server) handleAsksHistory(w http.ResponseWriter, r *http.Request) {
 	s.renderAsksHistory(w, r, http.StatusOK, "", asksHistoryTabOf(r.URL.Query().Get(asksTabParam)))

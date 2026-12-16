@@ -72,7 +72,7 @@ func navPages(feat Features) []navPage {
 	// whose "All asks" link is this entry and whose count is on the tab. The
 	// palette still finds the page by this entry, as before.
 	if feat.Attention {
-		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/attention", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navAsks})
+		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/asks", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navAsks})
 	}
 	if feat.Pages {
 		out = append(out, navPage{Entry: NavPages, ID: "sidebar-pages", Href: PagesPath, Label: "Pages", Icon: "📄", Words: "docs documents shared links", Kind: navLink})

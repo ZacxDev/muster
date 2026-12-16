@@ -140,7 +140,7 @@ test.afterAll(async () => {
 // 🔴 THE LISTS THESE READ ARE RE-RENDERED LIVE (the Asks list and the sidebar
 // on SSE and a minute's tick), so an element a locator resolved can be
 // replaced before Playwright evaluates on it: measured, 1 read in 19 at
-// /attention found the row detached (isConnected false), reading "" for every
+// /asks found the row detached (isConnected false), reading "" for every
 // computed style and null for its box. So each read below is ONE evaluate that
 // answers null for a detached element, polled until a connected one answers.
 
@@ -607,7 +607,7 @@ for (const vp of [
       await page.keyboard.press('Escape');
 
       // The Asks list: @6 is waiting, its row's focus line has the age and is muted.
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const row = page.locator('[data-attention-item][data-kind="session"]').filter({ hasText: STALE_TITLE });
       await expect(row).toHaveCount(1, { timeout: 15_000 });
       await expect(row.locator('[data-attention-focus]')).toHaveText(STALE_TITLE);
@@ -662,7 +662,7 @@ for (const vp of [
         ['rendered view', viewURL, '#mv-log'],
         ['agent page', origin + '/agents/' + agentName, 'button[aria-label="New chat session"]'],
         // The Asks list, whose row carries a focus title's age.
-        ['asks list', origin + '/attention', '[data-attention-item] [data-focus-age]'],
+        ['asks list', origin + '/asks', '[data-attention-item] [data-focus-age]'],
       ] as const) {
         await page.goto(url);
         await settle(page);
