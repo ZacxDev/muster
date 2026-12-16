@@ -189,6 +189,13 @@ type Item struct {
 	// delivery (sendQueueChiefForwardGate), pasted with mirror.ForDispatch so the
 	// host checks the window's own tag, and never edited or retried.
 	ChiefForwardDispatch int64
+	// ChiefForwardRequest marks a chief forward that carries the OWNER'S OWN
+	// REQUEST (migration 0245; internal/api's forwardRequestToHostDispatch,
+	// its only writer): route_to_session's text into a window an agent the
+	// chief dispatched runs. Only with ChiefForwardDispatch (0245's CHECK, and
+	// Enqueue). Its gate waits as long as a request route would, where a task
+	// forward is stale after 10 minutes; every other check is the forward's.
+	ChiefForwardRequest bool
 	// SessionWakeID marks a message a SESSION WAKE became (migration 0177;
 	// internal/api's session_wake.go, its only writer): muster's line telling
 	// a mirrored session what its owner decided — an ask answered or
@@ -295,7 +302,7 @@ const cols = `id, owner_id, mirror_host, mirror_session, mirror_window, body, st
 	coalesce(retried_as, 0), coalesce(held_until, 'epoch'::timestamptz), coalesce(held_until > now(), false),
 	(hold_lapsed_at IS NOT NULL OR coalesce(held_until <= now(), false)), coalesce(hold_token, ''), coalesce(edited_at, 'epoch'::timestamptz),
 	coalesce(edit_stepup_at, 'epoch'::timestamptz), coalesce(chief_nudge_id, 0), coalesce(chief_forward_dispatch, 0), coalesce(agent_session, ''),
-	coalesce(queued_by, 0), coalesce(session_wake_id, 0)`
+	coalesce(queued_by, 0), coalesce(session_wake_id, 0), chief_forward_request`
 
 // itemDests is where cols scan into it, with its state into state.
 func itemDests(it *Item, state *string) []any {
@@ -303,7 +310,7 @@ func itemDests(it *Item, state *string) []any {
 		&it.Body, &it.StepUpAt, state, &it.Detail, &it.MayHaveDelivered, &it.CreatedAt, &it.ClaimedAt, &it.FinishedAt,
 		&it.AfterSince, &it.ClaimedBy, &it.LeaseUntil, &it.ClaimSince, &it.RouteID, &it.RetriedAs,
 		&it.HeldUntil, &it.Held, &it.HoldLapsed, &it.HoldToken, &it.EditedAt, &it.EditStepUpAt, &it.ChiefNudgeID, &it.ChiefForwardDispatch, &it.AgentSession,
-		&it.QueuedBy, &it.SessionWakeID}
+		&it.QueuedBy, &it.SessionWakeID, &it.ChiefForwardRequest}
 }
 
 // Queuer is who queued it: QueuedBy, or — a row the system scope wrote, or
@@ -403,6 +410,9 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 	if it.ChiefForwardDispatch > 0 {
 		forward = it.ChiefForwardDispatch
 	}
+	if it.ChiefForwardRequest && it.ChiefForwardDispatch <= 0 {
+		return Item{}, errors.New("sendqueue: only a chief forward carries the owner's request")
+	}
 	if it.MusterOrigins() > 1 {
 		return Item{}, errors.New("sendqueue: a row has at most one origin (a route, a chief nudge, a chief forward or a session wake)")
 	}
@@ -412,9 +422,10 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 	// owner_id: the target's owner (a team the caller operates: row-level
 	// security's insert arm refuses any other), else the caller's own.
 	// queued_by is the caller whatever this writes (0127's actor trigger).
-	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO send_queue (owner_id, mirror_host, mirror_session, mirror_window, body, stepup_at, after_since, route_id, chief_nudge_id, chief_forward_dispatch, agent_session, session_wake_id)
-		VALUES (`+ownerSQL(11)+`, $1, $2, $3, $4, $5, $6, nullif($7, ''), $8, $9, nullif($10, ''), $12) RETURNING `+cols,
-		it.Target.Host, it.Target.Session, it.Target.Window, text, it.StepUpAt, max(it.AfterSince, 0), it.RouteID, nudge, forward, it.AgentSession, it.Target.Owner, wake))
+	out, err := scanItem(tx.QueryRow(ctx, `INSERT INTO send_queue (owner_id, mirror_host, mirror_session, mirror_window, body, stepup_at, after_since, route_id, chief_nudge_id, chief_forward_dispatch, agent_session, session_wake_id, chief_forward_request)
+		VALUES (`+ownerSQL(11)+`, $1, $2, $3, $4, $5, $6, nullif($7, ''), $8, $9, nullif($10, ''), $12, $13) RETURNING `+cols,
+		it.Target.Host, it.Target.Session, it.Target.Window, text, it.StepUpAt, max(it.AfterSince, 0), it.RouteID, nudge, forward, it.AgentSession, it.Target.Owner, wake,
+		it.ChiefForwardRequest))
 	if err != nil {
 		return Item{}, fmt.Errorf("sendqueue: enqueue: %w", err)
 	}

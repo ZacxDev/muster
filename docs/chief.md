@@ -567,7 +567,9 @@ Each target is `route_to_session`'s text route, made under the same
 `owner_asked` check. The check runs once for the call, and a turn you did not
 type routes nothing. A session that cannot take it now (offline, a window muster
 started for the chief, a session no window shows, a repeat) is **refused in the
-call's own result**, with the same reason codes as `route_to_session`. A
+call's own result**, with the same reason codes as `route_to_session`. An agent
+the chief dispatched is refused here too, since its answer could not come back
+for the digest; `route_to_session`'s text forwards your request to it alone. A
 dispatched agent or an opencode session is never a route target, so it is
 **skipped** (listed in `skipped`), not routed.
 
@@ -1780,7 +1782,10 @@ host path from the reservation on (the chief's ledger and caps, the
   (&lt;target&gt;)"*, which opens the new window.
 - The window is one muster started for the chief: it is refused
   `session_route`, the session door's other tools that act as you, and
-  routing into it, as every host-dispatched window is.
+  routing into it, as every host-dispatched window is. To send it more work
+  on your say-so, the chief uses `route_to_session`'s text on a turn you typed:
+  into an agent it dispatched, that is a forward of your request, with no
+  answer back ([plugins.md](plugins.md#routing-your-own-request-to-a-session)).
 
 The tools' reference is in
 [attention.md](attention.md#mirrored-claude-code-sessions), with the accepted

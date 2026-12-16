@@ -5081,6 +5081,27 @@ What differs:
 - **Offered over MCP only.** A gateway-runtime chief's tool calls run inside
   muster, which the check always refuses, so the `route_to_session` it is
   given has no `text` or `owner_asked` (messages and tasks only).
+- **Into an agent the chief started, it is a forward, not a route.** When the
+  session is a window a running host dispatch of the chief's runs (its
+  listing carries `chief_dispatch: N`, and `N` is a running dispatch of yours
+  whose window and Claude session that window still is), the same `owner_asked`
+  check runs, and then your request is queued as a **chief forward** for that
+  dispatch instead of a route: the send-queue row `task_forward` uses for a
+  host agent ([chief-dispatch.md 3.10](design/chief-dispatch.md#310-forwarding-into-a-host-spawned-agent)),
+  marked as carrying your request (`send_queue.chief_forward_request`,
+  migration `0245`). It is pasted once the agent is idle, carrying the
+  dispatch so the host types it only into the window whose own tag is that
+  dispatch; it waits up to the same 4 hours (a task forward is stale after 10
+  minutes); the block quotes your own message beside the chief's words, as a
+  route's does, and names the dispatch. **Nothing comes back**: there is no
+  route, because a session muster started may not answer one (`route_reply`
+  refuses it), so the chief's answer says the request was queued and the agent
+  reports as its dispatch does. It works whether or not the dispatch has a
+  task. Any other window muster started — the chief's own window on a host,
+  an officer's, an agent whose dispatch has ended, another owner's — is still
+  refused `dispatched_window`, and so is a message or a task routed into such a
+  window, and every `route_many` or `session_route` target there; each of those
+  sentences names what does reach it.
 
 ### Routing a message from your own session
 
