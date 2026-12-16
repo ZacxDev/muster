@@ -46,14 +46,13 @@ func sessionDefaultBadge(sess SessionView) g.Node {
 // Continue in a new session's (chiefContinuePicker). Each form posts runtime +
 // model to path on surface (chiefChatPost: HX-Redirect on the page, the panel
 // body re-rendered in the panel); formAttr (valued with the runtime) marks it,
-// button labels its submit, and extra adds attributes to the form (a confirm,
-// say). The form's controls are disabled while its request runs
+// button labels its submit. The form's controls are disabled while its request runs
 // (hx-disabled-elt).
 //
 // The runtimes and models are the ones the "+ New session" menu offers
 // (internal/api chiefChatBarFor fills both from one gate), so a session is
 // continued on exactly what New session would start.
-func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, surface ChatSurface, path, formAttr, button string, extra ...g.Node) []g.Node {
+func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, surface ChatSurface, path, formAttr, button string) []g.Node {
 	var forms []g.Node
 	for _, rt := range runtimes {
 		// claude-code's model is one of the Claude aliases; opencode's is any
@@ -83,8 +82,10 @@ func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, sur
 		forms = append(forms, Form(
 			g.Attr(formAttr, rt.Runtime),
 			chiefChatPost(surface, onSurface(surface, path)),
-			g.Group(extra),
 			hx("hx-disabled-elt", "find button, find select"),
+			// Its one use is inside an inline confirm: inert without its
+			// script (chiefInlineConfirm).
+			Method("dialog"),
 			Class("flex "+align+" gap-2"),
 			Input(Type("hidden"), Name("runtime"), Value(rt.Runtime)),
 			Span(Class("w-20 shrink-0 pt-3 text-xs leading-none text-fg2"), g.Text(rt.Label)),

@@ -274,6 +274,8 @@ for (const vp of [
         expect(page.url()).toBe(here);
         // POSITIVE CONTROL: the second step's button is what posts.
         await tap(item);
+        // It takes a press a moment after it opens (no double tap sends).
+        await expect(go).toHaveAttribute('data-chief-confirm-ready', '');
         await tap(go);
         await expect.poll(() => posted, { message: 'Start fresh primary posts' }).toBe(1);
         posted = 0;
