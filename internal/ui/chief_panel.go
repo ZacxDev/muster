@@ -912,6 +912,18 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
       var el = evt && evt.target;
       if (el && el.id === BODY_ID && !(evt.detail && evt.detail.successful)) el.removeAttribute(REQUESTED_ATTR);
     });
+    // 🔴 NEITHER MARK GOES INTO HISTORY. htmx snapshots <body> WITH its
+    // attributes when a boosted link leaves the page, so a body (or fleet
+    // slot) left while its fetch was in flight came back on Back still
+    // marked requested, on "Loading…", and nothing asked again. Dropped from
+    // the live elements just before the snapshot: the page Back restores
+    // asks once more (the fleet's ask is not a look).
+    document.addEventListener('htmx:beforeHistorySave', function () {
+      var b = document.getElementById(BODY_ID);
+      if (b) b.removeAttribute(REQUESTED_ATTR);
+      var fs = fleetSlot();
+      if (fs) fs.removeAttribute(FLEET_REQUESTED);
+    });
 
     // A drill-in's name toggles it: open (the fetch), or shut when it is open —
     // the second tap empties it and cancels the fetch.
