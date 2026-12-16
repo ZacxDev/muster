@@ -222,7 +222,9 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"owner_asked: true, in your answer to that very message (muster checks that the turn you are in is their own " +
 			"message, and refuses otherwise). muster puts the STORED message or task, or your text labelled as your owner's " +
 			"request relayed by you (with their own message quoted beside it), into that session through its send queue, fenced as data. "
-		answer = "A request's answer comes back to you in this chat, to tell your owner. "
+		answer = "A request's answer comes back to you in this chat, to tell your owner — except into an agent you started " +
+			"(agent_dispatch's host_dispatch_id; session_context shows it as the session's dispatch): there text is FORWARDED " +
+			"to that agent once it is idle, nothing comes back, and a message or task is refused (task_forward reaches it for its task). "
 	}
 	return agents.ToolDef{Type: "function", Name: routeToSessionToolName,
 		Description: "Hand one of your owner's MIRRORED Claude Code sessions (find it with focus_search or fleet_list; its id " +
@@ -264,14 +266,41 @@ const (
 	// RefusedPluginsOff: a message_id route on a server without the plugin
 	// interface.
 	RefusedPluginsOff = "plugins_off"
-	// RefusedDispatchedWindow: the target window runs an agent the chief
-	// started (its listing carries a dispatch): task_forward reaches it, for
-	// its task, through the host's tag check (docs/design/chief-dispatch.md 5.1).
+	// RefusedDispatchedWindow: the target window runs a session muster
+	// started (its listing carries a dispatch), which no ROUTE reaches: its
+	// answer would come back through route_reply, which such a session may not
+	// use, and a routed paste carries no dispatch for the host's tag check
+	// (docs/design/chief-dispatch.md 5.1). An agent the chief dispatched is
+	// reached by the chief's forwards instead (routeDispatchedWindow names
+	// them); any other muster-started window by nothing a route can do
+	// (routeMusterWindow).
 	RefusedDispatchedWindow = "dispatched_window"
 )
 
-// routeDispatchedWindow is RefusedDispatchedWindow's sentence.
-const routeDispatchedWindow = "that window runs an agent the chief started; use task_forward for its task"
+// routeDispatchedWindow is RefusedDispatchedWindow's sentence for a window an
+// agent the chief dispatched runs. 🔴 IT NAMES ONLY PATHS THAT WORK: the
+// chief's route_to_session text reaches that agent as a forward
+// (forwardRequestToHostDispatch), task_forward reaches it for its task, and
+// the owner can type into it.
+const routeDispatchedWindow = "that window runs an agent the chief started, and a route cannot go to it (its answer could not " +
+	"come back). The chief reaches it with route_to_session {text, subject, owner_asked: true} for that one session, which " +
+	"forwards your owner's request to the agent, or with task_forward for its task; your owner can also type into it"
+
+// routeDispatchUnreachable is RefusedDispatchedWindow's sentence for a window
+// whose tag is an OPEN dispatch of the owner's that a forward cannot reach
+// right now (chiefDispatchUnreachable): starting, its host briefly not ready,
+// or a listing behind. Trying again later is the path.
+const routeDispatchUnreachable = "that window runs an agent the chief started, but muster cannot reach it right now (it is " +
+	"still starting, its host is not ready for it, or muster has not seen its window's latest listing); nothing was sent. " +
+	"Try again in a minute; if it keeps failing, tell your owner, who can type into it"
+
+// routeMusterWindow is RefusedDispatchedWindow's sentence for any OTHER window
+// muster started (the chief's own window on a host, an officer's, another
+// owner's agent, an agent whose dispatch has ended): nothing the chief or a
+// session sends reaches it.
+const routeMusterWindow = "that window runs a session muster started (the chief's own window, an officer's, or an agent " +
+	"whose dispatch has ended), not an agent the chief dispatched that is still running, so nothing can be routed or " +
+	"forwarded into it; tell your owner, who can type into it"
 
 // windowDispatch is the dispatch host view h lists window id as carrying, 0
 // for none.
@@ -367,7 +396,13 @@ func (s *Server) resolveRouteTarget(ctx context.Context, sub focus.Subject) (rou
 			return t, routeRefusal(RefusedHostNotInteractve, unprefixed(mirror.ErrInteractiveRefused))
 		}
 		if windowDispatch(t.host, e.Window) > 0 {
-			return t, routeRefusal(RefusedDispatchedWindow, routeDispatchedWindow)
+			switch _, state := s.chiefDispatchOfWindow(ctx, e, t.host); state {
+			case chiefDispatchReachable:
+				return t, routeRefusal(RefusedDispatchedWindow, routeDispatchedWindow)
+			case chiefDispatchUnreachable:
+				return t, routeRefusal(RefusedDispatchedWindow, routeDispatchUnreachable)
+			}
+			return t, routeRefusal(RefusedDispatchedWindow, routeMusterWindow)
 		}
 		if off := mirrorQueueOff(t.host, e); off != "" {
 			return t, routeRefusal(RefusedQueueUnavailable, "the window cannot be queued for: "+off)
@@ -388,6 +423,31 @@ func (s *Server) resolveRouteTarget(ctx context.Context, sub focus.Subject) (rou
 		return t, routeRefusal(RefusedBadArguments, focus.ErrBadSubject.Error())
 	}
 	return t, ""
+}
+
+// forwardIfChiefDispatched is route_to_session's text into sub when sub's
+// window runs an agent the chief dispatched (chiefDispatchOfWindow) on a host
+// that can take it: the owner's request forwarded to it
+// (forwardRequestToHostDispatch), and ok. ok false for every other session,
+// which routeItem then routes or refuses as before — a window muster started
+// for anything else included (dispatched_window).
+func (s *Server) forwardIfChiefDispatched(ctx context.Context, chief agents.Agent, req *routedRequest, sub focus.Subject) (string, bool) {
+	if sub.Kind != focus.KindMirror || s.ext.Mirror == nil {
+		return "", false
+	}
+	e, ok := s.mirrorEntryForSession(ctx, sub.Key)
+	if !ok {
+		return "", false
+	}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		if h.Host != e.Host || !h.Interactive {
+			continue
+		}
+		if r, state := s.chiefDispatchOfWindow(ctx, e, h); state == chiefDispatchReachable {
+			return s.forwardRequestToHostDispatch(ctx, chief, req, sub, s.mirrorLabel(ctx, e), r), true
+		}
+	}
+	return "", false
 }
 
 func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arguments string) string {
@@ -487,6 +547,14 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		if sub, refused = s.exactRouteSubject(ctx, chief, it, in.Subject); refused != "" {
 			s.logger.Printf("routes: agent %d: a %s route REFUSED: %s", chief.ID, routeItemNoun(it), refused)
 			return refused
+		}
+	}
+	if it.isRequest() {
+		// 🔴 AN AGENT THE CHIEF DISPATCHED TAKES THE OWNER'S REQUEST AS A
+		// FORWARD, NEVER A ROUTE (host_forward.go): the same owner_asked check
+		// above, then the chief-forward row the host's tag check bounds.
+		if out, ok := s.forwardIfChiefDispatched(ctx, chief, it.req, sub); ok {
+			return out
 		}
 	}
 	r, t, refused := s.routeItem(ctx, chief.ID, agentOwnerID(chief), it, sub, plugins.RouteOrigin{HeadsUp: in.HeadsUp})
@@ -1236,8 +1304,14 @@ func routedHow(r plugins.Route) string {
 // renderRoutedBlock is a routed block: preface, then lines and the raw body
 // last ("  body: …"), behind the fence.
 func renderRoutedBlock(preface string, lines []string, rawBody, nonce string) string {
+	return renderFencedBody(preface, routedMarker, lines, rawBody, nonce)
+}
+
+// renderFencedBody is renderRoutedBlock under fence marker marker: a routed
+// block's, or a forwarded request's (renderForwardedRequest).
+func renderFencedBody(preface, marker string, lines []string, rawBody, nonce string) string {
 	render := func(body string) string {
-		return fence.Block{Preface: preface, Marker: routedMarker, Count: 1,
+		return fence.Block{Preface: preface, Marker: marker, Count: 1,
 			Lines: append(append([]string(nil), lines...), "  body: "+body)}.Render(nonce)
 	}
 	// 🔴 THE BODY IS CUT BY BYTES, AFTER SANITISING, TO WHAT THE PASTE HAS LEFT.

@@ -57,6 +57,7 @@ var sessionNameCallers = []string{
 	"session_rename.go Server.renameMirror",                      // the one mirrored rename writer (the route and session_rename): the same
 	"session_push.go Server.episodeWho",                          // a stalled / waiting session's push title
 	"session_routes.go Server.resolveRouteTarget",                // route_to_session's text
+	"session_routes.go Server.forwardIfChiefDispatched",          // route_to_session's text forwarded to an agent the chief dispatched: the answer's session (mirrorLabel, as resolveRouteTarget's)
 	"sessions_overview.go Server.repoHints",                      // a hint naming a session by its repo (#500)
 	"sessions_overview.go Server.liveSessions",                   // the chief's sessions_overview and the session hints
 	"session_cards.go Server.sessionCards",                       // a session card's title in the chief's chat
@@ -122,6 +123,7 @@ var noTmuxAddress = map[string]string{
 	"session_rename.go Server.renameAgent":                       "the rename form and a chief tool",
 	"session_rename.go Server.renameMirror":                      "the rename form and a chief tool",
 	"session_routes.go Server.resolveRouteTarget":                "a chief tool",
+	"session_routes.go Server.forwardIfChiefDispatched":          "a chief tool",
 	"sessions_overview.go Server.repoHints":                      "a chief hint",
 	"sessions_overview.go Server.liveSessions":                   "a chief tool",
 	"session_cards.go Server.sessionCards":                       "a card in the chief's chat, not a notification: its tmux address is behind the card's ⓘ",

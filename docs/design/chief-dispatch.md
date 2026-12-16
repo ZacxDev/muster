@@ -3,7 +3,9 @@
 **Status: phase 1 is built** (`agent_dispatch` for pods, #428,
 `internal/api/agent_dispatch.go`). **Phase 3 is built for claude** (host spawn,
 the trust entry, held targets and their cards, forwarding; #513 then #516: see
-"As built" under [Phase 3](#phase-3-host-spawn-for-claude-with-the-trust-entry-and-forwarding)).
+"As built" under [Phase 3](#phase-3-host-spawn-for-claude-with-the-trust-entry-and-forwarding);
+the owner's request into an agent the chief started is forwarded, with or
+without a task: [5.1](#51-who-can-trigger-a-spawn), "Amended").
 **Phase 2 is built** (the machine route `POST /api/agents`, `muster agent
 create`, and the UI deletion: see "As built" under
 [Phase 2](#phase-2-delete-the-dispatch-ui)). **Phase 4 is proposed.** The owner made
@@ -2806,7 +2808,9 @@ host-spawned window on the task as well.
   is the real security bound on forwarding.** Everything on the server decides
   only whether and when to ask.
 - A dispatch with no task has no task events, so `task_forward` never reaches
-  it. That is by construction, not a separate rule.
+  it. That is by construction, not a separate rule. The owner's own request
+  reaches it, with or without a task, through `route_to_session`'s text, as
+  the same chief-forward row ([5.1](#51-who-can-trigger-a-spawn), "Amended").
 
 **What is sent.** The same text a pod gets: `renderTaskForward`
 (`task_routing.go:435-440`). That is muster's line naming the task and telling
@@ -3170,10 +3174,38 @@ closed direction.
   **`route_to_session` excludes such windows as targets, too.** Its target
   check, `resolveRouteTarget` (`internal/api/session_routes.go:190`), refuses
   a window whose listing carries a `dispatch` tag, with a new reason,
-  `dispatched_window`: `"that window runs an agent the chief started; use
-  task_forward for its task"`. The listings the chief picks targets from
-  (`sessions_overview`, `focus_search`) mark such a window `chief_dispatch:
-  N`, so the chief can see why.
+  `dispatched_window`. (This page proposed that the listings the chief picks
+  targets from mark such a window `chief_dispatch: N`; as built, no listing
+  does. The chief sees the dispatch as `agent_dispatch`'s `host_dispatch_id`
+  and as the session's `dispatch` in `session_context`.)
+  - **Amended (as built): the owner's request is FORWARDED, not refused.**
+    The refusal first read `"that window runs an agent the chief started; use
+    task_forward for its task"`, which left a dispatch with **no task** with
+    no way in at all: the chief could start an agent on the owner's say-so but
+    never send it the owner's next request. What the refusal protects is kept
+    — no ROUTE goes into such a window, because its answer would come back
+    through `route_reply`, which such a session may not use, and because a
+    routed paste carries no `dispatch` for the host's tag check. So
+    `route_to_session`'s text (`owner_asked`, checked by `ownerTurnFor` first,
+    unchanged), aimed at a window whose tag is a **running dispatch of the
+    owner's** — its window and Claude session still the row's
+    (`hostForwardReachable`) — is queued as a **chief forward** for that
+    dispatch (`forwardRequestToHostDispatch`): the 3.10 row, pasted with
+    `mirror.ForDispatch` under the host's tag check, carrying the owner's chat
+    message id (`chief_forward_request_message`, migration 0245) so its gate
+    waits a request route's 4 hours rather than a task forward's 10 minutes,
+    and so a partial unique index allows one queued, sending or sent forward
+    per owner message and dispatch (a second is `already_routed`). No route
+    row, no answer: the agent reports as its dispatch does. An open dispatch
+    that cannot be reached right now (pending, its host not spawning, its
+    window or session not the row's in the listing) is refused with a
+    try-again sentence (`routeDispatchUnreachable`). A tag naming anything
+    else (the host chief's window, an officer's, an ended or another owner's
+    dispatch) is still refused, as is a message or task route and every
+    `route_many` and `session_route` target there; each refusal sentence names
+    a path that works (`routeDispatchedWindow`, `routeMusterWindow`). The
+    chief-forward ledger now has one writer, `queueChiefForward`, with two
+    callers (`forwardToHostDispatch`, `forwardRequestToHostDispatch`).
 - **The ledger:** `mirroredSession()`'s only caller is `ownersOwnSession()`.
   It is asserted over `internal/api`'s Go source, and fails when anything else
   calls it.
@@ -3909,7 +3941,9 @@ live run to find what the tests could not.
     dispatch the owner has no row for is logged, and raises no notice;
   - **`route_to_session` excludes dispatched windows:** a target window whose
     listing carries a `dispatch` tag is refused with `dispatched_window`, and
-    the same window without the tag is accepted;
+    the same window without the tag is accepted — except the owner's text into
+    a running dispatch of theirs, which is queued as a chief forward for it
+    (5.1, "Amended"; `route_dispatched_window_pg_test.go`);
   - **a refused host spawn frees its `request_key`:** after a refusal, the
     same key and the same parameters start a new dispatch. After a dispatch
     that ran and then ended, the same key replays the first result;

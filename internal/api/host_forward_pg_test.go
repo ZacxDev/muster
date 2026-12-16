@@ -158,24 +158,32 @@ func TestAChiefForwardIsGatedAtDeliveryAndCarriesItsDispatch(t *testing.T) {
 }
 
 // TestOnlyTaskForwardSetsChiefForwardDispatch: the ledger — the only code in
-// internal/api that sets ChiefForwardDispatch on a send-queue row is
-// forwardToHostDispatch (toolTaskForward's host branch).
+// internal/api that sets ChiefForwardDispatch or ChiefForwardRequestMessage on a
+// send-queue row is queueChiefForward (host_forward.go), and its only callers
+// are forwardToHostDispatch (toolTaskForward's host branch) and
+// forwardRequestToHostDispatch (route_to_session's text into an agent the
+// chief dispatched). It fails when either set grows or shrinks.
 func TestOnlyTaskForwardSetsChiefForwardDispatch(t *testing.T) {
 	files, _ := filepath.Glob("*.go")
-	var got []string
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+	for _, field := range []string{"ChiefForwardDispatch:", "ChiefForwardRequestMessage:"} {
+		var got []string
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, _ := os.ReadFile(f)
+			if strings.Contains(string(b), field) {
+				got = append(got, f)
+			}
 		}
-		b, _ := os.ReadFile(f)
-		if strings.Contains(string(b), "ChiefForwardDispatch:") {
-			got = append(got, f)
+		if !slices.Equal(got, []string{"host_forward.go"}) {
+			t.Fatalf("%s is set in %v; want only host_forward.go", field, got)
 		}
 	}
-	if !slices.Equal(got, []string{"host_forward.go"}) {
-		t.Fatalf("ChiefForwardDispatch is set in %v; want only host_forward.go", got)
-	}
+	assertCallers(t, ".", "queueChiefForward", []string{"host_forward.go:forwardRequestToHostDispatch", "host_forward.go:forwardToHostDispatch"})
 	assertCallers(t, ".", "forwardToHostDispatch", []string{"task_routing.go:toolTaskForward"})
+	assertCallers(t, ".", "forwardRequestToHostDispatch", []string{"session_routes.go:forwardIfChiefDispatched"})
+	assertCallers(t, ".", "forwardIfChiefDispatched", []string{"session_routes.go:toolRouteToSession"})
 }
 
 // TestAChiefForwardIsNeverEditedOrRetried: a chief-forward row is muster's own

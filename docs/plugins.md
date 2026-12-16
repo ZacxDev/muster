@@ -5081,6 +5081,38 @@ What differs:
 - **Offered over MCP only.** A gateway-runtime chief's tool calls run inside
   muster, which the check always refuses, so the `route_to_session` it is
   given has no `text` or `owner_asked` (messages and tasks only).
+- **Into an agent the chief started, it is a forward, not a route.** When the
+  session is a window whose tag is a running host dispatch of yours (the chief
+  sees it as the `host_dispatch_id` `agent_dispatch` answered, and as the
+  session's `dispatch` in `session_context`) and that window still holds the
+  dispatch's Claude session, the same `owner_asked` check runs, and then your
+  request is queued as a **chief forward** for that dispatch instead of a
+  route: the send-queue row `task_forward` uses for a host agent
+  ([chief-dispatch.md 3.10](design/chief-dispatch.md#310-forwarding-into-a-host-spawned-agent)),
+  carrying the id of your chat message (`send_queue.chief_forward_request_message`,
+  migration `0245`). It is pasted once the agent is idle, carrying the
+  dispatch so the host types it only into the window whose own tag is that
+  dispatch; it waits up to the same 4 hours (a task forward is stale after 10
+  minutes); the block quotes your own message beside the chief's words, as a
+  route's does, and names the dispatch. **Nothing comes back**: there is no
+  route, because a session muster started may not answer one (`route_reply`
+  refuses it), so the chief's answer says the request was queued and the agent
+  reports as its dispatch does. It works whether or not the dispatch has a
+  task.
+  - **Once per message and agent.** The same chat message forwarded again to
+    the same dispatch while a forward of it is queued, being sent or sent is
+    `already_routed` (a database index, `send_queue_one_request_forward`); a
+    forward that failed or was cancelled can be sent again, and your next
+    message goes as a new forward.
+  - **An agent muster cannot reach right now** — still starting (its row
+    pending), its host not offering spawns at the moment, or its window not
+    yet in the latest listing as the row's — is refused `dispatched_window`
+    with a sentence saying so and to try again shortly; nothing is queued.
+  - Any other window muster started — the chief's own window on a host, an
+    officer's, an agent whose dispatch has ended, another owner's — is still
+    refused `dispatched_window`, and so is a message or a task routed into
+    such a window, and every `route_many` or `session_route` target there;
+    each of those sentences names what does reach it.
 
 ### Routing a message from your own session
 
