@@ -68,10 +68,17 @@ func (s *Server) chatTurnAsks(ctx context.Context, session agents.ChatSession, l
 	if s.ext.Attention == nil || session.AgentID <= 0 || session.ID <= 0 {
 		return nil
 	}
+	return s.turnAsksFrom(ctx, session, lines, full, placed, chief, back, s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID}))
+}
+
+// turnAsksFrom is chatTurnAsks over asks, the agent's session asks already
+// read (sessionAsks).
+func (s *Server) turnAsksFrom(ctx context.Context, session agents.ChatSession, lines []ui.ChatLine, full bool, placed map[int64]bool,
+	chief bool, back string, asks []attention.Ask) []ui.AskCard {
 	since := turnAsksSince(session, lines, full)
 	var mine []attention.Ask
 	unstamped := false
-	for _, a := range s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID}) {
+	for _, a := range asks {
 		if turnAskOf(a, session, since, placed) || (chief && chiefHeldAsk(a, session, placed)) {
 			mine = append(mine, a)
 			unstamped = unstamped || a.AskedSession == ""
@@ -132,9 +139,18 @@ func (s *Server) chatTurnAsks(ctx context.Context, session agents.ChatSession, l
 // empty, so its call drew none, and once its turn was stored the card was the
 // pin's alone, at the top of the chat, out of view: a "Start this agent?"
 // approval the owner never saw in the chat that asked it. So an open ask of
-// this chat that no call draws stays in the slot at the end until it closes,
-// for every raising tool alike; one its call draws (a claude-code chief's
-// result names it) is placed, and drawn there only.
+// this chat that no call draws stays in the slot at the end until it closes;
+// one its call draws (a claude-code chief's result names it) is placed, and
+// drawn there only.
+//
+// It holds for every ask the CHIEF ITSELF raises, because each one names the
+// chat it was asked in: ask_owner (plain or proposing), attention_ask, and
+// through raiseCard agent_dispatch's held start and approval, call_invite and
+// the proposals (succession, end session, routing rule); page_share_request
+// and task_route_attention through chiefAskedSession. Not for muster's OWN
+// cards for the chief (the slots card, a host step-up confirmation): their
+// asker is muster, and they are drawn at a call whose result names them, or
+// pinned.
 func chiefHeldAsk(a attention.Ask, session agents.ChatSession, placed map[int64]bool) bool {
 	return a.ID > 0 && a.Status == attention.Open && !placed[a.ID] && a.Asker.AgentID > 0 &&
 		a.Asker.AgentID == session.AgentID && a.Kind == attention.KindAsk && !a.ToChief &&
@@ -206,13 +222,26 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 		return
 	}
 	chief := s.isChiefAgent(ctx, a)
+	asks := s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID})
 	// The chief's chat keeps an open ask of it at its end until a call draws
-	// it (chiefHeldAsk), so its slot must know every call the log draws: it
-	// reads the log's own window and places the asks as the log does
-	// (chiefCallPlaced). A dispatched agent's slot needs only the newest
-	// reply.
-	window := turnAsksWindow
+	// it (chiefHeldAsk), so when one is open its slot must know every call the
+	// log draws: it reads the log's own window and places the asks as the log
+	// does (chiefCallPlaced). 🔴 ONLY THEN: that is the costly path (a raised
+	// card's composition for each raising call), and this read runs on every
+	// change of the owner's asks; with no open ask stamped with this chat,
+	// nothing can be held and the slot needs only the newest reply, exactly as
+	// a dispatched agent's (benchmarked: BenchmarkTheChiefsSlotRead).
+	held := false
 	if chief {
+		for _, x := range asks {
+			if chiefHeldAsk(x, session, nil) {
+				held = true
+				break
+			}
+		}
+	}
+	window := turnAsksWindow
+	if held {
 		window = chatHistoryCap
 	}
 	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, session.ID, window)
@@ -228,9 +257,11 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 	back := ""
 	if chief {
 		back = ui.AgentSessionHref(a.Name, session.ID)
+	}
+	if held {
 		placed = s.chiefCallPlaced(ctx, session, lines, back)
 	}
-	cards := s.chatTurnAsks(ctx, session, lines, len(msgs) >= window, placed, chief, back)
+	cards := s.turnAsksFrom(ctx, session, lines, len(msgs) >= window, placed, chief, back, asks)
 	_, _ = w.Write([]byte(ui.TurnAsksInner(cards)))
 }
 
@@ -242,14 +273,6 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 func (s *Server) chiefCallPlaced(ctx context.Context, session agents.ChatSession, lines []ui.ChatLine, back string) map[int64]bool {
 	ctx, chat := withAskCardChat(ctx, session)
 	v := ui.AgentDetailView{Messages: lines}
-	v.OwnerCards = s.ownerCardsFor(ctx, session, lines)
-	chat.drawnFrom(lines, v.OwnerCards)
-	v.AskCards = s.askCardsForChat(ctx, session, lines)
-	for tool, c := range s.chiefRaisedCards(ctx, session, lines, back) {
-		if v.AskCards == nil {
-			v.AskCards = map[string]ui.AskCard{}
-		}
-		v.AskCards[tool] = c
-	}
+	v.OwnerCards, v.AskCards = s.chatCallCards(ctx, chat, session, lines, back, true)
 	return chiefChatPlaced(&v)
 }

@@ -910,8 +910,14 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 		}
 		return pageToolRefusal("shared", p.ID, err)
 	}
+	// The chief's card names the chat it was asked in (chiefAskedSession),
+	// so that chat draws it even when the call's stored result names nothing.
+	asked := ""
+	if c.agent != nil {
+		asked = s.chiefAskedSession(ctx, c.agent.ID)
+	}
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: pageShareQuestion(creator.Label, p, in.Reason),
-		Options: []string{pageShareApproveLabel, pageShareDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true})
+		Options: []string{pageShareApproveLabel, pageShareDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true, AskedSession: asked})
 	if err == nil {
 		err = s.ext.Pages.SetLinkAsk(ctx, l.ID, a.ID)
 	}

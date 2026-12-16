@@ -883,12 +883,17 @@ a chief that asks in the middle of its turn and goes on working (a chief on
 the gateway route) has its whole turn written in that moment, so the card
 stays at the end until then. Once the turn's rows are stored, its calls draw
 them and they leave the end: one card per ask throughout. A card the chief's
-call raised (a held start's approval, a call invite, a page share …) whose
-call does not draw it — a gateway-route chief's results are stored empty, so
-they name no card — stays at the end of the chat that asked while it is open,
+call raised — a held start or its approval (`agent_dispatch`), a call invite,
+a proposal (succession, ending a session, a routing rule), a page share, a
+task's card (`task_route_attention`), or a question (`ask_owner`,
+`attention_ask`) — whose call does not draw it (a gateway-route chief's
+results are stored empty, so they name no card) stays at the end of the chat
+that asked while it is open,
 the same card its call would draw (its answer, and its "Confirm it's you",
 go through the ask's own answer route), and leaves once it is answered. A
-chief whose result names the card has it under its call only. A stored `ask_owner`
+chief whose result names the card has it under its call only. Muster's own
+cards for the chief (the slots card, a host step-up confirmation) are drawn
+under a call whose result names them, or pinned. A stored `ask_owner`
 call whose arguments carry a field the tool does not take (an opencode
 runtime records what its model wrote; its client sends the tool only the
 fields it declares) is still drawn as its question card.

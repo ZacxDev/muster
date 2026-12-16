@@ -95,39 +95,21 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	v.DispatchCards = s.dispatchCardsFor(ctx, v.Messages)
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
 	v.RouteAnswers = s.routeAnswerCardsFor(ctx, session.AgentID, v.Messages)
-	v.OwnerCards = s.ownerCardsFor(ctx, session, v.Messages)
-	// The chief's question cards this chat draws with buttons (#496's one card
-	// per answer): only those are answered here as the owner's next message.
-	chat.drawnFrom(v.Messages, v.OwnerCards)
-	// Each ask the agent raised, under the call that raised it (ask_cards.go).
-	v.AskCards = s.askCardsForChat(ctx, session, v.Messages)
 	// The chief's chat: its replies draw session cards (session_cards.go) and
 	// its newest reply is never folded (ui.AgentDetailView.UnfoldNewest).
 	a, chief, err := s.agentIsChief(ctx, session.AgentID)
 	if err != nil {
 		s.logger.Printf("chat log: agent %d: could not decide whether it is the chief: %v", session.AgentID, err)
 	}
-	// Every other ask the agent's calls raised — a call invite, a task's card,
-	// a proposal, a page share, a held start … — under its call, and, in the
-	// chief's chat, its asks still open that no call here draws, pinned at the
-	// top (chief_chat_asks.go).
 	back := ""
 	if a.Name != "" {
 		back = ui.AgentSessionHref(a.Name, session.ID)
 	}
-	// Not in the session view's chief strip either: the view draws its own
-	// proposal card whole (#mv-proposal-card), and a second copy in the
-	// strip, fixed above the composer, grew over it and took its taps.
-	var raised map[string]ui.AskCard
-	if v.Surface != ui.ChatSurfaceViewStrip {
-		raised = s.chiefRaisedCards(ctx, session, v.Messages, back)
-	}
-	for tool, c := range raised {
-		if v.AskCards == nil {
-			v.AskCards = map[string]ui.AskCard{}
-		}
-		v.AskCards[tool] = c
-	}
+	// The cards its calls draw (chatCallCards). Not the raised ones in the
+	// session view's chief strip: the view draws its own proposal card whole
+	// (#mv-proposal-card), and a second copy in the strip, fixed above the
+	// composer, grew over it and took its taps.
+	v.OwnerCards, v.AskCards = s.chatCallCards(ctx, chat, session, v.Messages, back, v.Surface != ui.ChatSurfaceViewStrip)
 	// Not where the pin is not drawn (the session view's chief strip): its
 	// reads would be thrown away. The asks of the chief's turn still running
 	// are drawn at the chat's end (chat_turn_asks.go), so never pinned too.
@@ -155,6 +137,31 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 			v.Mentions.Prime(l.Content)
 		}
 	}
+}
+
+// chatCallCards is the cards session's chat (its stored rows lines) draws AT
+// ITS CALLS — THE ONE copy of that rule, for the log (withChatLogLive) and the
+// chief's slot read (chiefCallPlaced) alike: owner, each STORED ask_owner
+// card's state (ownerCardsFor), with the ones drawn with buttons recorded on
+// chat (#496: only those are answered here as the owner's next message); asks,
+// each attention_ask call's card (askCardsForChat) and, with raise, every other
+// card the agent's calls raised — a call invite, a task's card, a proposal, a
+// page share, a held start … (chiefRaisedCards; back is the chat's own page).
+func (s *Server) chatCallCards(ctx context.Context, chat *askCardChat, session agents.ChatSession, lines []ui.ChatLine, back string,
+	raise bool) (owner map[string]ui.OwnerCardState, asks map[string]ui.AskCard) {
+	owner = s.ownerCardsFor(ctx, session, lines)
+	chat.drawnFrom(lines, owner)
+	asks = s.askCardsForChat(ctx, session, lines)
+	if !raise {
+		return owner, asks
+	}
+	for tool, c := range s.chiefRaisedCards(ctx, session, lines, back) {
+		if asks == nil {
+			asks = map[string]ui.AskCard{}
+		}
+		asks[tool] = c
+	}
+	return owner, asks
 }
 
 // ownerCardsFor reads the stored ask of every ask_owner call in lines

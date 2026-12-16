@@ -343,3 +343,153 @@ func TestAChiefsRaisedCardIsTheCardItsCallDraws(t *testing.T) {
 		t.Errorf("the slot's read is not the card its call draws:\nslot: %s\ncall: %s", slotRead, atCall)
 	}
 }
+
+// TestAChiefsAnsweredAskStaysUntilItsTurnIsStored: an ask the owner answered
+// while the turn that asked it is still not stored (its card tapped in the
+// slot) stays in the slot, drawn ANSWERED with the answer — chiefHeldAsk keeps
+// only OPEN asks, so it is the turn's own rule (turnAskOf) that keeps it —
+// and once the turn's rows land it is the question card under its call,
+// answered, and nowhere else.
+func TestAChiefsAnsweredAskStaysUntilItsTurnIsStored(t *testing.T) {
+	s, turnAt := gwFixture(t, false, false)
+	rows := s.ext.Attention.(turnAsksStore).rows
+	a := rows[gwAsk]
+	a.Status, a.Answer, a.ResolvedAt = attention.Answered, "basalt box", turnAt
+	rows[gwAsk] = a
+	html := gwLog(t, s, turnAt, false, false, false)
+	slot, card := strings.Index(html, `id="chat-turn-asks"`), strings.Index(html, `data-ask-card="answered" `+gwCard)
+	if strings.Count(html, gwCard) != 1 || slot < 0 || card < slot || !strings.Contains(html, ">basalt box</span>") {
+		t.Errorf("the answered ask of the turn not stored yet is not in the slot, answered, once (slot %d, card %d):\n%s", slot, card, html)
+	}
+	if body := gwSlot(t, s, false); !strings.Contains(body, `data-ask-card="answered" `+gwCard) {
+		t.Errorf("the slot's read does not keep the answered ask:\n%s", body)
+	}
+	html = gwLog(t, s, turnAt, true, false, false)
+	if strings.Count(html, `data-owner-ask-id="731"`) != 1 || !strings.Contains(html, `data-owner-ask-state="answered"`) || strings.Contains(html, gwCard) {
+		t.Errorf("once stored, the answered ask is not the answered question card under its call alone:\n%s", html)
+	}
+}
+
+// gwAttnRows is a gateway chief's stored turn that asked with attention_ask
+// (muster_ prefix, its result stored EMPTY, found by what it asked:
+// askCardsForChat), then went on.
+func gwAttnRows(turnAt time.Time) []agents.ChatMessage {
+	return []agents.ChatMessage{
+		{ID: 1, Role: "user", Content: "Check the release gate.", TypedBy: 1, CreatedAt: turnAt.Add(-time.Minute)},
+		{ID: 2, Role: "assistant", Kind: "tool_call", ToolID: "call-gw-attn", ToolName: "muster_attention_ask",
+			Content: `{"question":"Hold the release for the flaky suite?","options":["Hold it","Ship anyway"]}`, CreatedAt: turnAt},
+		{ID: 3, Role: "assistant", Kind: "tool_result", ToolID: "call-gw-attn", ToolName: "muster_attention_ask", ToolOK: true, CreatedAt: turnAt},
+		{ID: 4, Role: "assistant", Content: "Asked about the gate.", CreatedAt: turnAt},
+	}
+}
+
+// TestAChiefsAttentionAskAtItsCallIsNotAlsoInTheSlot: an OPEN attention_ask
+// of this chat that its (empty-result) call draws is placed by the slot's own
+// read too (chatCallCards' attention_ask leg): drawn under its call, once,
+// and never in the slot.
+func TestAChiefsAttentionAskAtItsCallIsNotAlsoInTheSlot(t *testing.T) {
+	s, now := mentionServer(t)
+	turnAt := now.Add(-10 * time.Minute)
+	ask := attention.Ask{ID: 771, Kind: attention.KindAsk, Owner: 1, Asker: attention.Asker{AgentID: 40, Label: "chief"}, AskedSession: gwKey,
+		Question: "Hold the release for the flaky suite?", Options: []string{"Hold it", "Ship anyway"},
+		Status: attention.Open, CreatedAt: turnAt.Add(-5 * time.Second), ExpiresAt: now.Add(time.Hour)}
+	rows := gwAttnRows(turnAt)
+	ext := s.ext
+	ext.Attention = turnAsksStore{mentionAsks{rows: map[int64]attention.Ask{771: ask}}}
+	ext.Agents = gwAgents{turnAsksAgents{latest: gwSession, msgs: rows}}
+	s.UseExtensions(ext)
+	html := gwHoldLog(t, s, rows)
+	call, card, reply := strings.Index(html, "Check the release gate."), strings.Index(html, `data-ask-card-id="771"`), strings.Index(html, "Asked about the gate.")
+	if strings.Count(html, `data-ask-card-id="771"`) != 1 || card < call || card > reply {
+		t.Errorf("the attention_ask card is not drawn once under its call (call %d, card %d, reply %d):\n%s", call, card, reply, html)
+	}
+	if body := gwSlot(t, s, false); strings.Contains(body, `data-ask-card-id="771"`) {
+		t.Errorf("the slot's read draws the card its call draws:\n%s", body)
+	}
+}
+
+// TestTheChiefsSlotReadSeesACallBeyondFiftyRows: the raising call of an open
+// card (a claude-code chief's: its result names the card) lies more than
+// turnAsksWindow rows back, inside the log's window: the log draws it under
+// the call, so the slot's own read — which reads the log's window when a card
+// is held — must place it too, and draw nothing.
+func TestTheChiefsSlotReadSeesACallBeyondFiftyRows(t *testing.T) {
+	s, rows := gwHoldFixture(t, true)
+	at := rows[len(rows)-1].CreatedAt
+	for i := 0; i < 2*turnAsksWindow; i++ {
+		role, content := "user", "Filler question "+strconv.Itoa(i)+"?"
+		if i%2 == 1 {
+			role, content = "assistant", "Filler answer "+strconv.Itoa(i)+"."
+		}
+		at = at.Add(time.Second)
+		rows = append(rows, agents.ChatMessage{ID: int64(100 + i), Role: role, Content: content, TypedBy: map[bool]int64{true: 1}[role == "user"], CreatedAt: at})
+	}
+	if len(rows) <= turnAsksWindow || len(rows) > chatHistoryCap {
+		t.Fatalf("control: %d rows, want between %d and %d", len(rows), turnAsksWindow, chatHistoryCap)
+	}
+	ext := s.ext
+	ext.Agents = gwAgents{turnAsksAgents{latest: gwSession, msgs: rows}}
+	s.UseExtensions(ext)
+	if html := gwHoldLog(t, s, rows); strings.Count(html, gwHoldCard) != 1 || strings.Index(html, gwHoldCard) > strings.Index(html, "Held for your approval.") {
+		t.Fatalf("control: the log does not draw the card once under its call:\n%s", html)
+	}
+	if body := gwSlot(t, s, false); strings.Contains(body, gwHoldCard) {
+		t.Errorf("the slot's read draws a card the log draws under a call %d rows back:\n%s", len(rows)-1, body)
+	}
+}
+
+// BenchmarkTheChiefsSlotRead is the chief's slot read (?part=turn-asks) over
+// a 200-row chat with 10 of the chief's open asks: "held", each stamped with
+// this chat and raised at a call (a claude-code result naming it) — the costly
+// path, placing every card the log draws — and "none", the same asks stamped
+// with another chat — the cheap path. Stores are in memory: this measures the
+// read's own work, not its database round trips (TestTheChiefsSlotReadsInBoundedStatements).
+func BenchmarkTheChiefsSlotRead(b *testing.B) {
+	for _, held := range []bool{true, false} {
+		name := map[bool]string{true: "held", false: "none"}[held]
+		b.Run(name, func(b *testing.B) {
+			s, now := mentionServer(&testing.T{})
+			turnAt := now.Add(-time.Hour)
+			asks := map[int64]attention.Ask{}
+			var rows []agents.ChatMessage
+			id := int64(1)
+			at := turnAt
+			add := func(m agents.ChatMessage) {
+				m.ID, m.CreatedAt = id, at
+				id++
+				at = at.Add(time.Second)
+				rows = append(rows, m)
+			}
+			for i := int64(0); i < 10; i++ {
+				ask := attention.Ask{ID: 800 + i, Kind: attention.KindAsk, Owner: 1, Asker: attention.Asker{AgentID: 40, Label: "chief"}, OwnerCard: true,
+					AskedSession: gwKey, Question: "Start agent " + strconv.FormatInt(i, 10) + "?", Options: []string{"Approve and start", "Don't start"},
+					Status: attention.Open, CreatedAt: at, ExpiresAt: now.Add(time.Hour)}
+				if !held {
+					ask.AskedSession = gwKey + ":side"
+				}
+				asks[ask.ID] = ask
+				call := "call-bench-" + strconv.FormatInt(i, 10)
+				add(agents.ChatMessage{Role: "user", Content: "start one", TypedBy: 1})
+				add(agents.ChatMessage{Role: "assistant", Kind: "tool_call", ToolID: call, ToolName: "mcp__muster__agent_dispatch", Content: `{"target":"pod/gateway"}`})
+				add(agents.ChatMessage{Role: "assistant", Kind: "tool_result", ToolID: call, ToolName: "mcp__muster__agent_dispatch", ToolOK: true,
+					Content: `{"held":true,"ask_id":` + strconv.FormatInt(ask.ID, 10) + `}`})
+			}
+			for len(rows) < chatHistoryCap {
+				add(agents.ChatMessage{Role: "assistant", Content: "A reply line."})
+			}
+			ext := s.ext
+			ext.Attention = turnAsksStore{mentionAsks{rows: asks}}
+			ext.Agents = gwAgents{turnAsksAgents{latest: gwSession, msgs: rows}}
+			s.UseExtensions(ext)
+			ctx := cardsAs(1)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				w := httptest.NewRecorder()
+				r := httptest.NewRequest("GET", "/ui/agents/chief/chat-log?session=9&part=turn-asks", nil).WithContext(ctx)
+				r.SetPathValue("name", "chief")
+				s.handleAgentChatLog(w, r)
+			}
+		})
+	}
+}

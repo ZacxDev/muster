@@ -227,6 +227,10 @@ for (const [label, viewport] of sizes) {
     // that asked it is still running (its rows not stored), and once the
     // turn's rows land it is the question card under its call — exactly one
     // card for the ask, nothing left at the chat's end or in the pin.
+    // 🔴 AN INVARIANT GUARD, NOT REGRESSION COVERAGE: this passes on the tree
+    // before the fix as well (the turn is still counted while held, and the
+    // in-process result names the card). It pins the live path end to end
+    // in a browser: in view while the turn runs, one card after it.
     // ⚠ The in-process gateway route stores a result naming the ask; the
     // gateway chief whose results are stored EMPTY, and the moment between the
     // turn's end and its rows (internal/api chat_turn_asks.go "THE ROWS

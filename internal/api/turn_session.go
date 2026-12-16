@@ -152,6 +152,23 @@ func (s *Server) turnInputOf(ctx context.Context, agent int64) int64 {
 // turnSessionOf is the chat session key agent's tool call runs in: ctx's turn,
 // else the turn muster is running for it now, else "" (unknown: the answer
 // goes to its default session).
+// chiefAskedSession is the chat an ask agent agentID files now is asked in
+// (attention.New.AskedSession): its turn's chat (turnSessionOf) when the agent
+// is the chief, "" for any other agent, for none (0), and outside a chat's
+// turn. Every ask the chief itself raises carries it — raiseCard, attention_ask,
+// page_share_request, task_route_attention — so the chat that asked draws the
+// card even when the call's stored result names none (chat_turn_asks.go
+// chiefHeldAsk).
+func (s *Server) chiefAskedSession(ctx context.Context, agentID int64) string {
+	if agentID <= 0 {
+		return ""
+	}
+	if _, chief, err := s.agentIsChief(ctx, agentID); err != nil || !chief {
+		return ""
+	}
+	return s.turnSessionOf(ctx, agentID)
+}
+
 func (s *Server) turnSessionOf(ctx context.Context, agent int64) string {
 	if k, _ := ctx.Value(turnSessionKey{}).(string); k != "" {
 		return k
