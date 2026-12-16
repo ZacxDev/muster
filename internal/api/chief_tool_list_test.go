@@ -116,3 +116,25 @@ func TestTheChiefsMCPInstructionsNameNoToolItIsNotOffered(t *testing.T) {
 		t.Errorf("a worker's MCP instructions no longer teach connector_request:\n%s", w)
 	}
 }
+
+// TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom: a claude-code
+// worker is told, whole, that its tools come from Nix (`nix develop`, `nix
+// shell nixpkgs#…`) and that a test needing a service the pod cannot run is
+// CI's — the image carries no Go, make or python3. The chief's instructions do
+// not carry it.
+func TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom(t *testing.T) {
+	s, chief, worker := chiefAndWorkerServer(t)
+	ctx := context.Background()
+	const want = "Build and test tools are not preinstalled: get them from Nix. In a repository with a flake.nix, " +
+		"run `nix develop` (or `nix develop -c <command>`) for its own dev shell; otherwise " +
+		"`nix shell nixpkgs#<package> … -c <command>` (e.g. nixpkgs#go nixpkgs#gnumake nixpkgs#python3). " +
+		"Packages download from the public binary cache on first use. Tests that need a database or another " +
+		"service this pod cannot run (it has no root and no Docker) run in the repository's CI: push your branch " +
+		"and read CI's result rather than reporting the missing service as a blocker."
+	if w := s.mcpInstructionsFor(ctx, worker); !strings.Contains(w, want) {
+		t.Errorf("a worker's MCP instructions do not carry the toolchain note:\n%s", w)
+	}
+	if c := s.mcpInstructionsFor(ctx, chief); strings.Contains(c, "nix develop") {
+		t.Errorf("the chief's MCP instructions carry the worker's toolchain note:\n%s", c)
+	}
+}

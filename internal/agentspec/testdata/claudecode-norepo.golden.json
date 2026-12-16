@@ -18,6 +18,10 @@
       {
         "Name": "GIT_TERMINAL_PROMPT",
         "Value": "0"
+      },
+      {
+        "Name": "CCD_AGENT_NAME",
+        "Value": "harbour-kestrel"
       }
     ],
     "Secrets": [
@@ -114,6 +118,10 @@
       {
         "Name": "GIT_TERMINAL_PROMPT",
         "Value": "0"
+      },
+      {
+        "Name": "CCD_AGENT_NAME",
+        "Value": "harbour-kestrel"
       }
     ],
     "Secrets": [

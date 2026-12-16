@@ -1276,4 +1276,12 @@ func TestAnOfficerInstanceIsToldToEscalateThroughHQNotTheAttentionQueue(t *testi
 			t.Errorf("an ordinary worker's %s lost the generic attention paragraph or gained the officer one:\n%s", name, in)
 		}
 	}
+	// The task agent's toolchain note (push, read CI) is the ordinary worker's,
+	// never an officer instance's: an officer never pushes.
+	if in := r.s.mcpInstructionsFor(ctx, inst); strings.Contains(in, mcpToolchainNote) {
+		t.Errorf("an officer instance's MCP instructions carry the task agent's toolchain note:\n%s", in)
+	}
+	if in := r.s.mcpInstructionsFor(ctx, worker); !strings.Contains(in, mcpToolchainNote) {
+		t.Errorf("an ordinary worker's MCP instructions lack the toolchain note:\n%s", in)
+	}
 }

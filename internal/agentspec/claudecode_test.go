@@ -79,9 +79,18 @@ func TestTheClaudeCodeSpecPinsItsProfile(t *testing.T) {
 	if len(spec.Files) != 0 || len(spec.Init) != 0 || spec.Config != nil {
 		t.Errorf("a claude-code spec carries files %d / init %d / config %v; it carries none", len(spec.Files), len(spec.Init), spec.Config)
 	}
-	wantEnv := []provision.EnvVar{{Name: "MUSTER_API_URL", Value: "http://muster.example.test:8105"}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"}}
+	// CCD_AGENT_NAME: the agent's name, from which ccd seed makes the pod's git
+	// author identity; no CCD_GIT_EMAIL without Options.GitAuthorEmail.
+	wantEnv := []provision.EnvVar{{Name: "MUSTER_API_URL", Value: "http://muster.example.test:8105"}, {Name: "GIT_TERMINAL_PROMPT", Value: "0"},
+		{Name: "CCD_AGENT_NAME", Value: "harbour-kestrel"}}
 	if !reflect.DeepEqual(spec.Env, wantEnv) {
 		t.Errorf("env = %+v, want %+v", spec.Env, wantEnv)
+	}
+	// With an author email (the GitHub App's bot address), it follows the name.
+	withEmail := mustBuild(t, a, ccConfig(), Options{GitAuthorEmail: "fixture-app[bot]@users.noreply.github.com"})
+	wantEnv = append(wantEnv, provision.EnvVar{Name: "CCD_GIT_EMAIL", Value: "fixture-app[bot]@users.noreply.github.com"})
+	if !reflect.DeepEqual(withEmail.Env, wantEnv) {
+		t.Errorf("env with an author email = %+v, want %+v", withEmail.Env, wantEnv)
 	}
 	wantSecrets := []provision.EnvVar{
 		{Name: "MUSTER_HOOK_TOKEN", Value: a.HooksToken},
