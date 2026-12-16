@@ -835,6 +835,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			heads = gapp
 		}
 		prov.UsePullHeads(jobPullHeads(heads, github.APIBaseURL))
+		// The App's bot as the pods' git author, and which pods reach nothing
+		// public (wireAgentPodFacts).
+		var bot botIdentity
+		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
+			bot = gapp
+		}
+		wireAgentPodFacts(ctx, &ext, prov, bot, logger)
 	}
 	if gw != nil {
 		ext.Gateway = gw

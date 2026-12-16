@@ -765,14 +765,17 @@ func (g *Gates) TagRelease(ctx context.Context, opt TagOptions) (TagOutcome, err
 	}
 	next := top.Version.NextMinor().String()
 	now := g.now().UTC()
-	bot := BotLogin(slug)
+	bot, botEmail := BotLogin(slug), BotNoreplyEmail(slug, 0)
+	if botEmail == "" {
+		return out, refuse(GateTagCreate, "the App's slug %q cannot name its bot, so the tag would have no tagger", slug)
+	}
 	msg := fmt.Sprintf("%s\n\nReleased by officer %s through muster's gates.\n%s %s, previous %s (%s).\n\n%s: %s\n", next, g.OfficerID, g.Ship.Base,
 		head, top.Ref.Name, top.Commit, releaseTrailer, releaseKindForward)
 	if opt.Rollback {
 		msg = fmt.Sprintf("%s\n\nRollback release by officer %s (a revert of %s).\n%s %s.\n\n%s: %s\n", next, g.OfficerID, top.Ref.Name, g.Ship.Base,
 			head, releaseTrailer, releaseKindRollback)
 	}
-	obj, err := g.GH.CreateTag(ctx, next, msg, head, Tagger{Name: bot, Email: bot + "@users.noreply.github.com", When: now})
+	obj, err := g.GH.CreateTag(ctx, next, msg, head, Tagger{Name: bot, Email: botEmail, When: now})
 	if err != nil {
 		return out, refuse(GateTagCreate, "GitHub refused the tag object %s: %v", next, err)
 	}
