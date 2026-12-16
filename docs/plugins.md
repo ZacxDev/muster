@@ -2139,8 +2139,9 @@ set with DM templates always waits for the owner).
 **Who can file a set a policy approves.** Only an agent working a task the
 authoring officer handed off: the officer files the task
 (`officer_task_create`), hands it off (`officer_task_handoff`), the owner
-approves starting the agent, and that agent files the set with **its own
-token** through the agent door (`muster agent content-set put <plugin> --file
+approves starting the agent (or the policy's auto-start does, below), and that
+agent files the set with **its own token** — a pod agent's, or a trusted host's
+launch token, below — through the agent door (`muster agent content-set put <plugin> --file
 set.json`, `POST /agent/content-sets/{plugin}`). muster attributes the set to
 the officer from its own records, never from the request: the agent row is
 bound to the task, the task was handed off by that officer
@@ -2156,8 +2157,38 @@ is read again inside the filing's transaction. So:
 - an agent with no chain, or whose officer no policy names for that plugin and
   posting officer, is refused (403) and nothing is stored.
 
-A **host** agent (`host/<host>/claude`) has no per-agent token, so a hand-off
-must name `pod/claude-code` for its set to qualify.
+**A trusted host** (optional, ONE per policy: `--trust-host <host>`). A
+host hand-off (`host/<host>/claude`) runs no pod and has no per-agent token.
+So when muster itself launches a host dispatch for an officer's hand-off, and
+an enabled policy trusts that host for that officer, muster mints a
+**launch token** bound to that `host_dispatches` row. It sends the token only
+in that spawn request, and the host hands it into the launched session's
+environment as `MUSTER_AGENT_TOKEN`: a 0600 file the wrapper reads and
+deletes, never an argv word, never logged. `muster agent content-set` sends it.
+The agent door resolves the token back to its row, then to the row's task and
+the task's hand-off: muster's own records, never a session id a caller names.
+The token works only while the dispatch is live and its task is open (a
+closed task's token is refused, 401). A session muster did not launch for
+such a hand-off gets no token. A set filed from a host that the policy does
+not trust is left pending.
+
+⚠ **The risk the owner accepts by naming the host**, shown on the Enable page:
+any process of the owner's user on that host can read the launched session's
+environment, so any process on that host could file a set the policy approves
+while the session runs. Name a host only if you trust everything that runs
+there as your user. A host's muster-mirror must be new enough to hand the token
+in: an older one ignores it, and that host's sets then wait for the owner.
+
+**Auto-start** (optional, with a trusted host: `--auto-start-repo owner/name
+--max-starts-per-week N`). The authoring officer's `officer_task_handoff` to
+`host/<trusted host>/claude` in that repository **starts with no "Approve and
+start" tap**: at most N in any 7 days, counted per policy under its row lock.
+The start is `agent_dispatch`'s own, so every cap and lane of a start still
+applies, and muster re-reads the claim and the policy at the start itself.
+Each start pushes the owner one notice (no buttons), opening the policies
+page where Disable is. Disabling the policy, or another officer's, repository's
+or host's hand-off, files the owner's card as ever. A start that does not
+happen gives its claim back.
 
 **The terms** (`ContentPolicyRefusal`, checked in this order): the policy is
 enabled and unexpired; the set's plugin, posting officer and authoring officer
@@ -2193,7 +2224,8 @@ approved stays approved until suspended).
 ```sh
 muster content-set policy put <plugin> --posting-officer social:main \
     --author-officer content:main --venue instagram --venue facebook \
-    --max-entries 5 --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30
+    --max-entries 5 --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30 \
+    [--trust-host workbench [--auto-start-repo owner/name --max-starts-per-week 5]]
 muster content-set policy ls
 muster content-set policy disable <id>
 ```
