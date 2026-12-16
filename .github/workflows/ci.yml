@@ -240,7 +240,7 @@ jobs:
     # Docker socket.
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster
@@ -1283,7 +1283,7 @@ jobs:
         leg: [1, 2, 3, 4]
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster
@@ -1469,7 +1469,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster

@@ -91,21 +91,24 @@ func TestTheSlotsReadDrawsADispatchedAgentsTurnAsks(t *testing.T) {
 	}
 }
 
-// TestTheSlotsReadDrawsTheChiefsStampedAskOnly: in the chief's chat, while a
-// turn runs there, the slot draws the ask the chief stamped with THIS chat
-// (608, the chief's card), and not its unstamped one (607: the pin's); with
-// no turn running it draws nothing (every unplaced ask is the pin's).
+// TestTheSlotsReadDrawsTheChiefsStampedAskOnly: in the chief's chat the slot
+// draws the ask the chief stamped with THIS chat after its newest stored reply
+// (608, the chief's card), and not its unstamped one (607: the pin's) —
+// whether or not a turn is still counted there: the stored rows decide, and a
+// turn's count ends before its rows are stored ("THE ROWS DECIDE").
 func TestTheSlotsReadDrawsTheChiefsStampedAskOnly(t *testing.T) {
 	s, _ := turnAsksFixture(t, turnSession)
 	chief := agents.Agent{ID: 40, Name: "chief", OwnerID: 1}
-	if html := turnSlot(t, s, cardsAs(1), chief, "sk-chief"); strings.Contains(html, "data-ask-card") {
-		t.Errorf("the chief's slot with no turn running draws an ask:\n%s", html)
-	}
-	_, end := s.sessionTurns.beginEdge("sk-chief")
-	defer end()
-	html := turnSlot(t, s, cardsAs(1), chief, "sk-chief")
-	if !strings.Contains(html, `data-ask-card="open" data-ask-card-id="608"`) || strings.Contains(html, `data-ask-card-id="607"`) {
-		t.Errorf("the chief's slot: want 608 and not 607:\n%s", html)
+	for _, counted := range []bool{false, true} {
+		end := func() bool { return false }
+		if counted {
+			_, end = s.sessionTurns.beginEdge("sk-chief")
+		}
+		html := turnSlot(t, s, cardsAs(1), chief, "sk-chief")
+		end()
+		if !strings.Contains(html, `data-ask-card="open" data-ask-card-id="608"`) || strings.Contains(html, `data-ask-card-id="607"`) {
+			t.Errorf("the chief's slot (a turn counted: %v): want 608 and not 607:\n%s", counted, html)
+		}
 	}
 }
 
@@ -182,10 +185,10 @@ func TestTheSlotsCardIsTheChatsOwn(t *testing.T) {
 	s.UseExtensions(ext)
 	ctx := teamMember(t, 7, 900, authz.TeamOperator)
 	sess := agents.ChatSession{ID: turnSession, AgentID: 41, SessionKey: "sk-fix-login"}
-	if cards := s.chatTurnAsks(ctx, sess, nil, false, nil, false); len(cards) != 0 {
+	if cards := s.chatTurnAsks(ctx, sess, nil, false, nil, false, ""); len(cards) != 0 {
 		t.Errorf("an agent's chat draws a team's ask: %+v", cards)
 	}
-	cards := s.chatTurnAsks(ctx, sess, nil, false, nil, true)
+	cards := s.chatTurnAsks(ctx, sess, nil, false, nil, true, "")
 	if len(cards) != 1 || cards[0].ID != 690 || cards[0].AnswerPath != askAnswerPath("690") {
 		t.Errorf("the chief's chat: want the team's ask, answerable: %+v", cards)
 	}

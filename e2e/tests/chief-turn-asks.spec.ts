@@ -52,6 +52,7 @@ const held = (k: string) => (gate(k).open ? Promise.resolve() : new Promise<void
 
 const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 const question = (k: string) => `Which build should ship today? (${k})`;
+const ownerQuestion = (k: string) => `Which box runs the nightly scan? (${k})`;
 // A long reply: the chat moves on well past one screen below the card.
 const filler = (k: string) => `FILLED-${k}\n\n` + Array.from({ length: 30 }, (_, i) => `- line ${i + 1} of a long reply`).join('\n');
 
@@ -62,6 +63,17 @@ const waiting = new Set<string>();
 
 async function script(body: { input?: Input }): Promise<{ text?: string; call?: { id: string; name: string; args: Record<string, unknown> } }> {
   const input = body.input ?? [];
+  // ask_owner's result comes back on the turn's next request (it ends the
+  // turn: no tool after it runs): held open, so the question is filed and the
+  // turn's rows are not stored yet, until released.
+  const owned = input.find((i) => i.type === 'function_call_output' && (i.call_id ?? '').startsWith('call_owner_'));
+  if (owned) {
+    const k = (owned.call_id ?? '').slice('call_owner_'.length);
+    waiting.add(k);
+    await held(k);
+    waiting.delete(k);
+    return { text: `OWNER-ASKED-${k}: pick one.` };
+  }
   // The tool's result comes back on the turn's next request: the chief now
   // waits on its question, and this turn stays open until released.
   const answered = input.find((i) => i.type === 'function_call_output' && (i.call_id ?? '').startsWith('call_ask_'));
@@ -73,6 +85,10 @@ async function script(body: { input?: Input }): Promise<{ text?: string; call?: 
     return { text: `ASKED-${k}: waiting for your answer.` };
   }
   const first = input.find((i) => i.type === 'message')?.content ?? '';
+  const owner = /OWNER-(\w+)/.exec(first);
+  if (owner) {
+    return { call: { id: 'call_owner_' + owner[1], name: 'ask_owner', args: { question: ownerQuestion(owner[1]), options: [{ label: 'Amber box' }, { label: 'Basalt box' }] } } };
+  }
   const ask = /ASK-(\w+)/.exec(first);
   if (ask) {
     return { call: { id: 'call_ask_' + ask[1], name: 'attention_ask', args: { question: question(ask[1]), headline: 'Build to ship', options: ['Stable', 'Beta'] } } };
@@ -204,6 +220,47 @@ for (const [label, viewport] of sizes) {
       await expect(log).toContainText(`ASKED-${k}`);
       await expect(log.locator(`[data-ask-card-row="${id}"]`)).toHaveCount(1);
       await expect(log.locator(`[data-ask-card-row="${id}"]`)).toBeVisible();
+    });
+
+    // THE CHIEF'S ask_owner QUESTION, LIVE, ONCE. The chat stays open the
+    // whole time (no reload): the question is in the chat while the turn
+    // that asked it is still running (its rows not stored), and once the
+    // turn's rows land it is the question card under its call — exactly one
+    // card for the ask, nothing left at the chat's end or in the pin.
+    // 🔴 AN INVARIANT GUARD, NOT REGRESSION COVERAGE: this passes on the tree
+    // before the fix as well (the turn is still counted while held, and the
+    // in-process result names the card). It pins the live path end to end
+    // in a browser: in view while the turn runs, one card after it.
+    // ⚠ The in-process gateway route stores a result naming the ask; the
+    // gateway chief whose results are stored EMPTY, and the moment between the
+    // turn's end and its rows (internal/api chat_turn_asks.go "THE ROWS
+    // DECIDE"), are the Go tests' (chat_turn_asks_chief_test.go): that moment
+    // is too short to hold from here.
+    test("the chief's ask_owner question is in its chat at once, and drawn once after its turn", async ({ page }) => {
+      test.setTimeout(90_000);
+      const k = 'owner' + label + stamp;
+      await signIn(page, origin);
+      await page.goto(origin + '/agents/' + chiefName);
+      await expect(page.locator('#chat-form')).toBeVisible();
+      const log = page.locator('#chat-log');
+      await send(page, `Pick a box for the scan. OWNER-${k}`);
+      await expect.poll(() => waiting.has(k), { message: 'the turn is held after the question was filed' }).toBe(true);
+      const live = log.locator('[data-turn-asks] [data-ask-card-row]', { hasText: ownerQuestion(k) });
+      await expect(live).toHaveCount(1);
+      await expect(live).toBeVisible();
+      expect(waiting.has(k), 'still held when the card was seen').toBe(true);
+      const id = (await live.getAttribute('data-ask-card-row')) || '';
+      expect(id).toMatch(/^\d+$/);
+
+      release(k);
+      const card = log.locator(`[data-owner-ask-id="${id}"]`);
+      await expect(card).toHaveCount(1, { timeout: 20_000 });
+      await expect(card).toBeVisible();
+      await expect(card).toHaveAttribute('data-owner-ask-state', 'waiting');
+      await expect(card.getByRole('button', { name: /Amber box/ })).toBeVisible();
+      // One card for the ask: no inline copy left at the chat's end or pinned.
+      await expect(log.locator(`[data-ask-card-row="${id}"]`)).toHaveCount(0);
+      await expect(log.locator(`[data-ask-card-id="${id}"]`)).toHaveCount(0);
     });
 
     test("the notification of the chief's ask opens its chat at the card", async ({ page }) => {
