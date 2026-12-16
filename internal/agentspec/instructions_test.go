@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "f7148f8009256dc0ab35bad3bea9a10bf126b15ee226a8e42b419852512ae15e",
+			want: "b9b0ec03a7dbc8a557679cc2ee4da4696c9cd3535c5af81d8e9db5a428458a04",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "34ebfd3c864b90ba8c756797273e5e90416b94f24bf0d3d4a4361f42cfa04fbc",
+			want: "20e8990a36dafbf622c1a268a915d091280ed14acef481577b350aaab9dc1c99",
 			min:  1000,
 		},
 		{
@@ -910,9 +910,10 @@ func TestTheChiefTriagesFeedback(t *testing.T) {
 //
 // What it promises is the server's, not the prose's: a no_reply message can be
 // routed one-way (plugins.PGStore.CreateRouteFrom, its answer only ever the
-// chief's), a task event's task by task_id, and the owner's notice of a route is
-// sent by muster on the route's creation (internal/api notifyChiefRouted) — so
-// the paragraph tells the chief it need not tell the owner itself.
+// chief's), and a task event's task by task_id. A route is information with
+// nothing for the owner to decide, so muster pushes nothing for it (internal/api
+// session_routes.go) and the paragraph tells the chief it need not tell the
+// owner either.
 func TestTheChiefRoutesFeedbackAndTasksFirst(t *testing.T) {
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	para := func(p string) string {
@@ -923,8 +924,8 @@ func TestTheChiefRoutesFeedbackAndTasksFirst(t *testing.T) {
 			"working or creating it, or, naming none of those, the one live session on a repository it names as owner/name " +
 			"(or its URL) — never by words: the block headed \"Sessions that may already be on this\" and `" + p +
 			"focus_search` are context, never a target. A busy session gets it once it is idle. A message that cannot be " +
-			"answered goes too, as a one-way heads-up: the session's answer comes back to you, never to the sender. muster " +
-			"tells your owner which session got it; you need not. When it refuses with no_exact_target, no session is named " +
+			"answered goes too, as a one-way heads-up: the session's answer comes back to you, never to the sender. You need " +
+			"not tell your owner which session got it. When it refuses with no_exact_target, no session is named " +
 			"exactly: do not pick a session yourself. When the refusal says muster has put it in front of your owner, do nothing " +
 			"more with it: do not file it or raise it again. When it says muster could not, do what the refusal says."
 	}

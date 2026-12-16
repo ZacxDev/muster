@@ -153,6 +153,11 @@ type MirrorCardView struct {
 	// the sidebar folds it into its collapsed Superseded group
 	// (navSupersededGroup). Collapse only: the window still runs and is listed.
 	Superseded bool
+	// StalledSince is when the window's open stop opened, when it is a stall
+	// the classifier judged and that was not pushed (internal/api
+	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
+	// The sidebar row draws its Stalled mark from it (navStalledMark).
+	StalledSince time.Time
 }
 
 // Ref is the entry's address.

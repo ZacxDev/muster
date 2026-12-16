@@ -257,7 +257,6 @@ two windows):
     mango:1@laptop · Billing migration may be waiting on you   a chief notice
     mango:1@laptop · Billing migration needs you          a waiting episode ("… is stalled" likewise)
     mango:1@laptop · A session is waiting on you          the waiting window's own push
-    mango:1@laptop · Chief routed it here                 a chief route, its target window
     mango:1@laptop · Agent dispatched from your session   an approved dispatch, the dispatching window
     agents:3@laptop · Claude Code is waiting for you: …   a host dispatch's outcome ("… finished: …" likewise)
     plum:4@laptop · Your new session started              a successor's start

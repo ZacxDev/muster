@@ -2300,12 +2300,17 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 |---|---|---|---|
 | every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
-| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
 | a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |
 | a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history; archiving the chat you are on takes you to the primary, archiving another leaves you where you are |
 | an archived chat | **Unarchive** | its row's ⋯ (show it with **Archived (n)**) | puts it back among the side chats; you stay on the chat you are on |
 | a side or archived chat | **Rename** | its row's ⋯ | turns the row into a text box: Enter or **Save** names the chat, Escape or **Cancel** leaves it as it was |
-| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
+| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | its **Continue** opens a confirmation inside the menu (what it does, the model you picked, **Continue** and **Cancel**); **Continue** there continues it in a new side chat on that model (below) |
+
+Each of these confirmations is drawn in the menu, in place of its choices:
+there is no browser dialog to miss. **Cancel** puts the choices back and sends
+nothing; Escape closes the menu, and the next time it opens it starts at the
+choices again.
 
 The primary cannot be archived. The sessions list puts the primary first, marked
 **★ Primary**, then the side chats by last activity, and the archived chats
@@ -2470,8 +2475,8 @@ NEW side chat on another model. The use it is built for: do the reading around
 work, starting from a short structured handover instead of the whole recon
 conversation. While on the side chat, open the sessions list (the bar over the transcript, on
 the page or in the panel) and use **Continue in a new session** in that chat's
-**⋯**: pick the runtime and model (the ones **New session** offers) and
-confirm. The route underneath is
+**⋯**: pick the runtime and model (the ones **New session** offers), tap
+**Continue**, and confirm with **Continue** in the menu. The route underneath is
 `POST /agents/{id}/sessions/{sid}/continue` with `runtime` and `model` form
 fields, validated exactly as a new session's are.
 
@@ -2611,7 +2616,7 @@ primary, and in its **⋯** use **Primary model**. It offers exactly what **+ Ne
 session** offers there: **Default**, **Opus**, **Sonnet** and **Haiku**, and
 (where [OpenRouter sessions](#openrouter-sessions-on-opencode) are on) the
 **OpenRouter model** search with your recent models; tap one (for OpenRouter,
-tap a match, then **Use**) and confirm.
+tap a match, then **Use**) and confirm with **Use this model**, in the menu.
 
 - **It takes effect now.** Your choice is saved, and a [fresh
   primary](#primary-and-side-chats) starts on it, with the usual handover

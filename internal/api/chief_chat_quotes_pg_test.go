@@ -114,7 +114,8 @@ func (f *nudgeFixture) lastPrompt(t *testing.T) string {
 // TYPED into the Chief chat's composer is shown to the chief with its
 // "chief:<id>" and, quoted with quote_source chief_chat, passes the quote
 // guard: a nudge recorded with its source. Shadow, because the owner is on the
-// old list only: would_send, nothing queued or pasted, the stop pushed. RED at
+// old list only: would_send, nothing queued or pasted, the stop not quiet
+// (asking nothing, it is marked Stalled rather than pushed). RED at
 // the base: the Chief chat was never read, so the quote failed
 // (suppressed:quote_unverified).
 func TestAnOwnerTypedChiefChatTurnIsACoveringQuote(t *testing.T) {
@@ -138,9 +139,7 @@ func TestAnOwnerTypedChiefChatTurnIsACoveringQuote(t *testing.T) {
 	if q := f.queuedRows(t) - queued0; q != 0 {
 		t.Fatalf("send_queue rows written: %d", q)
 	}
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v, want 1 (shadow never quiets a stop)", got)
-	}
+	f.judgedStallNotQuiet(t) // shadow never quiets a stop
 	f.tick(t)
 	if p := f.pastes(); len(p) != 0 {
 		t.Fatalf("a shadow Chief-chat nudge was pasted: %+v", p)
@@ -153,7 +152,8 @@ func TestAnOwnerTypedChiefChatTurnIsACoveringQuote(t *testing.T) {
 // or muster's own turn (a nudge-style turn, a route hand-back) — is never
 // shown to the chief as the owner's, and a nudge quoting it meets the quote
 // guard: suppressed:quote_unverified with its source (chief_chat) on the row,
-// nothing queued, nothing pasted, the stop pushed. The owner is on EVERY list,
+// nothing queued, nothing pasted, the stop not quiet (marked, as a judged
+// stall). The owner is on EVERY list,
 // so a row that wrongly counted would be queued live. Each row is written by
 // its real writer.
 //
@@ -236,9 +236,7 @@ func TestANonOwnerChiefChatTurnNeverCounts(t *testing.T) {
 			if q := f.queuedRows(t) - queued0; q != 0 {
 				t.Fatalf("send_queue rows written: %d", q)
 			}
-			if got := f.episodePushes(); len(got) != 1 {
-				t.Fatalf("pushes: %v, want 1", got)
-			}
+			f.judgedStallNotQuiet(t) // a suppressed nudge never quiets a stop
 		})
 	}
 }
@@ -275,8 +273,8 @@ func TestAChiefChatTurnOutsideTheWindowDoesNotCount(t *testing.T) {
 
 // TestAFailedChiefChatReadGivesNothing (regression): when the Chief-chat read
 // fails, the chief is shown none of it and a quote of a typed turn meets the
-// quote guard (suppressed:quote_unverified, source chief_chat, the stop
-// pushed). The control: the same quote with the read working is a nudge. RED
+// quote guard (suppressed:quote_unverified, source chief_chat, the stop not
+// quiet: marked, as a judged stall). The control: the same quote with the read working is a nudge. RED
 // at the base: the control was suppressed (the Chief chat was never read).
 func TestAFailedChiefChatReadGivesNothing(t *testing.T) {
 	for _, c := range []struct {
@@ -308,8 +306,10 @@ func TestAFailedChiefChatReadGivesNothing(t *testing.T) {
 			if c.fail && d.Detail != "the quote names the Chief chat, which no nudge here may quote" {
 				t.Fatalf("detail %q", d.Detail)
 			}
-			if got := f.episodePushes(); len(got) != c.pushes {
-				t.Fatalf("pushes: %v, want %d", got, c.pushes)
+			if c.pushes == 1 {
+				f.judgedStallNotQuiet(t) // the stop asked nothing: marked, not pushed
+			} else if got := f.episodePushes(); len(got) != 0 {
+				t.Fatalf("pushes: %v, want 0", got)
 			}
 		})
 	}
@@ -350,16 +350,17 @@ func TestOnlyTheNewestTypedChiefChatTurnsAreReadAndShown(t *testing.T) {
 	}
 }
 
-// TestAnUnverifiableChiefChatQuoteIsSuppressedAndPushes: a Chief-chat quote
+// TestAnUnverifiableChiefChatQuoteIsSuppressedAndNeverQuiets: a Chief-chat quote
 // that is not, verbatim, in the typed turn it names — or that names a source
 // muster does not know — meets the one quote guard: suppressed:quote_unverified
 // with the source it named on the row ("" for one muster does not know),
-// nothing queued, nothing pasted, and the STOP PUSHED (read off the push sink
-// after the state pass), with the owner on every list.
+// nothing queued, nothing pasted, and the STOP NOT QUIET (no push and no quiet
+// reason after the state pass, the agent list marking it: a judged stall),
+// with the owner on every list.
 //
 // Regression for the first case (RED at the base: no source recorded). The
 // second is an INVARIANT GUARD: the base records the same row.
-func TestAnUnverifiableChiefChatQuoteIsSuppressedAndPushes(t *testing.T) {
+func TestAnUnverifiableChiefChatQuoteIsSuppressedAndNeverQuiets(t *testing.T) {
 	for _, c := range []struct {
 		name, source, quote, recorded string
 	}{
@@ -381,9 +382,7 @@ func TestAnUnverifiableChiefChatQuoteIsSuppressedAndPushes(t *testing.T) {
 			if q := f.queuedRows(t) - queued0; q != 0 {
 				t.Fatalf("send_queue rows written: %d", q)
 			}
-			if got := f.episodePushes(); len(got) != 1 {
-				t.Fatalf("pushes: %v, want 1 (a suppressed nudge never quiets a stop)", got)
-			}
+			f.judgedStallNotQuiet(t) // a suppressed nudge never quiets a stop
 			f.tick(t)
 			if p := f.pastes(); len(p) != 0 {
 				t.Fatalf("pasted: %+v", p)
@@ -396,7 +395,8 @@ func TestAnUnverifiableChiefChatQuoteIsSuppressedAndPushes(t *testing.T) {
 // the session's owner messages arrived with no time (an older muster-mirror),
 // a SESSION quote that fails is still the untimed escalation (a notify, as
 // before 3b-1 — the control), but a Chief-chat quote that fails meets the
-// quote guard: suppressed:quote_unverified with its source, the stop pushed.
+// quote guard: suppressed:quote_unverified with its source, the stop not quiet
+// (marked, as a judged stall; the notify control is pushed).
 // New in 3b-1 (no base equivalent for the Chief-chat half).
 func TestAnUnverifiedChiefChatQuoteIsNeverTheUntimedEscalation(t *testing.T) {
 	for _, c := range []struct {
@@ -420,8 +420,10 @@ func TestAnUnverifiedChiefChatQuoteIsNeverTheUntimedEscalation(t *testing.T) {
 			if d.Decision != c.decision || d.Outcome != c.outcome || (c.chief && quoteSourceOf(d) != c.source) {
 				t.Fatalf("decision %+v\nwant %s / %s", d, c.decision, c.outcome)
 			}
-			if got := f.episodePushes(); len(got) != 1 {
-				t.Fatalf("pushes: %v, want 1", got)
+			if c.chief {
+				f.judgedStallNotQuiet(t) // a suppressed nudge never quiets a stop
+			} else if got := f.episodePushes(); len(got) != 1 {
+				t.Fatalf("pushes: %v, want 1 (the chief's notify pushes)", got)
 			}
 		})
 	}
@@ -431,7 +433,8 @@ func TestAnUnverifiedChiefChatQuoteIsNeverTheUntimedEscalation(t *testing.T) {
 // owner's typed Chief chat is queued for real only for an owner ALSO on
 // MUSTER_CHIEF_NUDGE_CHIEF_CHAT_QUOTES_LIVE_OWNERS, on top of the gates it was
 // under; then its paste is sent and the stop is quiet. Off that list it is
-// shadow — would_send, never pasted, the stop pushed — and so it is for an
+// shadow — would_send, never pasted, the stop not quiet (pushed if it asked,
+// marked as a judged stall if not) — and so it is for an
 // owner on that list but not the old one. For a NEEDS-YOU stop it needs the
 // needs-you list too. RED at the base: no Chief-chat quote passed at all.
 func TestTheChiefChatQuoteGate(t *testing.T) {
@@ -470,7 +473,9 @@ func TestTheChiefChatQuoteGate(t *testing.T) {
 			}
 			f.pass(t) // the reconcile: a pasted row is sent
 			f.statePass(t)
-			if got := f.episodePushes(); len(got) != c.pushes {
+			if c.pushes == 1 && c.p == jevNothing {
+				f.judgedStallNotQuiet(t) // the stop asked nothing: marked, not pushed
+			} else if got := f.episodePushes(); len(got) != c.pushes {
 				t.Fatalf("pushes: %v, want %d", got, c.pushes)
 			}
 		})
@@ -480,7 +485,8 @@ func TestTheChiefChatQuoteGate(t *testing.T) {
 // TestTheChiefChatGateIsReadAgainAtThePaste (regression): a live Chief-chat
 // nudge queued while its owner was on the list is NOT pasted once the owner is
 // taken off it (still on the old list): the paste is refused, the decision
-// fails with the kill switch's words, and the stop pushes. RED at the base:
+// fails with the kill switch's words, and the stop is not quiet (marked, as a
+// judged stall). RED at the base:
 // nothing was queued.
 func TestTheChiefChatGateIsReadAgainAtThePaste(t *testing.T) {
 	f := chiefChatFixture(t, true)
@@ -501,9 +507,7 @@ func TestTheChiefChatGateIsReadAgainAtThePaste(t *testing.T) {
 		t.Fatalf("decision: %+v", d)
 	}
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
-	}
+	f.judgedStallNotQuiet(t) // a failed nudge never quiets a stop
 }
 
 // TestTheChiefChatGateHoldsAtAnAgentsTurn (regression): a live Chief-chat nudge
@@ -558,7 +562,7 @@ func TestTheChiefChatGateHoldsAtAnAgentsTurn(t *testing.T) {
 // lines were in the chief's prompt, and the chief quotes the SESSION's own
 // owner message. For an owner on MUSTER_CHIEF_NUDGE_LIVE_OWNERS only, the nudge
 // is SHADOW (would_send, the chat recorded as in view, nothing pasted, the stop
-// pushed); with the owner on MUSTER_CHIEF_NUDGE_CHIEF_CHAT_QUOTES_LIVE_OWNERS
+// not quiet: marked, as a judged stall); with the owner on MUSTER_CHIEF_NUDGE_CHIEF_CHAT_QUOTES_LIVE_OWNERS
 // too, it is live (queued, pasted, the stop quiet). RED at the base: the first
 // case was live (the chat was never in view).
 func TestAWholeDecisionWithTheChiefChatInViewIsShadow(t *testing.T) {
@@ -589,8 +593,10 @@ func TestAWholeDecisionWithTheChiefChatInViewIsShadow(t *testing.T) {
 			}
 			f.pass(t)
 			f.statePass(t)
-			if got := f.episodePushes(); len(got) != c.pushes {
-				t.Fatalf("pushes: %v, want %d", got, c.pushes)
+			if c.pushes == 1 {
+				f.judgedStallNotQuiet(t) // the stop asked nothing: marked, not pushed
+			} else if got := f.episodePushes(); len(got) != 0 {
+				t.Fatalf("pushes: %v, want 0", got)
 			}
 		})
 	}
@@ -625,7 +631,7 @@ func TestASameSessionQuoteWithNoChiefChatInViewIsGatedAsBefore(t *testing.T) {
 // nudge decided with the Chief chat in view, queued while its owner was on the
 // Chief-chat list, is NOT pasted once the owner is taken off it (still on the
 // old list): refused at the paste, failed with the kill switch's words, the
-// stop pushed. RED at the base: pasted (no such gate).
+// stop not quiet (marked, as a judged stall). RED at the base: pasted (no such gate).
 func TestTheChatInViewGateIsReadAgainAtThePaste(t *testing.T) {
 	f := chiefChatFixture(t, true)
 	chiefChatQuotesLive(f.nudgeFixture, authz.OperatorUserID)
@@ -644,9 +650,7 @@ func TestTheChatInViewGateIsReadAgainAtThePaste(t *testing.T) {
 		t.Fatalf("decision: %+v", d)
 	}
 	f.statePass(t)
-	if got := f.episodePushes(); len(got) != 1 {
-		t.Fatalf("pushes: %v", got)
-	}
+	f.judgedStallNotQuiet(t) // a failed nudge never quiets a stop
 }
 
 // TestTheChatInViewGateHoldsAtAnAgentsTurnAndTheRetry (regression): a live
