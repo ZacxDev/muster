@@ -303,6 +303,12 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	b.WriteString(`</article>
 </section>
 `)
+	// 🔴 READ FROM THE MARKUP, BEFORE ANY SCRIPT IS WRITTEN: askPageScript
+	// itself names data-step-up-form (it yields to that form's dialog), so a
+	// scan that also read the scripts found it on every ask page and drew the
+	// confirm dialog everywhere (a step-up card's page with a Confirm button,
+	// a settled ask's plain Retry beside a dialog it does not need).
+	stepUpForm := strings.Contains(b.String(), "data-step-up-form")
 	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, mark))
 	b.WriteString(askPageScript)
 	if a.Status == attention.Open && isStepUpCard(a) {
@@ -319,7 +325,7 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	// too: only such an ask has a session wake (wakesForAsks), and it can
 	// settle live into a Retry that needs it (the script listens on the
 	// document, so a form the live region draws later is covered).
-	if strings.Contains(b.String(), "data-step-up-form") || a.Status == attention.Open && a.Asker.MirrorSession != "" {
+	if stepUpForm || a.Status == attention.Open && a.Asker.MirrorSession != "" {
 		b.WriteString(s.draftStepUpHTML(r))
 	}
 	// The header's id chip (ui/ask_id.go): plain text until this runs.
@@ -630,7 +636,24 @@ const askPageScript = `<script>
   // — the typed text included — so the same tap retries it; a 401 or 403
   // (signed out, another site's post) loads the page again. Without fetch the
   // form posts as before.
+  //
+  // 🔴 A STEP-UP FORM ON A STALE SIGN-IN IS THE CONFIRM DIALOG'S, NOT THIS
+  // POST'S. The form drawn data-step-up-form (askPageAnswerHTML) is also
+  // taken by ui.StepUpFormScript, a second submit listener on this document:
+  // it holds the submit, asks "Confirm it's you" (a passkey ceremony) and
+  // submits once confirmed. Posting in place as well sent the answer at the
+  // same moment, the server refused it (a redirect with its step-up notice)
+  // and this script followed that redirect — reloading the page under the
+  // passkey prompt, so the answer could never be confirmed. So here, on a
+  // stale sign-in, the submit is left to that script, whichever of the two
+  // listeners the page registered first. A sign-in the page believes fresh
+  // posts in place, and a server that disagrees answers with the step-up
+  // notice, as before.
   var posting = false;
+  function stepUpHeld(f) {
+    var su = window.musterStepUp;
+    return !!(su && f.hasAttribute && f.hasAttribute('data-step-up-form') && !su.fresh());
+  }
   document.addEventListener('submit', function (e) {
     var f = e.target, b = document.getElementById('ask-input');
     if (!b || !f || f.id !== 'ask-answer') return;
@@ -639,7 +662,7 @@ const askPageScript = `<script>
     // ticked box counts as an answer (migration 0175), so only "no text AND
     // no pick" is blank.
     if (e.submitter && e.submitter.id === 'ask-send' && !b.value.trim() && !gatePick(f)) { e.preventDefault(); b.focus(); return; }
-    if (!window.fetch || !window.URLSearchParams || !window.FormData) return;
+    if (!window.fetch || !window.URLSearchParams || !window.FormData || stepUpHeld(f)) return;
     e.preventDefault();
     if (posting) return;
     // The tapped button's name=value (an option) rides along: FormData's
