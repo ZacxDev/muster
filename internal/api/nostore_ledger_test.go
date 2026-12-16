@@ -88,6 +88,7 @@ var noStoreLiterals = map[string]string{
 	"answerRenamed":             "an htmx rename answered in place: the name as it is now",
 	"handleDispatchCard":        "a started agent's card: its live state",
 	"handleAskCards":            "the inline ask cards' live read: each ask as it is now",
+	"serveChatTurnAsks":         "a chat's running-turn asks slot (?part=turn-asks): each ask as it is now",
 	"handleAPIAsksLog":          "the caller's ask log, as it is now",
 	"handleAPIAsksSummary":      "the caller's ask log counted, as it is now",
 	"handleAskLogPanel":         "the Log tab's panel, as it is now",
