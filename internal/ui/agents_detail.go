@@ -237,6 +237,14 @@ type AgentDetailView struct {
 	// Drawn first in EVERY chief chat, primary and side, as "Open asks"
 	// (internal/api chiefPinnedAsks); empty draws nothing.
 	PinnedAsks []AskCard
+	// TurnAsks are the asks this chat's agent filed IN THIS CHAT since its
+	// newest stored row — during the turn that is still running, whose rows
+	// (and so whose calls) are stored only when it ends — drawn at the end of
+	// the chat, so a chief still waiting on its question shows it here
+	// (internal/api chatTurnAsks). TurnAsksLive draws their slot, which
+	// re-reads them whenever an ask changes (TurnAsksSlot), even mid-turn.
+	TurnAsks     []AskCard
+	TurnAsksLive bool
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
 	// order given (sorted by Before). An officer chat's ask cards and the work
@@ -2026,6 +2034,8 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// nothing to show (agentChatScript also hides it on the first streamed
 		// delta as a belt-and-suspenders).
 		chatProvisioningIndicator(v.Status),
+		// The asks of the turn still running (TurnAsks), last before "working…".
+		g.If(v.TurnAsksLive && v.Surface != ChatSurfaceViewStrip, TurnAsksSlot(v)),
 		// Working indicator: an animated "working…" row shown between send and the
 		// first server message, hidden again on done/error. The script toggles its
 		// `hidden` class and keeps it as the last child of #chat-log so it sits at
@@ -3848,6 +3858,16 @@ func chatClientJS(name string, preview bool) string {
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
     document.body.addEventListener('htmx:load', start);
+    // The running turn's asks (ui.TurnAsksSlot) stay at the END of the chat,
+    // just above "working…": a swap of the slot moves it below whatever the
+    // turn streamed in since it was drawn (the owner's own line among it).
+    document.body.addEventListener('htmx:afterSwap', function (e) {
+      var t = e.detail && e.detail.target;
+      if (!t || t.id !== '` + TurnAsksID + `' || !t.parentNode) return;
+      var w = document.getElementById('chat-working');
+      if (w && w.parentNode === t.parentNode) { if (t.nextElementSibling !== w) t.parentNode.insertBefore(t, w); }
+      else if (t.parentNode.lastElementChild !== t) t.parentNode.appendChild(t);
+    });
     // Guard the sse:chat.reply #chat-log refresh: never let it fire WHILE a WS turn
     // is mid-stream (it would replace the in-flight streamed bubbles). chat.reply
     // fires again after 'done' (streaming=false), which refreshes canonically.

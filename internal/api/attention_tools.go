@@ -599,15 +599,24 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	// was raised in the turn of (chiefAskSubject; "" for any other caller), so
 	// the proposal that answers it withdraws it (withdrawAnsweredAsks).
 	about := ""
+	// The CHIEF's question names the chat whose turn asked it (as ask_owner's
+	// card does, raiseCard): its card is drawn there while that turn still runs
+	// (chat_turn_asks.go), a tap on its notification opens that chat
+	// (chiefChatAskPath), and its answer is delivered back into it
+	// (answerSession). "" outside a chat's turn: as before.
+	asked := ""
 	if c.agent != nil {
 		about = s.chiefAskSubject(ctx, *c.agent)
+		if s.isChiefAgent(ctx, *c.agent) {
+			asked = s.turnSessionOf(ctx, c.agent.ID)
+		}
 	}
 	// The headline is REQUIRED in the schema, and a call without one is
 	// still filed (ask_headline.go: the question's first sentence, then
 	// muster's summary, stand in): a missing headline never costs the
 	// asker its question.
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi,
-		Timeout: time.Duration(in.TimeoutSeconds) * time.Second, SubjectKey: about,
+		Timeout: time.Duration(in.TimeoutSeconds) * time.Second, SubjectKey: about, AskedSession: asked,
 		Attachments: files, Why: s.askWhyFor(ctx, c, in.Context)})
 	switch {
 	case err == nil:
@@ -623,7 +632,7 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	// Filed for its owner; a team owner's push reaches the team's operators
 	// and managers through goNotify's one fan-out (team_notify.go).
 	s.askFiled(a)
-	out := map[string]any{"id": a.ID, "status": "pending", "expires_at": a.ExpiresAt.UTC().Format(time.RFC3339), "next": askNext(c, a.ID)}
+	out := map[string]any{"id": a.ID, "status": "pending", "expires_at": a.ExpiresAt.UTC().Format(time.RFC3339), "next": askNext(c, a)}
 	if len(a.Attachments) > 0 {
 		out["attachments"] = len(a.Attachments)
 	}
@@ -633,10 +642,14 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 // askNext is an ask's "next" line, by who asked: a dispatched agent's answer is
 // delivered to it (it may wait); a mirrored session's only reaches it through
 // attention_wait.
-func askNext(c toolCaller, id int64) string {
-	wait := "attention_wait{id: " + strconv.FormatInt(id, 10) + "}"
+func askNext(c toolCaller, a attention.Ask) string {
+	wait := "attention_wait{id: " + strconv.FormatInt(a.ID, 10) + "}"
 	if c.asker.AgentID > 0 {
-		return "Your owner's answer will be delivered to you as a new message in your default session; you do not need to wait for it. " +
+		where := "your default session"
+		if a.AskedSession != "" {
+			where = "this chat" // answerSession: the asking chat
+		}
+		return "Your owner's answer will be delivered to you as a new message in " + where + "; you do not need to wait for it. " +
 			"Only if you cannot continue without it, call " + wait + " to block on it (again while it answers pending)."
 	}
 	return "Call " + wait + " now, and again while it answers pending."

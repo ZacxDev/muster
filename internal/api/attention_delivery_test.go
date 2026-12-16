@@ -59,12 +59,17 @@ func TestADeliveredAnswerStaysInsideItsFence(t *testing.T) {
 // "next" line differs by who asked, because only a dispatched agent's answer is
 // pushed; and the two instruction paragraphs say the same.
 func TestTheAskToolTellsAnAgentItNeedNotWaitAndAMirroredSessionThatItMust(t *testing.T) {
-	agent := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, 3)
+	agent := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, attention.Ask{ID: 3})
 	if !strings.Contains(agent, "delivered to you as a new message in your default session; you do not need to wait") ||
 		!strings.Contains(agent, "attention_wait{id: 3}") {
 		t.Errorf("an agent's next: %q", agent)
 	}
-	mirror := askNext(toolCaller{asker: attention.Asker{MirrorHost: "h", MirrorSession: "s"}}, 3)
+	// The chief's question asked in a chat turn: its answer comes back there.
+	chat := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, attention.Ask{ID: 3, AskedSession: "agent:chief:webchat:1"})
+	if !strings.Contains(chat, "delivered to you as a new message in this chat; you do not need to wait") {
+		t.Errorf("a chat's ask's next: %q", chat)
+	}
+	mirror := askNext(toolCaller{asker: attention.Asker{MirrorHost: "h", MirrorSession: "s"}}, attention.Ask{ID: 3})
 	if mirror != "Call attention_wait{id: 3} now, and again while it answers pending." {
 		t.Errorf("a mirrored session's next: %q", mirror)
 	}

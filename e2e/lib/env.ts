@@ -798,6 +798,12 @@ export const chiefChatAsksPort = port + 890;
 // its own password-mode server with the mirror on and a fake host (+900),
 // clear of the blocks above.
 export const asksOneFeedPort = port + 900;
+// tests/chief-turn-asks.spec.ts: a chief's ask in its chat while it still
+// waits, and its notification opening that chat at the card — its own e2eterm
+// server (+910) and the fake chief runtime its turns go to (+911), clear of
+// the blocks above.
+export const chiefTurnAsksPort = port + 910;
+export const chiefTurnAsksFakePort = port + 911;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
