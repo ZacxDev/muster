@@ -23,9 +23,9 @@ import (
 //   - a dispatched agent's and the chief's chat: under the attention_ask call
 //     that raised it (askCardsForChat, through withChatLogLive — the one
 //     composer of #chat-log, so the page, the chief panel and the refetch
-//     agree); and, in a dispatched agent's chat, after the conversation while
-//     the turn that raised it is not stored yet (turnAsksFor,
-//     agent_turn_asks.go);
+//     agree); and at the chat's end while
+//     the turn that raised it is not stored yet (chatTurnAsks,
+//     chat_turn_asks.go);
 //   - a mirrored session's Rendered view: under its attention_ask call
 //     (mirrorAskCards, set on the view's socket);
 //   - an officer's Chat tab (officer_chat_asks.go) and the chief's reply

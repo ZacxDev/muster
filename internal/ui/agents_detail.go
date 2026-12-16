@@ -237,17 +237,14 @@ type AgentDetailView struct {
 	// Drawn first in EVERY chief chat, primary and side, as "Open asks"
 	// (internal/api chiefPinnedAsks); empty draws nothing.
 	PinnedAsks []AskCard
-	// TurnAsks are a dispatched agent's asks (not the chief's: PinnedAsks)
-	// raised in the turn that is NOT STORED YET, open or answered, oldest
-	// first (internal/api turnAsksFor). A turn's rows are stored only when it
-	// ends, so until then no attention_ask call is in Messages to draw its
-	// card under (AskCards) — and an agent waiting on the answer is exactly
-	// that turn. Drawn after the conversation, where the turn is running; once
-	// the turn is stored the call draws the card and it is no longer here.
-	TurnAsks []AskCard
-	// TurnAsksLive: the log re-reads when the ask queue changes (chatLogTrigger),
-	// so an ask raised in a running turn (TurnAsks) appears without a reload.
-	// Set for a dispatched agent's chat (internal/api withChatLogLive).
+	// TurnAsks are the asks this chat's agent filed IN THIS CHAT since its
+	// newest stored REPLY row — during the turn that is still running, whose
+	// rows (and so whose calls) are stored only when it ends — open or
+	// answered, drawn at the end of the chat, so an agent (the chief or a
+	// dispatched one) still waiting on its question shows it here
+	// (internal/api chatTurnAsks). TurnAsksLive draws their slot, which
+	// re-reads them whenever an ask changes (TurnAsksSlot), even mid-turn.
+	TurnAsks     []AskCard
 	TurnAsksLive bool
 	// Inserts are rows the caller draws INTO the log at a point in time: each
 	// before message Before (len(Messages) or more: after the last), in the
@@ -1293,7 +1290,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 			// it (harmless) or, worse, keep rendering it in the panel after the first
 			// message because the server no longer knew where it was answering.
 			hx("hx-get", "/ui/agents/"+v.Name+"/chat-log?session="+strconv.FormatInt(v.ActiveSessionID, 10)+chatLogSurfaceQuery(v.Surface)),
-			hx("hx-trigger", chatLogTrigger(v.Name, v.TurnAsksLive)),
+			hx("hx-trigger", chatLogTrigger(v.Name)),
 			hx("hx-target", "this"),
 			// 🔴 settle:0ms IS LOAD-BEARING: IT IS WHAT KEEPS A LIVE CARD LISTENING
 			// ACROSS A RE-RENDER. htmx attaches a swapped-in element's listeners at
@@ -1635,20 +1632,12 @@ func chatLogVersioned(v AgentDetailView) g.Node {
 // agentChatScript's owedRefetch, when a turn ends with a refetch owed.
 const ChatLogRefetchEvent = "muster:chat-refetch"
 
-func chatLogTrigger(agentName string, asksLive bool) string {
+func chatLogTrigger(agentName string) string {
 	quoted, _ := json.Marshal(agentName) // a string always marshals
-	asks := ""
-	if asksLive {
-		// An ask raised in a turn not stored yet (TurnAsks) is drawn by a
-		// re-read. The event names no agent, so every open chat of the owner
-		// hears it: debounced, and answered 204 with no body or swap when
-		// this log's version did not move (ChatLogVersionHeader).
-		asks = "sse:attention_queue.changed from:body delay:500ms, "
-	}
 	return ChatLogRefetchEvent + ", sse:chat.reply from:body, task:changed from:body, " +
 		"sse:agent.changed[JSON.parse(detail.data).id===" + string(quoted) + "] from:body, " +
 		"sse:chat.turn[JSON.parse(detail.data).id===" + string(quoted) + "] from:body, " +
-		asks + "htmx:sseOpen from:body"
+		"htmx:sseOpen from:body"
 }
 
 // sessionDrawer renders the previous-sessions UI as a slide-out RIGHT-side
@@ -1948,11 +1937,6 @@ func chatLogInner(v AgentDetailView) g.Node {
 	for ; ins < len(v.Inserts); ins++ {
 		items = append(items, logItem{node: g.Raw(v.Inserts[ins].HTML)})
 	}
-	// The asks of the turn not stored yet (TurnAsks): after the conversation,
-	// where that turn runs, each its own row, answerable here.
-	for _, c := range v.TurnAsks {
-		items = append(items, logItem{node: g.Raw(AskCardRow(c, AskCardRowID(c.ID)))})
-	}
 	if v.MomentGone {
 		items = append(items, logItem{node: momentGoneNote()})
 	}
@@ -2051,6 +2035,8 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// nothing to show (agentChatScript also hides it on the first streamed
 		// delta as a belt-and-suspenders).
 		chatProvisioningIndicator(v.Status),
+		// The asks of the turn still running (TurnAsks), last before "working…".
+		g.If(v.TurnAsksLive && v.Surface != ChatSurfaceViewStrip, TurnAsksSlot(v)),
 		// Working indicator: an animated "working…" row shown between send and the
 		// first server message, hidden again on done/error. The script toggles its
 		// `hidden` class and keeps it as the last child of #chat-log so it sits at
@@ -3248,36 +3234,11 @@ func chatClientJS(name string, preview bool) string {
       anchor.parentNode.insertBefore(card, anchor.nextSibling);
     }).catch(function () {});
   }
-
-  // askCard draws a streamed attention_ask result as its ask's inline card,
-  // AFTER its row (after the row's group when it is in one), from the cards'
-  // live read (AskCardsPath: the server's card for the viewer, with answer
-  // controls only where the viewer may answer). The turn is not stored until
-  // it ends, and the log is not re-read while this page streams it, so this
-  // is the card while the agent waits on the answer. The result's id is a
-  // key only: the server draws nothing for an ask the viewer does not own.
-  // An ask already drawn in this log is not drawn twice.
-  function askCard(row, name, ok, output) {
-    if (!ok || !/^(?:mcp__muster__|muster_)?` + AttentionAskTool + `$/.test(String(name || ''))) return;
-    var r; try { r = JSON.parse(output || ''); } catch (e) { return; }
-    if (Array.isArray(r)) { var tb = r.filter(function (b) { return b && b.type === 'text'; })[0]; try { r = tb ? JSON.parse(tb.text) : null; } catch (e) { return; } }
-    var id = r && typeof r === 'object' ? Number(r.id) : 0;
-    if (!(id > 0) || Math.floor(id) !== id) return;
-    fetch(` + strconv.Quote(AskCardsPath+"?id=") + ` + id, { credentials: 'same-origin', headers: { 'HX-Request': 'true' } }).then(function (res) { return res.ok ? res.text() : ''; }).then(function (html) {
-      var anchor = row.closest('[data-tool-group]') || row;
-      if (!html || !anchor.parentNode || logEl.querySelector('[data-ask-card-id="' + id + '"]')) return;
-      var t = document.createElement('template'); t.innerHTML = html.trim();
-      var card = t.content.firstElementChild;
-      if (!card) return;
-      anchor.parentNode.insertBefore(card, anchor.nextSibling);
-    }).catch(function () {});
-  }
 `, `  // A preview page's tools are the page's: none is one of muster's carded
   // tools, and no card is fetched for any (each card is a session route).
   function cardTool() { return ''; }
   function dispatchCard() {}
   function pageCard() {}
-  function askCard() {}
 `) + `
   // The stream renderer for the user-turn WebSocket's {type, content/id/name/args/
   // ok/output} messages: delta/thinking/tool_call/tool_result/user/error/done.
@@ -3343,7 +3304,6 @@ func chatClientJS(name string, preview bool) string {
         // renderer (ui.DispatchAgentCard), in place of the row.
         if (cardTool(msg.name) === 'agent_dispatch') dispatchCard(r.details, msg.output);
         pageCard(r.details, msg.name, msg.ok, msg.output);
-        askCard(r.details, msg.name, msg.ok, msg.output);
         r.status.textContent = msg.ok ? '✓' : '✗';
         r.status.className = 'ml-auto shrink-0 font-semibold ' + (msg.ok ? 'text-accent' : 'text-st-error-fg');
         r.details.setAttribute('data-tool-status', msg.ok ? 'ok' : 'error');
@@ -3895,6 +3855,16 @@ func chatClientJS(name string, preview bool) string {
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
     document.body.addEventListener('htmx:load', start);
+    // The running turn's asks (ui.TurnAsksSlot) stay at the END of the chat,
+    // just above "working…": a swap of the slot moves it below whatever the
+    // turn streamed in since it was drawn (the owner's own line among it).
+    document.body.addEventListener('htmx:afterSwap', function (e) {
+      var t = e.detail && e.detail.target;
+      if (!t || t.id !== '` + TurnAsksID + `' || !t.parentNode) return;
+      var w = document.getElementById('chat-working');
+      if (w && w.parentNode === t.parentNode) { if (t.nextElementSibling !== w) t.parentNode.insertBefore(t, w); }
+      else if (t.parentNode.lastElementChild !== t) t.parentNode.appendChild(t);
+    });
     // Guard the sse:chat.reply #chat-log refresh: never let it fire WHILE a WS turn
     // is mid-stream (it would replace the in-flight streamed bubbles). chat.reply
     // fires again after 'done' (streaming=false), which refreshes canonically.
