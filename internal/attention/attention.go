@@ -369,7 +369,7 @@ type Ask struct {
 	// (New.PluginMessageID, migration 0051), 0 for none.
 	PluginMessageID int64 `json:"-"`
 	// SaySoMessageID is the owner's typed chat message whose say-so the
-	// chief's turn carried when it filed this ask (migration 0243,
+	// chief's turn carried when it filed this ask (migration 0244,
 	// RecordSaySo), 0 for none: its answer may then be the owner's say-so
 	// too (internal/api chief_say_so.go).
 	SaySoMessageID int64 `json:"-"`

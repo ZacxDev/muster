@@ -4,7 +4,7 @@ import (
 	"context"
 )
 
-// THE OWNER'S SAY-SO AN ASK WAS FILED UNDER (migration 0243; internal/api
+// THE OWNER'S SAY-SO AN ASK WAS FILED UNDER (migration 0244; internal/api
 // chief_say_so.go). When the chief files a question during a turn that counts
 // as its owner's say-so — the owner's own typed message, or an answer of
 // theirs chained from one — muster stamps the ask with that typed message and

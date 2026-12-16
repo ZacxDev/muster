@@ -71,7 +71,7 @@ const (
 		"so muster cannot treat it as their say-so; ask them to confirm in the chat, or use task_route_attention"
 )
 
-// saySoStore is the attention store's say-so stamp (migration 0243); found
+// saySoStore is the attention store's say-so stamp (migration 0244); found
 // by assertion. A store without it stamps nothing, and no answer counts.
 type saySoStore interface {
 	RecordSaySo(ctx context.Context, id int64, so attention.SaySo) error

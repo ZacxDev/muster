@@ -1,4 +1,4 @@
--- muster 0243 — THE OWNER'S SAY-SO AN ASK WAS FILED UNDER (internal/api
+-- muster 0244 — THE OWNER'S SAY-SO AN ASK WAS FILED UNDER (internal/api
 -- chief_say_so.go; docs/chief.md "Your answer counts as your say-so").
 --
 --   attention_asks.say_so_message_id
@@ -15,7 +15,7 @@
 --
 -- The message is a foreign key with ON DELETE SET NULL: a deleted chat ends
 -- the chain. The columns inherit the table's row-level security; no policy
--- changes. Must apply after 0242 (the contiguity test refuses a gap).
+-- changes. Must apply after 0243 (the contiguity test refuses a gap).
 -- Idempotent. 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
@@ -24,7 +24,7 @@
 -- [rollback-sql]
 --   DROP INDEX IF EXISTS public.attention_asks_say_so_message;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS say_so_message_id;
---   DELETE FROM schema_migrations WHERE version = 243;
+--   DELETE FROM schema_migrations WHERE version = 244;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';

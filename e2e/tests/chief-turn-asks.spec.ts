@@ -16,7 +16,7 @@ import { startServer, Running } from '../lib/server';
 //     card is drawn in the chat at once, at its end, while "working…" still
 //     shows — before the turn's rows (the call that raised it) are stored;
 //   - once the turn ends, the card stays in the chat;
-//   - the ask's notification URL (/attention/open/ask-<id>, what the push
+//   - the ask's notification URL (/asks/open/ask-<id>, what the push
 //     carries) opens THAT chat — not the ask page — scrolled to the card,
 //     though the chat has moved on below it since.
 //
@@ -232,7 +232,7 @@ for (const [label, viewport] of sizes) {
       await expect(log.locator(`[data-ask-card-row="${id}"]`)).not.toBeInViewport();
 
       // The notification's URL: that chat, at the card.
-      await page.goto(`${origin}/attention/open/ask-${id}`);
+      await page.goto(`${origin}/asks/open/ask-${id}`);
       await expect(page).toHaveURL(`${origin}/agents/${chiefName}?session=${sid}#ask-card-${id}`);
       const target = page.locator(`#chat-log [data-ask-card-row="${id}"]`);
       await expect(target).toBeVisible();

@@ -159,7 +159,7 @@ func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionIte
 //
 // 🔴 THE CARD IS ALWAYS IN THAT CHAT. An open ask of the chief's is drawn in
 // every one of its chats — under the call that raised it, at the end of the
-// chat while the turn that raised it still runs (chiefTurnAsks), or pinned
+// chat while the turn that raised it still runs (chatTurnAsks), or pinned
 // among "Open asks" (chiefPinnedAsks) — so a chat that still exists can
 // always place it. A chat that does not (deleted with its agent, or never
 // the chief's) falls back to the ask's page.
