@@ -55,7 +55,8 @@ func realGitConfig(args ...string) (string, error) {
 	cmd.Dir = "/"
 	out, err := cmd.Output()
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 && len(args) > 0 && args[len(args)-2] == "--get" {
+	isGet := len(args) >= 2 && args[len(args)-2] == "--get"
+	if errors.As(err, &ee) && ee.ExitCode() == 1 && isGet {
 		return "", nil
 	}
 	return strings.TrimSpace(string(out)), err

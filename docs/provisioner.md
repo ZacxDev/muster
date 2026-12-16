@@ -273,14 +273,19 @@ those agents with a build that still has the kind before upgrading.
   language toolchain. It carries **Nix** instead (single-user, owned by uid
   1000, flakes on, no sandbox, `cache.nixos.org` as the one binary cache): an
   agent runs `nix develop` in a repository with a `flake.nix`, or
-  `nix shell nixpkgs#<package>`, and the packages download over 443. Its MCP
-  instructions say so, and that a test needing a database or another service
-  the pod cannot run is CI's. The store is in the image, not on the volume, so
-  a pod restart downloads again what the last one fetched.
+  `nix shell nixpkgs#<package>`, and the packages download over 443. An agent
+  whose pod has public egress is told so in its MCP instructions, along with the
+  rule that a test needing a database or another service the pod cannot run is
+  left to CI. An egress-locked pod (an officer instance, or a worker of a locked
+  or deploy-key pool) cannot reach the cache and is not told to use it. The
+  store is in the image, not on the volume, so a pod restart downloads again
+  whatever the last one fetched.
 
   **Commits.** `ccd seed` gives the pod a git identity named after the agent,
-  `<agent> (muster agent)`, with the GitHub App's bot noreply address when an
-  App is configured, else `<agent>@agents.muster.invalid` (`CCD_AGENT_NAME`,
+  `<agent> (muster agent)`. The email is the GitHub App's bot noreply address
+  when an App is configured (`<id>+<slug>[bot]@users.noreply.github.com`,
+  re-read every few hours so that a renamed App is followed), else
+  `<agent>@agents.muster.invalid` (`CCD_AGENT_NAME`,
   `CCD_GIT_EMAIL` in [configuration.md](configuration.md)). It never names a
   person, and an identity already set in the image or the repository is kept.
 

@@ -118,10 +118,11 @@ func TestTheChiefsMCPInstructionsNameNoToolItIsNotOffered(t *testing.T) {
 }
 
 // TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom: a claude-code
-// worker is told, whole, that its tools come from Nix (`nix develop`, `nix
-// shell nixpkgs#…`) and that a test needing a service the pod cannot run is
-// CI's — the image carries no Go, make or python3. The chief's instructions do
-// not carry it.
+// worker whose pod has public egress is told, whole, that its tools come from
+// Nix (`nix develop`, `nix shell nixpkgs#…`) and that a test needing a
+// service the pod cannot run is CI's — the image carries no Go, make or
+// python3. The chief's instructions do not carry it, nor do an egress-locked
+// pool worker's (it cannot reach the public cache).
 func TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom(t *testing.T) {
 	s, chief, worker := chiefAndWorkerServer(t)
 	ctx := context.Background()
@@ -136,5 +137,18 @@ func TestAWorkersMCPInstructionsSayWhereItsToolchainComesFrom(t *testing.T) {
 	}
 	if c := s.mcpInstructionsFor(ctx, chief); strings.Contains(c, "nix develop") {
 		t.Errorf("the chief's MCP instructions carry the worker's toolchain note:\n%s", c)
+	}
+	// A worker of an egress-locked pool reaches no public host, so it is not
+	// pointed at the public cache; a worker of another pool still is.
+	locked := worker
+	locked.WorkerPool = "locked-pool"
+	open := worker
+	open.WorkerPool = "open-pool"
+	s.ext.PoolEgressLocked = func(a agents.Agent) bool { return a.WorkerPool == "locked-pool" }
+	if w := s.mcpInstructionsFor(ctx, locked); strings.Contains(w, "nix develop") {
+		t.Errorf("an egress-locked pool's worker is told to fetch from the public cache:\n%s", w)
+	}
+	if w := s.mcpInstructionsFor(ctx, open); !strings.Contains(w, want) {
+		t.Errorf("control: an unlocked pool's worker lacks the toolchain note:\n%s", w)
 	}
 }

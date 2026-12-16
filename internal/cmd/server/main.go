@@ -836,8 +836,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// is an App (gitBotEmail, read in the background); otherwise ccd's
 		// fallback address.
 		if gapp, ok := ext.GitHubApp.(*githubapp.App); ok && gapp != nil {
-			prov.UseGitAuthorEmail(gitBotEmail(ctx, gapp.Slug, logger))
+			prov.UseGitAuthorEmail(gitBotEmail(ctx, gapp, logger))
 		}
+		// Which pods reach nothing public (the toolchain note's audience).
+		ext.PoolEgressLocked = prov.PoolEgressLocked
 	}
 	if gw != nil {
 		ext.Gateway = gw

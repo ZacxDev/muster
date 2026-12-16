@@ -119,3 +119,17 @@ func TestCcdReadsTheGitIdentityVariablesAgentspecWrites(t *testing.T) {
 		}
 	}
 }
+
+// TestRealGitConfigTakesAnyArgvWithoutPanicking: only `config --get <key>`'s
+// exit 1 is "not set"; any other exit 1 — here git's own for an unknown
+// command, with a one-element argv — is an error, never a slice index past
+// the argv's start. And `--get` of an unset key is "", nil.
+func TestRealGitConfigTakesAnyArgvWithoutPanicking(t *testing.T) {
+	isolatedGit(t)
+	if out, err := realGitConfig("no-such-git-subcommand"); err == nil {
+		t.Fatalf("an unknown git command answered %q, nil; want its error", out)
+	}
+	if out, err := realGitConfig("config", "--get", "user.name"); err != nil || out != "" {
+		t.Fatalf("an unset key = %q, %v; want \"\", nil", out, err)
+	}
+}

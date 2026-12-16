@@ -247,6 +247,12 @@ type Extensions struct {
 	// App is the admins' alone.
 	GitHubAppTeams map[int64]bool
 
+	// PoolEgressLocked reports whether an agent's pod is egress-locked by its
+	// worker pool (agentprovision.Adapter.PoolEgressLocked): no DNS, no public
+	// 443. nil: no pool is locked. Read by the toolchain note's audience
+	// (mcpToolchainNote), which points at a public binary cache.
+	PoolEgressLocked func(agents.Agent) bool
+
 	// Push is muster's own Web Push (internal/push; push_routes.go). nil: no
 	// VAPID keys are configured — no Enable button is drawn, the key route
 	// answers 503, and nothing is ever sent.

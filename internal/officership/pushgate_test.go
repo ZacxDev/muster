@@ -238,3 +238,30 @@ func TestThePushGateUsesTheGatesOwnPRRule(t *testing.T) {
 		}
 	}
 }
+
+// TestBotNoreplyEmail: the one builder of a GitHub App bot's noreply address
+// — the id-prefixed form with a bot user id, the id-less one without — and ""
+// for a slug that cannot be an App's (it is written into git identities and
+// tag objects). Literal expectations.
+func TestBotNoreplyEmail(t *testing.T) {
+	for _, c := range []struct {
+		slug string
+		id   int64
+		want string
+	}{
+		{"fixture-app", 0, "fixture-app[bot]@users.noreply.github.com"},
+		{"fixture-app", 4242, "4242+fixture-app[bot]@users.noreply.github.com"},
+		{" Fixture-2 ", 7, "7+Fixture-2[bot]@users.noreply.github.com"},
+		{"fixture-app", -1, "fixture-app[bot]@users.noreply.github.com"},
+		{"", 4242, ""},
+		{"a b", 0, ""},
+		{"x@y", 0, ""},
+		{"app\nname", 0, ""},
+		{"app[bot]", 0, ""},
+		{"someone.else", 0, ""},
+	} {
+		if got := BotNoreplyEmail(c.slug, c.id); got != c.want {
+			t.Errorf("BotNoreplyEmail(%q, %d) = %q, want %q", c.slug, c.id, got, c.want)
+		}
+	}
+}

@@ -116,8 +116,11 @@ RUN set -eu; \
 # python3 or compiler, and an agent cannot apt-get (uid 1000, no root); with Nix
 # it runs `nix develop` in a repository that has a flake, or
 # `nix shell nixpkgs#go nixpkgs#gnumake …` in one that does not, and the
-# packages come from the public binary cache over HTTPS (the pod's egress is
-# DNS and public TCP 443, which reaches it).
+# packages come from the public binary cache over HTTPS. That needs public
+# egress (DNS and TCP 443), which a task agent's pod has and an EGRESS-LOCKED
+# pod does not: an officer instance, or a worker of a locked or deploy-key
+# pool. Only agents with public egress are told to use it (internal/api
+# mcpToolchainNote); in a locked pod nix runs but cannot fetch.
 #
 # 🔴 SINGLE-USER, OWNED BY uid 1000. There is no daemon and no root at run
 # time, so /nix belongs to the agent's own user. `sandbox = false` and no

@@ -94,9 +94,7 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 	switch {
 	case s.isChiefAgent(ctx, a):
 		in = mcpChiefInstructions()
-	case !s.officerInstance(a):
-		// A task agent's work is code: where its tools come from. Not an
-		// officer's, which never pushes (its charter says what it does).
+	case s.publicEgress(a):
 		in += " " + mcpToolchainNote
 	}
 	if s.attentionToolsOn() {
@@ -105,13 +103,15 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 	return in
 }
 
-// mcpToolchainNote tells a claude-code task agent (not the chief, not an
-// officer instance) where its build
-// and test tools come from. 🔴 IT IS TRUE BECAUSE OF THE IMAGE: the
-// claude-code-agent image carries Nix, single-user, for uid 1000, and no Go,
-// make, python3 or compiler of its own (images/claude-code-agent/Dockerfile,
-// smoke step 14). An agent told nothing reports "no Go" as a blocker; one told
-// this fetches the toolchain. And a test that needs a database or another
+// mcpToolchainNote tells a claude-code agent whose pod has PUBLIC EGRESS
+// (publicEgress; never the chief, whose own prose is separate) where its build
+// and test tools come from. 🔴 IT IS TRUE BECAUSE OF THE IMAGE AND THE
+// EGRESS: the claude-code-agent image carries Nix, single-user, for uid 1000,
+// and no Go, make, python3 or compiler of its own
+// (images/claude-code-agent/Dockerfile, smoke step 14), and Nix fetches from a
+// public binary cache over 443 — which an egress-locked pod cannot reach, so
+// it is not told to. An agent told nothing reports "no Go" as a blocker; one
+// told this fetches the toolchain. And a test that needs a database or another
 // service the pod cannot start (no root, no Docker) is CI's to run.
 const mcpToolchainNote = "Build and test tools are not preinstalled: get them from Nix. In a repository with a flake.nix, " +
 	"run `nix develop` (or `nix develop -c <command>`) for its own dev shell; otherwise " +
@@ -120,11 +120,15 @@ const mcpToolchainNote = "Build and test tools are not preinstalled: get them fr
 	"service this pod cannot run (it has no root and no Docker) run in the repository's CI: push your branch " +
 	"and read CI's result rather than reporting the missing service as a blocker."
 
-// officerInstance reports whether a is an instance of a declared officer
-// (officerOf).
-func (s *Server) officerInstance(a agents.Agent) bool {
-	_, _, ok := s.officerOf(a)
-	return ok
+// publicEgress reports whether claude-code agent a's pod reaches public hosts
+// (DNS and TCP 443): NOT an officer instance (egress-locked: agentspec
+// ClaudeCodeSession.EgressLocked) and NOT a worker of an egress-locked or
+// deploy-key pool (Extensions.PoolEgressLocked).
+func (s *Server) publicEgress(a agents.Agent) bool {
+	if _, _, officer := s.officerOf(a); officer {
+		return false
+	}
+	return s.ext.PoolEgressLocked == nil || !s.ext.PoolEgressLocked(a)
 }
 
 // mcpGitNote tells a claude-code agent how git follows a grant.

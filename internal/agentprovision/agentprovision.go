@@ -513,6 +513,15 @@ func (a *Adapter) UseGitHubGrants(f func(ctx context.Context, agentID int64) (st
 	a.githubGrant = f
 }
 
+// PoolEgressLocked reports whether ag's pod is built egress-locked because of
+// its worker pool (agentspec.PoolEgressLocked over the deployment's spec
+// configuration: a deploy-key pool, or one MUSTER_AGENT_CC_EGRESS_LOCKED_POOLS
+// lists). Such a pod reaches nothing public, so what it is told must not
+// assume it does (internal/api's toolchain note).
+func (a *Adapter) PoolEgressLocked(ag agents.Agent) bool {
+	return agentspec.PoolEgressLocked(ag, a.spec)
+}
+
 // UseGitAuthorEmail wires where a claude-code pod's git author email comes
 // from (agentspec.Options.GitAuthorEmail): asked each time a spec is built, so
 // a value learnt after boot reaches the next pod started. Without it, or while

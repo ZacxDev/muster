@@ -43,3 +43,32 @@ func TestAClaudeCodePodIsToldItsGitAuthor(t *testing.T) {
 		})
 	}
 }
+
+// TestThePoolEgressLockIsTheSpecsOwn: Adapter.PoolEgressLocked (what the API's
+// toolchain note asks, Extensions.PoolEgressLocked) answers from the SAME
+// configuration the spec is built from: a worker of a listed pool is locked —
+// and its built spec has no public egress, the relationship the answer
+// claims — while a worker of another pool, and an unpooled agent, are not.
+func TestThePoolEgressLockIsTheSpecsOwn(t *testing.T) {
+	cfg := ccSpecConfig()
+	cfg.ClaudeCode.EgressLockedPools = []string{"locked-pool"}
+	for _, c := range []struct {
+		pool   string
+		locked bool
+	}{{"locked-pool", true}, {"open-pool", false}, {"", false}} {
+		row := ccRow("worker-" + map[bool]string{true: "a", false: "b"}[c.locked] + c.pool)
+		row.WorkerPool = c.pool
+		a := adapterWith(t, cfg, row)
+		a.UseGitHubGrants(noGitHubGrant)
+		if got := a.PoolEgressLocked(row); got != c.locked {
+			t.Errorf("pool %q: PoolEgressLocked = %v, want %v", c.pool, got, c.locked)
+		}
+		spec, err := a.buildSpec(context.Background(), row)
+		if err != nil {
+			t.Fatalf("pool %q: build: %v", c.pool, err)
+		}
+		if public := len(spec.Network.PublicEgressTCPPorts) > 0; public == c.locked {
+			t.Errorf("pool %q: the built spec's public egress %v contradicts PoolEgressLocked %v", c.pool, spec.Network.PublicEgressTCPPorts, c.locked)
+		}
+	}
+}
