@@ -303,6 +303,12 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	b.WriteString(`</article>
 </section>
 `)
+	// 🔴 READ FROM THE MARKUP, BEFORE ANY SCRIPT IS WRITTEN: askPageScript
+	// itself names data-step-up-form (it yields to that form's dialog), so a
+	// scan that also read the scripts found it on every ask page and drew the
+	// confirm dialog everywhere (a step-up card's page with a Confirm button,
+	// a settled ask's plain Retry beside a dialog it does not need).
+	stepUpForm := strings.Contains(b.String(), "data-step-up-form")
 	b.WriteString(ui.AttentionLiveScript("ask-live", askPagePath(a.ID)+"?part=live", EventAttentionChanged, mark))
 	b.WriteString(askPageScript)
 	if a.Status == attention.Open && isStepUpCard(a) {
@@ -319,7 +325,7 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	// too: only such an ask has a session wake (wakesForAsks), and it can
 	// settle live into a Retry that needs it (the script listens on the
 	// document, so a form the live region draws later is covered).
-	if strings.Contains(b.String(), "data-step-up-form") || a.Status == attention.Open && a.Asker.MirrorSession != "" {
+	if stepUpForm || a.Status == attention.Open && a.Asker.MirrorSession != "" {
 		b.WriteString(s.draftStepUpHTML(r))
 	}
 	// The header's id chip (ui/ask_id.go): plain text until this runs.
