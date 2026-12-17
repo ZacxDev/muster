@@ -397,3 +397,73 @@ func TestTheCollectorAndStallLedger(t *testing.T) {
 		}
 	}
 }
+
+// fcCurrentCollected is one session whose window title and current focus are
+// title (written at at), described by desc.
+func fcCurrentCollected(title, desc string, at time.Time) fleetCollected {
+	return fleetCollected{Facts: []fleetFact{{Subject: focus.MirrorSubject("fc-cur"), State: "active",
+		FirstAt: time.Unix(1_700_000_000, 0), LastAt: time.Unix(1_700_000_100, 0),
+		Titles:  []focus.TitleAt{{Title: title, At: at}},
+		Current: &fleetCurrent{Title: title, Description: desc, At: at}}}}
+}
+
+// TestTheOwnersReadCountsAWithheldCurrentFieldOnce: a current focus title
+// (and description) holding an invisible character is withheld on the
+// owner's read like any field, but NOT counted again: the window's copy of
+// the title already counts it, so the read's coverage is the tool's, exactly
+// — one field withheld (positive control: the count is there at all).
+func TestTheOwnersReadCountsAWithheldCurrentFieldOnce(t *testing.T) {
+	c := fcCurrentCollected("Tuning the​ ferret cache", "Watching​ hit rates.", time.Unix(1_700_000_050, 0))
+	now := time.Unix(1_700_000_200, 0)
+	reads, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r, tl fleetReport
+	if err := json.Unmarshal([]byte(reads), &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(tool), &tl); err != nil {
+		t.Fatal(err)
+	}
+	rc, _ := json.Marshal(r.Coverage)
+	tc, _ := json.Marshal(tl.Coverage)
+	if string(rc) != string(tc) || !strings.Contains(string(tc), `"1 field(s) withheld (an invisible character)"`) {
+		t.Errorf("coverage: read %s, tool %s; want both exactly one field withheld", rc, tc)
+	}
+	if len(r.Sessions) != 1 || r.Sessions[0].Current == nil || r.Sessions[0].Current.Title != fleetWithheld ||
+		r.Sessions[0].Current.Description != fleetWithheld {
+		t.Errorf("the read's current focus is not withheld: %s", reads)
+	}
+}
+
+// TestTheOwnersReadLeavesOutAFocusWrittenAfterTheWindow: a current focus
+// written after the window's end (opts.Until) is left out of a past window;
+// one written at or before it, or with no bound, is carried.
+func TestTheOwnersReadLeavesOutAFocusWrittenAfterTheWindow(t *testing.T) {
+	at := time.Unix(1_700_000_050, 0)
+	c := fcCurrentCollected("Grooming the ferret backlog", "", at)
+	for _, x := range []struct {
+		name  string
+		until time.Time
+		want  bool
+	}{
+		{"a window ending before it", at.Add(-time.Second), false},
+		{"a window ending as it was written", at, true},
+		{"a window ending after it", at.Add(time.Hour), true},
+		{"no bound", time.Time{}, true},
+	} {
+		out, err := encodeFleetReport(c, fleetWindow{}, nil, at.Add(2*time.Hour), nil, fleetReportReadMaxBytes,
+			fleetEncodeOpts{Current: true, Until: x.until})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out, `"current":{"title":"Grooming the ferret backlog"`); got != x.want {
+			t.Errorf("%s: carries the current focus %v; want %v: %s", x.name, got, x.want, out)
+		}
+	}
+}

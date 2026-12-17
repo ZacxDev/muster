@@ -146,7 +146,7 @@ func TestTheWorkReportCardLeadsWithItsCurrentFocus(t *testing.T) {
 	card := func(at time.Time) FleetReportSession {
 		return FleetReportSession{Name: "Kestrel", RepoKey: "acme/kestrel", RepoName: "acme/kestrel", State: "active",
 			First: now.Add(-6 * time.Hour), Last: now.Add(-time.Hour),
-			Current: &FleetReportFocus{Title: "Tuning the kestrel cache", Description: "Measuring <b>hit</b> rates.", At: at},
+			Current: &FleetReportFocus{Title: "Tuning the kestrel cache", Description: "Measuring hits & misses where x < y.", At: at},
 			Worked:  []string{"Sketching the kestrel layout", "Tuning the kestrel cache"}}
 	}
 	for _, c := range []struct {
@@ -166,7 +166,7 @@ func TestTheWorkReportCardLeadsWithItsCurrentFocus(t *testing.T) {
 			t.Errorf("%s: the focus block is not above the times (%d, %d):\n%s", c.name, focusAt, timesAt, page)
 		}
 		block := page[strings.LastIndex(page[:focusAt], "<div"):timesAt] // from the block's own tag
-		if !strings.Contains(block, ">Tuning the kestrel cache<") || !strings.Contains(block, "Measuring &lt;b&gt;hit&lt;/b&gt; rates.") {
+		if !strings.Contains(block, ">Tuning the kestrel cache<") || !strings.Contains(block, "Measuring hits &amp; misses where x &lt; y.") {
 			t.Errorf("%s: the focus block lacks its title or escaped description: %s", c.name, block)
 		}
 		gotAge := ""
@@ -252,6 +252,33 @@ func TestFleetReportWindowForReadsOnlyThePickersChoices(t *testing.T) {
 	for _, v := range []string{"97h", "1h", "5d", "24H"} {
 		if _, ok := FleetReportWindowFor(v); ok {
 			t.Errorf("%q was read as a choice", v)
+		}
+	}
+}
+
+// TestTheWorkReportCardDrawsFocusTextPlain: the current focus title, its
+// description and the earlier titles are summarizer markdown drawn through
+// the title rule (textplain.Title) — what a reader of the rendered markdown
+// would see, no emphasis, code or link markers — and the current title is
+// still not repeated among the earlier ones (compared as stored).
+func TestTheWorkReportCardDrawsFocusTextPlain(t *testing.T) {
+	now := time.Date(2000, 1, 3, 12, 0, 0, 0, time.UTC)
+	page := fleetReportCardPage(t, FleetReportSession{Name: "Marten", RepoKey: "acme/marten", RepoName: "acme/marten", State: "active",
+		First: now.Add(-2 * time.Hour), Last: now.Add(-time.Hour),
+		Current: &FleetReportFocus{Title: "**Fixing** the `export`", Description: "See [the notes](notes.md) for *why*.", At: now.Add(-time.Hour)},
+		Worked:  []string{"Reading the `marten` code", "**Fixing** the `export`"}}, now)
+	texts, err := plainscan.TopLayerTexts(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Marten | Working now | Fixing the export | See the notes for why. | Started 2 h ago | · | last active 1 h ago | " +
+		"Earlier in this window | Reading the marten code"
+	if got := strings.Join(texts, " | "); !strings.HasSuffix(got, want) {
+		t.Errorf("the card reads\n  %q\nwant it to end\n  %q", got, want)
+	}
+	for _, never := range []string{"**", "`", "](", "*why*"} {
+		if strings.Contains(page, never) {
+			t.Errorf("the card carries the markdown %q", never)
 		}
 	}
 }

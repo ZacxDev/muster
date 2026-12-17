@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/fleetstate"
+	"github.com/ZacxDev/muster/internal/textplain"
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 )
@@ -345,10 +346,15 @@ func fleetReportStateLabel(state string) string {
 
 // fleetReportFocus is a card's current focus: its title, with its age after
 // it once it is a day old and muted once it is stale (FocusAgeOf, the one
-// rule), and its description. Focus text is a summarizer's output: drawn as
-// text (escaped), never as markup.
+// rule), and its description. Focus text is a summarizer's output: both are
+// drawn through the title rule (textplain.Title: markdown as its reader would
+// see it) as text (escaped), never as markup.
 func fleetReportFocus(f *FleetReportFocus, now time.Time) g.Node {
-	if f == nil || f.Title == "" {
+	if f == nil {
+		return g.Group(nil)
+	}
+	title, desc := textplain.Title(f.Title), textplain.Title(f.Description)
+	if title == "" {
 		return g.Group(nil)
 	}
 	age := FocusAgeOf(f.At, now)
@@ -358,12 +364,12 @@ func fleetReportFocus(f *FleetReportFocus, now time.Time) g.Node {
 	}
 	return Div(Class(cls), g.Attr(FleetReportFocusAttr, ""), g.If(age.Stale, g.Attr("data-focus-stale", "")),
 		P(Class("flex min-w-0 items-baseline gap-1 text-sm font-medium text-fg"),
-			Span(Class("min-w-0 break-words"), g.Text(f.Title)),
+			Span(Class("min-w-0 break-words"), g.Text(title)),
 			g.If(age.Text != "", Span(Class("shrink-0 text-xs font-normal text-muted"), g.Attr("data-focus-age", ""),
 				g.Attr("title", FocusAgeTooltip(age)), g.Attr("aria-label", FocusAgeTooltip(age)),
 				g.Text(strings.TrimSpace(FocusAgeSuffix(age))))),
 		),
-		g.If(f.Description != "", P(Class("break-words text-sm text-fg2"), g.Text(f.Description))),
+		g.If(desc != "", P(Class("break-words text-sm text-fg2"), g.Text(desc))),
 	)
 }
 
@@ -372,14 +378,17 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 	if name == "" {
 		name = "A session muster no longer lists"
 	}
-	// The window's titles but the one drawn at the top, behind a closed
-	// <details>: no script.
+	// The window's titles but the one drawn at the top (compared RAW, as
+	// stored), behind a closed <details>: no script. Each through the title
+	// rule, as the current one is.
 	var earlier []g.Node
 	for _, t := range s.Worked {
 		if s.Current != nil && t == s.Current.Title {
 			continue
 		}
-		earlier = append(earlier, Li(Class("text-sm text-fg"), g.Text(t)))
+		if pt := textplain.Title(t); pt != "" {
+			earlier = append(earlier, Li(Class("text-sm text-fg"), g.Text(pt)))
+		}
 	}
 	var worked g.Node = g.Group(nil)
 	if len(earlier) > 0 {

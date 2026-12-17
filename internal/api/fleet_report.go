@@ -481,6 +481,10 @@ type fleetEncodeOpts struct {
 	// the owner's own reads (fleet_report_read.go) only. 🔴 The mail door
 	// never carries it, whatever this says.
 	Current bool
+	// Until is the window's end: a current focus written AFTER it is left
+	// out, so a past window's card never shows what the session did later.
+	// Zero: no bound.
+	Until time.Time
 }
 
 // encodeFleetReport encodes c for a door within maxBytes: mail nil is the
@@ -657,10 +661,13 @@ func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *stri
 			if gh := field(f.GitHubRepo); gh != "" {
 				row.GitHubRepo = &gh
 			}
-			if opts.Current && f.Current != nil {
-				if t := field(f.Current.Title); t != "" {
-					row.Current = &fleetCurrentFocus{Title: t, Description: field(f.Current.Description),
-						At: f.Current.At.UTC().Format(time.RFC3339)}
+			if opts.Current && f.Current != nil && (opts.Until.IsZero() || !f.Current.At.After(opts.Until)) {
+				// Screened like every field, but NOT counted: the current title
+				// is usually one of the window's titles too, already counted
+				// there, and the coverage must stay the tool's.
+				if t, _ := screen(f.Current.Title, false); t != "" {
+					desc, _ := screen(f.Current.Description, false)
+					row.Current = &fleetCurrentFocus{Title: t, Description: desc, At: f.Current.At.UTC().Format(time.RFC3339)}
 				}
 			}
 		}

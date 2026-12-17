@@ -121,7 +121,7 @@ func (s *Server) ownerFleetReport(ctx context.Context, since, until time.Time) (
 	if chief, err := s.resolveOwnChief(ctx); err == nil {
 		exclude = chief.ID
 	}
-	return s.fleetReportView(ctx, exclude, since, until, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	return s.fleetReportView(ctx, exclude, since, until, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true, Until: until})
 }
 
 // handleAPIFleetReport is GET /api/fleet-report?since=<when>[&until=<when>]

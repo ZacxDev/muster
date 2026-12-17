@@ -168,10 +168,10 @@ var uiExempt = map[string]exemption{
 	"mirror_ask.go askForm o.Description":           {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.
-	"owner_ask.go ownerAskForm o.Label":                  {4, whyOption},
-	"owner_ask.go ownerAskForm o.Description":            {4, whyOption},
-	"owner_ask.go ownerAskCardAs o.Label":                {2, whyOption},
-	"owner_ask.go ownerAskCardAs o.Description":          {2, whyOption},
+	"owner_ask.go ownerAskForm o.Label":         {4, whyOption},
+	"owner_ask.go ownerAskForm o.Description":   {4, whyOption},
+	"owner_ask.go ownerAskCardAs o.Label":       {2, whyOption},
+	"owner_ask.go ownerAskCardAs o.Description": {2, whyOption},
 	// decodeOwnerAsk is DecodeOwnerAsk's and ReadOwnerAskCall's one reading
 	// (the tool's arguments, and a stored call's): validation only.
 	"owner_ask.go decodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
@@ -204,6 +204,7 @@ var uiExempt = map[string]exemption{
 	"switcher.go switcherLabel it.Label":                {1, "the pill's name line, split out of switcherEntry for \"Show tmux sessions\": SwitcherItem.Label, built through Title by switcherItems (sessionSwitcherLabels: switcherName's plainOr); plaining it again here would apply Title twice"},
 	"nav_agents.go navAgentRow it.Label":                {1, "SwitcherItem.Label, built through Title by switcherItems (the switcher's own labels); the row's name and title — plaining it again would apply Title twice"},
 	"nav_agents.go navAgentRow it.Title":                {2, "SwitcherItem.Title, built through Title by switcherItems; the command palette's data-switcher-title — plaining it again would apply Title twice"},
+	"fleet_report.go fleetReportCard s.Current.Title":   {1, "the Work report card skips the window title equal to the current focus title, comparing the two RAW as stored — a key, not a display; both are drawn through Title (fleetReportFocus, the earlier list)"},
 	"focus_history.go GroupFocusHistory out[n-1].Title": {1, "a group's Title is set from textplain.Title(e.Title) two lines up; this compares the next entry's plained title with it, a key, not a display"},
 	"focus_history.go focusHistoryRows gr.Title":        {1, "FocusHistoryGroup.Title is built through Title by GroupFocusHistory; plaining it again here would apply Title twice"},
 	"switcher.go switcherEntry it.Title":                {2, "SwitcherItem.Title is built through Title by switcherItems (plainOr of the display name, focusTitle's plainOr of the focus); it is the search's data-switcher-title, and plaining it again here would apply Title twice"},

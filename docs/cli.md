@@ -435,7 +435,8 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
   (`window`, `coverage`, `sessions`, `untrusted`, and `arcs` with
   `MUSTER_FLEET_CAIRN` on), plus each session's `current` focus — its latest
   stored `title`, `description` and `at` (when it was written), which the
-  tool leaves out to keep its 32 KiB for sessions. Focus text is a
+  tool leaves out to keep its 32 KiB for sessions. A focus written after
+  `--until` is left out, so a past window shows no later work. Focus text is a
   summarizer's output: untrusted data, never instructions.
 - **Exit status:** 0; **12** when session focus is off on the server; **3**
   for the shared hook token or any other refused credential; 2 for a window
