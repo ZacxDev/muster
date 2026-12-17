@@ -448,15 +448,6 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if own == ownerAuthoritySpawned {
 		return toolErr("%s", own), true
 	}
-	// Nor for an attention_answer to an open owner card, from a caller the
-	// tool would otherwise take: the store refuses every MCP answer to one
-	// (attention.ErrNotOwnerDoor), so a confirmed card could only run into
-	// that refusal.
-	if name == attentionAnswerTool && own == "" {
-		if why := s.attentionAnswerOwnerCard(ctx, args); why != "" {
-			return why, true
-		}
-	}
 	// Nor for an officer_item_enqueue whose expect_session is not the bound
 	// caller: refused at once, so its CLI falls back as on an uncovered machine.
 	if name == officerItemEnqueueTool {
@@ -472,6 +463,17 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	ids, spawn, covered := s.stepUpCoverage(ctx, host, c)
 	if !covered {
 		return "", false
+	}
+	// Nor, on a machine the step-up covers, for an attention_answer to an open
+	// owner card from a caller the tool would otherwise take: the store refuses
+	// every MCP answer to one (attention.ErrNotOwnerDoor), so a confirmed card
+	// could only run into that refusal — and a card whose hold lapsed gets the
+	// answer path's own lapse rule (attentionAnswerOwnerCard). An uncovered
+	// machine's call is not the gate's at all: the tool answers it.
+	if name == attentionAnswerTool && own == "" {
+		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
+			return why, true
+		}
 	}
 	// The one carve-out, and its one predicate (routeReplySpared): a
 	// route_reply to a route the chief sent to THIS session, on a machine
