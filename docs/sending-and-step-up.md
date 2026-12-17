@@ -610,7 +610,7 @@ otherwise turn into something that outlives it, or into a shell:
 - **choosing the machine your chief runs on** (`POST /account/chief/host`,
   with `MUSTER_CHIEF_RUNTIME=host`): it gives that machine the chief's tools,
   the same gate as approving a machine's join
-  ([chief.md](chief.md#on-one-of-your-machines-preview)).
+  ([chief.md](chief.md#on-one-of-your-machines)).
 
 An interactive terminal (a mirrored host's or an agent's) that was opened
 inside the window **loses its live keys when the window ends** (opening or
