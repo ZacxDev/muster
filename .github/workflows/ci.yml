@@ -169,14 +169,38 @@ jobs:
   # which is the opposite choice from the project muster was extracted from (where
   # the file is ignored, so `go build` fails on a fresh clone until CI runs
   # `npm run build:css`). Committing it moves the failure from "missing" to
-  # "stale", which is what the `css` job below exists to catch.
+  # "stale", which is what the stylesheet gate in the `build` job below catches.
+  # Local: make build && make vet && make deadcode && make verb-ledger
+  #        + make leakscan + govulncheck + make css-check
+  #
+  # 🔴 FOUR SHORT GATES SHARE THIS ONE RUNNER SLOT (2026-12-16). They were
+  # separate jobs (`build`, `leakscan`, `govulncheck`, `css`) and a full run
+  # started ~25 jobs against the plan's ~20 concurrent-job limit, so jobs queued
+  # (worst job queue p50 9m37s / p90 39m36s, n=20). The three short ones measure
+  # 34s, 43s and 18s against build's 194s; folding them here cuts three queued
+  # jobs and still keeps this job (~5 min) well under the 15-27 min critical
+  # path (e2e legs, test shards, release dry run). Each gate keeps its own
+  # verdict: a failing step still fails the job, and the independent gates carry
+  # `if: !cancelled()` so one failure does not hide the others' results.
+  #
+  # The security gates' action is unchanged; what was deliberately traded is a
+  # separate check entry per gate (the old comments said "its own job so the
+  # verdict shows in the checks list"). The step log names each gate, and
+  # `publish-gate` still needs this job before any image or release.
   build:
-    name: build + vet
+    name: build + vet (+ leak, vuln, stylesheet)
     needs: main-verdict
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # leakscan enumerates through `git ls-files`, so it needs a real
+          # checkout rather than a shallow export of one commit's tree.
+          fetch-depth: 1
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -207,6 +231,115 @@ jobs:
       # not need nix, so it gates every PR rather than only the `nix` job.
       - name: verb ledger (the built CLI exposes exactly its specified verbs)
         run: make verb-ledger
+
+      # Local: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
+      #        python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
+      #
+      # 🔴 BLOCKING. It fails when a vulnerable symbol is REACHABLE from muster's
+      # own code (call graph, not merely imported) and the advisory is not on
+      # .github/govulncheck-allowlist.txt with an unexpired date, or when any
+      # allowlist entry has expired. The standard library is judged by the
+      # toolchain setup-go installs from go.mod, so this is also the gate that the
+      # `go` directive names a patched Go release, not only that the dependencies
+      # are patched.
+      #
+      # ⚠ IT CAN GO RED WITH NO CODE CHANGE when a new advisory is published. The
+      # fix is the bump its output names (a dependency, or the `go` directive plus
+      # every site internal/modulegate/gotoolchain_test.go lists). Only when no
+      # fixed release exists yet does an advisory go on the allowlist, dated.
+      #
+      # The scan runs in JSON mode, which exits 0 whatever it finds; vulngate.py is
+      # the verdict, and it refuses an output with no scan in it. Its own tests run
+      # first, so a verdict that cannot go red is visible as its own failed step.
+      - name: the verdict can refuse (allowlist expiry, unlisted advisory, malformed input)
+        if: ${{ !cancelled() }}
+        run: python3 tests/vulngate_test.py
+      - name: govulncheck scan
+        if: ${{ !cancelled() }}
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
+      - name: verdict (reachable advisories against the allowlist)
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
+
+      # Local: make css-check
+      #
+      # 🔴 THIS STEP CLOSES A GAP THE Makefile's OWN HEADER CLAIMED WAS SHUT. That
+      # file opens with "every target here is something CI also runs, spelled the
+      # same way", and `css-check` was not run anywhere until this job existed — so
+      # a stale or thin `web/static/app.css` could merge with a full green tick. It
+      # matters because `go:embed` makes that file a BUILD INPUT: what merges is
+      # what ships.
+      #
+      # 🔴 TAILWIND CANNOT FAIL THE WAY THIS NEEDS IT TO, WHICH IS THE WHOLE POINT. A
+      # content glob that matches nothing is not an error and not a non-zero exit —
+      # it emits a smaller, perfectly valid stylesheet and exits 0. Measured on this
+      # tree: 7,139 valid bytes instead of ~38,000. `make css-check` asserts the
+      # OUTPUT (control classes present, committed copy byte-identical via `cmp`),
+      # which is the only thing that can see that.
+      #
+      # ⚠ NO `cache: npm`, AND THE REASON IS MECHANICAL RATHER THAN A PREFERENCE.
+      # That option REQUIRES a lock file and hard-fails the step when there is
+      # none — "Dependencies lock file is not found … Supported file patterns:
+      # package-lock.json, npm-shrinkwrap.json, yarn.lock". This repository
+      # commits no lock file (only node_modules/ is ignored), so the cache
+      # cannot be keyed and the step dies before npm runs. Measured: the former
+      # `css` job's first run failed exactly there, having installed nothing.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: ${{ !cancelled() }}
+        with:
+          node-version: 20
+
+      # `npm install`, the same command the Dockerfile's css stage runs — not
+      # `npm ci`, which also requires the lock file that does not exist. The
+      # version is bounded by package.json's `tailwindcss: ^3.4.0` rather than
+      # fetched ad hoc by `npx --yes tailwindcss@3`, so what CI checks and what
+      # the image builds resolve the same way.
+      - name: npm install (css)
+        if: ${{ !cancelled() }}
+        run: npm install --no-audit --no-fund
+
+      - name: css-check
+        if: ${{ !cancelled() }}
+        run: make css-check TAILWIND=./node_modules/.bin/tailwindcss
+
+      # Local: make leakscan
+      #
+      # 🔴 THE DENYLIST'S HMAC KEY IS THE REPOSITORY ACTIONS SECRET
+      # MUSTER_LEAKSCAN_KEY. Without it the scan FAILS CLOSED on this repository's
+      # own pushes and pull requests; on a pull request from a fork, which GitHub
+      # gives no secrets, it warns and skips only the denied-identifier check (the
+      # run on `main` after merge has the key). See tests/leakscan.py.
+      #
+      # 🔴 BOUNDED, SO A STALL FAILS IN MINUTES rather than at the ~45-minute
+      # mark where GitHub gives up on a lost runner. The scan took 5-8 minutes
+      # while the denylist walk was quadratic (tests/leakscan.py,
+      # DENIED_MAX_COMPOUND_LEN); the scan itself now takes well under a minute.
+      # The scan prints flushed progress and names a file it is stuck on, so a
+      # timeout here says where it stopped.
+      #
+      # 🔴 THE SELF-TEST RUNS FIRST, AS ITS OWN STEP, SO ITS VERDICT IS VISIBLE
+      # SEPARATELY. A scanner that cannot go red reports zero findings exactly
+      # the way a clean tree does. (`leakscan.py` also runs the controls
+      # internally on every invocation and exits 2 if one misbehaves — this step
+      # is the belt to that braces, and it is the one a human reads.)
+      - name: the denylist's key, digest and matching
+        if: ${{ !cancelled() }}
+        env:
+          MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
+        run: python3 tests/leakscan_test.py
+
+      - name: self-test — the gate must be able to REFUSE
+        if: ${{ !cancelled() }}
+        env:
+          MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
+        run: python3 tests/leakscan.py --self-test
+
+      - name: leak scan
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
+        run: python3 -u tests/leakscan.py
 
   # Local: make test-db && make test (the whole suite in one run; the shards
   # below are a CI-only split of exactly that set).
@@ -759,97 +892,6 @@ jobs:
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test examples/finance-demo/extract.test.mjs examples/finance-demo/image.test.mjs examples/finance-demo/tools.test.mjs
 
-  # Local: make leakscan
-  #
-  # ⚠ THE EXTRACTION PLAN PROPOSED FOUR JOBS AND THIS IS A FIFTH. It is its own
-  # job rather than a step inside `build` because a security gate buried in
-  # another job's log does not appear in the checks list, and a check nobody can
-  # see is one nobody notices going missing.
-  #
-  # 🔴 THE DENYLIST'S HMAC KEY IS THE REPOSITORY ACTIONS SECRET
-  # MUSTER_LEAKSCAN_KEY. Without it the scan FAILS CLOSED on this repository's
-  # own pushes and pull requests; on a pull request from a fork, which GitHub
-  # gives no secrets, it warns and skips only the denied-identifier check (the
-  # run on `main` after merge has the key). See tests/leakscan.py.
-  leakscan:
-    name: leak gate
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    # 🔴 BOUNDED, SO A STALL FAILS IN MINUTES rather than at the ~45-minute
-    # mark where GitHub gives up on a lost runner. The job took 5-8 minutes
-    # while the denylist walk was quadratic (tests/leakscan.py,
-    # DENIED_MAX_COMPOUND_LEN); the scan itself now takes well under a minute.
-    # The scan prints flushed progress and names a file it is stuck on, so a
-    # timeout here says where it stopped.
-    timeout-minutes: 15
-    env:
-      MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          # leakscan enumerates through `git ls-files`, so it needs a real
-          # checkout rather than a shallow export of one commit's tree.
-          fetch-depth: 1
-
-      # 🔴 THE SELF-TEST RUNS FIRST, AS ITS OWN STEP, SO ITS VERDICT IS VISIBLE
-      # SEPARATELY. A scanner that cannot go red reports zero findings exactly
-      # the way a clean tree does. (`leakscan.py` also runs the controls
-      # internally on every invocation and exits 2 if one misbehaves — this step
-      # is the belt to that braces, and it is the one a human reads.)
-      - name: the denylist's key, digest and matching
-        run: python3 tests/leakscan_test.py
-
-      - name: self-test — the gate must be able to REFUSE
-        run: python3 tests/leakscan.py --self-test
-
-      - name: scan
-        timeout-minutes: 10
-        run: python3 -u tests/leakscan.py
-
-  # Local: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
-  #        python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
-  #
-  # 🔴 BLOCKING. It fails when a vulnerable symbol is REACHABLE from muster's
-  # own code (call graph, not merely imported) and the advisory is not on
-  # .github/govulncheck-allowlist.txt with an unexpired date, or when any
-  # allowlist entry has expired. The standard library is judged by the
-  # toolchain setup-go installs from go.mod, so this is also the gate that the
-  # `go` directive names a patched Go release, not only that the dependencies
-  # are patched.
-  #
-  # ⚠ IT CAN GO RED WITH NO CODE CHANGE when a new advisory is published. The
-  # fix is the bump its output names (a dependency, or the `go` directive plus
-  # every site internal/modulegate/gotoolchain_test.go lists). Only when no
-  # fixed release exists yet does an advisory go on the allowlist, dated.
-  #
-  # The scan runs in JSON mode, which exits 0 whatever it finds; vulngate.py is
-  # the verdict, and it refuses an output with no scan in it. Its own tests run
-  # first, so a verdict that cannot go red is visible as its own failed step.
-  #
-  # Its own job, like `leakscan`, so the verdict shows in the checks list. It is
-  # in publish-gate's needs, which blocks images and the release on it.
-  govulncheck:
-    name: govulncheck (reachable vulnerabilities)
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - name: the verdict can refuse (allowlist expiry, unlisted advisory, malformed input)
-        run: python3 tests/vulngate_test.py
-      - name: scan
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
-      - name: verdict (reachable advisories against the allowlist)
-        run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
-
   # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe --no-link -L
   #
   # 🔴 THIS JOB EXISTS BECAUSE THE FLAKE WAS BROKEN FOR ITS ENTIRE LIFE AND
@@ -900,50 +942,6 @@ jobs:
 
       - name: every flake output evaluates
         run: nix flake check -L
-
-  # Local: make css-check
-  #
-  # 🔴 THIS JOB CLOSES A GAP THE Makefile's OWN HEADER CLAIMED WAS SHUT. That file
-  # opens with "every target here is something CI also runs, spelled the same
-  # way", and `css-check` was not run anywhere until this job existed — so a
-  # stale or thin `web/static/app.css` could merge with a full green tick. It
-  # matters because `go:embed` makes that file a BUILD INPUT: what merges is what
-  # ships.
-  #
-  # 🔴 TAILWIND CANNOT FAIL THE WAY THIS NEEDS IT TO, WHICH IS THE WHOLE POINT. A
-  # content glob that matches nothing is not an error and not a non-zero exit — it
-  # emits a smaller, perfectly valid stylesheet and exits 0. Measured on this tree:
-  # 7,139 valid bytes instead of ~38,000. `make css-check` asserts the OUTPUT
-  # (control classes present, committed copy byte-identical via `cmp`), which is
-  # the only thing that can see that.
-  css:
-    name: stylesheet
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      # ⚠ NO `cache: npm`, AND THE REASON IS MECHANICAL RATHER THAN A PREFERENCE.
-      # That option REQUIRES a lock file and hard-fails the step when there is
-      # none — "Dependencies lock file is not found … Supported file patterns:
-      # package-lock.json, npm-shrinkwrap.json, yarn.lock". This repository
-      # commits no lock file (only node_modules/ is ignored), so the cache
-      # cannot be keyed and the step dies before npm runs. Measured: this job's
-      # first run failed exactly there, having installed nothing.
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 20
-
-      # `npm install`, the same command the Dockerfile's css stage runs — not
-      # `npm ci`, which also requires the lock file that does not exist. The
-      # version is bounded by package.json's `tailwindcss: ^3.4.0` rather than
-      # fetched ad hoc by `npx --yes tailwindcss@3`, so what CI checks and what
-      # the image builds resolve the same way.
-      - run: npm install --no-audit --no-fund
-
-      - name: css-check
-        run: make css-check TAILWIND=./node_modules/.bin/tailwindcss
 
   # Local: go test -tags tmuxit -race -run '^TestTmux' ./cmd/ccd/
   #
@@ -1247,8 +1245,8 @@ jobs:
   # jobs below that build images, clusters or the whole compose stack are
   # skipped on a draft as the legs are: `release-dry-run`, `chart-kind`,
   # `ccd-image`, `docshots` and `image-pr`. A draft keeps the fast feedback:
-  # build + vet, the Go suite, the leak gate, nix, the stylesheet, the
-  # real-tmux suites, and the chart's lint and ledgers. Marking the
+  # build + vet (which also carries the leak, vuln and stylesheet gates),
+  # the Go suite, nix, the real-tmux suites, and the chart's lint and ledgers. Marking the
   # PR ready runs all of them (`ready_for_review`), and so does every push to
   # `main` and every tag.
   #
@@ -1975,7 +1973,7 @@ jobs:
   # images/claude-code-agent/Dockerfile . Pushing is CI's.
   publish-gate:
     name: publish gate (every test job green)
-    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind]
+    needs: [main-verdict, build, test, nix, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind]
     # 🔴 `!cancelled()`, AND THE VERDICT IS THE STEP BELOW, NOT `success()`: a
     # test job SKIPPED because main-verdict answered retest=false must not skip
     # this gate (and every publish behind it). tag_gate.py gate passes a job
@@ -2025,7 +2023,7 @@ jobs:
   # The ONLY job that can write issues, and it can do nothing else.
   main-red:
     name: main red? (open or close the main-red issue)
-    needs: [main-verdict, build, test, leakscan, govulncheck, nix, css, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
+    needs: [main-verdict, build, test, nix, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
