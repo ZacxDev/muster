@@ -197,9 +197,9 @@ class Wiring(unittest.TestCase):
     """The govulncheck scan must hand its output to this verdict, with this
     allowlist, IN THE JOB THAT RUNS IT.
 
-    The scan used to be its own `govulncheck:` job; on 2026-12-16 it was folded
-    into `build` (with leakscan and css) to cut queued CI jobs, so the job NAME
-    is no longer the relationship to pin — the steps agreeing inside one job is.
+    The scan used to be its own `govulncheck:` job; it was folded into `build`
+    (with leakscan and css) to cut queued CI jobs, so the job NAME is no longer
+    the relationship to pin — the steps agreeing inside one job is.
     The scan output is written to $RUNNER_TEMP, not the workspace, because that
     job also runs leakscan over the working tree.
     """
