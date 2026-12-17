@@ -100,6 +100,13 @@ var (
 		// objects deleted and its row marked. Nothing read is handed on.
 		"internal/api.(*Server).sweepContentMedia",
 		"internal/api.(*Server).agentByToken",
+		// The content-author launch token's lookup (migration 0245,
+		// content_policies.go requireContentAuthor): agentByToken's shape for
+		// a host hand-off session — the token names one host_dispatches row,
+		// and that row's owner is who the request acts as, so it is LEARNED
+		// here and cannot be read as that owner. Only the row's owner,
+		// dispatch, host and task are handed on.
+		"internal/api.(*Server).contentAuthorByToken",
 		"internal/api.(*Server).agentOwner",
 		"internal/api.(*Server).notifyAgentRunning",
 		// The outcome tracker (agent_outcome.go): a turn's end, a work report or a
@@ -667,6 +674,7 @@ var (
 		"internal/api.(*Server).admitAttributedService", // requireServiceToken + the service branch of requireHookOrServiceToken
 		"internal/api.(*Server).admitAPIToken",          // personal tokens: the hook-tier wrappers + requireAPIToken (accounts PR 6)
 		"internal/api.(*Server).requireAgentToken",
+		"internal/api.(*Server).requireContentAuthor", // the agent door of content sets (0245): a pod agent's token (via requireAgentToken) or a host hand-off's launch token
 		"internal/api.(*Server).requireConnectorAgent",
 		"internal/api.(*Server).requireGoTrueSession", // requireSession's gotrue-mode half (accounts PR 4)
 		"internal/api.(*Server).requireHookOrServiceToken",

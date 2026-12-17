@@ -257,6 +257,7 @@ var thePluginOwnerReadSites = []string{
 	"internal/plugins Deliverer.Deliver#2",        // the same message, its owner re-checked
 	"internal/plugins PGStore.SetDeliverTo#1",     // refused for a server app
 	"internal/plugins PGStore.CreateContentSet#1", // refused for a server app (a content set is a personal plugin's)
+	"internal/plugins PGStore.PutContentPolicy#1", // refused for a server app (a content policy is a personal plugin's)
 	"internal/plugins PGStore.routeEngagement#1",  // messages-only: refused
 	"internal/plugins PGStore.routeToOfficer#1",   // messages-only: refused
 	"internal/plugins PGStore.AnswerReadback#1",   // the route is not served to a server app; no owner reads as not found

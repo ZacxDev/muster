@@ -554,7 +554,10 @@ RULES: list[tuple[str, str, str]] = [
         # An image reference whose registry is not a public one. The tell is a
         # host-looking first segment carrying a dot or a port, followed by a
         # path and a tag.
-        r"\b(?!(?:ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|gcr\.io|"
+        # The lookbehind makes the match start at the WHOLE host: without it
+        # a public host's tail matched on its own (`ecr.aws/...` inside
+        # `public.ecr.aws/...`), so every allowed multi-label host was refused.
+        r"(?<![A-Za-z0-9.-])(?!(?:ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|gcr\.io|"
         r"public\.ecr\.aws|mcr\.microsoft\.com)\b)"
         r"[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+",
         "a container image on a registry that is not a public one — it names "
@@ -1157,6 +1160,12 @@ ALLOWED_CONTROLS = [
      "refusing it would red every deployment example"),
     ("image: postgres:16-alpine",
      "an official Docker Hub image with no registry host at all"),
+    ("        image: public.ecr.aws/docker/library/postgres:16-alpine",
+     "a PUBLIC registry on the allow-list whose host has three labels: its tail "
+     "`ecr.aws/...` must not be read as a host of its own"),
+    ("image: mcr.microsoft.com/dotnet/runtime:8.0",
+     "a PUBLIC registry on the allow-list whose tail `microsoft.com/...` is "
+     "itself host-shaped"),
     ("resp = client.get('http://127.0.0.1:55432/healthz')",
      "loopback: not private topology, and it is what the compose file serves"),
     ("TEST_DSN := postgres://muster:muster@127.0.0.1:55432/muster_test?sslmode=disable",

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -75,6 +76,17 @@ func agentOwnerID(a agents.Agent) int64 { return a.OwnerID }
 // (internal/authz/ledger_test.go).
 func (s *Server) agentByToken(ctx context.Context, token string) (agents.Agent, error) {
 	return s.ext.Agents.GetByHooksToken(authz.System(ctx), token)
+}
+
+// contentAuthorByToken resolves a host dispatch's content-author launch token
+// (content_policies.go requireContentAuthor) to its live row, for the agent
+// door of content sets. 🔴 UNDER authz.System FOR THIS ONE STORE CALL, as
+// agentByToken: the token is the credential and the row it names says who the
+// request acts as, so no principal exists yet to read it under. Nothing read
+// is handed on but the row's owner, dispatch, host and task. One entry in the
+// System ledger (internal/authz/ledger_test.go).
+func (s *Server) contentAuthorByToken(ctx context.Context, ps *plugins.PGStore, token string) (plugins.HostContentAuthor, error) {
+	return ps.ContentAuthorByToken(authz.System(ctx), token)
 }
 
 // agentPrincipal is the principal a request authenticated by agent a acts as,

@@ -226,6 +226,9 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/content-sets/{id}/decide",
 		"POST /plugins/content-sets/{id}/suspend",
 		"POST /plugins/content-entries/{id}/veto",
+		"GET /plugins/content-policies",
+		"POST /plugins/content-policies/{id}/enable",
+		"POST /plugins/content-policies/{id}/disable",
 		"POST /plugins/content-templates/{id}/suspend",
 		"POST /plugins/content-templates/{id}/resume",
 		"POST /plugins/drafts/{id}/approve",
@@ -727,6 +730,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
 		"POST /api/content-entries/{id}/media",
+		// Auto-approval policies (content_policies.go): propose, read, disable.
+		"POST /api/plugins/{plugin}/content-policies",
+		"GET /api/content-policies",
+		"POST /api/content-policies/{id}/disable",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -835,6 +842,10 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
 		"POST /api/content-entries/{id}/media",
+		// Auto-approval policies (content_policies.go): propose, read, disable.
+		"POST /api/plugins/{plugin}/content-policies",
+		"GET /api/content-policies",
+		"POST /api/content-policies/{id}/disable",
 		// `muster agent rm` (agent_rm.go): requireArmedHookToken.
 		"DELETE /api/agents/{name}",
 		// The built-in officer store's admin API (officer_admin.go): requireArmedHookToken.
@@ -994,6 +1005,9 @@ var routeVias = map[authz.Via][]string{
 		"GET /agent/task",
 		"PATCH /agent/task/status",
 		"POST /agent/task/comment",
+		// The agent door of content sets (content_policies.go).
+		"POST /agent/content-sets/{plugin}",
+		"POST /agent/content-entries/{id}/media",
 	},
 	authz.ViaConnect: {
 		"/connect/{connector}/{host}/{path...}",
