@@ -272,6 +272,10 @@ func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
 		if got := strings.Contains(c.out, github); got != c.github {
 			t.Errorf("%s: carries the GitHub repository %v; want %v: %s", c.door, got, c.github, c.out)
 		}
+		// `repository` (focus.RepoOf) rides with github_repo: never the mail's.
+		if got := strings.Contains(c.out, `"repository":"`+fcSentinel+` githubrepo"`); got != c.github {
+			t.Errorf("%s: carries the repository %v; want %v: %s", c.door, got, c.github, c.out)
+		}
 	}
 }
 

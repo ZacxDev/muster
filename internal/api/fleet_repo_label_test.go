@@ -10,10 +10,10 @@ import (
 )
 
 // TestFleetViewRowsCarryTheRepoLabel: fleet_view (fleet_list) rows carry the
-// repository their session works in, decided in code (focus.RepoLabel) — here
-// from each focus's working directory: the agent's and the labelled mirrored
-// session's. A session with no directory, window repo or pull request has
-// none. Red before: rows had no repo at all.
+// repository their session works in as `repository`, by the one repository
+// rule (focus.RepoOf) — here from each focus's working directory: the
+// agent's and the labelled mirrored session's. A session with no directory,
+// window repo or pull request has none. Red before: rows had no repo at all.
 func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 	s := fleetTasksServer(t)
 	labelled, agent := focus.MirrorSubject(whereLabelledSID), focus.AgentSubject(7)
@@ -25,7 +25,7 @@ func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 	var got struct {
 		Sessions []struct {
 			ID   string `json:"id"`
-			Repo string `json:"repo"`
+			Repo string `json:"repository"`
 		} `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(text), &got); err != nil {
@@ -36,8 +36,8 @@ func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 		repos[r.ID] = r.Repo
 	}
 	want := map[string]string{
-		labelled.String():                                 "invoice-tool",
-		agent.String():                                    "ledger-api",
+		labelled.String(): "invoice-tool",
+		agent.String():    "ledger-api",
 		focus.MirrorSubject(whereUnlabelledSID).String(): "",
 	}
 	for id, w := range want {
@@ -57,7 +57,7 @@ func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 func TestTheCompactLineNamesTheRepo(t *testing.T) {
 	now := time.Date(2021, 6, 2, 9, 0, 0, 0, time.UTC)
 	sub := fleetSubject{activeAt: now.Add(-2 * time.Hour)}
-	r := fleetListRow{ID: "mirror:9f2c", Name: "Billing export", Status: "idle", Focus: "Refactoring the billing export", Repo: "billing-api"}
+	r := fleetListRow{ID: "mirror:9f2c", Name: "Billing export", Status: "idle", Focus: "Refactoring the billing export", Repository: "billing-api"}
 	if got, want := fleetCompactLine(sub, r, false, now),
 		"mirror:9f2c | Billing export | idle | active 2h ago | focus: Refactoring the billing export | repo: billing-api"; got != want {
 		t.Errorf("fleet line\n %q\nwant\n %q", got, want)

@@ -7,30 +7,37 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// THE REPO LABEL shown beside a session's focus: which repository the work is
-// in, decided in CODE from what muster already knows — never asked of the
-// summarizer, whose titles rarely named it. The first of these that names
-// one wins:
+// THE ONE REPOSITORY RULE (RepoOf): which repository a session works in,
+// decided in CODE from what muster already knows — never asked of the
+// summarizer. Every surface that names or groups sessions by repository calls
+// it: fleet_list / fleet_view and focus_search / fleet_search rows
+// (`repository`), and the Work report's sections and its chief and owner rows
+// (internal/api fleet_report).
 //
-//  1. githubRepo — the GitHub <owner>/<name> the window's checkout's origin
-//     names (mirror.SessionView.GitHubRepo): its <name>, the repository's
-//     real name even in a worktree or a folder named otherwise;
-//  2. hostRepo — the checkout folder's name its host reports
-//     (mirror.SessionView.Repo, git's top level);
-//  3. cwd — the focus row's working directory (agent_focus.cwd, CleanCwd):
-//     its base name;
-//  4. prRepo — the repository of the session's newest recorded pull request
-//     (<owner>/<name> or <name>): its <name>.
+// The first of these that names one wins:
 //
-// Every candidate goes through mirror.CleanRepoName (the chip's own rule), so
-// a label is one short line with no '/', or "".
+//  1. githubRepo — the GitHub <owner>/<name> a mirrored window's checkout's
+//     origin names (mirror.SessionView.GitHubRepo): the repository itself,
+//     even in a worktree or a folder named otherwise;
+//  2. repo — a mirrored window's checkout folder name (its repo chip,
+//     mirror.SessionView.Repo), or a dispatched agent's repository
+//     (agents.Agent.Repo, usually <owner>/<name> already);
+//  3. cwd — the base name of the focus row's working directory
+//     (agent_focus.cwd, CleanCwd);
+//  4. prRepo — the repository of the session's pull requests
+//     (<owner>/<name>): the newest one where the caller knows which is newest.
 //
-// ⚠ UNTRUSTED, like the focus: each source is a host's or a hook's word.
-func RepoLabel(githubRepo, hostRepo, cwd, prRepo string) string {
-	if l := repoNamePart(githubRepo); l != "" {
+// An <owner>/<name> is kept whole (mirror.ValidGitHubRepo); anything else is
+// a short name (mirror.CleanRepoName: one line, no '/'). "" when none says.
+// RepoKey is the identity to compare and group by.
+//
+// ⚠ UNTRUSTED, like the focus: each source is a host's, a hook's or an
+// agent's word.
+func RepoOf(githubRepo, repo, cwd, prRepo string) string {
+	if l := repoName(githubRepo); l != "" {
 		return l
 	}
-	if l := mirror.CleanRepoName(hostRepo); l != "" {
+	if l := repoName(repo); l != "" {
 		return l
 	}
 	if c, ok := CleanCwd(cwd); ok && c != "/" {
@@ -38,15 +45,20 @@ func RepoLabel(githubRepo, hostRepo, cwd, prRepo string) string {
 			return l
 		}
 	}
-	return repoNamePart(prRepo)
+	return repoName(prRepo)
 }
 
-// repoNamePart is the <name> of "<owner>/<name>" (or of a bare "<name>"),
-// cleaned; "" for anything else.
-func repoNamePart(repo string) string {
-	repo = strings.TrimSpace(repo)
-	if i := strings.LastIndexByte(repo, '/'); i >= 0 {
-		repo = repo[i+1:]
+// RepoKey is a RepoOf label as an identity: lower-cased, since GitHub's names
+// are case-insensitive (a host sends them lower-cased, an agent may not). ""
+// is "no repository" — the report's Other section.
+func RepoKey(label string) string { return strings.ToLower(strings.TrimSpace(label)) }
+
+// repoName is s as RepoOf names a repository: a GitHub <owner>/<name> whole,
+// else a clean short name; "" for anything else (a path, an empty string).
+func repoName(s string) string {
+	s = strings.TrimSpace(s)
+	if mirror.ValidGitHubRepo(s) {
+		return s
 	}
-	return mirror.CleanRepoName(repo)
+	return mirror.CleanRepoName(s)
 }

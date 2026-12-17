@@ -354,23 +354,28 @@ func TestARefusedTitleKeepsTheStoredOneAndTheNewDescription(t *testing.T) {
 
 // --- 4. the repo label --------------------------------------------------------
 
-// TestRepoLabel: the GitHub repository's name first, then the host's folder
-// name, then the focus directory's base name, then the newest pull request's
-// repository; "" when none says.
-func TestRepoLabel(t *testing.T) {
+// TestRepoOf: THE ONE repository rule — the window's GitHub owner/name
+// (whole) first, then the checkout folder or an agent's repository, then the
+// focus directory's base name, then the pull requests' repository (whole);
+// "" when none says. RepoKey lower-cases it.
+func TestRepoOf(t *testing.T) {
 	for _, c := range []struct {
-		github, host, cwd, pr, want string
+		github, repo, cwd, pr, want string
 	}{
-		{"example-org/ledger-api", "ledger-api-fix-rounding", "/work/ledger-api-fix-rounding", "example-org/other", "ledger-api"},
+		{"example-org/ledger-api", "ledger-api-fix-rounding", "/work/ledger-api-fix-rounding", "example-org/other", "example-org/ledger-api"},
 		{"", "ledger-api-fix-rounding", "/work/somewhere-else", "example-org/other", "ledger-api-fix-rounding"},
+		{"", "Example-Org/Ledger-API", "/work/somewhere-else", "", "Example-Org/Ledger-API"},
 		{"", "", "/work/projects/invoice-tool/", "example-org/other", "invoice-tool"},
-		{"", "", "", "example-org/report-builder", "report-builder"},
-		{"", "", "relative/dir", "report-builder", "report-builder"},
+		{"", "", "", "example-org/report-builder", "example-org/report-builder"},
+		{"", "a/b/c", "relative/dir", "report-builder", "report-builder"},
 		{"", "", "/", "", ""},
 		{"", "", "", "", ""},
 	} {
-		if got := RepoLabel(c.github, c.host, c.cwd, c.pr); got != c.want {
-			t.Errorf("RepoLabel(%q, %q, %q, %q) = %q, want %q", c.github, c.host, c.cwd, c.pr, got, c.want)
+		if got := RepoOf(c.github, c.repo, c.cwd, c.pr); got != c.want {
+			t.Errorf("RepoOf(%q, %q, %q, %q) = %q, want %q", c.github, c.repo, c.cwd, c.pr, got, c.want)
 		}
+	}
+	if got := RepoKey(" Example-Org/Ledger-API "); got != "example-org/ledger-api" {
+		t.Errorf("RepoKey = %q", got)
 	}
 }

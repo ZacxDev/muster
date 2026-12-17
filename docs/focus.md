@@ -499,8 +499,8 @@ each human prompt along with the prompt (and drops one the secret redactor
 would rewrite, or one over 512 bytes), and the newest prompt in the tail
 decides. It is read for two things: the [fleet report](plugins.md#a-fleet-report-request)'s
 mail reply describes a session only when that directory is under
-`MUSTER_FLEET_REPORT_PATHS`; and its **base name** is the [repo
-label](#the-repo-label)'s fallback when the session's window names no
+`MUSTER_FLEET_REPORT_PATHS`; and its **base name** is the [repository](#the-repository)
+rule's fallback when the session's window names no
 repository. The full path is never shown, never searched and never sent.
 
 It is **untrusted** — it arrives beside text a model wrote — so it is kept only
@@ -524,17 +524,32 @@ An agent's focus dies with the agent. `focus_search` never returns a mirrored
 session that no online window shows; the store leaves such sessions out before
 it applies its result limit.
 
-### The repo label
+### The repository
 
 Which repository a session works in is decided in code, never asked of the
-summarizer (`focus.RepoLabel`): the first of its window's GitHub repository
-name (the `<name>` of the `<owner>/<name>` its checkout's origin names), its
-window's checkout folder name (the repo chip), the base name of its focus's
-[working directory](#the-working-directory), and the repository of its newest
-recorded pull request. `fleet_list` (and `fleet_view`) and `focus_search` (and
-`fleet_search`) rows carry it as `repo`, and a compact `fleet_list` line as
-`repo: <name>`. Like the focus, it is a host's or a hook's word: untrusted.
-The dock and palette do not show it yet.
+summarizer, by ONE rule (`focus.RepoOf`) — the first of:
+
+1. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
+2. its window's checkout folder name (the repo chip), or an agent's own
+   repository;
+3. the base name of its focus's [working directory](#the-working-directory);
+4. the repository of its pull requests: the newest one in `fleet_list`; in
+   `fleet_report`, whose pull requests are not in time order, the one
+   repository they all name (none when they name two).
+
+An `<owner>/<name>` is kept whole; names compare case-insensitively
+(`focus.RepoKey`). It is the key **`repository`** everywhere it appears —
+`fleet_list` / `fleet_view` rows, `focus_search` / `fleet_search` focus hits,
+and `fleet_report` rows (the tool and the owner's reads; never the mailed
+reply) — and the Work report page groups by it, with **Other** for none. A
+compact `fleet_list` line says `repo: <repository>`.
+
+🔴 **`repository` is not `repo`.** Where a row also carries `repo` — a
+`fleet_report` row, a `focus_search` row matched by its repo or window label
+— `repo` keeps its existing meaning: the checkout folder's name (or an
+agent's repository), beside `github_repo`. Like the focus, all of these are a
+host's, a hook's or an agent's word: untrusted. The dock and palette do not
+show the repository yet.
 
 ## Focus history
 
@@ -710,11 +725,11 @@ follow the work, the offer can actually fire when the work has moved on.
 
 | tool | who | what |
 |---|---|---|
-| `fleet_list` | chief | every session: id, kind, name (its [stable name](#a-sessions-name)), `code` (an agent's slug), status, a mirrored window's `where` (its exact tmux target, [attention.md](attention.md#how-a-window-is-named)), focus title with how old it is (`focus_set_at`; `focus_age` past a day, [how old a focus is](#how-old-a-focus-is)), `repo` (the [repo label](#the-repo-label)), and `focus_problem` (the reason) when its focus is missing or stale; a mirrored session's `active_at` (its window's last activity) and the tasks it [declared](#a-sessions-tasks) (`tasks`, or `untracked`; `task_note`, `task_set_at`); and a mirrored session's `linked_tasks`, the tasks muster has linked to that session as `worked` or `created` (for example a task reference whose `claimants` name it, [plugins.md](plugins.md)): each `{id, key, title, status, role}` (`key` only for a task reference), the 10 most recently touched at most. A `read` link (a task read with a session header, [tasks.md](tasks.md)) is left out, and does not count toward the 10. A link is not a [claim](tasks.md#claims): `task_get` shows claims. `[]` means no such link; an opencode session's is always `[]` today, because muster links only Claude Code sessions from claimants and a host dispatch's task binding is not one of these links. The titles are untrusted text, as the result's `untrusted` note says. It is read once for the whole list, as the caller, so another owner's links and tasks never appear. Filter: `active_within_hours` (1–720, inclusive). **Paged** (`limit`, `cursor`, `view`, see below), newest-active first |
-| `focus_search(query, limit, since_hours?)` | chief | full-text search over titles (weighted higher) and descriptions; id, kind, name (the session's stable name, current-focus mode), title (with `focus_set_at`, and `focus_age` past a day), `repo` (the [repo label](#the-repo-label)) and a 120-character snippet per hit. With `since_hours` (1–24) it searches every focus each session had in that window instead of its current one, and each hit carries when that focus was written |
+| `fleet_list` | chief | every session: id, kind, name (its [stable name](#a-sessions-name)), `code` (an agent's slug), status, a mirrored window's `where` (its exact tmux target, [attention.md](attention.md#how-a-window-is-named)), focus title with how old it is (`focus_set_at`; `focus_age` past a day, [how old a focus is](#how-old-a-focus-is)), `repository` (the [repository](#the-repository)), and `focus_problem` (the reason) when its focus is missing or stale; a mirrored session's `active_at` (its window's last activity) and the tasks it [declared](#a-sessions-tasks) (`tasks`, or `untracked`; `task_note`, `task_set_at`); and a mirrored session's `linked_tasks`, the tasks muster has linked to that session as `worked` or `created` (for example a task reference whose `claimants` name it, [plugins.md](plugins.md)): each `{id, key, title, status, role}` (`key` only for a task reference), the 10 most recently touched at most. A `read` link (a task read with a session header, [tasks.md](tasks.md)) is left out, and does not count toward the 10. A link is not a [claim](tasks.md#claims): `task_get` shows claims. `[]` means no such link; an opencode session's is always `[]` today, because muster links only Claude Code sessions from claimants and a host dispatch's task binding is not one of these links. The titles are untrusted text, as the result's `untrusted` note says. It is read once for the whole list, as the caller, so another owner's links and tasks never appear. Filter: `active_within_hours` (1–720, inclusive). **Paged** (`limit`, `cursor`, `view`, see below), newest-active first |
+| `focus_search(query, limit, since_hours?)` | chief | full-text search over titles (weighted higher) and descriptions; id, kind, name (the session's stable name, current-focus mode), title (with `focus_set_at`, and `focus_age` past a day), `repository` (the [repository](#the-repository)) and a 120-character snippet per hit. With `since_hours` (1–24) it searches every focus each session had in that window instead of its current one, and each hit carries when that focus was written |
 | `session_rename(session, name?)` | chief | renames one of the owner's sessions (a mirrored session on an online window, or an agent) through the rename routes' own writer, applied at once; with no `name`, re-titles it from its current focus title when the name bar accepts it. Answers the previous name and the new one ([chief.md](chief.md#renaming-a-session-session_rename)) |
 | `sessions_overview(limit?)` | chief | every live session (running agents, online mirrored windows) active in the last 24 h, newest-active first: id, kind, name, host, a mirrored window's `where`, status, current focus with the same `focus_set_at` and `focus_age` as `fleet_list`, the distinct focus titles of the last 6 h with their times, its pending attention item, and its last three user and assistant messages (300 characters each, secrets redacted, no tool output). A session whose transcript does not arrive within 5 s reads `"transcript": "unavailable (timed out)"`; all the reads share a 12 s budget, and a session it cuts or never reaches reads `"unavailable (overview budget)"`. The answer is capped at 32 KiB. **Paged** (`cursor`, `view`, see below) |
-| `fleet_report(since, until?)` | chief | every session of the owner's — running agents and mirrored windows, **ended ones included** — with focus activity between `since` and `until` (RFC 3339; `until` defaults to now; at most 4 days apart), most recently active first: id, kind, name, host, a listed window's `where` (this door only: the fleet-report reply below never carries it), repo, a mirrored window's `github_repo` (the GitHub owner/name its checkout's origin names, when its host reported one — `repo` is the checkout folder's name, which for a worktree is not the repository's; this tool and the owner's own `GET /api/fleet-report` read carry it, the fleet-report reply below never does), state (`waiting`: an attention item is pending; `active`: live now; `ended`), first and last seen, the distinct focus titles of the window with their times (at most 20 per session, the newest), and the pull requests it created or pushed. The chief itself is left out. Capped at 32 KiB; `coverage` says how many sessions were left out and what did not answer (an offline host, a store that could not be read). It shows the owner **everything**, hosts included and unfiltered, because its answer never leaves muster; the same report answering a [fleet-report request](plugins.md#a-fleet-report-request) is narrowed to `MUSTER_FLEET_REPORT_PATHS`, with no hosts and secret-shaped strings removed |
+| `fleet_report(since, until?)` | chief | every session of the owner's — running agents and mirrored windows, **ended ones included** — with focus activity between `since` and `until` (RFC 3339; `until` defaults to now; at most 4 days apart), most recently active first: id, kind, name, host, a listed window's `where` (this door only: the fleet-report reply below never carries it), repo, a mirrored window's `github_repo` (the GitHub owner/name its checkout's origin names, when its host reported one — `repo` is the checkout folder's name, which for a worktree is not the repository's; this tool and the owner's own `GET /api/fleet-report` read carry it, the fleet-report reply below never does), `repository` (the [repository](#the-repository) rule's answer, with the same doors as `github_repo`), state (`waiting`: an attention item is pending; `active`: live now; `ended`), first and last seen, the distinct focus titles of the window with their times (at most 20 per session, the newest), and the pull requests it created or pushed. The chief itself is left out. Capped at 32 KiB; `coverage` says how many sessions were left out and what did not answer (an offline host, a store that could not be read). It shows the owner **everything**, hosts included and unfiltered, because its answer never leaves muster; the same report answering a [fleet-report request](plugins.md#a-fleet-report-request) is narrowed to `MUSTER_FLEET_REPORT_PATHS`, with no hosts and secret-shaped strings removed |
 
 ### Paging `fleet_list` and `sessions_overview`
 

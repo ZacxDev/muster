@@ -148,6 +148,40 @@ func TestTheWorkReportPageRedirectsAnUnknownWindow(t *testing.T) {
 	}
 }
 
+// TestTheWorkReportGroupsByTheOneRepositoryRule: the page's sections and the
+// rows' `repository` come from focus.RepoOf, so a session with no github_repo
+// and no repo is NOT "Other" when muster knows more: an agent whose focus
+// directory names its checkout groups under that name, and a window whose
+// pull requests all name one repository groups under it — with an agent of
+// that repository, case-insensitively. Pull requests naming two repositories
+// name none: Other. Red before: the cwd-only and PR-only sessions were Other.
+func TestTheWorkReportGroupsByTheOneRepositoryRule(t *testing.T) {
+	str := func(v string) *string { return &v }
+	rep := fleetReport{Sessions: []fleetSession{
+		{ID: "agent:3", Name: "Cwd agent", State: "active", cwd: "/srv/checkouts/ledger-api",
+			FirstSeen: "2000-01-02T08:00:00Z", LastSeen: "2000-01-02T09:00:00Z"},
+		{ID: "mirror:prs", Name: "PR window", State: "ended", PRs: []string{"acme/sprocket#4", "Acme/Sprocket#9"},
+			FirstSeen: "2000-01-02T06:00:00Z", LastSeen: "2000-01-02T08:00:00Z"},
+		{ID: "agent:4", Name: "Sprocket agent", Repo: str("ACME/sprocket"), State: "ended",
+			FirstSeen: "2000-01-02T05:00:00Z", LastSeen: "2000-01-02T07:00:00Z"},
+		{ID: "mirror:mixed", Name: "Mixed PRs", State: "ended", PRs: []string{"acme/one#1", "acme/two#2"},
+			FirstSeen: "2000-01-02T01:00:00Z", LastSeen: "2000-01-02T02:00:00Z"},
+	}}
+	v := fleetReportPageView(rep, ui.FleetReportView{})
+	var got []string
+	for _, r := range v.Repos {
+		var names []string
+		for _, c := range r.Sessions {
+			names = append(names, c.Name)
+		}
+		got = append(got, r.Key+"="+r.Name+": "+strings.Join(names, ", "))
+	}
+	want := "ledger-api=ledger-api: Cwd agent | acme/sprocket=acme/sprocket: PR window, Sprocket agent | =Other: Mixed PRs"
+	if strings.Join(got, " | ") != want {
+		t.Fatalf("sections\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
+	}
+}
+
 // TestTheWorkReportPageGroupsTheReportByRepository: the page's view of a
 // report is one section per REPOSITORY, not per checkout folder — a window
 // in a worktree (folder "gizmo-fix-export") and the main checkout (folder

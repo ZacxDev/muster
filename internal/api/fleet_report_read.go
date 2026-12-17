@@ -197,7 +197,7 @@ func (s *Server) handleFleetReportPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // fleetReportPageView is rep as its page draws it into v: the sessions
-// grouped by the repository they work in (fleetReportRepoOf, then
+// grouped by the repository they work in (fleetSession.repository, then
 // ui.FleetReportRepos' order), each card carrying its state, its latest
 // stored focus and every free-text field as the report carries it.
 func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportView {
@@ -207,7 +207,15 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 		if card.Where == "" {
 			card.Where = f.Host
 		}
-		card.RepoKey, card.RepoName = fleetReportRepoOf(f)
+		// The encoder's screened `repository` when it set one (every
+		// encoded owner's read does); the rule itself for a row built
+		// without it.
+		if f.Repository != nil {
+			card.RepoName = *f.Repository
+		} else {
+			card.RepoName = f.repository()
+		}
+		card.RepoKey = focus.RepoKey(card.RepoName)
 		card.First, _ = time.Parse(time.RFC3339, f.FirstSeen)
 		card.Last, _ = time.Parse(time.RFC3339, f.LastSeen)
 		if c := f.Current; c != nil && c.Title != "" {
@@ -227,25 +235,40 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 	return v
 }
 
-// fleetReportRepoOf is the repository a report row works in, as the page
-// groups it: key its identity, name its heading. 🔴 THE REPOSITORY, NOT THE
-// FOLDER: a mirrored window's repo is its checkout folder's name (the repo
-// chip, mirror/repos.go), which for a window in a worktree — or a clone
-// named unlike its repository — is not the repository's; its github_repo
-// (the owner/name its checkout's origin names) is, so it wins whenever the
-// host reported one, and every window of one repository folds into one
-// section. Without it the chip is the fallback; an agent's repo is already
-// its owner/name. The key is lowercased (GitHub's names are
-// case-insensitive; a host sends them lowercased, an agent may not); a row
-// with neither has key "" — the "Other" section.
-func fleetReportRepoOf(f fleetSession) (key, name string) {
-	if f.GitHubRepo != nil {
-		name = strings.TrimSpace(*f.GitHubRepo)
+// repository is the repository f works in, by THE ONE repository rule
+// (focus.RepoOf): its window's github_repo, else its repo (the checkout
+// folder, or an agent's repository), else its focus directory's base name,
+// else the one repository its pull requests name (soleRepoOf: the report's
+// pull requests are not in time order, so there is no "newest"). The page
+// groups by its RepoKey (case-insensitive); "" is the "Other" section, last.
+func (f fleetSession) repository() string {
+	deref := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
 	}
-	if name == "" && f.Repo != nil {
-		name = strings.TrimSpace(*f.Repo)
+	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), f.cwd, soleRepoOf(f.PRs))
+}
+
+// soleRepoOf is the <owner>/<name> every "<owner>/<name>#<n>" in prs names,
+// when they name exactly one (case-insensitively); "" otherwise. Entries not
+// of that shape are skipped.
+func soleRepoOf(prs []string) string {
+	one := ""
+	for _, p := range prs {
+		i := strings.LastIndexByte(p, '#')
+		if i <= 0 {
+			continue
+		}
+		switch r := p[:i]; {
+		case one == "":
+			one = r
+		case !strings.EqualFold(one, r):
+			return ""
+		}
 	}
-	return strings.ToLower(name), name
+	return one
 }
 
 // prInWords is "owner/repo#12" as "Pull request #12 in owner/repo" (as
