@@ -4,7 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/cctranscript"
 )
 
 // The BOUNDED TRANSCRIPT TAIL a refresh summarizes: the newest entries of the
@@ -12,10 +16,21 @@ import (
 // the summarizer and what the fingerprint hashes: prompts and replies as they
 // are (operator decision), a tool call as its name and file path only
 // (ToolLine) — never its command, content or other arguments.
+//
+// 🔴 THE PERSON'S PROMPTS ARE ALWAYS IN IT. A busy session's newest 40 entries
+// were measured at 52–70% tool lines spanning 18–50 minutes of work, so the
+// prompt that switched the session to its current job was usually out of the
+// window, and the summarizer named the old one. So: runs of tool lines are
+// collapsed into one count line each, the person's last TailPinnedPrompts
+// real prompts are kept even when older than the window, and prompts the
+// harness or muster injected (InjectedPrompt) are never in it at all.
 const (
-	// MaxTailEntries bounds how many entries (prompts, replies, tool calls) the
-	// tail holds: the newest are kept.
+	// MaxTailEntries bounds how many lines (prompts, replies, tool-run lines)
+	// the window holds: the newest are kept. The pinned prompts come on top.
 	MaxTailEntries = 40
+	// TailPinnedPrompts is how many of the person's newest real prompts the
+	// tail always holds, however old.
+	TailPinnedPrompts = 3
 	// MaxEntryBytes bounds one entry's text.
 	MaxEntryBytes = 1 << 10
 	// MaxTailBytes bounds the rendered tail. It is the summarizer's whole input.
@@ -33,26 +48,162 @@ type Entry struct {
 	Cwd string
 }
 
-// RenderTail is the tail of entries as the summarizer reads it — the newest
-// that fit, oldest first, one "role: text" per line — and its fingerprint (hex
-// sha256 of exactly that text). Empty entries are skipped; no entries is "".
-func RenderTail(entries []Entry) (string, string) {
-	var lines []string
-	size := 0
-	for i := len(entries) - 1; i >= 0 && len(lines) < MaxTailEntries; i-- {
-		text := oneLine(entries[i].Text)
+// injectedPromptMarkers are how a "user" entry the person did NOT type opens
+// (after surrounding space and a single paste wrapper, which the CLI puts
+// around a long paste, are removed): the ONE list of them. Each is text the
+// harness or muster writes into a conversation as a user turn:
+//
+//   - a compaction summary, a loaded skill's body, a stop hook's feedback:
+//     Claude Code's own (its transcript also flags these isMeta or
+//     isCompactSummary, which internal/cctranscript drops before focus sees
+//     them; the markers catch a source without the flags — a dispatched
+//     agent's chat, another runtime, an older CLI);
+//   - the harness's wrappers: a system reminder, a background task's
+//     notification, a local command's caveat or output, another session's
+//     agent message.
+//
+// 🔴 A block muster ROUTED into the session (internal/plugins
+// RoutedPrefacePrefix: a relayed request, a task, a message) is NOT on this
+// list: it is often the session's actual assignment, so it stays a user line
+// of the tail (the seam test in internal/plugins pins that it is not
+// filtered), and it counts toward the pinned prompts like one the person
+// typed: a routed request is usually the owner's, relayed.
+//
+// A scheduled or cron prompt (an inbox auto-tick) carries no fixed text of
+// its own: Claude Code writes it isMeta, so it is dropped upstream, not here.
+var injectedPromptMarkers = []string{
+	"This session is being continued from a previous conversation",
+	"Base directory for this skill:",
+	"Stop hook feedback:",
+	"<system-reminder>",
+	"<task-notification>",
+	"<local-command-caveat>",
+	"<local-command-stdout>",
+	"<agent-message",
+}
+
+// InjectedPrompt reports whether text, a "user" entry's, is one the person did
+// not type: it opens with one of injectedPromptMarkers.
+func InjectedPrompt(text string) bool {
+	if body, ok := cctranscript.UnwrapPastedContent(text); ok {
+		text = body
+	}
+	text = strings.TrimSpace(text)
+	for _, m := range injectedPromptMarkers {
+		if strings.HasPrefix(text, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// tailLine is one rendered line of the tail, and whether it is one of the
+// person's real prompts (a pin candidate).
+type tailLine struct {
+	text  string
+	human bool
+}
+
+// tailLines is entries as tail lines, oldest first: empty entries and
+// injected prompts left out, each text capped at MaxEntryBytes, and every run
+// of two or more consecutive tool entries ONE line counting the calls by tool
+// (toolRunLine). A run of one stays the tool's own line.
+func tailLines(entries []Entry) []tailLine {
+	var out []tailLine
+	var run []string
+	flush := func() {
+		switch len(run) {
+		case 0:
+		case 1:
+			out = append(out, tailLine{text: "tool: " + run[0]})
+		default:
+			out = append(out, tailLine{text: toolRunLine(run)})
+		}
+		run = run[:0]
+	}
+	for _, e := range entries {
+		text := oneLine(e.Text)
 		if text == "" {
+			continue
+		}
+		role := oneLine(e.Role)
+		if role == "user" && InjectedPrompt(e.Text) {
 			continue
 		}
 		if len(text) > MaxEntryBytes {
 			text = strings.ToValidUTF8(text[:MaxEntryBytes], "") + "…"
 		}
-		line := oneLine(entries[i].Role) + ": " + text
-		if size+len(line)+1 > MaxTailBytes {
-			break
+		if role == "tool" {
+			run = append(run, text)
+			continue
 		}
-		size += len(line) + 1
-		lines = append(lines, line)
+		flush()
+		out = append(out, tailLine{text: role + ": " + text, human: role == "user" && !isOpener(text)})
+	}
+	flush()
+	return out
+}
+
+// toolRunLine is a run of tool lines (ToolLine's "<tool> [path]") as one:
+// "tool: 14 calls (Bash×9, Edit×5)" — each tool's count, most first, ties by
+// name.
+func toolRunLine(run []string) string {
+	counts := map[string]int{}
+	for _, l := range run {
+		name, _, _ := strings.Cut(l, " ")
+		counts[name]++
+	}
+	names := make([]string, 0, len(counts))
+	for n := range counts {
+		names = append(names, n)
+	}
+	sort.Slice(names, func(i, j int) bool {
+		if counts[names[i]] != counts[names[j]] {
+			return counts[names[i]] > counts[names[j]]
+		}
+		return names[i] < names[j]
+	})
+	parts := make([]string, len(names))
+	for i, n := range names {
+		parts[i] = n + "×" + strconv.Itoa(counts[n])
+	}
+	return "tool: " + strconv.Itoa(len(run)) + " calls (" + strings.Join(parts, ", ") + ")"
+}
+
+// RenderTail is the tail of entries as the summarizer reads it, oldest first,
+// one "role: text" per line (tailLines), and its fingerprint (hex sha256 of
+// exactly that text): the newest MaxTailEntries lines that fit MaxTailBytes,
+// plus the person's newest TailPinnedPrompts real prompts wherever they are —
+// their bytes are reserved first, so the window gives way to them. No entries
+// is "".
+func RenderTail(entries []Entry) (string, string) {
+	all := tailLines(entries)
+	pinned := map[int]bool{}
+	size := 0
+	for i := len(all) - 1; i >= 0 && len(pinned) < TailPinnedPrompts; i-- {
+		if all[i].human && size+len(all[i].text)+1 <= MaxTailBytes {
+			pinned[i] = true
+			size += len(all[i].text) + 1
+		}
+	}
+	var lines []string
+	window, full := 0, false
+	for i := len(all) - 1; i >= 0; i-- {
+		in := pinned[i]
+		if !full && window < MaxTailEntries {
+			window++
+			switch {
+			case in:
+			case size+len(all[i].text)+1 <= MaxTailBytes:
+				size += len(all[i].text) + 1
+				in = true
+			default:
+				full = true
+			}
+		}
+		if in {
+			lines = append(lines, all[i].text)
+		}
 	}
 	if len(lines) == 0 {
 		return "", ""

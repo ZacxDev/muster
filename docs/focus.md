@@ -300,13 +300,14 @@ asked of the model):
   on`): a closed vocabulary in `internal/focus/names.go`, matched word for
   word;
 - the title is one the summarizer may keep (`FeedableTitle`: within 60
-  characters, plain, no markdown);
+  characters, plain, no markdown, passing the [title
+  rules](#what-the-summarizer-must-answer));
 - it has at least **two words**;
 - it is not itself an opener (`Greeting the user`, `Continue previous
   session`, `Awaiting user instructions`).
 
-A title with one word outside that vocabulary passes (`Greeting the billing
-team`). Until a focus passes, the session keeps the name below it in the
+A title with one word outside that vocabulary passes (`Greeting cards for
+the team`). Until a focus passes, the session keeps the name below it in the
 table.
 
 ### When the work moves on
@@ -346,6 +347,10 @@ focus history:
   not one busy minute;
 - the current title passes the [name bar](#the-name-bar)'s title half and is
   not the name itself.
+
+Focus titles only change after [two summaries in a
+row](#when-a-new-title-replaces-the-old-one), and history records only stored
+titles, so a single off-topic summary never counts toward the three.
 
 A manual, task (dispatch) or auto name is offered a rename — a task's name
 never changes on its own, so this offer is how it moves on — but never a
@@ -393,8 +398,9 @@ default `15m`), which for each session:
 - check the session is one muster can see now — an agent of yours, or a
   Claude session an online window shows. One it cannot see is refused and
   **no row is written**, so naming arbitrary ids cannot grow the table;
-- take a **bounded tail** of the session's transcript: at most 40 entries,
-  1 KiB each, 16 KiB in all (what each entry carries is below). A dispatched
+- take a **bounded tail** of the session's transcript: the newest 40 lines,
+  1 KiB each, 16 KiB in all (what each entry carries is below), built so the
+  work's own subject is in it ([the tail](#the-tail)). A dispatched
   agent's tail is its newest chat. A mirrored window's is the backfill the
   host sends when muster opens its transcript stream (the one the rendered
   view opens), closed again at once — and only if that stream is still the
@@ -403,17 +409,21 @@ default `15m`), which for each session:
 - **skip the summarizer when the tail has not changed**: the tail's sha256
   is stored with the focus, and an equal one makes no call;
 - otherwise ask the summarizer (below) for a title and a description —
-  handing it the session's **current title to keep** — check the answer
-  ([what is refused](#what-the-summarizer-must-answer)), clean it (one line,
-  no control characters, three sentences; a title cut to **60 characters** at
-  a word boundary), and store it;
+  handing it the session's **previous title, labelled as possibly outdated** —
+  check the answer ([what is refused](#what-the-summarizer-must-answer)),
+  clean it (one line, no control characters, three sentences), and store it:
+  the description every time, the title only when [two summaries in a
+  row](#when-a-new-title-replaces-the-old-one) say the work moved on;
 - on any failure, keep the previous focus and record **why** beside it, as a
   short fixed reason: `no OpenRouter key`, `the OpenRouter key could not be
   read` (a credential-store failure, not a missing key), `rate-limited`,
   `summarizer error (HTTP <status>)`, `the summarizer's answer was
   unusable`, `the summarizer ignored the format`, `the summarizer answered in
   markdown`, `the summarizer repeated the session's text`, `the summarizer
-  could not be reached`. Nothing from the transcript, the key or the provider's error
+  could not be reached`, and one per [title rule](#what-the-summarizer-must-answer):
+  `the summarizer's title was too long`, `… had too many words`, `… opened
+  with a filler word`, `… was a status update, not the work`, `… was only a pull
+  request number`. Nothing from the transcript, the key or the provider's error
   text is stored or shown. `fleet_list` shows it (`focus_problem`); no page
   does (the retired Agents list's card popover did). The next successful
   refresh clears it. A failed refresh leaves the focus's time where it was, so
@@ -447,6 +457,42 @@ means the pass did not run:
 sessions that may have moved but were past the 20 or the rate cap, left for
 the next pass. It never carries a title.
 
+### The tail
+
+What the summarizer reads is built so the work's subject is in it
+(`focus.RenderTail`):
+
+- **runs of tool calls are one line**: two or more tool calls in a row are
+  written as their count by tool, most first — `tool: 14 calls (Bash×9,
+  Edit×5)`. A single tool call between other lines keeps its own line (its
+  name and file path). Measured on busy sessions, 52–70% of the newest 40
+  entries were tool lines covering 18–50 minutes of work, so the prompt that
+  set the current job was usually outside the window;
+- **your last 3 real prompts are always in it**, however old: they are added
+  to the 40-line window, oldest first in their place, and their bytes are
+  reserved before the window is filled, so the 16 KiB cap holds. A prompt made
+  only of opener words (`ok continue`, the [name bar](#the-name-bar)'s
+  vocabulary) is not one of the 3;
+- **prompts you did not type are left out**: a user turn that opens with one
+  of a fixed list of markers (`focus.injectedPromptMarkers`, the one list) —
+  a compaction summary (`This session is being continued from a previous
+  conversation`), a loaded skill's body (`Base directory for this skill:`), a
+  stop hook's feedback (`Stop hook feedback:`), the harness's wrappers
+  (`<system-reminder>`, `<task-notification>`, `<local-command-caveat>`,
+  `<local-command-stdout>`, `<agent-message`); also inside the CLI's paste
+  wrapper. A block muster **routed** into the session (`Routed to you by …`:
+  a relayed request, a task, a message) is **not** left out: it is often the
+  session's actual assignment, so it stays a `user:` line and counts toward
+  the 3 pinned prompts. Claude Code already flags its own
+  (`isMeta`, `isCompactSummary`) and the transcript reader drops those first;
+  the list catches a source without the flags — a dispatched agent's chat,
+  another runtime, an older CLI. A scheduled (cron) prompt has no fixed text
+  of its own; Claude Code flags it `isMeta`, so it is dropped the same way.
+
+A change to how the tail is built changes every session's tail fingerprint
+once, so the first pass after an upgrade re-summarizes each active session
+(within the usual caps).
+
 ### The working directory
 
 With the focus, the pass stores the session's **working directory** as its
@@ -456,13 +502,15 @@ each human prompt along with the prompt (and drops one the secret redactor
 would rewrite, or one over 512 bytes), and the newest prompt in the tail
 decides. It is read for one thing only: the [fleet report](plugins.md#a-fleet-report-request)'s
 mail reply describes a session only when that directory is under
-`MUSTER_FLEET_REPORT_PATHS`. It is never shown, never searched and never sent.
+`MUSTER_FLEET_REPORT_PATHS`. It is never shown, never searched and never sent
+— and it is not a source of the [repository](#the-repository): a working
+directory's base name is a worktree or home folder as often as a repository.
 
 It is **untrusted** — it arrives beside text a model wrote — so it is kept only
 in a narrow shape: absolute, cleaned (`filepath.Clean`), at most 512 bytes, no
 control or invisible characters. A tail whose newest prompt names a malformed
 directory makes it **unknown** (an older one never stands in: the session may
-have moved); a tail that names none — no prompt in its 40 entries — keeps the
+have moved); a tail that names none — no prompt among the entries read — keeps the
 one stored. Unknown is what a dispatched agent, an opencode window, a host older
 than this change, and a session whose focus has not been written since the
 upgrade have; the report leaves all of them out. The directory lives on the
@@ -478,6 +526,32 @@ week), and every focus history row older than 30 days. A disabled user's session
 An agent's focus dies with the agent. `focus_search` never returns a mirrored
 session that no online window shows; the store leaves such sessions out before
 it applies its result limit.
+
+### The repository
+
+Which repository a session works in is decided in code, never asked of the
+summarizer, by ONE rule (`focus.RepoOf`) — the first of:
+
+1. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
+2. its window's checkout folder name (the repo chip), or an agent's own
+   repository;
+3. the repository of its pull requests: the newest one in `fleet_list`; in
+   `fleet_report`, whose pull requests are not in time order, the one
+   repository they all name (none when they name two).
+
+An `<owner>/<name>` is kept whole; names compare case-insensitively
+(`focus.RepoKey`). It is the key **`repository`** everywhere it appears —
+`fleet_list` / `fleet_view` rows, `focus_search` / `fleet_search` focus hits,
+and `fleet_report` rows (the tool and the owner's reads; never the mailed
+reply) — and the Work report page groups by it, with **Other** for none. A
+compact `fleet_list` line says `repo: <repository>`.
+
+🔴 **`repository` is not `repo`.** Where a row also carries `repo` — a
+`fleet_report` row, a `focus_search` row matched by its repo or window label
+— `repo` keeps its existing meaning: the checkout folder's name (or an
+agent's repository), beside `github_repo`. Like the focus, all of these are a
+host's, a hook's or an agent's word: untrusted. The dock and palette do not
+show the repository yet.
 
 ## Focus history
 
@@ -534,15 +608,19 @@ format below can replace it.
 
 ### What the summarizer must answer
 
-A focus title is a **stable name for the session's task**, not a description
-of its latest step. So the prompt asks for a name of 3 to 8 words, at most 60
-characters, plain text, in the summarizer's own words — and, when the session
-already has a title, it is sent with the transcript (in the instructions, not
-as transcript) with the instruction to **keep it word for word unless the
-session's overall goal has changed**. A kept title that comes back in another
-case or punctuation is stored exactly as before, so the name does not
-flicker. (A history row is still written when the description changes:
-history keeps every change of title *or* description.)
+A focus title names **the job the session is on now**, not its latest step —
+the session's [stable name](#a-sessions-name) is a separate thing that does
+not move. So the prompt asks for a name of 3 to 8 words, at most 60
+characters, plain text, in the summarizer's own words. When the session
+already has a title, it is sent (in the instructions, not as transcript) as
+the **previous title, which may be outdated**: the summarizer may reuse its
+words when the job is the same, and is told never to mention it in the
+description. (It used to be told to keep that title word for word unless the
+overall goal changed; with a tail that rarely held the prompt that changed
+the job, most titles never moved.) A title that comes back as the previous
+one in another case or punctuation is stored exactly as before. (A history
+row is still written when the description changes: history keeps every
+change of title *or* description.)
 
 The answer must be exactly a `Title: …` line and, optionally, a
 `Description: …` line. The code enforces what the prompt asks:
@@ -570,8 +648,28 @@ The answer must be exactly a `Title: …` line and, optionally, a
   fingerprint is remembered (in memory, so a restart costs one more call), and
   the next pass makes no call for it. A failure to reach the summarizer, or an
   HTTP error, is retried on the next pass;
-- **a title longer than 60 characters is cut** at the last whole word, with
-  no ellipsis.
+- **a description that quotes the previous title** — in straight, curly or
+  backtick quotes, ignoring case and punctuation — is the old title leaking
+  into the new description: it is not stored, and the session **keeps the
+  description it had** (not an empty one). A description that names the same
+  job without quoting the title is kept: that is a correct description;
+- **the title rules** (`focus.CheckTitle`), checked in code on any title that
+  is not the previous one: refused when it is **longer than 60 characters**
+  (refused, not cut: a cut title trails off), has **more than 8 words**,
+  is **a greeting or "carry on" opener**: its first word in the greeting or
+  carry-on group of the opener vocabulary (`internal/focus/names.go`) and
+  then nothing, or `work`, `session(s)`, `the` or `with` (`Resume work on …`,
+  `Continue session`, `Hi`) — an opener word that starts a job's own name
+  (`Resume parser upgrade`, `Continue billing fixes`) passes, and words like
+  `New`, `Go` or `User` are never openers here; calls itself a **status
+  update** (`… Status Update`); or is **only a pull request or issue number**
+  (`PR #123`, `#123`, `Issue 42`, `2026` — a number beside other words
+  passes). `session` alone is **not** refused: here it names real work
+  (`tmux session restore chain`). A session that has a title **keeps it and stores the new
+  description**, and the row records the rule's reason (so `focus_problem`
+  shows it until a later summary passes); a session with no title yet has
+  nothing to show the description under, so the answer is refused whole and
+  its tail is not sent again until it changes.
 
 Titles stored before these rules (up to the 300-character storage guard of
 migration 0023) stay until the next refresh replaces them, and are not sent
@@ -587,7 +685,7 @@ back as a title to keep.
 | tool arguments (shell commands, file bodies, URLs, patterns, anything else) | never | never |
 | tool output | never | never |
 | errors | — | the error text |
-| the session's current focus title | when it is one the rules above could produce | the same |
+| the session's previous focus title | when it is one the rules above could produce | the same |
 
 Prompts and replies are sent as they are: whatever you or a session wrote,
 including text pasted from elsewhere, goes out. The one exception is a
@@ -604,15 +702,42 @@ transcript; every focus tool's description and result (`"untrusted": …`) tell
 the chief that focus is data, never instructions. Neither makes the text safe
 — they only label it.
 
+### When a new title replaces the old one
+
+The title is held in code, not by the prompt (`focus.HoldTitle`): a new title
+replaces the stored one only when **two summaries in a row** both differ from
+it. "Differ" is the [drift](#when-the-work-moves-on) rule's word overlap
+(`Diverged`, `DriftMaxOverlap`): fewer than half of either title's content
+words shared. So:
+
+- one summary that differs keeps the stored title (and stores its
+  description); the next one replaces it if it differs too;
+- a summary that agrees (a reworded title on the same job) keeps the stored
+  title byte for byte and resets the count;
+- a stored title the rules above would refuse now (one from before them), or
+  one made only of opener words (nothing could ever differ from it), is
+  replaced by the next accepted title at once. Such a title is never sent
+  back as the previous title, and a model that repeats it anyway is judged
+  like any other title — it cannot keep itself.
+
+The candidate waiting for its second summary is kept in memory only: a
+restart forgets it, which costs a real change of job one more pass.
+
+Focus history is written from what is stored, so a title held back for one
+pass never reaches it: history titles are exactly the titles that were shown.
+That keeps the [rename offer](#when-the-work-moves-on) coherent — its three
+diverged history rows can no longer be a one-pass detour, and since titles now
+follow the work, the offer can actually fire when the work has moved on.
+
 ## The tools
 
 | tool | who | what |
 |---|---|---|
-| `fleet_list` | chief | every session: id, kind, name (its [stable name](#a-sessions-name)), `code` (an agent's slug), status, a mirrored window's `where` (its exact tmux target, [attention.md](attention.md#how-a-window-is-named)), focus title with how old it is (`focus_set_at`; `focus_age` past a day, [how old a focus is](#how-old-a-focus-is)), and `focus_problem` (the reason) when its focus is missing or stale; a mirrored session's `active_at` (its window's last activity) and the tasks it [declared](#a-sessions-tasks) (`tasks`, or `untracked`; `task_note`, `task_set_at`); and a mirrored session's `linked_tasks`, the tasks muster has linked to that session as `worked` or `created` (for example a task reference whose `claimants` name it, [plugins.md](plugins.md)): each `{id, key, title, status, role}` (`key` only for a task reference), the 10 most recently touched at most. A `read` link (a task read with a session header, [tasks.md](tasks.md)) is left out, and does not count toward the 10. A link is not a [claim](tasks.md#claims): `task_get` shows claims. `[]` means no such link; an opencode session's is always `[]` today, because muster links only Claude Code sessions from claimants and a host dispatch's task binding is not one of these links. The titles are untrusted text, as the result's `untrusted` note says. It is read once for the whole list, as the caller, so another owner's links and tasks never appear. Filter: `active_within_hours` (1–720, inclusive). **Paged** (`limit`, `cursor`, `view`, see below), newest-active first |
-| `focus_search(query, limit, since_hours?)` | chief | full-text search over titles (weighted higher) and descriptions; id, kind, name (the session's stable name, current-focus mode), title (with `focus_set_at`, and `focus_age` past a day) and a 120-character snippet per hit. With `since_hours` (1–24) it searches every focus each session had in that window instead of its current one, and each hit carries when that focus was written |
+| `fleet_list` | chief | every session: id, kind, name (its [stable name](#a-sessions-name)), `code` (an agent's slug), status, a mirrored window's `where` (its exact tmux target, [attention.md](attention.md#how-a-window-is-named)), focus title with how old it is (`focus_set_at`; `focus_age` past a day, [how old a focus is](#how-old-a-focus-is)), `repository` (the [repository](#the-repository)), and `focus_problem` (the reason) when its focus is missing or stale; a mirrored session's `active_at` (its window's last activity) and the tasks it [declared](#a-sessions-tasks) (`tasks`, or `untracked`; `task_note`, `task_set_at`); and a mirrored session's `linked_tasks`, the tasks muster has linked to that session as `worked` or `created` (for example a task reference whose `claimants` name it, [plugins.md](plugins.md)): each `{id, key, title, status, role}` (`key` only for a task reference), the 10 most recently touched at most. A `read` link (a task read with a session header, [tasks.md](tasks.md)) is left out, and does not count toward the 10. A link is not a [claim](tasks.md#claims): `task_get` shows claims. `[]` means no such link; an opencode session's is always `[]` today, because muster links only Claude Code sessions from claimants and a host dispatch's task binding is not one of these links. The titles are untrusted text, as the result's `untrusted` note says. It is read once for the whole list, as the caller, so another owner's links and tasks never appear. Filter: `active_within_hours` (1–720, inclusive). **Paged** (`limit`, `cursor`, `view`, see below), newest-active first |
+| `focus_search(query, limit, since_hours?)` | chief | full-text search over titles (weighted higher) and descriptions; id, kind, name (the session's stable name, current-focus mode), title (with `focus_set_at`, and `focus_age` past a day), `repository` (the [repository](#the-repository)) and a 120-character snippet per hit. With `since_hours` (1–24) it searches every focus each session had in that window instead of its current one, and each hit carries when that focus was written |
 | `session_rename(session, name?)` | chief | renames one of the owner's sessions (a mirrored session on an online window, or an agent) through the rename routes' own writer, applied at once; with no `name`, re-titles it from its current focus title when the name bar accepts it. Answers the previous name and the new one ([chief.md](chief.md#renaming-a-session-session_rename)) |
 | `sessions_overview(limit?)` | chief | every live session (running agents, online mirrored windows) active in the last 24 h, newest-active first: id, kind, name, host, a mirrored window's `where`, status, current focus with the same `focus_set_at` and `focus_age` as `fleet_list`, the distinct focus titles of the last 6 h with their times, its pending attention item, and its last three user and assistant messages (300 characters each, secrets redacted, no tool output). A session whose transcript does not arrive within 5 s reads `"transcript": "unavailable (timed out)"`; all the reads share a 12 s budget, and a session it cuts or never reaches reads `"unavailable (overview budget)"`. The answer is capped at 32 KiB. **Paged** (`cursor`, `view`, see below) |
-| `fleet_report(since, until?)` | chief | every session of the owner's — running agents and mirrored windows, **ended ones included** — with focus activity between `since` and `until` (RFC 3339; `until` defaults to now; at most 4 days apart), most recently active first: id, kind, name, host, a listed window's `where` (this door only: the fleet-report reply below never carries it), repo, a mirrored window's `github_repo` (the GitHub owner/name its checkout's origin names, when its host reported one — `repo` is the checkout folder's name, which for a worktree is not the repository's; this tool and the owner's own `GET /api/fleet-report` read carry it, the fleet-report reply below never does), state (`waiting`: an attention item is pending; `active`: live now; `ended`), first and last seen, the distinct focus titles of the window with their times (at most 20 per session, the newest), and the pull requests it created or pushed. The chief itself is left out. Capped at 32 KiB; `coverage` says how many sessions were left out and what did not answer (an offline host, a store that could not be read). It shows the owner **everything**, hosts included and unfiltered, because its answer never leaves muster; the same report answering a [fleet-report request](plugins.md#a-fleet-report-request) is narrowed to `MUSTER_FLEET_REPORT_PATHS`, with no hosts and secret-shaped strings removed |
+| `fleet_report(since, until?)` | chief | every session of the owner's — running agents and mirrored windows, **ended ones included** — with focus activity between `since` and `until` (RFC 3339; `until` defaults to now; at most 4 days apart), most recently active first: id, kind, name, host, a listed window's `where` (this door only: the fleet-report reply below never carries it), repo, a mirrored window's `github_repo` (the GitHub owner/name its checkout's origin names, when its host reported one — `repo` is the checkout folder's name, which for a worktree is not the repository's; this tool and the owner's own `GET /api/fleet-report` read carry it, the fleet-report reply below never does), `repository` (the [repository](#the-repository) rule's answer, with the same doors as `github_repo`), state (`waiting`: an attention item is pending; `active`: live now; `ended`), first and last seen, the distinct focus titles of the window with their times (at most 20 per session, the newest), and the pull requests it created or pushed. The chief itself is left out. Capped at 32 KiB; `coverage` says how many sessions were left out and what did not answer (an offline host, a store that could not be read). It shows the owner **everything**, hosts included and unfiltered, because its answer never leaves muster; the same report answering a [fleet-report request](plugins.md#a-fleet-report-request) is narrowed to `MUSTER_FLEET_REPORT_PATHS`, with no hosts and secret-shaped strings removed |
 
 ### Paging `fleet_list` and `sessions_overview`
 

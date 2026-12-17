@@ -8,18 +8,22 @@ import (
 )
 
 // WHAT A SUMMARIZER'S ANSWER MUST BE BEFORE IT IS STORED (Accept). The prompt
-// ASKS for a short, stable, plain title in the summarizer's own words; this is
+// ASKS for a short, plain title in the summarizer's own words; this is
 // where the code ENFORCES it, for every Summarizer, because a model is free to
 // ignore a prompt — and the one in production did: titles past 60 characters,
 // sentences in transcript voice, and a title that was the session's own
 // assistant text word for word, markdown included.
 
 // TitleCapRunes is the longest title Accept lets through: the length the
-// prompt asks for, enforced in code. A longer one is cut at a word boundary
-// (CapTitle). It is a DISPLAY bound, distinct from MaxTitleRunes, the storage
-// guard migration 0023 holds — a stored title from before this cap can still
-// be longer.
+// prompt asks for, enforced in code. A longer one is REFUSED (ErrTitleTooLong),
+// not cut: a cut title reads as a phrase that trails off. It is a DISPLAY
+// bound, distinct from MaxTitleRunes, the storage guard migration 0023 holds —
+// a stored title from before this cap can still be longer.
 const TitleCapRunes = 60
+
+// MaxTitleWords is the most words (runs between spaces) a title may have: the
+// prompt's "3 to 8 words", enforced in code.
+const MaxTitleWords = 8
 
 // The verbatim-text test (verbatim): an answer of at least verbatimMinWords
 // words, of whose word verbatimN-grams at least verbatimShare also occur in
@@ -60,39 +64,154 @@ func plainTitle(title string) string {
 //   - a code fence in either part, or a title that is markdown (markdownTitle,
 //     after plainTitle), is ErrMarkdown;
 //   - a title that names prev — the same words, ignoring case, spacing and
-//     punctuation — is prev itself, byte-identical, so the session's name does
-//     not flicker; and a KEPT title is never judged a copy (it was asked for
-//     word for word);
+//     punctuation — is prev itself, byte-identical, so the title does not
+//     flicker; and a KEPT title is never judged a copy or by the title rules;
 //   - any other title that is mostly the tail's assistant lines word for word
 //     (verbatim) is ErrTranscriptText;
 //   - a description that is mostly the assistant lines word for word is
-//     DROPPED, and the title kept;
-//   - the title is cut to TitleCapRunes at a word boundary (CapTitle).
+//     DROPPED (""), and the title kept;
+//   - a description that QUOTES prev (quotesTitle: prev, in straight, curly or
+//     backtick quotes) is the old title leaking into it: it is replaced by
+//     prevDesc, the description stored now, so the session keeps the one it
+//     had rather than an empty one. A description that merely names the job
+//     prev names, unquoted, is kept: that is a correct description;
+//   - any other title that breaks a title rule (CheckTitle) is that rule's
+//     error, wrapping ErrTitleRule — and, unlike every other refusal, it comes
+//     back WITH sum (its description checked as above), so the refresh can
+//     keep the stored title and still store the description.
 //
-// A refusal stores nothing: the refresh records the reason and the session
-// keeps the focus it had.
-func Accept(sum Summary, tail, prev string) (Summary, error) {
+// Any other refusal stores nothing: the refresh records the reason and the
+// session keeps the focus it had.
+func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 	if strings.Contains(sum.Title+sum.Description, "```") {
 		return Summary{}, ErrMarkdown
 	}
-	sum.Title = plainTitle(sum.Title)
+	sum.Title = trimTitle(plainTitle(sum.Title))
 	if markdownTitle.MatchString(sum.Title) {
 		return Summary{}, ErrMarkdown
 	}
 	replies := assistantText(tail)
-	if prev != "" && sameTitle(sum.Title, prev) {
+	// Only a previous title the rules accept can be KEPT: a rule-breaking one
+	// (a legacy title, never fed back: FeedableTitle) echoed by the model is
+	// judged like any other title, or it would keep itself forever.
+	kept := prev != "" && FeedableTitle(prev) && sameTitle(sum.Title, prev)
+	if kept {
 		sum.Title = prev
 	} else if verbatim(sum.Title, replies) {
 		return Summary{}, ErrTranscriptText
 	}
-	if verbatim(sum.Description, replies) {
+	switch {
+	case verbatim(sum.Description, replies):
 		sum.Description = ""
+	case quotesTitle(sum.Description, prev):
+		sum.Description = prevDesc
 	}
-	sum.Title = CapTitle(sum.Title)
 	if sum.Title == "" {
 		return Summary{}, ErrEmpty
 	}
+	if !kept {
+		if err := CheckTitle(sum.Title); err != nil {
+			return sum, err
+		}
+	}
 	return sum, nil
+}
+
+// CheckTitle is nil for a title the title rules accept, or the first rule it
+// breaks:
+//   - longer than TitleCapRunes: ErrTitleTooLong (refused, never cut);
+//   - more than MaxTitleWords words (runs between spaces):
+//     ErrTitleTooManyWords;
+//   - a greeting or "carry on" opener (leadOpeners, the name bar's own
+//     vocabulary) as its first word, followed by nothing or by one of
+//     openerFollowers ("Resume work on …", "Continue session", "Hi"):
+//     ErrTitleOpener. An opener word that starts a job's own name ("Resume
+//     parser upgrade", "Continue billing fixes") is allowed;
+//   - the words "status update(s)": ErrTitleStatusUpdate — a focus title
+//     names the work, not a report on it. ("session" is NOT refused: in this
+//     product it is a word of real work — "tmux session restore chain".)
+//   - only a pull request or issue number ("PR #123", "#123", "Issue 42",
+//     "2026"): ErrTitleBareNumber. A number beside other words is not.
+func CheckTitle(title string) error {
+	if utf8.RuneCountInString(title) > TitleCapRunes {
+		return ErrTitleTooLong
+	}
+	if len(strings.Fields(title)) > MaxTitleWords {
+		return ErrTitleTooManyWords
+	}
+	w := words(title)
+	if len(w) > 0 && leadOpenerWords[w[0]] && (len(w) == 1 || openerFollowers[w[1]]) {
+		return ErrTitleOpener
+	}
+	for i, x := range w {
+		if x == "status" && i+1 < len(w) && (w[i+1] == "update" || w[i+1] == "updates") {
+			return ErrTitleStatusUpdate
+		}
+	}
+	if bareNumber(w) {
+		return ErrTitleBareNumber
+	}
+	return nil
+}
+
+// openerFollowers are the words that, right after a leading opener word, make
+// the title an opener rather than a job's name: "Resume WORK on …", "Continue
+// SESSION", "Continuing WITH the …", "Hello THE team".
+var openerFollowers = setOf("work", "session", "sessions", "the", "with")
+
+// numberWords are the words a bare pull request or issue number title may hold
+// besides the number itself.
+var numberWords = setOf("pr", "prs", "pull", "request", "issue", "issues", "ticket", "number", "no")
+
+// bareNumber reports whether w (a title's words) is only a number, with at most
+// the words that name what it numbers (numberWords).
+func bareNumber(w []string) bool {
+	digits := false
+	for _, x := range w {
+		switch {
+		case strings.Trim(x, "0123456789") == "":
+			digits = true
+		case !numberWords[x]:
+			return false
+		}
+	}
+	return digits
+}
+
+// titleQuotes are the quote marks quotesTitle reads a quoted title between:
+// straight, curly and backtick.
+const titleQuotes = "'\"`\u2018\u2019\u201c\u201d"
+
+// maxQuotedBytes bounds the text between two quote marks quotesTitle compares:
+// past any title Accept could have stored.
+const maxQuotedBytes = 4 * TitleCapRunes
+
+// quotesTitle reports whether text holds title between two quote marks
+// (titleQuotes, any pairing): "resolved the 'Nightly export repair' issue".
+// The quoted text is the same title when sameTitle says so (case, spacing and
+// punctuation ignored). An unquoted mention of the same words is not a quote.
+func quotesTitle(text, title string) bool {
+	if len(words(title)) == 0 {
+		return false
+	}
+	var at []int
+	for i, r := range text {
+		if strings.ContainsRune(titleQuotes, r) {
+			at = append(at, i)
+		}
+	}
+	for x, i := range at {
+		_, n := utf8.DecodeRuneInString(text[i:])
+		for _, j := range at[x+1:] {
+			if j-(i+n) > maxQuotedBytes {
+				break
+			}
+			if sameTitle(text[i+n:j], title) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // assistantText is the text of tail's assistant lines (RenderTail writes one
@@ -108,34 +227,22 @@ func assistantText(tail string) string {
 	return b.String()
 }
 
-// CapTitle is title at most TitleCapRunes runes: cut at the last word
-// boundary inside the cap (a single word longer than the cap is cut at the
-// cap), with trailing punctuation and any ellipsis — which the prompt forbids
-// and a cut title must not claim — removed.
-func CapTitle(title string) string {
-	title = strings.TrimSpace(title)
-	if utf8.RuneCountInString(title) > TitleCapRunes {
-		r := []rune(title)
-		cut := string(r[:TitleCapRunes])
-		if !unicode.IsSpace(r[TitleCapRunes]) {
-			if i := strings.LastIndexFunc(cut, unicode.IsSpace); i > 0 {
-				cut = cut[:i]
-			}
-		}
-		title = cut
-	}
+// trimTitle is title with surrounding space, a trailing ellipsis and trailing
+// punctuation removed.
+func trimTitle(title string) string {
 	return strings.TrimRightFunc(strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(title), "…"), "..."),
 		func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",;:.-–—…", r) })
 }
 
 // FeedableTitle reports whether a stored title may be fed back to the
-// summarizer as the one to keep (Request.PrevTitle): one Accept could have
-// produced — within TitleCapRunes, not markdown. A title stored before the cap
-// (up to the 300-rune guard, or transcript prose) is not fed back, so the
-// summarizer is never told to keep a runaway.
+// summarizer as the previous title (Request.PrevTitle): one Accept could have
+// produced and kept — within TitleCapRunes, not markdown, passing the title
+// rules (CheckTitle) and not an opener (isOpener). A title stored before
+// these rules (a runaway up to the 300-rune guard, a status-update or opener
+// title) is not fed back, so the summarizer is never handed one to echo.
 func FeedableTitle(title string) bool {
 	return title != "" && utf8.RuneCountInString(title) <= TitleCapRunes && plainTitle(title) == title &&
-		!markdownTitle.MatchString(title)
+		!markdownTitle.MatchString(title) && CheckTitle(title) == nil && !isOpener(title)
 }
 
 // sameTitle reports whether a and b are one title written differently: the

@@ -153,7 +153,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			out.subjects = append(out.subjects, fleetSubject{kind: chiefnudge.KindAgent, key: strconv.FormatInt(a.ID, 10), agent: a,
 				chief: isChief(a), activeAt: at,
 				row: fleetListRow{ID: sub.String(), Kind: agents.ResolveKind(a.Kind),
-					Name: fi.agentName(a).Text, Code: a.Name, Status: status, Focus: fi[sub].Title,
+					Name: fi.agentName(a).Text, Code: a.Name, Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf("", a.Repo, ""),
 					focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem()}})
 		}
 	}
@@ -174,7 +174,8 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			continue
 		}
 		r := fleetListRow{ID: sub.String(), Kind: "mirror", Name: codeName(fi.mirrorName(e), e), Host: e.Host,
-			Where: e.Where(), Status: status, Focus: fi[sub].Title, focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem(),
+			Where: e.Where(), Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf(e.GitHubRepo, e.Repo, ""),
+			focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem(),
 			TaskLink: focus.TaskLink{Keys: tasks.Keys, None: tasks.None, Note: tasks.Note}}
 		if at := e.ActiveAt(); !at.IsZero() {
 			r.ActiveAt = at.UTC().Format(time.RFC3339)

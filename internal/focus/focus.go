@@ -191,9 +191,16 @@ const (
 	ReasonTranscriptText = "the summarizer repeated the session's text"
 	// ReasonMarkdown: the answer was markdown — a code fence, or a title that
 	// is a heading, **bold** or a link (ErrMarkdown).
-	ReasonMarkdown    = "the summarizer answered in markdown"
-	ReasonUnreachable = "the summarizer could not be reached"
-	ReasonFailed      = "the refresh failed"
+	ReasonMarkdown = "the summarizer answered in markdown"
+	// The title rules (CheckTitle): the title is refused — the session keeps
+	// the one it had — and, when it had one, the new description is stored.
+	ReasonTitleTooLong = "the summarizer's title was too long"
+	ReasonTitleWords   = "the summarizer's title had too many words"
+	ReasonTitleOpener  = "the summarizer's title opened with a filler word"
+	ReasonTitleStatus  = "the summarizer's title was a status update, not the work"
+	ReasonTitleNumber  = "the summarizer's title was only a pull request number"
+	ReasonUnreachable  = "the summarizer could not be reached"
+	ReasonFailed       = "the refresh failed"
 )
 
 // Reason is err as a short, non-secret reason (the Reason* constants, or
@@ -217,6 +224,16 @@ func Reason(err error) string {
 		return ReasonTranscriptText
 	case errors.Is(err, ErrMarkdown):
 		return ReasonMarkdown
+	case errors.Is(err, ErrTitleTooLong):
+		return ReasonTitleTooLong
+	case errors.Is(err, ErrTitleTooManyWords):
+		return ReasonTitleWords
+	case errors.Is(err, ErrTitleOpener):
+		return ReasonTitleOpener
+	case errors.Is(err, ErrTitleStatusUpdate):
+		return ReasonTitleStatus
+	case errors.Is(err, ErrTitleBareNumber):
+		return ReasonTitleNumber
 	case errors.Is(err, ErrMalformed), errors.Is(err, ErrOversized), errors.Is(err, ErrEmpty):
 		return ReasonUnusable
 	case errors.Is(err, ErrUnreachable):
