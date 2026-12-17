@@ -282,3 +282,40 @@ func TestTheWorkReportCardDrawsFocusTextPlain(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWorkReportCardDoesNotRepeatItsName: a session whose name is still
+// its current focus title (the name froze from its first title) draws that
+// text ONCE, as its heading — compared after the title rule and
+// case-insensitively, so "**Fixing** the `EXPORT`" is the name "Fixing the
+// export" — and keeps the focus's age and description. CONTROL: a name that
+// differs from the title draws both, name first.
+//
+// Red before: the card read "Fixing the export | Working now | Fixing the
+// EXPORT | … · 2d | …", the same words twice in a row.
+func TestTheWorkReportCardDoesNotRepeatItsName(t *testing.T) {
+	now := time.Date(2000, 1, 3, 12, 0, 0, 0, time.UTC)
+	card := func(name string) FleetReportSession {
+		return FleetReportSession{Name: name, RepoKey: "acme/osprey", RepoName: "acme/osprey", State: "active",
+			First: now.Add(-50 * time.Hour), Last: now.Add(-time.Hour),
+			Current: &FleetReportFocus{Title: "**Fixing** the `EXPORT`", Description: "Two sentences. About the export.",
+				At: now.Add(-49 * time.Hour)}}
+	}
+	// The age as the top layer reads it: its tooltip and label, then its text.
+	const age = "Summary from 2 days ago | Summary from 2 days ago | · 2d"
+	for _, c := range []struct {
+		name, want string
+	}{
+		{"Fixing the export", "Fixing the export | Working now | " + age + " | Two sentences. About the export. | Started 2 days ago"},
+		{"Osprey importer", "Osprey importer | Working now | Fixing the EXPORT | " + age + " | Two sentences. About the export. | Started 2 days ago"},
+	} {
+		texts, err := plainscan.TopLayerTexts(fleetReportCardPage(t, card(c.name), now))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.Join(texts, " | ")
+		i := strings.Index(got, c.name)
+		if i < 0 || !strings.HasPrefix(got[i:], c.want) {
+			t.Errorf("name %q: the card reads\n  %q\nwant from its name\n  %q", c.name, got, c.want)
+		}
+	}
+}

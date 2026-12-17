@@ -154,9 +154,10 @@ type fleetSession struct {
 	// reads only: the mail's shape is the contract's, exactly.
 	GitHubRepo *string `json:"github_repo,omitempty"`
 	// Repository is the repository the session works in by THE ONE
-	// repository rule (focus.RepoOf, via repository): github_repo, else repo,
-	// else its pull requests' one repository — what the page groups by, and the same `repository` that
-	// fleet_list and focus_search rows carry. repo and github_repo keep their
+	// repository rule (focus.RepoOf, via repository): the repository most of
+	// its pull requests in the window target, else github_repo, else repo —
+	// what the page groups by, and the same `repository` that fleet_list and
+	// focus_search rows carry. repo and github_repo keep their
 	// meanings (the folder or agent repo; the window's origin). The chief's
 	// door and the owner's reads only: the mail's shape is the contract's.
 	Repository *string `json:"repository,omitempty"`
@@ -170,6 +171,16 @@ type fleetSession struct {
 	LastSeen  string             `json:"last_seen"`
 	Focus     []fleetFocus       `json:"focus"`
 	PRs       []string           `json:"prs"`
+	// prRepos is the collector's fleetFact.PRRepos (never encoded): the
+	// repository rule's pull requests newest first, nil when unknown.
+	prRepos []string
+}
+
+// sessionPRReposNewest is the pull-request store's newest-first read of a
+// window's pull requests (plugins.PGStore.SessionPRReposNewest); a store
+// without it leaves the repository rule the report's name order.
+type sessionPRReposNewest interface {
+	SessionPRReposNewest(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]string, error)
 }
 
 // fleetCurrentFocus is a session's latest stored focus (focus.Focus): its
@@ -268,6 +279,10 @@ type fleetFact struct {
 	// TitlesOmitted counts the window's older titles past focus.MaxWindowTitles.
 	TitlesOmitted int
 	PRs           []string // every pull request recorded for it, uncapped; nil none
+	// PRRepos is PRs' repositories, one per pull request, newest first
+	// (sessionPRReposNewest), for the repository rule; nil when that order
+	// was not read (the rule then weighs PRs as they are, in name order).
+	PRRepos []string
 	// Cwd is the working directory stored with its focus, as stored (raw;
 	// focus.CleanCwd decides whether it is known). "" unknown.
 	Cwd string
@@ -389,6 +404,7 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		}
 	}
 	prs := map[string][]string{}
+	var prRepos map[string][]string
 	if s.ext.PRSessions == nil {
 		c.PRsUnread = "not recorded"
 	} else if got, err := s.ext.PRSessions.SessionPRs(ctx, mirrorKeys, since); err != nil {
@@ -396,6 +412,15 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		c.PRsUnread = "could not be read"
 	} else {
 		prs = got
+		// The same pull requests newest first, for the repository rule's
+		// tie (fleetFact.PRRepos). Not read: the rule weighs them in name
+		// order, and the report is otherwise whole.
+		if r, ok := s.ext.PRSessions.(sessionPRReposNewest); ok {
+			if prRepos, err = r.SessionPRReposNewest(ctx, mirrorKeys, since); err != nil {
+				s.logger.Printf("fleet_report: session pr recency: %v", err)
+				prRepos = nil
+			}
+		}
 	}
 
 	// Each session's working directory is the one its focus row stores
@@ -449,6 +474,9 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 				}
 			}
 			f.PRs = prs[w.Subject.Key]
+			if prRepos != nil {
+				f.PRRepos = prRepos[w.Subject.Key]
+			}
 		}
 		if pending[w.Subject] != nil {
 			f.State = "waiting"
@@ -652,6 +680,7 @@ func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *stri
 			// a title (mirror's qualify) — a host label inside the name.
 			row.Name, row.Host, row.Where = f.Title, "", ""
 		}
+		row.prRepos = f.PRRepos
 		if f.PRs != nil {
 			row.PRs = f.PRs
 			if mail != nil && len(f.PRs) > fleetMaxPRs {

@@ -50,7 +50,7 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"a tool like agent_destroy takes; a mirrored window's codename and tmux address are in where), status, focus title " +
 				"(what it is working on) with how old it is — focus_set_at, and focus_age " +
 				"(\"2d\") past a day: an old title may no longer be what the session is doing — repository (the repository it works in, " +
-				"decided by muster from its window, its agent or its pull requests, not by the summarizer) — and, when a session has no focus or a stale one, " +
+				"decided by muster — the repository most of its recent pull requests target, else its window's or its agent's — not by the summarizer) — and, when a session has no focus or a stale one, " +
 				"focus_problem: the short reason (e.g. no OpenRouter key, rate-limited) — and, for a mirrored session, active_at (its window's " +
 				"last activity) and the tasks it DECLARED it works under with track_task (tasks: task keys such as \"hq:<id>\", " +
 				"or untracked: its one-line reason for none; task_note; task_set_at). A session with neither has declared " +
@@ -123,8 +123,9 @@ type fleetListRow struct {
 	Status string `json:"status"`
 	Focus  string `json:"focus,omitempty"`
 	// Repository is the repository the session works in by THE ONE
-	// repository rule (focus.RepoOf: its window's GitHub owner/name, its
-	// checkout folder or an agent's repository, or its newest pull request's
+	// repository rule (focus.RepoOf: the repository most of its newest
+	// focus.RepoRecentPRs pull requests target, when they were read; else its
+	// window's GitHub owner/name; else its checkout folder or an agent's
 	// repository); "" when none says. The
 	// same key and meaning as fleet_report's `repository` — NOT focus_search's
 	// repo-match rows' `repo`, which is the checkout folder alone. Untrusted,
@@ -294,9 +295,6 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 		if sub.prsRead {
 			prs := sub.prs
 			r.PRs = &prs
-			if r.Repository == "" && len(prs) > 0 {
-				r.Repository = focus.RepoOf("", "", prs[0].Repo)
-			}
 		}
 		if sub.kind == chiefnudge.KindMirror {
 			mirrorKeys = append(mirrorKeys, sub.key)
@@ -514,15 +512,23 @@ func (s *Server) toolFocusSearch(ctx context.Context, arguments string) string {
 			}
 		}
 	}
+	var mirrorHits []string
+	for _, h := range hits {
+		if h.Subject.Kind == focus.KindMirror {
+			mirrorHits = append(mirrorHits, h.Subject.Key)
+		}
+	}
+	prRepos := s.sessionPRRepos(ctx, mirrorHits)
 	now := s.now()
 	out := make([]any, 0, len(hits))
 	ids := make([]string, 0, len(hits))
 	for _, h := range hits {
 		r := row{ID: h.Subject.String(), Kind: string(h.Subject.Kind), Name: s.subjectName(ctx, fi, h.Subject), Title: h.Title, Snippet: h.Snippet}
 		var gh, repo string
+		var prs []string
 		switch h.Subject.Kind {
 		case focus.KindMirror:
-			gh, repo = views[h.Subject.Key].GitHubRepo, views[h.Subject.Key].Repo
+			gh, repo, prs = views[h.Subject.Key].GitHubRepo, views[h.Subject.Key].Repo, prRepos[h.Subject.Key]
 		case focus.KindAgent:
 			if s.ext.Agents != nil {
 				if a, err := s.ext.Agents.Get(ctx, h.Subject.AgentID()); err == nil {
@@ -530,7 +536,7 @@ func (s *Server) toolFocusSearch(ctx context.Context, arguments string) string {
 				}
 			}
 		}
-		r.Repository = focus.RepoOf(gh, repo, "")
+		r.Repository = focus.RepoOf(gh, repo, prs)
 		// The age is the stored focus's only while it is still this title (a
 		// refresh between the search and the read moved it on: no age).
 		if f, ok := fi[h.Subject]; ok && f.Title == h.Title {

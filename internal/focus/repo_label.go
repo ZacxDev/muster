@@ -15,46 +15,103 @@ import (
 //
 // The first of these that names one wins:
 //
-//  1. githubRepo — the GitHub <owner>/<name> a mirrored window's checkout's
+//  1. prRepos — the repositories (<owner>/<name>) of the session's pull
+//     requests, one entry per pull request, NEWEST FIRST: the repository
+//     most of them target (repoOfPRs). The PRs are where the work lands,
+//     so a session whose window sits in one checkout but opens its pull
+//     requests in other repositories (a hub or infra checkout driving work
+//     elsewhere) is grouped with the work, not with the folder it sits in.
+//     The report passes every PR in its window; fleet_list and fleet_search
+//     pass the session's newest RepoRecentPRs;
+//  2. githubRepo — the GitHub <owner>/<name> a mirrored window's checkout's
 //     origin names (mirror.SessionView.GitHubRepo): the repository itself,
 //     even in a worktree or a folder named otherwise;
-//  2. repo — a mirrored window's checkout folder name (its repo chip,
+//  3. repo — a mirrored window's checkout folder name (its repo chip,
 //     mirror.SessionView.Repo), or a dispatched agent's repository
-//     (agents.Agent.Repo, usually <owner>/<name> already);
-//  3. prRepo — the repository of the session's pull requests
-//     (<owner>/<name>): the newest one where the caller knows which is newest.
+//     (agents.Agent.Repo, usually <owner>/<name> already).
 //
 // 🔴 NOT the focus working directory: its base name is a worktree folder or
 // a home directory as often as a repository, and grouping by it splits one
 // repository's sessions into sections named after folders.
 //
-// An <owner>/<name> is kept whole (mirror.ValidGitHubRepo); anything else is
-// a short name (mirror.CleanRepoName: one line, no '/'). "" when none says.
+// 🔴 ONE SPELLING: an <owner>/<name> (mirror.ValidGitHubRepo) is returned
+// LOWER-CASED. GitHub's names are case-insensitive, so lower case loses
+// nothing, and it is the spelling hosts (the origin's owner/name) and the
+// pull-request store already use; an agent's repository is the one source
+// that may arrive in another case, and without this one listing could name
+// one repository two ways. Per value, so every surface and every call agrees
+// without seeing the others' rows. A short name (mirror.CleanRepoName: one
+// line, no '/') is a folder's name and is kept as written. "" when none says.
 // RepoKey is the identity to compare and group by.
 //
 // ⚠ UNTRUSTED, like the focus: each source is a host's, a hook's or an
 // agent's word.
-func RepoOf(githubRepo, repo, prRepo string) string {
-	if l := repoName(githubRepo); l != "" {
+func RepoOf(githubRepo, repo string, prRepos []string) string {
+	checkout := repoName(githubRepo)
+	if checkout == "" {
+		checkout = repoName(repo)
+	}
+	if l := repoOfPRs(prRepos, checkout); l != "" {
 		return l
 	}
-	if l := repoName(repo); l != "" {
-		return l
+	return checkout
+}
+
+// RepoRecentPRs bounds the pull requests fleet_list and fleet_search weigh
+// (RepoOf's prRepos) when they have no report window: a session's newest 10.
+// Recent enough to follow where its work moved, enough that one stray pull
+// request does not outvote the rest.
+const RepoRecentPRs = 10
+
+// repoOfPRs is the repository most of prRepos (newest first) name, lower
+// cased, "" when none is an <owner>/<name>. A tie goes to checkout (RepoOf's
+// githubRepo, else repo) when it is one of the tied, then to the repository
+// with the most recent pull request (the earliest in prRepos). A caller that
+// does not know which pull request is newest passes them in name order, so
+// its ties fall to the first name.
+func repoOfPRs(prRepos []string, checkout string) string {
+	at := map[string]int{}
+	var order []string
+	for _, p := range prRepos {
+		p = strings.TrimSpace(p)
+		if !mirror.ValidGitHubRepo(p) {
+			continue
+		}
+		k := strings.ToLower(p)
+		if at[k] == 0 {
+			order = append(order, k)
+		}
+		at[k]++
 	}
-	return repoName(prRepo)
+	// order is newest first, so a repository later in it replaces the best
+	// only by beating it: more pull requests, or as many and the checkout's.
+	home := RepoKey(checkout)
+	best := ""
+	for _, k := range order {
+		if best == "" {
+			best = k
+			continue
+		}
+		if c, b := at[k], at[best]; c > b || (c == b && k == home) {
+			best = k
+		}
+	}
+	return best
 }
 
 // RepoKey is a RepoOf label as an identity: lower-cased, since GitHub's names
-// are case-insensitive (a host sends them lower-cased, an agent may not). ""
-// is "no repository" — the report's Other section.
+// are case-insensitive (RepoOf already lower-cases an <owner>/<name>; a
+// folder's name keeps its case there). "" is "no repository" — the report's
+// Other section.
 func RepoKey(label string) string { return strings.ToLower(strings.TrimSpace(label)) }
 
-// repoName is s as RepoOf names a repository: a GitHub <owner>/<name> whole,
-// else a clean short name; "" for anything else (a path, an empty string).
+// repoName is s as RepoOf names a repository: a GitHub <owner>/<name> whole
+// and lower-cased, else a clean short name; "" for anything else (a path, an
+// empty string).
 func repoName(s string) string {
 	s = strings.TrimSpace(s)
 	if mirror.ValidGitHubRepo(s) {
-		return s
+		return strings.ToLower(s)
 	}
 	return mirror.CleanRepoName(s)
 }

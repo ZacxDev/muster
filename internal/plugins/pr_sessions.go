@@ -296,6 +296,42 @@ func (s *PGStore) SessionPRs(ctx context.Context, claudeSessions []string, since
 	return out, rows.Err()
 }
 
+// SessionPRReposNewest is SessionPRs' pull requests (the same rows, the same
+// window, a push counted the same way) as their repositories, one entry per
+// pull request, MOST RECENTLY SEEN FIRST (the newest row breaks a tie): what
+// the repository rule weighs (focus.RepoOf's prRepos), whose tie goes to the
+// repository of the most recent pull request. SessionPRs' own order is by
+// name, which says nothing about time.
+func (s *PGStore) SessionPRReposNewest(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]string, error) {
+	out := map[string][]string{}
+	if len(claudeSessions) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT claude_session, repo FROM (
+			SELECT p.claude_session, p.repo, coalesce(p.pr, c.pr) AS n, max(p.last_seen) AS last, max(p.id) AS id
+			FROM session_prs p
+			LEFT JOIN LATERAL (SELECT c.pr FROM session_prs c
+				WHERE p.pr IS NULL AND c.kind = 'gh-pr-create' AND c.repo = p.repo AND c.head_ref = p.head_ref AND c.pr IS NOT NULL
+					AND c.last_seen > now() - make_interval(secs => $3)
+				ORDER BY c.last_seen DESC, c.id DESC LIMIT 1) c ON true
+			WHERE p.claude_session = ANY($1::text[]) AND p.last_seen >= $2 AND p.last_seen > now() - make_interval(secs => $3)
+				AND coalesce(p.pr, c.pr) IS NOT NULL
+			GROUP BY p.claude_session, p.repo, coalesce(p.pr, c.pr)) x
+		ORDER BY claude_session, last DESC, id DESC`, claudeSessions, since, PRSessionRetention.Seconds())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var sess, repo string
+		if err := rows.Scan(&sess, &repo); err != nil {
+			return nil, err
+		}
+		out[sess] = append(out[sess], repo)
+	}
+	return out, rows.Err()
+}
+
 // LatestSessionPRs is, for each of claudeSessions, the principal's pull
 // requests it created or whose head branch it pushed (a push counts as
 // SessionPRs counts it: by the create row for its repo and branch), MOST

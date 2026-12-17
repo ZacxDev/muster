@@ -93,6 +93,10 @@ type fleetSubject struct {
 	// (a mirrored session, with the store present and the read ok).
 	prs     []fleet.PR
 	prsRead bool
+	// prRepos is the repositories of its newest focus.RepoRecentPRs pull
+	// requests, newest first (prs is the first fleetPRsPerSession of them):
+	// what its row's `repository` weighs (focus.RepoOf). Set with prs.
+	prRepos []string
 	// inFlight: a message is queued to it (read only where it decides a
 	// group).
 	inFlight bool
@@ -153,7 +157,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			out.subjects = append(out.subjects, fleetSubject{kind: chiefnudge.KindAgent, key: strconv.FormatInt(a.ID, 10), agent: a,
 				chief: isChief(a), activeAt: at,
 				row: fleetListRow{ID: sub.String(), Kind: agents.ResolveKind(a.Kind),
-					Name: fi.agentName(a).Text, Code: a.Name, Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf("", a.Repo, ""),
+					Name: fi.agentName(a).Text, Code: a.Name, Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf("", a.Repo, nil),
 					focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem()}})
 		}
 	}
@@ -174,7 +178,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			continue
 		}
 		r := fleetListRow{ID: sub.String(), Kind: "mirror", Name: codeName(fi.mirrorName(e), e), Host: e.Host,
-			Where: e.Where(), Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf(e.GitHubRepo, e.Repo, ""),
+			Where: e.Where(), Status: status, Focus: fi[sub].Title, Repository: focus.RepoOf(e.GitHubRepo, e.Repo, nil),
 			focusAgeFields: fi.ageFields(sub, now), FocusProblem: fi[sub].Problem(),
 			TaskLink: focus.TaskLink{Keys: tasks.Keys, None: tasks.None, Note: tasks.Note}}
 		if at := e.ActiveAt(); !at.IsZero() {
@@ -193,6 +197,13 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 	}
 	out.stateOn = s.attachFleetEpisodes(ctx, out.subjects)
 	s.attachFleetPRs(ctx, out.subjects)
+	// The repository rule again, now with each mirrored session's pull
+	// requests: where they land outweighs the checkout its window sits in.
+	for i := range out.subjects {
+		if sub := &out.subjects[i]; sub.prsRead {
+			sub.row.Repository = focus.RepoOf(sub.view.GitHubRepo, sub.view.Repo, sub.prRepos)
+		}
+	}
 	s.attachFleetInFlight(ctx, out.subjects)
 	return out, nil
 }
@@ -250,6 +261,35 @@ type sessionPRLister interface {
 	LatestSessionPRs(ctx context.Context, claudeSessions []string, per int) (map[string][]plugins.PRSession, error)
 }
 
+// sessionPRRepos is, for each of the mirrored session keys, the repositories
+// of its newest focus.RepoRecentPRs pull requests, newest first: the
+// repository rule's prRepos for a read with no report window (fleet_search;
+// fleet_list reads them with its prs, attachFleetPRs). Read exactly where
+// fleet_list reads them — with the digest on (MUSTER_FLEET_DIGEST) and a
+// store that lists them — so the two tools name a session's repository
+// alike; nil otherwise, or when the read fails.
+func (s *Server) sessionPRRepos(ctx context.Context, keys []string) map[string][]string {
+	if !s.ext.FleetDigest || len(keys) == 0 {
+		return nil
+	}
+	lister, ok := s.ext.PRSessions.(sessionPRLister)
+	if !ok {
+		return nil
+	}
+	by, err := lister.LatestSessionPRs(ctx, keys, focus.RepoRecentPRs)
+	if err != nil {
+		s.logger.Printf("fleet: session pull requests: %v", err)
+		return nil
+	}
+	out := make(map[string][]string, len(by))
+	for k, prs := range by {
+		for _, p := range prs {
+			out[k] = append(out[k], p.Repo)
+		}
+	}
+	return out
+}
+
 // attachFleetPRs sets each mirrored subject's pull requests (newest first)
 // and GitHub's state for each, within fleetPRReadsPerCall reads and
 // fleetPRReadsDeadline: the latest pull request of a stalled session first,
@@ -269,7 +309,9 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 	if len(keys) == 0 {
 		return
 	}
-	by, err := lister.LatestSessionPRs(ctx, keys, fleetPRsPerSession)
+	// One read for both: the repository rule's newest RepoRecentPRs, of
+	// which the row shows (and GitHub is asked about) fleetPRsPerSession.
+	by, err := lister.LatestSessionPRs(ctx, keys, max(fleetPRsPerSession, focus.RepoRecentPRs))
 	if err != nil {
 		s.logger.Printf("fleet: session pull requests: %v", err)
 		return
@@ -282,7 +324,12 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 		}
 		subs[i].prsRead = true
 		subs[i].prs = []fleet.PR{}
+		subs[i].prRepos = []string{}
 		for j, p := range by[subs[i].key] {
+			subs[i].prRepos = append(subs[i].prRepos, p.Repo)
+			if j >= fleetPRsPerSession {
+				continue
+			}
 			subs[i].prs = append(subs[i].prs, fleet.PR{Repo: p.Repo, Number: p.PR, State: fleet.PRUnknown})
 			switch {
 			case j == 0 && subs[i].state == fleet.StateStalled:

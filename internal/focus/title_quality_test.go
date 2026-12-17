@@ -355,24 +355,61 @@ func TestARefusedTitleKeepsTheStoredOneAndTheNewDescription(t *testing.T) {
 
 // --- 4. the repo label --------------------------------------------------------
 
-// TestRepoOf: THE ONE repository rule — the window's GitHub owner/name
-// (whole) first, then the checkout folder or an agent's repository, then the
-// pull requests' repository (whole); "" when none says. RepoKey lower-cases
-// it. (No working-directory step: a worktree or home folder is not a
-// repository.)
+// TestRepoOf: THE ONE repository rule — the repository most of the
+// session's pull requests target first (a tie to the checkout's when it is
+// one of the tied, then to the newest pull request's), then the window's
+// GitHub owner/name, then the checkout folder or an agent's repository; ""
+// when none says. An <owner>/<name> comes out lower-cased (one spelling); a
+// folder's name as written. RepoKey lower-cases it. (No working-directory
+// step: a worktree or home folder is not a repository.)
+//
+// Red on the rule before it: the checkout won over the pull requests (rows
+// "hub checkout", "work elsewhere", "majority over newest"), a two-repository
+// PR list named none ("newest wins a tie"), and an agent's mixed-case
+// owner/name came out as written ("one spelling").
 func TestRepoOf(t *testing.T) {
 	for _, c := range []struct {
-		github, repo, pr, want string
+		name, github, repo string
+		prs                []string
+		want               string
 	}{
-		{"example-org/ledger-api", "ledger-api-fix-rounding", "example-org/other", "example-org/ledger-api"},
-		{"", "ledger-api-fix-rounding", "example-org/other", "ledger-api-fix-rounding"},
-		{"", "Example-Org/Ledger-API", "", "Example-Org/Ledger-API"},
-		{"", "", "example-org/report-builder", "example-org/report-builder"},
-		{"", "a/b/c", "report-builder", "report-builder"},
-		{"", "", "", ""},
+		{"hub checkout: the PRs' majority beats the window's repository",
+			"example-org/infra-hub", "infra-hub", []string{"example-org/billing", "example-org/ledger-api", "example-org/billing"},
+			"example-org/billing"},
+		{"work elsewhere: every PR in one other repository",
+			"example-org/infra-hub", "infra-hub", []string{"example-org/ledger-api", "example-org/ledger-api"}, "example-org/ledger-api"},
+		{"majority over newest: two older PRs outvote the newest one",
+			"", "", []string{"example-org/report-builder", "example-org/ledger-api", "example-org/ledger-api"}, "example-org/ledger-api"},
+		{"newest wins a tie",
+			"", "", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/report-builder"},
+		{"newest wins a tie, whatever the names' order",
+			"", "", []string{"example-org/zeta-tool", "example-org/alpha-tool"}, "example-org/zeta-tool"},
+		{"the checkout wins a tie it is in, though its PR is older",
+			"example-org/ledger-api", "ledger-api", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/ledger-api"},
+		{"an agent's checkout wins a tie it is in, in any case",
+			"", "Example-Org/Ledger-API", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/ledger-api"},
+		{"the checkout does not win a tie it is not in",
+			"example-org/infra-hub", "", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/report-builder"},
+		{"the checkout does not win when it is outvoted",
+			"example-org/ledger-api", "", []string{"example-org/report-builder", "example-org/report-builder", "example-org/ledger-api"},
+			"example-org/report-builder"},
+		{"a PR repository counts case-insensitively",
+			"", "", []string{"example-org/report-builder", "Example-Org/Ledger-API", "example-org/ledger-api"}, "example-org/ledger-api"},
+		{"no PRs: the window's GitHub repository",
+			"example-org/ledger-api", "ledger-api-fix-rounding", nil, "example-org/ledger-api"},
+		{"no PRs, no GitHub repository: the folder",
+			"", "ledger-api-fix-rounding", nil, "ledger-api-fix-rounding"},
+		{"PRs that are not owner/name are not PRs",
+			"", "ledger-api-fix-rounding", []string{"report-builder", "a/b/c"}, "ledger-api-fix-rounding"},
+		{"one spelling: an agent's owner/name lower-cased",
+			"", "Example-Org/Ledger-API", nil, "example-org/ledger-api"},
+		{"a folder name keeps its case",
+			"", "Ledger-Notes", nil, "Ledger-Notes"},
+		{"a path is no folder name", "", "a/b/c", nil, ""},
+		{"nothing", "", "", nil, ""},
 	} {
-		if got := RepoOf(c.github, c.repo, c.pr); got != c.want {
-			t.Errorf("RepoOf(%q, %q, %q) = %q, want %q", c.github, c.repo, c.pr, got, c.want)
+		if got := RepoOf(c.github, c.repo, c.prs); got != c.want {
+			t.Errorf("%s: RepoOf(%q, %q, %q) = %q, want %q", c.name, c.github, c.repo, c.prs, got, c.want)
 		}
 	}
 	if got := RepoKey(" Example-Org/Ledger-API "); got != "example-org/ledger-api" {

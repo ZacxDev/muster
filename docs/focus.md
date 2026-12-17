@@ -539,14 +539,30 @@ it applies its result limit.
 Which repository a session works in is decided in code, never asked of the
 summarizer, by ONE rule (`focus.RepoOf`) — the first of:
 
-1. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
-2. its window's checkout folder name (the repo chip), or an agent's own
-   repository;
-3. the repository of its pull requests: the newest one in `fleet_list`; in
-   `fleet_report`, whose pull requests are not in time order, the one
-   repository they all name (none when they name two).
+1. the repository **most of its pull requests** target. In `fleet_report`
+   (and the Work report page) that is every pull request of the session's in
+   the report's window; in `fleet_list` / `fleet_view` and `focus_search` /
+   `fleet_search`, which have no window, its newest **10**
+   (`focus.RepoRecentPRs`) — recent enough to follow where its work moved,
+   enough that one stray pull request does not outvote the rest. A tie goes
+   to the repository of its checkout (2, else 3) when that is one of the
+   tied, else to the repository of its most recent pull request;
+2. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
+3. its window's checkout folder name (the repo chip), or an agent's own
+   repository.
 
-An `<owner>/<name>` is kept whole; names compare case-insensitively
+The pull requests come first because they are where the work lands: a
+session that sits in one checkout — a hub or infrastructure repository — but
+opens its pull requests in others is grouped with that work, not with the
+folder its window happens to be in. `fleet_list` and `fleet_search` read pull
+requests only with the fleet digest on (`MUSTER_FLEET_DIGEST`); without it
+they start at 2.
+
+An `<owner>/<name>` is kept whole and **lower-cased** — GitHub's names are
+case-insensitive, so lower case loses nothing, and it is the spelling hosts
+and the pull-request store already use — so one repository has one spelling
+in every row of every answer (an agent's `Example/Repo` is `example/repo`).
+A folder name is kept as written. Names compare case-insensitively
 (`focus.RepoKey`). It is the key **`repository`** everywhere it appears —
 `fleet_list` / `fleet_view` rows, `focus_search` / `fleet_search` focus hits,
 and `fleet_report` rows (the tool and the owner's reads; never the mailed
