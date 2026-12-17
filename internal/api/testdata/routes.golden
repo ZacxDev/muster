@@ -125,6 +125,7 @@ GET /api/tags
 GET /api/tasks
 GET /api/tasks/{id}
 GET /api/token-asks/{id}
+GET /api/token-officer-items
 GET /api/token-relay/contacts
 GET /api/token-relay/contacts/{venue}/{handle}
 GET /api/token-relay/items

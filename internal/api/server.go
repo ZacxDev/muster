@@ -1180,6 +1180,8 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerTokenAskRoutes(mux)
 	// An officer-relay key's reads and queue (token_relay.go).
 	s.registerTokenRelayRoutes(mux)
+	// An officer-items-read key's one read (token_officer_items.go).
+	s.registerTokenOfficerItemsRoutes(mux)
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page, and the page a link's holder opens.
 	s.registerSessionShareRoutes(mux)

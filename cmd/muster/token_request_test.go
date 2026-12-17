@@ -241,3 +241,19 @@ func TestTokenRequestNamesAnOfficerRelayKeysTwoOfficers(t *testing.T) {
 		t.Fatalf("the request: %+v", reqs)
 	}
 }
+
+// TestTokenRequestNamesAnOfficerItemsReadKeysOneOfficer: --read-officer goes
+// into the request body as read_officer, and an officer-items-read request
+// carries no queue_officer key at all.
+func TestTokenRequestNamesAnOfficerItemsReadKeysOneOfficer(t *testing.T) {
+	h := newHarness(t)
+	h.json("POST /mirror/token-requests", http.StatusCreated, `{"id":4,"secret":"`+testRequestSecret+`","status":"pending","card":42}`)
+	got := h.runCLI("token", "request", "--scope", "officer-items-read", "--name", "k", "--read-officer", "gtm:zavria", "--token", testMirrorToken)
+	if got.code != exitAwaitingConfirmation {
+		t.Fatalf("exit %d, stderr %q", got.code, got.stderr)
+	}
+	reqs := h.nonHealthRequests()
+	if len(reqs) != 1 || reqs[0].body != `{"name":"k","read_officer":"gtm:zavria","scope":"officer-items-read"}` {
+		t.Fatalf("the request: %+v", reqs)
+	}
+}

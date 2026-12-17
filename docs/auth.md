@@ -2075,13 +2075,23 @@ Two endpoints help with personal tokens:
   request that you approve on your phone
   ([below](#a-narrow-key-approved-on-your-phone)), never on the access keys
   page, which names no officers.
+- **Read one officer's items only** (`officer-items-read`): `GET
+  /api/token-officer-items` (`?status=&limit=`, the admin route's items JSON,
+  at most 100) and **nothing else** (every other route answers **403**): what
+  a scheduled job that reports one officer's latest work holds. It reads ONE
+  of your built-in officers' items, **bound when the key is requested** and
+  stored on the key; the route takes no officer id. No contacts, no
+  templates, no queue, and nothing that answers, resolves or pauses. 🔴 **A
+  full-access token does NOT reach this route** (`explicitScopeRoutes`). Like
+  officer-relay it is **only** minted on a machine's request that you approve
+  on your phone.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`, `"officer-items-read"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and
@@ -2094,7 +2104,7 @@ task-delivery key, a scheduled job that alerts you needs an owner-asks key,
 and one that relays an officer's inbox to another officer needs an
 officer-relay key. Instead of you opening a browser to mint one, the machine
 can **ask** for one, and you approve it on your paired phone
-(`muster token request --scope task-delivery|owner-asks|officer-relay --wait`,
+(`muster token request --scope task-delivery|owner-asks|officer-relay|officer-items-read --wait`,
 [cli.md](cli.md#a-narrow-key-approved-on-your-phone)):
 
 1. **The machine asks** with its own mirror host token (`POST
@@ -2129,7 +2139,7 @@ can **ask** for one, and you approve it on your paired phone
 Rules:
 
 - **Only a narrow scope, by allowlist.** Today only `task-delivery`,
-  `owner-asks` and `officer-relay` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
+  `owner-asks`, `officer-relay` and `officer-items-read` (`apitokens.PhoneApprovable`): a full-access key, or any other scope, is
   refused when the request is filed (400) and asks you nothing; the mint
   checks again, and the database refuses a key minted this way of any other
   scope (`api_tokens_approved_scope`, [schema.md](schema.md)).
@@ -2141,6 +2151,13 @@ Rules:
   collect answers `refused`). Any other scope naming officers is refused
   (400). The binding is stored on the key (`api_tokens.relay_read_officer`,
   `relay_queue_officer`, [schema.md](schema.md)).
+- **An officer-items-read request names ONE officer** (`read_officer`;
+  `--read-officer`) and no `queue_officer` (400 otherwise): one line of plain
+  text, one of your built-in officers when the request is filed and again
+  when you Confirm. The card says *Allow a key that reads an officer's
+  items?* — "… a key that can only read officer &lt;id&gt;'s items. Allow?".
+  The officer is stored as `api_tokens.relay_read_officer`, with no queue
+  officer.
 - **Who may ask: a person's mirror host token, nothing else.** It names you
   (the key is yours) and the machine (the card says which). The shared hook
   and service secrets name no person or machine; a personal token cannot get
