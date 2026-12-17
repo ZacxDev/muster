@@ -242,9 +242,9 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	if err := r.acquire(ctx); err != nil {
 		return OutcomeFailed, err
 	}
-	var prev string
+	var prev, prevDesc string
 	if has && cur.Has() {
-		prev = cur.Title
+		prev, prevDesc = cur.Title, cur.Description
 	}
 	req := Request{Tail: tail}
 	if FeedableTitle(prev) {
@@ -253,7 +253,7 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	sum, err := r.Summarizer.Summarize(ctx, owner, req)
 	r.release()
 	if err == nil {
-		sum, err = Accept(sum, tail, prev)
+		sum, err = Accept(sum, tail, prev, prevDesc)
 	}
 	// 🔴 A TITLE THAT BREAKS ONLY A TITLE RULE costs the title, not the
 	// description: a session that has a title keeps it and stores the new

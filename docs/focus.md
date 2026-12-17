@@ -631,9 +631,11 @@ The answer must be exactly a `Title: …` line and, optionally, a
   fingerprint is remembered (in memory, so a restart costs one more call), and
   the next pass makes no call for it. A failure to reach the summarizer, or an
   HTTP error, is retried on the next pass;
-- **a description that repeats the previous title** word for word (its words,
-  in order, at least two) is dropped, and the title kept: it is the old title
-  leaking into the new description;
+- **a description that quotes the previous title** — in straight, curly or
+  backtick quotes, ignoring case and punctuation — is the old title leaking
+  into the new description: it is not stored, and the session **keeps the
+  description it had** (not an empty one). A description that names the same
+  job without quoting the title is kept: that is a correct description;
 - **the title rules** (`focus.CheckTitle`), checked in code on any title that
   is not the previous one: refused when it is **longer than 60 characters**
   (refused, not cut: a cut title trails off), has **more than 8 words**,

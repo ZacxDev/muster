@@ -106,19 +106,48 @@ func TestThePromptNoLongerSaysKeepTheTitle(t *testing.T) {
 	}
 }
 
-// TestADescriptionEchoingThePreviousTitleIsDropped: a description that quotes
-// the previous title is the title leaking into it — dropped, the title
-// accepted. The control: one that only shares a word is kept.
-func TestADescriptionEchoingThePreviousTitleIsDropped(t *testing.T) {
-	got, err := Accept(Summary{Title: "Stripe webhook retry handling", Description: "Resolved the nightly export repair issue, now on webhooks."},
-		"", "Nightly export repair")
-	if err != nil || got.Title != "Stripe webhook retry handling" || got.Description != "" {
-		t.Errorf("echo: (%q, %q, %v), want (\"Stripe webhook retry handling\", \"\", nil)", got.Title, got.Description, err)
+// echoRefresh is one refresh of a session whose focus is (prev, "Earlier
+// step.") answering (title, desc), and the focus stored after it.
+func echoRefresh(t *testing.T, prev, title, desc string) Focus {
+	t.Helper()
+	r, st, sub := titledFixture(prev, shortTail, &fakeSummarizer{sum: Summary{Title: title, Description: desc}})
+	if o, err := r.Refresh(context.Background(), 1, sub); o != OutcomeUpdated || err != nil {
+		t.Fatalf("refresh: %s %v, want updated", o, err)
 	}
-	got, err = Accept(Summary{Title: "Stripe webhook retry handling", Description: "The export is done; now on the webhook."},
-		"", "Nightly export repair")
-	if err != nil || got.Description != "The export is done; now on the webhook." {
-		t.Errorf("control: (%q, %v), want the description kept", got.Description, err)
+	return st.rows[sub]
+}
+
+// TestAQuotedPreviousTitleInTheDescriptionKeepsTheStoredOne: a description
+// that QUOTES the previous title — straight, curly or backtick quotes — is the
+// old title leaking into it: the new description is not stored, and the
+// stored one ("Earlier step.") is kept rather than emptied.
+func TestAQuotedPreviousTitleInTheDescriptionKeepsTheStoredOne(t *testing.T) {
+	for _, desc := range []string{
+		"Resolved the 'Nightly export repair' issue, now on webhooks.",
+		"Resolved the \"nightly export repair\" issue, now on webhooks.",
+		"Resolved the \u201cNightly Export Repair\u201d issue, now on webhooks.",
+		"Resolved the \u2018Nightly export repair\u2019 issue, now on webhooks.",
+		"Resolved the `Nightly export repair` issue, now on webhooks.",
+		"It's done: the 'Nightly export repair' issue is closed.",
+	} {
+		if got := echoRefresh(t, "Nightly export repair", "Stripe webhook retry handling", desc); got.Description != "Earlier step." {
+			t.Errorf("%q: stored description %q, want the stored \"Earlier step.\"", desc, got.Description)
+		}
+	}
+}
+
+// TestAnUnquotedMentionOfTheJobIsKept: a description that names the job a
+// short title names, without quoting the title, is a correct description —
+// stored. Red when any word-for-word repeat of the title dropped it.
+func TestAnUnquotedMentionOfTheJobIsKept(t *testing.T) {
+	for _, c := range []struct{ prev, title, desc string }{
+		{"Billing export", "Billing export", "Fixed the billing export retry and moved on to the docs."},
+		{"Billing export", "Stripe webhook retry handling", "The billing export is done; now on the webhook retries."},
+		{"Nightly export repair", "Nightly export repair", "Quoting 'the scheduler' config: nightly export repair continues."},
+	} {
+		if got := echoRefresh(t, c.prev, c.title, c.desc); got.Description != c.desc {
+			t.Errorf("prev %q, desc %q: stored %q, want it kept", c.prev, c.desc, got.Description)
+		}
 	}
 }
 
@@ -252,14 +281,14 @@ func TestEachTitleRuleRefusesWithItsOwnError(t *testing.T) {
 		{"bare number", "#4821", "#4821 export rounding", ErrTitleBareNumber},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got, err := Accept(Summary{Title: c.bad, Description: "Working on it."}, "", "")
+			got, err := Accept(Summary{Title: c.bad, Description: "Working on it."}, "", "", "")
 			if !errors.Is(err, c.want) || !errors.Is(err, ErrTitleRule) {
 				t.Errorf("Accept(%q) = %v, want %v", c.bad, err, c.want)
 			}
 			if got.Description != "Working on it." {
 				t.Errorf("a title refusal lost the description: %q", got.Description)
 			}
-			if _, err := Accept(Summary{Title: c.control, Description: "Working on it."}, "", ""); err != nil {
+			if _, err := Accept(Summary{Title: c.control, Description: "Working on it."}, "", "", ""); err != nil {
 				t.Errorf("control %q refused: %v", c.control, err)
 			}
 		})

@@ -91,31 +91,8 @@ func TestTheModelIsConfigurable(t *testing.T) {
 	}
 }
 
-// TestCapTitle: the cut is at the last whole word inside 60 runes, measured in
-// RUNES (multi-byte fixtures), never leaves a dangling ellipsis or punctuation,
-// and a single word longer than the cap is cut at the cap.
-func TestCapTitle(t *testing.T) {
-	for _, c := range []struct{ in, want string }{
-		{"Short title", "Short title"},
-		{"Trailing ellipsis…", "Trailing ellipsis"},
-		{"Trailing dots...", "Trailing dots"},
-		// 59 runes of é-words, then a word that crosses 60: cut before it.
-		{strings.Repeat("ééééé ", 10) + "crossing", strings.TrimSpace(strings.Repeat("ééééé ", 10))},
-		// The 61st rune is a space: the first 60 runes are whole words.
-		{strings.Repeat("abcde ", 9) + "abcdef next", strings.Repeat("abcde ", 9) + "abcdef"},
-		// The cut lands after a comma: the comma goes too.
-		{strings.Repeat("abcd ", 11) + "ab, longword", strings.Repeat("abcd ", 11) + "ab"},
-		{strings.Repeat("x", 75), strings.Repeat("x", 60)},
-		{"Ends at a comma, " + strings.Repeat("wordy ", 10), "Ends at a comma, wordy wordy wordy wordy wordy wordy wordy"},
-	} {
-		got := CapTitle(c.in)
-		if got != c.want {
-			t.Errorf("CapTitle(%q) = %q, want %q", c.in, got, c.want)
-		}
-		if utf8.RuneCountInString(got) > 60 {
-			t.Errorf("CapTitle(%q) is %d runes", c.in, utf8.RuneCountInString(got))
-		}
-	}
+// TestTitleCapIsSixty pins the title cap Accept refuses past (ErrTitleTooLong).
+func TestTitleCapIsSixty(t *testing.T) {
 	if TitleCapRunes != 60 {
 		t.Errorf("TitleCapRunes = %d, want 60", TitleCapRunes)
 	}
@@ -145,10 +122,10 @@ func TestTheNewReasonsAreFixedAndDistinct(t *testing.T) {
 // asked for the work. Fixture: a five-word title found whole in the tail.
 func TestShortAnswersAreNotJudgedVerbatim(t *testing.T) {
 	tail := "assistant: fix the nightly export job please"
-	if _, err := Accept(Summary{Title: "Fix the nightly export job"}, tail, ""); err != nil {
+	if _, err := Accept(Summary{Title: "Fix the nightly export job"}, tail, "", ""); err != nil {
 		t.Errorf("a five-word title was refused: %v", err)
 	}
-	if _, err := Accept(Summary{Title: "Fix the nightly export job please"}, tail, ""); !errors.Is(err, ErrTranscriptText) {
+	if _, err := Accept(Summary{Title: "Fix the nightly export job please"}, tail, "", ""); !errors.Is(err, ErrTranscriptText) {
 		t.Errorf("a six-word copy was accepted: %v", err)
 	}
 }

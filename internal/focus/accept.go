@@ -68,8 +68,13 @@ func plainTitle(title string) string {
 //     flicker; and a KEPT title is never judged a copy or by the title rules;
 //   - any other title that is mostly the tail's assistant lines word for word
 //     (verbatim) is ErrTranscriptText;
-//   - a description that is mostly the assistant lines word for word, or that
-//     repeats prev word for word (echoesTitle), is DROPPED, and the title kept;
+//   - a description that is mostly the assistant lines word for word is
+//     DROPPED (""), and the title kept;
+//   - a description that QUOTES prev (quotesTitle: prev, in straight, curly or
+//     backtick quotes) is the old title leaking into it: it is replaced by
+//     prevDesc, the description stored now, so the session keeps the one it
+//     had rather than an empty one. A description that merely names the job
+//     prev names, unquoted, is kept: that is a correct description;
 //   - any other title that breaks a title rule (CheckTitle) is that rule's
 //     error, wrapping ErrTitleRule — and, unlike every other refusal, it comes
 //     back WITH sum (its description checked as above), so the refresh can
@@ -77,7 +82,7 @@ func plainTitle(title string) string {
 //
 // Any other refusal stores nothing: the refresh records the reason and the
 // session keeps the focus it had.
-func Accept(sum Summary, tail, prev string) (Summary, error) {
+func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 	if strings.Contains(sum.Title+sum.Description, "```") {
 		return Summary{}, ErrMarkdown
 	}
@@ -92,8 +97,11 @@ func Accept(sum Summary, tail, prev string) (Summary, error) {
 	} else if verbatim(sum.Title, replies) {
 		return Summary{}, ErrTranscriptText
 	}
-	if verbatim(sum.Description, replies) || echoesTitle(sum.Description, prev) {
+	switch {
+	case verbatim(sum.Description, replies):
 		sum.Description = ""
+	case quotesTitle(sum.Description, prev):
+		sum.Description = prevDesc
 	}
 	if sum.Title == "" {
 		return Summary{}, ErrEmpty
@@ -158,16 +166,40 @@ func bareNumber(w []string) bool {
 	return digits
 }
 
-// echoesTitle reports whether text repeats title word for word: title's words
-// (at least two), in order and adjacent, among text's (words). A description
-// that quotes the previous title ("resolved the 'Nightly export repair'
-// issue") is the title leaking into it, which the prompt forbids.
-func echoesTitle(text, title string) bool {
-	tw := words(title)
-	if len(tw) < 2 {
+// titleQuotes are the quote marks quotesTitle reads a quoted title between:
+// straight, curly and backtick.
+const titleQuotes = "'\"`\u2018\u2019\u201c\u201d"
+
+// maxQuotedBytes bounds the text between two quote marks quotesTitle compares:
+// past any title Accept could have stored.
+const maxQuotedBytes = 4 * TitleCapRunes
+
+// quotesTitle reports whether text holds title between two quote marks
+// (titleQuotes, any pairing): "resolved the 'Nightly export repair' issue".
+// The quoted text is the same title when sameTitle says so (case, spacing and
+// punctuation ignored). An unquoted mention of the same words is not a quote.
+func quotesTitle(text, title string) bool {
+	if len(words(title)) == 0 {
 		return false
 	}
-	return strings.Contains(" "+strings.Join(words(text), " ")+" ", " "+strings.Join(tw, " ")+" ")
+	var at []int
+	for i, r := range text {
+		if strings.ContainsRune(titleQuotes, r) {
+			at = append(at, i)
+		}
+	}
+	for x, i := range at {
+		_, n := utf8.DecodeRuneInString(text[i:])
+		for _, j := range at[x+1:] {
+			if j-(i+n) > maxQuotedBytes {
+				break
+			}
+			if sameTitle(text[i+n:j], title) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // assistantText is the text of tail's assistant lines (RenderTail writes one
@@ -181,27 +213,6 @@ func assistantText(tail string) string {
 		}
 	}
 	return b.String()
-}
-
-// CapTitle is title at most TitleCapRunes runes: cut at the last word
-// boundary inside the cap (a single word longer than the cap is cut at the
-// cap), with trailing punctuation and any ellipsis — which the prompt forbids
-// and a cut title must not claim — removed (trimTitle). Accept no longer cuts
-// (a title past the cap is ErrTitleTooLong); this is for a title shown where
-// only the cap fits.
-func CapTitle(title string) string {
-	title = strings.TrimSpace(title)
-	if utf8.RuneCountInString(title) > TitleCapRunes {
-		r := []rune(title)
-		cut := string(r[:TitleCapRunes])
-		if !unicode.IsSpace(r[TitleCapRunes]) {
-			if i := strings.LastIndexFunc(cut, unicode.IsSpace); i > 0 {
-				cut = cut[:i]
-			}
-		}
-		title = cut
-	}
-	return trimTitle(title)
 }
 
 // trimTitle is title with surrounding space, a trailing ellipsis and trailing
