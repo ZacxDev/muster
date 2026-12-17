@@ -2,6 +2,7 @@ package ccdialog
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -82,6 +83,34 @@ func TestInputBoxFindsTheBoxWhenItsTopBorderCarriesTheTitle(t *testing.T) {
 	} {
 		if isBoxEdge(line) {
 			t.Errorf("isBoxEdge accepted %q as a border", line)
+		}
+	}
+}
+
+// TestIsBoxEdgeChecksPastTheLeadingRun: each line here opens with a run of at
+// least 10 rule characters, so the lead-run check passes and the later checks
+// decide — the closing run, the title's own box-drawing, the title being
+// empty, and the spaces around the line. (Every negative above is too short in
+// its lead run to reach any of them.) Two cases sit on the lead-run boundary:
+// 9 is rejected, 10 accepted.
+func TestIsBoxEdgeChecksPastTheLeadingRun(t *testing.T) {
+	run := func(n int) string { return strings.Repeat("─", n) }
+	for _, c := range []struct {
+		why  string
+		line string
+		want bool
+	}{
+		{"no closing run after the title", run(70) + " Muster", false},
+		{"a frame's │ in the title", run(12) + " a │ b ─", false},
+		{"a rule run inside the title", run(10) + " Muster ─── and prose ─", false},
+		{"no title between the runs, only spaces", run(12) + "   ─", false},
+		{"a lead run of 9", run(9) + " Muster ─", false},
+		{"a lead run of 10", run(10) + " Muster ─", true},
+		{"spaces before the border", "   " + run(10) + " Muster ─", true},
+		{"spaces after the border", run(10) + " Muster ─   ", true},
+	} {
+		if got := isBoxEdge(c.line); got != c.want {
+			t.Errorf("%s: isBoxEdge(%q) = %t; want %t", c.why, c.line, got, c.want)
 		}
 	}
 }
