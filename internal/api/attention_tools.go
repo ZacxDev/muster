@@ -501,7 +501,7 @@ func (s *Server) attentionAnswerOwnerCard(ctx context.Context, arguments string)
 		return ""
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
-	if err != nil || !a.OwnerCard || a.Status != attention.Open {
+	if err != nil || !a.OwnerDoorOnly() {
 		return ""
 	}
 	return attentionAnswerOwnerCardRefusal(id)

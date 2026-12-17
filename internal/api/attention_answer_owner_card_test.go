@@ -32,7 +32,7 @@ func (f ownerCardAttention) AnswerFromSession(_ context.Context, id int64, _, _,
 	if id != f.ask.ID {
 		return attention.Ask{}, attention.ErrNotFound
 	}
-	if f.ask.OwnerCard && f.ask.Status == attention.Open {
+	if f.ask.OwnerDoorOnly() {
 		return f.ask, attention.ErrNotOwnerDoor
 	}
 	a := f.ask
@@ -47,6 +47,11 @@ func (f ownerCardAttention) Create(_ context.Context, n attention.New) (attentio
 
 // The owner card both tests use: a chief's card asking to start an agent.
 const ownerCardTestID = 4242
+
+// ownerCardTestRefusal is the refusal attention_answer gives for it, written
+// out as a literal (never built from the function under test).
+const ownerCardTestRefusal = `{"error":"ask 4242 is a card only your owner answers themselves, on muster's Attention view or on their phone: ` +
+	`attention_answer cannot answer it, so nothing was recorded and it stays open. Tell your owner it is waiting for them there; do not call this again for it"}`
 
 func ownerCardTestAsk(ownerCard bool) attention.Ask {
 	return attention.Ask{ID: ownerCardTestID, Owner: hostOffOwner, Asker: attention.Asker{AgentID: 7, Label: "chief"},
@@ -66,11 +71,8 @@ func TestAttentionAnswerToAnOwnerCardSaysWhy(t *testing.T) {
 	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: hostOffOwner, Role: authz.RoleAdmin, Via: authz.ViaMirrorHost})
 	c := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}
 	out := s.toolAttentionAnswer(ctx, c, `{"id": 4242, "answer": "Approve and start"}`)
-	if want := attentionAnswerOwnerCardRefusal(ownerCardTestID); out != want {
-		t.Fatalf("attention_answer to an owner card = %s\nwant %s", out, want)
-	}
-	if !strings.Contains(out, "ask 4242 is a card only your owner answers themselves") || strings.Contains(out, "could not be recorded") {
-		t.Fatalf("the refusal does not name the owner card: %s", out)
+	if out != ownerCardTestRefusal {
+		t.Fatalf("attention_answer to an owner card = %s\nwant %s", out, ownerCardTestRefusal)
 	}
 }
 
@@ -89,7 +91,7 @@ func TestTheStepUpGateFilesNoCardForAnOwnerCardAnswer(t *testing.T) {
 		wantCards int
 		wantOut   string
 	}{
-		{"an owner card, by id", true, `{"id": 4242, "answer": "Approve and start"}`, 0, attentionAnswerOwnerCardRefusal(ownerCardTestID)},
+		{"an owner card, by id", true, `{"id": 4242, "answer": "Approve and start"}`, 0, ownerCardTestRefusal},
 		{"control: an ordinary ask", false, `{"id": 4242, "answer": "Approve and start"}`, 1, "awaiting_owner_confirmation"},
 	} {
 		r := newHostOfficerRig(t, false)
