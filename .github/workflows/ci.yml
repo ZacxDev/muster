@@ -1879,25 +1879,19 @@ jobs:
   # ⚠ NOT ON A DRAFT PULL REQUEST (see above `e2e-leg`); the `chart` job
   # (lint, kubeconform, ledgers) still runs on drafts.
   chart-kind:
-    name: helm chart on kind (${{ matrix.leg }})
+    name: helm chart on kind (least-privilege, cluster-wide, services)
     needs: main-verdict
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        leg: [least-privilege, cluster-wide, services]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        if: matrix.leg == 'services'
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
 
       - name: the muster CLI and espeak-ng (services leg)
-        if: matrix.leg == 'services'
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/bin"
@@ -1919,14 +1913,42 @@ jobs:
       - name: build this commit's muster image
         run: make image IMAGE=muster-local VERSION=ci
 
-      - name: a kind cluster holding the image
+      # 🔴 ONE JOB FOR ALL THREE LEGS (2026-12-16): they were a 3-way matrix and
+      # a full run started ~25 jobs against the plan's ~20 concurrent-job limit.
+      # Each leg gets its own kind cluster name so a failure in one cannot touch
+      # another's state; `if: !cancelled()` keeps every leg running (the matrix's
+      # fail-fast: false) and the final cleanup deletes whatever was created.
+      - name: chart e2e (least-privilege)
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          kind create cluster --wait 3m --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
-          kind load docker-image muster-local:ci
+          kind create cluster --name ci-lp --wait 3m --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kind load docker-image --name ci-lp muster-local:ci
+          kubectl config use-context kind-ci-lp
+          tests/chart/kind-e2e.sh muster-local ci least-privilege
 
-      - name: the chart end to end (${{ matrix.leg }})
-        run: tests/chart/kind-e2e.sh muster-local ci "${{ matrix.leg }}"
+      - name: chart e2e (cluster-wide)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          kind create cluster --name ci-cw --wait 3m --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kind load docker-image --name ci-cw muster-local:ci
+          kubectl config use-context kind-ci-cw
+          tests/chart/kind-e2e.sh muster-local ci cluster-wide
+
+      - name: chart e2e (services)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          kind create cluster --name ci-svc --wait 3m --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          kind load docker-image --name ci-svc muster-local:ci
+          kubectl config use-context kind-ci-svc
+          tests/chart/kind-e2e.sh muster-local ci services
+
+      - name: delete kind clusters
+        if: ${{ always() }}
+        run: |
+          for c in ci-lp ci-cw ci-svc; do kind delete cluster --name "$c" >/dev/null 2>&1 || true; done
 
   # ---------------------------------------------------------------------------
   # IMAGE PUBLISHING TO GHCR (ghcr.io/<owner>/{muster,claude-code-agent}).
