@@ -204,7 +204,19 @@ type AgentSpawnReq struct {
 	// refuses it (an older one refuses the empty Repo: no_repo), never
 	// guessing a repo.
 	Scratch bool `json:"scratch,omitempty"`
+	// ContentToken is the content-author token muster minted for THIS
+	// dispatch (internal/plugins content_policy_host.go): sent only when the
+	// dispatch is an officer's hand-off to a host its owner's content policy
+	// trusts. A claude spawn delivers it into the launched session's
+	// environment as ContentTokenEnv, through a 0600 file the wrapper reads
+	// and deletes — never an argv word, never logged. "" for every other
+	// spawn; an older host ignores the field (the session then has none).
+	ContentToken string `json:"content_token,omitempty"`
 }
+
+// ContentTokenEnv is the variable a spawned claude session finds its
+// content-author token in (`muster agent content-set` reads it).
+const ContentTokenEnv = "MUSTER_AGENT_TOKEN"
 
 // AgentSpawned is a successful agent-spawned's window (Msg.Spawned).
 type AgentSpawned struct {

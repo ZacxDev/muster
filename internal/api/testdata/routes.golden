@@ -89,6 +89,7 @@ GET /api/attention/summary
 GET /api/cc-accounts/usage
 GET /api/chief/openrouter-models
 GET /api/chief/openrouter-models/options
+GET /api/content-policies
 GET /api/content-sets
 GET /api/device/config
 GET /api/device/decisions/{id}
@@ -209,6 +210,7 @@ GET /plugin/v1/tasks
 GET /plugins
 GET /plugins/content-entries/{id}
 GET /plugins/content-entries/{id}/media/{n}
+GET /plugins/content-policies
 GET /plugins/drafts/{id}/media/{n}
 GET /readyz
 GET /rules
@@ -338,6 +340,8 @@ POST /agent/approvals
 POST /agent/ask-attachments
 POST /agent/blocked
 POST /agent/connectors/{name}/request
+POST /agent/content-entries/{id}/media
+POST /agent/content-sets/{plugin}
 POST /agent/officer/ask-images
 POST /agent/task/comment
 POST /agent/work
@@ -366,6 +370,7 @@ POST /api/agents
 POST /api/agents/{name}/messages
 POST /api/chief/replace
 POST /api/content-entries/{id}/media
+POST /api/content-policies/{id}/disable
 POST /api/device/actions/attention/asks/{id}/answer
 POST /api/device/actions/attention/asks/{id}/cancel
 POST /api/device/actions/connectors/requests/{id}/approve
@@ -387,6 +392,7 @@ POST /api/officers/defs/{officer}/items/{id}/resolve
 POST /api/pages/{id}/versions
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
+POST /api/plugins/{plugin}/content-policies
 POST /api/plugins/{plugin}/content-sets
 POST /api/pr-sessions
 POST /api/push/stale-tags
@@ -519,6 +525,8 @@ POST /plugin/v1/task-writes/{id}/result
 POST /plugin/v1/tasks
 POST /plugins
 POST /plugins/content-entries/{id}/veto
+POST /plugins/content-policies/{id}/disable
+POST /plugins/content-policies/{id}/enable
 POST /plugins/content-sets/{id}/decide
 POST /plugins/content-sets/{id}/suspend
 POST /plugins/content-templates/{id}/resume

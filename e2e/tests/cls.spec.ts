@@ -123,6 +123,10 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // opens; its own page without htmx). CONTENT_ENTRY: one seeded under that
   // officer by pluginfix contententry for the measurement.
   'GET /plugins/content-entries/{id}': { where: 'signed-in', url: 'CONTENT_ENTRY', ready: '[data-content-detail]' },
+  // The owner's auto-approval policies (content_policies.go): each policy
+  // with its terms and Enable / Disable, or the empty state when there is
+  // none (this admin has none: the page draws its empty line).
+  'GET /plugins/content-policies': { where: 'signed-in', url: '/plugins/content-policies', ready: ':is([data-content-policy], [data-content-policies-empty])' },
   // Account → Teams (account_teams.go, team sharing phase 2b.1): the admin's
   // teams and each one's notify switch, or the empty state when it has none.
   'GET /account/teams': { where: 'signed-in', url: '/account/teams', ready: ':is(#account-teams li, #account-teams-none)' },

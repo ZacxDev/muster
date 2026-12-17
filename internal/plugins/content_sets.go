@@ -145,6 +145,12 @@ type NewContentSet struct {
 	// PublicLinks are the officer's public links, as for an outbound draft
 	// (NewOutbound.PublicLinks): set by internal/api, never by the caller.
 	PublicLinks []string
+	// Author is the hand-off chain of a set filed through the agent door
+	// (content_policies.go): set by internal/api from the calling agent's
+	// own row, never from a request body; nil for the owner's own token.
+	// With it, the chain is re-read here and the owner's content policy is
+	// applied in the same transaction.
+	Author *ContentAuthor
 }
 
 // ContentMedia is one bound medium of an entry.
@@ -218,6 +224,20 @@ type ContentSet struct {
 	// Templates are its opening DM templates in key order
 	// (content_templates.go); none for a set of posts only.
 	Templates []ContentTemplate `json:"templates,omitempty"`
+	// AuthorOfficer, AuthorAgentID and AuthorTaskID are the hand-off chain
+	// it was filed through (migration 0246); nil for a set the owner's own
+	// token filed. PolicyID is the content policy that approved it; nil for
+	// a set the owner decided.
+	AuthorOfficer *string `json:"author_officer,omitempty"`
+	AuthorAgentID *int64  `json:"author_agent_id,omitempty"`
+	// AuthorDispatchID is the host dispatch whose launch token filed it (the
+	// pod agent's AuthorAgentID otherwise).
+	AuthorDispatchID *int64 `json:"author_dispatch_id,omitempty"`
+	AuthorTaskID  *int64  `json:"author_task_id,omitempty"`
+	PolicyID      *int64  `json:"policy_id,omitempty"`
+	// PolicyRefusal is, on the answer to a filing through the agent door
+	// only, why the owner's content policy did not approve it (not stored).
+	PolicyRefusal string `json:"policy_refusal,omitempty"`
 }
 
 // ContentObject is the audit_log `object` naming a content set.
@@ -383,13 +403,14 @@ func (e NewContentEntry) validate() error {
 }
 
 const contentSetCols = `id, owner_id, plugin_id, officer, title, set_sha256, status, requested_by_user, decided_by_user, decided_at,
-	decided_via, decision_reason, suspended_at, created_at, expires_at, veto_hours, max_per_day_per_venue`
+	decided_via, decision_reason, suspended_at, created_at, expires_at, veto_hours, max_per_day_per_venue,
+	author_officer, author_agent_id, author_task_id, policy_id, author_dispatch_id`
 
 func scanContentSet(row pgx.Row) (ContentSet, error) {
 	var cs ContentSet
 	err := row.Scan(&cs.ID, &cs.OwnerID, &cs.PluginID, &cs.Officer, &cs.Title, &cs.SetSHA256, &cs.Status, &cs.RequestedByUser,
 		&cs.DecidedByUser, &cs.DecidedAt, &cs.DecidedVia, &cs.DecisionReason, &cs.SuspendedAt, &cs.CreatedAt, &cs.ExpiresAt,
-		&cs.VetoHours, &cs.MaxPerDayPerVenue)
+		&cs.VetoHours, &cs.MaxPerDayPerVenue, &cs.AuthorOfficer, &cs.AuthorAgentID, &cs.AuthorTaskID, &cs.PolicyID, &cs.AuthorDispatchID)
 	return cs, err
 }
 
@@ -540,10 +561,25 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		}
 		probe := ContentSet{PluginID: p.ID, Officer: in.Officer, ExpiresAt: expires, VetoHours: veto, MaxPerDayPerVenue: perDay, Entries: entries,
 			Templates: templates}
+		// 🔴 THE CHAIN IS RE-READ HERE, in the filing's transaction: the
+		// agent, its bound task and that task's hand-off by the officer.
+		var authorOfficer *string
+		var authorAgent, authorDispatch, authorTask *int64
+		if in.Author != nil {
+			if err := contentAuthorChainTx(ctx, tx, owner, *in.Author); err != nil {
+				return err
+			}
+			authorOfficer, authorTask = &in.Author.Officer, &in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				authorDispatch = &in.Author.DispatchID
+			} else {
+				authorAgent = &in.Author.AgentID
+			}
+		}
 		if cs, err = scanContentSet(tx.QueryRow(ctx, `INSERT INTO plugin_content_sets (owner_id, plugin_id, officer, title, set_sha256,
-				created_at, expires_at, veto_hours, max_per_day_per_venue)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+contentSetCols,
-			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay)); err != nil {
+				created_at, expires_at, veto_hours, max_per_day_per_venue, author_officer, author_agent_id, author_task_id, author_dispatch_id)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING `+contentSetCols,
+			owner, p.ID, in.Officer, title, ContentSetSHA256(probe), now, expires, veto, perDay, authorOfficer, authorAgent, authorTask, authorDispatch)); err != nil {
 			return err
 		}
 		for _, e := range entries {
@@ -560,9 +596,23 @@ func (s *PGStore) CreateContentSet(ctx context.Context, in NewContentSet) (Conte
 		if err := insertTemplatesTx(ctx, tx, owner, &cs, templates); err != nil {
 			return err
 		}
-		return audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), map[string]any{
+		detail := map[string]any{
 			"plugin_id": p.ID, "officer": in.Officer, "entries": len(entries), "templates": len(templates), "set_sha256": cs.SetSHA256,
-			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay})
+			"expires_at": expires.Format(time.RFC3339), "veto_hours": veto, "max_per_day_per_venue": perDay}
+		if in.Author != nil {
+			detail["author_officer"], detail["author_agent_id"], detail["author_task_id"] = in.Author.Officer, in.Author.AgentID, in.Author.TaskID
+			if in.Author.DispatchID > 0 {
+				detail["author_dispatch_id"], detail["author_host"] = in.Author.DispatchID, in.Author.Host
+			}
+		}
+		if err := audit(ctx, tx, "plugin.content_set.created", ContentObject(cs.ID), detail); err != nil {
+			return err
+		}
+		if in.Author == nil {
+			return nil
+		}
+		cs, _, err = policyApproveTx(ctx, tx, owner, cs, *in.Author)
+		return err
 	})
 	if err != nil {
 		return ContentSet{}, err

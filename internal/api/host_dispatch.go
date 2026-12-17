@@ -1014,11 +1014,18 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		return s.fileHeldDispatch(ctx, a, in, &t, []string{blankRepo}, prompt, 0, r)
 	}
 	byTap := comp.accepted
+	// A hand-off the owner's content policy started (content_policy_host.go):
+	// admitted only when the STORED claim and policy hold for this officer,
+	// host and repository — then it is the say-so a tap would be, and no card.
+	var autoPolicy int64
+	if !byTap && !typed && !held {
+		autoPolicy = s.autoStartAdmits(ctx, t, effective)
+	}
 	// 🔴 NEITHER TYPED NOR TAPPED: the owner is asked to approve the WHOLE
 	// request on a card (after the host and model cards, when the target has
 	// blanks) — never refused into a dead end, never started.
 	needCard := false
-	if !byTap && !typed {
+	if !byTap && !typed && autoPolicy == 0 {
 		if in.RequestKey == "" && officerCard {
 			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
 		}
@@ -1080,7 +1087,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			return cloneCard(false, true, typedMsg.ID)
 		}
 	}
-	approved := comp.approvedByTap()
+	tapped := comp.approvedByTap()
+	approved := tapped || autoPolicy > 0
 	detail := map[string]any{"kind": "host", "target": t.String(), plugins.DetailRequestKey: in.RequestKey,
 		plugins.DetailRequestHash: dispatchRequestHash(in, prompt), "repo": effective}
 	if in.RequestKey == "" {
@@ -1093,9 +1101,13 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if byTap {
 		detail[plugins.DetailHeld] = comp.hold.ID
 	}
-	if approved {
+	if tapped {
 		// The audit row names the approval card the owner tapped.
 		detail["approved_on_card"] = comp.detail.AskID
+	}
+	if autoPolicy > 0 {
+		// …or the owner's content policy that started it with no tap.
+		detail["auto_started_by_policy"] = autoPolicy
 	}
 	if clone != "" {
 		detail["clone"] = clone
@@ -1119,7 +1131,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			if err != nil || h.ID != comp.hold.ID || !h.Open() {
 				return errTaskDispatch(fmt.Sprintf(agentDispatchHeldNone, in.RequestKey))
 			}
-		} else if !needCard {
+		} else if !needCard && autoPolicy == 0 {
 			so, why := s.dispatchTurnFor(ctx, a)
 			msg := so.msg
 			if why != "" {
@@ -1208,12 +1220,13 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		return s.alreadyDispatchedAnswer(ctx, a, in.TaskID, res)
 	}
 	var how *briefApproval
-	if approved {
+	if tapped {
 		ap := comp.approval()
 		how = &ap
 	}
 	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: effective, Base: in.Base, Model: wireModel, Clone: clone,
 		Prompt: spawnPromptFor(t.Runtime, t.Host, effective, prompt, task, onTask, how, s.hostSkipsPermissions(ctx, t.Host)), Name: spawnName(task, onTask, prompt)}
+	req.ContentToken = s.contentTokenForLaunch(ctx, hd, t, in.TaskID, onTask)
 	return s.spawnReserved(ctx, owner, t, hd, req, object, in.TaskID)
 }
 

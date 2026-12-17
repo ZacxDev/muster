@@ -131,8 +131,13 @@ func TestTheHostDispatchWritersAreALedger(t *testing.T) {
 	assertCallers(t, ".", "recordHostReply", []string{"host_dispatch_outcome.go:reconcileOutcomes"})
 	assertCallers(t, ".", "rearmHostDispatch", []string{"host_dispatch_outcome.go:claudeHostTurn", "host_dispatch_outcome.go:reconcileOutcomes"})
 	assertCallers(t, ".", "claudeHostTurn", []string{"host_dispatch_outcome.go:reconcileOutcomes"})
+	// The launch token's hash (0245) is written only when muster mints it for
+	// a launch it makes: the store's MintContentAuthorToken, from the host
+	// path's contentTokenForLaunch.
+	assertCallers(t, filepath.Join("..", "plugins"), "SetHostDispatchContentToken", []string{"content_policy_host.go:MintContentAuthorToken"})
+	assertCallers(t, ".", "MintContentAuthorToken", []string{"content_policy_host.go:contentTokenForLaunch"})
 	// In the store, the SQL that writes host_dispatches is in exactly these
-	// eight functions.
+	// nine functions.
 	src, err := os.ReadFile(filepath.Join("..", "plugins", "host_dispatches.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +160,7 @@ func TestTheHostDispatchWritersAreALedger(t *testing.T) {
 	}
 	slices.Sort(writers)
 	want := []string{"EndHostDispatch", "MarkHostDispatchDone", "RearmHostDispatch", "RecordHostDispatchOutcome", "ReserveHostDispatch",
-		"SetHostDispatchOrphanNotice", "SettleHostDispatchDone", "UpdateHostDispatch"}
+		"SetHostDispatchContentToken", "SetHostDispatchOrphanNotice", "SettleHostDispatchDone", "UpdateHostDispatch"}
 	if !slices.Equal(writers, want) {
 		t.Errorf("host_dispatches is written by %v\nwant exactly %v", writers, want)
 	}

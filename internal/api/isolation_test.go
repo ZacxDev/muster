@@ -487,6 +487,16 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/plugins/{plugin}/content-sets": classAdmin,
 	"GET /api/content-sets":                   classAdmin,
 	"POST /api/content-entries/{id}/media":    classAdmin,
+	// Auto-approval policies (content_policies.go), hook tier, as their
+	// owner: the store reads and writes only the principal's own policies.
+	"POST /api/plugins/{plugin}/content-policies": classAdmin,
+	"GET /api/content-policies":                   classAdmin,
+	"POST /api/content-policies/{id}/disable":     classAdmin,
+	// The agent door of content sets (content_policies.go): the agent's own
+	// token, its chain read under its owner's principal; another owner's
+	// entry is the same 404 (TestOnlyTheAuthoringAgentBindsItsPinnedMedia).
+	"POST /agent/content-sets/{plugin}":        classAgentToken,
+	"POST /agent/content-entries/{id}/media":   classAgentToken,
 	// The built-in officer store's admin API (officer_admin.go): hook tier
 	// (personal token: its owner; shared hook token: the operator), every
 	// store call naming the caller's owner and under its principal.
@@ -768,6 +778,11 @@ var isolationClasses = map[string]routeClass{
 	// An entry's detail (content_entry_detail.go): A's entry by id; B's
 	// session reads it as the ghost's 404.
 	"GET /plugins/content-entries/{id}": classParam,
+	// Auto-approval policies' page and its forms (content_policies.go): the
+	// page lists the reader's own; A's policy by id is B's 404.
+	"GET /plugins/content-policies":                classList,
+	"POST /plugins/content-policies/{id}/enable":  classParam,
+	"POST /plugins/content-policies/{id}/disable": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
 	// own plugin's one section (TestAnotherOwnersChiefSectionNeverRenders).
 	"PUT /plugin/v1/chief/instructions": classPlugin,
@@ -2709,6 +2724,20 @@ var sideEffectControlled = map[string]string{
 	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// Auto-approval policies: this world has none, so A's own answer is the
+	// ghost's. B's token proposing on A's plugin, and B's token or session
+	// disabling or enabling A's policy, are each the ghost's 404 while A's own
+	// list shows it: TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go).
+	"POST /api/plugins/{plugin}/content-policies": "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	"POST /api/content-policies/{id}/disable":     "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	"POST /plugins/content-policies/{id}/disable": "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	// The agent door: this world's agents are bound to no handed-off task, so
+	// A's agent is refused as a ghost is. Another owner's agent binding A's
+	// entry is the 404, and the authoring agent's own binding succeeds:
+	// TestOnlyTheAuthoringAgentBindsItsPinnedMedia; only the hand-off chain
+	// files a set: TestOnlyTheHandOffChainQualifies (content_policies_pg_test.go).
+	"POST /agent/content-sets/{plugin}":      "controlled in TestOnlyTheHandOffChainQualifies (content_policies_pg_test.go)",
+	"POST /agent/content-entries/{id}/media": "controlled in TestOnlyTheAuthoringAgentBindsItsPinnedMedia (content_policies_pg_test.go)",
 	// The set's own plugin reads its entry's media; another plugin's token is
 	// answered 404 (TestThePluginReadsItsOwnEntrysMediaOnly).
 	"GET /plugin/v1/content-entries/{id}/media/{n}":             "controlled in TestThePluginReadsItsOwnEntrysMediaOnly (content_sets_round1_pg_test.go)",

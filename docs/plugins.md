@@ -2123,10 +2123,125 @@ From the owner's mirrored sessions:
 
 | tool | arguments | |
 |---|---|---|
-| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256`. Read-only |
+| `plugin_content_sets_get` | `{set_id?, status?}` | the sets with their entries, each entry's state and veto window, and `set_sha256` (a set a policy approved names `policy_id` and `author_officer`), and your [auto-approval policies](#auto-approval-policies). Read-only |
 | `plugin_content_set_decide` | `{set_id, set_sha256, decision, reason?}` | the same decision as the card; on a machine that runs a host officer it is a step-up [confirmation card](officers-builtin.md#-before-you-declare-one-on-a-real-deployment) |
 | `plugin_content_entry_veto` | `{id, reason?}` | veto one entry (not on a team host; no confirmation card: it only stops a post) |
 | `plugin_content_set_suspend` | `{set_id}` | suspend an approved set (as above) |
+
+#### Auto-approval policies
+
+A policy lets **one authoring officer's** content sets, for one plugin and its
+posting officer, be approved with **no tap from the owner**, within terms the
+owner set: so an officer that writes posts can try formats and iterate on what
+performs. It is off until the owner enables it, and only posts are covered (a
+set with DM templates always waits for the owner).
+
+**Who can file a set a policy approves.** Only an agent working a task the
+authoring officer handed off: the officer files the task
+(`officer_task_create`), hands it off (`officer_task_handoff`), the owner
+approves starting the agent (or the policy's auto-start does, below), and that
+agent files the set with **its own token** — a pod agent's, or a trusted host's
+launch token, below — through the agent door (`muster agent content-set put <plugin> --file
+set.json`, `POST /agent/content-sets/{plugin}`). muster attributes the set to
+the officer from its own records, never from the request: the agent row is
+bound to the task, the task was handed off by that officer
+(`officer_task_handoffs`, which `officer_task_handoff` writes only for a task
+that officer filed), and the agent is not the chief, a host officer's or host
+chief's row, a team's agent, or one of that officer's own instances. The chain
+is read again inside the filing's transaction. So:
+
+- another agent (its task was not handed off by that officer), the officer
+  itself (its instances' rows are bound to no task, and are refused by name
+  besides), and the owner's own token (`content-set put`: no chain) never get
+  a set auto-approved — the owner's token still files a pending set as ever;
+- an agent with no chain, or whose officer no policy names for that plugin and
+  posting officer, is refused (403) and nothing is stored.
+
+**A trusted host** (optional, ONE per policy: `--trust-host <host>`). A
+host hand-off (`host/<host>/claude`) runs no pod and has no per-agent token.
+So when muster itself launches a host dispatch for an officer's hand-off, and
+an enabled policy trusts that host for that officer, muster mints a
+**launch token** bound to that `host_dispatches` row. It sends the token only
+in that spawn request, and the host hands it into the launched session's
+environment as `MUSTER_AGENT_TOKEN`: a 0600 file the wrapper reads and
+deletes, never an argv word, never logged. `muster agent content-set` sends it.
+The agent door resolves the token back to its row, then to the row's task and
+the task's hand-off: muster's own records, never a session id a caller names.
+The token works only while the dispatch is live and its task is open (a
+closed task's token is refused, 401). A session muster did not launch for
+such a hand-off gets no token. A set filed from a host that the policy does
+not trust is left pending.
+
+⚠ **The risk the owner accepts by naming the host**, shown on the Enable page:
+any process of the owner's user on that host can read the launched session's
+environment, so any process on that host could file a set the policy approves
+while the session runs. Name a host only if you trust everything that runs
+there as your user. A host's muster-mirror must be new enough to hand the token
+in: an older one ignores it, and that host's sets then wait for the owner.
+
+**Auto-start** (optional, with a trusted host: `--auto-start-repo owner/name
+--max-starts-per-week N`). The authoring officer's `officer_task_handoff` to
+`host/<trusted host>/claude` in that repository **starts with no "Approve and
+start" tap**: at most N in any 7 days, counted per policy under its row lock.
+The start is `agent_dispatch`'s own, so every cap and lane of a start still
+applies, and muster re-reads the claim and the policy at the start itself.
+An auto-start sends **no push**: officer pushes are for decisions only, and a
+start the owner's policy made leaves nothing to decide. It files no card
+either. It is recorded in the audit (the claim, the hand-off, and the start's
+reservation naming the policy), and the policies page is where Disable is.
+Disabling the policy, or another officer's, repository's
+or host's hand-off, files the owner's card as ever. A start that does not
+happen gives its claim back.
+
+**The terms** (`ContentPolicyRefusal`, checked in this order): the policy is
+enabled and unexpired; the set's plugin, posting officer and authoring officer
+are the policy's; the set is pending and has no templates; it has 1 to
+`max_entries_per_set` entries; every entry's venue is one of `venues` and
+names its media's SHA-256s (no "media later"); its `veto_hours` is at least the
+policy's `min_veto_hours` (at least 2); it expires no later than the policy;
+and the policy approved fewer than `max_sets_per_day` sets in the last 24 hours
+and fewer than `max_sets_per_week` in the last 7 days. A set that fails any
+term is **stored pending**, and the answer's `pending_because` says which: the
+owner decides it as any set. A qualifying set is approved in the same
+transaction, recorded with `policy_id` and `decided_via` `content policy <id>`,
+and audited (`plugin.content_set.auto_approved`, or
+`plugin.content_set.policy_declined` with the reason).
+
+After that, nothing differs from a set the owner approved: each entry waits for
+its media binding and its veto window, the daily cap per venue holds, and the
+officer files each post on its day. The authoring agent binds the media of an
+entry of a set **it** filed, and only one that named its hashes
+(`muster agent content-set media <entry-id> <file>...`,
+`POST /agent/content-entries/{id}/media`), so it binds exactly the bytes the
+set's binding covers.
+
+**The owner is told**, with no decision to make: one push per auto-approved
+set (its posts, its author, the policy), opening the posting officer's Content
+tab, and the usual review push when media are bound. The stop switches all
+still work: veto an entry, suspend the set, pause the officer — and **disable
+the policy**, which stops every new auto-approval at once (a set it already
+approved stays approved until suspended).
+
+**Proposing, enabling, disabling.**
+
+```sh
+muster content-set policy put <plugin> --posting-officer social:main \
+    --author-officer content:main --venue instagram --venue facebook \
+    --max-entries 5 --max-per-day 1 --max-per-week 5 --veto-hours 24 --days 30 \
+    [--trust-host build-box [--auto-start-repo owner/name --max-starts-per-week 5]]
+muster content-set policy ls
+muster content-set policy disable <id>
+```
+
+`policy put` (`POST /api/plugins/{plugin}/content-policies`, your own
+personal token) stores the policy **proposed**: it approves nothing. New terms
+for an existing policy put it back to proposed. **Enable it in your browser**
+on `/plugins/content-policies` (its answer's `enable_at`): Enable needs a
+recent sign-in, as approving a set does, and names the terms you were shown
+(`policy_sha256`); terms that changed since are refused. No token and no MCP
+tool enables a policy. Disable is there too, and `policy disable`
+(`POST /api/content-policies/{id}/disable`). `GET /api/content-policies` and
+`plugin_content_sets_get` read them. A policy is a person's: a team has none.
 
 #### Approved message templates
 

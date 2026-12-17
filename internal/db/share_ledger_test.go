@@ -174,6 +174,9 @@ var personalOwned = []string{
 	// 0210: an officer's read-back requests to its bound plugin; only the
 	// owner's principal (the officer's tool, the owner's plugin) writes it.
 	"plugin_readbacks",
+	// 0246: an owner's auto-approval policies for content sets; only the
+	// owner's principal proposes, enables or disables one (a team has none).
+	"plugin_content_policies",
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",

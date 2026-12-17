@@ -183,7 +183,10 @@ func pluginContentToolDefs() []agents.ToolDef {
 				"on their days with no click per post — or one of them (set_id): each set's status, officer, plugin, expiry, veto window and daily " +
 				"cap, its set_sha256 (the binding plugin_content_set_decide must repeat), its entries (key, venue, the exact body, post_on and tz, " +
 				"media hashes or \"later\", the veto window's end, and the entry's state) and its templates (opening DM templates: key, venue, the " +
-				"body with its {{slot}} placeholders, and what each slot takes). Read-only.",
+				"body with its {{slot}} placeholders, and what each slot takes); a set a content policy approved names policy_id and its author_officer. " +
+				"It also lists your owner's AUTO-APPROVAL POLICIES (policies): for a plugin, posting officer and authoring officer, whether it is proposed, " +
+				"enabled or disabled, and its terms (max entries per set, max sets per day and week, venues, minimum veto window, expiry). Read-only: " +
+				"only your owner enables a policy, in their browser.",
 			Parameters: objSchema(map[string]any{"set_id": intProp("Optional: one set's id.", 1, 1<<53),
 				"status": map[string]any{"type": "string", "enum": []string{"pending", "approved", "rejected", "suspended"},
 					"description": "Optional: only sets in this status."}})},
@@ -304,7 +307,17 @@ func (s *Server) dispatchContentSetTool(ctx context.Context, c toolCaller, name,
 		for _, cs := range sets {
 			out = append(out, viewContentSet(cs, now))
 		}
-		return toolJSON(map[string]any{"sets": out}), true
+		// The owner's auto-approval policies (content_policies.go), read-only
+		// here: enabling one is the owner's browser door alone.
+		policies, err := ps.ContentPolicies(ctx)
+		if err != nil {
+			s.logger.Printf("plugins: %s: policies: %v", name, err)
+			return toolErr("the content policies could not be read"), true
+		}
+		if policies == nil {
+			policies = []plugins.ContentPolicy{}
+		}
+		return toolJSON(map[string]any{"sets": out, "policies": policies}), true
 	case pluginContentSetDecideTool:
 		if in.Decision != "approve" && in.Decision != "reject" {
 			return toolErr("decision is approve or reject"), true
@@ -431,6 +444,21 @@ func (s *Server) handleContentSetCreate(w http.ResponseWriter, r *http.Request) 
 		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": msg})
 		return
 	}
+	n, ok := s.decodeContentSetIn(w, r)
+	if !ok {
+		return
+	}
+	cs, ok := s.createContentSet(w, r, ps, n)
+	if !ok {
+		return
+	}
+	s.writeJSON(w, http.StatusCreated, viewContentSet(cs, time.Now()))
+}
+
+// decodeContentSetIn reads a new content set's JSON body (both doors: the
+// owner's API and the agent door), writing a 400 and answering false when it
+// is not one.
+func (s *Server) decodeContentSetIn(w http.ResponseWriter, r *http.Request) (plugins.NewContentSet, bool) {
 	var in struct {
 		Officer           string                       `json:"officer"`
 		Title             string                       `json:"title"`
@@ -445,7 +473,7 @@ func (s *Server) handleContentSetCreate(w http.ResponseWriter, r *http.Request) 
 	if err := dec.Decode(&in); err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "the body is {officer, title, expires_at?, veto_hours?, max_per_day_per_venue?, " +
 			"entries?: [{key, venue, target_kind, body, post_on, tz, media_sha256?}], templates?: [{key, venue, target_kind: dm, body, slots}]}: " + err.Error()})
-		return
+		return plugins.NewContentSet{}, false
 	}
 	n := plugins.NewContentSet{Plugin: r.PathValue("plugin"), Officer: in.Officer, Title: in.Title, VetoHours: in.VetoHours,
 		MaxPerDayPerVenue: in.MaxPerDayPerVenue, Entries: in.Entries, Templates: in.Templates}
@@ -457,25 +485,37 @@ func (s *Server) handleContentSetCreate(w http.ResponseWriter, r *http.Request) 
 			n.PublicLinks = officerPublicLinks(o)
 		}
 	}
+	return n, true
+}
+
+// createContentSet stores n (both doors), writing the refusal and answering
+// false when it was not stored.
+func (s *Server) createContentSet(w http.ResponseWriter, r *http.Request, ps *plugins.PGStore, n plugins.NewContentSet) (plugins.ContentSet, bool) {
 	cs, err := ps.CreateContentSet(r.Context(), n)
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrNotFound):
 		s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "no live plugin of yours named " + r.PathValue("plugin")})
-		return
+		return cs, false
 	case errors.Is(err, plugins.ErrOfficerUnavailable):
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "officer " + in.Officer + " is not defined for this plugin's owner"})
-		return
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "officer " + n.Officer + " is not defined for this plugin's owner"})
+		return cs, false
+	case errors.Is(err, plugins.ErrNotAttributable):
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": AgentContentNotAttributable})
+		return cs, false
+	case errors.Is(err, plugins.ErrNoContentPolicy):
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": agentContentNoPolicy(r.PathValue("plugin"), n)})
+		return cs, false
 	case errors.Is(err, plugins.ErrInvalid):
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": strings.Replace(err.Error(), plugins.ErrInvalid.Error()+": ", "", 1)})
-		return
+		return cs, false
 	default:
 		s.logger.Printf("plugins: content set create: %v", err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the content set could not be stored"})
-		return
+		return cs, false
 	}
 	s.attentionChanged(cs.OwnerID, contentSetKey(cs.ID))
-	s.writeJSON(w, http.StatusCreated, viewContentSet(cs, time.Now()))
+	return cs, true
 }
 
 // handleContentSetsList is GET /api/content-sets[?status=…]: the owner's
