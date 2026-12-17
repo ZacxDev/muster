@@ -35,6 +35,41 @@ func IsRule(line string) bool {
 	return utf8.RuneCountInString(t) >= 10 && strings.Trim(t, "─") == ""
 }
 
+// isBoxEdge reports whether line is one of the INPUT BOX's two borders: a
+// rule, or a rule with the conversation's title set into it, which the CLI
+// draws on the box's TOP border once the session has a title:
+//
+//	──────────────────────────────────────────────────── Muster ─
+//	❯
+//	─────────────────────────────────────────────────────────────
+//
+// Without this InputBox finds only the bottom border, reads no box, and every
+// caller that must know the box is empty before typing refuses instead
+// (mirrorhost's Claude prompt guard answers ClaudeBoxUnreadText).
+//
+// 🔴 IsRule ITSELF IS LEFT ALONE. The dialog detectors use it to find where
+// the input box starts, and a widened IsRule would let a titled border stand
+// in for a dialog's frame — a false dialog refuses a paste just as surely as
+// a missing box does. Only InputBox, which is looking for this exact box,
+// accepts the titled form.
+func isBoxEdge(line string) bool {
+	if IsRule(line) {
+		return true
+	}
+	t := strings.TrimSpace(line)
+	lead := utf8.RuneCountInString(t) - utf8.RuneCountInString(strings.TrimLeft(t, "─"))
+	tail := utf8.RuneCountInString(t) - utf8.RuneCountInString(strings.TrimRight(t, "─"))
+	// A titled border is mostly rule: a long run, the title, then the short
+	// run that closes it. Prose that merely contains a dash or two is not.
+	if lead < 10 || tail < 1 {
+		return false
+	}
+	title := strings.TrimSpace(strings.Trim(t, "─"))
+	// One line of plain text, no box-drawing of its own: a dialog's frame or a
+	// table row must not read as the input box's border.
+	return title != "" && !strings.ContainsAny(title, "─│┌┐└┘├┤┬┴┼")
+}
+
 // screenLines is capture's lines as text, and the same lines with every cell
 // drawn dim (SGR 2) blanked. capture is `tmux capture-pane -p -J`, with or
 // without -e: a capture with no escape sequence is split as it is (both
@@ -245,7 +280,7 @@ func InputBox(capture string) (text string, found bool) {
 	lines, undimmed := screenLines(capture)
 	last, prev := -1, -1
 	for i := len(lines) - 1; i >= 0; i-- {
-		if !IsRule(lines[i]) {
+		if !isBoxEdge(lines[i]) {
 			continue
 		}
 		if last < 0 {

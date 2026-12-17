@@ -1,0 +1,24 @@
+ ▐▛███▛█   Claude Code v2.1.351
+▝▜██████▀  Opus 5 with high effort · Claude Pro
+ ▝▝   ▝▝   /tmp/muster-fixture
+
+▎ Build apps and agents on the Claude API: https://clau.de/api-start
+
+❯ /rename Muster                                                                
+  ⎿  Session renamed to: Muster
+
+─────────────────────────────────────────────────────────────────────── Muster ─
+❯                                                                               
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                          
+
+
+
+
+
+
+
+
+
+
+
