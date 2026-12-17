@@ -1377,10 +1377,19 @@ func (s *PGStore) CancelTeamPageCard(ctx context.Context, id int64) (Ask, error)
 // owner's own (answerSQL); the card stays open.
 var ErrNotOwnerDoor = errors.New("attention: this question is your owner's to answer, in muster or on their phone")
 
+// OwnerDoorOnly reports whether a is an OPEN owner card: one answerSQL moves
+// only through the owner's own doors ('browser' or 'device'), so any other
+// answer — attention_answer's 'mcp' included — is refused (ErrNotOwnerDoor).
+// THE ONE predicate for that rule: the store's refusal (ownerDoorRefused) and
+// the step-up gate's "could only be refused" check both read it.
+func (a Ask) OwnerDoorOnly() bool {
+	return a.OwnerCard && a.Status == Open
+}
+
 // ownerDoorRefused names a still-open owner card that answerSQL left unmoved:
 // the door was not the owner's.
 func ownerDoorRefused(a Ask, err error) (Ask, error) {
-	if errors.Is(err, ErrNotOpen) && a.OwnerCard && a.Status == Open {
+	if errors.Is(err, ErrNotOpen) && a.OwnerDoorOnly() {
 		return a, ErrNotOwnerDoor
 	}
 	return a, err

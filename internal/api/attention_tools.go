@@ -387,7 +387,8 @@ func attentionAnswerToolDef() agents.ToolDef {
 			"your owner tapping it on muster's Attention view: the asker gets it (a dispatched agent, the chief included, as a new message saying it came " +
 			"through MCP from this host and session); it counts as your owner's own words, also as a dispatch's instructions, so relay only " +
 			"words your owner actually gave you. answer is free " +
-			"text or one of the ask's options. You cannot answer an ask raised by a session on this same host, nor one that is no longer open.",
+			"text or one of the ask's options. You cannot answer an ask raised by a session on this same host, nor one that is no longer open, " +
+			"nor a card only your owner answers themselves (such as a card asking to start an agent).",
 		Parameters: objSchema(map[string]any{
 			"id":      intProp("The ask's id, as the Attention view shows it. Give this OR task_id.", 1, 1<<53),
 			"task_id": intProp("The task the ask is about (the number in \"Task #N needs you\"). Give this OR id.", 1, 1<<53),
@@ -435,14 +436,31 @@ func (s *Server) toolAttentionAnswer(ctx context.Context, c toolCaller, argument
 	}
 	src := attention.AnswerSource{Via: attention.ViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
 	a, err := s.answerAskFrom(ctx, id, in.Answer, src)
+	if err != nil {
+		return s.attentionAnswerErr(id, a, src, err)
+	}
+	s.logger.Printf("attention: ask %d answered by the operator via MCP from %s", a.ID, src)
+	return toolJSON(map[string]any{"id": a.ID, "status": string(a.Status), "answer": a.Answer, "answered_via": attention.ViaMCP,
+		"answered_from": src.String()})
+}
+
+// attentionAnswerErr is attention_answer's refusal for err, the error
+// answerAskFrom (or a check of its own, attentionAnswerOwnerCard) returned for
+// ask id from src; a is the ask as that error left it. THE ONE mapping, so the
+// step-up gate's early refusal reads exactly as the tool's.
+func (s *Server) attentionAnswerErr(id int64, a attention.Ask, src attention.AnswerSource, err error) string {
 	switch {
-	case err == nil:
 	case errors.Is(err, attention.ErrNotFound):
 		return toolErr("no such ask: %d", id)
 	case errors.Is(err, attention.ErrSameHost):
 		return toolErr("ask %d was raised by a mirrored session on this host (%s): no session answers an ask raised on its own host; your owner answers it on the Attention view or from another host", id, src.Host)
 	case errors.Is(err, attention.ErrNotice):
 		return toolErr("ask %d is a notice, not a question: it has no answer (your owner opens its session or dismisses it)", id)
+	case errors.Is(err, attention.ErrNotOwnerDoor):
+		// An owner card: the store left it open (answerSQL). Its own refusal,
+		// never the default's "could not be recorded", which reads as a fault
+		// worth retrying — every retry is refused the same way.
+		return attentionAnswerOwnerCardRefusal(id)
 	case errors.Is(err, attention.ErrNotOpen):
 		return toolErr("ask %d is no longer open (it is %s)", id, a.Status)
 	case errors.Is(err, attention.ErrInvalid):
@@ -451,9 +469,61 @@ func (s *Server) toolAttentionAnswer(ctx context.Context, c toolCaller, argument
 		s.logger.Printf("attention: answer %d via MCP from %s: %v", id, src, err)
 		return toolErr("the answer could not be recorded")
 	}
-	s.logger.Printf("attention: ask %d answered by the operator via MCP from %s", a.ID, src)
-	return toolJSON(map[string]any{"id": a.ID, "status": string(a.Status), "answer": a.Answer, "answered_via": attention.ViaMCP,
-		"answered_from": src.String()})
+}
+
+// attentionAnswerOwnerCardRefusal is attention_answer's refusal of ask id when
+// it is an owner card (a chief's card answered only through the owner's own
+// doors — the signed-in browser or the paired phone; attention.ErrNotOwnerDoor):
+// nothing was recorded, and the card stays open for the owner.
+func attentionAnswerOwnerCardRefusal(id int64) string {
+	return toolErr("ask %d is a card only your owner answers themselves, on muster's Attention view or on their phone: "+
+		"attention_answer cannot answer it, so nothing was recorded and it stays open. Tell your owner it is waiting for them there; do not call this again for it", id)
+}
+
+// attentionAnswerOwnerCard is caller c's refusal of the attention_answer call
+// arguments name, when the ask is an OPEN owner card (attention.Ask.OwnerDoorOnly,
+// the store's own rule) — "" for any other ask, one that cannot be read or
+// resolved, or arguments that name none (the tool itself then answers as it
+// always does). The step-up gate reads it on a machine it covers, before filing
+// a card (hostStepUpGate): the owner is never asked to confirm a call that could
+// only be refused.
+//
+// 🔴 A CARD WHOSE DISPATCH HOLD LAPSED is answered by the answer path's own
+// lapse rule, called here (lapsedCardRefusal: the card withdrawn, its chief
+// told, "this request expired"), exactly as the tool's call would have —
+// never with the "stays open" refusal.
+func (s *Server) attentionAnswerOwnerCard(ctx context.Context, c toolCaller, arguments string) string {
+	if s.ext.Attention == nil {
+		return ""
+	}
+	var in struct {
+		ID     *int64 `json:"id"`
+		TaskID *int64 `json:"task_id"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(arguments)), &in) != nil || (in.ID == nil) == (in.TaskID == nil) {
+		return ""
+	}
+	var id int64
+	if in.ID != nil {
+		id = *in.ID
+	} else {
+		var bad string
+		if id, bad = s.openAskForTask(ctx, *in.TaskID); bad != "" {
+			return ""
+		}
+	}
+	if id <= 0 {
+		return ""
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerDoorOnly() {
+		return ""
+	}
+	if err := s.lapsedCardRefusal(ctx, id); err != nil {
+		src := attention.AnswerSource{Via: attention.ViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
+		return s.attentionAnswerErr(id, a, src, err)
+	}
+	return attentionAnswerOwnerCardRefusal(id)
 }
 
 // openAskForTask is the id of the ONE open ask of the caller's owner about
