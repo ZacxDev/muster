@@ -344,12 +344,13 @@ func viewChiefScript() g.Node {
   // THE CHIEF'S QUESTION CARD IN THE STRIP (owner_ask.go): the one wiring the
   // chief's chat uses (ownerAskWireJS), bound on the strip. Its answer is NOT
   // a line typed to the chief: this door answers none of the chief's asks
-  // (internal/api handleViewChief). A STORED card (its ask id) is answered on
-  // its ask, through the answer route the Attention view's card posts to — the
-  // picks as option, the "Other" text as the answer (or, beside picks, the
-  // note); the strip is then read again and draws it answered. A card bound to
-  // no ask (a refused raise) is answered as the chief's chat answers it: a
-  // line to the chief, here through this view's chief door.
+  // (internal/api handleViewChief). A STORED open card carries its ask's
+  // answer route, drawn by the server (OwnerAskAnswerPathAttr): the answer is
+  // posted there, as the Attention view's card posts it — the picks as option,
+  // the "Other" text as the answer (or, beside picks, the note); the strip is
+  // then read again and draws it answered. A card with no route (bound to no
+  // ask: a refused raise) is answered as the chief's chat answers it: a line
+  // to the chief, here through this view's chief door.
   function cardSay(card, words) {
     var e = card.querySelector('[data-owner-ask-error]');
     if (!e) { e = document.createElement('p'); e.setAttribute('role', 'alert'); e.setAttribute('data-owner-ask-error', ''); e.className = 'break-words text-xs text-st-error-fg'; card.appendChild(e); }
@@ -381,10 +382,13 @@ func viewChiefScript() g.Node {
   }
   (` + ownerAskWireJS + `)(log, function (card, a) {
     var body = new URLSearchParams();
-    if (a.ask > 0) {
+    // The answer route the SERVER drew on the card (OwnerCardState.AnswerPath):
+    // never composed here.
+    var route = card.getAttribute('` + OwnerAskAnswerPathAttr + `');
+    if (route) {
       a.picks.forEach(function (p) { body.append('option', p); });
       if (a.typed) body.append(a.picks.length ? 'note' : 'answer', a.typed);
-      cardPost(card, '` + ownerAskAnswerPrefix + `' + a.ask + '/answer', body,
+      cardPost(card, route, body,
         { 'Content-Type': 'application/x-www-form-urlencoded', 'HX-Request': 'true', '` + AsksCardHeader + `': '1' },
         function () { version = ''; refresh(); });
       return;

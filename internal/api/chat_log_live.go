@@ -268,6 +268,9 @@ func ownerCardState(a attention.Ask) ui.OwnerCardState {
 		st.Status, st.Closed = ui.OwnerCardClosed, "was withdrawn"
 	default:
 		st.Status = ui.OwnerCardOpen
+		// Where the card is answered when no chat claims it (a session view's
+		// chief strip): the ask's own answer route, named here only.
+		st.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 	}
 	return st
 }

@@ -156,16 +156,17 @@ const (
 // microphone path its "Other" box carries ("" for none: ownerAskForm).
 func ownerAskCard(toolID string, ask OwnerAsk, answered bool, answer, dictate string) g.Node {
 	if answered {
-		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, answer, answer, 0, dictate)
+		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, answer, answer, 0, "", dictate)
 	}
-	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", 0, dictate)
+	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", 0, "", dictate)
 }
 
 // ownerAskCardAs draws a card in state: chose is the answer an option is
 // matched against, shown the line under the options (the answer, or why a card
-// closed); askID, when the card is stored, is its attention ask; dictate the
+// closed); askID, when the card is stored, is its attention ask; answerPath a
+// waiting stored card's answer route (OwnerCardState.AnswerPath); dictate the
 // microphone path a waiting card's "Other" box carries.
-func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, askID int64, dictate string) g.Node {
+func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, askID int64, answerPath, dictate string) g.Node {
 	base := "oa-" + toolRowID(toolID)[2:]
 	qid := base + "-q"
 	answered := state == OwnerAskAnswered
@@ -213,6 +214,7 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 		g.Attr("data-owner-ask-state", state),
 		g.Attr("data-tool-id", toolID),
 		g.If(askID > 0, g.Attr("data-owner-ask-id", strconv.FormatInt(askID, 10))),
+		g.If(answerPath != "" && state == OwnerAskWaiting && ask.Proposes == nil, g.Attr(OwnerAskAnswerPathAttr, answerPath)),
 		g.Attr("aria-labelledby", qid),
 		Class(askCardClass),
 		head,
@@ -269,11 +271,21 @@ type OwnerCardState struct {
 	// the transcript, as #496 did (chiefToolCard), so a later typed reply
 	// still settles it there.
 	Expired bool
+	// AnswerPath is an OPEN card's answer route (internal/api askAnswerPath),
+	// composed by the server and drawn on the card (data-owner-ask-answer-path):
+	// where a page whose chat does not claim the card (a session view's chief
+	// strip) posts its answer. "" for none.
+	AnswerPath string
 	// Question and Options are the ask's own: what a card muster raised itself
 	// (a held mirrored dispatch's) is drawn from, having no ask_owner call.
 	Question string
 	Options  []string
 }
+
+// OwnerAskAnswerPathAttr carries a waiting stored card's answer route
+// (OwnerCardState.AnswerPath) on the card: a session view's chief strip posts
+// the card's answer there (viewChiefScript).
+const OwnerAskAnswerPathAttr = "data-owner-ask-answer-path"
 
 // OwnerAskClosed is a stored card that closed unanswered (data-owner-ask-state).
 const OwnerAskClosed = "closed"
@@ -288,11 +300,11 @@ func storedOwnerAskCard(toolID string, ask OwnerAsk, st OwnerCardState, dictate 
 		if st.Phone {
 			answer += " (on your phone)"
 		}
-		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, st.Answer, answer, st.AskID, dictate)
+		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, st.Answer, answer, st.AskID, "", dictate)
 	case OwnerCardClosed:
-		return ownerAskCardAs(toolID, ask, OwnerAskClosed, "", st.Closed, st.AskID, dictate)
+		return ownerAskCardAs(toolID, ask, OwnerAskClosed, "", st.Closed, st.AskID, "", dictate)
 	}
-	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", st.AskID, dictate)
+	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", st.AskID, st.AnswerPath, dictate)
 }
 
 // ownerAskChose reports whether the owner's answer picked option label: the
@@ -315,17 +327,6 @@ func ownerAskChose(ask OwnerAsk, label, answer string) bool {
 
 // OwnerAskMultiSep joins a multi-select card's picks into the one message sent.
 const OwnerAskMultiSep = "; "
-
-// OwnerAskAnswerPath is stored card askID's answer route: the Attention view's
-// (internal/api askAnswerPath, pinned equal there), the door a card answers
-// through where no chat claims it (a session view's chief strip).
-func OwnerAskAnswerPath(askID int64) string {
-	return ownerAskAnswerPrefix + strconv.FormatInt(askID, 10) + "/answer"
-}
-
-// ownerAskAnswerPrefix is OwnerAskAnswerPath before the ask id (the strip's
-// script appends the id and "/answer" itself).
-const ownerAskAnswerPrefix = "/asks/asks/"
 
 // ownerAskWireJS is THE wiring of the chief's question cards (ownerAskForm): a
 // function expression (log, send) every page that draws the card calls on the

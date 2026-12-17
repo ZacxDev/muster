@@ -130,3 +130,46 @@ func TestTheQuestionCardHasOneWiring(t *testing.T) {
 		}
 	}
 }
+
+// TestTheStripPostsAStoredCardToTheRouteOnTheCard: the answer route is the
+// SERVER's (OwnerCardState.AnswerPath, composed in internal/api): an open
+// stored card carries it, a settled one does not, and the strip's script posts
+// to the route it reads off the card — it composes no path of its own. The
+// route here is deliberately not the real one, so a script that built the URL
+// itself could not pass by coincidence.
+func TestTheStripPostsAStoredCardToTheRouteOnTheCard(t *testing.T) {
+	const route = "/e2e-not-a-route/77/go"
+	draw := func(st OwnerCardState) string {
+		rows := askRows("ask_owner")
+		rows[2].Content = ""
+		body, _, err := ChatLogBody(AgentDetailView{Name: "chief", Messages: rows, Surface: ChatSurfaceViewStrip,
+			OwnerCards: map[string]OwnerCardState{"call_ask_1": st}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	open := draw(OwnerCardState{AskID: 77, Status: OwnerCardOpen, AnswerPath: route})
+	if !strings.Contains(open, `data-owner-ask-state="`+OwnerAskWaiting+`"`) {
+		t.Fatalf("no waiting card drawn:\n%s", open)
+	}
+	if n := strings.Count(open, OwnerAskAnswerPathAttr+`="`+route+`"`); n != 1 {
+		t.Errorf("the open card carries its answer route %d times, want 1", n)
+	}
+	if done := draw(OwnerCardState{AskID: 77, Status: OwnerCardAnswered, Answer: "x", AnswerPath: route}); strings.Contains(done, OwnerAskAnswerPathAttr) {
+		t.Error("an answered card still carries an answer route")
+	}
+
+	js := jsSource(t, viewChiefScript())
+	for _, want := range []string{
+		`var route = card.getAttribute('` + OwnerAskAnswerPathAttr + `');`,
+		`cardPost(card, route, body,`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the strip's script does not post a stored card to the route on the card: missing %q", want)
+		}
+	}
+	if strings.Contains(js, "/answer") || strings.Contains(js, "/asks/") {
+		t.Error("the strip's script composes an answer path of its own")
+	}
+}
