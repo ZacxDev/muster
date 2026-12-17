@@ -444,8 +444,18 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// A call the tool itself refuses as a session muster started for the
 	// chief files no card: the owner is never asked to confirm a call that
 	// could only be refused (ownersOwnSession runs again inside the tool).
-	if why := s.ownersOwnSession(ctx, c); why == ownerAuthoritySpawned {
-		return toolErr("%s", why), true
+	own := s.ownersOwnSession(ctx, c)
+	if own == ownerAuthoritySpawned {
+		return toolErr("%s", own), true
+	}
+	// Nor for an attention_answer to an open owner card, from a caller the
+	// tool would otherwise take: the store refuses every MCP answer to one
+	// (attention.ErrNotOwnerDoor), so a confirmed card could only run into
+	// that refusal.
+	if name == attentionAnswerTool && own == "" {
+		if why := s.attentionAnswerOwnerCard(ctx, args); why != "" {
+			return why, true
+		}
 	}
 	// Nor for an officer_item_enqueue whose expect_session is not the bound
 	// caller: refused at once, so its CLI falls back as on an uncovered machine.
