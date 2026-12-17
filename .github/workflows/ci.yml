@@ -1926,6 +1926,7 @@ jobs:
           kind load docker-image --name ci-lp muster-local:ci
           kubectl config use-context kind-ci-lp
           tests/chart/kind-e2e.sh muster-local ci least-privilege
+          kind delete cluster --name ci-lp
 
       - name: chart e2e (cluster-wide)
         if: ${{ !cancelled() }}
@@ -1935,6 +1936,7 @@ jobs:
           kind load docker-image --name ci-cw muster-local:ci
           kubectl config use-context kind-ci-cw
           tests/chart/kind-e2e.sh muster-local ci cluster-wide
+          kind delete cluster --name ci-cw
 
       - name: chart e2e (services)
         if: ${{ !cancelled() }}
@@ -1944,6 +1946,7 @@ jobs:
           kind load docker-image --name ci-svc muster-local:ci
           kubectl config use-context kind-ci-svc
           tests/chart/kind-e2e.sh muster-local ci services
+          kind delete cluster --name ci-svc
 
       - name: delete kind clusters
         if: ${{ always() }}
