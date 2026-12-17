@@ -678,6 +678,15 @@ jobs:
       - name: the step-up form script keeps the tapped button
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/stepup-form.test.mjs
+      # A session view's chief strip answering the chief's question card (the
+      # rendered script, e2e/testdata/view-chief-strip.js, kept current by
+      # internal/ui TestTheViewChiefScriptFixtureIsCurrent): a stored card posts
+      # to exactly the route drawn on it with the answer route's fields and
+      # header, a step-up 403 asks and retries once, a stored card with no
+      # route sends nothing. Node only, < 1 s.
+      - name: the chief strip answers a question card on its own route
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/view-chief-strip.test.mjs
       # The ask page's submit listeners together (the rendered scripts in
       # e2e/testdata, kept current by internal/api
       # TestTheAskPageSubmitScriptsFixtureIsCurrent): a stale tap on a step-up

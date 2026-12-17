@@ -58,6 +58,12 @@ let ops = '';
 // What the fake chief was asked, for the assertions and a failure's log.
 const asked: { first: string; outputs: string[] }[] = [];
 
+// The question card the fake chief asks with ask_owner when a line carries
+// OWNER_ASK_MARK: a multi-select card, so it has boxes and ONE Send.
+const OWNER_ASK_MARK = 'E2E-OWNER-ASK';
+const OWNER_ASK_QUESTION = 'Which parts of the fixture loader should the next session take on?';
+const OWNER_ASK_OPTIONS = ['The retry path', 'The schema check', 'The docs'];
+
 const sse = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
 type Out = { text?: string; call?: { id: string; name: string; args: Record<string, unknown> } };
@@ -78,6 +84,12 @@ function script(body: { input?: { type?: string; content?: string; call_id?: str
   const first = input.find((i) => i.type === 'message')?.content ?? '';
   const outputs = input.filter((i) => i.type === 'function_call_output').map((i) => i.output ?? '');
   asked.push({ first, outputs });
+  // The question-card case: ask_owner's output came back (the turn ends at a
+  // question), and the line that asks for one.
+  if (input.some((i) => i.type === 'function_call_output' && (i.call_id ?? '').startsWith('call_owner_ask'))) return { text: 'OWNER-ASKED' };
+  if (first.startsWith('[muster] Your owner is viewing') && first.includes(OWNER_ASK_MARK)) {
+    return { call: { id: 'call_owner_ask_' + asked.length, name: 'ask_owner', args: { question: OWNER_ASK_QUESTION, multi: true, options: OWNER_ASK_OPTIONS.map((label) => ({ label })) } } };
+  }
   if (outputs.length) {
     // session_context's answer came back: say what it named.
     let r: { error?: string; subject?: string; runtime?: string; tail?: { ref: string; blocks?: { first_line: string }[] }[] } = {};
@@ -732,3 +744,73 @@ test('320×568 touch: the fully loaded button row fits the screen, collapsed and
     await ctx.close();
   }
 });
+
+// THE CHIEF'S QUESTION CARD IN THE STRIP IS ANSWERED FROM THE STRIP. The
+// chief answers a line from the view with ask_owner; the strip draws its
+// question card (a multi-select one: boxes and ONE Send); the owner ticks an
+// option and presses Send. The answer is recorded on the card's ask (the
+// server's own read of it, GET /ui/ask-cards) and the strip redraws the card
+// answered, the pick marked — and the page never navigates.
+// 🔴 A REGRESSION TEST: the strip drew the card with none of the chief chat's
+// wiring (internal/ui ownerAskWireJS), so Send natively GET-submitted the
+// card's action-less form — a reload of the view with the picks in its address
+// — and the ask stayed open, the card waiting.
+for (const vp of [
+  { key: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { key: 'desktop', use: { viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false } },
+]) {
+  test(`a question card in the strip: tick an option, Send, and the answer is recorded (${vp.key})`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    const ctx = await browser.newContext({ ...vp.use, storageState: { cookies: await signedInCookies(browser), origins: [] } });
+    try {
+      const page = await ctx.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(rig.origin + view());
+      await expect(page.locator('#mv-log')).toContainText('Handoff written.', { timeout: 20_000 });
+      const cb = page.getByRole('switch');
+      if (!(await cb.isChecked())) await press(page.locator('#mv-to'), vp.use.hasTouch);
+      await expect(cb).toBeChecked();
+      const line = `${OWNER_ASK_MARK}-${vp.key}-${stamp}: ask me which parts the next session takes on`;
+      const input = page.locator('#mv-input');
+      await input.fill(line);
+      await input.press('Enter');
+      await expect.poll(() => chiefTurns(line), { timeout: 30_000, message: 'the chief got the line as a turn' }).toBe(1);
+
+      // The card, drawn in the strip, waiting, bound to its stored ask.
+      const card = strip(page).getByRole('region', { name: OWNER_ASK_QUESTION }).last();
+      await expect(card).toHaveAttribute('data-owner-ask-state', 'waiting', { timeout: 30_000 });
+      const askID = await card.getAttribute('data-owner-ask-id');
+      expect(askID, 'the card is bound to its stored ask').toMatch(/^[1-9][0-9]*$/);
+      const readAsk = async () => {
+        const r = await page.request.get(`${rig.origin}/ui/ask-cards?id=${askID}`, { headers: { 'HX-Request': 'true' } });
+        return r.ok() ? await r.text() : `HTTP ${r.status()}`;
+      };
+      // Positive control on the server read: the ask is OPEN before the tap.
+      expect(await readAsk()).toContain('data-ask-card="open"');
+
+      const before = page.url();
+      const navs: string[] = [];
+      page.on('framenavigated', (f) => {
+        if (f === page.mainFrame()) navs.push(f.url());
+      });
+      await press(card.getByLabel('The schema check'), vp.use.hasTouch);
+      await expect(card.getByLabel('The schema check')).toBeChecked();
+      await press(card.getByRole('button', { name: 'Send answer' }), vp.use.hasTouch);
+
+      // Recorded on the ask (the server's read)…
+      await expect.poll(readAsk, { timeout: 20_000, message: 'the ask is answered' }).toContain('data-ask-card="answered"');
+      expect(await readAsk()).toContain('The schema check');
+      // …and the strip redraws the card answered, the pick marked.
+      const answered = strip(page).locator(`[data-owner-ask-id="${askID}"]`);
+      await expect(answered).toHaveAttribute('data-owner-ask-state', 'answered', { timeout: 20_000 });
+      await expect(answered.locator('[data-owner-ask-chosen]')).toHaveText('The schema check');
+      // The page never navigated (a native submit of the card's form would).
+      expect(navs, 'the page did not navigate').toEqual([]);
+      expect(page.url()).toBe(before);
+      expect(errors, 'no script failed').toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+}

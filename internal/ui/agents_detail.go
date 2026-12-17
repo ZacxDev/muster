@@ -3643,8 +3643,9 @@ func chatClientJS(name string, preview bool) string {
   // message — through send(), so by the socket or, without one, the form post,
   // exactly as if they had typed it. The card shows itself answered from the
   // stored transcript on the refetch that follows; until then it is disabled,
-  // so a second tap cannot send a second answer. Bound once per #chat-log (the
-  // element outlives its refetches); send is this start's.
+  // so a second tap cannot send a second answer. The wiring is the ONE shared
+  // with a session view's chief strip (ownerAskWireJS); bound once per
+  // #chat-log (the element outlives its refetches); send is this start's.
   //
   // 🔴 THE ANSWER NEVER GOES THROUGH THE COMPOSER'S BOX. It used to be written
   // into #chat-input and sent with send(), which cleared the box and the saved
@@ -3652,13 +3653,7 @@ func chatClientJS(name string, preview bool) string {
   // answer is sent DIRECTLY (sendText): over the socket, or, without one, as
   // its own form post carrying the chat form's hidden fields; the box and its
   // draft are left exactly as they were.
-  logEl.__ownerAskSend = function (card, text) {
-    text = String(text || '').trim();
-    if (!text || !card || card.getAttribute('data-owner-ask-state') !== 'waiting') return;
-    card.setAttribute('data-owner-ask-state', 'sending');
-    card.querySelectorAll('button, input, textarea').forEach(function (el) { el.disabled = true; });
-    sendText(text, card.getAttribute('data-owner-ask-id'));
-  };
+  (` + ownerAskWireJS + `)(logEl, function (card, a) { sendText(a.text, a.ask); });
   // THE SAME CARD, DRAWN AS AN INLINE ASK CARD (ask_card.go, AskCard.InChat):
   // the chief's own ask_owner card named in its reply ([[ask:<id>]]) in the
   // chat it was asked in. Its answer is sent as the owner's next message
@@ -3705,14 +3700,8 @@ func chatClientJS(name string, preview bool) string {
       say('That answer was not sent: no connection. Try again.');
     });
   };
-  if (!logEl.__ownerAskBound) {
-    logEl.__ownerAskBound = true;
-    logEl.addEventListener('click', function (e) {
-      var b = e.target && e.target.closest ? e.target.closest('[data-owner-ask-pick]') : null;
-      if (!b || !logEl.contains(b)) return;
-      e.preventDefault();
-      logEl.__ownerAskSend(b.closest('[data-owner-ask]'), b.getAttribute('data-owner-ask-pick'));
-    });
+  if (!logEl.__askCardInChatBound) {
+    logEl.__askCardInChatBound = true;
     logEl.addEventListener('submit', function (e) {
       var af = e.target;
       if (af && af.hasAttribute && af.hasAttribute('` + AskCardInChatAttr + `') && af.id) {
@@ -3729,24 +3718,6 @@ func chatClientJS(name string, preview bool) string {
         e.preventDefault();
         e.stopPropagation(); // the card's answer is this chat's, not askCardJS's post
         logEl.__askCardInChatSend(af, picks.join(` + strconv.Quote(OwnerAskMultiSep) + `));
-        return;
-      }
-      var f = e.target && e.target.closest ? e.target.closest('[data-owner-ask-form]') : null;
-      if (!f) return;
-      e.preventDefault();
-      var other = f.querySelector('[data-owner-ask-other]');
-      var parts = [];
-      f.querySelectorAll('[data-owner-ask-check]:checked').forEach(function (c) { parts.push(c.value); });
-      if (other && other.value.trim()) parts.push(other.value.trim());
-      logEl.__ownerAskSend(f.closest('[data-owner-ask]'), parts.join(` + strconv.Quote(OwnerAskMultiSep) + `));
-    });
-    // Enter in the Other box sends it (Shift+Enter: a new line), like the composer.
-    logEl.addEventListener('keydown', function (e) {
-      var t = e.target;
-      if (!t || !t.hasAttribute || !t.hasAttribute('data-owner-ask-other')) return;
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        if (t.form && t.form.requestSubmit) t.form.requestSubmit(); else if (t.form) t.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
       }
     });
   }
