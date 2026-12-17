@@ -25,6 +25,8 @@ bearer-only POST /agent/approvals
 bearer-only POST /agent/ask-attachments
 bearer-only POST /agent/blocked
 bearer-only POST /agent/connectors/{name}/request
+bearer-only POST /agent/content-entries/{id}/media
+bearer-only POST /agent/content-sets/{plugin}
 bearer-only POST /agent/officer/ask-images
 bearer-only POST /agent/task/comment
 bearer-only POST /agent/work
@@ -32,6 +34,7 @@ bearer-only POST /api/agents
 bearer-only POST /api/agents/{name}/messages
 bearer-only POST /api/chief/replace
 bearer-only POST /api/content-entries/{id}/media
+bearer-only POST /api/content-policies/{id}/disable
 bearer-only POST /api/device/actions/attention/asks/{id}/answer
 bearer-only POST /api/device/actions/attention/asks/{id}/cancel
 bearer-only POST /api/device/actions/connectors/requests/{id}/approve
@@ -52,6 +55,7 @@ bearer-only POST /api/officers/defs/{officer}/items/{id}/resolve
 bearer-only POST /api/pages/{id}/versions
 bearer-only POST /api/plugin-threads
 bearer-only POST /api/plugins/messages/{id}/retry
+bearer-only POST /api/plugins/{plugin}/content-policies
 bearer-only POST /api/plugins/{plugin}/content-sets
 bearer-only POST /api/pr-sessions
 bearer-only POST /api/routes/{id}/reply
@@ -261,6 +265,8 @@ cookie POST /pages/{id}/versions/{v}/upload
 cookie POST /plugin-handoffs
 cookie POST /plugins
 cookie POST /plugins/content-entries/{id}/veto
+cookie POST /plugins/content-policies/{id}/disable
+cookie POST /plugins/content-policies/{id}/enable
 cookie POST /plugins/content-sets/{id}/decide
 cookie POST /plugins/content-sets/{id}/suspend
 cookie POST /plugins/content-templates/{id}/resume
