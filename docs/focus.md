@@ -300,13 +300,14 @@ asked of the model):
   on`): a closed vocabulary in `internal/focus/names.go`, matched word for
   word;
 - the title is one the summarizer may keep (`FeedableTitle`: within 60
-  characters, plain, no markdown);
+  characters, plain, no markdown, passing the [title
+  rules](#what-the-summarizer-must-answer));
 - it has at least **two words**;
 - it is not itself an opener (`Greeting the user`, `Continue previous
   session`, `Awaiting user instructions`).
 
-A title with one word outside that vocabulary passes (`Greeting the billing
-team`). Until a focus passes, the session keeps the name below it in the
+A title with one word outside that vocabulary passes (`Greeting cards for
+the team`). Until a focus passes, the session keeps the name below it in the
 table.
 
 ### When the work moves on
@@ -421,7 +422,7 @@ default `15m`), which for each session:
   markdown`, `the summarizer repeated the session's text`, `the summarizer
   could not be reached`, and one per [title rule](#what-the-summarizer-must-answer):
   `the summarizer's title was too long`, `… had too many words`, `… opened
-  with a filler word`, `… named the session, not the work`, `… was only a pull
+  with a filler word`, `… was a status update, not the work`, `… was only a pull
   request number`. Nothing from the transcript, the key or the provider's error
   text is stored or shown. `fleet_list` shows it (`focus_problem`); no page
   does (the retired Agents list's card popover did). The next successful
@@ -478,9 +479,11 @@ What the summarizer reads is built so the work's subject is in it
   conversation`), a loaded skill's body (`Base directory for this skill:`), a
   stop hook's feedback (`Stop hook feedback:`), the harness's wrappers
   (`<system-reminder>`, `<task-notification>`, `<local-command-caveat>`,
-  `<local-command-stdout>`, `<agent-message`), and a block muster routed into
-  the session from another session, the chief or a plugin (`Routed to you by `,
-  also inside the CLI's paste wrapper). Claude Code already flags its own
+  `<local-command-stdout>`, `<agent-message`); also inside the CLI's paste
+  wrapper. A block muster **routed** into the session (`Routed to you by …`:
+  a relayed request, a task, a message) is **not** left out: it is often the
+  session's actual assignment, so it stays a `user:` line and counts toward
+  the 3 pinned prompts. Claude Code already flags its own
   (`isMeta`, `isCompactSummary`) and the transcript reader drops those first;
   the list catches a source without the flags — a dispatched agent's chat,
   another runtime, an older CLI. A scheduled (cron) prompt has no fixed text
@@ -497,11 +500,11 @@ transcript last named it (`agent_focus.cwd`, migration `0065`). Claude Code
 writes a `cwd` on every transcript record; `muster-mirror` passes the one on
 each human prompt along with the prompt (and drops one the secret redactor
 would rewrite, or one over 512 bytes), and the newest prompt in the tail
-decides. It is read for two things: the [fleet report](plugins.md#a-fleet-report-request)'s
+decides. It is read for one thing only: the [fleet report](plugins.md#a-fleet-report-request)'s
 mail reply describes a session only when that directory is under
-`MUSTER_FLEET_REPORT_PATHS`; and its **base name** is the [repository](#the-repository)
-rule's fallback when the session's window names no
-repository. The full path is never shown, never searched and never sent.
+`MUSTER_FLEET_REPORT_PATHS`. It is never shown, never searched and never sent
+— and it is not a source of the [repository](#the-repository): a working
+directory's base name is a worktree or home folder as often as a repository.
 
 It is **untrusted** — it arrives beside text a model wrote — so it is kept only
 in a narrow shape: absolute, cleaned (`filepath.Clean`), at most 512 bytes, no
@@ -532,8 +535,7 @@ summarizer, by ONE rule (`focus.RepoOf`) — the first of:
 1. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
 2. its window's checkout folder name (the repo chip), or an agent's own
    repository;
-3. the base name of its focus's [working directory](#the-working-directory);
-4. the repository of its pull requests: the newest one in `fleet_list`; in
+3. the repository of its pull requests: the newest one in `fleet_list`; in
    `fleet_report`, whose pull requests are not in time order, the one
    repository they all name (none when they name two).
 
@@ -654,12 +656,16 @@ The answer must be exactly a `Title: …` line and, optionally, a
 - **the title rules** (`focus.CheckTitle`), checked in code on any title that
   is not the previous one: refused when it is **longer than 60 characters**
   (refused, not cut: a cut title trails off), has **more than 8 words**,
-  **opens with a greeting or "carry on" word** (`Resume …`, `Continue …`,
-  `Hi …`: the opener vocabulary in `internal/focus/names.go`, its greeting and
-  carry-on group only — words like `New`, `Go` or `User` also start real job
-  names), names **the session or a status update** (`session`, `status
-  update`), or is **only a pull request or issue number** (`PR #123`, `#123`,
-  `Issue 42`). A session that has a title **keeps it and stores the new
+  is **a greeting or "carry on" opener**: its first word in the greeting or
+  carry-on group of the opener vocabulary (`internal/focus/names.go`) and
+  then nothing, or `work`, `session(s)`, `the` or `with` (`Resume work on …`,
+  `Continue session`, `Hi`) — an opener word that starts a job's own name
+  (`Resume parser upgrade`, `Continue billing fixes`) passes, and words like
+  `New`, `Go` or `User` are never openers here; calls itself a **status
+  update** (`… Status Update`); or is **only a pull request or issue number**
+  (`PR #123`, `#123`, `Issue 42`, `2026` — a number beside other words
+  passes). `session` alone is **not** refused: here it names real work
+  (`tmux session restore chain`). A session that has a title **keeps it and stores the new
   description**, and the row records the rule's reason (so `focus_problem`
   shows it until a later summary passes); a session with no title yet has
   nothing to show the description under, so the answer is refused whole and
@@ -710,7 +716,9 @@ words shared. So:
   title byte for byte and resets the count;
 - a stored title the rules above would refuse now (one from before them), or
   one made only of opener words (nothing could ever differ from it), is
-  replaced by the next accepted title at once.
+  replaced by the next accepted title at once. Such a title is never sent
+  back as the previous title, and a model that repeats it anyway is judged
+  like any other title — it cannot keep itself.
 
 The candidate waiting for its second summary is kept in memory only: a
 restart forgets it, which costs a real change of job one more pass.

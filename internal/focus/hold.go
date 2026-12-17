@@ -29,10 +29,10 @@ package focus
 // = none), the pending candidate from the previous accepted summary ("" =
 // none) and this summary's candidate title — and the pending candidate to
 // remember for the next one:
-//   - no stored title, one the title rules would refuse now (a legacy
-//     title: not FeedableTitle, or CheckTitle fails), or an opener title
-//     (isOpener: "Awaiting user instructions" — no content word, so nothing
-//     could ever Diverge from it): the candidate, at once;
+//   - no stored title, or one that is not FeedableTitle — a legacy title the
+//     title rules refuse now, or an opener title ("Awaiting user
+//     instructions": no content word, so nothing could ever Diverge from
+//     it): the candidate, at once;
 //   - a candidate that has not Diverged from the stored title: the stored
 //     title, and the pending candidate is cleared (this pass agreed);
 //   - a diverged candidate after a diverged pending one: the candidate (the
@@ -41,7 +41,7 @@ package focus
 //     candidate becomes pending.
 func HoldTitle(stored, pending, candidate string) (title, nextPending string) {
 	switch {
-	case stored == "" || !FeedableTitle(stored) || CheckTitle(stored) != nil || isOpener(stored):
+	case !FeedableTitle(stored):
 		return candidate, ""
 	case !Diverged(stored, candidate):
 		return stored, ""

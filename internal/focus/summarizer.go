@@ -127,12 +127,13 @@ var (
 	ErrTitleTooLong = fmt.Errorf("%w: longer than %d characters", ErrTitleRule, TitleCapRunes)
 	// ErrTitleTooManyWords is a title of more than MaxTitleWords words.
 	ErrTitleTooManyWords = fmt.Errorf("%w: more than %d words", ErrTitleRule, MaxTitleWords)
-	// ErrTitleOpener is a title whose first word is a greeting or "carry on"
-	// opener (leadOpeners): "Resume the importer work".
+	// ErrTitleOpener is a title that is a greeting or "carry on" opener and
+	// nothing more (leadOpeners, then openerFollowers or the end): "Resume
+	// work on the importer", "Continue session".
 	ErrTitleOpener = fmt.Errorf("%w: it opens with a filler word", ErrTitleRule)
-	// ErrTitleSession is a title naming the session or a status update
-	// rather than the work: "Session", "Status Update".
-	ErrTitleSession = fmt.Errorf("%w: it names the session or a status update", ErrTitleRule)
+	// ErrTitleStatusUpdate is a title calling itself a status update rather
+	// than naming the work: "Importer Status Update".
+	ErrTitleStatusUpdate = fmt.Errorf("%w: it is a status update", ErrTitleRule)
 	// ErrTitleBareNumber is a title that is only a pull request or issue
 	// number: "PR #123".
 	ErrTitleBareNumber = fmt.Errorf("%w: it is only a pull request or issue number", ErrTitleRule)

@@ -458,9 +458,8 @@ section per **repository**:
   checkout's origin names (`github_repo`) when its host reported one, so a
   window working in a worktree, or in a folder named unlike its repository,
   sits with the rest of that repository's sessions; otherwise its checkout
-  folder's name (`repo`) or an agent's own repository; otherwise the base name
-  of its focus's working directory; otherwise the one repository its pull
-  requests name. Names compare case-insensitively. Sessions with none are
+  folder's name (`repo`) or an agent's own repository; otherwise the one
+  repository its pull requests name. Names compare case-insensitively. Sessions with none are
   under **Other**, last.
 - Sections with a session waiting on you come first, then the rest by most
   recent activity. Each heading says how many sessions it holds and how many

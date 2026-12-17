@@ -18,7 +18,8 @@ func TestThePreviousTitleIsFedBack(t *testing.T) {
 	}{
 		{"first refresh", "", ""},
 		{"a title to keep", "Nightly export repair", "Nightly export repair"},
-		{"exactly at the cap", strings.Repeat("abcd ", 11) + "abcde", strings.Repeat("abcd ", 11) + "abcde"},
+		{"exactly at the cap", strings.Repeat("abcdefg ", 7) + "abcd", strings.Repeat("abcdefg ", 7) + "abcd"},
+		{"a legacy title the rules refuse", "Importer Fixes Status Update", ""},
 		{"a legacy long title", strings.Repeat("word ", 20) + "end", ""},
 		{"a legacy markdown title", "Third round, both **low**", ""},
 	} {

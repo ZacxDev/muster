@@ -1,7 +1,6 @@
 package focus
 
 import (
-	"path/filepath"
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -22,10 +21,12 @@ import (
 //  2. repo — a mirrored window's checkout folder name (its repo chip,
 //     mirror.SessionView.Repo), or a dispatched agent's repository
 //     (agents.Agent.Repo, usually <owner>/<name> already);
-//  3. cwd — the base name of the focus row's working directory
-//     (agent_focus.cwd, CleanCwd);
-//  4. prRepo — the repository of the session's pull requests
+//  3. prRepo — the repository of the session's pull requests
 //     (<owner>/<name>): the newest one where the caller knows which is newest.
+//
+// 🔴 NOT the focus working directory: its base name is a worktree folder or
+// a home directory as often as a repository, and grouping by it splits one
+// repository's sessions into sections named after folders.
 //
 // An <owner>/<name> is kept whole (mirror.ValidGitHubRepo); anything else is
 // a short name (mirror.CleanRepoName: one line, no '/'). "" when none says.
@@ -33,17 +34,12 @@ import (
 //
 // ⚠ UNTRUSTED, like the focus: each source is a host's, a hook's or an
 // agent's word.
-func RepoOf(githubRepo, repo, cwd, prRepo string) string {
+func RepoOf(githubRepo, repo, prRepo string) string {
 	if l := repoName(githubRepo); l != "" {
 		return l
 	}
 	if l := repoName(repo); l != "" {
 		return l
-	}
-	if c, ok := CleanCwd(cwd); ok && c != "/" {
-		if l := mirror.CleanRepoName(filepath.Base(c)); l != "" {
-			return l
-		}
 	}
 	return repoName(prRepo)
 }

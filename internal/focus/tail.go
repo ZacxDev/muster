@@ -60,11 +60,14 @@ type Entry struct {
 //     agent's chat, another runtime, an older CLI);
 //   - the harness's wrappers: a system reminder, a background task's
 //     notification, a local command's caveat or output, another session's
-//     agent message;
-//   - a block muster ROUTED into the session (internal/plugins
-//     RoutedPrefacePrefix: a relayed message, task or request from another
-//     session, the chief or a plugin — the seam test in internal/plugins pins
-//     that this list holds it).
+//     agent message.
+//
+// 🔴 A block muster ROUTED into the session (internal/plugins
+// RoutedPrefacePrefix: a relayed request, a task, a message) is NOT on this
+// list: it is often the session's actual assignment, so it stays a user line
+// of the tail (the seam test in internal/plugins pins that it is not
+// filtered), and it counts toward the pinned prompts like one the person
+// typed: a routed request is usually the owner's, relayed.
 //
 // A scheduled or cron prompt (an inbox auto-tick) carries no fixed text of
 // its own: Claude Code writes it isMeta, so it is dropped upstream, not here.
@@ -77,7 +80,6 @@ var injectedPromptMarkers = []string{
 	"<local-command-caveat>",
 	"<local-command-stdout>",
 	"<agent-message",
-	"Routed to you by ",
 }
 
 // InjectedPrompt reports whether text, a "user" entry's, is one the person did

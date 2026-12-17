@@ -6,20 +6,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/focus"
 )
 
 // TestFleetViewRowsCarryTheRepoLabel: fleet_view (fleet_list) rows carry the
 // repository their session works in as `repository`, by the one repository
-// rule (focus.RepoOf) — here from each focus's working directory: the
-// agent's and the labelled mirrored session's. A session with no directory,
-// window repo or pull request has none. Red before: rows had no repo at all.
+// rule (focus.RepoOf) — here an agent's own repository, kept whole. A
+// mirrored session whose window, agent or pull requests name none has none:
+// its focus working directory does not count. Red before: rows had no
+// repository at all.
 func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 	s := fleetTasksServer(t)
 	labelled, agent := focus.MirrorSubject(whereLabelledSID), focus.AgentSubject(7)
+	s.ext.Agents = listAgents{list: []agents.Agent{{ID: 7, OwnerID: 1, Name: "ag-wren", Status: agents.StatusRunning,
+		Repo: "Example-Org/ledger-api", CreatedAt: fleetTasksNow.Add(-10 * time.Hour)}}}
 	s.ext.Focus = &memFocus{rows: map[focus.Subject]focus.Focus{
 		labelled: {Subject: labelled, Owner: 1, Title: "Invoice rounding fix", Cwd: "/work/projects/invoice-tool"},
-		agent:    {Subject: agent, Owner: 1, Title: "Ledger export rework", Cwd: "/srv/checkouts/ledger-api"},
+		agent:    {Subject: agent, Owner: 1, Title: "Ledger export rework", Cwd: "/srv/checkouts/other-folder"},
 	}}
 	text := s.toolFleetList(s.attentionPrincipal(context.Background(), 1), `{"view":"full"}`)
 	var got struct {
@@ -36,8 +40,8 @@ func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 		repos[r.ID] = r.Repo
 	}
 	want := map[string]string{
-		labelled.String(): "invoice-tool",
-		agent.String():    "ledger-api",
+		labelled.String(): "",
+		agent.String():    "Example-Org/ledger-api",
 		focus.MirrorSubject(whereUnlabelledSID).String(): "",
 	}
 	for id, w := range want {
@@ -47,7 +51,7 @@ func TestFleetViewRowsCarryTheRepoLabel(t *testing.T) {
 			continue
 		}
 		if r != w {
-			t.Errorf("%s: repo %q, want %q", id, r, w)
+			t.Errorf("%s: repository %q, want %q", id, r, w)
 		}
 	}
 }

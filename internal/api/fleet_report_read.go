@@ -237,8 +237,8 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 
 // repository is the repository f works in, by THE ONE repository rule
 // (focus.RepoOf): its window's github_repo, else its repo (the checkout
-// folder, or an agent's repository), else its focus directory's base name,
-// else the one repository its pull requests name (soleRepoOf: the report's
+// folder, or an agent's repository), else the one repository its pull
+// requests name (soleRepoOf: the report's
 // pull requests are not in time order, so there is no "newest"). The page
 // groups by its RepoKey (case-insensitive); "" is the "Other" section, last.
 func (f fleetSession) repository() string {
@@ -248,7 +248,7 @@ func (f fleetSession) repository() string {
 		}
 		return *p
 	}
-	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), f.cwd, soleRepoOf(f.PRs))
+	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), soleRepoOf(f.PRs))
 }
 
 // soleRepoOf is the <owner>/<name> every "<owner>/<name>#<n>" in prs names,

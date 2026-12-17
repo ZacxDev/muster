@@ -55,7 +55,7 @@ const (
 //
 // ⚠ A CLOSED VOCABULARY, ON PURPOSE. It is matched word for word after
 // lower-casing (words), with the fillerWords allowed around it; it does not
-// guess. A title with ONE word outside both sets ("Greeting the billing team")
+// guess. A title with ONE word outside both sets ("Greeting cards for the team")
 // is a name. Growing it is a code change with a test (names_test.go).
 //
 // ONE LIST, THREE GROUPS: openerWords is the union of leadOpeners,

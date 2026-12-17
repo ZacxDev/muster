@@ -91,7 +91,10 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 		return Summary{}, ErrMarkdown
 	}
 	replies := assistantText(tail)
-	kept := prev != "" && sameTitle(sum.Title, prev)
+	// Only a previous title the rules accept can be KEPT: a rule-breaking one
+	// (a legacy title, never fed back: FeedableTitle) echoed by the model is
+	// judged like any other title, or it would keep itself forever.
+	kept := prev != "" && FeedableTitle(prev) && sameTitle(sum.Title, prev)
 	if kept {
 		sum.Title = prev
 	} else if verbatim(sum.Title, replies) {
@@ -119,12 +122,16 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 //   - longer than TitleCapRunes: ErrTitleTooLong (refused, never cut);
 //   - more than MaxTitleWords words (runs between spaces):
 //     ErrTitleTooManyWords;
-//   - a first word that is a greeting or "carry on" opener (leadOpeners, the
-//     name bar's own vocabulary): ErrTitleOpener;
-//   - the word "session" or "sessions", or the words "status update(s)":
-//     ErrTitleSession — a focus title names the work, never the session;
-//   - only a pull request or issue number ("PR #123", "#123", "Issue 42"):
-//     ErrTitleBareNumber.
+//   - a greeting or "carry on" opener (leadOpeners, the name bar's own
+//     vocabulary) as its first word, followed by nothing or by one of
+//     openerFollowers ("Resume work on …", "Continue session", "Hi"):
+//     ErrTitleOpener. An opener word that starts a job's own name ("Resume
+//     parser upgrade", "Continue billing fixes") is allowed;
+//   - the words "status update(s)": ErrTitleStatusUpdate — a focus title
+//     names the work, not a report on it. ("session" is NOT refused: in this
+//     product it is a word of real work — "tmux session restore chain".)
+//   - only a pull request or issue number ("PR #123", "#123", "Issue 42",
+//     "2026"): ErrTitleBareNumber. A number beside other words is not.
 func CheckTitle(title string) error {
 	if utf8.RuneCountInString(title) > TitleCapRunes {
 		return ErrTitleTooLong
@@ -133,12 +140,12 @@ func CheckTitle(title string) error {
 		return ErrTitleTooManyWords
 	}
 	w := words(title)
-	if len(w) > 0 && leadOpenerWords[w[0]] {
+	if len(w) > 0 && leadOpenerWords[w[0]] && (len(w) == 1 || openerFollowers[w[1]]) {
 		return ErrTitleOpener
 	}
 	for i, x := range w {
-		if x == "session" || x == "sessions" || (x == "status" && i+1 < len(w) && (w[i+1] == "update" || w[i+1] == "updates")) {
-			return ErrTitleSession
+		if x == "status" && i+1 < len(w) && (w[i+1] == "update" || w[i+1] == "updates") {
+			return ErrTitleStatusUpdate
 		}
 	}
 	if bareNumber(w) {
@@ -146,6 +153,11 @@ func CheckTitle(title string) error {
 	}
 	return nil
 }
+
+// openerFollowers are the words that, right after a leading opener word, make
+// the title an opener rather than a job's name: "Resume WORK on …", "Continue
+// SESSION", "Continuing WITH the …", "Hello THE team".
+var openerFollowers = setOf("work", "session", "sessions", "the", "with")
 
 // numberWords are the words a bare pull request or issue number title may hold
 // besides the number itself.
@@ -224,12 +236,13 @@ func trimTitle(title string) string {
 
 // FeedableTitle reports whether a stored title may be fed back to the
 // summarizer as the previous title (Request.PrevTitle): one Accept could have
-// produced — within TitleCapRunes, not markdown. A title stored before the cap
-// (up to the 300-rune guard, or transcript prose) is not fed back, so the
-// summarizer is never handed a runaway.
+// produced and kept — within TitleCapRunes, not markdown, passing the title
+// rules (CheckTitle) and not an opener (isOpener). A title stored before
+// these rules (a runaway up to the 300-rune guard, a status-update or opener
+// title) is not fed back, so the summarizer is never handed one to echo.
 func FeedableTitle(title string) bool {
 	return title != "" && utf8.RuneCountInString(title) <= TitleCapRunes && plainTitle(title) == title &&
-		!markdownTitle.MatchString(title)
+		!markdownTitle.MatchString(title) && CheckTitle(title) == nil && !isOpener(title)
 }
 
 // sameTitle reports whether a and b are one title written differently: the

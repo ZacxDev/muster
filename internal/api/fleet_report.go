@@ -155,16 +155,11 @@ type fleetSession struct {
 	GitHubRepo *string `json:"github_repo,omitempty"`
 	// Repository is the repository the session works in by THE ONE
 	// repository rule (focus.RepoOf, via repository): github_repo, else repo,
-	// else its focus directory's base name, else its pull requests' one
-	// repository — what the page groups by, and the same `repository` that
+	// else its pull requests' one repository — what the page groups by, and the same `repository` that
 	// fleet_list and focus_search rows carry. repo and github_repo keep their
 	// meanings (the folder or agent repo; the window's origin). The chief's
 	// door and the owner's reads only: the mail's shape is the contract's.
 	Repository *string `json:"repository,omitempty"`
-	// cwd is the working directory stored with its focus (fleetFact.Cwd), for
-	// repository only; never encoded. The owner's reads and the chief's door
-	// only.
-	cwd string
 	// Current is the session's latest stored focus — title, description and
 	// when it was written — for the OWNER'S reads only (fleetEncodeOpts):
 	// the tool leaves it out to keep its 32 KiB for sessions, and the mail
@@ -673,7 +668,6 @@ func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *stri
 			if gh := field(f.GitHubRepo); gh != "" {
 				row.GitHubRepo = &gh
 			}
-			row.cwd = f.Cwd
 			if r := field(row.repository()); r != "" {
 				row.Repository = &r
 			}

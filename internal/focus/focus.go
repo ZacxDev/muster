@@ -197,7 +197,7 @@ const (
 	ReasonTitleTooLong = "the summarizer's title was too long"
 	ReasonTitleWords   = "the summarizer's title had too many words"
 	ReasonTitleOpener  = "the summarizer's title opened with a filler word"
-	ReasonTitleSession = "the summarizer's title named the session, not the work"
+	ReasonTitleStatus  = "the summarizer's title was a status update, not the work"
 	ReasonTitleNumber  = "the summarizer's title was only a pull request number"
 	ReasonUnreachable  = "the summarizer could not be reached"
 	ReasonFailed       = "the refresh failed"
@@ -230,8 +230,8 @@ func Reason(err error) string {
 		return ReasonTitleWords
 	case errors.Is(err, ErrTitleOpener):
 		return ReasonTitleOpener
-	case errors.Is(err, ErrTitleSession):
-		return ReasonTitleSession
+	case errors.Is(err, ErrTitleStatusUpdate):
+		return ReasonTitleStatus
 	case errors.Is(err, ErrTitleBareNumber):
 		return ReasonTitleNumber
 	case errors.Is(err, ErrMalformed), errors.Is(err, ErrOversized), errors.Is(err, ErrEmpty):

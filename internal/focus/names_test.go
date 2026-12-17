@@ -16,7 +16,10 @@ func TestNameableTitleIsTheBar(t *testing.T) {
 	}{
 		{"Fixing the Stripe webhook retry", true},
 		{"Billing migration", true},
-		{"Greeting the billing team", true}, // one word outside the vocabularies
+		{"Greeting cards for the team", true}, // a word outside the vocabularies
+		// A greeting followed by "the" is a title-rule opener (CheckTitle,
+		// which FeedableTitle applies), so the bar refuses it.
+		{"Greeting the billing team", false},
 		{"C# build fix", true},
 		// Words that open a session in one phrase name work in another: not
 		// openers ("check", "first", "work" are not in the vocabulary).
