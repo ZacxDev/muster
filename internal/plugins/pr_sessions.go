@@ -90,6 +90,9 @@ type PRSession struct {
 	FirstSeen time.Time
 }
 
+// Ref is p's pull request as "<owner>/<repo>#<n>".
+func (p PRSession) Ref() string { return p.Repo + "#" + strconv.FormatInt(p.PR, 10) }
+
 // PRSessionRetention is how long a row nobody re-reports is kept: each report
 // deletes the reporting owner's rows older than this (RecordPRSession).
 const PRSessionRetention = 30 * 24 * time.Hour
@@ -110,8 +113,10 @@ type PRSessionStore interface {
 	ResolvePRSession(ctx context.Context, ref prroute.Ref) (PRSession, bool, error)
 	// SessionPRs is, for each of claudeSessions, the principal's pull requests
 	// it created, or whose head branch it pushed, reported at or after since:
-	// "<owner>/<repo>#<n>", sorted and distinct (internal/api's fleet_report).
-	SessionPRs(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]string, error)
+	// one per pull request (Repo, PR, and LastSeen — the latest of its rows),
+	// sorted by repository then number and distinct (internal/api's
+	// fleet_report). PRSession.Ref spells one "<owner>/<repo>#<n>".
+	SessionPRs(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]PRSession, error)
 	// SessionRefs is the principal's authorship rows of claudeSessions still
 	// inside PRSessionRetention that a text CAN name — a row with its own pull
 	// request number one of mentions names (prroute.Mention.Names' rule), or a
@@ -268,66 +273,30 @@ func (s *PGStore) ResolvePRSession(ctx context.Context, ref prroute.Ref) (PRSess
 // of its sessions': who opened the pull request does not change which one it
 // is). Rows past PRSessionRetention never count, even before a report prunes
 // them.
-func (s *PGStore) SessionPRs(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]string, error) {
-	out := map[string][]string{}
+func (s *PGStore) SessionPRs(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]PRSession, error) {
+	out := map[string][]PRSession{}
 	if len(claudeSessions) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT p.claude_session, p.repo, coalesce(p.pr, c.pr) AS n FROM session_prs p
+	rows, err := s.pool.Query(ctx, `SELECT p.claude_session, p.repo, coalesce(p.pr, c.pr) AS n, max(p.last_seen) FROM session_prs p
 		LEFT JOIN LATERAL (SELECT c.pr FROM session_prs c
 			WHERE p.pr IS NULL AND c.kind = 'gh-pr-create' AND c.repo = p.repo AND c.head_ref = p.head_ref AND c.pr IS NOT NULL
 				AND c.last_seen > now() - make_interval(secs => $3)
 			ORDER BY c.last_seen DESC, c.id DESC LIMIT 1) c ON true
 		WHERE p.claude_session = ANY($1::text[]) AND p.last_seen >= $2 AND p.last_seen > now() - make_interval(secs => $3)
 			AND coalesce(p.pr, c.pr) IS NOT NULL
+		GROUP BY p.claude_session, p.repo, coalesce(p.pr, c.pr)
 		ORDER BY p.claude_session, p.repo, n`, claudeSessions, since, PRSessionRetention.Seconds())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var sess, repo string
-		var n int64
-		if err := rows.Scan(&sess, &repo, &n); err != nil {
+		var p PRSession
+		if err := rows.Scan(&p.ClaudeSession, &p.Repo, &p.PR, &p.LastSeen); err != nil {
 			return nil, err
 		}
-		out[sess] = append(out[sess], repo+"#"+strconv.FormatInt(n, 10))
-	}
-	return out, rows.Err()
-}
-
-// SessionPRReposNewest is SessionPRs' pull requests (the same rows, the same
-// window, a push counted the same way) as their repositories, one entry per
-// pull request, MOST RECENTLY SEEN FIRST (the newest row breaks a tie): what
-// the repository rule weighs (focus.RepoOf's prRepos), whose tie goes to the
-// repository of the most recent pull request. SessionPRs' own order is by
-// name, which says nothing about time.
-func (s *PGStore) SessionPRReposNewest(ctx context.Context, claudeSessions []string, since time.Time) (map[string][]string, error) {
-	out := map[string][]string{}
-	if len(claudeSessions) == 0 {
-		return out, nil
-	}
-	rows, err := s.pool.Query(ctx, `SELECT claude_session, repo FROM (
-			SELECT p.claude_session, p.repo, coalesce(p.pr, c.pr) AS n, max(p.last_seen) AS last, max(p.id) AS id
-			FROM session_prs p
-			LEFT JOIN LATERAL (SELECT c.pr FROM session_prs c
-				WHERE p.pr IS NULL AND c.kind = 'gh-pr-create' AND c.repo = p.repo AND c.head_ref = p.head_ref AND c.pr IS NOT NULL
-					AND c.last_seen > now() - make_interval(secs => $3)
-				ORDER BY c.last_seen DESC, c.id DESC LIMIT 1) c ON true
-			WHERE p.claude_session = ANY($1::text[]) AND p.last_seen >= $2 AND p.last_seen > now() - make_interval(secs => $3)
-				AND coalesce(p.pr, c.pr) IS NOT NULL
-			GROUP BY p.claude_session, p.repo, coalesce(p.pr, c.pr)) x
-		ORDER BY claude_session, last DESC, id DESC`, claudeSessions, since, PRSessionRetention.Seconds())
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sess, repo string
-		if err := rows.Scan(&sess, &repo); err != nil {
-			return nil, err
-		}
-		out[sess] = append(out[sess], repo)
+		out[p.ClaudeSession] = append(out[p.ClaudeSession], p)
 	}
 	return out, rows.Err()
 }

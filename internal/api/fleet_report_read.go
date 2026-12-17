@@ -237,8 +237,9 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 
 // repository is the repository f works in, by THE ONE repository rule
 // (focus.RepoOf): the repository most of its pull requests in the window
-// target (newest first when the collector read their order, prRepos; else
-// as the report lists them, in name order: prRepoList), else its window's
+// target (most recently seen first as the collector ordered them, prRepos;
+// for a row built without them — a decoded report — as the report lists
+// them, in name order: prRepoList), else its window's
 // github_repo, else its repo (the checkout folder, or an agent's
 // repository). The page groups by its RepoKey; "" is the "Other" section,
 // last.

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -313,5 +315,87 @@ func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
 	}
 	if strings.Join(sections, ", ") != "example-org/billing, example-org/ledger-api, example-org/zeta-tool, example-org/report-builder, notes-folder" {
 		t.Fatalf("sections %q", sections)
+	}
+}
+
+// windowFocus is memFocus whose WindowHistory answers report.
+type windowFocus struct {
+	*memFocus
+	report focus.WindowReport
+}
+
+func (w windowFocus) WindowHistory(context.Context, time.Time, time.Time, int) (focus.WindowReport, error) {
+	return w.report, nil
+}
+
+// prStoreFake answers SessionPRs from a fixed list (in the store's own name
+// order); every other store method is the nil interface's (none is called).
+type prStoreFake struct {
+	plugins.PRSessionStore
+	by map[string][]plugins.PRSession
+}
+
+func (f prStoreFake) SessionPRs(_ context.Context, keys []string, _ time.Time) (map[string][]plugins.PRSession, error) {
+	out := map[string][]plugins.PRSession{}
+	for _, k := range keys {
+		out[k] = f.by[k]
+	}
+	return out, nil
+}
+
+// TestTheReportsTieGoesToTheMostRecentlySeenPullRequest: the collector
+// orders a session's pull requests for the repository rule by when each was
+// last seen (SessionPRs' LastSeen), NOT by the store's name order — so of
+// two repositories with one pull request each, the one seen LATER wins, in
+// either name order: zeta-tool for the session whose zeta-tool pull request
+// is newer, alpha-tool for the one whose alpha-tool pull request is. The
+// report still lists each session's pull requests in name order.
+//
+// Red under a mutant ordering them by name (prReposNewest): both name
+// alpha-tool.
+func TestTheReportsTieGoesToTheMostRecentlySeenPullRequest(t *testing.T) {
+	t0 := time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC)
+	alpha := func(sid string, at time.Time) plugins.PRSession {
+		return plugins.PRSession{ClaudeSession: sid, Repo: "example-org/alpha-tool", PR: 1, LastSeen: at}
+	}
+	zeta := func(sid string, at time.Time) plugins.PRSession {
+		return plugins.PRSession{ClaudeSession: sid, Repo: "example-org/zeta-tool", PR: 4, LastSeen: at}
+	}
+	const zetaNewer, alphaNewer = "5e55a1d0-0000-4000-8000-000000002e7a", "5e55a1d0-0000-4000-8000-0000000a1fa0"
+	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{
+		Focus: windowFocus{memFocus: &memFocus{rows: map[focus.Subject]focus.Focus{}}, report: focus.WindowReport{Subjects: []focus.WindowSubject{
+			{Subject: focus.MirrorSubject(zetaNewer), FirstAt: t0, LastAt: t0.Add(2 * time.Hour)},
+			{Subject: focus.MirrorSubject(alphaNewer), FirstAt: t0, LastAt: t0.Add(time.Hour)},
+		}}},
+		PRSessions: prStoreFake{by: map[string][]plugins.PRSession{
+			zetaNewer:  {alpha(zetaNewer, t0), zeta(zetaNewer, t0.Add(30*time.Minute))},
+			alphaNewer: {alpha(alphaNewer, t0.Add(45*time.Minute)), zeta(alphaNewer, t0.Add(10*time.Minute))},
+		}},
+	})
+	c, err := s.collectFleet(context.Background(), 0, t0, t0.Add(3*time.Hour), focus.MaxWindowSubjects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := encodeFleetReport(c, fleetWindow{}, nil, t0.Add(3*time.Hour), nil, fleetReportReadMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep fleetReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rep.Sessions {
+		r := "<none>"
+		if f.Repository != nil {
+			r = *f.Repository
+		}
+		got = append(got, f.ID+"="+r+" "+strings.Join(f.PRs, ","))
+	}
+	want := "mirror:" + zetaNewer + "=example-org/zeta-tool example-org/alpha-tool#1,example-org/zeta-tool#4 | " +
+		"mirror:" + alphaNewer + "=example-org/alpha-tool example-org/alpha-tool#1,example-org/zeta-tool#4"
+	if strings.Join(got, " | ") != want {
+		t.Fatalf("sessions\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
 	}
 }
