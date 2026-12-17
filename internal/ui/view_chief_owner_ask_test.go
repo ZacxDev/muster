@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -133,10 +135,7 @@ func TestTheQuestionCardHasOneWiring(t *testing.T) {
 
 // TestTheStripPostsAStoredCardToTheRouteOnTheCard: the answer route is the
 // SERVER's (OwnerCardState.AnswerPath, composed in internal/api): an open
-// stored card carries it, a settled one does not, and the strip's script posts
-// to the route it reads off the card — it composes no path of its own. The
-// route here is deliberately not the real one, so a script that built the URL
-// itself could not pass by coincidence.
+// stored card carries it and a settled one does not.
 func TestTheStripPostsAStoredCardToTheRouteOnTheCard(t *testing.T) {
 	const route = "/e2e-not-a-route/77/go"
 	draw := func(st OwnerCardState) string {
@@ -160,16 +159,26 @@ func TestTheStripPostsAStoredCardToTheRouteOnTheCard(t *testing.T) {
 		t.Error("an answered card still carries an answer route")
 	}
 
-	js := jsSource(t, viewChiefScript())
-	for _, want := range []string{
-		`var route = card.getAttribute('` + OwnerAskAnswerPathAttr + `');`,
-		`cardPost(card, route, body,`,
-	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the strip's script does not post a stored card to the route on the card: missing %q", want)
+	// What the script then DOES with the route — posts to exactly it, with the
+	// answer route's fields and header — is e2e/view-chief-strip.test.mjs's,
+	// run on the rendered script (TestTheViewChiefScriptFixtureIsCurrent).
+}
+
+// TestTheViewChiefScriptFixtureIsCurrent keeps e2e/testdata/view-chief-strip.js
+// the rendered viewChiefScript, which e2e/view-chief-strip.test.mjs runs on a
+// stub DOM (the strip's question-card answers: route, fields, header, step-up,
+// and the no-route cases).
+func TestTheViewChiefScriptFixtureIsCurrent(t *testing.T) {
+	got := jsSource(t, viewChiefScript())
+	path := filepath.Join("..", "..", "e2e", "testdata", "view-chief-strip.js")
+	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
 		}
+		return
 	}
-	if strings.Contains(js, "/answer") || strings.Contains(js, "/asks/") {
-		t.Error("the strip's script composes an answer path of its own")
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Errorf("%s is not the current viewChiefScript (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/ui -run TestTheViewChiefScriptFixtureIsCurrent", path, err)
 	}
 }
