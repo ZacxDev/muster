@@ -29,7 +29,7 @@ import (
 // line, exit 0 without it.
 // ---------------------------------------------------------------------------
 
-var wantVerdictPipes = map[string]string{
+var wantVerdictPipes = map[string][]string{
 	// The shard's packages / `-run` and its `--require` names come from the
 	// plan step (tests/goshard.py); the required names are pinned there, in
 	// the same job, by TestCIRequiresTheIsolationWalkInTheShardPlan below.
@@ -38,13 +38,23 @@ var wantVerdictPipes = map[string]string{
 	// by the step separately, wantTestExitChecks), and the `tee` keeps that
 	// SAME union for the `test-times-` artifact; TestCIUploadsTheVerdictStreamAsTestTimes
 	// pins the upload.
-	"test":     `cat "$RUNNER_TEMP"/go-test.*.json | tee "$RUNNER_TEMP/go-test.json" | python3 -u tests/verdict.py --echo summary $(cat "$RUNNER_TEMP"/verdict-args.*)`,
-	"ccd-tmux": "go test -tags tmuxit -race -run '^TestTmux' -json ./cmd/ccd/ | python3 -u tests/verdict.py --echo all",
-	"mirror-tmux": "go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all" +
-		" --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches" +
-		" --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer" +
-		" --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer",
-	"mirror-macos": "go test -race -json ./internal/mirrorhost/... ./internal/cmd/host/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses",
+	"test": {`cat "$RUNNER_TEMP"/go-test.*.json | tee "$RUNNER_TEMP/go-test.json" | python3 -u tests/verdict.py --echo summary $(cat "$RUNNER_TEMP"/verdict-args.*)`},
+	// The `tmux` job folds ccd's suite and muster-mirror's two tmux-version
+	// legs into one job (2026-12-17, to cut startable jobs under the plan's
+	// concurrent-job limit). All three verdicts are pinned here in step order;
+	// the mirror legs force `-count=1` because they share one Go test cache
+	// in that job and must not replay each other, and their nix tmux path is
+	// prefixed per step so the 3.7 and 3.4 binaries cannot shadow each other.
+	"tmux": {
+		"go test -tags tmuxit -race -run '^TestTmux' -json ./cmd/ccd/ | python3 -u tests/verdict.py --echo all",
+		`PATH="$TMUX37_BIN:$PATH" go test -tags tmuxit -race -count=1 -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all` +
+			" --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches" +
+			" --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer" +
+			" --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer",
+		`PATH="$TMUX34_BIN:$PATH" go test -tags tmuxit -race -count=1 -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all` +
+			" --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape",
+	},
+	"mirror-macos": {"go test -race -json ./internal/mirrorhost/... ./internal/cmd/host/... | python3 -u tests/verdict.py --echo summary --require TestDarwinSourceReadsThisHostsOwnProcesses"},
 }
 
 // 🔴 THE `test` JOB IS THE EXCEPTION: its left side is `cat` over the
@@ -113,25 +123,27 @@ func TestCIGoSuitesPipeIntoTheVerdictUnderPipefail(t *testing.T) {
 				at = append(at, i)
 			}
 		}
-		if len(at) != 1 {
-			t.Errorf("job %q: %d line(s) run tests/verdict.py --echo, want exactly 1", job, len(at))
+		if len(at) != len(want) {
+			t.Errorf("job %q: %d line(s) run tests/verdict.py --echo, want exactly %d (in the pinned order)", job, len(at), len(want))
 			continue
 		}
-		i := at[0]
-		if lines[i] != want {
-			t.Errorf("job %q: the verdict line is\n  %s\nwant\n  %s", job, lines[i], want)
-		}
-		if job == "test" {
-			for k, w := range wantTestExitChecks {
-				if i+1+k >= len(lines) || lines[i+1+k] != w {
-					t.Errorf("job \"test\": line %d after the verdict pipe is not\n  %s\n(without it a go test process that exited non-zero over a clean stream is green)", k+1, w)
+		for k, w := range want {
+			i := at[k]
+			if lines[i] != w {
+				t.Errorf("job %q: verdict line %d is\n  %s\nwant\n  %s", job, k+1, lines[i], w)
+			}
+			if job == "test" {
+				for j, check := range wantTestExitChecks {
+					if i+1+j >= len(lines) || lines[i+1+j] != check {
+						t.Errorf("job \"test\": line %d after the verdict pipe is not\n  %s\n(without it a go test process that exited non-zero over a clean stream is green)", j+1, check)
+					}
 				}
 			}
-		}
-		if i < 2 || lines[i-1] != "set -o pipefail" || lines[i-2] != "run: |" {
-			t.Errorf("job %q: the verdict pipe must be directly under `run: |` and "+
-				"`set -o pipefail`; without pipefail a `go test` that exits non-zero over "+
-				"a clean stream is reported green.", job)
+			if i < 2 || lines[i-1] != "set -o pipefail" || lines[i-2] != "run: |" {
+				t.Errorf("job %q: the verdict pipe must be directly under `run: |` and "+
+					"`set -o pipefail`; without pipefail a `go test` that exits non-zero over "+
+					"a clean stream is reported green.", job)
+			}
 		}
 	}
 }
