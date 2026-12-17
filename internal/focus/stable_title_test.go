@@ -2,6 +2,7 @@ package focus
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"unicode/utf8"
 )
@@ -53,22 +54,25 @@ func TestAnOffFormatAnswerKeepsThePreviousTitle(t *testing.T) {
 	}
 }
 
-// TestALongTitleIsCutToSixtyAtAWordBoundary: the 60-character bound is
-// enforced in code, not only asked for — a 90-character title is stored cut at
-// the last whole word inside 60, with no ellipsis. Red before: stored whole.
-func TestALongTitleIsCutToSixtyAtAWordBoundary(t *testing.T) {
+// TestALongTitleIsRefusedNotCut: the 60-character bound is enforced in code,
+// not only asked for — a 90-character title is REFUSED (ErrTitleTooLong), not
+// cut into a phrase that trails off. A first focus has no title to keep, so
+// nothing is stored and the reason is recorded. Red before: stored cut at 60.
+func TestALongTitleIsRefusedNotCut(t *testing.T) {
 	long := "Repairing the nightly export scheduler and backfilling the three missed partitions"
 	if n := utf8.RuneCountInString(long); n <= 60 {
 		t.Fatalf("instrument check: the fixture is %d runes, want > 60", n)
 	}
 	sm := &fakeSummarizer{sum: Summary{Title: long, Description: "Backfill is running."}}
 	r, st, sub := titledFixture("", shortTail, sm)
-	if o, err := r.Refresh(context.Background(), 1, sub); err != nil || o != OutcomeUpdated {
-		t.Fatalf("refresh: %s %v", o, err)
+	if o, err := r.Refresh(context.Background(), 1, sub); o != OutcomeFailed || !errors.Is(err, ErrTitleTooLong) {
+		t.Fatalf("refresh: %s %v, want failed with ErrTitleTooLong", o, err)
 	}
-	const want = "Repairing the nightly export scheduler and backfilling the" // 58 runes: the cut fell inside "three"
-	if got := st.rows[sub].Title; got != want {
-		t.Errorf("stored title %q (%d runes), want %q", got, utf8.RuneCountInString(got), want)
+	if _, ok := st.rows[sub]; ok {
+		t.Errorf("a refused title stored %q", st.rows[sub].Title)
+	}
+	if got := st.errs[sub]; got != "the summarizer's title was too long" {
+		t.Errorf("recorded reason %q", got)
 	}
 }
 
@@ -107,7 +111,8 @@ func TestCodeNamesAndListMarkersAreNotMarkdown(t *testing.T) {
 		{"- Export repair", "Export repair"},
 		{"Fix __init__ circular import", "Fix __init__ circular import"},
 	} {
-		r, st, sub := titledFixture("Nightly export repair", shortTail, &fakeSummarizer{sum: Summary{Title: c.in, Description: "Wiring it."}})
+		// No title before: the answer's title is stored at once (HoldTitle).
+		r, st, sub := titledFixture("", shortTail, &fakeSummarizer{sum: Summary{Title: c.in, Description: "Wiring it."}})
 		if o, err := r.Refresh(context.Background(), 1, sub); o != OutcomeUpdated || err != nil {
 			t.Errorf("%q: %s %v, want updated", c.in, o, err)
 		}
@@ -144,7 +149,8 @@ func TestAnAnswerThatIsTheTranscriptVerbatimIsRefused(t *testing.T) {
 		}
 	}
 	own := Summary{Title: "Closing out the second audit round", Description: "Two minor findings remain; one is accepted as disclosed."}
-	r, st, sub := titledFixture("Audit follow-up work", verbatimTail, &fakeSummarizer{sum: own})
+	// No title before: the answer's title is stored at once (HoldTitle).
+	r, st, sub := titledFixture("", verbatimTail, &fakeSummarizer{sum: own})
 	if o, err := r.Refresh(context.Background(), 1, sub); o != OutcomeUpdated || err != nil {
 		t.Fatalf("control: an answer in its own words was refused: %s %v", o, err)
 	}

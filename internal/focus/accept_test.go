@@ -45,12 +45,12 @@ func TestThePreviousTitleIsFedBack(t *testing.T) {
 }
 
 // TestTheSystemMessageCarriesThePreviousTitle: on the wire, the previous title
-// rides in the SYSTEM message, quoted, with the keep-unless-the-goal-changed
-// instruction pinned whole; with none, the system message is the bare prompt.
+// rides in the SYSTEM message, quoted, labelled as possibly outdated, pinned
+// whole; with none, the system message is the bare prompt.
 func TestTheSystemMessageCarriesThePreviousTitle(t *testing.T) {
 	for _, c := range []struct{ prev, want string }{
-		{"Nightly export repair", SummaryInstructions + "\nThe session's current title is \"Nightly export repair\". Keep exactly that title, " +
-			"word for word, unless the session's overall goal has changed; a new step of the same task is not a new goal."},
+		{"Nightly export repair", SummaryInstructions + "\nThe session's previous title, which may be outdated, was \"Nightly export repair\". " +
+			"Reuse its words only if it still names the job the transcript shows now. Never mention the previous title in the description."},
 		{"", SummaryInstructions},
 	} {
 		srv, cap := server(t, 200, completion("m", scaledownContent("Title: Nightly export repair\nDescription: Backfilling.")))

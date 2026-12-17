@@ -49,7 +49,8 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"id, kind, name (the session's stable name, what your owner calls it), code (a dispatched agent's slug — the name " +
 				"a tool like agent_destroy takes; a mirrored window's codename and tmux address are in where), status, focus title " +
 				"(what it is working on) with how old it is — focus_set_at, and focus_age " +
-				"(\"2d\") past a day: an old title may no longer be what the session is doing — and, when a session has no focus or a stale one, " +
+				"(\"2d\") past a day: an old title may no longer be what the session is doing — repo (the repository it works in, " +
+				"decided by muster from its window and working directory, not by the summarizer) — and, when a session has no focus or a stale one, " +
 				"focus_problem: the short reason (e.g. no OpenRouter key, rate-limited) — and, for a mirrored session, active_at (its window's " +
 				"last activity) and the tasks it DECLARED it works under with track_task (tasks: task keys such as \"hq:<id>\", " +
 				"or untracked: its one-line reason for none; task_note; task_set_at). A session with neither has declared " +
@@ -75,7 +76,7 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 			})},
 		{Type: "function", Name: focusSearchToolName,
 			Description: "Full-text search over your owner's sessions' focus (what each is working on). Returns the best " +
-				"matches first: id, kind, name (the session's stable name), title (with focus_set_at, and focus_age \"2d\" past a day) and a short snippet. Use it to find which session is best placed to handle something. " +
+				"matches first: id, kind, name (the session's stable name), title (with focus_set_at, and focus_age \"2d\" past a day), repo (the repository it works in) and a short snippet. Use it to find which session is best placed to handle something. " +
 				"Only sessions muster can see now are returned. By default it searches each session's CURRENT focus; with since_hours " +
 				"it searches every focus each session had in that many past hours instead (a session's focus moves between subtasks " +
 				"of one job, so its current focus can miss what it has been on all along). Either way, an online mirrored session whose " +
@@ -121,6 +122,11 @@ type fleetListRow struct {
 	Where  string `json:"where,omitempty"`
 	Status string `json:"status"`
 	Focus  string `json:"focus,omitempty"`
+	// Repo is the repository the session works in, decided in code
+	// (focus.RepoLabel: its window's GitHub repository or checkout folder, its
+	// focus's working directory, or its newest pull request's repository); ""
+	// when none of them says. Untrusted, like Focus.
+	Repo string `json:"repo,omitempty"`
 	// focusAgeFields: how old Focus is (focus_set_at, focus_age).
 	focusAgeFields
 	// FocusProblem is why the session has no focus, or a stale one: the
@@ -285,6 +291,9 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 		if sub.prsRead {
 			prs := sub.prs
 			r.PRs = &prs
+			if r.Repo == "" && len(prs) > 0 {
+				r.Repo = focus.RepoLabel("", "", "", prs[0].Repo)
+			}
 		}
 		if sub.kind == chiefnudge.KindMirror {
 			mirrorKeys = append(mirrorKeys, sub.key)
@@ -351,7 +360,7 @@ func (s *Server) toolFleetList(ctx context.Context, arguments string) string {
 // newest own message in it and how many of muster's and the chief's texts
 // came after it. E.g.
 //
-//	mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | tasks: hq:41 | owner msg 3h ago, 0 chief texts since
+//	mirror:9f2c | Billing export | idle, needs_you | active 2h ago | focus: Refactoring the billing export | repo: billing | tasks: hq:41 | owner msg 3h ago, 0 chief texts since
 func fleetCompactLine(sub fleetSubject, r fleetListRow, factsRead bool, now time.Time) string {
 	name := oneLineText(r.Name)
 	if r.Code != "" && r.Code != r.Name {
@@ -374,6 +383,10 @@ func fleetCompactLine(sub fleetSubject, r fleetListRow, factsRead bool, now time
 	} else if r.FocusProblem != "" {
 		focusPart = "no focus: " + r.FocusProblem
 	}
+	repo := ""
+	if r.Repo != "" {
+		repo = "repo: " + oneLineText(r.Repo)
+	}
 	tasks := ""
 	switch {
 	case len(r.Keys) > 0:
@@ -381,7 +394,7 @@ func fleetCompactLine(sub fleetSubject, r fleetListRow, factsRead bool, now time
 	case r.None != "":
 		tasks = "untracked: " + cutRunes(oneLineText(r.None), compactFocusRunes)
 	}
-	return compactLine(r.ID, name, status, active, focusPart, tasks, ownerWords(sub, r, factsRead, now))
+	return compactLine(r.ID, name, status, active, focusPart, repo, tasks, ownerWords(sub, r, factsRead, now))
 }
 
 // ownerWords is a compact line's owner part: "" for a session that is not
@@ -480,6 +493,8 @@ func (s *Server) toolFocusSearch(ctx context.Context, arguments string) string {
 		Name    string `json:"name,omitempty"`
 		Title   string `json:"title"`
 		Snippet string `json:"snippet,omitempty"`
+		// Repo is the session's repository (focus.RepoLabel), as fleet_list's.
+		Repo string `json:"repo,omitempty"`
 		// focusAgeFields: how old Title (the session's current focus) is.
 		focusAgeFields
 	}
@@ -487,11 +502,24 @@ func (s *Server) toolFocusSearch(ctx context.Context, arguments string) string {
 	if len(hits) > 0 {
 		fi = s.focusIndex(ctx) // one read for every hit's age
 	}
+	views := map[string]mirror.SessionView{}
+	if len(hits) > 0 {
+		for _, e := range s.mirrorFocusEntries(ctx) {
+			if _, ok := views[e.SessionKey()]; !ok {
+				views[e.SessionKey()] = e
+			}
+		}
+	}
 	now := s.now()
 	out := make([]any, 0, len(hits))
 	ids := make([]string, 0, len(hits))
 	for _, h := range hits {
 		r := row{ID: h.Subject.String(), Kind: string(h.Subject.Kind), Name: s.subjectName(ctx, fi, h.Subject), Title: h.Title, Snippet: h.Snippet}
+		var e mirror.SessionView
+		if h.Subject.Kind == focus.KindMirror {
+			e = views[h.Subject.Key]
+		}
+		r.Repo = focus.RepoLabel(e.GitHubRepo, e.Repo, fi[h.Subject].Cwd, "")
 		// The age is the stored focus's only while it is still this title (a
 		// refresh between the search and the read moved it on: no age).
 		if f, ok := fi[h.Subject]; ok && f.Title == h.Title {

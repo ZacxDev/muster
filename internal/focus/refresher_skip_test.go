@@ -108,8 +108,10 @@ func TestUnchangedSessionsDoNotStarveChangedOnes(t *testing.T) {
 		t.Errorf("later passes re-read unchanged sessions: %d reads in all over 4 passes, want 20", got)
 	}
 	for _, s := range changed {
-		if st.rows[s].Title != "Reworking the parser" {
-			t.Errorf("%s was starved: title %q", s, st.rows[s].Title)
+		// The description: a summary is stored every pass, while its title waits
+		// for a second differing pass (HoldTitle).
+		if st.rows[s].Description != "Splitting the lexer out." {
+			t.Errorf("%s was starved: description %q", s, st.rows[s].Description)
 		}
 	}
 	if sm.calls != 5 {
@@ -209,8 +211,8 @@ func TestATailMovedInsideTheCheckedBucketIsReadAgain(t *testing.T) {
 	if err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if src.reads[s] != 2 || sm.calls != 1 || st.rows[s].Title != "Reworking the parser" {
-		t.Fatalf("second pass: reads=%d calls=%d title=%q; want the moved tail read and summarized", src.reads[s], sm.calls, st.rows[s].Title)
+	if src.reads[s] != 2 || sm.calls != 1 || st.rows[s].Description != "Splitting the lexer out." {
+		t.Fatalf("second pass: reads=%d calls=%d description=%q; want the moved tail read and summarized", src.reads[s], sm.calls, st.rows[s].Description)
 	}
 }
 
@@ -257,8 +259,8 @@ func TestAFailedRefreshIsRetriedOnTheNextPass(t *testing.T) {
 	if err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if sm.calls != 2 || st.rows[s].Title != "Reworking the parser" {
-		t.Fatalf("calls=%d title=%q; want the failed refresh retried", sm.calls, st.rows[s].Title)
+	if sm.calls != 2 || st.rows[s].Description != "Splitting the lexer out." {
+		t.Fatalf("calls=%d description=%q; want the failed refresh retried", sm.calls, st.rows[s].Description)
 	}
 }
 
