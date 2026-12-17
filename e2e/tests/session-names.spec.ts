@@ -55,8 +55,11 @@ const termSids = { phone: 'term-phone-' + stamp, desktop: 'term-desktop-' + stam
 const termWindows = { phone: 7, desktop: 8 };
 const termView = (w: number) => `/mirror/terminal?host=${host}&session=namesx&window=%40${w}`;
 // The drift test's second offer: long enough to wrap on a phone, short enough
-// to be a focus title (focus.TitleCapRunes, 60).
-const longOffer = 'Wiring the Stripe refund flow for partial capture retries';
+// to be a focus title — 57 characters (focus.TitleCapRunes, 60) and 8 words
+// (focus.MaxTitleWords): an offer is only made at a title the title rules
+// accept (NameableTitle → FeedableTitle → CheckTitle), so a 9-word one is
+// never offered.
+const longOffer = 'Wiring the Stripe refund flow for partial-capture retries';
 const view = (w: number) => `/mirror/view?host=${host}&session=namesx&window=%40${w}`;
 
 const REAL_TAIL = [
