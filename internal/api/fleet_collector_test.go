@@ -35,6 +35,13 @@ const (
 // wrong reason (the test also asserts nothing was cut).
 const fcSentinel = "zq sentinel"
 
+// fcSentinelTime is the instant every non-mail time field is set to, and
+// fcSentinelStamp its RFC 3339 spelling, which the mail may not carry: no
+// other time in the fixture falls in that year.
+var fcSentinelTime = time.Date(1987, 6, 5, 4, 3, 2, 0, time.UTC)
+
+const fcSentinelStamp = "1987-06-05T04:03:02Z"
+
 // fcMailAllowed is the fleetFact fields whose VALUE the mail reply may carry
 // (screened); fcFact sets them to real values. Every OTHER field is filled
 // with sentinels, recursively, and none may appear: a field added to fleetFact
@@ -48,11 +55,15 @@ var fcMailAllowed = map[string]bool{"Subject": true, "Title": true, "Repo": true
 
 // fcFill puts a sentinel naming path into every string reachable from v:
 // a string, each element of a (one-element) slice, each field of a struct,
-// the target of a pointer. Any other kind — a number, a bool, a map, a struct
-// with unexported fields such as time.Time — cannot carry a sentinel, so it
-// fails the test instead of passing unseen.
+// the target of a pointer; a time.Time is set to fcSentinelTime. Any other
+// kind — a number, a bool, a map, a struct with unexported fields — cannot
+// carry a sentinel, so it fails the test instead of passing unseen.
 func fcFill(t *testing.T, v reflect.Value, path string) {
 	t.Helper()
+	if v.Type() == reflect.TypeOf(time.Time{}) {
+		v.Set(reflect.ValueOf(fcSentinelTime))
+		return
+	}
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString(fcSentinel + " " + strings.ToLower(path))
@@ -145,7 +156,7 @@ func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
 	if strings.Contains(out, "secret-shaped") || strings.Contains(out, "[removed]") {
 		t.Fatalf("the secret screen cut something; the fixture must not look secret-shaped: %s", out)
 	}
-	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk"} {
+	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk", fcSentinelStamp} {
 		if strings.Contains(out, never) {
 			t.Errorf("the mail carries %q: %s", never, out)
 		}
@@ -212,6 +223,54 @@ func TestTheToolEncoderShowsWhatTheMailWithholds(t *testing.T) {
 	for _, never := range []string{"zqleaf"} {
 		if strings.Contains(out, never) {
 			t.Errorf("the tool carries %q: %s", never, out)
+		}
+	}
+}
+
+// TestTheCurrentFocusIsTheOwnersReadsOnly: each session's latest stored
+// focus — title, description and when it was written — is carried by the
+// owner's own reads (fleetEncodeOpts.Current) and by no other door: the
+// chief's tool leaves it out to keep its 32 KiB for sessions, and the mail
+// never carries a description. The GitHub repository is carried by the tool
+// and the reads (the page folds a worktree into its repository by it), never
+// by the mail (TestTheMailEncoderCarriesNoCollectorOnlyField's sentinels).
+func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
+	c := fcCollected(t)
+	now := time.Unix(1_700_000_200, 0)
+	reads, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 🔴 The mail door ignores the option: asked for it, it still carries none.
+	id := "req-fc"
+	mail, err := encodeFleetReport(c, fleetWindow{Since: "S", Until: "U", Zone: "UTC"}, &id, now,
+		&fleetMail{paths: plugins.FleetReportPaths{fcPrefix}}, plugins.MaxDraftBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := `"current":{"title":"` + fcSentinel + ` currenttitle","description":"` + fcSentinel +
+		` currentdescription","at":"` + fcSentinelStamp + `"}`
+	github := `"github_repo":"` + fcSentinel + ` githubrepo"`
+	for _, c := range []struct {
+		door, out       string
+		current, github bool
+	}{
+		{"the owner's reads", reads, true, true},
+		{"the chief's tool", tool, false, true},
+		{"the mail", mail, false, false},
+	} {
+		if got := strings.Contains(c.out, current); got != c.current {
+			t.Errorf("%s: carries the current focus %v; want %v: %s", c.door, got, c.current, c.out)
+		}
+		if got := strings.Contains(c.out, `"current"`); got != c.current {
+			t.Errorf("%s: has a current key %v; want %v", c.door, got, c.current)
+		}
+		if got := strings.Contains(c.out, github); got != c.github {
+			t.Errorf("%s: carries the GitHub repository %v; want %v: %s", c.door, got, c.github, c.out)
 		}
 	}
 }

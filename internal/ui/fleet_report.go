@@ -2,10 +2,12 @@ package ui
 
 import (
 	"io"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/fleetstate"
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 )
@@ -14,8 +16,8 @@ import (
 // THE WORK REPORT'S PAGE (internal/api fleet_report_read.go; docs/cli.md
 // "The fleet report with no chief turn"): the report the chief's fleet_report tool answers, for a
 // window the owner picks, drawn by muster with no chief turn — every session
-// that worked in the window, grouped by what it is doing now, most recently
-// active first.
+// that worked in the window, one section per repository (FleetReportRepos),
+// each card headed by its state in words and its latest stored focus.
 //
 // 🔴 PLAIN WORDS IN THE TOP LAYER (the operator rule, info_sheet.go): a
 // session is its name, its project, when it started and was last active (in
@@ -70,30 +72,46 @@ type FleetReportView struct {
 	// Unavailable is a plain sentence when the report could not be read
 	// ("" when it was).
 	Unavailable string
-	// Groups are the sessions by state: waiting on the owner, working now,
-	// finished — each most recently active first. An empty group is not drawn.
-	Groups []FleetReportGroup
+	// Repos are the sessions by the repository they work in, in the order
+	// FleetReportRepos sets. An empty section is not drawn.
+	Repos []FleetReportRepo
 	// Count is how many sessions are drawn; Omitted how many more the report
 	// left out.
 	Count, Omitted int
 	// Gaps are what the report could not see, in its own words: drawn only
 	// inside the coverage ⓘ.
 	Gaps []string
-	// Now is when the report was read: the relative times' fallback.
+	// Now is when the report was read: the relative times' and the focus
+	// age's clock (FocusAgeOf).
 	Now time.Time
 }
 
-// FleetReportGroup is one state's sessions.
-type FleetReportGroup struct {
-	Key, Heading string
-	Sessions     []FleetReportSession
+// FleetReportRepo is one repository's sessions.
+type FleetReportRepo struct {
+	// Key is the section's identity (FleetReportSession.RepoKey); "" is the
+	// "Other" section: sessions with no known repository.
+	Key string
+	// Name is the heading: the repository's name (FleetReportOtherHeading
+	// for Key "").
+	Name     string
+	Sessions []FleetReportSession
 }
 
 // FleetReportSession is one session's card.
 type FleetReportSession struct {
-	Name, Project string
-	First, Last   time.Time
-	// Worked is its focus titles in the window, oldest first.
+	Name string
+	// RepoKey and RepoName are the repository the session works in: its
+	// identity (one spelling for every window of one repository, a
+	// worktree's included) and its name as drawn. "" for none.
+	RepoKey, RepoName string
+	// State is the report's own word: "waiting", "active" or "ended"
+	// (fleetstate.Groups words and orders them).
+	State       string
+	First, Last time.Time
+	// Current is its latest stored focus; nil draws none.
+	Current *FleetReportFocus
+	// Worked is its focus titles in the window, oldest first. The current
+	// title is drawn once, at the top, never again among them.
 	Worked []string
 	// PRs are its pull requests in words ("Pull request #12 in acme/widget").
 	PRs []string
@@ -102,11 +120,103 @@ type FleetReportSession struct {
 	Where string
 }
 
+// FleetReportFocus is a session's latest stored focus: its title, its one to
+// three sentences, and when it was written (its age: FocusAgeOf).
+type FleetReportFocus struct {
+	Title, Description string
+	At                 time.Time
+}
+
+// FleetReportOtherHeading is the heading of the section of sessions with no
+// known repository, drawn last.
+const FleetReportOtherHeading = "Other"
+
+// fleetReportStateRank is a state's place in fleetstate.Groups (waiting,
+// working, finished); an unknown state sorts after them.
+func fleetReportStateRank(state string) int {
+	for i, gr := range fleetstate.Groups {
+		if gr.State == state {
+			return i
+		}
+	}
+	return len(fleetstate.Groups)
+}
+
+// FleetReportRepos is sessions grouped by RepoKey, one section per
+// repository: sections with something waiting on the owner first, then the
+// rest, each by its most recent activity; the "Other" section (no
+// repository) always last. Within a section: waiting, then working, then
+// finished, each most recently active first. A section is named by the first
+// RepoName its sessions carry, in the order they arrive.
+func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
+	var out []FleetReportRepo
+	at := map[string]int{}
+	for _, s := range sessions {
+		i, ok := at[s.RepoKey]
+		if !ok {
+			i = len(out)
+			at[s.RepoKey] = i
+			out = append(out, FleetReportRepo{Key: s.RepoKey})
+		}
+		if out[i].Name == "" {
+			out[i].Name = s.RepoName
+		}
+		out[i].Sessions = append(out[i].Sessions, s)
+	}
+	for i := range out {
+		switch {
+		case out[i].Key == "":
+			out[i].Name = FleetReportOtherHeading
+		case out[i].Name == "":
+			out[i].Name = out[i].Key
+		}
+	}
+	waiting := func(r FleetReportRepo) bool {
+		for _, s := range r.Sessions {
+			if s.State == "waiting" {
+				return true
+			}
+		}
+		return false
+	}
+	latest := func(r FleetReportRepo) time.Time {
+		var t time.Time
+		for _, s := range r.Sessions {
+			if s.Last.After(t) {
+				t = s.Last
+			}
+		}
+		return t
+	}
+	for i := range out {
+		ss := out[i].Sessions
+		sort.SliceStable(ss, func(a, b int) bool {
+			if ra, rb := fleetReportStateRank(ss[a].State), fleetReportStateRank(ss[b].State); ra != rb {
+				return ra < rb
+			}
+			return ss[a].Last.After(ss[b].Last)
+		})
+	}
+	sort.SliceStable(out, func(a, b int) bool {
+		if oa, ob := out[a].Key == "", out[b].Key == ""; oa != ob {
+			return ob // Other last
+		}
+		if wa, wb := waiting(out[a]), waiting(out[b]); wa != wb {
+			return wa
+		}
+		return latest(out[a]).After(latest(out[b]))
+	})
+	return out
+}
+
 // The page's test hooks.
 const (
 	FleetReportTestID         = "fleet-report"
-	FleetReportGroupAttr      = "data-fleet-report-group"
+	FleetReportRepoAttr       = "data-fleet-report-repo"
 	FleetReportSessionAttr    = "data-fleet-report-session"
+	FleetReportStateAttr      = "data-fleet-report-state"
+	FleetReportFocusAttr      = "data-fleet-report-focus"
+	FleetReportEarlierAttr    = "data-fleet-report-earlier"
 	FleetReportCoverageTestID = "fleet-report-coverage"
 	FleetReportEmptyTestID    = "fleet-report-empty"
 )
@@ -125,16 +235,16 @@ func fleetReportPage(v FleetReportView) g.Node {
 		body = P(Class("text-sm text-fg2 "+proseWidth()), g.Attr("data-testid", FleetReportEmptyTestID),
 			g.Text("No session worked in this time."))
 	default:
-		groups := make([]g.Node, 0, len(v.Groups))
-		for _, gr := range v.Groups {
-			groups = append(groups, fleetReportGroup(gr, v.Now))
+		repos := make([]g.Node, 0, len(v.Repos))
+		for i, r := range v.Repos {
+			repos = append(repos, fleetReportRepo(i, r, v.Now))
 		}
-		body = Div(Class("flex flex-col gap-4"), g.Group(groups))
+		body = Div(Class("flex flex-col gap-6"), g.Group(repos))
 	}
 	return Section(Class("flex w-full min-w-0 flex-col gap-4 py-4"), g.Attr("data-testid", FleetReportTestID),
 		Div(Class("flex flex-col gap-1 "+proseWidth()),
 			H1(Class("text-balance text-base font-semibold text-fg"), g.Text("Work report")),
-			P(Class("text-sm text-fg2"), g.Text("What each of your sessions worked on, and what it is doing now.")),
+			P(Class("text-sm text-fg2"), g.Text("What each of your sessions worked on, and what it is doing now, by repository.")),
 		),
 		fleetReportPicker(v.Window),
 		g.If(v.Unavailable == "", fleetReportCoverage(v)),
@@ -180,14 +290,81 @@ func fleetReportCoverage(v FleetReportView) g.Node {
 	)
 }
 
-func fleetReportGroup(gr FleetReportGroup, now time.Time) g.Node {
-	cards := make([]g.Node, 0, len(gr.Sessions))
-	for i, s := range gr.Sessions {
-		cards = append(cards, fleetReportCard(gr.Key+"-"+strconv.Itoa(i), s, now))
+// fleetReportRepo is one repository's section: its name, its counts — how
+// many sessions, and how many of them wait on the owner, work or finished —
+// and its cards.
+func fleetReportRepo(i int, r FleetReportRepo, now time.Time) g.Node {
+	key := r.Key
+	if key == "" {
+		key = "other"
 	}
-	return Section(Class("flex flex-col gap-2"), g.Attr(FleetReportGroupAttr, gr.Key), g.Attr("aria-label", gr.Heading),
-		morningHeading(gr.Heading, len(gr.Sessions)),
+	cards := make([]g.Node, 0, len(r.Sessions))
+	for j, s := range r.Sessions {
+		cards = append(cards, fleetReportCard(strconv.Itoa(i)+"-"+strconv.Itoa(j), s, now))
+	}
+	return Section(Class("flex flex-col gap-2"), g.Attr(FleetReportRepoAttr, key), g.Attr("aria-label", r.Name),
+		Div(Class("flex flex-col gap-0.5 "+proseWidth()),
+			H2(Class("min-w-0 break-words text-sm font-semibold text-fg"), g.Text(r.Name)),
+			P(Class("text-xs text-fg2"), g.Text(FleetReportRepoCounts(r.Sessions))),
+		),
 		Div(Class(NavCardGridClass), g.Group(cards)))
+}
+
+// FleetReportRepoCounts is a section's counts in words: "3 sessions: 1
+// waiting on you, 1 working now, 1 finished" — a state with none left out.
+func FleetReportRepoCounts(sessions []FleetReportSession) string {
+	n := make([]int, len(fleetstate.Groups))
+	for _, s := range sessions {
+		if r := fleetReportStateRank(s.State); r < len(n) {
+			n[r]++
+		}
+	}
+	var parts []string
+	for i, gr := range fleetstate.Groups {
+		if n[i] > 0 {
+			parts = append(parts, strconv.Itoa(n[i])+" "+strings.ToLower(gr.Heading))
+		}
+	}
+	text := plural(len(sessions), "session", "sessions")
+	if len(parts) > 0 {
+		text += ": " + strings.Join(parts, ", ")
+	}
+	return text
+}
+
+// fleetReportStateLabel is a state in the page's words (fleetstate), "" for
+// one it does not know.
+func fleetReportStateLabel(state string) string {
+	for _, gr := range fleetstate.Groups {
+		if gr.State == state {
+			return gr.Heading
+		}
+	}
+	return ""
+}
+
+// fleetReportFocus is a card's current focus: its title, with its age after
+// it once it is a day old and muted once it is stale (FocusAgeOf, the one
+// rule), and its description. Focus text is a summarizer's output: drawn as
+// text (escaped), never as markup.
+func fleetReportFocus(f *FleetReportFocus, now time.Time) g.Node {
+	if f == nil || f.Title == "" {
+		return g.Group(nil)
+	}
+	age := FocusAgeOf(f.At, now)
+	cls := "flex min-w-0 flex-col gap-1"
+	if age.Stale {
+		cls += " " + FocusStaleClass
+	}
+	return Div(Class(cls), g.Attr(FleetReportFocusAttr, ""), g.If(age.Stale, g.Attr("data-focus-stale", "")),
+		P(Class("flex min-w-0 items-baseline gap-1 text-sm font-medium text-fg"),
+			Span(Class("min-w-0 break-words"), g.Text(f.Title)),
+			g.If(age.Text != "", Span(Class("shrink-0 text-xs font-normal text-muted"), g.Attr("data-focus-age", ""),
+				g.Attr("title", FocusAgeTooltip(age)), g.Attr("aria-label", FocusAgeTooltip(age)),
+				g.Text(strings.TrimSpace(FocusAgeSuffix(age))))),
+		),
+		g.If(f.Description != "", P(Class("break-words text-sm text-fg2"), g.Text(f.Description))),
+	)
 }
 
 func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
@@ -195,15 +372,20 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 	if name == "" {
 		name = "A session muster no longer lists"
 	}
-	var worked g.Node = g.Group(nil)
-	if len(s.Worked) > 0 {
-		items := make([]g.Node, 0, len(s.Worked))
-		for _, t := range s.Worked {
-			items = append(items, Li(Class("text-sm text-fg"), g.Text(t)))
+	// The window's titles but the one drawn at the top, behind a closed
+	// <details>: no script.
+	var earlier []g.Node
+	for _, t := range s.Worked {
+		if s.Current != nil && t == s.Current.Title {
+			continue
 		}
-		worked = Div(Class("flex flex-col gap-1"),
-			P(Class("text-xs font-medium text-fg2"), g.Text("Worked on")),
-			Ul(Class("flex list-disc flex-col gap-1 pl-5"), g.Group(items)))
+		earlier = append(earlier, Li(Class("text-sm text-fg"), g.Text(t)))
+	}
+	var worked g.Node = g.Group(nil)
+	if len(earlier) > 0 {
+		worked = Details(g.Attr(FleetReportEarlierAttr, ""),
+			Summary(Class("flex min-h-[44px] cursor-pointer items-center text-xs font-medium text-fg2"), g.Text("Earlier in this window")),
+			Ul(Class("flex list-disc flex-col gap-1 pl-5"), g.Group(earlier)))
 	}
 	var prs g.Node = g.Group(nil)
 	if len(s.PRs) > 0 {
@@ -213,15 +395,18 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 		}
 		prs = Ul(Class("flex flex-col gap-1"), g.Group(items))
 	}
+	label := fleetReportStateLabel(s.State)
 	return Article(Class("flex min-w-0 flex-col gap-2 rounded-2xl bg-s1 p-3 ring-1 ring-inset ring-line"), g.Attr(FleetReportSessionAttr, ""),
+		g.Attr(FleetReportStateAttr, s.State),
 		Div(Class("flex min-h-[44px] items-start gap-1"),
-			Div(Class("flex min-w-0 flex-1 flex-col"),
+			Div(Class("flex min-w-0 flex-1 flex-col gap-1"),
 				H3(Class("min-w-0 break-words text-sm font-semibold text-fg"), g.Text(name)),
-				g.If(s.Project != "", P(Class("min-w-0 truncate text-xs text-fg2"), g.Text("Project: "+s.Project))),
+				g.If(label != "", Span(Class("w-fit rounded-full bg-s2 px-2 text-xs font-medium text-fg2"), g.Text(label))),
 			),
 			g.If(s.Where != "", InfoSheet{ID: "fleet-report-where-" + id, Label: "Where this session ran", Heading: "Where it ran",
 				Lead: "This session ran here:", Code: s.Where}.Node()),
 		),
+		fleetReportFocus(s.Current, now),
 		P(Class("text-xs text-muted"),
 			g.Raw(RelativeWhenHTML("Started ", s.First, now)), g.Text(" · "), g.Raw(RelativeWhenHTML("last active ", s.Last, now))),
 		worked,

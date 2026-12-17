@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/features"
-	"github.com/ZacxDev/muster/internal/fleetstate"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -97,10 +96,12 @@ func parseFleetReportQuery(sinceArg, untilArg string, now time.Time) (since, unt
 // fleetReportView is the chief's tool's report of ctx's principal's sessions
 // in [since, until], exclude (the chief) left out, within maxBytes: the
 // tool's view, hosts included, with the untrusted note. The tool and both
-// readers here answer it.
-func (s *Server) fleetReportView(ctx context.Context, exclude int64, since, until time.Time, maxBytes int) (string, error) {
+// readers here answer it; the readers ask opts.Current too (each session's
+// latest stored focus, which the tool leaves out of its 32 KiB).
+func (s *Server) fleetReportView(ctx context.Context, exclude int64, since, until time.Time, maxBytes int,
+	opts fleetEncodeOpts) (string, error) {
 	w := fleetWindow{Since: since.UTC().Format(time.RFC3339), Until: until.UTC().Format(time.RFC3339)}
-	out, err := s.buildFleetReport(ctx, exclude, since, until, w, nil, nil, maxBytes)
+	out, err := s.buildFleetReport(ctx, exclude, since, until, w, nil, nil, maxBytes, opts)
 	if err != nil {
 		return "", err
 	}
@@ -120,11 +121,12 @@ func (s *Server) ownerFleetReport(ctx context.Context, since, until time.Time) (
 	if chief, err := s.resolveOwnChief(ctx); err == nil {
 		exclude = chief.ID
 	}
-	return s.fleetReportView(ctx, exclude, since, until, fleetReportReadMaxBytes)
+	return s.fleetReportView(ctx, exclude, since, until, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
 }
 
 // handleAPIFleetReport is GET /api/fleet-report?since=<when>[&until=<when>]
-// (parseFleetReportQuery): the report as JSON, exactly the tool's shape.
+// (parseFleetReportQuery): the report as JSON, the tool's shape plus each
+// session's current focus (fleetSession.Current).
 func (s *Server) handleAPIFleetReport(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Focus == nil {
 		s.writeFeatureDisabled(w, r, features.Focus)
@@ -195,36 +197,55 @@ func (s *Server) handleFleetReportPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // fleetReportPageView is rep as its page draws it into v: the sessions
-// grouped by state, each group in the report's order (most recently active
-// first), every free-text field as the report carries it.
+// grouped by the repository they work in (fleetReportRepoOf, then
+// ui.FleetReportRepos' order), each card carrying its state, its latest
+// stored focus and every free-text field as the report carries it.
 func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportView {
-	by := map[string][]ui.FleetReportSession{}
+	cards := make([]ui.FleetReportSession, 0, len(rep.Sessions))
 	for _, f := range rep.Sessions {
-		card := ui.FleetReportSession{Name: f.Name, Where: f.Where}
+		card := ui.FleetReportSession{Name: f.Name, Where: f.Where, State: f.State}
 		if card.Where == "" {
 			card.Where = f.Host
 		}
-		if f.Repo != nil {
-			card.Project = *f.Repo
-		}
+		card.RepoKey, card.RepoName = fleetReportRepoOf(f)
 		card.First, _ = time.Parse(time.RFC3339, f.FirstSeen)
 		card.Last, _ = time.Parse(time.RFC3339, f.LastSeen)
+		if c := f.Current; c != nil && c.Title != "" {
+			at, _ := time.Parse(time.RFC3339, c.At)
+			card.Current = &ui.FleetReportFocus{Title: c.Title, Description: c.Description, At: at}
+		}
 		for _, t := range f.Focus {
 			card.Worked = append(card.Worked, t.Title)
 		}
 		for _, p := range f.PRs {
 			card.PRs = append(card.PRs, prInWords(p))
 		}
-		by[f.State] = append(by[f.State], card)
+		cards = append(cards, card)
 	}
-	// The states in the order and words the CLI uses too (fleetstate).
-	for _, st := range fleetstate.Groups {
-		if len(by[st.State]) > 0 {
-			v.Groups = append(v.Groups, ui.FleetReportGroup{Key: st.State, Heading: st.Heading, Sessions: by[st.State]})
-		}
-	}
+	v.Repos = ui.FleetReportRepos(cards)
 	v.Count, v.Omitted, v.Gaps = len(rep.Sessions), rep.Coverage.Omitted, rep.Coverage.Gaps
 	return v
+}
+
+// fleetReportRepoOf is the repository a report row works in, as the page
+// groups it: key its identity, name its heading. 🔴 THE REPOSITORY, NOT THE
+// FOLDER: a mirrored window's repo is its checkout folder's name (the repo
+// chip, mirror/repos.go), which for a window in a worktree — or a clone
+// named unlike its repository — is not the repository's; its github_repo
+// (the owner/name its checkout's origin names) is, so it wins whenever the
+// host reported one, and every window of one repository folds into one
+// section. Without it the chip is the fallback; an agent's repo is already
+// its owner/name. The key is lowercased (GitHub's names are
+// case-insensitive; a host sends them lowercased, an agent may not); a row
+// with neither has key "" — the "Other" section.
+func fleetReportRepoOf(f fleetSession) (key, name string) {
+	if f.GitHubRepo != nil {
+		name = strings.TrimSpace(*f.GitHubRepo)
+	}
+	if name == "" && f.Repo != nil {
+		name = strings.TrimSpace(*f.Repo)
+	}
+	return strings.ToLower(name), name
 }
 
 // prInWords is "owner/repo#12" as "Pull request #12 in owner/repo" (as
