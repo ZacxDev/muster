@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -147,38 +148,59 @@ func TestTheWorkReportPageRedirectsAnUnknownWindow(t *testing.T) {
 	}
 }
 
-// TestTheWorkReportPageGroupsTheReportByState: the page's view of a report
-// is its sessions grouped waiting, working, finished — each group in the
-// report's order — with where each ran (the window's place, else its host)
-// and its pull requests in words; empty groups are not drawn.
-func TestTheWorkReportPageGroupsTheReportByState(t *testing.T) {
-	repo := "acme/gizmo"
+// TestTheWorkReportPageGroupsTheReportByRepository: the page's view of a
+// report is one section per REPOSITORY, not per checkout folder — a window
+// in a worktree (folder "gizmo-fix-export") and the main checkout (folder
+// "gizmo"), both of whose origins name acme/gizmo, fold into one acme/gizmo
+// section together with an agent whose repo is Acme/Gizmo; a window whose
+// host named no GitHub repository falls back to its folder; a session with
+// neither goes to "Other", last. The section holding a waiting session comes
+// first. Each card keeps where it ran (the window's place, else its host),
+// its state, its pull requests in words and its current focus.
+func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
+	str := func(v string) *string { return &v }
 	rep := fleetReport{Coverage: fleetCoverage{Omitted: 3, Gaps: []string{"a gap"}}, Sessions: []fleetSession{
-		{ID: "mirror:e1", Name: "Ended one", Host: "hostbeta", State: "ended", FirstSeen: "2000-01-01T01:00:00Z", LastSeen: "2000-01-01T02:00:00Z"},
-		{ID: "mirror:w1", Name: "Waiting one", Host: "hostalpha", Where: "work:2 @ hostalpha", Repo: &repo, State: "waiting",
-			FirstSeen: "2000-01-02T01:00:00Z", LastSeen: "2000-01-02T05:00:00Z",
-			Focus: []fleetFocus{{Title: "Wiring the gizmo export button"}}, PRs: []string{"acme/gizmo#12", "not-a-ref"}},
-		{ID: "mirror:e2", Name: "Older ended one", State: "ended", FirstSeen: "2000-01-01T00:00:00Z", LastSeen: "2000-01-01T00:30:00Z"},
+		{ID: "mirror:wt", Name: "Worktree one", Host: "hostbeta", Repo: str("gizmo-fix-export"), GitHubRepo: str("acme/gizmo"),
+			State: "active", FirstSeen: "2000-01-02T08:00:00Z", LastSeen: "2000-01-02T09:00:00Z",
+			Current: &fleetCurrentFocus{Title: "Fixing the export", Description: "Two sentences. About the export.", At: "2000-01-02T08:30:00Z"},
+			Focus:   []fleetFocus{{Title: "Reading the export code"}, {Title: "Fixing the export"}}},
+		{ID: "mirror:loose", Name: "Loose one", State: "ended", FirstSeen: "2000-01-02T06:00:00Z", LastSeen: "2000-01-02T08:30:00Z"},
+		{ID: "mirror:old", Name: "Old host one", Repo: str("sprocket-notes"), State: "waiting",
+			FirstSeen: "2000-01-01T01:00:00Z", LastSeen: "2000-01-01T02:00:00Z"},
+		{ID: "agent:7", Name: "Agent one", Repo: str("Acme/Gizmo"), State: "ended",
+			FirstSeen: "2000-01-01T03:00:00Z", LastSeen: "2000-01-01T04:00:00Z"},
+		{ID: "mirror:main", Name: "Main checkout one", Host: "hostalpha", Where: "work:2 @ hostalpha", Repo: str("gizmo"),
+			GitHubRepo: str("acme/gizmo"), State: "waiting", FirstSeen: "2000-01-01T00:00:00Z", LastSeen: "2000-01-01T00:30:00Z",
+			PRs: []string{"acme/gizmo#12", "not-a-ref"}},
 	}}
 	v := fleetReportPageView(rep, ui.FleetReportView{})
 	var got []string
-	for _, g := range v.Groups {
+	for _, r := range v.Repos {
 		var names []string
-		for _, c := range g.Sessions {
-			names = append(names, c.Name+"@"+c.Where)
+		for _, c := range r.Sessions {
+			names = append(names, c.Name+"/"+c.State+"@"+c.Where)
 		}
-		got = append(got, g.Key+"/"+g.Heading+": "+strings.Join(names, ", "))
+		got = append(got, r.Key+"="+r.Name+": "+strings.Join(names, ", "))
 	}
-	want := "waiting/Waiting on you: Waiting one@work:2 @ hostalpha | ended/Finished: Ended one@hostbeta, Older ended one@"
+	want := strings.Join([]string{
+		"acme/gizmo=acme/gizmo: Main checkout one/waiting@work:2 @ hostalpha, Worktree one/active@hostbeta, Agent one/ended@",
+		"sprocket-notes=sprocket-notes: Old host one/waiting@",
+		"=Other: Loose one/ended@",
+	}, " | ")
 	if strings.Join(got, " | ") != want {
-		t.Fatalf("groups %q; want %q", strings.Join(got, " | "), want)
+		t.Fatalf("sections\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
 	}
-	w := v.Groups[0].Sessions[0]
-	if w.Project != "acme/gizmo" || len(w.Worked) != 1 || w.Worked[0] != "Wiring the gizmo export button" ||
-		strings.Join(w.PRs, "; ") != "Pull request #12 in acme/gizmo; not-a-ref" || w.Last.Hour() != 5 {
-		t.Fatalf("the waiting card %+v", w)
+	m := v.Repos[0].Sessions[0]
+	if strings.Join(m.PRs, "; ") != "Pull request #12 in acme/gizmo; not-a-ref" || m.Current != nil {
+		t.Fatalf("the main checkout's card %+v", m)
 	}
-	if v.Count != 3 || v.Omitted != 3 || len(v.Gaps) != 1 {
+	w := v.Repos[0].Sessions[1]
+	if w.Current == nil || w.Current.Title != "Fixing the export" || w.Current.Description != "Two sentences. About the export." ||
+		!w.Current.At.Equal(time.Date(2000, 1, 2, 8, 30, 0, 0, time.UTC)) ||
+		strings.Join(w.Worked, "; ") != "Reading the export code; Fixing the export" || w.Last.Hour() != 9 {
+		t.Fatalf("the worktree's card %+v (current %+v)", w, w.Current)
+	}
+	if v.Count != 5 || v.Omitted != 3 || len(v.Gaps) != 1 {
 		t.Fatalf("coverage %d %d %v", v.Count, v.Omitted, v.Gaps)
 	}
 }

@@ -34,13 +34,15 @@ type FocusView struct {
 //     (SwitcherCurrent.Now), the sidebar's rows (NavAgentsList's now), the
 //     Asks list's rows, a chief notice's push body, and the attention
 //     summary's why (the push's first line);
+//   - the Work report page's cards (fleet_report.go fleetReportFocus): each
+//     session's current focus;
 //   - the chief's: fleet_list, sessions_overview and focus_search rows and
 //     attention_list items (internal/api's focusAgeFields), and the chief
 //     nudge's prompt (FocusAgeLabel, chiefnudge.Session.TitleAge).
 //
-// Not here: focus_search with since_hours, fleet_report and the session
-// hints, which list PAST titles each with the time it was written, not a
-// current title's age; and a plugin message's pull-request author hint
+// Not here: focus_search with since_hours, the fleet_report tool and the
+// session hints, which list PAST titles each with the time it was written,
+// not a current title's age; and a plugin message's pull-request author hint
 // (internal/api's prAuthorHint), which uses the current title as the
 // session's NAME beside its own last_seen time — named here so it is not
 // mistaken for covered.

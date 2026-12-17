@@ -74,7 +74,9 @@ import (
 //     described session's one arc line (fleet_arc.go), screened like every
 //     other free-text field.
 // The chief's TOOL shows the owner everything, hosts included, unfiltered: its
-// answer never leaves muster.
+// answer never leaves muster. The owner's own reads (fleet_report_read.go) add
+// one thing the tool leaves out to keep its 32 KiB for sessions: each
+// session's latest stored focus, description included (fleetEncodeOpts).
 // ---------------------------------------------------------------------------
 
 const (
@@ -100,7 +102,8 @@ func fleetReportToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: fleetReportToolName,
 		Description: "A report of EVERY session of your owner's — running agents and mirrored Claude Code windows, ENDED ones included — " +
 			"that had focus activity between since and until (RFC 3339; until defaults to now; at most 4 days apart), most recently " +
-			"active first: id, kind, name, host, repo, state (waiting: something waits on your owner; active: live now; ended), first " +
+			"active first: id, kind, name, host, repo (a window's checkout folder name), github_repo (a window's GitHub owner/name, when " +
+			"its host reported it), state (waiting: something waits on your owner; active: live now; ended), first " +
 			"and last seen, the distinct focus titles of the window with their times, and the pull requests it created or pushed. " +
 			"Use it for a standup or a 'what was worked on' question; sessions_overview is what live sessions are doing now. " +
 			"Size-capped; coverage says what was left out." + focusUntrustedTail,
@@ -142,13 +145,32 @@ type fleetSession struct {
 	Host string `json:"host"`
 	// Where is a listed window's exact tmux target (mirror.Where) — the
 	// chief's door only: it names a host, so the mail door never carries it.
-	Where     string       `json:"where,omitempty"`
-	Repo      *string      `json:"repo"`
-	State     string       `json:"state"`
-	FirstSeen string       `json:"first_seen"`
-	LastSeen  string       `json:"last_seen"`
-	Focus     []fleetFocus `json:"focus"`
-	PRs       []string     `json:"prs"`
+	Where string  `json:"where,omitempty"`
+	Repo  *string `json:"repo"`
+	// GitHubRepo is a mirrored window's GitHub owner/name, as its host
+	// reported it (mirror.SessionView.GitHubRepo): the repository a window
+	// in a worktree or a folder named unlike its repository really works in,
+	// where repo is only the folder's name. The chief's door and the owner's
+	// reads only: the mail's shape is the contract's, exactly.
+	GitHubRepo *string `json:"github_repo,omitempty"`
+	// Current is the session's latest stored focus — title, description and
+	// when it was written — for the OWNER'S reads only (fleetEncodeOpts):
+	// the tool leaves it out to keep its 32 KiB for sessions, and the mail
+	// carries no description at all.
+	Current   *fleetCurrentFocus `json:"current,omitempty"`
+	State     string             `json:"state"`
+	FirstSeen string             `json:"first_seen"`
+	LastSeen  string             `json:"last_seen"`
+	Focus     []fleetFocus       `json:"focus"`
+	PRs       []string           `json:"prs"`
+}
+
+// fleetCurrentFocus is a session's latest stored focus (focus.Focus): its
+// title, its one-to-three-sentence description and when it was written.
+type fleetCurrentFocus struct {
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	At          string `json:"at"`
 }
 
 type fleetCoverage struct {
@@ -229,10 +251,13 @@ type fleetFact struct {
 	Host        string // a mirrored window's host; "" for an agent or an unknown window
 	Where       string // a listed window's mirror.Where; "" otherwise
 	Repo        string // the agent's Repo or the window's repo chip; "" none
-	State       string // "waiting", "active" or "ended"
-	FirstAt     time.Time
-	LastAt      time.Time
-	Titles      []focus.TitleAt
+	// GitHubRepo is a listed window's GitHub owner/name (the host's word,
+	// mirror.SessionView.GitHubRepo); "" for an agent or when unknown.
+	GitHubRepo string
+	State      string // "waiting", "active" or "ended"
+	FirstAt    time.Time
+	LastAt     time.Time
+	Titles     []focus.TitleAt
 	// TitlesOmitted counts the window's older titles past focus.MaxWindowTitles.
 	TitlesOmitted int
 	PRs           []string // every pull request recorded for it, uncapped; nil none
@@ -242,6 +267,15 @@ type fleetFact struct {
 	// Arc is a listed online window's cached arc (SessionView.Arc), set only
 	// with the arc lines on (fleetArcsOn); nil otherwise.
 	Arc *mirror.WindowArc
+	// Current is the session's latest stored focus (its focus row, whenever
+	// it was written), raw; nil when it has none.
+	Current *fleetCurrent
+}
+
+// fleetCurrent is a session's latest stored focus as its row holds it.
+type fleetCurrent struct {
+	Title, Description string
+	At                 time.Time
 }
 
 // fleetOffline is a mirror host that is offline, and since when (zero:
@@ -380,6 +414,9 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		}
 		f := fleetFact{Subject: w.Subject, State: "ended", FirstAt: w.FirstAt, LastAt: w.LastAt, Titles: w.Titles,
 			TitlesOmitted: w.TitlesOmitted, Cwd: cwds[w.Subject]}
+		if cur, ok := names[w.Subject]; ok && cur.Has() {
+			f.Current = &fleetCurrent{Title: cur.Title, Description: cur.Description, At: cur.UpdatedAt}
+		}
 		switch w.Subject.Kind {
 		case focus.KindAgent:
 			id := w.Subject.AgentID()
@@ -393,6 +430,7 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		case focus.KindMirror:
 			if e, ok := byKey[w.Subject.Key]; ok {
 				f.Name, f.Title, f.Host, f.Repo, f.Where = names.mirrorName(e).Text, e.Title(), e.Host, e.Repo, e.Where()
+				f.GitHubRepo = e.GitHubRepo
 				if !e.Online {
 					f.Where += whereHostOffline // its last-known window
 				}
@@ -417,10 +455,11 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 
 // buildFleetReport is the report of ctx's principal's sessions with focus
 // activity in [since, until], the chief (exclude) left out, encoded within
-// maxBytes; mail non-nil narrows it for the mail door. window is what the
-// report echoes. It is collectFleet, then encodeFleetReport.
+// maxBytes; mail non-nil narrows it for the mail door, opts adds what the
+// owner's own reads carry. window is what the report echoes. It is
+// collectFleet, then encodeFleetReport.
 func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, until time.Time, window fleetWindow,
-	requestID *string, mail *fleetMail, maxBytes int) (string, error) {
+	requestID *string, mail *fleetMail, maxBytes int, opts fleetEncodeOpts) (string, error) {
 	// 🔴 THE MAIL DOOR FILTERS BEFORE IT CAPS. Its omitted count must be of
 	// sessions it may describe: a cap applied before the prefix filter would
 	// count — and so reveal — sessions outside the prefixes. So it reads the
@@ -433,22 +472,45 @@ func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, unt
 	if err != nil {
 		return "", err
 	}
-	return encodeFleetReport(c, window, requestID, s.now(), mail, maxBytes)
+	return encodeFleetReport(c, window, requestID, s.now(), mail, maxBytes, opts)
+}
+
+// fleetEncodeOpts is what an encoding adds beyond the tool's report.
+type fleetEncodeOpts struct {
+	// Current writes each session's latest stored focus (fleetSession.Current):
+	// the owner's own reads (fleet_report_read.go) only. 🔴 The mail door
+	// never carries it, whatever this says.
+	Current bool
+	// Until is the window's end: a current focus written AFTER it is left
+	// out, so a past window's card never shows what the session did later.
+	// Zero: no bound.
+	Until time.Time
 }
 
 // encodeFleetReport encodes c for a door within maxBytes: mail nil is the
 // chief's tool (everything, hosts included: it never leaves muster); mail
 // non-nil is the mailed reply, narrowed as the file comment says. This is
-// the ONLY place a door's narrowing lives.
+// the ONLY place a door's narrowing lives. opts (at most one; none is the
+// tool's report) adds what the owner's own reads carry (fleetEncodeOpts).
 func encodeFleetReport(c fleetCollected, window fleetWindow, requestID *string, now time.Time, mail *fleetMail,
-	maxBytes int) (string, error) {
-	return encodeFleetReportFill(c, window, requestID, now, mail, maxBytes, fillFleetArcs)
+	maxBytes int, opts ...fleetEncodeOpts) (string, error) {
+	var o fleetEncodeOpts
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	return encodeFleetReportOpts(c, window, requestID, now, mail, maxBytes, o, fillFleetArcs)
 }
 
 // encodeFleetReportFill is encodeFleetReport with its arcs block filled by
 // fill (fillFleetArcs; its equivalence test passes the first form as well).
 func encodeFleetReportFill(c fleetCollected, window fleetWindow, requestID *string, now time.Time, mail *fleetMail,
 	maxBytes int, fill fleetArcFill) (string, error) {
+	return encodeFleetReportOpts(c, window, requestID, now, mail, maxBytes, fleetEncodeOpts{}, fill)
+}
+
+// encodeFleetReportOpts is encodeFleetReportFill with opts (fleetEncodeOpts).
+func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *string, now time.Time, mail *fleetMail,
+	maxBytes int, opts fleetEncodeOpts, fill fleetArcFill) (string, error) {
 	var gaps []string
 	gap := func(format string, a ...any) { gaps = append(gaps, fmt.Sprintf(format, a...)) }
 	if c.AgentsUnread != "" {
@@ -594,6 +656,20 @@ func encodeFleetReportFill(c fleetCollected, window fleetWindow, requestID *stri
 		row.Where = field(row.Where)
 		if repo := field(f.Repo); repo != "" {
 			row.Repo = &repo
+		}
+		if mail == nil {
+			if gh := field(f.GitHubRepo); gh != "" {
+				row.GitHubRepo = &gh
+			}
+			if opts.Current && f.Current != nil && (opts.Until.IsZero() || !f.Current.At.After(opts.Until)) {
+				// Screened like every field, but NOT counted: the current title
+				// is usually one of the window's titles too, already counted
+				// there, and the coverage must stay the tool's.
+				if t, _ := screen(f.Current.Title, false); t != "" {
+					desc, _ := screen(f.Current.Description, false)
+					row.Current = &fleetCurrentFocus{Title: t, Description: desc, At: f.Current.At.UTC().Format(time.RFC3339)}
+				}
+			}
 		}
 		for _, t := range f.Titles {
 			row.Focus = append(row.Focus, fleetFocus{Title: field(t.Title), At: t.At.UTC().Format(time.RFC3339)})
@@ -882,7 +958,7 @@ func (s *Server) toolFleetReport(ctx context.Context, caller agents.Agent, argum
 	}
 	// The report is the owner's direct reads' too (fleet_report_read.go): one
 	// view.
-	out, err := s.fleetReportView(ctx, caller.ID, since, until, overviewMaxBytes)
+	out, err := s.fleetReportView(ctx, caller.ID, since, until, overviewMaxBytes, fleetEncodeOpts{})
 	if err != nil {
 		return toolErr("%s", err.Error())
 	}
@@ -1012,7 +1088,7 @@ func (s *Server) answerFleetReport(ctx context.Context, p plugins.Plugin, m plug
 	default:
 		id := req.requestID
 		out, err := s.buildFleetReport(ctx, chief.ID, req.since, req.until, req.window, &id,
-			&fleetMail{paths: s.ext.FleetReport.Paths}, plugins.MaxDraftBytes)
+			&fleetMail{paths: s.ext.FleetReport.Paths}, plugins.MaxDraftBytes, fleetEncodeOpts{})
 		var why errFleetReport
 		switch {
 		case errors.As(err, &why):

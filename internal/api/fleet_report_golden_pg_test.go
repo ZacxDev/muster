@@ -149,19 +149,19 @@ func TestFleetReportGolden(t *testing.T) {
 		now := time.Now()
 		w := fleetWindow{Since: "S", Until: "U", Zone: "Europe/Berlin"}
 		id := "req-gold-cap"
-		tool, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), w, nil, nil, 1500)
+		tool, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), w, nil, nil, 1500, fleetEncodeOpts{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.golden(t, "byte-capped.tool.json", tool)
 		mail, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), w, &id,
-			&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 1200)
+			&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 1200, fleetEncodeOpts{})
 		if err != nil {
 			t.Fatal(err)
 		}
 		f.golden(t, "byte-capped.mail.json", mail)
 		// A cap nothing fits under is the same error either door.
-		if _, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), w, nil, nil, 10); err == nil ||
+		if _, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), w, nil, nil, 10, fleetEncodeOpts{}); err == nil ||
 			err.Error() != "the report does not fit a reply even with no sessions in it" {
 			t.Errorf("a cap nothing fits: %v", err)
 		}

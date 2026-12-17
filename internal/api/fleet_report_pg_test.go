@@ -411,7 +411,7 @@ func TestABadWindowIsAnsweredWithAnError(t *testing.T) {
 func TestTheSizeCapCountsWhatItLeavesOut(t *testing.T) {
 	f := newFleetReportFixture(t)
 	now := time.Now()
-	full, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, 1<<20)
+	full, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, 1<<20, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestTheSizeCapCountsWhatItLeavesOut(t *testing.T) {
 		t.Fatalf("control: the uncapped report has %d sessions, omitted %d", len(all.Sessions), all.Coverage.Omitted)
 	}
 	limit := len(full) - 1
-	capped, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, limit)
+	capped, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, limit, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestTheSubjectCapDescribesAtMostTheCapAndCountsTheRest(t *testing.T) {
 	}
 	now := time.Now()
 	out, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil,
-		&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 8<<20)
+		&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 8<<20, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
