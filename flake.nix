@@ -496,7 +496,7 @@
         # tree_test.go, and `internal/taskstatus`) and the host role's (what
         # the muster-mirror package checked before the one binary): the
         # untagged tests only — the real-tmux suite (`-tags tmuxit`) runs in
-        # CI's ccd-tmux job, and the nix sandbox has no tmux. git is a CHECK
+        # CI's tmux job, and the nix sandbox has no tmux. git is a CHECK
         # input only: the -agent-spawn tests build throwaway repositories
         # (with their own identity and no global config); at run time spawning
         # uses the host's own git, like tmux. tmux itself is the host's own;
