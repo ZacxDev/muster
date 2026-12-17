@@ -194,22 +194,38 @@ class Main(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
-    """The govulncheck job must hand its scan to this verdict, with this allowlist."""
+    """The govulncheck scan must hand its output to this verdict, with this
+    allowlist, IN THE JOB THAT RUNS IT.
+
+    The scan used to be its own `govulncheck:` job; on 2026-12-16 it was folded
+    into `build` (with leakscan and css) to cut queued CI jobs, so the job NAME
+    is no longer the relationship to pin — the steps agreeing inside one job is.
+    The scan output is written to $RUNNER_TEMP, not the workspace, because that
+    job also runs leakscan over the working tree.
+    """
 
     def job(self) -> str:
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        m = re.search(r"(?ms)^  govulncheck:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", ci)
-        self.assertIsNotNone(m, "no `govulncheck:` job in ci.yml")
-        return m.group(1)
+        # Top-level job blocks (two-space indented ids); private helpers at the
+        # workflow level are not jobs and do not match this shape.
+        found = [
+            body for job_id, body in re.findall(
+                r"(?ms)^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", ci)
+            if "govulncheck@" in body
+        ]
+        self.assertEqual(len(found), 1,
+                         f"expected exactly one ci.yml job running govulncheck, found {len(found)}")
+        return found[0]
 
     def test_job_scans_in_json_and_runs_the_gate_with_the_allowlist(self):
         job = self.job()
-        runs = [l.strip() for l in job.splitlines() if "govulncheck@" in l or "vulngate" in l]
+        runs = [l.strip() for l in job.splitlines()
+                if ("govulncheck@" in l or "vulngate" in l) and not l.lstrip().startswith("#")]
         scan = [l for l in runs if "govulncheck@" in l and "./..." in l]
         self.assertEqual(len(scan), 1, runs)
         self.assertIn("-format json", scan[0])
-        self.assertRegex(scan[0], r">\s*govulncheck\.json")
-        self.assertTrue(any("python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json" in l
+        self.assertRegex(scan[0], r'>\s*"\$RUNNER_TEMP/govulncheck\.json"')
+        self.assertTrue(any("python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < \"$RUNNER_TEMP/govulncheck.json\"" in l
                             for l in runs), runs)
         self.assertTrue(any("python3 tests/vulngate_test.py" in l for l in runs), runs)
 

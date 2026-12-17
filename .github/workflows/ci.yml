@@ -254,12 +254,16 @@ jobs:
       - name: the verdict can refuse (allowlist expiry, unlisted advisory, malformed input)
         if: ${{ !cancelled() }}
         run: python3 tests/vulngate_test.py
+      # 🔴 THE SCAN OUTPUT LIVES IN $RUNNER_TEMP, NOT THE WORKSPACE: this job
+      # also runs leakscan below, which scans the working tree — a workspace
+      # govulncheck.json carries advisory author identities/addresses and made
+      # leakscan REFUSE the run (5 findings, 2026-12-16).
       - name: govulncheck scan
         if: ${{ !cancelled() }}
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > govulncheck.json
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 -format json ./... > "$RUNNER_TEMP/govulncheck.json"
       - name: verdict (reachable advisories against the allowlist)
         if: ${{ !cancelled() }}
-        run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < govulncheck.json
+        run: python3 .github/scripts/vulngate.py --allowlist .github/govulncheck-allowlist.txt < "$RUNNER_TEMP/govulncheck.json"
 
       # Local: make css-check
       #
