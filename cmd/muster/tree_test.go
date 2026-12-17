@@ -98,7 +98,14 @@ import (
 //
 // 66 → 67: `fleet-report` (fleet_report.go), GET /api/fleet-report — the
 // chief's fleet_report tool's report, read with no chief turn.
-const wantVerbCount = 67
+//
+// 67 → 72: `content-set policy put|ls|disable` (content_set.go), the owner's
+// auto-approval policies (POST /api/plugins/{plugin}/content-policies, GET
+// /api/content-policies, POST /api/content-policies/{id}/disable; enabling
+// one is the browser's alone), and `agent content-set put|media`, the agent
+// door (POST /agent/content-sets/{plugin}, /agent/content-entries/{id}/media)
+// an agent working an officer's handed-off task files a set through.
+const wantVerbCount = 72
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -168,6 +175,14 @@ var wiring = []struct {
 	// here: the runner passes none), and the media as multipart.
 	{"content-set put", []string{"content-set", "put", "example-relay", "--file", "-"}, "POST /api/plugins/example-relay/content-sets"},
 	{"content-set media", []string{"content-set", "media", "412", "/dev/null"}, "POST /api/content-entries/412/media"},
+	// Auto-approval policies (content_set.go): propose, list, stop.
+	{"content-set policy put", []string{"content-set", "policy", "put", "example-relay", "--posting-officer", "social:main",
+		"--author-officer", "content:main", "--venue", "example.social"}, "POST /api/plugins/example-relay/content-policies"},
+	{"content-set policy ls", []string{"content-set", "policy", "ls"}, "GET /api/content-policies"},
+	{"content-set policy disable", []string{"content-set", "policy", "disable", "7"}, "POST /api/content-policies/7/disable"},
+	// The agent door (content_set.go): the calling agent's own token is the identity.
+	{"agent content-set put", []string{"agent", "content-set", "put", "example-relay", "--file", "-"}, "POST /agent/content-sets/example-relay"},
+	{"agent content-set media", []string{"agent", "content-set", "media", "412", "/dev/null"}, "POST /agent/content-entries/412/media"},
 	// Publishing a page's version (page.go): the blocks from a file, since
 	// the verb refuses blocks that are not JSON before any request.
 	{"page publish", []string{"page", "publish", "412", "--blocks", "testdata/page-blocks.json"}, "POST /api/pages/412/versions"},
@@ -382,6 +397,11 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"plugin_name":"example-relay","deliver_to":"officer:example:main"}`)
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"status":"pending","entries":[]}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
+			h.json("POST /api/plugins/example-relay/content-policies", http.StatusOK, `{"id":7,"status":"proposed","enable_at":"/plugins/content-policies#content-policy-7"}`)
+			h.json("GET /api/content-policies", http.StatusOK, `{"policies":[]}`)
+			h.json("POST /api/content-policies/7/disable", http.StatusOK, `{"id":7,"status":"disabled"}`)
+			h.json("POST /agent/content-sets/example-relay", http.StatusCreated, `{"set":{"id":3,"status":"approved"},"auto_approved":true}`)
+			h.json("POST /agent/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":2,"size":"1 KiB of 512 KiB"}`)
 			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"attachments":[]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)

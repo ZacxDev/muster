@@ -335,6 +335,13 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 // the card — then the owner's card filed (fileHandoffCard). Only a card that
 // could not be filed undoes the row, so the task can be handed off again.
 func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o officers.Officer, chief agents.Agent, h builtin.Handoff, target, repo string) string {
+	// An enabled content policy that auto-starts this officer's hand-offs
+	// to this host and repository (content_policy_host.go): started with no
+	// card. Anything it did not start falls through to the owner's card.
+	if out, started := s.handoffAutoStart(octx, chief, h, target, repo); started {
+		s.auditOfficerHandoff(octx, a, o, h, map[string]any{"target": target, "repo": repo, "auto_started": true})
+		return out
+	}
 	askID, why := s.fileHandoffCard(octx, chief, h, target, repo)
 	if why != "" {
 		if err := s.officerStore.DeleteHandoff(context.WithoutCancel(octx), h.ID); err != nil {

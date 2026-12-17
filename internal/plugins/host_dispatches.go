@@ -538,3 +538,17 @@ func (s *PGStore) HostDispatchObject(ctx context.Context, h HostDispatch) (strin
 		h.ReservationID, h.Owner, ActionChiefDispatch).Scan(&object)
 	return object, err
 }
+
+// SetHostDispatchContentToken stores hash, the sha256 of the content-author
+// launch token muster minted (MintContentAuthorToken, its one caller), on the
+// principal's dispatch id for task taskID on host — once: a row that has one
+// keeps it. It reports whether it stored it.
+func (s *PGStore) SetHostDispatchContentToken(ctx context.Context, id, taskID int64, host, hash string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET content_token_hash = $2
+		WHERE id = $1 AND owner_id = `+principalOwner+` AND host = $3 AND task_id = $4 AND content_token_hash IS NULL`,
+		id, hash, host, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
