@@ -17,8 +17,8 @@ type memStore struct {
 	prunedBefore time.Time
 	// historyPrunedBefore is what the retention sweep last asked PruneHistory for.
 	historyPrunedBefore time.Time
-	// labelReads counts Labels calls.
-	labelReads int
+	// listReads counts List calls.
+	listReads int
 }
 
 func newMem() *memStore { return &memStore{rows: map[Subject]Focus{}, errs: map[Subject]string{}} }
@@ -28,6 +28,7 @@ func (m *memStore) Get(_ context.Context, s Subject) (Focus, bool, error) {
 	return f, ok, nil
 }
 func (m *memStore) List(context.Context) ([]Focus, error) {
+	m.listReads++
 	var out []Focus
 	for _, f := range m.rows {
 		out = append(out, f)
@@ -113,16 +114,6 @@ func (m *memStore) SearchMeta(context.Context, string, []SessionMeta, int) ([]Su
 }
 func (m *memStore) WindowHistory(context.Context, time.Time, time.Time, int) (WindowReport, error) {
 	return WindowReport{}, nil
-}
-
-// Labels: every row's title and name halves.
-func (m *memStore) Labels(context.Context) ([]SessionLabels, error) {
-	m.labelReads++
-	var out []SessionLabels
-	for s, f := range m.rows {
-		out = append(out, SessionLabels{Subject: s, Title: f.Title, NameAuto: f.Name.Auto, NameManual: f.Name.Manual})
-	}
-	return out, nil
 }
 
 type fakeSource struct {

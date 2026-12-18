@@ -677,7 +677,9 @@ The answer must be exactly a `Title: …` line and, optionally, a
   refused for its content (format, markdown or a copy), that tail's
   fingerprint is remembered (in memory, so a restart costs one more call), and
   the next pass makes no call for it. A failure to reach the summarizer, or an
-  HTTP error, is retried on the next pass;
+  HTTP error, is retried on the next pass, and so is a title refused only for
+  being [another session's name or title](#what-the-summarizer-must-answer)
+  (that depends on the other sessions, not on the tail);
 - **a description that quotes the previous title** — in straight, curly or
   backtick quotes, ignoring case and punctuation — is the old title leaking
   into the new description: it is not stored, and the session **keeps the
@@ -737,19 +739,28 @@ The answer must be exactly a `Title: …` line and, optionally, a
   rule. A session's **own** name and title never count, and neither do
   sessions that are not live (an ended conversation kept by the retention):
   work picked up again in a new conversation is named as the old one was, and
-  that is not a copy. The rule judges **new** titles only: a title **already
-  stored** that copies another session's name or title is not healed by it —
-  it is sent back, kept when echoed and held like any other stored title, and
-  changes when the summarizer words the session's work differently. The
-  refresh reads every session's names and titles **once per pass and owner**
-  (one query, made only when a summarizer call is about to happen, so an idle
-  pass reads nothing); a title another session stores later in the same pass
-  is compared from the next pass. Its known costs: two live sessions doing the
+  that is not a copy. "Yours" means your own live sessions — the sessions a
+  pass refreshes: a teammate's session whose focus row is shared with you is
+  read with the rest but blocks nothing unless it is one of yours. The rule
+  judges **new** titles only: a title **already stored** that copies another
+  session's name or title is not healed by it — it is sent back, kept when
+  echoed and held like any other stored title, and changes when the
+  summarizer words the session's work differently. The names and titles come
+  from the rows each pass already lists, so the rule adds **no store read**; a
+  title another session stores later in the same pass is compared from the
+  next pass. A refusal by this rule is **not remembered** like a content
+  refusal: it depends on the other sessions, so a session with no title yet
+  is asked again on the next pass, over the same tail, and gets its title once
+  the session it copied is no longer live (each such pass costs one call,
+  within the rate caps). A session that **has** a title keeps it and stores
+  the new description, and that write records the tail, so it is not asked
+  again until its own transcript moves: it keeps its previous title, and the
+  recorded reason, until then. Its known costs: two live sessions doing the
   same job **cannot both carry the same title** — a session dispatched to do
   exactly what another one is titled, whose summary words it identically,
   keeps its previous title (or, with none, gets no focus yet and the reason
-  recorded) until a summary words it differently. Two cards with one title
-  could not be told apart anyway. And because the automatic name is a
+  recorded) until a summary words it differently or the other session ends.
+  Two cards with one title could not be told apart anyway. And because the automatic name is a
   session's **first good title, frozen** ([the name bar](#the-name-bar)), a
   long-lived session's original title stays its name after its title has
   moved on, and keeps blocking every other live session from that exact title

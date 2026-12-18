@@ -159,15 +159,6 @@ func (m *memFocus) SearchMeta(context.Context, string, []focus.SessionMeta, int)
 func (m *memFocus) WindowHistory(context.Context, time.Time, time.Time, int) (focus.WindowReport, error) {
 	return focus.WindowReport{}, nil
 }
-func (m *memFocus) Labels(context.Context) ([]focus.SessionLabels, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []focus.SessionLabels
-	for s, f := range m.rows {
-		out = append(out, focus.SessionLabels{Subject: s, Title: f.Title, NameAuto: f.Name.Auto, NameManual: f.Name.Manual})
-	}
-	return out, nil
-}
 
 func focusMirrorServer(t *testing.T, fm *fakeMirror, store *memFocus, summ focus.Summarizer) (*Server, *httptest.Server) {
 	t.Helper()

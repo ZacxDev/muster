@@ -22,16 +22,16 @@ const copiedTail = "user: what is waiting on me\n" +
 // titled "Ledger sync backfill"; other is MANUALLY named "Invoice rounding
 // repair" and titled "Webhook signature check"; chief is named "Fleet triage
 // desk" and titled "Morning fleet review".
-func labelsFixture() []SessionLabels {
-	return []SessionLabels{
-		{Subject: workerSub, Title: "Ledger sync backfill", NameAuto: "Billing export retry worker"},
-		{Subject: otherSub, Title: "Webhook signature check", NameManual: "Invoice rounding repair"},
-		{Subject: chiefSub, Title: "Morning fleet review", NameAuto: "Fleet triage desk"},
+func labelsFixture() []Focus {
+	return []Focus{
+		{Subject: workerSub, Title: "Ledger sync backfill", Name: Name{Auto: "Billing export retry worker"}},
+		{Subject: otherSub, Title: "Webhook signature check", Name: Name{Manual: "Invoice rounding repair"}},
+		{Subject: chiefSub, Title: "Morning fleet review", Name: Name{Auto: "Fleet triage desk"}},
 	}
 }
 
-func allLive() map[Subject]bool {
-	return map[Subject]bool{chiefSub: true, workerSub: true, otherSub: true}
+func allLive() []Candidate {
+	return []Candidate{{Subject: chiefSub}, {Subject: workerSub}, {Subject: otherSub}}
 }
 
 // TestATitleThatIsAnotherSessionsLabelIsRefused: a candidate that is another
@@ -68,7 +68,7 @@ func TestATitleThatIsAnotherSessionsLabelIsRefused(t *testing.T) {
 	}
 	// The other side is normalised the same way: a manual name typed with
 	// backticks and a trailing full stop still matches the plain title.
-	typed := NewTaken([]SessionLabels{{Subject: workerSub, NameManual: "`Payroll report rebuild`."}}, allLive())
+	typed := NewTaken([]Focus{{Subject: workerSub, Name: Name{Manual: "`Payroll report rebuild`."}}}, allLive())
 	if _, err := AcceptAmong(Summary{Title: "Payroll report rebuild", Description: "x."}, copiedTail, "", "", typed.For(chiefSub)); !errors.Is(err, ErrTitleCopied) {
 		t.Errorf("a typed name with backticks and a full stop: %v, want ErrTitleCopied", err)
 	}
@@ -81,8 +81,8 @@ func TestATitleThatIsAnotherSessionsLabelIsRefused(t *testing.T) {
 // title, a title that only contains another's label or differs from it in
 // inner punctuation, and a label of a session that is not live all pass.
 func TestATitleThatIsNotAnotherSessionsLabelPasses(t *testing.T) {
-	rows := append(labelsFixture(), SessionLabels{Subject: MirrorSubject("0b2c3d4e-5f60-4718-8a9b-00000000c009"),
-		Title: "Payroll report rebuild", NameAuto: "Payroll report rebuild"})
+	rows := append(labelsFixture(), Focus{Subject: MirrorSubject("0b2c3d4e-5f60-4718-8a9b-00000000c009"),
+		Title: "Payroll report rebuild", Name: Name{Auto: "Payroll report rebuild"}})
 	others := NewTaken(rows, allLive()).For(chiefSub)
 	for _, title := range []string{
 		"Fleet triage desk",                  // its own name
@@ -164,9 +164,10 @@ func TestACopiedTitleIsRefusedThroughTheRefresher(t *testing.T) {
 	}
 }
 
-// TestTheLabelsAreReadOncePerOwnerPass: a pass that refreshes three sessions
-// reads the labels once; a pass that refreshes none reads them not at all.
-func TestTheLabelsAreReadOncePerOwnerPass(t *testing.T) {
+// TestTheRuleAddsNoStoreRead: the labels come from the rows a pass already
+// lists — one List per pass, a pass that refreshes three sessions and an idle
+// one alike.
+func TestTheRuleAddsNoStoreRead(t *testing.T) {
 	st := newMem()
 	subs := []Subject{chiefSub, workerSub, otherSub}
 	src := &fakeSource{tails: map[Subject][]Entry{}}
@@ -180,15 +181,79 @@ func TestTheLabelsAreReadOncePerOwnerPass(t *testing.T) {
 	if err != nil || sm.calls != 3 {
 		t.Fatalf("first pass: %v %v, %d calls; want 3", res, err, sm.calls)
 	}
-	if st.labelReads != 1 {
-		t.Errorf("first pass read the labels %d times, want 1", st.labelReads)
+	if st.listReads != 1 {
+		t.Errorf("a pass of three refreshes listed %d times, want 1", st.listReads)
 	}
-	// Nothing moved: the fingerprint skip, no call, no read.
+	// Nothing moved: the fingerprint skip, no call.
 	res, err = r.RefreshOwner(context.Background(), 1)
 	if err != nil || sm.calls != 3 {
 		t.Fatalf("second pass: %v %v, %d calls; want none more", res, err, sm.calls)
 	}
-	if st.labelReads != 1 {
-		t.Errorf("an idle pass read the labels: %d reads in all, want 1", st.labelReads)
+	if st.listReads != 2 {
+		t.Errorf("two passes listed %d times, want 2", st.listReads)
+	}
+}
+
+// passFixture is copiedFixture's untitled chief run by whole passes
+// (RefreshOwner), with the candidates cands.
+func passFixture(sm *fakeSummarizer, cands ...Subject) (*Refresher, *memStore, *fakeSource) {
+	r, st := copiedFixture("", sm)
+	src := r.Sessions.(*fakeSource)
+	src.cands = nil
+	for _, c := range cands {
+		src.cands = append(src.cands, Candidate{Subject: c})
+	}
+	return r, st, src
+}
+
+// TestACopyRefusalIsAskedAgainOnceTheBlockerLeaves: an untitled session whose
+// answer is another live session's name is refused; once that session is no
+// longer a candidate, the next pass asks again over the SAME tail and stores
+// the title. Red before: the refusal was remembered like a content refusal,
+// so the unchanged tail was never sent again.
+func TestACopyRefusalIsAskedAgainOnceTheBlockerLeaves(t *testing.T) {
+	sm := &fakeSummarizer{sum: Summary{Title: "Billing export retry worker", Description: "Checking what waits on review."}}
+	r, st, src := passFixture(sm, chiefSub, workerSub)
+	if _, err := r.RefreshOwner(context.Background(), 1); err != nil || sm.calls != 1 {
+		t.Fatalf("first pass: %v, %d calls; want 1", err, sm.calls)
+	}
+	if got := st.rows[chiefSub]; got.Has() || st.errs[chiefSub] != "the summarizer's title was another session's name or title" {
+		t.Fatalf("first pass: stored %q, recorded %q; want refused", got.Title, st.errs[chiefSub])
+	}
+	src.cands = []Candidate{{Subject: chiefSub}}
+	if _, err := r.RefreshOwner(context.Background(), 1); err != nil || sm.calls != 2 {
+		t.Fatalf("second pass: %v, %d calls; want the unchanged tail asked again (2)", err, sm.calls)
+	}
+	if got := st.rows[chiefSub].Title; got != "Billing export retry worker" {
+		t.Errorf("second pass stored %q, want \"Billing export retry worker\"", got)
+	}
+	// Control: a content refusal over an unchanged tail is still remembered.
+	sm2 := &fakeSummarizer{sum: Summary{Title: "Billing Status Update", Description: "x."}}
+	r2, _, _ := passFixture(sm2, chiefSub)
+	_, _ = r2.RefreshOwner(context.Background(), 1)
+	_, _ = r2.RefreshOwner(context.Background(), 1)
+	if sm2.calls != 1 {
+		t.Errorf("control: a status-update refusal was asked %d times over one tail, want 1", sm2.calls)
+	}
+}
+
+// TestASessionThatIsNotACandidateNeverBlocks: through a whole pass, a row the
+// store lists whose session is not among the pass's candidates (an ended
+// conversation, or a row shared with the caller that is not one of theirs)
+// does not block its name; the same row as a candidate does.
+func TestASessionThatIsNotACandidateNeverBlocks(t *testing.T) {
+	sm := &fakeSummarizer{sum: Summary{Title: "Billing export retry worker", Description: "Checking what waits on review."}}
+	r, st, _ := passFixture(sm, chiefSub)
+	if _, err := r.RefreshOwner(context.Background(), 1); err != nil {
+		t.Fatalf("pass: %v", err)
+	}
+	if got := st.rows[chiefSub].Title; got != "Billing export retry worker" {
+		t.Errorf("not a candidate: stored %q (recorded %q), want the title", got, st.errs[chiefSub])
+	}
+	sm2 := &fakeSummarizer{sum: sm.sum}
+	r2, st2, _ := passFixture(sm2, chiefSub, workerSub)
+	_, _ = r2.RefreshOwner(context.Background(), 1)
+	if got := st2.rows[chiefSub]; got.Has() {
+		t.Errorf("control: a candidate's name was not refused: stored %q", got.Title)
 	}
 }

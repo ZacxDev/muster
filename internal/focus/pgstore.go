@@ -69,9 +69,6 @@ type Store interface {
 	// WindowHistory reads the caller's sessions with focus activity in
 	// [since, until], live or not (history_window.go).
 	WindowHistory(ctx context.Context, since, until time.Time, limit int) (WindowReport, error)
-	// Labels is every name and focus title the caller's sessions carry now,
-	// with since when (copied.go): the refresher reads it once per pass.
-	Labels(ctx context.Context) ([]SessionLabels, error)
 }
 
 // Write is one focus to store. Title and Description go through Clean.
