@@ -300,6 +300,9 @@ const paletteMatchJS = `  window.musterPaletteMatch = function (e, q) {
       title: a.getAttribute('data-switcher-title') || '', words: a.getAttribute('data-switcher-words') || '',
       prev: (a.getAttribute('data-switcher-prev') || '').split('\n').filter(Boolean),
       age: a.getAttribute('data-switcher-focus-age') || '', stale: a.hasAttribute('data-switcher-focus-stale'),
+      // The repo chip the row draws (entryRepoAttrs); never searched here —
+      // the repository is already among the words.
+      repo: a.getAttribute('data-switcher-repo') || '', repoFull: a.getAttribute('data-switcher-repo-full') || '',
       kind: a.getAttribute('data-switcher-entry') || a.getAttribute('data-nav-agent') || (a.hasAttribute('data-nav-officer') ? 'officer' : ''), n: n, mark: window.musterWaitMark(a),
       // "Show tmux sessions": the place the server set (entryTmuxAttr), drawn
       // by the palette's row; never searched (the codename is, as code).
@@ -593,7 +596,10 @@ const paletteJS = `
       // With a tmux line (below) the bare codename is not drawn as well: the
       // tmux line starts with it.
       var sub = isTitle ? e.title : (e.code !== e.label && !e.tmux ? e.code : '');
-      if (sub) li.appendChild(focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)));
+      // The repo chip before it (repoLine; the server named the repository:
+      // entryRepoAttrs), on its own when there is nothing else to say.
+      var sl = repoLine(e.repo, e.repoFull, sub ? focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)) : null);
+      if (sl) li.appendChild(sl);
     }
     // "Show tmux sessions" on: the window's place, one muted line under the
     // rest ("mango:1 @ atlas", as the server set it on the pill or sidebar

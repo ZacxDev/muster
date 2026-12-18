@@ -13,6 +13,7 @@ import (
 	. "maragu.dev/gomponents/html"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -244,6 +245,14 @@ type SwitcherItem struct {
 	// the palette draw it beside the title (data-switcher-focus-age,
 	// data-switcher-focus-stale).
 	FocusAge FocusAge
+	// Repository is the repository the entry works in, as the chief's
+	// fleet_list row names it (`repository`): focus.RepoOf over what the
+	// sidebar already holds — a window's GitHub <owner>/<name> and checkout
+	// folder, an agent's repository — and NO pull requests (entryRepository).
+	// "" for none. The dock and the palette draw it as a chip before the
+	// focus title (entryRepoAttrs): its short name, the whole one in its
+	// tooltip.
+	Repository string
 	// Named: the entry is called by a HUMAN name (internal/sessionname), so
 	// its technical ids — the host the dock writes beside the name — are
 	// left off the main surfaces (they stay in Tip and in Words).
@@ -483,6 +492,7 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			it.Prev = switcherPrevTitles(a.PrevFocus)
 			it.Focus = focusTitle(a.Focus)
 			it.FocusAge = focusAgeOf(a.Focus, now)
+			it.Repository = focus.RepoOf("", a.Repo, nil)
 		} else {
 			m := e.mirror
 			it.Attention = m.Attention
@@ -497,6 +507,7 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			it.Prev = switcherPrevTitles(m.PrevFocus)
 			it.Focus = focusTitle(m.Focus)
 			it.FocusAge = focusAgeOf(m.Focus, now)
+			it.Repository = focus.RepoOf(m.GitHubRepo, m.Repo, nil)
 			it.TmuxAt, it.TmuxCode = m.TmuxAt, m.TmuxCode
 		}
 		out[i] = it
@@ -515,6 +526,44 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 		g.Attr("data-switcher-focus-age", it.FocusAge.Text),
 		g.If(it.FocusAge.Stale, g.Attr("data-switcher-focus-stale", "")),
 	}
+}
+
+// entryRepoAttrs is it's repository as the attributes the dock's row and the
+// palette's result draw their repo chip from (the server decided both
+// strings; the scripts only draw them): data-switcher-repo, what the chip
+// says (RepoShortName), and data-switcher-repo-full, the whole label for its
+// tooltip and accessible name. None when the entry has no repository: no
+// placeholder is drawn.
+//
+// 🔴 THE SAME REPOSITORY AS fleet_list's ROW, BY THE SAME CALL (focus.RepoOf),
+// over the same inputs fleet_list passes with the fleet digest off: the
+// checkout, no pull requests. The sidebar is rendered on every page and every
+// refresh, and it reads no pull requests; adding a read per render for a
+// chip is not worth it, and the checkout's own vote already wins every tie
+// RepoOf's pull requests could make with one stray pull request.
+func entryRepoAttrs(it SwitcherItem) g.Node {
+	short := RepoShortName(it.Repository)
+	if short == "" {
+		return nil
+	}
+	return g.Group{
+		g.Attr("data-switcher-repo", short),
+		g.Attr("data-switcher-repo-full", it.Repository),
+	}
+}
+
+// RepoShortName is what a repo chip says for a focus.RepoOf label: an
+// <owner>/<name>'s name alone ("acme/widget" → "widget"), a folder's name as
+// it is; "" for none. The owner is left off to keep the chip narrow — it
+// shares one line with the focus title and its age — and is rarely what tells
+// two of the viewer's sessions apart; the whole label stays in the chip's
+// tooltip and accessible name.
+func RepoShortName(label string) string {
+	label = strings.TrimSpace(label)
+	if i := strings.LastIndexByte(label, '/'); i >= 0 {
+		return label[i+1:]
+	}
+	return label
 }
 
 // focusTitle is f's title, plained; "" for none.
@@ -982,6 +1031,8 @@ func switcherEntry(it SwitcherItem) g.Node {
 		g.If(it.Host != "" && !it.Named, g.Attr("data-switcher-host", it.Host)),
 		g.If(it.Focus != "", g.Attr("data-switcher-focus", it.Focus)),
 		focusAgeAttrs(it),
+		// The repo chip the dock's row and the palette draw (entryRepoAttrs).
+		entryRepoAttrs(it),
 		// The dock row's and the palette's codename line ("Show tmux sessions").
 		entryTmuxAttr(it),
 	}

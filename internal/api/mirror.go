@@ -137,7 +137,7 @@ func (s *Server) mirrorCards(ctx context.Context, pinned pins.Set, focused focus
 		out = append(out, ui.MirrorCardView{Host: m.Host, Session: m.Session, Window: m.Window, Title: mirrorTitle(m), Label: m.Label,
 			TmuxAt: at, TmuxCode: code,
 			SessionName: name, ManualName: focused[focus.MirrorSubject(m.SessionKey())].Name.Manual, Qualifier: m.Qualifier, Kind: m.Kind(), Note: m.AgentNote, LiveCopy: m.LiveCopyWarning(), Online: m.Online, Interactive: m.Interactive, Claude: m.Claude, AgentView: m.AgentView(),
-			ActiveAt: m.ActiveAt(), Focus: focused.mirrorFocus(m.SessionKey()), FocusKey: m.SessionKey(), Repo: m.Repo, Work: m.Work, Previews: m.Previews, Color: m.Color,
+			ActiveAt: m.ActiveAt(), Focus: focused.mirrorFocus(m.SessionKey()), FocusKey: m.SessionKey(), Repo: m.Repo, GitHubRepo: m.GitHubRepo, Work: m.Work, Previews: m.Previews, Color: m.Color,
 			Pinned:   pinned.Mirror(pins.MirrorKey{Host: m.Host, Session: m.Session, Window: m.Window}),
 			HostIcon: ui.HostIconFor(ranks, m.Host), ChiefDispatch: m.Dispatch})
 	}
@@ -182,7 +182,7 @@ func (s *Server) teamMirrorCards(ctx context.Context) []ui.MirrorCardView {
 			out = append(out, ui.MirrorCardView{Owner: team, Team: names[team], Host: m.Host, Session: m.Session, Window: m.Window,
 				Title: mirrorTitle(m), Label: m.Label, Qualifier: m.Qualifier, Kind: m.Kind(), Note: m.AgentNote, LiveCopy: m.LiveCopyWarning(),
 				Online: m.Online, Interactive: m.Interactive, Claude: m.Claude, AgentView: m.AgentView(), ActiveAt: m.ActiveAt(),
-				Repo: m.Repo, Work: m.Work, Color: m.Color, HostIcon: ui.HostIconFor(nil, m.Host)})
+				Repo: m.Repo, GitHubRepo: m.GitHubRepo, Work: m.Work, Color: m.Color, HostIcon: ui.HostIconFor(nil, m.Host)})
 		}
 	}
 	return out

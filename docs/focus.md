@@ -54,6 +54,22 @@ it. A refresh that fails keeps the old title and its time, so a session whose
 refresh keeps failing ages like an idle one. In the dock and the palette the
 title is cut to fit one line, and the age after it never is.
 
+The same line in the dock and the palette starts with the session's
+**repository** as a small chip, `widget-api  Bisecting the flaky tunnel test · 2d`:
+the repository's name with its owner left off (the line is narrow, and the
+owner rarely tells two of your sessions apart), and the whole `owner/name`
+in the chip's tooltip and accessible name. The chip is never cut for the
+title (a very long name is capped and cut with `…`); the title is still what
+gives way, and the age still never does. A session with a repository and no
+focus title shows the chip on its own; a session with no repository shows no
+chip and no placeholder. It is the chief's `repository` (below) from the
+same rule, worked out by the server from what the sidebar already has — a
+window's GitHub origin and checkout folder, an agent's repository — but
+**without its pull requests**: the dock and the palette are drawn on every
+page and refresh, and they read none. That is exactly `fleet_list`'s answer
+with the fleet digest off; with the digest on, a session whose pull requests
+mostly land elsewhere can be named differently there than on its chip.
+
 Your **chief** reads focus to decide which session should handle something
 (`fleet_list`, `focus_search`). It never computes focus itself.
 
@@ -583,8 +599,9 @@ compact `fleet_list` line says `repo: <repository>`.
 `fleet_report` row, a `focus_search` row matched by its repo or window label
 — `repo` keeps its existing meaning: the checkout folder's name (or an
 agent's repository), beside `github_repo`. Like the focus, all of these are a
-host's, a hook's or an agent's word: untrusted. The dock and palette do not
-show the repository yet.
+host's, a hook's or an agent's word: untrusted. The dock and the palette
+show it as a chip before the focus title
+([above](#how-old-a-focus-is)), from the checkout alone.
 
 ## Focus history
 

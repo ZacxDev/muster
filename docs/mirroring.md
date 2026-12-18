@@ -336,6 +336,11 @@ and `muster server mirror token ls` lists them).
   [tags](#session-tags) on it (`needs-review`). The Sessions dock's filter
   matches the same words. The arrows move and Enter opens
   it. On a page with no switcher it searches the sidebar's list.
+  A session's result, like its row in the Sessions dock, shows its
+  repository as a small chip before its title: the repository's name
+  (`widget-api`, its owner left off), with the whole `owner/name` in the
+  chip's tooltip. It is the same repository the chief's `fleet_list` names
+  (see [focus.md](focus.md#how-old-a-focus-is)); a session with none shows no chip.
 
   The same box finds more than sessions. It also lists:
 

@@ -55,6 +55,12 @@ const PREVIOUS_TITLE = 'Reconciling the payout zephyr';
 const sid4 = '0b2c3d4e-5f60-4718-8a9e-' + stamp.padStart(12, '0').slice(-12);
 const transcript4 = path.join(dir, sid4 + '.jsonl');
 const STALE_TITLE = 'Charting the heron migration';
+// @6's pane sits in a checkout whose origin is a GitHub repository: the dock's
+// row and the palette's result draw its repo chip (its name alone, the whole
+// <owner>/<name> in its tooltip) before the title. No other window has a
+// working directory, so none of them has a chip.
+const REPO_DIR = path.join(dir, 'heron-tools');
+const REPO_FULL = 'fieldnote-labs/heron-tools';
 // A title @5 had LONG ago: older than the page's recent previous titles (it
 // is followed by more than the in-page bound of newer distinct titles), so
 // only the palette's server search can find it.
@@ -106,11 +112,13 @@ test.beforeAll(async () => {
   fs.writeFileSync(transcript, '');
   fs.writeFileSync(transcript2, '');
   fs.writeFileSync(transcript3, '');
+  fs.mkdirSync(path.join(REPO_DIR, '.git'), { recursive: true });
+  fs.writeFileSync(path.join(REPO_DIR, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:Fieldnote-Labs/Heron-Tools.git\n');
   fs.writeFileSync(transcript4, JSON.stringify({ type: 'user', message: { role: 'user', content: 'Chart the flyway.' } }) + '\n');
   writeFileAtomic(transcript4 + '.status', JSON.stringify({ status: 'waiting', statusUpdatedAt: Date.now() - 30_000 }));
   const now = Math.floor(Date.now() / 1000);
   // session|id|index|active|command|activity|claude-transcript
-  writeFileAtomic(windowsFile, `focuswin|@1|1|1|claude|${now - 60}|${transcript}\nfocuswin|@2|2|0|zsh|${now - 120}|\nfocuswin|@3|3|0|claude|${now - 180}|${transcript2}\nreconciling|@4|1|1|zsh|${now - 240}|\nfocuswin|@5|5|0|claude|${now - 300}|${transcript3}\nfocuswin|@6|6|0|claude|${now - 360}|${transcript4}\n`);
+  writeFileAtomic(windowsFile, `focuswin|@1|1|1|claude|${now - 60}|${transcript}\nfocuswin|@2|2|0|zsh|${now - 120}|\nfocuswin|@3|3|0|claude|${now - 180}|${transcript2}\nreconciling|@4|1|1|zsh|${now - 240}|\nfocuswin|@5|5|0|claude|${now - 300}|${transcript3}\nfocuswin|@6|6|0|claude|${now - 360}|${transcript4}||${REPO_DIR}\n`);
   mirrorProc = spawn(mirrorBin, [], {
     env: {
       ...process.env,
@@ -169,6 +177,70 @@ async function expectAgeInside(line: import('@playwright/test').Locator) {
   if (!m) throw new Error('both are laid out');
   expect(m.ageRight, 'the age ends inside its line').toBeLessThanOrEqual(m.lineRight + 0.5);
   expect(m.cut, 'the age is not cut').toBe(false);
+}
+
+// expectRepoChipBeside: entry's repo chip says the repository's NAME (its
+// owner left off), carries the whole <owner>/<name> as its tooltip and
+// accessible name, is drawn whole, and sits on the focus line's own row,
+// left of it without overlapping it. The chip is not inside the focus line,
+// so the line's text (title and age) is unchanged by it.
+async function expectRepoChipBeside(entry: import('@playwright/test').Locator, line: import('@playwright/test').Locator) {
+  const chip = entry.locator('[data-repo-chip]');
+  await expect(chip).toHaveCount(1);
+  await expect(chip).toHaveText('heron-tools');
+  await expect(chip).toHaveAttribute('title', 'Repository ' + REPO_FULL);
+  await expect(chip).toHaveAttribute('aria-label', 'Repository ' + REPO_FULL);
+  await expect(line.locator('[data-repo-chip]')).toHaveCount(0);
+  const read = () =>
+    entry.evaluate((e) => {
+      const c = e.querySelector('[data-repo-chip]') as HTMLElement | null;
+      const l = e.querySelector('[data-focus-line]') as HTMLElement | null;
+      if (!e.isConnected || !c || !l) return null;
+      const cr = c.getBoundingClientRect(), lr = l.getBoundingClientRect();
+      if (cr.width <= 0 || lr.width <= 0) return null;
+      return { chipRight: cr.right, lineLeft: lr.left, sameRow: Math.abs(cr.top + cr.height / 2 - (lr.top + lr.height / 2)) < lr.height, cut: c.scrollWidth > c.clientWidth + 0.5 };
+    });
+  let m: Awaited<ReturnType<typeof read>> = null;
+  await expect.poll(async () => (m = await read()), { message: 'the chip and the line are laid out' }).not.toBeNull();
+  if (!m) throw new Error('the chip and the line are laid out');
+  expect(m.chipRight, 'the chip ends before the focus line starts').toBeLessThanOrEqual(m.lineLeft + 0.5);
+  expect(m.sameRow, 'the chip and the focus line share one row').toBe(true);
+  expect(m.cut, 'the chip is drawn whole').toBe(false);
+  await expectLongTitleCut(entry);
+}
+
+// expectLongTitleCut: with a title far too long for the line (written into the
+// drawn title in the same frame it is measured, so a live refresh cannot swap
+// the row in between), the TITLE is what is cut — the repo chip and the age
+// stay whole and inside the entry. The original text is put back.
+async function expectLongTitleCut(entry: import('@playwright/test').Locator) {
+  const read = () =>
+    entry.evaluate((e) => {
+      const line = e.querySelector('[data-focus-line]') as HTMLElement | null;
+      const title = line?.firstElementChild as HTMLElement | null;
+      const age = e.querySelector('[data-focus-age]') as HTMLElement | null;
+      const chip = e.querySelector('[data-repo-chip]') as HTMLElement | null;
+      if (!e.isConnected || !line || !title || !age || !chip) return null;
+      const was = title.textContent;
+      title.textContent = 'Rewriting the whole ingestion pipeline end to end '.repeat(12);
+      const er = e.getBoundingClientRect(), ar = age.getBoundingClientRect(), cr = chip.getBoundingClientRect(), lr = line.getBoundingClientRect();
+      const out = {
+        titleCut: title.scrollWidth > title.clientWidth + 0.5,
+        ageCut: age.scrollWidth > age.clientWidth + 0.5,
+        chipCut: chip.scrollWidth > chip.clientWidth + 0.5,
+        ageInside: ar.right <= er.right + 0.5 && ar.right <= lr.right + 0.5,
+        chipBefore: cr.right <= lr.left + 0.5 && cr.left >= er.left - 0.5,
+        laidOut: ar.width > 0 && cr.width > 0,
+      };
+      title.textContent = was;
+      return out.laidOut ? out : null;
+    });
+  let m: Awaited<ReturnType<typeof read>> = null;
+  await expect.poll(async () => (m = await read()), { message: 'the long title is laid out' }).not.toBeNull();
+  if (!m) throw new Error('the long title is laid out');
+  expect(m, 'a long title is cut; the chip and the age stay whole and inside').toEqual({
+    titleCut: true, ageCut: false, chipCut: false, ageInside: true, chipBefore: true, laidOut: true,
+  });
 }
 
 const viewURL = origin + '/mirror/view?' + new URLSearchParams({ host, session: 'focuswin', window: '@1' }).toString();
@@ -591,6 +663,8 @@ for (const vp of [
       await expect(stale).toHaveAttribute('data-focus-stale', '');
       await styleOf(stale).toEqual(['italic', '0.6']);
       await expectAgeInside(stale);
+      // Its repo chip, before the title and outside the muted focus line.
+      await expectRepoChipBeside(options.first(), stale);
 
       await input.fill('cache eviction');
       await expect(options).toHaveCount(1);
@@ -598,6 +672,9 @@ for (const vp of [
       await expect(aged.locator('[data-focus-age]')).toHaveText('· 2d');
       await expect(aged).not.toHaveAttribute('data-focus-stale');
       await expect.poll(() => aged.evaluate((e) => (e.isConnected ? getComputedStyle(e).fontStyle : null))).toBe('normal');
+      // CONTROL: @5 has no working directory, so no repository: no chip, no placeholder.
+      await expect(options.first().locator('[data-repo-chip]')).toHaveCount(0);
+      await expect(options.first().locator('[data-repo-line]')).toHaveCount(0);
 
       // CONTROL: the agent's focus is fresh — its title, and no age.
       await input.fill('quarterly ledgers');
@@ -643,10 +720,13 @@ for (const vp of [
         await expect(line).toHaveAttribute('data-focus-stale', '');
         await styleOf(line).toEqual(['italic', '0.6']);
         await expectAgeInside(line);
+        await expectRepoChipBeside(w6, line);
         const w5 = rowOfLabel('focuswin · window 5');
         await expect(w5.locator('[data-focus-age]')).toHaveText('· 2d');
         await expect(w5.locator('[data-focus-age]')).toHaveAttribute('aria-label', 'Summary from 2 days ago');
         await expect(w5.locator('[data-focus-line]')).not.toHaveAttribute('data-focus-stale');
+        // CONTROL: no repository, no chip.
+        await expect(w5.locator('[data-repo-chip]')).toHaveCount(0);
         // CONTROL: a fresh focus, no age.
         const ag = rowOfLabel(agentName);
         await expect(ag.locator('[data-dock-focus]')).toHaveText('Reconciling the quarterly ledgers');
