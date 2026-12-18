@@ -487,7 +487,14 @@ What the summarizer reads is built so the work's subject is in it
   (`isMeta`, `isCompactSummary`) and the transcript reader drops those first;
   the list catches a source without the flags — a dispatched agent's chat,
   another runtime, an older CLI. A scheduled (cron) prompt has no fixed text
-  of its own; Claude Code flags it `isMeta`, so it is dropped the same way.
+  of its own; Claude Code flags it `isMeta`, so it is dropped the same way;
+- **a long entry is cut on a word boundary**: an entry past 1 KiB whose
+  bound falls inside a word (a letter or digit follows it) is cut at the last
+  space before the bound (when one falls in its second half; else on a
+  character boundary); a bound that falls on a space or punctuation keeps the
+  word before it. Trailing punctuation is removed, and the cut marked `…`. It used
+  to be cut at byte 1024 wherever that fell, mid-word, leaving a fragment the
+  summarizer could copy as a title.
 
 A change to how the tail is built changes every session's tail fingerprint
 once, so the first pass after an upgrade re-summarizes each active session
@@ -669,7 +676,30 @@ The answer must be exactly a `Title: …` line and, optionally, a
   description**, and the row records the rule's reason (so `focus_problem`
   shows it until a later summary passes); a session with no title yet has
   nothing to show the description under, so the answer is refused whole and
-  its tail is not sent again until it changes.
+  its tail is not sent again until it changes;
+- **a cut-off copy of the tail is refused** (checked after the title rules,
+  handled exactly like them): a title whose text — lower-cased, spaces
+  collapsed — occurs in a tail line only ever followed straight away by a
+  letter or digit (`Billing export retry wor` where the tail says `… billing
+  export retry worker …`), or by the `…` that ends a line the tail clamped.
+  The row records `the summarizer's title was a cut-off copy of the
+  transcript`. It is plain text search, no word lists. The letter-or-digit
+  test applies only where words are separated by spaces: when the title's last
+  character or the one after it is Chinese, Japanese, Thai, Lao, Khmer or
+  Myanmar script (`focus.unspacedScripts`, the one list), a following letter
+  is the next word, so a reused phrase there is not a cut. A title **already
+  stored** that is a cut-off copy of the current tail is not sent back as the
+  previous title, is not kept when echoed, and is not held by the
+  [two-pass rule](#when-a-new-title-replaces-the-old-one): the next title that
+  passes replaces it at once. (Once its source leaves the tail, it can no
+  longer be recognised.) A title that occurs
+  whole at least once, or not at all, passes. Its known cost: a title that
+  drops a plural the tail only spells with it (`Billing export` where the tail
+  only says `billing exports`) is refused too, and the session keeps its title
+  for that pass. This is the shape of a summarizer copying another session's
+  name it read in the transcript and cutting it off mid-word; every other rule
+  passed such a title. A title that is another session's name **whole** is
+  not refused: nothing in the refresh knows the other sessions' names.
 
 Titles stored before these rules (up to the 300-character storage guard of
 migration 0023) stay until the next refresh replaces them, and are not sent

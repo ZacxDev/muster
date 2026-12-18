@@ -65,7 +65,8 @@ func plainTitle(title string) string {
 //     after plainTitle), is ErrMarkdown;
 //   - a title that names prev — the same words, ignoring case, spacing and
 //     punctuation — is prev itself, byte-identical, so the title does not
-//     flicker; and a KEPT title is never judged a copy or by the title rules;
+//     flicker; and a KEPT title is never judged a copy or by the title rules.
+//     A prev that is a cut-off copy of tail (FeedableTitleFor) is never kept;
 //   - any other title that is mostly the tail's assistant lines word for word
 //     (verbatim) is ErrTranscriptText;
 //   - a description that is mostly the assistant lines word for word is
@@ -78,7 +79,10 @@ func plainTitle(title string) string {
 //   - any other title that breaks a title rule (CheckTitle) is that rule's
 //     error, wrapping ErrTitleRule — and, unlike every other refusal, it comes
 //     back WITH sum (its description checked as above), so the refresh can
-//     keep the stored title and still store the description.
+//     keep the stored title and still store the description;
+//   - any other title that is a CUT-OFF COPY of the tail (cutOffCopy) is
+//     ErrTitleCutOff, which also wraps ErrTitleRule and comes back WITH sum
+//     the same way.
 //
 // Any other refusal stores nothing: the refresh records the reason and the
 // session keeps the focus it had.
@@ -94,7 +98,9 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 	// Only a previous title the rules accept can be KEPT: a rule-breaking one
 	// (a legacy title, never fed back: FeedableTitle) echoed by the model is
 	// judged like any other title, or it would keep itself forever.
-	kept := prev != "" && FeedableTitle(prev) && sameTitle(sum.Title, prev)
+	// A stored title that is a cut-off copy of this tail is not kept either:
+	// echoed back, it is judged like any other title, so it heals.
+	kept := prev != "" && FeedableTitleFor(prev, tail) && sameTitle(sum.Title, prev)
 	if kept {
 		sum.Title = prev
 	} else if verbatim(sum.Title, replies) {
@@ -113,9 +119,90 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 		if err := CheckTitle(sum.Title); err != nil {
 			return sum, err
 		}
+		if cutOffCopy(sum.Title, tail) {
+			return sum, ErrTitleCutOff
+		}
 	}
 	return sum, nil
 }
+
+// cutOffCopy reports whether title is a CUT-OFF COPY of something in tail:
+// its text (lower-cased, whitespace collapsed) occurs in a tail line, and
+// every occurrence ends mid-word — followed at once by a letter or digit
+// ("Billing export retry wor" in "… billing export retry worker …") or by
+// the tail's own cut mark, the "…" that ends a line tailLines clamped. A
+// title that occurs whole at least once (followed by anything else, or by
+// the end of its line) is not a cut-off copy, and neither is a title that is
+// not in the tail at all.
+//
+// The letter-or-digit test applies only where words are separated by spaces:
+// when the title's last rune and the rune after it are both outside
+// unspacedScripts. A Chinese or Japanese phrase is followed by the next word's
+// letter almost every time it is reused.
+//
+// Plain substring search, no word lists: the production case was another
+// session's NAME, read in the transcript, copied by the summarizer and cut
+// mid-word ("… and Rol"). Every other title rule passed it.
+//
+// ⚠ A title that drops a plural the tail only ever spells with it ("Billing
+// export" where the tail only says "billing exports") is refused too: the
+// test cannot tell a dropped "s" from a cut. The refresh then keeps the
+// stored title for that pass.
+func cutOffCopy(title, tail string) bool {
+	t := foldText(title)
+	if t == "" {
+		return false
+	}
+	last, _ := utf8.DecodeLastRuneInString(t)
+	cut := false
+	for _, line := range strings.Split(tail, "\n") {
+		l := foldText(line)
+		for from := 0; ; {
+			i := strings.Index(l[from:], t)
+			if i < 0 {
+				break
+			}
+			end := from + i + len(t)
+			rest := l[end:]
+			r, _ := utf8.DecodeRuneInString(rest)
+			switch {
+			case rest == "…":
+				cut = true
+			case rest != "" && (unicode.IsLetter(r) || unicode.IsNumber(r)) && spaced(last) && spaced(r):
+				cut = true
+			default:
+				return false
+			}
+			from += i + 1
+			for from < len(l) && !utf8.RuneStart(l[from]) {
+				from++
+			}
+		}
+	}
+	return cut
+}
+
+// unspacedScripts are the scripts written WITHOUT spaces between words: in
+// them a letter after a copied phrase is the next word, not the rest of a cut
+// one, so cutOffCopy's letter-or-digit test does not apply. The one list.
+var unspacedScripts = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
+
+// spaced reports whether r is not in one of unspacedScripts.
+func spaced(r rune) bool { return !unicode.In(r, unspacedScripts...) }
+
+// FeedableTitleFor is FeedableTitle for a session whose tail is tail: a title
+// that is a cut-off copy of that tail (cutOffCopy) — stored before the rule
+// existed — is not fed back, kept, or held against a new one (HoldTitle's
+// caller passes it as no title), so the next passing title replaces it at once.
+func FeedableTitleFor(title, tail string) bool {
+	return FeedableTitle(title) && !cutOffCopy(title, tail)
+}
+
+// foldText is s lower-cased with every run of whitespace collapsed to one
+// space and surrounding space removed.
+func foldText(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
 
 // CheckTitle is nil for a title the title rules accept, or the first rule it
 // breaks:

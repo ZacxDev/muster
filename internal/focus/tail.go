@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
 )
@@ -130,9 +132,7 @@ func tailLines(entries []Entry) []tailLine {
 		if role == "user" && InjectedPrompt(e.Text) {
 			continue
 		}
-		if len(text) > MaxEntryBytes {
-			text = strings.ToValidUTF8(text[:MaxEntryBytes], "") + "…"
-		}
+		text = clampEntry(text)
 		if role == "tool" {
 			run = append(run, text)
 			continue
@@ -142,6 +142,37 @@ func tailLines(entries []Entry) []tailLine {
 	}
 	flush()
 	return out
+}
+
+// clampEntry is text (one line, oneLine's) cut to at most MaxEntryBytes bytes
+// before its cut mark: on a rune boundary and — when the cut falls inside a
+// word (a letter or digit follows it) and a space falls in the second half of
+// what is kept — at that last space, then trailing space and punctuation
+// removed and "…" appended. Text within the bound is
+// unchanged.
+//
+// 🔴 ON A WORD BOUNDARY, NOT MID-WORD. It used to cut at byte MaxEntryBytes
+// wherever that fell, so a name the line carried could end the line as
+// "… and rol…": a fragment the summarizer could copy as a title. Cut at a
+// word, a copied fragment is whole words followed by the line's "…", which
+// Accept's cutOffCopy also refuses.
+func clampEntry(text string) string {
+	if len(text) <= MaxEntryBytes {
+		return text
+	}
+	cut := MaxEntryBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	kept := text[:cut]
+	// The cut is already between words when what follows it is not a letter
+	// or digit (a space, a comma, a stop): the word before it is whole.
+	if r, _ := utf8.DecodeRuneInString(text[cut:]); unicode.IsLetter(r) || unicode.IsNumber(r) {
+		if i := strings.LastIndexByte(kept, ' '); i > len(kept)/2 {
+			kept = kept[:i]
+		}
+	}
+	return strings.TrimRight(kept, " ,;:.-") + "…"
 }
 
 // toolRunLine is a run of tool lines (ToolLine's "<tool> [path]") as one:
