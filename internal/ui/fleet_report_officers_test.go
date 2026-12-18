@@ -12,7 +12,7 @@ import (
 // focus restating its role (the summarizer's poor title for an officer),
 // written at focusAt. Every value is an invented placeholder.
 func frOfficerCard(now, focusAt time.Time, o *FleetReportOfficer) FleetReportSession {
-	return FleetReportSession{Name: "officer inbox:wobble #1", RepoKey: FleetReportOfficersKey + "wobble", RepoName: "wobble officers",
+	return FleetReportSession{Name: "officer inbox:wobble #1", RepoKey: FleetReportOfficersKeyPrefix + "wobble", RepoName: "wobble officers",
 		State: "active", First: now.Add(-6 * time.Hour), Last: now.Add(-time.Hour), Officer: o,
 		Current: &FleetReportFocus{Title: "Inbox Wobble Queue Work", Description: "Reading the new mail and drafting replies.", At: focusAt}}
 }
@@ -90,24 +90,24 @@ func TestAnOfficerCardLeadsWithWhatItIsOn(t *testing.T) {
 	}
 }
 
-// TestTheOfficersSectionComesAfterRepositoriesAndBeforeOther: FleetReportRepos
-// places a project's officers section among the repositories (by its own
-// waiting and activity, like any), the "Officers" section after every one of
-// them — even waiting and the most recently active — and Other last, with
-// each heading its own.
-func TestTheOfficersSectionComesAfterRepositoriesAndBeforeOther(t *testing.T) {
+// TestAnOfficerProjectSectionSortsAmongTheRepositories: FleetReportRepos
+// orders a project's officers section like any repository's — by its own
+// waiting and activity, so a waiting one comes before a busier repository —
+// and Other stays last even when it is the most recently active.
+func TestAnOfficerProjectSectionSortsAmongTheRepositories(t *testing.T) {
 	now := time.Date(2000, 1, 3, 12, 0, 0, 0, time.UTC)
 	got := FleetReportRepos([]FleetReportSession{
-		{Name: "Loose", State: "waiting", Last: now},
-		{Name: "Stray officer", RepoKey: FleetReportOfficersKey, State: "waiting", Last: now.Add(-time.Minute)},
-		{Name: "Wobble officer", RepoKey: FleetReportOfficersKey + "wobble", RepoName: "wobble officers", State: "active", Last: now.Add(-2 * time.Hour)},
+		{Name: "Loose", State: "active", Last: now},
 		{Name: "Gizmo", RepoKey: "acme/gizmo", RepoName: "acme/gizmo", State: "active", Last: now.Add(-time.Hour)},
+		{Name: "Wobble officer", RepoKey: FleetReportOfficersKeyPrefix + "wobble", RepoName: "wobble officers", State: "waiting",
+			Last: now.Add(-2 * time.Hour)},
+		{Name: "Sprocket", RepoKey: "acme/sprocket", RepoName: "acme/sprocket", State: "ended", Last: now.Add(-3 * time.Hour)},
 	})
 	var parts []string
 	for _, r := range got {
 		parts = append(parts, r.Name)
 	}
-	if strings.Join(parts, " | ") != "acme/gizmo | wobble officers | Officers | Other" {
+	if strings.Join(parts, " | ") != "wobble officers | acme/gizmo | acme/sprocket | Other" {
 		t.Fatalf("sections %q", strings.Join(parts, " | "))
 	}
 }

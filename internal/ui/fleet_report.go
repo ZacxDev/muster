@@ -88,15 +88,14 @@ type FleetReportView struct {
 }
 
 // FleetReportRepo is one section's sessions: a repository's, an officer
-// project's ("<project> officers"), the "Officers" one or "Other"
+// project's ("<project> officers") or "Other"
 // (internal/api fleetReportSection decides which).
 type FleetReportRepo struct {
 	// Key is the section's identity (FleetReportSession.RepoKey); "" is the
-	// "Other" section: sessions with no known repository and no officer;
-	// FleetReportOfficersKey the "Officers" one.
+	// "Other" section: sessions with no known repository and no officer.
 	Key string
 	// Name is the heading: the repository's name (FleetReportOtherHeading
-	// for Key "", FleetReportOfficersHeading for FleetReportOfficersKey).
+	// for Key "").
 	Name     string
 	Sessions []FleetReportSession
 }
@@ -108,8 +107,8 @@ type FleetReportSession struct {
 	// fleetReportSection): the repository it works in — its identity, one
 	// spelling for every window of one repository, a worktree's included —
 	// and its name as drawn; for an officer's session with no repository
-	// its project's section (FleetReportOfficersKey + the project, "<project>
-	// officers") or the "Officers" one. "" for none: Other.
+	// its project's section (FleetReportOfficersKeyPrefix + the project,
+	// "<project> officers"). "" for none: Other.
 	RepoKey, RepoName string
 	// Officer is set on an officer's session: its card leads with the item
 	// it is on (FleetReportOfficer). nil for every other session.
@@ -155,28 +154,11 @@ type FleetReportItem struct {
 	At    time.Time
 }
 
-// FleetReportOfficersKey is the "Officers" section's key — officers' sessions
-// with neither a repository nor a project — and the prefix of an officer
-// project's section key (FleetReportOfficersKey + the project, lower case).
-// "//" can be neither repository spelling (an <owner>/<name>, or a folder's
-// name, which holds no '/'), so no repository's key collides with it.
-const FleetReportOfficersKey = "officers//"
-
-// FleetReportOfficersHeading is the "Officers" section's heading: drawn
-// after every repository and project, before Other.
-const FleetReportOfficersHeading = "Officers"
-
-// fleetReportSectionRank is a section's place: repositories and officer
-// projects (0), then the "Officers" section (1), then Other (2).
-func fleetReportSectionRank(key string) int {
-	switch key {
-	case "":
-		return 2
-	case FleetReportOfficersKey:
-		return 1
-	}
-	return 0
-}
+// FleetReportOfficersKeyPrefix prefixes an officer project's section key
+// (the prefix + the project, lower case). "//" can be neither repository
+// spelling (an <owner>/<name>, or a folder's name, which holds no '/'), so
+// no repository's key collides with a project's.
+const FleetReportOfficersKeyPrefix = "officers//"
 
 // fleetReportStateRank is a state's place in fleetstate.Groups (waiting,
 // working, finished); an unknown state sorts after them.
@@ -191,8 +173,8 @@ func fleetReportStateRank(state string) int {
 
 // FleetReportRepos is sessions grouped by RepoKey, one section per
 // repository or officer project: sections with something waiting on the
-// owner first, then the rest, each by its most recent activity; then the
-// "Officers" section; the "Other" section (no repository) always last. Within a section: waiting, then working, then
+// owner first, then the rest, each by its most recent activity; the "Other"
+// section (no repository) always last. Within a section: waiting, then working, then
 // finished, each most recently active first. A section is named by the first
 // RepoName its sessions carry, in the order they arrive.
 func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
@@ -214,8 +196,6 @@ func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
 		switch {
 		case out[i].Key == "":
 			out[i].Name = FleetReportOtherHeading
-		case out[i].Key == FleetReportOfficersKey:
-			out[i].Name = FleetReportOfficersHeading
 		case out[i].Name == "":
 			out[i].Name = out[i].Key
 		}
@@ -247,8 +227,8 @@ func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
 		})
 	}
 	sort.SliceStable(out, func(a, b int) bool {
-		if ra, rb := fleetReportSectionRank(out[a].Key), fleetReportSectionRank(out[b].Key); ra != rb {
-			return ra < rb // then Officers, then Other, last
+		if oa, ob := out[a].Key == "", out[b].Key == ""; oa != ob {
+			return ob // Other last
 		}
 		if wa, wb := waiting(out[a]), waiting(out[b]); wa != wb {
 			return wa

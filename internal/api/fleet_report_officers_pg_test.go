@@ -17,14 +17,14 @@ import (
 // collector's seam, through the real server against a real Postgres. An
 // officer instance's agent (named as its declared built-in officer's, of the
 // officer's owner) with focus activity in the window is reported with its
-// officer's project and its declared repository as `repository`, by the
+// officer's project (and no `repository`: it has no checkout), by the
 // chief's tool and by the owner's read; the owner's read adds the item THIS
 // instance holds (not the one its sibling holds) and the officer's newest
 // finished item, read from officer_items. Invented placeholder names.
 func TestTheReportTiesAnOfficersSessionToItsDeclarationAndItsItems(t *testing.T) {
 	f := newFleetReportFixture(t)
 	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
-	o := officers.Officer{ID: "inbox:quibble-" + sfx, Repo: "Acme/Quibble", Owner: f.owner, MaxInstances: 2,
+	o := officers.Officer{ID: "inbox:quibble-" + sfx, Owner: f.owner, MaxInstances: 2,
 		Backend: officers.BackendBuiltin}
 	f.srv.officerRT = &officerRuntime{reg: officers.NewRegistry([]officers.Officer{o})}
 	store := builtin.NewStore(f.pool)
@@ -82,7 +82,7 @@ func TestTheReportTiesAnOfficersSessionToItsDeclarationAndItsItems(t *testing.T)
 	}
 	tool := find(f.goldTool(t))
 	if tool.Officer == nil || tool.Officer.Project != "quibble-"+sfx || tool.Officer.Now != nil || tool.Officer.Last != nil ||
-		tool.Repository == nil || *tool.Repository != "acme/quibble" {
+		tool.Repository != nil {
 		t.Errorf("the tool's officer session: %s", frJSON(t, tool))
 	}
 	out, err := f.srv.ownerFleetReport(f.asOwner, time.Now().Add(-time.Hour), time.Now().Add(time.Minute))

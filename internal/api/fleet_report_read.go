@@ -256,11 +256,8 @@ func pageOfficerItem(it *fleetOfficerItem) *ui.FleetReportItem {
 // for a row built without them — a decoded report — as the report lists
 // them, in name order: prRepoList), else its window's
 // github_repo, else its repo (the checkout folder, or an agent's
-// repository). An officer's session has no checkout of its own (its agent
-// row carries no repository: agentRepo): the repository its officer's
-// declaration names (fleetOfficerFact.Repo) stands as its checkout's GitHub
-// repository (an agent has no github_repo; a row with one keeps it). The page
-// sections by it first (fleetReportSection); "" is no repository.
+// repository). The page sections by it first (fleetReportSection); "" is
+// no repository.
 func (f fleetSession) repository() string {
 	deref := func(p *string) string {
 		if p == nil {
@@ -272,11 +269,7 @@ func (f fleetSession) repository() string {
 	if prs == nil {
 		prs = prRepoList(f.PRs)
 	}
-	checkout := deref(f.GitHubRepo)
-	if checkout == "" {
-		checkout = f.officerRepo // an agent has no github_repo: an officer's checkout is its declared one
-	}
-	return focus.RepoOf(checkout, deref(f.Repo), prs)
+	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), prs)
 }
 
 // fleetReportSection is THE SECTION RULE: which section of the Work report
@@ -284,14 +277,12 @@ func (f fleetSession) repository() string {
 // fields the chief's fleet_report tool and GET /api/fleet-report carry, so a
 // reader of the JSON sections it exactly as the page does (docs/cli.md):
 //
-//  1. its `repository` (the repository rule, repository: an officer's
-//     declared repository included) — that repository's section;
-//  2. else, an officer's session (`officer` present) whose officer has a
-//     project (`officer.project`) — "<project> officers", one section per
-//     project, ordered among the repositories;
-//  3. else, any other officer's session — one "Officers" section, after
-//     every repository and project, before Other;
-//  4. else Other, last.
+//  1. its `repository` (the repository rule, repository) — that
+//     repository's section;
+//  2. else, an officer's session (`officer.project`; an officer's agent has
+//     no checkout and no pull requests, so it reaches here) — "<project>
+//     officers", one section per project, ordered among the repositories;
+//  3. else Other, last.
 //
 // key is the section's identity: ui.FleetReportRepos orders by it.
 func fleetReportSection(repository string, o *fleetOfficer) (key, name string) {
@@ -300,9 +291,7 @@ func fleetReportSection(repository string, o *fleetOfficer) (key, name string) {
 		return focus.RepoKey(repository), repository
 	case o != nil && strings.TrimSpace(o.Project) != "":
 		p := strings.TrimSpace(o.Project)
-		return ui.FleetReportOfficersKey + strings.ToLower(p), p + " officers"
-	case o != nil:
-		return ui.FleetReportOfficersKey, ui.FleetReportOfficersHeading
+		return ui.FleetReportOfficersKeyPrefix + strings.ToLower(p), p + " officers"
 	}
 	return "", ""
 }

@@ -16,10 +16,9 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// OFFICERS ON THE WORK REPORT: an officer's session is grouped by its
-// officer's declaration (its repository, else its project, else the one
-// "Officers" section) instead of falling into Other, and its card leads with
-// the item it is on. Every name below is an invented placeholder.
+// OFFICERS ON THE WORK REPORT: an officer's session is grouped under its
+// officer's project ("<project> officers") instead of falling into Other, and
+// its card leads with the item it is on. Every name below is an invented placeholder.
 
 // frSections is v's sections as "<key>=<heading>: <card names>", joined.
 func frSections(v ui.FleetReportView) string {
@@ -34,49 +33,43 @@ func frSections(v ui.FleetReportView) string {
 	return strings.Join(got, " | ")
 }
 
-// TestTheWorkReportSectionsOfficersByTheirDeclaration: THE SECTION RULE
-// (fleetReportSection) on a report's own fields — an officer whose `repository`
-// is set (its declared repository) joins that repository's section beside the
-// sessions working there; officers of a project with no repository share one
-// "<project> officers" section; an officer muster could not tie to a declared
-// officer (`officer` with no project) goes to "Officers", AFTER every
-// repository and project section and BEFORE Other — even when it waits on the
-// owner and is the most recently active, which would put any repository
-// section first.
+// TestTheWorkReportSectionsOfficersByTheirProject: THE SECTION RULE
+// (fleetReportSection) on a report's own fields — officers of one project
+// share one "<project> officers" section whatever case the project is
+// spelled in, ordered among the repositories by its own activity (here
+// first: its latest is the newest of the repository sections); a session
+// with a repository keeps its repository's section; an agent merely NAMED
+// like an officer's instance but carrying no `officer` (no declared officer
+// claims it) is in Other, last, like any session with no repository.
 //
 // Red before: every officer card was in Other (no `officer` field, no rule
 // reading one).
-func TestTheWorkReportSectionsOfficersByTheirDeclaration(t *testing.T) {
+func TestTheWorkReportSectionsOfficersByTheirProject(t *testing.T) {
 	str := func(v string) *string { return &v }
 	rep := fleetReport{Sessions: []fleetSession{
-		{ID: "agent:21", Name: "officer triage:zorblat #1", State: "waiting", Officer: &fleetOfficer{},
+		{ID: "agent:21", Name: "officer triage:zorblat #1", State: "waiting",
 			FirstSeen: "2000-01-02T10:00:00Z", LastSeen: "2000-01-02T11:59:00Z"},
-		{ID: "mirror:loose", Name: "Loose window", State: "active",
-			FirstSeen: "2000-01-02T10:00:00Z", LastSeen: "2000-01-02T11:58:00Z"},
 		{ID: "agent:22", Name: "officer inbox:Plonkware #1", State: "active", Officer: &fleetOfficer{Project: "Plonkware"},
 			FirstSeen: "2000-01-02T08:00:00Z", LastSeen: "2000-01-02T09:00:00Z"},
 		{ID: "agent:23", Name: "officer content:plonkware #2", State: "ended", Officer: &fleetOfficer{Project: "plonkware"},
 			FirstSeen: "2000-01-02T07:00:00Z", LastSeen: "2000-01-02T08:00:00Z"},
-		{ID: "agent:24", Name: "officer release:gizmo #1", State: "ended", Repository: str("acme/gizmo"),
-			Officer:   &fleetOfficer{Project: "gizmo"},
-			FirstSeen: "2000-01-02T05:00:00Z", LastSeen: "2000-01-02T06:00:00Z"},
 		{ID: "mirror:gz", Name: "Gizmo window", State: "active", Repository: str("acme/gizmo"),
 			FirstSeen: "2000-01-02T04:00:00Z", LastSeen: "2000-01-02T07:30:00Z"},
 	}}
 	got := frSections(fleetReportPageView(rep, ui.FleetReportView{}))
 	want := "officers//plonkware=Plonkware officers: officer inbox:Plonkware #1, officer content:plonkware #2" +
-		" | acme/gizmo=acme/gizmo: Gizmo window, officer release:gizmo #1" +
-		" | officers//=Officers: officer triage:zorblat #1" +
-		" | =Other: Loose window"
+		" | acme/gizmo=acme/gizmo: Gizmo window" +
+		" | =Other: officer triage:zorblat #1"
 	if got != want {
 		t.Fatalf("sections\n  %q\nwant\n  %q", got, want)
 	}
 }
 
-// TestTheSectionRuleReadsRepositoryThenProjectThenOfficer: the rule alone,
-// at each of its four branches and their boundaries (a blank project is no
-// project; a blank repository is none).
-func TestTheSectionRuleReadsRepositoryThenProjectThenOfficer(t *testing.T) {
+// TestTheSectionRuleReadsRepositoryThenProject: the rule alone, at each of
+// its three branches and their boundaries (a repository wins over a project;
+// a blank project or an `officer` with none is no project; a blank
+// repository is none).
+func TestTheSectionRuleReadsRepositoryThenProject(t *testing.T) {
 	for _, c := range []struct {
 		repository string
 		o          *fleetOfficer
@@ -85,8 +78,8 @@ func TestTheSectionRuleReadsRepositoryThenProjectThenOfficer(t *testing.T) {
 		{"Acme/Gizmo", &fleetOfficer{Project: "wobble"}, "acme/gizmo", "Acme/Gizmo"},
 		{"gizmo-notes", nil, "gizmo-notes", "gizmo-notes"},
 		{"", &fleetOfficer{Project: "Wobble"}, "officers//wobble", "Wobble officers"},
-		{" ", &fleetOfficer{Project: " "}, "officers//", "Officers"},
-		{"", &fleetOfficer{}, "officers//", "Officers"},
+		{" ", &fleetOfficer{Project: " "}, "", ""},
+		{"", &fleetOfficer{}, "", ""},
 		{"", nil, "", ""},
 	} {
 		key, name := fleetReportSection(c.repository, c.o)
@@ -96,24 +89,23 @@ func TestTheSectionRuleReadsRepositoryThenProjectThenOfficer(t *testing.T) {
 	}
 }
 
-// frOfficerFacts is one session per officer shape: an officer with a
-// declared repository and both items, a project-only officer, and a plain
-// session.
+// frOfficerFacts is an officer with both items, an officer with none, and a
+// plain session.
 func frOfficerFacts() fleetCollected {
 	at := func(m int) time.Time { return time.Date(2000, 1, 2, 9, m, 0, 0, time.UTC) }
 	base := func(key string) fleetFact {
 		return fleetFact{Subject: focus.MirrorSubject(key), State: "active", FirstAt: at(0), LastAt: at(30),
 			Titles: []focus.TitleAt{{Title: "Grooming the " + key, At: at(10)}}, Cwd: "/srv/fr/" + key}
 	}
-	withRepo := base("snorkel")
-	withRepo.Subject = focus.AgentSubject(31)
-	withRepo.Officer = &fleetOfficerFact{Project: "snorkel", Repo: "Acme/Snorkel",
+	withItems := base("snorkel")
+	withItems.Subject = focus.AgentSubject(31)
+	withItems.Officer = &fleetOfficerFact{Project: "snorkel",
 		Now:  &fleetOfficerItemFact{Title: "Answering the snorkel inbox", At: at(20)},
 		Last: &fleetOfficerItemFact{Title: "Filed the snorkel digest", At: at(5)}}
 	projectOnly := base("wobble")
 	projectOnly.Subject = focus.AgentSubject(32)
 	projectOnly.Officer = &fleetOfficerFact{Project: "wobble"}
-	return fleetCollected{Facts: []fleetFact{withRepo, projectOnly, base("plain")}}
+	return fleetCollected{Facts: []fleetFact{withItems, projectOnly, base("plain")}}
 }
 
 // frDoors is c encoded by the owner's reads (until bounds their items), the
@@ -155,26 +147,23 @@ func frJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// TestTheReportsOfficerFieldMeansItsDeclaration: the JSON contract, door by
+// TestTheReportsOfficerFieldMeansItsProject: the JSON contract, door by
 // door. The chief's tool carries `officer: {project}` on an officer's session
-// and nothing on any other, and `repository` is the officer's declared
-// repository in the rule's one spelling (lower case) — the field keeps its
-// meaning, "the repository the session works in"; repo stays the row's own
-// (none). The owner's reads add what the officer is on now and its last
-// finished item. The mail carries neither the key nor any of its values
-// (TestTheMailEncoderCarriesNoCollectorOnlyField pins the rest).
-func TestTheReportsOfficerFieldMeansItsDeclaration(t *testing.T) {
+// and nothing on any other (so the chief can group as the page does), and
+// `repository` keeps its meaning — an officer's agent has no checkout and no
+// pull requests, so it has none. The owner's reads add what the officer is
+// on now and its last finished item. The mail carries neither the key nor any
+// of its values (TestTheMailEncoderCarriesNoCollectorOnlyField pins the rest).
+func TestTheReportsOfficerFieldMeansItsProject(t *testing.T) {
 	reads, tool, mail, mailRaw := frDoors(t, frOfficerFacts(), time.Time{})
 	for door, rep := range map[string]fleetReport{"the owner's reads": reads, "the chief's tool": tool} {
 		if len(rep.Sessions) != 3 {
 			t.Fatalf("%s: %d sessions", door, len(rep.Sessions))
 		}
 		s0, s1, s2 := rep.Sessions[0], rep.Sessions[1], rep.Sessions[2]
-		if s0.Repository == nil || *s0.Repository != "acme/snorkel" || s0.Repo != nil {
-			t.Errorf("%s: the declared repository is not the officer's repository: %s", door, frJSON(t, s0))
-		}
-		if s1.Repository != nil || s2.Repository != nil || s2.Officer != nil {
-			t.Errorf("%s: a repository or officer appeared where none is declared: %s / %s", door, frJSON(t, s1), frJSON(t, s2))
+		if s0.Repository != nil || s1.Repository != nil || s2.Repository != nil || s2.Officer != nil {
+			t.Errorf("%s: a repository, or an officer on a plain session, appeared: %s / %s / %s", door,
+				frJSON(t, s0), frJSON(t, s1), frJSON(t, s2))
 		}
 		wantNow, wantLast := "null", "null"
 		if door == "the owner's reads" {
@@ -192,7 +181,7 @@ func TestTheReportsOfficerFieldMeansItsDeclaration(t *testing.T) {
 	if len(mail.Sessions) != 3 {
 		t.Fatalf("the mail describes %d sessions; want 3 (positive control): %s", len(mail.Sessions), mailRaw)
 	}
-	for _, never := range []string{`"officer"`, `"repository"`, "snorkel inbox", "snorkel digest", "Acme/Snorkel", "acme/snorkel"} {
+	for _, never := range []string{`"officer"`, `"repository"`, "snorkel inbox", "snorkel digest", "officers"} {
 		if strings.Contains(mailRaw, never) {
 			t.Errorf("the mail carries %q: %s", never, mailRaw)
 		}
@@ -219,21 +208,20 @@ func TestTheOwnersReadLeavesOutAnItemAfterTheWindow(t *testing.T) {
 	}
 }
 
-// TestAnOfficerBindsToItsDeclarationAndItsOwnClaim: fleetOfficerOf, the one
-// binding. A bound instance gets its officer's area and repository; Now is
-// the newest item claimed by THIS instance (a newer one another instance
-// holds, and a waiting item — held by no instance, even one naming it — are
-// skipped); Last is
-// the officer's newest finished item, by its headline. An agent named as an
-// officer's instance with the role's pinned name, but bound to no declared
-// officer, is an officer with no project; the same name without the pinned
-// source, or any other name, is no officer.
-func TestAnOfficerBindsToItsDeclarationAndItsOwnClaim(t *testing.T) {
+// TestAnOfficerInstanceLeadsWithItsOwnClaim: fleetOfficerOf. A bound
+// instance gets its officer's area as its project; Now is the newest item
+// claimed by THIS instance (a newer one another instance holds, and a
+// waiting item — held by no instance, even one naming it — are skipped);
+// Last is the officer's newest finished item, by its headline — the
+// officer's, so a sibling instance with no claim shows the same one (the
+// documented limit: a finished item records no instance).
+func TestAnOfficerInstanceLeadsWithItsOwnClaim(t *testing.T) {
 	at := func(m int) time.Time { return time.Date(2000, 1, 2, 9, m, 0, 0, time.UTC) }
-	o := officers.Officer{ID: "inbox:quibble", Repo: "acme/quibble", Owner: 7, MaxInstances: 2}
-	me := agents.Agent{Name: officers.InstanceName(o.ID, 1), OwnerID: 7, DisplayNameSource: agents.NameSystem}
+	o := officers.Officer{ID: "inbox:quibble", Owner: 7, MaxInstances: 2}
+	me := agents.Agent{Name: officers.InstanceName(o.ID, 1), OwnerID: 7}
+	sibling := agents.Agent{Name: officers.InstanceName(o.ID, 2), OwnerID: 7}
 	working := []builtin.ActivityItem{
-		{Event: builtin.EventWorking, At: at(40), Kind: "inbox.reply", Status: officers.StatusClaimed, ClaimedBy: officers.InstanceName(o.ID, 2)},
+		{Event: builtin.EventWorking, At: at(40), Kind: "inbox.reply", Status: officers.StatusClaimed, ClaimedBy: "someone-else"},
 		{Event: builtin.EventWorking, At: at(35), Kind: "inbox.ask", Status: officers.StatusWaiting},
 		// A waiting item is held by no instance, whatever claimed_by says.
 		{Event: builtin.EventWorking, At: at(33), Kind: "inbox.answer", Status: officers.StatusWaiting, ClaimedBy: me.Name},
@@ -242,47 +230,42 @@ func TestAnOfficerBindsToItsDeclarationAndItsOwnClaim(t *testing.T) {
 	}
 	finished := []builtin.ActivityItem{{Event: builtin.EventFinished, At: at(5), Kind: "quibble.daily-sweep", Status: "done",
 		Outcome: "done", Headline: "Swept 4 stale threads"}}
-	got := fleetOfficerOf(me, o, true, working, finished)
-	want := `{"Project":"quibble","Repo":"acme/quibble","Now":{"Title":"Quibble daily sweep","At":"2000-01-02T09:30:00Z"},` +
-		`"Last":{"Title":"Swept 4 stale threads","At":"2000-01-02T09:05:00Z"}}`
-	if frJSON(t, got) != want {
-		t.Errorf("bound instance\n  %s\nwant\n  %s", frJSON(t, got), want)
-	}
-	if got := fleetOfficerOf(me, o, true, nil, nil); frJSON(t, got) != `{"Project":"quibble","Repo":"acme/quibble","Now":null,"Last":null}` {
-		t.Errorf("bound, no items: %s", frJSON(t, got))
-	}
-	if got := fleetOfficerOf(me, officers.Officer{}, false, working, finished); frJSON(t, got) != `{"Project":"","Repo":"","Now":null,"Last":null}` {
-		t.Errorf("named, unbound: %s", frJSON(t, got))
-	}
-	unpinned := me
-	unpinned.DisplayNameSource = ""
-	if got := fleetOfficerOf(unpinned, officers.Officer{}, false, nil, nil); got != nil {
-		t.Errorf("an officer-named agent without the pinned name is an officer: %s", frJSON(t, got))
-	}
-	if got := fleetOfficerOf(agents.Agent{Name: "brisk-otter", DisplayNameSource: agents.NameSystem}, officers.Officer{}, false, nil, nil); got != nil {
-		t.Errorf("a plain agent is an officer: %s", frJSON(t, got))
+	last := `"Last":{"Title":"Swept 4 stale threads","At":"2000-01-02T09:05:00Z"}}`
+	for _, c := range []struct {
+		name string
+		a    agents.Agent
+		w, f []builtin.ActivityItem
+		want string
+	}{
+		{"this instance", me, working, finished,
+			`{"Project":"quibble","Now":{"Title":"Quibble daily sweep","At":"2000-01-02T09:30:00Z"},` + last},
+		{"its sibling, holding nothing", sibling, working, finished, `{"Project":"quibble","Now":null,` + last},
+		{"no items", me, nil, nil, `{"Project":"quibble","Now":null,"Last":null}`},
+	} {
+		if got := frJSON(t, fleetOfficerOf(c.a, o, c.w, c.f)); got != c.want {
+			t.Errorf("%s\n  %s\nwant\n  %s", c.name, got, c.want)
+		}
 	}
 }
 
 // TestTheCollectorsOfficerReadBindsByNameAndOwner: the reader the collector
 // calls (fleetOfficerReader) binds through THE binding rule (officerOf): the
-// declared officer's instance of its owner gets the officer's project and
-// repository; the same name under another owner is not that officer's (it is
-// still named as an officer's, so it has no project); no officer store reads
-// no items.
+// declared officer's instance of its owner gets the officer's project; the
+// same name under another owner, and a plain agent, are no officer's (nil:
+// the report treats them as any agent, so Other when they have no
+// repository); no officer store reads no items.
 func TestTheCollectorsOfficerReadBindsByNameAndOwner(t *testing.T) {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
-	o := officers.Officer{ID: "inbox:quibble", Repo: "acme/quibble", Owner: 7, MaxInstances: 1}
+	o := officers.Officer{ID: "inbox:quibble", Owner: 7, MaxInstances: 1}
 	s.officerRT = &officerRuntime{reg: officers.NewRegistry([]officers.Officer{o})}
 	read := s.fleetOfficerReader(t.Context())
 	name := officers.InstanceName(o.ID, 1)
 	if got := frJSON(t, read(agents.Agent{Name: name, OwnerID: 7, DisplayNameSource: agents.NameSystem})); got !=
-		`{"Project":"quibble","Repo":"acme/quibble","Now":null,"Last":null}` {
+		`{"Project":"quibble","Now":null,"Last":null}` {
 		t.Errorf("the owner's instance: %s", got)
 	}
-	if got := frJSON(t, read(agents.Agent{Name: name, OwnerID: 8, DisplayNameSource: agents.NameSystem})); got !=
-		`{"Project":"","Repo":"","Now":null,"Last":null}` {
-		t.Errorf("another owner's agent of that name: %s", got)
+	if got := read(agents.Agent{Name: name, OwnerID: 8, DisplayNameSource: agents.NameSystem}); got != nil {
+		t.Errorf("another owner's agent of that name: %s", frJSON(t, got))
 	}
 	if got := read(agents.Agent{Name: "brisk-otter", OwnerID: 7}); got != nil {
 		t.Errorf("a plain agent: %s", frJSON(t, got))

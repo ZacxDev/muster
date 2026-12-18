@@ -147,11 +147,10 @@ func fcMail(t *testing.T, c fleetCollected) string {
 func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
 	c := fcCollected(t)
 	// The in-prefix session is an OFFICER'S (fleetFact.Officer, sentinelled
-	// like every collector-only field — project, declared repository, what it
-	// is on and its last item): the mail must still carry none of it, no
-	// `officer` or `repository` key (the shape check below), and no section
-	// words.
-	if o := c.Facts[0].Officer; o == nil || o.Now == nil || o.Last == nil || o.Repo == "" {
+	// like every collector-only field — its project, what it is on and its
+	// last item): the mail must still carry none of it, no `officer` key (the
+	// shape check below), and no section words.
+	if o := c.Facts[0].Officer; o == nil || o.Now == nil || o.Last == nil || o.Project == "" {
 		t.Fatalf("the fixture's officer facts are not filled: %+v", o)
 	}
 	out := fcMail(t, c)

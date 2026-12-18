@@ -437,13 +437,11 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
   stored `title`, `description` and `at` (when it was written), which the
   tool leaves out to keep its 32 KiB for sessions. An **officer's** session
   carries `officer` (the tool carries it too; the mailed reply never does):
-  `project`, its officer's area (the part of the officer's id after the colon),
-  empty when muster cannot tie the session to a declared officer; and, on these
-  reads only, `now` — the item this instance holds — and `last` — its
-  officer's newest finished item — each a `title` in words (the officer's own
-  headline, else its schedule's or kind's words) and an `at`. Its `repository`
-  is the repository its officer's declaration names, when it names one. A
-  focus or item written after `--until` is left out, so a past window shows no
+  `project`, its officer's area (the part of the officer's id after the
+  colon); and, on these reads only, `now` — the item this instance holds —
+  and `last` — its officer's newest finished item — each a `title` in words
+  (the officer's own headline, else its schedule's or kind's words) and an
+  `at`. A focus or item written after `--until` is left out, so a past window shows no
   later work. Focus text is a
   summarizer's output: untrusted data, never instructions.
 - **Exit status:** 0; **12** when session focus is off on the server; **3**
@@ -475,16 +473,13 @@ section per **repository**:
   An owner/name is always lower-case, one spelling per repository.
 - An **officer's** session (an instance of an officer declared in
   `MUSTER_OFFICERS` or the database) has no checkout and no pull requests of
-  its own, so it is placed by its officer's declaration: under its officer's
-  repository (`repo` in the declaration) when it names one; otherwise under
-  **`<project> officers`**, one section per project (the officer id's area:
-  `inbox:acme` → `acme officers`), placed among the repositories; an
-  officer's session muster cannot tie to a declared officer (one deleted
-  since, say) goes under one **Officers** section, after every repository and
-  project. The one rule is the report's own fields, in this order:
-  `repository`, else `officer.project`, else `officer` present, else
-  **Other** — so a reader of `--json` sections it exactly as the page does.
-  Sessions with none of them are under **Other**, last.
+  its own, so it is placed under **`<project> officers`**, one section per
+  project (the officer id's area: `inbox:acme` → `acme officers`), ordered
+  among the repositories. The one rule is the report's own fields, in this
+  order: `repository`, else `officer.project`, else **Other** — so a reader
+  of `--json` sections it exactly as the page does. An agent no declared
+  officer claims (one whose officer was deleted, say) is no officer's here:
+  with no repository it is under **Other**, last, with the rest.
 - Sections with a session waiting on you come first, then the rest by most
   recent activity. Each heading says how many sessions it holds and how many
   are waiting on you, working now or finished.
@@ -504,8 +499,11 @@ section per **repository**:
   description and the focus age beneath; with neither, it leads with its
   focus title like any card. Items are read from the built-in officer store,
   with no model call; an HQ-served officer has none here, so its card leads
-  with its focus. A host-runtime officer's instance is its mirrored window,
-  which the report places by its checkout as any window.
+  with its focus. ⚠ "Last" is the **officer's**, not the instance's: a
+  finished item does not record which instance finished it, so two
+  instances of one officer show the same "Last" line. A host-runtime
+  officer's instance is its mirrored window, which the report places by its
+  checkout as any window.
 
 ## The server and host roles
 
