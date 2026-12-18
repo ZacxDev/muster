@@ -141,11 +141,11 @@ func TestOnePhraseNeedsYou(t *testing.T) {
 	}
 }
 
-// TestTheUnclaimedNoticeStoresItsStartTime (item 11): the notice muster
-// files stores WHEN the instance started, as an exact UTC time — never "N
-// minutes ago", which froze at the moment it was written. Red at
+// TestTheUnclaimedNoticeStoresNoAge (item 11): the notice muster files
+// carries NO relative age — "N minutes ago" froze at the moment it was
+// written; the card draws its live age from its CreatedAt. Red at
 // origin/main: "started on <host> 10 minutes ago".
-func TestTheUnclaimedNoticeStoresItsStartTime(t *testing.T) {
+func TestTheUnclaimedNoticeStoresNoAge(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	att := newMemAttention()
 	r.s.ext.Attention = att
@@ -166,9 +166,12 @@ func TestTheUnclaimedNoticeStoresItsStartTime(t *testing.T) {
 		t.Fatalf("no unclaimed notice: %+v", open)
 	}
 	q := open[0].Question
-	want := "started on " + hostOffHost + " at " + h.CreatedAt.UTC().Format("2006-01-02 15:04") + " UTC"
-	if !strings.Contains(q, want) || strings.Contains(q, "minutes ago") {
-		t.Fatalf("the stored notice %q does not store its start (%q), or still says minutes ago", q, want)
+	want := "Officer " + offB + ": instance " + h.Instance + " started on " + hostOffHost + " (window agents:" + h.Window + ") and has not claimed its item. "
+	if !strings.HasPrefix(q, want) {
+		t.Errorf("the stored notice\n%q\ndoes not begin\n%q", q, want)
+	}
+	if regexp.MustCompile(`\d+ (minute|min|hour|h|day)s? ago|just now`).MatchString(q) {
+		t.Errorf("the stored notice carries a relative age: %q", q)
 	}
 }
 

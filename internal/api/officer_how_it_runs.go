@@ -314,7 +314,7 @@ func lastRunHref(session string, sc officerScope, id string) string {
 }
 
 // runTimesHTML is How it runs' top at now: "Next run" — in relative words
-// (ui.RelativeUntil), with its schedule's time in words — and "Last run" —
+// kept live (ui.RelativeUntilHTML), with its schedule's time in words — and "Last run" —
 // how long ago (ui.RelativeWhenHTML, redrawn against the reader's clock) and
 // what it was, ONE link to what it did. Nothing else.
 func runTimesHTML(rt runTimes, now time.Time) string {
@@ -328,7 +328,8 @@ func runTimesHTML(rt runTimes, now time.Time) string {
 	case rt.next == nil:
 		b.WriteString(`Not scheduled: it runs when you give it work or something sends it some.`)
 	default:
-		b.WriteString(`<time datetime="` + rt.next.UTC().Format(time.RFC3339) + `" data-next-run-at>` + esc(capFirst(ui.RelativeUntil(*rt.next, now))) + `</time>` +
+		// Live: the page's relative-time script redraws it as it nears.
+		b.WriteString(`<span data-next-run-at>` + ui.RelativeUntilHTML(*rt.next, now) + `</span>` +
 			`<span class="text-fg2"> · ` + esc(rt.nextWords) + `</span>`)
 	}
 	b.WriteString(`</dd><dt class="text-fg2">Last run</dt><dd class="min-w-0 break-words text-fg" data-last-run>`)

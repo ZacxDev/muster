@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,13 @@ func TestHowItRunsSaysOnlyTheNextAndTheLastRun(t *testing.T) {
 	out := runTimesHTML(runTimes{schedulesRead: true, next: &next, nextWords: "Weekdays at 15:10 UTC",
 		last: &lastRun{at: passNow.Add(-2*time.Hour - 5*time.Minute), title: "Checked the overnight backups", href: "/agents/officer-example-1/s/41"}}, passNow)
 	top := strings.Join(strings.Fields(visibleText(out)), " ")
-	if want := "Next run In 3 h · Weekdays at 15:10 UTC Last run 2 h ago · Checked the overnight backups"; top != want {
+	if want := "Next run in 3 h · Weekdays at 15:10 UTC Last run 2 h ago · Checked the overnight backups"; top != want {
 		t.Errorf("How it runs' top reads\n%q\nwant\n%q", top, want)
+	}
+	// Next run is LIVE: a <time> the relative-time script redraws (its
+	// instant in data-rel-until), never a server-frozen string.
+	if !strings.Contains(out, `<span data-next-run-at><time datetime="2026-03-10T15:10:00Z" data-rel-until="`+strconv.FormatInt(next.UnixMilli(), 10)+`">in 3 h</time></span>`) {
+		t.Errorf("Next run is not a live <time data-rel-until>:\n%s", out)
 	}
 	links := regexp.MustCompile(`<a href="([^"]*)"[^>]*data-last-run-link>`).FindAllStringSubmatch(out, -1)
 	if len(links) != 1 || links[0][1] != "/agents/officer-example-1/s/41" {
@@ -221,26 +227,16 @@ func TestEditLimitHoldsWhatTheOldCardScattered(t *testing.T) {
 	}
 }
 
-// TestTheUnclaimedNoticeReadsRelativeToNow (item 11): the stored start time
-// is drawn against the moment it is read — 30 min, then 3 h, then a day
-// later — and a notice stored the old way is left as it was.
-func TestTheUnclaimedNoticeReadsRelativeToNow(t *testing.T) {
-	start := time.Date(2026, 3, 10, 9, 0, 0, 0, time.UTC)
-	q := "Officer example:officer: instance officer-example-1 " + unclaimedStartedWords("laptop", start) + " (window agents:@3) and has not claimed its item. Open the window to see."
-	for _, c := range []struct {
-		at   time.Time
-		want string
-	}{
-		{start.Add(30 * time.Minute), "Officer example:officer: instance officer-example-1 started on laptop 30 min ago (window agents:@3) and has not claimed its item. Open the window to see."},
-		{start.Add(3 * time.Hour), "Officer example:officer: instance officer-example-1 started on laptop 3 h ago (window agents:@3) and has not claimed its item. Open the window to see."},
-		{start.Add(25 * time.Hour), "Officer example:officer: instance officer-example-1 started on laptop 1 day ago (window agents:@3) and has not claimed its item. Open the window to see."},
-	} {
-		if got := unclaimedQuestionAt(q, c.at); got != c.want {
-			t.Errorf("read at %v:\n got %q\nwant %q", c.at, got, c.want)
-		}
+// TestThePRQueueCardIsCompactAndOnlyWhenNonEmpty (D2): the queue's one
+// surface draws nothing for an empty queue, and one line per queued create —
+// repository · branch, how long it waited — with no item ids or heads.
+func TestThePRQueueCardIsCompactAndOnlyWhenNonEmpty(t *testing.T) {
+	if got := prQueueCardHTML(nil, passNow); got != "" {
+		t.Fatalf("an empty queue draws %q", got)
 	}
-	old := "Officer example:officer: instance officer-example-1 started on laptop 10 minutes ago (window agents:@3) and has not claimed its item."
-	if got := unclaimedQuestionAt(old, start); got != old {
-		t.Errorf("an old notice was rewritten: %q", got)
+	out := prQueueCardHTML([]officers.QueuedPR{{ID: 7, Repo: "example-org/example-repo", Branch: "fix-backup-check", Item: 41, HeadSHA: "0123456789abcdef0123", QueuedAt: passNow.Add(-2 * time.Hour)}}, passNow)
+	top := strings.Join(strings.Fields(visibleText(out)), " ")
+	if want := "Queued pull requests example-org/example-repo · fix-backup-check queued 2 h ago"; top != want {
+		t.Errorf("the card reads %q, want %q", top, want)
 	}
 }

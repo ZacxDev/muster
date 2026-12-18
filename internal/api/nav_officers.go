@@ -58,12 +58,9 @@ type officerDraftsReader interface {
 	PendingOfficerDrafts(ctx context.Context, owners []int64, now time.Time) ([]plugins.Draft, error)
 }
 
-// officerStuckAfter is how long work may wait on a live or trial officer with
-// nothing claimed or finished before its row and list entry say it is stuck
-// (an operator decision: a stuck officer must never read as "running · N
-// queued"). Long
-// enough for a scheduled wake and a slow item; short enough to be seen the
-// same day.
+// officerStuckAfter is THE stuck threshold (docs/officers-builtin.md#stuck):
+// long enough for a scheduled wake and a slow item, short enough to be seen
+// the same day.
 const officerStuckAfter = 2 * time.Hour
 
 // officerStuckFor is THE stuck rule, over an officer's NavState at now: it is

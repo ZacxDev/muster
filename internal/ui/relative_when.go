@@ -90,6 +90,16 @@ func RelativeUntil(t, now time.Time) string {
 	return PlainWhen(t, now)
 }
 
+// RelativeUntilHTML is a time still to come, t, as RelativeUntil's words, in
+// a <time> relativeWhenJS redraws against the reader's clock as it nears
+// ("in 3 h", then "in 59 min", then "now"): its datetime the exact time,
+// data-rel-until the same instant in Unix milliseconds, its text the server's
+// fallback. Never a server-frozen string.
+func RelativeUntilHTML(t, now time.Time) string {
+	return `<time datetime="` + t.UTC().Format(time.RFC3339) + `" data-rel-until="` + strconv.FormatInt(t.UnixMilli(), 10) + `">` +
+		html.EscapeString(RelativeUntil(t, now)) + `</time>`
+}
+
 // RelativeWhenScript is relativeWhenJS, for a document that does not load the
 // app's script (the page view's shell: its switcher's times).
 func RelativeWhenScript() string { return relativeWhenJS }
@@ -115,7 +125,28 @@ var relativeWhenJS = `
       if (t.getFullYear() === y.getFullYear()) return 'on ' + t.toLocaleDateString([], { month: 'short', day: 'numeric' });
       return 'on ' + t.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
     };
+    // RelativeUntil's words: a time still to come.
+    var until = function (ms, now) {
+      var d = ms - now;
+      if (d <= 0) return 'now';
+      if (d < 60000) return 'in under a minute';
+      if (d < 3600000) return 'in ' + Math.floor(d / 60000) + ' min';
+      if (d < 86400000) return 'in ' + Math.floor(d / 3600000) + ' h';
+      if (d < DAYS * 86400000) { var n = Math.floor(d / 86400000); return n === 1 ? 'in 1 day' : 'in ' + n + ' days'; }
+      var t = new Date(ms), y = new Date(now);
+      if (t.getFullYear() === y.getFullYear()) return 'on ' + t.toLocaleDateString([], { month: 'short', day: 'numeric' });
+      return 'on ' + t.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+    };
     var draw = function () {
+      var us = document.querySelectorAll('time[data-rel-until]');
+      for (var j = 0; j < us.length; j++) {
+        try {
+          var um = parseInt(us[j].getAttribute('data-rel-until'), 10);
+          if (!um) continue;
+          us[j].textContent = until(um, Date.now());
+          us[j].title = new Date(um).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+        } catch (e) {}
+      }
       var ts = document.querySelectorAll('time[data-rel-when]');
       var now = Date.now();
       for (var i = 0; i < ts.length; i++) {

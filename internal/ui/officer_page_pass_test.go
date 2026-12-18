@@ -149,3 +149,22 @@ func TestRelativeUntilAndWhenWithAFixedClock(t *testing.T) {
 		t.Errorf("RelativeWhen(now-2h5m) = %q, want 2 h ago", got)
 	}
 }
+
+// TestTheRelativeScriptRedrawsATimeToCome: the app's relative-time script
+// (loaded on every nav document) redraws a <time data-rel-until> with
+// RelativeUntil's words, so a "Next run" is never a server-frozen string.
+func TestTheRelativeScriptRedrawsATimeToCome(t *testing.T) {
+	for _, want := range []string{`document.querySelectorAll('time[data-rel-until]')`, `if (d < 3600000) return 'in ' + Math.floor(d / 60000) + ' min';`, `if (d <= 0) return 'now';`} {
+		if !strings.Contains(relativeWhenJS, want) {
+			t.Errorf("the relative-time script lacks %q", want)
+		}
+	}
+	at := time.Date(2026, 3, 10, 15, 10, 0, 0, time.UTC)
+	if got, want := RelativeUntilHTML(at, at.Add(-3*time.Hour)), `<time datetime="2026-03-10T15:10:00Z" data-rel-until="1773155400000">in 3 h</time>`; got != want {
+		t.Errorf("RelativeUntilHTML = %s, want %s", got, want)
+	}
+	doc := renderNode(t, NavDocument(NavDocumentView{Title: "x", Main: "<p>x</p>"}))
+	if !strings.Contains(doc, "time[data-rel-until]") {
+		t.Error("a nav document does not load the script that redraws it")
+	}
+}

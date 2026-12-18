@@ -30,14 +30,24 @@ the admin API.
 **Officers** in the sidebar (under **More**; shown whenever muster has a
 database) opens `/officers`: your officers, and each team's you belong to, one row each with its id, where it
 runs, its status — **Live**, **Trial run**, **Paused**, or **Not running** with
-the reason — and how many items and asks are open on it, how many decisions
-wait on you (*2 waiting on you*) and how many of its [What it did](#an-officers-page)
+the reason — and how many items are open on it (or that it is
+[stuck](#stuck)), how many things from it need you (*2 need you*: its
+drafts, asks and refusals) and how many of its [What it did](#an-officers-page)
 entries are new since you last opened its page (*3 new*). An officer
 `MUSTER_OFFICERS` declares is listed **read-only**.
 
 At the top, **Needs you** gathers every officer of yours (and your teams')
-that has a decision waiting on you, with how many, each a link to that
+that has something that needs you, with how many, each a link to that
 officer's own Needs-you section.
+
+<a id="stuck"></a>**Stuck.** A live or trial-run officer is **stuck** when
+work is due for it and nothing has been claimed or finished for **2 hours**
+(`officerStuckAfter`): long enough for a scheduled wake and a slow item,
+short enough to be seen the same day. Its list row and sidebar row then say
+*stuck: nothing claimed for N h* instead of its open or queued count. Work
+counts from when it was queued, or from the officer's last finished item if
+that is later; a paused officer, one an instance is working for, and one
+its daily limit holds (**held**) are never stuck.
 
 Under the list, **Where officers can run here** reads the server's own state:
 pods (available only with the Kubernetes agent plane, else why not), each of
@@ -51,8 +61,9 @@ No machine listed means none is mirrored: run `muster-mirror` with
 only when you can see an officer) lists every officer you can see — yours and
 your teams' (each labelled with its team) — one row each, awake or asleep. A
 row says
-whether the officer is running or asleep and how many items are queued for
-it; with a `daily_budget_usd` ([Daily budget](#daily-budget-and-routine-batching)) it also shows the day's spend against it
+whether the officer is running or asleep (or **Paused**, **Trial run**, or
+[stuck](#stuck)) and how many items are queued for
+it — **Idle** only when nothing is queued and nothing needs you; with a `daily_budget_usd` ([Daily budget](#daily-budget-and-routine-batching)) it also shows the day's spend against it
 (`$6.40 / $10`) and **held** once the cap has stopped it for the day (nothing
 when it has no budget, and no figure when the spend could not be read), and
 **N new** while some of its work finished since you last opened its page
@@ -60,7 +71,8 @@ when it has no budget, and no figure when the spend could not be read), and
 pushes you nothing: this count is how you notice it. It
 opens the running instance's chat, else the officer's page. An officer's
 instances are never rows of the **Agents** tab, even one that waits on you:
-its officer's row says **waiting** instead, and the **Officers** tab's count
+its officer's row says **needs you** instead (**N need you** when its
+drafts, asks or refusals wait on you), and the **Officers** tab's count
 says how many officers wait. A team officer is the same. A host officer's row
 says neither running nor asleep (its instances are mirrored windows) and opens
 its page.

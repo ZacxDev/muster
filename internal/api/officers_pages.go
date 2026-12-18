@@ -2374,10 +2374,8 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// the Activity tab says in words (each item's ids behind its ⓘ) and
 	// GET /api/officers/defs/{officer}/items answers whole. Its one part
 	// reachable nowhere else, a draft officer's queued pull requests, is its
-	// own card, drawn only for an officer that has that queue.
-	if pr := s.officerPRQueueHTML(ctx, sc, v.ID); pr != "" {
-		b.WriteString(`<section class="` + adminCard + `" id="officer-pr-queue-card">` + pr + `</section>`)
-	}
+	// own compact card, drawn only while that queue holds something.
+	b.WriteString(s.officerPRQueueHTML(ctx, sc, v.ID))
 
 	// Its spend is the Needs-you section's spend strip (officerRunHTML),
 	// whose Edit limit holds the last 7 days' usage (officerUsageWeek).

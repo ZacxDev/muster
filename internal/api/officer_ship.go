@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officership"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -922,12 +923,15 @@ func (p prLoops) InLoop(ctx context.Context, repo string, n int) (bool, error) {
 	return st == officers.PRLoopInLoop, err
 }
 
-// officerPRQueueHTML is the officer page's "Queued pull requests" section
-// (inside Technical details): draft officer id's creates the open cap held
-// back, oldest first — the order muster opens them in — or "" for an officer
-// that is not scope sc's own draft officer with a queue. Read through the
-// officer's own ship runtime, acting as its owner, so it shows exactly the
-// queue the sweep drains.
+// officerPRQueueHTML is the officer page's "Queued pull requests" card:
+// draft officer id's creates the open cap held back, oldest first — the order
+// muster opens them in — one compact line each (repository · branch, how long
+// it has waited). It is the ONE place the queue is shown (the officer is told
+// at its create, HQ once at the drain; neither lists it), so it stays — but
+// drawn only while the queue holds something: "" for an empty queue, one that
+// cannot be read (logged), and an officer that is not scope sc's own draft
+// officer with a queue. Read through the officer's own ship runtime, acting
+// as its owner, so it shows exactly the queue the sweep drains.
 func (s *Server) officerPRQueueHTML(ctx context.Context, sc officerScope, id string) string {
 	if s.officerRT == nil || s.officerRT.reg == nil {
 		return ""
@@ -940,32 +944,28 @@ func (s *Server) officerPRQueueHTML(ctx context.Context, sc officerScope, id str
 	if rt == nil || rt.gate == nil || rt.gate.Queue == nil {
 		return ""
 	}
-	esc := html.EscapeString
-	var b strings.Builder
-	b.WriteString(`<section class="flex flex-col gap-3" id="officer-pr-queue"><h2 class="text-sm font-semibold text-fg">Queued pull requests</h2>`)
 	list, err := rt.gate.Queue.List(ctx, "")
-	switch {
-	case err != nil:
+	if err != nil {
 		s.logger.Printf("officers: read %s's pull-request queue: %v", o.ID, err)
-		b.WriteString(`<p class="text-sm text-fg2">Its pull-request queue could not be read just now.</p>`)
-	case len(list) == 0:
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-pr-queue-empty">None. A draft held back by the open-pull-request limit waits here until a slot frees.</p>`)
-	default:
-		b.WriteString(`<ol class="flex flex-col divide-y divide-line">`)
-		for i, q := range list {
-			b.WriteString(`<li class="flex flex-col py-2" data-pr-queue="` + strconv.FormatInt(q.ID, 10) + `"><span class="break-words text-sm text-fg">` +
-				esc(fmt.Sprintf("%d. %s · %s", i+1, q.Repo, q.Branch)) + `</span><span class="text-xs text-fg2">` +
-				esc(fmt.Sprintf("item %d · queued %s · head %s", q.Item, fmtTime(q.QueuedAt), shortHead(q.HeadSHA))) + `</span></li>`)
-		}
-		b.WriteString(`</ol>`)
+		return ""
 	}
-	b.WriteString(`</section>`)
-	return b.String()
+	return prQueueCardHTML(list, s.officerNow())
 }
 
-func shortHead(sha string) string {
-	if len(sha) > 12 {
-		return sha[:12]
+// prQueueCardHTML is the queued pull requests' card at now; "" for none.
+func prQueueCardHTML(list []officers.QueuedPR, now time.Time) string {
+	if len(list) == 0 {
+		return ""
 	}
-	return sha
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<section class="` + adminCard + `" id="officer-pr-queue-card"><h2 class="text-base font-semibold text-fg">Queued pull requests</h2>` +
+		`<ol class="flex flex-col gap-1" id="officer-pr-queue">`)
+	for _, q := range list {
+		b.WriteString(`<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-pr-queue="` + strconv.FormatInt(q.ID, 10) + `">` +
+			`<span class="min-w-0 break-words text-fg">` + esc(q.Repo+" · "+q.Branch) + `</span>` +
+			`<span class="text-xs text-fg2">queued ` + esc(ui.RelativeWhen(q.QueuedAt, now)) + `</span></li>`)
+	}
+	b.WriteString(`</ol></section>`)
+	return b.String()
 }

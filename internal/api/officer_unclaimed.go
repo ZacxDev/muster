@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
-	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -156,14 +154,12 @@ func unclaimedCause(o officers.Officer, v mirror.HostView, w mirror.Window) stri
 // (the compare-and-swap that makes it one per spawn).
 func (s *Server) raiseUnclaimedNotice(ctx context.Context, st officers.HostSpawnStore, o officers.Officer, r officers.HostSpawn, cause string) {
 	actx := s.attentionPrincipal(ctx, o.Owner)
-	// 🔴 THE START TIME IS STORED, NEVER "N minutes ago": a stored relative
-	// phrase is frozen at the moment it was written, and a card read hours
-	// later still said "10 minutes ago". The notice stores when the
-	// instance started (unclaimedStartedWords: an exact UTC time, true
-	// wherever it is read — a push, attention_list), and the app draws it
-	// relative to the moment it is read (unclaimedQuestionAt, in askItem).
-	q := fmt.Sprintf("Officer %s: instance %s %s (window %s:%s) and has not claimed its item. %s.",
-		o.ID, r.Instance, unclaimedStartedWords(o.Host, r.CreatedAt), mirror.AgentSpawnSession, r.Window, cause)
+	// 🔴 NO AGE IN THE STORED SENTENCE: an age written into stored text
+	// ("10 minutes ago") is frozen at the moment it is written and wrong at
+	// every later read. The card draws the notice's live age from its
+	// CreatedAt (askSenderHeadHTML), which is all the reader needs.
+	q := fmt.Sprintf("Officer %s: instance %s started on %s (window %s:%s) and has not claimed its item. %s.",
+		o.ID, r.Instance, o.Host, mirror.AgentSpawnSession, r.Window, cause)
 	a, err := s.ext.Attention.Create(actx, attention.New{Asker: attention.Asker{System: true, Label: officerAskLabel(o.ID)}, Question: q, Notice: true})
 	if err != nil {
 		s.logger.Printf("officers: %s: raise the unclaimed notice for spawn %d: %v", r.Instance, r.ID, err)
@@ -253,31 +249,3 @@ func (s *Server) hostInstanceClaimed(ctx context.Context, o officers.Officer, in
 	}
 }
 
-// unclaimedStartedLayout is the exact time an unclaimed notice stores for
-// when its instance started.
-const unclaimedStartedLayout = "2006-01-02 15:04 UTC"
-
-// unclaimedStartedWords is the notice's "started on <host> at <UTC time>":
-// THE format unclaimedQuestionAt reads back (one file writes and parses it).
-func unclaimedStartedWords(host string, at time.Time) string {
-	return "started on " + host + " at " + at.UTC().Format(unclaimedStartedLayout)
-}
-
-// unclaimedStartedRe finds unclaimedStartedWords' time in a notice's text.
-var unclaimedStartedRe = regexp.MustCompile(`^(Officer \S+: instance \S+ started on \S+) at (\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC)`)
-
-// unclaimedQuestionAt is an unclaimed notice's text q as read at now: its
-// stored start time drawn relative to now ("started on laptop 3 h ago",
-// ui.RelativeWhen's words). Any other text, and a notice stored before the
-// start time was (its old "N minutes ago"), is returned as it is.
-func unclaimedQuestionAt(q string, now time.Time) string {
-	m := unclaimedStartedRe.FindStringSubmatchIndex(q)
-	if m == nil {
-		return q
-	}
-	at, err := time.Parse(unclaimedStartedLayout, q[m[4]:m[5]])
-	if err != nil {
-		return q
-	}
-	return q[m[2]:m[3]] + " " + ui.RelativeWhen(at, now) + q[m[1]:]
-}
