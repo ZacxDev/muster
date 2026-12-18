@@ -586,7 +586,10 @@ repository (outside a repository it is the working directory's own name — a
 year, a home directory), so a session with no GitHub origin and no pull
 requests has **no** repository — no chip in the dock or the palette, no
 `repository` on its `fleet_list` / `fleet_search` row, and the Work
-report's **Other** section.
+report's **Other** section. A window's GitHub repository comes from its host, so a
+host running a `muster-mirror` too old to report it (before the GitHub
+repository field) gives its sessions no repository — no chip — until it is
+upgraded, unless their pull requests name one.
 
 The pull requests weigh most because they are where the work lands: a
 session that sits in one checkout — a hub or infrastructure repository — but

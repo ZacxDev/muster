@@ -461,7 +461,7 @@ section per **repository**:
 
 - A session's repository is the report's `repository`, by the one repository
   rule: [focus.md](focus.md#the-repository), over its pull requests in the
-  window. A session with none is under **Other**.
+  window. A session with no repository is under **Other**.
 - An **officer's** session (an instance of an officer declared in
   `MUSTER_OFFICERS` or the database) has no checkout and no pull requests of
   its own, so it is placed under **`<project> officers`**, one section per

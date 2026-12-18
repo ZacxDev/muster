@@ -425,6 +425,54 @@ func TestTheListingReadsAWindowsDispatch(t *testing.T) {
 	}
 }
 
+// TestGitHubRemoteShapes: githubRepoOf names the repository of a GitHub
+// remote in every common shape — scp-style with any user or none, GitHub's
+// ssh-over-443 host, an ssh:// URL with a user and a port, https with or
+// without .git and with credentials — and an ssh host ALIAS (a ~/.ssh/config
+// name: no dot, or "github.com-<suffix>") whose path is exactly <owner>/<name>. A
+// dotted host that is not GitHub's (another forge) names none, in either ssh
+// shape, and so does a path that is not exactly <owner>/<name>.
+//
+// Red before: every alias, ssh.github.com, a non-"git" user, a userless
+// scp-style remote and the www host named none.
+func TestGitHubRemoteShapes(t *testing.T) {
+	for _, c := range []struct{ raw, want string }{
+		{"git@github.com:Acme/Widgets.git", "acme/widgets"},
+		{"git@github.com:acme/widgets", "acme/widgets"},
+		{"git@github.com:acme/widgets.git/", "acme/widgets"},
+		{"org-12345@github.com:acme/widgets.git", "acme/widgets"},
+		{"github.com:acme/widgets.git", "acme/widgets"},
+		{"git@ssh.github.com:acme/widgets.git", "acme/widgets"},
+		{"ssh://git@ssh.github.com:443/acme/widgets.git", "acme/widgets"},
+		{"ssh://git@github.com:22/acme/widgets", "acme/widgets"},
+		{"ssh://git@github.com/acme/widgets.git", "acme/widgets"},
+		{"https://github.com/acme/widgets", "acme/widgets"},
+		{"https://github.com/acme/widgets.git", "acme/widgets"},
+		{"https://user:token@github.com/acme/widgets.git", "acme/widgets"},
+		{"https://www.github.com/acme/widgets", "acme/widgets"},
+		{"git@gh-work:acme/widgets.git", "acme/widgets"},
+		{"gh-work:acme/widgets", "acme/widgets"},
+		{"git@github.com-work:acme/widgets.git", "acme/widgets"},
+		{"ssh://git@gh-work/acme/widgets.git", "acme/widgets"},
+		// Not GitHub's, or not <owner>/<name>.
+		{"git@gitlab.com:acme/widgets.git", ""},
+		{"ssh://git@gitlab.com/acme/widgets.git", ""},
+		{"https://gitlab.com/acme/widgets", ""},
+		{"https://gh-work/acme/widgets", ""},
+		{"git@gh-work:acme/sub/widgets.git", ""},
+		{"git@github.com:acme/../x", ""},
+		{"git@github.com:acme", ""},
+		{"/srv/git/widgets.git", ""},
+		{"./widgets", ""},
+		{"C:/src/widgets", ""},
+		{"", ""},
+	} {
+		if got := githubRepoOf(c.raw); got != c.want {
+			t.Errorf("githubRepoOf(%q) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+}
+
 // TestRepoURLsAndRatesParse: the remote URLs a clone may have, and the rate flag.
 func TestRepoURLsAndRatesParse(t *testing.T) {
 	for raw, want := range map[string]string{

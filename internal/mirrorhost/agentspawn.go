@@ -914,16 +914,36 @@ func checkBase(ctx context.Context, git, base string) error {
 }
 
 // githubRepoOf is the <owner>/<repo> a GitHub remote URL names (lowercased),
-// "" for any other URL.
+// "" for any other URL. The shapes: scp-style "[user@]host:owner/name" and
+// "ssh://[user@]host[:port]/owner/name" for an ssh host sshGitHubHost takes;
+// "https://" / "git://" (credentials allowed) on github.com or
+// www.github.com. ".git" and a trailing "/" are dropped. The CONFIGURED url:
+// insteadOf rewrites are not applied (resolveClone and the window's
+// repository both read the config, never `remote get-url`).
 func githubRepoOf(raw string) string {
 	raw = strings.TrimSpace(raw)
 	var path string
-	switch {
-	case strings.HasPrefix(raw, "git@github.com:"):
-		path = strings.TrimPrefix(raw, "git@github.com:")
-	default:
+	if host, p, ok := scpRemote(raw); ok {
+		if !sshGitHubHost(host) {
+			return ""
+		}
+		path = p
+	} else {
 		u, err := url.Parse(raw)
-		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Scheme != "https" && u.Scheme != "ssh" && u.Scheme != "git") {
+		if err != nil {
+			return ""
+		}
+		h := strings.ToLower(u.Hostname())
+		switch u.Scheme {
+		case "ssh":
+			if !sshGitHubHost(h) {
+				return ""
+			}
+		case "https", "git":
+			if h != "github.com" && h != "www.github.com" {
+				return ""
+			}
+		default:
 			return ""
 		}
 		path = strings.TrimPrefix(u.Path, "/")
@@ -933,6 +953,40 @@ func githubRepoOf(raw string) string {
 		return ""
 	}
 	return strings.ToLower(path)
+}
+
+// scpRemote splits git's scp-like remote "[user@]host:path" — git's own test:
+// no "://", and a ':' before any '/' — into its host and path. A path is kept
+// as written, so an absolute one ("host:/srv/x") is never an <owner>/<name>.
+func scpRemote(raw string) (host, path string, ok bool) {
+	if strings.Contains(raw, "://") {
+		return "", "", false
+	}
+	i := strings.IndexByte(raw, ':')
+	if i <= 0 || strings.Contains(raw[:i], "/") {
+		return "", "", false
+	}
+	host = raw[:i]
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		host = host[at+1:]
+	}
+	return strings.ToLower(host), raw[i+1:], host != ""
+}
+
+// sshGitHubHost reports whether an ssh remote's host h (lower case) is
+// GitHub's: github.com, ssh.github.com (ssh over port 443), or an ssh host
+// ALIAS — a ~/.ssh/config Host name, which this host does not resolve — that
+// is either dot-free ("gh-work"; not localhost) or "github.com-<suffix>". A
+// dotted host otherwise is another server (another forge, an enterprise
+// install), never taken for GitHub, since a spawn matches a clone by it.
+func sshGitHubHost(h string) bool {
+	switch {
+	case h == "github.com" || h == "ssh.github.com" || strings.HasPrefix(h, "github.com-"):
+		return true
+	case h == "" || h == "localhost" || strings.Contains(h, "."):
+		return false
+	}
+	return true
 }
 
 // resolveClone is the repository of repo directly under a root that the
