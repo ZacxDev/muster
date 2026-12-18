@@ -1063,7 +1063,8 @@ func (principalPlugins) Authenticate(_ context.Context, tok string) (plugins.Plu
 	if tok == pPluginToken {
 		return plugins.Plugin{ID: 9, Name: "principal-test",
 			// Every capability, so the probe reaches every plugin route's handler.
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp}}.OwnedBy(authz.OperatorUserID), nil
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp,
+				plugins.CapPostMetrics}}.OwnedBy(authz.OperatorUserID), nil
 	}
 	if tok == pServerPluginToken {
 		origin, entry := "https://*.plugin.example.test", "https://app.plugin.example.test/enter"
