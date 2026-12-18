@@ -145,7 +145,7 @@ for (const vp of vps) {
       // How it runs: on top only the next run (relative, with its time in
       // words) and the last; the schedule's time in words, what it does under
       // it, its cron only behind the ⓘ — folded under one disclosure.
-      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Weekdays at 09:00 UTC');
+      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Its morning run');
       await page.locator('#officer-schedules-more > summary').click();
       const at = page.locator('#officer-schedules [data-schedule-time="0 9 * * 1-5"]');
       await expect(at.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');

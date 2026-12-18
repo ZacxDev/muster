@@ -56,7 +56,7 @@ func TestTheHeadCardMergesTheInstructionsPreviewAndWhatItUses(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	head := headCard(t, page)
-	preview := regexp.MustCompile(`(?s)<div [^>]*data-charter-preview>(.*?)</div><details`).FindStringSubmatch(head)
+	preview := regexp.MustCompile(`(?s)data-charter-preview>(.*?)</div><details`).FindStringSubmatch(head)
 	if preview == nil || !strings.Contains(preview[1], "Line four: wait for approval.") || strings.Contains(preview[1], "Line five") {
 		t.Errorf("the preview is not the first four lines: %q", preview)
 	}
@@ -146,15 +146,21 @@ func TestATabIsChosenByTheURLAndARedirectLandsOnIt(t *testing.T) {
 	}
 }
 
-// TestTheOfficerPageTakesTheFullWidth (i): its column is the agent page's
-// ladder (ui.NavDocumentColumnClass, every nav page's default), not a narrow
-// one, with the 16px gutter (px-4) on a phone.
+// TestTheOfficerPageTakesTheFullWidth (i): its column is THE AGENT PAGE'S
+// (ui.NavDocumentAgentClass, built from the same chatColumnWidth the agent
+// page's column is: ui's TestAnAgentColumnPageIsTheAgentPagesColumn), not a
+// narrow one — no 576px base step below lg, the same ladder above it, so it
+// is never narrower than the default column at any width — with the 16px
+// gutter (px-4) on a phone.
 func TestTheOfficerPageTakesTheFullWidth(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	main := regexp.MustCompile(`<main data-nav-document="" class="([^"]*)"`).FindStringSubmatch(page)
-	if main == nil || main[1] != ui.NavDocumentColumnClass {
-		t.Fatalf("the officer page's column: %q, want %q", main, ui.NavDocumentColumnClass)
+	if main == nil || main[1] != ui.NavDocumentAgentClass {
+		t.Fatalf("the officer page's column: %q, want the agent page's %q", main, ui.NavDocumentAgentClass)
+	}
+	if strings.Contains(" "+main[1]+" ", " max-w-xl ") {
+		t.Errorf("the column keeps the 576px base step: %q", main[1])
 	}
 	for _, want := range []string{"px-4", "lg:max-w-5xl", "min-w-0"} {
 		if !strings.Contains(main[1], want) {

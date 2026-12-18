@@ -245,8 +245,9 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 type runTimes struct {
 	// schedulesRead: its schedules were read (next is then known).
 	schedulesRead bool
-	// next is its schedules' soonest fire (nil: none is on); nextWords that
-	// schedule's time in words ("Weekdays at 09:00 UTC").
+	// next is its schedules' soonest fire (nil: none is on); nextWords what
+	// that schedule does ("Its morning run": scheduleDoesWords) — never its
+	// time in words, which its folded line below says once (grouped).
 	next      *time.Time
 	nextWords string
 	// paused: it is paused; held: its daily limit holds it now — either
@@ -267,14 +268,14 @@ type lastRun struct {
 	href string
 }
 
-// nextFire is list's soonest fire among the schedules switched on, and that
-// schedule's time in words (cronspec.Describe); nil when none is on.
+// nextFire is list's soonest fire among the schedules switched on, and what
+// that schedule does (scheduleDoesWords); nil when none is on.
 func nextFire(list []builtin.Schedule) (*time.Time, string) {
 	var next *time.Time
 	words := ""
 	for _, sch := range list {
 		if sch.Enabled && sch.NextFireAt != nil && (next == nil || sch.NextFireAt.Before(*next)) {
-			next, words = sch.NextFireAt, cronspec.Describe(sch.Cron)
+			next, words = sch.NextFireAt, scheduleDoesWords(sch)
 		}
 	}
 	return next, words

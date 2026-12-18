@@ -30,10 +30,10 @@ var passNow = time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
 // was, ONE link to what it did; nothing scheduled and never run say so.
 func TestHowItRunsSaysOnlyTheNextAndTheLastRun(t *testing.T) {
 	next := passNow.Add(3*time.Hour + 10*time.Minute)
-	out := runTimesHTML(runTimes{schedulesRead: true, next: &next, nextWords: "Weekdays at 15:10 UTC",
+	out := runTimesHTML(runTimes{schedulesRead: true, next: &next, nextWords: "Its morning run",
 		last: &lastRun{at: passNow.Add(-2*time.Hour - 5*time.Minute), title: "Checked the overnight backups", href: "/agents/officer-example-1/s/41"}}, passNow)
 	top := strings.Join(strings.Fields(visibleText(out)), " ")
-	if want := "Next run in 3 h · Weekdays at 15:10 UTC Last run 2 h ago · Checked the overnight backups"; top != want {
+	if want := "Next run in 3 h · Its morning run Last run 2 h ago · Checked the overnight backups"; top != want {
 		t.Errorf("How it runs' top reads\n%q\nwant\n%q", top, want)
 	}
 	// Next run is LIVE: a <time> the relative-time script redraws (its
@@ -84,8 +84,8 @@ func TestNextFireIsTheSoonestSwitchedOnSchedule(t *testing.T) {
 		{Name: "off", Cron: "0 13 * * *", Enabled: false, NextFireAt: &a},
 		{Name: "on", Cron: "0 9 * * 1-5", Enabled: true, NextFireAt: &b},
 	})
-	if next == nil || !next.Equal(b) || words != "Weekdays at 09:00 UTC" {
-		t.Errorf("next %v %q, want %v Weekdays at 09:00 UTC", next, words, b)
+	if next == nil || !next.Equal(b) || words != "Its on run" {
+		t.Errorf("next %v %q, want %v Its on run", next, words, b)
 	}
 	if n, _ := nextFire(nil); n != nil {
 		t.Errorf("no schedules: next %v", n)
@@ -417,7 +417,7 @@ func TestTheWaitingCardShowsWhatIsQueued(t *testing.T) {
 	var items []pageItem // newest first, as the store lists them
 	for i := 5; i >= 1; i-- {
 		// id 5 the newest (1 h ago), id 1 the oldest (5 h ago).
-		items = append(items, pageItem{ID: int64(i), Kind: "manual.run", SubjectKey: "backup-job-" + strconv.Itoa(i), CreatedAt: passNow.Add(-time.Duration(6-i) * time.Hour)})
+		items = append(items, pageItem{ID: int64(i), Status: "open", Kind: "manual.run", SubjectKey: "backup-job-" + strconv.Itoa(i), CreatedAt: passNow.Add(-time.Duration(6-i) * time.Hour)})
 	}
 	out := waitingCardHTML(items, passNow)
 	top := strings.Join(strings.Fields(visibleText(out)), " ")
@@ -425,6 +425,9 @@ func TestTheWaitingCardShowsWhatIsQueued(t *testing.T) {
 		"A run you asked for backup-job-3 queued 3 h ago and 2 more"
 	if top != want {
 		t.Errorf("the card reads\n%q\nwant\n%q", top, want)
+	}
+	if strings.Count(out, `data-item-status="open"`) != 3 {
+		t.Errorf("each named item does not carry its machine state:\n%s", out)
 	}
 	if !strings.Contains(out, `id="officer-waiting" data-waiting-count="5"`) {
 		t.Errorf("no card id and count:\n%s", out)

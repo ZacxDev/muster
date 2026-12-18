@@ -399,7 +399,7 @@ func officerHeadSheet(v declaredOfficerView) ui.InfoSheet {
 	if !v.Running && v.Reason != "" {
 		code += " · not running: " + v.Reason
 	}
-	return ui.InfoSheet{ID: "officer-head-info", Label: "Technical details of this officer", Heading: "Details",
+	return ui.InfoSheet{ID: "officer-head-info", Label: "Details of this officer", Heading: "Details",
 		Lead: "What muster records for this officer:", Code: code, Inline: true}
 }
 
@@ -2702,7 +2702,7 @@ func waitingCardHTML(items []pageItem, now time.Time) string {
 		`<ul class="flex min-w-0 flex-col gap-1">`)
 	for i := 0; i < n && i < officerWaitingShown; i++ {
 		it := items[n-1-i] // oldest first
-		b.WriteString(`<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-waiting-item="` + strconv.FormatInt(it.ID, 10) + `">` +
+		b.WriteString(`<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-waiting-item="` + strconv.FormatInt(it.ID, 10) + `" data-item-status="` + esc(it.Status) + `">` +
 			`<span class="text-fg">` + esc(itemKindWords(it.Kind)) + `</span><span class="min-w-0 break-words text-xs text-fg2">` + esc(it.SubjectKey) + `</span>` +
 			`<span class="text-xs text-fg2" data-waiting-age>queued ` + esc(ui.RelativeWhen(it.CreatedAt, now)) + `</span></li>`)
 	}

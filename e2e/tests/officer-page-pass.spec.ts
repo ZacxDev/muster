@@ -179,7 +179,7 @@ for (const vp of vps) {
       // 5. How it runs: the next run in relative words, the last run a link
       //    to what it did (no instance ran it here: its Activity).
       const how = page.locator('#officer-schedules');
-      await expect(how.locator('[data-next-run]')).toContainText('Weekdays at 09:00 UTC');
+      await expect(how.locator('[data-next-run]')).toContainText('Its morning run');
       // Live: a <time data-rel-until> the page's relative-time script keeps
       // current.
       await expect(how.locator('[data-next-run-at] time[data-rel-until]')).toHaveText(/^(in |now)/);
