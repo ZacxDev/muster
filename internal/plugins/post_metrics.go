@@ -77,10 +77,6 @@ const (
 	// PostMetricMissingAfter: a read nobody answered this long after its due
 	// time (and not under a live lease) is settled missing by muster.
 	PostMetricMissingAfter = 24 * time.Hour
-	// PostMetricScheduleWindow: only posts sent this recently are scheduled
-	// (the longest offset plus PostMetricMissingAfter), so turning the
-	// capability on does not file reads that could only ever be missing.
-	PostMetricScheduleWindow = 7*24*time.Hour + PostMetricMissingAfter
 	// MaxPostMetricClaim bounds one claim.
 	MaxPostMetricClaim = 20
 	// MaxPostMetricDetailBytes bounds the plugin's detail (0248's CHECK).
@@ -267,9 +263,16 @@ func postMetricOverdue(after string) string {
 // (every plugin the principal reads when 0) sent post drafts: a live plugin
 // with CapPostMetrics, a draft of target_kind post, status sent, WITH A
 // post_id (a post sent before its plugin reported one, or one it reports none
-// for — a story — is never read), sent within PostMetricScheduleWindow; one
-// row per PostMetricOffsets entry. Idempotent (one row per draft and offset).
-// It returns how many rows it filed.
+// for — a story — is never read); one row per PostMetricOffsets entry WHOSE
+// DUE TIME IS STILL AHEAD when it is filed. So a post whose read is filed at
+// once (the timer, every claim) gets all three, while a post that became
+// readable late — its plugin turned post_metrics on after the send — gets
+// only the offsets still to come, never a read that is already past due
+// (it could only be answered late, or missing, for a reason that is not the
+// plugin's). Only the principal's OWN plugins (ownedByPrincipal): a team's,
+// which a member's principal also reads (0127), is filed by the team's own
+// sweep. Idempotent (one row per draft and offset). It returns how many rows
+// it filed.
 func schedulePostMetricsTx(ctx context.Context, tx pgx.Tx, pluginID int64) (int64, error) {
 	var labels []string
 	var secs []float64
@@ -283,12 +286,13 @@ func schedulePostMetricsTx(ctx context.Context, tx pgx.Tx, pluginID int64) (int6
 		  JOIN plugins p ON p.id = d.plugin_id
 		  CROSS JOIN unnest($2::text[], $3::float8[]) AS o(label, secs)
 		 WHERE ($1 = 0 OR d.plugin_id = $1)
+		   AND p.`+ownedByPrincipal+`
 		   AND p.revoked_at IS NULL AND $4 = ANY (p.capabilities)
 		   AND d.status = 'sent' AND d.target_kind = 'post'
 		   AND d.post_id IS NOT NULL AND d.venue IS NOT NULL AND d.finished_at IS NOT NULL
-		   AND d.finished_at > now() - make_interval(secs => $5)
+		   AND d.finished_at + make_interval(secs => o.secs) > now()
 		ON CONFLICT (draft_id, offset_label) DO NOTHING`,
-		pluginID, labels, secs, string(CapPostMetrics), PostMetricScheduleWindow.Seconds())
+		pluginID, labels, secs, string(CapPostMetrics))
 	if err != nil {
 		return 0, err
 	}

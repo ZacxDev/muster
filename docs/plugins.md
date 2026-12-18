@@ -1919,9 +1919,11 @@ reads, due at the draft's send time (`finished_at`) plus `24h`, `72h` and
 before the plugin started reporting one, and any post it reports none for
 (a story, whose metrics a venue serves only while it is up, is not read).
 
-Reads are filed on the attention timer and on every claim, for posts sent in
-the last 8 days (the longest offset plus a day), so turning the capability on
-never files reads that could only be missing. Replies, DMs, follows and likes
+Reads are filed on the attention timer and on every claim. Only a read whose
+due time is still ahead is filed: a post read from its send gets all three,
+while a post that became readable later (the capability turned on after it
+went out) gets only the offsets still to come. A read already past due is
+never filed, so it can never count as late or missing for that reason. Replies, DMs, follows and likes
 are never read. Each read is one row of `plugin_post_metrics` (migration
 `0248`), unique per draft and offset, in one of five states:
 

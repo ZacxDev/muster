@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -80,8 +81,26 @@ func (w pmWorld) draftID(t *testing.T, p Plugin, officer, venue, kind, ref, ago,
 	return id
 }
 
+// sent is a post of w.p sent NOW whose reads muster files at once (the
+// timer's sweep), and then `ago` passes: the draft's send and its reads'
+// times all move back by it, as if filed at the send and read `ago` later.
 func (w pmWorld) sent(t *testing.T, venue, ref, ago string) int64 {
-	return w.draft(t, w.p, "social:example", venue, "post", ref, ago, "sent")
+	t.Helper()
+	id := w.draft(t, w.p, "social:example", venue, "post", ref, "0 seconds", "sent")
+	// Filed only (the sweep's first half): settling stays with the test's own sweeps.
+	if err := w.s.inTx(owner2(), func(tx pgx.Tx) error { _, err := schedulePostMetricsTx(owner2(), tx, w.p.ID); return err }); err != nil {
+		t.Fatalf("file the reads of draft %d: %v", id, err)
+	}
+	w.age(t, id, ago)
+	return id
+}
+
+// age moves draft id's send and its reads back by ago (time passing).
+func (w pmWorld) age(t *testing.T, id int64, ago string) {
+	t.Helper()
+	dbtest.OwnerExec(t, w.dsn, `UPDATE plugin_reply_drafts SET finished_at = finished_at - $2::interval WHERE id = $1`, id, ago)
+	dbtest.OwnerExec(t, w.dsn, `UPDATE plugin_post_metrics SET sent_at = sent_at - $2::interval, due_at = due_at - $2::interval,
+		lease_until = lease_until - $2::interval WHERE draft_id = $1`, id, ago)
 }
 
 // offsets is draft id's rows as "label=seconds after send" in due order.
@@ -112,19 +131,20 @@ func owner2() context.Context { return as(2, authz.ViaOfficer) }
 // 604800 s, carrying that post_id; nothing is filed for a plugin without the
 // capability, a draft not sent, a reply, a sent post with NO post_id (sent
 // before its plugin reported one, or a story, whose send reports none), a
-// post sent before the schedule window, or a revoked plugin's post. A second
+// post whose every read is already past due (sent 7 days 1 hour ago), or a
+// revoked plugin's post. A second
 // pass files nothing (one row per draft and offset). Literal seconds, not
 // derived from the offsets table.
 func TestReadsAreScheduledAtTheirOffsetsForSentPostsOnly(t *testing.T) {
 	w := newPMWorld(t)
-	feed := w.sent(t, "instagram", "https://social.example/p/AAA/", "1 hour")
+	feed := w.draft(t, w.p, "social:example", "instagram", "post", "https://social.example/p/AAA/", "1 hour", "sent")
 	skip := map[string]int64{
 		"no capability": w.draft(t, w.noMetric, "social:example", "instagram", "post", "https://social.example/p/BBB/", "1 hour", "sent"),
 		"not sent":      w.draft(t, w.p, "social:example", "instagram", "post", "", "1 hour", "approved"),
 		"a reply":       w.draft(t, w.p, "social:example", "instagram", "reply", "https://social.example/p/CCC/", "1 hour", "sent"),
 		"no post_id":    w.draftID(t, w.p, "social:example", "facebook", "post", "https://social.example/posts/0/", "1 hour", "sent", false),
 		"a story":       w.draftID(t, w.p, "social:example", "instagram_story", "post", "1790000000000001", "1 hour", "sent", false),
-		"too old":       w.sent(t, "facebook", "https://social.example/posts/1/", "8 days 1 hour"),
+		"too old":       w.draft(t, w.p, "social:example", "facebook", "post", "https://social.example/posts/1/", "7 days 1 hour", "sent"),
 	}
 	filed, missing, err := w.s.SweepPostMetrics(owner2())
 	if err != nil || filed != 3 || missing != 0 {
@@ -157,6 +177,98 @@ func TestReadsAreScheduledAtTheirOffsetsForSentPostsOnly(t *testing.T) {
 	owners, err := w.s.PostMetricOwners(authz.System(context.Background()))
 	if err != nil || len(owners) != 1 || owners[0] != 2 {
 		t.Fatalf("PostMetricOwners: %v %v; want [2]", owners, err)
+	}
+}
+
+// TestAReadAlreadyPastDueIsNeverFiled: a post that becomes readable late
+// (its plugin turned post_metrics on after the send) gets only the offsets
+// still to come — sent 25 hours ago: 72h and 7d; 4 days ago: 7d; 7 days 1
+// hour ago: nothing — never a read already past due, which could only be
+// late or missing. CONTROL: a post sent 1 hour ago gets all three.
+func TestAReadAlreadyPastDueIsNeverFiled(t *testing.T) {
+	w := newPMWorld(t)
+	fresh := w.draft(t, w.p, "social:example", "instagram", "post", "https://social.example/p/A/", "1 hour", "sent")
+	day := w.draft(t, w.p, "social:example", "instagram", "post", "https://social.example/p/B/", "25 hours", "sent")
+	four := w.draft(t, w.p, "social:example", "facebook", "post", "https://social.example/p/C/", "4 days", "sent")
+	week := w.draft(t, w.p, "social:example", "facebook", "post", "https://social.example/p/D/", "7 days 1 hour", "sent")
+	if filed, _, err := w.s.SweepPostMetrics(owner2()); err != nil || filed != 6 {
+		t.Fatalf("sweep: filed %d %v; want 6 (3 + 2 + 1 + 0)", filed, err)
+	}
+	for id, want := range map[int64]string{fresh: "24h=86400,72h=259200,7d=604800", day: "72h=259200,7d=604800", four: "7d=604800", week: ""} {
+		if got := w.offsets(t, id); got != want {
+			t.Errorf("draft %d: reads %q; want %q", id, got, want)
+		}
+	}
+	var pastDue int
+	if err := w.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM plugin_post_metrics WHERE due_at <= now()`).Scan(&pastDue); err != nil || pastDue != 0 {
+		t.Fatalf("%d reads filed already past due (%v); want 0", pastDue, err)
+	}
+}
+
+// TestATeamsPostsAreNotFiledByAMembersSweep: user 2 is an OPERATOR of team
+// 9132, whose post_metrics plugin sent a post; user 2's own plugin sent one
+// too. Swept as a user-2 principal that CARRIES its team reads (a session's;
+// today's sweep and plugin doors carry none, so this is the filter's own
+// guard against any caller that does: row-level security alone would let it
+// read the team's drafts and plugin), only user 2's own post is filed — the
+// team's would be a row owned by the team, refused by its RLS, rolling the
+// whole sweep back — and user 2's overdue read is settled missing in the same
+// pass. CONTROL: swept as the team, the team's post is filed.
+func TestATeamsPostsAreNotFiledByAMembersSweep(t *testing.T) {
+	w := newPMWorld(t)
+	const team = int64(9132)
+	dbtest.OwnerExec(t, w.dsn, `INSERT INTO users (id, role, kind, display_name) OVERRIDING SYSTEM VALUE VALUES (9132, 'member', 'team', 'metrics-team')
+		ON CONFLICT (id) DO NOTHING`)
+	dbtest.OwnerExec(t, w.dsn, `INSERT INTO team_members (team_id, user_id, role, added_by) VALUES (9132, 2, 'operator', 1) ON CONFLICT DO NOTHING`)
+	t.Cleanup(func() {
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM plugin_post_metrics WHERE owner_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM plugin_reply_drafts WHERE owner_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM plugins WHERE owner_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM agents WHERE owner_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM team_members WHERE team_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM audit_log WHERE user_id = 9132 OR team_id = 9132`)
+		dbtest.OwnerExec(t, w.dsn, `DELETE FROM users WHERE id = 9132`)
+	})
+	teamCtx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: team, Team: true, Role: authz.RoleMember, Via: authz.ViaPlugin})
+	_, tp, err := w.s.CreatePlugin(teamCtx, NewPlugin{Name: "metrics-team-social", Label: "Team social", DataScope: "team",
+		Capabilities: []Capability{CapMessages, CapPostMetrics}})
+	if err != nil {
+		t.Fatalf("the team's plugin: %v", err)
+	}
+	var teamAgent, teamDraft int64
+	if err := w.pool.QueryRow(authz.System(context.Background()), `INSERT INTO agents (owner_id, name, namespace) VALUES ($1, 'plg-pm-team', 'devpod-plg-pm-team') RETURNING id`, team).Scan(&teamAgent); err != nil {
+		t.Fatalf("the team's agent: %v", err)
+	}
+	if err := w.pool.QueryRow(authz.System(context.Background()), `INSERT INTO plugin_reply_drafts (owner_id, agent_id, agent_name, body, expires_at, plugin_id,
+			officer, venue, target_kind, status, decided_at, approved_at, claimed_at, lease_until, finished_at, external_ref,
+			approved_body_sha256, approved_media_sha256, post_id)
+		VALUES ($1, $2, 'a', 'hello', now() + interval '7 days', $3, 'social:team', 'instagram', 'post', 'sent', now(), now(), now(), now(),
+			now() - interval '1 hour', 'https://social.example/p/TEAM/', encode(sha256('hello'), 'hex'), '{}', '17900000000009132') RETURNING id`,
+		team, teamAgent, tp.ID).Scan(&teamDraft); err != nil {
+		t.Fatalf("the team's sent post: %v", err)
+	}
+	own := w.sent(t, "instagram", "https://social.example/p/OWN/", "50 hours") // its 24h read is a day overdue
+	ms, err := authz.NewMemberships([]authz.Membership{{Team: team, Role: authz.TeamOperator}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 2, Role: authz.RoleMember, Via: authz.ViaSession, Teams: ms})
+	var seen int
+	if err := w.pool.QueryRow(member, `SELECT count(*) FROM plugin_reply_drafts WHERE id = $1`, teamDraft).Scan(&seen); err != nil || seen != 1 {
+		t.Fatalf("CONTROL: the member's principal reads the team's draft: %d %v; want 1 (else this test proves nothing)", seen, err)
+	}
+	filed, missing, err := w.s.SweepPostMetrics(member)
+	if err != nil || filed != 0 || missing != 1 {
+		t.Fatalf("the member's sweep: filed %d missing %d %v; want no error, nothing new filed, user 2's overdue read settled", filed, missing, err)
+	}
+	if got := w.offsets(t, teamDraft); got != "" {
+		t.Fatalf("the team's post filed by a member's sweep: %q", got)
+	}
+	if got := w.offsets(t, own); got != "24h=86400,72h=259200,7d=604800" {
+		t.Fatalf("user 2's own post: %q", got)
+	}
+	if filed, _, err := w.s.SweepPostMetrics(teamCtx); err != nil || filed != 3 || w.offsets(t, teamDraft) != "24h=86400,72h=259200,7d=604800" {
+		t.Fatalf("CONTROL: the team's sweep: filed %d %v, reads %q; want its post's three", filed, err, w.offsets(t, teamDraft))
 	}
 }
 
