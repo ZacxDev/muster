@@ -19,10 +19,10 @@ import (
 // OFFICER'S ORDER with the recommended one marked Recommended
 // (data-ask-recommended), and under them the badge's reason (decision) or
 // "Used for: …" (opinion), then the no-answer line — a decision's "If no
-// answer: <its on_expiry option>", with "applies after <date>" while its
-// officer's defaults are shown only (attention.Contract.DefaultFrom, the
-// rule expiry applies: officers.NoAnswerDefaultFrom); any other kind's "If no
-// answer by <deadline>: …". Behind "Read more": what each option does.
+// answer: <its on_expiry option>", qualified when it is NOT applied to this
+// ask — by the ask's own snapshot, exactly what expiry acts on
+// (askDefaultApplies) — and any other kind's "If no answer by <deadline>:
+// …". Behind "Read more": what each option does.
 //
 // 🔴 AN ASK WITH NO CONTRACT IS DRAWN EXACTLY AS BEFORE: every helper here
 // answers "" or the input unchanged for it (askContractOf is nil).
@@ -77,16 +77,18 @@ func askWhyNowHTML(it attentionItem) string {
 // askDay is a day as the no-answer line names it.
 func askDay(at time.Time) string { return at.UTC().Format("Jan 2, 15:04") + " UTC" }
 
-// askDefaultPending reports whether contract ask it's no-answer default does
-// NOT apply at its deadline: its officer's defaults are switched off, or
-// apply only from after the ask expires (shown only).
-func askDefaultPending(it attentionItem, c *attention.Contract) bool {
-	return c.DefaultNever || it.ask.ExpiresAt.Before(c.DefaultFrom)
+// askDefaultApplies reports whether contract ask it's no-answer default IS
+// applied at its deadline: EXACTLY what expiry decides
+// (officers.ApplyAtExpiry) — the ask's own snapshot, taken when it was filed
+// against its own deadline (c.DefaultApplies; never the time a sweep runs),
+// unless its officer has switched defaults off since (it.defaultOff).
+func askDefaultApplies(it attentionItem, c *attention.Contract) bool {
+	return c.DefaultApplies && !it.defaultOff
 }
 
 // askNoAnswerHTML is a contract ask's no-answer line: a decision's default
-// option (with when it applies while it does not yet), any other kind's
-// if_no_answer by its deadline.
+// option — with, when it is NOT applied to this ask, why and what happens
+// instead — any other kind's if_no_answer by its deadline.
 func askNoAnswerHTML(it attentionItem, c *attention.Contract) string {
 	esc := html.EscapeString
 	if c.Kind == attention.ContractDecision && c.OnExpiry != "" {
@@ -95,11 +97,12 @@ func askNoAnswerHTML(it attentionItem, c *attention.Contract) string {
 			line += ` — ` + esc(c.IfNoAnswer)
 		}
 		switch {
-		case c.DefaultNever:
-			line += ` <span data-ask-default-pending>(not applied: it comes back to you)</span>`
-		case askDefaultPending(it, c):
-			line += ` <span data-ask-default-pending>(applies after <time datetime="` + c.DefaultFrom.UTC().Format(time.RFC3339) + `">` +
-				esc(askDay(c.DefaultFrom)) + `</time>; until then it comes back to you)</span>`
+		case askDefaultApplies(it, c):
+		case c.DefaultNever || it.defaultOff:
+			line += ` <span data-ask-default-pending>(never applied: defaults are off, so it comes back to you)</span>`
+		default:
+			line += ` <span data-ask-default-pending>(not applied to this ask: it comes back to you; defaults apply from <time datetime="` +
+				c.DefaultFrom.UTC().Format(time.RFC3339) + `">` + esc(askDay(c.DefaultFrom)) + `</time>)</span>`
 		}
 		return `<p class="break-words text-xs text-fg2" data-ask-no-answer>` + line + `</p>`
 	}
@@ -159,10 +162,12 @@ func askContractPushLines(it attentionItem) (before, after []string) {
 		before = append(before, push.CutClusters(askPushForPrefix+pushLine(c.UsedFor), attentionPushOptionsMax))
 	}
 	switch {
-	case c.Kind == attention.ContractDecision && c.OnExpiry != "" && !askDefaultPending(it, c):
+	case c.Kind == attention.ContractDecision && c.OnExpiry != "" && askDefaultApplies(it, c):
 		after = append(after, push.CutClusters(askPushNoAnswer+pushLine(c.OnExpiry), attentionPushOptionsMax))
+	case c.Kind == attention.ContractDecision && c.OnExpiry != "" && (c.DefaultNever || it.defaultOff):
+		after = append(after, push.CutClusters(askPushNoAnswer+"comes back to you (never applied: defaults are off)", attentionPushOptionsMax))
 	case c.Kind == attention.ContractDecision && c.OnExpiry != "":
-		after = append(after, push.CutClusters(askPushNoAnswer+pushLine(c.OnExpiry)+" (not yet applied)", attentionPushOptionsMax))
+		after = append(after, push.CutClusters(askPushNoAnswer+"comes back to you ("+pushLine(c.OnExpiry)+" not applied yet)", attentionPushOptionsMax))
 	case c.IfNoAnswer != "":
 		after = append(after, push.CutClusters(askPushNoAnswer+pushLine(c.IfNoAnswer), attentionPushOptionsMax))
 	}

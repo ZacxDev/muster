@@ -197,6 +197,7 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 	if viewer <= 0 {
 		return
 	}
+	s.withAskDefaultsOff(ctx, items)
 	var follow []int64
 	at := map[int64]int{}
 	for i := range items {
@@ -250,6 +251,35 @@ func sameSession(view, origin string, exact bool) bool {
 	}
 	vs, os := vu.Query().Get("session"), ou.Query().Get("session")
 	return vs == os || !exact
+}
+
+// withAskDefaultsOff sets defaultOff on each contract ask whose snapshot
+// applies a default its officer has switched OFF since — what expiry acts on
+// (officers.ApplyAtExpiry: the override can turn a filed default off, never
+// on), so the card shows what will happen. One read per owner, for every
+// officer among the list's asks.
+func (s *Server) withAskDefaultsOff(ctx context.Context, items []attentionItem) {
+	if s.officerStore == nil {
+		return
+	}
+	byOwner := map[int64][]string{}
+	for _, it := range items {
+		if c := askContractOf(it); c != nil && c.DefaultApplies && askOfficerOf(it) != "" {
+			byOwner[it.ask.Owner] = append(byOwner[it.ask.Owner], askOfficerOf(it))
+		}
+	}
+	for owner, ids := range byOwner {
+		off, err := s.officerStore.NoAnswerDefaultsOff(s.officerPrincipal(ctx, owner), owner, ids)
+		if err != nil {
+			s.logger.Printf("asks: which of %d officers' no-answer defaults are off: %v", len(ids), err)
+			continue
+		}
+		for i := range items {
+			if it := &items[i]; it.ask != nil && it.ask.Owner == owner && off[askOfficerOf(*it)] {
+				it.defaultOff = true
+			}
+		}
+	}
 }
 
 // withAskOrigins sets officer ask it's originSession — ON THE ASK'S OWN PAGE

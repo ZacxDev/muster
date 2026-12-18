@@ -452,6 +452,11 @@ type attentionItem struct {
 	// recorded). Set on the ask's own page only (withAskOrigins).
 	originSession string
 	originExact   bool
+	// defaultOff: this contract ask's officer has switched its no-answer
+	// defaults OFF since the ask was filed, so expiry will not apply the
+	// default its snapshot showed (officers.ApplyAtExpiry) — the card says so
+	// (askDefaultApplies). Read by withAskSources, one read per owner.
+	defaultOff bool
 	// headline and headlineSummary are an ask's asker-given headline and
 	// muster's summary of its question (attention.Ask's, migration 0218):
 	// askHeadline picks what the card, page and push show. Set by askItem.
@@ -2530,7 +2535,10 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
 	}
-	if w := askCardWhy(it); w != (ui.AskWhy{}) {
+	if h := askWhyNowHTML(it); h != "" {
+		// a contract ask's "Why now:", as the feed's card and its page draw it
+		b.WriteString(asksCardContextRow(h, ""))
+	} else if w := askCardWhy(it); w != (ui.AskWhy{}) {
 		b.WriteString(asksCardContextRow(ui.AskContextInline(w), ""))
 	}
 	b.WriteString(askRefsHTML(it.Key, it.refCards))

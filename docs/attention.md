@@ -274,10 +274,12 @@ anything: its decision line is the headline, its why reads **Why now: …**,
 its options keep the officer's order with the recommended one marked
 **Recommended**, and under the buttons the badge again with its reason (an
 opinion says **Used for: …** instead), then a quieter no-answer line: a
-decision's **If no answer: <option>** — the option taken at the deadline,
-with "applies after <date>; until then it comes back to you" while its
-officer's defaults are still shown only — or another kind's **If no answer by
-<deadline>: …**. **Read more** under them opens what each option does. Its
+decision's **If no answer: <option>** — qualified, when that option is NOT
+taken at this ask's deadline, with why ("not applied to this ask: it comes
+back to you; defaults apply from <date>", or "never applied: defaults are
+off"). The line reads the ask's own snapshot, taken when it was filed, and
+its officer's switch as it is now — exactly what expiry acts on — so it says
+what will happen. Another kind's line is **If no answer by <deadline>: …**. **Read more** under them opens what each option does. Its
 notification reads the decision line, `Rec: <option>` (or `For: …`), the
 options in order and `No answer: …`. An ask without the contract — every ask
 from before it, and every one that is not an officer's — is drawn as before.

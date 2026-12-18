@@ -22,9 +22,11 @@ type ItemRef struct {
 	UpdatedAt  time.Time
 	// ActivityAt is the time the officer's Activity timeline files the item
 	// under (activity.go's two reads: a claimed or waiting item at
-	// coalesce(claimed_at, updated_at), a finished one at updated_at) — what
-	// a link to it pages on (activity_before); zero for an open item, which
-	// the timeline does not list.
+	// coalesce(claimed_at, updated_at), a finished one at updated_at — or,
+	// for one a sent draft finished, which the timeline draws AS that draft
+	// (internal/api officerFeed), its newest such draft's time) — what a link
+	// to it pages on (activity_before); zero for an open item, which the
+	// timeline does not list.
 	ActivityAt time.Time
 	// FirstLine is the first line of what the work actually is, "" for
 	// none: for an item a plugin message became, that message's subject, else
@@ -47,7 +49,9 @@ func (s *Store) ItemRefOf(ctx context.Context, id int64) (ItemRef, error) {
 	var activityAt *time.Time
 	err := s.pool.QueryRow(ctx, `SELECT i.id, i.owner_id, i.officer, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), i.updated_at,
 			CASE WHEN i.status IN ('claimed', 'waiting') THEN coalesce(i.claimed_at, i.updated_at)
-			     WHEN i.status IN ('done', 'escalated') THEN i.updated_at END,
+			     WHEN i.status IN ('done', 'escalated') THEN coalesce(
+			         (SELECT max(coalesce(d.finished_at, d.created_at)) FROM plugin_reply_drafts d
+			           WHERE d.officer_item_id = i.id AND d.status IN ('sent', 'shadow')), i.updated_at) END,
 			coalesce(m.subject, ''), coalesce(m.body, ''), coalesce(i.summary, '')
 		FROM officer_items i
 		LEFT JOIN plugin_messages m ON m.officer_item_id = i.id

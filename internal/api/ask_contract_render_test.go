@@ -28,7 +28,7 @@ func contractItem() attentionItem {
 		Options: opts, Why: &attention.AskWhy{Text: "Today's slot closes at nine."},
 		ask: &attention.Ask{ID: 7, Owner: 1, ExpiresAt: contractDeadline, Options: opts, Contract: &attention.Contract{
 			Kind: "decision", Recommend: "Retry tonight", RecommendWhy: "The refusal was a timeout.", OnExpiry: "Drop it", IfNoAnswer: "A late recap reads stale.",
-			OptionEffects: []string{"The recap is closed unsent.", "I file it again at eight.", "I write to the venue first."}, DefaultFrom: from}}}
+			OptionEffects: []string{"The recap is closed unsent.", "I file it again at eight.", "I write to the venue first."}, DefaultApplies: true, DefaultFrom: from}}}
 }
 
 // legacyItem is the same ask from before the contract.
@@ -83,12 +83,15 @@ func TestAContractAskMarksItsRecommendation(t *testing.T) {
 	}
 }
 
-// TestTheShownDefaultIsTheAppliedOne: the option the card shows as "If no
-// answer" is exactly the one expiry settles the ask with
-// (officers.PlanAskExpiry); while the officer's defaults are shown only
-// (the ask expires on day 13) the card says from when it applies and expiry
-// does not apply it; from day 14 it does, and the card says nothing more; an
-// override off says it is not applied.
+// TestTheShownDefaultIsTheAppliedOne: the card's no-answer line and its
+// push line say the default is applied EXACTLY when expiry applies it —
+// both read the ask's own snapshot, taken at filing against its own
+// deadline (officers.DefaultSnapshot), and the override as it is now
+// (officers.ApplyAtExpiry) — and the option shown is the one applied. Cases:
+// the deadline before / on the day defaults apply; the override off at
+// filing; the override turned ON after filing (never applies a default the
+// card did not show) and OFF after filing; and a late sweep (the deadline
+// before the day, the sweep after it: the snapshot, not the sweep, decides).
 func TestTheShownDefaultIsTheAppliedOne(t *testing.T) {
 	c, probs := officers.CheckAskContract(officers.AskContractInput{Kind: "decision", Decision: "Retry the refused recap?", WhyNow: "Today's slot closes at nine.",
 		Options:   []officers.AskOption{{Label: "Drop it", Effect: "The recap is closed unsent."}, {Label: "Retry tonight", Effect: "I file it again at eight."}},
@@ -96,36 +99,57 @@ func TestTheShownDefaultIsTheAppliedOne(t *testing.T) {
 	if len(probs) != 0 {
 		t.Fatal(probs)
 	}
-	off := false
+	on, off := true, false
+	day := 24 * time.Hour
 	for _, tc := range []struct {
-		name     string
-		override *bool
-		expires  time.Duration // after the first contract ask was shown
-		pending  string
-		applies  bool
+		name              string
+		atFiling, overNow *bool
+		deadline          time.Duration // after the first contract ask
+		wantApplied       bool
+		pendingWords      string
 	}{
-		{"day 13", nil, 13*24*time.Hour + 23*time.Hour, "(applies after", false},
-		{"day 14", nil, 14 * 24 * time.Hour, "", true},
-		{"forced off", &off, 30 * 24 * time.Hour, "(not applied: it comes back to you)", false},
+		{"deadline on day 13", nil, nil, 13*day + 23*time.Hour, false, "(not applied to this ask"},
+		{"deadline on day 14", nil, nil, 14 * day, true, ""},
+		{"off at filing", &off, &off, 30 * day, false, "(never applied"},
+		{"on after filing", nil, &on, 13 * day, false, "(not applied to this ask"},
+		{"off after filing", nil, &off, 20 * day, false, "(never applied"},
+		{"late sweep", nil, nil, 14*day - time.Minute, false, "(not applied to this ask"},
 	} {
-		expires := contractFirstShown.Add(tc.expires)
-		from, never := officers.NoAnswerDefaultFrom(tc.override, contractFirstShown)
-		ac := attentionContract(&c)
-		ac.DefaultFrom, ac.DefaultNever = from, never
-		it := attentionItem{Kind: attentionKindAsk, AskID: 9, headline: c.Decision, Options: c.Labels(), Why: &attention.AskWhy{Text: c.WhyNow},
-			ask: &attention.Ask{ID: 9, ExpiresAt: expires, Options: c.Labels(), Contract: ac}}
-		card := askAnswerFormHTML(it, "9", askFormPlace{})
+		c := c
+		deadline := contractFirstShown.Add(tc.deadline)
+		c.DefaultApplies, c.DefaultFrom = officers.DefaultSnapshot(&c, tc.atFiling, contractFirstShown, deadline)
+		it := attentionItem{Kind: attentionKindAsk, AskID: 9, headline: c.Decision, Text: c.Decision, Options: c.Labels(), Why: &attention.AskWhy{Text: c.WhyNow},
+			ask:        &attention.Ask{ID: 9, ExpiresAt: deadline, Options: c.Labels(), Contract: attentionContract(&c)},
+			defaultOff: tc.overNow != nil && !*tc.overNow}
+		card, push := askAnswerFormHTML(it, "9", askFormPlace{}), attentionPushBody(it)
+		// what expiry does, at a sweep an hour after the deadline
+		plan := officers.PlanAskExpiry(&c, c.Decision, c.Labels(), false, officers.ApplyAtExpiry(c.DefaultApplies, tc.overNow), deadline.Add(time.Hour))
+		applied := plan.Action == officers.AskExpiryApply
 		shown := regexp.MustCompile(`<span data-ask-default>([^<]*)</span>`).FindStringSubmatch(card)
-		plan := officers.PlanAskExpiry(&c, c.Decision, c.Labels(), false, officers.NoAnswerDefaultApplies(tc.override, contractFirstShown, expires), expires)
-		if shown == nil || shown[1] != c.DefaultOption() {
-			t.Fatalf("%s: the card shows %v; want %q", tc.name, shown, c.DefaultOption())
+		cardSaysApplied := shown != nil && !strings.Contains(card, "data-ask-default-pending")
+		pushSaysApplied := strings.HasSuffix(push, "\nNo answer: "+c.OnExpiry)
+		if applied != tc.wantApplied || cardSaysApplied != applied || pushSaysApplied != applied {
+			t.Errorf("%s: expiry applies %t (want %t); the card says %t, the push %t:\n%s\n%s", tc.name, applied, tc.wantApplied, cardSaysApplied, pushSaysApplied, card, push)
 		}
-		if (plan.Action == officers.AskExpiryApply) != tc.applies || (tc.applies && plan.Answer != shown[1]) {
-			t.Errorf("%s: expiry %+v; the card shows %q (applies %t)", tc.name, plan, shown[1], tc.applies)
+		if applied && (shown == nil || plan.Answer != shown[1]) {
+			t.Errorf("%s: applies %q; the card shows %v", tc.name, plan.Answer, shown)
 		}
-		if tc.pending == "" && strings.Contains(card, "data-ask-default-pending") || tc.pending != "" && !strings.Contains(card, tc.pending) {
-			t.Errorf("%s: pending note (want %q):\n%s", tc.name, tc.pending, card)
+		if tc.pendingWords != "" && !strings.Contains(card, tc.pendingWords) {
+			t.Errorf("%s: the card lacks %q:\n%s", tc.name, tc.pendingWords, card)
 		}
+	}
+}
+
+// TestTheCompactCardSaysWhyNow: the card drawn with a return (the morning
+// report's, an officer page's Needs you) draws a contract ask's "Why now:",
+// never the plain "Why:" above its contract lines.
+func TestTheCompactCardSaysWhyNow(t *testing.T) {
+	got := attentionItemHTML(contractItem(), contractDeadline, "/officers/content:main")
+	if !strings.Contains(got, "data-ask-why-now") || strings.Contains(got, `<span class="font-semibold">Why:</span>`) {
+		t.Fatalf("compact card:\n%s", got)
+	}
+	if lg := attentionItemHTML(legacyItem(), contractDeadline, "/officers/content:main"); !strings.Contains(lg, `<span class="font-semibold">Why:</span>`) {
+		t.Fatalf("a legacy compact card lost its Why:\n%s", lg)
 	}
 }
 

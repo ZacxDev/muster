@@ -99,9 +99,9 @@ func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
 		if a.Contract != nil {
 			got = &struct{ head, kind, rec string }{a.Headline, a.Contract.Kind, a.Contract.Recommend}
 			if a.Why == nil || a.Why.Text != "Today's slot closes at nine." || a.Contract.EffectOf(a.Options, "Drop it") != "Nothing goes out today." ||
-				// this server does not draw contracts yet (askContractRendered):
-				// its default is shown as not applied, and none applies
-				a.Contract.OnExpiry != "Drop it" || !a.Contract.DefaultNever || a.Contract.DefaultApplies {
+				// its snapshot: the officer's first contract ask starts its 14
+				// days now, so a day's deadline does not reach them
+				a.Contract.OnExpiry != "Drop it" || a.Contract.DefaultNever || a.Contract.DefaultApplies || !a.Contract.DefaultFrom.After(a.CreatedAt) {
 				t.Fatalf("the contract ask's why or effects: %+v %+v", a.Why, a.Contract)
 			}
 		}

@@ -366,7 +366,7 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 // was not shown. The rendering ships in the SAME release as the contract
 // (the pull request that draws them sets this true); until then every
 // contract ask's snapshot is "not applied", and no clock starts.
-const askContractRendered = false
+const askContractRendered = true
 
 // snapshotDefault takes contract ask c's no-answer snapshot as owner's
 // officer is about to file it now with timeout (its deadline: attention.
