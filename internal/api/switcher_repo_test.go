@@ -370,6 +370,40 @@ func TestTheRateLimitMarksAreBoundedWithoutForgettingOne(t *testing.T) {
 	}
 }
 
+// panickingPRLister is a lister whose read panics, counted.
+type panickingPRLister struct {
+	plugins.PRSessionStore
+	n *atomic.Int64
+}
+
+func (p panickingPRLister) LatestSessionPRs(context.Context, []string, int) (map[string][]plugins.PRSession, error) {
+	p.n.Add(1)
+	panic("store exploded")
+}
+
+// TestAPanickingChipReadIsRecoveredAndReleased: a refresh whose read panics
+// is recovered (the process lives, the WaitGroup is released) and clears its
+// owner's in-flight mark, so a render past sessionRepoFresh starts another
+// read rather than the owner's refreshes stopping for good.
+func TestAPanickingChipReadIsRecoveredAndReleased(t *testing.T) {
+	s, _ := digestRepoServer(t)
+	n := &atomic.Int64{}
+	s.ext.PRSessions = panickingPRLister{n: n}
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	chipRepos(t, s, ctx)
+	s.sessionRepos.wg.Wait()
+	if n.Load() != 1 {
+		t.Fatalf("instrument check FAILED: %d reads, want 1", n.Load())
+	}
+	base := s.now()
+	s.now = func() time.Time { return base.Add(sessionRepoFresh + time.Second) }
+	chipRepos(t, s, ctx)
+	s.sessionRepos.wg.Wait()
+	if n.Load() != 2 {
+		t.Errorf("past sessionRepoFresh after a panicking read: %d reads, want 2 (the in-flight mark was never cleared)", n.Load())
+	}
+}
+
 // TestAFailingChipReadIsNotRetriedOnEveryRender: a refresh that fails
 // leaves every session uncached (each render still wants one), yet renders
 // inside sessionRepoFresh start no second read: one per owner per window,

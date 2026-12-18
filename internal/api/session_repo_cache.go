@@ -281,9 +281,17 @@ func (s *Server) sessionPRReposFor(ctx context.Context, keys []string) map[strin
 		// reads are the principal's), the request's cancel dropped.
 		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionRepoReadTimeout)
 		s.sessionRepos.wg.Add(1)
-		go func() {
-			defer s.sessionRepos.wg.Done()
+		// safeGoDone: a panic is recovered and logged before wg.Done; the
+		// deferred release clears the owner's in-flight mark even then, so
+		// one panicking read cannot stop the owner's refreshes for good.
+		safeGoDone(s.logger, "repo chip refresh", &s.sessionRepos.wg, func() {
 			defer cancel()
+			released := false
+			defer func() {
+				if !released {
+					s.sessionRepos.refreshed(o, keys, nil, s.now(), false)
+				}
+			}()
 			by, err := lister.LatestSessionPRs(bg, keys, max(fleetPRsPerSession, focus.RepoRecentPRs))
 			if err != nil {
 				s.logger.Printf("repo chip: session pull requests: %v", err)
@@ -294,8 +302,9 @@ func (s *Server) sessionPRReposFor(ctx context.Context, keys []string) map[strin
 					repos[k] = append(repos[k], p.Repo)
 				}
 			}
+			released = true
 			s.sessionRepos.refreshed(o, keys, repos, s.now(), err == nil)
-		}()
+		})
 	}
 	return got
 }
