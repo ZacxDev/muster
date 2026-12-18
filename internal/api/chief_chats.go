@@ -814,7 +814,10 @@ func (s *Server) chiefDefaultModel(a agents.Agent) string {
 	if agents.ResolveKind(a.Kind) != agents.KindClaudeCode {
 		return a.Model
 	}
-	if s.chiefLLM != nil && ChiefLLMOwner(a.OwnerID) {
+	// 🔴 NOT WITH A CLAUDE TOKEN: Compose turns the proxy on whatever the
+	// credential, and a chief with MUSTER_CHIEF_CLAUDE_TOKEN runs on its Claude
+	// subscription's default, never on the proxy's model.
+	if s.chiefLLM != nil && !s.chiefLLM.claudeToken && ChiefLLMOwner(a.OwnerID) {
 		return s.chiefLLM.model
 	}
 	return ""

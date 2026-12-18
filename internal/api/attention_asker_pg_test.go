@@ -417,7 +417,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 	res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "Who should take it?"})
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 || !containsStr(out.Offered, agentDispatchTool) {
 		t.Fatalf("task_route_attention answered %s", res)

@@ -55,7 +55,7 @@ func TestTheActionsOfferedOnATaskAreExactlyTheToolsThatWouldAct(t *testing.T) {
 					res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "Who should take it?"})
 					var out struct {
 						ID      int64    `json:"id"`
-						Offered []string `json:"actions_offered"`
+						Offered offeredTools `json:"actions_offered"`
 					}
 					if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 || out.Offered == nil {
 						t.Fatalf("task_route_attention answered %s", res)
@@ -135,7 +135,7 @@ func TestATaskWithALiveAgentOffersForwardNotDispatch(t *testing.T) {
 	}
 	res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "?"})
 	var out struct {
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil {
 		t.Fatal(res)

@@ -276,11 +276,17 @@ type dispatchChoice struct {
 func dispatchTargetLabel(target string) string {
 	switch target {
 	case "pod/claude-code":
-		return "Claude Code (your Claude account)"
+		return "Claude Code"
 	case "pod/gateway":
-		return "Gateway (an OpenRouter model)"
+		return "OpenRouter"
 	}
 	return target
+}
+
+// dispatchModelName is a start's model as the owner reads it beside its
+// target's name: an OpenRouter id without the route's "openrouter/" prefix.
+func dispatchModelName(model string) string {
+	return strings.TrimPrefix(strings.TrimSpace(model), agents.OpenRouterModelPrefix)
 }
 
 // dispatchLabelTargets are the pod targets with words of their own.

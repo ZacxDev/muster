@@ -20,11 +20,11 @@ import (
 
 // The literal labels, typed here rather than read from the implementation.
 const (
-	relGateway   = "Release & dispatch on Gateway (an OpenRouter model), no repository"
-	relCC        = "Release & dispatch on Claude Code (your Claude account), no repository"
+	relGateway   = "Release & dispatch on OpenRouter, no repository"
+	relCC        = "Release & dispatch on Claude Code, no repository"
 	relOnly      = "Release only: release the gate, start nothing"
-	dispGateway  = "Start a new agent on Gateway (an OpenRouter model)"
-	dispCC       = "Start a new agent on Claude Code (your Claude account)"
+	dispGateway  = "Start a new agent on OpenRouter"
+	dispCC       = "Start a new agent on Claude Code"
 	relActionTag = "release_only"
 )
 
@@ -34,7 +34,7 @@ func (f *taskRouteFixture) routeToOwner(t *testing.T, id int64) (attention.Ask, 
 	text := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": "A user reports a crash on save."})
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out.ID <= 0 {
 		t.Fatalf("task_route_attention: %s", text)
@@ -423,7 +423,7 @@ func TestTheReleaseAndDispatchTapBindsTheRepositoryItShowed(t *testing.T) {
 		f.withConnectedRepos(t, "example/app", "example/other")
 		n := f.fileGatedIn(t, "feedback: in a repo", "example/app")
 		ask, _ := f.routeToOwner(t, n.ID)
-		want := "Release & dispatch on Gateway (an OpenRouter model), repo example/app"
+		want := "Release & dispatch on OpenRouter, repo example/app"
 		if len(ask.Options) == 0 || ask.Options[0] != want {
 			t.Fatalf("options %q; want first %q", ask.Options, want)
 		}

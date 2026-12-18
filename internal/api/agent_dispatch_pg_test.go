@@ -165,7 +165,7 @@ func TestAgentDispatchRequiresATargetAndListsTheTargets(t *testing.T) {
 			}
 			// The same targets, as the owner is ASKED about them: one choice per pod.
 			if len(out.Targets.Choices) != 1 || out.Targets.Choices[0].Target != "pod/claude-code" ||
-				out.Targets.Choices[0].Label != "Claude Code (your Claude account)" {
+				out.Targets.Choices[0].Label != "Claude Code" {
 				t.Errorf("targets.choices = %+v, want exactly the Claude Code choice in the owner's words", out.Targets.Choices)
 			}
 			if out.Targets.Hosts == nil || len(out.Targets.Hosts) != 0 {
@@ -1014,8 +1014,8 @@ func TestTheOwnersTaskStartsAreUnchangedByAgentDispatch(t *testing.T) {
 // model, and no card can be raised without a key — is refused with the
 // sentence that sends the chief to muster's card (call again with a
 // request_key), and the refusal lists every target the deployment can start
-// now as a choice in the owner's words: "Claude Code (your Claude account)" and
-// "Gateway (an OpenRouter model)", never only the raw pod/ names. The
+// now as a choice in the owner's words: "Claude Code" and
+// "OpenRouter", never only the raw pod/ names. The
 // choices carry NO model: the models are muster's card's
 // (TestTheClusterModelCardIsBuiltByMuster). Nothing is reserved and no agent
 // starts — there is no default target to fall back on.
@@ -1054,8 +1054,8 @@ func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 			got[c["target"].(string)] = c["label"].(string)
 		}
 		wantChoices := map[string]string{
-			"pod/claude-code": "Claude Code (your Claude account)",
-			"pod/gateway":     "Gateway (an OpenRouter model)",
+			"pod/claude-code": "Claude Code",
+			"pod/gateway":     "OpenRouter",
 		}
 		if len(got) != len(wantChoices) || len(out.Targets.Choices) != len(wantChoices) {
 			t.Fatalf("choices %+v, want exactly %v", out.Targets.Choices, wantChoices)

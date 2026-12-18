@@ -3,6 +3,9 @@ package api
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/ZacxDev/muster/internal/push"
 )
 
 // 🔴 A TASK CARD'S START AND RELEASE BUTTONS NAME THE TARGET BY ITS ONE NAME
@@ -13,8 +16,8 @@ import (
 // before the change still offers.
 func TestDispatchButtonsNameTheTargetByItsOneName(t *testing.T) {
 	for target, name := range map[string]string{
-		"pod/claude-code": "Claude Code (your Claude account)",
-		"pod/gateway":     "Gateway (an OpenRouter model)",
+		"pod/claude-code": "Claude Code",
+		"pod/gateway":     "OpenRouter",
 	} {
 		if got := dispatchOptionLabel(target); got != "Start a new agent on "+name {
 			t.Errorf("%s: start button %q", target, got)
@@ -46,10 +49,24 @@ func TestDispatchButtonsNameTheTargetByItsOneName(t *testing.T) {
 			}
 		}
 	}
-	for _, none := range []string{"Start a new agent on", "Start a new agent on host/box/claude", "Start a new agent on Claude Code",
-		"Release & dispatch on Claude Code, no repository", "start a new agent on gateway (an openrouter model)"} {
+	for _, none := range []string{"Start a new agent on", "Start a new agent on host/box/claude", "Start a new agent on Claude",
+		"Release & dispatch on Claude, no repository", "start a new agent on openrouter"} {
 		if c, ok := choiceOf(none); ok && c.target != "" {
 			t.Errorf("%q reads back as a target: %+v", none, c)
+		}
+	}
+}
+
+// 🔴 A RELEASE BUTTON STAYS A PHONE BUTTON FOR A LONG REPOSITORY: the phone
+// carries an option as a chip only up to push.MaxNativeChip runes, and the
+// button's fixed words, with the target's name, leave a 96-rune repository —
+// as the raw pod/ target's words did — room.
+func TestAReleaseButtonFitsAChipWithALongRepository(t *testing.T) {
+	repo := strings.Repeat("o", 39) + "/" + strings.Repeat("r", 56) // 96 runes
+	for _, target := range []string{"pod/claude-code", "pod/gateway"} {
+		l := releaseDispatchLabel(target, repo)
+		if n := utf8.RuneCountInString(l); n > push.MaxNativeChip {
+			t.Errorf("%s: %d runes with a 96-rune repository, past the chip's %d: %q", target, n, push.MaxNativeChip, l)
 		}
 	}
 }

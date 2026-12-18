@@ -66,6 +66,13 @@ func TestTheNewChatMenuNamesTheChiefsModelFromConfigWithNoStoreRead(t *testing.T
 	if got := f.s.chiefDefaultModel(admin); got != "vendor-p/pinned-model-p" {
 		t.Errorf("the admin's chief on the LLM proxy: %q", got)
 	}
+	// With a Claude subscription token (Compose turns the proxy on whatever
+	// the credential), the chief runs on its subscription: nothing named.
+	f.s.chiefLLM = &chiefLLMRuntime{model: "vendor-p/pinned-model-p", claudeToken: true}
+	if got := f.s.chiefDefaultModel(admin); got != "" {
+		t.Errorf("the admin's chief on its Claude token: %q, want none named", got)
+	}
+	f.s.chiefLLM = &chiefLLMRuntime{model: "vendor-p/pinned-model-p"}
 	member := cc
 	member.OwnerID = 77
 	if got := f.s.chiefDefaultModel(member); got != "" {

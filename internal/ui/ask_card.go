@@ -245,7 +245,10 @@ func askPinGroup(cards []AskCard, folded bool) g.Node {
 		return g.El("details", g.Attr("data-ask-pin", ""), g.Attr(askPinFoldedAttr, ""), g.Attr("aria-label", AskPinHeading),
 			Class("group/pin w-full min-w-0 rounded-xl ring-1 ring-inset ring-line"),
 			g.El("summary", Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
-				Span(g.Attr(askPinCountAttr, strconv.Itoa(n)), g.Text(AskPinFoldedWords(n))),
+				// The words for one and for more ride with the count, so the
+				// script that recounts (askCardJS) says them as this does.
+				Span(g.Attr(askPinCountAttr, strconv.Itoa(n)), g.Attr(askPinOneAttr, askPinOne),
+					g.Attr(askPinManyAttr, askPinMany), g.Text(AskPinFoldedWords(n))),
 				Span(g.Attr("aria-hidden", "true"), Class("text-muted transition group-open/pin:rotate-90"), g.Text("›"))),
 			Div(Class("flex flex-col gap-2 p-2 pt-0"), g.Raw(b.String())))
 	}
@@ -261,14 +264,22 @@ func askPinGroup(cards []AskCard, folded bool) g.Node {
 const (
 	askPinFoldedAttr = "data-ask-pin-folded"
 	askPinCountAttr  = "data-ask-pin-count"
+	// askPinOneAttr and askPinManyAttr carry AskPinFoldedWords' two forms
+	// (askPinMany with askPinCountSlot for the count) for askCardJS.
+	askPinOneAttr  = "data-ask-pin-one"
+	askPinManyAttr = "data-ask-pin-many"
+	// The two forms.
+	askPinOne       = "1 open ask"
+	askPinCountSlot = "{n}"
+	askPinMany      = askPinCountSlot + " open asks"
 )
 
 // AskPinFoldedWords is the folded group's line for n asks.
 func AskPinFoldedWords(n int) string {
 	if n == 1 {
-		return "1 open ask"
+		return askPinOne
 	}
-	return strconv.Itoa(n) + " open asks"
+	return strings.Replace(askPinMany, askPinCountSlot, strconv.Itoa(n), 1)
 }
 
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
@@ -547,7 +558,11 @@ var askCardJS = `(function () {
         if (!pin.querySelector('[data-ask-card-row]')) { pin.remove(); continue; }
         // A folded pin's line counts what is left (AskPinFoldedWords).
         var cnt = pin.querySelector('[` + askPinCountAttr + `]');
-        if (cnt) { var left = pin.querySelectorAll('[data-ask-card-row]').length; cnt.setAttribute('` + askPinCountAttr + `', String(left)); cnt.textContent = left === 1 ? '1 open ask' : left + ' open asks'; }
+        if (cnt) {
+          var left = pin.querySelectorAll('[data-ask-card-row]').length;
+          cnt.setAttribute('` + askPinCountAttr + `', String(left));
+          cnt.textContent = left === 1 ? cnt.getAttribute('` + askPinOneAttr + `') : String(cnt.getAttribute('` + askPinManyAttr + `')).replace('` + askPinCountSlot + `', String(left));
+        }
         continue;
       }
       var copy = fresh.cloneNode(true);

@@ -3862,8 +3862,12 @@ func chatClientJS(name string, preview bool) string {
     document.body.addEventListener('htmx:beforeSwap', function (e) {
       var t = e.detail && e.detail.target;
       if (t === document.body) disposeChat();
-      // Where a #chat-log refetch found the reader (afterSwap below).
-      if (t && t.id === 'chat-log') t.__cgTop = t.scrollTop;
+      // Where a #chat-log refetch found the reader (afterSwap below), and
+      // whether they had opened the folded "N open asks" line (askPinGroup).
+      if (t && t.id === 'chat-log') {
+        t.__cgTop = t.scrollTop;
+        t.__cgPinOpen = !!t.querySelector('details[` + askPinFoldedAttr + `][open]');
+      }
     });
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
@@ -3923,6 +3927,9 @@ func chatClientJS(name string, preview bool) string {
         var xhr = e.detail.xhr;
         var ver = xhr && xhr.getResponseHeader('` + ChatLogVersionHeader + `');
         if (ver) t.setAttribute('data-chat-version', ver); else t.removeAttribute('data-chat-version');
+        // A folded "N open asks" the reader opened stays open across the
+        // re-render (the server draws it closed).
+        if (t.__cgPinOpen) { var fp = t.querySelector('details[` + askPinFoldedAttr + `]'); if (fp) fp.open = true; }
         // While THIS page's own turn streams, the row stays up whatever the
         // render said: the page knows a turn is running that a render can
         // have been drawn before (the guard below cancels most refetches then,

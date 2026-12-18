@@ -32,7 +32,7 @@ func TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt(t *testing.T) {
 	text := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "where should it run?"})
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(text), &out); err != nil || out.ID <= 0 {
 		t.Fatalf("task_route_attention: %s", text)
@@ -41,7 +41,7 @@ func TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Start a new agent on Gateway (an OpenRouter model)", "Start a new agent on Claude Code (your Claude account)"}
+	want := []string{"Start a new agent on OpenRouter", "Start a new agent on Claude Code"}
 	if strings.Join(ask.Options, "|") != strings.Join(want, "|") {
 		t.Fatalf("the ask's options %q\nwant one per target %q", ask.Options, want)
 	}

@@ -315,7 +315,7 @@ func TestAnUnreadableBudgetNeverFailsTheCall(t *testing.T) {
 	}
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil {
 		t.Fatal(res)
@@ -377,7 +377,7 @@ func TestAFullBudgetIsNotBlamedForATaskThatRefusesItself(t *testing.T) {
 				res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": c.id, "note": "?"})
 				var out struct {
 					ID      int64    `json:"id"`
-					Offered []string `json:"actions_offered"`
+					Offered offeredTools `json:"actions_offered"`
 				}
 				if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 {
 					t.Fatalf("%s: %s", c.name, res)
@@ -436,7 +436,7 @@ func TestTheAskNamesTheDeploymentAndAStartingAgent(t *testing.T) {
 			res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "?"})
 			var out struct {
 				ID      int64    `json:"id"`
-				Offered []string `json:"actions_offered"`
+				Offered offeredTools `json:"actions_offered"`
 			}
 			if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 {
 				t.Fatalf("task_route_attention answered %s", res)
@@ -493,7 +493,7 @@ func TestTaskRouteAttentionOffersDispatchOnlyWithinTheBudget(t *testing.T) {
 			res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "Who takes it?"})
 			var out struct {
 				ID      int64    `json:"id"`
-				Offered []string `json:"actions_offered"`
+				Offered offeredTools `json:"actions_offered"`
 			}
 			if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 || out.Offered == nil {
 				t.Fatalf("task_route_attention answered %s", res)

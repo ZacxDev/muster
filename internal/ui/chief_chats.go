@@ -515,7 +515,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 		g.El("details",
 			ID(id),
 			g.Attr(chiefSessionsPickerAttr, ""),
-			Class("group/sessions min-w-0 max-w-full"),
+			Class("group/sessions min-w-0 max-w-full shrink"),
 			// A 44px target that fills the 44px bar, its focus ring INSET: nothing
 			// of it overhangs the bar, so neither the panel body's overflow-hidden
 			// column nor the sticky header above the page's bar clips it.
@@ -529,7 +529,9 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
 				Span(Class("sr-only"), g.Text("Session: ")),
 				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
-				Span(Class("min-w-0 truncate"), g.Text(label)),
+				// 🔴 THE NAME KEEPS ROOM: at least 4rem (~8 characters) beside the
+				// bar's "+ New chat", which is icon-only below sm (chiefBarNewChat).
+				Span(g.Attr(chiefCurrentChatNameAttr, ""), Class("min-w-[4rem] truncate"), g.Text(label)),
 				g.If(surface == ChatSurfaceChiefPanel, chiefContextSlot(b.AgentName, b.SessionID, surface)),
 				count,
 				g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition group-open/sessions:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
@@ -1151,6 +1153,9 @@ func chiefBarNewChat(b *ChiefChatBar, surface ChatSurface) g.Node {
 // chiefNewChatModelsAttr marks the "+ New chat" control's model chevron.
 const chiefNewChatModelsAttr = "data-chief-new-chat-models"
 
+// chiefCurrentChatNameAttr marks the bar's name of the chat on screen.
+const chiefCurrentChatNameAttr = "data-chief-current-chat-name"
+
 // chiefBarNewChatAttr marks the bar's own "+ New chat".
 const chiefBarNewChatAttr = "data-chief-bar-new-chat"
 
@@ -1177,17 +1182,25 @@ func chiefNewChatControl(b *ChiefChatBar, surface ChatSurface, menuID string, co
 		wrap = "flex items-center"
 		chev = "press inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
 	}
-	// The name is the visible words, "New chat".
+	// The name is the visible words, "New chat" — on the bar ICON-ONLY below
+	// sm (an audit finding: at 320–360px the words and the chevron squeezed the
+	// chat's name to "…"), named by aria-label there.
+	words := Span(g.Text(ChiefNewSessionLabel))
+	if compact {
+		words = Span(Class("hidden sm:inline"), g.Text(ChiefNewSessionLabel))
+		cls += " min-w-[44px] justify-center"
+	}
 	plus := Form(
 		post,
 		Class("contents"),
 		Button(
 			Type("submit"),
 			g.Attr(chiefSideChatAttr, ""),
+			g.If(compact, g.Attr("aria-label", ChiefNewSessionLabel)),
 			g.Attr("title", ChiefNewSessionLabel),
 			Class(cls),
 			Span(g.Attr("aria-hidden", "true"), Class("text-lg leading-none text-accent"), g.Text("+")),
-			Span(g.Text(ChiefNewSessionLabel)),
+			words,
 		),
 	)
 	if len(b.NewChatModels) == 0 && !b.OpenRouter {

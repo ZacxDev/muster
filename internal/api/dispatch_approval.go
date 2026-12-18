@@ -266,8 +266,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if r.model != "" {
-		b.WriteString(", model " + one(r.model))
+	if m := dispatchModelName(r.model); m != "" {
+		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
 	switch {
