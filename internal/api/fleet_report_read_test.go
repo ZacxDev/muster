@@ -373,7 +373,7 @@ func TestTheReportsTieGoesToTheMostRecentlySeenPullRequest(t *testing.T) {
 			alphaNewer: {alpha(alphaNewer, t0.Add(45*time.Minute)), zeta(alphaNewer, t0.Add(10*time.Minute))},
 		}},
 	})
-	c, err := s.collectFleet(context.Background(), 0, t0, t0.Add(3*time.Hour), focus.MaxWindowSubjects)
+	c, err := s.collectFleet(context.Background(), 0, t0, t0.Add(3*time.Hour), focus.MaxWindowSubjects, false)
 	if err != nil {
 		t.Fatal(err)
 	}

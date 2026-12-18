@@ -16,9 +16,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/textscreen"
 )
@@ -104,7 +107,8 @@ func fleetReportToolDef() agents.ToolDef {
 		Description: "A report of EVERY session of your owner's — running agents and mirrored Claude Code windows, ENDED ones included — " +
 			"that had focus activity between since and until (RFC 3339; until defaults to now; at most 4 days apart), most recently " +
 			"active first: id, kind, name, host, repo (a window's checkout folder name), github_repo (a window's GitHub owner/name, when " +
-			"its host reported it), state (waiting: something waits on your owner; active: live now; ended), first " +
+			"its host reported it), repository (the repository it works in), officer ({project} on an officer's session; " +
+			"the Work report groups those as '<project> officers'), state (waiting: something waits on your owner; active: live now; ended), first " +
 			"and last seen, the distinct focus titles of the window with their times, and the pull requests it created or pushed. " +
 			"Use it for a standup or a 'what was worked on' question; sessions_overview is what live sessions are doing now. " +
 			"Size-capped; coverage says what was left out." + focusUntrustedTail,
@@ -170,15 +174,40 @@ type fleetSession struct {
 	// when it was written — for the OWNER'S reads only (fleetEncodeOpts):
 	// the tool leaves it out to keep its 32 KiB for sessions, and the mail
 	// carries no description at all.
-	Current   *fleetCurrentFocus `json:"current,omitempty"`
-	State     string             `json:"state"`
-	FirstSeen string             `json:"first_seen"`
-	LastSeen  string             `json:"last_seen"`
-	Focus     []fleetFocus       `json:"focus"`
-	PRs       []string           `json:"prs"`
+	Current *fleetCurrentFocus `json:"current,omitempty"`
+	// Officer is set on an officer's session only (fleetOfficerFact): the
+	// chief's door and the owner's reads, never the mail. Its presence says
+	// "this session is an officer's instance"; its project is the officer's
+	// area; what it is on now and its last finished item are the owner's
+	// reads only (fleetEncodeOpts.Current), as the current focus is.
+	Officer   *fleetOfficer `json:"officer,omitempty"`
+	State     string        `json:"state"`
+	FirstSeen string        `json:"first_seen"`
+	LastSeen  string        `json:"last_seen"`
+	Focus     []fleetFocus  `json:"focus"`
+	PRs       []string      `json:"prs"`
 	// prRepos is the collector's fleetFact.PRRepos (never encoded): the
 	// repository rule's pull requests newest first, nil when unknown.
 	prRepos []string
+}
+
+// fleetOfficer is an officer's session as the report carries it. Project is
+// the officer's area (officers.Officer.Area: `inbox:acme` → "acme"). Now is
+// the item its instance has claimed, Last the officer's last finished item
+// (the officer's, not the instance's: fleetOfficerOf): the owner's reads
+// only.
+type fleetOfficer struct {
+	Project string            `json:"project,omitempty"`
+	Now     *fleetOfficerItem `json:"now,omitempty"`
+	Last    *fleetOfficerItem `json:"last,omitempty"`
+}
+
+// fleetOfficerItem is one officer item in words: its title (the officer
+// page's rule, itemTitle) and when it was picked up (Now) or finished
+// (Last).
+type fleetOfficerItem struct {
+	Title string `json:"title"`
+	At    string `json:"at"`
 }
 
 // prReposNewest is prs' repositories, one per pull request, most recently
@@ -306,6 +335,26 @@ type fleetFact struct {
 	// Current is the session's latest stored focus (its focus row, whenever
 	// it was written), raw; nil when it has none.
 	Current *fleetCurrent
+	// Officer is set when the session is an officer's instance
+	// (fleetOfficerOf); nil for every other session.
+	Officer *fleetOfficerFact
+}
+
+// fleetOfficerFact is an officer's instance as muster's rows describe it.
+// Project is its declared officer's area (officers.Officer.Area). Now is the
+// item this instance holds, Last its officer's newest finished item, both
+// read from the built-in officer store (nil when it has none, or the officer
+// is HQ-served): raw, unscreened.
+type fleetOfficerFact struct {
+	Project   string
+	Now, Last *fleetOfficerItemFact
+}
+
+// fleetOfficerItemFact is one officer item: its title in words (itemTitle)
+// and when it was picked up or finished.
+type fleetOfficerItemFact struct {
+	Title string
+	At    time.Time
 }
 
 // fleetCurrent is a session's latest stored focus as its row holds it.
@@ -349,8 +398,10 @@ type fleetCollected struct {
 // collectFleet is ctx's principal's sessions with focus activity in [since,
 // until], the chief (exclude) left out, reading at most limit sessions from
 // the window history. It reads under ctx's principal on tables under FORCE
-// row-level security, exactly as sessions_overview does.
-func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until time.Time, limit int) (fleetCollected, error) {
+// row-level security, exactly as sessions_overview does. officerItems reads
+// officers' work items too (fleetReadsOfficerItems: only a door that writes
+// them asks).
+func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until time.Time, limit int, officerItems bool) (fleetCollected, error) {
 	var c fleetCollected
 	if s.ext.Focus == nil {
 		return c, errFleetReport("session focus is off on this muster, so it keeps no session history to report")
@@ -443,6 +494,8 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		names[f.Subject] = f
 	}
 
+	officerOf := s.fleetOfficerReader(ctx, until, s.fleetOfficerItemStore(officerItems))
+
 	c.Facts = []fleetFact{}
 	for _, w := range wr.Subjects {
 		if w.Subject.Kind == focus.KindAgent && w.Subject.AgentID() == exclude {
@@ -459,6 +512,7 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 			if a, ok := byAgent[id]; ok {
 				f.Name, f.Repo = names.agentName(a).Text, a.Repo
 				f.Title = f.Name
+				f.Officer = officerOf(a)
 			}
 			if running[id] {
 				f.State = "active"
@@ -490,6 +544,106 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 	return c, nil
 }
 
+// fleetOfficerItemsRead bounds the held items (claimed or waiting)
+// fleetOfficerReader reads per officer, newest first, to find the one an
+// instance holds: the store's own cap on one read (ActivityItemsWhere). An
+// officer with more items waiting on answers than that, all newer than its
+// claim, shows its last finished item instead.
+const fleetOfficerItemsRead = 200
+
+// fleetOfficerItems is the one officer-store read the report makes
+// (builtin.Store.ActivityItems, the officer page's own read); a counting fake
+// stands in for it in tests.
+type fleetOfficerItems interface {
+	ActivityItems(ctx context.Context, owner int64, officer string, events []string, scheduledOnly bool, before time.Time,
+		limit int) ([]builtin.ActivityItem, error)
+}
+
+// fleetOfficerItemStore is the officer store the collector reads items from
+// when wanted (fleetReadsOfficerItems), nil — read none — when it is not
+// wanted, there is no store, or officers are off.
+func (s *Server) fleetOfficerItemStore(wanted bool) fleetOfficerItems {
+	if !wanted || s.officerStore == nil || s.featureOff(features.Officers) {
+		return nil
+	}
+	return s.officerStore
+}
+
+// fleetReadsOfficerItems reports whether a door's encoding uses officer items
+// (fleetOfficer.Now, .Last): the owner's reads only (opts.Current), never the
+// chief's tool or the mail — so those two read none.
+func fleetReadsOfficerItems(mail *fleetMail, opts fleetEncodeOpts) bool {
+	return mail == nil && opts.Current
+}
+
+// fleetOfficerReader is the collector's officer read (fleetOfficerOf for
+// each agent of the report), reading each built-in officer's items from
+// store once per report (nil: none): its claimed items, and its newest item
+// finished BEFORE until (the window's end, so a past window's card shows the
+// last finish inside it). A failed read is logged and leaves the items out:
+// the session is still grouped as the officer's, and its card falls back to
+// its focus. Deterministic reads only, no model.
+func (s *Server) fleetOfficerReader(ctx context.Context, until time.Time, store fleetOfficerItems) func(agents.Agent) *fleetOfficerFact {
+	type items struct{ working, finished []builtin.ActivityItem }
+	read := map[string]items{}
+	// ActivityItems' bound is strict; a microsecond (Postgres' resolution)
+	// past until keeps a finish at the window's end.
+	finishedBefore := until.Add(time.Microsecond)
+	if until.IsZero() {
+		finishedBefore = feedNoCursor
+	}
+	return func(a agents.Agent) *fleetOfficerFact {
+		o, _, bound := s.officerOf(a)
+		if !bound {
+			return nil // not an officer's: no declared officer claims it
+		}
+		var it items
+		if o.IsBuiltin() && store != nil {
+			var ok bool
+			if it, ok = read[o.Key()]; !ok {
+				var err error
+				if it.working, err = store.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventWorking}, false,
+					feedNoCursor, fleetOfficerItemsRead); err != nil {
+					s.logger.Printf("fleet_report: officer %s: claimed items: %v", o.ID, err)
+				}
+				if it.finished, err = store.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventFinished}, false,
+					finishedBefore, 1); err != nil {
+					s.logger.Printf("fleet_report: officer %s: finished items: %v", o.ID, err)
+				}
+				read[o.Key()] = it
+			}
+		}
+		return fleetOfficerOf(a, o, it.working, it.finished)
+	}
+}
+
+// fleetOfficerOf is agent a's officer facts, given o — the declared officer
+// a is an instance of (Server.officerOf, THE binding rule: its name AND its
+// owner; an agent it does not bind is no officer's, and the report treats it
+// as any agent) — and that officer's items, newest first: working (its
+// claimed and waiting items) and finished. Project is o's area; Now is the
+// newest item CLAIMED BY a itself (an item another instance holds is not
+// this card's, and a waiting item is held by none); Last is the officer's
+// newest finished item.
+//
+// ⚠ Last is the OFFICER'S, not the instance's: a finished item's claim is
+// cleared when it ends (officer_items.claimed_by = NULL), so which instance
+// finished it is not recorded, and two instances of one officer show the
+// same last item.
+func fleetOfficerOf(a agents.Agent, o officers.Officer, working, finished []builtin.ActivityItem) *fleetOfficerFact {
+	f := &fleetOfficerFact{Project: o.Area()}
+	for _, it := range working {
+		if it.Status == officers.StatusClaimed && it.ClaimedBy == a.Name {
+			f.Now = &fleetOfficerItemFact{Title: itemTitle(it), At: it.At}
+			break
+		}
+	}
+	if len(finished) > 0 {
+		f.Last = &fleetOfficerItemFact{Title: itemTitle(finished[0]), At: finished[0].At}
+	}
+	return f
+}
+
 // --- the encoders -----------------------------------------------------------
 
 // buildFleetReport is the report of ctx's principal's sessions with focus
@@ -507,7 +661,7 @@ func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, unt
 	if mail != nil {
 		limit = focus.MaxWindowScan
 	}
-	c, err := s.collectFleet(ctx, exclude, since, until, limit)
+	c, err := s.collectFleet(ctx, exclude, since, until, limit, fleetReadsOfficerItems(mail, opts))
 	if err != nil {
 		return "", err
 	}
@@ -618,6 +772,21 @@ func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *stri
 		out, _ := screen(v, true)
 		return out
 	}
+	// officerItem is an officer's item for the owner's reads: its title
+	// screened like the current focus (and, like it, not counted: the
+	// coverage stays the tool's), left out when it was picked up or finished
+	// after the window's end (opts.Until), as a current focus written later
+	// is, or when its title screens to nothing.
+	officerItem := func(it *fleetOfficerItemFact) *fleetOfficerItem {
+		if it == nil || (!opts.Until.IsZero() && it.At.After(opts.Until)) {
+			return nil
+		}
+		t, _ := screen(it.Title, false)
+		if t == "" {
+			return nil
+		}
+		return &fleetOfficerItem{Title: t, At: it.At.UTC().Format(time.RFC3339)}
+	}
 	// screenArc is a session's two arc lines, built from its arc's text
 	// screened PART BY PART — home, slug, status, role, the state-now head —
 	// never as the joined line: "home/slug" joins two names into one run of
@@ -700,6 +869,13 @@ func encodeFleetReportOpts(c fleetCollected, window fleetWindow, requestID *stri
 		if mail == nil {
 			if gh := field(f.GitHubRepo); gh != "" {
 				row.GitHubRepo = &gh
+			}
+			if f.Officer != nil {
+				row.Officer = &fleetOfficer{Project: f.Officer.Project}
+				if opts.Current {
+					row.Officer.Now = officerItem(f.Officer.Now)
+					row.Officer.Last = officerItem(f.Officer.Last)
+				}
 			}
 			if r := field(row.repository()); r != "" {
 				row.Repository = &r

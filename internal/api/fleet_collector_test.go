@@ -145,7 +145,15 @@ func fcMail(t *testing.T, c fleetCollected) string {
 // with the contract's exact shape, and no sentinel, host, directory or
 // out-of-prefix/unknown-directory session anywhere.
 func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
-	out := fcMail(t, fcCollected(t))
+	c := fcCollected(t)
+	// The in-prefix session is an OFFICER'S (fleetFact.Officer, sentinelled
+	// like every collector-only field — its project, what it is on and its
+	// last item): the mail must still carry none of it, no `officer` key (the
+	// shape check below), and no section words.
+	if o := c.Facts[0].Officer; o == nil || o.Now == nil || o.Last == nil || o.Project == "" {
+		t.Fatalf("the fixture's officer facts are not filled: %+v", o)
+	}
+	out := fcMail(t, c)
 	// Positive control: the in-prefix session IS described, so the absences
 	// below are not those of an empty reply.
 	if !strings.Contains(out, fcInTitle) || !strings.Contains(out, "acme-labs/wombat#7") || !strings.Contains(out, `"name":"pane-in-p"`) {
@@ -156,7 +164,8 @@ func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
 	if strings.Contains(out, "secret-shaped") || strings.Contains(out, "[removed]") {
 		t.Fatalf("the secret screen cut something; the fixture must not look secret-shaped: %s", out)
 	}
-	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk", fcSentinelStamp} {
+	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk", fcSentinelStamp,
+		"officer", "Officers"} {
 		if strings.Contains(out, never) {
 			t.Errorf("the mail carries %q: %s", never, out)
 		}
@@ -214,7 +223,7 @@ func TestTheToolEncoderShowsWhatTheMailWithholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{fcSentinel + " host", fcSentinel + " name", "zqonlinehost", "zqofflinehost",
-		fcOutTitle, fcUnkTitle} {
+		fcOutTitle, fcUnkTitle, `"officer":{"project":"` + fcSentinel + ` officerproject"}`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the tool lacks %q: %s", want, out)
 		}
@@ -255,6 +264,12 @@ func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
 	current := `"current":{"title":"` + fcSentinel + ` currenttitle","description":"` + fcSentinel +
 		` currentdescription","at":"` + fcSentinelStamp + `"}`
 	github := `"github_repo":"` + fcSentinel + ` githubrepo"`
+	// An officer's session: its project rides with github_repo (the tool and
+	// the reads); what it is on now and its last item with the current focus
+	// (the reads only).
+	project := `"officer":{"project":"` + fcSentinel + ` officerproject"`
+	items := project + `,"now":{"title":"` + fcSentinel + ` officernowtitle","at":"` + fcSentinelStamp + `"},"last":{"title":"` +
+		fcSentinel + ` officerlasttitle","at":"` + fcSentinelStamp + `"}}`
 	for _, c := range []struct {
 		door, out       string
 		current, github bool
@@ -263,6 +278,15 @@ func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
 		{"the chief's tool", tool, false, true},
 		{"the mail", mail, false, false},
 	} {
+		if got := strings.Contains(c.out, project); got != c.github {
+			t.Errorf("%s: carries the officer's project %v; want %v: %s", c.door, got, c.github, c.out)
+		}
+		if got := strings.Contains(c.out, items); got != c.current {
+			t.Errorf("%s: carries the officer's items %v; want %v: %s", c.door, got, c.current, c.out)
+		}
+		if got := strings.Contains(c.out, `"now":`) || strings.Contains(c.out, `"last":`); got != c.current {
+			t.Errorf("%s: has an officer item key %v; want %v", c.door, got, c.current)
+		}
 		if got := strings.Contains(c.out, current); got != c.current {
 			t.Errorf("%s: carries the current focus %v; want %v: %s", c.door, got, c.current, c.out)
 		}

@@ -639,6 +639,13 @@ func (o Officer) Type() string {
 	return t
 }
 
+// Area is the officer's area — the project it serves: the part of its id
+// after the colon (`inbox:acme` → `acme`).
+func (o Officer) Area() string {
+	_, a, _ := strings.Cut(o.ID, ":")
+	return a
+}
+
 // ToolOffered is THE rule for which officer tools officer o's instances get:
 // the six queue tools, officer_ask_person and the two obs tools for every officer, and the
 // captain route's tool for a release officer only; officer_obs_raw for
