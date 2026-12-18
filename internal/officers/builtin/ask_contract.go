@@ -11,7 +11,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
-// --- the ask contract's per-officer state (migration 0247) ---------------------
+// --- the ask contract's per-officer state (migration 0250) ---------------------
 
 // AskContractGate is the mode owner's officer's ask, checked at now with or
 // without a problem (violated), is judged under — warn or refuse — with the
@@ -56,6 +56,15 @@ func (s *Store) AskContractGate(ctx context.Context, owner int64, officer string
 	return mode, next.WarnUntil, nil
 }
 
+// The no-answer default's override (officer_defs.apply_no_answer_default):
+// automatic (NULL — applied NoAnswerShowFor after the officer's first contract
+// ask, officers.NoAnswerDefaultFrom), forced on, or forced off (a rollback).
+const (
+	NoAnswerDefaultAuto = "auto"
+	NoAnswerDefaultOn   = "on"
+	NoAnswerDefaultOff  = "off"
+)
+
 // AskContractPolicy is an officer's ask contract settings as its owner sees
 // and sets them (PUT /api/officers/defs/{officer}/ask-contract).
 type AskContractPolicy struct {
@@ -63,35 +72,80 @@ type AskContractPolicy struct {
 	Mode      string    `json:"mode"`
 	WarnUntil time.Time `json:"warn_until"`
 	CleanDays int       `json:"clean_days"`
-	// ApplyNoAnswerDefault is THE NO-ANSWER POLICY SWITCH: on, an expired
-	// decision ask whose on_expiry names an option (or "drop") is settled
-	// with it (officers.PlanAskExpiry); off (the default), it comes back to
-	// the owner.
-	ApplyNoAnswerDefault bool `json:"apply_no_answer_default"`
+	// NoAnswerDefault is the override: auto, on or off.
+	NoAnswerDefault string `json:"no_answer_default"`
+	// FirstShown is when the officer's first contract ask was filed (zero:
+	// none yet); DefaultsApplyFrom when its no-answer defaults apply (zero
+	// with DefaultsNever: not until then).
+	FirstShown        time.Time `json:"first_shown,omitzero"`
+	DefaultsApplyFrom time.Time `json:"defaults_apply_from,omitzero"`
+	DefaultsNever     bool      `json:"defaults_never,omitempty"`
 }
 
 // SetAskContractPolicy sets owner's officer's ask contract mode (nil: kept)
-// and no-answer policy switch (nil: kept), and answers the settings. Moving
-// back to warn restarts the clean-day count.
-func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer string, mode *string, applyDefault *bool) (AskContractPolicy, error) {
+// and no-answer default override (nil: kept; NoAnswerDefaultAuto clears it),
+// and answers the settings. Moving back to warn restarts the clean-day count.
+func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer string, mode, noAnswer *string) (AskContractPolicy, error) {
 	if mode != nil && *mode != officers.AskContractWarn && *mode != officers.AskContractRefuse {
 		return AskContractPolicy{}, fmt.Errorf("%w: mode %q is not warn or refuse", ErrInvalid, *mode)
 	}
+	keep, override := true, (*bool)(nil)
+	if noAnswer != nil {
+		keep = false
+		switch *noAnswer {
+		case NoAnswerDefaultAuto:
+		case NoAnswerDefaultOn, NoAnswerDefaultOff:
+			on := *noAnswer == NoAnswerDefaultOn
+			override = &on
+		default:
+			return AskContractPolicy{}, fmt.Errorf("%w: no_answer_default %q is not auto, on or off", ErrInvalid, *noAnswer)
+		}
+	}
 	var p AskContractPolicy
+	var ov *bool
+	var first *time.Time
 	err := s.pool.QueryRow(ctx, `UPDATE officer_defs SET
 			ask_contract = coalesce($3, ask_contract),
 			ask_contract_clean_days = CASE WHEN $3 = 'warn' THEN 0 ELSE ask_contract_clean_days END,
 			ask_contract_day = CASE WHEN $3 = 'warn' THEN NULL ELSE ask_contract_day END,
 			ask_contract_day_dirty = CASE WHEN $3 = 'warn' THEN false ELSE ask_contract_day_dirty END,
-			apply_no_answer_default = coalesce($4, apply_no_answer_default), updated_at = now()
+			apply_no_answer_default = CASE WHEN $4 THEN apply_no_answer_default ELSE $5 END, updated_at = now()
 		WHERE owner_id = $1 AND officer = $2
-		RETURNING officer, ask_contract, ask_contract_warn_until, ask_contract_clean_days, apply_no_answer_default`, owner, officer, mode, applyDefault).
-		Scan(&p.Officer, &p.Mode, &p.WarnUntil, &p.CleanDays, &p.ApplyNoAnswerDefault)
+		RETURNING officer, ask_contract, ask_contract_warn_until, ask_contract_clean_days, apply_no_answer_default, ask_contract_first_shown`,
+		owner, officer, mode, keep, override).
+		Scan(&p.Officer, &p.Mode, &p.WarnUntil, &p.CleanDays, &ov, &first)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AskContractPolicy{}, ErrNotFound
 	}
 	if err != nil {
 		return AskContractPolicy{}, classify(err)
 	}
+	p.NoAnswerDefault = NoAnswerDefaultAuto
+	if ov != nil {
+		p.NoAnswerDefault = map[bool]string{true: NoAnswerDefaultOn, false: NoAnswerDefaultOff}[*ov]
+	}
+	if first != nil {
+		p.FirstShown = *first
+	}
+	p.DefaultsApplyFrom, p.DefaultsNever = officers.NoAnswerDefaultFrom(ov, p.FirstShown)
 	return p, nil
+}
+
+// ContractShown records that owner's officer filed a contract ask at now —
+// the first one starts its show-only period (ask_contract_first_shown,
+// never moved again) — and answers when its no-answer defaults apply
+// (officers.NoAnswerDefaultFrom). An officer with no row: never.
+func (s *Store) ContractShown(ctx context.Context, owner int64, officer string, now time.Time) (from time.Time, never bool, err error) {
+	var ov *bool
+	var first time.Time
+	err = s.pool.QueryRow(ctx, `UPDATE officer_defs SET ask_contract_first_shown = coalesce(ask_contract_first_shown, $3)
+		WHERE owner_id = $1 AND officer = $2 RETURNING apply_no_answer_default, ask_contract_first_shown`, owner, officer, now).Scan(&ov, &first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, true, nil
+	}
+	if err != nil {
+		return time.Time{}, true, err
+	}
+	from, never = officers.NoAnswerDefaultFrom(ov, first)
+	return from, never, nil
 }

@@ -57,7 +57,7 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 			"description": "true with options: let your owner pick MORE THAN ONE (checkboxes on the ask's page); their picks are recorded joined by \"; \", with an optional note of theirs appended."}
 		props["context_url"] = strProp("Optional http(s) URL with the context (a pull request, a preview, a dashboard).")
 		props["deadline_seconds"] = map[string]any{"type": "integer", "description": "Optional: how long they have to answer, in seconds (muster's default is a day)."}
-		d.Parameters = objSchema(props, "item_id", "kind", "decision", "why_now", "if_no_answer")
+		d.Parameters = objSchema(props, "item_id", "kind", "decision", "why_now")
 	case officers.ToolComplete:
 		return builtinCompleteToolDef(o)
 	}

@@ -64,7 +64,7 @@ var _ builtin.Asker = officerAsker{}
 // carries it to the item) and what it is about (officerItemContext), and the
 // owner's devices told.
 func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about builtin.AskAbout, question, headline string, options []string, multi bool, timeout time.Duration,
-	contract *officers.AskContract, violations []officers.AskProblem) (int64, error) {
+	contract *officers.AskContract) (int64, error) {
 	s := a.s
 	if s.ext.Attention == nil {
 		return 0, fmt.Errorf("%w: no attention store", officers.ErrHQUnavailable)
@@ -75,7 +75,7 @@ func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about built
 		Context: s.officerItemContext(ctx, o.Owner, o.ID, about),
 		// the ask contract (officer_ask_contract.go): its why_now is the
 		// ask's why; a warn-mode ask's problems are recorded instead
-		Why: contractWhy(contract), Contract: attentionContract(contract), ContractViolations: attentionViolations(violations),
+		Why: contractWhy(contract), Contract: s.contractShown(ctx, o.Owner, o.ID, attentionContract(contract)),
 	})
 	switch {
 	case errors.Is(err, attention.ErrInvalid):
@@ -236,8 +236,6 @@ func (s *Server) settleOfficerAsk(oa builtin.OpenAsk) {
 		s.logger.Printf("officers: %s: item %d re-opened: its owner's ask %d was %s", oa.Officer, oa.Item, oa.AskID, status)
 	case builtin.Escalated:
 		s.logger.Printf("officers: %s: item %d escalated: its ask %d to the owner expired unanswered", oa.Officer, oa.Item, oa.AskID)
-	case builtin.Dropped:
-		s.logger.Printf("officers: %s: item %d closed with nothing done: its ask %d expired and its no-answer default is to drop it", oa.Officer, oa.Item, oa.AskID)
 	}
 }
 
@@ -305,7 +303,11 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 		return
 	}
 	rctx := s.attentionPrincipal(ctx, n.Recipient)
-	a, err := s.ext.Attention.Create(rctx, officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n)))
+	nw := officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n))
+	// a contract escalation (a re-ask included) is shown with when its
+	// no-answer default applies, and counts as its officer's contract ask
+	nw.Contract = s.contractShown(ctx, n.Owner, n.Officer, nw.Contract)
+	a, err := s.ext.Attention.Create(rctx, nw)
 	var pg *pgconn.PgError
 	switch {
 	case errors.Is(err, attention.ErrInvalid) || errors.As(err, &pg) && pg.Code == "23503":
@@ -376,13 +378,11 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 		}
 		// 🔴 AN ESCALATION THAT MET THE ASK CONTRACT (officers.EscalationAsk.
 		// Contract): its decision line heads the card, its detail (when it
-		// has one) is the question, and the rest is the ask's contract; one
-		// that broke it in warn mode records its problems.
+		// has one) is the question, and the rest is the ask's contract.
 		if c := e.Contract; c != nil {
 			nw.Headline, nw.Question = c.Decision, orStr(c.Detail, c.Decision)
 			nw.Contract = attentionContract(c)
 		}
-		nw.ContractViolations = attentionViolations(e.Violations)
 	} else {
 		nw.Question = officers.FallbackEscalationQuestion
 		if first, _, _ := strings.Cut(sum, "\n"); strings.TrimSpace(first) != "" {

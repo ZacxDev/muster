@@ -34,10 +34,10 @@ import (
 //   - no problem: the ask is stored as a contract ask (attention.Contract);
 //   - refuse: the call is refused with every problem and a filled example
 //     (officers.AskRefusal), and a structured {code, codes, fields, problems};
-//   - warn: the ask is filed as it was before the contract, its problems
-//     recorded on it (attention.Ask.ContractViolations) and added to the
-//     tool's answer under ask_contract, with the date asks like it are
-//     refused from.
+//   - warn: the ask is filed as it was before the contract, and its problems
+//     are added to the tool's answer under ask_contract, with the date asks
+//     like it are refused from (what the officer reads to fix them; the
+//     early flip counts the problem itself, AskContractGate).
 //
 // HQ officers are not gated: HQ stores and delivers their asks, and the
 // contract's fields are refused on them, never dropped.
@@ -210,7 +210,6 @@ func (s *Server) askPersonContract(ctx context.Context, o officers.Officer, ask 
 		// nothing to file: refused with the problems found, warn or not
 		return ask, nil, toolErr("%s", officers.AskRefusal(officers.ToolAskPerson, a.Kind, v.Violations))
 	}
-	ask.Violations = v.Violations
 	return ask, v.Warning, ""
 }
 
@@ -260,7 +259,6 @@ func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, 
 	if bad != "" {
 		return nil, nil, toolErr("%s", bad)
 	}
-	esc.Violations = v.Violations
 	return esc, v.Warning, ""
 }
 
@@ -278,12 +276,11 @@ func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n
 		c := v.Contract
 		n.Question, n.Headline, n.Options = orStr(c.Detail, c.Decision), c.Decision, c.Labels()
 		n.Why = &attention.AskWhy{Text: c.WhyNow}
-		n.Contract = attentionContract(c)
+		n.Contract = s.contractShown(ctx, o.Owner, o.ID, attentionContract(c))
 		return n, nil, ""
 	}
 	n.Question = orStr(strings.TrimSpace(n.Question), strings.TrimSpace(orStr(a.Detail, a.Decision)))
 	n.Headline = orStr(n.Headline, a.Decision)
-	n.ContractViolations = attentionViolations(v.Violations)
 	return n, v.Warning, ""
 }
 
@@ -304,16 +301,26 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 	return out
 }
 
-// attentionViolations are probs as an ask stores them; nil for none.
-func attentionViolations(probs []officers.AskProblem) []attention.ContractViolation {
-	if len(probs) == 0 {
+// contractShown is contract c (nil: nil) of a contract ask owner's officer
+// is filing now, with when the officer's no-answer defaults apply
+// (builtin.Store.ContractShown, which starts the show-only period at its
+// first one): what the card shows beside the default. A store that cannot be
+// read shows the default as not applied.
+func (s *Server) contractShown(ctx context.Context, owner int64, officer string, c *attention.Contract) *attention.Contract {
+	if c == nil {
 		return nil
 	}
-	out := make([]attention.ContractViolation, len(probs))
-	for i, p := range probs {
-		out[i] = attention.ContractViolation{Code: p.Code, Field: p.Field, Message: p.Message}
+	c.DefaultNever = true
+	if s.officerStore == nil {
+		return c
 	}
-	return out
+	from, never, err := s.officerStore.ContractShown(s.officerPrincipal(ctx, owner), owner, officer, s.officerNow())
+	if err != nil {
+		s.logger.Printf("officers: %s: record its contract ask shown: %v", officer, err)
+		return c
+	}
+	c.DefaultFrom, c.DefaultNever = from, never
+	return c
 }
 
 // withAskContractWarning is a tool's JSON answer body with w added under
@@ -347,26 +354,26 @@ func orStr(v, alt string) string {
 }
 
 // handleOfficerAskContractPut is PUT /api/officers/defs/{officer}/ask-contract
-// {mode?, apply_no_answer_default?}: the caller's officer's ask contract mode
-// (warn or refuse) and its NO-ANSWER POLICY SWITCH (apply_no_answer_default,
-// off by default: on, an expired decision ask whose on_expiry names an option
-// — or "drop" — is settled with it instead of coming back to the owner). A
-// field not sent is kept. It answers the officer's settings.
+// {mode?, no_answer_default?}: the caller's officer's ask contract mode (warn
+// or refuse) and the OVERRIDE of its no-answer defaults — "auto" (the
+// default: applied 14 days after its first contract ask), "on" or "off" (a
+// rollback). Nothing depends on calling it. A field not sent is kept. It
+// answers the officer's settings.
 func (s *Server) handleOfficerAskContractPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Mode                 *string `json:"mode"`
-		ApplyNoAnswerDefault *bool   `json:"apply_no_answer_default"`
+		Mode            *string `json:"mode"`
+		NoAnswerDefault *string `json:"no_answer_default"`
 	}
 	if !s.decodeAdmin(w, r, &in) {
 		return
 	}
 	officer := r.PathValue("officer")
-	p, err := s.officerStore.SetAskContractPolicy(r.Context(), adminOwner(r), officer, in.Mode, in.ApplyNoAnswerDefault)
+	p, err := s.officerStore.SetAskContractPolicy(r.Context(), adminOwner(r), officer, in.Mode, in.NoAnswerDefault)
 	if err != nil {
 		s.adminStoreErr(w, "officer", err)
 		return
 	}
-	s.logger.Printf("officers: user %d set officer %s's ask contract: mode %s, apply_no_answer_default %t", adminOwner(r), officer, p.Mode, p.ApplyNoAnswerDefault)
+	s.logger.Printf("officers: user %d set officer %s's ask contract: mode %s, no_answer_default %s", adminOwner(r), officer, p.Mode, p.NoAnswerDefault)
 	s.writeJSON(w, http.StatusOK, p)
 }
 
@@ -387,12 +394,12 @@ func askContractProps(scope string) map[string]any {
 		"decision": str(officers.MaxAskDecisionRunes, "ONE plain line, at most 80 characters, saying what is decided or asked, for a person who has not read the item — e.g. \"Shorten today's post so it can go out?\". "+
 			"It heads the card and the phone notification. No ids, item keys, # numbers or markup."),
 		"why_now":       str(officers.MaxAskWhyNowRunes, "One line, at most 200 characters: why this needs your owner now (what is due, what is blocked)."),
-		"if_no_answer":  str(officers.MaxAskLineRunes, "One line, at most 160 characters: what happens if nobody answers by the deadline — e.g. \"Today's post is skipped.\""),
+		"if_no_answer":  str(officers.MaxAskLineRunes, "One line, at most 160 characters: what happens if nobody answers by the deadline (required for opinion and info). On a decision only why its on_expiry option is taken; never another outcome."),
 		"recommend":     str(officers.MaxAskOptionLabelRunes, "kind decision: the label of the option you would pick, exactly as in options. Not sent for opinion or info."),
 		"recommend_why": str(officers.MaxAskLineRunes, "kind decision: one line, at most 160 characters, on why you would pick it."),
 		"used_for":      str(officers.MaxAskLineRunes, "kind opinion (required) or info: one line, at most 160 characters, on what you will use the answer for."),
-		"on_expiry": str(0, "Optional: what you would do with no answer — an option's label (shown to your owner as the default), \"wait\" (the question comes back to them: the default) or \"drop\". "+
-			"An unanswered opinion is never asked again."),
+		"on_expiry": str(officers.MaxAskOptionLabelRunes, "kind decision (required): the label of the option TAKEN if nobody answers, exactly as in options. "+
+			"It is shown on the card and applied at the deadline once your officer's no-answer defaults apply. Not sent for opinion or info."),
 		"detail": str(officers.MaxAskDetailRunes, "Optional: the longer explanation, shown when your owner taps for more (at most 4,000 characters)."),
 	}
 }

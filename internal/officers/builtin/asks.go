@@ -48,10 +48,10 @@ const MaxAsksPerItem = 20
 // anything else is an outage.
 type Asker interface {
 	// headline is the instance's one-line headline ("" for none); contract
-	// the ask's contract when it met it, violations its problems when it
-	// broke it in warn mode (internal/officers ask_contract.go), nil for none.
+	// the ask's contract when it met it (internal/officers ask_contract.go),
+	// nil for none.
 	Raise(ctx context.Context, o officers.Officer, about AskAbout, question, headline string, options []string, multi bool, timeout time.Duration,
-		contract *officers.AskContract, violations []officers.AskProblem) (askID int64, err error)
+		contract *officers.AskContract) (askID int64, err error)
 	Withdraw(ctx context.Context, o officers.Officer, askID int64)
 }
 
@@ -86,7 +86,7 @@ type askEntry struct {
 	// (officers.PlanAskExpiry), so a re-ask carries every field.
 	Contract *officers.AskContract `json:"contract,omitempty"`
 	// Defaulted: the ask expired and was settled with its no-answer default
-	// (Answer), its officer's policy switch being on — nobody answered it.
+	// (Answer, its on_expiry option) — nobody answered it.
 	Defaulted  bool       `json:"defaulted,omitempty"`
 	AskedBy    string     `json:"asked_by"`
 	AskedAt    time.Time  `json:"asked_at"`
@@ -151,7 +151,7 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
 		}
 		text := askQuestion(q)
-		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout, a.Contract, a.Violations)
+		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout, a.Contract)
 		if err != nil {
 			raised = 0
 			return nil, err
@@ -236,20 +236,18 @@ const (
 	Escalated Settlement = "escalated"
 	// Stale: the ask was already settled, or the item is no longer waiting.
 	Stale Settlement = "stale"
-	// Dropped: the ask expired, its officer's no-answer policy switch is on
-	// and its on_expiry is "drop": the item is closed with nothing done.
-	Dropped Settlement = "dropped"
 )
 
 // ResolveAsk records the settled Attention ask askID of owner's waiting item
 // — status AskAnswered (with answer), AskWithdrawn or AskExpired — and moves
 // the item: re-opened once no ask on it is open; on EXPIRY, what the ask's
-// contract and its officer's no-answer policy switch say
-// (officers.PlanAskExpiry): escalated to the owner (an ask from before the
-// contract, or a decision with the switch off — carrying every contract
-// field), re-opened without an answer (an opinion ask: never re-asked),
-// settled with its no-answer default (the switch on), or closed with nothing
-// done (the switch on and on_expiry "drop").
+// contract and its officer's no-answer default say (officers.PlanAskExpiry,
+// officers.NoAnswerDefaultApplies over apply_no_answer_default and
+// ask_contract_first_shown): escalated to the owner (an ask from before the
+// contract, an info ask, or a decision whose default does not apply yet —
+// carrying every contract field), re-opened without an answer (an opinion:
+// never re-asked), or settled with its on_expiry option (a decision whose
+// default applies).
 // One transaction, each statement conditional on the item still waiting and
 // the ask still open, so two replicas settle it once.
 func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status, answerText string, now time.Time) (Settlement, error) {
@@ -267,10 +265,12 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 	extra := []byte(`{}`)
 	if status == AskExpired {
 		var raw []byte
-		var apply bool
-		err := tx.QueryRow(ctx, `SELECT e, coalesce((SELECT d.apply_no_answer_default FROM officer_defs d WHERE d.owner_id = i.owner_id AND d.officer = i.officer), false)
-			FROM officer_items i, jsonb_array_elements(i.asks) e
-			WHERE i.owner_id = $1 AND i.id = $2 AND i.status = 'waiting' AND (e->>'ask_id')::bigint = $3 AND e->>'status' = 'open'`, owner, item, askID).Scan(&raw, &apply)
+		var override *bool
+		var first *time.Time
+		err := tx.QueryRow(ctx, `SELECT e, d.apply_no_answer_default, d.ask_contract_first_shown
+			FROM officer_items i CROSS JOIN LATERAL jsonb_array_elements(i.asks) e
+			LEFT JOIN officer_defs d ON d.owner_id = i.owner_id AND d.officer = i.officer
+			WHERE i.owner_id = $1 AND i.id = $2 AND i.status = 'waiting' AND (e->>'ask_id')::bigint = $3 AND e->>'status' = 'open'`, owner, item, askID).Scan(&raw, &override, &first)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Stale, nil
 		}
@@ -281,7 +281,11 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 		if err := json.Unmarshal(raw, &e); err != nil {
 			return "", fmt.Errorf("builtin: item %d: ask %d does not read: %w", item, askID, err)
 		}
-		plan = officers.PlanAskExpiry(e.Contract, e.Question, e.Options, e.Multi, apply, now)
+		var firstShown time.Time
+		if first != nil {
+			firstShown = *first
+		}
+		plan = officers.PlanAskExpiry(e.Contract, e.Question, e.Options, e.Multi, officers.NoAnswerDefaultApplies(override, firstShown, now), now)
 		if plan.Action == officers.AskExpiryApply {
 			// settled with its no-answer default, as an answer the item
 			// re-opens with — marked as the default, never as a person's
@@ -325,16 +329,6 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 			return "", err
 		}
 		out = Escalated
-	case plan.Action == officers.AskExpiryDrop:
-		tag, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
-			summary = 'An ask to the officer''s owner expired unanswered, and its no-answer default was to drop the item: closed with nothing done.', updated_at = $3, `+clearItemReport+`
-			WHERE owner_id = $1 AND id = $2 AND status = 'waiting' AND NOT asks @> '[{"status": "open"}]'`, owner, item, now)
-		if err != nil {
-			return "", err
-		}
-		if tag.RowsAffected() == 1 {
-			out = Dropped
-		}
 	default:
 		tag, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'open', updated_at = $3
 			WHERE owner_id = $1 AND id = $2 AND status = 'waiting' AND NOT asks @> '[{"status": "open"}]'`, owner, item, now)

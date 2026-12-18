@@ -21,7 +21,7 @@ import (
 // field the refusal cases leave out), as a JSON fragment.
 const contractArgsNoWhy = `"kind":"decision","decision":"Retry the refused recap tonight?",` +
 	`"options":[{"label":"Retry","effect":"I file it again at eight."},{"label":"Drop it","effect":"Nothing goes out today."}],` +
-	`"recommend":"Retry","recommend_why":"The refusal was a timeout.","if_no_answer":"Nothing goes out today."`
+	`"recommend":"Retry","recommend_why":"The refusal was a timeout.","on_expiry":"Drop it","if_no_answer":"A late recap reads stale."`
 
 const contractArgs = contractArgsNoWhy + `,"why_now":"Today's slot closes at nine."`
 
@@ -67,8 +67,8 @@ func TestEachAskPathIsRefusedWithoutWhyNow(t *testing.T) {
 }
 
 // TestAWarnModeAskIsFiledWithItsProblems: in warn mode (the default) an
-// officer_ask_person sent the old way is filed, its problems recorded on the
-// ask and returned under ask_contract (no kind: the missing fields only, the
+// officer_ask_person sent the old way is filed as before, its problems
+// returned to the officer under ask_contract (no kind: the missing fields only, the
 // kind's own rules need a kind); one that meets the contract is stored
 // as a contract ask headed by its decision line.
 func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
@@ -86,7 +86,7 @@ func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
 		t.Fatalf("warn-mode ask: %s", out)
 	}
 	asks := officerAsks(t, w.srv)
-	if len(asks) != 1 || asks[0].Contract != nil || len(asks[0].ContractViolations) != 1 || asks[0].Question != "Retry the recap?" {
+	if len(asks) != 1 || asks[0].Contract != nil || asks[0].Question != "Retry the recap?" {
 		t.Fatalf("the warn-mode ask as filed: %+v", asks)
 	}
 	// on another item, an ask that meets the contract
@@ -98,7 +98,8 @@ func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
 	for _, a := range officerAsks(t, w.srv) {
 		if a.Contract != nil {
 			got = &struct{ head, kind, rec string }{a.Headline, a.Contract.Kind, a.Contract.Recommend}
-			if a.Why == nil || a.Why.Text != "Today's slot closes at nine." || a.Contract.EffectOf(a.Options, "Drop it") != "Nothing goes out today." {
+			if a.Why == nil || a.Why.Text != "Today's slot closes at nine." || a.Contract.EffectOf(a.Options, "Drop it") != "Nothing goes out today." ||
+				a.Contract.OnExpiry != "Drop it" || a.Contract.DefaultNever || !a.Contract.DefaultFrom.After(a.CreatedAt) {
 				t.Fatalf("the contract ask's why or effects: %+v %+v", a.Why, a.Contract)
 			}
 		}

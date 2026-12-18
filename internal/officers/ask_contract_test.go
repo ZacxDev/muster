@@ -70,7 +70,7 @@ func TestCheckAskContractEachRuleAlone(t *testing.T) {
 		{"unknown kind", func(in *AskContractInput) { in.Kind = "choice" }, AskCodeBadKind, "kind"},
 		{"no decision", func(in *AskContractInput) { in.Decision = " " }, AskCodeMissingFields, "decision"},
 		{"no why_now", func(in *AskContractInput) { in.WhyNow = "" }, AskCodeMissingFields, "why_now"},
-		{"no if_no_answer", func(in *AskContractInput) { in.IfNoAnswer = "\n" }, AskCodeMissingFields, "if_no_answer"},
+		{"no on_expiry", func(in *AskContractInput) { in.OnExpiry = " " }, AskCodeMissingFields, "on_expiry"},
 		{"no recommend", func(in *AskContractInput) { in.Recommend = "" }, AskCodeMissingFields, "recommend"},
 		{"no recommend_why", func(in *AskContractInput) { in.RecommendWhy = "" }, AskCodeMissingFields, "recommend_why"},
 		{"decision 81 runes", func(in *AskContractInput) { in.Decision = strings.Repeat("é", 81) }, AskCodeFieldTooLong, "decision"},
@@ -85,9 +85,9 @@ func TestCheckAskContractEachRuleAlone(t *testing.T) {
 		{"detail 4001 runes", func(in *AskContractInput) { in.Detail = strings.Repeat("d", 4001) }, AskCodeFieldTooLong, "detail"},
 		{"decision on two lines", func(in *AskContractInput) { in.Decision = "Move the post\nto Friday?" }, AskCodeFieldNotOneLine, "decision"},
 		{"why_now on two lines", func(in *AskContractInput) { in.WhyNow = "The venue moved.\r\nThis morning." }, AskCodeFieldNotOneLine, "why_now"},
-		{"label on two lines", func(in *AskContractInput) { in.Options[1].Label = "Keep\nThursday"; in.OnExpiry = "" }, AskCodeFieldNotOneLine, "options"},
+		{"label on two lines", func(in *AskContractInput) { in.Options[1].Label = "Keep\nThursday" }, AskCodeFieldNotOneLine, "options"},
 		{"effect on two lines", func(in *AskContractInput) { in.Options[0].Effect = "I reschedule it.\nFor Friday." }, AskCodeFieldNotOneLine, "options"},
-		{"one option", func(in *AskContractInput) { in.Options = in.Options[:1]; in.OnExpiry = "" }, AskCodeBadOptions, "options"},
+		{"one option", func(in *AskContractInput) { in.Options = in.Options[:1]; in.OnExpiry = "Move it" }, AskCodeBadOptions, "options"},
 		{"five options", func(in *AskContractInput) { in.Options = five }, AskCodeBadOptions, "options"},
 		{"option without effect", func(in *AskContractInput) { in.Options[1].Effect = "" }, AskCodeOptionNoEffect, "options"},
 		{"effect repeats label", func(in *AskContractInput) { in.Options[1].Effect = "keep thursday" }, AskCodeOptionNoEffect, "options"},
@@ -97,11 +97,14 @@ func TestCheckAskContractEachRuleAlone(t *testing.T) {
 		{"recommend not an option", func(in *AskContractInput) { in.Recommend = "Ask the venue" }, AskCodeRecommendNotOption, "recommend"},
 		{"recommend differs in case", func(in *AskContractInput) { in.Recommend = "move it" }, AskCodeRecommendNotOption, "recommend"},
 		{"on_expiry not an option", func(in *AskContractInput) { in.OnExpiry = "later" }, AskCodeBadOnExpiry, "on_expiry"},
+		{"on_expiry wait", func(in *AskContractInput) { in.OnExpiry = "wait" }, AskCodeBadOnExpiry, "on_expiry"},
+		{"on_expiry differs in case", func(in *AskContractInput) { in.OnExpiry = "keep thursday" }, AskCodeBadOnExpiry, "on_expiry"},
+		{"if_no_answer names another option", func(in *AskContractInput) { in.IfNoAnswer = "Then I move it anyway." }, AskCodeNoAnswerConflicts, "if_no_answer"},
 		{"subject key in decision", func(in *AskContractInput) { in.Decision = "Reply on clip:Ab12Cd34Ef today?" }, AskCodeInternalIDs, "decision"},
 		{"bracket key in why_now", func(in *AskContractInput) { in.WhyNow = "It is trending [clip:abc] now." }, AskCodeInternalIDs, "why_now"},
 		{"draft number in if_no_answer", func(in *AskContractInput) { in.IfNoAnswer = "Draft 31 is dropped." }, AskCodeInternalIDs, "if_no_answer"},
 		{"hash id in recommend_why", func(in *AskContractInput) { in.RecommendWhy = "It matches #576 already." }, AskCodeInternalIDs, "recommend_why"},
-		{"markup in a label", func(in *AskContractInput) { in.Options[1].Label = "**Keep** it"; in.OnExpiry = "" }, AskCodeInternalIDs, "options"},
+		{"markup in a label", func(in *AskContractInput) { in.Options[1].Label = "**Keep** it"; in.OnExpiry = "Move it" }, AskCodeInternalIDs, "options"},
 		{"code in decision", func(in *AskContractInput) { in.Decision = "Run `make css` again?" }, AskCodeInternalIDs, "decision"},
 		{"link markup in why_now", func(in *AskContractInput) { in.WhyNow = "See [the post](https://example.com) today." }, AskCodeInternalIDs, "why_now"},
 	}
@@ -130,6 +133,9 @@ func TestCheckAskContractByKind(t *testing.T) {
 		{"opinion with a recommend_why", func(in *AskContractInput) { in.RecommendWhy = "It is good." }, AskCodeRecommendNotKind, "recommend"},
 		{"opinion with one option", func(in *AskContractInput) { in.Options = []AskOption{{Label: "Worth it"}} }, AskCodeBadOptions, "options"},
 		{"opinion used_for too long", func(in *AskContractInput) { in.UsedFor = strings.Repeat("u", 161) }, AskCodeFieldTooLong, "used_for"},
+		{"opinion without if_no_answer", func(in *AskContractInput) { in.IfNoAnswer = "\n" }, AskCodeMissingFields, "if_no_answer"},
+		{"opinion with on_expiry", func(in *AskContractInput) { in.OnExpiry = "drop" }, AskCodeBadOnExpiry, "on_expiry"},
+		{"info with on_expiry", func(in *AskContractInput) { in.Kind, in.UsedFor, in.OnExpiry = "info", "", "wait" }, AskCodeBadOnExpiry, "on_expiry"},
 		{"info with one option", func(in *AskContractInput) {
 			in.Kind, in.UsedFor, in.Options = "info", "", []AskOption{{Label: "The main one"}}
 		}, AskCodeBadOptions, "options"},
@@ -155,10 +161,10 @@ func TestCheckAskContractByKind(t *testing.T) {
 func TestCheckAskContractReportsEveryProblemAtOnce(t *testing.T) {
 	_, probs := CheckAskContract(AskContractInput{Kind: "decision"})
 	want := []AskProblem{
-		{Code: "ask_missing_fields", Field: "decision,why_now,if_no_answer,recommend,recommend_why",
-			Message: "missing: decision, why_now, if_no_answer, recommend, recommend_why (decision is ONE line of at most 80 characters saying what is decided or asked; " +
-				"why_now is one line on why this needs them now; if_no_answer is one line on what happens if nobody answers by the deadline; " +
-				"recommend is the label of the option you would pick; recommend_why is one line on why)"},
+		{Code: "ask_missing_fields", Field: "decision,why_now,recommend,recommend_why,on_expiry",
+			Message: "missing: decision, why_now, recommend, recommend_why, on_expiry (decision is ONE line of at most 80 characters saying what is decided or asked; " +
+				"why_now is one line on why this needs them now; recommend is the label of the option you would pick; recommend_why is one line on why; " +
+				"on_expiry is the label of the option taken if nobody answers)"},
 		{Code: "ask_bad_options", Field: "options", Message: "a decision ask has 2 to 4 options; it has 0"},
 	}
 	if !reflect.DeepEqual(probs, want) {
@@ -188,7 +194,7 @@ func TestAskRefusalIsTheWholeMessage(t *testing.T) {
 		"- missing: why_now (why_now is one line on why this needs them now)\n" +
 		`Example: {"kind":"decision","decision":"Shorten today's post so it can go out?","why_now":"It is 7 characters over the limit and today's slot closes at midnight.",` +
 		`"options":[{"label":"Shorten it","effect":"I cut the last sentence and post it today."},{"label":"Skip today","effect":"Nothing posts today; tomorrow's goes out as planned."}],` +
-		`"recommend":"Shorten it","recommend_why":"Only today's slot is lost otherwise.","if_no_answer":"Today's post is skipped.","on_expiry":"Skip today"}` + "\n" +
+		`"recommend":"Shorten it","recommend_why":"Only today's slot is lost otherwise.","on_expiry":"Skip today","if_no_answer":"Nothing goes out without your edit."}` + "\n" +
 		"Call officer_ask_person again with every field above fixed."
 	if got != want {
 		t.Fatalf("AskRefusal =\n%s\nwant\n%s", got, want)

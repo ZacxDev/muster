@@ -28,7 +28,7 @@ import (
 //	DELETE /api/officers/defs/{officer}              409 while it has items or schedules
 //	                                                 ?with_history=true: 403, naming the officer's page (a
 //	                                                 token is never a fresh sign-in; officer_delete_history.go)
-//	PUT    /api/officers/defs/{officer}/ask-contract {mode?: warn|refuse, apply_no_answer_default?} (officer_ask_contract.go)
+//	PUT    /api/officers/defs/{officer}/ask-contract {mode?: warn|refuse, no_answer_default?: auto|on|off} (officer_ask_contract.go)
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}

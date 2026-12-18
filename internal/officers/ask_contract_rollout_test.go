@@ -98,7 +98,6 @@ func TestPlanAskExpiryLegacyAskEscalatesAsBefore(t *testing.T) {
 // item with no escalation, the policy switch on or off.
 func TestPlanAskExpiryOpinionIsNeverReasked(t *testing.T) {
 	c, _ := CheckAskContract(validOpinionAsk())
-	c.OnExpiry = AskOnExpiryWait
 	for _, apply := range []bool{false, true} {
 		if got := PlanAskExpiry(&c, "ignored", nil, false, apply, rolloutDay(3, 15)); got.Action != AskExpiryReopen || got.Escalation != nil {
 			t.Errorf("switch %t: %+v", apply, got)
@@ -140,37 +139,67 @@ func TestPlanAskExpiryReaskCarriesEveryField(t *testing.T) {
 	}
 }
 
-// TestPlanAskExpiryPolicySwitch: with the no-answer policy switch ON a
-// decision whose on_expiry names an option is settled with that option, and
-// one whose on_expiry is drop is dropped; wait (or none) still comes back.
-// With the switch OFF every one of them comes back to the owner.
-func TestPlanAskExpiryPolicySwitch(t *testing.T) {
-	at := rolloutDay(3, 15)
+// TestTheNoAnswerDefaultAppliesFromDayFourteen: shown only for 14 days from
+// the officer's first contract ask — day 13 still comes back to the owner,
+// day 14 exactly is settled with the default — never before any contract ask
+// was shown; the override wins either way (off at day 30, on at day 0).
+func TestTheNoAnswerDefaultAppliesFromDayFourteen(t *testing.T) {
+	first := rolloutDay(1, 9)
+	on, off := true, false
 	for _, c := range []struct {
-		onExpiry string
-		apply    bool
-		action   string
-		answer   string
+		name     string
+		override *bool
+		first    time.Time
+		now      time.Time
+		want     bool
 	}{
-		{"Keep Thursday", true, "apply", "Keep Thursday"},
-		{"Move it", true, "apply", "Move it"},
-		{"drop", true, "drop", ""},
-		{"wait", true, "escalate", ""},
-		{"", true, "escalate", ""},
-		{"Keep Thursday", false, "escalate", ""},
-		{"drop", false, "escalate", ""},
+		{"day 13", nil, first, first.Add(14*24*time.Hour - time.Second), false},
+		{"day 14", nil, first, first.Add(14 * 24 * time.Hour), true},
+		{"day 20", nil, first, first.Add(20 * 24 * time.Hour), true},
+		{"never shown", nil, time.Time{}, first.Add(30 * 24 * time.Hour), false},
+		{"forced off at day 30", &off, first, first.Add(30 * 24 * time.Hour), false},
+		{"forced on at day 0", &on, first, first, true},
+		{"forced on, never shown", &on, time.Time{}, first, true},
 	} {
-		ac, _ := CheckAskContract(validDecisionAsk())
-		ac.OnExpiry = c.onExpiry
-		got := PlanAskExpiry(&ac, "q", ac.Labels(), false, c.apply, at)
-		if got.Action != c.action || got.Answer != c.answer || (c.action == "escalate") != (got.Escalation != nil) {
-			t.Errorf("on_expiry %q switch %t: %+v; want %s %q", c.onExpiry, c.apply, got, c.action, c.answer)
+		if got := NoAnswerDefaultApplies(c.override, c.first, c.now); got != c.want {
+			t.Errorf("%s: applies %t; want %t", c.name, got, c.want)
 		}
 	}
-	// an info ask is re-asked too (only an opinion is not)
+	if from, never := NoAnswerDefaultFrom(nil, first); never || !from.Equal(rolloutDay(15, 9)) {
+		t.Fatalf("NoAnswerDefaultFrom = %v, %t; want day 15 09:00", from, never)
+	}
+}
+
+// TestPlanAskExpiryAppliesWhatTheCardShows: once the default applies a
+// decision is settled with EXACTLY its on_expiry option — the one the card
+// shows — and before then it comes back; an info ask always comes back and
+// an opinion never does, whatever applies.
+func TestPlanAskExpiryAppliesWhatTheCardShows(t *testing.T) {
+	at := rolloutDay(3, 15)
+	for _, onExpiry := range []string{"Keep Thursday", "Move it"} {
+		in := validDecisionAsk()
+		in.OnExpiry = onExpiry
+		if onExpiry == "Move it" {
+			in.IfNoAnswer = "The venue's new opening holds."
+		}
+		ac, probs := CheckAskContract(in)
+		if len(probs) != 0 {
+			t.Fatal(probs)
+		}
+		if got := PlanAskExpiry(&ac, "q", ac.Labels(), false, true, at); got.Action != AskExpiryApply || got.Answer != onExpiry || got.Answer != ac.DefaultOption() {
+			t.Errorf("on_expiry %q, applies: %+v; want it applied", onExpiry, got)
+		}
+		if got := PlanAskExpiry(&ac, "q", ac.Labels(), false, false, at); got.Action != AskExpiryEscalate || got.Escalation == nil {
+			t.Errorf("on_expiry %q, shown only: %+v; want it back to the owner", onExpiry, got)
+		}
+	}
 	info, _ := CheckAskContract(AskContractInput{Kind: "info", Decision: "Which address takes the invoices?", WhyNow: "The first one goes out tomorrow.", IfNoAnswer: "It goes to the main address."})
-	if got := PlanAskExpiry(&info, "q", nil, false, false, at); got.Action != AskExpiryEscalate || got.Escalation.Contract.Kind != "info" {
+	if got := PlanAskExpiry(&info, "q", nil, false, true, at); got.Action != AskExpiryEscalate || got.Escalation.Contract.Kind != "info" {
 		t.Fatalf("info: %+v", got)
+	}
+	op, _ := CheckAskContract(validOpinionAsk())
+	if got := PlanAskExpiry(&op, "q", nil, false, true, at); got.Action != AskExpiryReopen {
+		t.Fatalf("opinion: %+v", got)
 	}
 }
 

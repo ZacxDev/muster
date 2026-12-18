@@ -374,11 +374,8 @@ type Ask struct {
 	// too (internal/api chief_say_so.go).
 	SaySoMessageID int64 `json:"-"`
 	// Contract is an officer's ask that met the ask contract (New.Contract,
-	// migration 0247; contract.go), nil for every other ask; ContractViolations
-	// a warn-mode officer's ask's problems (New.ContractViolations), nil for
-	// none.
-	Contract           *Contract           `json:"-"`
-	ContractViolations []ContractViolation `json:"-"`
+	// migration 0250; contract.go), nil for every other ask.
+	Contract *Contract `json:"-"`
 }
 
 // NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
@@ -540,13 +537,11 @@ type New struct {
 	// is never open, so it is never pushed, listed on the Open tab or counted
 	// as open.
 	Closed bool
-	// Contract is an officer's ask's contract when it met it, and
-	// ContractViolations a warn-mode officer's ask's problems when it broke
-	// it (migration 0247; contract.go). Set ONLY by muster's officer paths,
-	// never from an asker's arguments; Clean checks the contract against the
-	// ask's headline, why and options.
-	Contract           *Contract
-	ContractViolations []ContractViolation
+	// Contract is an officer's ask's contract when it met it (migration
+	// 0250; contract.go). Set ONLY by muster's officer paths, never from an
+	// asker's arguments; Clean checks it against the ask's headline, why and
+	// options.
+	Contract *Contract
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
@@ -923,11 +918,11 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
 	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
-	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract, contract_violations`
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone, contract, violations []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone, contract []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
@@ -936,7 +931,7 @@ func scan(row pgx.Row) (Ask, error) {
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
 		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID,
-		&contract, &violations); err != nil {
+		&contract); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -997,11 +992,6 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(contract) > 0 {
 		if err := json.Unmarshal(contract, &a.Contract); err != nil {
 			return Ask{}, fmt.Errorf("attention: contract of ask %d: %w", a.ID, err)
-		}
-	}
-	if len(violations) > 0 {
-		if err := json.Unmarshal(violations, &a.ContractViolations); err != nil {
-			return Ask{}, fmt.Errorf("attention: contract violations of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -1183,7 +1173,7 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		phone = raw
 	}
-	var contract, violations any
+	var contract any
 	if n.Contract != nil {
 		raw, err := json.Marshal(n.Contract)
 		if err != nil {
@@ -1191,21 +1181,14 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		contract = raw
 	}
-	if len(n.ContractViolations) > 0 {
-		raw, err := json.Marshal(n.ContractViolations)
-		if err != nil {
-			return Ask{}, err
-		}
-		violations = raw
-	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
 			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents,
-			status, resolved_at, contract, contract_violations)
+			status, resolved_at, contract)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[],
-			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END, $30::jsonb, $31::jsonb)
+			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END, $30::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
 		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed,
-		contract, violations))
+		contract))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {

@@ -66,9 +66,6 @@ type EscalationAsk struct {
 	// labels. nil for an escalation from before the contract, one that broke
 	// it in warn mode, and muster's own.
 	Contract *AskContract `json:"contract,omitempty"`
-	// Violations are the contract problems of a warn-mode escalation that
-	// broke it and was accepted (nil otherwise).
-	Violations []AskProblem `json:"contract_violations,omitempty"`
 }
 
 // FallbackEscalationQuestion is the question of an escalation that carries
@@ -128,10 +125,11 @@ const EscalationAskInstruction = "An escalation reaches your owner as ONE questi
 // tool descriptions and the attention paragraph all carry it.
 const AskContractInstruction = "Every question to your owner (" + ToolAskPerson + ", an escalation, attention_ask) must let them decide from the card alone: " +
 	"kind (\"decision\", \"opinion\" or \"info\"); decision (ONE plain line, at most 80 characters: what is decided or asked); " +
-	"why_now (one line: why it needs them now); if_no_answer (one line: what happens if nobody answers by the deadline). " +
-	"A decision has 2-4 options, each {label, effect} (effect: what happens if they pick it), and recommend (exactly one option's label) with recommend_why. " +
-	"An opinion says used_for (what you will use their answer for) and has no recommendation; it is never asked again if it goes unanswered. An info ask may take a free answer. " +
-	"Optional: on_expiry (an option's label, \"wait\" or \"drop\": what you would do with no answer) and detail (the longer explanation, shown on tap). " +
+	"why_now (one line: why it needs them now). " +
+	"A decision has 2-4 options, each {label, effect} (effect: what happens if they pick it), recommend (exactly one option's label) with recommend_why, " +
+	"and on_expiry: the label of the option TAKEN if nobody answers (it is shown on the card, and applied once your officer's defaults apply); if_no_answer may add why, never another outcome. " +
+	"An opinion says used_for (what you will use their answer for) and if_no_answer, and has no recommendation; it is never asked again if it goes unanswered. " +
+	"An info ask says if_no_answer and may take a free answer. Optional: detail (the longer explanation, shown on tap). " +
 	"No ids, item keys, # numbers or markup in those lines: name things in words and put ids in refs. " +
 	"An ask that breaks this is refused with every problem listed and a filled example (while your officer is being moved onto the contract it is filed and the problems are shown to you: fix them next time)."
 

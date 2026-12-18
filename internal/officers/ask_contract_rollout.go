@@ -3,7 +3,7 @@ package officers
 import "time"
 
 // ---------------------------------------------------------------------------
-// THE ASK CONTRACT'S ROLLOUT, PER OFFICER (migration 0247)
+// THE ASK CONTRACT'S ROLLOUT, PER OFFICER (migration 0250)
 //
 // An officer starts in WARN: an ask that breaks the contract is accepted, its
 // problems are recorded on the ask and shown to the officer in the tool's

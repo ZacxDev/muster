@@ -14,25 +14,54 @@ import (
 //     owner as an escalation asking the same question, as it always has;
 //   - an OPINION ask: nothing comes back — the item re-opens without the
 //     answer, and the officer does what its if_no_answer said;
-//   - a decision or info ask, with the officer's no-answer policy switch ON
-//     (officer_defs.apply_no_answer_default): on_expiry naming an option
-//     settles the ask with that option (the item re-opens with it as the
-//     answer); on_expiry "drop" closes the item with nothing done;
-//   - otherwise (the switch off, which is the default, or on_expiry "wait"
-//     or none): it comes back to the owner as an escalation carrying EVERY
-//     contract field, its why_now led by when the deadline passed.
+//   - a DECISION, once its officer's no-answer default APPLIES
+//     (NoAnswerDefaultApplies): settled with its on_expiry option — the item
+//     re-opens with that option as its answer, marked defaulted. Before then
+//     it comes back to the owner as an escalation carrying EVERY contract
+//     field, its why_now led by when the deadline passed;
+//   - an INFO ask: comes back to the owner the same way (nothing is applied).
+//
+// The card SHOWS the same option (attention.Contract.OnExpiry) and, while
+// the default is not applied yet, the day from which it is: what is shown is
+// what is applied.
 // ---------------------------------------------------------------------------
 
 // ExpiredAskWhy is the why of an escalation an expired ask from before the
 // contract raised: the owner's own question came back to them.
 const ExpiredAskWhy = "Your officer asked you this and the deadline passed without an answer, so the item is waiting on you."
 
+// NoAnswerShowFor is how long an officer's no-answer defaults are SHOWN
+// only, from its first contract ask, before expiry applies them.
+const NoAnswerShowFor = 14 * 24 * time.Hour
+
+// NoAnswerDefaultFrom is when officer's no-answer defaults start to apply:
+// override (the PUT …/ask-contract switch, for a rollback) wins — on: from
+// any time (zero), off: never; otherwise NoAnswerShowFor after its first
+// contract ask was shown (firstShown; zero: none yet, so never yet).
+func NoAnswerDefaultFrom(override *bool, firstShown time.Time) (from time.Time, never bool) {
+	switch {
+	case override != nil && *override:
+		return time.Time{}, false
+	case override != nil:
+		return time.Time{}, true
+	case firstShown.IsZero():
+		return time.Time{}, true
+	}
+	return firstShown.Add(NoAnswerShowFor), false
+}
+
+// NoAnswerDefaultApplies reports whether a decision expiring at now is
+// settled with its no-answer default (NoAnswerDefaultFrom's rule).
+func NoAnswerDefaultApplies(override *bool, firstShown, now time.Time) bool {
+	from, never := NoAnswerDefaultFrom(override, firstShown)
+	return !never && !now.Before(from)
+}
+
 // The actions of an expired ask.
 const (
 	AskExpiryEscalate = "escalate"
 	AskExpiryReopen   = "reopen"
 	AskExpiryApply    = "apply"
-	AskExpiryDrop     = "drop"
 )
 
 // AskExpiry is what an expired ask does: Action, with the answer applied
@@ -45,22 +74,17 @@ type AskExpiry struct {
 
 // PlanAskExpiry is what ask (its contract c, nil for an ask from before the
 // contract; its question, option labels and multi as stored on the item)
-// does when it expires unanswered at now, with the officer's no-answer
-// policy switch applyDefault.
-func PlanAskExpiry(c *AskContract, question string, options []string, multi, applyDefault bool, now time.Time) AskExpiry {
+// does when it expires unanswered at now, apply being whether its officer's
+// no-answer default applies then (NoAnswerDefaultApplies).
+func PlanAskExpiry(c *AskContract, question string, options []string, multi, apply bool, now time.Time) AskExpiry {
 	if c == nil {
 		return AskExpiry{Action: AskExpiryEscalate, Escalation: &EscalationAsk{Question: question, Why: ExpiredAskWhy, Options: options, Multi: multi}}
 	}
 	if c.Kind == AskKindOpinion {
 		return AskExpiry{Action: AskExpiryReopen}
 	}
-	if applyDefault {
-		if d := c.DefaultOption(); d != "" {
-			return AskExpiry{Action: AskExpiryApply, Answer: d}
-		}
-		if c.OnExpiry == AskOnExpiryDrop {
-			return AskExpiry{Action: AskExpiryDrop}
-		}
+	if d := c.DefaultOption(); apply && c.Kind == AskKindDecision && d != "" {
+		return AskExpiry{Action: AskExpiryApply, Answer: d}
 	}
 	cc := *c
 	cc.Options = append([]AskOption(nil), c.Options...)

@@ -18,11 +18,16 @@ import (
 // alone: what kind of ask it is, ONE decision line, why it is in front of
 // them now, what happens with no answer, and by kind
 //
-//   - decision: 2-4 options, each with the effect picking it has, and a
-//     recommendation that is exactly one of them, with its reason;
+//   - decision: 2-4 options, each with the effect picking it has, a
+//     recommendation that is exactly one of them, with its reason, and
+//     on_expiry: the option that is TAKEN when nobody answers (its no-answer
+//     line is that option; if_no_answer may only add why, never name another
+//     outcome) — so what the card shows is what expiry applies
+//     (PlanAskExpiry);
 //   - opinion: what the answer will be used for (instead of a
-//     recommendation: "what do you think of this" has none);
-//   - info: a free answer (options optional).
+//     recommendation: "what do you think of this" has none), and
+//     if_no_answer;
+//   - info: a free answer (options optional), and if_no_answer.
 //
 // 🔴 ONE VALIDATOR: CheckAskContract owns every rule, and each of the three
 // tool paths calls it (internal/api checkOfficerAsk). It never derives a
@@ -46,14 +51,6 @@ const (
 
 // AskKinds are the kinds, in the order the tool schemas list them.
 var AskKinds = []string{AskKindDecision, AskKindOpinion, AskKindInfo}
-
-// The on_expiry values that are not an option label: "wait" (the default: an
-// unanswered decision comes back to the owner) and "drop" (the item is closed
-// with nothing done). An option label names the no-answer default.
-const (
-	AskOnExpiryWait = "wait"
-	AskOnExpiryDrop = "drop"
-)
 
 // The contract's bounds, in characters (runes).
 const (
@@ -79,6 +76,7 @@ const (
 	AskCodeRecommendNotOption = "ask_recommend_not_an_option"
 	AskCodeRecommendNotKind   = "ask_recommend_not_allowed"
 	AskCodeBadOnExpiry        = "ask_bad_on_expiry"
+	AskCodeNoAnswerConflicts  = "ask_no_answer_names_other_option"
 	AskCodeInternalIDs        = "ask_internal_ids"
 )
 
@@ -108,7 +106,7 @@ type AskContract struct {
 	Recommend    string      `json:"recommend,omitempty"`
 	RecommendWhy string      `json:"recommend_why,omitempty"`
 	UsedFor      string      `json:"used_for,omitempty"`
-	IfNoAnswer   string      `json:"if_no_answer"`
+	IfNoAnswer   string      `json:"if_no_answer,omitempty"`
 	OnExpiry     string      `json:"on_expiry,omitempty"`
 	Detail       string      `json:"detail,omitempty"`
 }
@@ -137,8 +135,8 @@ func (c *AskContract) Effects() []string {
 	return out
 }
 
-// DefaultOption is the option label c's on_expiry names, "" when it names
-// none (wait, drop or nothing).
+// DefaultOption is the option c's on_expiry names — a decision's no-answer
+// default — "" for none (an opinion or info ask, or one from before it).
 func (c *AskContract) DefaultOption() string {
 	if c == nil {
 		return ""
@@ -228,7 +226,9 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 	out.Kind = kind
 	out.Decision = line("decision", in.Decision, MaxAskDecisionRunes, true, true)
 	out.WhyNow = line("why_now", in.WhyNow, MaxAskWhyNowRunes, true, true)
-	out.IfNoAnswer = line("if_no_answer", in.IfNoAnswer, MaxAskLineRunes, true, true)
+	// a decision's no-answer line IS its on_expiry option (if_no_answer only
+	// adds why); every other kind says what happens in if_no_answer
+	out.IfNoAnswer = line("if_no_answer", in.IfNoAnswer, MaxAskLineRunes, kind != AskKindDecision, true)
 	if d := strings.TrimSpace(in.Detail); d != "" {
 		if n := utf8.RuneCountInString(d); n > MaxAskDetailRunes {
 			add(AskCodeFieldTooLong, "detail", "detail is %d characters; it must be at most %d", n, MaxAskDetailRunes)
@@ -312,17 +312,32 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 		out.UsedFor = line("used_for", in.UsedFor, MaxAskLineRunes, kind == AskKindOpinion, true)
 	}
 
-	// on_expiry: an option label, wait or drop (empty: wait).
-	if e := strings.TrimSpace(in.OnExpiry); e != "" {
-		ok := e == AskOnExpiryWait || e == AskOnExpiryDrop
+	// on_expiry: a decision's option taken when nobody answers — required,
+	// and exactly one of its labels; on no other kind (nothing is applied
+	// to an opinion or info ask). if_no_answer may add why, never name
+	// another option as the outcome.
+	e := strings.TrimSpace(in.OnExpiry)
+	switch {
+	case kind == AskKindDecision && e == "":
+		missing = append(missing, "on_expiry")
+	case kind == AskKindDecision:
+		found := false
 		for _, o := range out.Options {
-			ok = ok || o.Label == e
+			found = found || o.Label == e
 		}
-		if !ok {
-			add(AskCodeBadOnExpiry, "on_expiry", "on_expiry %q is not an option label, %q or %q", e, AskOnExpiryWait, AskOnExpiryDrop)
+		if !found {
+			add(AskCodeBadOnExpiry, "on_expiry", "on_expiry %q is not one of the option labels: send exactly the label of the option taken when nobody answers", e)
 		}
-		out.OnExpiry = e
+		low := strings.ToLower(out.IfNoAnswer)
+		for _, o := range out.Options {
+			if o.Label != e && low != "" && strings.Contains(low, strings.ToLower(o.Label)) {
+				add(AskCodeNoAnswerConflicts, "if_no_answer", "if_no_answer names option %q, but on_expiry takes %q: say only why %q is taken", o.Label, e, e)
+			}
+		}
+	case e != "" && (kind == AskKindOpinion || kind == AskKindInfo):
+		add(AskCodeBadOnExpiry, "on_expiry", "an %s ask takes no on_expiry: nothing is applied when it goes unanswered (say what happens in if_no_answer)", kind)
 	}
+	out.OnExpiry = e
 
 	if len(missing) > 0 {
 		probs = append([]AskProblem{{Code: AskCodeMissingFields, Field: strings.Join(missing, ","),
@@ -337,6 +352,7 @@ var fieldHelp = map[string]string{
 	"decision":      "decision is ONE line of at most 80 characters saying what is decided or asked",
 	"why_now":       "why_now is one line on why this needs them now",
 	"if_no_answer":  "if_no_answer is one line on what happens if nobody answers by the deadline",
+	"on_expiry":     "on_expiry is the label of the option taken if nobody answers",
 	"recommend":     "recommend is the label of the option you would pick",
 	"recommend_why": "recommend_why is one line on why",
 	"used_for":      "used_for is one line on what you will use the answer for",
@@ -368,7 +384,7 @@ func AskCodes(probs []AskProblem) []string {
 const (
 	AskExampleDecision = `{"kind":"decision","decision":"Shorten today's post so it can go out?","why_now":"It is 7 characters over the limit and today's slot closes at midnight.",` +
 		`"options":[{"label":"Shorten it","effect":"I cut the last sentence and post it today."},{"label":"Skip today","effect":"Nothing posts today; tomorrow's goes out as planned."}],` +
-		`"recommend":"Shorten it","recommend_why":"Only today's slot is lost otherwise.","if_no_answer":"Today's post is skipped.","on_expiry":"Skip today"}`
+		`"recommend":"Shorten it","recommend_why":"Only today's slot is lost otherwise.","on_expiry":"Skip today","if_no_answer":"Nothing goes out without your edit."}`
 	AskExampleOpinion = `{"kind":"opinion","decision":"Is this video worth a reply from us?","why_now":"It mentions us and is getting attention today.",` +
 		`"used_for":"Whether I draft a reply for you to approve.","if_no_answer":"I do not reply."}`
 	AskExampleInfo = `{"kind":"info","decision":"Which address should invoices go to?","why_now":"The first invoice goes out tomorrow.",` +

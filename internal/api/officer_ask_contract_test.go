@@ -97,7 +97,7 @@ func TestOfficerAskContractSeamLedger(t *testing.T) {
 func askVerdictFixture() (officers.AskContract, []officers.AskProblem) {
 	return officers.CheckAskContract(officers.AskContractInput{Kind: "decision", Decision: "Post the recap tonight?",
 		Options:   []officers.AskOption{{Label: "Post it", Effect: "It goes out at eight."}, {Label: "Hold it", Effect: "It waits for your edit."}},
-		Recommend: "Post it", RecommendWhy: "It is ready and on time.", IfNoAnswer: "It is held until morning."})
+		Recommend: "Post it", RecommendWhy: "It is ready and on time.", OnExpiry: "Hold it"})
 }
 
 // TestAskVerdictWarnAcceptsAndRefuseRefuses: the same ask with a problem is
@@ -144,11 +144,11 @@ func TestAskVerdictWarnAcceptsAndRefuseRefuses(t *testing.T) {
 // raised with its decision line as the headline, its detail as the question,
 // its why_now as the why and the rest as the ask's contract (effects lined up
 // with the options); a legacy escalation is raised exactly as before, with
-// no contract; a warn-mode one records its problems.
+// no contract.
 func TestAContractEscalationHeadsItsCard(t *testing.T) {
 	c, probs := officers.CheckAskContract(officers.AskContractInput{Kind: "decision", Decision: "Retry the refused recap?", WhyNow: "The venue refused it at noon.",
 		Options:   []officers.AskOption{{Label: "Retry", Effect: "I file it again tonight."}, {Label: "Drop", Effect: "Nothing goes out today."}},
-		Recommend: "Retry", RecommendWhy: "The refusal was a timeout.", IfNoAnswer: "Nothing goes out today.", OnExpiry: "Drop", Detail: "The refusal named a timeout."})
+		Recommend: "Retry", RecommendWhy: "The refusal was a timeout.", IfNoAnswer: "A late recap reads stale.", OnExpiry: "Drop", Detail: "The refusal named a timeout."})
 	if len(probs) != 0 {
 		t.Fatal(probs)
 	}
@@ -158,23 +158,18 @@ func TestAContractEscalationHeadsItsCard(t *testing.T) {
 		!reflect.DeepEqual(got.Options, []string{"Retry", "Drop"}) {
 		t.Fatalf("contract escalation: %+v", got)
 	}
-	wantC := &attention.Contract{Kind: "decision", Recommend: "Retry", RecommendWhy: "The refusal was a timeout.", IfNoAnswer: "Nothing goes out today.", OnExpiry: "Drop",
+	wantC := &attention.Contract{Kind: "decision", Recommend: "Retry", RecommendWhy: "The refusal was a timeout.", IfNoAnswer: "A late recap reads stale.", OnExpiry: "Drop",
 		OptionEffects: []string{"I file it again tonight.", "Nothing goes out today."}}
-	if !reflect.DeepEqual(got.Contract, wantC) || got.ContractViolations != nil {
-		t.Fatalf("contract %+v violations %+v; want %+v", got.Contract, got.ContractViolations, wantC)
+	if !reflect.DeepEqual(got.Contract, wantC) {
+		t.Fatalf("contract %+v; want %+v", got.Contract, wantC)
 	}
 	if _, err := attention.Clean(got); err != nil {
 		t.Fatalf("the contract escalation's ask does not clean: %v", err)
 	}
 	legacy := officerNoticeAsk(builtin.DueNotice{Officer: "content:main", Summary: "the record",
 		Escalation: &officers.EscalationAsk{Question: "Post it again?", Why: "It may not have gone out.", Options: []string{"Post", "Leave"}}}, nil)
-	if legacy.Headline != "" || legacy.Question != "Post it again?" || legacy.Contract != nil || legacy.ContractViolations != nil {
+	if legacy.Headline != "" || legacy.Question != "Post it again?" || legacy.Contract != nil {
 		t.Fatalf("legacy escalation: %+v", legacy)
-	}
-	warned := officerNoticeAsk(builtin.DueNotice{Officer: "content:main", Summary: "the record",
-		Escalation: &officers.EscalationAsk{Question: "Post it again?", Why: "It may not have gone out.", Violations: []officers.AskProblem{{Code: "ask_missing_fields", Field: "kind", Message: "missing: kind"}}}}, nil)
-	if want := []attention.ContractViolation{{Code: "ask_missing_fields", Field: "kind", Message: "missing: kind"}}; !reflect.DeepEqual(warned.ContractViolations, want) || warned.Contract != nil {
-		t.Fatalf("warned escalation: %+v", warned)
 	}
 }
 
@@ -196,7 +191,7 @@ func TestBuiltinOfficerAskToolsOfferTheContract(t *testing.T) {
 	}
 	req, _ := ask["required"].([]string)
 	sort.Strings(req)
-	if want := []string{"decision", "if_no_answer", "item_id", "kind", "why_now"}; !reflect.DeepEqual(req, want) {
+	if want := []string{"decision", "item_id", "kind", "why_now"}; !reflect.DeepEqual(req, want) {
 		t.Fatalf("officer_ask_person requires %q; want %q", req, want)
 	}
 	for _, p := range []map[string]any{propsOf(ask), propsOf(complete)} {

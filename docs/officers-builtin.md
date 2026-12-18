@@ -685,7 +685,7 @@ the CLI or `MUSTER_OFFICERS` declared it.
 ### Asks and escalations, through Attention
 
 - **An instance's question** — `officer_ask_person{item_id, to: "owner",
-  kind, decision, why_now, if_no_answer, options?, …}` ([the ask
+  kind, decision, why_now, options?, on_expiry?, if_no_answer?, …}` ([the ask
   contract](#the-ask-contract)) — becomes an Attention ask to the
   officer's owner (the Attention view and their phone), raised by muster
   itself, labelled `officer <id>`. `headline` is one plain line (at most 80
@@ -695,10 +695,11 @@ the CLI or `MUSTER_OFFICERS` declared it.
   `officer_ask_person` does not send it to HQ. Asking ends the instance's lease: the item
   is `waiting`. When the owner answers (or dismisses it), muster's sweep puts
   the answer on the item's `asks[]` and re-opens it once no ask on it is open;
-  the next claim reads the answer. A decision or info ask that **expires**
-  unanswered (24 h by default) escalates the item to the owner, carrying every
-  contract field; an unanswered **opinion** re-opens the item without an
-  answer ([No answer](#no-answer-the-default-and-the-policy-switch)). `to` is not a routing input here
+  the next claim reads the answer. A decision that **expires** unanswered (24
+  h by default) is settled with its no-answer default once that applies, and
+  otherwise — like an info ask — escalates the item to the owner, carrying
+  every contract field; an unanswered **opinion** re-opens the item without an
+  answer ([No answer](#no-answer-the-default-and-when-it-applies)). `to` is not a routing input here
   and images are not served.
 - **An escalation** — `officer_complete{outcome: "escalated"}`, an expired ask,
   an outbound draft whose end muster could not confirm, or the wall-time cap —
@@ -730,11 +731,11 @@ never fills a missing one in:
 | `kind` | **required** | `decision` (pick one of 2-4 options), `opinion` (the officer wants the owner's view) or `info` (a fact; a free answer). |
 | `decision` | **required** | ONE plain line, at most 80 characters: what is decided or asked. It heads the card and the notification. |
 | `why_now` | **required** | one line, at most 200 characters: why it needs the owner now. |
-| `if_no_answer` | **required** | one line, at most 160 characters: what happens if nobody answers by the deadline. |
+| `if_no_answer` | opinion, info: **required** | one line, at most 160 characters: what happens if nobody answers by the deadline. On a decision, optional: only why its `on_expiry` option is taken — naming another option is refused (`ask_no_answer_names_other_option`). |
 | `options` | decision: 2-4 | `[{label, effect}]`: the label is the button (at most 60 characters, distinct), the effect what picking it does (at most 140; required for a decision). Opinion and info: none or 2-4. `attention_ask` takes plain labels in `options` and the effects, in order, in `effects`. |
 | `recommend`, `recommend_why` | decision: **required** | the label of the option the officer would pick (exactly), and one line on why. Refused on an opinion or info ask. |
 | `used_for` | opinion: **required** | one line: what the answer will be used for. |
-| `on_expiry` | optional | an option's label (the no-answer default, shown on the card), `wait` (the default: it comes back to the owner) or `drop`. |
+| `on_expiry` | decision: **required** | the label of the option TAKEN when nobody answers (exactly one of `options`): the card shows it, and expiry applies it ([No answer](#no-answer-the-default-and-when-it-applies)). Refused on an opinion or info ask. |
 | `detail` | optional | the longer explanation, at most 4,000 characters. |
 
 The top lines (`decision`, `why_now`, `if_no_answer`, `recommend_why`,
@@ -747,16 +748,16 @@ A refusal lists **every** problem at once, each with its code
 (`ask_missing_fields`, `ask_bad_kind`, `ask_field_too_long`,
 `ask_field_not_one_line`, `ask_bad_options`, `ask_option_without_effect`,
 `ask_duplicate_option`, `ask_recommend_not_an_option`,
-`ask_recommend_not_allowed`, `ask_bad_on_expiry`, `ask_internal_ids`), then a
+`ask_recommend_not_allowed`, `ask_bad_on_expiry`,
+`ask_no_answer_names_other_option`, `ask_internal_ids`), then a
 filled example of the kind sent, so the instance fixes it in one retry. The
 tool result is `{error, code: "ask_contract_refused", codes, fields,
 problems}`.
 
-**Rollout, per officer** (`officer_defs.ask_contract`, migration 0247): every
-officer starts in `warn` — an ask that breaks the contract is still filed, its
-problems are recorded on the ask (`attention_asks.contract_violations`) and
-returned to the officer under `ask_contract` with the date such asks are
-refused from. It moves to `refuse` by itself after **3 clean days** (three
+**Rollout, per officer** (`officer_defs.ask_contract`, migration 0250): every
+officer starts in `warn` — an ask that breaks the contract is still filed as
+before, and its problems are returned to the officer under `ask_contract`
+with the date such asks are refused from. It moves to `refuse` by itself after **3 clean days** (three
 days in a row on which it asked, each with no problem; a day with no ask
 neither counts nor breaks the run) or at its `warn_until` (14 days after the
 release; after creation for a later officer), whichever is first. An ask that
@@ -770,20 +771,26 @@ database, not here: update it with `muster officer type put <type>` (or `PUT
 /api/officers/types/{key}`) so it asks for `kind`, and — for an officer whose
 questions ask for the owner's view — `kind: "opinion"` with `used_for`.
 
-##### No answer: the default and the policy switch
+##### No answer: the default and when it applies
 
-`if_no_answer` and a default named by `on_expiry` are shown on the card. At
-the deadline:
+A decision's `on_expiry` option is shown on its card as **If no answer:
+<option>** from the first day. At the deadline:
 
 - an **opinion** is never asked again: the item re-opens without an answer;
-- a decision or info ask comes back to the owner as an escalation carrying
-  every contract field, its `why_now` led by "No answer by <time> UTC.";
-- with the officer's **no-answer policy switch** on —
-  `apply_no_answer_default`, **off by default** — a decision whose
-  `on_expiry` names an option is settled with that option instead (the item
-  re-opens with it as the answer, marked `defaulted`), and `drop` closes the
-  item with nothing done. Set it with `PUT
-  /api/officers/defs/{officer}/ask-contract {"apply_no_answer_default": true}`.
+- an **info** ask comes back to the owner as an escalation carrying every
+  contract field, its `why_now` led by "No answer by <time> UTC.";
+- a **decision** comes back the same way while its officer's defaults are
+  shown only — for **14 days from that officer's first contract ask**
+  (`officer_defs.ask_contract_first_shown`), and the card says from when the
+  default applies — and from then on is **settled with its `on_expiry`
+  option**: the item re-opens with it as the answer, marked `defaulted`.
+  Nothing has to be switched on: what the card shows is what is applied.
+
+The override, for a rollback only: `PUT
+/api/officers/defs/{officer}/ask-contract {"no_answer_default": "off"}` keeps
+every decision coming back to the owner, `"on"` applies defaults at once, and
+`"auto"` (the default) returns to the 14-day rule
+(`officer_defs.apply_no_answer_default`: NULL, true or false).
 
 #### Escalating: one question, a why, options and refs
 
@@ -1960,7 +1967,7 @@ token is never a fresh sign-in.
 | GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy}` (`policy.starter_prompts`: 3 to 5 lines, required) |
 | GET | `/api/officers/defs` | |
 | PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}`; DELETE `?with_history=true` is 403, naming the page ([Deleting a retired officer](#deleting-a-retired-officer-with-its-history)) |
-| PUT | `/api/officers/defs/{officer}/ask-contract` | `{mode?: "warn" \| "refuse", apply_no_answer_default?}`: the [ask contract](#the-ask-contract)'s mode and the no-answer policy switch; a field not sent is kept; moving back to `warn` restarts the clean-day count |
+| PUT | `/api/officers/defs/{officer}/ask-contract` | `{mode?: "warn" \| "refuse", no_answer_default?: "auto" \| "on" \| "off"}`: the [ask contract](#the-ask-contract)'s mode and the override of when no-answer defaults apply; a field not sent is kept; moving back to `warn` restarts the clean-day count |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |
 | POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}` |
 | GET | `/api/officers/defs/{officer}/schedules` | |
