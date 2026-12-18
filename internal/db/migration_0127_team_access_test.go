@@ -41,6 +41,7 @@ var ownedAfter0127 = []string{
 	"asks_wait_done",          // 0243
 	"plugin_content_policies", // 0246
 	"plugin_post_metrics",     // 0248
+	"officer_kpi_baselines",   // 0251
 }
 
 // sharedAfter0127 is every share-class table a migration AFTER 0127 shares

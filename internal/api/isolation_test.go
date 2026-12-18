@@ -523,6 +523,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/host-jobs/{name}/resume":                                classAdmin,
 	"DELETE /api/host-jobs/{name}":                                     classAdmin,
 	"GET /api/officers/defs/{officer}/usage":                           classAdmin,
+	"GET /api/officers/defs/{officer}/scoreboard":                      classAdmin,
 	"PUT /api/officers/defs/{officer}/schedules/{name}":                classAdmin,
 	"DELETE /api/officers/defs/{officer}/schedules/{name}":             classAdmin,
 	"GET /api/officers/defs/{officer}/contacts":                        classAdmin,

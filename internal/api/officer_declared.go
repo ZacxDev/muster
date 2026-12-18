@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/officers/metrics"
 	"github.com/ZacxDev/muster/internal/users"
 )
 
@@ -868,6 +869,21 @@ func starterPromptsRefusal(policy json.RawMessage, create bool) error {
 	return nil
 }
 
+// typePolicyRefusal is every refusal of a declared officer's type policy:
+// its starter prompts (starterPromptsRefusal), then its kpis
+// (metrics.CheckKPIs: at most metrics.MaxKPIs registry names, an unknown
+// name refused), as a field error of metrics.PolicyKPIs. Every door that
+// writes a declared officer asks this (createDeclared, updateDeclared).
+func typePolicyRefusal(policy json.RawMessage, create bool) error {
+	if err := starterPromptsRefusal(policy, create); err != nil {
+		return err
+	}
+	if err := metrics.CheckKPIs(policy); err != nil {
+		return fieldError(metrics.PolicyKPIs, err.Error())
+	}
+	return nil
+}
+
 // declaration is in as owner's declaration of id with slug (the durations
 // parsed, the runtime defaulted to auto), or the field it refuses.
 func (in declaredIn) declaration(owner int64, id, slug string) (officers.Declaration, error) {
@@ -1320,7 +1336,7 @@ func (s *Server) createDeclared(ctx context.Context, owner int64, team bool, in 
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
 		return builtin.DeclaredRow{}, declaredInvalid{err}
 	}
-	if err := starterPromptsRefusal(in.Policy, true); err != nil {
+	if err := typePolicyRefusal(in.Policy, true); err != nil {
 		return builtin.DeclaredRow{}, declaredInvalid{err}
 	}
 	row, err := s.officerStore.CreateDeclared(ctx, owner, s.declaredWriteOf(in, d), slugs)
@@ -1413,7 +1429,7 @@ func (s *Server) updateDeclared(ctx context.Context, owner int64, team bool, id 
 	if err := minderTeamRefusal(team, in.Policy); err != nil {
 		return declaredInvalid{err}
 	}
-	if err := starterPromptsRefusal(in.Policy, false); err != nil {
+	if err := typePolicyRefusal(in.Policy, false); err != nil {
 		return declaredInvalid{err}
 	}
 	before, _ := s.officerRT.declaredView(owner, id)

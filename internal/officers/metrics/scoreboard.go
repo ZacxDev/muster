@@ -1,0 +1,300 @@
+package metrics
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+)
+
+// THE PROGRESS SCOREBOARD: per KPI an officer type declares (policy.kpis),
+// weekly buckets over the officer's sent posts — the mean value, how many
+// posts were measured (n), how many are missing, and the coverage check —
+// against a BASELINE frozen from the first two full weeks with measurements.
+// Computed on read; read-only, except that the first read which finds two
+// such weeks stores the baseline (officer_kpi_baselines, insert-only).
+//
+// 🔴 NO STARS, NO NARRATION, NO ZEROS FOR NOTHING. A bucket whose coverage
+// check fails is not_measured with no value; one still inside its
+// measurement window is collecting with no value; one with fewer than
+// MinBucketN measured posts is too_few_posts.
+
+// Bounds of a scoreboard read.
+const (
+	// DefaultWeeks is how many weeks a read shows when it names none.
+	DefaultWeeks = 8
+	// MaxWeeks bounds a read.
+	MaxWeeks = 26
+	// MinBucketN: a week with fewer measured posts is "too few posts".
+	MinBucketN = 5
+	// baselineScanWeeks bounds how far back the baseline is looked for.
+	baselineScanWeeks = 104
+)
+
+// BucketStatus is what a week's bucket says.
+type BucketStatus string
+
+// The bucket statuses, in the order they are decided.
+const (
+	// StatusCollecting: the week's measurement window has not closed.
+	StatusCollecting BucketStatus = "collecting"
+	// StatusNoPosts: nothing was sent that week.
+	StatusNoPosts BucketStatus = "no_posts"
+	// StatusNotMeasured: the coverage check failed — the source observed
+	// nothing on one of the week's venues — so no value.
+	StatusNotMeasured BucketStatus = "not_measured"
+	// StatusTooFew: fewer than MinBucketN posts measured.
+	StatusTooFew BucketStatus = "too_few_posts"
+	// StatusOK: a value over at least MinBucketN measured posts.
+	StatusOK BucketStatus = "ok"
+)
+
+// Bucket is one KPI's week.
+type Bucket struct {
+	// WeekStart is the week's Monday, 00:00 UTC.
+	WeekStart time.Time    `json:"week_start"`
+	Status    BucketStatus `json:"status"`
+	// Value is the mean over the measured posts; nil unless the week has
+	// closed, its coverage passed and at least one post was measured.
+	Value *float64 `json:"value"`
+	// Posts is how many posts were sent that week; N how many were
+	// measured; Missing how many have no measurement in their window.
+	Posts   int `json:"posts"`
+	N       int `json:"n"`
+	Missing int `json:"missing"`
+	// Coverage is the coverage check's answer; nil while it is not decided
+	// (collecting, no posts).
+	Coverage *bool `json:"coverage"`
+	// UnobservedVenues are the week's venues the source observed nothing
+	// on (when Coverage is false).
+	UnobservedVenues []string `json:"unobserved_venues,omitempty"`
+
+	sum float64
+}
+
+// Baseline is a KPI's frozen starting point.
+type Baseline struct {
+	Metric string  `json:"-"`
+	Value  float64 `json:"value"`
+	N      int     `json:"n"`
+	// WeekA and WeekB are the two weeks it was computed from (Mondays).
+	WeekA      time.Time `json:"week_a"`
+	WeekB      time.Time `json:"week_b"`
+	ComputedAt time.Time `json:"computed_at"`
+}
+
+// KPI is one declared metric's scoreboard.
+type KPI struct {
+	Metric   Metric
+	Baseline *Baseline
+	Buckets  []Bucket
+}
+
+// Scoreboard is one officer's read.
+type Scoreboard struct {
+	Officer string
+	Weeks   int
+	KPIs    []KPI
+}
+
+// WeekStart is the Monday 00:00 UTC of t's week.
+func WeekStart(t time.Time) time.Time {
+	t = t.UTC()
+	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	off := (int(d.Weekday()) + 6) % 7 // Monday 0 … Sunday 6
+	return d.AddDate(0, 0, -off)
+}
+
+const week = 7 * 24 * time.Hour
+
+// bucketOf is m's bucket of the week starting ws: units are that week's
+// posts, byDraft each unit's snapshots, obs every observation read.
+func bucketOf(m Metric, ws time.Time, units []Unit, byDraft map[int64][]Snapshot, obs []Snapshot, now time.Time) Bucket {
+	b := Bucket{WeekStart: ws, Posts: len(units)}
+	we := ws.Add(week)
+	if now.Before(we.Add(m.MeasureUntil)) {
+		b.Status = StatusCollecting
+		return b
+	}
+	if len(units) == 0 {
+		b.Status = StatusNoPosts
+		return b
+	}
+	// The coverage check, per venue the week posted on.
+	var venues []string
+	for _, u := range units {
+		if !slices.Contains(venues, u.Venue) {
+			venues = append(venues, u.Venue)
+		}
+	}
+	slices.Sort(venues)
+	from, to := ws.Add(m.MeasureFrom), we.Add(m.MeasureUntil)
+	for _, v := range venues {
+		if !m.Coverage(v, from, to, obs) {
+			b.UnobservedVenues = append(b.UnobservedVenues, v)
+		}
+	}
+	covered := len(b.UnobservedVenues) == 0
+	b.Coverage = &covered
+	if !covered {
+		b.Status = StatusNotMeasured
+		return b
+	}
+	for _, u := range units {
+		switch o := m.Eval(u, byDraft[u.DraftID], now); o.State {
+		case Measured:
+			b.N++
+			b.sum += o.Value
+		case Missing:
+			b.Missing++
+		}
+	}
+	if b.N > 0 {
+		v := b.sum / float64(b.N)
+		b.Value = &v
+	}
+	if b.N < MinBucketN {
+		b.Status = StatusTooFew
+	} else {
+		b.Status = StatusOK
+	}
+	return b
+}
+
+// buckets is m's buckets for every week from first through last (Mondays),
+// oldest first.
+func buckets(m Metric, first, last time.Time, units []Unit, byDraft map[int64][]Snapshot, obs []Snapshot, now time.Time) []Bucket {
+	var out []Bucket
+	for ws := first; !ws.After(last); ws = ws.Add(week) {
+		var in []Unit
+		for _, u := range units {
+			if !u.SentAt.Before(ws) && u.SentAt.Before(ws.Add(week)) {
+				in = append(in, u)
+			}
+		}
+		out = append(out, bucketOf(m, ws, in, byDraft, obs, now))
+	}
+	return out
+}
+
+// baselineCandidate is whether b may be a baseline week: closed, covered
+// and with at least one measured post ("a full week with snapshot data").
+func baselineCandidate(b Bucket) bool {
+	return (b.Status == StatusOK || b.Status == StatusTooFew) && b.N > 0
+}
+
+// chooseBaseline is the baseline over the FIRST TWO candidate weeks of bs
+// (oldest first): the mean over both weeks' measured posts.
+func chooseBaseline(metric string, bs []Bucket) (Baseline, bool) {
+	var picked []Bucket
+	for _, b := range bs {
+		if baselineCandidate(b) {
+			picked = append(picked, b)
+			if len(picked) == 2 {
+				break
+			}
+		}
+	}
+	if len(picked) < 2 {
+		return Baseline{}, false
+	}
+	n := picked[0].N + picked[1].N
+	return Baseline{Metric: metric, Value: (picked[0].sum + picked[1].sum) / float64(n), N: n,
+		WeekA: picked[0].WeekStart, WeekB: picked[1].WeekStart}, true
+}
+
+// Store is what Read reads and the one thing it writes.
+type Store interface {
+	// Units is owner's officer's sent posts, sent in [from, to).
+	Units(ctx context.Context, owner int64, officer string, from, to time.Time) ([]Unit, error)
+	// Observations is owner's answered snapshots observed in [from, to).
+	Observations(ctx context.Context, owner int64, from, to time.Time) ([]Snapshot, error)
+	// FirstAnswered is when the officer's earliest post with an answered
+	// read was sent (false: none).
+	FirstAnswered(ctx context.Context, owner int64, officer string) (time.Time, bool, error)
+	// Baseline is the officer's FIRST frozen baseline of metric (false:
+	// none yet).
+	Baseline(ctx context.Context, owner int64, officer, metric string) (Baseline, bool, error)
+	// FreezeBaseline stores b unless one is already stored for its metric,
+	// and answers the stored one (the first).
+	FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error)
+}
+
+// Read is owner's officer's scoreboard over kpis: the last weeks weeks
+// (DefaultWeeks when 0, at most MaxWeeks), the current week last. A KPI
+// with no baseline yet has one frozen when its first two candidate weeks
+// exist; a stored one is never recomputed.
+func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Metric, weeks int, now time.Time) (Scoreboard, error) {
+	if weeks <= 0 {
+		weeks = DefaultWeeks
+	}
+	weeks = min(weeks, MaxWeeks)
+	sb := Scoreboard{Officer: officer, Weeks: weeks, KPIs: []KPI{}}
+	if len(kpis) == 0 {
+		return sb, nil
+	}
+	cur := WeekStart(now)
+	viewStart := cur.Add(-time.Duration(weeks-1) * week)
+	stored := make([]*Baseline, len(kpis))
+	needBaseline := false
+	for i, m := range kpis {
+		b, ok, err := st.Baseline(ctx, owner, officer, m.Ref())
+		if err != nil {
+			return Scoreboard{}, fmt.Errorf("read %s's baseline of %s: %w", officer, m.Ref(), err)
+		}
+		if ok {
+			stored[i] = &b
+		} else {
+			needBaseline = true
+		}
+	}
+	first := viewStart
+	if needBaseline {
+		at, ok, err := st.FirstAnswered(ctx, owner, officer)
+		if err != nil {
+			return Scoreboard{}, fmt.Errorf("read %s's first measured post: %w", officer, err)
+		}
+		if ok {
+			scan := WeekStart(at)
+			if floor := cur.Add(-baselineScanWeeks * week); scan.Before(floor) {
+				scan = floor
+			}
+			if scan.Before(first) {
+				first = scan
+			}
+		}
+	}
+	end := cur.Add(week)
+	units, err := st.Units(ctx, owner, officer, first, end)
+	if err != nil {
+		return Scoreboard{}, fmt.Errorf("read %s's sent posts: %w", officer, err)
+	}
+	var until time.Duration
+	for _, m := range kpis {
+		until = max(until, m.MeasureUntil)
+	}
+	obs, err := st.Observations(ctx, owner, first, end.Add(until))
+	if err != nil {
+		return Scoreboard{}, fmt.Errorf("read %s's post metrics: %w", officer, err)
+	}
+	byDraft := map[int64][]Snapshot{}
+	for _, s := range obs {
+		byDraft[s.DraftID] = append(byDraft[s.DraftID], s)
+	}
+	for i, m := range kpis {
+		all := buckets(m, first, cur, units, byDraft, obs, now)
+		k := KPI{Metric: m, Baseline: stored[i]}
+		if k.Baseline == nil {
+			if b, ok := chooseBaseline(m.Ref(), all); ok {
+				got, err := st.FreezeBaseline(ctx, owner, officer, b)
+				if err != nil {
+					return Scoreboard{}, fmt.Errorf("store %s's baseline of %s: %w", officer, m.Ref(), err)
+				}
+				k.Baseline = &got
+			}
+		}
+		k.Buckets = all[len(all)-weeks:]
+		sb.KPIs = append(sb.KPIs, k)
+	}
+	return sb, nil
+}

@@ -1040,6 +1040,74 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    The officer compares posts at the same offset (`7d` with `7d`), and
    `content_entry_id` ties a read to the content-set entry the post came
    from. It is a read: nothing is sent.
+9. **Whether it is improving** is read with `officer_scoreboard{weeks?}`
+   (offered with `officer_post_metrics`), on its page's **Progress** section
+   and from `GET /api/officers/defs/{officer}/scoreboard` — see [Progress:
+   the scoreboard](#progress-the-scoreboard).
+
+#### Progress: the scoreboard
+
+An officer TYPE declares the numbers it is judged by in its policy:
+
+```json
+{"starter_prompts": ["…", "…", "…"], "kpis": ["post.interactions@1", "post.reach@1"]}
+```
+
+`kpis` is a list of 1 to 4 **registry metrics**, each named `name@version`
+(`internal/officers/metrics`). A name that is not in the registry, a bare
+name without its version, a repeat or more than four are refused when the
+policy is written (`PUT /api/officers/types/{key}`, `muster officer type put
+--policy`, `POST /api/officers/declared` and a replace that sends a
+`policy`), naming `kpis`. A `MUSTER_OFFICERS` entry carries no type policy:
+the key is set on the officer's type through one of those writes, and a
+form that edits the type keeps it. A type without `kpis` has no scoreboard
+and its page no Progress section.
+
+The registry (v1; append-only: a change of meaning is a new version, and a
+test pins every version's definition so an edit in place fails CI):
+
+| metric | value of one sent post |
+|---|---|
+| `post.interactions@1` | the `interactions` counter of its [post-metric read](plugins.md#post-metrics-engagement-snapshots-of-sent-posts) at 7 days after the send |
+| `post.reach@1` | the `reach` counter, likewise (only where the venue reports it) |
+
+**One post's value.** The latest answered read reporting the counter whose
+`observed_at` is in [sent + 7d − 24h, sent + 7d]; when there is none, the
+earliest in (sent + 7d, sent + 7d + 24h] — the 7d read is filed due at
+sent + 7d and can only be taken once due, so it is normally observed just
+after. A post with no such read (none answered, the counter `null`, or a
+post sent without a post id) is **missing**, never 0; a post whose window
+has not closed is not counted yet.
+
+**The weeks.** Weekly buckets (Monday 00:00 UTC) over the officer's sent
+posts, the current week last (`weeks`: default 8, at most 26). Per week and
+KPI: `value` (the mean over the measured posts), `n` (posts measured),
+`missing`, `posts` (sent) and `coverage`, and a `status`:
+
+| status | meaning | value |
+|---|---|---|
+| `collecting` | the week's posts are still inside their measurement window | null |
+| `no_posts` | nothing was sent that week | null |
+| `not_measured` | the **coverage check** failed: the source observed nothing (no answered read reporting the counter) on one of the week's venues during its measurement window; `unobserved_venues` names them | null — never 0 |
+| `too_few_posts` | fewer than 5 posts measured | the mean, not a conclusion |
+| `ok` | 5 or more posts measured | the mean |
+
+No significance is computed and nothing is narrated: a difference between
+two weeks is not evidence of an effect.
+
+**The baseline.** Frozen automatically from the **first two full weeks with
+measurements** (a closed week whose coverage passed and with at least one
+post measured, `ok` or `too_few_posts`): the mean over both weeks' measured
+posts and its `n`, stored by the first scoreboard read that finds them in
+`officer_kpi_baselines` (migration 0251). It is insert-only: a later read
+never recomputes it, an `UPDATE` is refused by the database, and a new
+baseline would be a new row. `baseline` is `null` until then.
+
+The page's **Progress** section draws each KPI's weeks as a small chart with
+the baseline as a dashed line, and a week-by-week list in words ("Not
+measured", "Still being measured", "too few posts to tell"). It shows only
+for a person's own officer on the built-in backend whose type declares
+`kpis`.
 
 ### When it needs a person or a shell (`officer_task_create`)
 
@@ -2007,13 +2075,14 @@ token is never a fresh sign-in.
 | method | path | body / query |
 |---|---|---|
 | GET | `/api/officers/types` | |
-| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy}` (`policy.starter_prompts`: 3 to 5 lines, required) |
+| GET / PUT / DELETE | `/api/officers/types/{key}` | PUT `{name, charter, policy}` (`policy.starter_prompts`: 3 to 5 lines, required; `policy.kpis`: optional, 1 to 4 registry metrics) |
 | GET | `/api/officers/defs` | |
 | PUT / DELETE | `/api/officers/defs/{officer}` | PUT `{enabled?, mode?, escalate_to?}`; DELETE `?with_history=true` is 403, naming the page ([Deleting a retired officer](#deleting-a-retired-officer-with-its-history)) |
 | PUT | `/api/officers/defs/{officer}/ask-contract` | `{mode?: "warn" \| "refuse", no_answer_default?: "auto" \| "on" \| "off"}`: the [ask contract](#the-ask-contract)'s mode and the override of when no-answer defaults apply; a field not sent is kept; moving back to `warn` restarts the clean-day count |
 | GET / POST | `/api/officers/defs/{officer}/items` | GET `?status=&limit=`; POST `{kind, subject_key, payload?, tier?, priority?, not_before?}` |
 | POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}` |
 | GET | `/api/officers/defs/{officer}/schedules` | |
+| GET | `/api/officers/defs/{officer}/scoreboard` | `?weeks=` (1 to 26, default 8): the progress scoreboard of the KPIs its type's `policy.kpis` declares ([Progress: the scoreboard](#progress-the-scoreboard)); 409 naming `kpis` for a stored policy whose `kpis` are not registry metrics |
 | GET | `/api/officers/defs/{officer}/usage` | `?days=` (default 30, at most 90): the officer's model spend per UTC day, pool and instance (`officer_llm_usage`), newest first, with `total_cost_usd` and `prices_as_of` |
 | PUT / DELETE | `/api/officers/defs/{officer}/schedules/{name}` | PUT `{cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}` |
 | GET | `/api/officers/defs/{officer}/contacts` | `?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=` (newest engaged first; `engaged_since` inclusive and `engaged_before` exclusive, RFC 3339; `limit` at most 100 — page back by passing a page's last `last_engaged` as the next `engaged_before`. ⚠ Two gaps: people whose `last_engaged` equals a page's last one and did not fit on it are skipped by the next page, and people who never engaged (listed last) match no `engaged_before`, so past the first page only another filter reaches them) |

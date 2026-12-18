@@ -553,6 +553,12 @@ const (
 	// officer's, while its type grants outbound_drafts (checked at call time
 	// by internal/api).
 	ToolPostMetrics = "officer_post_metrics"
+	// ToolScoreboard reads the officer's PROGRESS SCOREBOARD
+	// (internal/officers/metrics): its type's KPIs over weekly buckets of its
+	// sent posts, against a frozen baseline. Read-only. Offered with
+	// officer_post_metrics: a BUILTIN officer's, while its type grants
+	// outbound_drafts (checked at call time by internal/api).
+	ToolScoreboard = "officer_scoreboard"
 	// ToolContentDue lists the entries of the owner's approved content sets
 	// for the officer whose day has come (internal/plugins content_sets.go):
 	// the posts it files, exactly, with officer_post_draft's content_entry.
@@ -639,7 +645,7 @@ var hostTools = map[string]bool{
 	ToolBrief: true, ToolItems: true, ToolClaim: true, ToolHeartbeat: true, ToolComplete: true, ToolRelease: true, ToolAskPerson: true,
 	// officer_post_draft: filed against the instance's agent row (migration
 	// 0125), the type's outbound_drafts grant read at call time, as on pods.
-	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true, ToolPostMetrics: true,
+	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true, ToolPostMetrics: true, ToolScoreboard: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
 	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true, ToolEngagementByPost: true,
@@ -744,7 +750,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// pool that reads compare diffs and attributes. HQ also refuses a
 		// type without pr_context_read.
 		return o.Type() == WebPerformanceOfficerType && o.Tier == TierJudgement
-	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics:
+	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics, ToolScoreboard:
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()

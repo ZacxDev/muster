@@ -181,6 +181,10 @@ var personalOwned = []string{
 	// (the scheduler acting as the owner, the owner's plugin, the owner's
 	// officer reading them) writes or reads it.
 	"plugin_post_metrics",
+	// 0251: an officer's frozen KPI baselines; only the owner's principal
+	// (the scoreboard read, as the owner or the owner's officer) writes or
+	// reads it.
+	"officer_kpi_baselines",
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",

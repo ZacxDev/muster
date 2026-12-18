@@ -754,6 +754,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
@@ -870,6 +871,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.

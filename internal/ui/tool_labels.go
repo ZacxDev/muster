@@ -148,6 +148,7 @@ var musterToolLabels = map[string]string{
 	"officer_post_draft":              "Asked to post something",
 	"officer_post_readback":           "Asked whether a post is live",
 	"officer_post_metrics":            "Looked at its posts' engagement",
+	"officer_scoreboard":              "Looked at its progress",
 	"officer_content_due":             "Looked at its scheduled posts",
 	"officer_item_enqueue":            "Queued work for an officer",
 	"officer_my_state":                "Looked at its own work",

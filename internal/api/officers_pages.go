@@ -2363,6 +2363,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// the one page it publishes (officer_page.go) — nothing when it has
 	// published none.
 	b.WriteString(s.officerPageHTML(ctx, sc, v))
+	b.WriteString(s.officerProgressHTML(ctx, sc, v)) // Progress (officer_progress.go)
 	chatOn := s.officerChatAvailable(sc, v) && s.officerRT != nil
 	if builtinBackend {
 		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
