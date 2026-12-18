@@ -137,6 +137,10 @@ var (
 	// ErrTitleBareNumber is a title that is only a pull request or issue
 	// number: "PR #123".
 	ErrTitleBareNumber = fmt.Errorf("%w: it is only a pull request or issue number", ErrTitleRule)
+	// ErrTitleCutOff is a title that is text from the transcript tail cut
+	// off mid-word: "Billing export retry wor" from "billing export retry
+	// worker" (Accept, cutOffCopy).
+	ErrTitleCutOff = fmt.Errorf("%w: it is a cut-off copy of the transcript", ErrTitleRule)
 )
 
 // HTTPError is a non-2xx answer.

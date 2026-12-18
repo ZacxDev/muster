@@ -78,7 +78,10 @@ func plainTitle(title string) string {
 //   - any other title that breaks a title rule (CheckTitle) is that rule's
 //     error, wrapping ErrTitleRule — and, unlike every other refusal, it comes
 //     back WITH sum (its description checked as above), so the refresh can
-//     keep the stored title and still store the description.
+//     keep the stored title and still store the description;
+//   - any other title that is a CUT-OFF COPY of the tail (cutOffCopy) is
+//     ErrTitleCutOff, which also wraps ErrTitleRule and comes back WITH sum
+//     the same way.
 //
 // Any other refusal stores nothing: the refresh records the reason and the
 // session keeps the focus it had.
@@ -113,9 +116,66 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 		if err := CheckTitle(sum.Title); err != nil {
 			return sum, err
 		}
+		if cutOffCopy(sum.Title, tail) {
+			return sum, ErrTitleCutOff
+		}
 	}
 	return sum, nil
 }
+
+// cutOffCopy reports whether title is a CUT-OFF COPY of something in tail:
+// its text (lower-cased, whitespace collapsed) occurs in a tail line, and
+// every occurrence ends mid-word — followed at once by a letter or digit
+// ("Billing export retry wor" in "… billing export retry worker …") or by
+// the tail's own cut mark, the "…" that ends a line tailLines clamped. A
+// title that occurs whole at least once (followed by anything else, or by
+// the end of its line) is not a cut-off copy, and neither is a title that is
+// not in the tail at all.
+//
+// Plain substring search, no word lists: the production case was another
+// session's NAME, read in the transcript, copied by the summarizer and cut
+// mid-word ("… and Rol"). Every other title rule passed it.
+//
+// ⚠ A title that drops a plural the tail only ever spells with it ("Billing
+// export" where the tail only says "billing exports") is refused too: the
+// test cannot tell a dropped "s" from a cut. The refresh then keeps the
+// stored title for that pass.
+func cutOffCopy(title, tail string) bool {
+	t := foldText(title)
+	if t == "" {
+		return false
+	}
+	cut := false
+	for _, line := range strings.Split(tail, "\n") {
+		l := foldText(line)
+		for from := 0; ; {
+			i := strings.Index(l[from:], t)
+			if i < 0 {
+				break
+			}
+			end := from + i + len(t)
+			rest := l[end:]
+			r, _ := utf8.DecodeRuneInString(rest)
+			switch {
+			case rest == "…":
+				cut = true
+			case rest != "" && (unicode.IsLetter(r) || unicode.IsNumber(r)):
+				cut = true
+			default:
+				return false
+			}
+			from += i + 1
+			for from < len(l) && !utf8.RuneStart(l[from]) {
+				from++
+			}
+		}
+	}
+	return cut
+}
+
+// foldText is s lower-cased with every run of whitespace collapsed to one
+// space and surrounding space removed.
+func foldText(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
 
 // CheckTitle is nil for a title the title rules accept, or the first rule it
 // breaks:
