@@ -355,9 +355,10 @@ func TestARefusedTitleKeepsTheStoredOneAndTheNewDescription(t *testing.T) {
 
 // --- 4. the repo label --------------------------------------------------------
 
-// TestRepoOf: THE ONE repository rule — the repository most of the
-// session's pull requests target first (a tie to the checkout's when it is
-// one of the tied, then to the newest pull request's), then the window's
+// TestRepoOf: THE ONE repository rule — a vote among the session's pull
+// requests' repositories plus ONE for its checkout's (an owner/name: the
+// window's GitHub repository, else an agent's), a tie to the checkout's,
+// then to the newest pull request's; with no pull requests, the window's
 // GitHub owner/name, then the checkout folder or an agent's repository; ""
 // when none says. An <owner>/<name> comes out lower-cased (one spelling); a
 // folder's name as written. RepoKey lower-cases it. (No working-directory
@@ -366,7 +367,9 @@ func TestARefusedTitleKeepsTheStoredOneAndTheNewDescription(t *testing.T) {
 // Red on the rule before it: the checkout won over the pull requests (rows
 // "hub checkout", "work elsewhere", "majority over newest"), a two-repository
 // PR list named none ("newest wins a tie"), and an agent's mixed-case
-// owner/name came out as written ("one spelling").
+// owner/name came out as written ("one spelling"). Red at the commit before
+// the checkout's vote: one stray PR moved the checkout ("one stray PR …",
+// "an agent's checkout votes too", "one PR each in two other …").
 func TestRepoOf(t *testing.T) {
 	for _, c := range []struct {
 		name, github, repo string
@@ -388,11 +391,20 @@ func TestRepoOf(t *testing.T) {
 			"example-org/ledger-api", "ledger-api", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/ledger-api"},
 		{"an agent's checkout wins a tie it is in, in any case",
 			"", "Example-Org/Ledger-API", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/ledger-api"},
-		{"the checkout does not win a tie it is not in",
-			"example-org/infra-hub", "", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/report-builder"},
-		{"the checkout does not win when it is outvoted",
-			"example-org/ledger-api", "", []string{"example-org/report-builder", "example-org/report-builder", "example-org/ledger-api"},
+		{"one stray PR elsewhere only ties the checkout's vote: the checkout",
+			"example-org/trunk-deploy", "trunk-deploy", []string{"example-org/report-builder"}, "example-org/trunk-deploy"},
+		{"an agent's checkout votes too",
+			"", "Example-Org/Trunk-Deploy", []string{"example-org/report-builder"}, "example-org/trunk-deploy"},
+		{"two PRs elsewhere outvote the checkout",
+			"example-org/trunk-deploy", "trunk-deploy", []string{"example-org/report-builder", "example-org/report-builder"},
 			"example-org/report-builder"},
+		{"one PR each in two other repositories: each ties the checkout's vote, the checkout wins",
+			"example-org/infra-hub", "", []string{"example-org/report-builder", "example-org/ledger-api"}, "example-org/infra-hub"},
+		{"the checkout does not win when it is outvoted, its own PR counted",
+			"example-org/ledger-api", "", []string{"example-org/report-builder", "example-org/report-builder", "example-org/report-builder",
+				"example-org/ledger-api"}, "example-org/report-builder"},
+		{"a folder name has no vote: one PR elsewhere wins",
+			"", "trunk-deploy", []string{"example-org/report-builder"}, "example-org/report-builder"},
 		{"a PR repository counts case-insensitively",
 			"", "", []string{"example-org/report-builder", "Example-Org/Ledger-API", "example-org/ledger-api"}, "example-org/ledger-api"},
 		{"no PRs: the window's GitHub repository",

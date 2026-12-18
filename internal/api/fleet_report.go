@@ -155,10 +155,14 @@ type fleetSession struct {
 	// reads only: the mail's shape is the contract's, exactly.
 	GitHubRepo *string `json:"github_repo,omitempty"`
 	// Repository is the repository the session works in by THE ONE
-	// repository rule (focus.RepoOf, via repository): the repository most of
-	// its pull requests in the window target, else github_repo, else repo —
-	// what the page groups by, and the same `repository` that fleet_list and
-	// focus_search rows carry. repo and github_repo keep their
+	// repository rule (focus.RepoOf, via repository): a vote among its pull
+	// requests IN THE WINDOW plus one for its checkout, else github_repo,
+	// else repo — what the page groups by. The same rule and key as
+	// fleet_list's and focus_search's `repository`, but NOT always the same
+	// value: those have no window and weigh the session's newest
+	// focus.RepoRecentPRs pull requests, so a session whose older work in the
+	// window was in one repository and whose latest pull requests are in
+	// another can be named differently by the two. repo and github_repo keep their
 	// meanings (the folder or agent repo; the window's origin). The chief's
 	// door and the owner's reads only: the mail's shape is the contract's.
 	Repository *string `json:"repository,omitempty"`

@@ -15,14 +15,19 @@ import (
 //
 // The first of these that names one wins:
 //
-//  1. prRepos — the repositories (<owner>/<name>) of the session's pull
-//     requests, one entry per pull request, NEWEST FIRST: the repository
-//     most of them target (repoOfPRs). The PRs are where the work lands,
-//     so a session whose window sits in one checkout but opens its pull
-//     requests in other repositories (a hub or infra checkout driving work
-//     elsewhere) is grouped with the work, not with the folder it sits in.
-//     The report passes every PR in its window; fleet_list and fleet_search
-//     pass the session's newest RepoRecentPRs;
+//  1. a vote (repoOfPRs) among prRepos — the repositories (<owner>/<name>)
+//     of the session's pull requests, one entry per pull request, NEWEST
+//     FIRST — with ONE more vote for its checkout's repository (githubRepo,
+//     else repo, when that is an <owner>/<name>): the repository with the
+//     most votes. The PRs are where the work lands, so a session whose
+//     window sits in one checkout but opens its pull requests in other
+//     repositories (a hub or infra checkout driving work elsewhere) is
+//     grouped with the work, not with the folder it sits in. The checkout's
+//     vote is for the work no pull request records — a repository deployed
+//     by committing straight to its trunk opens none — so ONE pull request
+//     elsewhere only ties it, and the tie is the checkout's; two outvote
+//     it. The report passes every PR in its window; fleet_list and
+//     fleet_search pass the session's newest RepoRecentPRs;
 //  2. githubRepo — the GitHub <owner>/<name> a mirrored window's checkout's
 //     origin names (mirror.SessionView.GitHubRepo): the repository itself,
 //     even in a worktree or a folder named otherwise;
@@ -59,16 +64,18 @@ func RepoOf(githubRepo, repo string, prRepos []string) string {
 
 // RepoRecentPRs bounds the pull requests fleet_list and fleet_search weigh
 // (RepoOf's prRepos) when they have no report window: a session's newest 10.
-// Recent enough to follow where its work moved, enough that one stray pull
-// request does not outvote the rest.
+// Recent enough to follow where its work moved; and since the checkout's
+// one vote wins a tie, one stray pull request elsewhere does not move it.
 const RepoRecentPRs = 10
 
-// repoOfPRs is the repository most of prRepos (newest first) name, lower
-// cased, "" when none is an <owner>/<name>. A tie goes to checkout (RepoOf's
-// githubRepo, else repo) when it is one of the tied, then to the repository
-// with the most recent pull request (the earliest in prRepos). A caller that
-// does not know which pull request is newest passes them in name order, so
-// its ties fall to the first name.
+// repoOfPRs is the repository with the most votes, lower cased: one per
+// entry of prRepos (newest first), plus one for checkout (RepoOf's
+// githubRepo, else repo) when it is an <owner>/<name>; "" when there are no
+// pull requests (RepoOf then falls back to the checkout itself). A tie goes
+// to checkout when it is one of the tied, then to the repository with the
+// most recent pull request (the earliest in prRepos). A caller that does
+// not know which pull request is newest passes them in name order, so its
+// ties fall to the first name.
 func repoOfPRs(prRepos []string, checkout string) string {
 	at := map[string]int{}
 	var order []string
@@ -83,9 +90,20 @@ func repoOfPRs(prRepos []string, checkout string) string {
 		}
 		at[k]++
 	}
-	// order is newest first, so a repository later in it replaces the best
-	// only by beating it: more pull requests, or as many and the checkout's.
+	if len(order) == 0 {
+		return ""
+	}
+	// The checkout's one vote: work no pull request records.
 	home := RepoKey(checkout)
+	if mirror.ValidGitHubRepo(checkout) {
+		if at[home] == 0 {
+			order = append(order, home)
+		}
+		at[home]++
+	}
+	// order is newest first (the checkout's own entry, when it has no pull
+	// request, last), so a repository later in it replaces the best only by
+	// beating it: more votes, or as many and the checkout's.
 	best := ""
 	for _, k := range order {
 		if best == "" {

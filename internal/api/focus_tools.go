@@ -50,7 +50,7 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"a tool like agent_destroy takes; a mirrored window's codename and tmux address are in where), status, focus title " +
 				"(what it is working on) with how old it is — focus_set_at, and focus_age " +
 				"(\"2d\") past a day: an old title may no longer be what the session is doing — repository (the repository it works in, " +
-				"decided by muster — the repository most of its recent pull requests target, else its window's or its agent's — not by the summarizer) — and, when a session has no focus or a stale one, " +
+				"decided by muster — the repository most of its recent pull requests target, its checkout's repository counting as one of them, else its window's or its agent's — not by the summarizer) — and, when a session has no focus or a stale one, " +
 				"focus_problem: the short reason (e.g. no OpenRouter key, rate-limited) — and, for a mirrored session, active_at (its window's " +
 				"last activity) and the tasks it DECLARED it works under with track_task (tasks: task keys such as \"hq:<id>\", " +
 				"or untracked: its one-line reason for none; task_note; task_set_at). A session with neither has declared " +
@@ -123,11 +123,12 @@ type fleetListRow struct {
 	Status string `json:"status"`
 	Focus  string `json:"focus,omitempty"`
 	// Repository is the repository the session works in by THE ONE
-	// repository rule (focus.RepoOf: the repository most of its newest
-	// focus.RepoRecentPRs pull requests target, when they were read; else its
-	// window's GitHub owner/name; else its checkout folder or an agent's
-	// repository); "" when none says. The
-	// same key and meaning as fleet_report's `repository` — NOT focus_search's
+	// repository rule (focus.RepoOf: a vote among its newest
+	// focus.RepoRecentPRs pull requests, when they were read, plus one for
+	// its checkout's repository; else its window's GitHub owner/name; else
+	// its checkout folder or an agent's repository); "" when none says. The
+	// same key and meaning as fleet_report's `repository` (which weighs the
+	// report window's pull requests instead, so it can differ) — NOT focus_search's
 	// repo-match rows' `repo`, which is the checkout folder alone. Untrusted,
 	// like Focus.
 	Repository string `json:"repository,omitempty"`

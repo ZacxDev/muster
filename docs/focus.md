@@ -539,24 +539,31 @@ it applies its result limit.
 Which repository a session works in is decided in code, never asked of the
 summarizer, by ONE rule (`focus.RepoOf`) — the first of:
 
-1. the repository **most of its pull requests** target. In `fleet_report`
-   (and the Work report page) that is every pull request of the session's in
-   the report's window; in `fleet_list` / `fleet_view` and `focus_search` /
-   `fleet_search`, which have no window, its newest **10**
-   (`focus.RepoRecentPRs`) — recent enough to follow where its work moved,
-   enough that one stray pull request does not outvote the rest. A tie goes
-   to the repository of its checkout (2, else 3) when that is one of the
-   tied, else to the repository of its most recent pull request;
+1. a vote: one per pull request of the session's, plus **one for its
+   checkout's repository** (its window's GitHub `<owner>/<name>`, else an
+   agent's own repository); the repository with the most votes wins. In
+   `fleet_report` (and the Work report page) the pull requests are every one
+   of the session's in the report's window; in `fleet_list` / `fleet_view`
+   and `focus_search` / `fleet_search`, which have no window, its newest
+   **10** (`focus.RepoRecentPRs`), recent enough to follow where its work
+   moved. A tie goes to the checkout's repository when it is one of the
+   tied, else to the repository of its most recent pull request. So the two
+   kinds of answer can name a session differently when its pull requests in
+   the window and its newest ten disagree;
 2. its window's GitHub `<owner>/<name>` (what its checkout's origin names);
 3. its window's checkout folder name (the repo chip), or an agent's own
    repository.
 
-The pull requests come first because they are where the work lands: a
+The pull requests weigh most because they are where the work lands: a
 session that sits in one checkout — a hub or infrastructure repository — but
 opens its pull requests in others is grouped with that work, not with the
-folder its window happens to be in. `fleet_list` and `fleet_search` read pull
-requests only with the fleet digest on (`MUSTER_FLEET_DIGEST`); without it
-they start at 2.
+folder its window happens to be in. The checkout's one vote stands for the
+work no pull request records — a repository deployed by committing straight
+to its trunk opens none — so **one** stray pull request elsewhere only ties
+it, and the tie is the checkout's; two outvote it. A checkout folder name
+(not an `<owner>/<name>`) has no vote. `fleet_list` and `fleet_search` read
+pull requests only with the fleet digest on (`MUSTER_FLEET_DIGEST`); without
+it they start at 2.
 
 An `<owner>/<name>` is kept whole and **lower-cased** — GitHub's names are
 case-insensitive, so lower case loses nothing, and it is the spelling hosts

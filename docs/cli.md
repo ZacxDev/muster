@@ -454,11 +454,12 @@ The signed-in web UI shows the same report on the **Work report** page
 section per **repository**:
 
 - A session's repository is the report's `repository`, by the one repository
-  rule ([focus.md](focus.md#the-repository)): the repository most of its pull
-  requests in the window target — so a session whose window sits in one
-  checkout but opens its pull requests in other repositories is grouped with
-  that work — a tie going to its checkout's repository when that is one of
-  the tied, else to its most recent pull request's; with no pull requests,
+  rule ([focus.md](focus.md#the-repository)): a vote among its pull requests
+  in the window, with one more vote for its checkout's repository — so a
+  session whose window sits in one checkout but opens its pull requests in
+  other repositories is grouped with that work, while one stray pull request
+  elsewhere does not move it — a tie going to its checkout's repository, else
+  to its most recent pull request's; with no pull requests,
   the GitHub owner/name its checkout's origin names (`github_repo`) when its
   host reported one, so a window working in a worktree, or in a folder named
   unlike its repository, sits with the rest of that repository's sessions;
