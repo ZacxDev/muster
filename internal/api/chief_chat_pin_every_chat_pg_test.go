@@ -124,8 +124,11 @@ func TestASideChatPinsTheChiefsOpenAsksFromEveryChat(t *testing.T) {
 	if got, want := strings.Join(pinnedIDs(pageA), ","), strings.Join(idsOf(p.inB, p.inPrimary), ","); got != want {
 		t.Fatalf("side chat A pins %q, want %q (B's, then the primary's)\n%s", got, want, ccPin(pageA))
 	}
-	if !strings.Contains(ccPin(pageA), `>Open asks</h2>`) {
-		t.Errorf("the pin's heading is not \"Open asks\":\n%s", ccPin(pageA))
+	// Named "Open asks": its heading, or — folded in a chat with nothing in it
+	// yet (ui askPinGroup) — its accessible name, with the line counting them.
+	if pin := ccPin(pageA); !strings.Contains(pin, `>Open asks</h2>`) &&
+		!(strings.Contains(pin, `aria-label="Open asks"`) && strings.Contains(pin, ">2 open asks<")) {
+		t.Errorf("the pin is not named \"Open asks\":\n%s", pin)
 	}
 	for _, c := range []struct {
 		ask     attention.Ask

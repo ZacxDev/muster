@@ -96,7 +96,7 @@ func TestARenameNamesTheChiefsChatWhereverTheOperatorIs(t *testing.T) {
 		t.Errorf("the page's row of the renamed chat does not say its name (%d)", page.Code)
 	}
 	if !strings.Contains(html, `data-chief-current-chat="`+strconv.FormatInt(side.ID, 10)+`"`) ||
-		!strings.Contains(html, `<span class="sr-only">Session: </span><span class="min-w-0 truncate">Ship list</span>`) {
+		!strings.Contains(html, `<span class="sr-only">Session: </span><span data-chief-current-chat-name="" class="min-w-[4rem] truncate">Ship list</span>`) {
 		t.Error("the bar does not name the renamed chat on screen by its new name")
 	}
 

@@ -179,17 +179,22 @@ func ccBetween(page string, id int64, before, after string) bool {
 	return a > c
 }
 
-// ccPin is page's pinned group ("" for none).
+// ccPin is page's pinned group ("" for none): the open <section>, or — in a
+// chat with nothing in it yet — the folded <details> (ui askPinGroup), which
+// holds the same cards and their answer forms, collapsed.
 func ccPin(page string) string {
-	i := strings.Index(page, `<section data-ask-pin=""`)
-	if i < 0 {
-		return ""
+	for _, tag := range []string{"section", "details"} {
+		i := strings.Index(page, `<`+tag+` data-ask-pin=""`)
+		if i < 0 {
+			continue
+		}
+		j := strings.Index(page[i:], "</"+tag+">")
+		if j < 0 {
+			return page[i:]
+		}
+		return page[i : i+j+len("</"+tag+">")]
 	}
-	j := strings.Index(page[i:], "</section>")
-	if j < 0 {
-		return page[i:]
-	}
-	return page[i : i+j+len("</section>")]
+	return ""
 }
 
 func ccJSON(t *testing.T, v any) string {
