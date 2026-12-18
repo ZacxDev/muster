@@ -2079,7 +2079,7 @@ func mirrorViewScript() g.Node {
   // so nothing is painted twice. Caught up is the socket's first answer.
   var restoring = null;
   function caughtUp() { if (restoring) { var r = restoring; restoring = null; r(); } }
-  ` + restoreJoinJS(`{
+  var restorePart = {
     // Only while this view is on screen: a view left in place
     // (nav_inplace.go) must never be woken or shown again.
     alive: function () { return log.isConnected; },
@@ -2091,7 +2091,10 @@ func mirrorViewScript() g.Node {
       });
     },
     wake: wake
-  }`) + `
+  };
+  ` + restoreJoinJS("restorePart") + `
+  // ...and leaves the window's list with its page.
+  pageLeave(function () { var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(restorePart); if (k >= 0) a.splice(k, 1); });
   // Leaving fires visibilitychange BEFORE pagehide, so the hidden save waits
   // a quarter second and is skipped once pagehide has said the page may be kept:
   // a tab that was only switched away gets no pagehide and saves then.

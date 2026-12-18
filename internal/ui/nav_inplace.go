@@ -104,7 +104,8 @@ func navInPlaceHref(href string) bool {
 // pageLeaveJS is a page script's cleanup, placed first inside its IIFE (the
 // scope its bindings are made in): pageOn(target, type, fn, opts) binds a
 // listener that outlives the page's elements, pageEvery(fn, ms) an interval,
-// pageLeave(fn) any other work; on PageLeaveEvent all of it is undone, newest
+// pageLater(fn, ms) a timeout (one that navigates MUST be one: a raw one
+// fires on the page that replaced it), pageLeave(fn) any other work; on PageLeaveEvent all of it is undone, newest
 // first, a window pagehide handler run (persisted: false) before it is
 // removed, and the script's own PageLeaveEvent listener removed with it — so
 // three visits of a page leave one set of bindings, never three.
@@ -115,6 +116,7 @@ const pageLeaveJS = `  var pageOffs = [];
     if (t === window && type === 'pagehide') pageOffs.push(function () { fn.call(window, { type: 'pagehide', persisted: false }); });
   }
   function pageEvery(fn, ms) { var id = setInterval(fn, ms); pageOffs.push(function () { clearInterval(id); }); return id; }
+  function pageLater(fn, ms) { var id = setTimeout(fn, ms); pageOffs.push(function () { clearTimeout(id); }); return id; }
   function pageLeave(fn) { pageOffs.push(fn); }
   document.addEventListener('` + PageLeaveEvent + `', function pageLeft() {
     document.removeEventListener('` + PageLeaveEvent + `', pageLeft);
@@ -132,6 +134,11 @@ func navInPlaceJS() string {
 	return `
 (function () {
   if (window.__musterNavInPlace) return;
+  // 🔴 NOT IN THE VIEW FRAME (view_swap.go). A swap there would replace only
+  // the frame — the top window's address, title and terminal staying the old
+  // session's. The frame's own handler sends a link that leaves the view to
+  // the TOP window.
+  try { if (window.frameElement && window.frameElement.hasAttribute(` + q(ViewFrameAttr) + `)) return; } catch (e) {}
   window.__musterNavInPlace = true;
 
   // leave tells the page on screen it is being left: each page script
@@ -166,6 +173,14 @@ func navInPlaceJS() string {
     for (i = 0; i < b.attributes.length; i++) names.push(b.attributes[i].name);
     names.forEach(function (n) { if (!(n in o)) b.removeAttribute(n); });
     for (var n in o) if (b.getAttribute(n) !== o[n]) b.setAttribute(n, o[n]);
+  }
+  // viewport puts the incoming page's viewport meta on this head (a page may
+  // ask for interactive-widget=resizes-content, another not).
+  function viewport(doc) {
+    var want = doc.querySelector('meta[name="viewport"]'), have = document.querySelector('meta[name="viewport"]');
+    if (!want || !have) return;
+    var c = want.getAttribute('content') || '';
+    if (have.getAttribute('content') !== c) have.setAttribute('content', c);
   }
   function stash() {
     var old = byId(STASH);
@@ -231,6 +246,8 @@ func navInPlaceJS() string {
     var href = a.getAttribute('href');
     if (!href || !window.htmx || !capable(document.body)) return;
     e.preventDefault();
+    // A second tap on the row already on its way: one swap, one history entry.
+    if (pending && pending.href === href) return;
     if (pending && pending.a !== a) { try { htmx.trigger(pending.a, 'htmx:abort'); } catch (err) {} }
     pending = { a: a, href: href, id: a.id || '', officer: a.getAttribute('data-nav-officer') || '' };
     htmx.ajax('GET', href, { source: a, target: document.body, swap: 'innerHTML show:window:top' });
@@ -258,6 +275,7 @@ func navInPlaceJS() string {
       stash();
       pending.stashed = true;
       pending.attrs = attrsOf(doc.body);
+      viewport(doc);
     }
     if (d.target === document.body && d.shouldSwap) leave();
     if (mine(d) && d.shouldSwap) setAttrs(pending.attrs);
@@ -293,6 +311,7 @@ func navInPlaceJS() string {
     try {
       var doc = new DOMParser().parseFromString(x.response, 'text/html');
       if (doc.body) setAttrs(attrsOf(doc.body));
+      viewport(doc);
     } catch (err) {}
   });
   document.addEventListener('htmx:historyRestore', function () {

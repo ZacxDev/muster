@@ -213,13 +213,20 @@ func viewFrameScript() g.Node {
   // would load its view again, unseen: a new attach nobody asked for. The
   // frame is taken out before the snapshot (it is leaving with the page
   // anyway), and the page under it made reachable again.
-  document.addEventListener('htmx:beforeHistorySave', function () {
+  function dropFrame() {
     var f = frame();
     if (!f) return;
     inertAll(false, f);
     f.remove();
     root.removeAttribute('data-view');
-  });
+  }
+  document.addEventListener('htmx:beforeHistorySave', dropFrame);
+  // 🔴 SO MUST A PAGE LEFT IN PLACE (nav_inplace.go): the swap replaces the
+  // body, and the frame — its socket, its attach — and the top's data-view
+  // and inert marks must not outlive the page they belonged to. Removed here,
+  // before the swap, so the frame unloads (its own pagehide closes its
+  // socket) rather than lingering detached.
+  if (!framed) document.addEventListener('` + PageLeaveEvent + `', dropFrame);
 
   // The switch, in either window.
   document.addEventListener('click', function (e) {

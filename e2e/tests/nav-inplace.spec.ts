@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
-import { navInPlacePort } from '../lib/env';
+import { dsn, navInPlacePort, repoRoot } from '../lib/env';
 import { cc, MirrorRig } from '../lib/mirrorhost';
+import { toTerminal } from '../lib/agent-menu';
 
 // A SIDEBAR ROW OPENS ITS SESSION IN PLACE (internal/ui nav_inplace.go), on
 // its own server with a fake mirrored host whose Claude Code windows the rows
@@ -20,6 +22,16 @@ import { cc, MirrorRig } from '../lib/mirrorhost';
 //   4. the sidebar keeps its scroll offset and marks the tapped row; the
 //      drawer closes on arrival (desktop and phone).
 //
+//   5. the other ways in and out: an agent's page ↔ a view, the board (a
+//      page with the rail) → a view, a second tap on a row already loading
+//      (one history entry), a failed request (the real load the link is), and
+//      a row tapped in the Rendered view's FRAME over a terminal (the TOP
+//      window goes there — never the frame alone, never the old terminal).
+//
+// An officer's row is not driven here: a running officer's row opens its
+// session's agent page by the same wiring as an agent's row (internal/ui
+// TestARunningOfficersRowOpensItsSessionInPlace), and the agent-page hop is.
+//
 // 🔴 REGRESSION TEST: at origin/main the rows are hx-boost="false" links, so
 // every tap is a full load: the marker is gone and a `load` fires.
 
@@ -32,6 +44,11 @@ const ALPHA = 'alpha' + stamp, BRAVO = 'bravo' + stamp, CHARLIE = 'charlie' + st
 // Enough rows that the list scrolls on a 800px-tall window.
 const FILLERS = Array.from({ length: 24 }, (_, i) => `fill${i}x${stamp}`);
 const tr: Record<string, string> = {};
+// A dispatched agent of the signed-in person's (e2e/pluginfix), for the
+// agent-page hops; removed afterwards.
+const AGENT = 'e2e-nip-agent-' + stamp;
+const fix = (...args: string[]) =>
+  execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
@@ -47,14 +64,21 @@ test.beforeAll(async () => {
     lines.push(`${s}|@1|1|1|claude|${now - 300 - 60 * i}|${tr[s]}`);
   });
   await rig.startHost({ MUSTER_MIRROR_INTERACTIVE: '1', MUSTER_MIRROR_E2E_WINDOWS_FILE: rig.transcript(lines.join('\n') + '\n', 'windows'), MUSTER_MIRROR_E2E_REFRESH: '300ms' });
+  fix('agent', '1', AGENT, `e2e-nip-agent-token-not-a-real-one-${stamp}`);
 });
 
 test.afterAll(async () => {
-  await rig.stopHost();
-  await rig.stop();
+  try {
+    fix('rmagent', '1', AGENT);
+  } finally {
+    await rig.stopHost();
+    await rig.stop();
+  }
 });
 
 const viewOf = (s: string) => `/mirror/view?host=${encodeURIComponent(rig.host)}&session=${s}&window=%401`;
+const termOf = (s: string) => `/mirror/terminal?host=${encodeURIComponent(rig.host)}&session=${s}&window=%401`;
+const agentRow = (page: Page) => page.locator(`#sidebar-agents-list a[data-nav-agent="agent"][href^="/agents/${AGENT}"]`);
 const rowOf = (page: Page, s: string) => page.locator(`#sidebar-agents-list a[data-nav-agent="mirror"][href*="session=${s}&"]`);
 const sessionOf = (u: URL) => (u.pathname === '/mirror/view' ? u.searchParams.get('session') : null);
 const marker = (page: Page) => page.evaluate(() => (window as unknown as { __navMarker?: string }).__navMarker ?? null);
@@ -154,12 +178,104 @@ test.describe('desktop', () => {
     await page.goForward();
     await arrived(page, w, BRAVO);
 
+    // The restore list (restore.go) holds this view's part only: each view
+    // left took its own with it.
+    expect(await page.evaluate(() => ((window as unknown as { __musterRestoreParts?: unknown[] }).__musterRestoreParts ?? []).length),
+      'one restore participant after six views, not six').toBe(1);
     expect(w.loads, 'no document load in five hops').toBe(0);
     expect(w.errors, 'no uncaught error').toEqual([]);
     // CONTROL: the load listener sees a real reload.
     await page.reload();
     await expect.poll(() => w.loads).toBe(1);
     expect(await marker(page), 'CONTROL: a real reload loses the marker').toBeNull();
+  });
+
+  test("an agent's page and a view, both ways, in place", async ({ page }) => {
+    test.setTimeout(120_000);
+    const w = watch(page);
+    await openView(page, ALPHA);
+    await page.locator('#sidebar-open').click();
+    await agentRow(page).click();
+    await expect(page).toHaveURL((u) => u.pathname === `/agents/${AGENT}`);
+    await expect(page.locator('#chat-form')).toBeVisible();
+    expect(await marker(page), 'the window survived the hop to the agent page').toBe('kept');
+    await expect.poll(() => w.sockets, { message: "the view's socket closed on the way out" }).toBe(0);
+    // Back the other way, from the agent page's rail.
+    await expect(rowOf(page, BRAVO)).toBeVisible();
+    await rowOf(page, BRAVO).click();
+    await arrived(page, w, BRAVO);
+    expect(w.loads).toBe(0);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('the board (a page with the rail) into a view, in place: the view\'s scripts run on arrival', async ({ page }) => {
+    test.setTimeout(90_000);
+    await rig.login(page);
+    for (const x of [ALPHA, FILLERS[0]]) await rig.waitListed(page, x);
+    await page.goto(origin + '/tasks');
+    await page.evaluate(() => { (window as unknown as { __navMarker: string }).__navMarker = 'kept'; });
+    const w = watch(page);
+    await expect(rowOf(page, ALPHA)).toBeVisible();
+    await rowOf(page, ALPHA).click();
+    await arrived(page, w, ALPHA);
+    expect(w.loads).toBe(0);
+    expect(w.errors).toEqual([]);
+  });
+
+  test('a second tap on a row already loading is one swap and one history entry', async ({ page }) => {
+    test.setTimeout(90_000);
+    const w = watch(page);
+    await openView(page, ALPHA);
+    const before = await page.evaluate(() => history.length);
+    await page.locator('#sidebar-open').click();
+    await expect(rowOf(page, BRAVO)).toBeVisible();
+    // Two taps in one task: the second lands while the first is in flight.
+    await rowOf(page, BRAVO).evaluate((a: HTMLElement) => { a.click(); a.click(); });
+    await arrived(page, w, BRAVO);
+    expect(await page.evaluate(() => history.length) - before, 'one history entry').toBe(1);
+  });
+
+  test('a row whose request fails is the real load the link always was', async ({ page }) => {
+    test.setTimeout(90_000);
+    const w = watch(page);
+    await openView(page, ALPHA);
+    // The router's request for BRAVO's view fails; the browser's own load of
+    // it (no HX-Request) goes through.
+    let refused = 0;
+    await page.route((u) => u.pathname === '/mirror/view' && u.searchParams.get('session') === BRAVO, async (route) => {
+      if (route.request().headers()['hx-request']) { refused++; await route.fulfill({ status: 500, body: 'down' }); return; }
+      await route.continue();
+    });
+    await page.locator('#sidebar-open').click();
+    await rowOf(page, BRAVO).click();
+    await expect(page).toHaveURL((u) => sessionOf(u) === BRAVO);
+    await expect(page.locator('#mv-status')).toHaveText('Live');
+    expect(refused, 'CONTROL: the in-place request was the one refused').toBe(1);
+    await expect.poll(() => w.loads, { message: 'a real load' }).toBe(1);
+    expect(await marker(page), 'a real load starts a new window').toBeNull();
+  });
+
+  test("a row tapped in the Rendered view's frame over a terminal sends the TOP window there", async ({ page }) => {
+    test.setTimeout(120_000);
+    await rig.login(page);
+    for (const x of [ALPHA, BRAVO]) await rig.waitListed(page, x);
+    await page.goto(origin + termOf(ALPHA));
+    await expect(page.locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${ALPHA} window=@1`);
+    // The Rendered view, in the frame over the terminal.
+    await page.locator('#view-rendered').click();
+    const frame = page.frameLocator('iframe[data-muster-view]');
+    await expect(frame.locator('#mv-status')).toHaveText('Live');
+    // Its sidebar's row for BRAVO.
+    await frame.locator('#sidebar-open').click();
+    await frame.locator(`#sidebar-agents-list a[data-nav-agent="mirror"][href*="session=${BRAVO}&"]`).click();
+    // The TOP window is BRAVO's view: its address, its title, its log.
+    await expect(page).toHaveURL((u) => sessionOf(u) === BRAVO);
+    await expect(page.locator('#mv-log')).toContainText(`${BRAVO} says hello`);
+    await expect(page).not.toHaveTitle(new RegExp(ALPHA));
+    // And its terminal is BRAVO's, never the old one.
+    await toTerminal(page);
+    await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);
+    await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).not.toContainText(`session=${ALPHA}`);
   });
 });
 

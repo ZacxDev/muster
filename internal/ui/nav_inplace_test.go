@@ -216,6 +216,34 @@ var navWindowOnceLedger = []string{
 // stream.
 var navBindRe = regexp.MustCompile(`(?:\bwindow|\bdocument(?:\.body)?|visualViewport)\.addEventListener\(|\bsetInterval\(|new WebSocket\(|new EventSource\(`)
 
+// navNavigatesRe is a navigation of the window (or the top one).
+var navNavigatesRe = regexp.MustCompile(`location\.(?:assign|replace|reload)\(|location\.href\s*=[^=]`)
+
+// navTimeoutBodies is the argument text of every setTimeout( call in js, to
+// its matching parenthesis (string-blind: a paren inside a string literal
+// can cut it short, never make it miss a call).
+func navTimeoutBodies(js string) []string {
+	var out []string
+	for i := 0; ; {
+		k := strings.Index(js[i:], "setTimeout(")
+		if k < 0 {
+			return out
+		}
+		start := i + k + len("setTimeout(")
+		depth, j := 1, start
+		for ; j < len(js) && depth > 0; j++ {
+			switch js[j] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+		}
+		out = append(out, js[start:j])
+		i = start
+	}
+}
+
 // navScriptsOf is every script body of doc (static ones expanded).
 func navScriptsOf(doc string) []string {
 	var out []string
@@ -258,6 +286,11 @@ func navLeaveViolations(doc string) []string {
 			}
 			if len(binds) > 0 {
 				bad = append(bad, fmt.Sprintf("script %d binds around its cleanup (%v): %q", i, binds, head))
+			}
+			for _, cb := range navTimeoutBodies(s) {
+				if navNavigatesRe.MatchString(cb) {
+					bad = append(bad, fmt.Sprintf("script %d navigates from a raw setTimeout (use pageLater): %q", i, head))
+				}
 			}
 			continue
 		}
@@ -317,6 +350,10 @@ func TestEveryRenderedViewScriptThatBindsCleansUp(t *testing.T) {
 	if around == doc || len(navLeaveViolations(around)) == 0 {
 		t.Error("CONTROL: a page script binding around its cleanup was not refused")
 	}
+	raw := strings.Replace(doc, "timer = pageLater(function () {", "timer = setTimeout(function () {", 1)
+	if raw == doc || len(navLeaveViolations(raw)) == 0 {
+		t.Error("CONTROL: a page script navigating from a raw setTimeout was not refused")
+	}
 }
 
 // TestThePageLeaveFixtureIsCurrent: e2e/testdata/page-leave.js is pageLeaveJS
@@ -333,4 +370,32 @@ func TestThePageLeaveFixtureIsCurrent(t *testing.T) {
 	if err != nil || string(want) != pageLeaveJS {
 		t.Errorf("%s is not the current pageLeaveJS (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/ui -run TestThePageLeaveFixtureIsCurrent", path, err)
 	}
+}
+
+// navGolden keeps e2e/testdata/<name> equal to got (MUSTER_UPDATE_GOLDEN=1
+// writes it), so a node test there tests what the pages carry.
+func navGolden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("..", "..", "e2e", "testdata", name)
+	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil || string(want) != got {
+		t.Errorf("%s is not current (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/ui -run %s", path, err, t.Name())
+	}
+}
+
+// TestTheInPlaceNodeFixturesAreCurrent: the router and the succession
+// script, as the pages carry them, for e2e/nav-inplace.test.mjs.
+func TestTheInPlaceNodeFixturesAreCurrent(t *testing.T) {
+	navGolden(t, "nav-inplace.js", navInPlaceJS())
+	m := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(renderString(t, successionScript()))
+	if m == nil || !strings.Contains(m[1], "mv-succession") {
+		t.Fatal("CONTROL: successionScript did not render")
+	}
+	navGolden(t, "succession.js", m[1])
 }

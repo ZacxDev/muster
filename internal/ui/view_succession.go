@@ -219,7 +219,9 @@ func successionScript() g.Node {
   var stay = document.getElementById('mv-follow-stay');
   if (!box || typeof fetch !== 'function') return;
   var src = box.getAttribute('data-src');
-  var vs = window.musterViewStream, armed = {}, stayed = false, timer = null;
+  var vs = window.musterViewStream, armed = {}, stayed = false, timer = null, left = false;
+  // Left in place: no follow fires, and a read still in flight draws nothing.
+  pageLeave(function () { left = true; });
   function cur() { return box.querySelector('[data-succession]'); }
   function state(el) { return el ? el.getAttribute('data-succession-state') : ''; }
   function open(s) { return s === ` + strconv.Quote(SuccessionProposed) + ` || s === ` + strconv.Quote(SuccessionStarting) + `; }
@@ -230,7 +232,7 @@ func successionScript() g.Node {
   function go(path, id) {
     if (stayed || jumped(id)) return;
     follow.hidden = false;
-    timer = setTimeout(function () {
+    timer = pageLater(function () {
       if (stayed) return;
       markJumped(id);
       var w = window;
@@ -262,7 +264,7 @@ func successionScript() g.Node {
       if (j || !id) return j;
       return read(` + strconv.Quote(MirrorProposalReadPath) + ` + '?id=' + encodeURIComponent(id));
     }).then(function (j) {
-      if (!j) return;
+      if (!j || left) return;
       box.innerHTML = j.card_html || '';
       wire();
       seen(cur());
