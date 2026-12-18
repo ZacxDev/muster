@@ -122,16 +122,8 @@ type fleetListRow struct {
 	Where  string `json:"where,omitempty"`
 	Status string `json:"status"`
 	Focus  string `json:"focus,omitempty"`
-	// Repository is the repository the session works in by THE ONE
-	// repository rule (focus.RepoOf: a vote among its newest
-	// focus.RepoRecentPRs pull requests, when they were read, plus one for
-	// its checkout's repository; else its window's GitHub owner/name; else
-	// an agent's owner/name); "" when none says — a checkout folder's name
-	// is not a repository. The
-	// same key and meaning as fleet_report's `repository` (which weighs the
-	// report window's pull requests instead, so it can differ) — NOT focus_search's
-	// repo-match rows' `repo`, which is the checkout folder alone. Untrusted,
-	// like Focus.
+	// Repository is the session's repository (the rule: focus.RepoOf), ""
+	// for none. Untrusted, like Focus.
 	Repository string `json:"repository,omitempty"`
 	// focusAgeFields: how old Focus is (focus_set_at, focus_age).
 	focusAgeFields

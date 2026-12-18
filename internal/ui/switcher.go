@@ -246,14 +246,8 @@ type SwitcherItem struct {
 	// the palette draw it beside the title (data-switcher-focus-age,
 	// data-switcher-focus-stale).
 	FocusAge FocusAge
-	// Repository is the repository the entry works in, as the chief's
-	// fleet_list row names it (`repository`): focus.RepoOf over a window's
-	// GitHub <owner>/<name> and newest pull requests' repositories
-	// (MirrorCardView.PRRepos, cached by internal/api), or an agent's
-	// <owner>/<name>. "" for none — a plain checkout folder names none, so it
-	// draws no chip and adds no word. The dock and the palette draw it as a chip before the
-	// focus title (entryRepoAttrs): its short name, the whole one in its
-	// tooltip.
+	// Repository is the entry's repository: the rule is focus.RepoOf's. The
+	// dock and the palette draw it as a chip (entryRepoAttrs).
 	Repository string
 	// Named: the entry is called by a HUMAN name (internal/sessionname), so
 	// its technical ids — the host the dock writes beside the name — are
@@ -535,14 +529,7 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 // strings; the scripts only draw them): data-switcher-repo, what the chip
 // says (RepoShortName), and data-switcher-repo-full, the whole label for its
 // tooltip and accessible name. None when the entry has no repository: no
-// placeholder is drawn.
-//
-// 🔴 THE SAME REPOSITORY AS fleet_list's ROW, BY THE SAME CALL (focus.RepoOf),
-// over the same inputs: the checkout and the session's newest pull requests'
-// repositories. The pull requests come from internal/api's cache
-// (session_repo_cache.go), so a render reads none; until it holds a
-// session's (or with the fleet digest off, when fleet_list weighs none
-// either) RepoOf names the checkout's GitHub repository, or none.
+// placeholder is drawn. The repository rule: focus.RepoOf.
 func entryRepoAttrs(it SwitcherItem) g.Node {
 	short := RepoShortName(it.Repository)
 	if short == "" {
@@ -554,18 +541,15 @@ func entryRepoAttrs(it SwitcherItem) g.Node {
 	}
 }
 
-// RepoShortName is what a repo chip says for a focus.RepoOf label: an
-// <owner>/<name>'s name alone ("acme/widget" → "widget"), any other label as
-// it is; "" for none. The owner is left off to keep the chip narrow — it
+// RepoShortName is what a repo chip says for a focus.RepoOf label (always an
+// <owner>/<name>, or ""): its name alone ("acme/widget" → "widget"); "" for
+// anything else. The owner is left off to keep the chip narrow — it
 // shares one line with the focus title and its age — and is rarely what tells
 // two of the viewer's sessions apart; the whole label stays in the chip's
 // tooltip and accessible name.
 func RepoShortName(label string) string {
-	label = strings.TrimSpace(label)
-	if i := strings.LastIndexByte(label, '/'); i >= 0 {
-		return label[i+1:]
-	}
-	return label
+	_, name, _ := strings.Cut(strings.TrimSpace(label), "/")
+	return name
 }
 
 // chipRepoWord is the entry's chip repository (SwitcherItem.Repository) as a

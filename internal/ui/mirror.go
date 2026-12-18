@@ -122,14 +122,12 @@ type MirrorCardView struct {
 	Repo string
 	// GitHubRepo is the GitHub <owner>/<name> the window's checkout's origin
 	// names (mirror.SessionView.GitHubRepo), "" when its host did not say.
-	// With Repo it is what focus.RepoOf names the window's repository from
-	// (SwitcherItem.Repository: the dock's and the palette's repo chip).
+	// The repository rule: focus.RepoOf.
 	GitHubRepo string
 	// PRRepos is the repositories of the window's newest pull requests,
 	// newest first — what fleet_list weighs for its `repository`, from
 	// internal/api's cache (session_repo_cache.go) — nil when not known (no
-	// read yet, the fleet digest off): RepoOf then names the checkout's
-	// GitHub repository, or none.
+	// read yet, the fleet digest off). The repository rule: focus.RepoOf.
 	PRRepos []string
 	// Attention is the entry's attention count (cards_attention.go), drawn on
 	// its sidebar row (navAttentionPill), nil for none.

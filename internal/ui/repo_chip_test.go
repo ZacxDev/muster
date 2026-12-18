@@ -117,13 +117,11 @@ func TestTheRepoChipsLabelIsEscaped(t *testing.T) {
 	}
 }
 
-// TestRepoShortName: the chip says an <owner>/<name>'s name alone, any other
-// label as it is, and nothing for none.
+// TestRepoShortName: the chip says an <owner>/<name>'s name alone, and
+// nothing for none.
 func TestRepoShortName(t *testing.T) {
 	for in, want := range map[string]string{
 		"orchard-labs/fig-press": "fig-press",
-		"Kiwi-Crate":             "Kiwi-Crate",
-		"  plum-tools  ":         "plum-tools",
 		"":                       "",
 	} {
 		if got := RepoShortName(in); got != want {
