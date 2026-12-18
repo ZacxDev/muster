@@ -258,7 +258,9 @@ for (const size of sizes) {
       expect(edited.mode, 'an edit that leaves the mode keeps it Live').toBe('live');
       expect(edited.repo, 'an edit keeps the repository').toBe('example-org/example-repo');
       //  Its schedule (on its page: the edit form has no "When it works"):
-      //  the wizard's "pass" replaced, every day -> every hour.
+      //  the wizard's "pass" replaced, every day -> every hour. The save's
+      //  redirect draws the page anew, so the schedules fold closed again.
+      await page.locator('#officer-schedules-more > summary').click();
       await page.selectOption('#schedule-preset', 'hourly');
       // The name is under Advanced (UI audit B6).
       await page.locator('#schedule-advanced > summary').click();
