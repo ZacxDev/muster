@@ -123,6 +123,10 @@ type AskCard struct {
 	// Dictate is the microphone path (TranscribePath) an answerable card's
 	// box carries, "" for none (no speech-to-text service).
 	Dictate string
+	// Sessions are the sessions the title's and body's [[session:<id>]]
+	// markers name, as the server's index of the VIEWER's own sessions holds
+	// them (ask_card_sessions.go); a marker missing here draws "a session".
+	Sessions map[string]SessionCard
 }
 
 // The card's states, in words (data-ask-card).
@@ -338,10 +342,10 @@ func askCardNode(c AskCard, formID string) g.Node {
 	// hidden character is its visible U+XXXX mark, never written raw, so what
 	// the owner reads is what was asked. Plain text, not markdown: the card is
 	// phrasing content and may sit inside a sentence.
-	titleHTML := g.Raw(HiddenFlagHTML(title))
+	titleHTML := g.Raw(askCardTextHTML(title, c.Sessions, false))
 	titleNode := g.Node(Span(g.Attr("data-ask-card-title", ""), Class("min-w-0 break-words font-medium text-fg"), titleHTML))
 	if c.Href != "" {
-		label := "Open the ask " + title
+		label := "Open the ask " + askTextPlain(title, c.Sessions)
 		if source != "" {
 			label += ", from " + source
 		}
@@ -368,7 +372,7 @@ func askCardNode(c AskCard, formID string) g.Node {
 		),
 	}
 	if b := strings.TrimSpace(c.Body); b != "" {
-		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(HiddenFlagHTML(b))))
+		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
 	}
 	switch {
 	case status == AskCardAnswered:

@@ -938,7 +938,7 @@ for (const vp of [
       // 1. + from the primary: a NEW chat, its chip current, the cursor in its box.
       const plus = chats(page).locator('button[data-chief-side-chat]');
       await openSessions(chats(page), vp.use.hasTouch);
-      await expect(plus).toHaveAccessibleName('New session');
+      await expect(plus).toHaveAccessibleName('New chat');
       const url0 = page.url();
       await tap(plus);
       await page.waitForURL((u) => u.toString() !== url0);

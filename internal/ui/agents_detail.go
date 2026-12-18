@@ -1896,6 +1896,12 @@ func chatLogInner(v AgentDetailView) g.Node {
 			if m.Role == "assistant" && isSentinelReply(m.Content) {
 				continue
 			}
+			// muster's delivery of the owner's answer to the chief's question:
+			// the chief's input, not a line of the person's (its card already
+			// shows the answer). Never drawn as their bubble.
+			if IsAttentionAnswerDelivery(m.Role, m.Typed, m.Content) {
+				continue
+			}
 			// A plugin message muster relayed to the chief is muster's turn, not
 			// the person's: a collapsed system row, never their bubble.
 			if m.Relay != nil {
@@ -3036,7 +3042,16 @@ func chatClientJS(name string, preview bool) string {
 
   // A standalone bubble (user messages, and assistant text when there's no turn
   // container — defensive).
+  // dropEmpty takes the empty transcript's "No messages yet" (chatEmptyState)
+  // out the moment this page draws a message of its own: the server draws it
+  // only for a transcript with nothing in it, and the refetch that would drop
+  // it waits for the turn's end (it stayed up under the first message).
+  function dropEmpty() {
+    var em = logEl.querySelector(':scope > [data-chat-empty]');
+    if (em) em.remove();
+  }
   function bubble(role) {
+    dropEmpty();
     var d = document.createElement('div');
     var mine = role === 'user';
     // data-bubble, like chatBubbleOf's: what bubbleClampScript clamps. (The
@@ -3057,6 +3072,7 @@ func chatClientJS(name string, preview bool) string {
   // Start a fresh assistant turn container. Chips/thinking/text are appended to it
   // in arrival order so they group and interleave naturally.
   function newTurn() {
+    dropEmpty();
     var t = document.createElement('div');
     t.className = 'flex max-w-[92%] flex-col gap-1.5 self-start';
     // Names the streamed turn (tool-groups.spec.ts reads its layout).
@@ -3337,6 +3353,19 @@ func chatClientJS(name string, preview bool) string {
           et.setAttribute('data-unsent', '');
           note.textContent = msg.content || '';
           if (msg.text && !input.value.trim()) { input.value = msg.text; if (window.musterComposerFit) window.musterComposerFit(input); }
+        } else if (msg.retry && msg.text) {
+          // A failure in which no model turn ran, said in words by the server
+          // (ui.TurnFailureWords): Retry sends the SAME text again, once.
+          note.textContent = msg.content || '';
+          et.setAttribute('` + ChatRetryAttr + `', '');
+          var rb = document.createElement('button');
+          rb.type = 'button';
+          rb.setAttribute('` + ChatRetryButtonAttr + `', '');
+          rb.className = 'press mt-2 flex min-h-[44px] items-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90';
+          rb.textContent = ` + strconv.Quote(ChatRetryLabel) + `;
+          var again = msg.text;
+          rb.addEventListener('click', function () { rb.disabled = true; rb.remove(); sendText(again); });
+          note.appendChild(rb);
         } else {
           note.textContent = '[error] ' + (msg.content || '');
         }

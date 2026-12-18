@@ -49,7 +49,7 @@ func outcomeBadge(a AgentCardView) g.Node {
 	}
 	title := "This agent " + outcomeVerb(a.Outcome)
 	if a.OutcomeReason != "" {
-		title += ": " + a.OutcomeReason
+		title += ": " + PlainTurnFailure(a.OutcomeReason)
 	}
 	return Span(
 		g.Attr("data-agent-outcome", a.Outcome),
@@ -104,7 +104,9 @@ func outcomeNotice(a AgentCardView) g.Node {
 	// The × only for the chief's own person-owner: nobody else can use it (a
 	// team's chief has none), so it is not drawn for them.
 	dismissible := a.IsChief && a.ViewerOwns && a.Outcome == outcomeFailed && a.OutcomeAt > 0
-	reason := a.OutcomeReason
+	// A failure the runtime typed is said in words (turn_failure_words.go),
+	// never as its wire text.
+	reason := PlainTurnFailure(a.OutcomeReason)
 	if reason == "" {
 		reason = "no reason was recorded."
 	}
@@ -158,7 +160,7 @@ func navOutcome(a *AgentCardView) g.Node {
 	}
 	title := "This agent " + outcomeVerb(a.Outcome)
 	if a.OutcomeReason != "" {
-		title += ": " + a.OutcomeReason
+		title += ": " + PlainTurnFailure(a.OutcomeReason)
 	}
 	return Span(
 		g.Attr("data-nav-outcome", a.Outcome),

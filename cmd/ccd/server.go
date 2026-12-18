@@ -67,6 +67,25 @@ type pendingTurn struct {
 	done      chan hookEvent // Stop or StopFailure
 }
 
+// unsentPaste is a prompt ccd pasted into session whose turn ended
+// not_submitted: no UserPromptSubmit matched it, so the text may still sit
+// in the CLI's input line. want is its turnKey.
+//
+// 🔴 WHY IT IS REMEMBERED (measured in production): a side chat's first turn
+// pasted into a CLI that had started that same second; the paste sat in the
+// input line through the retry Enter, and the turn ended not_submitted. The
+// owner's retry pasted its text BESIDE it, the CLI submitted both as one
+// prompt, which matched neither paste — a second not_submitted — and the CLI
+// ran that prompt anyway, with no turn bound to it: its reply was never
+// returned, and muster never marked the owner's turn (no 103), so an agent
+// start the chief asked for in it fell back to an approval card. Now a turn
+// whose text is EXACTLY the unsent one presses Enter instead of pasting it
+// again: the line it submits is that text, alone, and the turn binds to it.
+type unsentPaste struct {
+	session string
+	want    string
+}
+
 type serverConfig struct {
 	Bearer string
 	// HookSecret is the credential every hook must present (hookHandler): ccd
@@ -156,6 +175,10 @@ type server struct {
 	// beside it. "" once a clear is confirmed, and when the CLI exits (the
 	// input line goes with it).
 	clearTypedIn string
+	// unsent is the prompt ccd pasted whose turn ended not_submitted, while it
+	// may still sit in the input line (unsentPaste); nil otherwise. See
+	// runTurn's resend.
+	unsent *unsentPaste
 	// work reports the pod's work counts to muster (work.go); set on the
 	// primary's server only, nil when the pod is not offered muster's surface.
 	work *workReporter
@@ -399,8 +422,9 @@ func (s *server) cliExited() {
 	defer s.mu.Unlock()
 	s.sessionStarted, s.busy = false, false
 	// The input line went with the CLI: a /clear typed and unconfirmed is no
-	// longer sitting in it (startNewConversation).
+	// longer sitting in it (startNewConversation), nor is an unsent prompt.
 	s.clearTypedIn = ""
+	s.unsent = nil
 }
 
 // notFiredByPrimary says why a hook cannot be shown to come from the primary
@@ -439,13 +463,19 @@ func (s *server) onHook(ev hookEvent) {
 		// is the readiness signal that does not depend on reading the screen.
 		s.sessionStarted, s.sessionEnded, s.sessionID, s.busy = true, false, ev.SessionID, false
 		s.transcriptPath = ev.TranscriptPath
+		// Another session's input line: an unsent prompt is not known to be in it.
+		s.unsent = nil
 	case "sessionend":
 		// The session is ending (an operator's /exit, after which the supervisor
 		// restarts the CLI). Until the next SessionStart there is no prompt to
 		// paste into.
 		s.sessionStarted, s.sessionEnded, s.busy = false, true, false
+		s.unsent = nil
 	case "userpromptsubmit":
 		s.busy = true
+		// The input line was submitted, whatever it held: nothing ccd pasted is
+		// left sitting in it.
+		s.unsent = nil
 		if ev.TranscriptPath != "" {
 			s.transcriptPath = ev.TranscriptPath
 		}
@@ -963,6 +993,12 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		return turnOutcome{}, busyFailure()
 	}
 	s.pending = p
+	// The same text as a prompt of ours still unsent in this session's input
+	// line (unsentPaste): Enter submits it, alone, rather than a second copy
+	// beside it. Once: a resend that does not submit either pastes next time.
+	resend := s.unsent != nil && s.unsent.session == s.sessionID && s.unsent.want == p.want
+	s.unsent = nil
+	pastedIn := s.sessionID
 	// Where this turn's records can start: the transcript's size BEFORE the paste.
 	// A long-lived session's transcript grows without bound, and readTurn re-reads
 	// it while waiting for turn_duration, so it reads from here rather than from 0.
@@ -979,7 +1015,12 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		s.mu.Unlock()
 	}()
 
-	if err := s.term.Paste(ctx, pane, prompt); err != nil {
+	if resend {
+		log.Printf("ccd: this prompt is the one ccd pasted in session %s that never submitted; it presses Enter rather than pasting it again beside itself", pastedIn)
+		if err := s.term.Enter(ctx, pane); err != nil {
+			return turnOutcome{}, s.pasteRefused(err)
+		}
+	} else if err := s.term.Paste(ctx, pane, prompt); err != nil {
 		return turnOutcome{}, s.pasteRefused(err)
 	}
 	s.pasted()
@@ -1013,6 +1054,15 @@ waitSubmit:
 						"likely ran it as a local slash command, which has no model turn and so no reply — "+
 						"attach to the pane to see its output", s.cfg.SubmitTimeout)}
 			}
+			// The text may still sit in the input line: a resend of it presses
+			// Enter (unsentPaste) — unless something was submitted since, or this
+			// WAS that Enter: the line it pressed for held nothing to submit, so the
+			// next send pastes (never an Enter for ever on a lost line).
+			s.mu.Lock()
+			if !resend && s.sessionID == pastedIn && !s.busy {
+				s.unsent = &unsentPaste{session: pastedIn, want: p.want}
+			}
+			s.mu.Unlock()
 			return turnOutcome{}, &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted,
 				Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: the "+
 					"prompt is sitting unsent in the input box, a dialog has focus, or the CLI reported a "+

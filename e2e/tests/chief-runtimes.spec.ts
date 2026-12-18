@@ -504,7 +504,7 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
     const url0 = page.url();
     const plus = strip().locator('button[data-chief-side-chat]');
     await openSessions(strip(), true);
-    await expect(plus).toHaveAccessibleName('New session');
+    await expect(plus).toHaveAccessibleName('New chat');
     await plus.tap();
     await expect(menu).toBeVisible();
     await expect(menu.getByRole('menuitem')).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku']);

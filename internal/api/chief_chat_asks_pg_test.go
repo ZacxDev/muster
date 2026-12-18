@@ -310,7 +310,7 @@ func TestEveryAskTheChiefRaisesIsACardAtItsCall(t *testing.T) {
 		// Its question is one long line, cut on the card: its head, literally.
 		{"page share", share.ID, "Marker four", "Marker five", "Share the page “Orchard rota”? …", []string{"Approve link", "Not now"}},
 		{"dispatch hold", hold, "Marker five", "Marker six",
-			"Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless you approve it here.",
+			approvalCardLead,
 			[]string{"Approve and start", "Change repo", "Don't start"}},
 	} {
 		row := ccCard(page, c.id)

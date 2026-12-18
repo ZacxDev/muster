@@ -2397,10 +2397,22 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 // rather than an "[error]" and gives the text back to the composer — without
 // its attachment lines (ui.WithoutAttachmentLines): the box never shows a
 // signed link, and the files are attached again.
+//
+// A failure the runtime TYPED in which no model turn ran (ui.TurnFailureWords:
+// not_submitted, not_ready, capacity) is said in words and marked `retry`,
+// carrying the text exactly as it was sent (attachment lines and all): the
+// page draws Retry, which sends that same text again. Every other failure is
+// its text, as before.
 func wsTurnError(err error, text string) map[string]any {
 	var busy *chatBusyError
 	if errors.As(err, &busy) {
 		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
+	}
+	var rt *agents.RuntimeError
+	if errors.As(err, &rt) {
+		if words, retry := ui.TurnFailureWords(rt.Type); words != "" {
+			return map[string]any{"type": "error", "content": words, "retry": retry, "text": text}
+		}
 	}
 	return map[string]any{"type": "error", "content": err.Error()}
 }

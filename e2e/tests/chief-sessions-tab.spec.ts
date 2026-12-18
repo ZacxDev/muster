@@ -297,7 +297,7 @@ for (const vp of [
       expect(ids).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.locator(`[data-chief-chat-row="${c.primary}"]`)).toContainText('★Primary');
       await expect(tab.locator(`[data-chief-chip="${c.beta}"] [data-chief-unread]`)).toHaveCount(1);
-      await expect(tab.getByRole('button', { name: 'New session' })).toBeVisible();
+      await expect(tab.getByRole('button', { name: 'New chat' })).toBeVisible();
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       expect(sw, 'the page does not scroll sideways').toBeLessThanOrEqual(cw);
       // 🔴 IT OVERLAYS: the bar and the transcript's top did not move, the list
