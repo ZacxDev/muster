@@ -398,8 +398,10 @@ type fleetCollected struct {
 // collectFleet is ctx's principal's sessions with focus activity in [since,
 // until], the chief (exclude) left out, reading at most limit sessions from
 // the window history. It reads under ctx's principal on tables under FORCE
-// row-level security, exactly as sessions_overview does.
-func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until time.Time, limit int) (fleetCollected, error) {
+// row-level security, exactly as sessions_overview does. officerItems reads
+// officers' work items too (fleetReadsOfficerItems: only a door that writes
+// them asks).
+func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until time.Time, limit int, officerItems bool) (fleetCollected, error) {
 	var c fleetCollected
 	if s.ext.Focus == nil {
 		return c, errFleetReport("session focus is off on this muster, so it keeps no session history to report")
@@ -492,7 +494,7 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 		names[f.Subject] = f
 	}
 
-	officerOf := s.fleetOfficerReader(ctx)
+	officerOf := s.fleetOfficerReader(ctx, until, s.fleetOfficerItemStore(officerItems))
 
 	c.Facts = []fleetFact{}
 	for _, w := range wr.Subjects {
@@ -549,32 +551,63 @@ func (s *Server) collectFleet(ctx context.Context, exclude int64, since, until t
 // claim, shows its last finished item instead.
 const fleetOfficerItemsRead = 200
 
+// fleetOfficerItems is the one officer-store read the report makes
+// (builtin.Store.ActivityItems, the officer page's own read); a counting fake
+// stands in for it in tests.
+type fleetOfficerItems interface {
+	ActivityItems(ctx context.Context, owner int64, officer string, events []string, scheduledOnly bool, before time.Time,
+		limit int) ([]builtin.ActivityItem, error)
+}
+
+// fleetOfficerItemStore is the officer store the collector reads items from
+// when wanted (fleetReadsOfficerItems), nil — read none — when it is not
+// wanted, there is no store, or officers are off.
+func (s *Server) fleetOfficerItemStore(wanted bool) fleetOfficerItems {
+	if !wanted || s.officerStore == nil || s.featureOff(features.Officers) {
+		return nil
+	}
+	return s.officerStore
+}
+
+// fleetReadsOfficerItems reports whether a door's encoding uses officer items
+// (fleetOfficer.Now, .Last): the owner's reads only (opts.Current), never the
+// chief's tool or the mail — so those two read none.
+func fleetReadsOfficerItems(mail *fleetMail, opts fleetEncodeOpts) bool {
+	return mail == nil && opts.Current
+}
+
 // fleetOfficerReader is the collector's officer read (fleetOfficerOf for
-// each agent of the report), reading each built-in officer's items once per
-// report: its claimed items and its newest finished one, from the officer
-// store (builtin.Store.ActivityItems, the officer page's own read). A failed
-// read is logged and leaves the items out: the session is still grouped as
-// the officer's, and its card falls back to its focus. Deterministic reads
-// only, no model.
-func (s *Server) fleetOfficerReader(ctx context.Context) func(agents.Agent) *fleetOfficerFact {
+// each agent of the report), reading each built-in officer's items from
+// store once per report (nil: none): its claimed items, and its newest item
+// finished BEFORE until (the window's end, so a past window's card shows the
+// last finish inside it). A failed read is logged and leaves the items out:
+// the session is still grouped as the officer's, and its card falls back to
+// its focus. Deterministic reads only, no model.
+func (s *Server) fleetOfficerReader(ctx context.Context, until time.Time, store fleetOfficerItems) func(agents.Agent) *fleetOfficerFact {
 	type items struct{ working, finished []builtin.ActivityItem }
 	read := map[string]items{}
+	// ActivityItems' bound is strict; a microsecond (Postgres' resolution)
+	// past until keeps a finish at the window's end.
+	finishedBefore := until.Add(time.Microsecond)
+	if until.IsZero() {
+		finishedBefore = feedNoCursor
+	}
 	return func(a agents.Agent) *fleetOfficerFact {
 		o, _, bound := s.officerOf(a)
 		if !bound {
 			return nil // not an officer's: no declared officer claims it
 		}
 		var it items
-		if o.IsBuiltin() && s.officerStore != nil && !s.featureOff(features.Officers) {
+		if o.IsBuiltin() && store != nil {
 			var ok bool
 			if it, ok = read[o.Key()]; !ok {
 				var err error
-				if it.working, err = s.officerStore.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventWorking}, false,
+				if it.working, err = store.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventWorking}, false,
 					feedNoCursor, fleetOfficerItemsRead); err != nil {
 					s.logger.Printf("fleet_report: officer %s: claimed items: %v", o.ID, err)
 				}
-				if it.finished, err = s.officerStore.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventFinished}, false,
-					feedNoCursor, 1); err != nil {
+				if it.finished, err = store.ActivityItems(ctx, o.Owner, o.ID, []string{builtin.EventFinished}, false,
+					finishedBefore, 1); err != nil {
 					s.logger.Printf("fleet_report: officer %s: finished items: %v", o.ID, err)
 				}
 				read[o.Key()] = it
@@ -628,7 +661,7 @@ func (s *Server) buildFleetReport(ctx context.Context, exclude int64, since, unt
 	if mail != nil {
 		limit = focus.MaxWindowScan
 	}
-	c, err := s.collectFleet(ctx, exclude, since, until, limit)
+	c, err := s.collectFleet(ctx, exclude, since, until, limit, fleetReadsOfficerItems(mail, opts))
 	if err != nil {
 		return "", err
 	}
