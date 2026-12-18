@@ -65,8 +65,8 @@ func (s *Server) podCardOptions(ctx context.Context) (labels []string, values ma
 	k := s.kindChoices(ctx)
 	can := func(kind string) bool { return slices.Contains(k.Kinds, kind) && k.Unavailable[kind] == "" }
 	if can(agents.KindGateway) {
-		for i, id := range s.dispatchModels() {
-			l := podModelLabel(id, i == 0)
+		for _, id := range s.dispatchModels() {
+			l := id + " (OpenRouter)"
 			labels, values[l] = append(labels, l), podChoiceValue("pod/gateway", id)
 		}
 	}
@@ -81,18 +81,6 @@ func (s *Server) podCardOptions(ctx context.Context) (labels []string, values ma
 		return nil, nil, agentDispatchNoTarget
 	}
 	return labels, values, ""
-}
-
-// podModelLabel is a configured OpenRouter model's option on the card. The
-// FIRST of the deployment's models (MUSTER_CHIEF_DISPATCH_MODELS, in its
-// order: the operator's own first choice) is marked recommended, so the card
-// says which to pick when the owner has no view — muster's word from the
-// deployment's configuration, never the chief's.
-func podModelLabel(id string, recommended bool) string {
-	if recommended {
-		return id + " (OpenRouter, recommended)"
-	}
-	return id + " (OpenRouter)"
 }
 
 // podCardNext is what the chief is told once the card is raised.

@@ -259,7 +259,7 @@ async function usable(form: Locator, bottom: number, what: string) {
 
 // OWN_MODEL is the menu's first row, the chief's own model, named
 // (internal/ui chiefDefaultModelLabel).
-const OWN_MODEL = /\(default\)$|^Your account's default model$/;
+const OWN_MODEL = /\(default\)$|^Default model$/;
 
 // rowsBeside asserts the menu's own rows — the chief's own model and the Claude models, the
 // suggestions it always had — are each inside the visible band [0, bottom] and

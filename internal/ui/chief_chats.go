@@ -171,9 +171,9 @@ type ChiefChatBar struct {
 	// chief's messages, not this one's.
 	MessageSearch bool
 	// DefaultModel is the model the chief's own chats (opened on no model of
-	// their own) run on, as their latest turn reported it (internal/api
+	// their own) run on, as the configuration names it (internal/api
 	// chiefDefaultModel): what the "+ New chat" menu's first entry names. ""
-	// when no such turn has reported one.
+	// when the configuration does not name it.
 	DefaultModel string
 	// FallbackModel is the OpenRouter model the "Continue on OpenRouter"
 	// card's picker starts on (chief_limit.go): MUSTER_CHIEF_FALLBACK_MODEL,
@@ -1224,8 +1224,8 @@ func chiefNewChatControl(b *ChiefChatBar, surface ChatSurface, menuID string, co
 const ChiefNewChatModelsLabel = "New chat on another model"
 
 // ChiefDefaultModelUnknown is the menu's entry for the chief's own model when
-// no turn has said which model that is yet.
-const ChiefDefaultModelUnknown = "Your account's default model"
+// the configuration does not name it.
+const ChiefDefaultModelUnknown = "Default model"
 
 // chiefDefaultModelLabel is the menu's entry for the chief's own model
 // (ChiefChatBar.DefaultModel): the model, named, "(default)" after it — never a

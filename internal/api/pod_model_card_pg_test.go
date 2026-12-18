@@ -63,7 +63,7 @@ func podCardDone(key, target, model string) map[string]any {
 // RED at main: a call with no target was refused (the chief was told to offer
 // models of its own), so no card was ever raised.
 func TestTheClusterModelCardIsBuiltByMuster(t *testing.T) {
-	wantOptions := "deepseek/deepseek-v4.1-flash (OpenRouter, recommended)|openai/gpt-6-luna (OpenRouter)|Claude Opus 5.5 (Claude pool)|" +
+	wantOptions := "deepseek/deepseek-v4.1-flash (OpenRouter)|openai/gpt-6-luna (OpenRouter)|Claude Opus 5.5 (Claude pool)|" +
 		"another OpenRouter model (type its id)"
 	for _, c := range []struct {
 		name, answer, target, model string
@@ -159,7 +159,7 @@ func TestAClusterModelCardOutsideTheOwnersTurnIsFollowedByTheApprovalCard(t *tes
 	if len(cs) != 1 {
 		t.Fatalf("cards %+v", cs)
 	}
-	f.tap(t, cs[0].ID, "deepseek/deepseek-v4.1-flash (OpenRouter, recommended)", authz.ViaSession)
+	f.tap(t, cs[0].ID, "deepseek/deepseek-v4.1-flash (OpenRouter)", authz.ViaSession)
 	done := map[string]any{"task_id": n.ID, "request_key": "pod-card-untyped", "prompt": "Tidy the docs folder.",
 		"target": "pod/gateway", "model": "deepseek/deepseek-v4.1-flash"}
 	text := f.callRaw(f.chief, agentDispatchTool, done)

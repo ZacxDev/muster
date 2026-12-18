@@ -20,11 +20,11 @@ import (
 
 // The literal labels, typed here rather than read from the implementation.
 const (
-	relGateway   = "Release & dispatch on pod/gateway, no repository"
-	relCC        = "Release & dispatch on pod/claude-code, no repository"
+	relGateway   = "Release & dispatch on Gateway (an OpenRouter model), no repository"
+	relCC        = "Release & dispatch on Claude Code (your Claude account), no repository"
 	relOnly      = "Release only: release the gate, start nothing"
-	dispGateway  = "Start a new agent on an OpenRouter model"
-	dispCC       = "Start a new agent with Claude Code"
+	dispGateway  = "Start a new agent on Gateway (an OpenRouter model)"
+	dispCC       = "Start a new agent on Claude Code (your Claude account)"
 	relActionTag = "release_only"
 )
 
@@ -423,7 +423,7 @@ func TestTheReleaseAndDispatchTapBindsTheRepositoryItShowed(t *testing.T) {
 		f.withConnectedRepos(t, "example/app", "example/other")
 		n := f.fileGatedIn(t, "feedback: in a repo", "example/app")
 		ask, _ := f.routeToOwner(t, n.ID)
-		want := "Release & dispatch on pod/gateway, repo example/app"
+		want := "Release & dispatch on Gateway (an OpenRouter model), repo example/app"
 		if len(ask.Options) == 0 || ask.Options[0] != want {
 			t.Fatalf("options %q; want first %q", ask.Options, want)
 		}

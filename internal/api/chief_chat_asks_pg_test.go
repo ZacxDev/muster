@@ -305,7 +305,7 @@ func TestEveryAskTheChiefRaisesIsACardAtItsCall(t *testing.T) {
 			"Not confirmed as asked by you: your chief wants to pull one of your sessions into the HQ call. Invite it?",
 			[]string{"Invite to the call", "Don't invite"}},
 		{"task card", routed.ID, "Marker two", "Marker three", "Task #" + strconv.FormatInt(n.ID, 10) + " needs you: Lantern queue stalls",
-			[]string{"Start a new agent on an OpenRouter model", "Start a new agent with Claude Code"}},
+			[]string{"Start a new agent on Gateway (an OpenRouter model)", "Start a new agent on Claude Code (your Claude account)"}},
 		{"route proposal", prop.ID, "Marker three", "Marker four", "Send the rebase note to copper-kettle?", []string{"Send this text", "Don't send"}},
 		// Its question is one long line, cut on the card: its head, literally.
 		{"page share", share.ID, "Marker four", "Marker five", "Share the page “Orchard rota”? …", []string{"Approve link", "Not now"}},
@@ -411,7 +411,7 @@ func TestAnAnswerFromTheChatIsTheAnswerRoutes(t *testing.T) {
 	if w := f.answerFromCard(t, taskAction, options[1], true); w.Code/100 != 2 {
 		t.Fatalf("the task card's answer: %d %s", w.Code, w.Body)
 	}
-	if a := f.askStatus(t, routed.ID); a.Status != attention.Answered || a.Answer != "Start a new agent with Claude Code" {
+	if a := f.askStatus(t, routed.ID); a.Status != attention.Answered || a.Answer != "Start a new agent on Claude Code (your Claude account)" {
 		t.Fatalf("the task card after the chat's answer: %+v %q", a.Status, a.Answer)
 	}
 }

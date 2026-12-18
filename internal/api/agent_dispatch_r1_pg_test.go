@@ -41,7 +41,7 @@ func TestTheAttentionOfferNamesATargetAndTheOwnersClickBindsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Start a new agent on an OpenRouter model", "Start a new agent with Claude Code"}
+	want := []string{"Start a new agent on Gateway (an OpenRouter model)", "Start a new agent on Claude Code (your Claude account)"}
 	if strings.Join(ask.Options, "|") != strings.Join(want, "|") {
 		t.Fatalf("the ask's options %q\nwant one per target %q", ask.Options, want)
 	}

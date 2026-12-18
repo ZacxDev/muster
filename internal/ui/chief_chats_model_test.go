@@ -71,11 +71,11 @@ func TestThePlusStartsAChatAtOnceAndItsChevronPicksAModel(t *testing.T) {
 			}
 		})
 	}
-	// No turn has said which model the chief's own is: the entry says so, in
-	// words — never a bare "Default".
+	// The configuration does not name the chief's own model: "Default model"
+	// — never a bare "Default".
 	html := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, NewChatModels: []string{"opus"}},
 		"chiefy", chiefSheetSessions(5), ChatSurfacePage))
-	if !strings.Contains(html, `data-chief-new-chat-model="" role="menuitem"`) || !strings.Contains(html, "Your account&#39;s default model") ||
+	if !strings.Contains(html, `data-chief-new-chat-model="" role="menuitem"`) || !strings.Contains(html, ">Default model<") ||
 		strings.Contains(html, ">Default<") {
 		t.Errorf("the unknown default:\n%s", html)
 	}

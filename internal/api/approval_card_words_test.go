@@ -46,32 +46,28 @@ func TestTheApprovalCardSaysWhatMusterKnows(t *testing.T) {
 	}
 }
 
-// 🔴 THE GATEWAY LABEL'S <model> PLACEHOLDER NEVER REACHES THE OWNER. It is
-// the chief's to fill when it offers the choice (the refusal's choices keep
-// it); the approval card and the phone's summary fill it with the model, or
-// say none is chosen yet — and do not name the model twice.
+// 🔴 NO PLACEHOLDER REACHES THE OWNER. The approval card names the target by
+// its one name (dispatchTargetLabel, which holds no slot for the chief to
+// fill — the gateway's "<model>" was drawn raw on the card) and the model
+// after it, once.
 func TestTheApprovalCardNamesTheGatewayModel(t *testing.T) {
 	q, _ := approvalQuestionFor(approvalRequest{target: "pod/gateway", model: "openrouter/vendor-x/model-y-2", prompt: "reply hello"}, false, false)
-	if strings.Contains(q, dispatchModelSlot) {
+	if strings.Contains(q, "<model>") {
 		t.Fatalf("the card shows the placeholder:\n%s", q)
 	}
-	if !strings.Contains(q, "On: Gateway (OpenRouter model: vendor-x/model-y-2) (pod/gateway)\n") {
-		t.Errorf("the card's On line does not name the model:\n%s", q)
+	if !strings.Contains(q, "On: Gateway (an OpenRouter model) (pod/gateway), model openrouter/vendor-x/model-y-2\n") {
+		t.Errorf("the card's On line:\n%s", q)
 	}
 	if strings.Count(q, "model-y-2") != 1 {
 		t.Errorf("the model is named %d times:\n%s", strings.Count(q, "model-y-2"), q)
 	}
-	q, _ = approvalQuestionFor(approvalRequest{target: "pod/gateway", prompt: "reply hello"}, false, false)
-	if strings.Contains(q, dispatchModelSlot) || !strings.Contains(q, "OpenRouter model: not chosen yet") {
-		t.Errorf("a gateway card with no model:\n%s", q)
-	}
-	// Claude Code's label has no slot: its model follows it, as before.
 	q, _ = approvalQuestionFor(approvalRequest{target: "pod/claude-code", model: "claude-opus-5-5", prompt: "x"}, false, false)
 	if !strings.Contains(q, "On: Claude Code (your Claude account) (pod/claude-code), model claude-opus-5-5\n") {
 		t.Errorf("a claude-code card:\n%s", q)
 	}
-	// The chief's own choices keep the slot (it fills it when it asks).
-	if dispatchTargetLabel("pod/gateway") != "Gateway (OpenRouter model: <model>)" {
-		t.Errorf("the chief's choice label changed: %q", dispatchTargetLabel("pod/gateway"))
+	for _, target := range []string{"pod/gateway", "pod/claude-code"} {
+		if l := dispatchTargetLabel(target); strings.ContainsAny(l, "<>") {
+			t.Errorf("%s: its name %q holds a placeholder", target, l)
+		}
 	}
 }

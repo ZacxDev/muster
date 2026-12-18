@@ -160,7 +160,7 @@ func officerCardSummary(r approvalRequest, origin handoffCard, fromHandoff bool)
 	if title == "" {
 		title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 	}
-	where, _ := filledTargetLabel(r.target, r.model)
+	where := dispatchTargetLabel(r.target)
 	if t, ok := parseHostTarget(r.target); ok && t.Host != "" {
 		where = t.Host + ", " + spawnRuntimeLabel(t.Runtime)
 	}

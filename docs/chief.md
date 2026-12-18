@@ -681,10 +681,7 @@ with the models this deployment offers, in this order: each model of
 `MUSTER_CHIEF_DISPATCH_MODELS` (on `pod/gateway`, OpenRouter), **Claude Opus
 5.5 (Claude pool)** (`pod/claude-code` on the pool's accounts, pinned to
 `claude-opus-5-5`), and **another OpenRouter model (type its id)**. Each is
-offered only while its kind can start. The first of `MUSTER_CHIEF_DISPATCH_MODELS`
-is marked **recommended** ("<model> (OpenRouter, recommended)"): the
-deployment's own first choice, for when you have no view. The chief cannot add
-or change an option.
+offered only while its kind can start. The chief cannot add or change an option.
 Your answer binds: the chief must start exactly the target and model you chose
 or typed. A card raised in a message you typed is your go-ahead too; one raised
 in any other turn is followed by the approval card, as any start you did not
@@ -2388,9 +2385,11 @@ sheet with two tabs, **Your messages** and **What it worked on**.
 - **Pick a model from New chat.** Where the deployment offers the Claude Code
   session runtime to a claude-code chief (`MUSTER_CHIEF_SESSION_RUNTIMES=claude-code`,
   [the runtime picker](#sessions-on-more-than-one-runtime)), the small chevron
-  beside **+ New chat** opens a menu: the chief's own model first, named (the
-  model its own chats last reported, "<model> (default)"; "Your account's
-  default model" before any has), then **Opus**, **Sonnet** and **Haiku**.
+  beside **+ New chat** opens a menu: the chief's own model first — named,
+  "<model> (default)", where the configuration names it (a gateway chief's
+  model, or `MUSTER_CHIEF_LLM_MODEL` for a chief on the LLM proxy), else
+  **Default model** (the Claude account's own default) — then **Opus**,
+  **Sonnet** and **Haiku**.
   **+ New chat** itself still opens a chat on the chief's own model at once.
   Picking one opens the
   side chat on that model and puts the cursor in its message box. A chat's

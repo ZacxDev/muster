@@ -67,16 +67,32 @@ const releaseOnlyLabel = "Release only: release the gate, start nothing"
 // the repository the agent will work in (repo, the task's own; "" for none) —
 // the tap binds both (ownersChosenTarget). Kept short: a phone chip carries at
 // most push.MaxNativeChip characters.
+// The target is named by its one name (dispatchTargetLabel); an ask filed
+// before kept the raw pod/ target, which still reads back.
 func releaseDispatchLabel(target, repo string) string {
 	if repo == "" {
-		return "Release & dispatch on " + target + ", no repository"
+		return "Release & dispatch on " + dispatchTargetLabel(target) + ", no repository"
 	}
-	return "Release & dispatch on " + target + ", repo " + repo
+	return "Release & dispatch on " + dispatchTargetLabel(target) + ", repo " + repo
 }
 
-// releaseDispatchRE reads the target and the repository ("" for none) back
-// out of a releaseDispatchLabel answer.
-var releaseDispatchRE = regexp.MustCompile(`^Release & dispatch on (pod/[a-z-]+), (?:repo ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)|no repository)$`)
+// releaseDispatchRE is a releaseDispatchLabel answer's shape: the target's
+// name (read back by dispatchLabelTarget) and the repository ("" for none).
+var releaseDispatchRE = regexp.MustCompile(`^Release & dispatch on (.+?), (?:repo ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)|no repository)$`)
+
+// releaseDispatchOf is a releaseDispatchLabel answer's target and repository
+// ("" for none); ok false for any other answer.
+func releaseDispatchOf(answer string) (target, repo string, ok bool) {
+	m := releaseDispatchRE.FindStringSubmatch(answer)
+	if m == nil {
+		return "", "", false
+	}
+	t, ok := dispatchLabelTarget(m[1])
+	if !ok {
+		return "", "", false
+	}
+	return t, m[2], true
+}
 
 // The release refusals, as the owner reads them (the Attention view, the
 // phone's "Not sent: …", attention_answer's error).
@@ -135,7 +151,7 @@ func isReleaseOption(a attention.Ask, answer string) bool {
 		return false
 	}
 	want := sameWords(answer)
-	if want != releaseOnlyLabel && !releaseDispatchRE.MatchString(want) {
+	if _, _, isRel := releaseDispatchOf(want); want != releaseOnlyLabel && !isRel {
 		return false
 	}
 	for _, o := range a.Options {

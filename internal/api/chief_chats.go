@@ -781,7 +781,7 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 	b.OpenRouter = slices.Contains(rts, agents.SessionRuntimeOpencode)
 	if len(b.NewChatModels) > 0 || b.OpenRouter {
 		// The "+ New chat" menu names the chief's own model (no bare "Default").
-		b.DefaultModel = s.chiefDefaultModel(ctx, a)
+		b.DefaultModel = s.chiefDefaultModel(a)
 	}
 	// "Continue in a new session"'s runtimes: the same gate, labelled.
 	b.Runtimes = s.pickerRuntimes(ctx, a)
@@ -799,46 +799,23 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 	return b
 }
 
-// chiefDefaultModelReads bounds the chats chiefDefaultModel reads the usage of.
-const chiefDefaultModelReads = 3
-
 // chiefDefaultModel is the model chief a's own chats — those opened on no
-// model of their own — run on, for the "+ New chat" menu to name it: a gateway
-// chief's configured model; on a claude-code chief, the model the latest turn
-// of such a chat reported (the CLI's account default is the CLI's to say, and
-// its turns report it), read from at most chiefDefaultModelReads of them, the
-// primary first, then the side chats by activity. "" when none has said.
-func (s *Server) chiefDefaultModel(ctx context.Context, a agents.Agent) string {
+// model of their own — run on, as the deployment's configuration ALREADY IN
+// MEMORY names it, for the "+ New chat" menu to name: a gateway chief's
+// configured model (its row, in hand), or the model the chief LLM pins every
+// request of the admin's claude-code chief to (MUSTER_CHIEF_LLM_MODEL,
+// EnableChiefLLM). "" when configuration does not name it — a claude-code chief
+// on its Claude account runs the account's default, which only the CLI knows.
+//
+// 🔴 NO STORE READ: it is asked on every draw of the chief's chat bar, so it
+// reads nothing but a and the server's own settings (an audit decision; it
+// read up to four usage rows per draw).
+func (s *Server) chiefDefaultModel(a agents.Agent) string {
 	if agents.ResolveKind(a.Kind) != agents.KindClaudeCode {
 		return a.Model
 	}
-	cs, ok := s.chiefChatStore()
-	if !ok {
-		return ""
-	}
-	list, err := cs.ListChats(ctx, a.ID)
-	if err != nil {
-		return ""
-	}
-	sw := agents.SwitcherOrder(list)
-	var own []agents.ChatSession
-	if sw.Primary != nil {
-		own = append(own, sw.Primary.ChatSession)
-	}
-	for _, c := range sw.Side {
-		own = append(own, c.ChatSession)
-	}
-	reads := 0
-	for _, c := range own {
-		if c.Model != "" || (c.Runtime != "" && c.Runtime != agents.SessionRuntimeClaudeCode) {
-			continue
-		}
-		if reads++; reads > chiefDefaultModelReads {
-			break
-		}
-		if fill, ok := s.chatContext(ctx, c); ok && fill.model != "" {
-			return fill.model
-		}
+	if s.chiefLLM != nil && ChiefLLMOwner(a.OwnerID) {
+		return s.chiefLLM.model
 	}
 	return ""
 }

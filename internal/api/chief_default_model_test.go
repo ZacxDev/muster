@@ -2,56 +2,76 @@ package api
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 )
 
-// modelUsage is rollUsage with a model per session's latest turn.
-type modelUsage struct {
+// defaultModelAgents and defaultModelUsage count every read the default-model naming
+// could make of the stores.
+type defaultModelAgents struct {
+	*rollAgents
+	reads atomic.Int64
+}
+
+func (c *defaultModelAgents) ListChats(ctx context.Context, id int64) ([]agents.ChatListing, error) {
+	c.reads.Add(1)
+	return c.rollAgents.ListChats(ctx, id)
+}
+
+func (c *defaultModelAgents) Get(ctx context.Context, id int64) (agents.Agent, error) {
+	c.reads.Add(1)
+	return c.rollAgents.Get(ctx, id)
+}
+
+type defaultModelUsage struct {
 	*rollUsage
-	models map[int64]string
+	reads atomic.Int64
 }
 
-func (u *modelUsage) LatestContext(_ context.Context, id int64) (chiefusage.SessionContext, bool, error) {
-	m, ok := u.models[id]
-	return chiefusage.SessionContext{Tokens: 10, Model: m}, ok, nil
+func (u *defaultModelUsage) LatestContext(ctx context.Context, id int64) (chiefusage.SessionContext, bool, error) {
+	u.reads.Add(1)
+	return chiefusage.SessionContext{Tokens: 1, Model: "claude-reported-model"}, true, nil
 }
 
-// The "+ New chat" menu NAMES the chief's own model: the model a chat opened
-// on no model of its own last reported (the primary first, then the side
-// chats) — never one a chat opened on a model of its own reported — and a
-// gateway chief's configured model. "" when nothing has said.
-func TestTheNewChatMenuNamesTheChiefsOwnModel(t *testing.T) {
+// 🔴 THE "+ NEW CHAT" MENU NAMES THE CHIEF'S OWN MODEL FROM CONFIGURATION
+// ALREADY IN MEMORY, AND READS NO STORE TO DO IT (an audit decision: it read up
+// to four usage rows on every draw). A gateway chief: its configured model; the
+// admin's claude-code chief on the LLM proxy: the model the proxy pins it to;
+// any other claude-code chief: nothing named ("Default model") — even when a
+// turn has reported a model, which this never asks.
+func TestTheNewChatMenuNamesTheChiefsModelFromConfigWithNoStoreRead(t *testing.T) {
 	f := newRollFixture(t, 0)
-	f.ag.chief.Kind = agents.KindClaudeCode
-	f.ag.sessions = []agents.ChatSession{
-		{ID: 500, AgentID: rollChiefID, SessionKey: "p", IsDefault: true},
-		{ID: 501, AgentID: rollChiefID, SessionKey: "s1", Model: "sonnet", Runtime: agents.SessionRuntimeClaudeCode},
-		{ID: 502, AgentID: rollChiefID, SessionKey: "s2", Runtime: agents.SessionRuntimeClaudeCode},
+	ag := &defaultModelAgents{rollAgents: f.ag}
+	use := &defaultModelUsage{rollUsage: f.usage}
+	f.s.ext.Agents, f.s.ext.ChiefUsage = ag, use
+	cc := f.ag.chief
+	cc.Kind = agents.KindClaudeCode
+	if got := f.s.chiefDefaultModel(cc); got != "" {
+		t.Errorf("a claude-code chief on its account: %q, want none named", got)
 	}
-	u := &modelUsage{rollUsage: newRollUsage(), models: map[int64]string{501: "claude-picked-model-1", 502: "claude-own-model-2"}}
-	f.s.ext.ChiefUsage = u
-	ctx := context.Background()
-	// The primary has not reported; the side chat on a model of its own is
-	// skipped; the default side chat's report names it.
-	if got := f.s.chiefDefaultModel(ctx, f.ag.chief); got != "claude-own-model-2" {
-		t.Errorf("default model %q, want the default chat's claude-own-model-2", got)
-	}
-	u.models[500] = "claude-own-model-3"
-	if got := f.s.chiefDefaultModel(ctx, f.ag.chief); got != "claude-own-model-3" {
-		t.Errorf("default model %q, want the primary's claude-own-model-3", got)
-	}
-	// Only chats on a model of their own have reported: nothing is named.
-	u.models = map[int64]string{501: "claude-picked-model-1"}
-	if got := f.s.chiefDefaultModel(ctx, f.ag.chief); got != "" {
-		t.Errorf("default model %q, want none", got)
-	}
-	// A gateway chief: its configured model.
-	gw := f.ag.chief
+	gw := cc
 	gw.Kind, gw.Model = agents.KindGateway, "vendor-g/model-g"
-	if got := f.s.chiefDefaultModel(ctx, gw); got != "vendor-g/model-g" {
-		t.Errorf("gateway chief: %q", got)
+	if got := f.s.chiefDefaultModel(gw); got != "vendor-g/model-g" {
+		t.Errorf("a gateway chief: %q", got)
+	}
+	f.s.chiefLLM = &chiefLLMRuntime{model: "vendor-p/pinned-model-p"}
+	admin := cc
+	admin.OwnerID = 1
+	if !ChiefLLMOwner(admin.OwnerID) {
+		t.Fatal("fixture: owner 1 is not the chief LLM's owner")
+	}
+	if got := f.s.chiefDefaultModel(admin); got != "vendor-p/pinned-model-p" {
+		t.Errorf("the admin's chief on the LLM proxy: %q", got)
+	}
+	member := cc
+	member.OwnerID = 77
+	if got := f.s.chiefDefaultModel(member); got != "" {
+		t.Errorf("a member's chief (not on the proxy): %q", got)
+	}
+	if n := ag.reads.Load() + use.reads.Load(); n != 0 {
+		t.Errorf("%d store reads naming the default model, want 0", n)
 	}
 }

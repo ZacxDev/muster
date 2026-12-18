@@ -25,9 +25,9 @@ import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-se
 // what is under test is the picker, the stored session and the list.
 
 // OWN_MODEL is the "+ New chat" menu's first entry, the chief's own model:
-// named once a chat on it reported its model ("<model> (default)"), and "Your
-// account's default model" before (internal/ui chiefDefaultModelLabel).
-const OWN_MODEL = /\(default\)$|^Your account's default model$/;
+// "<model> (default)" where the configuration names it, else "Default model"
+// (internal/ui chiefDefaultModelLabel).
+const OWN_MODEL = /\(default\)$|^Default model$/;
 const origin = `http://localhost:${chiefRuntimesPort}`;
 const chief = 'e2e-runtimes-chief-' + Date.now().toString(36);
 
