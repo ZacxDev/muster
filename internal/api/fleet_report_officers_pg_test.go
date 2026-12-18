@@ -24,7 +24,10 @@ import (
 func TestTheReportTiesAnOfficersSessionToItsDeclarationAndItsItems(t *testing.T) {
 	f := newFleetReportFixture(t)
 	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
-	o := officers.Officer{ID: "inbox:quibble-" + sfx, Owner: f.owner, MaxInstances: 2,
+	// The type key (the id's part before the colon) is per test run: an
+	// officer_defs row needs its owner's officer_types row of that key
+	// (officer_defs_type_fkey), and a shared key would rewrite another test's.
+	o := officers.Officer{ID: "inbox-" + sfx + ":quibble", Owner: f.owner, MaxInstances: 2,
 		Backend: officers.BackendBuiltin}
 	f.srv.officerRT = &officerRuntime{reg: officers.NewRegistry([]officers.Officer{o})}
 	store := builtin.NewStore(f.pool)
@@ -33,14 +36,18 @@ func TestTheReportTiesAnOfficersSessionToItsDeclarationAndItsItems(t *testing.T)
 	f.set(t, f.asOwner, focus.AgentSubject(me.ID), "Inbox Quibble Queue Work")
 
 	sys := authz.System(t.Context())
-	if err := store.PutDef(sys, f.owner, builtin.Def{Officer: o.ID, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(func() {
 		ctx := authz.System(context.Background())
 		_, _ = f.pool.Exec(ctx, `DELETE FROM officer_items WHERE officer = $1`, o.ID)
 		_, _ = f.pool.Exec(ctx, `DELETE FROM officer_defs WHERE officer = $1`, o.ID)
+		_, _ = f.pool.Exec(ctx, `DELETE FROM officer_types WHERE owner_id = $1 AND key = $2`, f.owner, o.Type())
 	})
+	if err := store.PutType(sys, f.owner, builtin.Type{Key: o.Type(), Name: "Example", Charter: "neutral fixture charter"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PutDef(sys, f.owner, builtin.Def{Officer: o.ID, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	base := time.Now().UTC().Truncate(time.Second)
 	ago := func(m int) time.Time { return base.Add(-time.Duration(m) * time.Minute) }
 	for _, it := range []struct {
@@ -81,7 +88,7 @@ func TestTheReportTiesAnOfficersSessionToItsDeclarationAndItsItems(t *testing.T)
 		return fleetSession{}
 	}
 	tool := find(f.goldTool(t))
-	if tool.Officer == nil || tool.Officer.Project != "quibble-"+sfx || tool.Officer.Now != nil || tool.Officer.Last != nil ||
+	if tool.Officer == nil || tool.Officer.Project != "quibble" || tool.Officer.Now != nil || tool.Officer.Last != nil ||
 		tool.Repository != nil {
 		t.Errorf("the tool's officer session: %s", frJSON(t, tool))
 	}
