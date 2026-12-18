@@ -105,13 +105,17 @@ function watch(page: Page) {
   return w;
 }
 
-async function openView(page: Page, s: string) {
+// openView signs in and opens s's view as a real load, and marks the window.
+// The watch's document loads are counted from the mark on: the sign-in and
+// the view's own load before it are the setup's, not a hop's.
+async function openView(page: Page, s: string, w?: { loads: number }) {
   await rig.login(page);
   for (const x of [ALPHA, BRAVO, CHARLIE, FILLERS[0]]) await rig.waitListed(page, x);
   await page.goto(origin + viewOf(s));
   await expect(page.locator('#mv-log')).toContainText(`${s} says hello`);
   await expect(page.locator('#mv-status')).toHaveText('Live');
   await page.evaluate(() => { (window as unknown as { __navMarker: string }).__navMarker = 'kept'; });
+  if (w) w.loads = 0;
 }
 
 // arrived asserts the page shows s's view, live, swapped in place.
@@ -133,7 +137,7 @@ test.describe('desktop', () => {
   test('two rows in a row open in place; Back and Forward walk them; the view is live and the sidebar keeps its place', async ({ page }) => {
     test.setTimeout(120_000);
     const w = watch(page);
-    await openView(page, ALPHA);
+    await openView(page, ALPHA, w);
     await expect.poll(() => w.sockets, { message: 'CONTROL: the watch sees the first view socket' }).toBe(1);
     // The asks badge's own /events stream (attention.go AttentionLiveScript:
     // the server has Attention, as production does) — and the restore list as
@@ -210,7 +214,7 @@ test.describe('desktop', () => {
   test("an agent's page and a view, both ways, in place", async ({ page }) => {
     test.setTimeout(120_000);
     const w = watch(page);
-    await openView(page, ALPHA);
+    await openView(page, ALPHA, w);
     await page.locator('#sidebar-open').click();
     await agentRow(page).click();
     await expect(page).toHaveURL((u) => u.pathname === `/agents/${AGENT}`);
@@ -242,7 +246,7 @@ test.describe('desktop', () => {
   test('a second tap on a row already loading is one swap and one history entry', async ({ page }) => {
     test.setTimeout(90_000);
     const w = watch(page);
-    await openView(page, ALPHA);
+    await openView(page, ALPHA, w);
     const before = await page.evaluate(() => history.length);
     await page.locator('#sidebar-open').click();
     await expect(rowOf(page, BRAVO)).toBeVisible();
@@ -255,7 +259,7 @@ test.describe('desktop', () => {
   test('a row whose request fails is the real load the link always was', async ({ page }) => {
     test.setTimeout(90_000);
     const w = watch(page);
-    await openView(page, ALPHA);
+    await openView(page, ALPHA, w);
     // The router's request for BRAVO's view fails; the browser's own load of
     // it (no HX-Request) goes through.
     let refused = 0;
@@ -302,7 +306,7 @@ test.describe('phone', () => {
   test('a tap in the drawer opens the row in place and closes the drawer', async ({ page }) => {
     test.setTimeout(90_000);
     const w = watch(page);
-    await openView(page, ALPHA);
+    await openView(page, ALPHA, w);
     await page.locator('#sidebar-open').tap();
     await expect(page.locator('#sidebar-root')).toHaveAttribute('data-open', 'true');
     await rowOf(page, BRAVO).tap();

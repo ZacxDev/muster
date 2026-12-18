@@ -86,8 +86,11 @@ async function openOtherSession(page: Page) {
 }
 
 // 🔴 A REGRESSION TEST: on origin/main each tap below made TWO document
-// requests (/agents/<name>, then its 303's target).
-test('a sidebar row, a pinned chip and a Recent entry each open the page in ONE document request', async ({ page }) => {
+// requests (/agents/<name>, then its 303's target). The sidebar's row now
+// opens the page IN PLACE (internal/ui nav_inplace.go): NO document request,
+// the address the session URL all the same. The switcher's Recent and Pins
+// entries are still real loads: ONE document request each.
+test('a sidebar row opens the page in place (no document request); a pinned chip and a Recent entry in ONE document request', async ({ page }) => {
   const canon = await canonical(page);
   // A list link is the 303 target plus the from=list marker (ui.AgentListHref),
   // which only moves a STALE link to the latest session.
@@ -102,9 +105,11 @@ test('a sidebar row, a pinned chip and a Recent entry each open the page in ONE 
   await expect(row).toHaveCount(1);
   agentID = (await row.getAttribute('id'))!.replace('nav-agent-', '');
   let docs = documents(page);
-  await Promise.all([page.waitForURL((u) => u.pathname === '/agents/' + name), row.tap()]);
-  await page.waitForLoadState('domcontentloaded');
-  expect(docs, 'the sidebar row: one document, the session URL').toEqual([want]);
+  await page.evaluate(() => { (window as unknown as { __hopMarker: string }).__hopMarker = 'kept'; });
+  await Promise.all([page.waitForURL((u) => u.pathname + u.search === want), row.tap()]);
+  await expect(page.locator('#chat-form')).toBeVisible();
+  expect(docs, 'the sidebar row: no document request — it opens in place').toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { __hopMarker?: string }).__hopMarker ?? null), 'the window survived the tap').toBe('kept');
 
   await openOtherSession(page);
   // The session switcher's bar: its Recent view, then its Pins view.
