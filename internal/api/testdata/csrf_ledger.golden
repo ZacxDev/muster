@@ -88,6 +88,8 @@ bearer-only POST /plugin/v1/messages
 bearer-only POST /plugin/v1/messages/{id}/owner-answered
 bearer-only POST /plugin/v1/notify
 bearer-only POST /plugin/v1/owners/check
+bearer-only POST /plugin/v1/post-metrics/claim
+bearer-only POST /plugin/v1/post-metrics/{id}/answer
 bearer-only POST /plugin/v1/preview-chat/close
 bearer-only POST /plugin/v1/preview-chat/tokens
 bearer-only POST /plugin/v1/readbacks/claim
@@ -283,6 +285,7 @@ cookie POST /plugins/{id}/autostart
 cookie POST /plugins/{id}/chief-extension
 cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
+cookie POST /plugins/{id}/post-metrics
 cookie POST /plugins/{id}/revoke
 cookie POST /plugins/{id}/tasks
 cookie POST /plugins/{id}/threads

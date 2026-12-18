@@ -16,6 +16,11 @@ import (
 // opens a /plugin/v1 route: each changes what muster does with the plugin's
 // messages (thread routing, the unrouted sweep and the mail resume for
 // threads; the deployment's sender lists for trusted_senders).
+//
+// The `post_metrics` capability's Turn on / Turn off rides the same toggle
+// (card only, no create-form box): it opens the two post-metrics routes and
+// has muster schedule engagement reads of the plugin's sent posts
+// (plugin_post_metrics.go).
 
 // pluginThreadsStore is the store's threads toggle (plugins.PGStore
 // SetThreadCapability). Not on plugins.Store, so the many fakes of it need
@@ -39,6 +44,7 @@ var pluginThreadToggles = []struct {
 }{
 	{"threads", plugins.CapThreads, "Threads"},
 	{"trusted-senders", plugins.CapTrustedSenders, "Trusted senders"},
+	{"post-metrics", plugins.CapPostMetrics, "Post metrics"},
 }
 
 // handlePluginThreadsToggle is POST /plugins/{id}/threads {on: "1" turns it
@@ -53,6 +59,14 @@ func (s *Server) handlePluginThreadsToggle(w http.ResponseWriter, r *http.Reques
 // handlePluginThreadsToggle.
 func (s *Server) handlePluginTrustedSendersToggle(w http.ResponseWriter, r *http.Request) {
 	s.pluginThreadCapabilityToggle(w, r, plugins.CapTrustedSenders, "Trusted senders")
+}
+
+// handlePluginPostMetricsToggle is POST /plugins/{id}/post-metrics {on}:
+// Post metrics (plugins.CapPostMetrics: muster schedules engagement reads of
+// the plugin's sent posts, and opens its two post-metrics routes), as
+// handlePluginThreadsToggle.
+func (s *Server) handlePluginPostMetricsToggle(w http.ResponseWriter, r *http.Request) {
+	s.pluginThreadCapabilityToggle(w, r, plugins.CapPostMetrics, "Post metrics")
 }
 
 // pluginThreadCapabilityToggle turns c on or off for one of the owner's LIVE

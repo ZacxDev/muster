@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -533,7 +534,16 @@ type DraftResult struct {
 	Detail      string `json:"detail"`
 	NothingSent bool   `json:"nothing_sent"`
 	Transient   bool   `json:"transient"`
+	// PostID (migration 0247) is the venue's own id of the post a sent draft
+	// became, beside ExternalRef (which is unchanged: often a URL for a
+	// person). Optional, with OK true only; what a post_metrics plugin reads
+	// the post's counters by (post_metrics.go). A draft sent without one is
+	// never read.
+	PostID string `json:"post_id"`
 }
+
+// postIDRE is a venue's post id: no spaces, no URL (0247's CHECK).
+var postIDRE = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,200}$`)
 
 // DraftCard is a draft with the message it answers and its plugin, for /plugins.
 type DraftCard struct {
@@ -790,6 +800,10 @@ func (r DraftResult) Validate() error {
 		return invalid("nothing_sent and transient go with ok: false only")
 	case r.Transient && !r.NothingSent:
 		return invalid("transient goes with nothing_sent: true only (a cause that clears matters only when nothing was sent)")
+	case r.PostID != "" && !r.OK:
+		return invalid("post_id goes with ok: true only")
+	case r.PostID != "" && !postIDRE.MatchString(r.PostID):
+		return invalid("post_id is the venue's id of the post: 1-200 letters, digits, '_', '.', ':' and '-'")
 	}
 	return nil
 }
@@ -1840,8 +1854,8 @@ func (s *PGStore) FinishDraft(ctx context.Context, pluginID, draftID int64, r Dr
 			return err
 		}
 		if d, err = scanDraft(tx.QueryRow(ctx, `UPDATE plugin_reply_drafts
-			SET status = $2, finished_at = now(), external_ref = $3, detail = $4, nothing_sent = $5
-			WHERE id = $1 RETURNING `+draftCols, draftID, string(want), r.ExternalRef, r.Detail, r.NothingSent)); err != nil {
+			SET status = $2, finished_at = now(), external_ref = $3, detail = $4, nothing_sent = $5, post_id = nullif($6, '')
+			WHERE id = $1 RETURNING `+draftCols, draftID, string(want), r.ExternalRef, r.Detail, r.NothingSent, r.PostID)); err != nil {
 			return err
 		}
 		detail := map[string]any{"plugin_id": pluginID, "external_ref": r.ExternalRef, "late": late || cur.Status == DraftUnconfirmed}

@@ -214,6 +214,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugins/{id}/tasks",
 		"POST /plugins/{id}/threads",
 		"POST /plugins/{id}/trusted-senders",
+		"POST /plugins/{id}/post-metrics",
 		"POST /plugins/{id}/deliver-to",
 		"POST /plugins/{id}/chief-extension",
 		"POST /plugins/{id}/autostart",
@@ -975,6 +976,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /plugin/v1/drafts/{id}/renew",
 		"POST /plugin/v1/readbacks/claim",
 		"POST /plugin/v1/readbacks/{id}/answer",
+		"POST /plugin/v1/post-metrics/claim",
+		"POST /plugin/v1/post-metrics/{id}/answer",
 		"GET /plugin/v1/drafts/checks",
 		"POST /plugin/v1/drafts/{id}/check",
 		"POST /plugin/v1/drafts/{id}/media",
@@ -1060,7 +1063,8 @@ func (principalPlugins) Authenticate(_ context.Context, tok string) (plugins.Plu
 	if tok == pPluginToken {
 		return plugins.Plugin{ID: 9, Name: "principal-test",
 			// Every capability, so the probe reaches every plugin route's handler.
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp}}.OwnedBy(authz.OperatorUserID), nil
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapViewer, plugins.CapDraftChecks, plugins.CapChiefExtension, plugins.CapApp,
+				plugins.CapPostMetrics}}.OwnedBy(authz.OperatorUserID), nil
 	}
 	if tok == pServerPluginToken {
 		origin, entry := "https://*.plugin.example.test", "https://app.plugin.example.test/enter"
