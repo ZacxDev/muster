@@ -2,11 +2,15 @@ package api
 
 import (
 	"context"
+	"errors"
 	"html"
+	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/officers/metrics"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -21,6 +25,42 @@ import (
 // venues or links on screen; a week that was not measured says so and never
 // shows a 0.
 
+// progressBaselineSuffix is the page's Reset (POST /officers/{officer}…).
+const progressBaselineSuffix = "/progress/baseline"
+
+// registerOfficerProgressRoutes is the section's one write: Reset starting
+// point, the owner's re-baseline from the page (the admin API's is POST
+// /api/officers/defs/{officer}/scoreboard/baseline).
+func (s *Server) registerOfficerProgressRoutes(mux Mux) {
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}"+progressBaselineSuffix, s.requireOperatorWrite(s.handleOfficerProgressBaseline))
+}
+
+// handleOfficerProgressBaseline is POST /officers/{officer}/progress/baseline:
+// the person's own officer's re-baseline (builtin.Store.Rebaseline), then
+// back to its Progress section. A team's officer, another person's and a
+// ghost are all "no such officer" (the section is a person's own only).
+func (s *Server) handleOfficerProgressBaseline(w http.ResponseWriter, r *http.Request) {
+	sc, ok := s.scopeFor(w, r)
+	if !ok {
+		return
+	}
+	id := r.PathValue("officer")
+	if s.officerStore == nil || sc.Team || !sc.Manage {
+		s.renderNotice(w, r, http.StatusNotFound, "No such officer", officerNotFound)
+		return
+	}
+	_, err := s.officerStore.Rebaseline(r.Context(), sc.Owner, id, s.officerNow())
+	switch {
+	case err == nil:
+		http.Redirect(w, r, officerHref(sc, id, "")+"#officer-progress", http.StatusSeeOther)
+	case errors.Is(err, builtin.ErrNotFound):
+		s.renderNotice(w, r, http.StatusNotFound, "No such officer", officerNotFound)
+	default:
+		s.logger.Printf("officers: re-baseline officer %s of %d: %v", id, sc.Owner, err)
+		s.renderNotice(w, r, http.StatusInternalServerError, "Could not reset the starting point", "Try again in a moment.")
+	}
+}
+
 // officerProgressHTML is the section for owner's officer v, or "" when it
 // has none: an officer not on the built-in backend, a team's officer (v1),
 // or one whose type declares no KPIs.
@@ -33,7 +73,7 @@ func (s *Server) officerProgressHTML(ctx context.Context, sc officerScope, v dec
 		s.logger.Printf("officers: read officer %s of %d's scoreboard: %v", v.ID, sc.Owner, err)
 		return progressSection(`<p class="text-sm text-fg2" data-progress-error>Its progress could not be read just now.</p>`)
 	}
-	return progressHTML(sb)
+	return progressHTML(sb, officersPagePath+"/"+url.PathEscape(v.ID)+progressBaselineSuffix)
 }
 
 // progressSection wraps body in the section's card.
@@ -43,8 +83,9 @@ func progressSection(body string) string {
 ` + body + `</section>`
 }
 
-// progressHTML draws sb ("" when it has no KPIs).
-func progressHTML(sb metrics.Scoreboard) string {
+// progressHTML draws sb ("" when it has no KPIs); reset is its Reset
+// form's action.
+func progressHTML(sb metrics.Scoreboard, reset string) string {
 	if len(sb.KPIs) == 0 {
 		return ""
 	}
@@ -54,9 +95,9 @@ func progressHTML(sb metrics.Scoreboard) string {
 		b.WriteString(`<h2 class="text-base font-semibold text-fg">` + html.EscapeString(k.Metric.Label) + `</h2>`)
 		if k.Baseline != nil {
 			b.WriteString(`<p class="text-xs text-fg2" data-progress-baseline>Starting point: ` + progressNumber(k.Baseline.Value) +
-				` a post, from the first two full weeks that were measured (` + progressPosts(k.Baseline.N) + `).</p>`)
+				` a post, from the weeks of ` + k.Baseline.WeekA.Format("Jan 2") + ` and ` + k.Baseline.WeekB.Format("Jan 2") + ` (` + progressPosts(k.Baseline.N) + `).</p>`)
 		} else {
-			b.WriteString(`<p class="text-xs text-fg2" data-progress-baseline-none>No starting point yet: it is set once two full weeks have been measured.</p>`)
+			b.WriteString(`<p class="text-xs text-fg2" data-progress-baseline-none>No starting point yet: it is set once two full weeks have enough of their posts measured.</p>`)
 		}
 		b.WriteString(progressChart(k))
 		b.WriteString(`<ul class="flex flex-col divide-y divide-line text-sm">`)
@@ -67,6 +108,7 @@ func progressHTML(sb metrics.Scoreboard) string {
 		}
 		b.WriteString(`</ul></div>`)
 	}
+	b.WriteString(progressResetHTML(sb, reset))
 	return progressSection(b.String())
 }
 
@@ -164,4 +206,26 @@ func progressChart(k metrics.KPI) string {
 	flush()
 	b.WriteString(`</svg>`)
 	return b.String()
+}
+
+// progressResetHTML is the Reset starting point control: offered only when a
+// re-baseline would store something (a KPI with two qualifying weeks after
+// its current starting point), behind a plain-words confirmation; otherwise a
+// line saying when it will be, once there is a starting point at all.
+func progressResetHTML(sb metrics.Scoreboard, action string) string {
+	ready, has := false, false
+	for _, k := range sb.KPIs {
+		ready = ready || k.NextBaseline != nil
+		has = has || k.Baseline != nil
+	}
+	switch {
+	case ready:
+		return `<details class="text-sm" data-progress-reset><summary class="cursor-pointer text-fg2">Reset starting point</summary>` +
+			`<div class="flex flex-col gap-2 pt-2"><p class="text-fg2">This sets a new starting point from the two full weeks after the current one. ` +
+			`The current starting point is kept, and nothing about the posts changes.</p>` +
+			`<form method="POST" action="` + html.EscapeString(action) + `"><button type="submit" class="` + adminQuiet + `" data-progress-reset-confirm>Yes, reset the starting point</button></form></div></details>`
+	case has:
+		return `<p class="text-xs text-fg2" data-progress-reset-later>A new starting point can be set once two more full weeks have enough of their posts measured.</p>`
+	}
+	return ""
 }

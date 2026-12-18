@@ -1047,7 +1047,12 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
 
 #### Progress: the scoreboard
 
-An officer TYPE declares the numbers it is judged by in its policy:
+An officer TYPE declares the numbers it is judged by in its policy.
+🔴 **Put `kpis` on the type of the officer that SENDS the posts** — the one
+whose posts go out through its bound plugin (`officer_post_draft`) — not on
+an officer that only authors content for another to post: the scoreboard
+counts the sending officer's own sent posts, so on an authoring officer's
+type it reads nothing.
 
 ```json
 {"starter_prompts": ["…", "…", "…"], "kpis": ["post.interactions@1", "post.reach@1"]}
@@ -1095,19 +1100,31 @@ KPI: `value` (the mean over the measured posts), `n` (posts measured),
 No significance is computed and nothing is narrated: a difference between
 two weeks is not evidence of an effect.
 
-**The baseline.** Frozen automatically from the **first two full weeks with
-measurements** (a closed week whose coverage passed and with at least one
-post measured, `ok` or `too_few_posts`): the mean over both weeks' measured
-posts and its `n`, stored by the first scoreboard read that finds them in
-`officer_kpi_baselines` (migration 0251). It is insert-only: a later read
-never recomputes it, an `UPDATE` is refused by the database, and a new
-baseline would be a new row. `baseline` is `null` until then.
+**The baseline.** Frozen automatically from the **first two qualifying
+weeks**. A week qualifies only when it is closed and its coverage passed,
+**at least 5** of its posts were measured, **and at least 90%** of the posts
+it sent were measured. The baseline is the mean over both weeks' measured
+posts, with its `n`, stored by the first scoreboard read that finds them in
+`officer_kpi_baselines` (migration 0251). A later read never recomputes it.
+`baseline` is `null` until then.
+
+**Re-baselining.** The owner may set a new starting point:
+`POST /api/officers/defs/{officer}/scoreboard/baseline`, or **Reset starting
+point** in the page's Progress section (behind a confirmation). For each KPI
+it stores a **new row** computed from the **next two qualifying weeks after
+the current baseline's second week**; a KPI with no such pair yet keeps its
+baseline (`reset: false`). There is no choosing a pair by hand. The read's
+`rebaseline_ready` says whether a re-baseline would store anything now, and
+the page offers Reset only then. Rows are never edited (the database refuses
+an `UPDATE`) and old rows are kept: the **newest** row is the baseline.
 
 The page's **Progress** section draws each KPI's weeks as a small chart with
 the baseline as a dashed line, and a week-by-week list in words ("Not
 measured", "Still being measured", "too few posts to tell"). It shows only
 for a person's own officer on the built-in backend whose type declares
-`kpis`.
+`kpis`; its Reset starting point posts to `POST
+/officers/{officer}/progress/baseline` (the person's session, as the page's
+other buttons).
 
 ### When it needs a person or a shell (`officer_task_create`)
 
@@ -2083,6 +2100,7 @@ token is never a fresh sign-in.
 | POST | `/api/officers/defs/{officer}/items/{id}/resolve` | `{outcome, summary}` |
 | GET | `/api/officers/defs/{officer}/schedules` | |
 | GET | `/api/officers/defs/{officer}/scoreboard` | `?weeks=` (1 to 26, default 8): the progress scoreboard of the KPIs its type's `policy.kpis` declares ([Progress: the scoreboard](#progress-the-scoreboard)); 409 naming `kpis` for a stored policy whose `kpis` are not registry metrics |
+| POST | `/api/officers/defs/{officer}/scoreboard/baseline` | no body: re-baseline — per KPI a new baseline row from the next two qualifying weeks after the current one, `{officer, kpis: [{metric, reset, baseline}]}` ([Re-baselining](#progress-the-scoreboard)) |
 | GET | `/api/officers/defs/{officer}/usage` | `?days=` (default 30, at most 90): the officer's model spend per UTC day, pool and instance (`officer_llm_usage`), newest first, with `total_cost_usd` and `prices_as_of` |
 | PUT / DELETE | `/api/officers/defs/{officer}/schedules/{name}` | PUT `{cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}` |
 | GET | `/api/officers/defs/{officer}/contacts` | `?venue=&label=&flag=&handle_prefix=&engaged_since=&engaged_before=&limit=` (newest engaged first; `engaged_since` inclusive and `engaged_before` exclusive, RFC 3339; `limit` at most 100 — page back by passing a page's last `last_engaged` as the next `engaged_before`. ⚠ Two gaps: people whose `last_engaged` equals a page's last one and did not fit on it are skipped by the next page, and people who never engaged (listed last) match no `engaged_before`, so past the first page only another filter reaches them) |

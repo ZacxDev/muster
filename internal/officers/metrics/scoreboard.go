@@ -10,9 +10,11 @@ import (
 // THE PROGRESS SCOREBOARD: per KPI an officer type declares (policy.kpis),
 // weekly buckets over the officer's sent posts — the mean value, how many
 // posts were measured (n), how many are missing, and the coverage check —
-// against a BASELINE frozen from the first two full weeks with measurements.
-// Computed on read; read-only, except that the first read which finds two
-// such weeks stores the baseline (officer_kpi_baselines, insert-only).
+// against a BASELINE frozen from the first two QUALIFYING weeks
+// (baselineCandidate). Computed on read; read-only, except that the first
+// read which finds two such weeks stores the baseline, and the owner's
+// explicit re-baseline (Rebaseline) stores a new one from the next two
+// (officer_kpi_baselines, insert-only; the NEWEST row is the baseline).
 //
 // 🔴 NO STARS, NO NARRATION, NO ZEROS FOR NOTHING. A bucket whose coverage
 // check fails is not_measured with no value; one still inside its
@@ -29,6 +31,11 @@ const (
 	MinBucketN = 5
 	// baselineScanWeeks bounds how far back the baseline is looked for.
 	baselineScanWeeks = 104
+	// BaselineMinMeasured and BaselineMinMeasuredPercent: a week counts
+	// toward a baseline only with at least this many measured posts AND at
+	// least this share of its sent posts measured (and closed and covered).
+	BaselineMinMeasured        = 5
+	BaselineMinMeasuredPercent = 90
 )
 
 // BucketStatus is what a week's bucket says.
@@ -85,9 +92,14 @@ type Baseline struct {
 
 // KPI is one declared metric's scoreboard.
 type KPI struct {
-	Metric   Metric
+	Metric Metric
+	// Baseline is the KPI's NEWEST stored baseline (nil: none yet).
 	Baseline *Baseline
-	Buckets  []Bucket
+	// NextBaseline is what a re-baseline would store now: the first two
+	// qualifying weeks after Baseline's second week (nil: not two yet, or no
+	// baseline).
+	NextBaseline *Baseline
+	Buckets      []Bucket
 }
 
 // Scoreboard is one officer's read.
@@ -177,22 +189,29 @@ func buckets(m Metric, first, last time.Time, units []Unit, byDraft map[int64][]
 	return out
 }
 
-// baselineCandidate is whether b may be a baseline week: closed, covered
-// and with at least one measured post ("a full week with snapshot data").
+// baselineCandidate is whether b may be a baseline week: closed and covered
+// (a status with a measured value: ok or too_few_posts), at least
+// BaselineMinMeasured posts measured, and at least
+// BaselineMinMeasuredPercent of the week's sent posts measured. (The count
+// floor is its own rule, not "status ok": MinBucketN is the scoreboard's
+// display rule and may move apart from it.)
 func baselineCandidate(b Bucket) bool {
-	return (b.Status == StatusOK || b.Status == StatusTooFew) && b.N > 0
+	closedAndCovered := b.Status == StatusOK || b.Status == StatusTooFew
+	return closedAndCovered && b.N >= BaselineMinMeasured && 100*b.N >= BaselineMinMeasuredPercent*b.Posts
 }
 
 // chooseBaseline is the baseline over the FIRST TWO candidate weeks of bs
-// (oldest first): the mean over both weeks' measured posts.
-func chooseBaseline(metric string, bs []Bucket) (Baseline, bool) {
+// (oldest first) that start at or after from: the mean over both weeks'
+// measured posts.
+func chooseBaseline(metric string, bs []Bucket, from time.Time) (Baseline, bool) {
 	var picked []Bucket
 	for _, b := range bs {
-		if baselineCandidate(b) {
-			picked = append(picked, b)
-			if len(picked) == 2 {
-				break
-			}
+		if b.WeekStart.Before(from) || !baselineCandidate(b) {
+			continue
+		}
+		picked = append(picked, b)
+		if len(picked) == 2 {
+			break
 		}
 	}
 	if len(picked) < 2 {
@@ -203,7 +222,7 @@ func chooseBaseline(metric string, bs []Bucket) (Baseline, bool) {
 		WeekA: picked[0].WeekStart, WeekB: picked[1].WeekStart}, true
 }
 
-// Store is what Read reads and the one thing it writes.
+// Store is what Read reads and the two things it writes.
 type Store interface {
 	// Units is owner's officer's sent posts, sent in [from, to).
 	Units(ctx context.Context, owner int64, officer string, from, to time.Time) ([]Unit, error)
@@ -212,18 +231,22 @@ type Store interface {
 	// FirstAnswered is when the officer's earliest post with an answered
 	// read was sent (false: none).
 	FirstAnswered(ctx context.Context, owner int64, officer string) (time.Time, bool, error)
-	// Baseline is the officer's FIRST frozen baseline of metric (false:
+	// Baseline is the officer's NEWEST stored baseline of metric (false:
 	// none yet).
 	Baseline(ctx context.Context, owner int64, officer, metric string) (Baseline, bool, error)
-	// FreezeBaseline stores b unless one is already stored for its metric,
-	// and answers the stored one (the first).
+	// FreezeBaseline stores b only when NO baseline of its metric is stored
+	// yet, and answers the newest stored one.
 	FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error)
+	// InsertBaseline stores b as a new row (the re-baseline) and answers it
+	// as stored.
+	InsertBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error)
 }
 
 // Read is owner's officer's scoreboard over kpis: the last weeks weeks
 // (DefaultWeeks when 0, at most MaxWeeks), the current week last. A KPI
-// with no baseline yet has one frozen when its first two candidate weeks
-// exist; a stored one is never recomputed.
+// with no baseline yet has one frozen when its first two qualifying weeks
+// exist; a stored one is never recomputed. Each KPI's NextBaseline is what
+// Rebaseline would store.
 func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Metric, weeks int, now time.Time) (Scoreboard, error) {
 	if weeks <= 0 {
 		weeks = DefaultWeeks
@@ -234,7 +257,16 @@ func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Met
 		return sb, nil
 	}
 	cur := WeekStart(now)
-	viewStart := cur.Add(-time.Duration(weeks-1) * week)
+	floor := cur.Add(-baselineScanWeeks * week)
+	first := cur.Add(-time.Duration(weeks-1) * week)
+	earlier := func(t time.Time) {
+		if t.Before(floor) {
+			t = floor
+		}
+		if t.Before(first) {
+			first = t
+		}
+	}
 	stored := make([]*Baseline, len(kpis))
 	needBaseline := false
 	for i, m := range kpis {
@@ -244,24 +276,18 @@ func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Met
 		}
 		if ok {
 			stored[i] = &b
+			earlier(b.WeekB.Add(week)) // its NextBaseline's weeks
 		} else {
 			needBaseline = true
 		}
 	}
-	first := viewStart
 	if needBaseline {
 		at, ok, err := st.FirstAnswered(ctx, owner, officer)
 		if err != nil {
 			return Scoreboard{}, fmt.Errorf("read %s's first measured post: %w", officer, err)
 		}
 		if ok {
-			scan := WeekStart(at)
-			if floor := cur.Add(-baselineScanWeeks * week); scan.Before(floor) {
-				scan = floor
-			}
-			if scan.Before(first) {
-				first = scan
-			}
+			earlier(WeekStart(at))
 		}
 	}
 	end := cur.Add(week)
@@ -285,7 +311,7 @@ func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Met
 		all := buckets(m, first, cur, units, byDraft, obs, now)
 		k := KPI{Metric: m, Baseline: stored[i]}
 		if k.Baseline == nil {
-			if b, ok := chooseBaseline(m.Ref(), all); ok {
+			if b, ok := chooseBaseline(m.Ref(), all, first); ok {
 				got, err := st.FreezeBaseline(ctx, owner, officer, b)
 				if err != nil {
 					return Scoreboard{}, fmt.Errorf("store %s's baseline of %s: %w", officer, m.Ref(), err)
@@ -293,8 +319,48 @@ func Read(ctx context.Context, st Store, owner int64, officer string, kpis []Met
 				k.Baseline = &got
 			}
 		}
+		if k.Baseline != nil {
+			if b, ok := chooseBaseline(m.Ref(), all, k.Baseline.WeekB.Add(week)); ok {
+				k.NextBaseline = &b
+			}
+		}
 		k.Buckets = all[len(all)-weeks:]
 		sb.KPIs = append(sb.KPIs, k)
 	}
 	return sb, nil
+}
+
+// Reset is one KPI's answer to a re-baseline.
+type Reset struct {
+	Metric Metric
+	// Reset: a new baseline was stored (Baseline is it); false: not two
+	// qualifying weeks after the current one yet (Baseline is the current
+	// one, nil when there is none).
+	Reset    bool
+	Baseline *Baseline
+}
+
+// Rebaseline is the owner's explicit RE-BASELINE of every KPI: for each with
+// a NextBaseline (the first two qualifying weeks after its current
+// baseline's second week), a NEW row is stored and becomes the baseline;
+// the old rows stay. A KPI with no next pair keeps its baseline (Reset
+// false). It never edits a row.
+func Rebaseline(ctx context.Context, st Store, owner int64, officer string, kpis []Metric, now time.Time) ([]Reset, error) {
+	sb, err := Read(ctx, st, owner, officer, kpis, DefaultWeeks, now)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Reset, 0, len(sb.KPIs))
+	for _, k := range sb.KPIs {
+		r := Reset{Metric: k.Metric, Baseline: k.Baseline}
+		if k.NextBaseline != nil {
+			got, err := st.InsertBaseline(ctx, owner, officer, *k.NextBaseline)
+			if err != nil {
+				return nil, fmt.Errorf("store %s's new baseline of %s: %w", officer, k.Metric.Ref(), err)
+			}
+			r.Reset, r.Baseline = true, &got
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }

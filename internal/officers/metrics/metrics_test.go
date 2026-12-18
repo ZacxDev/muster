@@ -199,16 +199,19 @@ func TestAWeekWithFewerThanFiveMeasuredPostsIsTooFew(t *testing.T) {
 	}
 }
 
-// memStore is Store in memory, counting the baseline inserts.
+// memStore is Store in memory: every baseline row per metric, oldest first;
+// Baseline answers the newest.
 type memStore struct {
 	units     []Unit
 	obs       []Snapshot
 	first     time.Time
-	baselines map[string]Baseline
+	baselines map[string][]Baseline
 	inserts   int
 	// freezes counts every FreezeBaseline call, stored or not.
 	freezes int
 }
+
+func newMemStore() *memStore { return &memStore{first: sentAt, baselines: map[string][]Baseline{}} }
 
 func (s *memStore) Units(_ context.Context, _ int64, _ string, from, to time.Time) ([]Unit, error) {
 	var out []Unit
@@ -235,19 +238,46 @@ func (s *memStore) FirstAnswered(context.Context, int64, string) (time.Time, boo
 }
 
 func (s *memStore) Baseline(_ context.Context, _ int64, _, metric string) (Baseline, bool, error) {
-	b, ok := s.baselines[metric]
-	return b, ok, nil
+	rows := s.baselines[metric]
+	if len(rows) == 0 {
+		return Baseline{}, false, nil
+	}
+	return rows[len(rows)-1], true, nil
 }
 
-func (s *memStore) FreezeBaseline(_ context.Context, _ int64, _ string, b Baseline) (Baseline, error) {
+func (s *memStore) FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error) {
 	s.freezes++
-	if got, ok := s.baselines[b.Metric]; ok {
+	if got, ok, _ := s.Baseline(ctx, owner, officer, b.Metric); ok {
 		return got, nil
 	}
+	return s.InsertBaseline(ctx, owner, officer, b)
+}
+
+func (s *memStore) InsertBaseline(_ context.Context, _ int64, _ string, b Baseline) (Baseline, error) {
 	s.inserts++
-	b.ComputedAt = time.Date(2030, 2, 20, 6, 0, 0, 0, time.UTC)
-	s.baselines[b.Metric] = b
+	b.ComputedAt = time.Date(2030, 2, 20, 6, s.inserts, 0, 0, time.UTC)
+	s.baselines[b.Metric] = append(s.baselines[b.Metric], b)
 	return b, nil
+}
+
+// addWeek adds a week of posts to st: n posts on venue sent in the week
+// `weeks` after 2030-01-07 (ids from first), the first len(values) of them
+// measured at their own measurement point with values. It answers the
+// units.
+func (st *memStore) addWeek(weeks int, first int64, venue string, n int, values ...int64) []Unit {
+	units := shifted(weekUnits(first, venue, n), time.Duration(weeks)*7*24*time.Hour)
+	st.units = append(st.units, units...)
+	st.obs = append(st.obs, atPoint(units, values...)...)
+	return units
+}
+
+// seq is n distinct values from start, step apart.
+func seq(start, step int64, n int) []int64 {
+	out := make([]int64, n)
+	for i := range out {
+		out[i] = start + int64(i)*step
+	}
+	return out
 }
 
 func shifted(units []Unit, d time.Duration) []Unit {
@@ -258,54 +288,116 @@ func shifted(units []Unit, d time.Duration) []Unit {
 	return out
 }
 
-// TestTheBaselineFreezesOnceFromTheFirstTwoMeasuredWeeks: the first read
-// that finds two measured weeks — here the 1st and the 3rd, the 2nd not
-// measured — stores their pooled mean; a later read, after the data under it
-// changed, answers the SAME baseline and stores nothing. A read with only
-// one measured week stores none.
-func TestTheBaselineFreezesOnceFromTheFirstTwoMeasuredWeeks(t *testing.T) {
+func monday(month time.Month, day int) time.Time {
+	return time.Date(2030, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+// readAt is Read of the fixture officer over m, 3 weeks, at now.
+func readAt(t *testing.T, st Store, m Metric, now time.Time) KPI {
+	t.Helper()
+	sb, err := Read(context.Background(), st, 1, "content:pilot", []Metric{m}, 3, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sb.KPIs[0]
+}
+
+var afterAll = time.Date(2030, 2, 20, 6, 0, 0, 0, time.UTC)
+
+// TestOnlyAWeekWithFiveMeasuredAndNinetyPercentCountsTowardTheBaseline: a
+// week counts toward the baseline only with at least 5 posts measured AND at
+// least 90% of its sent posts measured. Fixtures on both sides of each floor,
+// none on it: 4 measured of 4 (100%, too few) and 17 of 20 (85%) do not
+// count; 6 of 6 and 19 of 20 (95%) do — so the baseline is those two, the
+// pooled mean (11+17+29+41+53+67 + 101+103+…+137) / 25 = 2479/25 = 99.16.
+func TestOnlyAWeekWithFiveMeasuredAndNinetyPercentCountsTowardTheBaseline(t *testing.T) {
 	m := mustLookup(t, "post.interactions@1")
-	w0 := weekUnits(701, "alpha", 2)                           // week of 2030-01-07
-	w1 := shifted(weekUnits(711, "beta", 3), 7*24*time.Hour)   // 2030-01-14, never observed
-	w2 := shifted(weekUnits(721, "alpha", 3), 14*24*time.Hour) // 2030-01-21
-	st := &memStore{first: sentAt, baselines: map[string]Baseline{}}
-	st.units = append(append(append(st.units, w0...), w1...), w2...)
-	st.obs = append(atPoint(w0, 11, 17), atPoint(w2, 29, 41, 53)...)
-	now := time.Date(2030, 2, 20, 6, 0, 0, 0, time.UTC)
+	st := newMemStore()
+	st.addWeek(0, 1001, "alpha", 4, 211, 223, 227, 229)     // 4 of 4: too few
+	st.addWeek(1, 1101, "alpha", 20, seq(301, 2, 17)...)    // 17 of 20: 85%
+	st.addWeek(2, 1201, "alpha", 6, 11, 17, 29, 41, 53, 67) // 6 of 6
+	st.addWeek(3, 1301, "alpha", 20, seq(101, 2, 19)...)    // 19 of 20: 95%
+	b := readAt(t, st, m, afterAll).Baseline
+	if b == nil || !b.WeekA.Equal(monday(1, 21)) || !b.WeekB.Equal(monday(1, 28)) || b.N != 25 || math.Abs(b.Value-99.16) > 1e-9 {
+		t.Fatalf("baseline %+v; want 99.16 over 25 posts from the weeks of Jan 21 and Jan 28", b)
+	}
+}
 
-	// Only week 0 measured so far (week 2's posts not yet in): no baseline.
-	early := &memStore{first: sentAt, baselines: map[string]Baseline{}, units: append(slices.Clone(w0), w1...), obs: atPoint(w0, 11, 17)}
-	sb, err := Read(context.Background(), early, 1, "content:pilot", []Metric{m}, 3, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sb.KPIs[0].Baseline != nil || early.inserts != 0 {
-		t.Fatalf("one measured week: baseline %+v, %d inserts; want none", sb.KPIs[0].Baseline, early.inserts)
+// TestTheBaselineFreezesOnceAndALaterReadNeverRecomputesIt: the first read
+// that finds two qualifying weeks stores their baseline; a later read, after
+// the data under it changed (an earlier week now qualifying, a value
+// changed), answers the SAME baseline and offers none. With only one
+// qualifying week, none is stored.
+func TestTheBaselineFreezesOnceAndALaterReadNeverRecomputesIt(t *testing.T) {
+	m := mustLookup(t, "post.interactions@1")
+	early := newMemStore()
+	early.addWeek(0, 2001, "alpha", 6, seq(11, 6, 6)...)
+	if k := readAt(t, early, m, afterAll); k.Baseline != nil || early.inserts != 0 {
+		t.Fatalf("one qualifying week: baseline %+v, %d inserts; want none", k.Baseline, early.inserts)
 	}
 
-	sb, err = Read(context.Background(), st, 1, "content:pilot", []Metric{m}, 3, now)
-	if err != nil {
-		t.Fatal(err)
+	st := newMemStore()
+	st.addWeek(0, 2101, "beta", 6)                    // never observed: not measured
+	st.addWeek(1, 2201, "alpha", 6, seq(11, 6, 6)...) // 11..41, sum 156
+	st.addWeek(2, 2301, "alpha", 7, seq(53, 4, 7)...) // 53..77, sum 455
+	b := readAt(t, st, m, afterAll).Baseline
+	if b == nil || b.N != 13 || math.Abs(b.Value-47.0) > 1e-9 || !b.WeekA.Equal(monday(1, 14)) || !b.WeekB.Equal(monday(1, 21)) || st.inserts != 1 {
+		t.Fatalf("first read: baseline %+v, %d inserts; want 47 over 13 posts from the weeks of Jan 14 and Jan 21, stored once", b, st.inserts)
 	}
-	b := sb.KPIs[0].Baseline
-	wantA, wantB := time.Date(2030, 1, 7, 0, 0, 0, 0, time.UTC), time.Date(2030, 1, 21, 0, 0, 0, 0, time.UTC)
-	if b == nil || b.N != 5 || math.Abs(b.Value-30.2) > 1e-9 || !b.WeekA.Equal(wantA) || !b.WeekB.Equal(wantB) || st.inserts != 1 {
-		t.Fatalf("first read: baseline %+v, %d inserts; want 30.2 over 5 posts from the weeks of Jan 7 and Jan 21, stored once", b, st.inserts)
-	}
-	// The data under it changes: week 0 gains a post, week 1 becomes measured.
-	extra := Unit{DraftID: 709, Venue: "alpha", SentAt: sentAt.Add(5 * time.Hour)}
-	st.units = append(st.units, extra)
-	st.obs = append(append(st.obs, atPoint([]Unit{extra}, 97)...), atPoint(w1, 59, 61, 71)...)
-	again, err := Read(context.Background(), st, 1, "content:pilot", []Metric{m}, 3, now.Add(48*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := again.KPIs[0].Baseline; got == nil || *got != *b || st.inserts != 1 {
+	// The data under it changes: the unmeasured week becomes measured.
+	st.obs = append(st.obs, atPoint(st.units[:6], seq(401, 10, 6)...)...)
+	got := readAt(t, st, m, afterAll.Add(48*time.Hour)).Baseline
+	if got == nil || *got != *b || st.inserts != 1 {
 		t.Fatalf("a later read: baseline %+v, %d inserts; want the frozen %+v, still one insert", got, st.inserts, *b)
 	}
-	// …and it never even offered one: a stored baseline is read, not recomputed.
 	if st.freezes != 1 {
 		t.Fatalf("a later read offered a baseline again (%d freezes in all); want the stored one read, never recomputed", st.freezes)
+	}
+}
+
+// TestARebaselineStoresANewRowFromTheNextTwoQualifyingWeeks: after the first
+// baseline (weeks A and B), the next two QUALIFYING weeks after B — C and E,
+// not D (4 measured) — are offered as NextBaseline; Rebaseline stores them as
+// a NEW row, keeps the old one, and reads then answer the newest. A second
+// re-baseline with no further pair stores nothing.
+func TestARebaselineStoresANewRowFromTheNextTwoQualifyingWeeks(t *testing.T) {
+	m := mustLookup(t, "post.interactions@1")
+	st := newMemStore()
+	st.addWeek(0, 3001, "alpha", 6, seq(11, 2, 6)...)   // A: 11..21
+	st.addWeek(1, 3101, "alpha", 6, seq(23, 2, 6)...)   // B: 23..33
+	st.addWeek(2, 3201, "alpha", 6, seq(61, 4, 6)...)   // C: 61..81, sum 426
+	st.addWeek(3, 3301, "alpha", 6, 701, 709, 719, 727) // D: 4 of 6 measured
+	st.addWeek(4, 3401, "alpha", 7, seq(83, 4, 7)...)   // E: 83..107, sum 665
+	k := readAt(t, st, m, afterAll)
+	if k.Baseline == nil || !k.Baseline.WeekA.Equal(monday(1, 7)) || !k.Baseline.WeekB.Equal(monday(1, 14)) {
+		t.Fatalf("first baseline %+v; want the weeks of Jan 7 and Jan 14", k.Baseline)
+	}
+	first := *k.Baseline
+	if n := k.NextBaseline; n == nil || !n.WeekA.Equal(monday(1, 21)) || !n.WeekB.Equal(monday(2, 4)) {
+		t.Fatalf("next baseline %+v; want the weeks of Jan 21 and Feb 4 (Jan 28 does not qualify)", n)
+	}
+	resets, err := Rebaseline(context.Background(), st, 1, "content:pilot", []Metric{m}, afterAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := resets[0]
+	if !r.Reset || r.Baseline == nil || r.Baseline.N != 13 || math.Abs(r.Baseline.Value-1091.0/13) > 1e-9 ||
+		!r.Baseline.WeekA.Equal(monday(1, 21)) || !r.Baseline.WeekB.Equal(monday(2, 4)) {
+		t.Fatalf("re-baseline %+v; want reset to 1091/13 over 13 posts from Jan 21 and Feb 4", r)
+	}
+	if rows := st.baselines[m.Ref()]; len(rows) != 2 || rows[0] != first {
+		t.Fatalf("baseline rows %+v; want the first kept and the new one after it", rows)
+	}
+	k = readAt(t, st, m, afterAll)
+	if k.Baseline == nil || *k.Baseline != *r.Baseline || k.NextBaseline != nil {
+		t.Fatalf("a read after the re-baseline: baseline %+v next %+v; want the new row, nothing next", k.Baseline, k.NextBaseline)
+	}
+	again, err := Rebaseline(context.Background(), st, 1, "content:pilot", []Metric{m}, afterAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again[0].Reset || st.inserts != 2 || again[0].Baseline == nil || *again[0].Baseline != *r.Baseline {
+		t.Fatalf("a second re-baseline: %+v, %d inserts; want no reset and the current baseline", again[0], st.inserts)
 	}
 }
 
@@ -313,7 +405,7 @@ func TestTheBaselineFreezesOnceFromTheFirstTwoMeasuredWeeks(t *testing.T) {
 // anywhere — every closed week with posts is not_measured with no value.
 func TestNothingMeasuredReadsNotMeasuredNeverZero(t *testing.T) {
 	m := mustLookup(t, "post.reach@1")
-	st := &memStore{baselines: map[string]Baseline{}, units: append(weekUnits(801, "alpha", 6), shifted(weekUnits(811, "alpha", 7), 7*24*time.Hour)...)}
+	st := &memStore{baselines: map[string][]Baseline{}, units: append(weekUnits(801, "alpha", 6), shifted(weekUnits(811, "alpha", 7), 7*24*time.Hour)...)}
 	sb, err := Read(context.Background(), st, 1, "content:pilot", []Metric{m}, 5, time.Date(2030, 2, 6, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)

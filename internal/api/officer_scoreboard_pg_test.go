@@ -3,7 +3,9 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +26,8 @@ type scoreboardRead struct {
 			N     int       `json:"n"`
 			Weeks [2]string `json:"weeks"`
 		} `json:"baseline"`
-		Weeks []struct {
+		RebaselineReady bool `json:"rebaseline_ready"`
+		Weeks           []struct {
 			WeekStart string   `json:"week_start"`
 			Status    string   `json:"status"`
 			Value     *float64 `json:"value"`
@@ -59,15 +62,47 @@ func (w *outboundWorld) answeredRead(draft int64, sent time.Time, interactions, 
 		w.plugin.ID, draft, builtinOfficerID, "p"+strconv.FormatInt(draft, 10), sent, due, due.Add(10*time.Minute), counters)
 }
 
+// postsInWeek files n real sent posts (tag names them) sent in the week
+// starting ws, each with an answered 7d read of interactions first, first+1,
+// … (reach ten times that plus 9), and answers their draft ids.
+func (w *outboundWorld) postsInWeek(tag string, ws time.Time, n int, first int64) []int64 {
+	w.t.Helper()
+	var ids []int64
+	for i := 0; i < n; i++ {
+		ref := tag + strconv.Itoa(i)
+		d := w.sentPostWith("Scoreboard post "+ref+".", `{"ok":true,"external_ref":"https://social.example/p/`+ref+`/","post_id":"`+strconv.Itoa(9100+len(tag)*100+i)+ref+`"}`)
+		sent := ws.Add(time.Duration(26+i) * time.Hour)
+		dbtest.OwnerExec(w.t, dbtest.DSN(w.t), `UPDATE plugin_reply_drafts SET finished_at = $2 WHERE id = $1`, d, sent)
+		v := first + int64(i)
+		w.answeredRead(d, sent, v, v*10+9)
+		ids = append(ids, d)
+	}
+	return ids
+}
+
+func (w *outboundWorld) baselineRows() int {
+	w.t.Helper()
+	var n int
+	if err := w.f.pool.QueryRow(authz.System(w.ctx), `SELECT count(*) FROM officer_kpi_baselines WHERE officer = $1 AND metric = 'post.interactions@1'`, builtinOfficerID).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
 // TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool is the SEAM:
 // real sent posts (filed, checked, approved, collected and reported by the
 // bound plugin), answered 7d reads, an officer type declaring two KPIs —
-// read through GET …/scoreboard and officer_scoreboard alike. Week A: two
-// posts, one measured (interactions 41, reach 409), one missing → too few
-// posts, coverage true. No baseline from one week; a post in week B
-// (interactions 53) freezes it at their mean (47 over 2); after week B's
-// read changes, the baseline does not, and the database refuses an UPDATE
-// of it. An unknown KPI is refused when the type is written.
+// read through GET …/scoreboard and officer_scoreboard alike.
+//
+//   - Week A: two posts, one measured (interactions 41, reach 409), one
+//     missing → too few posts, covered; no baseline from it.
+//   - Weeks B–E: five posts each, all measured. The first read freezes B+C
+//     (101..105 and 111..115: 108 over 10) and offers D+E next.
+//   - The re-baseline (POST …/scoreboard/baseline) stores D+E (121..125 and
+//     131..135: 128 over 10) as a NEW row; the old row stays; reads answer
+//     the newest. The page's Reset with nothing further stores nothing.
+//   - The database refuses an UPDATE of a baseline row; an unknown KPI is
+//     refused when the type is written.
 func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	t.Cleanup(func() {
@@ -83,8 +118,8 @@ func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) 
 		t.Fatalf("put the type's kpis: %d %v", code, out)
 	}
 
-	weekA := metrics.WeekStart(time.Now()).AddDate(0, 0, -28)
-	sentA1, sentA2, sentB := weekA.Add(26*time.Hour), weekA.Add(29*time.Hour), weekA.AddDate(0, 0, 8)
+	weekA := metrics.WeekStart(time.Now()).AddDate(0, 0, -49)
+	sentA1, sentA2 := weekA.Add(26*time.Hour), weekA.Add(29*time.Hour)
 	a1 := w.sentPostWith("Scoreboard post one.", `{"ok":true,"external_ref":"https://social.example/p/SB1/","post_id":"9001"}`)
 	a2 := w.sentPostWith("Scoreboard post two.", `{"ok":true,"external_ref":"https://social.example/p/SB2/","post_id":"9002"}`)
 	for d, at := range map[int64]time.Time{a1: sentA1, a2: sentA2} {
@@ -98,48 +133,86 @@ func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) 
 	if rec := w.do("GET", "/api/officers/defs/marketing:ghost/scoreboard", "", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+connTestHookToken) }); rec.Code != http.StatusNotFound {
 		t.Fatalf("a ghost officer: %d %s; want 404", rec.Code, rec.Body.String())
 	}
-	code, sb, out := w.scoreboardAPI("?weeks=6")
-	if code != http.StatusOK || sb.Officer != builtinOfficerID || sb.Weeks != 6 || len(sb.KPIs) != 2 ||
-		sb.KPIs[0].Metric != "post.interactions@1" || sb.KPIs[1].Metric != "post.reach@1" || len(sb.KPIs[0].Weeks) != 6 {
+	code, sb, out := w.scoreboardAPI("?weeks=8")
+	if code != http.StatusOK || sb.Officer != builtinOfficerID || sb.Weeks != 8 || len(sb.KPIs) != 2 ||
+		sb.KPIs[0].Metric != "post.interactions@1" || sb.KPIs[1].Metric != "post.reach@1" || len(sb.KPIs[0].Weeks) != 8 {
 		t.Fatalf("the API read: %d %s", code, out)
 	}
-	wa := sb.KPIs[0].Weeks[1] // the current week last: week A is the 2nd of 6
+	wa := sb.KPIs[0].Weeks[0] // the current week last: week A is the first of 8
 	if wa.WeekStart != weekA.Format("2006-01-02") || wa.Status != "too_few_posts" || wa.Value == nil || *wa.Value != 41 ||
 		wa.N != 1 || wa.Missing != 1 || wa.Posts != 2 || wa.Coverage == nil || !*wa.Coverage {
 		t.Fatalf("week A of interactions: %+v; want too_few_posts, 41 over 1, 1 missing, 2 posts, covered (%s)", wa, out)
 	}
-	if r := sb.KPIs[1].Weeks[1]; r.Value == nil || *r.Value != 409 {
+	if r := sb.KPIs[1].Weeks[0]; r.Value == nil || *r.Value != 409 {
 		t.Fatalf("week A of reach: %+v; want 409", r)
 	}
-	if sb.KPIs[0].Baseline != nil {
-		t.Fatalf("a baseline from one week: %+v", sb.KPIs[0].Baseline)
+	if sb.KPIs[0].Baseline != nil || sb.KPIs[0].RebaselineReady {
+		t.Fatalf("a baseline from week A: %s", out)
 	}
 	// The tool answers the same read.
-	tool := w.call(officers.ToolScoreboard, `{"weeks":6}`)
+	tool := w.call(officers.ToolScoreboard, `{"weeks":8}`)
 	var tb scoreboardRead
 	if isToolErr(tool) || json.Unmarshal([]byte(tool), &tb) != nil || len(tb.KPIs) != 2 || tb.Note == "" ||
-		tb.KPIs[0].Weeks[1].Value == nil || *tb.KPIs[0].Weeks[1].Value != 41 {
+		tb.KPIs[0].Weeks[0].Value == nil || *tb.KPIs[0].Weeks[0].Value != 41 {
 		t.Fatalf("the tool's read: %s", tool)
 	}
 
-	// Week B: one measured post freezes the baseline.
-	b1 := w.sentPostWith("Scoreboard post three.", `{"ok":true,"external_ref":"https://social.example/p/SB3/","post_id":"9003"}`)
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_reply_drafts SET finished_at = $2 WHERE id = $1`, b1, sentB)
-	w.answeredRead(b1, sentB, 53, 503)
-	_, sb, out = w.scoreboardAPI("?weeks=6")
+	// Weeks B–E: the first read freezes B+C and offers D+E.
+	day := func(weeks int) string { return weekA.AddDate(0, 0, 7*weeks).Format("2006-01-02") }
+	w.postsInWeek("b", weekA.AddDate(0, 0, 7), 5, 101)
+	w.postsInWeek("c", weekA.AddDate(0, 0, 14), 5, 111)
+	w.postsInWeek("d", weekA.AddDate(0, 0, 21), 5, 121)
+	w.postsInWeek("e", weekA.AddDate(0, 0, 28), 5, 131)
+	_, sb, out = w.scoreboardAPI("?weeks=8")
 	bl := sb.KPIs[0].Baseline
-	if bl == nil || bl.Value != 47 || bl.N != 2 || bl.Weeks != [2]string{weekA.Format("2006-01-02"), weekA.AddDate(0, 0, 7).Format("2006-01-02")} {
-		t.Fatalf("the baseline after week B: %s; want 47 over 2 from weeks A and B", out)
+	if bl == nil || bl.Value != 108 || bl.N != 10 || bl.Weeks != [2]string{day(1), day(2)} || !sb.KPIs[0].RebaselineReady || w.baselineRows() != 1 {
+		t.Fatalf("the baseline after weeks B–E: %s; want 108 over 10 from B and C, a re-baseline ready, one row", out)
 	}
 	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE officer_kpi_baselines SET value = 1 WHERE officer = $1`, builtinOfficerID); err == nil {
-		t.Fatal("an UPDATE of a frozen baseline was accepted")
+		t.Fatal("an UPDATE of a baseline row was accepted")
 	}
-	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_post_metrics SET counters = '{"interactions":97,"reach":907}' WHERE draft_id = $1`, b1)
-	_, sb, out = w.scoreboardAPI("?weeks=6")
-	if bl := sb.KPIs[0].Baseline; bl == nil || bl.Value != 47 || bl.N != 2 {
-		t.Fatalf("the baseline after week B's read changed: %s; want still 47 over 2", out)
+
+	// The re-baseline: a new row from D+E; the old one stays; reads take the newest.
+	rec := w.do("POST", "/api/officers/defs/"+builtinOfficerID+"/scoreboard/baseline", "", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+connTestHookToken)
+	})
+	var rb struct {
+		KPIs []struct {
+			Metric   string `json:"metric"`
+			Reset    bool   `json:"reset"`
+			Baseline *struct {
+				Value float64   `json:"value"`
+				N     int       `json:"n"`
+				Weeks [2]string `json:"weeks"`
+			} `json:"baseline"`
+		} `json:"kpis"`
 	}
-	if v := sb.KPIs[0].Weeks[2].Value; v == nil || *v != 97 {
-		t.Fatalf("CONTROL: week B's own value did not move with its read: %s", out)
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &rb) != nil || len(rb.KPIs) != 2 || !rb.KPIs[0].Reset ||
+		rb.KPIs[0].Baseline == nil || rb.KPIs[0].Baseline.Value != 128 || rb.KPIs[0].Baseline.Weeks != [2]string{day(3), day(4)} {
+		t.Fatalf("the re-baseline: %d %s; want interactions reset to 128 from D and E", rec.Code, rec.Body.String())
+	}
+	if n := w.baselineRows(); n != 2 {
+		t.Fatalf("%d baseline rows after the re-baseline; want the old and the new", n)
+	}
+	_, sb, out = w.scoreboardAPI("?weeks=8")
+	if bl := sb.KPIs[0].Baseline; bl == nil || bl.Value != 128 || bl.Weeks != [2]string{day(3), day(4)} || sb.KPIs[0].RebaselineReady {
+		t.Fatalf("a read after the re-baseline: %s; want the newest row (128 from D and E), nothing further", out)
+	}
+	// The page's Reset with no further pair: back to the section, nothing stored.
+	if rec := w.post("/officers/"+builtinOfficerID+"/progress/baseline", url.Values{}); rec.Code != http.StatusSeeOther ||
+		!strings.HasSuffix(rec.Header().Get("Location"), "#officer-progress") {
+		t.Fatalf("the page's Reset: %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if n := w.baselineRows(); n != 2 {
+		t.Fatalf("%d baseline rows after a Reset with nothing to reset to; want still 2", n)
+	}
+	// A changed read moves its week, never the baseline.
+	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_post_metrics SET counters = '{"interactions":997,"reach":907}' WHERE draft_id = $1`, a1)
+	_, sb, out = w.scoreboardAPI("?weeks=8")
+	if bl := sb.KPIs[0].Baseline; bl == nil || bl.Value != 128 {
+		t.Fatalf("the baseline after week A's read changed: %s; want still 128", out)
+	}
+	if v := sb.KPIs[0].Weeks[0].Value; v == nil || *v != 997 {
+		t.Fatalf("CONTROL: week A's own value did not move with its read: %s", out)
 	}
 }

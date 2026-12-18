@@ -22,8 +22,9 @@ func scoreboardFixture(t *testing.T) metrics.Scoreboard {
 	yes, no := true, false
 	monday := func(d int) time.Time { return time.Date(2030, 1, d, 0, 0, 0, 0, time.UTC) }
 	return metrics.Scoreboard{Officer: "content:pilot", Weeks: 4, KPIs: []metrics.KPI{{
-		Metric:   m,
-		Baseline: &metrics.Baseline{Metric: m.Ref(), Value: 27.5, N: 9, WeekA: monday(7), WeekB: monday(14), ComputedAt: time.Date(2030, 1, 30, 6, 1, 2, 0, time.UTC)},
+		Metric:       m,
+		Baseline:     &metrics.Baseline{Metric: m.Ref(), Value: 27.5, N: 9, WeekA: monday(7), WeekB: monday(14), ComputedAt: time.Date(2030, 1, 30, 6, 1, 2, 0, time.UTC)},
+		NextBaseline: &metrics.Baseline{Metric: m.Ref(), Value: 33.25, N: 12, WeekA: monday(21), WeekB: monday(28)},
 		Buckets: []metrics.Bucket{
 			{WeekStart: monday(7), Status: metrics.StatusOK, Value: &v, Posts: 7, N: 6, Missing: 1, Coverage: &yes},
 			{WeekStart: monday(14), Status: metrics.StatusNotMeasured, Posts: 3, Coverage: &no, UnobservedVenues: []string{"alpha"}},
@@ -42,7 +43,7 @@ func TestTheScoreboardAnswersOneShape(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"kpis":[{"metric":"post.interactions@1","label":"Interactions per post","kind":"count",` +
-		`"baseline":{"value":27.5,"n":9,"weeks":["2030-01-07","2030-01-14"],"computed_at":"2030-01-30T06:01:02Z"},"weeks":[` +
+		`"baseline":{"value":27.5,"n":9,"weeks":["2030-01-07","2030-01-14"],"computed_at":"2030-01-30T06:01:02Z"},"rebaseline_ready":true,"weeks":[` +
 		`{"week_start":"2030-01-07","status":"ok","value":30.2,"n":6,"missing":1,"posts":7,"coverage":true},` +
 		`{"week_start":"2030-01-14","status":"not_measured","value":null,"n":0,"missing":0,"posts":3,"coverage":false,"unobserved_venues":["alpha"]},` +
 		`{"week_start":"2030-01-21","status":"too_few_posts","value":13,"n":2,"missing":0,"posts":2,"coverage":true},` +
@@ -89,8 +90,8 @@ func TestTheScoreboardToolTakesWeeksOnly(t *testing.T) {
 // says each week in words — a not-measured week "Not measured", never a 0 —
 // draws the starting point, and shows no metric name, version or venue.
 func TestTheProgressSectionSpeaksPlainWords(t *testing.T) {
-	h := progressHTML(scoreboardFixture(t))
-	for _, want := range []string{`id="officer-progress"`, "Interactions per post", "Starting point: 27.5 a post", "(9 posts)",
+	h := progressHTML(scoreboardFixture(t), "/officers/content:pilot/progress/baseline")
+	for _, want := range []string{`id="officer-progress"`, "Interactions per post", "Starting point: 27.5 a post, from the weeks of Jan 7 and Jan 14 (9 posts)",
 		`data-progress-week="not_measured"`, "Not measured", "Still being measured", "30.2, from 6 posts; 1 could not be measured",
 		"13.0, too few posts to tell (2 posts)", "Week of Jan 14", "data-progress-baseline-line", "data-progress-chart"} {
 		if !strings.Contains(h, want) {
@@ -107,7 +108,39 @@ func TestTheProgressSectionSpeaksPlainWords(t *testing.T) {
 	if !strings.HasSuffix(nm, `<span class="text-fg">Not measured</span>`) {
 		t.Errorf("the not-measured week reads %q; want exactly Not measured", nm)
 	}
-	if got := progressHTML(metrics.Scoreboard{Officer: "content:pilot", Weeks: 8}); got != "" {
+	if got := progressHTML(metrics.Scoreboard{Officer: "content:pilot", Weeks: 8}, "/officers/content:pilot/progress/baseline"); got != "" {
 		t.Errorf("no KPIs drew %q; want nothing", got)
+	}
+}
+
+// TestTheResetIsOfferedOnlyWhenItWouldStoreSomething: the Progress
+// section's Reset starting point sits behind a plain-words confirmation and
+// posts to the page's re-baseline; it is offered only when a KPI has a next
+// pair of qualifying weeks — otherwise a line says when it will be (and,
+// with no starting point at all, nothing).
+func TestTheResetIsOfferedOnlyWhenItWouldStoreSomething(t *testing.T) {
+	const action = "/officers/content:pilot/progress/baseline"
+	sb := scoreboardFixture(t)
+	h := progressHTML(sb, action)
+	for _, want := range []string{"<details", "Reset starting point", "The current starting point is kept",
+		`<form method="POST" action="` + action + `">`, "Yes, reset the starting point"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("ready: the section lacks %q", want)
+		}
+	}
+	if strings.Contains(h, "data-progress-reset-later") {
+		t.Error("ready: the section also says a reset is not possible yet")
+	}
+	sb.KPIs[0].NextBaseline = nil
+	h = progressHTML(sb, action)
+	if strings.Contains(h, "data-progress-reset") && !strings.Contains(h, "data-progress-reset-later") || strings.Contains(h, "<form") {
+		t.Errorf("not ready: a reset is offered:\n%s", h)
+	}
+	if !strings.Contains(h, "once two more full weeks have enough of their posts measured") {
+		t.Errorf("not ready: the section does not say when:\n%s", h)
+	}
+	sb.KPIs[0].Baseline = nil
+	if h = progressHTML(sb, action); strings.Contains(h, "data-progress-reset") {
+		t.Errorf("no starting point: a reset line is drawn:\n%s", h)
 	}
 }

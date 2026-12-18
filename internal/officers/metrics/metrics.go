@@ -30,39 +30,25 @@ import (
 // Kind is what a unit's value is.
 type Kind string
 
-// The kinds.
-const (
-	// Binary: 0 or 1 per unit (the scoreboard shows a rate).
-	Binary Kind = "binary"
-	// Count: a non-negative count per unit (the scoreboard shows a mean).
-	Count Kind = "count"
-)
+// Count: a non-negative count per unit (the scoreboard shows a mean). The
+// only kind v1 has; binary metrics come with the experiments (Phase 2).
+const Count Kind = "count"
 
 // UnitKind is what one unit of a metric is.
 type UnitKind string
 
-// The unit kinds.
-const (
-	// UnitPost is one sent post (a plugin_reply_drafts row of target_kind
-	// post, status sent).
-	UnitPost UnitKind = "post"
-	// UnitCreative is one piece of content cross-posted to several venues
-	// (the sum over its posts). No metric uses it yet.
-	UnitCreative UnitKind = "creative"
-)
+// UnitPost is one sent post (a plugin_reply_drafts row of target_kind post,
+// status sent). The only unit v1 has; a cross-posted creative comes with the
+// experiments (Phase 2).
+const UnitPost UnitKind = "post"
 
 // Source is the data a metric reads.
 type Source string
 
-// The sources. Only SourcePostMetrics has metrics today; the others are the
-// shapes the design leaves room for (inbound engagement events, content
-// entries, drafts).
-const (
-	SourceEvents      Source = "events"
-	SourcePostMetrics Source = "post_metrics"
-	SourceEntries     Source = "entries"
-	SourceDrafts      Source = "drafts"
-)
+// SourcePostMetrics is the post-metric reads (0248). The only source v1
+// has; engagement events, content entries and drafts come with the
+// experiments (Phase 2).
+const SourcePostMetrics Source = "post_metrics"
 
 // Unit is one unit a metric is evaluated on: a sent post.
 type Unit struct {

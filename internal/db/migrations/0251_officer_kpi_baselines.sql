@@ -1,19 +1,25 @@
 -- muster 0251 — AN OFFICER'S FROZEN KPI BASELINES (internal/officers/metrics
 -- scoreboard.go; docs/officers-builtin.md "Progress: the scoreboard").
 --
---   officer_kpi_baselines   one row per (owner, officer, KPI) baseline: the
---       mean of a registry metric (metric = name@version, internal/officers/
---       metrics) over the officer's sent posts in the FIRST TWO full weeks
---       that had measurements (week_a, week_b: their Mondays), and how many
+--   officer_kpi_baselines   one row per baseline of an (owner, officer, KPI):
+--       the mean of a registry metric (metric = name@version, internal/
+--       officers/metrics) over the officer's sent posts in two QUALIFYING
+--       weeks (closed, covered, >= 5 posts measured and >= 90% of the week's
+--       sent posts measured; week_a, week_b: their Mondays), and how many
 --       posts it was computed from (n). The scoreboard read that first finds
---       two such weeks stores it; every later read uses the stored row.
+--       two such weeks stores the first row; the owner's re-baseline (POST
+--       /api/officers/defs/{officer}/scoreboard/baseline, or Reset on the
+--       officer page) stores a NEW row from the next two qualifying weeks
+--       after the current one. The NEWEST row is the baseline; older rows
+--       are kept as the history.
 --
 -- 🔴 INSERT-ONLY. A baseline is frozen: a new baseline is a NEW ROW, never an
 -- edit: muster_kpi_baseline_frozen refuses every UPDATE that reaches a row,
--- and muster never deletes one. (The app role keeps the UPDATE and DELETE
+-- and muster never deletes one. Nothing makes a row unique beyond its id: a
+-- re-baseline is always another row. (The app role keeps the UPDATE and DELETE
 -- grants every owned table has, so the row-level-security sweeps can prove
 -- another principal reaches none of its rows.) Reads take the officer's
--- first row per metric. It goes with its owner (ON DELETE CASCADE);
+-- newest row per metric. It goes with its owner (ON DELETE CASCADE);
 -- deleting an officer with its history keeps it, as it keeps the drafts it
 -- was computed from.
 --
@@ -47,8 +53,7 @@ CREATE TABLE IF NOT EXISTS public.officer_kpi_baselines (
     n           INTEGER     NOT NULL CHECK (n >= 1),
     computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT officer_kpi_baselines_weeks CHECK (
-        week_a < week_b AND extract(isodow FROM week_a) = 1 AND extract(isodow FROM week_b) = 1),
-    CONSTRAINT officer_kpi_baselines_one_per_window UNIQUE (owner_id, officer, metric, week_a, week_b)
+        week_a < week_b AND extract(isodow FROM week_a) = 1 AND extract(isodow FROM week_b) = 1)
 );
 
 CREATE INDEX IF NOT EXISTS officer_kpi_baselines_officer

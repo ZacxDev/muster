@@ -34,6 +34,7 @@ import (
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
 //	GET    /api/officers/defs/{officer}/scoreboard   ?weeks=N: its progress scoreboard (officer_scoreboard.go)
+//	POST   /api/officers/defs/{officer}/scoreboard/baseline   re-baseline: a new baseline row per KPI
 //	GET    /api/officers/defs/{officer}/schedules    the officer's cron schedules
 //	PUT    /api/officers/defs/{officer}/schedules/{name}   {cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}
 //	DELETE /api/officers/defs/{officer}/schedules/{name}
@@ -77,7 +78,9 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItemEnqueue))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items/{id}/resolve", h(s.handleOfficerItemResolve))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/usage", h(s.handleOfficerUsage))
-	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/scoreboard", h(s.handleOfficerScoreboard)) // officer_scoreboard.go
+	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/scoreboard", h(s.handleOfficerScoreboard))           // officer_scoreboard.go
+	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/scoreboard/baseline", h(s.handleOfficerRebaseline)) // officer_scoreboard.go
+	s.registerOfficerProgressRoutes(mux)                                                                           // the page's Reset, officer_progress.go
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/schedules", h(s.handleOfficerSchedules))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerSchedulePut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerScheduleDelete))

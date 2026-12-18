@@ -20,6 +20,7 @@ import (
 // "Progress: the scoreboard").
 //
 //	GET /api/officers/defs/{officer}/scoreboard?weeks=N   the owner's read
+//	POST /api/officers/defs/{officer}/scoreboard/baseline the owner's re-baseline
 //	officer_scoreboard{weeks?}                            the officer's own
 //	the officer's page, "Progress"                        officer_progress.go
 //
@@ -54,7 +55,19 @@ type scoreboardKPI struct {
 	Label    string              `json:"label"`
 	Kind     string              `json:"kind"`
 	Baseline *scoreboardBaseline `json:"baseline"`
-	Weeks    []scoreboardWeek    `json:"weeks"`
+	// RebaselineReady: a re-baseline would store a new baseline now (two
+	// qualifying weeks after the current one exist).
+	RebaselineReady bool             `json:"rebaseline_ready"`
+	Weeks           []scoreboardWeek `json:"weeks"`
+}
+
+// baselineJSON is b as answered (nil stays nil).
+func baselineJSON(b *metrics.Baseline) *scoreboardBaseline {
+	if b == nil {
+		return nil
+	}
+	day := func(t time.Time) string { return t.UTC().Format("2006-01-02") }
+	return &scoreboardBaseline{Value: b.Value, N: b.N, Weeks: [2]string{day(b.WeekA), day(b.WeekB)}, ComputedAt: b.ComputedAt.UTC()}
 }
 
 // scoreboardAnswer is THE shape of a scoreboard read, the API's and the
@@ -65,10 +78,8 @@ func scoreboardAnswer(sb metrics.Scoreboard) map[string]any {
 	day := func(t time.Time) string { return t.UTC().Format("2006-01-02") }
 	kpis := make([]scoreboardKPI, 0, len(sb.KPIs))
 	for _, k := range sb.KPIs {
-		out := scoreboardKPI{Metric: k.Metric.Ref(), Label: k.Metric.Label, Kind: string(k.Metric.Kind), Weeks: make([]scoreboardWeek, 0, len(k.Buckets))}
-		if b := k.Baseline; b != nil {
-			out.Baseline = &scoreboardBaseline{Value: b.Value, N: b.N, Weeks: [2]string{day(b.WeekA), day(b.WeekB)}, ComputedAt: b.ComputedAt.UTC()}
-		}
+		out := scoreboardKPI{Metric: k.Metric.Ref(), Label: k.Metric.Label, Kind: string(k.Metric.Kind), Baseline: baselineJSON(k.Baseline),
+			RebaselineReady: k.NextBaseline != nil, Weeks: make([]scoreboardWeek, 0, len(k.Buckets))}
 		for _, b := range k.Buckets {
 			out.Weeks = append(out.Weeks, scoreboardWeek{WeekStart: day(b.WeekStart), Status: string(b.Status), Value: b.Value,
 				N: b.N, Missing: b.Missing, Posts: b.Posts, Coverage: b.Coverage, UnobservedVenues: b.UnobservedVenues})
@@ -110,12 +121,46 @@ func (s *Server) handleOfficerScoreboard(w http.ResponseWriter, r *http.Request)
 	s.writeJSON(w, http.StatusOK, scoreboardAnswer(sb))
 }
 
+// handleOfficerRebaseline is POST .../defs/{officer}/scoreboard/baseline:
+// the owner's RE-BASELINE. For each KPI with two qualifying weeks after its
+// current baseline, a NEW baseline row (the next two) becomes the
+// baseline; the old rows stay. 200 {officer, kpis: [{metric, reset,
+// baseline}]} — reset false for a KPI with no such pair yet.
+func (s *Server) handleOfficerRebaseline(w http.ResponseWriter, r *http.Request) {
+	officer := r.PathValue("officer")
+	resets, err := s.officerStore.Rebaseline(r.Context(), adminOwner(r), officer, s.officerNow())
+	if errors.Is(err, metrics.ErrKPIs) {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "the officer type's " + err.Error(), "field": metrics.PolicyKPIs})
+		return
+	}
+	if err != nil {
+		s.adminStoreErr(w, "officer", err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"officer": officer, "kpis": rebaselineAnswer(resets)})
+}
+
+// rebaselineKPI is one KPI's re-baseline as answered.
+type rebaselineKPI struct {
+	Metric   string              `json:"metric"`
+	Reset    bool                `json:"reset"`
+	Baseline *scoreboardBaseline `json:"baseline"`
+}
+
+func rebaselineAnswer(resets []metrics.Reset) []rebaselineKPI {
+	out := make([]rebaselineKPI, 0, len(resets))
+	for _, r := range resets {
+		out = append(out, rebaselineKPI{Metric: r.Metric.Ref(), Reset: r.Reset, Baseline: baselineJSON(r.Baseline)})
+	}
+	return out
+}
+
 // scoreboardToolDef is officer_scoreboard's definition.
 func scoreboardToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolScoreboard,
 		Description: "Read your PROGRESS SCOREBOARD: for each KPI your officer type declares (its policy's kpis, registry metrics named name@version), " +
 			"weekly buckets over your sent posts, oldest first — value (the mean over the posts measured), n (posts measured), missing (posts with no measurement in their window), " +
-			"posts (sent that week) and coverage (did the metric source observe that week's venues at all) — and the baseline frozen from the first two full weeks with measurements. " +
+			"posts (sent that week) and coverage (did the metric source observe that week's venues at all) — and the baseline: the newest stored, frozen from the first two qualifying weeks (closed, covered, at least " + strconv.Itoa(metrics.BaselineMinMeasured) + " posts and " + strconv.Itoa(metrics.BaselineMinMeasuredPercent) + "% of the week's posts measured) or set by your owner's re-baseline. " +
 			"A week's status: ok; too_few_posts (fewer than " + strconv.Itoa(metrics.MinBucketN) + " measured: no conclusion); not_measured (coverage failed: the value is null, NEVER read it as 0); " +
 			"collecting (its posts' measurement window has not closed); no_posts. A post is measured 7 days after it was sent. " +
 			"Read-only. No significance is computed: a difference between weeks is not evidence of an effect.",

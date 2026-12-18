@@ -67,11 +67,11 @@ func (s PGStore) FirstAnswered(ctx context.Context, owner int64, officer string)
 	return *at, true, nil
 }
 
-// Baseline is Store.Baseline: the FIRST row stored for the metric.
+// Baseline is Store.Baseline: the NEWEST row stored for the metric.
 func (s PGStore) Baseline(ctx context.Context, owner int64, officer, metric string) (Baseline, bool, error) {
 	b := Baseline{Metric: metric}
 	err := s.Q.QueryRow(ctx, `SELECT value, n, week_a, week_b, computed_at FROM officer_kpi_baselines
-		 WHERE owner_id = $1 AND officer = $2 AND metric = $3 ORDER BY computed_at, id LIMIT 1`,
+		 WHERE owner_id = $1 AND officer = $2 AND metric = $3 ORDER BY computed_at DESC, id DESC LIMIT 1`,
 		owner, officer, metric).Scan(&b.Value, &b.N, &b.WeekA, &b.WeekB, &b.ComputedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Baseline{}, false, nil
@@ -84,17 +84,26 @@ func (s PGStore) Baseline(ctx context.Context, owner int64, officer, metric stri
 
 // FreezeBaseline is Store.FreezeBaseline: an INSERT only when the officer
 // has no baseline of the metric yet (officer_kpi_baselines is insert-only),
-// then the first stored row.
+// then the newest stored row.
 func (s PGStore) FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error) {
 	if _, err := s.Q.Exec(ctx, `INSERT INTO officer_kpi_baselines (owner_id, officer, metric, week_a, week_b, value, n)
 		SELECT $1, $2, $3, $4::date, $5::date, $6, $7
-		 WHERE NOT EXISTS (SELECT 1 FROM officer_kpi_baselines WHERE owner_id = $1 AND officer = $2 AND metric = $3)
-		ON CONFLICT DO NOTHING`, owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N); err != nil {
+		 WHERE NOT EXISTS (SELECT 1 FROM officer_kpi_baselines WHERE owner_id = $1 AND officer = $2 AND metric = $3)`, owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N); err != nil {
 		return Baseline{}, err
 	}
 	got, ok, err := s.Baseline(ctx, owner, officer, b.Metric)
 	if err == nil && !ok {
 		err = errors.New("the baseline was not stored")
 	}
+	return got, err
+}
+
+// InsertBaseline is Store.InsertBaseline: a NEW row, always (the
+// re-baseline); the rows before it stay.
+func (s PGStore) InsertBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error) {
+	got := Baseline{Metric: b.Metric}
+	err := s.Q.QueryRow(ctx, `INSERT INTO officer_kpi_baselines (owner_id, officer, metric, week_a, week_b, value, n)
+		VALUES ($1, $2, $3, $4::date, $5::date, $6, $7) RETURNING value, n, week_a, week_b, computed_at`,
+		owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N).Scan(&got.Value, &got.N, &got.WeekA, &got.WeekB, &got.ComputedAt)
 	return got, err
 }
