@@ -1880,7 +1880,7 @@ owner's mirrored sessions may ask (no allowlist, by operator decision).
    (`mirror:<id>`, the subject `sessions_overview` and `focus_search` name), and quotes, fenced as data, the
    window's title, the question, its options and — with a route — the routed
    message's sender, subject and body. A chief [on one of your
-   machines](chief.md#on-one-of-your-machines-preview) gets the same text typed
+   machines](chief.md#on-one-of-your-machines) gets the same text typed
    into its window, only while that machine reports the window idle (the
    sweep retries it otherwise); while that machine is not connected,
    `chief_ask` answers "ask your owner with `attention_ask`" and files
