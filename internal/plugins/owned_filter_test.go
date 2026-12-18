@@ -153,6 +153,9 @@ var pluginRowReads = map[string]string{
 	"PGStore.pairMintable":      "a name's uniqueness among the pairing owner's own (owner_id = $1)",
 	"PGStore.FileOutbound":      "an officer's draft names its owner's plugin (owner_id = $1)",
 	"PGStore.FileReadback":      "an officer's read-back names its owner's plugin (owner_id = $1)",
+	// 0248: the post-metric timer's owner list, under System, ids only; each
+	// owner is then swept as that owner (internal/api sweepPostMetrics).
+	"PGStore.PostMetricOwners": "the post-metric timer's owner list, under System: ids only, each swept as its owner",
 	// approved content sets (content_sets.go)
 	"PGStore.CreateContentSet":  "own",
 	// auto-approval policies (content_policies.go)

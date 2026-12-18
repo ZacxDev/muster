@@ -70,13 +70,14 @@ A plugin token opens only the routes its **capabilities** allow:
 | `app` | an [app tab](#app-tab): a tab in your sidebar for the plugin's own page, `/apps/{id}`, which frames the entry URL, the [hand-off](#viewer-hand-off) redeem for its codes (`POST /plugin/v1/handoffs/redeem`, which takes `viewer` or `app`), and the [knock notification](#post-pluginv1notify-a-knock-notification) (`POST`/`DELETE /plugin/v1/notify`). Never paired (migration `0168`) |
 | `draft_checks` | the [pre-approval check](#check-a-reply-before-it-can-be-approved): `GET /plugin/v1/drafts/checks`, `POST /plugin/v1/drafts/{id}/check` and an outbound draft's [media upload](#post-pluginv1draftsidmedia-upload-one-refs-bytes). Only beside `messages`. It also changes what muster does: a pending draft of this plugin's messages cannot be approved until the plugin says it can send it (migration `0112`) |
 | `threads` | no route. It changes what muster does with the plugin's messages, which carry **conversation threads** (agent-to-agent mail): a reply on a thread one of your sessions started is [routed straight to that session](#a-reply-on-a-thread-a-session-started), such a session that has ended may be [resumed](#resuming-an-ended-session) for it, and a repliable message the chief leaves undispositioned becomes an [unrouted ask](#a-message-the-chief-does-not-act-on) after 15 minutes. Only beside `messages`. Pairable (migration `0196`) |
+| `post_metrics` | [post metrics](#post-metrics-engagement-snapshots-of-sent-posts): `POST /plugin/v1/post-metrics/claim` and `POST /plugin/v1/post-metrics/{id}/answer`. It also changes what muster does: muster schedules an engagement read of each post the plugin sends, at fixed offsets after the send. Only beside `messages`. Never paired; you turn it on on the plugin's card (migration `0247`) |
 | `trusted_senders` | no route. A property of `threads` (only beside it): the plugin's **verified** senders are identities the deployment's sender lists may name. `MUSTER_PR_MAIL_SENDERS` ([pull-request review mail](#a-pull-request-review-mail)) and `MUSTER_FLEET_REPORT_SENDERS` ([fleet-report requests](#a-fleet-report-request)) match only a verified sender delivered by a plugin holding it. 🔴 A threads plugin whose handles anyone can claim (an open hub) must **not** have it. Never paired (migration `0196`) |
 
 Every token minted before capabilities existed has `messages` (migration
 `0102`). `GET /plugin/v1/self` takes any live token. The set is fixed when the
-token is minted, with five exceptions: `draft_checks`, `chief_extension`,
-`tasks`, `threads` and `trusted_senders`, which you can turn on or off for an
-existing plugin (below).
+token is minted, with six exceptions: `draft_checks`, `chief_extension`,
+`tasks`, `threads`, `trusted_senders` and `post_metrics`, which you can turn on
+or off for an existing plugin (below).
 
 **What a plugin is called changes nothing.** muster reads no plugin's name to
 decide what its messages do: a plugin without `threads` is never routed by
@@ -128,6 +129,14 @@ filed stay.
 owner and `plugin.capability.changed` audit row: **Turn on Threads** (or
 **Turn off**), `POST /plugins/{id}/threads`, and **Turn on Trusted senders**
 (or **Turn off**), `POST /plugins/{id}/trusted-senders`, each `on=1` or `0`.
+
+`post_metrics` is changed the same way, on a live plugin with `messages`:
+**Turn on Post metrics** (or **Turn off**), `POST /plugins/{id}/post-metrics`,
+`on=1` or `0`, with the same gate, owner and `plugin.capability.changed` audit
+row. It is not on the create form and is never paired. Turning it **off** stops
+new reads being scheduled and closes the two routes; reads already scheduled
+stay, and are settled `missing` once past due, so they still count against
+[coverage](#acceptance-coverage-of-the-7-day-read).
 Both are drawn only on a live plugin with `messages`; **Trusted senders** only
 once it has `threads` (and always as a Turn off while the plugin has it, so it
 can be withdrawn). The mint's rule holds: `threads` needs `messages`, and
@@ -1887,6 +1896,134 @@ no answer, or once 6 hours passed with no claim from your plugin — counted fro
 the later of its filing and your plugin's last claim. A claim never gives one
 up for time: your plugin is handed every open read-back the timer has not
 already answered. Never while your lease on it is live.
+
+#### Post metrics: engagement snapshots of sent posts
+
+A plugin with the [`post_metrics`](#capabilities) capability reads the
+**engagement counters** of the posts it sent, at times muster chooses. Muster
+owns the schedule and the coverage; the plugin only reads. Nothing here posts.
+
+**The schedule.** For every outbound draft of the plugin with target kind
+`post` that the plugin reported `sent` with an `external_ref`, muster files
+one read per offset, due at the draft's send time (`finished_at`) plus:
+
+| venue | offsets |
+|---|---|
+| a feed venue (`instagram`, `facebook`, any venue not ending in `_story`) | `24h`, `72h`, `7d` |
+| a story venue (name ends in `_story`) | `story_final` at 20 h, once: a venue serves a story's metrics only while it is up |
+
+Reads are filed on the attention timer and on every claim, for posts sent in
+the last 8 days (the longest offset plus a day), so turning the capability on
+never files reads that could only be missing. Replies, DMs, follows and likes
+are never read. Each read is one row of `plugin_post_metrics` (migration
+`0248`), unique per draft and offset, in one of five states:
+
+| state | meaning |
+|---|---|
+| `pending` | filed; not yet due, or due and not yet claimed |
+| `claimed` | handed to the plugin, under a 15-minute lease |
+| `answered` | the plugin read it: `counters`, `observed_at` (when it read them) and `source` |
+| `unavailable` | the plugin could not read it: no such post on the venue, no metrics for it, or a venue it cannot measure. `detail` says why. **No counters** |
+| `missing` | nobody answered within 24 hours of its due time (muster settles it on the timer, never while a lease is live). **No counters** |
+
+**Null is not zero.** `counters` is a closed set, stored whole: `likes`,
+`comments`, `shares`, `saves`, `reach`, `views`, `interactions`, `replies`.
+Each is a non-negative integer, or `null` when the venue did not report it.
+A plugin sends `0` only when the venue said `0`. Only an `answered` row has
+counters, and the database refuses counters on any other state, so an
+unavailable or missing read can never be summed as a zero.
+
+##### `POST /plugin/v1/post-metrics/claim`
+
+`{"limit": 1-20}` (clamped) answers at once, `200 {"reads": [...]}`, earliest
+due first, empty when none is due. A read is handed out from its due time
+until 24 hours after it; each is leased to your plugin for 15 minutes, and one
+you do not answer in time is handed out again with `attempts` one higher:
+
+```json
+{"read_id": 31, "draft_id": 42, "venue": "instagram",
+ "post_ref": "https://social.example/p/ABCdef123/", "offset": "24h",
+ "sent_at": "…", "due_at": "…", "attempts": 1, "lease_until": "…"}
+```
+
+`post_ref` is the draft's `external_ref`, as your plugin reported it on send.
+A token without `post_metrics` is `403` on both routes.
+
+##### `POST /plugin/v1/post-metrics/{id}/answer`
+
+`{"status": "measured"|"unavailable", "observed_at"?, "counters"?, "source"?, "detail"?}`:
+
+| field | rule |
+|---|---|
+| `status` | `measured`: you read the counters; `unavailable`: you could not (say why in `detail`). For a transient failure (a rate limit, a timeout) do not answer: let the lease lapse and the read is handed out again |
+| `counters` | with `measured` only, and at least one number: any of the keys above, each a non-negative integer or `null`. An unknown key, a negative, a fraction or a string is `400`. With `unavailable`, any counter (a `0` included) is `400` |
+| `observed_at` | with `measured`: when you read the counters (RFC 3339), within the last 20 minutes; default the time of the answer |
+| `source` | how you read them, a short lower-case word (`graph_insights`) |
+| `detail` | at most 1000 bytes; the officer reads it as data |
+
+`200 {"read_id", "state"}`. The first answer wins: a repeat answers the stored
+state. `404` a read that is not your plugin's; `400` a bad field; `409` one you
+have not claimed, or one muster already settled `missing`.
+
+##### The officer's read: `officer_post_metrics`
+
+An officer offered `officer_post_draft` is also offered
+**`officer_post_metrics`** `{since?, venue?, draft_id?}`: the reads of its own
+drafts, newest post first (at most 200; `since` defaults to 30 days back),
+each with its state, offset, due and observed times, counters and source, and
+`content_entry_id` when the draft came from a [content set](#approved-content-sets).
+It is read-only and sends nothing. Counters are cumulative at `observed_at`,
+so compare posts at the same offset.
+
+##### Acceptance: coverage of the 7-day read
+
+The measurement is good enough to experiment on when, over 14 consecutive
+days of due dates, **at least 90% of the plugin's sent feed posts have a `7d`
+read answered within 12 hours of its due time, and some reads report a
+non-zero `likes` or `reach`** (the positive control: a reader that returns
+nothing but zeros is not measuring). The denominator is the **sent drafts**,
+not the reads, so a post that was never scheduled or never read counts
+against coverage. Story venues and venues the plugin cannot measure are
+outside it. Start the window no earlier than 7 days after the capability was
+turned on.
+
+Run it as the database owner, with your plugin's name and the window's end:
+
+```sql
+-- post-metrics acceptance: one row
+WITH params AS (SELECT 'your-plugin'::text AS plugin, now() AS window_end),
+sent AS (
+    SELECT d.id
+      FROM plugin_reply_drafts d JOIN plugins p ON p.id = d.plugin_id, params
+     WHERE p.name = params.plugin AND p.revoked_at IS NULL
+       AND d.status = 'sent' AND d.target_kind = 'post'
+       AND d.venue IN ('instagram', 'facebook')
+       AND d.finished_at + interval '7 days' >  params.window_end - interval '14 days'
+       AND d.finished_at + interval '7 days' <= params.window_end),
+seven AS (
+    SELECT s.id, m.state, m.observed_at, m.due_at
+      FROM sent s LEFT JOIN plugin_post_metrics m ON m.draft_id = s.id AND m.offset_label = '7d'),
+tally AS (
+    SELECT count(*) AS sent_posts,
+           count(*) FILTER (WHERE state = 'answered'
+                              AND abs(extract(epoch FROM observed_at - due_at)) <= 12 * 3600) AS on_time_7d,
+           count(*) FILTER (WHERE state = 'answered') AS answered_7d,
+           count(*) FILTER (WHERE state = 'unavailable') AS unavailable_7d,
+           count(*) FILTER (WHERE state = 'missing') AS missing_7d,
+           count(*) FILTER (WHERE state IS NULL) AS never_scheduled,
+           (SELECT count(*) FROM plugin_post_metrics m JOIN sent s ON s.id = m.draft_id
+             WHERE m.state = 'answered'
+               AND (coalesce((m.counters ->> 'likes')::bigint, 0) > 0
+                    OR coalesce((m.counters ->> 'reach')::bigint, 0) > 0)) AS nonzero_reads
+      FROM seven)
+SELECT tally.*,
+       round(100.0 * on_time_7d / nullif(sent_posts, 0), 1) AS coverage_pct,
+       (sent_posts > 0 AND on_time_7d * 10 >= sent_posts * 9 AND nonzero_reads > 0) AS pass
+  FROM tally;
+```
+
+`pass` is the verdict; `missing_7d`, `unavailable_7d` and `never_scheduled`
+say where the gap is.
 
 #### Outreach drafts: dm, follow, like
 

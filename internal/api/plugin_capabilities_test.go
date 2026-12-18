@@ -25,6 +25,8 @@ var pluginRouteCapabilities = map[string]string{
 	"POST /plugin/v1/drafts/{id}/renew":            "messages",
 	"POST /plugin/v1/readbacks/claim":              "messages",
 	"POST /plugin/v1/readbacks/{id}/answer":        "messages",
+	"POST /plugin/v1/post-metrics/claim":           "post_metrics",
+	"POST /plugin/v1/post-metrics/{id}/answer":     "post_metrics",
 	"POST /plugin/v1/tasks":                        "messages or tasks",
 	"GET /plugin/v1/tasks":                         "messages",
 	"POST /plugin/v1/task-writes/claim":            "messages",
@@ -175,6 +177,13 @@ func TestEveryPluginRouteNamesOneCapability(t *testing.T) {
 			}
 			if refused, code := capabilityRefused(h, method, path, pgnChecksTok); refused {
 				t.Errorf("CONTROL %s with a draft_checks token: refused (%d); want it past the capability check", route, code)
+			}
+		case "post_metrics":
+			if !messagesRefused || !viewerRefused {
+				t.Errorf("%s: messages-only %d, viewer-only %d; want both 403, the route needs post_metrics", route, messagesCode, viewerCode)
+			}
+			if refused, code := capabilityRefused(h, method, path, pgnMetricsTok); refused {
+				t.Errorf("CONTROL %s with a post_metrics token: refused (%d); want it past the capability check", route, code)
 			}
 		case "server app":
 			if !messagesRefused || !viewerRefused || !appRefused {

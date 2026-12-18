@@ -682,8 +682,13 @@ func (s *PGStore) SetTasks(ctx context.Context, id int64, on bool) (p Plugin, ch
 // audit row). Nothing else moves with it: bound threads stay, and are routed
 // again once threads is back on. ErrInvalid for any other capability, or a set
 // the mint's rule refuses (threads off while trusted_senders is on).
+//
+// It also turns CapPostMetrics on or off (the same owner toggle on the card;
+// the mint's rule: post_metrics needs messages). Turning it off stops new
+// reads being scheduled and closes the plugin's two routes; the rows already
+// scheduled stay, and are settled missing once past due (post_metrics.go).
 func (s *PGStore) SetThreadCapability(ctx context.Context, id int64, c Capability, on bool) (p Plugin, changed bool, err error) {
-	if c != CapThreads && c != CapTrustedSenders {
+	if c != CapThreads && c != CapTrustedSenders && c != CapPostMetrics {
 		return Plugin{}, false, invalid("%q is not a threads capability", string(c))
 	}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {

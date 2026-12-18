@@ -902,6 +902,19 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    it and asks nobody), or `officer_ask_person` (which asks in either mode).
    Suspending one template (Suspend beside it on the Content tab) or the
    whole set stops it at once.
+8. **How its posts did** is read with `officer_post_metrics` (offered with
+   `officer_post_draft`), once its bound plugin has the
+   [`post_metrics`](plugins.md#post-metrics-engagement-snapshots-of-sent-posts)
+   capability: for each post of its own that went out, muster schedules
+   engagement reads at +24h, +72h and +7d after the send (a story: one, at
+   +20h), and the plugin answers each with counters (`likes`, `comments`,
+   `shares`, `saves`, `reach`, `views`, `interactions`, `replies`). A
+   counter the venue did not report is `null`, never `0`; a read the plugin
+   could not make is `unavailable`, and one nobody answered within a day of
+   its due time is `missing`. Neither has counters, and neither is a zero.
+   The officer compares posts at the same offset (`7d` with `7d`), and
+   `content_entry_id` ties a read to the content-set entry the post came
+   from. It is a read: nothing is sent.
 
 ### When it needs a person or a shell (`officer_task_create`)
 

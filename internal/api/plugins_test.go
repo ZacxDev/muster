@@ -32,6 +32,8 @@ const (
 	pgnViewerTok = "mpl_VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV"
 	// pgnChecksTok is a live token with messages and draft_checks.
 	pgnChecksTok = "mpl_KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK"
+	// pgnMetricsTok is a live token with messages and post_metrics.
+	pgnMetricsTok = "mpl_MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
 	// pgnExtTok is a live token with chief_extension alone.
 	pgnExtTok = "mpl_XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
 	// pgnTasksTok is a live token with tasks alone (0167).
@@ -81,6 +83,9 @@ func (c *countingPlugins) Authenticate(ctx context.Context, tok string) (plugins
 	case pgnTasksTok:
 		return plugins.Plugin{ID: 8, Name: "example-filer", Label: "Example filer",
 			Capabilities: []plugins.Capability{plugins.CapTasks}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
+	case pgnMetricsTok:
+		return plugins.Plugin{ID: 10, Name: "example-reader", Label: "Example reader",
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapPostMetrics}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
 	case pgnAppTok:
 		return plugins.Plugin{ID: 9, Name: "example-app", Label: "Example app",
 			Capabilities: []plugins.Capability{plugins.CapApp}, OwnerLogin: "owner@example.invalid"}.OwnedBy(authz.OperatorUserID), nil
@@ -266,6 +271,10 @@ var pluginDoorRoutes = []pluginDoorRoute{
 	// An officer's read-backs (plugin_readbacks.go).
 	{"/plugin/v1/readbacks/claim", `{"limit":1}`, "ClaimReadbacks", http.StatusOK, ""},
 	{"/plugin/v1/readbacks/5/answer", `{"status":"unknown","detail":"x"}`, "AnswerReadback", http.StatusNotFound, ""},
+	// Post-metric reads (plugin_post_metrics.go): the messages-only token is
+	// refused by the door (403, post_metrics), after only the token lookup.
+	{"/plugin/v1/post-metrics/claim", `{"limit":1}`, "", http.StatusForbidden, ""},
+	{"/plugin/v1/post-metrics/5/answer", `{"status":"unavailable","detail":"x"}`, "", http.StatusForbidden, ""},
 	{"/plugin/v1/tasks", `{"key":"tracker:abc","comment":"x"}`, "", http.StatusServiceUnavailable, ""},
 	{"/plugin/v1/messages/5/owner-answered", `{}`, "", http.StatusNotFound, ""},
 	// Plugin task references (plugin_task_refs.go). They reach the task store,

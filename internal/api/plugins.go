@@ -120,6 +120,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/threads", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginThreadsToggle)))
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/trusted-senders", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTrustedSendersToggle)))
+	// Post metrics on or off (plugin_threads_capability.go): draft-checks' gate.
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/post-metrics", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginPostMetricsToggle)))
 	// Binding a plugin to a builtin officer (plugin_outbound.go): the card's
 	// form (revoke's gate), and the admin REST door behind the hook tier.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/deliver-to", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDeliverToForm)))
@@ -187,6 +189,10 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// plugin collects and answers its own; nothing here posts.
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/claim", s.requirePluginToken(s.handlePluginReadbackClaim, plugins.CapMessages))
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/{id}/answer", s.requirePluginToken(s.handlePluginReadbackAnswer, plugins.CapMessages))
+	// Engagement reads of the plugin's sent posts (plugin_post_metrics.go):
+	// only a plugin holding post_metrics; nothing here posts.
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/post-metrics/claim", s.requirePluginToken(s.handlePluginPostMetricsClaim, plugins.CapPostMetrics))
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/post-metrics/{id}/answer", s.requirePluginToken(s.handlePluginPostMetricAnswer, plugins.CapPostMetrics))
 	// The plugin's check of a pending draft before its owner may approve it
 	// (plugin_drafts.go): only a plugin minted with draft_checks.
 	mux.HandleFunc("GET "+pluginAPIPrefix+"/drafts/checks", s.requirePluginToken(s.handlePluginDraftChecks, plugins.CapDraftChecks))
@@ -384,6 +390,8 @@ var teamPluginRoutes = map[string]bool{
 	"POST /plugin/v1/drafts/{id}/result":                        false,
 	"POST /plugin/v1/readbacks/claim":                           false,
 	"POST /plugin/v1/readbacks/{id}/answer":                     false,
+	"POST /plugin/v1/post-metrics/claim":                        false,
+	"POST /plugin/v1/post-metrics/{id}/answer":                  false,
 	"POST /plugin/v1/messages":                                  false,
 	"POST /plugin/v1/messages/{id}/owner-answered":              false,
 	"POST /plugin/v1/task-writes/claim":                         false,
