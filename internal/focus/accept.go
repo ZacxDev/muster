@@ -86,7 +86,18 @@ func plainTitle(title string) string {
 //
 // Any other refusal stores nothing: the refresh records the reason and the
 // session keeps the focus it had.
+//
+// Accept knows no other session: it is AcceptAmong with none.
 func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
+	return AcceptAmong(sum, tail, prev, prevDesc, Others{})
+}
+
+// AcceptAmong is Accept for a session among others (copied.go), with one more
+// check: any title that is not kept and IS another session's current name or
+// title (Others.Copies), checked after the cut-off rule, is ErrTitleCopied,
+// which wraps ErrTitleRule and comes back WITH sum the same way. A kept prev
+// is never judged by it.
+func AcceptAmong(sum Summary, tail, prev, prevDesc string, others Others) (Summary, error) {
 	if strings.Contains(sum.Title+sum.Description, "```") {
 		return Summary{}, ErrMarkdown
 	}
@@ -121,6 +132,9 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 		}
 		if cutOffCopy(sum.Title, tail) {
 			return sum, ErrTitleCutOff
+		}
+		if others.Copies(sum.Title) {
+			return sum, ErrTitleCopied
 		}
 	}
 	return sum, nil

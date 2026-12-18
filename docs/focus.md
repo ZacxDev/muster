@@ -721,8 +721,40 @@ The answer must be exactly a `Title: …` line and, optionally, a
   only says `billing exports`) is refused too, and the session keeps its title
   for that pass. This is the shape of a summarizer copying another session's
   name it read in the transcript and cutting it off mid-word; every other rule
-  passed such a title. A title that is another session's name **whole** is
-  not refused: nothing in the refresh knows the other sessions' names.
+  passed such a title. A copy of another session's name **whole** is the next
+  rule's;
+- **another session's name or title is refused** (checked after the cut-off
+  rule, handled exactly like the title rules): a title that is the current
+  name — the one you gave it or the automatic one — or the current focus
+  title of **another live session of yours**, compared the way the title
+  rules compare: case ignored, spaces collapsed, backticks, a leading list
+  marker and trailing punctuation removed. Punctuation inside the text is not
+  ignored (`Billing export: retry` is not `Billing export retry`), and a title
+  that only *contains* another session's name passes. The row records `the
+  summarizer's title was another session's name or title`. This is the shape
+  of a session that reads the fleet — your chief — taking a name or title it
+  read through its fleet tools as its own: whole copies passed every other
+  rule. A session's **own** name and title never count, and neither do
+  sessions that are not live (an ended conversation kept by the retention):
+  work picked up again in a new conversation is named as the old one was, and
+  that is not a copy. The rule judges **new** titles only: a title **already
+  stored** that copies another session's name or title is not healed by it —
+  it is sent back, kept when echoed and held like any other stored title, and
+  changes when the summarizer words the session's work differently. The
+  refresh reads every session's names and titles **once per pass and owner**
+  (one query, made only when a summarizer call is about to happen, so an idle
+  pass reads nothing); a title another session stores later in the same pass
+  is compared from the next pass. Its known costs: two live sessions doing the
+  same job **cannot both carry the same title** — a session dispatched to do
+  exactly what another one is titled, whose summary words it identically,
+  keeps its previous title (or, with none, gets no focus yet and the reason
+  recorded) until a summary words it differently. Two cards with one title
+  could not be told apart anyway. And because the automatic name is a
+  session's **first good title, frozen** ([the name bar](#the-name-bar)), a
+  long-lived session's original title stays its name after its title has
+  moved on, and keeps blocking every other live session from that exact title
+  for as long as it is live. A name a session has only outside its focus row
+  (an agent's display name) is not compared.
 
 Titles stored before these rules (up to the 300-character storage guard of
 migration 0023) stay until the next refresh replaces them, and are not sent

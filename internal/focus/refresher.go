@@ -36,6 +36,8 @@ import (
 //     the subject already had, which stays. A title that breaks only a title
 //     rule (ErrTitleRule) on a session that HAS a title keeps that title,
 //     stores the new description, and records the rule's reason after it.
+//     One of those rules needs the OTHER sessions' names and titles
+//     (copied.go): refreshOwner reads them once per pass, lazily.
 
 // KeyChecker is a Summarizer that can say, without being called, that it
 // cannot serve owner (ScaleDown: the owner has no OpenRouter key).
@@ -187,7 +189,22 @@ func (r *Refresher) release() { <-r.sem }
 
 // Refresh refreshes sub for owner, as owner (ctx must already act as owner).
 // Whoever asks, an unchanged tail is the fingerprint skip: no summarizer call.
+// The other sessions' labels (copied.go) are read for it alone, and only when
+// the summarizer is about to be called.
 func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outcome, error) {
+	return r.refresh(ctx, owner, sub, func() (*Taken, error) {
+		cands, err := r.Sessions.Candidates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return r.taken(ctx, cands)
+	})
+}
+
+// refresh is Refresh with the owner's live sessions' labels from taken, which
+// is called at most once, and only when the summarizer is about to be called:
+// a skipped refresh reads no labels.
+func (r *Refresher) refresh(ctx context.Context, owner int64, sub Subject, taken func() (*Taken, error)) (Outcome, error) {
 	// 🔴 A SUBJECT NOBODY CAN SEE GETS NO ROW. Visibility is decided before
 	// anything — even the key check — can record a failure, so a caller naming
 	// arbitrary (well-formed) ids cannot grow agent_focus.
@@ -235,6 +252,14 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	if r.refusedFP(owner, sub) == fp {
 		return OutcomeUnchanged, nil
 	}
+	// The labels are read before a call is reserved, so a failed read costs
+	// no part of the owner's budget.
+	t, err := taken()
+	if err != nil {
+		r.record(ctx, sub, err)
+		return OutcomeFailed, err
+	}
+	others := t.For(sub)
 	if !r.take(owner) {
 		r.record(ctx, sub, ErrCapped)
 		return OutcomeFailed, ErrCapped
@@ -253,7 +278,7 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	sum, err := r.Summarizer.Summarize(ctx, owner, req)
 	r.release()
 	if err == nil {
-		sum, err = Accept(sum, tail, prev, prevDesc)
+		sum, err = AcceptAmong(sum, tail, prev, prevDesc, others)
 	}
 	// 🔴 A TITLE THAT BREAKS ONLY A TITLE RULE costs the title, not the
 	// description: a session that has a title keeps it and stores the new
@@ -516,6 +541,22 @@ func (r *Refresher) refreshOwner(ctx context.Context, owner int64) (PassCounts, 
 			stored[f.Subject] = f.Fingerprint
 		}
 	}
+	// The owner's live sessions' labels: read once per pass, by the first
+	// refresh that calls the summarizer (none on an idle pass), and that one
+	// answer — a failure too — serves the rest of the pass. A title another
+	// refresh of the same pass stores is not in it: the next pass reads it.
+	var (
+		taken    *Taken
+		takenErr error
+		read     bool
+	)
+	loadTaken := func() (*Taken, error) {
+		if !read {
+			read = true
+			taken, takenErr = r.taken(ctx, cands)
+		}
+		return taken, takenErr
+	}
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].ActiveAt.After(cands[j].ActiveAt) })
 	pc.Candidates = len(cands)
 	n := 0
@@ -533,7 +574,7 @@ func (r *Refresher) refreshOwner(ctx context.Context, owner int64) (PassCounts, 
 			continue
 		}
 		n++
-		o, err := r.Refresh(ctx, owner, c.Subject)
+		o, err := r.refresh(ctx, owner, c.Subject, loadTaken)
 		if errors.Is(err, ErrCapped) {
 			pc.Outcomes[OutcomeFailed]++
 			pc.RateLimited = true
