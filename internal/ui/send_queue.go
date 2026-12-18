@@ -772,16 +772,20 @@ func sendQueueBox(q *ComposerQueue, off bool) g.Node {
 func sendQueueScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var box = document.getElementById('mv-queue');
   if (!box) return;
   var src = box.getAttribute('data-src');
-  var timer = null, loading = false;
+  var timer = null, loading = false, left = false;
+  // Its poll is a timeout it re-arms: left in place, the page stops it for good.
+  pageLeave(function () { left = true; clearTimeout(timer); });
   // gen moves when the page removes a row itself (Delete). A load that was
   // already in flight then read the list BEFORE the removal, so its answer is
   // dropped and the list read again: drawn, it would put the deleted row back.
   var gen = 0;
   function schedule() {
     clearTimeout(timer);
+    if (left) return;
     timer = setTimeout(load, box.querySelector('[data-active]') ? 3000 : 15000);
   }
   // menuOpen: a popover of the list is open — a row's ⋯ menu, a row's whole
@@ -1242,8 +1246,8 @@ func sendQueueScript() g.Node {
       })
       .then(load, load);
   });
-  document.addEventListener('mv-queued', load);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  pageOn(document, 'mv-queued', load);
+  pageOn(document, 'visibilitychange', function () { if (!document.hidden) load(); });
   fold();
   drawn();
   // A page drawn with a row open for editing (a no-script Edit came back here,

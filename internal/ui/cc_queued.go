@@ -116,7 +116,7 @@ var ccQueuedKeepJS = `
       if (nr && top) nr.scrollTop = top;
     };
   }
-  document.addEventListener('toggle', function (e) {
+  pageOn(document, 'toggle', function (e) {
     var d = e.target, s = ccqStore();
     if (!d || d.id !== '` + ccQueuedFoldID + `' || !d.isConnected || !s) return;
     try { if (d.open) s.removeItem(ccqKey()); else s.setItem(ccqKey(), '1'); } catch (err) {}

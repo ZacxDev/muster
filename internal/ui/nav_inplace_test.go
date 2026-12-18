@@ -1,8 +1,8 @@
 package ui
 
 import (
+	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -144,7 +144,7 @@ func TestTheInPlaceDestinationsNeedNoAssetTheOtherLacks(t *testing.T) {
 
 // TestTheRenderedViewIsAnInPlacePage: its <body> says it can be left and
 // entered in place, its conversation keeps it out of htmx's history cache,
-// and the router's script comes before every page-scoped script it records.
+// and its head loads the router.
 func TestTheRenderedViewIsAnInPlacePage(t *testing.T) {
 	doc := renderRaw(t, MirrorViewPage(MirrorViewView{Host: "h", Session: "s", Interactive: true}))
 	body := regexp.MustCompile(`<body[^>]*>`).FindString(doc)
@@ -157,21 +157,19 @@ func TestTheRenderedViewIsAnInPlacePage(t *testing.T) {
 	if !regexp.MustCompile(`<main id="mv-log" data-hx-history="false"`).MatchString(doc) {
 		t.Error("#mv-log does not keep the view out of htmx's history cache")
 	}
-	router := strings.Index(doc, `src="`+web.Asset(navInPlaceSrc)+`"`)
-	first := strings.Index(doc, PageScopedAttr+`=""`)
-	if router < 0 || first < 0 || router > first {
-		t.Errorf("the router's script (at %d) must precede the first page-scoped script (at %d)", router, first)
+	head := doc[:strings.Index(doc, "</head>")]
+	if !strings.Contains(head, `src="`+web.Asset(navInPlaceSrc)+`"`) {
+		t.Error("the view's head does not load the router")
 	}
 }
 
-// navScopedLedger is every page-scoped script on a Rendered view, each by a
-// line only it carries. 🔴 THE SET, BOTH WAYS: a script added to the page
-// unguarded and untagged leaks a listener per in-place visit; a script with a
-// once-per-window guard tagged would lose its bindings on the first leave and
-// never make them again. Either change fails here and must be decided.
-var navScopedLedger = []string{
+// navPageScriptLedger is every Rendered-view script that cleans up after
+// itself on PageLeaveEvent (pageLeaveJS), each by a line only it carries.
+var navPageScriptLedger = []string{
 	"var btn = document.getElementById('mv-text');",       // composerRevealScript
 	"window.musterRank is EVERY search picker",            // composerMenuScript
+	"var more = document.getElementById('mv-send-more');", // sendMenuScript
+	"var box = document.getElementById('mv-queue');",      // sendQueueScript
 	"var cb = document.getElementById('mv-to-chief');",    // viewChiefScript
 	"box.removeAttribute('data-compose-pending",           // composerPinScript
 	"function mpkB64ToBuf(s)",                             // stepUpScript
@@ -182,47 +180,157 @@ var navScopedLedger = []string{
 	"window.__musterRestoreParts",                         // mirrorViewScript
 }
 
-func TestTheRenderedViewsPageScriptsAreScoped(t *testing.T) {
-	doc := renderString(t, MirrorViewPage(MirrorViewView{Host: "h", Session: "s", Interactive: true, Chief: true, Upload: UploadPath,
-		Succession: &SuccessionView{}}))
-	var scoped []string
-	for _, m := range regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`).FindAllStringSubmatch(doc, -1) {
-		if strings.Contains(m[1], PageScopedAttr) {
-			scoped = append(scoped, m[2])
+// navWindowOnceLedger is every Rendered-view script that binds directly
+// because it binds ONCE PER WINDOW (the guard named beside it): what it binds
+// is meant to outlive the page, and released on a leave it would never be
+// made again.
+var navWindowOnceLedger = []string{
+	"if (window.__musterNavInPlace) return;",                              // the router itself
+	"var firstRun = !window.__cgTaskModalInit;",                           // task modal
+	"if (window.musterViews) return;",                                     // view frames
+	"window.musterViewStream = window.musterViewStream || (function () {", // the view stream singleton (resets on leave)
+	"if (window.musterComposerFit) return;",                               // composer fit
+	"if (!window.musterDraft) {",                                          // drafts
+	"if (window.__musterAttachRevoke) return;",                            // attachments' revoke
+	"if (window.__musterFloatingMenu) return;",                            // floating menus
+	"var w = window.__musterAgentTitleFit;",                               // title fit
+	"if (window.musterToolGroups) return;",                                // tool groups
+	"if (window.muClamp) {",                                               // bubble clamp
+	"if (window.musterChatTime) {",                                        // chat time
+	"if (window.muTabs) return;",                                          // tabs
+	"if (window.muFocusHistory) return;",                                  // focus history
+	"if (window.muIndex) return;",                                         // message index
+	"if (root.musterChatSearchCore && root.muSearch) return;",             // chat search
+	"var APP_TAG = document.currentScript;",                               // app.js (initGlobal, __cgInit)
+	"if (window.__musterImageViewer) return;",                             // image viewer
+	"P = window.__musterPDF = {",                                          // pdf viewer
+	"if (window.__muAskSendGate) return;",                                 // ask send gate
+	"if (window.__muAskCard) return;",                                     // ask card
+	"if (window.__musterQuickActionsInit) return;",                        // quick actions
+	"if (window.__musterPWA) return;",                                     // pwa
+	"if (window.__musterSwapInline) return;",                              // swap inline
+}
+
+// navBindRe is a binding that outlives the page's elements: a listener on
+// window, document, <body> or a visual viewport, an interval, a socket or a
+// stream.
+var navBindRe = regexp.MustCompile(`(?:\bwindow|\bdocument(?:\.body)?|visualViewport)\.addEventListener\(|\bsetInterval\(|new WebSocket\(|new EventSource\(`)
+
+// navScriptsOf is every script body of doc (static ones expanded).
+func navScriptsOf(doc string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`(?s)<script\b[^>]*>(.*?)</script>`).FindAllStringSubmatch(doc, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+// navLeaveViolations is what is wrong with doc's scripts against the two
+// ledgers: a script that binds with no cleanup and no once-per-window entry,
+// a page script that binds around its cleanup, a ledger entry that matches
+// no script or several.
+func navLeaveViolations(doc string) []string {
+	var bad []string
+	pageHits := map[string]int{}
+	onceHits := map[string]int{}
+	for i, s := range navScriptsOf(doc) {
+		page := strings.Contains(s, pageLeaveJS)
+		binds := navBindRe.FindAllString(strings.ReplaceAll(s, pageLeaveJS, ""), -1)
+		if page && strings.Contains(s, "pageOn(window, 'pagehide',") {
+			// A socket or stream of a page script is closed by its own
+			// pagehide, which its cleanup runs.
+			binds = slices.DeleteFunc(binds, func(b string) bool { return strings.HasPrefix(b, "new ") })
 		}
-	}
-	if len(scoped) != len(navScopedLedger) {
-		t.Errorf("%d page-scoped scripts on the view, the ledger names %d", len(scoped), len(navScopedLedger))
-	}
-	for _, line := range navScopedLedger {
+		head := strings.TrimSpace(s)
+		if len(head) > 70 {
+			head = head[:70]
+		}
+		if page {
+			n := 0
+			for _, l := range navPageScriptLedger {
+				if strings.Contains(s, l) {
+					pageHits[l]++
+					n++
+				}
+			}
+			if n != 1 {
+				bad = append(bad, fmt.Sprintf("script %d cleans up but matches %d page-script entries: %q", i, n, head))
+			}
+			if len(binds) > 0 {
+				bad = append(bad, fmt.Sprintf("script %d binds around its cleanup (%v): %q", i, binds, head))
+			}
+			continue
+		}
+		if len(binds) == 0 {
+			continue
+		}
 		n := 0
-		for _, s := range scoped {
-			if strings.Contains(s, line) {
+		for _, l := range navWindowOnceLedger {
+			if strings.Contains(s, l) {
+				onceHits[l]++
 				n++
 			}
 		}
 		if n != 1 {
-			t.Errorf("%d page-scoped scripts carry %q, want exactly 1", n, line)
+			bad = append(bad, fmt.Sprintf("script %d binds (%v) with no page-leave cleanup and %d once-per-window entries: %q", i, binds, n, head))
 		}
+	}
+	for _, l := range navPageScriptLedger {
+		if pageHits[l] != 1 {
+			bad = append(bad, fmt.Sprintf("page-script entry %q matches %d scripts that clean up, want 1", l, pageHits[l]))
+		}
+	}
+	for _, l := range navWindowOnceLedger {
+		if onceHits[l] != 1 {
+			bad = append(bad, fmt.Sprintf("once-per-window entry %q matches %d binding scripts, want 1", l, onceHits[l]))
+		}
+	}
+	return bad
+}
+
+// navLedgerView is the Rendered view with every optional part that carries a
+// script: the chief strip, a succession, uploads, a step-up, the send queue.
+func navLedgerView(t *testing.T) string {
+	return renderString(t, MirrorViewPage(MirrorViewView{Host: "h", Session: "s", Interactive: true, Chief: true, Upload: UploadPath,
+		Succession: &SuccessionView{}, StepUp: stepUpFixture(), Queue: &ComposerQueue{Src: "/send-queue?host=h&session=s"}}))
+}
+
+// TestEveryRenderedViewScriptThatBindsCleansUp: 🔴 THE SET, BOTH WAYS. Every
+// script on a Rendered view that binds past its own elements either undoes it
+// on PageLeaveEvent (pageLeaveJS, binding only through it) or is a
+// once-per-window script, named. A script added unguarded with no cleanup
+// leaks a listener set per in-place visit; a once-per-window script given a
+// cleanup would lose its bindings on the first leave for good. Either fails
+// here and must be decided.
+func TestEveryRenderedViewScriptThatBindsCleansUp(t *testing.T) {
+	doc := navLedgerView(t)
+	for _, b := range navLeaveViolations(doc) {
+		t.Error(b)
+	}
+	// CONTROLS, on the same page: a page script that forgets its cleanup, and
+	// one that binds around it, are both refused.
+	forgot := strings.Replace(doc, pageLeaveJS, "", 1)
+	if len(navLeaveViolations(forgot)) == 0 {
+		t.Error("CONTROL: a page script with its cleanup removed was not refused")
+	}
+	around := strings.Replace(doc, "pageOn(document, 'visibilitychange', poll);", "document.addEventListener('visibilitychange', poll);", 1)
+	if around == doc || len(navLeaveViolations(around)) == 0 {
+		t.Error("CONTROL: a page script binding around its cleanup was not refused")
 	}
 }
 
-// TestTheNavInPlaceScriptFixtureIsCurrent: e2e/testdata/nav-inplace.js is the
-// script the pages load, byte for byte, so e2e/nav-inplace.test.mjs tests it.
-func TestTheNavInPlaceScriptFixtureIsCurrent(t *testing.T) {
-	got, err := fs.ReadFile(web.Files, strings.TrimPrefix(navInPlaceSrc, "/"))
-	if err != nil || !strings.Contains(string(got), "__musterPage") {
-		t.Fatalf("CONTROL: %s is not the in-place script (%v)", navInPlaceSrc, err)
-	}
-	path := filepath.Join("..", "..", "e2e", "testdata", "nav-inplace.js")
+// TestThePageLeaveFixtureIsCurrent: e2e/testdata/page-leave.js is pageLeaveJS
+// byte for byte, so e2e/nav-inplace.test.mjs tests what the pages carry.
+func TestThePageLeaveFixtureIsCurrent(t *testing.T) {
+	path := filepath.Join("..", "..", "e2e", "testdata", "page-leave.js")
 	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(path, got, 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(pageLeaveJS), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
 	want, err := os.ReadFile(path)
-	if err != nil || string(want) != string(got) {
-		t.Errorf("%s is not the current in-place script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/ui -run TestTheNavInPlaceScriptFixtureIsCurrent", path, err)
+	if err != nil || string(want) != pageLeaveJS {
+		t.Errorf("%s is not the current pageLeaveJS (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/ui -run TestThePageLeaveFixtureIsCurrent", path, err)
 	}
 }

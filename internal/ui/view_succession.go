@@ -181,6 +181,11 @@ func viewStreamScript() g.Node {
 	return Script(g.Raw(`
 window.musterViewStream = window.musterViewStream || (function () {
   var es = null, wants = {}, handlers = {};
+  // reset forgets the page's wants and handlers and closes the stream: the
+  // page that asked for them was left in place (nav_inplace.go). Bound once,
+  // with the singleton.
+  function reset() { wants = {}; handlers = {}; if (es) { try { es.close(); } catch (e) {} es = null; } }
+  document.addEventListener('` + PageLeaveEvent + `', reset);
   function sync() {
     var any = false;
     for (var k in wants) if (wants[k]) any = true;
@@ -195,9 +200,7 @@ window.musterViewStream = window.musterViewStream || (function () {
   return {
     on: function (name, fn) { (handlers[name] = handlers[name] || []).push(fn); if (es) es.addEventListener(name, fn); },
     want: function (key, on) { wants[key] = !!on; sync(); },
-    // reset forgets the page's wants and handlers and closes the stream: the
-    // page that asked for them was left in place (nav_inplace.go).
-    reset: function () { wants = {}; handlers = {}; if (es) { try { es.close(); } catch (e) {} es = null; } }
+    reset: reset
   };
 })();
 `))
@@ -208,8 +211,9 @@ window.musterViewStream = window.musterViewStream || (function () {
 // while a succession of this view is open (proposed or starting), or once the
 // owner sends the chief a line from this view.
 func successionScript() g.Node {
-	return Script(pageScoped(), g.Raw(`
+	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var box = document.getElementById('mv-succession');
   var follow = document.getElementById('mv-follow');
   var stay = document.getElementById('mv-follow-stay');
@@ -295,10 +299,10 @@ func successionScript() g.Node {
     stayed = true; if (timer) clearTimeout(timer); follow.hidden = true;
     var el = cur(); if (el) markJumped(el.getAttribute('data-succession'));
   });
-  document.addEventListener('mv-chief-sent', function () { listen(); refresh(); });
+  pageOn(document, 'mv-chief-sent', function () { listen(); refresh(); });
   // A page that comes back asks again once (a missed event: a phone asleep, a dropped stream).
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
-  window.addEventListener('pageshow', function (ev) { if (ev.persisted) refresh(); });
+  pageOn(document, 'visibilitychange', function () { if (!document.hidden) refresh(); });
+  pageOn(window, 'pageshow', function (ev) { if (ev.persisted) refresh(); });
   wire();
   seen(cur());
   // A Back or Forward to this view may be drawn from the browser's cache, as

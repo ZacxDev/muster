@@ -614,8 +614,9 @@ function mpkFresh(p) { return p && (Date.now() - p.at) < mpkMaxAge; }
 const StepUpFreshForHeader = "X-Muster-Fresh-For"
 
 func stepUpScript() g.Node {
-	return Script(pageScoped(), g.Raw(PasskeyJS + PasskeyPrefetchJS + `
+	return Script(g.Raw(PasskeyJS + PasskeyPrefetchJS + `
 window.musterStepUp = (function () {
+` + pageLeaveJS + `
   var dlg = document.getElementById('term-confirm');
   if (!dlg) return null;
   var path = dlg.getAttribute('data-confirm');
@@ -815,7 +816,7 @@ window.musterStepUp = (function () {
         // Read now as well as on each tick: the top opens its dialog in ask,
         // and a close inside the first tick must still count.
         var d0 = topDialog(), seen = !!(d0 && d0.open);
-        var iv = setInterval(function () {
+        var iv = pageEvery(function () {
           if (confirmed) { clearInterval(iv); return; }
           var d = topDialog();
           if (d && d.open) { seen = true; return; }
@@ -1038,7 +1039,7 @@ window.musterStepUp = (function () {
     if (v === null || v === undefined || v === '' || isNaN(+v)) return;
     freshUntil = performance.now() + (+v);
   }
-  document.addEventListener('htmx:afterRequest', function (ev) {
+  pageOn(document, 'htmx:afterRequest', function (ev) {
     var x = ev.detail && ev.detail.xhr;
     if (x && x.getResponseHeader) slid(x.getResponseHeader('` + StepUpFreshForHeader + `'));
   });

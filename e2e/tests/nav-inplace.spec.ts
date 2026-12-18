@@ -14,8 +14,9 @@ import { cc, MirrorRig } from '../lib/mirrorhost';
 //      listener's positive control is a real reload at the end);
 //   2. the address is the row's, Back and Forward walk the hops — in place;
 //   3. the new view is live after the swap (a line appended to its transcript
-//      streams in), and exactly ONE view socket is open after every hop — the
-//      left view's is closed, not leaked;
+//      streams in), exactly ONE view socket is open after every hop — the
+//      left view's is closed, not leaked — and after three views the page's
+//      poll runs once per tick (its left views' handlers are gone);
 //   4. the sidebar keeps its scroll offset and marks the tapped row; the
 //      drawer closes on arrival (desktop and phone).
 //
@@ -130,6 +131,19 @@ test.describe('desktop', () => {
     await rowOf(page, CHARLIE).click();
     await arrived(page, w, CHARLIE);
     expect(w.seen, 'one socket per view visited, no more').toBe(3);
+
+    // NO DUPLICATED HANDLERS after three visits: the questions poll
+    // (mirror_ask.go, every 3 s) runs once per tick, not once per view ever
+    // visited. Counted by path over 6.5 s: one live poll asks 2-3 times;
+    // three (the two left views' leaked beside this one's) would ask 6+.
+    const asksPath = new URL(origin + (await page.locator('#mv-asks').getAttribute('data-src'))).pathname;
+    let polls = 0;
+    const onReq = (r: { url(): string }) => { if (new URL(r.url()).pathname === asksPath) polls++; };
+    page.on('request', onReq);
+    await page.waitForTimeout(6_500);
+    page.off('request', onReq);
+    expect(polls, 'CONTROL: the poll is seen at all').toBeGreaterThan(0);
+    expect(polls, 'one questions poll, not one per view visited').toBeLessThanOrEqual(3);
 
     // ── Back, Back, Forward: in place, each live ──
     await page.goBack();

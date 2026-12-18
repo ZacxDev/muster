@@ -282,8 +282,9 @@ func SubagentTailFragment(v SubagentTailView) g.Node {
 // time ticks. Every node it inserts is server-rendered HTML
 // (SubagentTailFragment), whose text gomponents escaped.
 func subagentCardScript() g.Node {
-	return Script(pageScoped(), g.Raw(`
+	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var log = document.getElementById('mv-log');
   if (!log) return;
   var src = log.getAttribute('data-subagent-src');
@@ -304,11 +305,11 @@ func subagentCardScript() g.Node {
       .then(function (html) { var t = card.querySelector('[data-subagent-tail]'); if (t) t.innerHTML = html; })
       .catch(function () { var t = card.querySelector('[data-subagent-tail]'); if (t) t.innerHTML = '<p data-subagent-note class="text-muted">Couldn\'t load its steps.</p>'; });
   }
-  document.addEventListener('toggle', function (e) {
+  pageOn(document, 'toggle', function (e) {
     var c = e.target;
     if (c && c.hasAttribute && c.hasAttribute('data-subagent-card') && c.open) load(c);
   }, true);
-  setInterval(function () {
+  pageEvery(function () {
     [].forEach.call(log.querySelectorAll('details[data-subagent-card][open]'), load);
   }, 3000);
   function tick() {
@@ -318,7 +319,7 @@ func subagentCardScript() g.Node {
       if (st > 0) el.textContent = fmt((en ? +en : now) - st);
     });
   }
-  setInterval(tick, 1000);
+  pageEvery(tick, 1000);
   tick();
 })();
 `))

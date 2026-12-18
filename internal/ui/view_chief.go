@@ -275,8 +275,9 @@ func viewChiefSend(v ComposerView) g.Node {
 // stylesheet's (see the file's header): nothing it does decides where a line
 // goes. The strip's stream is opened only while the mode is chief.
 func viewChiefScript() g.Node {
-	return Script(pageScoped(), g.Raw(`
+	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var compose = document.getElementById('mv-compose');
   var form = document.getElementById('mv-form');
   var input = document.getElementById('mv-input');
@@ -328,7 +329,7 @@ func viewChiefScript() g.Node {
   }
   function listen(on) {
     if (vs) vs.want('chief', on);
-    if (on && !timer) timer = setInterval(refresh, 20000);
+    if (on && !timer) timer = pageEvery(refresh, 20000);
     if (!on && timer) { clearInterval(timer); timer = null; }
   }
   function apply() {
@@ -415,8 +416,8 @@ func viewChiefScript() g.Node {
   cb.addEventListener('change', function () { save(cb.checked); apply(); });
   // The composer says a line went to the chief (composer_pending.go): its
   // "working…" is drawn by the server as soon as the turn is counted.
-  document.addEventListener('mv-chief-sent', refresh);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  pageOn(document, 'mv-chief-sent', refresh);
+  pageOn(document, 'visibilitychange', function () { if (!document.hidden) refresh(); });
   cb.checked = !!load();
   apply();
 })();

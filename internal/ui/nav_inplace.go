@@ -20,21 +20,19 @@ import (
 //
 // What makes the swap safe now, in three parts:
 //
-//   - THE PAGE SCOPE (navInPlaceJS's first half). A script whose tag carries
-//     PageScopedAttr has every window/document/body listener, timer, animation
-//     frame, observer and EventSource it makes while it runs — and every one
-//     made later from inside those listeners and timers — recorded against the
-//     page on screen. When the page is left (a body swap, a history restore),
-//     its `pagehide` listeners are run as a real unload would run them (the
-//     view saves its snapshot and closes its socket; the composer saves its
-//     draft), PageLeaveEvent is dispatched, and everything recorded is
-//     removed, cleared, disconnected and closed. A script with a
-//     once-per-window guard is NOT tagged: what it binds is meant to outlive
-//     the page (the snapshot store's warming socket, mirror-snap.js, among
-//     them). A socket a page reopens from its own onclose is not recorded —
-//     the page's pagehide is what stops it (the view's sets its closed flag).
+//   - EACH PAGE SCRIPT CLEANS UP AFTER ITSELF. A Rendered-view script that
+//     binds outside its own elements carries pageLeaveJS and binds through it:
+//     pageOn (a window/document/visualViewport listener) and pageEvery (an
+//     interval). On PageLeaveEvent — dispatched when the page is being left by
+//     a swap or a history restore — it runs its own pagehide handlers as a
+//     real unload would (the view saves its snapshot and closes its socket,
+//     the composer marks its sends gone), then removes every listener and
+//     clears every interval it made, and unbinds itself. A script with a
+//     once-per-window guard binds directly: what it binds is meant to outlive
+//     the page. TestEveryRenderedViewScriptThatBindsCleansUp holds both sets,
+//     and that no page script binds around the helper.
 //
-//   - THE ROUTER (its second half). A click on a row carrying NavInPlaceAttr,
+//   - THE ROUTER (navInPlaceJS). A click on a row carrying NavInPlaceAttr,
 //     on a page that can be left this way (a boosted body, or one marked
 //     NavInPlacePageAttr), is fetched with htmx into <body>: htmx pushes the
 //     URL (the redirect's, for an agent's latest session) before the swap, so
@@ -66,10 +64,6 @@ const NavInPlaceAttr = "data-nav-inplace"
 // A boosted <body> (hx-boost="true") already is: every script on it was
 // written for boosted swaps.
 const NavInPlacePageAttr = "data-nav-inplace-page"
-
-// PageScopedAttr marks a <script> whose bindings belong to the page it runs
-// on: they are released when the page is left (the page scope above).
-const PageScopedAttr = "data-page-scoped"
 
 // PageLeaveEvent is dispatched on document when the page on screen is being
 // left by a swap (never by a real unload, which needs none).
@@ -107,11 +101,27 @@ func navInPlaceHref(href string) bool {
 	return ok && name != "" && !strings.Contains(name, "/")
 }
 
-// pageScoped is PageScopedAttr, for a page script's tag: Script(pageScoped(),
-// g.Raw(js)). ONLY for a script with no once-per-window guard around what it
-// binds — a guarded binding released with the page would never be made
-// again (TestTheMirroredViewsPageScriptsAreScoped holds the set).
-func pageScoped() g.Node { return g.Attr(PageScopedAttr, "") }
+// pageLeaveJS is a page script's cleanup, placed first inside its IIFE (the
+// scope its bindings are made in): pageOn(target, type, fn, opts) binds a
+// listener that outlives the page's elements, pageEvery(fn, ms) an interval,
+// pageLeave(fn) any other work; on PageLeaveEvent all of it is undone, newest
+// first, a window pagehide handler run (persisted: false) before it is
+// removed, and the script's own PageLeaveEvent listener removed with it — so
+// three visits of a page leave one set of bindings, never three.
+const pageLeaveJS = `  var pageOffs = [];
+  function pageOn(t, type, fn, opts) {
+    t.addEventListener(type, fn, opts);
+    pageOffs.push(function () { t.removeEventListener(type, fn, opts); });
+    if (t === window && type === 'pagehide') pageOffs.push(function () { fn.call(window, { type: 'pagehide', persisted: false }); });
+  }
+  function pageEvery(fn, ms) { var id = setInterval(fn, ms); pageOffs.push(function () { clearInterval(id); }); return id; }
+  function pageLeave(fn) { pageOffs.push(fn); }
+  document.addEventListener('` + PageLeaveEvent + `', function pageLeft() {
+    document.removeEventListener('` + PageLeaveEvent + `', pageLeft);
+    var fs = pageOffs;
+    pageOffs = [];
+    for (var i = fs.length - 1; i >= 0; i--) { try { fs[i](); } catch (e) {} }
+  });`
 
 func navInPlaceJS() string {
 	tone := func(current bool) string {
@@ -121,110 +131,15 @@ func navInPlaceJS() string {
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	return `
 (function () {
-  if (window.__musterPage) return;
+  if (window.__musterNavInPlace) return;
+  window.__musterNavInPlace = true;
 
-  // ---- The page scope ----------------------------------------------------
-  var SCOPED = ` + q(PageScopedAttr) + `;
-  var ET = EventTarget.prototype, add = ET.addEventListener, rem = ET.removeEventListener;
-  var wraps = new WeakMap();
-  function fresh() { return { ls: [], t: {}, iv: {}, raf: {}, obs: [], sock: [] }; }
-  var P = window.__musterPage = { depth: 0, cur: fresh(), leave: leave };
-  // recording: inside a tagged script's own run, or inside a listener or
-  // timer such a script made.
-  function recording() {
-    if (P.depth > 0) return true;
-    var s = document.currentScript;
-    return !!(s && s.hasAttribute && s.hasAttribute(SCOPED));
-  }
-  function inScope(fn) {
-    return function () { P.depth++; try { return fn.apply(this, arguments); } finally { P.depth--; } };
-  }
-  // What outlives a body swap: anything that is not an element inside
-  // <body> (window, document, visualViewport, a MediaQueryList, a socket),
-  // and <body> and <html> themselves.
-  function outlives(t) { return !(t instanceof Element) || t === document.body || t === document.documentElement; }
-  ET.addEventListener = function (type, fn, opts) {
-    var self = this == null ? window : this;
-    if (fn && outlives(self) && recording()) {
-      var w = fn;
-      if (typeof fn === 'function') { w = wraps.get(fn); if (!w) { w = inScope(fn); wraps.set(fn, w); } }
-      P.cur.ls.push([self, type, w, opts]);
-      return add.call(self, type, w, opts);
-    }
-    return add.call(self, type, fn, opts);
-  };
-  ET.removeEventListener = function (type, fn, opts) {
-    var self = this == null ? window : this;
-    var w = typeof fn === 'function' ? wraps.get(fn) : null;
-    if (w) rem.call(self, type, w, opts);
-    return rem.call(self, type, fn, opts);
-  };
-  var st = window.setTimeout, ct = window.clearTimeout, si = window.setInterval, ci = window.clearInterval;
-  var rq = window.requestAnimationFrame, cr = window.cancelAnimationFrame;
-  var slice = Array.prototype.slice;
-  window.setTimeout = function (fn, ms) {
-    if (typeof fn !== 'function' || !recording()) return st.apply(window, arguments);
-    var s = P.cur, args = slice.call(arguments, 2), id;
-    id = st.call(window, function () { delete s.t[id]; P.depth++; try { fn.apply(window, args); } finally { P.depth--; } }, ms);
-    s.t[id] = 1;
-    return id;
-  };
-  window.setInterval = function (fn, ms) {
-    if (typeof fn !== 'function' || !recording()) return si.apply(window, arguments);
-    var args = slice.call(arguments, 2);
-    var id = si.call(window, function () { P.depth++; try { fn.apply(window, args); } finally { P.depth--; } }, ms);
-    P.cur.iv[id] = 1;
-    return id;
-  };
-  if (rq) window.requestAnimationFrame = function (fn) {
-    if (typeof fn !== 'function' || !recording()) return rq.apply(window, arguments);
-    var s = P.cur, id;
-    id = rq.call(window, function (ts) { delete s.raf[id]; P.depth++; try { fn.call(window, ts); } finally { P.depth--; } });
-    s.raf[id] = 1;
-    return id;
-  };
-  // Constructors made while recording are the page's.
-  function track(name, list) {
-    var C = window[name];
-    if (typeof C !== 'function' || typeof Proxy !== 'function' || typeof Reflect !== 'object') return;
-    window[name] = new Proxy(C, { construct: function (T, a, nt) {
-      var o = Reflect.construct(T, a, nt);
-      if (recording()) {
-        var l = P.cur[list];
-        if (list === 'sock') P.cur.sock = l = l.filter(function (x) { return x.readyState < 2; });
-        l.push(o);
-      }
-      return o;
-    } });
-  }
-  track('WebSocket', 'sock');
-  track('EventSource', 'sock');
-  track('ResizeObserver', 'obs');
-  track('MutationObserver', 'obs');
-  track('IntersectionObserver', 'obs');
-
-  // leave releases the page on screen: its unload work first (as a real
-  // unload would run it), then everything it holds.
+  // leave tells the page on screen it is being left: each page script
+  // undoes its own bindings (pageLeaveJS), the agent chat closes its socket,
+  // the view stream singleton resets. Idempotent: a script's listener goes
+  // with its first leave.
   function leave() {
-    var s = P.cur;
     try { document.dispatchEvent(new CustomEvent(` + q(PageLeaveEvent) + `)); } catch (e) {}
-    var ev;
-    try { ev = new PageTransitionEvent('pagehide', { persisted: false }); } catch (e) { ev = new Event('pagehide'); }
-    s.ls.forEach(function (l) {
-      if (l[0] === window && l[1] === 'pagehide' && typeof l[2] === 'function') { try { l[2].call(window, ev); } catch (e) {} }
-    });
-    P.cur = fresh();
-    s.ls.forEach(function (l) { try { rem.call(l[0], l[1], l[2], l[3]); } catch (e) {} });
-    var k;
-    for (k in s.t) ct.call(window, +k);
-    for (k in s.iv) ci.call(window, +k);
-    if (cr) for (k in s.raf) cr.call(window, +k);
-    s.obs.forEach(function (o) { try { o.disconnect(); } catch (e) {} });
-    s.sock.forEach(function (o) { try { if (o.readyState < 2) o.close(); } catch (e) {} });
-    // The view's one /events stream (view_succession.go) is a window-wide
-    // singleton whose handlers are the page's.
-    var vs = window.musterViewStream;
-    if (vs && vs.reset) { try { vs.reset(); } catch (e) {} }
   }
 
   // ---- The router --------------------------------------------------------
@@ -392,10 +307,10 @@ func navInPlaceJS() string {
 
 var navInPlaceSrc = staticJS("nav-inplace", navInPlaceJS())
 
-// navInPlaceScript is the page scope and router's tag, in the HEAD of every
-// document a row is tapped on or opens in place (the shell, an agent's page, a
-// task's, a Rendered view): before any page script it records, and — unlike a
-// parser-blocking script in <body> — before anything is painted
+// navInPlaceScript is the router's tag, in the HEAD of every document a row
+// is tapped on or opens in place (the shell, an agent's page, a task's, a
+// Rendered view): its popstate listener must be bound before htmx's own, and —
+// unlike a parser-blocking script in <body> — it runs before anything is painted
 // (TestTheViewPagesPaintWholeBeforeAnyScript). Those heads name the same
 // assets, so a hop between them is never refused by sameAssets.
 func navInPlaceScript() g.Node { return staticScript(navInPlaceSrc) }

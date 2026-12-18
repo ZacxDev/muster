@@ -382,8 +382,8 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(feat.Brand),
-				// The page scope and the sidebar's in-place router (nav_inplace.go):
-				// in the head, so it runs before any page script it records.
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
 				navInPlaceScript(),
 				// Stripped too: it is the same string on the same document, and a tab
 				// title reading `**fix** the `+"`chip`"+` row · muster` is the same defect in
