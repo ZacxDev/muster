@@ -236,11 +236,13 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 }
 
 // repository is the repository f works in, by THE ONE repository rule
-// (focus.RepoOf): its window's github_repo, else its repo (the checkout
-// folder, or an agent's repository), else the one repository its pull
-// requests name (soleRepoOf: the report's
-// pull requests are not in time order, so there is no "newest"). The page
-// groups by its RepoKey (case-insensitive); "" is the "Other" section, last.
+// (focus.RepoOf): a vote among its pull requests in the window, plus one for
+// its checkout's repository (most recently seen first as the collector ordered them, prRepos;
+// for a row built without them — a decoded report — as the report lists
+// them, in name order: prRepoList), else its window's
+// github_repo, else its repo (the checkout folder, or an agent's
+// repository). The page groups by its RepoKey; "" is the "Other" section,
+// last.
 func (f fleetSession) repository() string {
 	deref := func(p *string) string {
 		if p == nil {
@@ -248,27 +250,23 @@ func (f fleetSession) repository() string {
 		}
 		return *p
 	}
-	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), soleRepoOf(f.PRs))
+	prs := f.prRepos
+	if prs == nil {
+		prs = prRepoList(f.PRs)
+	}
+	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), prs)
 }
 
-// soleRepoOf is the <owner>/<name> every "<owner>/<name>#<n>" in prs names,
-// when they name exactly one (case-insensitively); "" otherwise. Entries not
-// of that shape are skipped.
-func soleRepoOf(prs []string) string {
-	one := ""
+// prRepoList is the <owner>/<name> of each "<owner>/<name>#<n>" in prs, in
+// prs' order. Entries not of that shape are skipped.
+func prRepoList(prs []string) []string {
+	var out []string
 	for _, p := range prs {
-		i := strings.LastIndexByte(p, '#')
-		if i <= 0 {
-			continue
-		}
-		switch r := p[:i]; {
-		case one == "":
-			one = r
-		case !strings.EqualFold(one, r):
-			return ""
+		if i := strings.LastIndexByte(p, '#'); i > 0 {
+			out = append(out, p[:i])
 		}
 	}
-	return one
+	return out
 }
 
 // prInWords is "owner/repo#12" as "Pull request #12 in owner/repo" (as

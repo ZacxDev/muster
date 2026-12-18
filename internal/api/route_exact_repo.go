@@ -241,7 +241,7 @@ func (s *Server) addRepoTargets(ctx context.Context, repos []string, x *exactTar
 	if len(keys) == 0 {
 		return
 	}
-	var prs map[string][]string
+	var prs map[string][]plugins.PRSession
 	if s.ext.PRSessions != nil {
 		var err error
 		if prs, err = s.ext.PRSessions.SessionPRs(ctx, keys, s.now().Add(-plugins.PRSessionRetention)); err != nil {
@@ -256,8 +256,8 @@ func (s *Server) addRepoTargets(ctx context.Context, repos []string, x *exactTar
 			if origin[sid] == repo {
 				x.add(sub, "repo "+repo+": its checkout's origin")
 			}
-			for _, ref := range prs[sid] {
-				if strings.HasPrefix(ref, repo+"#") {
+			for _, p := range prs[sid] {
+				if ref := p.Ref(); strings.HasPrefix(ref, repo+"#") {
 					x.add(sub, "repo "+repo+": created pull request "+ref)
 				}
 			}

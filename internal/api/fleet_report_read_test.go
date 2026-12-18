@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -150,11 +153,12 @@ func TestTheWorkReportPageRedirectsAnUnknownWindow(t *testing.T) {
 
 // TestTheWorkReportGroupsByTheOneRepositoryRule: the page's sections and the
 // rows' `repository` come from focus.RepoOf, so a session with no github_repo
-// and no repo is NOT "Other" when its pull requests all name one repository:
-// it groups under it — with an agent of that repository, case-insensitively.
-// Pull requests naming two repositories name none, and a working directory
-// alone names none (a worktree or home folder is not a repository): Other.
-// Red before: the PR-only session was Other.
+// and no repo is NOT "Other" when its pull requests name a repository: it
+// groups under it — with an agent of that repository, case-insensitively.
+// Pull requests naming two repositories once each, in a row built without
+// their order, tie and fall to the first name (the report lists them in name
+// order). A working directory alone names none (a worktree or home folder is
+// not a repository): Other.
 func TestTheWorkReportGroupsByTheOneRepositoryRule(t *testing.T) {
 	str := func(v string) *string { return &v }
 	rep := fleetReport{Sessions: []fleetSession{
@@ -176,7 +180,7 @@ func TestTheWorkReportGroupsByTheOneRepositoryRule(t *testing.T) {
 		}
 		got = append(got, r.Key+"="+r.Name+": "+strings.Join(names, ", "))
 	}
-	want := "acme/sprocket=acme/sprocket: PR window, Sprocket agent | =Other: Folder-only agent, Mixed PRs"
+	want := "acme/sprocket=acme/sprocket: PR window, Sprocket agent | acme/one=acme/one: Mixed PRs | =Other: Folder-only agent"
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("sections\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
 	}
@@ -236,5 +240,162 @@ func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
 	}
 	if v.Count != 5 || v.Omitted != 3 || len(v.Gaps) != 1 {
 		t.Fatalf("coverage %d %d %v", v.Count, v.Omitted, v.Gaps)
+	}
+}
+
+// TestTheWorkReportWeighsTheWindowsPullRequests: the report's `repository`
+// (the tool's and the owner's reads, and so the page's sections) is the
+// repository most of the session's pull requests in the window target, ahead
+// of the checkout its window sits in; a tie goes to the checkout's repository
+// when it is one of the tied, else to the newest pull request's (the
+// collector's newest-first order, not the names'); with no pull requests the
+// window's GitHub repository, then the folder. Every <owner>/<name> comes out
+// in ONE spelling — an agent's Example-Org/Report-Builder and a window's
+// example-org/report-builder are both example-org/report-builder.
+//
+// Red before: the hub window was example-org/infra-hub, the tie windows
+// were their checkouts' or none (a list naming two repositories named
+// none), and the agent's row kept its capitals.
+func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
+	at := time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC)
+	fact := func(id, gh, repo string, prs, newest []string) fleetFact {
+		sub, err := focus.ParseSubject(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fleetFact{Subject: sub, Name: id, State: "ended", FirstAt: at, LastAt: at, GitHubRepo: gh, Repo: repo,
+			PRs: prs, PRRepos: newest}
+	}
+	c := fleetCollected{Facts: []fleetFact{
+		fact("mirror:hub", "example-org/infra-hub", "infra-hub",
+			[]string{"example-org/billing#3", "example-org/billing#7", "example-org/ledger-api#5"},
+			[]string{"example-org/ledger-api", "example-org/billing", "example-org/billing"}),
+		fact("mirror:tie-checkout", "example-org/ledger-api", "ledger-api",
+			[]string{"example-org/ledger-api#2", "example-org/report-builder#9"},
+			[]string{"example-org/report-builder", "example-org/ledger-api"}),
+		fact("mirror:tie-newest", "", "scratch-folder",
+			[]string{"example-org/alpha-tool#1", "example-org/zeta-tool#4"},
+			[]string{"example-org/zeta-tool", "example-org/alpha-tool"}),
+		fact("mirror:no-prs", "example-org/report-builder", "report-builder-wt", nil, nil),
+		fact("agent:9", "", "Example-Org/Report-Builder", nil, nil),
+		fact("mirror:folder", "", "notes-folder", nil, nil),
+	}}
+	out, err := encodeFleetReport(c, fleetWindow{}, nil, at, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep fleetReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rep.Sessions {
+		r := "<none>"
+		if f.Repository != nil {
+			r = *f.Repository
+		}
+		got = append(got, f.ID+"="+r)
+	}
+	want := strings.Join([]string{
+		"mirror:hub=example-org/billing",
+		"mirror:tie-checkout=example-org/ledger-api",
+		"mirror:tie-newest=example-org/zeta-tool",
+		"mirror:no-prs=example-org/report-builder",
+		"agent:9=example-org/report-builder",
+		"mirror:folder=notes-folder",
+	}, " | ")
+	if strings.Join(got, " | ") != want {
+		t.Fatalf("repositories\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
+	}
+	// The page: one section for the two spellings, under the one spelling.
+	v := fleetReportPageView(rep, ui.FleetReportView{})
+	var sections []string
+	for _, r := range v.Repos {
+		sections = append(sections, r.Name)
+	}
+	if strings.Join(sections, ", ") != "example-org/billing, example-org/ledger-api, example-org/zeta-tool, example-org/report-builder, notes-folder" {
+		t.Fatalf("sections %q", sections)
+	}
+}
+
+// windowFocus is memFocus whose WindowHistory answers report.
+type windowFocus struct {
+	*memFocus
+	report focus.WindowReport
+}
+
+func (w windowFocus) WindowHistory(context.Context, time.Time, time.Time, int) (focus.WindowReport, error) {
+	return w.report, nil
+}
+
+// prStoreFake answers SessionPRs from a fixed list (in the store's own name
+// order); every other store method is the nil interface's (none is called).
+type prStoreFake struct {
+	plugins.PRSessionStore
+	by map[string][]plugins.PRSession
+}
+
+func (f prStoreFake) SessionPRs(_ context.Context, keys []string, _ time.Time) (map[string][]plugins.PRSession, error) {
+	out := map[string][]plugins.PRSession{}
+	for _, k := range keys {
+		out[k] = f.by[k]
+	}
+	return out, nil
+}
+
+// TestTheReportsTieGoesToTheMostRecentlySeenPullRequest: the collector
+// orders a session's pull requests for the repository rule by when each was
+// last seen (SessionPRs' LastSeen), NOT by the store's name order — so of
+// two repositories with one pull request each, the one seen LATER wins, in
+// either name order: zeta-tool for the session whose zeta-tool pull request
+// is newer, alpha-tool for the one whose alpha-tool pull request is. The
+// report still lists each session's pull requests in name order.
+//
+// Red under a mutant ordering them by name (prReposNewest): both name
+// alpha-tool.
+func TestTheReportsTieGoesToTheMostRecentlySeenPullRequest(t *testing.T) {
+	t0 := time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC)
+	alpha := func(sid string, at time.Time) plugins.PRSession {
+		return plugins.PRSession{ClaudeSession: sid, Repo: "example-org/alpha-tool", PR: 1, LastSeen: at}
+	}
+	zeta := func(sid string, at time.Time) plugins.PRSession {
+		return plugins.PRSession{ClaudeSession: sid, Repo: "example-org/zeta-tool", PR: 4, LastSeen: at}
+	}
+	const zetaNewer, alphaNewer = "5e55a1d0-0000-4000-8000-000000002e7a", "5e55a1d0-0000-4000-8000-0000000a1fa0"
+	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{
+		Focus: windowFocus{memFocus: &memFocus{rows: map[focus.Subject]focus.Focus{}}, report: focus.WindowReport{Subjects: []focus.WindowSubject{
+			{Subject: focus.MirrorSubject(zetaNewer), FirstAt: t0, LastAt: t0.Add(2 * time.Hour)},
+			{Subject: focus.MirrorSubject(alphaNewer), FirstAt: t0, LastAt: t0.Add(time.Hour)},
+		}}},
+		PRSessions: prStoreFake{by: map[string][]plugins.PRSession{
+			zetaNewer:  {alpha(zetaNewer, t0), zeta(zetaNewer, t0.Add(30*time.Minute))},
+			alphaNewer: {alpha(alphaNewer, t0.Add(45*time.Minute)), zeta(alphaNewer, t0.Add(10*time.Minute))},
+		}},
+	})
+	c, err := s.collectFleet(context.Background(), 0, t0, t0.Add(3*time.Hour), focus.MaxWindowSubjects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := encodeFleetReport(c, fleetWindow{}, nil, t0.Add(3*time.Hour), nil, fleetReportReadMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rep fleetReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range rep.Sessions {
+		r := "<none>"
+		if f.Repository != nil {
+			r = *f.Repository
+		}
+		got = append(got, f.ID+"="+r+" "+strings.Join(f.PRs, ","))
+	}
+	want := "mirror:" + zetaNewer + "=example-org/zeta-tool example-org/alpha-tool#1,example-org/zeta-tool#4 | " +
+		"mirror:" + alphaNewer + "=example-org/alpha-tool example-org/alpha-tool#1,example-org/zeta-tool#4"
+	if strings.Join(got, " | ") != want {
+		t.Fatalf("sessions\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
 	}
 }

@@ -349,7 +349,13 @@ func fleetReportStateLabel(state string) string {
 // rule), and its description. Focus text is a summarizer's output: both are
 // drawn through the title rule (textplain.Title: markdown as its reader would
 // see it) as text (escaped), never as markup.
-func fleetReportFocus(f *FleetReportFocus, now time.Time) g.Node {
+//
+// 🔴 NOT TWICE IN A ROW: a session's name is often its first focus title,
+// frozen, so while it is still on that title the card's heading (name)
+// already says it. When the two read the same (both plained, compared
+// case-insensitively: sameCardText) the title is left out here — its age and
+// its description are still drawn.
+func fleetReportFocus(f *FleetReportFocus, name string, now time.Time) g.Node {
 	if f == nil {
 		return g.Group(nil)
 	}
@@ -357,20 +363,29 @@ func fleetReportFocus(f *FleetReportFocus, now time.Time) g.Node {
 	if title == "" {
 		return g.Group(nil)
 	}
+	named := sameCardText(name, title)
 	age := FocusAgeOf(f.At, now)
 	cls := "flex min-w-0 flex-col gap-1"
 	if age.Stale {
 		cls += " " + FocusStaleClass
 	}
 	return Div(Class(cls), g.Attr(FleetReportFocusAttr, ""), g.If(age.Stale, g.Attr("data-focus-stale", "")),
-		P(Class("flex min-w-0 items-baseline gap-1 text-sm font-medium text-fg"),
-			Span(Class("min-w-0 break-words"), g.Text(title)),
+		g.If(!named || age.Text != "", P(Class("flex min-w-0 items-baseline gap-1 text-sm font-medium text-fg"),
+			g.If(!named, Span(Class("min-w-0 break-words"), g.Text(title))),
 			g.If(age.Text != "", Span(Class("shrink-0 text-xs font-normal text-muted"), g.Attr("data-focus-age", ""),
 				g.Attr("title", FocusAgeTooltip(age)), g.Attr("aria-label", FocusAgeTooltip(age)),
 				g.Text(strings.TrimSpace(FocusAgeSuffix(age))))),
-		),
+		)),
 		g.If(desc != "", P(Class("break-words text-sm text-fg2"), g.Text(desc))),
 	)
+}
+
+// sameCardText reports whether a card's name and its plained focus title
+// read the same: name through the title rule too (textplain.Title), both
+// trimmed, compared case-insensitively. An empty title is never the name.
+func sameCardText(name, plainTitle string) bool {
+	t := strings.TrimSpace(plainTitle)
+	return t != "" && strings.EqualFold(strings.TrimSpace(textplain.Title(name)), t)
 }
 
 func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
@@ -415,7 +430,7 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 			g.If(s.Where != "", InfoSheet{ID: "fleet-report-where-" + id, Label: "Where this session ran", Heading: "Where it ran",
 				Lead: "This session ran here:", Code: s.Where}.Node()),
 		),
-		fleetReportFocus(s.Current, now),
+		fleetReportFocus(s.Current, name, now),
 		P(Class("text-xs text-muted"),
 			g.Raw(RelativeWhenHTML("Started ", s.First, now)), g.Text(" · "), g.Raw(RelativeWhenHTML("last active ", s.Last, now))),
 		worked,

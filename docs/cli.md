@@ -454,13 +454,18 @@ The signed-in web UI shows the same report on the **Work report** page
 section per **repository**:
 
 - A session's repository is the report's `repository`, by the one repository
-  rule ([focus.md](focus.md#the-repository)): the GitHub owner/name its
-  checkout's origin names (`github_repo`) when its host reported one, so a
-  window working in a worktree, or in a folder named unlike its repository,
-  sits with the rest of that repository's sessions; otherwise its checkout
-  folder's name (`repo`) or an agent's own repository; otherwise the one
-  repository its pull requests name. Names compare case-insensitively. Sessions with none are
-  under **Other**, last.
+  rule ([focus.md](focus.md#the-repository)): a vote among its pull requests
+  in the window, with one more vote for its checkout's repository — so a
+  session whose window sits in one checkout but opens its pull requests in
+  other repositories is grouped with that work, while one stray pull request
+  elsewhere does not move it — a tie going to its checkout's repository, else
+  to its most recent pull request's; with no pull requests,
+  the GitHub owner/name its checkout's origin names (`github_repo`) when its
+  host reported one, so a window working in a worktree, or in a folder named
+  unlike its repository, sits with the rest of that repository's sessions;
+  otherwise its checkout folder's name (`repo`) or an agent's own repository.
+  An owner/name is always lower-case, one spelling per repository. Sessions
+  with none are under **Other**, last.
 - Sections with a session waiting on you come first, then the rest by most
   recent activity. Each heading says how many sessions it holds and how many
   are waiting on you, working now or finished.
@@ -468,8 +473,11 @@ section per **repository**:
   active first, each card with its state in words.
 - Each card leads with the session's **current focus**: its latest stored
   title and description, with the title's age once it is a day old and
-  muted once it is stale (the same rule as every other focus title). A
-  session with no focus shows none. The window's other titles are under a
+  muted once it is stale (the same rule as every other focus title). When
+  the session's name is that same title (its name often froze from its
+  first title), the title is not drawn a second time under it: the card
+  keeps the name, the title's age and the description. A session with no
+  focus shows none. The window's other titles are under a
   closed **Earlier in this window**.
 
 ## The server and host roles
