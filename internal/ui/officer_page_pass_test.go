@@ -168,3 +168,18 @@ func TestTheRelativeScriptRedrawsATimeToCome(t *testing.T) {
 		t.Error("a nav document does not load the script that redraws it")
 	}
 }
+
+// TestTheOfficersBadgeSumsTheRows (round 1's 🟡2): the Officers tab's count
+// is the sum of the rows' "needs you" markers — 3 + 1 (an instance waiting)
+// + 0 — never the number of officers marked.
+func TestTheOfficersBadgeSumsTheRows(t *testing.T) {
+	waiting := []navOfficerInstance{{e: listEntry{agent: &AgentCardView{ID: 9, Name: "officer-example-1", Status: "running", Officer: "k2", AwaitingApproval: true}}}}
+	_, n := navOfficersGroup([]NavOfficer{
+		{Key: "k1", ID: "example:one", Href: "/officers/example:one", NeedsYou: 3},
+		{Key: "k2", ID: "example:two", Href: "/officers/example:two"},
+		{Key: "k3", ID: "example:three", Href: "/officers/example:three"},
+	}, waiting)
+	if n != 4 {
+		t.Errorf("the badge counts %d, want 4 (3 + 1 + 0)", n)
+	}
+}

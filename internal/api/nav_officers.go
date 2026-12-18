@@ -7,7 +7,6 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
-	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -34,10 +33,17 @@ import (
 //   - the "N new" counts (its finished items since the viewer last opened its
 //     page) are ONE query for every officer (builtin.Store.UnreadCounts), and
 //     only when an officer is builtin;
+//   - each officer's state (paused, trial run, what stuck needs, refusals)
+//     is ONE query for every officer (builtin.Store.NavStates), and only when
+//     an officer is builtin;
+//   - what needs the viewer is the Asks page's own drafts read and one asks
+//     read (readNeedsBase), counted by officerStateOf — THE rule the
+//     Officers list and an officer's page count by too;
 //   - the teams' names are one read (teamNames), only when a team's officer
 //     is listed.
 //
-// So a sidebar load adds at most six reads, however many officers there are
+// So a sidebar load adds at most eight reads (six batched store queries, the
+// drafts read and the asks read), however many officers there are
 // (TestTheOfficerRosterReadsInBatches). Whether an officer runs is read from
 // the agent rows the list already holds (AgentCardView.Officer), never here.
 
@@ -49,36 +55,6 @@ type navOfficerReads interface {
 	DailyCapsOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]officers.DailyCap, error)
 	UnreadCounts(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]int, error)
 	NavStates(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]builtin.NavState, error)
-}
-
-// officerDraftsReader is the plugin store's batched read of officers' pending
-// drafts (*plugins.PGStore), asserted so a server without plugins, or a test's
-// store, simply has none.
-type officerDraftsReader interface {
-	PendingOfficerDrafts(ctx context.Context, owners []int64, now time.Time) ([]plugins.Draft, error)
-}
-
-// officerStuckAfter is THE stuck threshold (docs/officers-builtin.md#stuck):
-// long enough for a scheduled wake and a slow item, short enough to be seen
-// the same day.
-const officerStuckAfter = 2 * time.Hour
-
-// officerStuckFor is THE stuck rule, over an officer's NavState at now: it is
-// switched on, no instance holds any of its items, and its oldest due open
-// item has waited — since it was queued, or since the officer last finished
-// anything, whichever is later — at least officerStuckAfter. It answers how
-// long. The caller adds what the state cannot know: that the officer runs
-// (live or trial) and is not held by its daily limit.
-func officerStuckFor(st builtin.NavState, now time.Time) (time.Duration, bool) {
-	if !st.Enabled || st.OldestOpen == nil || st.Working > 0 {
-		return 0, false
-	}
-	since := *st.OldestOpen
-	if st.LastFinished != nil && st.LastFinished.After(since) {
-		since = *st.LastFinished
-	}
-	d := now.Sub(since)
-	return d, d >= officerStuckAfter
 }
 
 // queuedStatuses are the item statuses the sidebar counts as queued: work
@@ -221,38 +197,28 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 			queueOK = true
 		}
 	}
-	// What owners stored over the declared budgets: an unreadable read is
-	// drawn at the declared budgets (the wake loop holds them, fail closed).
-	var caps map[builtin.OfficerRef]officers.DailyCap
-	if len(queueOwners) > 0 && reads != nil {
-		var err error
-		if caps, err = reads.DailyCapsOn(ctx, queueOwners, rt.clock()); err != nil {
-			s.logger.Printf("officers: the sidebar's daily-limit read: %v (drawn at the declared budgets)", err)
-			whole = false
-		}
-	}
-	budgetOf := func(e navRosterEntry) float64 {
+	// What owners stored over the declared budgets, the day's spend (only
+	// for owners with an officer that has a budget), each officer's state,
+	// and what needs the viewer: THE reads the Officers list makes too
+	// (readOfficerStateInputs), with its failure rule.
+	budgetOfCap := func(e navRosterEntry, caps map[builtin.OfficerRef]officers.DailyCap) float64 {
 		return e.officer.DailyBudget(caps[builtin.OfficerRef{Owner: e.owner, Officer: e.view.ID}])
 	}
-	var spendOwners []int64
-	seenS := map[int64]bool{}
-	for _, e := range entries {
-		if e.officer != nil && budgetOf(e) > 0 && !seenS[e.owner] {
-			seenS[e.owner] = true
-			spendOwners = append(spendOwners, e.owner)
+	in, ok := s.readOfficerStateInputs(ctx, reads, queueOwners, func(caps map[builtin.OfficerRef]officers.DailyCap) []int64 {
+		var owners []int64
+		seen := map[int64]bool{}
+		for _, e := range entries {
+			if e.officer != nil && budgetOfCap(e, caps) > 0 && !seen[e.owner] {
+				seen[e.owner] = true
+				owners = append(owners, e.owner)
+			}
 		}
-	}
-	var spent map[builtin.OfficerRef]float64
-	spendOK := false
-	if len(spendOwners) > 0 && reads != nil {
-		var err error
-		if spent, err = reads.SpentOn(ctx, spendOwners, rt.clock()); err != nil {
-			s.logger.Printf("officers: the sidebar's spend read: %v (drawn without a figure)", err)
-			whole = false
-		} else {
-			spendOK = true
-		}
-	}
+		return owners
+	}, rt.clock(), nil)
+	whole = whole && ok
+	caps, spent := in.caps, in.spent
+	spendOK := in.spentRead
+	budgetOf := func(e navRosterEntry) float64 { return budgetOfCap(e, caps) }
 	// The "new" counts: the same owners as the queue's (builtin officers).
 	var unread map[builtin.OfficerRef]int
 	unreadOK := false
@@ -265,23 +231,6 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 			unreadOK = true
 		}
 	}
-	// Its state (paused, trial, stuck, refusals): ONE read for every
-	// builtin officer (builtin.Store.NavStates).
-	var states map[builtin.OfficerRef]builtin.NavState
-	statesOK := false
-	if len(queueOwners) > 0 && reads != nil {
-		var err error
-		if states, err = reads.NavStates(ctx, queueOwners, rt.clock()); err != nil {
-			s.logger.Printf("officers: the sidebar's state read: %v (drawn without it)", err)
-			whole = false
-		} else {
-			statesOK = true
-		}
-	}
-	// What needs the viewer: its pending drafts (one read) and the asks it
-	// raised (one read), counted with the officer page's own rule
-	// (needsYouCount), with its refusals from the state read.
-	drafts, asks := s.navOfficerNeeds(ctx, queueOwners)
 	names := map[int64]string{}
 	if len(teams) > 0 {
 		names = s.teamNames(ctx, teams)
@@ -309,19 +258,10 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		if v.TeamOwner != 0 {
 			v.Team = names[v.TeamOwner]
 		}
-		if e.builtin && statesOK {
-			if st, ok := states[ref]; ok {
-				v.Paused = !st.Enabled
-				v.Trial = st.Enabled && st.Mode == "shadow"
-				// Stuck only while it runs and its limit is not what stops it
-				// ("held" says that).
-				if d, stuck := officerStuckFor(st, rt.clock()); stuck && e.officer != nil && !v.Held {
-					v.StuckFor = d
-				}
-				v.NeedsYou = needsYouCount(drafts[ref], asks[ref], st.Refusals)
-			}
-		} else if e.builtin {
-			v.NeedsYou = needsYouCount(drafts[ref], asks[ref], 0)
+		st := officerStateOf(in, ref, e.officer, e.builtin, rt.clock())
+		v.Paused, v.Trial, v.StuckFor = st.paused, st.trial, st.stuckFor
+		if st.needsKnown {
+			v.NeedsYou = st.needsYou
 		}
 		out = append(out, v)
 	}
@@ -337,38 +277,57 @@ func navOfficerScope(owner, viewer int64) officerScope {
 	return officerScope{Owner: owner, Team: true}
 }
 
-// navOfficerNeeds is, for the officers of owners, the pending drafts each
-// filed and how many open asks each raised: what needs the viewer, beside
-// its refusals (NavState.Refusals). One drafts read (officerDraftsReader) and
-// one asks read (openAsks), never one per officer; none where plugins or
-// asks are off.
-func (s *Server) navOfficerNeeds(ctx context.Context, owners []int64) (map[builtin.OfficerRef][]plugins.DraftCard, map[builtin.OfficerRef]int) {
-	drafts := map[builtin.OfficerRef][]plugins.DraftCard{}
-	asks := map[builtin.OfficerRef]int{}
-	if len(owners) == 0 {
-		return drafts, asks
-	}
-	mine := map[int64]bool{}
-	for _, o := range owners {
-		mine[o] = true
-	}
-	if rd, ok := s.ext.Plugins.(officerDraftsReader); ok && s.ext.Plugins != nil {
-		list, err := rd.PendingOfficerDrafts(ctx, owners, s.now())
-		if err != nil {
-			s.logger.Printf("officers: the sidebar's pending drafts: %v (counted without them)", err)
-		}
-		for _, d := range list {
-			if d.Officer == nil {
-				continue
-			}
-			ref := builtin.OfficerRef{Owner: d.OwnerID, Officer: *d.Officer}
-			drafts[ref] = append(drafts[ref], plugins.DraftCard{Draft: d})
+// readOfficerStateInputs is THE read behind officerStateOf, for the sidebar
+// and the Officers list alike: the stored limits and raises of owners'
+// officers (DailyCapsOn), today's spend for the owners spendOwners picks
+// from those limits (SpentOn; none read when it picks none), every officer's
+// state (NavStates) and what needs the viewer (readNeedsBase) — each ONE
+// read, whatever the number of officers. whole is false when any of them
+// failed (logged): the caller reports a partial read, and officerStateOf
+// draws neither stuck nor a count it cannot know.
+//
+// needs, when not nil, is what needs the viewer already read (an officer's
+// page reads it decorated, to draw as cards: readNeeds — the same set).
+func (s *Server) readOfficerStateInputs(ctx context.Context, reads navOfficerReads, owners []int64,
+	spendOwners func(map[builtin.OfficerRef]officers.DailyCap) []int64, now time.Time, needs *needsReads) (officerStateInputs, bool) {
+	in := officerStateInputs{}
+	whole := true
+	if len(owners) > 0 && reads != nil {
+		var err error
+		if in.caps, err = reads.DailyCapsOn(ctx, owners, now); err != nil {
+			s.logger.Printf("officers: the daily-limit read: %v (drawn at the declared budgets, nothing stuck)", err)
+			whole = false
+		} else {
+			in.capsOK = true
 		}
 	}
-	for _, a := range s.openAsks(ctx) {
-		if id := officerAskID(a); id != "" && mine[a.Owner] {
-			asks[builtin.OfficerRef{Owner: a.Owner, Officer: id}]++
+	spenders := spendOwners(in.caps)
+	if len(spenders) > 0 && reads != nil {
+		var err error
+		if in.spent, err = reads.SpentOn(ctx, spenders, now); err != nil {
+			s.logger.Printf("officers: the spend read: %v (drawn without a figure, nothing stuck)", err)
+			whole = false
+		} else {
+			in.spentRead = true
 		}
 	}
-	return drafts, asks
+	in.spentOK = in.spentRead || len(spenders) == 0
+	if len(owners) > 0 && reads != nil {
+		var err error
+		if in.states, err = reads.NavStates(ctx, owners, now); err != nil {
+			s.logger.Printf("officers: the state read: %v (drawn without it)", err)
+			whole = false
+		} else {
+			in.statesOK = true
+		}
+	}
+	if needs != nil {
+		in.needs = *needs
+	} else {
+		in.needs = s.readNeedsBase(ctx)
+	}
+	if !in.needs.ok {
+		whole = false
+	}
+	return in, whole
 }

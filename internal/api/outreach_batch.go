@@ -761,27 +761,36 @@ func (s *Server) handleOutreachBatchDecide(w http.ResponseWriter, r *http.Reques
 // store's batches, not from a cut list, so a card always draws (and binds)
 // its whole batch. A batch that cannot be read is left out, logged.
 func (s *Server) withBatches(ctx context.Context, pending []plugins.DraftCard) []plugins.DraftCard {
+	for _, d := range s.outreachBatchDrafts(ctx) {
+		c, err := s.ext.Plugins.DraftCard(ctx, d.ID)
+		if err != nil {
+			c = plugins.DraftCard{Draft: d}
+		}
+		c.Person = s.outreachPerson(ctx, d)
+		if d.Officer != nil {
+			c.OfficerDisplay = s.officerDisplayName(d.OwnerID, *d.Officer)
+		}
+		pending = append(pending, c)
+	}
+	return pending
+}
+
+// outreachBatchDrafts is every entry (and waiting draft) of every open
+// outreach batch, read from the store's batches; none when plugins are not
+// the database store, or the read fails (logged).
+func (s *Server) outreachBatchDrafts(ctx context.Context) []plugins.Draft {
 	ps, ok := s.ext.Plugins.(*plugins.PGStore)
 	if !ok {
-		return pending
+		return nil
 	}
 	bs, err := ps.OutreachBatches(ctx)
 	if err != nil {
 		s.logger.Printf("asks: outreach batches: %v", err)
-		return pending
+		return nil
 	}
+	var out []plugins.Draft
 	for _, b := range bs {
-		for _, d := range append(append([]plugins.Draft{}, b.Entries...), b.WaitingDrafts...) {
-			c, err := s.ext.Plugins.DraftCard(ctx, d.ID)
-			if err != nil {
-				c = plugins.DraftCard{Draft: d}
-			}
-			c.Person = s.outreachPerson(ctx, d)
-			if d.Officer != nil {
-				c.OfficerDisplay = s.officerDisplayName(d.OwnerID, *d.Officer)
-			}
-			pending = append(pending, c)
-		}
+		out = append(append(out, b.Entries...), b.WaitingDrafts...)
 	}
-	return pending
+	return out
 }

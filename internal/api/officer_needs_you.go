@@ -170,13 +170,20 @@ type officerNeeds struct {
 	// asks are the open asks it raised (raisedByOfficer).
 	asks []attention.Ask
 	// refusals are its refusals waiting on the owner
-	// (builtin.RefusalsAwaitingOwner).
+	// (builtin.RefusalsAwaitingOwner, at most 20 drawn).
 	refusals []builtin.Refusal
+	// counted, when set, is THE count (officerStateOf: the sidebar's and the
+	// list's own), which wins over what is drawn.
+	counted *int
 }
 
-// count is how many things need the viewer: one per draft card, one per
-// outreach batch, one per ask, one per refusal (needsYouCount).
+// count is how many things need the viewer: THE count when the page has it
+// (counted), else one per draft card, one per outreach batch, one per ask,
+// one per refusal (needsYouCount).
 func (n officerNeeds) count() int {
+	if n.counted != nil {
+		return *n.counted
+	}
 	return needsYouCount(n.drafts, len(n.asks), len(n.refusals))
 }
 
@@ -213,33 +220,28 @@ func needsYouWords(n int) string { return ui.NeedsYouWords(n) }
 type needsReads struct {
 	drafts []plugins.DraftCard
 	asks   []attention.Ask
+	// ok: both were read (a failed one shows no count: officerStateOf).
+	ok bool
 }
 
 // readNeeds reads the viewer's pending drafts (the Asks page's own read,
-// outreach batches whole: readDraftViews) and open asks, once.
+// outreach batches whole: readDraftViews — readNeedsBase's set, decorated to
+// draw as cards) and open asks, once.
 func (s *Server) readNeeds(ctx context.Context) needsReads {
-	var n needsReads
+	n := needsReads{ok: true}
 	if s.ext.Plugins != nil {
-		if pending, _, ok := s.readDraftViews(ctx, 0); ok {
-			n.drafts = pending
-		}
+		pending, _, ok := s.readDraftViews(ctx, 0)
+		n.drafts, n.ok = pending, ok
 	}
-	n.asks = s.openAsks(ctx)
+	asks, ok := s.readOpenAsks(ctx)
+	n.asks, n.ok = asks, n.ok && ok
 	return n
 }
 
 // officerNeedsOf is what waits on the viewer for owner's officer id, from
 // the page's reads and (a builtin officer) its refusals.
 func (s *Server) officerNeedsOf(ctx context.Context, rd needsReads, owner int64, id string, builtinBackend bool) officerNeeds {
-	var n officerNeeds
-	for _, c := range rd.drafts {
-		d := c.Draft
-		if d.Status != plugins.DraftPending || d.Officer == nil || *d.Officer != id || d.OwnerID != owner {
-			continue
-		}
-		n.drafts = append(n.drafts, c)
-	}
-	n.asks = raisedByOfficer(rd.asks, owner, id)
+	n := officerNeeds{drafts: officerDraftsOf(rd, owner, id), asks: raisedByOfficer(rd.asks, owner, id)}
 	if builtinBackend {
 		list, err := s.officerStore.RefusalsAwaitingOwner(ctx, owner, id, s.officerNow().Add(-builtin.RefusalWindow))
 		if err != nil {

@@ -2354,31 +2354,6 @@ func (s *PGStore) PendingOwnedBy(ctx context.Context, owner int64) ([]Draft, err
 	return out, rows.Err()
 }
 
-// PendingOfficerDrafts is every pending, unexpired draft an officer of owners
-// filed, in ONE query, read AS ctx's principal (row-level security applies):
-// what the sidebar's officer rows count as needing the viewer (internal/api
-// needsYouCount, the officer page's own count).
-func (s *PGStore) PendingOfficerDrafts(ctx context.Context, owners []int64, now time.Time) ([]Draft, error) {
-	if len(owners) == 0 {
-		return nil, nil
-	}
-	rows, err := s.pool.Query(ctx, `SELECT `+draftCols+` FROM plugin_reply_drafts
-		WHERE owner_id = ANY($1::bigint[]) AND status = 'pending' AND officer IS NOT NULL AND expires_at > $2 ORDER BY id`, owners, now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Draft
-	for rows.Next() {
-		d, err := scanDraft(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, d)
-	}
-	return out, rows.Err()
-}
-
 // cutRunes keeps at most n runes of s.
 func cutRunes(s string, n int) string {
 	if utf8.RuneCountInString(s) <= n {

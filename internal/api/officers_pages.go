@@ -504,11 +504,10 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 		}
 		teamLists = append(teamLists, teamList{officerScope{Owner: t, Team: true, Name: names[t], Manage: manage}, list})
 	}
-	// What waits on the person, and what is new, for every officer listed:
-	// the drafts and asks read once (readNeeds), the "new" counts in one
+	// What waits on the person, what is new and whether each is stuck, for
+	// every officer listed: THE sidebar's reads and rule
+	// (readOfficerStateInputs, officerStateOf), and the "new" counts in one
 	// query (UnreadCounts).
-	rd := s.readNeeds(ctx)
-	open := rd.asks
 	owners := []int64{p.UserID}
 	for _, tl := range teamLists {
 		owners = append(owners, tl.sc.Owner)
@@ -518,34 +517,25 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Printf("officers: the list's new counts: %v (drawn without them)", err)
 	}
-	// Whether each is stuck: the sidebar's rule over the same reads
-	// (officerStuckFor over NavStates; held by its daily limit is not stuck).
-	states, err := s.officerStore.NavStates(ctx, owners, now)
-	if err != nil {
-		s.logger.Printf("officers: the list's state read: %v (drawn without it)", err)
-	}
-	caps, cerr := s.officerStore.DailyCapsOn(ctx, owners, now)
-	spent, serr := s.officerStore.SpentOn(ctx, owners, now)
+	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, nil)
+	open := in.needs.asks
 	extra := map[builtin.OfficerRef]listExtra{}
 	var links []needsLink
 	collect := func(sc officerScope, list []declaredOfficerView) {
 		for _, v := range list {
 			ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
-			n := s.officerNeedsOf(ctx, rd, sc.Owner, v.ID, v.Backend == officers.BackendBuiltin).count()
-			x := listExtra{needs: n, unread: unread[ref]}
-			if st, ok := states[ref]; ok && v.Running {
-				if o, runs := s.runningOfficer(sc.Owner, v.ID); runs && cerr == nil && serr == nil && !o.OverBudget(caps[ref], spent[ref]) {
-					if d, stuck := officerStuckFor(st, now); stuck {
-						x.stuckFor = d
-					}
-				}
+			var o *officers.Officer
+			if ro, runs := s.runningOfficer(sc.Owner, v.ID); runs && v.Running {
+				o = &ro
 			}
+			st := officerStateOf(in, ref, o, v.Backend == officers.BackendBuiltin, now)
+			x := listExtra{needs: st.needsYou, needsKnown: st.needsKnown, unread: unread[ref], stuckFor: st.stuckFor}
 			extra[ref] = x
 			name := ui.OfficerPlainName(v.Name, v.ID)
 			if sc.Team {
 				name += " (" + sc.Name + ")"
 			}
-			links = append(links, needsLink{name: name, href: officerHref(sc, v.ID, ""), n: n})
+			links = append(links, needsLink{name: name, href: officerHref(sc, v.ID, ""), n: x.needs})
 		}
 	}
 	collect(officerScope{Owner: p.UserID, Manage: true}, mine)
@@ -630,6 +620,7 @@ var officerListNotices = map[string]string{
 // has been stuck (officerStuckFor; 0 when it is not).
 type listExtra struct {
 	needs, unread int
+	needsKnown    bool
 	stuckFor      time.Duration
 }
 
@@ -2349,8 +2340,19 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 
 	// Needs you (officer_needs_you.go), then its page, then How it runs.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
-	needs := s.officerNeedsOf(ctx, s.readNeeds(ctx), sc.Owner, v.ID, builtinBackend)
+	rd := s.readNeeds(ctx)
+	needs := s.officerNeedsOf(ctx, rd, sc.Owner, v.ID, builtinBackend)
+	// Its state by THE sidebar's and list's reads and rule (officerStateOf),
+	// over the needs read just made: the count Needs you says is theirs.
+	pst, held := s.officerPageState(ctx, sc, v, rd)
+	if pst.needsKnown {
+		needs.counted = &pst.needsYou
+	}
 	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
+	if builtinBackend {
+		// What waits for it (a stuck officer shows what is stuck).
+		b.WriteString(s.officerWaitingHTML(ctx, sc, v))
+	}
 	if len(needs.drafts) > 0 || len(needs.asks) > 0 {
 		// The mics of what Needs you draws — a draft's reason box, an ask's
 		// answer box — once, after them (ui/dictate.go).
@@ -2364,7 +2366,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	chatOn := s.officerChatAvailable(sc, v) && s.officerRT != nil
 	if builtinBackend {
 		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
-		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r)))
+		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r), held))
 	}
 	// The instances.
 	b.WriteString(s.officerInstances(ctx, sc, v))
@@ -2639,4 +2641,75 @@ func instanceCardHTML(c instanceCard, now time.Time) string {
 		return `<li class="min-w-0"` + attrs + `><div class="` + ui.OfficerInstanceIdleCardClass + `">` + inner + `</div></li>`
 	}
 	return `<li class="min-w-0"` + attrs + `><a href="` + esc(c.href) + `" class="` + ui.OfficerCardClass + `" data-instance-link>` + inner + `</a></li>`
+}
+
+// officerPageState is officer v's state as its page says it — officerStateOf
+// over the sidebar's own reads, for its owner alone, with rd (the page's
+// needs read) — and whether its daily limit holds it now (held).
+func (s *Server) officerPageState(ctx context.Context, sc officerScope, v declaredOfficerView, rd needsReads) (officerState, bool) {
+	now := s.officerNow()
+	owners := []int64{sc.Owner}
+	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, &rd)
+	ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
+	var o *officers.Officer
+	if ro, runs := s.runningOfficer(sc.Owner, v.ID); runs && v.Running {
+		o = &ro
+	}
+	held := o != nil && in.capsOK && in.spentRead && o.OverBudget(in.caps[ref], in.spent[ref])
+	return officerStateOf(in, ref, o, v.Backend == officers.BackendBuiltin, now), held
+}
+
+// officerWaitingShown is how many queued items the Waiting card names.
+const officerWaitingShown = 3
+
+// officerWaitingHTML is officer v's Waiting card: its queued (open) items,
+// how many, the oldest few by what they are and how long each has waited —
+// so a stuck officer shows what is stuck. "" when nothing is queued, or the
+// queue cannot be read (logged).
+func (s *Server) officerWaitingHTML(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+	raws, err := s.officerStore.ListItems(ctx, sc.Owner, v.ID, officers.StatusOpen, 500)
+	if err != nil {
+		s.logger.Printf("officers: read %s's queued items for its page: %v", v.ID, err)
+		return ""
+	}
+	items := make([]pageItem, 0, len(raws))
+	for _, raw := range raws {
+		var it pageItem
+		if json.Unmarshal(raw, &it) == nil {
+			items = append(items, it)
+		}
+	}
+	return waitingCardHTML(items, s.officerNow())
+}
+
+// waitingCardHTML is the Waiting card over items (an officer's open items,
+// newest first as the store lists them) at now: "N queued", then the
+// OLDEST officerWaitingShown — what each is (its kind in words) and its
+// subject, and how long ago it was queued. "" for none.
+func waitingCardHTML(items []pageItem, now time.Time) string {
+	if len(items) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	n := len(items)
+	count := strconv.Itoa(n) + " queued"
+	if n >= 500 {
+		count = "500+ queued"
+	}
+	var b strings.Builder
+	b.WriteString(`<section class="` + adminCard + `" id="officer-waiting" data-waiting-count="` + strconv.Itoa(n) + `"><div class="flex flex-wrap items-baseline gap-2">` +
+		`<h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Waiting</h2><span class="text-sm text-fg2" data-waiting-total>` + esc(count) + `</span></div>` +
+		`<ul class="flex min-w-0 flex-col gap-1">`)
+	for i := 0; i < n && i < officerWaitingShown; i++ {
+		it := items[n-1-i] // oldest first
+		b.WriteString(`<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-waiting-item="` + strconv.FormatInt(it.ID, 10) + `">` +
+			`<span class="text-fg">` + esc(itemKindWords(it.Kind)) + `</span><span class="min-w-0 break-words text-xs text-fg2">` + esc(it.SubjectKey) + `</span>` +
+			`<span class="text-xs text-fg2" data-waiting-age>queued ` + esc(ui.RelativeWhen(it.CreatedAt, now)) + `</span></li>`)
+	}
+	b.WriteString(`</ul>`)
+	if n > officerWaitingShown {
+		b.WriteString(`<p class="text-xs text-fg2" data-waiting-more>and ` + strconv.Itoa(n-officerWaitingShown) + ` more</p>`)
+	}
+	b.WriteString(`</section>`)
+	return b.String()
 }

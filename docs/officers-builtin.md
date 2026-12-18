@@ -44,10 +44,15 @@ officer's own Needs-you section.
 work is due for it and nothing has been claimed or finished for **2 hours**
 (`officerStuckAfter`): long enough for a scheduled wake and a slow item,
 short enough to be seen the same day. Its list row and sidebar row then say
-*stuck: nothing claimed for N h* instead of its open or queued count. Work
-counts from when it was queued, or from the officer's last finished item if
-that is later; a paused officer, one an instance is working for, and one
-its daily limit holds (**held**) are never stuck.
+*stuck: nothing claimed for N h* instead of its open or queued count. The
+clock starts at the latest of: when its oldest waiting item came due (its
+`not_before` for a deferred item, else when it was queued), its last finished
+item, when it was last resumed (or its settings changed), and when its daily
+limit last let it go (a raise for today, or midnight UTC after a day it was
+held). A paused officer, one an instance is working for, and one its daily
+limit holds (**held**) are never stuck; when a read behind any of this fails,
+nothing is said stuck. Its page lists what is **Waiting**: how many items are
+queued and the oldest few.
 
 Under the list, **Where officers can run here** reads the server's own state:
 pods (available only with the Kubernetes agent plane, else why not), each of

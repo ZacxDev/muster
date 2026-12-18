@@ -177,13 +177,13 @@ func (s *Server) chiefMessagesSince(ctx context.Context, sc officerScope, id str
 // disclosure below them, open only when a schedule save was refused. chat
 // says the page draws a chat with it (which wakes it too). form is what its
 // Add a schedule form is drawn with (postedScheduleForm).
-func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool, form scheduleFormState) string {
+func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool, form scheduleFormState, held bool) string {
 	esc := html.EscapeString
 	now := s.officerNow()
 	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
 	var b strings.Builder
 	b.WriteString(`<section class="` + adminCard + `" id="officer-schedules"><h2 class="text-base font-semibold text-fg">How it runs</h2>`)
-	rt := runTimes{schedulesRead: err == nil}
+	rt := runTimes{schedulesRead: err == nil, paused: v.Paused != nil && *v.Paused, held: held}
 	if err == nil {
 		rt.next, rt.nextWords = nextFire(list)
 	}
@@ -249,6 +249,9 @@ type runTimes struct {
 	// schedule's time in words ("Weekdays at 09:00 UTC").
 	next      *time.Time
 	nextWords string
+	// paused: it is paused; held: its daily limit holds it now — either
+	// says so instead of a countdown nothing will honour.
+	paused, held bool
 	// last is the item it last finished (nil: none yet); working: an
 	// instance holds an item now.
 	last    *lastRun
@@ -325,6 +328,10 @@ func runTimesHTML(rt runTimes, now time.Time) string {
 	switch {
 	case !rt.schedulesRead:
 		b.WriteString(`Its schedules could not be read just now.`)
+	case rt.paused:
+		b.WriteString(`<span data-next-run-off="paused">Paused: it does not run until you resume it.</span>`)
+	case rt.held:
+		b.WriteString(`<span data-next-run-off="held">Held: today's limit is spent, so it is not woken until the next UTC day or a raise.</span>`)
 	case rt.next == nil:
 		b.WriteString(`Not scheduled: it runs when you give it work or something sends it some.`)
 	default:

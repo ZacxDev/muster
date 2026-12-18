@@ -228,7 +228,8 @@ func navOfficerArea(o NavOfficer, name string) string {
 
 // navOfficersGroup is the Officers tab's rows: one per officer
 // (navOfficerRow), its instances (as the list met them) by officer, and how
-// many officers are marked waiting (the tab's count). Nothing when there is no
+// much needs the operator — the sum of the rows' "needs you" markers
+// (navOfficerNeedsCount: the tab's count). Nothing when there is no
 // officer. No heading: the tab names it.
 func navOfficersGroup(officers []NavOfficer, instances []navOfficerInstance) (g.Node, int) {
 	if len(officers) == 0 {
@@ -244,9 +245,7 @@ func navOfficersGroup(officers []NavOfficer, instances []navOfficerInstance) (g.
 	for _, o := range navOfficerOrder(officers) {
 		row, w := navOfficerRow(o, byKey[o.Key])
 		rows = append(rows, row)
-		if w {
-			waiting++
-		}
+		waiting += navOfficerNeedsCount(o, w)
 	}
 	return Ul(
 		ID(NavOfficersGroupID),
@@ -382,6 +381,20 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 			navOfficerWaiting(waiting, o.NeedsYou),
 		),
 	), waiting
+}
+
+// navOfficerNeedsCount is what a row adds to the Officers tab's badge: its
+// "N need you" (NavOfficer.NeedsYou, internal/api's one count), or 1 when
+// only an instance of it waits on the operator — exactly what its marker
+// (navOfficerWaiting) says, so the badge is the sum of the rows' markers.
+func navOfficerNeedsCount(o NavOfficer, waiting bool) int {
+	switch {
+	case o.NeedsYou > 0:
+		return o.NeedsYou
+	case waiting:
+		return 1
+	}
+	return 0
 }
 
 // navOfficerWaiting is a row's "needs you" marker: "N need you" when things

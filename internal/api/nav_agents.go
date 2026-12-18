@@ -61,8 +61,9 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 // (navFeatures): the preview marks gated (gatePreviewMarks, in place on
 // mirrors), the Stalled marks (markStalled, in place on cards and mirrors:
 // one read of the open episodes, none with session state off), and the
-// Officers tab's roster (nav_officers.go: in memory, plus
-// at most three batched reads; none when the server keeps no officers).
+// Officers tab's roster (nav_officers.go: in memory, plus at most eight
+// batched reads — six store queries, the drafts read and the asks read;
+// none when the server keeps no officers).
 //
 // whole: every read behind the Officers roster answered (navOfficersRead).
 func (s *Server) navListExtras(ctx context.Context, cards []ui.AgentCardView, mirrors []ui.MirrorCardView) (officers []ui.NavOfficer, whole bool) {

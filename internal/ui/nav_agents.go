@@ -254,9 +254,9 @@ func NavAgentsWithOfficers(list []AgentCardView, mirrors []MirrorCardView, offic
 type navLists struct {
 	agents, officers g.Node
 	// agentsWaiting is how many rows of the Agents tab wait on the operator
-	// (listEntry.waiting, the one waiting predicate); officersWaiting how
-	// many officers' rows are marked waiting (navOfficerRow). The tabs'
-	// counts (nav_tabs.go).
+	// (listEntry.waiting, the one waiting predicate); officersWaiting the
+	// sum of the officer rows' "needs you" markers (navOfficerNeedsCount).
+	// The tabs' counts (nav_tabs.go).
 	agentsWaiting, officersWaiting int
 }
 
