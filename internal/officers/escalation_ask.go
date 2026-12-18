@@ -113,13 +113,14 @@ const EscalationNeedsQuestion = "outcome escalated needs question and why. " +
 	"Check a referenced draft's current state first: do not escalate about one that is already sent. Call " + ToolComplete + " again with them."
 
 // EscalationAskInstruction ends a builtin officer's kickoff's step 3: how an
-// escalation asks its owner — the ask contract's fields on officer_complete
-// (AskContractInstruction; the tool's description says the same).
-const EscalationAskInstruction = "An escalation reaches your owner as ONE question on their phone, so escalate with " + ToolComplete +
-	"{item_id, outcome: \"escalated\", summary, kind, decision, why_now, if_no_answer, options?, recommend?, recommend_why?, used_for?, on_expiry?, detail?, refs?}. " +
-	AskContractInstruction + " refs are every draft, item, post or content entry you mention " +
-	"({kind: draft|item|content_entry, id} or {kind: post, url}) — your owner sees each as a live card with its current state. " +
-	"Before escalating about a draft, check its current state (officer_items and the draft state on your claim): never escalate about one already sent. " +
+// escalation asks its owner. 🔴 SHORT: the kickoff is a host spawn's first
+// message, bounded (mirror.MaxSpawnPrompt), so it names the ask contract's
+// fields and leaves the rules to the tools' descriptions
+// (AskContractInstruction), which are not part of it.
+const EscalationAskInstruction = "An escalation reaches your owner as ONE question on their phone: escalate with " + ToolComplete +
+	"{item_id, outcome: \"escalated\", summary, kind, decision, why_now, if_no_answer, options?, recommend?, recommend_why?, used_for?, on_expiry?, detail?, refs?} — " +
+	"the ask contract its description spells out (a refusal lists every field to fix). refs: every draft, item, post or content entry you mention " +
+	"({kind: draft|item|content_entry, id} or {kind: post, url}). Before escalating about a draft, check its current state: never escalate about one already sent. " +
 	"Your summary stays the record, folded under the question."
 
 // AskContractInstruction is THE description of the ask contract every
