@@ -12,8 +12,10 @@ import (
 // it: fleet_list / fleet_view and focus_search / fleet_search rows
 // (`repository`), the Work report's sections and its chief and owner rows
 // (internal/api fleet_report), and the switcher dock's and the search
-// palette's repo chip (internal/ui switcherItems: the checkout only, no pull
-// requests — what fleet_list passes with the fleet digest off).
+// palette's repo chip (internal/ui switcherItems: the checkout plus the
+// session's newest pull requests' repositories as fleet_list reads them, kept
+// in internal/api's cache, session_repo_cache.go, so a page render reads
+// none; the checkout alone on a cache miss or with the fleet digest off).
 //
 // The first of these that names one wins:
 //

@@ -44,9 +44,13 @@ import (
 // MEMORY: at most sessionRepoMaxKeys sessions IN ALL (every owner's together)
 // and sessionRepoMaxOwners owners, each session at most focus.RepoRecentPRs
 // repository names (an <owner>/<name> each, a few dozen bytes): about 2 MiB
-// at worst. A refresh REPLACES its owner's sessions with the ones listed now,
-// so gone sessions drop out; past either bound the whole map is emptied and
-// refilled (the chips fall back to the checkout until their next read).
+// at worst, plus at most sessionRepoMaxMarks rate-limit marks (tens of bytes
+// each). A refresh REPLACES its owner's sessions with the ones listed now,
+// so gone sessions drop out; past either bound the least recently used
+// owners' lists are evicted (their chips fall back to the checkout until
+// their next read). The bounds never evict the rate limit: it is kept apart
+// (sessionRepoCache.marks), so a cache at its bound still starts at most one
+// read per owner per sessionRepoFresh.
 
 const (
 	// sessionRepoFresh is how old an owner's lists may be before a render
@@ -67,34 +71,93 @@ type sessionRepoCache struct {
 	m  map[int64]*sessionRepoOwner
 	// keys is how many sessions m holds, every owner's together.
 	keys int
+	// marks is each owner's refresh rate limit, kept APART from m: the
+	// memory bounds evict owners' lists from m, and a bound that also
+	// forgot when an owner last read would let every render past it start
+	// a read again. Marks are dropped only once they no longer limit
+	// anything (no read in flight, the last one older than
+	// sessionRepoFresh); when sessionRepoMaxMarks owners are still limited,
+	// no new refresh starts (its chips draw the checkout) rather than
+	// forgetting one.
+	marks map[int64]sessionRepoMark
 	// wg is the background refreshes in flight (a test waits on it).
 	wg sync.WaitGroup
 }
 
 type sessionRepoOwner struct {
-	// tried is when the owner's last background refresh started (zero:
-	// never): at most one starts per sessionRepoFresh, read or failed.
+	byKey map[string]sessionRepoEntry
+	// used is the last time the owner's lists were read or written: the
+	// memory bounds evict the least recently used owner first.
+	used time.Time
+}
+
+// sessionRepoMark is one owner's refresh rate limit: when its last
+// background refresh started (at most one per sessionRepoFresh, read or
+// failed) and whether one is in flight.
+type sessionRepoMark struct {
 	tried    time.Time
-	byKey    map[string]sessionRepoEntry
 	inFlight bool
 }
+
+// sessionRepoMaxMarks bounds the rate-limit marks: owners that started a
+// refresh within sessionRepoFresh (or have one in flight) at once.
+const sessionRepoMaxMarks = 4096
 
 type sessionRepoEntry struct {
 	prRepos []string
 	at      time.Time
 }
 
-// owner is the owner's entry, made when missing; the caller holds c.mu.
-func (c *sessionRepoCache) owner(o int64) *sessionRepoOwner {
-	if c.m == nil || (c.m[o] == nil && len(c.m) >= sessionRepoMaxOwners) {
-		c.m, c.keys = map[int64]*sessionRepoOwner{}, 0
+// owner is the owner's entry, made when missing, marked used at now; the
+// caller holds c.mu. Making one past sessionRepoMaxOwners evicts the least
+// recently used other owner's lists (never the rate-limit marks).
+func (c *sessionRepoCache) owner(o int64, now time.Time) *sessionRepoOwner {
+	if c.m == nil {
+		c.m = map[int64]*sessionRepoOwner{}
 	}
 	e := c.m[o]
 	if e == nil {
+		for len(c.m) >= sessionRepoMaxOwners && c.evictOne(o) {
+		}
 		e = &sessionRepoOwner{byKey: map[string]sessionRepoEntry{}}
 		c.m[o] = e
 	}
+	if now.After(e.used) {
+		e.used = now
+	}
 	return e
+}
+
+// evictOne drops the least recently used owner's lists other than keep;
+// false when there is none to drop. The caller holds c.mu.
+func (c *sessionRepoCache) evictOne(keep int64) bool {
+	var victim int64
+	var oldest time.Time
+	found := false
+	for o, e := range c.m {
+		if o == keep {
+			continue
+		}
+		if !found || e.used.Before(oldest) {
+			victim, oldest, found = o, e.used, true
+		}
+	}
+	if found {
+		c.keys -= len(c.m[victim].byKey)
+		delete(c.m, victim)
+	}
+	return found
+}
+
+// fit evicts other owners' lists until n more sessions fit under
+// sessionRepoMaxKeys; false when they cannot (keep's own would overflow).
+func (c *sessionRepoCache) fit(keep int64, n int) bool {
+	for c.keys+n > sessionRepoMaxKeys {
+		if !c.evictOne(keep) {
+			return false
+		}
+	}
+	return true
 }
 
 // put stores prRepos as read at now for owner o's sessions (by session key).
@@ -102,12 +165,11 @@ func (c *sessionRepoCache) owner(o int64) *sessionRepoOwner {
 func (c *sessionRepoCache) put(o int64, by map[string][]string, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e := c.owner(o)
+	e := c.owner(o, now)
 	for k, prs := range by {
 		if _, ok := e.byKey[k]; !ok {
-			if c.keys >= sessionRepoMaxKeys {
-				c.m, c.keys = nil, 0
-				e = c.owner(o)
+			if !c.fit(o, 1) {
+				continue
 			}
 			c.keys++
 		}
@@ -124,7 +186,7 @@ func (c *sessionRepoCache) put(o int64, by map[string][]string, now time.Time) {
 func (c *sessionRepoCache) lookup(o int64, keys []string, now time.Time) (map[string][]string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e := c.owner(o)
+	e := c.owner(o, now)
 	out := make(map[string][]string, len(keys))
 	stale := false
 	for _, k := range keys {
@@ -136,11 +198,36 @@ func (c *sessionRepoCache) lookup(o int64, keys []string, now time.Time) (map[st
 			stale = true
 		}
 	}
-	refresh := stale && !e.inFlight && (e.tried.IsZero() || now.Sub(e.tried) > sessionRepoFresh)
-	if refresh {
-		e.inFlight, e.tried = true, now
+	if !stale {
+		return out, false
 	}
-	return out, refresh
+	mk, known := c.marks[o]
+	if mk.inFlight || (known && now.Sub(mk.tried) <= sessionRepoFresh) {
+		return out, false
+	}
+	if !known && !c.roomForMark(now) {
+		return out, false
+	}
+	c.marks[o] = sessionRepoMark{tried: now, inFlight: true}
+	return out, true
+}
+
+// roomForMark is whether a new owner's mark fits under sessionRepoMaxMarks,
+// after dropping the marks that no longer limit anything. The caller holds
+// c.mu.
+func (c *sessionRepoCache) roomForMark(now time.Time) bool {
+	if c.marks == nil {
+		c.marks = map[int64]sessionRepoMark{}
+	}
+	if len(c.marks) < sessionRepoMaxMarks {
+		return true
+	}
+	for o, mk := range c.marks {
+		if !mk.inFlight && now.Sub(mk.tried) > sessionRepoFresh {
+			delete(c.marks, o)
+		}
+	}
+	return len(c.marks) < sessionRepoMaxMarks
 }
 
 // refreshed replaces owner o's lists with by (every session listed now,
@@ -150,24 +237,27 @@ func (c *sessionRepoCache) lookup(o int64, keys []string, now time.Time) (map[st
 func (c *sessionRepoCache) refreshed(o int64, keys []string, by map[string][]string, now time.Time, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	e := c.owner(o)
-	e.inFlight = false
+	if mk, known := c.marks[o]; known {
+		mk.inFlight = false
+		c.marks[o] = mk
+	}
 	if !ok {
 		return
 	}
+	e := c.owner(o, now)
 	if len(keys) > sessionRepoMaxKeys {
 		keys = keys[:sessionRepoMaxKeys]
 	}
-	if c.keys-len(e.byKey)+len(keys) > sessionRepoMaxKeys {
-		c.m, c.keys = nil, 0
-		e = c.owner(o)
-	}
-	next := make(map[string]sessionRepoEntry, len(keys))
+	c.keys -= len(e.byKey)
+	e.byKey = map[string]sessionRepoEntry{}
+	c.fit(o, len(keys))
 	for _, k := range keys {
-		next[k] = sessionRepoEntry{prRepos: append([]string{}, by[k]...), at: now}
+		if _, dup := e.byKey[k]; dup {
+			continue
+		}
+		e.byKey[k] = sessionRepoEntry{prRepos: append([]string{}, by[k]...), at: now}
+		c.keys++
 	}
-	c.keys += len(next) - len(e.byKey)
-	e.byKey = next
 }
 
 // sessionPRReposFor is the cached prRepos of the viewer's mirrored sessions

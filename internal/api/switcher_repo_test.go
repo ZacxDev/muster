@@ -292,6 +292,84 @@ func TestTheChipCacheIsBoundedAcrossOwners(t *testing.T) {
 	}
 }
 
+// TestTheChipCacheBoundNeverResetsTheRateLimit: more owners than
+// sessionRepoMaxOwners, each with more sessions than sessionRepoMaxKeys
+// leaves room for, so every pass evicts lists — yet a second pass of renders
+// inside sessionRepoFresh starts NO read, and a pass after it exactly one per
+// owner. The reads counted are the ones lookup starts (what
+// sessionPRReposFor turns into a LatestSessionPRs call).
+func TestTheChipCacheBoundNeverResetsTheRateLimit(t *testing.T) {
+	var c sessionRepoCache
+	owners := sessionRepoMaxOwners + 88
+	perOwner := sessionRepoMaxKeys/sessionRepoMaxOwners + 3
+	keysOf := func(o int) []string {
+		var ks []string
+		for i := 0; i < perOwner; i++ {
+			ks = append(ks, "w-"+strconv.Itoa(o)+"-"+strconv.Itoa(i))
+		}
+		return ks
+	}
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	pass := func(now time.Time) int {
+		reads := 0
+		for o := 1; o <= owners; o++ {
+			keys := keysOf(o)
+			if _, refresh := c.lookup(int64(o), keys, now); refresh {
+				reads++
+				by := map[string][]string{}
+				for _, k := range keys {
+					by[k] = []string{"cobalt-labs/kiln"}
+				}
+				c.refreshed(int64(o), keys, by, now, true)
+			}
+		}
+		return reads
+	}
+	if n := pass(base); n != owners {
+		t.Fatalf("first pass: %d reads, want one per owner (%d)", n, owners)
+	}
+	if len(c.m) > sessionRepoMaxOwners || c.keys > sessionRepoMaxKeys {
+		t.Fatalf("instrument check FAILED: %d owners, %d sessions held: the bounds were never crossed", len(c.m), c.keys)
+	}
+	if n := pass(base.Add(sessionRepoFresh / 2)); n != 0 {
+		t.Errorf("a second pass inside sessionRepoFresh started %d reads, want 0 (the bound reset the rate limit)", n)
+	}
+	if n := pass(base.Add(sessionRepoFresh + time.Second)); n != owners {
+		t.Errorf("a pass past sessionRepoFresh started %d reads, want one per owner (%d)", n, owners)
+	}
+}
+
+// TestTheRateLimitMarksAreBoundedWithoutForgettingOne: more owners than
+// sessionRepoMaxMarks render inside one sessionRepoFresh. The first
+// sessionRepoMaxMarks start a read; the rest start none (their chips draw the
+// checkout) rather than a mark being forgotten — and a second pass inside the
+// window starts none at all.
+func TestTheRateLimitMarksAreBoundedWithoutForgettingOne(t *testing.T) {
+	var c sessionRepoCache
+	base := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	owners := sessionRepoMaxMarks + 50
+	pass := func(now time.Time) int {
+		reads := 0
+		for o := 1; o <= owners; o++ {
+			keys := []string{"w-" + strconv.Itoa(o)}
+			if _, refresh := c.lookup(int64(o), keys, now); refresh {
+				reads++
+				c.refreshed(int64(o), keys, nil, now, false)
+			}
+		}
+		return reads
+	}
+	if n := pass(base); n != sessionRepoMaxMarks {
+		t.Errorf("first pass: %d reads, want %d (the marks' bound)", n, sessionRepoMaxMarks)
+	}
+	if n := pass(base.Add(sessionRepoFresh / 2)); n != 0 {
+		t.Errorf("a second pass inside sessionRepoFresh started %d reads, want 0", n)
+	}
+	if len(c.marks) > sessionRepoMaxMarks {
+		t.Errorf("%d marks held, bound %d", len(c.marks), sessionRepoMaxMarks)
+	}
+}
+
 // TestAFailingChipReadIsNotRetriedOnEveryRender: a refresh that fails
 // leaves every session uncached (each render still wants one), yet renders
 // inside sessionRepoFresh start no second read: one per owner per window,
