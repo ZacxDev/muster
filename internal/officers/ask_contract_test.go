@@ -99,7 +99,6 @@ func TestCheckAskContractEachRuleAlone(t *testing.T) {
 		{"on_expiry not an option", func(in *AskContractInput) { in.OnExpiry = "later" }, AskCodeBadOnExpiry, "on_expiry"},
 		{"on_expiry wait", func(in *AskContractInput) { in.OnExpiry = "wait" }, AskCodeBadOnExpiry, "on_expiry"},
 		{"on_expiry differs in case", func(in *AskContractInput) { in.OnExpiry = "keep thursday" }, AskCodeBadOnExpiry, "on_expiry"},
-		{"if_no_answer names another option", func(in *AskContractInput) { in.IfNoAnswer = "Then I move it anyway." }, AskCodeNoAnswerConflicts, "if_no_answer"},
 		{"subject key in decision", func(in *AskContractInput) { in.Decision = "Reply on clip:Ab12Cd34Ef today?" }, AskCodeInternalIDs, "decision"},
 		{"bracket key in why_now", func(in *AskContractInput) { in.WhyNow = "It is trending [clip:abc] now." }, AskCodeInternalIDs, "why_now"},
 		{"draft number in if_no_answer", func(in *AskContractInput) { in.IfNoAnswer = "Draft 31 is dropped." }, AskCodeInternalIDs, "if_no_answer"},

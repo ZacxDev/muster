@@ -259,11 +259,11 @@ func (s *Server) settleOfficerEscalation(ctx, sys context.Context, e builtin.Ope
 		return
 	}
 	// an EXPIRED decision escalation whose own snapshot applies its
-	// no-answer default (what its card showed): settled with it, unless the
-	// override is off now (SettleEscalation)
+	// no-answer default (what its card showed) — the owner's own ask only —
+	// is settled with it, unless the override is off now (SettleEscalation)
 	expiredDefault := ""
-	if err == nil && a.Status == attention.Expired && a.Contract != nil && a.Contract.Kind == attention.ContractDecision && a.Contract.DefaultApplies {
-		expiredDefault = a.Contract.OnExpiry
+	if err == nil {
+		expiredDefault = escalationDefault(a, e.Recipient, e.Owner)
 	}
 	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, expiredDefault, s.officerNow())
 	if err != nil {
@@ -349,6 +349,10 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 		// Where the escalating call was made, recorded on the owner's own
 		// notice only (builtin.noticesFor): the ask's origin_* (0185).
 		s.recordAskOrigin(rctx, n.Owner, a.ID, n.Origin)
+	}
+	if nw.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, n.Owner, n.Officer)
 	}
 	s.officerAskFiled(officerPushEscalation, a)
 }

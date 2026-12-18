@@ -21,10 +21,10 @@ import (
 //
 //   - decision: 2-4 options, each with the effect picking it has, a
 //     recommendation that is exactly one of them, with its reason, and
-//     on_expiry: the option that is TAKEN when nobody answers (its no-answer
-//     line is that option; if_no_answer may only add why, never name another
-//     outcome) — so what the card shows is what expiry applies
-//     (PlanAskExpiry);
+//     on_expiry: the option that is TAKEN when nobody answers — structured,
+//     and authoritative: the card shows it and expiry applies it
+//     (PlanAskExpiry); if_no_answer is a free reason beside it, never read
+//     for option names;
 //   - opinion: what the answer will be used for (instead of a
 //     recommendation: "what do you think of this" has none), and
 //     if_no_answer;
@@ -77,8 +77,11 @@ const (
 	AskCodeRecommendNotOption = "ask_recommend_not_an_option"
 	AskCodeRecommendNotKind   = "ask_recommend_not_allowed"
 	AskCodeBadOnExpiry        = "ask_bad_on_expiry"
-	AskCodeNoAnswerConflicts  = "ask_no_answer_names_other_option"
-	AskCodeInternalIDs        = "ask_internal_ids"
+	// AskCodeDecisionNotOnAttention: a decision sent with attention_ask, which
+	// has no expiry settlement to apply its default (internal/api's gate adds
+	// it; every other code is CheckAskContract's).
+	AskCodeDecisionNotOnAttention = "ask_decision_not_on_attention_ask"
+	AskCodeInternalIDs            = "ask_internal_ids"
 )
 
 // AskOption is one answer an ask offers: its label (the button) and the
@@ -324,8 +327,8 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 
 	// on_expiry: a decision's option taken when nobody answers — required,
 	// and exactly one of its labels; on no other kind (nothing is applied
-	// to an opinion or info ask). if_no_answer may add why, never name
-	// another option as the outcome.
+	// to an opinion or info ask). if_no_answer is a free reason beside it,
+	// never scanned for option names: on_expiry is what happens.
 	e := strings.TrimSpace(in.OnExpiry)
 	switch {
 	case kind == AskKindDecision && e == "":
@@ -338,11 +341,6 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 		if !found {
 			add(AskCodeBadOnExpiry, "on_expiry", "on_expiry %q is not one of the option labels: send exactly the label of the option taken when nobody answers", e)
 		}
-		for _, o := range out.Options {
-			if o.Label != e && namesOption(out.IfNoAnswer, o.Label) {
-				add(AskCodeNoAnswerConflicts, "if_no_answer", "if_no_answer names option %q, but on_expiry takes %q: say only why %q is taken", o.Label, e, e)
-			}
-		}
 	case e != "" && (kind == AskKindOpinion || kind == AskKindInfo):
 		add(AskCodeBadOnExpiry, "on_expiry", "an %s ask takes no on_expiry: nothing is applied when it goes unanswered (say what happens in if_no_answer)", kind)
 	}
@@ -353,16 +351,6 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 			Message: "missing: " + strings.Join(missing, ", ") + " (" + missingHelp(missing) + ")"}}, probs...)
 	}
 	return out, probs
-}
-
-// namesOption reports whether text names option label as a WHOLE phrase:
-// case aside, not inside a longer word ("Nothing" does not name "No").
-func namesOption(text, label string) bool {
-	if strings.TrimSpace(text) == "" || strings.TrimSpace(label) == "" {
-		return false
-	}
-	re := regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])` + regexp.QuoteMeta(label) + `(?:$|[^\p{L}\p{N}])`)
-	return re.MatchString(text)
 }
 
 // fieldHelp is one clause per required field: what to send.

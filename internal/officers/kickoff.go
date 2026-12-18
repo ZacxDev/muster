@@ -75,7 +75,7 @@ Start now:
 %[12]s`,
 		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
 		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
-		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + freshNote(o)
+		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + hostAskNote(o) + freshNote(o)
 }
 
 // taskNote tells a builtin officer what to do when its work needs something
@@ -225,7 +225,7 @@ var builtinKickoffWording = kickoffWording{
 		" answers charter_changed, call " + ToolBrief + " again, follow the charter it returns from then on, and retry the call. " +
 		"An item you already hold stays yours: check it against that charter before you complete it.",
 	choices: " " + EscalationAskInstruction,
-	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", kind, decision, why_now, if_no_answer, …} (the same ask contract; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]) and wakes an instance to take it up again. An unanswered decision comes back to the owner; an unanswered opinion re-opens the item without an answer.\n",
+	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", kind, decision, why_now, if_no_answer, …} (the same ask contract; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]) and wakes an instance to take it up again. An unanswered opinion re-opens the item without an answer.\n",
 }
 
 func kickoffWordingFor(o Officer) kickoffWording {
@@ -241,6 +241,20 @@ func kickoffWordingFor(o Officer) kickoffWording {
 // "work the queue": officer_claim refuses a second item in the conversation
 // (internal/api), and muster starts a new one, with this same text, for the
 // next item. Nothing for every other pool.
+// hostAskNote is a builtin HOST officer's line on asking its owner: its
+// attention_ask and AskUserQuestion carry no ask contract (they are its
+// mirrored session's, judged warn-only), so a decision goes through its
+// officer tools, which do; and what a defaulted answer is (a pod officer
+// reads both in its tools' descriptions, AskContractInstruction). "" for
+// every other officer.
+func hostAskNote(o Officer) string {
+	if !o.IsBuiltin() || !o.OnHost() {
+		return ""
+	}
+	return "\n\nPut decisions for your owner through " + ToolAskPerson + " or an escalation, not attention_ask or AskUserQuestion. " +
+		"An ask back marked defaulted: true got no answer from your owner: say so in your report."
+}
+
 func freshNote(o Officer) string {
 	if !o.FreshSessionPerItem() {
 		return ""

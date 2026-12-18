@@ -134,6 +134,28 @@ func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer s
 	return p, nil
 }
 
+// ContractState is what a new ask's no-answer snapshot is taken from, READ
+// ONLY (officers.DefaultSnapshot): owner's officer's override as it is now
+// and its first contract ask's time (zero: none yet). Nothing is recorded:
+// ContractShown does that once the ask is filed. An officer with no row:
+// override off (never).
+func (s *Store) ContractState(ctx context.Context, owner int64, officer string) (override *bool, firstShown time.Time, err error) {
+	off := false
+	var first *time.Time
+	err = s.pool.QueryRow(ctx, `SELECT apply_no_answer_default, ask_contract_first_shown FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
+		owner, officer).Scan(&override, &first)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &off, time.Time{}, nil
+	}
+	if err != nil {
+		return &off, time.Time{}, err
+	}
+	if first != nil {
+		firstShown = *first
+	}
+	return override, firstShown, nil
+}
+
 // ContractShown records that owner's officer filed a contract ask at now —
 // the first one starts its show-only period (ask_contract_first_shown,
 // never moved again) — and answers what a new ask's no-answer snapshot is

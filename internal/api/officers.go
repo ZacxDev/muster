@@ -2587,6 +2587,10 @@ func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o off
 		return notServedResult(officers.ToolAskPerson, err)
 	}
 	body, err := ab.CreateAsk(ctx, item, instance, ask)
+	if err == nil && ask.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, o.Owner, o.ID)
+	}
 	if err == nil {
 		s.officerItemEnded(o, instance, item)
 		// a warn-mode ask's problems, shown to the officer

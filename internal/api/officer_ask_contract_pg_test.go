@@ -110,3 +110,25 @@ func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
 		t.Fatalf("the contract ask as stored: %+v", got)
 	}
 }
+
+// TestAHostOfficerPastItsWarnWindowStillFilesAPlainAttentionAsk: a host
+// officer's mirrored session asks with attention_ask, whose schema offers no
+// contract: even with its officer in refuse mode, a plain ask is filed, with
+// its problems returned and the officer told to put decisions through its
+// officer tools — never refused.
+func TestAHostOfficerPastItsWarnWindowStillFilesAPlainAttentionAsk(t *testing.T) {
+	w := newHostOutboundWorld(t, true)
+	setAskContractMode(t, w, officers.AskContractRefuse)
+	out := w.call("attention_ask", `{"question":"Which slot works for the recap?","headline":"Which slot for the recap?"}`)
+	var res struct {
+		ID          int64 `json:"id"`
+		AskContract struct {
+			Codes []string `json:"codes"`
+			Note  string   `json:"note"`
+		} `json:"ask_contract"`
+	}
+	if isToolErr(out) || json.Unmarshal([]byte(out), &res) != nil || res.ID == 0 || len(res.AskContract.Codes) == 0 ||
+		!strings.Contains(res.AskContract.Note, "never refused") {
+		t.Fatalf("a host officer's plain attention_ask in refuse mode: %s", out)
+	}
+}

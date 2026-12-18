@@ -731,7 +731,7 @@ never fills a missing one in:
 | `kind` | **required** | `decision` (pick one of 2-4 options), `opinion` (the officer wants the owner's view) or `info` (a fact; a free answer). |
 | `decision` | **required** | ONE plain line, at most 80 characters: what is decided or asked. It heads the card and the notification. |
 | `why_now` | **required** | one line, at most 200 characters: why it needs the owner now. |
-| `if_no_answer` | opinion, info: **required** | one line, at most 160 characters: what happens if nobody answers by the deadline. On a decision, optional: only why its `on_expiry` option is taken — naming another option is refused (`ask_no_answer_names_other_option`). |
+| `if_no_answer` | opinion, info: **required** | one line, at most 160 characters: what happens if nobody answers by the deadline. On a decision, optional: a free reason shown beside its `on_expiry` option (never read for option names: `on_expiry` is what happens). |
 | `options` | decision: 2-4 | `[{label, effect}]`: the label is the button (at most 60 characters, distinct), the effect what picking it does (at most 140; required for a decision). Opinion and info: none or 2-4. `attention_ask` takes plain labels in `options` and the effects, in order, in `effects`. |
 | `recommend`, `recommend_why` | decision: **required** | the label of the option the officer would pick (exactly), and one line on why. Refused on an opinion or info ask. |
 | `used_for` | opinion: **required** | one line: what the answer will be used for. |
@@ -749,7 +749,7 @@ A refusal lists **every** problem at once, each with its code
 `ask_field_not_one_line`, `ask_bad_options`, `ask_option_without_effect`,
 `ask_duplicate_option`, `ask_recommend_not_an_option`,
 `ask_recommend_not_allowed`, `ask_bad_on_expiry`,
-`ask_no_answer_names_other_option`, `ask_internal_ids`), then a
+`ask_decision_not_on_attention_ask`, `ask_internal_ids`), then a
 filled example of the kind sent, so the instance fixes it in one retry. The
 tool result is `{error, code: "ask_contract_refused", codes, fields,
 problems}`.
@@ -773,10 +773,12 @@ questions ask for the owner's view — `kind: "opinion"` with `used_for`.
 
 ##### No answer: the default and when it applies
 
-A decision — asked with `officer_ask_person` or as an escalation; a decision
-is refused on `attention_ask` (`ask_decision_not_on_attention_ask`), which
-takes opinion and info asks — shows its `on_expiry` option on its card as
-**If no answer: <option>** from the first day.
+A decision — asked with `officer_ask_person` or as an escalation; on
+`attention_ask`, which has no expiry settlement, a decision is a contract
+problem (`ask_decision_not_on_attention_ask`: filed with it in warn mode,
+refused in refuse mode) — shows its `on_expiry` option on its card as **If
+no answer: <option>** from the first day. `if_no_answer` is a free reason
+shown beside it; `on_expiry` alone says what happens.
 
 **Each ask's snapshot decides.** When the ask is filed, muster records on it
 whether its default WILL be applied at its deadline: yes once its officer's
@@ -794,7 +796,15 @@ ON. At the deadline:
 - a decision whose snapshot applies is **settled with its `on_expiry`
   option**: the item re-opens with that ask answered by it and marked
   `defaulted: true` (`asks[]`). That is not the owner's choice, and the
-  officer is told to say so when it reports.
+  officer is told to say so when it reports. An escalation asked of several
+  people applies its default only when the **owner's** own ask expires.
+
+The officer's clock starts when its first contract ask is actually filed (a
+refused ask starts nothing). A **host** officer's mirrored session asks
+through `attention_ask` and Claude Code's AskUserQuestion, which offer no
+contract: those are judged warn-only, ever (filed, with their problems
+returned), and its kickoff tells it to put decisions through
+`officer_ask_person` or an escalation.
 
 The override, for a rollback only: `PUT
 /api/officers/defs/{officer}/ask-contract {"no_answer_default": "off"}`

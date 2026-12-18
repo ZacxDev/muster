@@ -116,9 +116,9 @@ const EscalationNeedsQuestion = "outcome escalated needs question and why. " +
 // (AskContractInstruction), which are not part of it.
 const EscalationAskInstruction = "An escalation reaches your owner as ONE question on their phone: escalate with " + ToolComplete +
 	"{item_id, outcome: \"escalated\", summary, kind, decision, why_now, if_no_answer, options?, recommend?, recommend_why?, used_for?, on_expiry?, detail?, refs?} — " +
-	"the ask contract its description spells out (a refusal lists every field to fix). refs: every draft, item, post or content entry you mention " +
+	"the ask contract its description spells out. refs: every draft, item, post or content entry you mention " +
 	"({kind: draft|item|content_entry, id} or {kind: post, url}). Before escalating about a draft, check its current state: never escalate about one already sent. " +
-	"Your summary stays the record, folded under the question."
+	"Your summary stays the record."
 
 // AskContractInstruction is THE description of the ask contract every
 // builtin officer's question is held to (CheckAskContract): the kickoff, the
@@ -127,7 +127,7 @@ const AskContractInstruction = "Every question to your owner (" + ToolAskPerson 
 	"kind (\"decision\", \"opinion\" or \"info\"); decision (ONE plain line, at most 80 characters: what is decided or asked); " +
 	"why_now (one line: why it needs them now). " +
 	"A decision has 2-4 options, each {label, effect} (effect: what happens if they pick it), recommend (exactly one option's label) with recommend_why, " +
-	"and on_expiry: the label of the option TAKEN if nobody answers (it is shown on the card, and applied once your officer's defaults apply); if_no_answer may add why, never another outcome. " +
+	"and on_expiry: the label of the option TAKEN if nobody answers (it is shown on the card, and applied once your officer's defaults apply); if_no_answer may add why. " +
 	"A decision goes through " + ToolAskPerson + " or an escalation, never attention_ask. " +
 	"When a default IS applied, the item comes back with that ask answered by its on_expiry option and marked defaulted: true (asks[].defaulted): that is NOT your owner's choice — nobody answered — so whenever you report on it, say the default was applied because they did not answer. " +
 	"An opinion says used_for (what you will use their answer for) and if_no_answer, and has no recommendation; it is never asked again if it goes unanswered. " +

@@ -57,9 +57,14 @@ type officerAskVerdict struct {
 // contract; codes lists the problems' own codes.
 const askContractRefusedCode = "ask_contract_refused"
 
-// checkOfficerAsk is THE gate of a builtin officer's ask made with tool.
-func (s *Server) checkOfficerAsk(ctx context.Context, o officers.Officer, tool string, in officers.AskContractInput) officerAskVerdict {
+// checkOfficerAsk is THE gate of a builtin officer's ask made with tool:
+// extra are problems only the path knows (a decision on attention_ask), and
+// warnOnly judges it under warn whatever the officer's mode — a path whose
+// schema does not offer the contract (a host officer's mirrored session),
+// where a refusal could never be fixed.
+func (s *Server) checkOfficerAsk(ctx context.Context, o officers.Officer, tool string, in officers.AskContractInput, extra []officers.AskProblem, warnOnly bool) officerAskVerdict {
 	c, probs := officers.CheckAskContract(in)
+	probs = append(probs, extra...)
 	mode, until := officers.AskContractWarn, time.Time{}
 	if s.officerStore != nil {
 		m, u, err := s.officerStore.AskContractGate(s.officerPrincipal(ctx, o.Owner), o.Owner, o.ID, s.officerNow(), len(probs) > 0)
@@ -72,7 +77,22 @@ func (s *Server) checkOfficerAsk(ctx context.Context, o officers.Officer, tool s
 			mode, until = m, u
 		}
 	}
-	return askVerdict(tool, c, probs, mode, until)
+	return judgeAsk(tool, c, probs, mode, until, warnOnly)
+}
+
+// judgeAsk is askVerdict, except that a warnOnly path (a host officer's
+// mirrored session) is judged under warn whatever mode says: filed with its
+// problems, never refused.
+func judgeAsk(tool string, c officers.AskContract, probs []officers.AskProblem, mode string, until time.Time, warnOnly bool) officerAskVerdict {
+	if !warnOnly {
+		return askVerdict(tool, c, probs, mode, until)
+	}
+	v := askVerdict(tool, c, probs, officers.AskContractWarn, time.Time{})
+	if v.Warning != nil {
+		v.Warning["note"] = "This ask was filed: asks from this session are never refused, but they carry no contract — put a decision for your owner through " +
+			officers.ToolAskPerson + " or an escalation with " + officers.ToolComplete + "."
+	}
+	return v
 }
 
 // askVerdict is the gate's decision for an ask checked as c with probs, its
@@ -170,8 +190,8 @@ func (a askContractArgs) given(opts []officers.AskOption) bool {
 
 // input is the contract input from a and the tool's own legacy arguments:
 // headline (or question, for an escalation) stands in for decision, why (or
-// context) for why_now, question for detail — each only when the contract's
-// own field is not sent.
+// context) for why_now — each only when the contract's own field is not sent
+// — and question is the detail, appended to the detail sent (never dropped).
 func (a askContractArgs) input(opts []officers.AskOption, decisionAlias, whyAlias, detailAlias string) officers.AskContractInput {
 	or := func(v, alias string) string {
 		if strings.TrimSpace(v) != "" {
@@ -181,7 +201,20 @@ func (a askContractArgs) input(opts []officers.AskOption, decisionAlias, whyAlia
 	}
 	return officers.AskContractInput{Kind: a.Kind, Decision: or(a.Decision, decisionAlias), WhyNow: or(a.WhyNow, whyAlias), Options: opts,
 		Recommend: a.Recommend, RecommendWhy: a.RecommendWhy, UsedFor: a.UsedFor, IfNoAnswer: a.IfNoAnswer, OnExpiry: a.OnExpiry,
-		Detail: or(a.Detail, detailAlias)}
+		Detail: joinDetail(a.Detail, detailAlias)}
+}
+
+// joinDetail is the detail sent and the older question both, when both are
+// (and differ); else whichever is.
+func joinDetail(detail, question string) string {
+	d, q := strings.TrimSpace(detail), strings.TrimSpace(question)
+	switch {
+	case d == "":
+		return question
+	case q == "" || q == d:
+		return detail
+	}
+	return d + "\n\n" + q
 }
 
 // contractNotServed is the refusal of contract arguments on an officer whose
@@ -194,14 +227,15 @@ func contractNotServed(o officers.Officer, tool string) string {
 // muster raises it (the contract's parts when it met it; as sent, with its
 // problems, in warn mode), or the tool result refusing it.
 func (s *Server) askPersonContract(ctx context.Context, o officers.Officer, ask officers.Ask, a askContractArgs, opts []officers.AskOption) (officers.Ask, map[string]any, string) {
-	v := s.checkOfficerAsk(ctx, o, officers.ToolAskPerson, a.input(opts, ask.Headline, "", ask.Question))
+	v := s.checkOfficerAsk(ctx, o, officers.ToolAskPerson, a.input(opts, ask.Headline, "", ask.Question), nil, false)
 	switch {
 	case v.Refusal != "":
 		return ask, nil, v.Refusal
 	case v.Contract != nil:
 		c := v.Contract
 		// its no-answer snapshot, taken now: what the card shows and what
-		// expiry applies
+		// expiry applies (the clock starts only once it is filed:
+		// officerAskPerson)
 		s.snapshotDefault(ctx, o.Owner, o.ID, c, askTimeout(ask.DeadlineSeconds))
 		ask.Question, ask.Headline, ask.Options, ask.Contract = orStr(c.Detail, c.Decision), c.Decision, c.Labels(), c
 		return ask, nil, ""
@@ -247,7 +281,7 @@ func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, 
 	if strings.TrimSpace(a.Decision) != "" {
 		detail = question
 	}
-	v := s.checkOfficerAsk(ctx, o, officers.ToolComplete, a.input(opts, question, why, detail))
+	v := s.checkOfficerAsk(ctx, o, officers.ToolComplete, a.input(opts, question, why, detail), nil, false)
 	switch {
 	case v.Refusal != "":
 		return nil, nil, v.Refusal
@@ -274,18 +308,20 @@ func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, 
 // attentionAskContract gates attention_ask from a builtin officer's
 // instance (headline standing in for decision, context for why_now,
 // question for detail): n as filed (the contract's parts when it met it), the
-// warning (warn mode), or the refusal.
-func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n attention.New, context_ string, a askContractArgs, opts []officers.AskOption) (attention.New, map[string]any, string) {
+// warning (warn mode), or the refusal. A decision is a problem here
+// (officers.AskCodeDecisionNotOnAttention: attention_ask has no expiry
+// settlement to apply its default) — filed with it in warn mode, refused in
+// refuse mode. host: the call is a host officer's mirrored session, whose
+// attention_ask schema offers no contract, so it is judged warn-only, ever.
+func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, host bool, n attention.New, context_ string, a askContractArgs, opts []officers.AskOption) (attention.New, map[string]any, string) {
+	var extra []officers.AskProblem
 	if strings.TrimSpace(a.Kind) == officers.AskKindDecision {
-		// a decision's default is applied at its deadline, which only an
-		// officer's item asks settle: it goes through officer_ask_person or
-		// an escalation (opinion and info asks may use attention_ask)
-		return n, nil, toolJSON(map[string]any{"error": "ask refused (" + askDecisionOnAttentionAsk + "): a decision goes through " + officers.ToolAskPerson +
-			" (or an escalation with " + officers.ToolComplete + "), where its no-answer default is applied at the deadline; attention_ask takes kind opinion or info",
-			"code": askContractRefusedCode, "codes": []string{askDecisionOnAttentionAsk}, "fields": []string{"kind"}})
+		extra = append(extra, officers.AskProblem{Code: officers.AskCodeDecisionNotOnAttention, Field: "kind",
+			Message: "a decision goes through " + officers.ToolAskPerson + " (or an escalation with " + officers.ToolComplete +
+				"), where its no-answer default is applied at the deadline; attention_ask takes kind opinion or info"})
 	}
 	in := a.input(opts, n.Headline, context_, n.Question)
-	v := s.checkOfficerAsk(ctx, o, attentionAskTool, in)
+	v := s.checkOfficerAsk(ctx, o, attentionAskTool, in, extra, host)
 	switch {
 	case v.Refusal != "":
 		return n, nil, v.Refusal
@@ -293,7 +329,7 @@ func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n
 		c := v.Contract
 		n.Question, n.Headline, n.Options = orStr(c.Detail, c.Decision), c.Decision, c.Labels()
 		n.Why = &attention.AskWhy{Text: c.WhyNow}
-		s.snapshotDefault(ctx, o.Owner, o.ID, c, n.Timeout) // starts the clock; no default applies to an opinion or info ask
+		s.snapshotDefault(ctx, o.Owner, o.ID, c, n.Timeout) // no default applies to an opinion or info ask
 		n.Contract = attentionContract(c)
 		return n, nil, ""
 	}
@@ -333,12 +369,12 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 const askContractRendered = false
 
 // snapshotDefault takes contract ask c's no-answer snapshot as owner's
-// officer files it now with timeout (its deadline: attention.
+// officer is about to file it now with timeout (its deadline: attention.
 // EffectiveTimeout, the store's own rule) — officers.DefaultSnapshot over
-// the override as it is now and the officer's first contract ask, which
-// filing it records (builtin.Store.ContractShown starts the clock at the
-// first). Not drawn by this server (askContractRendered), no store, or a
-// store that cannot be read: not applied.
+// the override as it is now and the officer's first contract ask (none yet:
+// this one, now). It RECORDS NOTHING: the clock starts only once the ask is
+// filed (markContractShown). Not drawn by this server (askContractRendered),
+// no store, or a store that cannot be read: not applied.
 func (s *Server) snapshotDefault(ctx context.Context, owner int64, officer string, c *officers.AskContract, timeout time.Duration) {
 	if c == nil {
 		return
@@ -348,12 +384,29 @@ func (s *Server) snapshotDefault(ctx context.Context, owner int64, officer strin
 		return
 	}
 	now := s.officerNow()
-	override, first, err := s.officerStore.ContractShown(s.officerPrincipal(ctx, owner), owner, officer, now)
+	override, first, err := s.officerStore.ContractState(s.officerPrincipal(ctx, owner), owner, officer)
 	if err != nil {
-		s.logger.Printf("officers: %s: record its contract ask shown: %v", officer, err)
+		s.logger.Printf("officers: %s: read its no-answer defaults: %v", officer, err)
 		return
 	}
+	if first.IsZero() {
+		first = now // its first contract ask: this one, once filed
+	}
 	c.DefaultApplies, c.DefaultFrom = officers.DefaultSnapshot(c, override, first, now.Add(attention.EffectiveTimeout(timeout)))
+}
+
+// markContractShown records that owner's officer FILED a contract ask: the
+// first one starts its 14-day show-only clock (builtin.Store.ContractShown,
+// never moved again). Called only AFTER the ask is filed — by
+// officerAskPerson, raiseOfficerNotice and toolAttentionAsk — so a refused
+// ask never starts it (TestTheClockStartsOnlyOnceAnAskIsFiled).
+func (s *Server) markContractShown(ctx context.Context, owner int64, officer string) {
+	if !askContractRendered || s.officerStore == nil {
+		return
+	}
+	if _, _, err := s.officerStore.ContractShown(s.officerPrincipal(ctx, owner), owner, officer, s.officerNow()); err != nil {
+		s.logger.Printf("officers: %s: record its contract ask shown: %v", officer, err)
+	}
 }
 
 // askTimeout is officer_ask_person's deadline_seconds as a duration (absent
@@ -378,22 +431,31 @@ func withAskOfficer(ctx context.Context, o officers.Officer) context.Context {
 }
 
 // askingOfficer is the officer whose instance makes attention_ask call c:
-// a pod instance's agent row (officerOf), else a host instance's mirrored
-// session (withAskOfficer). false for every other caller.
-func (s *Server) askingOfficer(ctx context.Context, c toolCaller) (officers.Officer, bool) {
+// a pod instance's agent row (officerOf), else — host true — a host
+// instance's mirrored session (withAskOfficer). ok false for every other
+// caller.
+func (s *Server) askingOfficer(ctx context.Context, c toolCaller) (o officers.Officer, host, ok bool) {
 	if c.agent != nil {
 		if o, _, ok := s.officerOf(*c.agent); ok {
-			return o, true
+			return o, false, true
 		}
 	}
-	o, ok := ctx.Value(askOfficerKey{}).(officers.Officer)
-	return o, ok
+	o, ok = ctx.Value(askOfficerKey{}).(officers.Officer)
+	return o, ok, ok
 }
 
-// askDecisionOnAttentionAsk is the refusal of kind "decision" on
-// attention_ask: a decision's no-answer default is applied at its deadline,
-// which only an officer's item asks settle.
-const askDecisionOnAttentionAsk = "ask_decision_not_on_attention_ask"
+// escalationDefault is the no-answer default an expired escalation ask a
+// (raised for recipient of owner's item) applies: its own snapshot's
+// on_expiry option — ONLY on the OWNER's own ask (another recipient's
+// lapsing first never decides for the owner) and only a decision's whose
+// snapshot applied; "" for none. SettleEscalation still checks the override.
+func escalationDefault(a attention.Ask, recipient, owner int64) string {
+	c := a.Contract
+	if recipient != owner || a.Status != attention.Expired || c == nil || c.Kind != attention.ContractDecision || !c.DefaultApplies {
+		return ""
+	}
+	return c.OnExpiry
+}
 
 // withAskContractWarning is a tool's JSON answer body with w added under
 // ask_contract (body unchanged when w is nil or body is not a JSON object).

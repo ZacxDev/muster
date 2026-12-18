@@ -59,28 +59,17 @@ func TestExpiryAppliesOnlyWhatTheSnapshotSaid(t *testing.T) {
 	}
 }
 
-// TestNoAnswerNamesAnOptionAsAWholePhrase: with options Yes and No and the
-// default Yes, "Nothing happens" and "Knowing you" do not name No (it is
-// inside a word), while "otherwise no, it waits" and "NO is worse" do (case
-// aside).
-func TestNoAnswerNamesAnOptionAsAWholePhrase(t *testing.T) {
-	in := AskContractInput{Kind: "decision", Decision: "Post the recap tonight?", WhyNow: "It is due at eight.",
-		Options:   []AskOption{{Label: "Yes", Effect: "It goes out at eight."}, {Label: "No", Effect: "It waits for your edit."}},
-		Recommend: "Yes", RecommendWhy: "It is ready.", OnExpiry: "Yes"}
-	for reason, want := range map[string]string{
-		"Nothing happens until you look.": "",
-		"Knowing you, it is ready.":       "",
-		"Otherwise no, it waits.":         AskCodeNoAnswerConflicts,
-		"NO is worse for the slot.":       AskCodeNoAnswerConflicts,
-	} {
+// TestIfNoAnswerIsAFreeReason: on a decision, on_expiry is what happens and
+// if_no_answer is a free reason beside it, never read for option names: a
+// reason that names another option, or the default's own words, is accepted.
+func TestIfNoAnswerIsAFreeReason(t *testing.T) {
+	in := AskContractInput{Kind: "decision", Decision: "Ship the recap tonight?", WhyNow: "It is due at eight.",
+		Options:   []AskOption{{Label: "Ship it", Effect: "It goes out at eight."}, {Label: "Hold it", Effect: "It waits for your edit."}},
+		Recommend: "Ship it", RecommendWhy: "It is ready.", OnExpiry: "Ship it"}
+	for _, reason := range []string{"With no answer, it ships as planned", "Otherwise I would hold it, but the slot is today.", "Nothing changes."} {
 		in.IfNoAnswer = reason
-		_, probs := CheckAskContract(in)
-		got := ""
-		if len(probs) > 0 {
-			got = probs[0].Code
-		}
-		if got != want || len(probs) > 1 {
-			t.Errorf("if_no_answer %q: %+v; want %q", reason, probs, want)
+		if c, probs := CheckAskContract(in); len(probs) != 0 || c.IfNoAnswer != reason || c.DefaultOption() != "Ship it" {
+			t.Errorf("if_no_answer %q: %+v (default %q)", reason, probs, c.DefaultOption())
 		}
 	}
 }
