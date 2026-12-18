@@ -160,12 +160,20 @@ test('the operator answers the chief on /asks and the chief\'s session receives 
   expect(carrying[0]).toContain('<<<attention-answer untrusted nonce=');
   expect(carrying[0]).toContain('dispatch a new agent');
 
-  // The chief panel shows the delivered answer and the chief's reply.
+  // The chief panel shows the chief's reply to it — and NOT the delivered
+  // block as a bubble of the owner's (ui.IsAttentionAnswerDelivery): the turn
+  // is the chief's input, asserted above on what the runtime received; the
+  // owner's answer is on its card. The reply is the stored turn's, so the
+  // delivery row is in the transcript the panel drew from.
   await page.goto(origin + '/tasks');
   await openChiefPanel(page);
   const log = page.locator('#chief-panel #chat-log');
-  await expect(log).toContainText(`your owner answered attention #${id}`, { timeout: 15_000 });
-  await expect(log).toContainText(REPLY);
+  await expect(log).toContainText(REPLY, { timeout: 15_000 });
+  await expect(log).not.toContainText(`your owner answered attention #${id}`);
+  await expect(log).not.toContainText('untrusted nonce');
+  await expect(log).not.toContainText('<<<attention-answer');
+  // Still exactly one turn carried it, after the panel's reads too.
+  expect(turns.filter((b) => b.includes(`your owner answered attention #${id}`))).toHaveLength(1);
 });
 
 // ANSWERED FROM THE CHIEF'S HEADER BADGE (attention_asker.go): the chief's page

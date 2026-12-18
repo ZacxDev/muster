@@ -13,7 +13,9 @@ import (
 // every other number the assertions name.
 func failedChief() AgentCardView {
 	return AgentCardView{ID: 41, Name: "chief-41", IsChief: true, ViewerOwns: true, Status: "running", Outcome: outcomeFailed,
-		OutcomeReason: "a turn failed: runtime turn failed (rate_limit): API Error: 429 rate limited", OutcomeAt: 1765000000123456}
+		OutcomeReason: "a turn failed: runtime turn failed (rate_limit): API Error: 429 rate limited", OutcomeAt: 1765000000123456,
+		// A row recorded with its kind (migration 0249): untyped, so its own words.
+		OutcomeFailure: &TurnFailureKind{}}
 }
 
 // outcomeSurfaces renders every place an outcome is drawn: the strip (badge),

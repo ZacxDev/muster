@@ -99,11 +99,13 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		c.Answer, c.AnsweredBy, c.AnsweredAt = a.Answer, s.askAnswererWords(ctx, a), a.ResolvedAt
 	}
 	// 🔴 A SESSION LINK'S HOLDER WATCHES: no control, no link (they have no
-	// Attention view), no names of the owner's computers, never re-read.
+	// Attention view), no names of the owner's computers, never re-read — and
+	// no session resolved for them (a marker draws "a session").
 	if p, _ := authz.From(ctx); p.Via == authz.ViaSessionLink {
 		c.Href, c.Source, c.Static, c.AnsweredBy = "", "", true, ""
 		return c, true
 	}
+	c.Sessions = s.askCardSessions(ctx, c.Title+"\n"+c.Body)
 	if a.Status != attention.Open || a.Kind != attention.KindAsk {
 		return c, true
 	}
@@ -159,6 +161,25 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		c.Dictate = s.dictatePath()
 	}
 	return c, true
+}
+
+// askCardSessions is the cards of the sessions text's [[session:<id>]]
+// markers name, from the VIEWER's own sessions' index (sessionCards) — read
+// only when the text names one — keyed by the marker's id. A marker the index
+// does not hold is absent: the card draws "a session" for it.
+func (s *Server) askCardSessions(ctx context.Context, text string) map[string]ui.SessionCard {
+	ids := ui.AskSessionMarkerIDs(text)
+	if len(ids) == 0 {
+		return nil
+	}
+	all := s.sessionCards(ctx)
+	out := map[string]ui.SessionCard{}
+	for _, id := range ids {
+		if c, ok := all[id]; ok && c.Href != "" {
+			out[id] = c
+		}
+	}
+	return out
 }
 
 // chiefAskAnswersInline is THE rule for which of the asks the chief raises —

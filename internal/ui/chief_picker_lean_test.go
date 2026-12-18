@@ -71,7 +71,7 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 		// The list's own controls, in order: the Archived toggle, New
 		// session and the four rows' switches (a panel row is a button; a
 		// page row is a link, so not listed).
-		want := "Archived (1) | +New session"
+		want := "Archived (1) | +New chat"
 		if surface == ChatSurfaceChiefPanel {
 			want += " | ★Primary | Side one | Side two | Put away"
 		}

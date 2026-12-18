@@ -270,6 +270,15 @@ func ChiefPanel(fleet bool) g.Node {
 	)
 }
 
+// ChiefPanelSetup is what the panel says to do when there is no chief: turn it
+// on under Account → Chief (docs/chief.md), the switch that starts one. It
+// used to say to dispatch an agent and set its display name to "chief" — the
+// setup from before that switch.
+const ChiefPanelSetup = "Turn your chief on under Account → Chief, then reopen this panel."
+
+// chiefPanelSetupAttr marks that line.
+const chiefPanelSetupAttr = "data-chief-panel-setup"
+
 // RenderChiefPanelBody writes the panel body partial.
 func RenderChiefPanelBody(w io.Writer, v ChiefPanelView) error {
 	return chiefPanelBody(v).Render(w)
@@ -280,7 +289,7 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 	if !v.Configured {
 		reason := v.Reason
 		if reason == "" {
-			reason = "No agent carries the chief display name."
+			reason = "You have no chief yet."
 		}
 		return g.Group{
 			// 🔴 THE SLOT IS CLEARED, NOT SKIPPED. hx-swap-oob replaces the element it
@@ -295,10 +304,9 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 				P(g.Text(reason)),
 				// 🔴 IT SAYS WHAT IS MISSING AND WHERE TO FIX IT. "Chief is
 				// unavailable" with no further text is the shape that gets reported as
-				// a broken feature; naming the DISPLAY NAME is what makes it a
-				// configuration statement a reader can act on.
-				P(g.Text("Dispatch an agent and set its display name to “chief”, then reopen this panel. "+
-					"The agent's own slug name is generated and does not have to be “chief”.")),
+				// a broken feature; naming the place to turn it on is what makes it
+				// a statement a reader can act on (ChiefPanelSetup).
+				P(g.Attr(chiefPanelSetupAttr, ""), g.Text(ChiefPanelSetup)),
 			),
 		}
 	}

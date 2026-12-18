@@ -1108,8 +1108,11 @@ func chiefPopoverMenuWidth(id, attr, name, width string, items []g.Node) g.Node 
 	)
 }
 
-// ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and name).
-const ChiefNewSessionLabel = "New session"
+// ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and
+// name): "New chat", the name the chat it opens carries until its first line
+// titles it (ChiefNewChatLabel) — one name for the control and what it makes
+// (it said "New session" and made a "New chat").
+const ChiefNewSessionLabel = ChiefNewChatLabel
 
 // chiefNewChatChip is the sessions dropdown's "+ New session": a new side chat (or the newest one,
 // reused while it is still empty and on the same model: internal/api
@@ -1125,7 +1128,7 @@ const ChiefNewSessionLabel = "New session"
 func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 	post := chiefChatPost(surface, onSurface(surface, ChiefSideChatPath(b.AgentID)))
 	cls := "press flex min-h-[44px] w-full items-center gap-2 rounded-lg bg-s1 px-3 text-left text-sm font-medium text-fg ring-1 ring-inset ring-line transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-	// The name is the visible words, "New session".
+	// The name is the visible words, "New chat".
 	plus := g.Group{
 		Span(g.Attr("aria-hidden", "true"), Class("text-lg leading-none text-accent"), g.Text("+")),
 		Span(g.Text(ChiefNewSessionLabel)),
@@ -1153,7 +1156,7 @@ func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
 	if b.OpenRouter {
 		width = "w-80"
 	}
-	menu := chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New side chat on", width, items)
+	menu := chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New chat on", width, items)
 	return g.Group{
 		Button(
 			Type("button"),

@@ -486,7 +486,7 @@ auth-failure marks: a team's agent is not placed on, or failed over to, an
 account the admin's agents found exhausted, and the reverse.
 
 A member sees the team chief's one shared conversation and its earlier chats,
-and the sessions list switches between them, but it has no **+ New session**
+and the sessions list switches between them, but it has no **+ New chat**
 and no **⋯** (Fresh primary, Make primary, Archive, Unarchive, Rename): the
 server refuses those to every member. Opening a team agent's page is not recorded in the member's
 **recently viewed**.
@@ -873,6 +873,38 @@ it closes in all of them at once, and leaves every pin; a second answer, from
 a card drawn before the first, is refused. It also leaves the group once it
 is dismissed or expires.
 
+**A session the chief names in a question.** The chief names a session in an
+ask the way it does in a reply, `[[session:<id>]]`, and the card draws it as
+the session, never as the marker: in the card's text a link that opens it
+(its status in words), in the card's title — itself the link to the ask — its
+name. A marker for a session that is not one of yours draws "a session".
+
+**Your answer is not drawn as your message.** muster hands your answer to the
+chief as a message of its own ("your owner answered attention #N", with the
+question and the answer fenced). The chief reads it; the chat does not draw it
+as a bubble of yours — the card already shows your answer.
+
+**A message that did not go through.** When the chief's session never
+reported taking your message — it was still starting, or busy in all of its
+sessions — the chat says so in words, not as the runtime's error. **Retry**
+(which sends the same message again) is offered only when the message
+provably did not run: the session was not ready, or your message was still
+sitting unsent in its input and muster took it back out, so the next message
+— a Retry or a different one — goes in alone. muster takes out only the exact
+text it put there, and only while the session's input shows it and nothing
+else is happening (no dialog, no turn begun). When the session's input already
+holds text muster did not put there (someone typing in its terminal), muster
+types nothing beside it and says so; Retry once it is empty. When the session had taken the
+message without reporting it in time, muster waits a moment more and, if it
+reports it, that turn is your message's as usual. When muster cannot tell
+whether it ran, the chat says it may still have run and offers no Retry
+(sending it again could, say, start a second agent): look for the chief's
+reply first. The failed-turn notice above the chat says the same in words,
+from the failure's kind as muster stored it (a failure recorded before that
+was stored reads "The agent's last turn failed."), and clears itself once a
+later turn of the chief's answers. The first message of a new chat also
+takes "No messages yet" away at once.
+
 **While the chief is still waiting.** A turn's rows, the call that raised an
 ask among them, are stored when the turn ends, so a question the chief asks
 and then waits on would have no call to be drawn under. Every question the
@@ -956,9 +988,16 @@ not type) with a `request_key`, it is no longer just refused. muster puts an
   `host/<host>/<runtime>` and the model), the repository, the base branch, the
   task, and the chief's brief **whole** — a brief too long for the card is
   refused, never cut, because the brief is what the agent is told;
+- its first line says the chief asked in a turn muster **could not confirm
+  you typed** — not that you did not type it: a message you typed whose turn
+  muster could not confirm (the chief's session never confirmed taking the
+  text) raises this card too;
 - it says what the chief was handling when it asked: a plugin's message (the
-  plugin and its sender), a task event, your answer to one of its questions,
-  or "a turn you did not type" when muster cannot tell;
+  plugin and its sender), a task event, your answer to one of its questions
+  (from your phone's notification, when that is where you answered; an answer
+  given in the browser — on the Attention view or on the card in the chief's
+  chat — is not placed, since muster records the two alike), or "a turn muster
+  could not confirm you typed" when muster cannot tell;
 - its notification only opens the card: it has no answer buttons, because a
   lock screen cannot show the brief. Answers from the phone's notification
   actions are refused. Tap the card itself, in muster or in the phone app.
@@ -1596,7 +1635,7 @@ pinned to one), the turn is answered with a card instead of an error:
   sessions](#openrouter-sessions-on-opencode) are offered to you (the admin's
   chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`). Its model picker starts on
   `MUSTER_CHIEF_FALLBACK_MODEL`, or, unset, the OpenRouter model your chief used
-  most recently; search for another as in New session. Anywhere else the card
+  most recently; search for another as in New chat. Anywhere else the card
   only says when Claude is back.
 
 A notice is filed for you as well, so it reaches your phone: one at a time,
@@ -2078,7 +2117,7 @@ fixed for the session's life:
 | `claude-code` | a Claude model (`opus`, `sonnet`, `haiku`, or a model id) | a Claude Code CLI of its own in the chief's pod, started with `--model`. Needs a `claude-code` chief. |
 | `opencode` | any OpenRouter model, stored as `openrouter/<catalogue id>` | an opencode server of its own in the chief's pod, its model calls through muster's [spend door](#openrouter-sessions-budget). Needs a `claude-code` chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`, and the admin's chief. See [OpenRouter sessions on opencode](#openrouter-sessions-on-opencode). |
 
-Open one from the sessions list's **+ New session** menu, on the chief page or
+Open one from the sessions list's **+ New chat** menu, on the chief page or
 in the panel ([Primary and side chats](#primary-and-side-chats)): **Default**,
 each Claude Code model, and an **OpenRouter** search. Each chat's row shows its
 model as a small tag. The route underneath is
@@ -2145,7 +2184,7 @@ only while the spend door is on: the same checks the door makes. When
 `opencode` is named but the door is off, muster boots, the picker shows Claude
 Code only, and the boot log says why.
 
-**Choosing a model.** New session, **Continue in a new session** (the open side
+**Choosing a model.** New chat, **Continue in a new session** (the open side
 chat's ⋯) and the sessions list's **+** menu each have an **OpenRouter** row with a search field. Type part of a
 model's name or id; the matches (name, id, list price per million tokens,
 context) come from OpenRouter's catalogue, ranked fuzzily: an abbreviation of
@@ -2314,7 +2353,7 @@ icon in its header; in the panel, the icon in its title bar) opens a separate
 sheet with two tabs, **Your messages** and **What it worked on**.
 
     [ Search sessions…          ] [Archived (n)]
-    [+ New session]
+    [+ New chat]
     ★ Primary
     side chats, most recent first…   ●     ⋯   (a ⋯ on every row)
     archived chats (while Archived (n) shows them)
@@ -2336,23 +2375,23 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   nor a message matches, the list says **No sessions match**. The title search
   works in the browser, on the rows the page already has; the message search
   asks the server.
-- **+ New session** opens a new side chat and puts the cursor in its message
+- **+ New chat** opens a new side chat and puts the cursor in its message
   box. While the newest side chat is still empty (and you have not named it),
   it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
   cursor in its box.
-- **Pick a model from New session.** Where the deployment offers the Claude Code
+- **Pick a model from New chat.** Where the deployment offers the Claude Code
   session runtime to a claude-code chief (`MUSTER_CHIEF_SESSION_RUNTIMES=claude-code`,
-  [the runtime picker](#sessions-on-more-than-one-runtime)), **New session**
+  [the runtime picker](#sessions-on-more-than-one-runtime)), **New chat**
   opens a small menu instead: **Default** (the chief's own model, what it opens
   everywhere else), **Opus**, **Sonnet** and **Haiku**. Picking one opens the
   side chat on that model and puts the cursor in its message box. A chat's
   model is fixed once it is made; the list does not show it, to keep the rows
   short. The empty
   newest side chat is reused only when it is on the model you picked. Without
-  that setting, **New session** opens a chat at once as before, and the route
+  that setting, **New chat** opens a chat at once as before, and the route
   refuses a model (`400`) rather than open a chat on one you did not get.
-- **Pick an OpenRouter model from New session.** Where the `opencode` runtime is
+- **Pick an OpenRouter model from New chat.** Where the `opencode` runtime is
   offered ([OpenRouter sessions on opencode](#openrouter-sessions-on-opencode)),
   the menu also has an **OpenRouter model** field: type part of a name, tap a
   match, then **Start**.
@@ -2379,9 +2418,9 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 
 | on | action | where | what it does |
 |---|---|---|---|
-| every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
+| every chat | **+ New chat** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
-| the primary | **Primary model** | the primary row's ⋯ (where **New session** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| the primary | **Primary model** | the primary row's ⋯ (where **New chat** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
 | a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |
 | a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history; archiving the chat you are on takes you to the primary, archiving another leaves you where you are |
 | an archived chat | **Unarchive** | its row's ⋯ (show it with **Archived (n)**) | puts it back among the side chats; you stay on the chat you are on |
@@ -2556,7 +2595,7 @@ NEW side chat on another model. The use it is built for: do the reading around
 work, starting from a short structured handover instead of the whole recon
 conversation. While on the side chat, open the sessions list (the bar over the transcript, on
 the page or in the panel) and use **Continue in a new session** in that chat's
-**⋯**: pick the runtime and model (the ones **New session** offers), tap
+**⋯**: pick the runtime and model (the ones **New chat** offers), tap
 **Continue**, and confirm with **Continue** in the menu. The route underneath is
 `POST /agents/{id}/sessions/{sid}/continue` with `runtime` and `model` form
 fields, validated exactly as a new session's are.
@@ -2711,7 +2750,7 @@ tap a match, then **Use**) and confirm with **Use this model**, in the menu.
   rollover](#automatic-primary-rollover)'s, starts on it. **Default** clears
   it: new primaries open on the chief's own model again, exactly as before the
   choice existed.
-- **It is checked like every model.** The same check as **New session**: a
+- **It is checked like every model.** The same check as **New chat**: a
   Claude model the deployment offers, or an exact OpenRouter catalogue model.
   A model that is refused saves nothing and replaces nothing.
 - **Primary model is the only way to set it.** **Make primary** is not offered

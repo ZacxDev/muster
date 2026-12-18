@@ -156,7 +156,7 @@ func TestSeveralClonesNoneOrBothLiveTheCardOffersThem(t *testing.T) {
 	if want := ccOld + "|" + ccThird + "|" + declineLabel; strings.Join(card.Options, "|") != want {
 		t.Fatalf("options %q, want %q", card.Options, want)
 	}
-	for _, part := range []string{"Clone: choose it below", "Repository: " + apRealRepo, apBriefLine1 + "\n" + apBriefLine2, "did not type"} {
+	for _, part := range []string{"Clone: choose it below", "Repository: " + apRealRepo, apBriefLine1 + "\n" + apBriefLine2, "could not confirm you typed"} {
 		if !strings.Contains(card.Question, part) {
 			t.Errorf("the clone card lacks %q:\n%s", part, card.Question)
 		}

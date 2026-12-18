@@ -274,9 +274,30 @@ func dispatchTargetLabel(target string) string {
 	case "pod/claude-code":
 		return "Claude Code (your Claude account)"
 	case "pod/gateway":
-		return "Gateway (OpenRouter model: <model>)"
+		return "Gateway (OpenRouter model: " + dispatchModelSlot + ")"
 	}
 	return target
+}
+
+// dispatchModelSlot is the placeholder in dispatchTargetLabel's gateway label:
+// the chief fills it with the model when it offers the choice.
+const dispatchModelSlot = "<model>"
+
+// filledTargetLabel is target in the owner's words with its model filled in,
+// for a text muster shows the owner ITSELF (an approval card, its phone
+// summary): dispatchTargetLabel's placeholder never reaches them. inLabel
+// reports whether the label now names the model (so the text need not repeat
+// it). A gateway target with no model yet says so.
+func filledTargetLabel(target, model string) (label string, inLabel bool) {
+	l := dispatchTargetLabel(target)
+	if !strings.Contains(l, dispatchModelSlot) {
+		return l, false
+	}
+	m := strings.TrimPrefix(strings.TrimSpace(model), agents.OpenRouterModelPrefix)
+	if m == "" {
+		return strings.Replace(l, dispatchModelSlot, "not chosen yet", 1), false
+	}
+	return strings.Replace(l, dispatchModelSlot, m, 1), true
 }
 
 // dispatchTargetWhen is when a pod target is the one, in the mapping the
