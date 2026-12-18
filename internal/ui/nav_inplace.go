@@ -105,7 +105,10 @@ func navInPlaceHref(href string) bool {
 // scope its bindings are made in): pageOn(target, type, fn, opts) binds a
 // listener that outlives the page's elements, pageEvery(fn, ms) an interval,
 // pageLater(fn, ms) a timeout (one that navigates MUST be one: a raw one
-// fires on the page that replaced it), pageLeave(fn) any other work; on PageLeaveEvent all of it is undone, newest
+// fires on the page that replaced it), pageClose(o) a socket or stream (every
+// one a page script opens is wrapped in it: new WebSocket(…) and new
+// EventSource(…) appear only as pageClose(new …)), pageLeave(fn) any other
+// work; on PageLeaveEvent all of it is undone, newest
 // first, a window pagehide handler run (persisted: false) before it is
 // removed, and the script's own PageLeaveEvent listener removed with it — so
 // three visits of a page leave one set of bindings, never three.
@@ -117,6 +120,7 @@ const pageLeaveJS = `  var pageOffs = [];
   }
   function pageEvery(fn, ms) { var id = setInterval(fn, ms); pageOffs.push(function () { clearInterval(id); }); return id; }
   function pageLater(fn, ms) { var id = setTimeout(fn, ms); pageOffs.push(function () { clearTimeout(id); }); return id; }
+  function pageClose(o) { pageOffs.push(function () { try { o.close(); } catch (e) {} }); return o; }
   function pageLeave(fn) { pageOffs.push(fn); }
   document.addEventListener('` + PageLeaveEvent + `', function pageLeft() {
     document.removeEventListener('` + PageLeaveEvent + `', pageLeft);

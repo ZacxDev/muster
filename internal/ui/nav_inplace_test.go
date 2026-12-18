@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -219,7 +220,7 @@ var navWindowOnceLedger = []string{
 // navBindRe is a binding that outlives the page's elements: a listener on
 // window, document, <body> or a visual viewport, an interval, a socket or a
 // stream.
-var navBindRe = regexp.MustCompile(`(?:\bwindow|\bdocument(?:\.body)?|visualViewport)\.addEventListener\(|\bsetInterval\(|new WebSocket\(|new EventSource\(`)
+var navBindRe = regexp.MustCompile(`(?:\bwindow|\bdocument(?:\.body)?|visualViewport)\.addEventListener\(|matchMedia\([^;\n]{0,80}?\)\.(?:addEventListener|addListener)\(|\bsetInterval\(|new WebSocket\(|new EventSource\(`)
 
 // navNavigatesRe is a navigation of the window (or the top one).
 var navNavigatesRe = regexp.MustCompile(`location\.(?:assign|replace|reload)\(|location\.href\s*=[^=]`)
@@ -227,19 +228,18 @@ var navNavigatesRe = regexp.MustCompile(`location\.(?:assign|replace|reload)\(|l
 // navTimeoutBodies is the argument text of every setTimeout( call in js.
 func navTimeoutBodies(js string) []string { return navCallArgs(js, "setTimeout(") }
 
-// navClosesOnLeave: js closes what it opened when its page is left — a
-// window pagehide bound through the helper (run on leave), or a pageLeave
-// whose work calls .close().
-func navClosesOnLeave(js string) bool {
-	if strings.Contains(js, "pageOn(window, 'pagehide',") {
-		return true
-	}
-	for _, a := range navCallArgs(js, "pageLeave(function") {
-		if strings.Contains(a, ".close()") {
-			return true
+// navUnclosedOpens is every socket or stream js opens NOT through pageClose
+// (the helper closes what it wraps when the page is left): the text of each
+// "new WebSocket(" / "new EventSource(" not immediately inside
+// "pageClose(".
+func navUnclosedOpens(js string) []string {
+	var out []string
+	for _, m := range regexp.MustCompile(`new (?:WebSocket|EventSource)\(`).FindAllStringIndex(js, -1) {
+		if !strings.HasSuffix(js[:m[0]], "pageClose(") {
+			out = append(out, js[m[0]:m[1]])
 		}
 	}
-	return false
+	return out
 }
 
 // navCallArgs is the argument text of every call opened by call (which ends
@@ -301,6 +301,35 @@ func navWithoutWindowBlocks(js string) string {
 	}
 }
 
+// navGuardRe is a once-per-window guard's read: if (window.X …) or
+// if (!window.X …).
+var navGuardRe = regexp.MustCompile(`if \(!?window\.([\w$]+)`)
+
+// navGuardResets is every script that resets a once-per-window guard — sets
+// it false, null, undefined, 0 or ” or deletes it — which would make the
+// guarded block bind a second time while the first bindings stay: a guard is
+// only "once" if nothing on the page undoes it.
+func navGuardResets(scripts []string) []string {
+	guards := map[string]bool{}
+	for _, s := range scripts {
+		for _, m := range navGuardRe.FindAllStringSubmatch(s, -1) {
+			guards[m[1]] = true
+		}
+	}
+	var bad []string
+	for g := range guards {
+		q := regexp.QuoteMeta(g)
+		re := regexp.MustCompile(`delete window\.` + q + `\b|window\.` + q + `\s*=\s*(?:false|null|undefined|0|''|"")\s*[;,)}\n]`)
+		for i, s := range scripts {
+			if m := re.FindString(s); m != "" {
+				bad = append(bad, fmt.Sprintf("script %d resets the once-per-window guard window.%s (%q)", i, g, m))
+			}
+		}
+	}
+	sort.Strings(bad)
+	return bad
+}
+
 // navScriptsOf is every script body of doc (static ones expanded).
 func navScriptsOf(doc string) []string {
 	var out []string
@@ -318,13 +347,23 @@ func navLeaveViolations(doc string) []string {
 	var bad []string
 	pageHits := map[string]int{}
 	onceHits := map[string]int{}
-	for i, s := range navScriptsOf(doc) {
+	seen := map[string]bool{}
+	scripts := navScriptsOf(doc)
+	bad = append(bad, navGuardResets(scripts)...)
+	for i, s := range scripts {
+		// A script drawn twice (the tabs' in two places) is one script.
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
 		page := strings.Contains(s, pageLeaveJS)
 		binds := navBindRe.FindAllString(navWithoutWindowBlocks(strings.ReplaceAll(s, pageLeaveJS, "")), -1)
-		if page && navClosesOnLeave(s) {
-			// A socket or stream of a page script that closes it on leave:
-			// in its pagehide (which its cleanup runs) or its pageLeave.
+		if page {
+			// A page script's sockets and streams are opened through
+			// pageClose, which closes each when the page is left: a bare
+			// one stays a bind (refused below).
 			binds = slices.DeleteFunc(binds, func(b string) bool { return strings.HasPrefix(b, "new ") })
+			binds = append(binds, navUnclosedOpens(strings.ReplaceAll(s, pageLeaveJS, ""))...)
 		}
 		head := strings.TrimSpace(s)
 		if len(head) > 70 {
@@ -371,8 +410,8 @@ func navLeaveViolations(doc string) []string {
 		}
 	}
 	for _, l := range navWindowOnceLedger {
-		if onceHits[l] < 1 {
-			bad = append(bad, fmt.Sprintf("once-per-window entry %q matches no binding script", l))
+		if onceHits[l] != 1 {
+			bad = append(bad, fmt.Sprintf("once-per-window entry %q matches %d distinct binding scripts, want 1", l, onceHits[l]))
 		}
 	}
 	return bad
@@ -466,6 +505,19 @@ func TestEveryRenderedViewScriptThatBindsCleansUp(t *testing.T) {
 	around := strings.Replace(doc, "pageOn(document, 'visibilitychange', poll);", "document.addEventListener('visibilitychange', poll);", 1)
 	if around == doc || len(navLeaveViolations(around)) == 0 {
 		t.Error("CONTROL: a page script binding around its cleanup was not refused")
+	}
+	reset := strings.Replace(doc, "if (window.muTabs) return;", "if (window.muTabs) return;\n  window.__musterNavInPlace = false;", 1)
+	if reset == doc || len(navLeaveViolations(reset)) == 0 {
+		t.Error("CONTROL: a script resetting a once-per-window guard was not refused")
+	}
+	dead := strings.Replace(doc, "es = pageClose(new EventSource('/events'));", "es = new EventSource('/events'); if (false) { es.close(); }", 1)
+	if dead == doc || len(navLeaveViolations(dead)) == 0 {
+		t.Error("CONTROL: a stream opened outside pageClose (closed only in dead code) was not refused")
+	}
+	media := strings.Replace(doc, "pageOn(window.matchMedia(", "(window.matchMedia(", 1)
+	media = strings.Replace(media, "), 'change', syncHandle); } catch", ")).addEventListener('change', syncHandle); } catch", 1)
+	if media == doc || len(navLeaveViolations(media)) == 0 {
+		t.Error("CONTROL: a page script's bare matchMedia listener was not refused")
 	}
 	raw := strings.Replace(doc, "timer = pageLater(function () {", "timer = setTimeout(function () {", 1)
 	if raw == doc || len(navLeaveViolations(raw)) == 0 {

@@ -1949,7 +1949,7 @@ func mirrorViewScript() g.Node {
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + base +
       (gen ? '&gen=' + encodeURIComponent(gen) + '&offset=' + offset : '') + (tp ? '&tp=' + encodeURIComponent(tp) : '');
     statusEl.textContent = 'Connecting…';
-    var s = sock = new WebSocket(url);
+    var s = sock = pageClose(new WebSocket(url));
     madeAt = lastAt = Date.now(); beat = false;
     if (opening) opening.mark('socket_created');
     var first = true;

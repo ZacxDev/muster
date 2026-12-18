@@ -250,3 +250,43 @@ test('leaving a page in place removes its view frame and clears <html data-view>
   assert.equal(w.page.inert, false);
   assert.equal(w.page.hasAttribute('data-view-inert'), false);
 });
+
+// ---- A Back drawn from htmx's cache gets its page's viewport back --------
+// The router stashes <body>'s attributes and the viewport meta into the
+// snapshot as htmx saves the page (htmx:beforeHistorySave), and puts both
+// back when htmx restores that snapshot (htmx:historyRestore).
+function routerWorld(viewport) {
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  const node = (tag, attrs = {}) => ({
+    tagName: tag, id: '', attrs: { ...attrs },
+    get attributes() { return Object.entries(this.attrs).map(([name, value]) => ({ name, value })); },
+    hasAttribute(n) { return n in this.attrs; },
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; },
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    removeAttribute(n) { delete this.attrs[n]; },
+    remove() { doc.body.kids = doc.body.kids.filter((k) => k !== this); },
+  });
+  const meta = node('META', { name: 'viewport', content: viewport });
+  doc.body = node('BODY', { class: 'page-a' });
+  doc.body.kids = [];
+  doc.body.appendChild = (k) => doc.body.kids.push(k);
+  doc.createElement = (tag) => node(tag.toUpperCase());
+  doc.getElementById = (id) => doc.body.kids.find((k) => k.id === id) ?? null;
+  doc.querySelector = (sel) => (sel === 'meta[name="viewport"]' ? meta : null);
+  win.frameElement = null;
+  vm.runInContext(router, vm.createContext({ window: win, document: doc, CustomEvent, Event, JSON }));
+  return { doc, meta };
+}
+
+test("a Back from htmx's cache restores the page's viewport and body attributes", () => {
+  const w = routerWorld('width=device-width, interactive-widget=resizes-content');
+  w.doc.dispatchEvent(new CustomEvent('htmx:beforeHistorySave'));
+  // The next page drew its own.
+  w.meta.setAttribute('content', 'width=device-width');
+  w.doc.body.setAttribute('class', 'page-b');
+  w.doc.dispatchEvent(new CustomEvent('htmx:historyRestore'));
+  assert.equal(w.meta.getAttribute('content'), 'width=device-width, interactive-widget=resizes-content');
+  assert.equal(w.doc.body.getAttribute('class'), 'page-a');
+  assert.equal(w.doc.getElementById('nav-body-attrs'), null, 'the stash is removed once applied');
+});

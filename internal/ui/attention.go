@@ -184,7 +184,7 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   function open() {
     if (es) { try { es.close(); } catch (e) {} }
     if (helloWait) { clearTimeout(helloWait); helloWait = null; }
-    try { es = new EventSource('/events'); } catch (e) { es = null; return; }
+    try { es = pageClose(new EventSource('/events')); } catch (e) { es = null; return; }
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
