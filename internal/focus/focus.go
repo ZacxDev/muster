@@ -202,6 +202,9 @@ const (
 	// ReasonTitleCutOff: the title was transcript text cut off mid-word
 	// (ErrTitleCutOff); handled like the title rules above.
 	ReasonTitleCutOff = "the summarizer's title was a cut-off copy of the transcript"
+	// ReasonTitleCopied: the title was another session's name or title, whole
+	// (ErrTitleCopied); handled like the title rules above.
+	ReasonTitleCopied = "the summarizer's title was another session's name or title"
 	ReasonUnreachable = "the summarizer could not be reached"
 	ReasonFailed      = "the refresh failed"
 )
@@ -239,6 +242,8 @@ func Reason(err error) string {
 		return ReasonTitleNumber
 	case errors.Is(err, ErrTitleCutOff):
 		return ReasonTitleCutOff
+	case errors.Is(err, ErrTitleCopied):
+		return ReasonTitleCopied
 	case errors.Is(err, ErrMalformed), errors.Is(err, ErrOversized), errors.Is(err, ErrEmpty):
 		return ReasonUnusable
 	case errors.Is(err, ErrUnreachable):

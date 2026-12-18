@@ -141,6 +141,9 @@ var (
 	// off mid-word: "Billing export retry wor" from "billing export retry
 	// worker" (Accept, cutOffCopy).
 	ErrTitleCutOff = fmt.Errorf("%w: it is a cut-off copy of the transcript", ErrTitleRule)
+	// ErrTitleCopied is a title that is, whole, another live session's
+	// current name or focus title (Accept, Others.Copies).
+	ErrTitleCopied = fmt.Errorf("%w: it is another session's name or title", ErrTitleRule)
 )
 
 // HTTPError is a non-2xx answer.
