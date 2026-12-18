@@ -87,13 +87,16 @@ type FleetReportView struct {
 	Now time.Time
 }
 
-// FleetReportRepo is one repository's sessions.
+// FleetReportRepo is one section's sessions: a repository's, an officer
+// project's ("<project> officers"), the "Officers" one or "Other"
+// (internal/api fleetReportSection decides which).
 type FleetReportRepo struct {
 	// Key is the section's identity (FleetReportSession.RepoKey); "" is the
-	// "Other" section: sessions with no known repository.
+	// "Other" section: sessions with no known repository and no officer;
+	// FleetReportOfficersKey the "Officers" one.
 	Key string
 	// Name is the heading: the repository's name (FleetReportOtherHeading
-	// for Key "").
+	// for Key "", FleetReportOfficersHeading for FleetReportOfficersKey).
 	Name     string
 	Sessions []FleetReportSession
 }
@@ -101,10 +104,16 @@ type FleetReportRepo struct {
 // FleetReportSession is one session's card.
 type FleetReportSession struct {
 	Name string
-	// RepoKey and RepoName are the repository the session works in: its
-	// identity (one spelling for every window of one repository, a
-	// worktree's included) and its name as drawn. "" for none.
+	// RepoKey and RepoName are the session's SECTION (internal/api
+	// fleetReportSection): the repository it works in — its identity, one
+	// spelling for every window of one repository, a worktree's included —
+	// and its name as drawn; for an officer's session with no repository
+	// its project's section (FleetReportOfficersKey + the project, "<project>
+	// officers") or the "Officers" one. "" for none: Other.
 	RepoKey, RepoName string
+	// Officer is set on an officer's session: its card leads with the item
+	// it is on (FleetReportOfficer). nil for every other session.
+	Officer *FleetReportOfficer
 	// State is the report's own word: "waiting", "active" or "ended"
 	// (fleetstate.Groups words and orders them).
 	State       string
@@ -132,6 +141,43 @@ type FleetReportFocus struct {
 // known repository, drawn last.
 const FleetReportOtherHeading = "Other"
 
+// FleetReportOfficer is an officer's session's work items: Now the item its
+// instance holds, Last its officer's last finished one (each nil for none).
+// The card leads with Now, else Last ("Last: …"), else its focus title.
+type FleetReportOfficer struct {
+	Now, Last *FleetReportItem
+}
+
+// FleetReportItem is one officer item: its title in words and when it was
+// picked up (Now) or finished (Last).
+type FleetReportItem struct {
+	Title string
+	At    time.Time
+}
+
+// FleetReportOfficersKey is the "Officers" section's key — officers' sessions
+// with neither a repository nor a project — and the prefix of an officer
+// project's section key (FleetReportOfficersKey + the project, lower case).
+// "//" can be neither repository spelling (an <owner>/<name>, or a folder's
+// name, which holds no '/'), so no repository's key collides with it.
+const FleetReportOfficersKey = "officers//"
+
+// FleetReportOfficersHeading is the "Officers" section's heading: drawn
+// after every repository and project, before Other.
+const FleetReportOfficersHeading = "Officers"
+
+// fleetReportSectionRank is a section's place: repositories and officer
+// projects (0), then the "Officers" section (1), then Other (2).
+func fleetReportSectionRank(key string) int {
+	switch key {
+	case "":
+		return 2
+	case FleetReportOfficersKey:
+		return 1
+	}
+	return 0
+}
+
 // fleetReportStateRank is a state's place in fleetstate.Groups (waiting,
 // working, finished); an unknown state sorts after them.
 func fleetReportStateRank(state string) int {
@@ -144,9 +190,9 @@ func fleetReportStateRank(state string) int {
 }
 
 // FleetReportRepos is sessions grouped by RepoKey, one section per
-// repository: sections with something waiting on the owner first, then the
-// rest, each by its most recent activity; the "Other" section (no
-// repository) always last. Within a section: waiting, then working, then
+// repository or officer project: sections with something waiting on the
+// owner first, then the rest, each by its most recent activity; then the
+// "Officers" section; the "Other" section (no repository) always last. Within a section: waiting, then working, then
 // finished, each most recently active first. A section is named by the first
 // RepoName its sessions carry, in the order they arrive.
 func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
@@ -168,6 +214,8 @@ func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
 		switch {
 		case out[i].Key == "":
 			out[i].Name = FleetReportOtherHeading
+		case out[i].Key == FleetReportOfficersKey:
+			out[i].Name = FleetReportOfficersHeading
 		case out[i].Name == "":
 			out[i].Name = out[i].Key
 		}
@@ -199,8 +247,8 @@ func FleetReportRepos(sessions []FleetReportSession) []FleetReportRepo {
 		})
 	}
 	sort.SliceStable(out, func(a, b int) bool {
-		if oa, ob := out[a].Key == "", out[b].Key == ""; oa != ob {
-			return ob // Other last
+		if ra, rb := fleetReportSectionRank(out[a].Key), fleetReportSectionRank(out[b].Key); ra != rb {
+			return ra < rb // then Officers, then Other, last
 		}
 		if wa, wb := waiting(out[a]), waiting(out[b]); wa != wb {
 			return wa
@@ -218,6 +266,7 @@ const (
 	FleetReportStateAttr      = "data-fleet-report-state"
 	FleetReportFocusAttr      = "data-fleet-report-focus"
 	FleetReportEarlierAttr    = "data-fleet-report-earlier"
+	FleetReportOfficerAttr    = "data-fleet-report-officer-item"
 	FleetReportCoverageTestID = "fleet-report-coverage"
 	FleetReportEmptyTestID    = "fleet-report-empty"
 )
@@ -355,7 +404,11 @@ func fleetReportStateLabel(state string) string {
 // already says it. When the two read the same (both plained, compared
 // case-insensitively: sameCardText) the title is left out here — its age and
 // its description are still drawn.
-func fleetReportFocus(f *FleetReportFocus, name string, now time.Time) g.Node {
+//
+// led is true when an officer's item leads the card (fleetReportOfficerLead):
+// the item stands in the title's place, so the title is left out and the
+// description and age are drawn beneath it.
+func fleetReportFocus(f *FleetReportFocus, name string, now time.Time, led bool) g.Node {
 	if f == nil {
 		return g.Group(nil)
 	}
@@ -363,7 +416,7 @@ func fleetReportFocus(f *FleetReportFocus, name string, now time.Time) g.Node {
 	if title == "" {
 		return g.Group(nil)
 	}
-	named := sameCardText(name, title)
+	named := led || sameCardText(name, title)
 	age := FocusAgeOf(f.At, now)
 	cls := "flex min-w-0 flex-col gap-1"
 	if age.Stale {
@@ -386,6 +439,35 @@ func fleetReportFocus(f *FleetReportFocus, name string, now time.Time) g.Node {
 func sameCardText(name, plainTitle string) bool {
 	t := strings.TrimSpace(plainTitle)
 	return t != "" && strings.EqualFold(strings.TrimSpace(textplain.Title(name)), t)
+}
+
+// fleetReportOfficerLead is an officer's card's lead line — what it is on:
+// the item its instance holds ("Working on: <title>", and when it was
+// picked up), else its officer's last finished item ("Last: <title>", and
+// when it finished); led false, nothing drawn, for neither, or for a session
+// that is no officer's — its card leads with its focus title as before. The
+// title is a work item's words (internal/api itemTitle: the officer's own
+// headline, else its schedule's or kind's words), drawn through the title
+// rule, as text.
+func fleetReportOfficerLead(o *FleetReportOfficer, now time.Time) (node g.Node, led bool) {
+	if o == nil {
+		return g.Group(nil), false
+	}
+	kind, it, words, when := "now", o.Now, "Working on: ", "Picked up "
+	if it == nil || textplain.Title(it.Title) == "" {
+		kind, it, words, when = "last", o.Last, "Last: ", "Finished "
+	}
+	if it == nil {
+		return g.Group(nil), false
+	}
+	title := textplain.Title(it.Title)
+	if title == "" {
+		return g.Group(nil), false
+	}
+	return Div(Class("flex min-w-0 flex-col gap-0.5"), g.Attr(FleetReportOfficerAttr, kind),
+		P(Class("min-w-0 break-words text-sm font-medium text-fg"), g.Text(words+title)),
+		g.If(!it.At.IsZero(), P(Class("text-xs text-muted"), g.Raw(RelativeWhenHTML(when, it.At, now)))),
+	), true
 }
 
 func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
@@ -420,6 +502,7 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 		prs = Ul(Class("flex flex-col gap-1"), g.Group(items))
 	}
 	label := fleetReportStateLabel(s.State)
+	lead, led := fleetReportOfficerLead(s.Officer, now)
 	return Article(Class("flex min-w-0 flex-col gap-2 rounded-2xl bg-s1 p-3 ring-1 ring-inset ring-line"), g.Attr(FleetReportSessionAttr, ""),
 		g.Attr(FleetReportStateAttr, s.State),
 		Div(Class("flex min-h-[44px] items-start gap-1"),
@@ -430,7 +513,8 @@ func fleetReportCard(id string, s FleetReportSession, now time.Time) g.Node {
 			g.If(s.Where != "", InfoSheet{ID: "fleet-report-where-" + id, Label: "Where this session ran", Heading: "Where it ran",
 				Lead: "This session ran here:", Code: s.Where}.Node()),
 		),
-		fleetReportFocus(s.Current, name, now),
+		lead,
+		fleetReportFocus(s.Current, name, now, led),
 		P(Class("text-xs text-muted"),
 			g.Raw(RelativeWhenHTML("Started ", s.First, now)), g.Text(" · "), g.Raw(RelativeWhenHTML("last active ", s.Last, now))),
 		worked,

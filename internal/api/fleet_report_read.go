@@ -197,9 +197,10 @@ func (s *Server) handleFleetReportPage(w http.ResponseWriter, r *http.Request) {
 }
 
 // fleetReportPageView is rep as its page draws it into v: the sessions
-// grouped by the repository they work in (fleetSession.repository, then
-// ui.FleetReportRepos' order), each card carrying its state, its latest
-// stored focus and every free-text field as the report carries it.
+// grouped by THE SECTION RULE (fleetReportSection: the repository they work
+// in, else their officer's project; then ui.FleetReportRepos' order), each
+// card carrying its state, its latest stored focus, an officer's item and
+// every free-text field as the report carries it.
 func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportView {
 	cards := make([]ui.FleetReportSession, 0, len(rep.Sessions))
 	for _, f := range rep.Sessions {
@@ -210,12 +211,16 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 		// The encoder's screened `repository` when it set one (every
 		// encoded owner's read does); the rule itself for a row built
 		// without it.
+		var repository string
 		if f.Repository != nil {
-			card.RepoName = *f.Repository
+			repository = *f.Repository
 		} else {
-			card.RepoName = f.repository()
+			repository = f.repository()
 		}
-		card.RepoKey = focus.RepoKey(card.RepoName)
+		card.RepoKey, card.RepoName = fleetReportSection(repository, f.Officer)
+		if o := f.Officer; o != nil {
+			card.Officer = &ui.FleetReportOfficer{Now: pageOfficerItem(o.Now), Last: pageOfficerItem(o.Last)}
+		}
 		card.First, _ = time.Parse(time.RFC3339, f.FirstSeen)
 		card.Last, _ = time.Parse(time.RFC3339, f.LastSeen)
 		if c := f.Current; c != nil && c.Title != "" {
@@ -235,14 +240,27 @@ func fleetReportPageView(rep fleetReport, v ui.FleetReportView) ui.FleetReportVi
 	return v
 }
 
+// pageOfficerItem is an officer item as the page draws it; nil for none (or
+// one with no title).
+func pageOfficerItem(it *fleetOfficerItem) *ui.FleetReportItem {
+	if it == nil || it.Title == "" {
+		return nil
+	}
+	at, _ := time.Parse(time.RFC3339, it.At)
+	return &ui.FleetReportItem{Title: it.Title, At: at}
+}
+
 // repository is the repository f works in, by THE ONE repository rule
 // (focus.RepoOf): a vote among its pull requests in the window, plus one for
 // its checkout's repository (most recently seen first as the collector ordered them, prRepos;
 // for a row built without them — a decoded report — as the report lists
 // them, in name order: prRepoList), else its window's
 // github_repo, else its repo (the checkout folder, or an agent's
-// repository). The page groups by its RepoKey; "" is the "Other" section,
-// last.
+// repository). An officer's session has no checkout of its own (its agent
+// row carries no repository: agentRepo): the repository its officer's
+// declaration names (fleetOfficerFact.Repo) stands as its checkout's GitHub
+// repository (an agent has no github_repo; a row with one keeps it). The page
+// sections by it first (fleetReportSection); "" is no repository.
 func (f fleetSession) repository() string {
 	deref := func(p *string) string {
 		if p == nil {
@@ -254,7 +272,39 @@ func (f fleetSession) repository() string {
 	if prs == nil {
 		prs = prRepoList(f.PRs)
 	}
-	return focus.RepoOf(deref(f.GitHubRepo), deref(f.Repo), prs)
+	checkout := deref(f.GitHubRepo)
+	if checkout == "" {
+		checkout = f.officerRepo // an agent has no github_repo: an officer's checkout is its declared one
+	}
+	return focus.RepoOf(checkout, deref(f.Repo), prs)
+}
+
+// fleetReportSection is THE SECTION RULE: which section of the Work report
+// a session's card is drawn in, from the report's own fields — the same
+// fields the chief's fleet_report tool and GET /api/fleet-report carry, so a
+// reader of the JSON sections it exactly as the page does (docs/cli.md):
+//
+//  1. its `repository` (the repository rule, repository: an officer's
+//     declared repository included) — that repository's section;
+//  2. else, an officer's session (`officer` present) whose officer has a
+//     project (`officer.project`) — "<project> officers", one section per
+//     project, ordered among the repositories;
+//  3. else, any other officer's session — one "Officers" section, after
+//     every repository and project, before Other;
+//  4. else Other, last.
+//
+// key is the section's identity: ui.FleetReportRepos orders by it.
+func fleetReportSection(repository string, o *fleetOfficer) (key, name string) {
+	switch {
+	case focus.RepoKey(repository) != "":
+		return focus.RepoKey(repository), repository
+	case o != nil && strings.TrimSpace(o.Project) != "":
+		p := strings.TrimSpace(o.Project)
+		return ui.FleetReportOfficersKey + strings.ToLower(p), p + " officers"
+	case o != nil:
+		return ui.FleetReportOfficersKey, ui.FleetReportOfficersHeading
+	}
+	return "", ""
 }
 
 // prRepoList is the <owner>/<name> of each "<owner>/<name>#<n>" in prs, in
