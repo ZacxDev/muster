@@ -133,6 +133,10 @@ type Server struct {
 	// (last_owner_message_at, chief_texts_since_owner), per episode and streak
 	// (fleet_read.go).
 	fleetOwners fleetOwnerCache
+	// sessionRepos is the repo chip's cache of each mirrored session's
+	// newest pull requests' repositories (session_repo_cache.go): what
+	// fleet_list weighs, kept so a page render reads none.
+	sessionRepos sessionRepoCache
 	// ledgers is the rendered views' tool-context ledger checkpoints, which a
 	// resuming socket starts from (mirror_ledger.go).
 	ledgers ledgerCheckpoints

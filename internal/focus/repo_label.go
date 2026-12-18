@@ -10,8 +10,12 @@ import (
 // decided in CODE from what muster already knows — never asked of the
 // summarizer. Every surface that names or groups sessions by repository calls
 // it: fleet_list / fleet_view and focus_search / fleet_search rows
-// (`repository`), and the Work report's sections and its chief and owner rows
-// (internal/api fleet_report).
+// (`repository`), the Work report's sections and its chief and owner rows
+// (internal/api fleet_report), and the switcher dock's and the search
+// palette's repo chip (internal/ui switcherItems: the checkout plus the
+// session's newest pull requests' repositories as fleet_list reads them, kept
+// in internal/api's cache, session_repo_cache.go, so a page render reads
+// none; the checkout alone on a cache miss or with the fleet digest off).
 //
 // The first of these that names one wins:
 //

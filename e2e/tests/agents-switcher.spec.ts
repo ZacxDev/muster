@@ -223,8 +223,16 @@ for (const vp of [
       // window's codename prefix, and only a word of the agent's repository.
       await input(page).fill('wheatfield');
       await expect.poll(labels).toEqual([AGENT_TITLE]);
+      // Its result draws the repository as a chip: the name alone, the whole
+      // <owner>/<name> as its tooltip and accessible name (entryRepoAttrs).
+      const chip = options(page).first().locator('[data-repo-chip]');
+      await expect(chip).toHaveText('wheatfield');
+      await expect(chip).toHaveAttribute('title', 'Repository ' + AGENT_REPO);
+      await expect(chip).toHaveAttribute('aria-label', 'Repository ' + AGENT_REPO);
       await input(page).fill('wheat');
       await expect.poll(labels).toEqual(['wheat', AGENT_TITLE]);
+      // CONTROL: the window has no working directory, so no repository and no chip.
+      await expect(options(page).first().locator('[data-repo-chip]')).toHaveCount(0);
       // THE HOST (the host tabs' successor): this host's name finds every one
       // of its windows but the page's own — and no dispatched agent; the
       // cluster's finds the dispatched agents, and none of this host's windows.

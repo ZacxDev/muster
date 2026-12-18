@@ -280,7 +280,8 @@ var dockJS = func() string {
 
   // rowOf is pill p as a dock row: line 1 the waiting badge, the WHOLE label
   // (wrapping, never cut: the bar's whole-name rule) and the host, icon and
-  // name; line 2 the current focus title, one line; then — with "Show tmux
+  // name; line 2 the repository's chip and the current focus title, one line
+  // (either alone when the other is missing); then — with "Show tmux
   // sessions" on — the window's codename and host as the server set them on
   // the pill (data-switcher-tmux), one muted line, the second when there is
   // no focus title. It is text in the row, so part of its accessible name. The page's own session is
@@ -321,14 +322,18 @@ var dockJS = func() string {
       l1.appendChild(hb);
     }
     r.appendChild(l1);
-    var f = p.getAttribute('data-switcher-focus');
+    var f = p.getAttribute('data-switcher-focus'), fl = null;
     if (f) {
       // The title, cut to one line, and its age after it, never cut
       // (focusAgeLineJS; the server decided the age: FocusAgeOf).
       var l2 = el('span', 'truncate text-xs text-muted', f);
       l2.setAttribute('data-dock-focus', '');
-      r.appendChild(focusAgeLine(p.getAttribute('data-switcher-focus-age'), p.hasAttribute('data-switcher-focus-stale'), l2));
+      fl = focusAgeLine(p.getAttribute('data-switcher-focus-age'), p.hasAttribute('data-switcher-focus-stale'), l2);
     }
+    // The repo chip before it (repoLine; the server named the repository:
+    // entryRepoAttrs) — on its own as the second line when there is no title.
+    fl = repoLine(p.getAttribute('data-switcher-repo'), p.getAttribute('data-switcher-repo-full'), fl);
+    if (fl) r.appendChild(fl);
     var tx = p.getAttribute('data-switcher-tmux');
     if (tx) {
       var l3 = el('span', 'truncate text-xs text-muted', tx);

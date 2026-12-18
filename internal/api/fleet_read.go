@@ -287,6 +287,13 @@ func (s *Server) sessionPRRepos(ctx context.Context, keys []string) map[string][
 			out[k] = append(out[k], p.Repo)
 		}
 	}
+	// The repo chip's cache (session_repo_cache.go): each session read, an
+	// empty list for one with no pull request.
+	read := make(map[string][]string, len(keys))
+	for _, k := range keys {
+		read[k] = append([]string{}, out[k]...)
+	}
+	s.sessionRepos.put(requestOwner(ctx), read, s.now())
 	return out
 }
 
@@ -318,6 +325,9 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 	}
 	type at struct{ sub, pr int }
 	var first, latest, rest []at
+	// The repo chip's cache (session_repo_cache.go): what was just read,
+	// each listed session's list (an empty one for none), no query of its own.
+	read := map[string][]string{}
 	for i := range subs {
 		if subs[i].kind != chiefnudge.KindMirror {
 			continue
@@ -325,8 +335,10 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 		subs[i].prsRead = true
 		subs[i].prs = []fleet.PR{}
 		subs[i].prRepos = []string{}
+		read[subs[i].key] = []string{}
 		for j, p := range by[subs[i].key] {
 			subs[i].prRepos = append(subs[i].prRepos, p.Repo)
+			read[subs[i].key] = append(read[subs[i].key], p.Repo)
 			if j >= fleetPRsPerSession {
 				continue
 			}
@@ -341,6 +353,7 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 			}
 		}
 	}
+	s.sessionRepos.put(requestOwner(ctx), read, s.now())
 	// 🔴 ONLY WHERE THE OWNER MAY USE THE APP (githubAppForOwner: an admin, or
 	// a team MUSTER_TEAMS_ON_GITHUB_APP lists — THE predicate every other App
 	// reader applies). A member's session reports any repository it likes
