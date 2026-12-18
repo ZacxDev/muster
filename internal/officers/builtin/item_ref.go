@@ -20,6 +20,12 @@ type ItemRef struct {
 	Status     string
 	Outcome    string
 	UpdatedAt  time.Time
+	// ActivityAt is the time the officer's Activity timeline files the item
+	// under (activity.go's two reads: a claimed or waiting item at
+	// coalesce(claimed_at, updated_at), a finished one at updated_at) — what
+	// a link to it pages on (activity_before); zero for an open item, which
+	// the timeline does not list.
+	ActivityAt time.Time
 	// FirstLine is the first line of what the work actually is, "" for
 	// none: for an item a plugin message became, that message's subject, else
 	// its body's first non-blank line; for any other item, the first
@@ -38,13 +44,19 @@ func (s *Store) ItemRefOf(ctx context.Context, id int64) (ItemRef, error) {
 		r                      ItemRef
 		subject, body, summary string
 	)
+	var activityAt *time.Time
 	err := s.pool.QueryRow(ctx, `SELECT i.id, i.owner_id, i.officer, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), i.updated_at,
+			CASE WHEN i.status IN ('claimed', 'waiting') THEN coalesce(i.claimed_at, i.updated_at)
+			     WHEN i.status IN ('done', 'escalated') THEN i.updated_at END,
 			coalesce(m.subject, ''), coalesce(m.body, ''), coalesce(i.summary, '')
 		FROM officer_items i
 		LEFT JOIN plugin_messages m ON m.officer_item_id = i.id
 			AND m.id = CASE WHEN i.payload->>'message_id' ~ '^[0-9]{1,18}$' THEN (i.payload->>'message_id')::bigint END
 		WHERE i.id = $1`, id).Scan(&r.ID, &r.OwnerID, &r.Officer, &r.Kind, &r.SubjectKey, &r.Status, &r.Outcome, &r.UpdatedAt,
-		&subject, &body, &summary)
+		&activityAt, &subject, &body, &summary)
+	if activityAt != nil {
+		r.ActivityAt = *activityAt
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ItemRef{}, ErrNotFound
 	}

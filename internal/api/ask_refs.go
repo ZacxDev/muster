@@ -243,7 +243,7 @@ func itemRefCardOf(it builtin.ItemRef, viewer int64) askRefCard {
 		c.State, short = "In the queue", "queued"
 	}
 	c.Chip = itemChipWords(it.Kind) + " · " + short
-	c.Href, c.HrefLabel = officerItemHref(it.OwnerID, viewer, it.Officer, it.ID, it.UpdatedAt), "See it on the officer's page"
+	c.Href, c.HrefLabel = officerItemHref(it.OwnerID, viewer, it.Officer, it.ID, it.ActivityAt), "See it on the officer's page"
 	c.Code = "officer " + it.Officer + " · item " + strconv.FormatInt(it.ID, 10) + " · " + it.Kind + " · " + it.SubjectKey
 	return c
 }
@@ -279,9 +279,12 @@ func itemChipWords(kind string) string {
 func officerItemAnchor(id int64) string { return "item-" + strconv.FormatInt(id, 10) }
 
 // officerItemHref is item id ON its officer's page: the Activity tab's page
-// that starts at the item (activity_before just after its last change, so it
-// is at the top of that page however old it is) at the item's own entry
-// (officerItemAnchor). "" for no officer.
+// that starts at the item — activity_before (the feed's cursor,
+// feedQueryOf) one microsecond after at, the time the timeline files it
+// under (builtin.ItemRef.ActivityAt; the database keeps microseconds), so it
+// is the first entry of that page however old it is — at its own entry
+// (officerItemAnchor). An item the timeline does not list (zero at: still
+// open) links the timeline itself. "" for no officer.
 func officerItemHref(owner, viewer int64, officer string, id int64, at time.Time) string {
 	if officer == "" {
 		return ""
@@ -291,10 +294,12 @@ func officerItemHref(owner, viewer int64, officer string, id int64, at time.Time
 	if owner > 0 && owner != viewer {
 		v.Set("owner", strconv.FormatInt(owner, 10))
 	}
+	anchor := officerTimelineID
 	if !at.IsZero() {
 		v.Set("activity_before", at.Add(time.Microsecond).UTC().Format(time.RFC3339Nano))
+		anchor = officerItemAnchor(id)
 	}
-	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + officerItemAnchor(id)
+	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + anchor
 }
 
 // postRefCard is a post's card: its venue (from its address) and its link.

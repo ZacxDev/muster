@@ -445,10 +445,13 @@ type attentionItem struct {
 	// withAskSources; not serialised.
 	officerPage, aboutSession string
 	followsAsk                int64
-	// originSession is where an officer's ask was made: its instance's
-	// session at that moment (officerOriginHref, from the ask's stored
-	// origin), "" when none is stored. Set by withAskSources.
+	// originSession is where an officer's ask was made (askOriginLink, from
+	// the ask's stored origin), "" when none is stored or it cannot be
+	// linked; originExact: it is the session the ask was made from (else its
+	// instance's current one: a host officer's window, a pod with no session
+	// recorded). Set on the ask's own page only (withAskOrigins).
 	originSession string
+	originExact   bool
 	// headline and headlineSummary are an ask's asker-given headline and
 	// muster's summary of its question (attention.Ask's, migration 0218):
 	// askHeadline picks what the card, page and push show. Set by askItem.
@@ -1337,8 +1340,7 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// label (push.MaxNativeChips, capped at 3), so multi-select is offered
 		// on the ask's page alone and never drawn as checkboxes in a
 		// notification. The owner who needs to pick several opens the page.
-		// a contract ask's recommended option is the phone's first chip too
-		n.Ask = &push.V2Ask{ID: it.AskID, Options: cleanChips(askContractOptions(askContractOf(it), it.Options)), Suggestions: cleanChips(it.suggestions)}
+		n.Ask = &push.V2Ask{ID: it.AskID, Options: cleanChips(it.Options), Suggestions: cleanChips(it.suggestions)}
 		// The signed ask actions are routed wherever the asks are
 		// (device_actions.go): this item is one, so they are offered.
 		n.AskActions = true
@@ -1544,8 +1546,7 @@ func attentionPushBody(it attentionItem) string {
 		return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
 	}
 	opts := ""
-	// a contract ask's recommended option first (ask_contract_render.go)
-	listed := askContractOptions(askContractOf(it), it.Options)
+	listed := it.Options
 	if it.Kind == attentionKindQuestion {
 		listed = it.choices
 	}

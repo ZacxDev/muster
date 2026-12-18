@@ -233,8 +233,11 @@ alike, its parts in this order (each marked `data-ask-part`):
 2. **where it came from**: one row of chips under the head, each a link —
    **View in session** (the asking session or agent; on the compact card the
    head is that link already), **Open task #N**, an officer's ask's
-   **Officer's page**, an officer's ask's **Where this came from** (the
-   instance's session at the moment it asked, where that is stored), a chief
+   **Officer's page**, on an officer's ask's own page **Where this came from**
+   (the session its instance asked from, at that moment, where that is
+   stored) or **Its current session** (where only that can be linked: a host
+   officer's window) — left out when **View in session** already names the
+   same session — a chief
    proposal card's **Session it is about** (from the proposal's own row), and
    **Follows ask #N** when an officer's ask
    follows up an earlier one (below) — then one small chip per piece of
@@ -243,7 +246,8 @@ alike, its parts in this order (each marked `data-ask-part`):
    opens a sheet saying what the work is — its first line of real content:
    the plugin message's subject or first line, else the officer's summary —
    whose it is, its state in words, and a link to THAT item on the officer's
-   Activity tab (the page starting at it, at its own entry); its ids are
+   Activity tab (the page starting at it, at its own entry; a still-queued
+   item, which the timeline does not list, links the timeline); its ids are
    behind the sheet's ⓘ. On a desktop, a mouse
    resting on the chip opens the same words as a hover card under it,
    without dimming the page, which closes when the pointer leaves the chip
@@ -267,14 +271,16 @@ alike, its parts in this order (each marked `data-ask-part`):
 **A contract ask.** A builtin officer's ask that met the [ask
 contract](officers-builtin.md#the-ask-contract) is readable without expanding
 anything: its decision line is the headline, its why reads **Why now: …**,
-its recommended option is its FIRST button, marked **Recommended**, with
-**Recommend: <option> — <why>** under the buttons (an opinion says **Used
-for: …** instead), then a quieter **If no answer by <deadline>: …** line.
-**Read more** under them opens what each option does. Its notification reads
-the decision line, `Rec: <option>` (or `For: …`), the options with the
-recommended one first, and `No answer: …`; its phone and browser buttons put
-the recommended option first. An ask without the contract — every ask from
-before it, and every one that is not an officer's — is drawn as before.
+its options keep the officer's order with the recommended one marked
+**Recommended**, and under the buttons the badge again with its reason (an
+opinion says **Used for: …** instead), then a quieter no-answer line: a
+decision's **If no answer: <option>** — the option taken at the deadline,
+with "applies after <date>; until then it comes back to you" while its
+officer's defaults are still shown only — or another kind's **If no answer by
+<deadline>: …**. **Read more** under them opens what each option does. Its
+notification reads the decision line, `Rec: <option>` (or `For: …`), the
+options in order and `No answer: …`. An ask without the contract — every ask
+from before it, and every one that is not an officer's — is drawn as before.
 
 **Follows ask #N.** Nothing extra is stored: ask A follows ask B when B is
 the newest older ask of the same owner that an officer raised (it has an

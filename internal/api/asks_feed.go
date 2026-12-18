@@ -731,7 +731,7 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 		// too. The send is not GATED on the box: a pick with no text is a
 		// complete answer.
 		b.WriteString(`<div class="` + ui.AsksOptionsCheckClass + `" role="group" aria-label="The asker's options">`)
-		for _, o := range askContractOptions(askContractOf(it), it.Options) {
+		for _, o := range it.Options {
 			inner, rec := askOptionInner(askContractOf(it), o)
 			b.WriteString(`<label class="` + ui.AsksOptionCheckClass + `"` + rec + `><input type="checkbox" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>` + inner + `</label>`)
 		}
@@ -742,9 +742,9 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 			cls = ui.AsksOptionsPairClass
 		}
 		b.WriteString(`<div class="` + cls + `" role="group" aria-label="The asker's options">`)
-		// a contract ask's recommended option first, marked
-		// (ask_contract_render.go); every other ask's as the asker gave them
-		for _, o := range askContractOptions(askContractOf(it), it.Options) {
+		// in the asker's order; a contract ask's recommended option marked
+		// (ask_contract_render.go)
+		for _, o := range it.Options {
 			inner, rec := askOptionInner(askContractOf(it), o)
 			b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-attention-option` + rec + `>` + inner + `</button>`)
 		}
