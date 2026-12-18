@@ -153,10 +153,11 @@ for (const vp of vps) {
       const raise = spend.locator('[data-cap-raise-submit]');
       await expect(raise).toHaveText("Raise today's limit to $20");
       expect((await raise.boundingBox())!.height, 'Raise is a 44px target').toBeGreaterThanOrEqual(44);
-      // The last 7 days fold into its details.
+      // The last 7 days fold into Edit limit, a button beside Run now.
       await expect(page.locator('#officer-usage')).toHaveCount(0);
-      await spend.locator('[data-spend-details] summary').click();
-      await expect(spend.locator('[data-spend-details]')).toContainText('Last 7 days');
+      const limit = page.locator('#officer-run [data-run-actions] #officer-daily-limit');
+      await limit.locator('> summary').click();
+      await expect(limit).toContainText('Last 7 days');
 
       // The officer's ask: the answer box on its own line.
       const ask = page.locator('#officer-needs-you [data-needs-asks] li', { hasText: QUESTION });
@@ -166,7 +167,7 @@ for (const vp of vps) {
       // Instructions: open, change, Save.
       const charter = page.locator('#officer-charter');
       await expect(charter.locator('[data-charter-version-chip]')).toHaveText('Version 1');
-      await charter.locator('[data-charter-body] summary').click();
+      await charter.locator('[data-charter-body] > summary').click();
       const input = charter.locator('[data-charter-input]');
       await expect(input).toHaveValue(CHARTER_1);
       const iw = await input.evaluate((el) => (el as HTMLElement).getBoundingClientRect().width);
@@ -183,7 +184,7 @@ for (const vp of vps) {
       expect(stored.charter_version, 'one version per change').toBe(2);
 
       // Save and refresh: not running here, so its next start is new.
-      await page.locator('#officer-charter [data-charter-body] summary').click();
+      await page.locator('#officer-charter [data-charter-body] > summary').click();
       const save2 = page.locator('#officer-charter [data-charter-save-refresh]');
       expect((await save2.boundingBox())!.height, 'Save and refresh is a 44px target').toBeGreaterThanOrEqual(44);
       await save2.click();

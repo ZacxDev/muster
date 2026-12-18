@@ -200,40 +200,49 @@ func (s *Server) handleOfficerDailyLimit(w http.ResponseWriter, r *http.Request)
 	s.officerActionDone(w, r, sc, id, notice, nil)
 }
 
-// dailyLimitHTML is the Needs-you section's daily limit line, under the spend
-// bar: what it is (and where it comes from), and — for someone who may change
-// it — Edit, which opens the form. A host officer says why it has none.
-func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView, bud officerBudget) string {
+// dailyLimitHTML is the run strip's Edit limit (officerRunHTML): a button
+// beside Run now and Pause that opens, in place, what the limit is and where
+// it comes from, when a raised limit goes back, the last 7 days' usage (week,
+// "" for none) and the form that changes it — "" for someone who may not
+// change it (the spend line already says the limit). A host officer, which has
+// no limit, gets one muted line saying why instead.
+func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView, bud officerBudget, sp officerSpend, week string) string {
 	esc := html.EscapeString
 	if officerOnHost(v) {
-		return `<p class="text-sm text-fg2" id="officer-daily-limit" data-daily-limit="host">` + esc(DailyLimitHostRefusal) + `</p>`
-	}
-	limit := bud.limit
-	words := "No daily limit"
-	if limit > 0 {
-		words = "Daily limit: " + navUSDWords(limit)
-	}
-	from := ""
-	switch {
-	case bud.set != nil && bud.declared > 0 && *bud.set != bud.declared:
-		from = "You set it here; it was declared as " + navUSDWords(bud.declared) + "."
-	case bud.set != nil:
-		from = "You set it here."
-	}
-	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-1" id="officer-daily-limit" data-daily-limit="` + strconv.FormatFloat(limit, 'f', -1, 64) + `">`)
-	b.WriteString(`<p class="text-sm font-medium text-fg" data-daily-limit-words>` + esc(words) + `</p>`)
-	if from != "" {
-		b.WriteString(`<p class="text-xs text-fg2" data-daily-limit-from>` + esc(from) + `</p>`)
+		return `<p class="text-xs text-fg2" id="officer-daily-limit" data-daily-limit="host">` + esc(DailyLimitHostRefusal) + `</p>`
 	}
 	if !dailyLimitAllowed(ctx, sc) {
-		b.WriteString(`</div>`)
-		return b.String()
+		return ""
+	}
+	limit := bud.limit
+	words := "No daily limit."
+	if limit > 0 {
+		words = "Daily limit: " + navUSDWords(limit) + "."
+	}
+	var lines []string
+	switch {
+	case bud.set != nil && bud.declared > 0 && *bud.set != bud.declared:
+		lines = append(lines, "You set it here; it was declared as "+navUSDWords(bud.declared)+".")
+	case bud.set != nil:
+		lines = append(lines, "You set it here.")
+	}
+	if sp.budget > 0 && sp.raised {
+		lines = append(lines, "Today it is "+navUSDWords(sp.budget)+": you raised it, and it goes back at "+sp.reset+".")
+	}
+	if week != "" {
+		lines = append(lines, week)
 	}
 	action := esc(officersPagePath + "/" + url.PathEscape(v.ID) + "/daily-limit")
 	value := ""
 	if limit > 0 {
 		value = strconv.FormatFloat(limit, 'f', -1, 64)
+	}
+	var b strings.Builder
+	b.WriteString(`<details class="` + ui.OfficerLimitEditClass + `" id="officer-daily-limit" data-daily-limit="` + strconv.FormatFloat(limit, 'f', -1, 64) + `" data-daily-limit-edit>` +
+		`<summary class="` + adminQuiet + ` ` + ui.OfficerRunButtonClass + ` ` + ui.OfficerLimitSummaryClass + `">Edit limit</summary><div class="` + ui.OfficerLimitPanelClass + `">`)
+	b.WriteString(`<p class="text-sm font-medium text-fg" data-daily-limit-words>` + esc(words) + `</p>`)
+	for _, l := range lines {
+		b.WriteString(`<p class="text-xs text-fg2" data-daily-limit-from>` + esc(l) + `</p>`)
 	}
 	// A raise, or no limit, asks "Confirm it's you" on a stale sign-in
 	// (dailyLimitRaises): the amount form is marked a step-up form only when
@@ -244,14 +253,13 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 	if dailyLimitRaises(bud, nil) {
 		clearGate = ` data-step-up-form` + why
 	}
-	b.WriteString(`<details data-daily-limit-edit><summary class="` + ui.OfficerDisclosureClass + `">Edit</summary>` +
-		`<form method="POST" action="` + action + `" class="flex flex-col gap-2 pb-1" data-daily-limit-form data-daily-limit-now="` +
+	b.WriteString(`<form method="POST" action="` + action + `" class="flex flex-col gap-2" data-daily-limit-form data-daily-limit-now="` +
 		strconv.FormatFloat(limit, 'f', -1, 64) + `"` + why + `>` + sc.ownerField() +
 		`<label for="officer-daily-limit-input" class="text-sm text-fg">Most it may spend in a day, in dollars <span class="text-fg2">(0 is no limit)</span></label>` +
 		`<div class="flex flex-wrap items-center gap-2"><input id="officer-daily-limit-input" name="` + dailyLimitField + `" type="number" inputmode="decimal" min="0" max="` +
 		strconv.FormatFloat(officers.MaxLLMDailyBudgetUSD, 'f', -1, 64) + `" step="0.01" required value="` + esc(value) + `" class="` + ui.OfficerLimitInputClass + `">` +
 		`<button type="submit" class="` + adminButton + `" data-daily-limit-save>Save</button></div>` +
-		`<p class="text-xs text-fg2">It applies from its next check, within a minute. Raise for today still adds a day's worth on top, for today only.</p></form>`)
+		`<p class="text-xs text-fg2">It applies from its next check, within a minute.</p></form>`)
 	if bud.set != nil {
 		label := "Remove the limit you set"
 		if bud.declared > 0 {
@@ -260,7 +268,7 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 		b.WriteString(`<form method="POST" action="` + action + `" data-daily-limit-clear` + clearGate + `>` + sc.ownerField() +
 			`<input type="hidden" name="` + dailyLimitClear + `" value="1"><button type="submit" class="` + adminQuiet + ` ` + ui.OfficerRowButtonClass + `">` + esc(label) + `</button></form>`)
 	}
-	b.WriteString(`</details></div>` + dailyLimitScript)
+	b.WriteString(`</div></details>` + dailyLimitScript)
 	return b.String()
 }
 

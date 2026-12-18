@@ -193,9 +193,13 @@ for (const size of sizes) {
       expect(s0.map((s) => [s.name, s.cron, s.enabled]), 'the schedule chosen').toEqual([['pass', '0 9 * * *', true]]);
       // No Shadow / Live button on the page (the operator).
       await expect(page.locator('form[action$="/mode"]')).toHaveCount(0);
+      // How it runs says the next run on top; its schedules fold under one
+      // disclosure.
+      await expect(page.locator('#officer-schedules [data-next-run-at]')).toBeVisible();
+      await page.locator('#officer-schedules-more > summary').click();
       await expect(page.locator('#officer-schedules [data-schedule="pass"]')).toBeVisible();
-      // The raw queue is in the closed Technical details (attached, not shown).
-      await expect(page.locator('#officer-queue-empty')).toBeAttached();
+      // No Technical details: the raw queue is the API's (items() below).
+      await expect(page.locator('#officer-technical')).toHaveCount(0);
       await noSidewaysScroll(page);
 
       // 4. Run now: one manual.run item; a second tap while it waits adds none.
@@ -205,12 +209,10 @@ for (const size of sizes) {
       expect(q1.length, 'one Run now queues exactly one manual.run item').toBe(1);
       expect(q1[0].status, 'the item waits').toBe('open');
       await expect.poll(() => notice(page)).toBe('queued');
-      await expect(page.locator('#officer-queue [data-item]')).toHaveCount(1);
       await submitTo(page, '#officer-run', '/run');
       const q2 = (await items(id)).filter((it) => it.kind === 'manual.run');
       expect(q2.map((it) => it.id), 'a second Run now while the first waits adds no item').toEqual([q1[0].id]);
       await expect.poll(() => notice(page)).toBe('already-queued');
-      await expect(page.locator('#officer-queue [data-item]')).toHaveCount(1);
 
       // 5. Live — Shadow is a setting now, not a button on the page; its
       // route still takes it — then pause (still Live) and resume.

@@ -260,7 +260,8 @@ func rdSpend(t *testing.T, officer string, n int, usd float64) {
 // spendOf is the page's spend bar.
 func spendOf(t *testing.T, page string) string {
 	t.Helper()
-	m := regexp.MustCompile(`(?s)<div class="flex flex-col gap-2" id="officer-spend".*?</details></div>`).FindString(page)
+	// From the strip's spend to its buttons (or the Needs-you count's end).
+	m := section(page, "officer-spend", "data-run-actions")
 	if m == "" {
 		t.Fatalf("the page has no spend bar:\n%.3000s", page)
 	}

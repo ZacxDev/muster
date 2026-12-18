@@ -645,6 +645,12 @@ func askItem(a attention.Ask, hosts ...mirror.HostView) attentionItem {
 	if a.Asker.System {
 		it.systemAsk = true
 		it.officerAsk = officerSystemAsk(a)
+		// An officer's unclaimed-window notice: its stored start time drawn
+		// relative to now (officer_unclaimed.go), never a frozen "N minutes
+		// ago".
+		if it.officerAsk {
+			it.Text = unclaimedQuestionAt(it.Text, time.Now())
+		}
 		// muster's own unrouted-message ask: a compact push (unroutedPushText).
 		if t, ok := unroutedPushText(a.Question); ok {
 			it.pushText = t

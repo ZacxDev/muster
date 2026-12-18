@@ -821,6 +821,12 @@ export const askStepUpGotruePort = Number(process.env.MUSTER_E2E_ASKSTEPUP_GOTRU
 // its own server (mirror plugin on) and the mirrored windows its rows open.
 // +940: clear of the blocks above.
 export const navInPlacePort = port + 940;
+// tests/officer-page-pass.spec.ts: the officer page's layout, breadcrumbs,
+// rendered instructions, compact spend strip, How it runs and instance cards
+// — its own password-mode server with a budgeted builtin officer (+946) and
+// the connect listener a pod officer needs (+947), clear of the blocks above.
+export const officerPagePassPort = port + 946;
+export const officerPagePassConnectPort = port + 947;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

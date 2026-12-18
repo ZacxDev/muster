@@ -174,11 +174,19 @@ type officerNeeds struct {
 	refusals []builtin.Refusal
 }
 
-// count is how many decisions wait: one per draft card, one per outreach
-// batch, one per ask, one per refusal.
+// count is how many things need the viewer: one per draft card, one per
+// outreach batch, one per ask, one per refusal (needsYouCount).
 func (n officerNeeds) count() int {
-	single, batches, _ := groupBatches(n.drafts)
-	c := len(batches) + len(n.asks) + len(n.refusals)
+	return needsYouCount(n.drafts, len(n.asks), len(n.refusals))
+}
+
+// needsYouCount is THE count of what needs the viewer from one officer: one
+// per pending draft card, one per outreach batch (groupBatches), plus asks
+// and refusals. The officer page's Needs you, the Officers list and the
+// sidebar's row all count with it, so they cannot disagree.
+func needsYouCount(drafts []plugins.DraftCard, asks, refusals int) int {
+	single, batches, _ := groupBatches(drafts)
+	c := len(batches) + asks + refusals
 	for _, d := range single {
 		if d.Draft.Status == plugins.DraftPending {
 			c++
@@ -186,6 +194,19 @@ func (n officerNeeds) count() int {
 	}
 	return c
 }
+
+// ONE PHRASE FOR WHAT WAITS ON THE OWNER (operator decision:
+// no "decisions", "asks", "waiting on you" or "handed to you" beside it): "needs you". The
+// officer page's section, the Officers list, the sidebar's row and an
+// escalated item's outcome all say it in these words.
+const (
+	needsYouPhrase = "needs you"
+	needsYouNone   = "Nothing needs you."
+)
+
+// needsYouWords is n things that need the viewer: "1 needs you", "3 need
+// you"; "" for none (ui.NeedsYouWords: the sidebar's row says it the same).
+func needsYouWords(n int) string { return ui.NeedsYouWords(n) }
 
 // needsReads is what officerNeedsOf reads once for every officer on a page:
 // the viewer's pending drafts and open asks.
@@ -240,7 +261,7 @@ func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOf
 `)
 	b.WriteString(run)
 	if count == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-needs-none">Nothing from it waits on you.</p>`)
+		b.WriteString(`<p class="text-sm text-fg2" id="officer-needs-none">` + needsYouNone + `</p>`)
 	}
 	// "Show session" on each item (officer_origin.go): the session that made
 	// it, at the moment; an older item, its instance's session as a whole.
@@ -714,26 +735,25 @@ type officerSpend struct {
 	reset string
 	// raise is the Raise form (capRaiseFormHTML), drawn from spendNear on.
 	raise string
-	// week is the last 7 days' usage, for the bar's details ("": none).
-	week string
 }
 
-// officerSpendHTML is the spend bar: "$X of $Y today", one bar amber from
-// spendNearShare and red once held, the Raise form from spendNear on, and the
-// details (raise, reset, the last 7 days) behind a disclosure.
+// officerSpendHTML is the COMPACT spend bar (operator decision: it replaces a
+// padded card of scattered lines): one line — "$X of $Y today" and its share — over
+// one thin bar, amber from spendNearShare and red once held; with no limit
+// just the amount ("$X spent today"), no bar. The held and near lines and the
+// Raise form (from spendNear on) follow only when they apply; what the
+// limit is made of and the last 7 days are in Edit limit (dailyLimitHTML).
 func officerSpendHTML(sp officerSpend) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-2" id="officer-spend"`)
+	b.WriteString(`<div class="` + ui.OfficerSpendClass + `" id="officer-spend"`)
 	if !sp.read {
-		b.WriteString(` data-spend-level="unread"><p class="text-sm text-fg2" data-run-spend>Today's spend could not be read just now.</p>`)
-		b.WriteString(spendDetailsHTML(sp) + `</div>`)
+		b.WriteString(` data-spend-level="unread"><p class="text-sm text-fg2" data-run-spend>Today's spend could not be read just now.</p></div>`)
 		return b.String()
 	}
 	if sp.budget <= 0 {
-		b.WriteString(` data-spend-level="none"><p class="text-sm text-fg" data-run-spend="` + esc(fmt.Sprintf("%.2f", sp.spent)) + `">` +
-			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + `</p>`)
-		b.WriteString(spendDetailsHTML(sp) + `</div>`)
+		b.WriteString(` data-spend-level="none"><p class="text-sm font-medium text-fg" data-run-spend="` + esc(fmt.Sprintf("%.2f", sp.spent)) + `">` +
+			esc(fmt.Sprintf("$%.2f spent today", sp.spent)) + `</p></div>`)
 		return b.String()
 	}
 	level := spendLevelOf(sp.spent, sp.budget)
@@ -747,7 +767,7 @@ func officerSpendHTML(sp officerSpend) string {
 	words := fmt.Sprintf("$%.2f of %s today", sp.spent, navUSDWords(sp.budget))
 	b.WriteString(` data-spend-level="` + name + `"><div class="` + ui.OfficerSpendWordsClass + `"><p class="text-sm font-medium text-fg" data-run-spend="` +
 		esc(fmt.Sprintf("%.2f/%.2f", sp.spent, sp.budget)) + `">` + esc(words) + `</p>` +
-		`<span class="text-xs text-fg2">` + strconv.Itoa(ui.ProgressPercent(sp.spent, sp.budget)) + `%</span></div>`)
+		`<span class="text-xs tabular-nums text-fg2">` + strconv.Itoa(ui.ProgressPercent(sp.spent, sp.budget)) + `%</span></div>`)
 	b.WriteString(ui.ProgressBarHTML(ui.ProgressBar{ID: "officer-spend-bar", Label: "Spent today", Value: sp.spent, Max: sp.budget, ValueText: words, Tone: tone}))
 	switch level {
 	case spendHeld:
@@ -759,35 +779,7 @@ func officerSpendHTML(sp officerSpend) string {
 	if level != spendUnder {
 		b.WriteString(sp.raise)
 	}
-	b.WriteString(spendDetailsHTML(sp) + `</div>`)
-	return b.String()
-}
-
-// spendDetailsHTML is the spend bar's details: today's limit and when it
-// resets, a raise when there is one, and the last 7 days' usage (the card
-// that used to stand on its own, "Usage, last 7 days").
-func spendDetailsHTML(sp officerSpend) string {
-	esc := html.EscapeString
-	var lines []string
-	if sp.budget > 0 {
-		if sp.raised {
-			lines = append(lines, "Today's limit is "+navUSDWords(sp.budget)+": you raised it, and it goes back at "+sp.reset+".")
-		} else {
-			lines = append(lines, "Its daily limit is "+navUSDWords(sp.budget)+"; a new day starts at "+sp.reset+".")
-		}
-	}
-	if sp.week != "" {
-		lines = append(lines, sp.week)
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(`<details data-spend-details><summary class="` + ui.OfficerDisclosureClass + `">Spending details</summary><div class="flex flex-col gap-1 pb-1">`)
-	for _, l := range lines {
-		b.WriteString(`<p class="text-sm text-fg2">` + esc(l) + `</p>`)
-	}
-	b.WriteString(`</div></details>`)
+	b.WriteString(`</div>`)
 	return b.String()
 }
 
@@ -807,11 +799,13 @@ func (s *Server) officerUsageWeek(ctx context.Context, owner int64, id string) s
 	return fmt.Sprintf("Last 7 days: %d requests · about $%.2f (an estimate at list price).", reqs, cost)
 }
 
-// officerRunHTML is the Needs-you section's spend bar and run controls:
-// today's spend against today's limit (officerSpendHTML), held once the cap
-// stops it (the cap's own predicate, officers.Officer.OverBudget's rule over
-// the same sum), and — for a viewer who may write — Run now and Pause /
-// Resume.
+// officerRunHTML is the Needs-you section's spend bar and run controls, as
+// ONE compact strip: today's spend against today's limit (officerSpendHTML),
+// held once the cap stops it (the cap's own predicate,
+// officers.Officer.OverBudget's rule over the same sum), then one row of
+// simple buttons — Run now and Pause / Resume for a viewer who may control
+// it, and Edit limit (dailyLimitHTML) for one who may change the limit. A
+// host officer, which has no limit, says so in one muted line.
 func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declaredOfficerView, controllable bool) string {
 	esc := html.EscapeString
 	if v.Backend != officers.BackendBuiltin {
@@ -820,27 +814,35 @@ func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declared
 	now := s.officerNow()
 	bud := s.officerBudgetOf(ctx, sc.Owner, v.ID, now)
 	spent, read := s.officerSpentToday(ctx, sc.Owner, v.ID, now)
-	sp := officerSpend{read: read, spent: spent, budget: bud.today, raised: bud.raised, reset: capResetWords(now), week: s.officerUsageWeek(ctx, sc.Owner, v.ID)}
+	sp := officerSpend{read: read, spent: spent, budget: bud.today, raised: bud.raised, reset: capResetWords(now)}
 	if read && spendLevelOf(spent, bud.today) != spendUnder {
 		sp.raise = s.capRaiseFormHTML(ctx, sc, v.ID)
 	}
-	var b strings.Builder
-	b.WriteString(`<div class="flex flex-col gap-3 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="officer-run">`)
-	b.WriteString(officerSpendHTML(sp))
-	b.WriteString(dailyLimitHTML(ctx, sc, v, bud))
+	var actions strings.Builder
 	if controllable {
-		form := func(suffix, label, cls string) string {
-			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `">` + sc.ownerField() +
-				`<button type="submit" class="` + cls + ` ` + ui.OfficerRowButtonClass + `">` + label + `</button></form>`
+		form := func(suffix, label, cls, attr string) string {
+			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `" class="` + ui.OfficerRunFormClass + `">` + sc.ownerField() +
+				`<button type="submit" class="` + cls + ` ` + ui.OfficerRunButtonClass + `" ` + attr + `>` + label + `</button></form>`
 		}
-		b.WriteString(`<div class="` + ui.OfficerButtonRowClass + `" data-run-actions>`)
-		b.WriteString(form("/run", "Run now", adminButton))
+		actions.WriteString(form("/run", "Run now", adminButton, "data-run-now"))
 		if v.Paused != nil && *v.Paused {
-			b.WriteString(form("/resume", "Resume", adminQuiet))
+			actions.WriteString(form("/resume", "Resume", adminQuiet, "data-run-resume"))
 		} else {
-			b.WriteString(form("/pause", "Pause", adminQuiet))
+			actions.WriteString(form("/pause", "Pause", adminQuiet, "data-run-pause"))
 		}
-		b.WriteString(`</div>`)
+	}
+	limit := dailyLimitHTML(ctx, sc, v, bud, sp, s.officerUsageWeek(ctx, sc.Owner, v.ID))
+	if !officerOnHost(v) {
+		actions.WriteString(limit)
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex flex-col gap-2" id="officer-run">`)
+	b.WriteString(officerSpendHTML(sp))
+	if actions.Len() > 0 {
+		b.WriteString(`<div class="` + ui.OfficerRunActionsClass + `" data-run-actions>` + actions.String() + `</div>`)
+	}
+	if officerOnHost(v) {
+		b.WriteString(limit)
 	}
 	b.WriteString(`</div>`)
 	return b.String()
@@ -863,7 +865,7 @@ func itemKindWords(kind string) string { return officers.ItemKindWords(kind) }
 func itemOutcomeWords(status, outcome string) string {
 	switch {
 	case status == officers.StatusEscalated:
-		return "handed to you"
+		return needsYouPhrase
 	case outcome == "no_action":
 		return "nothing to do"
 	}
@@ -923,7 +925,7 @@ func needsSummaryHTML(links []needsLink) string {
 	var b strings.Builder
 	b.WriteString(`<section class="` + adminCard + `" id="officers-needs-you" data-needs-count="` + strconv.Itoa(total) + `"><h2 class="text-base font-semibold text-fg">Needs you` + needsCountHTML(total) + `</h2>`)
 	if total == 0 {
-		b.WriteString(`<p class="text-sm text-fg2">Nothing from your officers waits on you.</p></section>`)
+		b.WriteString(`<p class="text-sm text-fg2">` + needsYouNone + `</p></section>`)
 		return b.String()
 	}
 	b.WriteString(`<ul class="flex flex-col gap-1">`)
@@ -932,7 +934,7 @@ func needsSummaryHTML(links []needsLink) string {
 			continue
 		}
 		b.WriteString(`<li><a class="press flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-s2" href="` + esc(l.href+"#"+officerNeedsYouID) + `" data-needs-officer><span class="min-w-0 flex-1 truncate">` +
-			esc(l.name) + `</span><span class="text-xs text-fg2">` + esc(plural(l.n, "decision")) + `</span></a></li>`)
+			esc(l.name) + `</span><span class="text-xs text-fg2">` + esc(needsYouWords(l.n)) + `</span></a></li>`)
 	}
 	b.WriteString(`</ul></section>`)
 	return b.String()

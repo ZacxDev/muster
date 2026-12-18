@@ -344,3 +344,56 @@ func (s *Store) UnreadCounts(ctx context.Context, owners []int64, now time.Time)
 	}
 	return out, rows.Err()
 }
+
+// NavState is what the sidebar's officer row and the Officers list say of an
+// officer's state beyond its counts (NavStates): its switch and mode, whether
+// work waits that nothing is picking up, and its refusals waiting on its
+// owner.
+type NavState struct {
+	// Enabled is its def's switch (false: paused); Mode "live" or "shadow"
+	// (a trial run).
+	Enabled bool
+	Mode    string
+	// OldestOpen is when its oldest OPEN item that is due now (not blocked,
+	// its not_before passed) was queued; nil for none.
+	OldestOpen *time.Time
+	// Working is how many of its items an instance holds now (claimed, or
+	// waiting on an answer).
+	Working int
+	// LastFinished is when it last finished an item; nil for never.
+	LastFinished *time.Time
+	// Refusals is how many of its refusals wait on its owner, filed within
+	// RefusalWindow (RefusalsAwaitingOwner's rule, counted).
+	Refusals int
+}
+
+// NavStates is, in ONE query, the NavState of every officer of owners (one
+// row per def), read under ctx's principal (row-level security). The three
+// item reads are each an index range (officer_items_queue, _finished,
+// _created), never a scan of an officer's history.
+func (s *Store) NavStates(ctx context.Context, owners []int64, now time.Time) (map[OfficerRef]NavState, error) {
+	out := map[OfficerRef]NavState{}
+	if len(owners) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT d.owner_id, d.officer, d.enabled, d.mode,
+			(SELECT min(i.created_at) FROM officer_items i WHERE i.owner_id = d.owner_id AND i.officer = d.officer
+				AND i.status = 'open' AND NOT i.blocked AND (i.not_before IS NULL OR i.not_before <= $2)),
+			(SELECT count(*) FROM officer_items i WHERE i.owner_id = d.owner_id AND i.officer = d.officer AND i.status IN ('claimed', 'waiting')),
+			(SELECT max(i.updated_at) FROM officer_items i WHERE i.owner_id = d.owner_id AND i.officer = d.officer AND i.status IN ('done', 'escalated')),
+			(SELECT count(*) FROM officer_items i WHERE i.owner_id = d.owner_id AND i.officer = d.officer AND i.created_at >= $3 AND `+refusalAwaitsOwner+`)
+		FROM officer_defs d WHERE d.owner_id = ANY($1::bigint[])`, owners, now, now.Add(-RefusalWindow))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r OfficerRef
+		var st NavState
+		if err := rows.Scan(&r.Owner, &r.Officer, &st.Enabled, &st.Mode, &st.OldestOpen, &st.Working, &st.LastFinished, &st.Refusals); err != nil {
+			return nil, err
+		}
+		out[r] = st
+	}
+	return out, rows.Err()
+}

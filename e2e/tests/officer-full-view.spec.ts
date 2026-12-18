@@ -142,8 +142,11 @@ for (const vp of vps) {
       await noSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`officer-full-view-${vp.key}.png`), fullPage: true });
 
-      // How it runs: the schedule's time in words, what it does under it,
-      // its cron only behind the ⓘ.
+      // How it runs: on top only the next run (relative, with its time in
+      // words) and the last; the schedule's time in words, what it does under
+      // it, its cron only behind the ⓘ — folded under one disclosure.
+      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Weekdays at 09:00 UTC');
+      await page.locator('#officer-schedules-more > summary').click();
       const at = page.locator('#officer-schedules [data-schedule-time="0 9 * * 1-5"]');
       await expect(at.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');
       const sched = at.locator('[data-schedule="morning"]');
@@ -199,7 +202,7 @@ for (const vp of vps) {
       const charter = page.locator('#officer-charter');
       const input = charter.locator('[data-charter-input]');
       await expect(input).toBeHidden();
-      await charter.locator('[data-charter-body] summary').click();
+      await charter.locator('[data-charter-body] > summary').click();
       await expect(input).toBeVisible();
       await expect(input).toHaveValue(CHARTER_1);
       await expect(charter.locator('[data-charter-shared]')).toHaveText('Every copy of this officer works from these instructions.');

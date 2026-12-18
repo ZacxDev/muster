@@ -65,6 +65,31 @@ func RelativeWhenHTML(prefix string, t, now time.Time) string {
 		`" data-rel-when-prefix="` + html.EscapeString(prefix) + `">` + html.EscapeString(prefix+RelativeWhen(t, now)) + `</time>`
 }
 
+// RelativeUntil is a time still to come, t, against now in words — the
+// mirror of RelativeWhen: "in under a minute", "in 5 min", "in 3 h", "in 1
+// day" / "in 2 days" (under RelativeWhenDays days), then PlainWhen's day ("on
+// Nov 11"). A t at or before now is "now" (a fire that is due).
+func RelativeUntil(t, now time.Time) string {
+	d := t.Sub(now)
+	switch {
+	case d <= 0:
+		return "now"
+	case d < time.Minute:
+		return "in under a minute"
+	case d < time.Hour:
+		return "in " + strconv.Itoa(int(d/time.Minute)) + " min"
+	case d < 24*time.Hour:
+		return "in " + strconv.Itoa(int(d/time.Hour)) + " h"
+	case d < RelativeWhenDays*24*time.Hour:
+		n := int(d / (24 * time.Hour))
+		if n == 1 {
+			return "in 1 day"
+		}
+		return "in " + strconv.Itoa(n) + " days"
+	}
+	return PlainWhen(t, now)
+}
+
 // RelativeWhenScript is relativeWhenJS, for a document that does not load the
 // app's script (the page view's shell: its switcher's times).
 func RelativeWhenScript() string { return relativeWhenJS }

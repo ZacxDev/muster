@@ -94,7 +94,7 @@ func TestAWorkChipSaysItsFinalStateAndItsBounds(t *testing.T) {
 	}{
 		{"done", workItem(9, "plugin.note", "done", "done", "x"), ">Note · done</button>", `data-ask-work-state><strong>This has already happened: </strong>Finished — done</p>`, true},
 		{"no action", workItem(9, "plugin.reply", "done", "no_action", "x"), ">Reply · nothing to do</button>", `data-ask-work-state><strong>This has already happened: </strong>Finished — nothing to do</p>`, true},
-		{"handed over", workItem(9, "manual.run", "escalated", "escalated", "x"), ">Run · handed to you</button>", `data-ask-work-state>Handed to you</p>`, false},
+		{"handed over", workItem(9, "manual.run", "escalated", "escalated", "x"), ">Run · needs you</button>", `data-ask-work-state>Needs you</p>`, false},
 		{"working", workItem(9, "scheduled.pass", "claimed", "", "x"), ">Scheduled pass · in progress</button>", `data-ask-work-state>Being worked on</p>`, false},
 		{"unknown kind", workItem(9, "custom.thing", "open", "", "x"), ">Work · queued</button>", `data-ask-work-state>In the queue</p>`, false},
 	} {

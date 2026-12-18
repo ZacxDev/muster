@@ -62,13 +62,14 @@ func TestTheSidebarsOfficerFieldIsTheServersBindingRule(t *testing.T) {
 // navCountingReads is navOfficerReads that counts its calls, answering fixed
 // maps or failing.
 type navCountingReads struct {
-	counts, spends, unreads, raises int
-	countErr, spendErr, unreadErr   error
-	queued                          map[builtin.OfficerRef]int
-	spent                           map[builtin.OfficerRef]float64
-	caps                            map[builtin.OfficerRef]officers.DailyCap
-	unread                          map[builtin.OfficerRef]int
-	countOwners                     [][]int64
+	counts, spends, unreads, raises, stateReads int
+	countErr, spendErr, unreadErr, stateErr     error
+	states                                      map[builtin.OfficerRef]builtin.NavState
+	queued                                      map[builtin.OfficerRef]int
+	spent                                       map[builtin.OfficerRef]float64
+	caps                                        map[builtin.OfficerRef]officers.DailyCap
+	unread                                      map[builtin.OfficerRef]int
+	countOwners                                 [][]int64
 }
 
 func (c *navCountingReads) UnreadCounts(context.Context, []int64, time.Time) (map[builtin.OfficerRef]int, error) {
@@ -77,6 +78,14 @@ func (c *navCountingReads) UnreadCounts(context.Context, []int64, time.Time) (ma
 		return nil, c.unreadErr
 	}
 	return c.unread, nil
+}
+
+func (c *navCountingReads) NavStates(context.Context, []int64, time.Time) (map[builtin.OfficerRef]builtin.NavState, error) {
+	c.stateReads++
+	if c.stateErr != nil {
+		return nil, c.stateErr
+	}
+	return c.states, nil
 }
 
 func (c *navCountingReads) ItemCounts(_ context.Context, owners []int64, _ []string) (map[builtin.OfficerRef]int, error) {

@@ -7,6 +7,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -47,6 +48,40 @@ type navOfficerReads interface {
 	SpentOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]float64, error)
 	DailyCapsOn(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]officers.DailyCap, error)
 	UnreadCounts(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]int, error)
+	NavStates(ctx context.Context, owners []int64, now time.Time) (map[builtin.OfficerRef]builtin.NavState, error)
+}
+
+// officerDraftsReader is the plugin store's batched read of officers' pending
+// drafts (*plugins.PGStore), asserted so a server without plugins, or a test's
+// store, simply has none.
+type officerDraftsReader interface {
+	PendingOfficerDrafts(ctx context.Context, owners []int64, now time.Time) ([]plugins.Draft, error)
+}
+
+// officerStuckAfter is how long work may wait on a live or trial officer with
+// nothing claimed or finished before its row and list entry say it is stuck
+// (an operator decision: a stuck officer must never read as "running · N
+// queued"). Long
+// enough for a scheduled wake and a slow item; short enough to be seen the
+// same day.
+const officerStuckAfter = 2 * time.Hour
+
+// officerStuckFor is THE stuck rule, over an officer's NavState at now: it is
+// switched on, no instance holds any of its items, and its oldest due open
+// item has waited — since it was queued, or since the officer last finished
+// anything, whichever is later — at least officerStuckAfter. It answers how
+// long. The caller adds what the state cannot know: that the officer runs
+// (live or trial) and is not held by its daily limit.
+func officerStuckFor(st builtin.NavState, now time.Time) (time.Duration, bool) {
+	if !st.Enabled || st.OldestOpen == nil || st.Working > 0 {
+		return 0, false
+	}
+	since := *st.OldestOpen
+	if st.LastFinished != nil && st.LastFinished.After(since) {
+		since = *st.LastFinished
+	}
+	d := now.Sub(since)
+	return d, d >= officerStuckAfter
 }
 
 // queuedStatuses are the item statuses the sidebar counts as queued: work
@@ -233,6 +268,23 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 			unreadOK = true
 		}
 	}
+	// Its state (paused, trial, stuck, refusals): ONE read for every
+	// builtin officer (builtin.Store.NavStates).
+	var states map[builtin.OfficerRef]builtin.NavState
+	statesOK := false
+	if len(queueOwners) > 0 && reads != nil {
+		var err error
+		if states, err = reads.NavStates(ctx, queueOwners, rt.clock()); err != nil {
+			s.logger.Printf("officers: the sidebar's state read: %v (drawn without it)", err)
+			whole = false
+		} else {
+			statesOK = true
+		}
+	}
+	// What needs the viewer: its pending drafts (one read) and the asks it
+	// raised (one read), counted with the officer page's own rule
+	// (needsYouCount), with its refusals from the state read.
+	drafts, asks := s.navOfficerNeeds(ctx, queueOwners)
 	names := map[int64]string{}
 	if len(teams) > 0 {
 		names = s.teamNames(ctx, teams)
@@ -260,6 +312,20 @@ func (s *Server) navOfficerRosterRead(ctx context.Context, reads navOfficerReads
 		if v.TeamOwner != 0 {
 			v.Team = names[v.TeamOwner]
 		}
+		if e.builtin && statesOK {
+			if st, ok := states[ref]; ok {
+				v.Paused = !st.Enabled
+				v.Trial = st.Enabled && st.Mode == "shadow"
+				// Stuck only while it runs and its limit is not what stops it
+				// ("held" says that).
+				if d, stuck := officerStuckFor(st, rt.clock()); stuck && e.officer != nil && !v.Held {
+					v.StuckFor = d
+				}
+				v.NeedsYou = needsYouCount(drafts[ref], asks[ref], st.Refusals)
+			}
+		} else if e.builtin {
+			v.NeedsYou = needsYouCount(drafts[ref], asks[ref], 0)
+		}
 		out = append(out, v)
 	}
 	return out, whole
@@ -272,4 +338,40 @@ func navOfficerScope(owner, viewer int64) officerScope {
 		return officerScope{Owner: owner}
 	}
 	return officerScope{Owner: owner, Team: true}
+}
+
+// navOfficerNeeds is, for the officers of owners, the pending drafts each
+// filed and how many open asks each raised: what needs the viewer, beside
+// its refusals (NavState.Refusals). One drafts read (officerDraftsReader) and
+// one asks read (openAsks), never one per officer; none where plugins or
+// asks are off.
+func (s *Server) navOfficerNeeds(ctx context.Context, owners []int64) (map[builtin.OfficerRef][]plugins.DraftCard, map[builtin.OfficerRef]int) {
+	drafts := map[builtin.OfficerRef][]plugins.DraftCard{}
+	asks := map[builtin.OfficerRef]int{}
+	if len(owners) == 0 {
+		return drafts, asks
+	}
+	mine := map[int64]bool{}
+	for _, o := range owners {
+		mine[o] = true
+	}
+	if rd, ok := s.ext.Plugins.(officerDraftsReader); ok && s.ext.Plugins != nil {
+		list, err := rd.PendingOfficerDrafts(ctx, owners, s.now())
+		if err != nil {
+			s.logger.Printf("officers: the sidebar's pending drafts: %v (counted without them)", err)
+		}
+		for _, d := range list {
+			if d.Officer == nil {
+				continue
+			}
+			ref := builtin.OfficerRef{Owner: d.OwnerID, Officer: *d.Officer}
+			drafts[ref] = append(drafts[ref], plugins.DraftCard{Draft: d})
+		}
+	}
+	for _, a := range s.openAsks(ctx) {
+		if id := officerAskID(a); id != "" && mine[a.Owner] {
+			asks[builtin.OfficerRef{Owner: a.Owner, Officer: id}]++
+		}
+	}
+	return drafts, asks
 }

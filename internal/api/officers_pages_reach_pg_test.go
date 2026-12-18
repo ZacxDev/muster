@@ -554,9 +554,9 @@ func TestATeamHostOfficersInstancesShowTheirWindows(t *testing.T) {
 	if !o.OnHost() {
 		t.Fatalf("the team officer %+v; want a host officer", o)
 	}
-	// None started: the card counts its copies and says so on one line (UI
-	// audit B6: a copy's name is behind the ⓘ, never the top layer).
-	notStarted := regexp.MustCompile(`data-instances-count>\d+ cop(y|ies), not started: it starts when there is work\.</p>`)
+	// None started: each copy's card says so (a copy's name is behind the
+	// ⓘ, never the top layer).
+	notStarted := regexp.MustCompile(`data-instance-state="not-started"`)
 	if body := r.page(t, declOther, http.MethodGet, "/officers/"+declID+"?owner="+team, nil).Body.String(); !notStarted.MatchString(body) {
 		t.Fatalf("control: before any spawn the viewer does not read instance 1 as not started\n%.1500s", body)
 	}

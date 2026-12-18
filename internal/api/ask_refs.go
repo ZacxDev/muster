@@ -233,7 +233,7 @@ func itemRefCardOf(it builtin.ItemRef, viewer int64) askRefCard {
 		c.State, c.Final = "Finished — "+itemOutcomeWords(it.Status, it.Outcome), it.Status == officers.StatusDone
 		short = itemOutcomeWords(it.Status, it.Outcome)
 		if it.Status == officers.StatusEscalated {
-			c.State = "Handed to you"
+			c.State = "Needs you"
 		}
 	case officers.StatusWaiting:
 		c.State, short = "Waiting on an answer", "waiting"

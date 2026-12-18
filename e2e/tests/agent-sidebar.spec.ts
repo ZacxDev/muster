@@ -418,11 +418,11 @@ test.describe('the Officers tab', () => {
     await expect(sleeper.locator('[data-nav-officer-spend]')).toHaveText('$0.00 / $8');
     await expect(sleeper.locator('[data-nav-officer-facts]')).toHaveText('Idle');
     await expect(sleeper.locator('[data-nav-officer-waiting]')).toHaveCount(0);
-    // The waiter: one row, marked waiting with no arrow, opening its running
-    // instance's chat.
+    // The waiter: one row, marked "needs you" (the one phrase) with no
+    // arrow, opening its running instance's chat.
     const waiter = officerRow(page, 'E2E waiter');
     await expect(waiter).toHaveCount(1);
-    await expect(waiter.locator('[data-nav-officer-waiting]')).toHaveText('waiting');
+    await expect(waiter.locator('[data-nav-officer-waiting]')).toHaveText('needs you');
     await expect(waiter).toHaveAttribute('data-nav-wait', '');
     await expect(waiter).toHaveAttribute('data-nav-officer-state', 'running');
     await expect(waiter).toHaveAttribute('href', new RegExp(`^/agents/${instance}`));

@@ -93,10 +93,10 @@ func TestTheOfficersListGathersWhatNeedsYou(t *testing.T) {
 	w.refusedDraft("A cadence post.", "cadence: later")
 	p := list()
 	if !strings.Contains(p, `id="officers-needs-you" data-needs-count="2"`) || !strings.Contains(p, `href="`+tOfficerBack+`#`+tNeedsYou+`"`) ||
-		!strings.Contains(p, "2 decisions") {
+		!strings.Contains(p, ">2 need you</span>") {
 		t.Fatalf("the list's Needs you does not gather the draft and the refusal:\n%.1500s", p)
 	}
-	if row := p[strings.Index(p, `data-officer="`+builtinOfficerID+`"`):]; !strings.Contains(row[:strings.Index(row, "</li>")], "2 waiting on you") {
+	if row := p[strings.Index(p, `data-officer="`+builtinOfficerID+`"`):]; !strings.Contains(row[:strings.Index(row, "</li>")], "2 need you") {
 		t.Fatalf("the officer's row does not say 2 wait on you")
 	}
 }

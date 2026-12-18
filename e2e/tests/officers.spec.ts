@@ -104,6 +104,10 @@ for (const size of sizes) {
       // No Shadow / Live button (the operator): Shadow is a setting.
       await expect(page.locator('form[action$="/mode"]')).toHaveCount(0);
       await expect(page.locator('#officer-edit')).toBeVisible();
+      // How it runs: no schedule, said on top; the schedules fold under one
+      // disclosure.
+      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Not scheduled');
+      await page.locator('#officer-schedules-more > summary').click();
       await expect(page.locator('#officer-schedules-none')).toBeVisible();
       await noSidewaysScroll(page);
 

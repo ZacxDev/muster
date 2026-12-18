@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
@@ -98,6 +99,35 @@ type NavOfficer struct {
 	// Unread is how many of its "What it did" entries finished since the
 	// viewer last opened its page (0: none, or not known).
 	Unread int
+	// Paused: its owner paused it; Trial: it runs as a trial run (shadow
+	// mode). Both are its def's, read by internal/api (NavStates).
+	Paused, Trial bool
+	// NeedsYou is how many things from it need the viewer (internal/api's
+	// needsYouCount: its drafts, asks and refusals); 0 none or not known.
+	NeedsYou int
+	// StuckFor is how long work has waited on it with nothing claimed or
+	// finished, when internal/api's stuck rule (officerStuckFor) holds; 0
+	// when it is not stuck.
+	StuckFor time.Duration
+}
+
+// OfficerStuckWords is a stuck officer's state in words: "stuck: nothing
+// claimed for 36 h" (whole hours). The sidebar's row and the Officers list
+// both say it.
+func OfficerStuckWords(d time.Duration) string {
+	return "stuck: nothing claimed for " + strconv.Itoa(int(d/time.Hour)) + " h"
+}
+
+// NeedsYouWords is n things that need the viewer: "1 needs you", "3 need
+// you"; "" for none. ONE PHRASE (internal/api needsYouPhrase).
+func NeedsYouWords(n int) string {
+	switch {
+	case n <= 0:
+		return ""
+	case n == 1:
+		return "1 needs you"
+	}
+	return strconv.Itoa(n) + " need you"
 }
 
 // navOfficerInstance is one officer instance's entry, as the list met it.
@@ -281,19 +311,35 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 	if area := navOfficerArea(o, name); area != "" {
 		facts = append(facts, area)
 	}
-	// The words: an asleep officer with nothing queued reads "Idle"
-	// (data-nav-officer-state keeps "asleep"), and a queue of nothing is not
-	// drawn — "asleep · 0 queued" on every row made the rows
-	// indistinguishable. With work queued it stays "asleep · N queued": "Idle"
-	// beside waiting work would be false.
+	// ITS STATE, IN THIS ORDER (operator decision: never "running · N
+	// queued" for a stuck officer, never "Idle" while something waits):
+	//   - Paused, or Trial run — its switch and mode, when not plain live;
+	//   - stuck — work waits and nothing has been claimed or finished for
+	//     internal/api's threshold — INSTEAD of running/asleep and the queue;
+	//   - else running or asleep, and "N queued" when work waits;
+	//   - "Idle" only when it is asleep, nothing is queued, nothing needs
+	//     the viewer and it is not paused: never beside waiting work.
+	// What needs the viewer is the marker at the row's end
+	// (navOfficerWaiting), not a fact.
 	queued := o.Queued != nil && *o.Queued > 0
+	needs := waiting || o.NeedsYou > 0
 	switch {
-	case state == "asleep" && !queued:
+	case o.Paused:
+		facts = append(facts, "Paused")
+	case o.Trial:
+		facts = append(facts, "Trial run")
+	}
+	switch {
+	case o.StuckFor > 0:
+		facts = append(facts, OfficerStuckWords(o.StuckFor))
+	case o.Paused:
+		// Paused says it: no running or asleep beside it.
+	case state == "asleep" && !queued && !needs:
 		facts = append(facts, "Idle")
 	case state != "":
 		facts = append(facts, state)
 	}
-	if queued {
+	if queued && o.StuckFor == 0 {
 		facts = append(facts, strconv.Itoa(*o.Queued)+" queued")
 	}
 	tip := "Officer " + o.ID
@@ -329,27 +375,35 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 				g.Attr("title", "New on its page since you last opened it"),
 				Class("shrink-0 rounded-full bg-accent px-1.5 text-[11px] font-semibold tabular-nums text-on-accent"), g.Text(strconv.Itoa(o.Unread)+" new"))),
 			navOfficerSpend(o),
+			g.If(o.StuckFor > 0, g.Attr("data-nav-officer-stuck", strconv.Itoa(int(o.StuckFor/time.Hour)))),
 			g.If(o.Held && o.Spent != nil, Span(g.Attr("data-nav-officer-held", ""),
 				g.Attr("title", "Its daily budget is spent: it is not woken again until the next UTC midnight"),
 				Class("shrink-0 text-[11px] font-semibold text-st-error-fg"), g.Text("held"))),
-			navOfficerWaiting(waiting),
+			navOfficerWaiting(waiting, o.NeedsYou),
 		),
 	), waiting
 }
 
-// navOfficerWaiting is a row's waiting marker: "waiting" when one of its
-// instances waits on the operator, nothing when none does. 🔴 NO ARROW: the
-// "↑ waiting" / "↓ waiting" it replaced pointed at the instance's own row
-// above or below the old Officers group, and with the officers in a tab of
-// their own there is nothing above or below to point at — the row itself is
-// the way to the instance (TestAWaitingOfficerInstanceMarksItsRowOnly).
-func navOfficerWaiting(waiting bool) g.Node {
-	if !waiting {
+// navOfficerWaiting is a row's "needs you" marker: "N need you" when things
+// from the officer need the viewer (NavOfficer.NeedsYou), else "needs you"
+// when one of its instances waits on the operator, nothing when neither.
+// ONE PHRASE (NeedsYouWords): never "waiting". 🔴 NO ARROW: the "↑ waiting"
+// / "↓ waiting" it replaced pointed at the instance's own row above or below
+// the old Officers group, and with the officers in a tab of their own there
+// is nothing above or below to point at — the row itself is the way to the
+// instance (TestAWaitingOfficerInstanceMarksItsRowOnly).
+func navOfficerWaiting(waiting bool, needsYou int) g.Node {
+	words := NeedsYouWords(needsYou)
+	if words == "" && waiting {
+		words = "needs you"
+	}
+	if words == "" {
 		return nil
 	}
-	return Span(g.Attr("data-nav-officer-waiting", ""),
-		g.Attr("title", "One of its sessions waits on you"),
-		Class("shrink-0 rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent"), g.Text("waiting"))
+	return Span(g.If(waiting, g.Attr("data-nav-officer-waiting", "")),
+		g.If(needsYou > 0, g.Attr("data-nav-officer-needs", strconv.Itoa(needsYou))),
+		g.Attr("title", "Something from it needs you"),
+		Class("shrink-0 rounded-full bg-accent px-1.5 text-[11px] font-semibold text-on-accent"), g.Text(words))
 }
 
 // navOfficerSpend is an officer's spend against its daily budget ("$6.40 /

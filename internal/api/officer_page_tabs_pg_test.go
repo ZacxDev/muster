@@ -56,7 +56,7 @@ func TestTheHeadCardMergesTheInstructionsPreviewAndWhatItUses(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	head := headCard(t, page)
-	preview := regexp.MustCompile(`(?s)<span [^>]*data-charter-preview>(.*?)</span>`).FindStringSubmatch(head)
+	preview := regexp.MustCompile(`(?s)<div [^>]*data-charter-preview>(.*?)</div><details`).FindStringSubmatch(head)
 	if preview == nil || !strings.Contains(preview[1], "Line four: wait for approval.") || strings.Contains(preview[1], "Line five") {
 		t.Errorf("the preview is not the first four lines: %q", preview)
 	}
