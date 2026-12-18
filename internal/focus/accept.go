@@ -65,7 +65,8 @@ func plainTitle(title string) string {
 //     after plainTitle), is ErrMarkdown;
 //   - a title that names prev — the same words, ignoring case, spacing and
 //     punctuation — is prev itself, byte-identical, so the title does not
-//     flicker; and a KEPT title is never judged a copy or by the title rules;
+//     flicker; and a KEPT title is never judged a copy or by the title rules.
+//     A prev that is a cut-off copy of tail (FeedableTitleFor) is never kept;
 //   - any other title that is mostly the tail's assistant lines word for word
 //     (verbatim) is ErrTranscriptText;
 //   - a description that is mostly the assistant lines word for word is
@@ -97,7 +98,9 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 	// Only a previous title the rules accept can be KEPT: a rule-breaking one
 	// (a legacy title, never fed back: FeedableTitle) echoed by the model is
 	// judged like any other title, or it would keep itself forever.
-	kept := prev != "" && FeedableTitle(prev) && sameTitle(sum.Title, prev)
+	// A stored title that is a cut-off copy of this tail is not kept either:
+	// echoed back, it is judged like any other title, so it heals.
+	kept := prev != "" && FeedableTitleFor(prev, tail) && sameTitle(sum.Title, prev)
 	if kept {
 		sum.Title = prev
 	} else if verbatim(sum.Title, replies) {
@@ -132,6 +135,11 @@ func Accept(sum Summary, tail, prev, prevDesc string) (Summary, error) {
 // the end of its line) is not a cut-off copy, and neither is a title that is
 // not in the tail at all.
 //
+// The letter-or-digit test applies only where words are separated by spaces:
+// when the title's last rune and the rune after it are both outside
+// unspacedScripts. A Chinese or Japanese phrase is followed by the next word's
+// letter almost every time it is reused.
+//
 // Plain substring search, no word lists: the production case was another
 // session's NAME, read in the transcript, copied by the summarizer and cut
 // mid-word ("… and Rol"). Every other title rule passed it.
@@ -145,6 +153,7 @@ func cutOffCopy(title, tail string) bool {
 	if t == "" {
 		return false
 	}
+	last, _ := utf8.DecodeLastRuneInString(t)
 	cut := false
 	for _, line := range strings.Split(tail, "\n") {
 		l := foldText(line)
@@ -159,7 +168,7 @@ func cutOffCopy(title, tail string) bool {
 			switch {
 			case rest == "…":
 				cut = true
-			case rest != "" && (unicode.IsLetter(r) || unicode.IsNumber(r)):
+			case rest != "" && (unicode.IsLetter(r) || unicode.IsNumber(r)) && spaced(last) && spaced(r):
 				cut = true
 			default:
 				return false
@@ -171,6 +180,24 @@ func cutOffCopy(title, tail string) bool {
 		}
 	}
 	return cut
+}
+
+// unspacedScripts are the scripts written WITHOUT spaces between words: in
+// them a letter after a copied phrase is the next word, not the rest of a cut
+// one, so cutOffCopy's letter-or-digit test does not apply. The one list.
+var unspacedScripts = []*unicode.RangeTable{
+	unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar,
+}
+
+// spaced reports whether r is not in one of unspacedScripts.
+func spaced(r rune) bool { return !unicode.In(r, unspacedScripts...) }
+
+// FeedableTitleFor is FeedableTitle for a session whose tail is tail: a title
+// that is a cut-off copy of that tail (cutOffCopy) — stored before the rule
+// existed — is not fed back, kept, or held against a new one (HoldTitle's
+// caller passes it as no title), so the next passing title replaces it at once.
+func FeedableTitleFor(title, tail string) bool {
+	return FeedableTitle(title) && !cutOffCopy(title, tail)
 }
 
 // foldText is s lower-cased with every run of whitespace collapsed to one

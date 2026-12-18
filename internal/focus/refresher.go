@@ -247,7 +247,7 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 		prev, prevDesc = cur.Title, cur.Description
 	}
 	req := Request{Tail: tail}
-	if FeedableTitle(prev) {
+	if FeedableTitleFor(prev, tail) {
 		req.PrevTitle = prev
 	}
 	sum, err := r.Summarizer.Summarize(ctx, owner, req)
@@ -274,8 +274,14 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	}
 	r.setRefused(owner, sub, "")
 	if titleErr == nil {
+		// A stored title that is a cut-off copy of this tail is held against
+		// nothing: the passing title replaces it at once.
+		stored := prev
+		if !FeedableTitleFor(prev, tail) {
+			stored = ""
+		}
 		var next string
-		sum.Title, next = HoldTitle(prev, r.pendingTitle(owner, sub), sum.Title)
+		sum.Title, next = HoldTitle(stored, r.pendingTitle(owner, sub), sum.Title)
 		r.setPending(owner, sub, next)
 	}
 	cwd, named := LatestCwd(entries)

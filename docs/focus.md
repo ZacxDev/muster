@@ -488,9 +488,11 @@ What the summarizer reads is built so the work's subject is in it
   the list catches a source without the flags — a dispatched agent's chat,
   another runtime, an older CLI. A scheduled (cron) prompt has no fixed text
   of its own; Claude Code flags it `isMeta`, so it is dropped the same way;
-- **a long entry is cut on a word boundary**: an entry past 1 KiB is cut at
-  the last space before the bound (when one falls in its second half; else on
-  a character boundary), trailing punctuation removed, and marked `…`. It used
+- **a long entry is cut on a word boundary**: an entry past 1 KiB whose
+  bound falls inside a word (a letter or digit follows it) is cut at the last
+  space before the bound (when one falls in its second half; else on a
+  character boundary); a bound that falls on a space or punctuation keeps the
+  word before it. Trailing punctuation is removed, and the cut marked `…`. It used
   to be cut at byte 1024 wherever that fell, mid-word, leaving a fragment the
   summarizer could copy as a title.
 
@@ -681,7 +683,16 @@ The answer must be exactly a `Title: …` line and, optionally, a
   letter or digit (`Billing export retry wor` where the tail says `… billing
   export retry worker …`), or by the `…` that ends a line the tail clamped.
   The row records `the summarizer's title was a cut-off copy of the
-  transcript`. It is plain text search, no word lists. A title that occurs
+  transcript`. It is plain text search, no word lists. The letter-or-digit
+  test applies only where words are separated by spaces: when the title's last
+  character or the one after it is Chinese, Japanese, Thai, Lao, Khmer or
+  Myanmar script (`focus.unspacedScripts`, the one list), a following letter
+  is the next word, so a reused phrase there is not a cut. A title **already
+  stored** that is a cut-off copy of the current tail is not sent back as the
+  previous title, is not kept when echoed, and is not held by the
+  [two-pass rule](#when-a-new-title-replaces-the-old-one): the next title that
+  passes replaces it at once. (Once its source leaves the tail, it can no
+  longer be recognised.) A title that occurs
   whole at least once, or not at all, passes. Its known cost: a title that
   drops a plural the tail only spells with it (`Billing export` where the tail
   only says `billing exports`) is refused too, and the session keeps its title

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
@@ -144,9 +145,10 @@ func tailLines(entries []Entry) []tailLine {
 }
 
 // clampEntry is text (one line, oneLine's) cut to at most MaxEntryBytes bytes
-// before its cut mark: on a rune boundary and, when a space falls in the
-// second half of what is kept, at the last word boundary, then trailing
-// space and punctuation removed and "…" appended. Text within the bound is
+// before its cut mark: on a rune boundary and — when the cut falls inside a
+// word (a letter or digit follows it) and a space falls in the second half of
+// what is kept — at that last space, then trailing space and punctuation
+// removed and "…" appended. Text within the bound is
 // unchanged.
 //
 // 🔴 ON A WORD BOUNDARY, NOT MID-WORD. It used to cut at byte MaxEntryBytes
@@ -163,7 +165,9 @@ func clampEntry(text string) string {
 		cut--
 	}
 	kept := text[:cut]
-	if text[cut] != ' ' {
+	// The cut is already between words when what follows it is not a letter
+	// or digit (a space, a comma, a stop): the word before it is whole.
+	if r, _ := utf8.DecodeRuneInString(text[cut:]); unicode.IsLetter(r) || unicode.IsNumber(r) {
 		if i := strings.LastIndexByte(kept, ' '); i > len(kept)/2 {
 			kept = kept[:i]
 		}

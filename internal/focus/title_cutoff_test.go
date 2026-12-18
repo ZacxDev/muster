@@ -125,3 +125,97 @@ func TestAnEntryWithoutSpacesIsClampedOnARuneBoundary(t *testing.T) {
 		t.Errorf("clampEntry(short) = %q", got)
 	}
 }
+
+// TestAReusedPhraseInAnUnspacedScriptIsNotACut: in scripts written without
+// spaces the next word's letter follows a reused phrase, so the letter test
+// does not apply there; a Latin cut is still refused. The mixed cases pin
+// that BOTH the title's last rune and the following one must be spaced.
+func TestAReusedPhraseInAnUnspacedScriptIsNotACut(t *testing.T) {
+	for _, c := range []struct{ title, tail string }{
+		{"修复登录问题", "user: 请修复登录问题然后部署"},
+		{"ログイン修正", "user: ログイン修正をお願いします"},
+		{"修复登录", "user: 请修复登录bug"},
+		{"Deploy API", "user: deploy API修正"},
+	} {
+		if _, err := Accept(Summary{Title: c.title, Description: "x."}, c.tail, "", ""); err != nil {
+			t.Errorf("Accept(%q) over %q = %v, want nil", c.title, c.tail, err)
+		}
+	}
+	if _, err := Accept(Summary{Title: "Billing export retry wor", Description: "x."}, cutoffTail, "", ""); !errors.Is(err, ErrTitleCutOff) {
+		t.Errorf("control: Latin cut = %v, want ErrTitleCutOff", err)
+	}
+}
+
+// TestAStoredCutOffTitleIsNotKept: a cut-off title stored before the rule,
+// echoed back as the previous title, is judged like any other — refused —
+// rather than kept as the previous title.
+func TestAStoredCutOffTitleIsNotKept(t *testing.T) {
+	cut := "Billing export retry wor"
+	if _, err := Accept(Summary{Title: cut, Description: "x."}, cutoffTail, cut, "Earlier."); !errors.Is(err, ErrTitleCutOff) {
+		t.Errorf("Accept(echoed cut title) = %v, want ErrTitleCutOff", err)
+	}
+	if FeedableTitleFor(cut, cutoffTail) {
+		t.Errorf("FeedableTitleFor(%q) = true over a tail it is cut from", cut)
+	}
+	if !FeedableTitleFor(cut, "user: something else") {
+		t.Errorf("control: FeedableTitleFor(%q) = false over a tail without its source", cut)
+	}
+}
+
+// TestAStoredCutOffTitleIsReplacedAtOnce: through the refresher, a stored
+// cut-off title is not sent back as the previous title and a passing title
+// replaces it on the FIRST pass; the control (a stored title that is not a
+// cut) holds for a pass, as the hysteresis says.
+func TestAStoredCutOffTitleIsReplacedAtOnce(t *testing.T) {
+	tail := []Entry{
+		{Role: "user", Text: "what is waiting on me"},
+		{Role: "assistant", Text: "The session Billing export retry worker is waiting on a review."},
+	}
+	for _, c := range []struct{ prev, want, wantPrevSent string }{
+		{"Billing export retry wor", "Review queue triage", ""},
+		{"Nightly export repair", "Nightly export repair", "Nightly export repair"},
+	} {
+		sm := &fakeSummarizer{sum: Summary{Title: "Review queue triage", Description: "Triaging the review queue."}}
+		r, st, sub := titledFixture(c.prev, tail, sm)
+		if o, err := r.Refresh(context.Background(), 1, sub); o != OutcomeUpdated || err != nil {
+			t.Fatalf("prev %q: refresh %s %v, want updated", c.prev, o, err)
+		}
+		if got := st.rows[sub].Title; got != c.want {
+			t.Errorf("prev %q: stored title %q, want %q", c.prev, got, c.want)
+		}
+		if len(sm.reqs) != 1 || sm.reqs[0].PrevTitle != c.wantPrevSent {
+			t.Errorf("prev %q: PrevTitle sent %+v, want %q", c.prev, sm.reqs, c.wantPrevSent)
+		}
+	}
+}
+
+// clampPad is 1000 bytes of filler, so what follows it straddles byte 1024.
+var clampPad = strings.Repeat("a ", 500)
+
+// TestClampEntryRules: each clampEntry rule, with the literal line it must
+// produce.
+func TestClampEntryRules(t *testing.T) {
+	url := "https://example.test/" + strings.Repeat("a", 1100)
+	for _, c := range []struct{ name, in, want string }{
+		// No space in the kept half: cut on the rune boundary, not back to "see".
+		{"space only in the first half", "see " + url, "see " + url[:1020] + "…"},
+		// Byte 1024 is inside "worker"; the word cut leaves "retry," and the
+		// comma goes before the mark.
+		{"trailing punctuation trimmed", clampPad + "billing export retry, worker is next", clampPad + "billing export retry…"},
+		// Byte 1024 is a space: "abc" is whole and kept.
+		{"cut on a space", clampPad + "Billing export retry abc worker", clampPad + "Billing export retry abc…"},
+		// Byte 1024 is a comma: "abc" is whole and kept.
+		{"cut on punctuation", clampPad + "Billing export retry abc, worker", clampPad + "Billing export retry abc…"},
+	} {
+		if got := clampEntry(c.in); got != c.want {
+			t.Errorf("%s: clampEntry ends %q, want it to end %q", c.name, tailOf(got), tailOf(c.want))
+		}
+	}
+}
+
+func tailOf(s string) string {
+	if len(s) > 30 {
+		return s[len(s)-30:]
+	}
+	return s
+}
