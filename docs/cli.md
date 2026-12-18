@@ -469,7 +469,9 @@ section per **repository**:
   the GitHub owner/name its checkout's origin names (`github_repo`) when its
   host reported one, so a window working in a worktree, or in a folder named
   unlike its repository, sits with the rest of that repository's sessions;
-  otherwise its checkout folder's name (`repo`) or an agent's own repository.
+  otherwise an agent's own `<owner>/<name>` repository. A checkout folder's
+  name (`repo`) alone names none: a session in a plain folder (no GitHub
+  origin, no pull requests) has no `repository` and is under **Other**.
   An owner/name is always lower-case, one spelling per repository.
 - An **officer's** session (an instance of an officer declared in
   `MUSTER_OFFICERS` or the database) has no checkout and no pull requests of

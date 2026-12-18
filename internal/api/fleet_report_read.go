@@ -276,9 +276,9 @@ func pageOfficerItem(it *fleetOfficerItem) *ui.FleetReportItem {
 // its checkout's repository (most recently seen first as the collector ordered them, prRepos;
 // for a row built without them — a decoded report — as the report lists
 // them, in name order: prRepoList), else its window's
-// github_repo, else its repo (the checkout folder, or an agent's
-// repository). The page sections by it first (fleetReportSection); "" is
-// no repository.
+// github_repo, else its repo when that is an <owner>/<name> (an agent's
+// repository; a checkout folder's name is none). The page sections by it
+// first (fleetReportSection); "" is no repository: Other.
 func (f fleetSession) repository() string {
 	deref := func(p *string) string {
 		if p == nil {

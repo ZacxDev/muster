@@ -191,8 +191,9 @@ func TestTheWorkReportGroupsByTheOneRepositoryRule(t *testing.T) {
 // in a worktree (folder "gizmo-fix-export") and the main checkout (folder
 // "gizmo"), both of whose origins name acme/gizmo, fold into one acme/gizmo
 // section together with an agent whose repo is Acme/Gizmo; a window whose
-// host named no GitHub repository falls back to its folder; a session with
-// neither goes to "Other", last. The section holding a waiting session comes
+// host named no GitHub repository and that has no pull requests sits in a
+// plain folder ("2026", "home"), which is no repository: it goes to "Other",
+// last, with a session that has neither — no section headed by a folder. The section holding a waiting session comes
 // first. Each card keeps where it ran (the window's place, else its host),
 // its state, its pull requests in words and its current focus.
 func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
@@ -202,8 +203,8 @@ func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
 			State: "active", FirstSeen: "2000-01-02T08:00:00Z", LastSeen: "2000-01-02T09:00:00Z",
 			Current: &fleetCurrentFocus{Title: "Fixing the export", Description: "Two sentences. About the export.", At: "2000-01-02T08:30:00Z"},
 			Focus:   []fleetFocus{{Title: "Reading the export code"}, {Title: "Fixing the export"}}},
-		{ID: "mirror:loose", Name: "Loose one", State: "ended", FirstSeen: "2000-01-02T06:00:00Z", LastSeen: "2000-01-02T08:30:00Z"},
-		{ID: "mirror:old", Name: "Old host one", Repo: str("sprocket-notes"), State: "waiting",
+		{ID: "mirror:loose", Name: "Loose one", Repo: str("home"), State: "ended", FirstSeen: "2000-01-02T06:00:00Z", LastSeen: "2000-01-02T08:30:00Z"},
+		{ID: "mirror:old", Name: "Old host one", Repo: str("2026"), State: "waiting",
 			FirstSeen: "2000-01-01T01:00:00Z", LastSeen: "2000-01-01T02:00:00Z"},
 		{ID: "agent:7", Name: "Agent one", Repo: str("Acme/Gizmo"), State: "ended",
 			FirstSeen: "2000-01-01T03:00:00Z", LastSeen: "2000-01-01T04:00:00Z"},
@@ -222,8 +223,7 @@ func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		"acme/gizmo=acme/gizmo: Main checkout one/waiting@work:2 @ hostalpha, Worktree one/active@hostbeta, Agent one/ended@",
-		"sprocket-notes=sprocket-notes: Old host one/waiting@",
-		"=Other: Loose one/ended@",
+		"=Other: Old host one/waiting@, Loose one/ended@",
 	}, " | ")
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("sections\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
@@ -249,13 +249,16 @@ func TestTheWorkReportPageGroupsTheReportByRepository(t *testing.T) {
 // of the checkout its window sits in; a tie goes to the checkout's repository
 // when it is one of the tied, else to the newest pull request's (the
 // collector's newest-first order, not the names'); with no pull requests the
-// window's GitHub repository, then the folder. Every <owner>/<name> comes out
+// window's GitHub repository, else none — a plain folder ("home") is no
+// repository: no `repository`, the page's Other section, last, and no section
+// headed by the folder. Every <owner>/<name> comes out
 // in ONE spelling — an agent's Example-Org/Report-Builder and a window's
 // example-org/report-builder are both example-org/report-builder.
 //
 // Red before: the hub window was example-org/infra-hub, the tie windows
 // were their checkouts' or none (a list naming two repositories named
-// none), and the agent's row kept its capitals.
+// none), and the agent's row kept its capitals. Red at the commit before the
+// plain-folder rule: mirror:folder was "home", and its section was "home".
 func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
 	at := time.Date(2000, 1, 2, 3, 0, 0, 0, time.UTC)
 	fact := func(id, gh, repo string, prs, newest []string) fleetFact {
@@ -278,7 +281,7 @@ func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
 			[]string{"example-org/zeta-tool", "example-org/alpha-tool"}),
 		fact("mirror:no-prs", "example-org/report-builder", "report-builder-wt", nil, nil),
 		fact("agent:9", "", "Example-Org/Report-Builder", nil, nil),
-		fact("mirror:folder", "", "notes-folder", nil, nil),
+		fact("mirror:folder", "", "home", nil, nil),
 	}}
 	out, err := encodeFleetReport(c, fleetWindow{}, nil, at, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
 	if err != nil {
@@ -302,7 +305,7 @@ func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
 		"mirror:tie-newest=example-org/zeta-tool",
 		"mirror:no-prs=example-org/report-builder",
 		"agent:9=example-org/report-builder",
-		"mirror:folder=notes-folder",
+		"mirror:folder=<none>",
 	}, " | ")
 	if strings.Join(got, " | ") != want {
 		t.Fatalf("repositories\n  %q\nwant\n  %q", strings.Join(got, " | "), want)
@@ -313,7 +316,7 @@ func TestTheWorkReportWeighsTheWindowsPullRequests(t *testing.T) {
 	for _, r := range v.Repos {
 		sections = append(sections, r.Name)
 	}
-	if strings.Join(sections, ", ") != "example-org/billing, example-org/ledger-api, example-org/zeta-tool, example-org/report-builder, notes-folder" {
+	if strings.Join(sections, ", ") != "example-org/billing, example-org/ledger-api, example-org/zeta-tool, example-org/report-builder, Other" {
 		t.Fatalf("sections %q", sections)
 	}
 }

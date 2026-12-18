@@ -248,9 +248,10 @@ type SwitcherItem struct {
 	FocusAge FocusAge
 	// Repository is the repository the entry works in, as the chief's
 	// fleet_list row names it (`repository`): focus.RepoOf over a window's
-	// GitHub <owner>/<name>, checkout folder and newest pull requests'
-	// repositories (MirrorCardView.PRRepos, cached by internal/api), or an
-	// agent's repository. "" for none. The dock and the palette draw it as a chip before the
+	// GitHub <owner>/<name> and newest pull requests' repositories
+	// (MirrorCardView.PRRepos, cached by internal/api), or an agent's
+	// <owner>/<name>. "" for none — a plain checkout folder names none, so it
+	// draws no chip and adds no word. The dock and the palette draw it as a chip before the
 	// focus title (entryRepoAttrs): its short name, the whole one in its
 	// tooltip.
 	Repository string
@@ -541,7 +542,7 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 // repositories. The pull requests come from internal/api's cache
 // (session_repo_cache.go), so a render reads none; until it holds a
 // session's (or with the fleet digest off, when fleet_list weighs none
-// either) RepoOf names the checkout's.
+// either) RepoOf names the checkout's GitHub repository, or none.
 func entryRepoAttrs(it SwitcherItem) g.Node {
 	short := RepoShortName(it.Repository)
 	if short == "" {
@@ -554,7 +555,7 @@ func entryRepoAttrs(it SwitcherItem) g.Node {
 }
 
 // RepoShortName is what a repo chip says for a focus.RepoOf label: an
-// <owner>/<name>'s name alone ("acme/widget" → "widget"), a folder's name as
+// <owner>/<name>'s name alone ("acme/widget" → "widget"), any other label as
 // it is; "" for none. The owner is left off to keep the chip narrow — it
 // shares one line with the focus title and its age — and is rarely what tells
 // two of the viewer's sessions apart; the whole label stays in the chip's

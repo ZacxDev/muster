@@ -161,7 +161,8 @@ type fleetSession struct {
 	// Repository is the repository the session works in by THE ONE
 	// repository rule (focus.RepoOf, via repository): a vote among its pull
 	// requests IN THE WINDOW plus one for its checkout, else github_repo,
-	// else repo — what the page groups by. The same rule and key as
+	// else an agent's <owner>/<name> repo (never a folder's name: none, the
+	// page's Other) — what the page groups by. The same rule and key as
 	// fleet_list's and focus_search's `repository`, but NOT always the same
 	// value: those have no window and weigh the session's newest
 	// focus.RepoRecentPRs pull requests, so a session whose older work in the

@@ -128,7 +128,8 @@ type MirrorCardView struct {
 	// PRRepos is the repositories of the window's newest pull requests,
 	// newest first — what fleet_list weighs for its `repository`, from
 	// internal/api's cache (session_repo_cache.go) — nil when not known (no
-	// read yet, the fleet digest off): RepoOf then names the checkout's.
+	// read yet, the fleet digest off): RepoOf then names the checkout's
+	// GitHub repository, or none.
 	PRRepos []string
 	// Attention is the entry's attention count (cards_attention.go), drawn on
 	// its sidebar row (navAttentionPill), nil for none.

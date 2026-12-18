@@ -155,8 +155,8 @@ type FleetReportItem struct {
 }
 
 // FleetReportOfficersKeyPrefix prefixes an officer project's section key
-// (the prefix + the project, lower case). "//" can be neither repository
-// spelling (an <owner>/<name>, or a folder's name, which holds no '/'), so
+// (the prefix + the project, lower case). "//" can be in no repository's
+// spelling (an <owner>/<name> holds one '/'), so
 // no repository's key collides with a project's.
 const FleetReportOfficersKeyPrefix = "officers//"
 
