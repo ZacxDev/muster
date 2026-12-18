@@ -35,6 +35,12 @@ const (
 // wrong reason (the test also asserts nothing was cut).
 const fcSentinel = "zq sentinel"
 
+// fcGitHubRepo is the fixture's GitHub repository: a sentinel too (the mail's
+// "zq" check catches it), but an <owner>/<name>, since only one is a
+// repository (focus.RepoOf) — fcSentinel's space makes it a plain folder's
+// name, which names none.
+const fcGitHubRepo = "zq-sentinel/githubrepo"
+
 // fcSentinelTime is the instant every non-mail time field is set to, and
 // fcSentinelStamp its RFC 3339 spelling, which the mail may not carry: no
 // other time in the fixture falls in that year.
@@ -109,6 +115,7 @@ func fcFact(t *testing.T, sub focus.Subject, title, cwd string) fleetFact {
 		}
 	}
 	f.Title, f.Repo = "pane-"+title[len("Collector-test "):len("Collector-test ")+4], "wombat-repo"
+	f.GitHubRepo = fcGitHubRepo
 	// Cwd decides the filter, so it must be a real directory; its LEAF is the
 	// sentinel, and the whole of it must not appear.
 	f.Cwd = cwd
@@ -263,7 +270,7 @@ func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
 	}
 	current := `"current":{"title":"` + fcSentinel + ` currenttitle","description":"` + fcSentinel +
 		` currentdescription","at":"` + fcSentinelStamp + `"}`
-	github := `"github_repo":"` + fcSentinel + ` githubrepo"`
+	github := `"github_repo":"` + fcGitHubRepo + `"`
 	// An officer's session: its project rides with github_repo (the tool and
 	// the reads); what it is on now and its last item with the current focus
 	// (the reads only).
@@ -297,7 +304,7 @@ func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
 			t.Errorf("%s: carries the GitHub repository %v; want %v: %s", c.door, got, c.github, c.out)
 		}
 		// `repository` (focus.RepoOf) rides with github_repo: never the mail's.
-		if got := strings.Contains(c.out, `"repository":"`+fcSentinel+` githubrepo"`); got != c.github {
+		if got := strings.Contains(c.out, `"repository":"`+fcGitHubRepo+`"`); got != c.github {
 			t.Errorf("%s: carries the repository %v; want %v: %s", c.door, got, c.github, c.out)
 		}
 	}
