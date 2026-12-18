@@ -1555,8 +1555,8 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	// own plugin answering an unclaimed read is 409 where a ghost's is 404;
 	// B's plugin must get the ghost's answer.
 	var aPostMetric int64
-	err = pool.QueryRow(ua, `INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_ref, sent_at, offset_label, due_at)
-		VALUES ($1, $2, 'x', $3, now(), '24h', now() + interval '1 day') RETURNING id`, aPlugin1.ID, w.aDraft.ID, "iso-"+w.suffix).Scan(&aPostMetric)
+	err = pool.QueryRow(ua, `INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_id, post_ref, sent_at, offset_label, due_at)
+		VALUES ($1, $2, 'x', $3, $3, now(), '24h', now() + interval '1 day') RETURNING id`, aPlugin1.ID, w.aDraft.ID, "iso-"+w.suffix).Scan(&aPostMetric)
 	must(err, "a post-metric read")
 	// A's chief routed that message to a mirrored session (0021): the object
 	// POST /api/routes/{id}/reply names.

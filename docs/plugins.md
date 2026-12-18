@@ -1664,7 +1664,9 @@ SHA-256 is not the claim's: post nothing and report
 #### The result
 
 `POST /plugin/v1/drafts/{id}/result` as for any draft, at most once. Report
-`external_ref` as the post's id or URL. Read the post back before you report
+`external_ref` as the post's id or URL, and, with `ok: true`, the venue's own
+id of the post as `post_id` when you have it (optional; it is what
+[post metrics](#post-metrics-engagement-snapshots-of-sent-posts) read by). Read the post back before you report
 `ok: true`, and never retry a post without first confirming it is absent.
 
 After the result, for an outbound draft filed with an `item_id`:
@@ -1903,14 +1905,19 @@ A plugin with the [`post_metrics`](#capabilities) capability reads the
 **engagement counters** of the posts it sent, at times muster chooses. Muster
 owns the schedule and the coverage; the plugin only reads. Nothing here posts.
 
-**The schedule.** For every outbound draft of the plugin with target kind
-`post` that the plugin reported `sent` with an `external_ref`, muster files
-one read per offset, due at the draft's send time (`finished_at`) plus:
+**The post id.** A plugin reports the venue's own id of a post it sent in
+its [result](#the-result) as `post_id`, beside `external_ref` (unchanged, often
+a URL for a person): `{"ok": true, "external_ref": "…", "post_id": "…"}`.
+It is optional, comes with `ok: true` only, and is an id (1-200 letters,
+digits, `_`, `.`, `:` and `-`; no URL). It is what the plugin later reads the
+post's counters by.
 
-| venue | offsets |
-|---|---|
-| a feed venue (`instagram`, `facebook`, any venue not ending in `_story`) | `24h`, `72h`, `7d` |
-| a story venue (name ends in `_story`) | `story_final` at 20 h, once: a venue serves a story's metrics only while it is up |
+**The schedule.** For every outbound draft of the plugin with target kind
+`post` that the plugin reported `sent` **with a `post_id`**, muster files three
+reads, due at the draft's send time (`finished_at`) plus `24h`, `72h` and
+`7d`. A post sent **without** a `post_id` is never read: every post sent
+before the plugin started reporting one, and any post it reports none for
+(a story, whose metrics a venue serves only while it is up, is not read).
 
 Reads are filed on the attention timer and on every claim, for posts sent in
 the last 8 days (the longest offset plus a day), so turning the capability on
@@ -1941,12 +1948,13 @@ until 24 hours after it; each is leased to your plugin for 15 minutes, and one
 you do not answer in time is handed out again with `attempts` one higher:
 
 ```json
-{"read_id": 31, "draft_id": 42, "venue": "instagram",
+{"read_id": 31, "draft_id": 42, "venue": "instagram", "post_id": "17900000000000001",
  "post_ref": "https://social.example/p/ABCdef123/", "offset": "24h",
  "sent_at": "…", "due_at": "…", "attempts": 1, "lease_until": "…"}
 ```
 
-`post_ref` is the draft's `external_ref`, as your plugin reported it on send.
+`post_id` is the id your plugin reported on send: read by it. `post_ref` is
+the draft's `external_ref`, as reported, for a person.
 A token without `post_metrics` is `403` on both routes.
 
 ##### `POST /plugin/v1/post-metrics/{id}/answer`
@@ -1983,9 +1991,9 @@ read answered within 12 hours of its due time, and some reads report a
 non-zero `likes` or `reach`** (the positive control: a reader that returns
 nothing but zeros is not measuring). The denominator is the **sent drafts**,
 not the reads, so a post that was never scheduled or never read counts
-against coverage. Story venues and venues the plugin cannot measure are
-outside it. Start the window no earlier than 7 days after the capability was
-turned on.
+against coverage — including a post sent without a `post_id`, which is
+never read. Start the window no earlier than 7 days after both the capability
+was turned on and the plugin started reporting `post_id`.
 
 Run it as the database owner, with your plugin's name and the window's end:
 

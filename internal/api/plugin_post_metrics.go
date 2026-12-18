@@ -21,8 +21,8 @@ import (
 // metrics: engagement snapshots of sent posts").
 //
 //	the attention timer / every claim   muster files a read of each post a
-//	    post_metrics plugin sent, at + 24h, + 72h and + 7d (a story: once, at
-//	    + 20h), and settles missing a read nobody answered 24h past due
+//	    post_metrics plugin sent WITH A post_id, at + 24h, + 72h and + 7d,
+//	    and settles missing a read nobody answered 24h past due
 //	POST /plugin/v1/post-metrics/claim {limit}     the plugin collects due reads
 //	POST /plugin/v1/post-metrics/{id}/answer {…}   and answers each, once:
 //	    measured (counters) or unavailable (none)
@@ -54,7 +54,7 @@ func (s *Server) postMetrics() postMetricsStore {
 func postMetricsToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolPostMetrics,
 		Description: "Read the ENGAGEMENT SNAPSHOTS of the posts you sent: for each post draft of yours that a plugin with the post_metrics capability reported sent, " +
-			"muster schedules reads at +24h, +72h and +7d after the send (a story: one read, story_final, at +20h) and the plugin answers each with the counters " +
+			"muster schedules reads at +24h, +72h and +7d after the send (only for a post the plugin reported with the venue's post id) and the plugin answers each with the counters " +
 			"it read (" + strings.Join(plugins.PostMetricCounterKeys, ", ") + "). " +
 			"Each row has its state: pending (not due or not yet read), claimed (being read), answered (counters, observed_at = when they were read), " +
 			"unavailable (the venue had no such post or no metrics for it; detail says why) or missing (nobody answered within " +

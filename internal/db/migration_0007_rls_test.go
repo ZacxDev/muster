@@ -182,7 +182,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO plugin_reply_drafts (agent_id, agent_name, body, expires_at, plugin_id, officer, venue, target_kind, target_ref, because_ref, contact_id, content_template_id, content_template_vars) VALUES ($1, 'a', 'hi', now() + interval '1 day', $2, 'marketing:example', 'example', 'dm', 'someone', 'r1', $3, $4, '{}') RETURNING id`, func() []any { return []any{agent, plugin, contact, template} }, &templateDraft},
 		{`INSERT INTO plugin_content_template_uses (template_id, draft_id) VALUES ($1, $2)`, func() []any { return []any{template, templateDraft} }, nil},
 		// 0248: a scheduled metric read of a draft (the shape is not checked against the draft's kind).
-		{`INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_ref, sent_at, offset_label, due_at) VALUES ($1, $2, 'example', 'p1', now(), '24h', now() + interval '1 day')`, func() []any { return []any{plugin, templateDraft} }, nil},
+		{`INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_id, post_ref, sent_at, offset_label, due_at) VALUES ($1, $2, 'example', 'p1', 'p1', now(), '24h', now() + interval '1 day')`, func() []any { return []any{plugin, templateDraft} }, nil},
 	}
 	for _, s := range steps {
 		var err error

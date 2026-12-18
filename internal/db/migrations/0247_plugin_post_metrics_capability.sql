@@ -12,6 +12,13 @@
 --       the plugin's card. A plugin without it gets no reads scheduled and is
 --       refused the two routes.
 --
+--   plugin_reply_drafts.post_id   the venue's own id of the post a sent
+--       draft became (POST /plugin/v1/drafts/{id}/result's optional post_id,
+--       with ok: true only), BESIDE external_ref, which is unchanged. NULL for
+--       every draft before this and every draft whose plugin reports none: a
+--       post_metrics read is scheduled only for a post with one. No URL, no
+--       spaces (internal/plugins DraftResult.Validate says the same).
+--
 -- Its own migration, apart from 0248's table, ON PURPOSE: db.RLSOn re-applies
 -- 0248 (an owned table), and a re-application of a capability CHECK would
 -- NARROW it again once a later capability migration has widened it.
@@ -25,6 +32,8 @@
 --
 -- ROLLBACK (roll the image back first; an older image does not know the
 -- capability, and 0248's rollback drops the table):
+--   ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_post_id_shape;
+--   ALTER TABLE public.plugin_reply_drafts DROP COLUMN IF EXISTS post_id;
 --   UPDATE public.plugins SET capabilities = array_remove(capabilities, 'post_metrics')
 --    WHERE 'post_metrics' = ANY (capabilities);
 --   ALTER TABLE public.plugins DROP CONSTRAINT IF EXISTS plugins_capabilities_known;
@@ -44,3 +53,8 @@ BEGIN
         CHECK (capabilities <@ ARRAY['messages', 'viewer', 'draft_checks', 'chief_extension', 'tasks', 'app', 'threads', 'trusted_senders', 'post_metrics']::text[]);
   END IF;
 END $$;
+
+ALTER TABLE public.plugin_reply_drafts ADD COLUMN IF NOT EXISTS post_id TEXT;
+ALTER TABLE public.plugin_reply_drafts DROP CONSTRAINT IF EXISTS plugin_reply_drafts_post_id_shape;
+ALTER TABLE public.plugin_reply_drafts ADD CONSTRAINT plugin_reply_drafts_post_id_shape
+    CHECK (post_id IS NULL OR (post_id ~ '^[A-Za-z0-9_.:-]{1,200}$' AND status = 'sent'));

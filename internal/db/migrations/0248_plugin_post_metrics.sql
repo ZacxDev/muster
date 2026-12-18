@@ -5,10 +5,11 @@
 --
 --   plugin_post_metrics   one row per (sent post draft, offset): muster
 --       SCHEDULES it — for every draft with target_kind 'post' that a plugin
---       holding 0247's post_metrics capability reported sent with an
---       external_ref — at the draft's finished_at + 24h, + 72h and + 7d
---       (a story venue: one 'story_final' read at + 20h, while the story is
---       still up). The plugin claims due rows (POST /plugin/v1/post-metrics/
+--       holding 0247's post_metrics capability reported sent WITH A post_id
+--       (0247) — at the draft's finished_at + 24h, + 72h and + 7d. A draft
+--       sent with no post_id (before its plugin reported one; a story, whose
+--       send reports none) is never read. post_id is what the plugin reads
+--       by; post_ref is the draft's external_ref, as it is. The plugin claims due rows (POST /plugin/v1/post-metrics/
 --       claim, leased) and answers each once (…/{id}/answer): 'answered'
 --       with its counters and the time it read them, or 'unavailable' (the
 --       venue has no such post or no metrics for it) with NO counters. A row
@@ -67,9 +68,10 @@ CREATE TABLE IF NOT EXISTS public.plugin_post_metrics (
     draft_id      BIGINT      NOT NULL REFERENCES public.plugin_reply_drafts (id) ON DELETE CASCADE,
     officer       TEXT        CHECK (officer ~ '^[a-z0-9-]+:[a-z0-9-]+$'),
     venue         TEXT        NOT NULL CHECK (char_length(venue) BETWEEN 1 AND 64),
-    post_ref      TEXT        NOT NULL CHECK (octet_length(post_ref) BETWEEN 1 AND 200),
+    post_id       TEXT        NOT NULL CHECK (post_id ~ '^[A-Za-z0-9_.:-]{1,200}$'),
+    post_ref      TEXT        NOT NULL CHECK (octet_length(post_ref) <= 200),
     sent_at       TIMESTAMPTZ NOT NULL,
-    offset_label  TEXT        NOT NULL CHECK (offset_label IN ('24h', '72h', '7d', 'story_final')),
+    offset_label  TEXT        NOT NULL CHECK (offset_label IN ('24h', '72h', '7d')),
     due_at        TIMESTAMPTZ NOT NULL,
     state         TEXT        NOT NULL DEFAULT 'pending'
                   CHECK (state IN ('pending', 'claimed', 'answered', 'unavailable', 'missing')),

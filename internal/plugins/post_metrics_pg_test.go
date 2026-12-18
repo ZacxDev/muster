@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
@@ -44,10 +45,16 @@ func newPMWorld(t *testing.T) pmWorld {
 	return w
 }
 
-// sent stores a SENT outbound post draft of plugin p on venue with ref,
-// finished `ago` before now (a Postgres interval), as officer, and returns
-// its id. status other than sent stores the draft approved-and-unsent shape.
+// draft stores an outbound draft of plugin p on venue with ref, finished
+// `ago` before now (a Postgres interval), as officer, and returns its id.
+// status other than sent stores the draft approved-and-unsent shape. A SENT
+// draft is given a post_id (the venue's id, as a plugin reports it on send)
+// unless noID; noPostID is draft with none.
 func (w pmWorld) draft(t *testing.T, p Plugin, officer, venue, kind, ref, ago, status string) int64 {
+	return w.draftID(t, p, officer, venue, kind, ref, ago, status, status == "sent")
+}
+
+func (w pmWorld) draftID(t *testing.T, p Plugin, officer, venue, kind, ref, ago, status string, withID bool) int64 {
 	t.Helper()
 	targetRef := "NULL"
 	if kind != "post" {
@@ -66,6 +73,9 @@ func (w pmWorld) draft(t *testing.T, p Plugin, officer, venue, kind, ref, ago, s
 		w.agent, p.ID, officer, venue, kind, status, ref).Scan(&id)
 	if err != nil {
 		t.Fatalf("draft %s %s %s: %v", venue, kind, status, err)
+	}
+	if withID {
+		dbtest.OwnerExec(t, w.dsn, `UPDATE plugin_reply_drafts SET post_id = '1790' || lpad(id::text, 12, '0') WHERE id = $1`, id)
 	}
 	return id
 }
@@ -98,32 +108,36 @@ func (w pmWorld) offsets(t *testing.T, id int64) string {
 func owner2() context.Context { return as(2, authz.ViaOfficer) }
 
 // TestReadsAreScheduledAtTheirOffsetsForSentPostsOnly: a feed post sent by a
-// post_metrics plugin gets three reads at + 86400 / 259200 / 604800 s, a
-// story one at + 72000 s; nothing is filed for a plugin without the
-// capability, a draft not sent, a reply, a sent post with no external_ref, a
+// post_metrics plugin with a post_id gets three reads at + 86400 / 259200 /
+// 604800 s, carrying that post_id; nothing is filed for a plugin without the
+// capability, a draft not sent, a reply, a sent post with NO post_id (sent
+// before its plugin reported one, or a story, whose send reports none), a
 // post sent before the schedule window, or a revoked plugin's post. A second
 // pass files nothing (one row per draft and offset). Literal seconds, not
 // derived from the offsets table.
 func TestReadsAreScheduledAtTheirOffsetsForSentPostsOnly(t *testing.T) {
 	w := newPMWorld(t)
 	feed := w.sent(t, "instagram", "https://social.example/p/AAA/", "1 hour")
-	story := w.sent(t, "instagram_story", "1790000000000001", "1 hour")
 	skip := map[string]int64{
 		"no capability": w.draft(t, w.noMetric, "social:example", "instagram", "post", "https://social.example/p/BBB/", "1 hour", "sent"),
 		"not sent":      w.draft(t, w.p, "social:example", "instagram", "post", "", "1 hour", "approved"),
 		"a reply":       w.draft(t, w.p, "social:example", "instagram", "reply", "https://social.example/p/CCC/", "1 hour", "sent"),
-		"no ref":        w.sent(t, "facebook", "", "1 hour"),
+		"no post_id":    w.draftID(t, w.p, "social:example", "facebook", "post", "https://social.example/posts/0/", "1 hour", "sent", false),
+		"a story":       w.draftID(t, w.p, "social:example", "instagram_story", "post", "1790000000000001", "1 hour", "sent", false),
 		"too old":       w.sent(t, "facebook", "https://social.example/posts/1/", "8 days 1 hour"),
 	}
 	filed, missing, err := w.s.SweepPostMetrics(owner2())
-	if err != nil || filed != 4 || missing != 0 {
-		t.Fatalf("sweep: filed %d missing %d %v; want 4 filed (3 feed + 1 story), 0 missing", filed, missing, err)
+	if err != nil || filed != 3 || missing != 0 {
+		t.Fatalf("sweep: filed %d missing %d %v; want 3 filed (the one post with a post_id), 0 missing", filed, missing, err)
 	}
 	if got := w.offsets(t, feed); got != "24h=86400,72h=259200,7d=604800" {
 		t.Errorf("the feed post's reads: %q", got)
 	}
-	if got := w.offsets(t, story); got != "story_final=72000" {
-		t.Errorf("the story's reads: %q", got)
+	var postIDs string
+	if err := w.pool.QueryRow(authz.System(context.Background()), `SELECT string_agg(DISTINCT m.post_id || '=' || (m.post_id = d.post_id)::text, ',')
+		FROM plugin_post_metrics m JOIN plugin_reply_drafts d ON d.id = m.draft_id WHERE m.draft_id = $1`, feed).Scan(&postIDs); err != nil ||
+		postIDs != "1790"+fmt.Sprintf("%012d", feed)+"=true" {
+		t.Errorf("the reads' post_id: %q %v; want the draft's own, on every read", postIDs, err)
 	}
 	for why, id := range skip {
 		if got := w.offsets(t, id); got != "" {
@@ -160,7 +174,7 @@ func TestOnlyDueReadsAreClaimedLeasedAndHandedOutAgain(t *testing.T) {
 	}
 	cs, err := w.s.ClaimPostMetrics(plugin(2), w.p, 1)
 	if err != nil || len(cs) != 1 || cs[0].DraftID != b || cs[0].Offset != "24h" || cs[0].Attempts != 1 ||
-		cs[0].PostRef != "https://social.example/posts/2/" || cs[0].Venue != "facebook" {
+		cs[0].PostRef != "https://social.example/posts/2/" || cs[0].PostID != fmt.Sprintf("1790%012d", b) || cs[0].Venue != "facebook" {
 		t.Fatalf("limit-1 claim: %+v %v; want draft %d's 24h read (due first)", cs, err, b)
 	}
 	cs, err = w.s.ClaimPostMetrics(plugin(2), w.p, 20)
@@ -390,7 +404,7 @@ func acceptanceSQL(t *testing.T, pluginName string) string {
 // coverage — pass, with the non-zero reach as the positive control. Then:
 // one more answered 13 h late drops it to 80% (fail); and with every counter
 // zero or null the positive control fails it though coverage is back to
-// 90%. A story post and another plugin's post are outside the denominator.
+// 90%. Another plugin's post is outside the denominator.
 func TestTheDocumentedAcceptanceQuery(t *testing.T) {
 	w := newPMWorld(t)
 	var drafts []int64
@@ -398,7 +412,6 @@ func TestTheDocumentedAcceptanceQuery(t *testing.T) {
 		drafts = append(drafts, w.sent(t, []string{"instagram", "facebook"}[i%2], "https://social.example/p/"+strconv.Itoa(i)+"/",
 			strconv.Itoa(7*24+2+i)+" hours"))
 	}
-	w.sent(t, "instagram_story", "1790000000000009", "7 days 3 hours")
 	w.draft(t, w.other, "social:example", "instagram", "post", "https://social.example/p/other/", "7 days 3 hours", "sent")
 	if _, _, err := w.s.SweepPostMetrics(owner2()); err != nil {
 		t.Fatal(err)

@@ -139,9 +139,9 @@ func TestTheAnswersOtherFields(t *testing.T) {
 	}
 }
 
-// TestTheScheduleOfEachVenue pins the offsets as literals: a feed post three
-// reads, a story one, before it comes down.
-func TestTheScheduleOfEachVenue(t *testing.T) {
+// TestTheScheduleIsThreeReads pins the offsets as literals; the schedule is
+// a copy, so a caller cannot move it.
+func TestTheScheduleIsThreeReads(t *testing.T) {
 	render := func(os []PostMetricOffset) string {
 		var b []string
 		for _, o := range os {
@@ -149,20 +149,36 @@ func TestTheScheduleOfEachVenue(t *testing.T) {
 		}
 		return strings.Join(b, ",")
 	}
-	for venue, want := range map[string]string{
-		"instagram":       "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s",
-		"facebook":        "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s",
-		"x":               "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s",
-		"instagram_story": "story_final=20h0m0s",
-		"facebook_story":  "story_final=20h0m0s",
+	if got := render(PostMetricOffsets()); got != "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s" {
+		t.Errorf("the schedule: %s", got)
+	}
+	PostMetricOffsets()[0].After = time.Second
+	if got := render(PostMetricOffsets()); got != "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s" {
+		t.Errorf("the schedule moved under a caller's write: %s", got)
+	}
+}
+
+// TestAPostIDComesOnlyWithASendAndIsAnID: a draft result's post_id (what a
+// post_metrics plugin reads by) is optional, comes with ok: true only, and
+// is an id — never a URL or text with spaces. The plain id is the control.
+func TestAPostIDComesOnlyWithASendAndIsAnID(t *testing.T) {
+	for _, ok := range []DraftResult{
+		{OK: true, ExternalRef: "https://social.example/p/ABC/", PostID: "17900000000000001"},
+		{OK: true, ExternalRef: "https://social.example/posts/1/", PostID: "100000000000001_200000000000002"},
+		{OK: true, ExternalRef: "https://social.example/p/ABC/"},
 	} {
-		if got := render(PostMetricOffsets(venue)); got != want {
-			t.Errorf("%s: %s; want %s", venue, got, want)
+		if err := ok.Validate(); err != nil {
+			t.Errorf("CONTROL %+v: %v", ok, err)
 		}
 	}
-	// A copy: the caller cannot move the schedule.
-	PostMetricOffsets("instagram")[0].After = time.Second
-	if got := render(PostMetricOffsets("instagram")); got != "24h=24h0m0s,72h=72h0m0s,7d=168h0m0s" {
-		t.Errorf("the schedule moved under a caller's write: %s", got)
+	for r, want := range map[DraftResult]string{
+		{OK: false, PostID: "17900000000000001"}:            "post_id goes with ok: true only",
+		{OK: true, PostID: "https://social.example/p/ABC/"}: "post_id is the venue's id of the post",
+		{OK: true, PostID: "1790 0001"}:                     "post_id is the venue's id of the post",
+		{OK: true, PostID: strings.Repeat("1", 201)}:        "post_id is the venue's id of the post",
+	} {
+		if err := r.Validate(); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v; want %q", r, err, want)
+		}
 	}
 }

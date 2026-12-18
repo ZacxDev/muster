@@ -155,7 +155,7 @@ func (s *Server) handlePluginDraftClaim(w http.ResponseWriter, r *http.Request) 
 }
 
 // handlePluginDraftResult is POST /plugin/v1/drafts/{id}/result {ok,
-// external_ref, detail, nothing_sent?, transient?}: settle a draft this plugin
+// external_ref, detail, nothing_sent?, transient?, post_id?}: settle a draft this plugin
 // claimed as sent (ok) or failed. 200 {draft_id, status}; a failed outbound
 // draft whose result said nothing_sent and transient is retried on its own
 // (plugins draft_retry.go), as a new draft the next claim hands out. The same
@@ -176,6 +176,7 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 		RetryAt     json.RawMessage `json:"retry_at"`
 		NothingSent bool            `json:"nothing_sent"`
 		Transient   bool            `json:"transient"`
+		PostID      string          `json:"post_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, plugins.MaxResultRequestBytes)).Decode(&in); err != nil || in.OK == nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"ok": true|false, "external_ref", "detail", "nothing_sent"?, "transient"?}`})
@@ -183,7 +184,7 @@ func (s *Server) handlePluginDraftResult(w http.ResponseWriter, r *http.Request)
 	}
 	p := pluginFromContext(r.Context())
 	d, fresh, err := s.ext.Plugins.FinishDraft(r.Context(), p.ID, id, plugins.DraftResult{OK: *in.OK, ExternalRef: in.ExternalRef, Detail: in.Detail,
-		NothingSent: in.NothingSent, Transient: in.Transient})
+		NothingSent: in.NothingSent, Transient: in.Transient, PostID: in.PostID})
 	switch {
 	case err == nil:
 		s.draftStatusMoved(messagesOwner(p), d.ID)

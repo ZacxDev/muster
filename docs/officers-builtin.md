@@ -906,8 +906,8 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
    `officer_post_draft`), once its bound plugin has the
    [`post_metrics`](plugins.md#post-metrics-engagement-snapshots-of-sent-posts)
    capability: for each post of its own that went out, muster schedules
-   engagement reads at +24h, +72h and +7d after the send (a story: one, at
-   +20h), and the plugin answers each with counters (`likes`, `comments`,
+   engagement reads at +24h, +72h and +7d after the send (only a post its
+   plugin reported with the venue's post id; a story is not read), and the plugin answers each with counters (`likes`, `comments`,
    `shares`, `saves`, `reach`, `views`, `interactions`, `replies`). A
    counter the venue did not report is `null`, never `0`; a read the plugin
    could not make is `unavailable`, and one nobody answered within a day of

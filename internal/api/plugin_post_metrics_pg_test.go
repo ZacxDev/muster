@@ -17,6 +17,7 @@ type postMetricsListing struct {
 		ReadID   int64             `json:"read_id"`
 		DraftID  int64             `json:"draft_id"`
 		Venue    string            `json:"venue"`
+		PostID   string            `json:"post_id"`
 		PostRef  string            `json:"post_ref"`
 		Offset   string            `json:"offset"`
 		State    string            `json:"state"`
@@ -35,6 +36,30 @@ func (w *outboundWorld) postMetricsTool(args string) (postMetricsListing, string
 	return l, out
 }
 
+// sentPostWith is sentPost with the plugin's own result body (its post_id):
+// a post on X filed for a new item, checked, approved, collected and reported.
+func (w *outboundWorld) sentPostWith(body, result string) int64 {
+	w.t.Helper()
+	si := w.claimNewItem("manual.run", "run-now")
+	id, out := w.postDraft(`{"plugin":"` + outboundPluginName + `","venue":"x","target":{"kind":"post"},"body":"` + body + `","item_id":"` + si + `"}`)
+	if id == 0 {
+		w.t.Fatalf("file: %s", out)
+	}
+	if rec := w.check(w.tok, id, true, ""); rec.Code != http.StatusOK {
+		w.t.Fatalf("check: %d", rec.Code)
+	}
+	if rec := w.approve(id, bindingForm(body)); rec.Code != http.StatusSeeOther {
+		w.t.Fatalf("approve: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := w.claim(); rec.Code != http.StatusOK {
+		w.t.Fatalf("plugin claim: %d", rec.Code)
+	}
+	if rec := w.do("POST", "/plugin/v1/drafts/"+strconv.FormatInt(id, 10)+"/result", result, bearerTok(w.tok)); rec.Code != http.StatusOK {
+		w.t.Fatalf("result %s: %d %s", result, rec.Code, rec.Body.String())
+	}
+	return id
+}
+
 func (w *outboundWorld) claimPostMetrics() (int, postMetricsListing) {
 	w.t.Helper()
 	rec := w.do("POST", "/plugin/v1/post-metrics/claim", `{"limit":20}`, bearerTok(w.tok))
@@ -45,15 +70,18 @@ func (w *outboundWorld) claimPostMetrics() (int, postMetricsListing) {
 
 // TestAPostMetricReadRoundTripsFromTheSendToTheOfficer is the SEAM: a real
 // post (filed by the officer, checked, approved by the owner, claimed and
-// reported sent by its plugin), then its owner turns Post metrics on on the
-// plugin's card; the officer sees three pending reads with null counters;
-// the 24h read falls due and the plugin collects it with the draft's own
+// reported sent by its plugin WITH the venue's post_id beside its URL), and
+// one reported with no post_id; then its owner turns Post metrics on on the
+// plugin's card; the officer sees three pending reads with null counters for
+// the first post and none for the second (never read); the 24h read falls
+// due and the plugin collects it with the post_id and the unchanged
 // external ref; an unavailable answer carrying zeros is refused (400); a
 // measured one is stored, and the officer reads reach 167 with comments null
 // (not 0). Turning the capability off closes the route (403).
 func TestAPostMetricReadRoundTripsFromTheSendToTheOfficer(t *testing.T) {
 	w := newOutboundWorld(t, true)
-	draft := w.sentPost("Metrics fixture post.", "2122495152350453999")
+	draft := w.sentPostWith("Metrics fixture post.", `{"ok":true,"external_ref":"https://social.example/p/ABCdef123/","post_id":"2122495152350453999"}`)
+	noID := w.sentPostWith("An older post.", `{"ok":true,"external_ref":"https://social.example/p/OLDold000/"}`)
 	if code, _ := w.claimPostMetrics(); code != http.StatusForbidden {
 		t.Fatalf("a claim before the capability: %d; want 403", code)
 	}
@@ -69,17 +97,21 @@ func TestAPostMetricReadRoundTripsFromTheSendToTheOfficer(t *testing.T) {
 	}
 	l, out := w.postMetricsTool(`{}`)
 	if len(l.Reads) != 3 {
-		t.Fatalf("the officer's reads after the send: %s; want three pending", out)
+		t.Fatalf("the officer's reads after the send: %s; want three pending, of the post with a post_id only", out)
+	}
+	if nl, out := w.postMetricsTool(`{"draft_id":"` + strconv.FormatInt(noID, 10) + `"}`); len(nl.Reads) != 0 {
+		t.Fatalf("the post sent without a post_id: %s; want no reads", out)
 	}
 	for i, want := range []string{"24h", "72h", "7d"} {
 		r := l.Reads[i]
-		if r.DraftID != draft || r.Offset != want || r.State != "pending" || r.Counters != nil || r.Venue != "x" || r.PostRef != "2122495152350453999" {
+		if r.DraftID != draft || r.Offset != want || r.State != "pending" || r.Counters != nil || r.Venue != "x" ||
+			r.PostID != "2122495152350453999" || r.PostRef != "https://social.example/p/ABCdef123/" {
 			t.Fatalf("read %d: %+v; want draft %d's %s read, pending, counters null", i, r, draft, want)
 		}
 	}
 	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_post_metrics SET due_at = now() - interval '1 minute' WHERE draft_id = $1 AND offset_label = '24h'`, draft)
 	code, c := w.claimPostMetrics()
-	if code != http.StatusOK || len(c.Reads) != 1 || c.Reads[0].Offset != "24h" || c.Reads[0].PostRef != "2122495152350453999" {
+	if code != http.StatusOK || len(c.Reads) != 1 || c.Reads[0].Offset != "24h" || c.Reads[0].PostID != "2122495152350453999" {
 		t.Fatalf("the claim once the 24h read is due: %d %+v", code, c)
 	}
 	path := "/plugin/v1/post-metrics/" + strconv.FormatInt(c.Reads[0].ReadID, 10) + "/answer"

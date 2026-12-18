@@ -22,8 +22,9 @@ import (
 // SENT THEM (migrations 0247/0248, docs/plugins.md "Post metrics: engagement
 // snapshots of sent posts").
 //
-//	a post draft reported sent with an external_ref, by a plugin holding
-//	    CapPostMetrics ──▶ SchedulePostMetrics files one plugin_post_metrics
+//	a post draft reported sent WITH A post_id (the venue's numeric id of the
+//	    post, beside its unchanged external_ref), by a plugin holding
+//	    CapPostMetrics ──▶ schedulePostMetricsTx files one plugin_post_metrics
 //	    row per PostMetricOffsets entry (pending, due at finished_at + offset)
 //	POST /plugin/v1/post-metrics/claim ──▶ due rows leased to the plugin
 //	POST /plugin/v1/post-metrics/{id}/answer ──▶ answered (counters) or
@@ -100,34 +101,22 @@ type PostMetricOffset struct {
 	After time.Duration
 }
 
-// The offsets. A feed post (a photo, a carousel, a Reel, a text post) is
-// read three times; a story, which a venue serves metrics for only while it
-// is up (24 hours), once, before it comes down.
-var (
-	feedPostMetricOffsets  = []PostMetricOffset{{"24h", 24 * time.Hour}, {"72h", 72 * time.Hour}, {"7d", 7 * 24 * time.Hour}}
-	storyPostMetricOffsets = []PostMetricOffset{{"story_final", 20 * time.Hour}}
-)
+// postMetricOffsets: every post with a post_id is read three times. (A story
+// is never read: its send reports no post_id, so nothing schedules it.)
+var postMetricOffsets = []PostMetricOffset{{"24h", 24 * time.Hour}, {"72h", 72 * time.Hour}, {"7d", 7 * 24 * time.Hour}}
 
-// storyVenueSuffix ends every story venue's name (instagram_story,
-// facebook_story): IsStoryVenue, and schedulePostMetricsTx's SQL by binding it.
-const storyVenueSuffix = "_story"
-
-// IsStoryVenue reports whether venue is a story venue.
-func IsStoryVenue(venue string) bool { return strings.HasSuffix(venue, storyVenueSuffix) }
-
-// PostMetricOffsets is THE schedule of a post sent on venue (a copy).
-func PostMetricOffsets(venue string) []PostMetricOffset {
-	if IsStoryVenue(venue) {
-		return slices.Clone(storyPostMetricOffsets)
-	}
-	return slices.Clone(feedPostMetricOffsets)
-}
+// PostMetricOffsets is THE schedule of a sent post (a copy).
+func PostMetricOffsets() []PostMetricOffset { return slices.Clone(postMetricOffsets) }
 
 // PostMetricClaim is one due read as the claim hands it to the plugin.
 type PostMetricClaim struct {
 	ReadID     int64     `json:"read_id"`
 	DraftID    int64     `json:"draft_id"`
 	Venue      string    `json:"venue"`
+	// PostID is the venue's id of the post, as the plugin reported it on
+	// send: what it reads by. PostRef is the draft's external_ref (a URL,
+	// for a person), unchanged.
+	PostID     string    `json:"post_id"`
 	PostRef    string    `json:"post_ref"`
 	Offset     string    `json:"offset"`
 	SentAt     time.Time `json:"sent_at"`
@@ -276,36 +265,30 @@ func postMetricOverdue(after string) string {
 
 // schedulePostMetricsTx files every read not yet filed of plugin pluginID's
 // (every plugin the principal reads when 0) sent post drafts: a live plugin
-// with CapPostMetrics, a draft of target_kind post, status sent, an
-// external_ref, sent within PostMetricScheduleWindow; one row per
-// PostMetricOffsets entry of its venue. Idempotent (one row per draft and
-// offset). It returns how many rows it filed.
+// with CapPostMetrics, a draft of target_kind post, status sent, WITH A
+// post_id (a post sent before its plugin reported one, or one it reports none
+// for — a story — is never read), sent within PostMetricScheduleWindow; one
+// row per PostMetricOffsets entry. Idempotent (one row per draft and offset).
+// It returns how many rows it filed.
 func schedulePostMetricsTx(ctx context.Context, tx pgx.Tx, pluginID int64) (int64, error) {
 	var labels []string
 	var secs []float64
-	var story []bool
-	for _, set := range []struct {
-		story bool
-		os    []PostMetricOffset
-	}{{false, feedPostMetricOffsets}, {true, storyPostMetricOffsets}} {
-		for _, o := range set.os {
-			labels, secs, story = append(labels, o.Label), append(secs, o.After.Seconds()), append(story, set.story)
-		}
+	for _, o := range postMetricOffsets {
+		labels, secs = append(labels, o.Label), append(secs, o.After.Seconds())
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO plugin_post_metrics (owner_id, plugin_id, draft_id, officer, venue, post_ref, sent_at, offset_label, due_at)
-		SELECT d.owner_id, d.plugin_id, d.id, d.officer, d.venue, d.external_ref, d.finished_at, o.label,
+	tag, err := tx.Exec(ctx, `INSERT INTO plugin_post_metrics (owner_id, plugin_id, draft_id, officer, venue, post_id, post_ref, sent_at, offset_label, due_at)
+		SELECT d.owner_id, d.plugin_id, d.id, d.officer, d.venue, d.post_id, d.external_ref, d.finished_at, o.label,
 		       d.finished_at + make_interval(secs => o.secs)
 		  FROM plugin_reply_drafts d
 		  JOIN plugins p ON p.id = d.plugin_id
-		  CROSS JOIN unnest($2::text[], $3::float8[], $4::bool[]) AS o(label, secs, story)
+		  CROSS JOIN unnest($2::text[], $3::float8[]) AS o(label, secs)
 		 WHERE ($1 = 0 OR d.plugin_id = $1)
-		   AND p.revoked_at IS NULL AND $5 = ANY (p.capabilities)
+		   AND p.revoked_at IS NULL AND $4 = ANY (p.capabilities)
 		   AND d.status = 'sent' AND d.target_kind = 'post'
-		   AND d.external_ref <> '' AND d.venue IS NOT NULL AND d.finished_at IS NOT NULL
-		   AND d.finished_at > now() - make_interval(secs => $6)
-		   AND o.story = (right(d.venue, length($7)) = $7)
+		   AND d.post_id IS NOT NULL AND d.venue IS NOT NULL AND d.finished_at IS NOT NULL
+		   AND d.finished_at > now() - make_interval(secs => $5)
 		ON CONFLICT (draft_id, offset_label) DO NOTHING`,
-		pluginID, labels, secs, story, string(CapPostMetrics), PostMetricScheduleWindow.Seconds(), storyVenueSuffix)
+		pluginID, labels, secs, string(CapPostMetrics), PostMetricScheduleWindow.Seconds())
 	if err != nil {
 		return 0, err
 	}
@@ -387,14 +370,14 @@ func (s *PGStore) ClaimPostMetrics(ctx context.Context, p Plugin, limit int) ([]
 			UPDATE plugin_post_metrics m SET state = 'claimed', attempts = m.attempts + 1,
 				lease_until = now() + make_interval(secs => $3)
 			  FROM pick WHERE m.id = pick.id
-			RETURNING m.id, m.draft_id, m.venue, m.post_ref, m.offset_label, m.sent_at, m.due_at, m.attempts, m.lease_until`,
+			RETURNING m.id, m.draft_id, m.venue, m.post_id, m.post_ref, m.offset_label, m.sent_at, m.due_at, m.attempts, m.lease_until`,
 			p.ID, limit, PostMetricLease.Seconds(), PostMetricMissingAfter.Seconds())
 		if err != nil {
 			return err
 		}
 		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (PostMetricClaim, error) {
 			var c PostMetricClaim
-			err := r.Scan(&c.ReadID, &c.DraftID, &c.Venue, &c.PostRef, &c.Offset, &c.SentAt, &c.DueAt, &c.Attempts, &c.LeaseUntil)
+			err := r.Scan(&c.ReadID, &c.DraftID, &c.Venue, &c.PostID, &c.PostRef, &c.Offset, &c.SentAt, &c.DueAt, &c.Attempts, &c.LeaseUntil)
 			return c, err
 		})
 		return err
@@ -458,6 +441,7 @@ type PostMetric struct {
 	ContentEntryID *int64             `json:"content_entry_id"`
 	Officer        *string            `json:"-"`
 	Venue          string             `json:"venue"`
+	PostID         string             `json:"post_id"`
 	PostRef        string             `json:"post_ref"`
 	Offset         string             `json:"offset"`
 	SentAt         time.Time          `json:"sent_at"`
@@ -474,13 +458,13 @@ type PostMetric struct {
 // entry its draft consumed (NULL for a draft filed by hand).
 const postMetricCols = `m.id, p.name, m.draft_id,
 	(SELECT e.id FROM plugin_content_entries e WHERE e.consumed_draft_id = m.draft_id),
-	m.officer, m.venue, m.post_ref, m.offset_label, m.sent_at, m.due_at, m.state, m.attempts,
+	m.officer, m.venue, m.post_id, m.post_ref, m.offset_label, m.sent_at, m.due_at, m.state, m.attempts,
 	m.observed_at, m.counters, m.source, m.detail`
 
 func scanPostMetric(row pgx.Row) (PostMetric, error) {
 	var pm PostMetric
 	var counters []byte
-	if err := row.Scan(&pm.ReadID, &pm.Plugin, &pm.DraftID, &pm.ContentEntryID, &pm.Officer, &pm.Venue, &pm.PostRef,
+	if err := row.Scan(&pm.ReadID, &pm.Plugin, &pm.DraftID, &pm.ContentEntryID, &pm.Officer, &pm.Venue, &pm.PostID, &pm.PostRef,
 		&pm.Offset, &pm.SentAt, &pm.DueAt, &pm.State, &pm.Attempts, &pm.ObservedAt, &counters, &pm.Source, &pm.Detail); err != nil {
 		return PostMetric{}, err
 	}
