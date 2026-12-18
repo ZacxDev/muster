@@ -117,3 +117,52 @@ func TestRepoShortName(t *testing.T) {
 		}
 	}
 }
+
+// TestTheChipWeighsTheCachedPullRequests: a window's PRRepos (what fleet_list
+// weighs, internal/api's cache) outvote its checkout's one vote — two pull
+// requests in orchard-labs/cider-mill (one spelled in another case) beat the
+// hub checkout — and nil
+// PRRepos (not known yet) leaves the checkout's.
+func TestTheChipWeighsTheCachedPullRequests(t *testing.T) {
+	mirrors := []MirrorCardView{
+		{Host: "box-a", Session: "w", Window: "@5", Label: "pear:5", Online: true, GitHubRepo: "orchard-labs/hub-infra", Repo: "hub-infra",
+			PRRepos: []string{"Orchard-Labs/Cider-Mill", "orchard-labs/cider-mill"}},
+		{Host: "box-a", Session: "w", Window: "@6", Label: "lime:6", Online: true, GitHubRepo: "orchard-labs/hub-infra", Repo: "hub-infra"},
+	}
+	got := map[string]string{}
+	for _, it := range NewSwitcher(nil, mirrors, nil, SwitcherCurrent{}).All {
+		got[it.Code] = it.Repository
+	}
+	if got["pear:5"] != "orchard-labs/cider-mill" || got["lime:6"] != "orchard-labs/hub-infra" {
+		t.Errorf("repositories %v, want pear:5 orchard-labs/cider-mill and lime:6 orchard-labs/hub-infra", got)
+	}
+}
+
+// TestTypingTheChipsTextFindsTheEntry: the palette and the dock's filter
+// match data-switcher-words, so the chip's repository is among them whenever
+// it is not the folder word already there — a worktree folder under a GitHub
+// origin (fig:1), pull requests landing elsewhere (pear:5) — and is not
+// repeated when it is (kiwi:2, folder and chip alike). Literal words.
+func TestTypingTheChipsTextFindsTheEntry(t *testing.T) {
+	list, mirrors := repoChipFixtures(time.Now())
+	mirrors = append(mirrors, MirrorCardView{Host: "box-a", Session: "w", Window: "@5", Label: "pear:5", Online: true,
+		GitHubRepo: "orchard-labs/hub-infra", Repo: "hub-infra", PRRepos: []string{"orchard-labs/cider-mill", "orchard-labs/cider-mill"}})
+	words := map[string]string{}
+	for _, it := range NewSwitcher(list, mirrors, nil, SwitcherCurrent{}).All {
+		words[it.Code] = it.Words
+	}
+	for code, want := range map[string]string{
+		"fig:1":  "fp-worktree-2 orchard-labs/fig-press w box-a",
+		"pear:5": "hub-infra orchard-labs/cider-mill w box-a",
+		"kiwi:2": "kiwi-crate w box-a",
+		"plum:3": "w box-a",
+	} {
+		if words[code] != want {
+			t.Errorf("%s: words %q, want %q", code, words[code], want)
+		}
+	}
+	// An agent: its repository once (the chip's is the same, lower-cased).
+	if w := words["ag-wren"]; !strings.HasPrefix(w, "bramble-co/ledgerd ") || strings.Count(w, "ledgerd") != 1 {
+		t.Errorf("ag-wren: words %q, want its repository once, first", w)
+	}
+}

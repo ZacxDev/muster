@@ -300,8 +300,9 @@ const paletteMatchJS = `  window.musterPaletteMatch = function (e, q) {
       title: a.getAttribute('data-switcher-title') || '', words: a.getAttribute('data-switcher-words') || '',
       prev: (a.getAttribute('data-switcher-prev') || '').split('\n').filter(Boolean),
       age: a.getAttribute('data-switcher-focus-age') || '', stale: a.hasAttribute('data-switcher-focus-stale'),
-      // The repo chip the row draws (entryRepoAttrs); never searched here —
-      // the repository is already among the words.
+      // The repo chip the row draws (entryRepoAttrs); not matched as its own
+      // field — the server put the chip's repository among the words
+      // (switcherItems' chipRepoWord), so typing what the chip says finds it.
       repo: a.getAttribute('data-switcher-repo') || '', repoFull: a.getAttribute('data-switcher-repo-full') || '',
       kind: a.getAttribute('data-switcher-entry') || a.getAttribute('data-nav-agent') || (a.hasAttribute('data-nav-officer') ? 'officer' : ''), n: n, mark: window.musterWaitMark(a),
       // "Show tmux sessions": the place the server set (entryTmuxAttr), drawn

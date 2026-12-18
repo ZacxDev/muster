@@ -229,7 +229,8 @@ type SwitcherItem struct {
 	// is called beyond that (its display name, its focus), "" for nothing more.
 	Code, Title string
 	// Words are what the search finds the entry by AFTER its codename and
-	// title, as plain words: its repository, its kind, — a window's — its
+	// title, as plain words: its repository (its checkout folder or an agent's,
+	// and the chip's when that differs: chipRepoWord), its kind, — a window's — its
 	// raw tmux session name and host, and the viewer's own tags on it
 	// (sessionTagWords); "" for none. Space-separated, lower-cased.
 	Words string
@@ -246,10 +247,10 @@ type SwitcherItem struct {
 	// data-switcher-focus-stale).
 	FocusAge FocusAge
 	// Repository is the repository the entry works in, as the chief's
-	// fleet_list row names it (`repository`): focus.RepoOf over what the
-	// sidebar already holds — a window's GitHub <owner>/<name> and checkout
-	// folder, an agent's repository — and NO pull requests (entryRepository).
-	// "" for none. The dock and the palette draw it as a chip before the
+	// fleet_list row names it (`repository`): focus.RepoOf over a window's
+	// GitHub <owner>/<name>, checkout folder and newest pull requests'
+	// repositories (MirrorCardView.PRRepos, cached by internal/api), or an
+	// agent's repository. "" for none. The dock and the palette draw it as a chip before the
 	// focus title (entryRepoAttrs): its short name, the whole one in its
 	// tooltip.
 	Repository string
@@ -488,11 +489,11 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			it.Title = switcherSearchTitle(a.Name, sessionTitle(a.SessionName, a.DisplayName, ""), plainOr(a.DisplayName, ""), focusTitle(a.Focus))
 			// The host is a word too (the retired Agents list's host tabs): a
 			// dispatched agent's is the cluster.
-			it.Words = switcherSearchWords(a.Repo, agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
+			it.Repository = focus.RepoOf("", a.Repo, nil)
+			it.Words = switcherSearchWords(a.Repo, chipRepoWord(it.Repository, a.Repo), agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
 			it.Prev = switcherPrevTitles(a.PrevFocus)
 			it.Focus = focusTitle(a.Focus)
 			it.FocusAge = focusAgeOf(a.Focus, now)
-			it.Repository = focus.RepoOf("", a.Repo, nil)
 		} else {
 			m := e.mirror
 			it.Attention = m.Attention
@@ -503,11 +504,11 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			// called (its human name is the Title, after it).
 			it.Code = mirrorCodeName(*m)
 			it.Title = switcherSearchTitle(it.Code, nameIfHuman(m.SessionName), focusTitle(m.Focus))
-			it.Words = switcherSearchWords(m.Repo, mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
+			it.Repository = focus.RepoOf(m.GitHubRepo, m.Repo, m.PRRepos)
+			it.Words = switcherSearchWords(m.Repo, chipRepoWord(it.Repository, m.Repo), mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
 			it.Prev = switcherPrevTitles(m.PrevFocus)
 			it.Focus = focusTitle(m.Focus)
 			it.FocusAge = focusAgeOf(m.Focus, now)
-			it.Repository = focus.RepoOf(m.GitHubRepo, m.Repo, nil)
 			it.TmuxAt, it.TmuxCode = m.TmuxAt, m.TmuxCode
 		}
 		out[i] = it
@@ -536,11 +537,11 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 // placeholder is drawn.
 //
 // 🔴 THE SAME REPOSITORY AS fleet_list's ROW, BY THE SAME CALL (focus.RepoOf),
-// over the same inputs fleet_list passes with the fleet digest off: the
-// checkout, no pull requests. The sidebar is rendered on every page and every
-// refresh, and it reads no pull requests; adding a read per render for a
-// chip is not worth it, and the checkout's own vote already wins every tie
-// RepoOf's pull requests could make with one stray pull request.
+// over the same inputs: the checkout and the session's newest pull requests'
+// repositories. The pull requests come from internal/api's cache
+// (session_repo_cache.go), so a render reads none; until it holds a
+// session's (or with the fleet digest off, when fleet_list weighs none
+// either) RepoOf names the checkout's.
 func entryRepoAttrs(it SwitcherItem) g.Node {
 	short := RepoShortName(it.Repository)
 	if short == "" {
@@ -564,6 +565,19 @@ func RepoShortName(label string) string {
 		return label[i+1:]
 	}
 	return label
+}
+
+// chipRepoWord is the entry's chip repository (SwitcherItem.Repository) as a
+// search word, so typing what the chip says finds the entry — "" when it is
+// the repository word already there (repo: a window's checkout folder, an
+// agent's repository), so the words do not repeat it. The folder is not
+// always the chip's: a worktree folder, a GitHub origin named otherwise, or a
+// session whose pull requests land elsewhere.
+func chipRepoWord(chip, repo string) string {
+	if strings.EqualFold(strings.TrimSpace(chip), strings.TrimSpace(repo)) {
+		return ""
+	}
+	return chip
 }
 
 // focusTitle is f's title, plained; "" for none.

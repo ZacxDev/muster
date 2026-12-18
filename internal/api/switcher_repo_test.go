@@ -2,13 +2,17 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -83,4 +87,229 @@ type repoChipAgents struct{ listAgents }
 
 func (repoChipAgents) LastMessageByAgentIDs(context.Context, []int64) (map[int64]time.Time, error) {
 	return nil, nil
+}
+
+// countingPRLister is prListerFake counting its reads.
+type countingPRLister struct {
+	prListerFake
+	n *atomic.Int64
+}
+
+func (c countingPRLister) LatestSessionPRs(ctx context.Context, keys []string, per int) (map[string][]plugins.PRSession, error) {
+	c.n.Add(1)
+	return c.prListerFake.LatestSessionPRs(ctx, keys, per)
+}
+
+// digestRepoServer is repoAttributionServer (the digest on; the hub window
+// whose newest 10 pull requests land mostly in example-org/billing; the
+// ledger-api window tied with one elsewhere) with an agent store the sidebar
+// can list and a lister that counts its reads.
+func digestRepoServer(t *testing.T) (*Server, *atomic.Int64) {
+	t.Helper()
+	s := repoAttributionServer(t)
+	s.ext.Agents = repoChipAgents{s.ext.Agents.(listAgents)}
+	n := &atomic.Int64{}
+	s.ext.PRSessions = countingPRLister{prListerFake: s.ext.PRSessions.(prListerFake), n: n}
+	return s, n
+}
+
+// chipRepos is the switcher's items' repository by codename, and the
+// sidebar's HTML.
+func chipRepos(t *testing.T, s *Server, ctx context.Context) (map[string]string, string) {
+	t.Helper()
+	sw := s.switcher(ctx, ui.SwitcherCurrent{})
+	if sw == nil {
+		t.Fatal("instrument check FAILED: no switcher was built")
+	}
+	got := map[string]string{}
+	for _, it := range sw.All {
+		got[it.Code] = it.Repository
+	}
+	rec := httptest.NewRecorder()
+	s.handleNavAgents(rec, httptest.NewRequest("GET", ui.NavAgentsPath, nil).WithContext(ctx))
+	return got, rec.Body.String()
+}
+
+// TestWithTheDigestOnTheChipIsFleetListsPullRequestWeightedRepository: THE
+// SEAM with the digest ON. After fleet_list has read the sessions' pull
+// requests, the switcher's items and the sidebar's chips name what
+// fleet_list named — the hub window's example-org/billing (where most of its
+// newest 10 pull requests land), NOT the infra-hub checkout its window sits
+// in; the ledger-api window's own repository on a tie — and the page renders
+// make no read of their own: fleet_list's read filled the cache.
+//
+// Red before: the chip was the checkout's (example-org/infra-hub).
+func TestWithTheDigestOnTheChipIsFleetListsPullRequestWeightedRepository(t *testing.T) {
+	s, n := digestRepoServer(t)
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	text := s.toolFleetList(ctx, `{"view":"full"}`)
+	for _, w := range []string{`"repository":"example-org/billing"`, `"repository":"example-org/ledger-api"`} {
+		if !strings.Contains(text, w) {
+			t.Fatalf("instrument check FAILED: fleet_list lacks %s:\n%s", w, text)
+		}
+	}
+	if strings.Contains(text, `"repository":"example-org/infra-hub"`) {
+		t.Fatalf("instrument check FAILED: fleet_list named the hub's checkout:\n%s", text)
+	}
+	reads := n.Load()
+	got, body := chipRepos(t, s, ctx)
+	for code, w := range map[string]string{"mango:1": "example-org/billing", "build:7": "example-org/ledger-api", "ag-wren": "example-org/ledger-api"} {
+		if got[code] != w {
+			t.Errorf("the switcher's %s: repository %q, want fleet_list's %q (all: %v)", code, got[code], w, got)
+		}
+	}
+	if a := `data-switcher-repo="billing" data-switcher-repo-full="example-org/billing"`; !strings.Contains(body, a) {
+		t.Errorf("the sidebar lacks %s:\n%s", a, body)
+	}
+	if strings.Contains(body, `data-switcher-repo-full="example-org/infra-hub"`) {
+		t.Errorf("the sidebar names the hub's checkout, not fleet_list's repository:\n%s", body)
+	}
+	s.sessionRepos.wg.Wait()
+	if d := n.Load() - reads; d != 0 {
+		t.Errorf("the renders after fleet_list read pull requests %d time(s), want 0 (fleet_list's read is fresh)", d)
+	}
+}
+
+// TestTheChipsPullRequestsAreReadOffTheRenderAtMostOncePerFreshness: with
+// a cold cache (a restart) a render draws the checkout's repository at once
+// and starts ONE background read; once it lands the next render draws the
+// pull-request-weighted one; more renders inside sessionRepoFresh read
+// nothing; a render past it starts exactly one more. The read count is the
+// lister's own, so a per-render read shows as one per render.
+func TestTheChipsPullRequestsAreReadOffTheRenderAtMostOncePerFreshness(t *testing.T) {
+	s, n := digestRepoServer(t)
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	got, _ := chipRepos(t, s, ctx)
+	if got["mango:1"] != "example-org/infra-hub" {
+		t.Errorf("cold cache: the hub's chip is %q, want its checkout's example-org/infra-hub (no read on the render)", got["mango:1"])
+	}
+	s.sessionRepos.wg.Wait()
+	if n.Load() != 1 {
+		t.Fatalf("cold cache: %d background reads, want 1", n.Load())
+	}
+	for i := 0; i < 4; i++ {
+		got, _ = chipRepos(t, s, ctx)
+	}
+	s.sessionRepos.wg.Wait()
+	if got["mango:1"] != "example-org/billing" {
+		t.Errorf("warm cache: the hub's chip is %q, want example-org/billing", got["mango:1"])
+	}
+	if n.Load() != 1 {
+		t.Errorf("4 renders inside the freshness window read %d more time(s), want 0", n.Load()-1)
+	}
+	base := s.now()
+	s.now = func() time.Time { return base.Add(sessionRepoFresh + time.Second) }
+	got, _ = chipRepos(t, s, ctx)
+	s.sessionRepos.wg.Wait()
+	if n.Load() != 2 {
+		t.Errorf("past sessionRepoFresh: %d reads, want 2", n.Load())
+	}
+	if got["mango:1"] != "example-org/billing" {
+		t.Errorf("while refreshing, the hub's chip is %q, want the cached example-org/billing", got["mango:1"])
+	}
+	// Past sessionRepoMaxAge with no refresh landing since: the checkout again.
+	s.ext.PRSessions = failingPRLister{}
+	s.now = func() time.Time { return base.Add(sessionRepoMaxAge + sessionRepoFresh + 2*time.Second) }
+	if got, _ = chipRepos(t, s, ctx); got["mango:1"] != "example-org/infra-hub" {
+		t.Errorf("past sessionRepoMaxAge: the hub's chip is %q, want its checkout's", got["mango:1"])
+	}
+	s.sessionRepos.wg.Wait()
+}
+
+// TestWithTheDigestOffTheChipReadsNoPullRequests: digest off, fleet_list
+// weighs no pull requests and neither does the chip: the hub's checkout, and
+// not one read, however many renders.
+func TestWithTheDigestOffTheChipReadsNoPullRequests(t *testing.T) {
+	s, n := digestRepoServer(t)
+	s.ext.FleetDigest = false
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	text := s.toolFleetList(ctx, `{"view":"full"}`)
+	if !strings.Contains(text, `"repository":"example-org/infra-hub"`) {
+		t.Fatalf("instrument check FAILED: digest off, fleet_list did not name the checkout:\n%s", text)
+	}
+	var got map[string]string
+	for i := 0; i < 3; i++ {
+		got, _ = chipRepos(t, s, ctx)
+	}
+	s.sessionRepos.wg.Wait()
+	if got["mango:1"] != "example-org/infra-hub" {
+		t.Errorf("digest off: the hub's chip is %q, want example-org/infra-hub", got["mango:1"])
+	}
+	if n.Load() != 0 {
+		t.Errorf("digest off: %d pull-request reads, want 0", n.Load())
+	}
+}
+
+// failingPRLister is a lister whose every read fails, counted when n is set.
+type failingPRLister struct {
+	plugins.PRSessionStore
+	n *atomic.Int64
+}
+
+func (f failingPRLister) LatestSessionPRs(context.Context, []string, int) (map[string][]plugins.PRSession, error) {
+	if f.n != nil {
+		f.n.Add(1)
+	}
+	return nil, errors.New("store down")
+}
+
+// TestTheChipCacheIsBoundedAcrossOwners: sessionRepoMaxKeys bounds the
+// sessions held by EVERY owner together, not per owner — filling three
+// owners past it empties the map rather than letting it grow, and the count
+// it keeps matches what it holds, through puts and refreshes alike.
+func TestTheChipCacheIsBoundedAcrossOwners(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
+	third := sessionRepoMaxKeys/3 + 7
+	for _, viaPut := range []bool{true, false} {
+		var c sessionRepoCache
+		held := func() int {
+			n := 0
+			for _, e := range c.m {
+				n += len(e.byKey)
+			}
+			return n
+		}
+		for o := int64(1); o <= 4; o++ {
+			by := map[string][]string{}
+			keys := []string{}
+			for i := 0; i < third; i++ {
+				k := "s-" + strconv.FormatInt(o, 10) + "-" + strconv.Itoa(i)
+				by[k] = []string{"cobalt-labs/kiln"}
+				keys = append(keys, k)
+			}
+			if viaPut {
+				c.put(o, by, now)
+			} else {
+				c.refreshed(o, keys, by, now, true)
+			}
+			if h := held(); h > sessionRepoMaxKeys || h != c.keys {
+				t.Fatalf("put=%v, after owner %d: holds %d sessions, counts %d, bound %d", viaPut, o, h, c.keys, sessionRepoMaxKeys)
+			}
+		}
+		if len(c.m) >= 4 {
+			t.Errorf("put=%v: four owners of %d sessions each are all still held (%d): the bound is per owner", viaPut, third, held())
+		}
+	}
+}
+
+// TestAFailingChipReadIsNotRetriedOnEveryRender: a refresh that fails
+// leaves every session uncached (each render still wants one), yet renders
+// inside sessionRepoFresh start no second read: one per owner per window,
+// failed or not. The chip meanwhile is the checkout's.
+func TestAFailingChipReadIsNotRetriedOnEveryRender(t *testing.T) {
+	s, _ := digestRepoServer(t)
+	n := &atomic.Int64{}
+	s.ext.PRSessions = failingPRLister{n: n}
+	ctx := s.attentionPrincipal(context.Background(), 1)
+	var got map[string]string
+	for i := 0; i < 4; i++ {
+		got, _ = chipRepos(t, s, ctx)
+		s.sessionRepos.wg.Wait()
+	}
+	if n.Load() != 1 {
+		t.Errorf("4 renders over a failing store made %d reads, want 1", n.Load())
+	}
+	if got["mango:1"] != "example-org/infra-hub" {
+		t.Errorf("the hub's chip is %q, want its checkout's", got["mango:1"])
+	}
 }
