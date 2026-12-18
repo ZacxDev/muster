@@ -568,6 +568,8 @@ func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Insta
 		// The outcome and its reason (agent_outcome.go), scrubbed of the note.
 		Outcome:       a.Outcome,
 		OutcomeReason: agents.ScrubNote(a.OutcomeReason, a.PendingNote),
+		// The failure's kind as stored (migration 0247): the notice's words.
+		OutcomeFailure: outcomeFailureView(a),
 		// The failure's key for its × (agent_outcome_dismiss.go), and whether
 		// the owner dismissed THIS failure (Fail clears the mark).
 		OutcomeAt:        outcomeAtKey(a),
@@ -2398,11 +2400,13 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 // its attachment lines (ui.WithoutAttachmentLines): the box never shows a
 // signed link, and the files are attached again.
 //
-// A failure the runtime TYPED in which no model turn ran (ui.TurnFailureWords:
-// not_submitted, not_ready, capacity) is said in words and marked `retry`,
-// carrying the text exactly as it was sent (attachment lines and all): the
-// page draws Retry, which sends that same text again. Every other failure is
-// its text, as before.
+// A failure the runtime TYPED that has words (ui.TurnFailureWords) is said in
+// them. Only one that provably did not run — a not_submitted whose text ccd
+// took back out of the input line, a not_ready, a capacity refusal — is
+// marked `retry`, carrying the text exactly as it was sent (attachment lines
+// and all): the page draws Retry, which sends that same text again. An
+// unconfirmed not_submitted (it may have run) gets words and no Retry: a
+// resend could run it twice. Every other failure is its text, as before.
 func wsTurnError(err error, text string) map[string]any {
 	var busy *chatBusyError
 	if errors.As(err, &busy) {
@@ -2410,8 +2414,11 @@ func wsTurnError(err error, text string) map[string]any {
 	}
 	var rt *agents.RuntimeError
 	if errors.As(err, &rt) {
-		if words, retry := ui.TurnFailureWords(rt.Type); words != "" {
-			return map[string]any{"type": "error", "content": words, "retry": retry, "text": text}
+		if words, retry := ui.TurnFailureWords(ui.TurnFailureKind{Type: rt.Type, Code: rt.Code}); words != "" {
+			if !retry {
+				return map[string]any{"type": "error", "content": words, "worded": true}
+			}
+			return map[string]any{"type": "error", "content": words, "retry": true, "text": text}
 		}
 	}
 	return map[string]any{"type": "error", "content": err.Error()}

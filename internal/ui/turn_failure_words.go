@@ -1,64 +1,104 @@
 package ui
 
-import (
-	"encoding/json"
-	"regexp"
-)
-
 // A FAILED TURN IN WORDS. A chat turn the agent's runtime refused used to
 // reach the person as its wire text — `a turn failed: responses HTTP 504:
 // {"error":{"type":"not_submitted","message":"no UserPromptSubmit matching …
 // attach to the pane"}}` — on the chat's error line and the chief's failed-turn
 // notice. A failure the runtime TYPES (ccd's failure vocabulary, cmd/ccd
-// failure.go) is said here in the person's words, with whether sending the
-// same message again is safe (Retry). An untyped failure, or a type with no
-// words here, keeps its text.
+// failure.go; its codes, internal/podagent) is said here in the person's
+// words, with whether sending the same message again is safe (Retry).
+//
+// 🔴 RETRY ONLY WHERE THE MESSAGE PROVABLY DID NOT RUN. The CLI has been seen
+// to run a not_submitted prompt anyway, and a chief's turn can start an agent:
+// a blind resend could do it twice. So Retry is offered for a not_submitted
+// whose text ccd took back out of the input line (podagent.CodeInputCleared)
+// and for failures in which nothing was typed (not_ready, capacity) — never
+// for an unconfirmed one, whose words say it may have run. A text the CLI took
+// late is not a failure at all: ccd binds the turn to it (cmd/ccd
+// settleUnsubmitted).
 
-// The ccd failure types said in words (cmd/ccd failure.go; a wire contract).
+// TurnFailureKind is a failed turn's kind as its runtime typed it: ccd's
+// failure `type` and `code`, "" for none (stored with the outcome, migration
+// 0247).
+type TurnFailureKind struct {
+	Type, Code string
+}
+
+// The ccd failure types and codes said in words (a wire contract: cmd/ccd
+// failure.go, internal/podagent wire.go).
 const (
 	turnFailNotSubmitted = "not_submitted"
 	turnFailNotReady     = "not_ready"
 	turnFailCapacity     = "capacity"
+	turnCodeInputCleared = "input_cleared"
 )
 
-// The words: what happened (turnFailureBase), then what to do — Retry on the
-// chat's error line (TurnFailureWords), sending it again on the failed-turn
-// notice, which has no Retry of its own (PlainTurnFailure).
+// The words. Each says what is TRUE of that kind: whether the message ran.
 const (
-	turnFailedNotSubmitted = "Your message did not reach the agent: its session did not take it in time (it may still have been starting). Nothing was lost."
-	turnFailedNotReady     = "The agent's session was not ready for a message yet (it was starting or restarting)."
-	turnFailedCapacity     = "The agent was busy in all of its sessions, so this message was not started."
-	// TurnFailedRetryMove closes a failure's words on the chat's error line.
-	TurnFailedRetryMove = " Retry sends the same message again."
-	// TurnFailedSendAgainMove closes them on the failed-turn notice.
-	TurnFailedSendAgainMove = " Send your message again."
+	turnFailedCleared = "Your message did not reach the agent: its session did not take it in time (it may still have been " +
+		"starting), so muster took it back out. It did not run."
+	turnFailedUnconfirmed = "muster could not confirm your message reached the agent: its session did not report taking it, " +
+		"so it may still have run. Look for its reply before you send it again."
+	turnFailedNotReady = "The agent's session was not ready for a message yet (it was starting or restarting), so nothing was sent."
+	turnFailedCapacity = "The agent was busy in all of its sessions, so this message was not started."
+	// TurnFailedGeneric is the notice's words for a failure whose kind was
+	// not stored (one recorded before it was).
+	TurnFailedGeneric = "The agent's last turn failed."
+	// TurnFailedRetryMove closes a retryable failure's words on the chat's
+	// error line; TurnFailedSendAgainMove on the failed-turn notice, which has
+	// no Retry of its own.
+	TurnFailedRetryMove     = " Retry sends the same message again."
+	TurnFailedSendAgainMove = " Send it again."
 )
 
-// turnFailureBase is what happened, in words, for typ; "" for a type said as
-// it is. Each is a failure in which no model turn ran, so the same message may
-// be sent again: not_submitted (a resend of the SAME text submits the line
-// that may still hold it, alone: ccd's unsentPaste), not_ready (nothing was
-// typed), capacity (nothing was started).
-func turnFailureBase(typ string) string {
-	switch typ {
+// turnFailureBase is what happened, in words, for kind k, and whether the
+// message provably did not run (so it may be sent again); "" for a kind said
+// as the runtime said it.
+func turnFailureBase(k TurnFailureKind) (words string, unrun bool) {
+	switch k.Type {
 	case turnFailNotSubmitted:
-		return turnFailedNotSubmitted
+		if k.Code == turnCodeInputCleared {
+			return turnFailedCleared, true
+		}
+		return turnFailedUnconfirmed, false
 	case turnFailNotReady:
-		return turnFailedNotReady
+		return turnFailedNotReady, true
 	case turnFailCapacity:
-		return turnFailedCapacity
-	}
-	return ""
-}
-
-// TurnFailureWords is a failed turn's words on the chat's error line when the
-// runtime typed it typ (agents.RuntimeError.Type), and whether the line offers
-// Retry (a resend of the same text). "", false for a type said as it is.
-func TurnFailureWords(typ string) (words string, retry bool) {
-	if b := turnFailureBase(typ); b != "" {
-		return b + TurnFailedRetryMove, true
+		return turnFailedCapacity, true
 	}
 	return "", false
+}
+
+// TurnFailureWords is a failed turn's words on the chat's error line for
+// kind k, and whether the line offers Retry (a resend of the same text: only
+// when it provably did not run). "", false for a kind said as it is.
+func TurnFailureWords(k TurnFailureKind) (words string, retry bool) {
+	b, unrun := turnFailureBase(k)
+	if b == "" {
+		return "", false
+	}
+	if unrun {
+		return b + TurnFailedRetryMove, true
+	}
+	return b, false
+}
+
+// outcomeReasonWords is a failed outcome's reason as the notice says it: the
+// stored kind's words (k nil: a failure recorded before kinds were stored —
+// TurnFailedGeneric), else reason itself (an untyped failure, or a typed one
+// with no words here: its own sentence, a rate limit's reset time).
+func outcomeReasonWords(reason string, k *TurnFailureKind) string {
+	if k == nil {
+		return TurnFailedGeneric
+	}
+	b, unrun := turnFailureBase(*k)
+	switch {
+	case b == "":
+		return reason
+	case unrun:
+		return b + TurnFailedSendAgainMove
+	}
+	return b
 }
 
 // The chat's Retry (agentChatScript's "error" case): drawn on the error line of
@@ -70,31 +110,3 @@ const (
 	ChatRetryAttr       = "data-chat-retry"
 	ChatRetryButtonAttr = "data-chat-retry-send"
 )
-
-// runtimeFailureRE finds the runtime's typed failure in a stored failure's
-// text: agents.RuntimeError's "responses HTTP <status>: <body>" with ccd's
-// JSON body (byte-identical to what is stored; internal/agents responses.go).
-var runtimeFailureRE = regexp.MustCompile(`responses HTTP [0-9]{3}: (\{.*\})`)
-
-// PlainTurnFailure is a stored failure's reason (an agent's outcome reason,
-// a turn's error) as the person reads it: TurnFailureWords for the typed
-// failure it carries, else reason unchanged. The words replace ONLY a reason
-// whose body is ccd's typed failure; nothing else is rewritten.
-func PlainTurnFailure(reason string) string {
-	m := runtimeFailureRE.FindStringSubmatch(reason)
-	if m == nil {
-		return reason
-	}
-	var body struct {
-		Error struct {
-			Type string `json:"type"`
-		} `json:"error"`
-	}
-	if json.Unmarshal([]byte(m[1]), &body) != nil {
-		return reason
-	}
-	if b := turnFailureBase(body.Error.Type); b != "" {
-		return b + TurnFailedSendAgainMove
-	}
-	return reason
-}

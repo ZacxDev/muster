@@ -3353,9 +3353,13 @@ func chatClientJS(name string, preview bool) string {
           et.setAttribute('data-unsent', '');
           note.textContent = msg.content || '';
           if (msg.text && !input.value.trim()) { input.value = msg.text; if (window.musterComposerFit) window.musterComposerFit(input); }
+        } else if (msg.worded && !msg.retry) {
+          // A failure the server said in words with no Retry (it may have
+          // run: ui.TurnFailureWords): its words, not an "[error]".
+          note.textContent = msg.content || '';
         } else if (msg.retry && msg.text) {
-          // A failure in which no model turn ran, said in words by the server
-          // (ui.TurnFailureWords): Retry sends the SAME text again, once.
+          // A failure whose message provably did not run, said in words by the
+          // server (ui.TurnFailureWords): Retry sends the SAME text again, once.
           note.textContent = msg.content || '';
           et.setAttribute('` + ChatRetryAttr + `', '');
           var rb = document.createElement('button');

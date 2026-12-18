@@ -67,25 +67,6 @@ type pendingTurn struct {
 	done      chan hookEvent // Stop or StopFailure
 }
 
-// unsentPaste is a prompt ccd pasted into session whose turn ended
-// not_submitted: no UserPromptSubmit matched it, so the text may still sit
-// in the CLI's input line. want is its turnKey.
-//
-// 🔴 WHY IT IS REMEMBERED (measured in production): a side chat's first turn
-// pasted into a CLI that had started that same second; the paste sat in the
-// input line through the retry Enter, and the turn ended not_submitted. The
-// owner's retry pasted its text BESIDE it, the CLI submitted both as one
-// prompt, which matched neither paste — a second not_submitted — and the CLI
-// ran that prompt anyway, with no turn bound to it: its reply was never
-// returned, and muster never marked the owner's turn (no 103), so an agent
-// start the chief asked for in it fell back to an approval card. Now a turn
-// whose text is EXACTLY the unsent one presses Enter instead of pasting it
-// again: the line it submits is that text, alone, and the turn binds to it.
-type unsentPaste struct {
-	session string
-	want    string
-}
-
 type serverConfig struct {
 	Bearer string
 	// HookSecret is the credential every hook must present (hookHandler): ccd
@@ -175,10 +156,6 @@ type server struct {
 	// beside it. "" once a clear is confirmed, and when the CLI exits (the
 	// input line goes with it).
 	clearTypedIn string
-	// unsent is the prompt ccd pasted whose turn ended not_submitted, while it
-	// may still sit in the input line (unsentPaste); nil otherwise. See
-	// runTurn's resend.
-	unsent *unsentPaste
 	// work reports the pod's work counts to muster (work.go); set on the
 	// primary's server only, nil when the pod is not offered muster's surface.
 	work *workReporter
@@ -422,9 +399,8 @@ func (s *server) cliExited() {
 	defer s.mu.Unlock()
 	s.sessionStarted, s.busy = false, false
 	// The input line went with the CLI: a /clear typed and unconfirmed is no
-	// longer sitting in it (startNewConversation), nor is an unsent prompt.
+	// longer sitting in it (startNewConversation).
 	s.clearTypedIn = ""
-	s.unsent = nil
 }
 
 // notFiredByPrimary says why a hook cannot be shown to come from the primary
@@ -463,19 +439,13 @@ func (s *server) onHook(ev hookEvent) {
 		// is the readiness signal that does not depend on reading the screen.
 		s.sessionStarted, s.sessionEnded, s.sessionID, s.busy = true, false, ev.SessionID, false
 		s.transcriptPath = ev.TranscriptPath
-		// Another session's input line: an unsent prompt is not known to be in it.
-		s.unsent = nil
 	case "sessionend":
 		// The session is ending (an operator's /exit, after which the supervisor
 		// restarts the CLI). Until the next SessionStart there is no prompt to
 		// paste into.
 		s.sessionStarted, s.sessionEnded, s.busy = false, true, false
-		s.unsent = nil
 	case "userpromptsubmit":
 		s.busy = true
-		// The input line was submitted, whatever it held: nothing ccd pasted is
-		// left sitting in it.
-		s.unsent = nil
 		if ev.TranscriptPath != "" {
 			s.transcriptPath = ev.TranscriptPath
 		}
@@ -895,6 +865,89 @@ func (s *server) startNewConversation(ctx context.Context, pane paneRef) *failur
 	}
 }
 
+// inputClearer is a terminal that can take ccd's own unsent text back out of
+// the CLI's input line (tmuxTerminal.ClearUnsent); found by assertion, so a
+// terminal without it leaves the line as it is and its not_submitted is
+// unconfirmed.
+type inputClearer interface {
+	// ClearUnsent clears pane's input line when — and only when — it still
+	// holds prompt, unsent; held reports that it did and is empty now. A
+	// line that does not hold it is never touched (held false). err: the
+	// screen could not be read or the keys not sent (nothing is known).
+	ClearUnsent(ctx context.Context, pane paneRef, prompt string) (held bool, err error)
+}
+
+// lateSubmitGrace is how long a turn whose text has LEFT the input line by its
+// submit deadline waits for the CLI's own (late) UserPromptSubmit of it.
+func (s *server) lateSubmitGrace() time.Duration { return s.cfg.SubmitTimeout / 4 }
+
+// settleUnsubmitted is a turn's end when no UserPromptSubmit matched its text
+// by the submit deadline: the submit, when the CLI took the text late (the
+// turn goes on, bound to it), else the not_submitted failure saying which of
+// the two the text is now:
+//
+//   - CLEARED (podagent.CodeInputCleared): the text was still in the input
+//     line, unsent, and ccd took it out. It never ran and never will, so the
+//     same text may be sent again — and the next prompt, whatever it is, is
+//     pasted into an empty line.
+//   - UNCONFIRMED (podagent.CodeUnconfirmed): the line did not hold it (the CLI
+//     submitted it, or it never arrived) and no submit of it came in the
+//     grace, or the screen could not be read. It may have run: a resend could
+//     run it twice.
+//
+// 🔴 WHY (measured in production): a side chat's first message was pasted into
+// a CLI started that same second. It sat in the input line through the retry
+// Enter (not_submitted); the retry's paste joined it, the CLI submitted the two
+// as ONE prompt, which matched neither paste — a second not_submitted — and
+// ran it with no turn bound to it, so the owner's turn was never marked and an
+// agent start the chief asked for in it fell back to an approval card. A line
+// left holding ccd's text is what joined them; it is never left holding it now.
+//
+// 🔴 THE PANE IS NEVER TOUCHED ONCE ANYTHING WAS SUBMITTED. The clear is Escape
+// twice (tmuxTerminal.ClearUnsent), and Escape interrupts a running turn: so a
+// session that is busy (any UserPromptSubmit since the paste) or a line that
+// does not show the text is left alone.
+func (s *server) settleUnsubmitted(ctx context.Context, pane paneRef, prompt string, p *pendingTurn) (hookEvent, *failure) {
+	notSubmitted := func(code, why string) *failure {
+		return &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted, Code: code,
+			Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: %s", s.cfg.SubmitTimeout, why)}
+	}
+	select {
+	case ev := <-p.submitted:
+		return ev, nil
+	default:
+	}
+	s.mu.Lock()
+	busy := s.busy
+	s.mu.Unlock()
+	if c, ok := s.term.(inputClearer); ok && !busy {
+		held, err := c.ClearUnsent(ctx, pane, prompt)
+		switch {
+		case err == nil && held:
+			log.Printf("ccd: the prompt was still unsent in the input line at the submit deadline; ccd cleared it")
+			return hookEvent{}, notSubmitted(podagent.CodeInputCleared, "the prompt was still sitting unsent in the input "+
+				"line, and ccd cleared it, so it did not run")
+		case err != nil:
+			log.Printf("ccd: could not settle an unsubmitted prompt: %v", err)
+			return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the screen could not be read to say whether it is "+
+				"still in the input line, so it may yet run — attach to the pane")
+		}
+	}
+	// Gone from the line (or ccd may not look): a late submit of it is this
+	// turn's, when it comes.
+	grace := time.NewTimer(s.lateSubmitGrace())
+	defer grace.Stop()
+	select {
+	case ev := <-p.submitted:
+		log.Printf("ccd: the CLI submitted the prompt after its deadline; the turn is bound to it")
+		return ev, nil
+	case <-grace.C:
+	case <-ctx.Done():
+	}
+	return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the prompt is no longer in the input line, so the CLI "+
+		"may have taken it without a matching hook, or a dialog had focus — it may have run; attach to the pane")
+}
+
 // notStartedFailure is runTurn's refusal while the CLI has sent no SessionStart.
 func notStartedFailure() *failure {
 	return &failure{Status: http.StatusServiceUnavailable, Type: failNotReady,
@@ -993,12 +1046,6 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		return turnOutcome{}, busyFailure()
 	}
 	s.pending = p
-	// The same text as a prompt of ours still unsent in this session's input
-	// line (unsentPaste): Enter submits it, alone, rather than a second copy
-	// beside it. Once: a resend that does not submit either pastes next time.
-	resend := s.unsent != nil && s.unsent.session == s.sessionID && s.unsent.want == p.want
-	s.unsent = nil
-	pastedIn := s.sessionID
 	// Where this turn's records can start: the transcript's size BEFORE the paste.
 	// A long-lived session's transcript grows without bound, and readTurn re-reads
 	// it while waiting for turn_duration, so it reads from here rather than from 0.
@@ -1015,12 +1062,7 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		s.mu.Unlock()
 	}()
 
-	if resend {
-		log.Printf("ccd: this prompt is the one ccd pasted in session %s that never submitted; it presses Enter rather than pasting it again beside itself", pastedIn)
-		if err := s.term.Enter(ctx, pane); err != nil {
-			return turnOutcome{}, s.pasteRefused(err)
-		}
-	} else if err := s.term.Paste(ctx, pane, prompt); err != nil {
+	if err := s.term.Paste(ctx, pane, prompt); err != nil {
 		return turnOutcome{}, s.pasteRefused(err)
 	}
 	s.pasted()
@@ -1054,20 +1096,15 @@ waitSubmit:
 						"likely ran it as a local slash command, which has no model turn and so no reply — "+
 						"attach to the pane to see its output", s.cfg.SubmitTimeout)}
 			}
-			// The text may still sit in the input line: a resend of it presses
-			// Enter (unsentPaste) — unless something was submitted since, or this
-			// WAS that Enter: the line it pressed for held nothing to submit, so the
-			// next send pastes (never an Enter for ever on a lost line).
-			s.mu.Lock()
-			if !resend && s.sessionID == pastedIn && !s.busy {
-				s.unsent = &unsentPaste{session: pastedIn, want: p.want}
+			// Settle what became of the text (settleUnsubmitted): taken back out
+			// of the input line, or — gone from it — the CLI's late submit,
+			// bound as this turn's when it comes.
+			ev, f := s.settleUnsubmitted(ctx, pane, prompt, p)
+			if f != nil {
+				return turnOutcome{}, f
 			}
-			s.mu.Unlock()
-			return turnOutcome{}, &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted,
-				Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: the "+
-					"prompt is sitting unsent in the input box, a dialog has focus, or the CLI reported a "+
-					"different prompt (an operator's own submit is never taken for this turn's) — attach to "+
-					"the pane", s.cfg.SubmitTimeout)}
+			submitted = ev
+			break waitSubmit
 		case <-ctx.Done():
 			return turnOutcome{}, &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout,
 				Message: "caller went away before the prompt was submitted"}

@@ -44,7 +44,9 @@ type Store interface {
 	// but failed), and — when setStatus — status `error` with reason as its
 	// error_message, which moves updated_at (a real transition). applied is
 	// whether the OUTCOME moved (the one push); the status is written either way.
-	Fail(ctx context.Context, id int64, reason string, setStatus bool, now time.Time) (applied bool, err error)
+	// kind is the failure as the runtime typed it (migration 0247), stored
+	// beside reason.
+	Fail(ctx context.Context, id int64, reason string, kind FailureKind, setStatus bool, now time.Time) (applied bool, err error)
 	// Clear makes the agent untracked again ("" outcome) when its outcome is one
 	// of from: a restart after a failure, or a chief's own recovery.
 	Clear(ctx context.Context, id int64, from []string) (bool, error)
@@ -60,6 +62,13 @@ type Store interface {
 	// dismissing page showed (migration 0222). Fail clears the mark, so a new
 	// failure is shown again.
 	Dismiss(ctx context.Context, id int64, seen, now time.Time) (bool, error)
+}
+
+// FailureKind is a failed turn's kind as its runtime typed it: ccd's failure
+// `type` and `code` (internal/podagent Failure), both "" for a failure the
+// runtime did not type.
+type FailureKind struct {
+	Type, Code string
 }
 
 // PGStore is the Postgres Store.
@@ -133,10 +142,11 @@ func (s *PGStore) MarkStuck(ctx context.Context, id int64, reason string, now ti
 	return tag.RowsAffected() == 1, nil
 }
 
-func (s *PGStore) Fail(ctx context.Context, id int64, reason string, setStatus bool, now time.Time) (bool, error) {
+func (s *PGStore) Fail(ctx context.Context, id int64, reason string, kind FailureKind, setStatus bool, now time.Time) (bool, error) {
 	var applied bool
 	err := s.pool.QueryRow(ctx, `UPDATE agents a SET
 			outcome = 'failed', outcome_reason = $2,
+			outcome_failure_type = $5, outcome_failure_code = $6,
 			outcome_at = CASE WHEN old.outcome = 'failed' THEN a.outcome_at ELSE $4 END,
 			outcome_dismissed_at = NULL,
 			status = CASE WHEN $3 THEN 'error' ELSE a.status END,
@@ -144,7 +154,7 @@ func (s *PGStore) Fail(ctx context.Context, id int64, reason string, setStatus b
 			updated_at = CASE WHEN $3 AND a.status <> 'error' THEN now() ELSE a.updated_at END
 		FROM (SELECT id, outcome FROM agents WHERE id = $1 FOR UPDATE) old
 		WHERE a.id = old.id
-		RETURNING old.outcome <> 'failed'`, id, reason, setStatus, now).Scan(&applied)
+		RETURNING old.outcome <> 'failed'`, id, reason, setStatus, now, kind.Type, kind.Code).Scan(&applied)
 	if err == pgx.ErrNoRows {
 		return false, nil
 	}

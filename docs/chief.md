@@ -884,16 +884,21 @@ chief as a message of its own ("your owner answered attention #N", with the
 question and the answer fenced). The chief reads it; the chat does not draw it
 as a bubble of yours — the card already shows your answer.
 
-**A message that did not go through.** When the chief's session never took
-your message — it was still starting, or busy in all of its sessions — the
-chat says so in words, not as the runtime's error, and offers **Retry**,
-which sends the same message again. The failed-turn notice above the chat
-says the same in words, and clears itself once a later turn of the chief's
-answers. A first message to a new chat can meet this while the chat's
-session is still starting; a Retry of the same text then submits the message
-that is still in the session's input line, alone, rather than pasting a
-second copy beside it (which the session would have run as one message that
-muster could not match to yours). The first message of a new chat also
+**A message that did not go through.** When the chief's session never
+reported taking your message — it was still starting, or busy in all of its
+sessions — the chat says so in words, not as the runtime's error. **Retry**
+(which sends the same message again) is offered only when the message
+provably did not run: the session was not ready, or your message was still
+sitting unsent in its input and muster took it back out, so the next message
+— a Retry or a different one — goes in alone. When the session had taken the
+message without reporting it in time, muster waits a moment more and, if it
+reports it, that turn is your message's as usual. When muster cannot tell
+whether it ran, the chat says it may still have run and offers no Retry
+(sending it again could, say, start a second agent): look for the chief's
+reply first. The failed-turn notice above the chat says the same in words,
+from the failure's kind as muster stored it (a failure recorded before that
+was stored reads "The agent's last turn failed."), and clears itself once a
+later turn of the chief's answers. The first message of a new chat also
 takes "No messages yet" away at once.
 
 **While the chief is still waiting.** A turn's rows, the call that raised an

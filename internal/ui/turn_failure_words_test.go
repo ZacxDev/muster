@@ -5,43 +5,72 @@ import (
 	"testing"
 )
 
-// prodNotSubmitted is a failed chief turn's reason as the outcome stores it
-// (internal/api agent_outcome.go: "a turn failed: " + the RuntimeError's text),
-// with ccd's own not_submitted body.
+// prodNotSubmitted is a failed chief turn's stored reason (internal/api
+// agent_outcome.go: "a turn failed: " + the RuntimeError's text), with ccd's
+// own not_submitted body. The notice no longer reads it: the kind is stored.
 const prodNotSubmitted = `a turn failed: responses HTTP 504: {"error":{"type":"not_submitted","message":"no UserPromptSubmit matching ` +
-	`the pasted prompt within 20s of the paste: the prompt is sitting unsent in the input box, a dialog has focus, or the CLI ` +
-	`reported a different prompt (an operator's own submit is never taken for this turn's) — attach to the pane"}}`
+	`the pasted prompt within 20s of the paste — attach to the pane"}}`
 
-// 🔴 THE CHIEF'S FAILED-TURN NOTICE SAYS A TYPED FAILURE IN WORDS: no HTTP
-// status, no JSON, no "attach to the pane" (a pane the person never sees). A
-// reason muster cannot read as a typed failure — another type, a body that is
-// not ccd's JSON, a cut snippet — is drawn as it is.
-func TestTheFailedTurnNoticeSaysATypedFailureInWords(t *testing.T) {
-	a := AgentCardView{ID: 5, Name: "chief", IsChief: true, ViewerOwns: true, Outcome: outcomeFailed, OutcomeAt: 1,
-		OutcomeReason: prodNotSubmitted}
-	html := renderString(t, outcomeNotice(a)) + renderString(t, outcomeBadge(a))
-	for _, raw := range []string{"HTTP 504", "not_submitted", "attach to the pane", "UserPromptSubmit", "{&#34;error"} {
-		if strings.Contains(html, raw) {
-			t.Errorf("the notice shows %q:\n%s", raw, html)
+// 🔴 THE CHIEF'S FAILED-TURN NOTICE SAYS A FAILURE IN WORDS FROM ITS STORED
+// KIND (migration 0247), never by reading its reason's text, and the words are
+// TRUE of the kind: a text ccd took back out "did not run"; an unconfirmed one
+// "may still have run". A legacy row (no kind stored) is the generic words; an
+// untyped failure, or a type with no words, keeps its own sentence; a STUCK
+// outcome's reason is the watchdog's, untouched.
+func TestTheFailedTurnNoticeSaysTheStoredKindInWords(t *testing.T) {
+	notice := func(a AgentCardView) string {
+		a.ID, a.Name, a.IsChief, a.ViewerOwns, a.OutcomeAt = 5, "chief", true, true, 1
+		if a.Outcome == "" {
+			a.Outcome = outcomeFailed
 		}
+		return renderString(t, outcomeNotice(a)) + renderString(t, outcomeBadge(a))
 	}
-	if !strings.Contains(html, turnFailedNotSubmitted+TurnFailedSendAgainMove) {
-		t.Errorf("the notice does not say it in words:\n%s", html)
-	}
-	for _, keep := range []string{
-		`a turn failed: responses HTTP 429: {"error":{"type":"rate_limited","message":"limit"}}`,
-		`a turn failed: responses HTTP 502: <html>bad gateway</html>`,
-		`a turn failed: responses HTTP 504: {"error":{"type":"not_submitted","message":"cut her`,
-		"the runtime's /v1/responses request timed out",
+	for _, c := range []struct {
+		name   string
+		kind   *TurnFailureKind
+		reason string
+		want   string
+		banned []string
+	}{
+		{"cleared", &TurnFailureKind{Type: "not_submitted", Code: "input_cleared"}, prodNotSubmitted,
+			turnFailedCleared + TurnFailedSendAgainMove, []string{"HTTP 504", "attach to the pane", "may still have run"}},
+		{"unconfirmed", &TurnFailureKind{Type: "not_submitted", Code: "unconfirmed"}, prodNotSubmitted,
+			turnFailedUnconfirmed, []string{"HTTP 504", "did not run", "Send it again"}},
+		{"legacy", nil, prodNotSubmitted, TurnFailedGeneric, []string{"HTTP 504", "attach to the pane"}},
+		{"rate limited", &TurnFailureKind{Type: "rate_limited"}, "a turn failed: limit resets 9:45pm", "a turn failed: limit resets 9:45pm", nil},
+		{"untyped", &TurnFailureKind{}, "a turn failed: provider said no", "a turn failed: provider said no", nil},
 	} {
-		if got := PlainTurnFailure(keep); got != keep {
-			t.Errorf("%q rewritten to %q", keep, got)
+		html := notice(AgentCardView{OutcomeReason: c.reason, OutcomeFailure: c.kind})
+		if !strings.Contains(html, htmlEscape(c.want)) {
+			t.Errorf("%s: the notice lacks %q:\n%s", c.name, c.want, html)
+		}
+		for _, b := range c.banned {
+			if strings.Contains(html, htmlEscape(b)) {
+				t.Errorf("%s: the notice shows %q:\n%s", c.name, b, html)
+			}
 		}
 	}
-	for typ, base := range map[string]string{"not_ready": turnFailedNotReady, "capacity": turnFailedCapacity} {
-		r := `a turn failed: responses HTTP 503: {"error":{"type":"` + typ + `","message":"x"}}`
-		if got := PlainTurnFailure(r); got != base+TurnFailedSendAgainMove {
-			t.Errorf("%s: %q", typ, got)
+	// Stuck: the watchdog's reason, whatever kind a past failure left.
+	stuck := notice(AgentCardView{Outcome: outcomeStuck, OutcomeReason: "no activity for 30m",
+		OutcomeFailure: &TurnFailureKind{Type: "not_submitted"}})
+	if !strings.Contains(stuck, "no activity for 30m") || strings.Contains(stuck, TurnFailedGeneric) {
+		t.Errorf("a stuck notice:\n%s", stuck)
+	}
+	// The chat's words: Retry only where it did not run.
+	for k, want := range map[TurnFailureKind]bool{
+		{Type: "not_submitted", Code: "input_cleared"}: true, {Type: "not_submitted", Code: "unconfirmed"}: false,
+		{Type: "not_submitted"}: false, {Type: "not_ready"}: true, {Type: "capacity"}: true,
+	} {
+		if _, retry := TurnFailureWords(k); retry != want {
+			t.Errorf("%+v: retry %v, want %v", k, retry, want)
 		}
 	}
+	if w, _ := TurnFailureWords(TurnFailureKind{Type: "turn_timeout"}); w != "" {
+		t.Errorf("turn_timeout has words: %q", w)
+	}
+}
+
+// htmlEscape is s as the renderer writes text.
+func htmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;", "'", "&#39;").Replace(s)
 }

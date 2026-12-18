@@ -44,6 +44,19 @@ const (
 	FailureBilling     = "billing_error"
 )
 
+// The codes of a not_submitted failure (cmd/ccd settleUnsubmitted): what
+// became of the text the CLI never reported taking. muster's chat offers
+// Retry for CodeInputCleared ALONE — the one where the text provably did not
+// run (internal/ui TurnFailureWords).
+const (
+	// CodeInputCleared: the text was still unsent in the input line, and ccd
+	// took it out. It did not run.
+	CodeInputCleared = "input_cleared"
+	// CodeUnconfirmed: ccd cannot say: the text left the input line with no
+	// submit of it, or the screen could not be read. It may have run.
+	CodeUnconfirmed = "unconfirmed"
+)
+
 type Failure struct {
 	Status   int    `json:"-"`
 	Type     string `json:"type"`
