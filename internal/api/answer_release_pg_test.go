@@ -23,8 +23,8 @@ const (
 	relGateway   = "Release & dispatch on pod/gateway, no repository"
 	relCC        = "Release & dispatch on pod/claude-code, no repository"
 	relOnly      = "Release only: release the gate, start nothing"
-	dispGateway  = "agent_dispatch on pod/gateway: start a new agent on it"
-	dispCC       = "agent_dispatch on pod/claude-code: start a new agent on it"
+	dispGateway  = "Start a new agent on an OpenRouter model"
+	dispCC       = "Start a new agent with Claude Code"
 	relActionTag = "release_only"
 )
 

@@ -537,13 +537,46 @@ func renderChiefRelay(text string, onTask bool) string {
 }
 
 // dispatchOptionLabel is task_route_attention's agent_dispatch option for
-// target: the button the owner taps and the answer the chief receives.
+// target: the button the owner taps and the answer the chief receives — in
+// the owner's words, never the tool's name and the raw target (it said
+// "agent_dispatch on pod/gateway: start a new agent on it").
 func dispatchOptionLabel(target string) string {
-	return "agent_dispatch on " + target + ": start a new agent on it"
+	switch target {
+	case "pod/claude-code":
+		return "Start a new agent with Claude Code"
+	case "pod/gateway":
+		return "Start a new agent on an OpenRouter model"
+	}
+	return "Start a new agent on " + target
 }
 
-// dispatchOptionRE reads the target back out of a dispatchOptionLabel answer.
-var dispatchOptionRE = regexp.MustCompile(`^agent_dispatch on (pod/[a-z-]+): start a new agent on it$`)
+// dispatchOptionTargets are the pod targets whose dispatchOptionLabel is
+// words of their own (read back by dispatchOptionTarget).
+var dispatchOptionTargets = []string{"pod/claude-code", "pod/gateway"}
+
+// dispatchOptionRE reads the target back out of a dispatchOptionLabel answer
+// for any other pod target.
+var dispatchOptionRE = regexp.MustCompile(`^Start a new agent on (pod/[a-z-]+)$`)
+
+// legacyDispatchOptionRE is the option's old wording, still read back: an ask
+// filed before the change keeps the options it was filed with.
+var legacyDispatchOptionRE = regexp.MustCompile(`^agent_dispatch on (pod/[a-z-]+): start a new agent on it$`)
+
+// dispatchOptionTarget is the target an agent_dispatch option's answer names,
+// ok false for an answer that is none.
+func dispatchOptionTarget(answer string) (string, bool) {
+	for _, t := range dispatchOptionTargets {
+		if answer == dispatchOptionLabel(t) {
+			return t, true
+		}
+	}
+	for _, re := range []*regexp.Regexp{dispatchOptionRE, legacyDispatchOptionRE} {
+		if m := re.FindStringSubmatch(answer); m != nil {
+			return m[1], true
+		}
+	}
+	return "", false
+}
 
 // agentDispatchNotTheOwnersTarget refuses a target other than the one the
 // owner picked on the task's ask.
@@ -574,8 +607,8 @@ type ownerChoice struct {
 // task_route_attention's options.
 func choiceOf(answer string) (ownerChoice, bool) {
 	answer = sameWords(answer)
-	if m := dispatchOptionRE.FindStringSubmatch(answer); m != nil {
-		return ownerChoice{target: m[1]}, true
+	if t, ok := dispatchOptionTarget(answer); ok {
+		return ownerChoice{target: t}, true
 	}
 	if m := releaseDispatchRE.FindStringSubmatch(answer); m != nil {
 		return ownerChoice{target: m[1], repo: m[2], repoBound: true}, true

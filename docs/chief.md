@@ -681,7 +681,10 @@ with the models this deployment offers, in this order: each model of
 `MUSTER_CHIEF_DISPATCH_MODELS` (on `pod/gateway`, OpenRouter), **Claude Opus
 5.5 (Claude pool)** (`pod/claude-code` on the pool's accounts, pinned to
 `claude-opus-5-5`), and **another OpenRouter model (type its id)**. Each is
-offered only while its kind can start. The chief cannot add or change an option.
+offered only while its kind can start. The first of `MUSTER_CHIEF_DISPATCH_MODELS`
+is marked **recommended** ("<model> (OpenRouter, recommended)"): the
+deployment's own first choice, for when you have no view. The chief cannot add
+or change an option.
 Your answer binds: the chief must start exactly the target and model you chose
 or typed. A card raised in a message you typed is your go-ahead too; one raised
 in any other turn is followed by the approval card, as any start you did not
@@ -865,7 +868,8 @@ rollover](#automatic-primary-rollover)) replaces the chat its cards were drawn
 in, so a card drawn only where it was raised could be out of sight. So every
 chief chat, the primary and each side chat alike, pins at its top under
 **Open asks** every ask of the chief's still open that no call in THAT chat
-draws, whichever chat raised it: the primary, another side chat (open or
+draws (in a chat with nothing in it yet, folded to one line, **N open asks ›**,
+which opens to the cards), whichever chat raised it: the primary, another side chat (open or
 archived), an earlier primary, no chat at all (a task's card, a page share),
 or muster for the chief with no call (the slots card). An ask drawn under its
 call in one chat is pinned in each of the others. Answer it in any of them:
@@ -2347,7 +2351,8 @@ chief panel then how much of its context the chat uses (**the context chip**,
 below; on the chief page it is in the header) —
 counts the other chats that have a reply you have not read, and ends in a
 chevron. Tap it to open the list of chats; it opens over the transcript,
-which stays where it was. The list icon (on the chief page, the header's **⋯ →
+which stays where it was. At the bar's other end is **+ New chat** (the same
+control as the list's, below), so a new chat is one tap from any chat. The list icon (on the chief page, the header's **⋯ →
 Your messages and what it worked on**; a chief running as a gateway keeps the
 icon in its header; in the panel, the icon in its title bar) opens a separate
 sheet with two tabs, **Your messages** and **What it worked on**.
@@ -2375,16 +2380,19 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   nor a message matches, the list says **No sessions match**. The title search
   works in the browser, on the rows the page already has; the message search
   asks the server.
-- **+ New chat** opens a new side chat and puts the cursor in its message
-  box. While the newest side chat is still empty (and you have not named it),
+- **+ New chat** opens a new side chat at once, on the chief's own model, and
+  puts the cursor in its message box. While the newest side chat is still empty (and you have not named it),
   it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
   cursor in its box.
 - **Pick a model from New chat.** Where the deployment offers the Claude Code
   session runtime to a claude-code chief (`MUSTER_CHIEF_SESSION_RUNTIMES=claude-code`,
-  [the runtime picker](#sessions-on-more-than-one-runtime)), **New chat**
-  opens a small menu instead: **Default** (the chief's own model, what it opens
-  everywhere else), **Opus**, **Sonnet** and **Haiku**. Picking one opens the
+  [the runtime picker](#sessions-on-more-than-one-runtime)), the small chevron
+  beside **+ New chat** opens a menu: the chief's own model first, named (the
+  model its own chats last reported, "<model> (default)"; "Your account's
+  default model" before any has), then **Opus**, **Sonnet** and **Haiku**.
+  **+ New chat** itself still opens a chat on the chief's own model at once.
+  Picking one opens the
   side chat on that model and puts the cursor in its message box. A chat's
   model is fixed once it is made; the list does not show it, to keep the rows
   short. The empty
@@ -2418,7 +2426,7 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 
 | on | action | where | what it does |
 |---|---|---|---|
-| every chat | **+ New chat** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
+| every chat | **+ New chat** | the bar over the transcript, and the top of the sessions list | opens a side chat on the chief's own model and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, its chevron opens a menu of the chief's own model (named), Opus, Sonnet and Haiku |
 | the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
 | the primary | **Primary model** | the primary row's ⋯ (where **New chat** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
 | a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |

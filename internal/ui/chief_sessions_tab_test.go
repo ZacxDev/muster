@@ -272,6 +272,9 @@ func TestNoSessionsDrawerIsLeft(t *testing.T) {
 				if hasAttr(c, "data-chief-sessions-list") {
 					return false // the open list's own controls
 				}
+				if hasAttr(c, "data-chief-bar-new-chat") {
+					return false // the bar's "+ New chat" (TestTheBarHasItsOwnNewChat)
+				}
 				switch c.Data {
 				case "button", "a", "input", "form", "summary", "select":
 					controls = append(controls, c.Data)

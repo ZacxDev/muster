@@ -224,7 +224,15 @@ const AskPinHeading = "Open asks"
 // (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
 // nothing for none. A card that closes leaves it (askCardJS drops it; the
 // next draw of the log no longer lists it).
-func askPinGroup(cards []AskCard) g.Node {
+//
+// 🔴 FOLDED IN A NEW CHAT (folded: the chat has nothing in it yet). A new
+// chat opened on a screen of other chats' asks — each with its options and a
+// box and Send of its own, a second composer above the real one — before
+// anything of the new chat's own. There the group is ONE LINE, "N open asks ›"
+// (AskPinFoldedWords), a <details> that opens to the same cards; the cards'
+// controls are not drawn open until it is. Once the chat has a message the
+// group is drawn open, as before.
+func askPinGroup(cards []AskCard, folded bool) g.Node {
 	if len(cards) == 0 {
 		return nil
 	}
@@ -232,10 +240,35 @@ func askPinGroup(cards []AskCard) g.Node {
 	for _, c := range cards {
 		b.WriteString(AskCardRow(c, ""))
 	}
+	if folded {
+		n := len(cards)
+		return g.El("details", g.Attr("data-ask-pin", ""), g.Attr(askPinFoldedAttr, ""), g.Attr("aria-label", AskPinHeading),
+			Class("group/pin w-full min-w-0 rounded-xl ring-1 ring-inset ring-line"),
+			g.El("summary", Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
+				Span(g.Attr(askPinCountAttr, strconv.Itoa(n)), g.Text(AskPinFoldedWords(n))),
+				Span(g.Attr("aria-hidden", "true"), Class("text-muted transition group-open/pin:rotate-90"), g.Text("›"))),
+			Div(Class("flex flex-col gap-2 p-2 pt-0"), g.Raw(b.String())))
+	}
 	return Section(g.Attr("data-ask-pin", ""), g.Attr("aria-label", AskPinHeading),
 		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl p-2 ring-1 ring-inset ring-line"),
 		H2(Class("text-xs font-semibold text-fg2"), g.Text(AskPinHeading)),
 		g.Raw(b.String()))
+}
+
+// The folded group's marks: askPinFoldedAttr on the <details>, askPinCountAttr
+// on its line's words, valued with the count (askCardJS keeps both current as
+// cards leave).
+const (
+	askPinFoldedAttr = "data-ask-pin-folded"
+	askPinCountAttr  = "data-ask-pin-count"
+)
+
+// AskPinFoldedWords is the folded group's line for n asks.
+func AskPinFoldedWords(n int) string {
+	if n == 1 {
+		return "1 open ask"
+	}
+	return strconv.Itoa(n) + " open asks"
 }
 
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
@@ -511,7 +544,10 @@ var askCardJS = `(function () {
       if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
         var row = old.closest('[data-ask-card-row]');
         if (row) row.remove(); else old.remove();
-        if (!pin.querySelector('[data-ask-card-row]')) pin.remove();
+        if (!pin.querySelector('[data-ask-card-row]')) { pin.remove(); continue; }
+        // A folded pin's line counts what is left (AskPinFoldedWords).
+        var cnt = pin.querySelector('[` + askPinCountAttr + `]');
+        if (cnt) { var left = pin.querySelectorAll('[data-ask-card-row]').length; cnt.setAttribute('` + askPinCountAttr + `', String(left)); cnt.textContent = left === 1 ? '1 open ask' : left + ' open asks'; }
         continue;
       }
       var copy = fresh.cloneNode(true);

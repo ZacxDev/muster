@@ -449,7 +449,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 	if !asksListed(page)[out.ID] {
 		t.Fatalf("the chief's filtered Asks page does not list its ask %d", out.ID)
 	}
-	for _, want := range []string{`data-attention-option>agent_dispatch on pod/`, `hx-post="/asks/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
+	for _, want := range []string{`data-attention-option>Start a new agent `, `hx-post="/asks/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the chief's filtered Asks page lacks %q", want)
 		}

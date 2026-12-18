@@ -1952,7 +1952,8 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// the top, before the conversation, answerable here — less any the
 		// replies above already drew from an [[ask:N]] marker (the items were
 		// drawn, so v.Mentions knows them).
-		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions))),
+		// Folded to one line in a chat with nothing in it yet (askPinGroup).
+		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions), len(v.Messages) == 0)),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT
 		// PLACEMENT IS WHAT MAKES IT DISAPPEAR. The panel body is fetched on OPEN
 		// only; #chat-log re-fetches this very partial on every `sse:chat.reply`. An
@@ -3817,6 +3818,10 @@ func chatClientJS(name string, preview bool) string {
     // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
     // its chat at it), the same way.
     var moment = document.getElementById('session-moment') || ` + askInChatAnchorJS + `;
+    // An ask's card inside the folded "N open asks" line: opened, so the log
+    // can be laid out at it (askPinGroup).
+    var folded = moment && moment.closest && moment.closest('details[` + askPinFoldedAttr + `]');
+    if (folded && !folded.open) folded.open = true;
     var cf = document.getElementById('chat-form');
     if (moment) {
       log.scrollTop += moment.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;

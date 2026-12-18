@@ -257,13 +257,17 @@ async function usable(form: Locator, bottom: number, what: string) {
   expect(start.left >= field.right || start.top >= field.bottom, `${what}: Start does not overlap the field`).toBe(true);
 }
 
-// rowsBeside asserts the menu's own rows — Default and the Claude models, the
+// OWN_MODEL is the menu's first row, the chief's own model, named
+// (internal/ui chiefDefaultModelLabel).
+const OWN_MODEL = /\(default\)$|^Your account's default model$/;
+
+// rowsBeside asserts the menu's own rows — the chief's own model and the Claude models, the
 // suggestions it always had — are each inside the visible band [0, bottom] and
 // drawn on top, beside Recent (an operator decision: Recent is shown WITH
 // them, never in their place).
 async function rowsBeside(menu: Locator, bottom: number, what: string) {
-  for (const name of ['Default', 'Opus', 'Sonnet', 'Haiku']) {
-    const row = menu.getByRole('menuitem', { name, exact: true });
+  for (const name of [OWN_MODEL, 'Opus', 'Sonnet', 'Haiku']) {
+    const row = typeof name === 'string' ? menu.getByRole('menuitem', { name, exact: true }) : menu.getByRole('menuitem', { name });
     await expect(row, `${what}: the ${name} row is shown`).toBeVisible({ timeout: 3_000 });
     const b = await box(row);
     expect(b.top >= 0 && b.bottom <= bottom + 0.5, `${what}: the ${name} row is inside the visible ${bottom}px (${b.top}-${b.bottom})`).toBe(true);
@@ -344,12 +348,12 @@ test('New session with the keyboard laid OVER the page (iOS: only the visual vie
   // no longer hold the rows too, so while it is typed they give way.
   await field.pressSequentially('e');
   await expect(oc.locator('button[data-openrouter-model-pick]')).toHaveCount(6, { timeout: 10_000 });
-  await expect(menu.getByRole('menuitem', { name: 'Default', exact: true })).toBeHidden();
+  await expect(menu.getByRole('menuitem', { name: OWN_MODEL })).toBeHidden();
   await usable(oc, 480, 'typed "e"');
   // The field emptied: the rows come back, beside Recent.
   await field.fill('');
   await expect(recent).toBeVisible({ timeout: 10_000 });
-  await expect(menu.getByRole('menuitem', { name: 'Default', exact: true })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: OWN_MODEL })).toBeVisible();
   await rowsBeside(menu, 480, 'emptied');
   await usable(oc, 480, 'emptied');
 
