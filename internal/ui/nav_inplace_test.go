@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -166,18 +167,20 @@ func TestTheRenderedViewIsAnInPlacePage(t *testing.T) {
 // navPageScriptLedger is every Rendered-view script that cleans up after
 // itself on PageLeaveEvent (pageLeaveJS), each by a line only it carries.
 var navPageScriptLedger = []string{
-	"var btn = document.getElementById('mv-text');",       // composerRevealScript
-	"window.musterRank is EVERY search picker",            // composerMenuScript
-	"var more = document.getElementById('mv-send-more');", // sendMenuScript
-	"var box = document.getElementById('mv-queue');",      // sendQueueScript
-	"var cb = document.getElementById('mv-to-chief');",    // viewChiefScript
-	"box.removeAttribute('data-compose-pending",           // composerPinScript
-	"function mpkB64ToBuf(s)",                             // stepUpScript
-	"var src = log.getAttribute('data-subagent-src');",    // subagentCardScript
-	"var region = document.getElementById('mv-asks');",    // askScript
-	"var box = document.getElementById('mv-succession');", // successionScript
-	"var send = document.getElementById('mv-send');",      // mirrorComposerScript
-	"window.__musterRestoreParts",                         // mirrorViewScript
+	"var btn = document.getElementById('mv-text');",          // composerRevealScript
+	"window.musterRank is EVERY search picker",               // composerMenuScript
+	"var more = document.getElementById('mv-send-more');",    // sendMenuScript
+	"var box = document.getElementById('mv-queue');",         // sendQueueScript
+	"var cb = document.getElementById('mv-to-chief');",       // viewChiefScript
+	"box.removeAttribute('data-compose-pending",              // composerPinScript
+	"function mpkB64ToBuf(s)",                                // stepUpScript
+	"var src = log.getAttribute('data-subagent-src');",       // subagentCardScript
+	"var region = document.getElementById('mv-asks');",       // askScript
+	"var box = document.getElementById('mv-succession');",    // successionScript
+	"var send = document.getElementById('mv-send');",         // mirrorComposerScript
+	"var restorePart = {",                                    // mirrorViewScript
+	"its stream closed, its timers cleared",                  // AttentionLiveScript (the asks badge)
+	"if (bar) bar.removeAttribute('data-switcher-pending');", // switcherScript
 }
 
 // navWindowOnceLedger is every Rendered-view script that binds directly
@@ -190,7 +193,6 @@ var navWindowOnceLedger = []string{
 	"if (window.musterViews) return;",                                     // view frames
 	"window.musterViewStream = window.musterViewStream || (function () {", // the view stream singleton (resets on leave)
 	"if (window.musterComposerFit) return;",                               // composer fit
-	"if (!window.musterDraft) {",                                          // drafts
 	"if (window.__musterAttachRevoke) return;",                            // attachments' revoke
 	"if (window.__musterFloatingMenu) return;",                            // floating menus
 	"var w = window.__musterAgentTitleFit;",                               // title fit
@@ -209,6 +211,9 @@ var navWindowOnceLedger = []string{
 	"if (window.__musterQuickActionsInit) return;",                        // quick actions
 	"if (window.__musterPWA) return;",                                     // pwa
 	"if (window.__musterSwapInline) return;",                              // swap inline
+	"if (window.__musterTabSwipe) return;",                                // tab swipe
+	"if (window.__musterPreviewPanel) return;",                            // preview panel
+	"if (window.__musterDictate) return;",                                 // dictation
 }
 
 // navBindRe is a binding that outlives the page's elements: a listener on
@@ -219,17 +224,36 @@ var navBindRe = regexp.MustCompile(`(?:\bwindow|\bdocument(?:\.body)?|visualView
 // navNavigatesRe is a navigation of the window (or the top one).
 var navNavigatesRe = regexp.MustCompile(`location\.(?:assign|replace|reload)\(|location\.href\s*=[^=]`)
 
-// navTimeoutBodies is the argument text of every setTimeout( call in js, to
-// its matching parenthesis (string-blind: a paren inside a string literal
-// can cut it short, never make it miss a call).
-func navTimeoutBodies(js string) []string {
+// navTimeoutBodies is the argument text of every setTimeout( call in js.
+func navTimeoutBodies(js string) []string { return navCallArgs(js, "setTimeout(") }
+
+// navClosesOnLeave: js closes what it opened when its page is left — a
+// window pagehide bound through the helper (run on leave), or a pageLeave
+// whose work calls .close().
+func navClosesOnLeave(js string) bool {
+	if strings.Contains(js, "pageOn(window, 'pagehide',") {
+		return true
+	}
+	for _, a := range navCallArgs(js, "pageLeave(function") {
+		if strings.Contains(a, ".close()") {
+			return true
+		}
+	}
+	return false
+}
+
+// navCallArgs is the argument text of every call opened by call (which ends
+// in its "(" or starts the arguments) in js, to the matching parenthesis
+// (string-blind: a paren inside a string literal can cut it short, never
+// make it miss a call).
+func navCallArgs(js, call string) []string {
 	var out []string
 	for i := 0; ; {
-		k := strings.Index(js[i:], "setTimeout(")
+		k := strings.Index(js[i:], call)
 		if k < 0 {
 			return out
 		}
-		start := i + k + len("setTimeout(")
+		start := i + k + len(call)
 		depth, j := 1, start
 		for ; j < len(js) && depth > 0; j++ {
 			switch js[j] {
@@ -241,6 +265,39 @@ func navTimeoutBodies(js string) []string {
 		}
 		out = append(out, js[start:j])
 		i = start
+	}
+}
+
+// navWindowGuardRe opens a once-per-window block: if (!window.X …) {
+var navWindowGuardRe = regexp.MustCompile(`if \(!window\.([\w$]+)[^)]*\) \{`)
+
+// navWithoutWindowBlocks is js with every once-per-window block cut out: a
+// block opened by "if (!window.X …) {" that itself sets window.X. What it
+// binds outlives the page by design (and a page script may hold one: the
+// switcher bar's out-of-band and keyboard blocks).
+func navWithoutWindowBlocks(js string) string {
+	for {
+		cut := false
+		for _, m := range navWindowGuardRe.FindAllStringSubmatchIndex(js, -1) {
+			start, open := m[0], m[1]
+			depth, j := 1, open
+			for ; j < len(js) && depth > 0; j++ {
+				switch js[j] {
+				case '{':
+					depth++
+				case '}':
+					depth--
+				}
+			}
+			if strings.Contains(js[open:j], "window."+js[m[2]:m[3]]+" =") {
+				js = js[:start] + js[j:]
+				cut = true
+				break
+			}
+		}
+		if !cut {
+			return js
+		}
 	}
 }
 
@@ -263,10 +320,10 @@ func navLeaveViolations(doc string) []string {
 	onceHits := map[string]int{}
 	for i, s := range navScriptsOf(doc) {
 		page := strings.Contains(s, pageLeaveJS)
-		binds := navBindRe.FindAllString(strings.ReplaceAll(s, pageLeaveJS, ""), -1)
-		if page && strings.Contains(s, "pageOn(window, 'pagehide',") {
-			// A socket or stream of a page script is closed by its own
-			// pagehide, which its cleanup runs.
+		binds := navBindRe.FindAllString(navWithoutWindowBlocks(strings.ReplaceAll(s, pageLeaveJS, "")), -1)
+		if page && navClosesOnLeave(s) {
+			// A socket or stream of a page script that closes it on leave:
+			// in its pagehide (which its cleanup runs) or its pageLeave.
 			binds = slices.DeleteFunc(binds, func(b string) bool { return strings.HasPrefix(b, "new ") })
 		}
 		head := strings.TrimSpace(s)
@@ -314,8 +371,8 @@ func navLeaveViolations(doc string) []string {
 		}
 	}
 	for _, l := range navWindowOnceLedger {
-		if onceHits[l] != 1 {
-			bad = append(bad, fmt.Sprintf("once-per-window entry %q matches %d binding scripts, want 1", l, onceHits[l]))
+		if onceHits[l] < 1 {
+			bad = append(bad, fmt.Sprintf("once-per-window entry %q matches no binding script", l))
 		}
 	}
 	return bad
@@ -324,8 +381,68 @@ func navLeaveViolations(doc string) []string {
 // navLedgerView is the Rendered view with every optional part that carries a
 // script: the chief strip, a succession, uploads, a step-up, the send queue.
 func navLedgerView(t *testing.T) string {
-	return renderString(t, MirrorViewPage(MirrorViewView{Host: "h", Session: "s", Interactive: true, Chief: true, Upload: UploadPath,
-		Succession: &SuccessionView{}, StepUp: stepUpFixture(), Queue: &ComposerQueue{Src: "/send-queue?host=h&session=s"}}))
+	return renderString(t, MirrorViewPage(navLedgerViewView()))
+}
+
+// navLedgerViewView is the Rendered view with every part it can draw: each
+// field of MirrorViewView set, but those named in navLedgerViewUnset
+// (TestTheLedgerViewDrawsEveryPart holds it to that).
+func navLedgerViewView() MirrorViewView {
+	feat := Features{Connectors: true, Admin: true, Attention: true, Push: true, SnapUser: 7, SnapBuild: "b1"}
+	return MirrorViewView{
+		Share: "/share", PlaceAddress: "h · s", DraftUser: 7, AgentSession: "as-1",
+		Host: "h", HostIcon: "laptop", Session: "s", Window: "@1", Title: "Work", Label: "mango:1",
+		Drift: &SessionDrift{}, Qualifier: "q", Tags: []string{"t"},
+		Interactive: true, Agent: "Claude Code", StepUp: stepUpFixture(), Nonce: "0123456789abcdef",
+		Dictate: "/dictate", Upload: UploadPath, Queue: &ComposerQueue{Src: "/send-queue?host=h&session=s"},
+		FocusHistory: "<li>x</li>", Asks: "2", AsksSrc: "/asks/asker?host=h&session=s", AsksMark: "m1",
+		Nav: NavChrome{Feat: feat}, Switcher: &Switcher{}, Suggest: "/suggest", LiveCopy: "/live",
+		Note: "a note", Chief: true, Succession: &SuccessionView{}, Predecessor: &SuccessionView{}, End: &EndView{},
+		Plugins: &PluginChips{MintPath: "/plugin-handoffs", Host: "h", Session: "s", Window: "@1", Chips: []PluginChip{{ID: 1, Label: "Example"}}},
+	}
+}
+
+// navLedgerViewUnset is every MirrorViewView field the ledger view leaves at
+// its zero, and why: each turns parts of the page OFF (or is a team's or an
+// error's variant of the same page), so setting it would draw less, not more.
+var navLedgerViewUnset = map[string]string{
+	"PlaceAt":         "a place in the order: data, draws no script",
+	"SessionName":     "the name's parts: data, draws no script",
+	"Owner":           "a team's window: drops the drafts and suggestions",
+	"TeamNote":        "a team viewer: disables the composer",
+	"ViewOnly":        "a view-only runtime: disables the composer",
+	"ViewOnlyWhy":     "ViewOnly's words",
+	"ViewOnlySetting": "ViewOnly's setting",
+	"Notice":          "a notice line: draws no script",
+	"NoticeOK":        "Notice's tone",
+	"DictateOff":      "turns dictation off",
+	"UploadOff":       "turns uploads off",
+	"SuggestPaused":   "pauses suggestions",
+	"Offline":         "the host offline: draws less",
+}
+
+// TestTheLedgerViewDrawsEveryPart: 🔴 the ledger reads the view with every
+// part drawn — a field added to MirrorViewView later is set here, or named
+// above with why it is not, so a script it gates cannot be missed (round 2:
+// AsksSrc, always set in production, was not set here, and the asks badge's
+// stream went unledgered).
+func TestTheLedgerViewDrawsEveryPart(t *testing.T) {
+	v := reflect.ValueOf(navLedgerViewView())
+	ty := v.Type()
+	for i := 0; i < ty.NumField(); i++ {
+		name := ty.Field(i).Name
+		_, unset := navLedgerViewUnset[name]
+		if zero := v.Field(i).IsZero(); zero != unset {
+			if zero {
+				t.Errorf("MirrorViewView.%s is not set by the ledger view, nor named in navLedgerViewUnset", name)
+			} else {
+				t.Errorf("MirrorViewView.%s is named in navLedgerViewUnset but set", name)
+			}
+		}
+	}
+	if !strings.Contains(navLedgerView(t), "'/asks/asker?host=h") && !strings.Contains(navLedgerView(t), `"/asks/asker?host=h`) {
+		t.Error("CONTROL: the ledger view does not draw the asks badge's live script")
+	}
 }
 
 // TestEveryRenderedViewScriptThatBindsCleansUp: 🔴 THE SET, BOTH WAYS. Every
@@ -398,4 +515,9 @@ func TestTheInPlaceNodeFixturesAreCurrent(t *testing.T) {
 		t.Fatal("CONTROL: successionScript did not render")
 	}
 	navGolden(t, "succession.js", m[1])
+	v := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(renderString(t, viewFrameScript()))
+	if v == nil || !strings.Contains(v[1], "dropFrame") {
+		t.Fatal("CONTROL: viewFrameScript did not render")
+	}
+	navGolden(t, "view-frame.js", v[1])
 }

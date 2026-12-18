@@ -207,3 +207,46 @@ test('a read still in flight when the page is left arms nothing', async () => {
   w.fireTimers();
   assert.deepEqual(w.assigned, []);
 });
+
+// ---- A page left in place takes its view frame with it (view_swap.go) -----
+// e2e/testdata/view-frame.js: the view switch's script, as the page carries
+// it, in the TOP window, with a frame open over the page (the page's other
+// children marked inert, <html data-view>).
+const viewFrame = fs.readFileSync(path.join(here, 'testdata', 'view-frame.js'), 'utf8');
+function el(attrs = {}) {
+  return {
+    attrs: { ...attrs }, inert: false, removed: false,
+    hasAttribute(n) { return n in this.attrs; },
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; },
+    setAttribute(n, v) { this.attrs[n] = String(v); },
+    removeAttribute(n) { delete this.attrs[n]; },
+    remove() { this.removed = true; },
+  };
+}
+function frameWorld() {
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  const root = el({ 'data-view': 'terminal' });
+  const page = el({ 'data-view-inert': '' });
+  page.inert = true;
+  const frame = el({ 'data-muster-view': 'terminal' });
+  doc.documentElement = root;
+  doc.body = { children: [page, frame] };
+  doc.querySelector = (sel) => (sel.indexOf('iframe') >= 0 && !frame.removed ? frame : null);
+  doc.querySelectorAll = () => [];
+  doc.getElementById = () => null;
+  win.frameElement = null;
+  win.location = { href: 'http://x.test/mirror/view?session=a' };
+  vm.runInContext(viewFrame, vm.createContext({ window: win, document: doc, location: win.location, history: { state: null, replaceState() {}, pushState() {} }, CustomEvent, Event, URL, JSON, setTimeout, clearTimeout }));
+  return { doc, root, page, frame };
+}
+
+test('leaving a page in place removes its view frame and clears <html data-view> and the inert marks', () => {
+  const w = frameWorld();
+  assert.equal(w.frame.removed, false, 'CONTROL: the frame is there before the leave');
+  w.doc.dispatchEvent(new CustomEvent('muster:page-leave'));
+  assert.equal(w.frame.removed, true, 'the frame outlived its page');
+  assert.equal(w.root.hasAttribute('data-view'), false, '<html data-view> outlived its page');
+  assert.equal(w.page.inert, false);
+  assert.equal(w.page.hasAttribute('data-view-inert'), false);
+});

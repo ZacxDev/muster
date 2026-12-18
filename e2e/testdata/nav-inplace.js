@@ -55,6 +55,8 @@
     var t = document.createElement('template');
     t.id = STASH;
     t.setAttribute('data-attrs', JSON.stringify(attrsOf(document.body)));
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (vp) t.setAttribute('data-viewport', vp.getAttribute('content') || '');
     document.body.appendChild(t);
   }
   // sameAssets: every script and stylesheet the incoming head names is
@@ -185,6 +187,9 @@
     var s = byId(STASH);
     if (!s) return;
     try { setAttrs(JSON.parse(s.getAttribute('data-attrs') || '{}')); } catch (err) {}
+    // A Back drawn from htmx's cache: its page's viewport too.
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (vp && s.hasAttribute('data-viewport') && vp.getAttribute('content') !== s.getAttribute('data-viewport')) vp.setAttribute('content', s.getAttribute('data-viewport'));
     s.remove();
   });
 })();

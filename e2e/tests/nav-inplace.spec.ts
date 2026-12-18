@@ -86,7 +86,12 @@ const marker = (page: Page) => page.evaluate(() => (window as unknown as { __nav
 // watch counts the page's open Rendered-view sockets, its document loads and
 // its uncaught errors from now on.
 function watch(page: Page) {
-  const w = { sockets: 0, seen: 0, loads: 0, errors: [] as string[] };
+  const w = { sockets: 0, seen: 0, loads: 0, errors: [] as string[], streams: new Set<unknown>(), streamsSeen: 0 };
+  // The page's /events streams (EventSource): open from the request until it
+  // finishes or fails (a closed EventSource is an aborted request).
+  page.on('request', (r) => { if (new URL(r.url()).pathname === '/events') { w.streams.add(r); w.streamsSeen++; } });
+  page.on('requestfinished', (r) => w.streams.delete(r));
+  page.on('requestfailed', (r) => w.streams.delete(r));
   page.on('websocket', (ws) => {
     // The view's own socket; not the snapshot store's warming ones (warm=1).
     const u = new URL(ws.url());
@@ -130,6 +135,14 @@ test.describe('desktop', () => {
     const w = watch(page);
     await openView(page, ALPHA);
     await expect.poll(() => w.sockets, { message: 'CONTROL: the watch sees the first view socket' }).toBe(1);
+    // The asks badge's own /events stream (attention.go AttentionLiveScript:
+    // the server has Attention, as production does) — and the restore list as
+    // a view loaded fresh holds it.
+    await expect.poll(() => w.streams.size, { message: 'CONTROL: the watch sees the first /events stream' }).toBeGreaterThanOrEqual(1);
+    const freshStreams = w.streams.size;
+    const restoreParts = () => page.evaluate(() => ((window as unknown as { __musterRestoreParts?: unknown[] }).__musterRestoreParts ?? []).length);
+    const freshParts = await restoreParts();
+    expect(freshParts, 'CONTROL: a fresh view has restore participants').toBeGreaterThan(0);
     const box = page.locator('#sidebar-agents');
 
     // ── hop 1: ALPHA → BRAVO, from the foot of a scrolled list ──
@@ -178,10 +191,14 @@ test.describe('desktop', () => {
     await page.goForward();
     await arrived(page, w, BRAVO);
 
-    // The restore list (restore.go) holds this view's part only: each view
-    // left took its own with it.
-    expect(await page.evaluate(() => ((window as unknown as { __musterRestoreParts?: unknown[] }).__musterRestoreParts ?? []).length),
-      'one restore participant after six views, not six').toBe(1);
+    // The restore list (restore.go) holds this view's parts only, as many as
+    // a fresh view's: each view left took its own with it.
+    expect(await restoreParts(), 'the restore list after six views is a fresh view\'s').toBe(freshParts);
+    // And no more /events streams than a fresh view holds (one, the asks
+    // badge's) after six views: each left view closed its own (six per host
+    // is the browser's limit).
+    await expect.poll(() => w.streams.size, { message: "a fresh view's /events streams after six views, no more" }).toBeLessThanOrEqual(freshStreams);
+    expect(w.streamsSeen, 'CONTROL: each view opened its stream').toBeGreaterThanOrEqual(4);
     expect(w.loads, 'no document load in five hops').toBe(0);
     expect(w.errors, 'no uncaught error').toEqual([]);
     // CONTROL: the load listener sees a real reload.
