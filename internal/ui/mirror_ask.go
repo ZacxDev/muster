@@ -573,7 +573,7 @@ const askCancelNameAttr = "data-ask-cancel-name"
 // message of type "asks"), so a question shows the moment its hook registers
 // it — and every few seconds besides, for a socket that is down.
 func askScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var region = document.getElementById('mv-asks');
   if (!region) return;

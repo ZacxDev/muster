@@ -274,16 +274,26 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(v.Nav.Feat.Brand),
+				// The page scope and the sidebar's in-place router (nav_inplace.go):
+				// in the head, so it runs before any page script it records.
+				navInPlaceScript(),
 				TitleEl(g.Text(mirrorViewDocTitle(v))),
 				UserMarker(v.Nav.Feat),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				overlayNavHead(),
+				// Not used by this page: an agent's page needs it, and a page
+				// whose head lacks an asset the next one names is left by a
+				// real load, not in place (nav_inplace.go's sameAssets).
+				Script(Src(web.Asset("/static/vendor/sse.js")), Defer()),
 				faroHead(),
 			),
 			Body(
 				// The app shell (only #mv-log scrolls), sized to the visible
 				// viewport and ending above the pinned composer.
 				Class(shell+" bg-bg text-fg antialiased"),
+				// Its scripts are page-scoped (nav_inplace.go): a sidebar row
+				// may leave it, and enter it, in place.
+				g.Attr(NavInPlacePageAttr, ""),
 				// The navigation: position:fixed, so it takes no room in the
 				// column (nothing below moves), and an overlay at every width.
 				overlayNav(v.Nav, ""),
@@ -357,6 +367,12 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
+					// Never in htmx's history cache: a Back to this view loads it
+					// from the server (in place) rather than re-running its
+					// scripts over a snapshot of what they already drew
+					// (nav_inplace.go). On the content, not <body>: htmx reads it
+					// as it saves the page being LEFT.
+					g.Attr("data-hx-history", "false"),
 					g.Attr("data-ws", ref.ViewWSPath()),
 					// Where an opened subagent card reads its steps
 					// (subagent_cards.go), before it adds `agent`.
@@ -1573,7 +1589,7 @@ func noticeRow(ev cctranscript.Event) g.Node {
 // text was escaped by gomponents and renderMarkdown; the script adds none of
 // its own from transcript text.
 func mirrorViewScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var log = document.getElementById('mv-log');
   if (!log) return;
@@ -2063,6 +2079,9 @@ func mirrorViewScript() g.Node {
   var restoring = null;
   function caughtUp() { if (restoring) { var r = restoring; restoring = null; r(); } }
   ` + restoreJoinJS(`{
+    // Only while this view is on screen: a view left in place
+    // (nav_inplace.go) must never be woken or shown again.
+    alive: function () { return log.isConnected; },
     show: function (why) {
       closed = false; leaving = false; retry = 0;
       return new Promise(function (resolve) {

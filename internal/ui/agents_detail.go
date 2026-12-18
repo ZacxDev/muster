@@ -382,6 +382,9 @@ func AgentDetailPage(v AgentDetailView, feat Features) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(feat.Brand),
+				// The page scope and the sidebar's in-place router (nav_inplace.go):
+				// in the head, so it runs before any page script it records.
+				navInPlaceScript(),
 				// Stripped too: it is the same string on the same document, and a tab
 				// title reading `**fix** the `+"`chip`"+` row · muster` is the same defect in
 				// a third place.
@@ -3869,6 +3872,9 @@ func chatClientJS(name string, preview bool) string {
         t.__cgPinOpen = !!t.querySelector('details[` + askPinFoldedAttr + `][open]');
       }
     });
+    // ...and whenever the page is left by any swap, a history restore
+    // included, which fires no htmx:beforeSwap (nav_inplace.go's leave).
+    document.addEventListener('` + PageLeaveEvent + `', disposeChat);
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
     document.body.addEventListener('htmx:load', start);

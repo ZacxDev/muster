@@ -275,7 +275,7 @@ func viewChiefSend(v ComposerView) g.Node {
 // stylesheet's (see the file's header): nothing it does decides where a line
 // goes. The strip's stream is opened only while the mode is chief.
 func viewChiefScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var compose = document.getElementById('mv-compose');
   var form = document.getElementById('mv-form');

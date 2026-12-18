@@ -282,7 +282,7 @@ func SubagentTailFragment(v SubagentTailView) g.Node {
 // time ticks. Every node it inserts is server-rendered HTML
 // (SubagentTailFragment), whose text gomponents escaped.
 func subagentCardScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var log = document.getElementById('mv-log');
   if (!log) return;

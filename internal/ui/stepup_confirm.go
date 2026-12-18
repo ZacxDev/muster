@@ -614,7 +614,7 @@ function mpkFresh(p) { return p && (Date.now() - p.at) < mpkMaxAge; }
 const StepUpFreshForHeader = "X-Muster-Fresh-For"
 
 func stepUpScript() g.Node {
-	return Script(g.Raw(PasskeyJS + PasskeyPrefetchJS + `
+	return Script(pageScoped(), g.Raw(PasskeyJS + PasskeyPrefetchJS + `
 window.musterStepUp = (function () {
   var dlg = document.getElementById('term-confirm');
   if (!dlg) return null;
@@ -1042,11 +1042,15 @@ window.musterStepUp = (function () {
     var x = ev.detail && ev.detail.xhr;
     if (x && x.getResponseHeader) slid(x.getResponseHeader('` + StepUpFreshForHeader + `'));
   });
+  // The wrapper is made once per window and outlives the page (an in-place
+  // swap, nav_inplace.go, runs this script again on the next page): it slides
+  // the window of whichever dialog is on screen NOW, never the first one's.
+  window.__musterSlid = slid;
   if (typeof window.fetch === 'function' && !window.fetch.musterSlid) {
     var plainFetch = window.fetch;
     var slidFetch = function () {
       return plainFetch.apply(this, arguments).then(function (res) {
-        try { slid(res.headers.get('` + StepUpFreshForHeader + `')); } catch (e) {}
+        try { if (window.__musterSlid) window.__musterSlid(res.headers.get('` + StepUpFreshForHeader + `')); } catch (e) {}
         return res;
       });
     };

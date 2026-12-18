@@ -633,8 +633,10 @@ func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []Mi
 	return g.Group{b.agents, navListsOOB(b, drawn)}.Render(w)
 }
 
-// navAgentRow is one row: a real-load link (hx-boost="false", as a switcher
-// pill's), 44px tall, the whole row the tap target.
+// navAgentRow is one row: a link htmx's boost leaves alone (hx-boost="false",
+// as a switcher pill's), which the router opens in place when it can
+// (nav_inplace.go) and is a real load when it cannot, 44px tall, the whole
+// row the tap target.
 //
 // 🔴 THE CURRENT ROW SAYS aria-current="true", NOT "page". The page's own nav
 // entry (the Agents link, for a session page — sidebar's currentTab) already
@@ -705,6 +707,9 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			// "Show tmux sessions": the place the palette's row draws, as a
 			// switcher pill carries it (the one helper).
 			entryTmuxAttr(it),
+			// Opened in place (nav_inplace.go): an agent's page or a window's
+			// Rendered view; a terminal stays the real load above.
+			navInPlaceRowAttrs(href),
 			Class("press flex min-h-[44px] w-full min-w-0 items-center gap-2 rounded-lg border-l-4 px-3 text-left text-sm font-medium transition "+edge+" "+navRowTone(current)),
 			// The dot's box is reserved whether or not a time is known, so the
 			// names line up.

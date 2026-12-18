@@ -217,7 +217,7 @@ func composerMenuScript(src string) g.Node {
 	if src == "" {
 		return nil
 	}
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
 ` + rankJS + `
   var input = document.getElementById('mv-input');

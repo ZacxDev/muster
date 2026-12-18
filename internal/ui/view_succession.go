@@ -194,7 +194,10 @@ window.musterViewStream = window.musterViewStream || (function () {
   }
   return {
     on: function (name, fn) { (handlers[name] = handlers[name] || []).push(fn); if (es) es.addEventListener(name, fn); },
-    want: function (key, on) { wants[key] = !!on; sync(); }
+    want: function (key, on) { wants[key] = !!on; sync(); },
+    // reset forgets the page's wants and handlers and closes the stream: the
+    // page that asked for them was left in place (nav_inplace.go).
+    reset: function () { wants = {}; handlers = {}; if (es) { try { es.close(); } catch (e) {} es = null; } }
   };
 })();
 `))
@@ -205,7 +208,7 @@ window.musterViewStream = window.musterViewStream || (function () {
 // while a succession of this view is open (proposed or starting), or once the
 // owner sends the chief a line from this view.
 func successionScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var box = document.getElementById('mv-succession');
   var follow = document.getElementById('mv-follow');

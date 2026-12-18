@@ -291,6 +291,9 @@ var jsKnownGlobals = map[string]bool{
 	"MouseEvent": true, "DOMParser": true, "Uint8Array": true, "Uint16Array": true,
 	"ArrayBuffer": true, "FileReader": true, "XMLHttpRequest": true, "Element": true,
 	"MessageChannel": true,
+	// The page scope (nav_inplace.go): a Proxy over the socket and observer
+	// constructors, and the pagehide a real unload would send.
+	"Proxy": true, "PageTransitionEvent": true,
 }
 
 // inlineScriptBodies returns the JavaScript body of every inline <script> in a

@@ -133,7 +133,7 @@ const composerRevealJS = `
 
 // composerRevealScript is composerRevealJS in a <script>: the FIRST of the
 // composer's scripts (mirrorComposer), so the draft's can call it.
-func composerRevealScript() g.Node { return Script(g.Raw(composerRevealJS)) }
+func composerRevealScript() g.Node { return Script(pageScoped(), g.Raw(composerRevealJS)) }
 
 // composerRevealCallJS is what a writer of the box runs after writing it: the
 // reveal, when the page has one (a composer that cannot collapse has none).

@@ -623,7 +623,7 @@ const pinnedShellSwitcherClass = "flex h-[var(--mv-vh,100dvh)] flex-col overflow
 // changes visualViewport.scale and shrinks its height without the page being
 // any shorter, so a change at a scale other than 1 is ignored.
 func composerPinScript() g.Node {
-	return Script(g.Raw(`
+	return Script(pageScoped(), g.Raw(`
 (function () {
   var box = document.getElementById('mv-compose');
   if (!box) return;
@@ -707,5 +707,5 @@ func composerPinScript() g.Node {
 const SendAgainHeader = "X-Muster-Send-Again"
 
 func mirrorComposerScript() g.Node {
-	return Script(g.Raw(mirrorComposerJS))
+	return Script(pageScoped(), g.Raw(mirrorComposerJS))
 }
