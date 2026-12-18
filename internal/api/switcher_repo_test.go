@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http/httptest"
 	"strconv"
@@ -27,11 +28,16 @@ import (
 //
 // Fixture: the labelled window's GitHub origin and its checkout folder name
 // different repositories (the origin must win); the unlabelled window has a
-// folder only; the agent's repository is mixed-case (one spelling: lower).
+// plain folder only ("2026": no GitHub origin, no pull requests), which is NO
+// repository on every surface — no `repository` on its fleet_list row, no
+// chip; the agent's repository is mixed-case (one spelling: lower).
+//
+// Red at the commit before the plain-folder rule: all three surfaces named
+// the folder "2026" as the unlabelled window's repository.
 func TestTheDockAndPaletteNameTheRepositoryFleetListDoes(t *testing.T) {
 	s := fleetTasksServer(t)
 	fm := s.ext.Mirror.(*fakeMirror)
-	fm.repos = map[string]string{"@37": "hub-worktree-3", "@4": "tally-desk"}
+	fm.repos = map[string]string{"@37": "hub-worktree-3", "@4": "2026"}
 	fm.githubRepos = map[string]string{"@37": "Nimbus-Works/Cargo-Hub"}
 	s.ext.Agents = repoChipAgents{listAgents{list: []agents.Agent{{ID: 7, OwnerID: 1, Name: "ag-wren", Status: agents.StatusRunning,
 		Repo: "Bramble-Co/Ledgerd", CreatedAt: fleetTasksNow.Add(-10 * time.Hour)}}}}
@@ -39,9 +45,8 @@ func TestTheDockAndPaletteNameTheRepositoryFleetListDoes(t *testing.T) {
 
 	type want struct{ full, short string }
 	byFleetID := map[string]want{
-		focus.MirrorSubject(whereLabelledSID).String():   {"nimbus-works/cargo-hub", "cargo-hub"},
-		focus.MirrorSubject(whereUnlabelledSID).String(): {"tally-desk", "tally-desk"},
-		focus.AgentSubject(7).String():                   {"bramble-co/ledgerd", "ledgerd"},
+		focus.MirrorSubject(whereLabelledSID).String(): {"nimbus-works/cargo-hub", "cargo-hub"},
+		focus.AgentSubject(7).String():                 {"bramble-co/ledgerd", "ledgerd"},
 	}
 
 	// fleet_list, the chief's surface.
@@ -54,6 +59,29 @@ func TestTheDockAndPaletteNameTheRepositoryFleetListDoes(t *testing.T) {
 			t.Errorf("fleet_list: no row names %q:\n%s", w.full, text)
 		}
 	}
+	// The plain folder's row: there, and with no repository.
+	var list struct {
+		Sessions []struct {
+			ID         string  `json:"id"`
+			Repository *string `json:"repository"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(text), &list); err != nil {
+		t.Fatalf("fleet_list is not JSON: %v\n%s", err, text)
+	}
+	plain := focus.MirrorSubject(whereUnlabelledSID).String()
+	found := false
+	for _, r := range list.Sessions {
+		if r.ID == plain {
+			found = true
+			if r.Repository != nil {
+				t.Errorf("fleet_list: the plain folder's row names repository %q, want none", *r.Repository)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("instrument check FAILED: fleet_list has no row %s:\n%s", plain, text)
+	}
 
 	// The switcher's items: what the dock draws.
 	sw := s.switcher(ctx, ui.SwitcherCurrent{})
@@ -64,7 +92,7 @@ func TestTheDockAndPaletteNameTheRepositoryFleetListDoes(t *testing.T) {
 	for _, it := range sw.All {
 		got[it.Code] = it.Repository
 	}
-	for code, w := range map[string]string{"mango:1": "nimbus-works/cargo-hub", "build:7": "tally-desk", "ag-wren": "bramble-co/ledgerd"} {
+	for code, w := range map[string]string{"mango:1": "nimbus-works/cargo-hub", "build:7": "", "ag-wren": "bramble-co/ledgerd"} {
 		if got[code] != w {
 			t.Errorf("the switcher's %s: repository %q, want %q (all: %v)", code, got[code], w, got)
 		}
@@ -78,6 +106,15 @@ func TestTheDockAndPaletteNameTheRepositoryFleetListDoes(t *testing.T) {
 		if a := `data-switcher-repo="` + w.short + `" data-switcher-repo-full="` + w.full + `"`; !strings.Contains(body, a) {
 			t.Errorf("the sidebar lacks %s:\n%s", a, body)
 		}
+	}
+	i := strings.Index(body, `data-switcher-code="build:7"`)
+	if i < 0 {
+		t.Fatalf("instrument check FAILED: the sidebar has no build:7 row:\n%s", body)
+	}
+	row := body[i:]
+	row = row[:strings.Index(row, ">")]
+	if strings.Contains(row, "data-switcher-repo") {
+		t.Errorf("the sidebar's build:7 (a plain folder) carries a repo chip:\n%s", row)
 	}
 }
 

@@ -271,14 +271,9 @@ func pageOfficerItem(it *fleetOfficerItem) *ui.FleetReportItem {
 	return &ui.FleetReportItem{Title: it.Title, At: at}
 }
 
-// repository is the repository f works in, by THE ONE repository rule
-// (focus.RepoOf): a vote among its pull requests in the window, plus one for
-// its checkout's repository (most recently seen first as the collector ordered them, prRepos;
-// for a row built without them — a decoded report — as the report lists
-// them, in name order: prRepoList), else its window's
-// github_repo, else its repo (the checkout folder, or an agent's
-// repository). The page sections by it first (fleetReportSection); "" is
-// no repository.
+// repository is the repository f works in (the rule: focus.RepoOf), over its
+// pull requests in the window: prRepos, else, for a decoded report, its PRs
+// in name order (prRepoList). "" is none: the page's Other section.
 func (f fleetSession) repository() string {
 	deref := func(p *string) string {
 		if p == nil {

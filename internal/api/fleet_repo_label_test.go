@@ -201,3 +201,45 @@ func TestFleetSearchWeighsTheNewestPullRequests(t *testing.T) {
 		}
 	}
 }
+
+// TestFleetSearchNamesNoRepositoryForAPlainFolder: a fleet_search
+// (focus_search) hit on a session in a plain folder — no GitHub origin, no
+// pull requests, its folder "2026" — carries no `repository`, while a hit on
+// a GitHub checkout with no pull requests names that checkout's repository
+// (not its folder).
+//
+// Red at the commit before the plain-folder rule: the plain folder's hit said
+// "2026".
+func TestFleetSearchNamesNoRepositoryForAPlainFolder(t *testing.T) {
+	s := fleetTasksServer(t)
+	s.ext.FleetDigest = true
+	fm := s.ext.Mirror.(*fakeMirror)
+	fm.repos = map[string]string{"@37": "ledger-wt-2", "@4": "2026"}
+	fm.githubRepos = map[string]string{"@37": "example-org/ledger-api"}
+	s.ext.PRSessions = prListerFake{by: map[string][]string{}}
+	gh, plain := focus.MirrorSubject(whereLabelledSID), focus.MirrorSubject(whereUnlabelledSID)
+	s.ext.Focus = r1SearchFocus{memFocus: s.ext.Focus.(*memFocus), hits: []focus.Hit{
+		{Subject: gh, Title: "Wiring the ledger export", Snippet: "export"},
+		{Subject: plain, Title: "Sorting the yearly notes export", Snippet: "export"},
+	}}
+	text := s.toolFocusSearch(s.attentionPrincipal(context.Background(), 1), `{"query":"export"}`)
+	var got struct {
+		Results []struct {
+			ID   string  `json:"id"`
+			Repo *string `json:"repository"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(text), &got); err != nil || len(got.Results) != 2 {
+		t.Fatalf("focus_search %v:\n%s", err, text)
+	}
+	want := map[string]string{gh.String(): "example-org/ledger-api", plain.String(): "<none>"}
+	for _, r := range got.Results {
+		g := "<none>"
+		if r.Repo != nil {
+			g = *r.Repo
+		}
+		if g != want[r.ID] {
+			t.Errorf("%s: repository %q, want %q", r.ID, g, want[r.ID])
+		}
+	}
+}

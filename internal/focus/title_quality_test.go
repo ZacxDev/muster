@@ -359,10 +359,14 @@ func TestARefusedTitleKeepsTheStoredOneAndTheNewDescription(t *testing.T) {
 // requests' repositories plus ONE for its checkout's (an owner/name: the
 // window's GitHub repository, else an agent's), a tie to the checkout's,
 // then to the newest pull request's; with no pull requests, the window's
-// GitHub owner/name, then the checkout folder or an agent's repository; ""
-// when none says. An <owner>/<name> comes out lower-cased (one spelling); a
-// folder's name as written. RepoKey lower-cases it. (No working-directory
-// step: a worktree or home folder is not a repository.)
+// GitHub owner/name, then an agent's owner/name; "" when none says. An
+// <owner>/<name> comes out lower-cased (one spelling). RepoKey lower-cases
+// it. (No working-directory step, and no checkout-folder step: a plain
+// folder — "home", "2026" — is not a repository.)
+//
+// Red at the commit before the plain-folder rule: every "is no repository"
+// row named the folder ("home", "2026", "161", "ledger-api-fix-rounding"),
+// as did "PRs that are not owner/name" and "an agent's short repository".
 //
 // Red on the rule before it: the checkout won over the pull requests (rows
 // "hub checkout", "work elsewhere", "majority over newest"), a two-repository
@@ -409,14 +413,21 @@ func TestRepoOf(t *testing.T) {
 			"", "", []string{"example-org/report-builder", "Example-Org/Ledger-API", "example-org/ledger-api"}, "example-org/ledger-api"},
 		{"no PRs: the window's GitHub repository",
 			"example-org/ledger-api", "ledger-api-fix-rounding", nil, "example-org/ledger-api"},
-		{"no PRs, no GitHub repository: the folder",
-			"", "ledger-api-fix-rounding", nil, "ledger-api-fix-rounding"},
+		{"no PRs, no GitHub repository: a checkout folder is no repository",
+			"", "ledger-api-fix-rounding", nil, ""},
+		{"a plain folder (a home directory) is no repository", "", "home", nil, ""},
+		{"a plain folder (a year) is no repository", "", "2026", nil, ""},
+		{"a plain folder (a number) is no repository", "", "161", nil, ""},
+		{"a plain folder with PRs elsewhere: the PRs' repository",
+			"", "2026", []string{"example-org/report-builder"}, "example-org/report-builder"},
+		{"a GitHub checkout with no PRs: its repository, not its folder",
+			"example-org/ledger-api", "2026", nil, "example-org/ledger-api"},
 		{"PRs that are not owner/name are not PRs",
-			"", "ledger-api-fix-rounding", []string{"report-builder", "a/b/c"}, "ledger-api-fix-rounding"},
+			"", "ledger-api-fix-rounding", []string{"report-builder", "a/b/c"}, ""},
 		{"one spelling: an agent's owner/name lower-cased",
 			"", "Example-Org/Ledger-API", nil, "example-org/ledger-api"},
-		{"a folder name keeps its case",
-			"", "Ledger-Notes", nil, "Ledger-Notes"},
+		{"an agent's short repository name is no owner/name: none",
+			"", "Ledger-Notes", nil, ""},
 		{"a path is no folder name", "", "a/b/c", nil, ""},
 		{"nothing", "", "", nil, ""},
 	} {

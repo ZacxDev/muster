@@ -22,9 +22,13 @@ func repoChipFixtures(now time.Time) ([]AgentCardView, []MirrorCardView) {
 		// GitHub origin and checkout folder disagree: the origin wins, lower-cased.
 		{Host: "box-a", Session: "w", Window: "@1", Label: "fig:1", Online: true, GitHubRepo: "Orchard-Labs/Fig-Press", Repo: "fp-worktree-2",
 			Focus: &FocusView{Title: "Pruning the fig orchard", UpdatedAt: now.Add(-5*24*time.Hour - 3*time.Hour)}},
-		// A checkout folder only: its name as written.
-		{Host: "box-a", Session: "w", Window: "@2", Label: "kiwi:2", Online: true, Repo: "Kiwi-Crate",
+		// A plain folder only (no GitHub origin, no pull requests): no
+		// repository — the folder's name is not one.
+		{Host: "box-a", Session: "w", Window: "@2", Label: "kiwi:2", Online: true, Repo: "2026",
 			Focus: &FocusView{Title: "Peeling the kiwi crate", UpdatedAt: now.Add(-2 * time.Hour)}},
+		// A home directory: no repository either.
+		{Host: "box-a", Session: "w", Window: "@7", Label: "date:7", Online: true, Repo: "home",
+			Focus: &FocusView{Title: "Drying the dates", UpdatedAt: now.Add(-3 * time.Hour)}},
 		// No repository at all, and a focus: nothing extra.
 		{Host: "box-a", Session: "w", Window: "@3", Label: "plum:3", Online: true,
 			Focus: &FocusView{Title: "Stewing the plum jam", UpdatedAt: now.Add(-30 * time.Hour)}},
@@ -35,7 +39,11 @@ func repoChipFixtures(now time.Time) ([]AgentCardView, []MirrorCardView) {
 // TestThePillsAndRowsCarryTheRepository: each entry's data-switcher-repo is
 // its repository's short name and data-switcher-repo-full the whole label,
 // on a switcher pill and on a sidebar row alike; an entry with no repository
-// carries neither (no placeholder).
+// — none at all, or only a plain folder ("2026", "home") — carries neither (no
+// placeholder, no chip naming the folder).
+//
+// Red at the commit before the plain-folder rule: kiwi:2 and date:7 carried
+// data-switcher-repo="2026" / "home".
 func TestThePillsAndRowsCarryTheRepository(t *testing.T) {
 	now := time.Now()
 	list, mirrors := repoChipFixtures(now)
@@ -46,19 +54,20 @@ func TestThePillsAndRowsCarryTheRepository(t *testing.T) {
 		for _, c := range []struct{ code, want string }{
 			{"ag-wren", `data-switcher-repo="ledgerd" data-switcher-repo-full="bramble-co/ledgerd"`},
 			{"fig:1", `data-switcher-repo="fig-press" data-switcher-repo-full="orchard-labs/fig-press"`},
-			{"kiwi:2", `data-switcher-repo="Kiwi-Crate" data-switcher-repo-full="Kiwi-Crate"`},
 		} {
 			if el := entryOf(html, c.code); !strings.Contains(el, c.want) {
 				t.Errorf("%s: %s lacks %s:\n%s", name, c.code, c.want, el)
 			}
 		}
-		// CONTROL: no repository, no attribute — but the entry is there, with its focus.
-		el := entryOf(html, "plum:3")
-		if el == "" {
-			t.Fatalf("%s: plum:3 is not drawn", name)
-		}
-		if strings.Contains(el, "data-switcher-repo") {
-			t.Errorf("%s: an entry with no repository carries one:\n%s", name, el)
+		// No repository, no attribute — but the entry is there, with its focus.
+		for _, code := range []string{"plum:3", "kiwi:2", "date:7"} {
+			el := entryOf(html, code)
+			if el == "" {
+				t.Fatalf("%s: %s is not drawn", name, code)
+			}
+			if strings.Contains(el, "data-switcher-repo") {
+				t.Errorf("%s: %s, with no repository, carries one:\n%s", name, code, el)
+			}
 		}
 	}
 	// The pill (what the dock's row draws) carries its focus title and age beside the repo.
@@ -69,15 +78,16 @@ func TestThePillsAndRowsCarryTheRepository(t *testing.T) {
 
 // TestTheSwitcherItemsRepositoryIsTheFleetRule: SwitcherItem.Repository is
 // focus.RepoOf's label — an <owner>/<name> lower-cased, the GitHub origin
-// over the checkout folder, a folder's name kept as written, "" for none.
-// Literal values, one per entry.
+// over the checkout folder, "" for none — a plain folder's name included.
+// Literal values, one per entry. Red at the commit before the plain-folder
+// rule: kiwi:2 "2026", date:7 "home".
 func TestTheSwitcherItemsRepositoryIsTheFleetRule(t *testing.T) {
 	list, mirrors := repoChipFixtures(time.Now())
 	got := map[string]string{}
 	for _, it := range NewSwitcher(list, mirrors, nil, SwitcherCurrent{}).All {
 		got[it.Code] = it.Repository
 	}
-	for code, want := range map[string]string{"ag-wren": "bramble-co/ledgerd", "fig:1": "orchard-labs/fig-press", "kiwi:2": "Kiwi-Crate", "plum:3": ""} {
+	for code, want := range map[string]string{"ag-wren": "bramble-co/ledgerd", "fig:1": "orchard-labs/fig-press", "kiwi:2": "", "date:7": "", "plum:3": ""} {
 		if got[code] != want {
 			t.Errorf("%s: repository %q, want %q (all: %v)", code, got[code], want, got)
 		}
@@ -85,8 +95,9 @@ func TestTheSwitcherItemsRepositoryIsTheFleetRule(t *testing.T) {
 }
 
 // TestTheRepoChipsLabelIsEscaped: a checkout folder's name is a host's word
-// (untrusted); markup in it reaches the page as text inside the attribute,
-// never as an element or a broken-out attribute.
+// (untrusted); markup in it reaches the page as text inside the attribute (the
+// search words), never as an element or a broken-out attribute — and, a plain
+// folder's name being no repository, never as a chip.
 func TestTheRepoChipsLabelIsEscaped(t *testing.T) {
 	mirrors := []MirrorCardView{{Host: "box-a", Session: "w", Window: "@4", Label: "quince:4", Online: true, Repo: `q"x<b>&y`}}
 	for name, html := range map[string]string{
@@ -94,8 +105,11 @@ func TestTheRepoChipsLabelIsEscaped(t *testing.T) {
 		"the sidebar":  renderString(t, NavAgentsList(nil, mirrors, "", time.Now())),
 	} {
 		el := entryOf(html, "quince:4")
-		if want := `data-switcher-repo="q&#34;x&lt;b&gt;&amp;y"`; !strings.Contains(el, want) {
+		if want := `data-switcher-words="q&#34;x&lt;b&gt;&amp;y w box-a"`; !strings.Contains(el, want) {
 			t.Errorf("%s: lacks %s:\n%s", name, want, el)
+		}
+		if strings.Contains(el, "data-switcher-repo") {
+			t.Errorf("%s: a folder's name drew a chip:\n%s", name, el)
 		}
 		if strings.Contains(html, "<b>") {
 			t.Errorf("%s: the folder's markup reached the page as markup", name)
@@ -103,13 +117,11 @@ func TestTheRepoChipsLabelIsEscaped(t *testing.T) {
 	}
 }
 
-// TestRepoShortName: the chip says an <owner>/<name>'s name alone, a folder's
-// name as it is, and nothing for none.
+// TestRepoShortName: the chip says an <owner>/<name>'s name alone, and
+// nothing for none.
 func TestRepoShortName(t *testing.T) {
 	for in, want := range map[string]string{
 		"orchard-labs/fig-press": "fig-press",
-		"Kiwi-Crate":             "Kiwi-Crate",
-		"  plum-tools  ":         "plum-tools",
 		"":                       "",
 	} {
 		if got := RepoShortName(in); got != want {
@@ -141,8 +153,9 @@ func TestTheChipWeighsTheCachedPullRequests(t *testing.T) {
 // TestTypingTheChipsTextFindsTheEntry: the palette and the dock's filter
 // match data-switcher-words, so the chip's repository is among them whenever
 // it is not the folder word already there — a worktree folder under a GitHub
-// origin (fig:1), pull requests landing elsewhere (pear:5) — and is not
-// repeated when it is (kiwi:2, folder and chip alike). Literal words.
+// origin (fig:1), pull requests landing elsewhere (pear:5) — and a plain
+// folder, which has no chip, adds no repository word: only its folder word
+// (kiwi:2, date:7). Literal words.
 func TestTypingTheChipsTextFindsTheEntry(t *testing.T) {
 	list, mirrors := repoChipFixtures(time.Now())
 	mirrors = append(mirrors, MirrorCardView{Host: "box-a", Session: "w", Window: "@5", Label: "pear:5", Online: true,
@@ -154,7 +167,8 @@ func TestTypingTheChipsTextFindsTheEntry(t *testing.T) {
 	for code, want := range map[string]string{
 		"fig:1":  "fp-worktree-2 orchard-labs/fig-press w box-a",
 		"pear:5": "hub-infra orchard-labs/cider-mill w box-a",
-		"kiwi:2": "kiwi-crate w box-a",
+		"kiwi:2": "2026 w box-a",
+		"date:7": "home w box-a",
 		"plum:3": "w box-a",
 	} {
 		if words[code] != want {
