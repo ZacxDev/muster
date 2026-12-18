@@ -1,4 +1,4 @@
--- muster 0247 — A FAILED TURN'S KIND, STORED WITH ITS OUTCOME
+-- muster 0249 — A FAILED TURN'S KIND, STORED WITH ITS OUTCOME
 -- (internal/agentoutcome store.go Fail; internal/api agent_outcome.go
 -- turnFailureCounts; internal/ui agent_outcome.go).
 --
@@ -18,13 +18,13 @@
 -- Like the other outcome columns (0088, 0222) it does NOT write updated_at and
 -- is written as the system (internal/api outcomeCtx). Inert without its code:
 -- an older image never reads or writes them. Idempotent (IF NOT EXISTS). Must
--- apply after its predecessor, 0246_plugin_content_policies (the contiguity
+-- apply after its predecessor, 0248_plugin_post_metrics (#1497; the contiguity
 -- test refuses a gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads them):
 --   ALTER TABLE public.agents DROP COLUMN IF EXISTS outcome_failure_type,
 --     DROP COLUMN IF EXISTS outcome_failure_code;
---   DELETE FROM schema_migrations WHERE version = 247;
+--   DELETE FROM schema_migrations WHERE version = 249;
 
 SET LOCAL lock_timeout = '3s';
 

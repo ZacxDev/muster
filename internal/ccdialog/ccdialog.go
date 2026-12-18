@@ -125,6 +125,9 @@ func screenLines(capture string) (text, undimmed []string) {
 // permission prompt, and at its prompt with those words in the transcript and
 // in the input box (cmd/ccd/testdata/pane_*_2.1.296.txt); and 2.1.289's
 // permission prompt, pickers and finished turns (internal/askdrive/testdata).
+// RewindDialog is OnScreen's name for the CLI's Rewind dialog.
+const RewindDialog = "the Rewind dialog"
+
 func OnScreen(capture string) (what string, shown bool) {
 	lines, _ := screenLines(capture)
 	if strings.ContainsRune(capture, 0x1b) {
@@ -138,6 +141,19 @@ func OnScreen(capture string) (what string, shown bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		if IsRule(lines[i]) {
 			from = i + 1
+			break
+		}
+	}
+	// THE REWIND DIALOG (Escape twice at an empty prompt opens it), measured on
+	// 2.1.289: under the last rule, "Rewind" heads it, and its keys pick a
+	// point of the conversation to go back to — named before the permission
+	// prompt it would otherwise be read as by its "Esc to cancel", and
+	// whatever its footer says.
+	for i := from; i < len(lines); i++ {
+		if t := strings.TrimSpace(lines[i]); t != "" {
+			if t == "Rewind" {
+				return RewindDialog, true
+			}
 			break
 		}
 	}

@@ -831,6 +831,9 @@ func (s *server) startNewConversation(ctx context.Context, pane paneRef) *failur
 			clearCommand, old, clearCommand)
 		err = s.term.Enter(ctx, pane)
 	} else {
+		if f := s.inputDraft(ctx, pane); f != nil {
+			return f
+		}
 		err = s.term.Paste(ctx, pane, clearCommand)
 	}
 	if err != nil && !errors.Is(err, errPastedNotSubmitted) {
@@ -865,87 +868,142 @@ func (s *server) startNewConversation(ctx context.Context, pane paneRef) *failur
 	}
 }
 
-// inputClearer is a terminal that can take ccd's own unsent text back out of
-// the CLI's input line (tmuxTerminal.ClearUnsent); found by assertion, so a
-// terminal without it leaves the line as it is and its not_submitted is
-// unconfirmed.
-type inputClearer interface {
-	// ClearUnsent clears pane's input line when — and only when — it still
-	// holds prompt, unsent; held reports that it did and is empty now. A
-	// line that does not hold it is never touched (held false). err: the
-	// screen could not be read or the keys not sent (nothing is known).
-	ClearUnsent(ctx context.Context, pane paneRef, prompt string) (held bool, err error)
-}
-
 // lateSubmitGrace is how long a turn whose text has LEFT the input line by its
 // submit deadline waits for the CLI's own (late) UserPromptSubmit of it.
 func (s *server) lateSubmitGrace() time.Duration { return s.cfg.SubmitTimeout / 4 }
 
+// clearKeyGap is the pause after each Escape, for the TUI to draw its answer.
+var clearKeyGap = 400 * time.Millisecond
+
 // settleUnsubmitted is a turn's end when no UserPromptSubmit matched its text
 // by the submit deadline: the submit, when the CLI took the text late (the
-// turn goes on, bound to it), else the not_submitted failure saying which of
-// the two the text is now:
+// turn goes on, bound to it), else the not_submitted failure saying which the
+// text is now:
 //
-//   - CLEARED (podagent.CodeInputCleared): the text was still in the input
-//     line, unsent, and ccd took it out. It never ran and never will, so the
-//     same text may be sent again — and the next prompt, whatever it is, is
-//     pasted into an empty line.
-//   - UNCONFIRMED (podagent.CodeUnconfirmed): the line did not hold it (the CLI
-//     submitted it, or it never arrived) and no submit of it came in the
-//     grace, or the screen could not be read. It may have run: a resend could
-//     run it twice.
+//   - CLEARED (podagent.CodeInputCleared): the input box held EXACTLY the text
+//     ccd pasted, unsent, and ccd took it out — the box found and EMPTY after,
+//     under no dialog, nothing submitted. It never ran, so the same text may be
+//     sent again, and the next prompt goes into an empty box.
+//   - UNCONFIRMED (podagent.CodeUnconfirmed): anything else — the box did not
+//     hold the text, a dialog or no box was on screen, something was submitted
+//     — and no submit of the text came in the grace. It may have run: a resend
+//     could run it twice.
 //
 // 🔴 WHY (measured in production): a side chat's first message was pasted into
 // a CLI started that same second. It sat in the input line through the retry
 // Enter (not_submitted); the retry's paste joined it, the CLI submitted the two
 // as ONE prompt, which matched neither paste — a second not_submitted — and
 // ran it with no turn bound to it, so the owner's turn was never marked and an
-// agent start the chief asked for in it fell back to an approval card. A line
-// left holding ccd's text is what joined them; it is never left holding it now.
+// agent start the chief asked for in it fell back to an approval card.
 //
-// 🔴 THE PANE IS NEVER TOUCHED ONCE ANYTHING WAS SUBMITTED. The clear is Escape
-// twice (tmuxTerminal.ClearUnsent), and Escape interrupts a running turn: so a
-// session that is busy (any UserPromptSubmit since the paste) or a line that
-// does not show the text is left alone.
+// 🔴 ONCE THE TURN MAY HAVE STARTED, THE PANE IS NOT TOUCHED AND NOTHING IS
+// CALLED CLEARED. The clear is Escape twice, and Escape interrupts a running
+// turn: so before EACH Escape, and before answering, the submit channel, busy
+// (any UserPromptSubmit since the paste) and the screen are read again; a
+// submit of the text seen at any point is the turn, and anything else that
+// says a turn began is UNCONFIRMED, by the late-submit grace.
 func (s *server) settleUnsubmitted(ctx context.Context, pane paneRef, prompt string, p *pendingTurn) (hookEvent, *failure) {
 	notSubmitted := func(code, why string) *failure {
 		return &failure{Status: http.StatusGatewayTimeout, Type: failNotSubmitted, Code: code,
 			Message: fmt.Sprintf("no UserPromptSubmit matching the pasted prompt within %s of the paste: %s", s.cfg.SubmitTimeout, why)}
 	}
-	select {
-	case ev := <-p.submitted:
-		return ev, nil
-	default:
+	// late is every path but a verified clear: the CLI's submit of the text in
+	// the grace is the turn, else it is unconfirmed.
+	late := func() (hookEvent, *failure) {
+		grace := time.NewTimer(s.lateSubmitGrace())
+		defer grace.Stop()
+		select {
+		case ev := <-p.submitted:
+			log.Printf("ccd: the CLI submitted the prompt after its deadline; the turn is bound to it")
+			return ev, nil
+		case <-grace.C:
+		case <-ctx.Done():
+		}
+		return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the prompt is not provably still unsent in the "+
+			"input line (the CLI may have taken it, a dialog or no input line is on screen, or it could not be read), "+
+			"so it may have run — attach to the pane")
 	}
-	s.mu.Lock()
-	busy := s.busy
-	s.mu.Unlock()
-	if c, ok := s.term.(inputClearer); ok && !busy {
-		held, err := c.ClearUnsent(ctx, pane, prompt)
-		switch {
-		case err == nil && held:
-			log.Printf("ccd: the prompt was still unsent in the input line at the submit deadline; ccd cleared it")
-			return hookEvent{}, notSubmitted(podagent.CodeInputCleared, "the prompt was still sitting unsent in the input "+
-				"line, and ccd cleared it, so it did not run")
-		case err != nil:
-			log.Printf("ccd: could not settle an unsubmitted prompt: %v", err)
-			return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the screen could not be read to say whether it is "+
-				"still in the input line, so it may yet run — attach to the pane")
+	// started reports a submit of the text (ev, the turn), or busy: any
+	// submit since the paste.
+	submitted := func() (hookEvent, bool) {
+		select {
+		case ev := <-p.submitted:
+			return ev, true
+		default:
+			return hookEvent{}, false
 		}
 	}
-	// Gone from the line (or ccd may not look): a late submit of it is this
-	// turn's, when it comes.
-	grace := time.NewTimer(s.lateSubmitGrace())
-	defer grace.Stop()
-	select {
-	case ev := <-p.submitted:
-		log.Printf("ccd: the CLI submitted the prompt after its deadline; the turn is bound to it")
-		return ev, nil
-	case <-grace.C:
-	case <-ctx.Done():
+	busy := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.busy
 	}
-	return hookEvent{}, notSubmitted(podagent.CodeUnconfirmed, "the prompt is no longer in the input line, so the CLI "+
-		"may have taken it without a matching hook, or a dialog had focus — it may have run; attach to the pane")
+	scr, ok := s.term.(inputScreen)
+	if !ok {
+		return late()
+	}
+	box := func() (boxState, bool) {
+		screen, err := scr.Screen(ctx, pane)
+		if err != nil {
+			return boxState{}, false
+		}
+		return readBox(screen), true
+	}
+	for i := 0; i < 2; i++ {
+		if ev, ok := submitted(); ok {
+			return ev, nil
+		}
+		if busy() {
+			return late()
+		}
+		if b, ok := box(); !ok || !b.holds(prompt) {
+			return late()
+		}
+		if err := scr.Escape(ctx, pane); err != nil {
+			return late()
+		}
+		select {
+		case <-time.After(clearKeyGap):
+		case <-ctx.Done():
+			return late()
+		}
+	}
+	if ev, ok := submitted(); ok {
+		return ev, nil
+	}
+	if b, ok := box(); !ok || !b.empty() || busy() {
+		return late()
+	}
+	if ev, ok := submitted(); ok {
+		return ev, nil
+	}
+	log.Printf("ccd: the prompt was still unsent in the input line at the submit deadline; ccd cleared it")
+	return hookEvent{}, notSubmitted(podagent.CodeInputCleared, "the prompt was still sitting unsent in the input "+
+		"line, and ccd cleared it, so it did not run")
+}
+
+// inputDraft refuses — before ccd types anything — a pane whose input box
+// holds text: someone's draft, or text left by anything else. ccd never
+// pastes beside it (the two would be submitted as one prompt). A failure of
+// the not_ready class (nothing was typed: the caller may send again), coded
+// podagent.CodeInputNotEmpty. nil when the box is empty, or when the screen
+// cannot be read or shows no box (Paste's own checks then decide: a dialog
+// refuses there).
+func (s *server) inputDraft(ctx context.Context, pane paneRef) *failure {
+	scr, ok := s.term.(inputScreen)
+	if !ok {
+		return nil
+	}
+	screen, err := scr.Screen(ctx, pane)
+	if err != nil {
+		return nil
+	}
+	if b := readBox(screen); b.dialog == "" && b.found && b.text != "" {
+		return &failure{Status: http.StatusServiceUnavailable, Type: failNotReady, Code: podagent.CodeInputNotEmpty,
+			Message: "the CLI's input line already holds text ccd did not type (someone's draft): nothing was typed, " +
+				"so it is not joined to this message — attach to the pane, or send again once it is empty"}
+	}
+	return nil
 }
 
 // notStartedFailure is runTurn's refusal while the CLI has sent no SessionStart.
@@ -1062,6 +1120,9 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 		s.mu.Unlock()
 	}()
 
+	if f := s.inputDraft(ctx, pane); f != nil {
+		return turnOutcome{}, f
+	}
 	if err := s.term.Paste(ctx, pane, prompt); err != nil {
 		return turnOutcome{}, s.pasteRefused(err)
 	}

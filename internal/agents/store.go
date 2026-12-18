@@ -256,7 +256,7 @@ type Agent struct {
 	// clears it, so it only ever names the failure being shown.
 	OutcomeDismissedAt *time.Time `json:"-"`
 	// OutcomeFailureType and OutcomeFailureCode are the current failure's
-	// kind as the runtime typed it (migration 0247): ccd's `type` ("" for an
+	// kind as the runtime typed it (migration 0249): ccd's `type` ("" for an
 	// untyped failure) and `code`. Type nil: a failure recorded before the
 	// columns, whose kind is not known.
 	OutcomeFailureType *string `json:"-"`

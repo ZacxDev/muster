@@ -44,7 +44,7 @@ type Store interface {
 	// but failed), and — when setStatus — status `error` with reason as its
 	// error_message, which moves updated_at (a real transition). applied is
 	// whether the OUTCOME moved (the one push); the status is written either way.
-	// kind is the failure as the runtime typed it (migration 0247), stored
+	// kind is the failure as the runtime typed it (migration 0249), stored
 	// beside reason.
 	Fail(ctx context.Context, id int64, reason string, kind FailureKind, setStatus bool, now time.Time) (applied bool, err error)
 	// Clear makes the agent untracked again ("" outcome) when its outcome is one

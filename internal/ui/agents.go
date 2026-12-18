@@ -83,7 +83,7 @@ type AgentCardView struct {
 	// above the transcript and a marker on the sidebar row (agent_outcome.go).
 	Outcome       string
 	OutcomeReason string
-	// OutcomeFailure is a FAILED outcome's kind as stored (migration 0247),
+	// OutcomeFailure is a FAILED outcome's kind as stored (migration 0249),
 	// nil for one recorded before it was: the notice's words
 	// (outcomeReasonOf).
 	OutcomeFailure *TurnFailureKind

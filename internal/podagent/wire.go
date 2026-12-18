@@ -55,6 +55,9 @@ const (
 	// CodeUnconfirmed: ccd cannot say: the text left the input line with no
 	// submit of it, or the screen could not be read. It may have run.
 	CodeUnconfirmed = "unconfirmed"
+	// CodeInputNotEmpty (a not_ready): the input line already held text ccd
+	// did not type, so nothing was typed beside it.
+	CodeInputNotEmpty = "input_not_empty"
 )
 
 type Failure struct {

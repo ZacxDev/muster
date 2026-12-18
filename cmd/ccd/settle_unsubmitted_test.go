@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,13 +14,15 @@ import (
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
-// inputLineCLI is a terminal with an INPUT LINE, as the real TUI has one: a
-// paste adds its text to the line (after a newline when it already holds
-// text), and an Enter submits the whole line as ONE prompt — but only once the
-// TUI takes input (ready). Before that the text sits in the line and every
-// Enter is lost: the shape a CLI started the same second as the paste showed
-// in production. late, when set, has the CLI submit the line by itself that
-// long after the paste (a late take).
+// inputLineCLI is a terminal with an INPUT BOX drawn on a screen, as the real
+// TUI has one: a paste adds its text to the box (after a newline when it
+// already holds text), and an Enter submits the whole box as ONE prompt — but
+// only once the TUI takes input (ready). Before that the text sits in the box
+// and every Enter is lost: the shape a CLI started the same second as the
+// paste showed in production. Escape twice clears a box; twice on an empty one
+// opens the Rewind dialog. onEscape runs at each Escape (n counts from 1), for
+// what the CLI does meanwhile; late has the CLI take the box by itself (it
+// leaves the box at once, and is reported that long after the paste).
 type inputLineCLI struct {
 	t   *testing.T
 	srv *server
@@ -29,13 +32,17 @@ type inputLineCLI struct {
 	line      string
 	ready     bool
 	late      time.Duration
-	clearable bool // implements the clear (else ClearUnsent errors)
+	dialog    string // drawn in place of the box ("" none)
+	noBox     bool   // the screen shows no input box at all
+	unread    bool   // the screen cannot be read
+	escapes   int
+	armed     bool // one Escape pressed on a box with text
+	onEscape  func(n int)
 	pastes    []string
-	clears    int
 	submitted []string
 }
 
-func (c *inputLineCLI) Paste(ctx context.Context, pane paneRef, text string) error {
+func (c *inputLineCLI) Paste(_ context.Context, _ paneRef, text string) error {
 	c.mu.Lock()
 	c.pastes = append(c.pastes, text)
 	if c.line != "" {
@@ -45,12 +52,10 @@ func (c *inputLineCLI) Paste(ctx context.Context, pane paneRef, text string) err
 	late := c.late
 	c.mu.Unlock()
 	if late > 0 {
-		// The CLI starts taking the line at once (it leaves the line) and
-		// reports it late.
 		time.AfterFunc(late/4, func() { c.set(func(c *inputLineCLI) { c.line = "" }) })
 		time.AfterFunc(late, func() { c.report(text) })
 	}
-	return c.Enter(ctx, pane)
+	return c.Enter(context.Background(), paneRef{})
 }
 
 func (c *inputLineCLI) Enter(context.Context, paneRef) error {
@@ -67,14 +72,29 @@ func (c *inputLineCLI) Enter(context.Context, paneRef) error {
 }
 
 // report is the CLI submitting prompt: its hooks and its transcript.
-func (c *inputLineCLI) report(prompt string) {
+func (c *inputLineCLI) report(prompt string) { c.reportHook(prompt, false) }
+
+// reportHook is report, its UserPromptSubmit delivered before it returns when
+// sync (the hook already in when ccd next looks).
+func (c *inputLineCLI) reportHook(prompt string, sync bool) {
 	c.mu.Lock()
 	c.submitted = append(c.submitted, prompt)
 	c.mu.Unlock()
 	path := filepath.Join(c.dir, "projects", "-data-workspace", fixtureSessionID+".jsonl")
-	go func() {
+	submit := func() {
 		c.srv.onHook(hookEvent{Event: "UserPromptSubmit", SessionID: fixtureSessionID, TranscriptPath: path,
 			PromptID: fixturePromptID, Prompt: prompt})
+	}
+	if sync {
+		submit()
+	}
+	go func() {
+		if !sync {
+			submit()
+		} else {
+			// The turn runs a while: busy until its Stop.
+			time.Sleep(100 * time.Millisecond)
+		}
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			c.t.Error(err)
 			return
@@ -87,19 +107,52 @@ func (c *inputLineCLI) report(prompt string) {
 	}()
 }
 
-func (c *inputLineCLI) ClearUnsent(_ context.Context, _ paneRef, prompt string) (bool, error) {
+const screenRule = "────────────────────────────────────────────────────────────"
+
+func (c *inputLineCLI) Screen(context.Context, paneRef) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.clearable {
-		return false, os.ErrPermission
+	switch {
+	case c.unread:
+		return "", errors.New("capture-pane failed")
+	case c.noBox:
+		return "  ⎿  some output\n  more output\n", nil
+	case c.dialog != "":
+		return "  ⎿  some output\n" + screenRule + "\n" + c.dialog + "\n", nil
 	}
-	first, _, _ := strings.Cut(prompt, "\n")
-	if !strings.Contains(c.line, first) {
-		return false, nil
+	box := "❯ "
+	for i, l := range strings.Split(c.line, "\n") {
+		if i == 0 {
+			box += l
+		} else {
+			box += "\n  " + l
+		}
 	}
-	c.clears++
-	c.line = ""
-	return true, nil
+	return "  ⎿  some output\n" + screenRule + "\n" + box + "\n" + screenRule + "\n  ctx: 0%\n", nil
+}
+
+func (c *inputLineCLI) Escape(context.Context, paneRef) error {
+	c.mu.Lock()
+	c.escapes++
+	n := c.escapes
+	switch {
+	case c.dialog != "":
+	case c.line == "" && c.armed:
+		c.dialog = "  Rewind\n  Nothing to rewind to yet.\n  Esc to cancel"
+		c.armed = false
+	case c.line == "":
+		c.armed = true
+	case c.armed:
+		c.line, c.armed = "", false
+	default:
+		c.armed = true
+	}
+	f := c.onEscape
+	c.mu.Unlock()
+	if f != nil {
+		f(n)
+	}
+	return nil
 }
 
 func (c *inputLineCLI) Alive(context.Context, paneRef) error { return nil }
@@ -110,20 +163,23 @@ func (c *inputLineCLI) set(f func(c *inputLineCLI)) {
 	f(c)
 }
 
-func (c *inputLineCLI) state() (pastes []string, clears int, submitted []string, line string) {
+func (c *inputLineCLI) state() (pastes []string, escapes int, submitted []string, line string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]string(nil), c.pastes...), c.clears, append([]string(nil), c.submitted...), c.line
+	return append([]string(nil), c.pastes...), c.escapes, append([]string(nil), c.submitted...), c.line
 }
 
 func newInputLine(t *testing.T) (*server, *inputLineCLI) {
 	t.Helper()
+	old := clearKeyGap
+	clearKeyGap = 20 * time.Millisecond
+	t.Cleanup(func() { clearKeyGap = old })
 	dir := t.TempDir()
 	bearer, err := resolveBearer(knownHooksToken, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cli := &inputLineCLI{t: t, dir: dir, clearable: true}
+	cli := &inputLineCLI{t: t, dir: dir}
 	srv := newServer(serverConfig{Bearer: bearer, ConfigDir: dir, SubmitTimeout: 400 * time.Millisecond,
 		TurnTimeout: 5 * time.Second, TranscriptGrace: 200 * time.Millisecond}, cli, newAuthTracker())
 	cli.srv = srv
@@ -133,38 +189,36 @@ func newInputLine(t *testing.T) (*server, *inputLineCLI) {
 }
 
 // failureCode is a failure body's code.
-func failureCode(t *testing.T, body string) string {
-	t.Helper()
-	for _, part := range []string{`"code":"` + podagent.CodeInputCleared + `"`, `"code":"` + podagent.CodeUnconfirmed + `"`} {
-		if strings.Contains(body, part) {
-			return strings.TrimSuffix(strings.TrimPrefix(part, `"code":"`), `"`)
-		}
+func failureCode(body string) string {
+	_, rest, ok := strings.Cut(body, `"code":"`)
+	if !ok {
+		return ""
 	}
-	return ""
+	code, _, _ := strings.Cut(rest, `"`)
+	return code
 }
 
-// 🔴 A PROMPT LEFT UNSENT IN THE INPUT LINE IS TAKEN BACK OUT, SO THE NEXT ONE
-// IS SUBMITTED ALONE — the same text again (a Retry) or a different one. The
-// first send's paste sits in the line of a CLI not yet taking input; at the
-// deadline ccd clears it and says so (not_submitted, input_cleared: it did
-// not run). The CLI then takes input, and the next send submits exactly its
-// own text, once, and is the turn (200). Before the fix the second paste
-// joined the first ("a\nb"), which matched neither: a second not_submitted
-// while the CLI ran the joined prompt unbound.
+// 🔴 A PROMPT LEFT UNSENT IN THE INPUT BOX IS TAKEN BACK OUT, SO THE NEXT ONE
+// IS SUBMITTED ALONE — the same text again (a Retry) or a different one. At
+// the deadline the box holds exactly the text ccd pasted; ccd presses Escape
+// twice, finds the box EMPTY, and says input_cleared (it did not run). The
+// CLI then takes input, and the next send submits exactly its own text, once,
+// and is the turn. Before the fix the second paste joined the first, which
+// matched neither: a second not_submitted while the CLI ran the joined prompt.
 func TestAnUnsentPromptIsClearedSoTheNextOneSubmitsAlone(t *testing.T) {
 	for _, c := range []struct{ name, first, next string }{
 		{"the same text again", "start one throwaway agent", "start one throwaway agent"},
-		{"a different message", "start one throwaway agent", "never mind, just say hello"},
+		{"a different message", "start one throwaway agent\nand stop", "never mind, just say hello"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv, cli := newInputLine(t)
 			url := gatewayServer(t, srv).URL
 			code, body := postResponses(t, url, pinnedDerivation, c.first)
-			if code != http.StatusGatewayTimeout || errType(t, body) != failNotSubmitted || failureCode(t, body) != podagent.CodeInputCleared {
+			if code != http.StatusGatewayTimeout || errType(t, body) != failNotSubmitted || failureCode(body) != podagent.CodeInputCleared {
 				t.Fatalf("first send into a CLI not taking input: %d %s, want 504 not_submitted input_cleared", code, body)
 			}
-			if _, clears, submitted, line := cli.state(); clears != 1 || line != "" || len(submitted) != 0 {
-				t.Fatalf("after the first send: %d clears, line %q, submitted %q", clears, line, submitted)
+			if _, escapes, submitted, line := cli.state(); escapes != 2 || line != "" || len(submitted) != 0 {
+				t.Fatalf("after the first send: %d Escapes, box %q, submitted %q", escapes, line, submitted)
 			}
 			cli.set(func(c *inputLineCLI) { c.ready = true })
 			code, body = postResponses(t, url, pinnedDerivation, c.next)
@@ -178,92 +232,171 @@ func TestAnUnsentPromptIsClearedSoTheNextOneSubmitsAlone(t *testing.T) {
 	}
 }
 
-// A text the CLI takes LATE — after the deadline, while ccd settles it — is
-// this turn's: the turn is bound to it and answers 200, with nothing cleared
-// and nothing pasted again.
+// A text the CLI takes LATE is this turn's: when it has left the box by the
+// deadline, and when its submit lands BETWEEN ccd's two Escapes. Each answers
+// 200 bound to it — never unconfirmed, and never "cleared".
 func TestALateSubmitIsBoundAsTheTurn(t *testing.T) {
-	srv, cli := newInputLine(t)
-	// The line is empty at the deadline (the CLI is taking it), and the CLI
-	// reports it inside the grace.
-	cli.set(func(c *inputLineCLI) { c.late = 450 * time.Millisecond })
-	code, body := postResponses(t, gatewayServer(t, srv).URL, pinnedDerivation, "late text")
-	if code != http.StatusOK {
-		t.Fatalf("a late submit: %d %s, want 200 bound to it", code, body)
-	}
-	if pastes, clears, submitted, _ := cli.state(); len(pastes) != 1 || len(submitted) != 1 || submitted[0] != "late text" {
-		t.Fatalf("pastes %q clears %d submitted %q", pastes, clears, submitted)
-	}
+	t.Run("gone from the box by the deadline", func(t *testing.T) {
+		srv, cli := newInputLine(t)
+		cli.set(func(c *inputLineCLI) { c.late = 450 * time.Millisecond })
+		if code, body := postResponses(t, gatewayServer(t, srv).URL, pinnedDerivation, "late text"); code != http.StatusOK {
+			t.Fatalf("%d %s, want 200 bound to it", code, body)
+		}
+		if _, escapes, submitted, _ := cli.state(); escapes != 0 || len(submitted) != 1 {
+			t.Fatalf("%d Escapes, submitted %q", escapes, submitted)
+		}
+	})
+	t.Run("submitted between the Escapes", func(t *testing.T) {
+		srv, cli := newInputLine(t)
+		cli.set(func(c *inputLineCLI) {
+			c.onEscape = func(n int) {
+				if n == 1 { // the CLI takes the box after the first Escape; its hook is in
+					c.set(func(c *inputLineCLI) { c.line = "" })
+					c.reportHook("between the escapes", true)
+				}
+			}
+		})
+		code, body := postResponses(t, gatewayServer(t, srv).URL, pinnedDerivation, "between the escapes")
+		if code != http.StatusOK {
+			t.Fatalf("%d %s, want 200 bound to the late submit", code, body)
+		}
+		if _, escapes, _, _ := cli.state(); escapes != 1 {
+			t.Fatalf("%d Escapes, want 1 (no Escape once the turn began)", escapes)
+		}
+	})
 }
 
-// A text that is no longer in the line and never reported is UNCONFIRMED — it
-// may have run — and the pane is not touched; nor is it when the screen cannot
-// be read, or once anything was submitted since the paste.
-func TestAnUnconfirmedPromptIsNeverClearedOrCalledUnrun(t *testing.T) {
-	srv, cli := newInputLine(t)
-	url := gatewayServer(t, srv).URL
-	// Gone from the line, never reported (in time).
-	cli.set(func(c *inputLineCLI) { c.late = 1200 * time.Millisecond })
-	code, body := postResponses(t, url, pinnedDerivation, "vanished text")
-	if code != http.StatusGatewayTimeout || failureCode(t, body) != podagent.CodeUnconfirmed {
-		t.Fatalf("a vanished text: %d %s, want 504 unconfirmed", code, body)
-	}
-	if _, clears, _, _ := cli.state(); clears != 0 {
-		t.Fatalf("%d clears of a line that did not hold the text", clears)
-	}
-	// The screen cannot be read: unconfirmed.
-	srv2, cli2 := newInputLine(t)
-	cli2.set(func(c *inputLineCLI) { c.clearable = false })
-	if code, body := postResponses(t, gatewayServer(t, srv2).URL, pinnedDerivation, "unreadable"); code != http.StatusGatewayTimeout ||
-		failureCode(t, body) != podagent.CodeUnconfirmed {
-		t.Fatalf("an unreadable screen: %d %s, want 504 unconfirmed", code, body)
-	}
-	// Busy (an operator's own submit came in): never touched.
-	srv3, cli3 := newInputLine(t)
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		srv3.onHook(hookEvent{Event: "UserPromptSubmit", SessionID: fixtureSessionID, PromptID: "typed-in-the-terminal", Prompt: "something else"})
-	}()
-	if code, body := postResponses(t, gatewayServer(t, srv3).URL, pinnedDerivation, "busy text"); code != http.StatusGatewayTimeout ||
-		failureCode(t, body) != podagent.CodeUnconfirmed {
-		t.Fatalf("a busy session: %d %s, want 504 unconfirmed", code, body)
-	}
-	if _, clears, _, _ := cli3.state(); clears != 0 {
-		t.Fatalf("a busy session's line was cleared (%d): an Escape would interrupt its turn", clears)
-	}
-}
-
-// The input line as the measured screens draw it (inputline.go's header): the
-// text between the last two rules, a one-line, a three-line and a collapsed
-// paste held; the placeholder, an operator's own words and a screen with no
-// input line not.
-func TestTheInputLineIsReadFromTheScreen(t *testing.T) {
-	rule := strings.Repeat("─", 60)
-	screen := func(body string) string {
-		return "  ⎿  SessionStart:startup says: hello\n" + rule + "\n" + body + "\n" + rule + "\n  ctx: 0%\n  ⏸ manual mode on\n"
-	}
-	prompt := "start one throwaway agent on the repo, reply hello and stop\nsecond line"
-	for _, c := range []struct {
-		name, body string
-		want       bool
+// 🔴 NOTHING THAT SAYS A TURN MAY HAVE BEGUN IS EVER "CLEARED" (so no Retry is
+// offered): the CLI takes the box at the deadline and a permission prompt
+// appears; any other submit arrives; the screen shows no box, or cannot be
+// read; the box holds a collapsed paste ccd cannot tell is its own, or
+// another's text. Each is unconfirmed, and no Escape follows what started it.
+func TestAnUnconfirmedPromptIsNeverCalledCleared(t *testing.T) {
+	cases := []struct {
+		name     string
+		setup    func(c *inputLineCLI, srv *server)
+		maxEsc   int
+		wantLine string
 	}{
-		{"one line", "❯ start one throwaway agent on the repo, reply hello and stop", true},
-		{"wrapped and joined", "❯ start one   throwaway agent on the repo,\n  reply hello and stop", true},
-		{"three lines", "❯ start one throwaway agent on the repo, reply hello and stop\n  second line", true},
-		{"collapsed", "❯ [Pasted text #1 +39 lines]", true},
-		{"placeholder", `❯ Try "fix typecheck errors"`, false},
-		{"another's words", "❯ something the operator typed", false},
-		{"empty", "❯", false},
+		{"taken at the deadline, then a permission prompt", func(c *inputLineCLI, _ *server) {
+			c.onEscape = func(n int) {
+				if n == 1 {
+					c.set(func(c *inputLineCLI) {
+						c.line = ""
+						c.dialog = "  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n  Esc to cancel"
+					})
+				}
+			}
+		}, 1, ""},
+		{"a permission prompt after the second Escape", func(c *inputLineCLI, _ *server) {
+			c.onEscape = func(n int) {
+				if n == 2 {
+					c.set(func(c *inputLineCLI) {
+						c.line = ""
+						c.dialog = "  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n  Esc to cancel"
+					})
+				}
+			}
+		}, 2, ""},
+		{"the box still holds it after both Escapes", func(c *inputLineCLI, _ *server) {
+			c.onEscape = func(n int) {
+				if n == 2 {
+					c.set(func(c *inputLineCLI) { c.line = "unconfirmed text" })
+				}
+			}
+		}, 2, ""},
+		{"another submit arrives", func(c *inputLineCLI, srv *server) {
+			c.onEscape = func(n int) {
+				if n == 1 {
+					srv.onHook(hookEvent{Event: "UserPromptSubmit", SessionID: fixtureSessionID, PromptID: "terminal", Prompt: "other"})
+				}
+			}
+		}, 1, "unconfirmed text"},
+		{"no input box on screen", func(c *inputLineCLI, _ *server) { c.noBox = true }, 0, "unconfirmed text"},
+		{"the screen cannot be read", func(c *inputLineCLI, _ *server) { c.unread = true }, 0, "unconfirmed text"},
+		{"a collapsed paste", func(c *inputLineCLI, _ *server) {
+			c.onEscape = nil
+			c.line = ""
+		}, 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, cli := newInputLine(t)
+			cli.set(func(c *inputLineCLI) { tc.setup(c, srv) })
+			text := "unconfirmed text"
+			if tc.name == "a collapsed paste" {
+				// The box shows the CLI's collapse, not the text.
+				go func() {
+					time.Sleep(100 * time.Millisecond)
+					cli.set(func(c *inputLineCLI) { c.line = "[Pasted text #1 +39 lines]" })
+				}()
+			}
+			code, body := postResponses(t, gatewayServer(t, srv).URL, pinnedDerivation, text)
+			if code != http.StatusGatewayTimeout || failureCode(body) != podagent.CodeUnconfirmed {
+				t.Fatalf("%d %s, want 504 unconfirmed", code, body)
+			}
+			if _, escapes, _, _ := cli.state(); escapes > tc.maxEsc {
+				t.Fatalf("%d Escapes, want at most %d", escapes, tc.maxEsc)
+			}
+		})
+	}
+}
+
+// 🔴 ccd NEVER PASTES BESIDE A DRAFT. A box already holding text ccd did not
+// type (an operator's draft) is refused before anything is typed: not_ready
+// (input_not_empty), nothing pasted, the draft left as it was. An empty box,
+// or one showing the CLI's dim suggestion, takes the paste.
+func TestADraftInTheBoxIsNeverPastedBeside(t *testing.T) {
+	srv, cli := newInputLine(t)
+	cli.set(func(c *inputLineCLI) { c.line, c.ready = "half-typed operator draft", true })
+	url := gatewayServer(t, srv).URL
+	code, body := postResponses(t, url, pinnedDerivation, "the chief's message")
+	if code != http.StatusServiceUnavailable || errType(t, body) != failNotReady || failureCode(body) != podagent.CodeInputNotEmpty {
+		t.Fatalf("%d %s, want 503 not_ready input_not_empty", code, body)
+	}
+	if pastes, escapes, _, line := cli.state(); len(pastes) != 0 || escapes != 0 || line != "half-typed operator draft" {
+		t.Fatalf("pastes %q, %d Escapes, box %q: the draft was touched", pastes, escapes, line)
+	}
+	cli.set(func(c *inputLineCLI) { c.line = "" })
+	if code, body := postResponses(t, url, pinnedDerivation, "the chief's message"); code != http.StatusOK {
+		t.Fatalf("an empty box: %d %s", code, body)
+	}
+	// The real CLI's dim suggestion is an empty box (ccdialog.InputBox).
+	if b := readBox(ghostPane(t)); !b.empty() {
+		t.Errorf("the ghost suggestion is read as a draft: %+v", b)
+	}
+}
+
+// The box is EXACTLY ccd's text, white space folded — not a box that merely
+// contains it, and never a collapsed paste.
+func TestTheBoxHoldsOnlyExactlyThePastedText(t *testing.T) {
+	b := func(text string) boxState { return boxState{found: true, text: text} }
+	const p = "start one agent\n  and stop"
+	for _, c := range []struct {
+		box  boxState
+		want bool
+	}{
+		{b("start one agent\nand stop"), true},
+		{b("start one   agent and stop"), true},
+		{b("draft start one agent\nand stop"), false},
+		{b("[Pasted text #1 +1 lines]"), false},
+		{b(""), false},
+		{boxState{dialog: "x", found: true, text: p}, false},
+		{boxState{text: p}, false},
 	} {
-		if got := inputLineHolds(screen(c.body), prompt); got != c.want {
-			t.Errorf("%s: holds %v, want %v", c.name, got, c.want)
+		if got := c.box.holds(p); got != c.want {
+			t.Errorf("%+v holds: %v, want %v", c.box, got, c.want)
 		}
 	}
-	if inputLineHolds("no rules here\n❯ start one throwaway agent", prompt) {
-		t.Error("a screen with no input line holds the prompt")
+}
+
+// ghostPane is the real CLI's idle pane with its dim suggestion
+// (internal/ccdialog testdata).
+func ghostPane(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("../../internal/ccdialog/testdata/pane_idle_ghost_2.1.289.ansi")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// The LAST pair of rules: a rule in the transcript above is not the line.
-	two := rule + "\n❯ start one throwaway agent on the repo, reply hello and stop\n" + rule + "\nreply\n" + screen("❯")
-	if inputLineHolds(two, prompt) {
-		t.Error("the text above the input line was read as the line")
-	}
+	return string(b)
 }

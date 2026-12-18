@@ -568,7 +568,7 @@ func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Insta
 		// The outcome and its reason (agent_outcome.go), scrubbed of the note.
 		Outcome:       a.Outcome,
 		OutcomeReason: agents.ScrubNote(a.OutcomeReason, a.PendingNote),
-		// The failure's kind as stored (migration 0247): the notice's words.
+		// The failure's kind as stored (migration 0249): the notice's words.
 		OutcomeFailure: outcomeFailureView(a),
 		// The failure's key for its × (agent_outcome_dismiss.go), and whether
 		// the owner dismissed THIS failure (Fail clears the mark).

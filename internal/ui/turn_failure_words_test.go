@@ -12,7 +12,7 @@ const prodNotSubmitted = `a turn failed: responses HTTP 504: {"error":{"type":"n
 	`the pasted prompt within 20s of the paste — attach to the pane"}}`
 
 // 🔴 THE CHIEF'S FAILED-TURN NOTICE SAYS A FAILURE IN WORDS FROM ITS STORED
-// KIND (migration 0247), never by reading its reason's text, and the words are
+// KIND (migration 0249), never by reading its reason's text, and the words are
 // TRUE of the kind: a text ccd took back out "did not run"; an unconfirmed one
 // "may still have run". A legacy row (no kind stored) is the generic words; an
 // untyped failure, or a type with no words, keeps its own sentence; a STUCK
@@ -60,10 +60,15 @@ func TestTheFailedTurnNoticeSaysTheStoredKindInWords(t *testing.T) {
 	for k, want := range map[TurnFailureKind]bool{
 		{Type: "not_submitted", Code: "input_cleared"}: true, {Type: "not_submitted", Code: "unconfirmed"}: false,
 		{Type: "not_submitted"}: false, {Type: "not_ready"}: true, {Type: "capacity"}: true,
+		{Type: "not_ready", Code: "input_not_empty"}: true,
 	} {
 		if _, retry := TurnFailureWords(k); retry != want {
 			t.Errorf("%+v: retry %v, want %v", k, retry, want)
 		}
+	}
+	// A draft in the box: said as such (nothing was sent), not as "not ready".
+	if w, _ := TurnFailureWords(TurnFailureKind{Type: "not_ready", Code: "input_not_empty"}); !strings.HasPrefix(w, turnFailedDraft) {
+		t.Errorf("a draft in the box: %q", w)
 	}
 	if w, _ := TurnFailureWords(TurnFailureKind{Type: "turn_timeout"}); w != "" {
 		t.Errorf("turn_timeout has words: %q", w)

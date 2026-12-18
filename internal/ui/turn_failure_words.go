@@ -19,7 +19,7 @@ package ui
 
 // TurnFailureKind is a failed turn's kind as its runtime typed it: ccd's
 // failure `type` and `code`, "" for none (stored with the outcome, migration
-// 0247).
+// 0249).
 type TurnFailureKind struct {
 	Type, Code string
 }
@@ -27,10 +27,11 @@ type TurnFailureKind struct {
 // The ccd failure types and codes said in words (a wire contract: cmd/ccd
 // failure.go, internal/podagent wire.go).
 const (
-	turnFailNotSubmitted = "not_submitted"
-	turnFailNotReady     = "not_ready"
-	turnFailCapacity     = "capacity"
-	turnCodeInputCleared = "input_cleared"
+	turnFailNotSubmitted  = "not_submitted"
+	turnFailNotReady      = "not_ready"
+	turnFailCapacity      = "capacity"
+	turnCodeInputCleared  = "input_cleared"
+	turnCodeInputNotEmpty = "input_not_empty"
 )
 
 // The words. Each says what is TRUE of that kind: whether the message ran.
@@ -40,6 +41,8 @@ const (
 	turnFailedUnconfirmed = "muster could not confirm your message reached the agent: its session did not report taking it, " +
 		"so it may still have run. Look for its reply before you send it again."
 	turnFailedNotReady = "The agent's session was not ready for a message yet (it was starting or restarting), so nothing was sent."
+	turnFailedDraft    = "The agent's session has text typed in its input that muster did not put there (someone's draft), " +
+		"so your message was not added to it: nothing was sent."
 	turnFailedCapacity = "The agent was busy in all of its sessions, so this message was not started."
 	// TurnFailedGeneric is the notice's words for a failure whose kind was
 	// not stored (one recorded before it was).
@@ -62,6 +65,9 @@ func turnFailureBase(k TurnFailureKind) (words string, unrun bool) {
 		}
 		return turnFailedUnconfirmed, false
 	case turnFailNotReady:
+		if k.Code == turnCodeInputNotEmpty {
+			return turnFailedDraft, true
+		}
 		return turnFailedNotReady, true
 	case turnFailCapacity:
 		return turnFailedCapacity, true

@@ -890,7 +890,11 @@ sessions — the chat says so in words, not as the runtime's error. **Retry**
 (which sends the same message again) is offered only when the message
 provably did not run: the session was not ready, or your message was still
 sitting unsent in its input and muster took it back out, so the next message
-— a Retry or a different one — goes in alone. When the session had taken the
+— a Retry or a different one — goes in alone. muster takes out only the exact
+text it put there, and only while the session's input shows it and nothing
+else is happening (no dialog, no turn begun). When the session's input already
+holds text muster did not put there (someone typing in its terminal), muster
+types nothing beside it and says so; Retry once it is empty. When the session had taken the
 message without reporting it in time, muster waits a moment more and, if it
 reports it, that turn is your message's as usual. When muster cannot tell
 whether it ran, the chat says it may still have run and offers no Retry
