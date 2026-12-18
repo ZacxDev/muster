@@ -159,7 +159,7 @@ func TestAContractEscalationHeadsItsCard(t *testing.T) {
 		t.Fatalf("contract escalation: %+v", got)
 	}
 	wantC := &attention.Contract{Kind: "decision", Recommend: "Retry", RecommendWhy: "The refusal was a timeout.", IfNoAnswer: "A late recap reads stale.", OnExpiry: "Drop",
-		OptionEffects: []string{"I file it again tonight.", "Nothing goes out today."}}
+		OptionEffects: []string{"I file it again tonight.", "Nothing goes out today."}, DefaultNever: true}
 	if !reflect.DeepEqual(got.Contract, wantC) {
 		t.Fatalf("contract %+v; want %+v", got.Contract, wantC)
 	}

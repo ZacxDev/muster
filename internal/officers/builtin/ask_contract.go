@@ -84,7 +84,8 @@ type AskContractPolicy struct {
 
 // SetAskContractPolicy sets owner's officer's ask contract mode (nil: kept)
 // and no-answer default override (nil: kept; NoAnswerDefaultAuto clears it),
-// and answers the settings. Moving back to warn restarts the clean-day count.
+// and answers the settings. Moving back to warn restarts the clean-day count
+// and opens a new 14-day warn window (or it would flip straight back).
 func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer string, mode, noAnswer *string) (AskContractPolicy, error) {
 	if mode != nil && *mode != officers.AskContractWarn && *mode != officers.AskContractRefuse {
 		return AskContractPolicy{}, fmt.Errorf("%w: mode %q is not warn or refuse", ErrInvalid, *mode)
@@ -106,6 +107,8 @@ func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer s
 	var first *time.Time
 	err := s.pool.QueryRow(ctx, `UPDATE officer_defs SET
 			ask_contract = coalesce($3, ask_contract),
+			-- back to warn is a NEW warn window, so the rollback sticks
+			ask_contract_warn_until = CASE WHEN $3 = 'warn' THEN now() + interval '14 days' ELSE ask_contract_warn_until END,
 			ask_contract_clean_days = CASE WHEN $3 = 'warn' THEN 0 ELSE ask_contract_clean_days END,
 			ask_contract_day = CASE WHEN $3 = 'warn' THEN NULL ELSE ask_contract_day END,
 			ask_contract_day_dirty = CASE WHEN $3 = 'warn' THEN false ELSE ask_contract_day_dirty END,
@@ -133,19 +136,18 @@ func (s *Store) SetAskContractPolicy(ctx context.Context, owner int64, officer s
 
 // ContractShown records that owner's officer filed a contract ask at now —
 // the first one starts its show-only period (ask_contract_first_shown,
-// never moved again) — and answers when its no-answer defaults apply
-// (officers.NoAnswerDefaultFrom). An officer with no row: never.
-func (s *Store) ContractShown(ctx context.Context, owner int64, officer string, now time.Time) (from time.Time, never bool, err error) {
-	var ov *bool
-	var first time.Time
+// never moved again) — and answers what a new ask's no-answer snapshot is
+// taken from (officers.DefaultSnapshot): the override as it is now and the
+// first contract ask's time. An officer with no row: override off (never).
+func (s *Store) ContractShown(ctx context.Context, owner int64, officer string, now time.Time) (override *bool, firstShown time.Time, err error) {
+	off := false
 	err = s.pool.QueryRow(ctx, `UPDATE officer_defs SET ask_contract_first_shown = coalesce(ask_contract_first_shown, $3)
-		WHERE owner_id = $1 AND officer = $2 RETURNING apply_no_answer_default, ask_contract_first_shown`, owner, officer, now).Scan(&ov, &first)
+		WHERE owner_id = $1 AND officer = $2 RETURNING apply_no_answer_default, ask_contract_first_shown`, owner, officer, now).Scan(&override, &firstShown)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, true, nil
+		return &off, time.Time{}, nil
 	}
 	if err != nil {
-		return time.Time{}, true, err
+		return &off, time.Time{}, err
 	}
-	from, never = officers.NoAnswerDefaultFrom(ov, first)
-	return from, never, nil
+	return override, firstShown, nil
 }

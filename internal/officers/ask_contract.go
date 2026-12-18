@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -109,6 +110,15 @@ type AskContract struct {
 	IfNoAnswer   string      `json:"if_no_answer,omitempty"`
 	OnExpiry     string      `json:"on_expiry,omitempty"`
 	Detail       string      `json:"detail,omitempty"`
+	// DefaultApplies and DefaultFrom are THIS ASK'S SNAPSHOT of its no-answer
+	// default, taken when it was filed (DefaultSnapshot) and shown on its
+	// card: whether its on_expiry option is applied at its deadline, and from
+	// when its officer's defaults apply (nil: they do not — switched off, or
+	// not shown by this server). Expiry applies the default ONLY when the
+	// snapshot said so (ApplyAtExpiry): a later change can turn it off, never
+	// on, for an ask already filed.
+	DefaultApplies bool       `json:"default_applies,omitempty"`
+	DefaultFrom    *time.Time `json:"default_from,omitempty"`
 }
 
 // Labels are c's option labels, in order (nil for none).
@@ -328,9 +338,8 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 		if !found {
 			add(AskCodeBadOnExpiry, "on_expiry", "on_expiry %q is not one of the option labels: send exactly the label of the option taken when nobody answers", e)
 		}
-		low := strings.ToLower(out.IfNoAnswer)
 		for _, o := range out.Options {
-			if o.Label != e && low != "" && strings.Contains(low, strings.ToLower(o.Label)) {
+			if o.Label != e && namesOption(out.IfNoAnswer, o.Label) {
 				add(AskCodeNoAnswerConflicts, "if_no_answer", "if_no_answer names option %q, but on_expiry takes %q: say only why %q is taken", o.Label, e, e)
 			}
 		}
@@ -344,6 +353,16 @@ func CheckAskContract(in AskContractInput) (AskContract, []AskProblem) {
 			Message: "missing: " + strings.Join(missing, ", ") + " (" + missingHelp(missing) + ")"}}, probs...)
 	}
 	return out, probs
+}
+
+// namesOption reports whether text names option label as a WHOLE phrase:
+// case aside, not inside a longer word ("Nothing" does not name "No").
+func namesOption(text, label string) bool {
+	if strings.TrimSpace(text) == "" || strings.TrimSpace(label) == "" {
+		return false
+	}
+	re := regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}])` + regexp.QuoteMeta(label) + `(?:$|[^\p{L}\p{N}])`)
+	return re.MatchString(text)
 }
 
 // fieldHelp is one clause per required field: what to send.

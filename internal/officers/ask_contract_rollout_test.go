@@ -116,6 +116,10 @@ func TestPlanAskExpiryReaskCarriesEveryField(t *testing.T) {
 	if len(probs) != 0 {
 		t.Fatal(probs)
 	}
+	// the original ask's own snapshot (its default applied from day 20, not by
+	// its deadline) is NOT the re-ask's: that one takes its own when raised
+	from := rolloutDay(20, 0)
+	c.DefaultApplies, c.DefaultFrom = false, &from
 	got := PlanAskExpiry(&c, "the stored question", c.Labels(), false, false, rolloutDay(3, 15))
 	wantC := AskContract{Kind: "decision", Decision: "Move the launch post to Friday?",
 		WhyNow:    "No answer by 3 Feb 15:00 UTC. The venue moved its opening this morning.",

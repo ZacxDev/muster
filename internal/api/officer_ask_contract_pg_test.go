@@ -57,9 +57,9 @@ func TestEachAskPathIsRefusedWithoutWhyNow(t *testing.T) {
 	item := escalationClaim(t, w, "contract-refuse")
 	refusedForWhyNow(t, "officer_ask_person", w.call("officer_ask_person", `{"item_id":"`+item+`","to":"owner",`+contractArgsNoWhy+`}`))
 	refusedForWhyNow(t, "officer_complete", w.call("officer_complete", `{"item_id":"`+item+`","headline":"Finished the item","outcome":"escalated","summary":"s",`+contractArgsNoWhy+`}`))
-	refusedForWhyNow(t, "attention_ask", w.call("attention_ask", `{"question":"Retry it?",`+strings.Replace(contractArgsNoWhy,
-		`"options":[{"label":"Retry","effect":"I file it again at eight."},{"label":"Drop it","effect":"Nothing goes out today."}]`,
-		`"options":["Retry","Drop it"],"effects":["I file it again at eight.","Nothing goes out today."]`, 1)+`}`))
+	// attention_ask takes no decision: an opinion missing its why_now
+	refusedForWhyNow(t, "attention_ask", w.call("attention_ask", `{"question":"Worth a reply?","kind":"opinion","decision":"Is this clip worth a reply?",`+
+		`"used_for":"Whether I draft a reply.","if_no_answer":"I leave it."}`))
 	w.srv.SweepOfficerAttention(context.Background())
 	if asks := officerAsks(t, w.srv); len(asks) != 0 {
 		t.Fatalf("%d asks filed after the refusals, want none", len(asks))
@@ -99,7 +99,9 @@ func TestAWarnModeAskIsFiledWithItsProblems(t *testing.T) {
 		if a.Contract != nil {
 			got = &struct{ head, kind, rec string }{a.Headline, a.Contract.Kind, a.Contract.Recommend}
 			if a.Why == nil || a.Why.Text != "Today's slot closes at nine." || a.Contract.EffectOf(a.Options, "Drop it") != "Nothing goes out today." ||
-				a.Contract.OnExpiry != "Drop it" || a.Contract.DefaultNever || !a.Contract.DefaultFrom.After(a.CreatedAt) {
+				// this server does not draw contracts yet (askContractRendered):
+				// its default is shown as not applied, and none applies
+				a.Contract.OnExpiry != "Drop it" || !a.Contract.DefaultNever || a.Contract.DefaultApplies {
 				t.Fatalf("the contract ask's why or effects: %+v %+v", a.Why, a.Contract)
 			}
 		}

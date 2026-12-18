@@ -55,7 +55,9 @@ func NextAskContractState(st AskContractState, now time.Time, violated bool) (As
 	}
 	st.Mode = AskContractWarn
 	today := now.UTC().Format(time.DateOnly)
-	if st.Day != "" && st.Day != today {
+	// a day ENDED only when today is later (a clock read that moved back
+	// never closes the open day)
+	if st.Day != "" && st.Day < today {
 		if st.DayDirty {
 			st.CleanDays = 0
 		} else {

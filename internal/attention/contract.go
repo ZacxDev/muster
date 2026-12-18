@@ -38,12 +38,16 @@ type Contract struct {
 	// OnExpiry is a decision's no-answer default: the option taken when
 	// nobody answers (officers.PlanAskExpiry), "" on any other kind.
 	OnExpiry string `json:"on_expiry,omitempty"`
-	// DefaultFrom is when the officer's no-answer defaults apply, as it
-	// stood when the ask was filed (officers.NoAnswerDefaultFrom; zero:
-	// already); DefaultNever: not applied (none filed before, or switched
-	// off). What the card shows beside OnExpiry.
-	DefaultFrom  time.Time `json:"default_from,omitzero"`
-	DefaultNever bool      `json:"default_never,omitempty"`
+	// DefaultApplies, DefaultFrom and DefaultNever are THIS ASK'S SNAPSHOT
+	// of its no-answer default, taken when it was filed
+	// (officers.DefaultSnapshot): whether OnExpiry is applied at its
+	// deadline — what expiry acts on (officers.ApplyAtExpiry), so the card,
+	// which shows the same fields, shows what happens — from when its
+	// officer's defaults apply, and DefaultNever: they do not (switched off,
+	// or not shown by this server).
+	DefaultApplies bool      `json:"default_applies,omitempty"`
+	DefaultFrom    time.Time `json:"default_from,omitzero"`
+	DefaultNever   bool      `json:"default_never,omitempty"`
 	// OptionEffects are what picking each option does, aligned to Options.
 	OptionEffects []string `json:"option_effects,omitempty"`
 }

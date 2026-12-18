@@ -37,29 +37,25 @@ func contractAsk(kind string) *officers.AskContract {
 	return &c
 }
 
-// expireContractAsk files ask c on a fresh item of officer A, its first
-// contract ask shown shownAgo before the expiry (0: never) and its override
-// override (nil: automatic), expires it and answers the settlement and the
-// item's row.
-func expireContractAsk(t *testing.T, c *officers.AskContract, shownAgo time.Duration, override *string) (builtin.Settlement, string, []map[string]any, *officers.EscalationAsk) {
+// expireContractAsk files ask c on a fresh item of officer A — its filing
+// snapshot saying its default applies (applies) — sets the officer's
+// override (nil: automatic) AFTER the filing, expires the ask and answers
+// the settlement and the item's row.
+func expireContractAsk(t *testing.T, c *officers.AskContract, applies bool, override *string) (builtin.Settlement, string, []map[string]any, *officers.EscalationAsk) {
 	t.Helper()
 	w, b, _ := asksWorld(t)
 	if err := w.store.PutDef(ctxOp(), 1, builtin.Def{Officer: backendtest.OfficerA, Enabled: true, Mode: "live"}); err != nil {
 		t.Fatal(err)
 	}
+	c.DefaultApplies = applies
+	id := w.AddItem(backendtest.OfficerA, "k", "contract-"+c.Kind, officers.TierJudgement, "")
+	claimed(t, b, id)
+	ask := askID(t, must(b.CreateAsk(context.Background(), id, "i1", officers.Ask{Question: c.Decision, Headline: c.Decision, Options: c.Labels(), Contract: c})))
 	if override != nil {
 		if _, err := w.store.SetAskContractPolicy(ctxOp(), 1, backendtest.OfficerA, nil, override); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if shownAgo > 0 {
-		if _, _, err := w.store.ContractShown(ctxOp(), 1, backendtest.OfficerA, w.clock().Add(-shownAgo)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	id := w.AddItem(backendtest.OfficerA, "k", "contract-"+c.Kind, officers.TierJudgement, "")
-	claimed(t, b, id)
-	ask := askID(t, must(b.CreateAsk(context.Background(), id, "i1", officers.Ask{Question: c.Decision, Headline: c.Decision, Options: c.Labels(), Contract: c})))
 	got, err := w.store.ResolveAsk(ctxOp(), 1, mustInt(id), ask, builtin.AskExpired, "", w.clock())
 	if err != nil {
 		t.Fatal(err)
@@ -81,12 +77,12 @@ func expireContractAsk(t *testing.T, c *officers.AskContract, shownAgo time.Dura
 
 const day = 24 * time.Hour
 
-// TestAnExpiredDecisionComesBackWithEveryField: while its officer's defaults
-// are shown only (day 13 of 14), an expired decision escalates with its
+// TestAnExpiredDecisionComesBackWithEveryField: an expired decision whose
+// filing snapshot did not apply its default (shown only) escalates with its
 // decision line, labels and every contract field, its why led by when the
 // deadline passed.
 func TestAnExpiredDecisionComesBackWithEveryField(t *testing.T) {
-	got, status, _, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), 13*day, nil)
+	got, status, _, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), false, nil)
 	if got != builtin.Escalated || status != officers.StatusEscalated || esc == nil || esc.Contract == nil {
 		t.Fatalf("expired decision: %s %s %+v", got, status, esc)
 	}
@@ -94,55 +90,58 @@ func TestAnExpiredDecisionComesBackWithEveryField(t *testing.T) {
 		esc.Contract.Options[1].Effect != "It posts with the old opening." || esc.Why != esc.Contract.WhyNow || len(esc.Why) < len("No answer by ") || esc.Why[:len("No answer by ")] != "No answer by " {
 		t.Fatalf("the re-ask lost a field: %+v / %+v", esc, esc.Contract)
 	}
+	if esc.Contract.DefaultApplies || esc.Contract.DefaultFrom != nil {
+		t.Fatalf("the re-ask carries the old ask's snapshot: %+v", esc.Contract)
+	}
 }
 
 // TestAnExpiredOpinionIsNotReasked: an unanswered opinion re-opens its item
-// with no escalation, whether defaults apply or not.
+// with no escalation.
 func TestAnExpiredOpinionIsNotReasked(t *testing.T) {
-	for _, ago := range []time.Duration{0, 20 * day} {
-		got, status, asks, esc := expireContractAsk(t, contractAsk(officers.AskKindOpinion), ago, nil)
-		if got != builtin.Reopened || status != officers.StatusOpen || esc != nil || asks[0]["status"] != builtin.AskExpired {
-			t.Fatalf("shown %v ago: %s %s %v %+v; want re-opened, the ask expired, no escalation", ago, got, status, asks, esc)
-		}
+	got, status, asks, esc := expireContractAsk(t, contractAsk(officers.AskKindOpinion), false, nil)
+	if got != builtin.Reopened || status != officers.StatusOpen || esc != nil || asks[0]["status"] != builtin.AskExpired {
+		t.Fatalf("%s %s %v %+v; want re-opened, the ask expired, no escalation", got, status, asks, esc)
 	}
 }
 
-// TestTheNoAnswerDefaultAppliesAfterFourteenDays: from 14 days after the
-// officer's first contract ask, an expired decision is settled with its
-// on_expiry option (re-opened, marked defaulted) — with no PUT; the override
-// off keeps it coming back, the override on applies it at once.
-func TestTheNoAnswerDefaultAppliesAfterFourteenDays(t *testing.T) {
-	got, status, asks, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), 14*day, nil)
+// TestTheAsksSnapshotDecidesItsDefault: an expired decision whose filing
+// snapshot applies its default is settled with its on_expiry option
+// (re-opened, marked defaulted); the override turned OFF after the filing
+// keeps it coming back; turned ON after a filing that did not apply never
+// applies it (a default the owner was not shown).
+func TestTheAsksSnapshotDecidesItsDefault(t *testing.T) {
+	got, status, asks, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), true, nil)
 	if got != builtin.Reopened || status != officers.StatusOpen || esc != nil || asks[0]["status"] != builtin.AskAnswered ||
 		asks[0]["answer"] != "Keep Thursday" || asks[0]["defaulted"] != true {
-		t.Fatalf("day 14: %s %s %v", got, status, asks)
+		t.Fatalf("snapshot applies: %s %s %v", got, status, asks)
 	}
 	off, on := builtin.NoAnswerDefaultOff, builtin.NoAnswerDefaultOn
-	if got, _, _, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), 30*day, &off); got != builtin.Escalated || esc == nil {
-		t.Fatalf("forced off at day 30: %s %+v", got, esc)
+	if got, _, _, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), true, &off); got != builtin.Escalated || esc == nil {
+		t.Fatalf("snapshot applies, override off since: %s %+v", got, esc)
 	}
-	if got, _, asks, _ := expireContractAsk(t, contractAsk(officers.AskKindDecision), 0, &on); got != builtin.Reopened || asks[0]["answer"] != "Keep Thursday" {
-		t.Fatalf("forced on, never shown: %s %v", got, asks)
+	if got, _, _, esc := expireContractAsk(t, contractAsk(officers.AskKindDecision), false, &on); got != builtin.Escalated || esc == nil {
+		t.Fatalf("snapshot shown only, override on since: %s %+v; want it back to the owner", got, esc)
 	}
 }
 
 // TestContractShownStartsTheShowOnlyPeriodOnce: the first contract ask sets
-// when the officer's defaults apply (14 days on); a later one never moves it.
+// the officer's first-shown time; a later one never moves it; the override
+// comes back as it is; an officer with no row reads as switched off.
 func TestContractShownStartsTheShowOnlyPeriodOnce(t *testing.T) {
 	w, _, _ := asksWorld(t)
 	if err := w.store.PutDef(ctxOp(), 1, builtin.Def{Officer: backendtest.OfficerA, Enabled: true, Mode: "live"}); err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
-	from, never, err := w.store.ContractShown(ctxOp(), 1, backendtest.OfficerA, t0)
-	if err != nil || never || !from.Equal(t0.Add(14*day)) {
-		t.Fatalf("first: %v %t %v", from, never, err)
+	ov, first, err := w.store.ContractShown(ctxOp(), 1, backendtest.OfficerA, t0)
+	if err != nil || ov != nil || !first.Equal(t0) {
+		t.Fatalf("first: %v %v %v", ov, first, err)
 	}
-	if again, _, _ := w.store.ContractShown(ctxOp(), 1, backendtest.OfficerA, t0.Add(5*day)); !again.Equal(from) {
+	if _, again, _ := w.store.ContractShown(ctxOp(), 1, backendtest.OfficerA, t0.Add(5*day)); !again.Equal(t0) {
 		t.Fatalf("a later contract ask moved it: %v", again)
 	}
-	if _, never, err := w.store.ContractShown(ctxOp(), 1, "triage:no-such-row", t0); err != nil || !never {
-		t.Fatalf("an officer with no row: %t %v", never, err)
+	if ov, _, err := w.store.ContractShown(ctxOp(), 1, "triage:no-such-row", t0); err != nil || ov == nil || *ov {
+		t.Fatalf("an officer with no row: %v %v", ov, err)
 	}
 }
 
@@ -174,6 +173,13 @@ func TestTheAskContractGateFlipsAndIsSet(t *testing.T) {
 	p, err := w.store.SetAskContractPolicy(ctxOp(), 1, backendtest.OfficerA, &warn, &on)
 	if err != nil || p.Mode != "warn" || p.CleanDays != 0 || p.NoAnswerDefault != "on" || p.DefaultsNever {
 		t.Fatalf("set: %+v %v", p, err)
+	}
+	// back to warn is a new window: it does not flip straight back
+	if p.WarnUntil.Before(time.Now().Add(13 * 24 * time.Hour)) {
+		t.Fatalf("back to warn kept warn_until %v; want a new 14-day window", p.WarnUntil)
+	}
+	if m, _, err := w.store.AskContractGate(ctx, 1, backendtest.OfficerA, time.Now(), false); err != nil || m != "warn" {
+		t.Fatalf("an ask after moving back to warn: %s %v", m, err)
 	}
 	if p, err = w.store.SetAskContractPolicy(ctxOp(), 1, backendtest.OfficerA, nil, &auto); err != nil || p.NoAnswerDefault != "auto" || p.Mode != "warn" {
 		t.Fatalf("set: %+v %v", p, err)

@@ -704,12 +704,10 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	// (officer_ask_contract.go): refused, or filed with its problems recorded
 	// (warn mode). Every other caller's ask is filed as before.
 	var askWarning map[string]any
-	if c.agent != nil {
-		if o, _, ok := s.officerOf(*c.agent); ok && o.IsBuiltin() {
-			var refusal string
-			if n, askWarning, refusal = s.attentionAskContract(ctx, o, n, in.Context, in.askContractArgs, opts); refusal != "" {
-				return refusal
-			}
+	if o, ok := s.askingOfficer(ctx, c); ok && o.IsBuiltin() {
+		var refusal string
+		if n, askWarning, refusal = s.attentionAskContract(ctx, o, n, in.Context, in.askContractArgs, opts); refusal != "" {
+			return refusal
 		}
 	}
 	a, err := s.ext.Attention.Create(ctx, n)

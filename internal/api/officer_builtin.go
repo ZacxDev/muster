@@ -75,7 +75,8 @@ func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about built
 		Context: s.officerItemContext(ctx, o.Owner, o.ID, about),
 		// the ask contract (officer_ask_contract.go): its why_now is the
 		// ask's why; a warn-mode ask's problems are recorded instead
-		Why: contractWhy(contract), Contract: s.contractShown(ctx, o.Owner, o.ID, attentionContract(contract)),
+		// its snapshot was taken when it was checked (snapshotDefault)
+		Why: contractWhy(contract), Contract: attentionContract(contract),
 	})
 	switch {
 	case errors.Is(err, attention.ErrInvalid):
@@ -257,7 +258,14 @@ func (s *Server) settleOfficerEscalation(ctx, sys context.Context, e builtin.Ope
 	case a.Status == attention.Open:
 		return
 	}
-	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
+	// an EXPIRED decision escalation whose own snapshot applies its
+	// no-answer default (what its card showed): settled with it, unless the
+	// override is off now (SettleEscalation)
+	expiredDefault := ""
+	if err == nil && a.Status == attention.Expired && a.Contract != nil && a.Contract.Kind == attention.ContractDecision && a.Contract.DefaultApplies {
+		expiredDefault = a.Contract.OnExpiry
+	}
+	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, expiredDefault, s.officerNow())
 	if err != nil {
 		s.logger.Printf("officers: %s: item %d: record escalation ask %d: %v", e.Officer, e.Item, e.AttentionID, err)
 		return
@@ -304,9 +312,14 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 	}
 	rctx := s.attentionPrincipal(ctx, n.Recipient)
 	nw := officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n))
-	// a contract escalation (a re-ask included) is shown with when its
-	// no-answer default applies, and counts as its officer's contract ask
-	nw.Contract = s.contractShown(ctx, n.Owner, n.Officer, nw.Contract)
+	// a contract escalation (a re-ask included) takes its own no-answer
+	// snapshot as it is raised — what its card shows and what its expiry
+	// applies (settleOfficerEscalation) — and counts as a contract ask
+	if e := n.Escalation; e != nil && e.Contract != nil {
+		cc := *e.Contract
+		s.snapshotDefault(ctx, n.Owner, n.Officer, &cc, nw.Timeout)
+		nw.Contract = attentionContract(&cc)
+	}
 	a, err := s.ext.Attention.Create(rctx, nw)
 	var pg *pgconn.PgError
 	switch {

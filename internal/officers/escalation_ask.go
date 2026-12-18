@@ -128,6 +128,8 @@ const AskContractInstruction = "Every question to your owner (" + ToolAskPerson 
 	"why_now (one line: why it needs them now). " +
 	"A decision has 2-4 options, each {label, effect} (effect: what happens if they pick it), recommend (exactly one option's label) with recommend_why, " +
 	"and on_expiry: the label of the option TAKEN if nobody answers (it is shown on the card, and applied once your officer's defaults apply); if_no_answer may add why, never another outcome. " +
+	"A decision goes through " + ToolAskPerson + " or an escalation, never attention_ask. " +
+	"When a default IS applied, the item comes back with that ask answered by its on_expiry option and marked defaulted: true (asks[].defaulted): that is NOT your owner's choice — nobody answered — so whenever you report on it, say the default was applied because they did not answer. " +
 	"An opinion says used_for (what you will use their answer for) and if_no_answer, and has no recommendation; it is never asked again if it goes unanswered. " +
 	"An info ask says if_no_answer and may take a free answer. Optional: detail (the longer explanation, shown on tap). " +
 	"No ids, item keys, # numbers or markup in those lines: name things in words and put ids in refs. " +

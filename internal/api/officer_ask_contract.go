@@ -200,6 +200,9 @@ func (s *Server) askPersonContract(ctx context.Context, o officers.Officer, ask 
 		return ask, nil, v.Refusal
 	case v.Contract != nil:
 		c := v.Contract
+		// its no-answer snapshot, taken now: what the card shows and what
+		// expiry applies
+		s.snapshotDefault(ctx, o.Owner, o.ID, c, askTimeout(ask.DeadlineSeconds))
 		ask.Question, ask.Headline, ask.Options, ask.Contract = orStr(c.Detail, c.Decision), c.Decision, c.Labels(), c
 		return ask, nil, ""
 	}
@@ -238,7 +241,13 @@ func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, 
 		}
 		return esc, nil, ""
 	}
-	v := s.checkOfficerAsk(ctx, o, officers.ToolComplete, a.input(opts, question, why, ""))
+	// the older question is kept as the detail when a decision line is sent
+	// beside it (never dropped)
+	detail := ""
+	if strings.TrimSpace(a.Decision) != "" {
+		detail = question
+	}
+	v := s.checkOfficerAsk(ctx, o, officers.ToolComplete, a.input(opts, question, why, detail))
 	switch {
 	case v.Refusal != "":
 		return nil, nil, v.Refusal
@@ -267,6 +276,14 @@ func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, 
 // question for detail): n as filed (the contract's parts when it met it), the
 // warning (warn mode), or the refusal.
 func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n attention.New, context_ string, a askContractArgs, opts []officers.AskOption) (attention.New, map[string]any, string) {
+	if strings.TrimSpace(a.Kind) == officers.AskKindDecision {
+		// a decision's default is applied at its deadline, which only an
+		// officer's item asks settle: it goes through officer_ask_person or
+		// an escalation (opinion and info asks may use attention_ask)
+		return n, nil, toolJSON(map[string]any{"error": "ask refused (" + askDecisionOnAttentionAsk + "): a decision goes through " + officers.ToolAskPerson +
+			" (or an escalation with " + officers.ToolComplete + "), where its no-answer default is applied at the deadline; attention_ask takes kind opinion or info",
+			"code": askContractRefusedCode, "codes": []string{askDecisionOnAttentionAsk}, "fields": []string{"kind"}})
+	}
 	in := a.input(opts, n.Headline, context_, n.Question)
 	v := s.checkOfficerAsk(ctx, o, attentionAskTool, in)
 	switch {
@@ -276,7 +293,8 @@ func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n
 		c := v.Contract
 		n.Question, n.Headline, n.Options = orStr(c.Detail, c.Decision), c.Decision, c.Labels()
 		n.Why = &attention.AskWhy{Text: c.WhyNow}
-		n.Contract = s.contractShown(ctx, o.Owner, o.ID, attentionContract(c))
+		s.snapshotDefault(ctx, o.Owner, o.ID, c, n.Timeout) // starts the clock; no default applies to an opinion or info ask
+		n.Contract = attentionContract(c)
 		return n, nil, ""
 	}
 	n.Question = orStr(strings.TrimSpace(n.Question), strings.TrimSpace(orStr(a.Detail, a.Decision)))
@@ -291,7 +309,10 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 		return nil
 	}
 	out := &attention.Contract{Kind: c.Kind, Recommend: c.Recommend, RecommendWhy: c.RecommendWhy, UsedFor: c.UsedFor,
-		IfNoAnswer: c.IfNoAnswer, OnExpiry: c.OnExpiry}
+		IfNoAnswer: c.IfNoAnswer, OnExpiry: c.OnExpiry, DefaultApplies: c.DefaultApplies, DefaultNever: c.DefaultFrom == nil}
+	if c.DefaultFrom != nil {
+		out.DefaultFrom = *c.DefaultFrom
+	}
 	for _, e := range c.Effects() {
 		if e != "" {
 			out.OptionEffects = c.Effects()
@@ -301,27 +322,78 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 	return out
 }
 
-// contractShown is contract c (nil: nil) of a contract ask owner's officer
-// is filing now, with when the officer's no-answer defaults apply
-// (builtin.Store.ContractShown, which starts the show-only period at its
-// first one): what the card shows beside the default. A store that cannot be
-// read shows the default as not applied.
-func (s *Server) contractShown(ctx context.Context, owner int64, officer string, c *attention.Contract) *attention.Contract {
+// 🔴 askContractRendered: this server DRAWS contract asks (their decision
+// line, recommendation and "If no answer: <option>" on the card, the ask
+// page and the push). Only then may filing a contract ask start its
+// officer's 14-day show-only clock or take a snapshot that APPLIES a
+// default (snapshotDefault): a default must never be applied that the owner
+// was not shown. The rendering ships in the SAME release as the contract
+// (the pull request that draws them sets this true); until then every
+// contract ask's snapshot is "not applied", and no clock starts.
+const askContractRendered = false
+
+// snapshotDefault takes contract ask c's no-answer snapshot as owner's
+// officer files it now with timeout (its deadline: attention.
+// EffectiveTimeout, the store's own rule) — officers.DefaultSnapshot over
+// the override as it is now and the officer's first contract ask, which
+// filing it records (builtin.Store.ContractShown starts the clock at the
+// first). Not drawn by this server (askContractRendered), no store, or a
+// store that cannot be read: not applied.
+func (s *Server) snapshotDefault(ctx context.Context, owner int64, officer string, c *officers.AskContract, timeout time.Duration) {
 	if c == nil {
-		return nil
+		return
 	}
-	c.DefaultNever = true
-	if s.officerStore == nil {
-		return c
+	c.DefaultApplies, c.DefaultFrom = false, nil
+	if !askContractRendered || s.officerStore == nil {
+		return
 	}
-	from, never, err := s.officerStore.ContractShown(s.officerPrincipal(ctx, owner), owner, officer, s.officerNow())
+	now := s.officerNow()
+	override, first, err := s.officerStore.ContractShown(s.officerPrincipal(ctx, owner), owner, officer, now)
 	if err != nil {
 		s.logger.Printf("officers: %s: record its contract ask shown: %v", officer, err)
-		return c
+		return
 	}
-	c.DefaultFrom, c.DefaultNever = from, never
-	return c
+	c.DefaultApplies, c.DefaultFrom = officers.DefaultSnapshot(c, override, first, now.Add(attention.EffectiveTimeout(timeout)))
 }
+
+// askTimeout is officer_ask_person's deadline_seconds as a duration (absent
+// or unreadable: 0, the store's default; the backend refuses an unreadable
+// one).
+func askTimeout(raw json.RawMessage) time.Duration {
+	var n int64
+	if json.Unmarshal(raw, &n) != nil || n <= 0 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
+}
+
+// askOfficerKey carries, on a HOST officer instance's call, the officer its
+// mirrored session is (toolHostOfficerInstance): attention_ask's caller is
+// that session, not an agent row, so it is found here (askingOfficer).
+type askOfficerKey struct{}
+
+// withAskOfficer marks ctx as officer o's instance's call.
+func withAskOfficer(ctx context.Context, o officers.Officer) context.Context {
+	return context.WithValue(ctx, askOfficerKey{}, o)
+}
+
+// askingOfficer is the officer whose instance makes attention_ask call c:
+// a pod instance's agent row (officerOf), else a host instance's mirrored
+// session (withAskOfficer). false for every other caller.
+func (s *Server) askingOfficer(ctx context.Context, c toolCaller) (officers.Officer, bool) {
+	if c.agent != nil {
+		if o, _, ok := s.officerOf(*c.agent); ok {
+			return o, true
+		}
+	}
+	o, ok := ctx.Value(askOfficerKey{}).(officers.Officer)
+	return o, ok
+}
+
+// askDecisionOnAttentionAsk is the refusal of kind "decision" on
+// attention_ask: a decision's no-answer default is applied at its deadline,
+// which only an officer's item asks settle.
+const askDecisionOnAttentionAsk = "ask_decision_not_on_attention_ask"
 
 // withAskContractWarning is a tool's JSON answer body with w added under
 // ask_contract (body unchanged when w is nil or body is not a JSON object).

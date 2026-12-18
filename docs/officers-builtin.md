@@ -773,24 +773,40 @@ questions ask for the owner's view — `kind: "opinion"` with `used_for`.
 
 ##### No answer: the default and when it applies
 
-A decision's `on_expiry` option is shown on its card as **If no answer:
-<option>** from the first day. At the deadline:
+A decision — asked with `officer_ask_person` or as an escalation; a decision
+is refused on `attention_ask` (`ask_decision_not_on_attention_ask`), which
+takes opinion and info asks — shows its `on_expiry` option on its card as
+**If no answer: <option>** from the first day.
+
+**Each ask's snapshot decides.** When the ask is filed, muster records on it
+whether its default WILL be applied at its deadline: yes once its officer's
+defaults apply — **14 days after that officer's first contract ask**
+(`officer_defs.ask_contract_first_shown`) — and its deadline falls on or
+after that day, under the override as it is at filing. The card shows exactly
+that (with "applies after <date>" while it does not), and expiry acts on it:
+a later change of the override can turn an already-filed default OFF, never
+ON. At the deadline:
 
 - an **opinion** is never asked again: the item re-opens without an answer;
-- an **info** ask comes back to the owner as an escalation carrying every
-  contract field, its `why_now` led by "No answer by <time> UTC.";
-- a **decision** comes back the same way while its officer's defaults are
-  shown only — for **14 days from that officer's first contract ask**
-  (`officer_defs.ask_contract_first_shown`), and the card says from when the
-  default applies — and from then on is **settled with its `on_expiry`
-  option**: the item re-opens with it as the answer, marked `defaulted`.
-  Nothing has to be switched on: what the card shows is what is applied.
+- an **info** ask, and a decision whose snapshot does not apply, comes back
+  to the owner as an escalation carrying every contract field, its `why_now`
+  led by "No answer by <time> UTC." (the re-ask takes its own snapshot);
+- a decision whose snapshot applies is **settled with its `on_expiry`
+  option**: the item re-opens with that ask answered by it and marked
+  `defaulted: true` (`asks[]`). That is not the owner's choice, and the
+  officer is told to say so when it reports.
 
 The override, for a rollback only: `PUT
-/api/officers/defs/{officer}/ask-contract {"no_answer_default": "off"}` keeps
-every decision coming back to the owner, `"on"` applies defaults at once, and
-`"auto"` (the default) returns to the 14-day rule
-(`officer_defs.apply_no_answer_default`: NULL, true or false).
+/api/officers/defs/{officer}/ask-contract {"no_answer_default": "off"}`
+stops defaults being applied (for asks already filed too), `"on"` makes new
+asks' defaults apply at once, and `"auto"` (the default) returns to the
+14-day rule (`officer_defs.apply_no_answer_default`: NULL, true or false).
+
+🔴 **The contract ships with the screen that draws it.** No officer's clock
+starts, and no snapshot applies a default, on a server that does not draw
+contract asks (the decision line, the recommendation and "If no answer" on
+the card, the ask page and the push): a default is never applied that the
+owner was not shown.
 
 #### Escalating: one question, a why, options and refs
 

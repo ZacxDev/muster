@@ -574,6 +574,9 @@ func (s *Server) toolHostOfficerInstance(ctx context.Context, a agents.Agent, c 
 	// (officerDeciderRefusal).
 	if o, _, ok := s.officerOf(a); ok {
 		ctx = withOfficerCall(ctx, o)
+		// its attention_ask is an officer's question: the ask contract
+		// gates it (toolAttentionAsk → askingOfficer)
+		ctx = withAskOfficer(ctx, o)
 	}
 	if text, ok := s.dispatchOfficerTool(ctx, a, name, arguments); ok {
 		return text

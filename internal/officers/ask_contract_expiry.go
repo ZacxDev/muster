@@ -57,6 +57,28 @@ func NoAnswerDefaultApplies(override *bool, firstShown, now time.Time) bool {
 	return !never && !now.Before(from)
 }
 
+// DefaultSnapshot is a decision's no-answer snapshot when it is filed
+// (AskContract.DefaultApplies/DefaultFrom): from when its officer's defaults
+// apply under the override AS IT IS NOW (NoAnswerDefaultFrom; nil: never),
+// and whether that is no later than the ask's deadline — so whether expiry
+// will apply its on_expiry option. Not a decision, or no on_expiry: never
+// applies (from is still answered, for the card's "applies after").
+func DefaultSnapshot(c *AskContract, override *bool, firstShown, deadline time.Time) (applies bool, from *time.Time) {
+	f, never := NoAnswerDefaultFrom(override, firstShown)
+	if never {
+		return false, nil
+	}
+	return c != nil && c.Kind == AskKindDecision && c.DefaultOption() != "" && !deadline.Before(f), &f
+}
+
+// ApplyAtExpiry reports whether an expired decision is settled with its
+// no-answer default: ONLY when its filing snapshot said so (snapshotApplies)
+// and the override is not off now — a later change may turn a default off
+// for an ask already filed, never on.
+func ApplyAtExpiry(snapshotApplies bool, overrideNow *bool) bool {
+	return snapshotApplies && (overrideNow == nil || *overrideNow)
+}
+
 // The actions of an expired ask.
 const (
 	AskExpiryEscalate = "escalate"
@@ -74,8 +96,8 @@ type AskExpiry struct {
 
 // PlanAskExpiry is what ask (its contract c, nil for an ask from before the
 // contract; its question, option labels and multi as stored on the item)
-// does when it expires unanswered at now, apply being whether its officer's
-// no-answer default applies then (NoAnswerDefaultApplies).
+// does when it expires unanswered at now, apply being whether its default is
+// applied (ApplyAtExpiry over its snapshot).
 func PlanAskExpiry(c *AskContract, question string, options []string, multi, apply bool, now time.Time) AskExpiry {
 	if c == nil {
 		return AskExpiry{Action: AskExpiryEscalate, Escalation: &EscalationAsk{Question: question, Why: ExpiredAskWhy, Options: options, Multi: multi}}
@@ -89,6 +111,8 @@ func PlanAskExpiry(c *AskContract, question string, options []string, multi, app
 	cc := *c
 	cc.Options = append([]AskOption(nil), c.Options...)
 	cc.WhyNow = NoAnswerWhy(c.WhyNow, now)
+	// the re-ask is a new ask: its own snapshot is taken when it is raised
+	cc.DefaultApplies, cc.DefaultFrom = false, nil
 	return AskExpiry{Action: AskExpiryEscalate, Escalation: &EscalationAsk{
 		Question: cc.Decision, Why: cc.WhyNow, Options: cc.Labels(), Multi: multi && len(cc.Options) > 0, Contract: &cc,
 	}}

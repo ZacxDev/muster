@@ -653,15 +653,24 @@ func Clean(n New) (New, error) {
 	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
 		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
-	switch {
-	case n.Timeout <= 0:
-		n.Timeout = DefaultTimeout
-	case n.Timeout < MinTimeout:
-		n.Timeout = MinTimeout
-	case n.Timeout > MaxTimeout:
-		n.Timeout = MaxTimeout
-	}
+	n.Timeout = EffectiveTimeout(n.Timeout)
 	return n, nil
+}
+
+// EffectiveTimeout is how long an ask with timeout d stays open: 0 (or
+// less) is DefaultTimeout, anything else clamped to [MinTimeout,
+// MaxTimeout]. THE one rule (Clean): what an officer's no-answer snapshot
+// reads its deadline from before the ask is filed.
+func EffectiveTimeout(d time.Duration) time.Duration {
+	switch {
+	case d <= 0:
+		return DefaultTimeout
+	case d < MinTimeout:
+		return MinTimeout
+	case d > MaxTimeout:
+		return MaxTimeout
+	}
+	return d
 }
 
 // MaxSuggestions and MaxSuggestionRunes bound an ask's stored suggested
