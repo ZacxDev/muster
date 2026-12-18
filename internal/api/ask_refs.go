@@ -274,21 +274,6 @@ func itemChipWords(kind string) string {
 	return "Work"
 }
 
-// officerActivityHref is officer's page, on its Activity tab at its feed, as
-// viewer opens it: an officer of owner's, a team's (?owner=) when owner is
-// not the viewer. "" for an officer muster cannot name.
-func officerActivityHref(owner, viewer int64, officer string) string {
-	if officer == "" {
-		return ""
-	}
-	v := url.Values{}
-	v.Set(officerTabParam, officerTabActivity)
-	if owner > 0 && owner != viewer {
-		v.Set("owner", strconv.FormatInt(owner, 10))
-	}
-	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + officerTimelineID
-}
-
 // officerItemAnchor is item id's entry's anchor on its officer's activity
 // timeline (activityCard.anchor).
 func officerItemAnchor(id int64) string { return "item-" + strconv.FormatInt(id, 10) }
