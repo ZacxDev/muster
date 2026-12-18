@@ -318,6 +318,7 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 	if e := n.Escalation; e != nil && e.Contract != nil {
 		cc := *e.Contract
 		s.snapshotDefault(ctx, n.Owner, n.Officer, &cc, nw.Timeout)
+		recipientSnapshot(&cc, n.Recipient, n.Owner)
 		nw.Contract = attentionContract(&cc)
 	}
 	a, err := s.ext.Attention.Create(rctx, nw)

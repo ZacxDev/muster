@@ -269,3 +269,29 @@ func TestAnAsksOriginIsReadOnItsOwnPageOnly(t *testing.T) {
 		t.Fatalf("withAskOrigins is called by %v; want renderAskPageAt once", got)
 	}
 }
+
+// TestAnotherRecipientsCardSaysTheDefaultIsNotTheirs: an escalation asked of
+// several people applies its default only on the owner's own ask, so another
+// recipient's snapshot — and so its card — says it is not applied to theirs,
+// as their ask's expiry does (escalationDefault); the owner's keeps it.
+func TestAnotherRecipientsCardSaysTheDefaultIsNotTheirs(t *testing.T) {
+	c, _ := officers.CheckAskContract(officers.AskContractInput{Kind: "decision", Decision: "Retry the refused recap?", WhyNow: "Today's slot closes at nine.",
+		Options:   []officers.AskOption{{Label: "Drop it", Effect: "The recap is closed unsent."}, {Label: "Retry tonight", Effect: "I file it again at eight."}},
+		Recommend: "Retry tonight", RecommendWhy: "The refusal was a timeout.", OnExpiry: "Drop it"})
+	from := contractFirstShown
+	for _, tc := range []struct {
+		recipient int64
+		applies   bool
+	}{{1, true}, {2, false}} {
+		cc := c
+		cc.DefaultApplies, cc.DefaultFrom = true, &from
+		recipientSnapshot(&cc, tc.recipient, 1)
+		a := attention.Ask{ID: 9, Owner: tc.recipient, Status: attention.Expired, ExpiresAt: contractDeadline, Options: cc.Labels(), Contract: attentionContract(&cc)}
+		it := attentionItem{Kind: attentionKindAsk, AskID: 9, Options: cc.Labels(), Why: &attention.AskWhy{Text: cc.WhyNow}, ask: &a}
+		card := askAnswerFormHTML(it, "9", askFormPlace{})
+		cardApplies := !strings.Contains(card, "data-ask-default-pending")
+		if cardApplies != tc.applies || (escalationDefault(a, tc.recipient, 1) != "") != tc.applies {
+			t.Errorf("recipient %d: card applies %t, expiry applies %q; want %t", tc.recipient, cardApplies, escalationDefault(a, tc.recipient, 1), tc.applies)
+		}
+	}
+}

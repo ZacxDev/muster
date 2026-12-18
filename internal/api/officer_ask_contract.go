@@ -444,6 +444,16 @@ func (s *Server) askingOfficer(ctx context.Context, c toolCaller) (o officers.Of
 	return o, ok, ok
 }
 
+// recipientSnapshot is escalation ask c's snapshot as raised for recipient
+// of owner's item: only the OWNER's own ask applies a default
+// (escalationDefault), so another recipient's card says it is not applied to
+// their ask — what its expiry does.
+func recipientSnapshot(c *officers.AskContract, recipient, owner int64) {
+	if c != nil && recipient != owner {
+		c.DefaultApplies = false
+	}
+}
+
 // escalationDefault is the no-answer default an expired escalation ask a
 // (raised for recipient of owner's item) applies: its own snapshot's
 // on_expiry option — ONLY on the OWNER's own ask (another recipient's
