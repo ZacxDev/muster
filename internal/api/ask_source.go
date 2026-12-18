@@ -59,6 +59,7 @@ const (
 	askOfficerPageWords   = "Officer's page"
 	askAboutSessionWords  = "Session it is about"
 	askFollowsWordsPrefix = "Follows ask #"
+	askOriginSessionWords = "Where this came from"
 	// askWorkSheetHeading heads a work chip's popover.
 	askWorkSheetHeading = "Officer work"
 )
@@ -79,6 +80,9 @@ func askSourceChips(it attentionItem, session string, attrs askSourceAttrs) []st
 	}
 	if it.officerPage != "" {
 		out = append(out, chip(it.officerPage, "data-ask-officer-page", askOfficerPageWords))
+	}
+	if it.originSession != "" && it.originSession != session {
+		out = append(out, chip(it.originSession, "data-ask-origin-session", askOriginSessionWords))
 	}
 	if it.aboutSession != "" && it.aboutSession != session {
 		out = append(out, chip(it.aboutSession, "data-ask-about-session", askAboutSessionWords))
@@ -189,6 +193,7 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 	}
 	var follow []int64
 	at := map[int64]int{}
+	s.withAskOrigins(ctx, items, viewer)
 	for i := range items {
 		it := &items[i]
 		if it.Kind != attentionKindAsk && it.Kind != attentionKindNotice || it.AskID <= 0 {
@@ -219,6 +224,34 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 		// on B's own row (askHasPage), never on this ask's.
 		if i, ok := at[a]; ok && askHasPage(attention.Ask{ID: b.ID, Owner: b.Owner, ToChief: b.ToChief}, viewer) {
 			items[i].followsAsk = b.ID
+		}
+	}
+}
+
+// withAskOrigins sets each officer ask's originSession: the session (at the
+// moment) its officer's instance made it from, where its origin is stored —
+// one read per owner. The reader is viewer; a team's asks are read under
+// the team (officerScope.Team).
+func (s *Server) withAskOrigins(ctx context.Context, items []attentionItem, viewer int64) {
+	if s.officerStore == nil || !s.officersOn() {
+		return
+	}
+	byOwner := map[int64][]attention.Ask{}
+	for _, it := range items {
+		if it.ask != nil && askOfficerOf(it) != "" {
+			byOwner[it.ask.Owner] = append(byOwner[it.ask.Owner], *it.ask)
+		}
+	}
+	for owner, asks := range byOwner {
+		origins := s.askOrigins(ctx, owner, asks)
+		for i := range items {
+			it := &items[i]
+			if it.ask == nil || it.ask.Owner != owner {
+				continue
+			}
+			if o, ok := origins[it.ask.ID]; ok && o.AgentID > 0 {
+				it.originSession = s.officerOriginHref(ctx, officerScope{Owner: owner, Team: owner != viewer}, askOfficerOf(*it), o, "")
+			}
 		}
 	}
 }

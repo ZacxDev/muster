@@ -20,7 +20,9 @@ func webPresentation(event string, m RouterNotification, to int64) (push.Kind, s
 	k := push.KindFor(event, m.pushKind)
 	var ask *push.InlineAsk
 	if m.inlineAsk != nil && askAnswersByTap(*m.inlineAsk, to) {
-		ask = &push.InlineAsk{ID: m.inlineAsk.ID, Options: cleanChips(m.inlineAsk.Options)}
+		// a contract ask's recommended option is its first button
+		// (ask_contract_render.go)
+		ask = &push.InlineAsk{ID: m.inlineAsk.ID, Options: cleanChips(askContractOptions(m.inlineAsk.Contract, m.inlineAsk.Options))}
 		if len(ask.Options) != len(m.inlineAsk.Options) {
 			// An option a secret scan would redact is not drawn as a button,
 			// and the shade must never offer a subset of the choices.

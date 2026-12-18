@@ -80,7 +80,9 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 			`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
 			`>Note · queued</button>`,
 			`data-ask-work-line>Reply to the launch thread</p>`,
-			`<a href="/officers/` + builtinOfficerID + `?tab=activity#officer-timeline" class=`,
+			// the work link opens THAT item: the Activity page starting at it
+			`<a href="/officers/` + builtinOfficerID + `?activity_before=`,
+			`&amp;tab=activity#item-` + strconv.FormatInt(plan, 10) + `" class=`,
 			`data-ask-officer-page>Officer&#39;s page</a>`,
 			follows,
 			`data-ask-follows>Follows ask #` + strconv.FormatInt(earlier.ID, 10) + `</a>`,

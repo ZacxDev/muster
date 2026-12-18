@@ -35,8 +35,8 @@ func workItem(id int64, kind, status, outcome, first string) builtin.ItemRef {
 // the old card titled alike, "A note from its plugin", over the same "For
 // Marketing officer (Example)" — are now two different chips, each opening a
 // popover that says what the work actually is (its first line), whose, its
-// state in words and a link to the officer's Activity tab; the ids only
-// behind the popover's ⓘ.
+// state in words and a link to THAT item on the officer's Activity tab; the
+// ids only behind the popover's ⓘ.
 func TestTwoWorkItemsReadAsWhatEachWorkIs(t *testing.T) {
 	plan := itemRefCardOf(workItem(796, "plugin.plan", "waiting", "", "Plan cairn 2026-12-03: angle-honest-reads (x thread)"), 1)
 	note := itemRefCardOf(workItem(748, "plugin.note", "open", "", "Reply to the launch thread"), 1)
@@ -54,7 +54,7 @@ func TestTwoWorkItemsReadAsWhatEachWorkIs(t *testing.T) {
 		`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
 		`data-ask-work-for>For Marketing officer (Example)</p>`,
 		`data-ask-work-state>Waiting on an answer</p>`,
-		`<a href="/officers/marketing:example?tab=activity#officer-timeline" class=`,
+		`<a href="/officers/marketing:example?tab=activity#item-796" class=`,
 		`data-ask-work-link>See it on the officer&#39;s page</a>`,
 		`>Note · queued</button><div id="ask-1365-work-1" popover="auto"`,
 		`data-ask-work-line>Reply to the launch thread</p>`,
@@ -106,7 +106,7 @@ func TestAWorkChipSaysItsFinalStateAndItsBounds(t *testing.T) {
 		}
 	}
 	team := itemRefCardOf(builtin.ItemRef{ID: 3, OwnerID: 50, Officer: "product:acme", Kind: "plugin.plan", Status: "open"}, 1)
-	if team.Href != "/officers/product:acme?owner=50&tab=activity#officer-timeline" {
+	if team.Href != "/officers/product:acme?owner=50&tab=activity#item-3" {
 		t.Errorf("a team's item links to %q", team.Href)
 	}
 	long := strings.Repeat("é", 300)

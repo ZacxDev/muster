@@ -445,6 +445,10 @@ type attentionItem struct {
 	// withAskSources; not serialised.
 	officerPage, aboutSession string
 	followsAsk                int64
+	// originSession is where an officer's ask was made: its instance's
+	// session at that moment (officerOriginHref, from the ask's stored
+	// origin), "" when none is stored. Set by withAskSources.
+	originSession string
 	// headline and headlineSummary are an ask's asker-given headline and
 	// muster's summary of its question (attention.Ask's, migration 0218):
 	// askHeadline picks what the card, page and push show. Set by askItem.
@@ -1333,7 +1337,8 @@ func attentionNotification(it attentionItem, update bool) RouterNotification {
 		// label (push.MaxNativeChips, capped at 3), so multi-select is offered
 		// on the ask's page alone and never drawn as checkboxes in a
 		// notification. The owner who needs to pick several opens the page.
-		n.Ask = &push.V2Ask{ID: it.AskID, Options: cleanChips(it.Options), Suggestions: cleanChips(it.suggestions)}
+		// a contract ask's recommended option is the phone's first chip too
+		n.Ask = &push.V2Ask{ID: it.AskID, Options: cleanChips(askContractOptions(askContractOf(it), it.Options)), Suggestions: cleanChips(it.suggestions)}
 		// The signed ask actions are routed wherever the asks are
 		// (device_actions.go): this item is one, so they are offered.
 		n.AskActions = true
@@ -1539,7 +1544,8 @@ func attentionPushBody(it attentionItem) string {
 		return push.CutClusters(strings.Join(parts, "\n"), attentionPushBodyMax)
 	}
 	opts := ""
-	listed := it.Options
+	// a contract ask's recommended option first (ask_contract_render.go)
+	listed := askContractOptions(askContractOf(it), it.Options)
 	if it.Kind == attentionKindQuestion {
 		listed = it.choices
 	}
@@ -1598,9 +1604,14 @@ func askPushBodyOf(it attentionItem, opts string) string {
 	if h := askPushHeadline(it); h != "" {
 		parts = append(parts, h)
 	}
+	// a contract ask: its recommendation (or what the answer is used for)
+	// before the options, the no-answer line after them
+	before, after := askContractPushLines(it)
+	parts = append(parts, before...)
 	if opts != "" {
 		parts = append(parts, opts)
 	}
+	parts = append(parts, after...)
 	// Judged on the redacted text, as the headline was made (askPushHeadline).
 	red := it
 	red.Text, red.headline, red.headlineSummary = redact.Secrets(it.Text), redact.Secrets(it.headline), redact.Secrets(it.headlineSummary)

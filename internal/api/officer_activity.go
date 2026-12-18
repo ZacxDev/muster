@@ -452,8 +452,9 @@ const newMark = `<span class="rounded-full bg-accent px-1.5 text-[11px] font-sem
 // ids behind an ⓘ) as a sheet (ui.OfficerCardSheetHTML).
 type activityCard struct {
 	// id is the entry's id in the page ("draft-12"); attrs the <li>'s data
-	// attributes.
-	id, attrs string
+	// attributes; anchor the <li>'s own id ("item-740": what an ask's item
+	// chip links to, officerItemHref), "" for none.
+	id, attrs, anchor string
 	// kind is its badge's words; title its line; at when; fresh its "new".
 	kind, title string
 	at          time.Time
@@ -475,7 +476,11 @@ func activityCardHTML(c activityCard) string {
 		n = newMark
 	}
 	var b strings.Builder
-	b.WriteString(`<li class="min-w-0" ` + c.attrs + `>`)
+	anchor := ""
+	if c.anchor != "" {
+		anchor = ` id="` + esc(c.anchor) + `"`
+	}
+	b.WriteString(`<li class="min-w-0"` + anchor + ` ` + c.attrs + `>`)
 	b.WriteString(`<button type="button" popovertarget="` + sheetID + `" aria-haspopup="dialog" class="` + ui.OfficerCardClass + `" data-timeline-card>` +
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `" data-timeline-kind-label>` + esc(c.kind) + `</span>` +
 		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time>` + n + `</span>` +
@@ -533,7 +538,7 @@ func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(it.ID, 10)
 	outcome, words := itemOutcomeChip(it)
-	c := activityCard{id: "item-" + id, attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
+	c := activityCard{id: "item-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
 		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it)}
 	c.lead = itemReportHTML(it)
 	c.detail = fromScheduleHTML(it) + fullReportHTML(it)
@@ -550,7 +555,7 @@ func workingEntryHTML(it builtin.ActivityItem, link string) string {
 	if it.Status == officers.StatusWaiting {
 		hint = "Waiting on an answer"
 	}
-	return activityCardHTML(activityCard{id: "working-" + id, attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
+	return activityCardHTML(activityCard{id: "working-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
 		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
 }
 
