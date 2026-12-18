@@ -123,6 +123,12 @@ const officerAttentionInstruction = "For anything that needs a human, follow you
 	officers.ToolComplete + "{item_id, outcome: \"escalated\", summary} saying who must act and why — HQ notifies the officer's owner — " +
 	"rather than attention_ask, which on an officer may reach nobody. Use attention_ask only if your charter explicitly says to."
 
+// builtinOfficerAttentionInstruction is officerAttentionInstruction for a
+// builtin officer's instance: its questions are held to the ask contract
+// (officer_ask_contract.go), attention_ask's included.
+const builtinOfficerAttentionInstruction = officerAttentionInstruction + " " + officers.AskContractInstruction +
+	" On attention_ask, give the option labels in options and each one's effect, in the same order, in effects."
+
 // attentionInstructionFor is THE attention paragraph agent a's instructions
 // carry: officerAttentionInstruction for an officer instance (officerOf),
 // attentionInstruction for every other dispatched agent — and, ONLY while
@@ -131,7 +137,7 @@ const officerAttentionInstruction = "For anything that needs a human, follow you
 func (s *Server) attentionInstructionFor(a agents.Agent) string {
 	if o, _, ok := s.officerOf(a); ok {
 		if o.IsBuiltin() {
-			return officerAttentionInstruction
+			return builtinOfficerAttentionInstruction
 		}
 		return officerAttentionInstruction + " " + officers.ChoicesInstruction
 	}
@@ -646,15 +652,21 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	var in struct {
 		Question       string   `json:"question"`
 		Headline       string   `json:"headline"`
-		Options        []string `json:"options"`
 		Multi          bool     `json:"multi"`
 		TimeoutSeconds int      `json:"timeout_seconds"`
 		Context        string   `json:"context"`
 		Attachments    []string `json:"attachments"`
 		AttachmentIDs  []string `json:"attachment_ids"`
+		// options, and a builtin officer's ask contract arguments
+		// (officer_ask_contract.go)
+		askContractArgs
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
 		return toolErr("arguments are {question, headline, options?, multi?, timeout_seconds?, context?, attachments?, attachment_ids?}")
+	}
+	opts, perr := in.askContractArgs.options()
+	if perr != nil {
+		return toolErr("%v", perr)
 	}
 	// Paths reaching muster itself: it cannot read the caller's files
 	// (ask_media.go, askPathsRefusal).
@@ -685,9 +697,22 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	// still filed (ask_headline.go: the question's first sentence, then
 	// muster's summary, stand in): a missing headline never costs the
 	// asker its question.
-	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi,
+	n := attention.New{Asker: c.asker, Question: in.Question, Headline: in.Headline, Options: officers.AskOptionLabels(opts), Multi: in.Multi,
 		Timeout: time.Duration(in.TimeoutSeconds) * time.Second, SubjectKey: about, AskedSession: asked,
-		Attachments: files, Why: s.askWhyFor(ctx, c, in.Context)})
+		Attachments: files, Why: s.askWhyFor(ctx, c, in.Context)}
+	// 🔴 A BUILTIN OFFICER'S QUESTION MEETS THE ASK CONTRACT
+	// (officer_ask_contract.go): refused, or filed with its problems recorded
+	// (warn mode). Every other caller's ask is filed as before.
+	var askWarning map[string]any
+	if c.agent != nil {
+		if o, _, ok := s.officerOf(*c.agent); ok && o.IsBuiltin() {
+			var refusal string
+			if n, askWarning, refusal = s.attentionAskContract(ctx, o, n, in.Context, in.askContractArgs, opts); refusal != "" {
+				return refusal
+			}
+		}
+	}
+	a, err := s.ext.Attention.Create(ctx, n)
 	switch {
 	case err == nil:
 	case errors.Is(err, attention.ErrInvalid), errors.Is(err, attention.ErrTooMany), errors.Is(err, attention.ErrTooManyForChief):
@@ -710,6 +735,9 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	out := map[string]any{"id": a.ID, "status": "pending", "expires_at": a.ExpiresAt.UTC().Format(time.RFC3339), "next": askNext(c, a)}
 	if len(a.Attachments) > 0 {
 		out["attachments"] = len(a.Attachments)
+	}
+	if askWarning != nil {
+		out["ask_contract"] = askWarning
 	}
 	return toolJSON(out)
 }

@@ -108,6 +108,7 @@ bearer-only POST /w/{token}/preview-handoff
 bearer-only PUT /api/device/push
 bearer-only PUT /api/officers/declared/{officer}
 bearer-only PUT /api/officers/defs/{officer}
+bearer-only PUT /api/officers/defs/{officer}/ask-contract
 bearer-only PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags
 bearer-only PUT /api/officers/defs/{officer}/schedules/{name}
 bearer-only PUT /api/officers/types/{key}

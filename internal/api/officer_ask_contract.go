@@ -1,0 +1,427 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/askref"
+	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/officers"
+)
+
+// ---------------------------------------------------------------------------
+// THE OFFICER ASK CONTRACT AT THE TOOLS (internal/officers ask_contract.go;
+// docs/officers-builtin.md "The ask contract")
+//
+// 🔴 ONE GATE, THREE PATHS. checkOfficerAsk is the only caller of
+// officers.CheckAskContract in this package, and it is called by exactly
+// three functions — askPersonContract (officer_ask_person),
+// completeEscalationAsk (officer_complete{outcome: escalated}) and
+// attentionAskContract (attention_ask from a builtin officer's instance) —
+// which TestOfficerAskContractSeamLedger pins.
+//
+// The gate checks the ask, then asks the store which mode the officer is in
+// (builtin.Store.AskContractGate: warn or refuse, counting the ask towards
+// the early flip):
+//
+//   - no problem: the ask is stored as a contract ask (attention.Contract);
+//   - refuse: the call is refused with every problem and a filled example
+//     (officers.AskRefusal), and a structured {code, codes, fields, problems};
+//   - warn: the ask is filed as it was before the contract, its problems
+//     recorded on it (attention.Ask.ContractViolations) and added to the
+//     tool's answer under ask_contract, with the date asks like it are
+//     refused from.
+//
+// HQ officers are not gated: HQ stores and delivers their asks, and the
+// contract's fields are refused on them, never dropped.
+// ---------------------------------------------------------------------------
+
+// officerAskVerdict is the gate's answer: the contract (it met it), the
+// violations (warn: accepted with problems), or the refusal (a tool result).
+type officerAskVerdict struct {
+	Contract   *officers.AskContract
+	Violations []officers.AskProblem
+	Refusal    string
+	// Warning is what a warn-mode ask adds to its tool's answer, nil for none.
+	Warning map[string]any
+}
+
+// askContractRefusedCode is the structured code of every refusal by the
+// contract; codes lists the problems' own codes.
+const askContractRefusedCode = "ask_contract_refused"
+
+// checkOfficerAsk is THE gate of a builtin officer's ask made with tool.
+func (s *Server) checkOfficerAsk(ctx context.Context, o officers.Officer, tool string, in officers.AskContractInput) officerAskVerdict {
+	c, probs := officers.CheckAskContract(in)
+	mode, until := officers.AskContractWarn, time.Time{}
+	if s.officerStore != nil {
+		m, u, err := s.officerStore.AskContractGate(s.officerPrincipal(ctx, o.Owner), o.Owner, o.ID, s.officerNow(), len(probs) > 0)
+		if err != nil {
+			// The store is the asks' own database: an ask it cannot gate is
+			// judged under warn (filed, its problems recorded) rather than
+			// lost.
+			s.logger.Printf("officers: %s: the ask contract's mode could not be read (judged under warn): %v", o.ID, err)
+		} else {
+			mode, until = m, u
+		}
+	}
+	return askVerdict(tool, c, probs, mode, until)
+}
+
+// askVerdict is the gate's decision for an ask checked as c with probs, its
+// officer in mode (warn_until until): pure, so each branch is tested without
+// a store.
+func askVerdict(tool string, c officers.AskContract, probs []officers.AskProblem, mode string, until time.Time) officerAskVerdict {
+	if len(probs) == 0 {
+		return officerAskVerdict{Contract: &c}
+	}
+	if mode == officers.AskContractRefuse {
+		return officerAskVerdict{Refusal: toolJSON(map[string]any{
+			"error": officers.AskRefusal(tool, c.Kind, probs), "code": askContractRefusedCode,
+			"codes": officers.AskCodes(probs), "fields": askProblemFields(probs), "problems": probs,
+		})}
+	}
+	w := map[string]any{
+		"status":   "accepted with problems",
+		"codes":    officers.AskCodes(probs),
+		"problems": probs,
+		"fix":      officers.AskRefusal(tool, c.Kind, probs),
+	}
+	if !until.IsZero() {
+		w["refused_from"] = until.UTC().Format(time.RFC3339)
+		w["note"] = "This ask was filed, but from " + until.UTC().Format(time.RFC3339) + " (or after 3 clean days, whichever is first) an ask like it is refused: fix these next time."
+	} else {
+		w["note"] = "This ask was filed, but an ask like it will be refused: fix these next time."
+	}
+	return officerAskVerdict{Violations: probs, Warning: w}
+}
+
+// askProblemFields are probs' fields, distinct and sorted.
+func askProblemFields(probs []officers.AskProblem) []string {
+	set := map[string]bool{}
+	for _, p := range probs {
+		for _, f := range strings.Split(p.Field, ",") {
+			set[f] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for f := range set {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// askContractArgs are the contract's arguments as each of the three tools
+// takes them (decoded beside the tool's own).
+type askContractArgs struct {
+	Kind         string          `json:"kind"`
+	Decision     string          `json:"decision"`
+	WhyNow       string          `json:"why_now"`
+	Recommend    string          `json:"recommend"`
+	RecommendWhy string          `json:"recommend_why"`
+	UsedFor      string          `json:"used_for"`
+	IfNoAnswer   string          `json:"if_no_answer"`
+	OnExpiry     string          `json:"on_expiry"`
+	Detail       string          `json:"detail"`
+	Options      json.RawMessage `json:"options"`
+	// Effects are attention_ask's option effects, aligned to its options
+	// (its options stay plain labels for every other caller).
+	Effects []string `json:"effects"`
+}
+
+// options are a's options with its effects merged in (each effect onto the
+// option at its position, where that option has none).
+func (a askContractArgs) options() ([]officers.AskOption, error) {
+	opts, err := officers.ParseAskOptions(a.Options)
+	if err != nil {
+		return nil, err
+	}
+	for i := range opts {
+		if i < len(a.Effects) && strings.TrimSpace(opts[i].Effect) == "" {
+			opts[i].Effect = a.Effects[i]
+		}
+	}
+	return opts, nil
+}
+
+// given reports whether any contract-only argument was sent (an option with
+// an effect included).
+func (a askContractArgs) given(opts []officers.AskOption) bool {
+	for _, v := range []string{a.Kind, a.Decision, a.WhyNow, a.Recommend, a.RecommendWhy, a.UsedFor, a.IfNoAnswer, a.OnExpiry, a.Detail} {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	for _, o := range opts {
+		if strings.TrimSpace(o.Effect) != "" {
+			return true
+		}
+	}
+	return len(a.Effects) > 0
+}
+
+// input is the contract input from a and the tool's own legacy arguments:
+// headline (or question, for an escalation) stands in for decision, why (or
+// context) for why_now, question for detail — each only when the contract's
+// own field is not sent.
+func (a askContractArgs) input(opts []officers.AskOption, decisionAlias, whyAlias, detailAlias string) officers.AskContractInput {
+	or := func(v, alias string) string {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+		return alias
+	}
+	return officers.AskContractInput{Kind: a.Kind, Decision: or(a.Decision, decisionAlias), WhyNow: or(a.WhyNow, whyAlias), Options: opts,
+		Recommend: a.Recommend, RecommendWhy: a.RecommendWhy, UsedFor: a.UsedFor, IfNoAnswer: a.IfNoAnswer, OnExpiry: a.OnExpiry,
+		Detail: or(a.Detail, detailAlias)}
+}
+
+// contractNotServed is the refusal of contract arguments on an officer whose
+// asks the contract does not gate (an HQ officer's).
+func contractNotServed(o officers.Officer, tool string) string {
+	return toolErr("kind, decision, why_now, recommend, used_for, if_no_answer, on_expiry, detail and option effects are not served by officer %s's HQ backend on %s: send it without them", o.ID, tool)
+}
+
+// askPersonContract gates officer_ask_person on a builtin officer: ask as
+// muster raises it (the contract's parts when it met it; as sent, with its
+// problems, in warn mode), or the tool result refusing it.
+func (s *Server) askPersonContract(ctx context.Context, o officers.Officer, ask officers.Ask, a askContractArgs, opts []officers.AskOption) (officers.Ask, map[string]any, string) {
+	v := s.checkOfficerAsk(ctx, o, officers.ToolAskPerson, a.input(opts, ask.Headline, "", ask.Question))
+	switch {
+	case v.Refusal != "":
+		return ask, nil, v.Refusal
+	case v.Contract != nil:
+		c := v.Contract
+		ask.Question, ask.Headline, ask.Options, ask.Contract = orStr(c.Detail, c.Decision), c.Decision, c.Labels(), c
+		return ask, nil, ""
+	}
+	// warn: filed as before the contract — which needs a question
+	ask.Question = orStr(strings.TrimSpace(ask.Question), strings.TrimSpace(orStr(a.Detail, a.Decision)))
+	ask.Headline = orStr(ask.Headline, a.Decision)
+	if strings.TrimSpace(ask.Question) == "" {
+		// nothing to file: refused with the problems found, warn or not
+		return ask, nil, toolErr("%s", officers.AskRefusal(officers.ToolAskPerson, a.Kind, v.Violations))
+	}
+	ask.Violations = v.Violations
+	return ask, v.Warning, ""
+}
+
+// completeEscalationAsk gates officer_complete's escalation ask: on a
+// builtin officer's escalation, the contract (question standing in for
+// decision, why for why_now); on any other outcome or officer, the contract's
+// arguments are refused and the escalation's own rules apply
+// (completeEscalation). It answers the escalation, the warning to add to the
+// answer (warn mode) and the refusal ("" for none).
+func (s *Server) completeEscalationAsk(ctx context.Context, o officers.Officer, outcome, question, why string, a askContractArgs, refs json.RawMessage) (*officers.EscalationAsk, map[string]any, string) {
+	opts, err := a.options()
+	if err != nil {
+		return nil, nil, toolErr("%v", err)
+	}
+	labels := officers.AskOptionLabels(opts)
+	if !o.IsBuiltin() || outcome != officers.StatusEscalated {
+		if a.given(opts) {
+			if !o.IsBuiltin() {
+				return nil, nil, contractNotServed(o, officers.ToolComplete)
+			}
+			return nil, nil, toolErr("%s", officers.EscalationFieldsOnlyEscalated)
+		}
+		esc, bad := completeEscalation(o, outcome, question, why, labels, refs)
+		if bad != "" {
+			return nil, nil, toolErr("%s", bad)
+		}
+		return esc, nil, ""
+	}
+	v := s.checkOfficerAsk(ctx, o, officers.ToolComplete, a.input(opts, question, why, ""))
+	switch {
+	case v.Refusal != "":
+		return nil, nil, v.Refusal
+	case v.Contract != nil:
+		rs, bad := askref.Parse(refs)
+		if bad != "" {
+			return nil, nil, toolErr("%s", bad)
+		}
+		c := v.Contract
+		return &officers.EscalationAsk{Question: c.Decision, Why: c.WhyNow, Options: c.Labels(), Refs: rs, Contract: c}, nil, ""
+	}
+	// warn: the escalation's own rules, as before the contract
+	esc, bad := completeEscalation(o, outcome, orStr(question, a.Decision), orStr(why, a.WhyNow), labels, refs)
+	if bad == officers.EscalationNeedsQuestion {
+		// no question or why to file: refused with the problems found
+		return nil, nil, toolErr("%s", officers.AskRefusal(officers.ToolComplete, a.Kind, v.Violations))
+	}
+	if bad != "" {
+		return nil, nil, toolErr("%s", bad)
+	}
+	esc.Violations = v.Violations
+	return esc, v.Warning, ""
+}
+
+// attentionAskContract gates attention_ask from a builtin officer's
+// instance (headline standing in for decision, context for why_now,
+// question for detail): n as filed (the contract's parts when it met it), the
+// warning (warn mode), or the refusal.
+func (s *Server) attentionAskContract(ctx context.Context, o officers.Officer, n attention.New, context_ string, a askContractArgs, opts []officers.AskOption) (attention.New, map[string]any, string) {
+	in := a.input(opts, n.Headline, context_, n.Question)
+	v := s.checkOfficerAsk(ctx, o, attentionAskTool, in)
+	switch {
+	case v.Refusal != "":
+		return n, nil, v.Refusal
+	case v.Contract != nil:
+		c := v.Contract
+		n.Question, n.Headline, n.Options = orStr(c.Detail, c.Decision), c.Decision, c.Labels()
+		n.Why = &attention.AskWhy{Text: c.WhyNow}
+		n.Contract = attentionContract(c)
+		return n, nil, ""
+	}
+	n.Question = orStr(strings.TrimSpace(n.Question), strings.TrimSpace(orStr(a.Detail, a.Decision)))
+	n.Headline = orStr(n.Headline, a.Decision)
+	n.ContractViolations = attentionViolations(v.Violations)
+	return n, v.Warning, ""
+}
+
+// attentionContract is c as an ask stores it beside its headline, why,
+// options and question (attention.Contract); nil for nil.
+func attentionContract(c *officers.AskContract) *attention.Contract {
+	if c == nil {
+		return nil
+	}
+	out := &attention.Contract{Kind: c.Kind, Recommend: c.Recommend, RecommendWhy: c.RecommendWhy, UsedFor: c.UsedFor,
+		IfNoAnswer: c.IfNoAnswer, OnExpiry: c.OnExpiry}
+	for _, e := range c.Effects() {
+		if e != "" {
+			out.OptionEffects = c.Effects()
+			break
+		}
+	}
+	return out
+}
+
+// attentionViolations are probs as an ask stores them; nil for none.
+func attentionViolations(probs []officers.AskProblem) []attention.ContractViolation {
+	if len(probs) == 0 {
+		return nil
+	}
+	out := make([]attention.ContractViolation, len(probs))
+	for i, p := range probs {
+		out[i] = attention.ContractViolation{Code: p.Code, Field: p.Field, Message: p.Message}
+	}
+	return out
+}
+
+// withAskContractWarning is a tool's JSON answer body with w added under
+// ask_contract (body unchanged when w is nil or body is not a JSON object).
+func withAskContractWarning(body []byte, w map[string]any) []byte {
+	if w == nil {
+		return body
+	}
+	var out map[string]json.RawMessage
+	if json.Unmarshal(bytes.TrimSpace(body), &out) != nil || out == nil {
+		return body
+	}
+	raw, err := json.Marshal(w)
+	if err != nil {
+		return body
+	}
+	out["ask_contract"] = raw
+	b, err := json.Marshal(out)
+	if err != nil {
+		return body
+	}
+	return b
+}
+
+// orStr is v, or alt when v is blank.
+func orStr(v, alt string) string {
+	if strings.TrimSpace(v) != "" {
+		return v
+	}
+	return alt
+}
+
+// handleOfficerAskContractPut is PUT /api/officers/defs/{officer}/ask-contract
+// {mode?, apply_no_answer_default?}: the caller's officer's ask contract mode
+// (warn or refuse) and its NO-ANSWER POLICY SWITCH (apply_no_answer_default,
+// off by default: on, an expired decision ask whose on_expiry names an option
+// — or "drop" — is settled with it instead of coming back to the owner). A
+// field not sent is kept. It answers the officer's settings.
+func (s *Server) handleOfficerAskContractPut(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode                 *string `json:"mode"`
+		ApplyNoAnswerDefault *bool   `json:"apply_no_answer_default"`
+	}
+	if !s.decodeAdmin(w, r, &in) {
+		return
+	}
+	officer := r.PathValue("officer")
+	p, err := s.officerStore.SetAskContractPolicy(r.Context(), adminOwner(r), officer, in.Mode, in.ApplyNoAnswerDefault)
+	if err != nil {
+		s.adminStoreErr(w, "officer", err)
+		return
+	}
+	s.logger.Printf("officers: user %d set officer %s's ask contract: mode %s, apply_no_answer_default %t", adminOwner(r), officer, p.Mode, p.ApplyNoAnswerDefault)
+	s.writeJSON(w, http.StatusOK, p)
+}
+
+// askContractProps are the ask contract's tool properties, each description
+// led by scope ("" for none: "Outcome escalated only: " on officer_complete).
+// options (the {label, effect} objects) are the caller's to add.
+func askContractProps(scope string) map[string]any {
+	str := func(max int, desc string) map[string]any {
+		p := map[string]any{"type": "string", "description": scope + desc}
+		if max > 0 {
+			p["maxLength"] = max
+		}
+		return p
+	}
+	return map[string]any{
+		"kind": map[string]any{"type": "string", "enum": officers.AskKinds,
+			"description": scope + "decision (your owner picks one of 2-4 options), opinion (you want their view: say used_for) or info (you need a fact: a free answer)."},
+		"decision": str(officers.MaxAskDecisionRunes, "ONE plain line, at most 80 characters, saying what is decided or asked, for a person who has not read the item — e.g. \"Shorten today's post so it can go out?\". "+
+			"It heads the card and the phone notification. No ids, item keys, # numbers or markup."),
+		"why_now":       str(officers.MaxAskWhyNowRunes, "One line, at most 200 characters: why this needs your owner now (what is due, what is blocked)."),
+		"if_no_answer":  str(officers.MaxAskLineRunes, "One line, at most 160 characters: what happens if nobody answers by the deadline — e.g. \"Today's post is skipped.\""),
+		"recommend":     str(officers.MaxAskOptionLabelRunes, "kind decision: the label of the option you would pick, exactly as in options. Not sent for opinion or info."),
+		"recommend_why": str(officers.MaxAskLineRunes, "kind decision: one line, at most 160 characters, on why you would pick it."),
+		"used_for":      str(officers.MaxAskLineRunes, "kind opinion (required) or info: one line, at most 160 characters, on what you will use the answer for."),
+		"on_expiry": str(0, "Optional: what you would do with no answer — an option's label (shown to your owner as the default), \"wait\" (the question comes back to them: the default) or \"drop\". "+
+			"An unanswered opinion is never asked again."),
+		"detail": str(officers.MaxAskDetailRunes, "Optional: the longer explanation, shown when your owner taps for more (at most 4,000 characters)."),
+	}
+}
+
+// askOptionsProp is the officer tools' options property: {label, effect}
+// objects, scope leading its description.
+func askOptionsProp(scope string) map[string]any {
+	return map[string]any{"type": "array", "maxItems": officers.MaxAskOptions,
+		"items": map[string]any{"type": "object", "additionalProperties": false, "required": []string{"label"},
+			"properties": map[string]any{
+				"label":  map[string]any{"type": "string", "maxLength": officers.MaxAskOptionLabelRunes, "description": "The button's text: a short, unique answer."},
+				"effect": map[string]any{"type": "string", "maxLength": officers.MaxAskOptionEffectRunes, "description": "What happens if they pick it (required for kind decision): what you or muster then does."},
+			}},
+		"description": scope + "The answers to pick from: 2-4 for kind decision, each with its effect; none or 2-4 for opinion and info."}
+}
+
+// withAskContractProps is attention_ask's definition d as a builtin
+// officer's instance is offered it: the ask contract's properties added, and
+// effects (its options stay plain labels). d is never modified.
+func withAskContractProps(d agents.ToolDef) agents.ToolDef {
+	params := maps.Clone(d.Parameters)
+	props, _ := params["properties"].(map[string]any)
+	props = maps.Clone(props)
+	const scope = "Your officer's ask contract: "
+	maps.Copy(props, askContractProps(scope))
+	props["effects"] = map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": officers.MaxAskOptionEffectRunes}, "maxItems": officers.MaxAskOptions,
+		"description": scope + "what happens if they pick each option, in the same order as options (required for kind decision)."}
+	params["properties"] = props
+	d.Parameters = params
+	d.Description += " " + officers.AskContractInstruction
+	return d
+}

@@ -25,15 +25,6 @@ import (
 // sweep, the ask page and the push.
 // ---------------------------------------------------------------------------
 
-// escalationNeedsQuestionText is THE refusal of an escalation without its
-// question or why, pinned as a literal (never read from the implementation).
-const escalationNeedsQuestionText = "outcome escalated needs question and why. " +
-	"question: ONE plain-language question your owner answers, at most 200 characters — it is the card's headline and the phone notification, so write it for a person who has not read the item (no ids, no item kinds). " +
-	"why: one line, at most 200 characters, on why you cannot decide it yourself. " +
-	"Optional: options (2-4 short answer labels, when the answer is a choice) and refs (every draft, item, post or content entry you mention: " +
-	`[{"kind":"draft","id":576},{"kind":"item","id":740},{"kind":"post","url":"https://…"},{"kind":"content_entry","id":12}]). ` +
-	"Check a referenced draft's current state first: do not escalate about one that is already sent. Call officer_complete again with them."
-
 // escalationClaim enqueues one item for the world's builtin officer and
 // claims it, returning its id.
 func escalationClaim(t *testing.T, w *outboundWorld, subject string) string {
@@ -106,8 +97,13 @@ func TestAnEscalationWithoutAQuestionIsRefusedWithTheExactMessage(t *testing.T) 
 		"blank":        `{"item_id":"` + item + `","headline":"Finished the item","outcome":"escalated","summary":"s","question":"  ","why":"\n"}`,
 	} {
 		out := w.call("officer_complete", args)
-		if got := toolError(out); got != escalationNeedsQuestionText {
-			t.Fatalf("%s: officer_complete answered %s\nwant the refusal %q", name, out, escalationNeedsQuestionText)
+		// 🔴 THE ASK CONTRACT'S REFUSAL (officers.AskRefusal) replaced the
+		// one fixed message: it lists every missing field at once, with an
+		// example, even in warn mode (an escalation with no question cannot
+		// be filed).
+		if got := toolError(out); !strings.HasPrefix(got, "ask refused (") || !strings.Contains(got, "ask_missing_fields") ||
+			!strings.HasSuffix(got, "Call officer_complete again with every field above fixed.") {
+			t.Fatalf("%s: officer_complete answered %s\nwant the ask contract's refusal", name, out)
 		}
 	}
 	var status string

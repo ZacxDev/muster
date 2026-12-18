@@ -29,7 +29,8 @@ type fakeAsker struct {
 	fail      error
 }
 
-func (f *fakeAsker) Raise(_ context.Context, _ officers.Officer, _ builtin.AskAbout, q, headline string, _ []string, _ bool, _ time.Duration) (int64, error) {
+func (f *fakeAsker) Raise(_ context.Context, _ officers.Officer, _ builtin.AskAbout, q, headline string, _ []string, _ bool, _ time.Duration,
+	_ *officers.AskContract, _ []officers.AskProblem) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {

@@ -63,7 +63,8 @@ var _ builtin.Asker = officerAsker{}
 // muster as its asker (nothing waits on its answer in a session: the sweep
 // carries it to the item) and what it is about (officerItemContext), and the
 // owner's devices told.
-func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about builtin.AskAbout, question, headline string, options []string, multi bool, timeout time.Duration) (int64, error) {
+func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about builtin.AskAbout, question, headline string, options []string, multi bool, timeout time.Duration,
+	contract *officers.AskContract, violations []officers.AskProblem) (int64, error) {
 	s := a.s
 	if s.ext.Attention == nil {
 		return 0, fmt.Errorf("%w: no attention store", officers.ErrHQUnavailable)
@@ -72,6 +73,9 @@ func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about built
 		Asker:    attention.Asker{System: true, Label: officerAskLabel(o.ID)},
 		Question: question, Headline: headline, Options: options, Multi: multi, Timeout: timeout,
 		Context: s.officerItemContext(ctx, o.Owner, o.ID, about),
+		// the ask contract (officer_ask_contract.go): its why_now is the
+		// ask's why; a warn-mode ask's problems are recorded instead
+		Why: contractWhy(contract), Contract: attentionContract(contract), ContractViolations: attentionViolations(violations),
 	})
 	switch {
 	case errors.Is(err, attention.ErrInvalid):
@@ -232,6 +236,8 @@ func (s *Server) settleOfficerAsk(oa builtin.OpenAsk) {
 		s.logger.Printf("officers: %s: item %d re-opened: its owner's ask %d was %s", oa.Officer, oa.Item, oa.AskID, status)
 	case builtin.Escalated:
 		s.logger.Printf("officers: %s: item %d escalated: its ask %d to the owner expired unanswered", oa.Officer, oa.Item, oa.AskID)
+	case builtin.Dropped:
+		s.logger.Printf("officers: %s: item %d closed with nothing done: its ask %d expired and its no-answer default is to drop it", oa.Officer, oa.Item, oa.AskID)
 	}
 }
 
@@ -368,6 +374,15 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 		if w := strings.TrimSpace(e.Why); w != "" {
 			nw.Why = &attention.AskWhy{Text: cutRunes(w, attention.MaxWhyRunes)}
 		}
+		// 🔴 AN ESCALATION THAT MET THE ASK CONTRACT (officers.EscalationAsk.
+		// Contract): its decision line heads the card, its detail (when it
+		// has one) is the question, and the rest is the ask's contract; one
+		// that broke it in warn mode records its problems.
+		if c := e.Contract; c != nil {
+			nw.Headline, nw.Question = c.Decision, orStr(c.Detail, c.Decision)
+			nw.Contract = attentionContract(c)
+		}
+		nw.ContractViolations = attentionViolations(e.Violations)
 	} else {
 		nw.Question = officers.FallbackEscalationQuestion
 		if first, _, _ := strings.Cut(sum, "\n"); strings.TrimSpace(first) != "" {
@@ -383,6 +398,15 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 		nw.Context = &cc
 	}
 	return nw
+}
+
+// contractWhy is the why of an ask that met the contract (its why_now), nil
+// for none.
+func contractWhy(c *officers.AskContract) *attention.AskWhy {
+	if c == nil {
+		return nil
+	}
+	return &attention.AskWhy{Text: c.WhyNow}
 }
 
 // officerNow is the officer runtime's clock, or time.Now without one.

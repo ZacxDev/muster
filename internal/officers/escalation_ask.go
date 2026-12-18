@@ -61,6 +61,14 @@ type EscalationAsk struct {
 	// (CheckEscalationAsk never sets it). Matched to the answer exactly — an
 	// option's button sends its label — never by reading free text.
 	DropOn []string `json:"drop_on,omitempty"`
+	// Contract is the escalation's ask contract when it met it (ask_contract.go):
+	// Question is then its decision line, Why its why_now and Options its
+	// labels. nil for an escalation from before the contract, one that broke
+	// it in warn mode, and muster's own.
+	Contract *AskContract `json:"contract,omitempty"`
+	// Violations are the contract problems of a warn-mode escalation that
+	// broke it and was accepted (nil otherwise).
+	Violations []AskProblem `json:"contract_violations,omitempty"`
 }
 
 // FallbackEscalationQuestion is the question of an escalation that carries
@@ -105,14 +113,26 @@ const EscalationNeedsQuestion = "outcome escalated needs question and why. " +
 	"Check a referenced draft's current state first: do not escalate about one that is already sent. Call " + ToolComplete + " again with them."
 
 // EscalationAskInstruction ends a builtin officer's kickoff's step 3: how an
-// escalation asks its owner (officer_complete's question, why, options and
-// refs; the tool's description says the same).
+// escalation asks its owner — the ask contract's fields on officer_complete
+// (AskContractInstruction; the tool's description says the same).
 const EscalationAskInstruction = "An escalation reaches your owner as ONE question on their phone, so escalate with " + ToolComplete +
-	"{item_id, outcome: \"escalated\", summary, question, why, options?, refs?}: question is one plain-language question they answer (at most 200 characters, no ids or item kinds: it is the card's headline and the notification), " +
-	"why one line on why you cannot decide it yourself, options 2-4 short answer labels when the answer is a choice, and refs every draft, item, post or content entry you mention " +
+	"{item_id, outcome: \"escalated\", summary, kind, decision, why_now, if_no_answer, options?, recommend?, recommend_why?, used_for?, on_expiry?, detail?, refs?}. " +
+	AskContractInstruction + " refs are every draft, item, post or content entry you mention " +
 	"({kind: draft|item|content_entry, id} or {kind: post, url}) — your owner sees each as a live card with its current state. " +
 	"Before escalating about a draft, check its current state (officer_items and the draft state on your claim): never escalate about one already sent. " +
-	"Without question and why the escalation is refused. Your summary stays the record, folded under the question."
+	"Your summary stays the record, folded under the question."
+
+// AskContractInstruction is THE description of the ask contract every
+// builtin officer's question is held to (CheckAskContract): the kickoff, the
+// tool descriptions and the attention paragraph all carry it.
+const AskContractInstruction = "Every question to your owner (" + ToolAskPerson + ", an escalation, attention_ask) must let them decide from the card alone: " +
+	"kind (\"decision\", \"opinion\" or \"info\"); decision (ONE plain line, at most 80 characters: what is decided or asked); " +
+	"why_now (one line: why it needs them now); if_no_answer (one line: what happens if nobody answers by the deadline). " +
+	"A decision has 2-4 options, each {label, effect} (effect: what happens if they pick it), and recommend (exactly one option's label) with recommend_why. " +
+	"An opinion says used_for (what you will use their answer for) and has no recommendation; it is never asked again if it goes unanswered. An info ask may take a free answer. " +
+	"Optional: on_expiry (an option's label, \"wait\" or \"drop\": what you would do with no answer) and detail (the longer explanation, shown on tap). " +
+	"No ids, item keys, # numbers or markup in those lines: name things in words and put ids in refs. " +
+	"An ask that breaks this is refused with every problem listed and a filled example (while your officer is being moved onto the contract it is filed and the problems are shown to you: fix them next time)."
 
 // EscalationFieldsOnlyEscalated is the refusal of question, why, options or
 // refs on any outcome but escalated.

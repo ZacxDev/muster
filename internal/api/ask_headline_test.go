@@ -367,8 +367,10 @@ func TestAskNeedsSummary(t *testing.T) {
 }
 
 // TestEveryMusterAskToolTakesAHeadline: attention_ask (uploads on and off)
-// and a builtin officer's officer_ask_person list `headline` as REQUIRED, one
-// line of at most 80 characters. (A call without one is still filed:
+// lists `headline` as REQUIRED, one line of at most 80 characters; a builtin
+// officer's officer_ask_person takes its headline as the ask contract's
+// REQUIRED `decision`, bounded the same (headline stays as its older name).
+// (A call without one is still filed:
 // TestAMissingHeadlineFallsBackThenTheSummaryArrivesMarked.)
 func TestEveryMusterAskToolTakesAHeadline(t *testing.T) {
 	var defs []agents.ToolDef
@@ -385,10 +387,14 @@ func TestEveryMusterAskToolTakesAHeadline(t *testing.T) {
 	}
 	for _, d := range defs {
 		props, _ := d.Parameters["properties"].(map[string]any)
-		h, _ := props["headline"].(map[string]any)
+		key := "headline"
+		if d.Name == officers.ToolAskPerson {
+			key = "decision"
+		}
+		h, _ := props[key].(map[string]any)
 		req, _ := d.Parameters["required"].([]string)
-		if h == nil || h["maxLength"] != attention.MaxHeadlineRunes || !slicesContains(req, "headline") {
-			t.Errorf("%s: headline %v, required %v", d.Name, h, req)
+		if h == nil || h["maxLength"] != attention.MaxHeadlineRunes || !slicesContains(req, key) {
+			t.Errorf("%s: %s %v, required %v", d.Name, key, h, req)
 		}
 	}
 }

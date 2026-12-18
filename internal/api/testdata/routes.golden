@@ -624,6 +624,7 @@ PUT /api/instance/branding
 PUT /api/instance/theme
 PUT /api/officers/declared/{officer}
 PUT /api/officers/defs/{officer}
+PUT /api/officers/defs/{officer}/ask-contract
 PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags
 PUT /api/officers/defs/{officer}/schedules/{name}
 PUT /api/officers/types/{key}

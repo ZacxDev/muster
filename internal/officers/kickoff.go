@@ -225,7 +225,7 @@ var builtinKickoffWording = kickoffWording{
 		" answers charter_changed, call " + ToolBrief + " again, follow the charter it returns from then on, and retry the call. " +
 		"An item you already hold stays yours: check it against that charter before you complete it.",
 	choices: " " + EscalationAskInstruction,
-	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", question, options?, deadline_seconds?} (the question always goes to the officer's owner, on muster's Attention view and their phone, whatever `to` says; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]), and wakes an instance to take it up again; an ask left unanswered past its deadline escalates the item to the owner.\n",
+	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", kind, decision, why_now, if_no_answer, options?, recommend?, recommend_why?, used_for?, on_expiry?, detail?, deadline_seconds?} (the same ask contract as an escalation; the question always goes to the officer's owner, on muster's Attention view and their phone, whatever `to` says; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]), and wakes an instance to take it up again; a decision left unanswered past its deadline escalates the item to the owner, and an unanswered opinion re-opens it without an answer.\n",
 }
 
 func kickoffWordingFor(o Officer) kickoffWording {

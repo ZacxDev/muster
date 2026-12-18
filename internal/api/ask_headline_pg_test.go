@@ -216,7 +216,7 @@ func TestTheSenderLineIsThePushTitleEndToEnd(t *testing.T) {
 // Attention ask it becomes, and leads its card.
 func TestAnOfficersAskCarriesItsHeadline(t *testing.T) {
 	f := newHLFixture(t, &gatedHeadline{text: hlSummary}, true)
-	id, err := officerAsker{f.srv}.Raise(context.Background(), officers.Officer{ID: "marketing:example", Owner: 1}, builtin.AskAbout{}, hlQuestion, "Which export bucket?", nil, false, time.Hour)
+	id, err := officerAsker{f.srv}.Raise(context.Background(), officers.Officer{ID: "marketing:example", Owner: 1}, builtin.AskAbout{}, hlQuestion, "Which export bucket?", nil, false, time.Hour, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
