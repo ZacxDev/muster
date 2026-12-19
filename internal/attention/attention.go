@@ -1494,8 +1494,9 @@ func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host,
 // card and option one of its own stored options; WHICH option is the card's
 // refusal is the caller's to establish from the card's own record (internal/api
 // startCardDecline: the dispatch hold's option values). ErrNotOpen (with the
-// row) for any other ask, a card no longer open, or an option it does not
-// offer; ErrSameHost as AnswerFromSession.
+// row) for any other ask or a card no longer open; ErrNotOwnerDoor for an open
+// owner card answered with a text that is not one of its options (it stays
+// open); ErrSameHost as AnswerFromSession.
 func (s *PGStore) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error) {
 	return s.answerFromSession(ctx, declineCardSQL, id, option, host, session)
 }

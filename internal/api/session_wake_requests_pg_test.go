@@ -594,6 +594,40 @@ func TestAStepUpCardWhoseCallTheToolRefusedSaysSo(t *testing.T) {
 	}
 }
 
+// TestAStepUpCardNamingATaskCarriesOnlyTheToolsRefusal: a card whose call named
+// its ask by task_id is NOT withdrawn when that ask is answered elsewhere (which
+// ask it answers is resolved only when it runs: closeAnswerStepUps matches an
+// id), so a Confirm runs it and the tool refuses it. The line relays the tool's
+// refusal and never the other answer's words.
+func TestAStepUpCardNamingATaskCarriesOnlyTheToolsRefusal(t *testing.T) {
+	s := newStepUpWorld(t)
+	n := s.f.newTask(t, s.f.owner, "Tidy the ledger export")
+	x, err := s.att.Create(probeOwner(s.f), attention.New{Asker: attention.Asker{MirrorHost: "laptop", MirrorSession: wakeOtherSID},
+		Question: "Go on the ledger?", TaskID: n.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: s.f.owner, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
+	out, gated := s.f.srv.hostStepUpGate(ctx, "tower", windowCaller(), attentionAnswerTool, `{"task_id":`+itoa(n.ID)+`,"answer":"yes"}`)
+	if !gated {
+		t.Fatal("fixture: the step-up gate does not cover tower")
+	}
+	card := stepUpCardOf(t, out)
+	if _, err := s.f.srv.answerAsk(probeOwner(s.f), x.ID, "decided-elsewhere-words"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.f.srv.answerAskFrom(asDevice(s.f.owner), card, hostDecisionConfirm, attention.AnswerSource{}); err != nil {
+		t.Fatalf("the Confirm of a card naming a task (not withdrawn with its ask): %v", err)
+	}
+	probeTick(t, s.f)
+	got := s.m.taken()
+	if len(got) != 1 || !strings.Contains(got[0].text, "\n<<<tool-refusal untrusted nonce=") ||
+		!strings.Contains(got[0].text, "\n|   task "+itoa(n.ID)+" has no open ask") ||
+		strings.Contains(got[0].text, "decided-elsewhere-words") {
+		t.Fatalf("the session took %+v; want the tool's refusal fenced, and never the other answer's words", got)
+	}
+}
+
 // TestADismissedStepUpCardIsPastedOnce: the owner's Dismiss of the card is the
 // session's answer too.
 func TestADismissedStepUpCardIsPastedOnce(t *testing.T) {

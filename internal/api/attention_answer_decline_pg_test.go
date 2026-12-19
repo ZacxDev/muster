@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/notes"
 )
 
 // DECLINING A "START THIS AGENT?" CARD OVER MCP (startCardDecline,
@@ -244,5 +245,37 @@ func TestASettledStartCardClosesItsPendingConfirmationCard(t *testing.T) {
 				t.Fatal("CONTROL: another owner's pending decision was dropped")
 			}
 		})
+	}
+}
+
+// TestADeclineNamingTheTaskGoesThroughTheGate: the carve-out is for a call
+// that names the start card by id only. A decline naming it by task_id — the
+// task's one open ask, which the tool resolves AGAIN when it runs and may then
+// be another ask — takes the gate's ordinary path: on a covered machine an open
+// owner card is refused at once, nothing is recorded, and no confirmation card
+// is filed. (A start card carries no task today; the link is made by hand, as
+// the case the audit named.) The CONTROL: the same decline naming the card by
+// id is recorded. RED before the fix: the task_id call was let through and
+// recorded with no confirmation.
+func TestADeclineNamingTheTaskGoesThroughTheGate(t *testing.T) {
+	f := newApprovalFixture(t)
+	card := f.startCard(t, "task-1")
+	n, err := f.srv.ext.Notes.Create(f.asOwner, notes.Note{Title: "Reconcile the ledger totals", Body: "The totals row is off.", Status: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET task_id = $2 WHERE id = $1`, card.ID, n.ID); err != nil {
+		t.Fatal(err)
+	}
+	raw := notifyToolText(t, f.mirrorDoor(t, f.owner, "host-bravo", apSession,
+		mcpToolCall(attentionAnswerTool, map[string]any{"task_id": n.ID, "answer": declineLabel})))
+	if got := errorText(t, raw); got != ownerCardRefusalFor(card.ID) {
+		t.Fatalf("a decline naming the task:\n got %s\nwant the owner-card refusal %s", raw, ownerCardRefusalFor(card.ID))
+	}
+	if st, _, _, _, _ := f.askRow(t, card.ID); st != "open" || f.openStepUps(t) != 0 {
+		t.Fatalf("a decline naming the task: the card is %s with %d confirmation card(s); want open with none", st, f.openStepUps(t))
+	}
+	if out := f.mcpAnswer(t, card.ID, declineLabel); !strings.Contains(out, `"status":"answered"`) {
+		t.Fatalf("CONTROL: the same decline naming the card by id: %s", out)
 	}
 }

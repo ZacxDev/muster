@@ -2887,7 +2887,9 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		// A team member's answer to a team agent's page share card: its own
 		// recording door (page_share.go recordTeamPageCardAnswer).
 		a, err = s.recordTeamPageCardAnswer(ctx, id, answer)
-	} else if src.ViaSession() && s.startCardDecline(ctx, id, answer) {
+	} else if src.ViaSession() && (declineOnly(ctx) || s.startCardDecline(ctx, id, answer)) {
+		// Under declineOnly (the step-up gate's carve-out) ONLY this transition
+		// may record: the store moves nothing but an open owner card's own option.
 		// The refusal of a chief's "start this agent?" card: the one answer
 		// attention_answer records on an owner card (startCardDecline says why).
 		a, err = s.ext.Attention.DeclineCardFromSession(ctx, id, answer, src.Host, src.Session)

@@ -428,6 +428,11 @@ func (s *Server) toolAttentionAnswer(ctx context.Context, c toolCaller, argument
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
 		return toolErr("arguments are {id or task_id, answer}")
 	}
+	// Let through the step-up gate as a start card's decline only
+	// (hostStepUpGate): a call naming a task never was one.
+	if declineOnly(ctx) && in.ID == nil {
+		return toolErr("%s", attentionDeclineOnlyRefusal)
+	}
 	if (in.ID == nil) == (in.TaskID == nil) {
 		return toolErr("name the ask by exactly one of id (the ask's id) or task_id (the task it is about), not both and not neither")
 	}
@@ -441,6 +446,11 @@ func (s *Server) toolAttentionAnswer(ctx context.Context, c toolCaller, argument
 		if id, bad = s.openAskForTask(ctx, *in.TaskID); bad != "" {
 			return bad
 		}
+	}
+	// ... and anything else now — another ask, another answer — is refused,
+	// and nothing is recorded.
+	if declineOnly(ctx) && !s.startCardDecline(ctx, id, in.Answer) {
+		return toolErr("%s", attentionDeclineOnlyRefusal)
 	}
 	src := attention.AnswerSource{Via: attention.ViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
 	a, err := s.answerAskFrom(ctx, id, in.Answer, src)
@@ -517,6 +527,43 @@ func (s *Server) attentionAnswerOwnerCard(ctx context.Context, c toolCaller, arg
 		return s.attentionAnswerErr(id, a, src, err)
 	}
 	return attentionAnswerOwnerCardRefusal(id)
+}
+
+// declineOnlyKey marks a context in which attention_answer was let through the
+// step-up gate with no confirmation card, as the decline of a start card only
+// (hostStepUpGate's carve-out).
+type declineOnlyKey struct{}
+
+// withDeclineOnly is ctx marked as declineOnlyKey says.
+func withDeclineOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, declineOnlyKey{}, true)
+}
+
+// declineOnly reports whether ctx carries withDeclineOnly's mark.
+func declineOnly(ctx context.Context) bool {
+	v, _ := ctx.Value(declineOnlyKey{}).(bool)
+	return v
+}
+
+// attentionDeclineOnlyRefusal is attention_answer's refusal of a call the
+// step-up gate let through as a start card's decline that is not one when the
+// tool runs it.
+const attentionDeclineOnlyRefusal = "this call was taken without your owner's confirmation only as the decline of a card asking to start an agent, " +
+	"and it is not one now: nothing was recorded. Read the ask again before answering it"
+
+// attentionAnswerByID is the ask id and answer of an attention_answer call
+// that names its ask by id (never task_id, which is resolved again when the
+// tool runs); ok false for any other arguments.
+func (s *Server) attentionAnswerByID(arguments string) (id int64, answer string, ok bool) {
+	var in struct {
+		ID     *int64 `json:"id"`
+		TaskID *int64 `json:"task_id"`
+		Answer string `json:"answer"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(arguments)), &in) != nil || in.ID == nil || in.TaskID != nil || *in.ID <= 0 {
+		return 0, "", false
+	}
+	return *in.ID, in.Answer, true
 }
 
 // attentionAnswerTarget is the ask an attention_answer call's arguments name

@@ -545,8 +545,14 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		// dispatch hold's option values). Declining starts nothing, so it files
 		// no confirmation card — the tool records it, or refuses it when the
 		// card is no longer open. Approving, and any other answer, is unchanged.
-		if id, answer, ok := s.attentionAnswerTarget(ctx, args); ok && s.startCardDecline(ctx, id, answer) {
-			return "", false
+		//
+		// 🔴 ONLY A CALL THAT NAMES THE CARD BY id, AND RUN HERE AS A DECLINE
+		// ONLY (withDeclineOnly). A task_id names "the task's one open ask",
+		// which the tool resolves again and can be another ask by then; and
+		// the tool, told it was let through as a decline, records nothing but
+		// a start card's refusal (attentionDeclineOnlyRefusal).
+		if id, answer, ok := s.attentionAnswerByID(args); ok && s.startCardDecline(ctx, id, answer) {
+			return s.toolAttentionAnswer(withDeclineOnly(ctx), c, args), true
 		}
 		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
 			return why, true

@@ -674,9 +674,11 @@ func heldDeclines(d heldDetail, options []string, label string) bool {
 // direction. Approving, "Change repo" and every typed answer keep the owner's
 // doors only. The accepted risk: on a machine that runs host officers or other
 // agents as the owner's user, one of them can name the owner's pane and
-// decline the owner's pending start; it is recorded as answered over MCP from
-// that host and session, and the chief is told. A session muster started for
-// the chief is still refused (ownersOwnSession).
+// decline the owner's pending start — and so can a REMOTE caller (a session
+// mirrored to another muster, whose machine this one cannot see at all); it is
+// recorded as answered over MCP from that host and session, and the chief is
+// told. A session muster started for the chief is still refused
+// (ownersOwnSession).
 //
 // It does NOT read the card's status: a decline of a card already settled is
 // then refused by the store as no longer open, with no confirmation card. A
