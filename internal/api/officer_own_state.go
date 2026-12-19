@@ -171,10 +171,8 @@ func (s *Server) officerOwnStateTool(ctx context.Context, a agents.Agent, o offi
 	if name == officers.ToolMyState {
 		return s.officerMyState(ctx, o, arguments)
 	}
-	chat, lane := chatLaneCall(ctx)
-	uid, operator := officers.OperatorChatUser(chat)
-	// 🔴 THIS OFFICER'S chat with that person, not another officer's.
-	if !lane || !operator || chat != officers.OperatorChatID(uid, o.Owner, o.ID) {
+	uid, ok := operatorChatUserOf(ctx, o)
+	if !ok {
 		return toolErr(operatorChatOnly, name)
 	}
 	pctx, ok := s.chatPersonPrincipal(ctx, o, uid)
@@ -188,6 +186,21 @@ func (s *Server) officerOwnStateTool(ctx context.Context, a agents.Agent, o offi
 		return s.officerRefusalTool(ctx, pctx, o, name, arguments)
 	}
 	return toolErr("unknown tool %q", name)
+}
+
+// operatorChatUserOf is the person whose operator chat with officer o ctx's
+// tool call comes from (a lane verifyChatLaneCall marked); ok false for every
+// other call — the instance's primary, an HQ chat, a forged key, and 🔴
+// ANOTHER officer's chat with that person (OperatorChatID names the officer).
+// The acting own-state tools and officers.OperatorChatOnlyTool's tools are
+// run, and the latter listed, only when it is ok.
+func operatorChatUserOf(ctx context.Context, o officers.Officer) (int64, bool) {
+	chat, lane := chatLaneCall(ctx)
+	uid, operator := officers.OperatorChatUser(chat)
+	if !lane || !operator || chat != officers.OperatorChatID(uid, o.Owner, o.ID) {
+		return 0, false
+	}
+	return uid, true
 }
 
 // chatPersonPrincipal is ctx acting as person uid, the person in an operator

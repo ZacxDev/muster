@@ -488,6 +488,9 @@ POST /officers/{officer}/chat/cards/{card}/reject
 POST /officers/{officer}/daily-limit
 POST /officers/{officer}/delete
 POST /officers/{officer}/edit
+POST /officers/{officer}/instructions/apply
+POST /officers/{officer}/instructions/decline
+POST /officers/{officer}/instructions/revert
 POST /officers/{officer}/mode
 POST /officers/{officer}/pause
 POST /officers/{officer}/progress/baseline

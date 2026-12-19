@@ -331,7 +331,7 @@ func operatorChatHeader(o officers.Officer) string {
 		"(a draft, your outreach batch), call %s: muster shows them a confirm card with the exact text and media, and only their own click decides it — "+
 		"you cannot approve anything, ever. When they ask you to re-file or drop a refusal, use %s or %s: each also only shows them a card to confirm. You take no queue work here: "+
 		"never claim, complete or release an item in this chat.",
-		officers.ToolBrief, officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop) + operatorChatHeaderEnd
+		officers.ToolBrief, officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop) + operatorChatInstructionsNote(o) + operatorChatHeaderEnd
 }
 
 // runOperatorChat sends text as person uid's next turn in their chat with o:

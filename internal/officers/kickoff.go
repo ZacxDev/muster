@@ -57,6 +57,9 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if ToolServed(o, caps, ToolTaskHandoff) {
 		list = append(list, ToolTaskHandoff)
 	}
+	// officer_propose_instructions is NOT listed: a work instance reads
+	// outside content (items, posts, replies), so it is offered only in its
+	// owner's chat (OperatorChatOnlyTool), whose header tells it.
 	tools := strings.Join(list, ", ")
 	ask := ""
 	if ToolServed(o, caps, ToolAskPerson) {
@@ -137,6 +140,10 @@ const (
 	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
 	// any 24 hours (builtin.RecordHandoff).
 	MaxHandoffsPerDay = 3
+	// InstructionsDeclinedKind is the item muster queues an officer when its
+	// owner declined its proposed change to its instructions, or the change
+	// could no longer be applied (builtin.EnqueueInstructionsDeclined).
+	InstructionsDeclinedKind = "instructions.declined"
 )
 
 // chatOnlyKickoff is the first message of a chat-only instance (Officer.
@@ -619,7 +626,27 @@ const (
 	// Bounded per officer (MaxHandoffsPerDay; a task once). Offered with
 	// officer_task_create: a BUILTIN officer's only.
 	ToolTaskHandoff = "officer_task_handoff"
+	// ToolProposeInstructions PROPOSES a change to the officer's OWN type's
+	// charter (internal/api officer_instructions.go, builtin
+	// charter_proposals.go): muster draws its owner a card with the officer's
+	// summary and reason and a before/after of the text, and only the owner's
+	// Apply writes it. It changes nothing by itself, one open proposal per
+	// type, never the type's name, policy, capabilities or kpis. Offered to a
+	// BUILTIN POD officer only (ToolOffered), and then ONLY in its owner's
+	// chat (OperatorChatOnlyTool): never to a queue-work, host or team work
+	// instance. muster serves it, never the backend.
+	ToolProposeInstructions = "officer_propose_instructions"
 )
+
+// OperatorChatOnlyTool reports whether tool is offered to an officer ONLY in
+// its owner's chat (chat.go OperatorChatID): listed, and run, for a call from
+// that chat's lane and refused to every other caller — the instance's
+// primary, which works the queue, an HQ chat and another officer's chat.
+// 🔴 officer_propose_instructions is one: the owner's chat is where the
+// owner corrects the officer, while a queue-work instance reads outside
+// content (items, posts, replies) that could steer a proposal. internal/api's
+// listing (toolsFor) and its dispatch both ask it.
+func OperatorChatOnlyTool(tool string) bool { return tool == ToolProposeInstructions }
 
 // OwnTaskTools are the all-agents task tools an officer reads and comments
 // on its OWN tasks with (the tasks it filed with officer_task_create):
@@ -655,6 +682,8 @@ var hostTools = map[string]bool{
 	// officer_task_create: a task on its owner's board, as on pods; and its
 	// hand-off to the chief.
 	ToolTaskCreate: true, ToolTaskHandoff: true,
+	// NOT officer_propose_instructions: it is offered only in an owner's chat
+	// (OperatorChatOnlyTool), and a host officer's chat has no lane to run in.
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -762,6 +791,12 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
 		// host): the task goes on its owner's board in muster. An HQ
 		// officer's outward actions are HQ's.
+		return o.IsBuiltin()
+	case ToolProposeInstructions:
+		// 🔴 A BUILTIN POD OFFICER'S ONLY (a host officer never reaches here:
+		// hostTools): its charter is in muster's store (an HQ officer's is
+		// HQ's). And only in its owner's chat (OperatorChatOnlyTool), which
+		// internal/api checks per call.
 		return o.IsBuiltin()
 	}
 	return false

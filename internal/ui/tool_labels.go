@@ -156,6 +156,7 @@ var musterToolLabels = map[string]string{
 	"officer_task_create":             "Asked for a task",
 	"officer_task_handoff":            "Handed a task to the chief",
 	"officer_confirm_card":            "Asked you to approve something",
+	"officer_propose_instructions":    "Suggested a change to its instructions",
 	"officer_refusal_refile":          "Filed a refused post again",
 	"officer_refusal_drop":            "Dropped a refused post",
 	"officer_flood_block_propose":     "Suggested blocking a traffic flood",

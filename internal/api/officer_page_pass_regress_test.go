@@ -56,7 +56,7 @@ func TestTheSpendStripIsCompact(t *testing.T) {
 // was the raw text ("**Be brief.**").
 func TestTheInstructionsRenderAsSafeMarkdown(t *testing.T) {
 	text := "**Be brief.**\n\n- Check the backups\n- Report once\n\n<script>alert(1)</script>\n<img src=x onerror=alert(2)>\n[click](javascript:alert(3))"
-	out := charterSectionHTML(officerScope{Owner: 1, Manage: true}, declaredOfficerView{ID: "example:officer"}, builtin.Charter{Text: text, Version: 2, SharedBy: 1}, true, nil)
+	out := charterSectionHTML(officerScope{Owner: 1, Manage: true}, declaredOfficerView{ID: "example:officer"}, builtin.Charter{Text: text, Version: 2, SharedBy: 1}, true, nil, nil, time.Now())
 	preview := regexp.MustCompile(`(?s)<div class="[^"]*" data-charter-preview>(.*?)</div><details`).FindStringSubmatch(out)
 	if preview == nil {
 		t.Fatalf("no preview block before the disclosure:\n%s", out)

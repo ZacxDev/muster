@@ -39,6 +39,22 @@ const (
 	OfficerVersionChipClass = "inline-flex shrink-0 items-center rounded-full bg-s2 px-2 py-0.5 text-xs font-medium text-fg2"
 	// OfficerStaleClass is the warning that it works from an older version.
 	OfficerStaleClass = "rounded-lg bg-st-warning-bg px-3 py-2 text-sm text-st-warning-fg"
+	// OfficerProposalCardClass is the card of a change the officer proposed
+	// to its own instructions.
+	OfficerProposalCardClass = "flex min-w-0 flex-col gap-2 rounded-xl bg-s2/60 px-4 py-3 ring-1 ring-inset ring-line"
+	// OfficerCharterDiffClass is a proposal's before/after: one line per row,
+	// wrapping, scrolling inside itself when long.
+	OfficerCharterDiffClass = "flex max-h-96 min-w-0 flex-col overflow-y-auto rounded-md bg-bg py-1 font-mono text-sm ring-1 ring-inset ring-edge"
+	// OfficerDiffKeptClass, OfficerDiffRemovedClass and OfficerDiffAddedClass
+	// are its kept, removed and added lines; OfficerDiffGapClass the folded
+	// run of unchanged lines.
+	OfficerDiffKeptClass    = "whitespace-pre-wrap break-words px-3 text-fg2"
+	OfficerDiffRemovedClass = "whitespace-pre-wrap break-words bg-st-error-bg px-3 text-st-error-fg line-through"
+	OfficerDiffAddedClass   = "whitespace-pre-wrap break-words bg-st-complete-bg px-3 text-st-complete-fg"
+	OfficerDiffGapClass     = "px-3 py-0.5 text-xs italic text-fg2"
+	// OfficerLinkButtonClass is a button drawn as an inline link (the
+	// version line's Revert), still a 44px-tall target.
+	OfficerLinkButtonClass = "inline-flex min-h-[44px] items-center text-xs font-medium text-accent underline-offset-2 hover:underline"
 	// OfficerDisclosureClass is a section's <summary> that opens more of it.
 	OfficerDisclosureClass = "flex min-h-[44px] cursor-pointer items-center gap-2 text-sm font-medium text-accent"
 	// OfficerSpendWordsClass is the spend bar's line: "$8.00 of $10 today"

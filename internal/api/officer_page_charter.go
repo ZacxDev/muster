@@ -134,8 +134,11 @@ func charterPreview(text string) string {
 // (ui.OfficerPreviewClass), so the text is never drawn twice on screen.
 // draft, when set, is a refused Save: its text in the editor, its problem
 // beside it, and the block open. A stale officer opens it too (the line that
-// says so is inside).
-func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft) string {
+// says so is inside). st, when set, is its type's versions, proposal and
+// source (officer_instructions.go): the heading's "changed … · Revert", the
+// officer's proposed change as a card, and the line saying the text now
+// differs from its source — each drawn above the fold, never inside it.
+func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft, st *builtin.TypeCharterState, now time.Time) string {
 	esc := html.EscapeString
 	read := charterReadOf(c, v.Instances)
 	stale := read.any && read.min < c.Version
@@ -156,8 +159,11 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 		cue = "Read them"
 	}
 	b.WriteString(`<div class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
-		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span></div>` +
+		instructionsVersionHTML(sc, v, c.Version, st, editable, now) + `</div>` +
 		`<div class="` + ui.OfficerPreviewClass + `" data-charter-preview>` + ui.OfficerMarkdownHTML(charterPreview(c.Text)) + `</div>`)
+	if st != nil {
+		b.WriteString(proposalCardHTML(sc, v, *st, c.SharedBy, editable, now) + sourceDriftHTML(st, now))
+	}
 	b.WriteString(`<details class="group flex min-w-0 flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerCharterSummaryClass + `" data-charter-open>` +
 		`<span class="` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
 		`<span class="` + ui.OfficerOpenShownClass + `">Close</span></summary>
@@ -277,7 +283,11 @@ func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v decl
 	if d, ok := charterDraftFrom(ctx); ok {
 		draft = &d
 	}
-	return charterSectionHTML(sc, v, c, sc.Manage, draft)
+	var st *builtin.TypeCharterState
+	if t, ok := s.instructionsState(ctx, sc, c); ok {
+		st = &t
+	}
+	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now())
 }
 
 // charterNotices are the section's notice codes (officerNotices holds them).

@@ -207,6 +207,8 @@ func ItemKindWords(kind string) string {
 		return "A task it asked for is finished"
 	case HandoffNotStartedKind:
 		return "A task it handed off did not start"
+	case InstructionsDeclinedKind:
+		return "A change to its instructions was not applied"
 	}
 	return unknownItemKindWords
 }

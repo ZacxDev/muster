@@ -1991,6 +1991,61 @@ wall-time cap) are not. An HQ officer is not gated this way: HQ holds its
 charters, and the contract gives muster no read of the current
 `charter_version` short of a whole brief (`officers.CharterGated`).
 
+#### It proposes changes to its own instructions (`officer_propose_instructions`)
+
+When its owner corrects how it did something, a builtin officer can propose
+the fix to its own charter: `officer_propose_instructions{summary, reason,
+new_charter}`, or `{summary, reason, patch: [{find, replace}]}` for a small
+edit (each `find` must appear exactly once). The officer **proposes**; its
+owner **approves**:
+
+- **Only in its owner's chat.** The tool is listed and runs only for a call
+  from the officer's chat with its owner (or a manager of its team), where
+  the owner corrects it. An instance working the queue reads outside content
+  (items, posts, replies), so it is neither listed the tool nor told of it in
+  its kickoff, and a call from it is refused; a host officer is not offered
+  it at all.
+- **The proposal changes nothing.** It is stored on the officer's own type
+  (`officer_types.charter_proposal`, migration 0254), one open proposal per
+  type. Its `summary` and `reason` must meet the ask contract's line rules
+  (one line each, at most 80 and 200 characters, no ids or markup). Any
+  argument naming another type is refused, and so is any argument for the
+  type's name, policy, capabilities or kpis. Text with a character its owner
+  could not see in the before/after (Unicode categories Cf and Co: zero-width
+  characters, direction overrides, tag characters, private use) is refused,
+  in the text, the summary and the reason. The owner's own Save on the page
+  is not held to this rule.
+- **The card is on the officer's page**, in Instructions: which officer
+  suggested it (by name), the summary, why, what happens with no answer
+  (nothing changes), how many officers share these instructions when more
+  than one does, and a before/after of the text that muster computes from
+  the stored texts. muster recommends nothing: it cannot know the change is
+  good. Everything the officer wrote is drawn escaped.
+- **Apply** writes the text through the same path as
+  `PUT /api/officers/types/{key}`. The version goes up, the old text is kept
+  in `charter_history` (the last 10 versions), and the version records that
+  its owner approved it (`charter_source = 'proposal'`, `charter_source_by`).
+  It is a compare-and-set on the version it was proposed against (never the
+  version read at Apply), and on the name and policy it writes back
+  unchanged, so a proposal made against an older version is refused.
+- **Don't apply** clears it and queues the officer an
+  `instructions.declined` item. For an hour after it
+  (`officer_types.charter_proposal_declined_at`) the type takes no new
+  proposal. Dismissing an expired or outdated one starts no such wait.
+- **No answer applies nothing.** A proposal unanswered for 7 days expires:
+  Apply refuses it, and the officer may propose again.
+- **Revert** ("Version N · changed … · Revert") writes the version before
+  as a **new** version (`charter_source = 'revert'`), so the history stays
+  linear.
+
+**Charters kept in another repository.** `PUT /api/officers/types/{key}`
+(`muster officer type put`) records the SHA-256 of what it sent
+(`charter_pushed_sha256`), whether or not the text changed. While the
+charter differs from that, the officer's page says the instructions were
+changed here and differ from their source, and shows the text to copy. The
+card warns about this before Apply. The next push replaces an approved
+change unless the source carries it.
+
 ### Pod egress to the model
 
 An officer instance's pod is egress-locked: no public address and no DNS,

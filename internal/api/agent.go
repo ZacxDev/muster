@@ -642,6 +642,14 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if !officer || !s.officerToolServed(o, t.def.Name) {
 				continue
 			}
+			// officer_propose_instructions: only to a call from its owner's
+			// chat (officers.OperatorChatOnlyTool) — never the primary, which
+			// works the queue and reads outside content
+			if officers.OperatorChatOnlyTool(t.def.Name) {
+				if _, ok := operatorChatUserOf(ctx, o); !ok {
+					continue
+				}
+			}
 			// officer_post_draft: also its type's outbound_drafts grant, read now
 			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue || t.def.Name == officers.ToolPostReadback || t.def.Name == officers.ToolPostMetrics || t.def.Name == officers.ToolScoreboard) && !s.officerOutboundGranted(ctx, o) {
 				continue
