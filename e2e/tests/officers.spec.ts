@@ -115,8 +115,18 @@ for (const size of sizes) {
       await page.goto('/officers');
       const row = page.locator(`#officers-mine [data-officer="${id}"]`);
       await expect(row).toBeVisible();
-      await expect(row.locator('a')).toHaveText(name);
-      await row.locator('a').click();
+      // The officer page's layout (operator walkthrough: "not using the full
+      // width"): the list's section spans its column, never a card-grid cell
+      // (at 1280 the grid held it to half the column).
+      const span = await page.locator('#officers-mine').evaluate((el) => {
+        const main = el.closest('main') as HTMLElement;
+        const cs = getComputedStyle(main);
+        const inner = main.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+        return { section: el.getBoundingClientRect().width, inner };
+      });
+      expect(span.section, 'the Officers section spans the column').toBeGreaterThanOrEqual(span.inner - 1);
+      await expect(row.locator('a[data-officer-open]')).toHaveText(name);
+      await row.locator('a[data-officer-open]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}`);
 
       // Pause, then resume: the Needs-you section's run controls.

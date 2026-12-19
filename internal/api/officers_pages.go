@@ -520,7 +520,6 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, nil)
 	open := in.needs.asks
 	extra := map[builtin.OfficerRef]listExtra{}
-	var links []needsLink
 	collect := func(sc officerScope, list []declaredOfficerView) {
 		for _, v := range list {
 			ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
@@ -528,14 +527,28 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 			if ro, runs := s.runningOfficer(sc.Owner, v.ID); runs && v.Running {
 				o = &ro
 			}
-			st := officerStateOf(in, ref, o, v.Backend == officers.BackendBuiltin, now)
+			builtinBackend := v.Backend == officers.BackendBuiltin
+			st := officerStateOf(in, ref, o, builtinBackend, now)
 			x := listExtra{needs: st.needsYou, needsKnown: st.needsKnown, unread: unread[ref], stuckFor: st.stuckFor}
-			extra[ref] = x
-			name := ui.OfficerPlainName(v.Name, v.ID)
-			if sc.Team {
-				name += " (" + sc.Name + ")"
+			if builtinBackend {
+				x.open, x.openKnown = s.openItemCount(ctx, sc.Owner, v.ID)
+				// What it last did: How it runs' own Last run (lastRunOf).
+				x.last, x.working = s.lastRunOf(ctx, sc, v)
 			}
-			links = append(links, needsLink{name: name, href: officerHref(sc, v.ID, ""), n: x.needs})
+			if x.needsKnown && x.needs > 0 {
+				// What needs the viewer, named: its refusals are read only
+				// when no draft or ask comes first (they are drawn last).
+				var refusals []builtin.Refusal
+				if len(officerDraftsOf(in.needs, sc.Owner, v.ID)) == 0 && len(raisedByOfficer(in.needs.asks, sc.Owner, v.ID)) == 0 && builtinBackend {
+					list, err := s.officerStore.RefusalsAwaitingOwner(ctx, sc.Owner, v.ID, now.Add(-builtin.RefusalWindow))
+					if err != nil {
+						s.logger.Printf("officers: read %s's refusals for the list: %v", v.ID, err)
+					}
+					refusals = list
+				}
+				x.need = firstNeedOf(in.needs, sc, v.ID, refusals)
+			}
+			extra[ref] = x
 		}
 	}
 	collect(officerScope{Owner: p.UserID, Manage: true}, mine)
@@ -545,9 +558,6 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	if n, ok := officerListNotices[r.URL.Query().Get("notice")]; ok {
 		b.WriteString(`<p role="status" class="rounded-lg bg-s2 px-3 py-2 text-sm text-fg" id="officer-notice">` + html.EscapeString(n) + `</p>`)
-	}
-	if len(links) > 0 {
-		b.WriteString(needsSummaryHTML(links))
 	}
 	b.WriteString(`<section class="` + adminCard + `" id="officers-mine"><div class="flex flex-wrap items-center gap-2"><h1 class="flex-1 text-base font-semibold text-fg">Officers</h1>
 <a href="` + officersPagePath + `/new" id="officer-new" class="` + adminButton + ` inline-flex items-center">New officer</a></div>`)
@@ -585,7 +595,12 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(emptyTeamsHTML(empty))
 	b.WriteString(s.runtimeAvailability(ctx, p.UserID, "officers-runtimes"))
-	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, navCards(b.String(), ""))
+	// 🔴 THE OFFICER PAGE'S LAYOUT (navAgentColumn, as renderOfficerDetail):
+	// the list is as wide as an officer's page, its sections stacked across
+	// the column — never the card grid (navCards), which held a lone card at
+	// a card's width (operator walkthrough: "not using the full width").
+	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+b.String()+`</div>`,
+		navAgentColumn)
 }
 
 // emptyTeamsHTML is the one card for the teams with no officers yet (only a
@@ -616,66 +631,90 @@ var officerListNotices = map[string]string{
 }
 
 // listExtra is what the list adds to an officer's row: how many things need
-// the viewer, how many of its "What it did" entries are new, and how long it
-// has been stuck (officerStuckFor; 0 when it is not).
+// the viewer and the first of them (firstNeedOf; nil when none or not
+// named), how many of its "What it did" entries are new, how long it has been
+// stuck (officerStuckFor; 0 when it is not), its open items (when openKnown)
+// and what it last did (lastRunOf: nil for none) and whether it works now.
 type listExtra struct {
 	needs, unread int
 	needsKnown    bool
+	need          *listNeed
 	stuckFor      time.Duration
+	open          int
+	openKnown     bool
+	last          *lastRun
+	working       bool
 }
 
-// officerList is the officers in list, each one row: name, where it runs, its
-// status, what is open on it, what waits on the viewer and what is new.
+// openItemCount is how many of owner's officer id's items are still its to
+// work (liveItem), and whether they were read.
+func (s *Server) openItemCount(ctx context.Context, owner int64, id string) (int, bool) {
+	items, err := s.officerItems(ctx, owner, id, 100)
+	if err != nil {
+		return 0, false
+	}
+	n := 0
+	for _, it := range items {
+		if liveItem(it.Status) {
+			n++
+		}
+	}
+	return n, true
+}
+
+// officerList is the officers in list, each one substantial row (not a card):
+// its name and status, where it runs when that is a machine of yours, what
+// it last did, what needs the viewer (the first thing, linked straight to
+// it), and what is open on it or new. The whole row opens the officer: the
+// name's link is stretched over it, and the row's own links (the needs-you
+// one, the ⓘ) sit above that.
 func (s *Server) officerList(ctx context.Context, sc officerScope, list []declaredOfficerView, open []attention.Ask, extra map[builtin.OfficerRef]listExtra) string {
 	var b strings.Builder
+	now := s.officerNow()
 	b.WriteString(`<ul class="flex flex-col divide-y divide-line" data-officer-list>`)
 	for _, v := range list {
 		status := officerStatus(v)
 		// An officer with no name by its id in words, never the id (F047).
 		name := ui.OfficerPlainName(v.Name, v.ID)
-		openItems := 0
-		if v.Backend == officers.BackendBuiltin {
-			if items, err := s.officerItems(ctx, sc.Owner, v.ID, 100); err == nil {
-				for _, it := range items {
-					if liveItem(it.Status) {
-						openItems++
-					}
-				}
-			}
-		}
-		b.WriteString(`<li class="flex flex-col gap-1 py-3" data-officer="` + html.EscapeString(v.ID) + `" data-managed-by="` + v.ManagedBy + `">
-<div class="flex flex-wrap items-center gap-2"><a class="min-w-0 flex-1 truncate text-sm font-semibold text-fg underline-offset-2 hover:underline" href="` + officerHref(sc, v.ID, "") + `">` +
-			html.EscapeString(name) + `</a>` + statusChip(status))
+		builtinBackend := v.Backend == officers.BackendBuiltin
+		x := extra[builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}]
+		page := officerHref(sc, v.ID, "")
+		// A read-only officer is marked for the page's own checks only: "Set
+		// in settings" / "Built-in" said nothing a person can act on here,
+		// and its ⓘ says where it is declared (officerHeadSheet).
+		readOnly := ""
 		if v.ReadOnly {
-			b.WriteString(`<span class="text-xs text-muted" data-read-only>` + readOnlyBadge(v) + `</span>`)
+			readOnly = ` data-read-only="` + html.EscapeString(v.ManagedBy) + `"`
 		}
+		b.WriteString(`<li class="relative flex flex-col gap-1 py-3" data-officer="` + html.EscapeString(v.ID) + `" data-managed-by="` + v.ManagedBy + `"` + readOnly + `>
+<div class="flex flex-wrap items-center gap-2"><a class="min-w-0 flex-1 truncate text-base font-semibold text-fg underline-offset-2 hover:underline after:absolute after:inset-0 after:content-['']" href="` + page + `" data-officer-open>` +
+			html.EscapeString(name) + `</a>` + statusChip(status))
 		sheet := officerHeadSheet(v)
 		sheet.ID = "officer-row-" + strconv.FormatInt(sc.Owner, 10) + "-" + strings.NewReplacer(":", "-").Replace(v.ID) + "-info"
+		info := `<span class="relative z-10 inline-flex">` + ui.InfoSheetHTML(sheet) + `</span>`
 		// "runs on muster's own servers" is not drawn: it is where most
 		// officers run, and the same line on every row said nothing. The row's
 		// ⓘ still says where it runs; a machine's name stays in the top layer.
 		if where := plainWhere(v); where == plainWherePod {
-			b.WriteString(ui.InfoSheetHTML(sheet) + `</div>`)
+			b.WriteString(info + `</div>`)
 		} else {
 			b.WriteString(`</div><div class="flex items-center gap-1"><span class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>runs ` + html.EscapeString(where) + `</span>` +
-				ui.InfoSheetHTML(sheet) + `</div>`)
+				info + `</div>`)
 		}
-		// 🔴 NO "LAST PASS" HERE (round 0's D2): the wake loop's memory of its
-		// last pass is per replica and forgotten by a restart, so it is not
-		// drawn until a shared record of passes exists.
+		// What it last did: How it runs' Last run, finished items only (a
+		// shared record, unlike the wake loop's per-replica last pass).
+		b.WriteString(listLastHTML(x, builtinBackend, now))
+		// What needs the viewer, by what it is (its asks among them, never a
+		// count of their own), linked straight to the first.
+		b.WriteString(listNeedsHTML(x, page))
 		// Stuck says it INSTEAD of the open count (the sidebar's row says
-		// the same); what needs the viewer in its one phrase (its asks are
-		// among them, never a count of their own).
+		// the same); no open items, nothing said.
 		var facts []string
-		x := extra[builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}]
 		switch {
 		case x.stuckFor > 0:
 			facts = append(facts, ui.OfficerStuckWords(x.stuckFor))
-		case v.Backend == officers.BackendBuiltin:
-			facts = append(facts, plural(openItems, "open item"))
-		}
-		if w := needsYouWords(x.needs); w != "" {
-			facts = append(facts, w)
+		case builtinBackend && x.openKnown && x.open > 0:
+			facts = append(facts, plural(x.open, "open item"))
 		}
 		if w := unreadWords(x.unread); w != "" {
 			facts = append(facts, w)
@@ -684,7 +723,9 @@ func (s *Server) officerList(ctx context.Context, sc officerScope, list []declar
 		if x.stuckFor > 0 {
 			stuckAttr = ` data-officer-stuck="` + strconv.Itoa(int(x.stuckFor/time.Hour)) + `"`
 		}
-		b.WriteString(`<span class="text-xs text-fg2" data-officer-facts` + stuckAttr + `>` + html.EscapeString(strings.Join(facts, " · ")) + `</span>`)
+		if len(facts) > 0 {
+			b.WriteString(`<span class="text-xs text-fg2" data-officer-facts` + stuckAttr + `>` + html.EscapeString(strings.Join(facts, " · ")) + `</span>`)
+		}
 		if !v.Running && v.Reason != "" {
 			b.WriteString(`<span class="text-xs text-st-error-fg" data-officer-reason>Not running: ` + html.EscapeString(plainNotRunning(v)) + `</span>`)
 		}
@@ -740,16 +781,6 @@ func runtimeAvailabilityHTML(id string, opts runtimeOptions, admin bool) string 
 	b.WriteString(`<li data-runtime="auto"><span class="font-semibold text-fg">A new officer would run:</span> <span class="text-fg2" id="` + id + `-auto">` + html.EscapeString(autoPlainWords(opts)) + `</span></li>`)
 	b.WriteString(`</ul></section>`)
 	return b.String()
-}
-
-// readOnlyBadge is a read-only officer's badge: "Built-in" for a def in the
-// built-in store that nothing declares, "Set in settings" for one declared in
-// the server's own settings (MUSTER_OFFICERS) — never "read-only".
-func readOnlyBadge(v declaredOfficerView) string {
-	if v.ManagedBy == officers.ManagedByEnv {
-		return "Set in settings"
-	}
-	return "Built-in"
 }
 
 // OfficerNoComputers is what "Where officers can run here" says with no

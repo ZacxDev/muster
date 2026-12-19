@@ -118,23 +118,23 @@ func TestEachInstanceIsACard(t *testing.T) {
 	}
 }
 
-// TestOnePhraseNeedsYou (item 10): the Officers list's Needs you says "1
-// needs you" / "3 need you" — never "decisions" — and "Nothing needs you."
-// with none; an escalated item reads "needs you", never "handed to you". Red
-// at origin/main: "1 decision", "3 decisions", "Nothing from your officers
-// waits on you.", "handed to you".
+// TestOnePhraseNeedsYou (item 10): an Officers list row whose waiting thing
+// could not be named says "1 needs you" / "3 need you" — never "decisions" —
+// and nothing with none; an escalated item reads "needs you", never "handed
+// to you". Red at origin/main: "1 decision", "3 decisions", "handed to you".
 func TestOnePhraseNeedsYou(t *testing.T) {
-	out := needsSummaryHTML([]needsLink{{name: "Example officer", href: "/officers/example:officer", n: 1}, {name: "Backup check", href: "/officers/backup:check", n: 3}})
-	for _, want := range []string{`>1 needs you</span>`, `>3 need you</span>`} {
+	one := listNeedsHTML(listExtra{needs: 1, needsKnown: true}, "/officers/example:officer")
+	three := listNeedsHTML(listExtra{needs: 3, needsKnown: true}, "/officers/backup:check")
+	for out, want := range map[string]string{one: `data-officer-needs-link>1 needs you</a>`, three: `data-officer-needs-link>3 need you</a>`} {
 		if !strings.Contains(out, want) {
-			t.Errorf("the list's Needs you lacks %q:\n%s", want, out)
+			t.Errorf("the row's needs-you line lacks %q:\n%s", want, out)
+		}
+		if strings.Contains(out, "decision") {
+			t.Errorf("the row's needs-you line still says decisions:\n%s", out)
 		}
 	}
-	if strings.Contains(out, "decision") {
-		t.Errorf("the list's Needs you still says decisions:\n%s", out)
-	}
-	if none := needsSummaryHTML([]needsLink{{name: "Example officer", n: 0}}); !strings.Contains(none, ">Nothing needs you.</p>") {
-		t.Errorf("with nothing waiting:\n%s", none)
+	if none := listNeedsHTML(listExtra{needsKnown: true}, "/officers/example:officer"); none != "" {
+		t.Errorf("with nothing waiting: %q", none)
 	}
 	if got := itemOutcomeWords(officers.StatusEscalated, "escalated"); got != "needs you" {
 		t.Errorf("an escalated item reads %q, want needs you", got)
@@ -180,6 +180,7 @@ func TestTheUnclaimedNoticeStoresNoAge(t *testing.T) {
 // a line here fails TestTheAgentColumnPagesAreEnumerated.
 var agentColumnPages = map[string]string{
 	"renderOfficerDetail": "an officer's page: as wide as its instances' agent pages (operator decision: one layout for both)",
+	"handleOfficersPage":  "the Officers list: as wide as an officer's page, its rows across the column (operator walkthrough: the list's layout follows the officer page's)",
 }
 
 // TestTheAgentColumnPagesAreEnumerated (item 1) holds the set of functions

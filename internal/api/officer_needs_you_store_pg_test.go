@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // THE "N NEW" OF AN OFFICER (builtin.MarkSeen, builtin.UnreadCounts): what
@@ -77,26 +79,46 @@ func TestNewCountsClearWhenTheOwnerOpensThePage(t *testing.T) {
 	}
 }
 
-// TestTheOfficersListGathersWhatNeedsYou: the Officers list's combined Needs
-// you counts the officer's waiting decisions (a pending draft, a refusal) and
-// links to its page's section; with nothing waiting it says so.
-func TestTheOfficersListGathersWhatNeedsYou(t *testing.T) {
+// TestTheOfficersListRowSaysWhatNeedsYou: the officer's row on the Officers
+// list names the first thing waiting on the viewer (a pending draft, before
+// a refusal: the officer page's Needs-you order), links straight to that
+// draft's card, and counts the rest; with nothing waiting it draws no such
+// line. The separate combined "Needs you" block is gone (the rows carry it),
+// and the page is in the officer page's column, its sections not in the card
+// grid (operator walkthrough).
+func TestTheOfficersListRowSaysWhatNeedsYou(t *testing.T) {
 	w := newOutboundWorld(t, true)
-	list := func() string {
+	list := func() (page, row string) {
 		rec := w.do("GET", "/officers", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) })
-		return rec.Body.String()
+		page = rec.Body.String()
+		i := strings.Index(page, `data-officer="`+builtinOfficerID+`"`)
+		if i < 0 {
+			t.Fatalf("no row for the officer:\n%.1500s", page)
+		}
+		row = page[i:]
+		return page, row[:strings.Index(row, "</li>")]
 	}
-	if p := list(); !strings.Contains(p, `id="officers-needs-you" data-needs-count="0"`) {
-		t.Fatalf("control: an officer with nothing waiting is counted")
+	p, row := list()
+	if strings.Contains(row, "data-officer-needs") {
+		t.Fatalf("control: an officer with nothing waiting draws a needs-you line:\n%s", row)
 	}
-	w.readyDraft()
+	if !strings.Contains(p, `class="`+ui.NavDocumentAgentClass+`"`) || strings.Contains(p, `class="`+ui.NavDocumentColumnClass+`"`) ||
+		strings.Contains(p, ui.NavCardGridClass) {
+		t.Errorf("the Officers list is not in the officer page's column, or its sections are in the card grid")
+	}
+	draft := w.readyDraft()
 	w.refusedDraft("A cadence post.", "cadence: later")
-	p := list()
-	if !strings.Contains(p, `id="officers-needs-you" data-needs-count="2"`) || !strings.Contains(p, `href="`+tOfficerBack+`#`+tNeedsYou+`"`) ||
-		!strings.Contains(p, ">2 need you</span>") {
-		t.Fatalf("the list's Needs you does not gather the draft and the refusal:\n%.1500s", p)
+	p, row = list()
+	if strings.Contains(p, `id="officers-needs-you"`) {
+		t.Errorf("the list still draws the separate Needs you block")
 	}
-	if row := p[strings.Index(p, `data-officer="`+builtinOfficerID+`"`):]; !strings.Contains(row[:strings.Index(row, "</li>")], "2 need you") {
-		t.Fatalf("the officer's row does not say 2 wait on you")
+	for _, want := range []string{
+		`data-officer-needs="2"`,
+		`<a href="/asks?tab=drafts#draft-` + strconv.FormatInt(draft, 10) + `" class="relative z-10 font-semibold text-accent underline-offset-2 hover:underline" data-officer-needs-link>Needs you: Reply on example.forum</a>`,
+		`<span class="text-fg2" data-officer-needs-more>and 1 more</span>`,
+	} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the officer's row has no\n%s\nin\n%s", want, row)
+		}
 	}
 }

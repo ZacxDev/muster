@@ -170,10 +170,11 @@ func TestTheOfficerPageTakesTheFullWidth(t *testing.T) {
 	if strings.Contains(main[1], "md:max-w-2xl") || strings.Contains(main[1], "max-w-sm") {
 		t.Error("the column is still a narrow one")
 	}
-	// The Officers list takes the same default column.
+	// The Officers list takes the officer page's own column (the list rows'
+	// pass: its layout follows the officer page's).
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
-	if !strings.Contains(list, `class="`+ui.NavDocumentColumnClass+`"`) {
-		t.Error("the Officers list does not take the default column")
+	if !strings.Contains(list, `class="`+ui.NavDocumentAgentClass+`"`) {
+		t.Error("the Officers list does not take the officer page's column")
 	}
 }
 

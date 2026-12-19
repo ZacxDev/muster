@@ -17,18 +17,19 @@ import (
 // F050–F055, U-24). F048, F049, F056 and F057 landed with #829.
 
 // TestTheOfficerListCallsABuiltInOfficerByName (F047, F050): a built-in
-// officer with no name is listed as "Marketing — Acme", badged "Built-in" —
-// not as "marketing:acme" with "read-only".
+// officer with no name is listed as "Marketing — Acme" — not as
+// "marketing:acme" with "read-only", nor with a "Built-in" badge (the list
+// rows' pass: not actionable there; its ⓘ says where it is declared).
 func TestTheOfficerListCallsABuiltInOfficerByName(t *testing.T) {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	list := s.officerList(asRole(authz.RoleAdmin), officerScope{Owner: 1, Manage: true},
 		[]declaredOfficerView{{ID: "marketing:acme", Owner: 1, ManagedBy: managedByDef, ReadOnly: true}}, nil, nil)
-	for _, want := range []string{`>Marketing — Acme</a>`, `<span class="text-xs text-muted" data-read-only>Built-in</span>`} {
+	for _, want := range []string{`>Marketing — Acme</a>`, `data-read-only="def"`, "a def in the built-in store only"} {
 		if !strings.Contains(list, want) {
 			t.Errorf("the officer list has no %s\n%s", want, list)
 		}
 	}
-	for _, gone := range []string{`>marketing:acme</a>`, `>read-only<`} {
+	for _, gone := range []string{`>marketing:acme</a>`, `>read-only<`, `>Built-in<`} {
 		if strings.Contains(list, gone) {
 			t.Errorf("the officer list still draws %s", gone)
 		}
@@ -122,15 +123,22 @@ func TestWhereOfficersCanRunWithholdsEveryReasonFromAMember(t *testing.T) {
 	}
 }
 
-// TestAnOfficerSetInSettingsIsBadgedSo (audit round 1): an officer declared in
-// the server's settings (MUSTER_OFFICERS) is read-only too, but it is not
-// built in: its badge is "Set in settings".
-func TestAnOfficerSetInSettingsIsBadgedSo(t *testing.T) {
+// TestAnOfficerSetInSettingsSaysSoBehindItsInfo (audit round 1; the list
+// rows' pass): an officer declared in the server's settings (MUSTER_OFFICERS)
+// is read-only too, but it is not built in. The row draws no "Set in
+// settings" badge (nothing on the list acts on it); its ⓘ says where it is
+// declared.
+func TestAnOfficerSetInSettingsSaysSoBehindItsInfo(t *testing.T) {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	list := s.officerList(asRole(authz.RoleAdmin), officerScope{Owner: 1, Manage: true},
 		[]declaredOfficerView{{ID: "growth:atlas", Owner: 1, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Running: true}}, nil, nil)
-	if !strings.Contains(list, `<span class="text-xs text-muted" data-read-only>Set in settings</span>`) || strings.Contains(list, ">Built-in<") {
-		t.Errorf("the settings-declared officer's badge:\n%s", list)
+	if !strings.Contains(list, `data-read-only="env"`) || !strings.Contains(list, "declared by MUSTER_OFFICERS") {
+		t.Errorf("the settings-declared officer is not marked, or its ⓘ does not say so:\n%s", list)
+	}
+	for _, gone := range []string{">Set in settings<", ">Built-in<"} {
+		if strings.Contains(list, gone) {
+			t.Errorf("the row still draws %s:\n%s", gone, list)
+		}
 	}
 }
 
