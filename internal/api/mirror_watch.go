@@ -35,12 +35,8 @@ var errMirrorWatchPanicked = errors.New("mirror watch panicked")
 // one send, which runs only AFTER a panic has been recovered and logged.
 func (s *Server) awaitMirrorWatch(ctx context.Context, cancel context.CancelFunc, what string, first time.Duration, got <-chan struct{}, onQuiet func(), watch func() error) error {
 	done := make(chan error, 1)
-	go func() {
-		err := errMirrorWatchPanicked
-		defer func() { done <- err }()
-		defer recoverGoroutine(s.logger, what)
-		err = watch()
-	}()
+	err := errMirrorWatchPanicked
+	safeGoThen(s.logger, what, func() { err = watch() }, func() { done <- err })
 	quiet := time.NewTimer(first)
 	defer quiet.Stop()
 	ended := ctx.Done()

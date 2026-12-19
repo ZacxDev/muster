@@ -144,8 +144,15 @@ func safeGo(logger *log.Logger, what string, fn func()) {
 // 45664334120, WaitForOfficerReprompts). TestNoSafeGoReleasesAWaiterBeforeItsPanicIsLogged
 // holds every safeGo call in this package to it.
 func safeGoDone(logger *log.Logger, what string, wg *sync.WaitGroup, fn func()) {
+	safeGoThen(logger, what, fn, wg.Done)
+}
+
+// safeGoThen is safeGo with a signal: then runs once fn has returned or
+// panicked, AFTER a panic is recovered and logged (safeGoDone's ordering, for
+// a waiter that is not a WaitGroup — a mirror read's done channel).
+func safeGoThen(logger *log.Logger, what string, fn, then func()) {
 	go func() {
-		defer wg.Done()
+		defer then()
 		defer recoverGoroutine(logger, what)
 		fn()
 	}()
