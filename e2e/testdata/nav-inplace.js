@@ -99,10 +99,15 @@
     var root = byId('sidebar-root');
     if (seeded && root) {
       var rows = root.querySelectorAll('a[data-nav-agent], a[data-nav-officer]'), hit = null;
+      // The tapped row by its id (an agent or window row), its officer (an
+      // officer row), or — tapped outside the list (a switcher pill or a dock
+      // row, which have neither) — the row of the same href. A page with no
+      // row in the list leaves none marked: the carried-over mark is the
+      // page just left's.
       rows.forEach(function (r) {
-        if (p.id ? r.id === p.id : (p.officer && r.getAttribute('data-nav-officer') === p.officer)) hit = r;
+        if (p.id ? r.id === p.id : p.officer ? r.getAttribute('data-nav-officer') === p.officer : r.getAttribute('href') === p.href) hit = r;
       });
-      if (hit) rows.forEach(function (r) { tone(r, r === hit); });
+      rows.forEach(function (r) { tone(r, r === hit); });
     }
     var box = byId(BOX), obox = byId(OBOX);
     if (box) box.scrollTop = k.top;

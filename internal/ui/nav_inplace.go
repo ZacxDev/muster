@@ -32,9 +32,10 @@ import (
 //     the page. TestEveryRenderedViewScriptThatBindsCleansUp holds both sets,
 //     and that no page script binds around the helper.
 //
-//   - THE ROUTER (navInPlaceJS). A click on a row carrying NavInPlaceAttr,
-//     on a page that can be left this way (a boosted body, or one marked
-//     NavInPlacePageAttr), is fetched with htmx into <body>: htmx pushes the
+//   - THE ROUTER (navInPlaceJS). A click on a row carrying NavInPlaceAttr
+//     (a sidebar row, a session switcher pill, or a switcher dock row, which
+//     copies its pill's wiring), on a page that can be left this way (a
+//     boosted body, or one marked NavInPlacePageAttr), is fetched with htmx into <body>: htmx pushes the
 //     URL (the redirect's, for an agent's latest session) before the swap, so
 //     back/forward and deep links work and htmx's own history stays coherent;
 //     the incoming <body>'s attributes are put on <body> (its class is the
@@ -82,7 +83,26 @@ func navInPlaceRowAttrs(href string) g.Node {
 	if !navInPlaceHref(href) {
 		return nil
 	}
-	return g.Group{g.Attr(NavInPlaceAttr, ""), hx("hx-push-url", "true"), hx("hx-params", "none")}
+	out := make(g.Group, len(navInPlaceWiringAttrs))
+	for i, a := range navInPlaceWiringAttrs {
+		out[i] = g.Attr(a[0], a[1])
+	}
+	return out
+}
+
+// navInPlaceWiringAttrs is the wiring navInPlaceRowAttrs puts on a row, in order.
+// The switcher dock's rows (switcher_dock.go), drawn by script from a bar
+// pill, copy these attributes from it by name (navInPlaceWiringNamesJS).
+var navInPlaceWiringAttrs = [][2]string{{NavInPlaceAttr, ""}, {"hx-push-url", "true"}, {"hx-params", "none"}}
+
+// navInPlaceWiringNamesJS is navInPlaceWiringAttrs's attribute names as a JS array.
+func navInPlaceWiringNamesJS() string {
+	names := make([]string, len(navInPlaceWiringAttrs))
+	for i, a := range navInPlaceWiringAttrs {
+		names[i] = a[0]
+	}
+	b, _ := json.Marshal(names)
+	return string(b)
 }
 
 // navInPlaceHref: href is a page the router opens in place — an agent's page
@@ -236,10 +256,15 @@ func navInPlaceJS() string {
     var root = byId('sidebar-root');
     if (seeded && root) {
       var rows = root.querySelectorAll('a[data-nav-agent], a[data-nav-officer]'), hit = null;
+      // The tapped row by its id (an agent or window row), its officer (an
+      // officer row), or — tapped outside the list (a switcher pill or a dock
+      // row, which have neither) — the row of the same href. A page with no
+      // row in the list leaves none marked: the carried-over mark is the
+      // page just left's.
       rows.forEach(function (r) {
-        if (p.id ? r.id === p.id : (p.officer && r.getAttribute('data-nav-officer') === p.officer)) hit = r;
+        if (p.id ? r.id === p.id : p.officer ? r.getAttribute('data-nav-officer') === p.officer : r.getAttribute('href') === p.href) hit = r;
       });
-      if (hit) rows.forEach(function (r) { tone(r, r === hit); });
+      rows.forEach(function (r) { tone(r, r === hit); });
     }
     var box = byId(BOX), obox = byId(OBOX);
     if (box) box.scrollTop = k.top;

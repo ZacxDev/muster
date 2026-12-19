@@ -60,6 +60,47 @@ func TestASidebarRowOpensInPlaceOnlyWhereTheRouterCan(t *testing.T) {
 	}
 }
 
+// TestASwitcherPillOpensInPlaceAsItsSidebarRowDoes: the session switcher's
+// pills (the bar under the composer, and through it the dock's rows, which
+// copy the pill's wiring) carry the in-place wiring exactly where a sidebar
+// row does — an agent's page and a Rendered view; a terminal does not; the
+// page's own pill is no link. Every pill stays a plain link.
+func TestASwitcherPillOpensInPlaceAsItsSidebarRowDoes(t *testing.T) {
+	list, mirrors := switcherFixture()
+	page := renderString(t, switcherBar(NewSwitcher(list, mirrors, nil, SwitcherCurrent{AgentID: 1}), false))
+	view := MirrorRef{Host: "tower", Session: "w", Window: "@1"}.ViewPath()
+	term := MirrorRef{Host: "tower", Session: "w", Window: "@2"}.TerminalPath()
+	cases := map[string]bool{
+		"/agents/ag-two":   true,
+		"/agents/ag-three": true,
+		view:               true,
+		term:               false,
+	}
+	for href, want := range cases {
+		tag := navOpenTag(t, page, href)
+		if !strings.Contains(tag, ` data-switcher-entry=`) {
+			t.Fatalf("%s: CONTROL: not a switcher pill: %s", href, tag)
+		}
+		if !strings.Contains(tag, ` hx-boost="false"`) {
+			t.Errorf("%s: not a plain link (hx-boost=false): %s", href, tag)
+		}
+		if got := strings.Contains(tag, navInPlaceWiring); got != want {
+			t.Errorf("%s: in place = %v, want %v: %s", href, got, want, tag)
+		}
+		if !want && (strings.Contains(tag, NavInPlaceAttr) || strings.Contains(tag, "hx-push-url")) {
+			t.Errorf("%s: carries part of the wiring: %s", href, tag)
+		}
+	}
+	// The page's own pill is a span: nothing to open.
+	if regexp.MustCompile(`<span [^>]*data-switcher-current[^>]*` + NavInPlaceAttr).MatchString(page) {
+		t.Error("the page's own pill carries the in-place wiring")
+	}
+	// The dock copies the pill's wiring by the names the server sets.
+	if want := `var IN_PLACE = ["` + NavInPlaceAttr + `","hx-push-url","hx-params"];`; !strings.Contains(dockJS, want) {
+		t.Errorf("the dock does not copy the pill's wiring %s", want)
+	}
+}
+
 // TestARunningOfficersRowOpensItsSessionInPlace: a running officer's row
 // opens its instance's page in place; an asleep one's officer page (a
 // server-authored document, not in-place capable) is a real load.
