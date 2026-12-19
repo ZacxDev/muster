@@ -651,12 +651,12 @@ const contentPoliciesMigrationVersion = 246
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const pluginPostMetricsMigrationVersion = 248
 
-// kpiBaselinesMigrationVersion is 0251: officer_kpi_baselines (an officer's
+// kpiBaselinesMigrationVersion is 0252: officer_kpi_baselines (an officer's
 // frozen KPI baselines, internal/officers/metrics scoreboard.go), owned and
 // under the same row-level security, personal; same treatment again. Its
 // body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const kpiBaselinesMigrationVersion = 251
+const kpiBaselinesMigrationVersion = 252
 
 // RLSOn re-applies migration 0007's body (it is idempotent): RLS enabled and
 // forced on every owned table, the policies, owner_id defaulting to the

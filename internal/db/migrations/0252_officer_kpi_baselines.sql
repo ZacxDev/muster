@@ -1,4 +1,4 @@
--- muster 0251 — AN OFFICER'S FROZEN KPI BASELINES (internal/officers/metrics
+-- muster 0252 — AN OFFICER'S FROZEN KPI BASELINES (internal/officers/metrics
 -- scoreboard.go; docs/officers-builtin.md "Progress: the scoreboard").
 --
 --   officer_kpi_baselines   one row per baseline of an (owner, officer, KPI):
@@ -38,7 +38,7 @@
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   DROP TABLE IF EXISTS public.officer_kpi_baselines;
 --   DROP FUNCTION IF EXISTS public.muster_kpi_baseline_frozen();
---   DELETE FROM schema_migrations WHERE version = 251;
+--   DELETE FROM schema_migrations WHERE version = 252;
 
 SET LOCAL lock_timeout = '3s';
 

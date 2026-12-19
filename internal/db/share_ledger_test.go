@@ -181,7 +181,7 @@ var personalOwned = []string{
 	// (the scheduler acting as the owner, the owner's plugin, the owner's
 	// officer reading them) writes or reads it.
 	"plugin_post_metrics",
-	// 0251: an officer's frozen KPI baselines; only the owner's principal
+	// 0252: an officer's frozen KPI baselines; only the owner's principal
 	// (the scoreboard read, as the owner or the owner's officer) writes or
 	// reads it.
 	"officer_kpi_baselines",

@@ -1121,7 +1121,7 @@ weeks**. A week qualifies only when it is closed and its coverage passed,
 **measurable** posts were measured (not-measurable sends are outside the
 share). The baseline is the mean over both weeks' measured
 posts, with its `n`, stored by the first scoreboard read that finds them in
-`officer_kpi_baselines` (migration 0251). A later read never recomputes it.
+`officer_kpi_baselines` (migration 0252). A later read never recomputes it.
 `baseline` is `null` until then.
 
 **Re-baselining.** The owner may set a new starting point:
