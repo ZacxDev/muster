@@ -12,7 +12,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // AN OFFICER'S CONTRACT ASK, AS THE CARD, THE ASK PAGE AND THE PUSH DRAW IT
-// (attention.Contract, migration 0250; docs/attention.md "A contract ask")
+// (attention.Contract, migration 0251; docs/attention.md "A contract ask")
 //
 // Glanceable, with nothing to expand: the decision line (the ask's headline,
 // as every ask's), "Why now: …" in the why slot, the options IN THE
