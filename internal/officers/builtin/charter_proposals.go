@@ -18,7 +18,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// AN OFFICER PROPOSES A CHANGE TO ITS OWN INSTRUCTIONS (migration 0253;
+// AN OFFICER PROPOSES A CHANGE TO ITS OWN INSTRUCTIONS (migration 0254;
 // internal/api officer_instructions.go; docs/officers-builtin.md "It proposes
 // changes to its own instructions").
 //
@@ -180,7 +180,7 @@ type TypeCharterState struct {
 
 // Previous is the version a Revert restores — the one numbered Version - 1 —
 // and ok false when it is not kept (a first version, or one written before
-// migration 0253).
+// migration 0254).
 func (t TypeCharterState) Previous() (HistoryEntry, bool) {
 	for _, h := range t.History {
 		if h.Version == t.Version-1 {

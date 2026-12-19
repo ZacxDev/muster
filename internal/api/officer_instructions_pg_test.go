@@ -16,7 +16,7 @@ import (
 )
 
 // officer_propose_instructions end to end (officer_instructions.go, builtin
-// charter_proposals.go, migration 0253): the officer's own tool through the
+// charter_proposals.go, migration 0254): the officer's own tool through the
 // agent door, its owner's Apply, Don't apply and Revert through the officer
 // page's real routes on a signed-in session, and the type's row read back.
 // The world's officer is marketing:example, type "marketing", whose charter

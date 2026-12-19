@@ -1,4 +1,4 @@
--- muster 0253 — AN OFFICER PROPOSES A CHANGE TO ITS OWN INSTRUCTIONS; ITS
+-- muster 0254 — AN OFFICER PROPOSES A CHANGE TO ITS OWN INSTRUCTIONS; ITS
 -- OWNER APPROVES IT; EVERY SUPERSEDED VERSION IS KEPT FOR A ONE-TAP REVERT
 -- (internal/officers/builtin charter_proposals.go; internal/api
 -- officer_instructions.go; docs/officers-builtin.md "It proposes changes to
@@ -45,7 +45,7 @@
 -- IF EXISTS). db.RLSOn re-applies 0118, whose CREATE TABLE IF NOT EXISTS
 -- leaves these columns alone.
 --
--- Must apply after its predecessor, 0252 (the contiguity test refuses a
+-- Must apply after its predecessor, 0253 (the contiguity test refuses a
 -- gap). 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
@@ -57,7 +57,7 @@
 --       DROP COLUMN IF EXISTS charter_pushed_at, DROP COLUMN IF EXISTS charter_pushed_sha256,
 --       DROP COLUMN IF EXISTS charter_history, DROP COLUMN IF EXISTS charter_source_by,
 --       DROP COLUMN IF EXISTS charter_source;
---   DELETE FROM schema_migrations WHERE version = 253;
+--   DELETE FROM schema_migrations WHERE version = 254;
 
 SET LOCAL lock_timeout = '3s';
 

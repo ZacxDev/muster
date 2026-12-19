@@ -39,7 +39,7 @@ type Type struct {
 	// Policy is the type's policy object; nil is {}.
 	Policy json.RawMessage
 	// Source is how this write came to be, recorded as the new version's
-	// charter_source when the charter changes (migration 0253): CharterSource*
+	// charter_source when the charter changes (migration 0254): CharterSource*
 	// ("" any other writer). CharterSourcePut also records the charter as
 	// the one its source last pushed (charter_pushed_sha256), changed or not.
 	Source string
@@ -61,7 +61,7 @@ var ErrStale = errors.New("builtin: the officer's instructions changed since thi
 
 // PutType creates or replaces type t for owner. A changed charter bumps
 // charter_version; an unchanged one keeps it. One transaction: its source
-// (Type.Source, Type.By) is set for the history trigger (migration 0253)
+// (Type.Source, Type.By) is set for the history trigger (migration 0254)
 // before the write.
 func (s *Store) PutType(ctx context.Context, owner int64, t Type) error {
 	policy := t.Policy

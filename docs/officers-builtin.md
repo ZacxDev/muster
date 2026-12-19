@@ -2006,7 +2006,7 @@ owner **approves**:
   its kickoff, and a call from it is refused; a host officer is not offered
   it at all.
 - **The proposal changes nothing.** It is stored on the officer's own type
-  (`officer_types.charter_proposal`, migration 0253), one open proposal per
+  (`officer_types.charter_proposal`, migration 0254), one open proposal per
   type. Its `summary` and `reason` must meet the ask contract's line rules
   (one line each, at most 80 and 200 characters, no ids or markup). Any
   argument naming another type is refused, and so is any argument for the

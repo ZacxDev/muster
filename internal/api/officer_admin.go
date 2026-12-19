@@ -190,7 +190,7 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 // that PUT /api/officers/types/{key} makes — and the one an approved
 // proposal and a revert make too (officer_instructions.go): the policy's
 // validation, the store's version bump and history (builtin.Store.PutType,
-// migration 0253), the log line and the summary kick. field names the policy
+// migration 0254), the log line and the summary kick. field names the policy
 // field a refusal is about ("" for none: err is then the store's).
 //
 // A compare-and-set write (t.IfVersion > 0: an Apply or a Revert) writes the

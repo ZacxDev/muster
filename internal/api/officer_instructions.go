@@ -23,7 +23,7 @@ import (
 // AN OFFICER IMPROVES ITS OWN INSTRUCTIONS (operator: "chat with them and
 // say, You did this task a little bit wrong, here's how you can do it better,
 // and then it would be able to just fix itself"; builtin
-// charter_proposals.go, migration 0253).
+// charter_proposals.go, migration 0254).
 //
 //	officer_propose_instructions{summary, reason, new_charter | patch}
 //	POST /officers/{officer}/instructions/apply    {proposal}  its owner's Apply
