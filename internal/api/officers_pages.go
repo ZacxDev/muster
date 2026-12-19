@@ -520,6 +520,27 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, nil)
 	open := in.needs.asks
 	extra := map[builtin.OfficerRef]listExtra{}
+	// What each builtin officer last did, and whether it works now: ONE read
+	// for every row (LatestActivity), never a read per officer. A failed read
+	// leaves every row's last run unknown (listLastHTML says so), never "Has
+	// not run yet."
+	var refs []builtin.OfficerRef
+	addRefs := func(owner int64, list []declaredOfficerView) {
+		for _, v := range list {
+			if v.Backend == officers.BackendBuiltin {
+				refs = append(refs, builtin.OfficerRef{Owner: owner, Officer: v.ID})
+			}
+		}
+	}
+	addRefs(p.UserID, mine)
+	for _, tl := range teamLists {
+		addRefs(tl.sc.Owner, tl.list)
+	}
+	latest, err := s.officerStore.LatestActivity(ctx, refs)
+	latestKnown := err == nil
+	if err != nil {
+		s.logger.Printf("officers: the list's last runs: %v (drawn as unknown)", err)
+	}
 	collect := func(sc officerScope, list []declaredOfficerView) {
 		for _, v := range list {
 			ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
@@ -532,8 +553,7 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 			x := listExtra{needs: st.needsYou, needsKnown: st.needsKnown, unread: unread[ref], stuckFor: st.stuckFor}
 			if builtinBackend {
 				x.open, x.openKnown = s.openItemCount(ctx, sc.Owner, v.ID)
-				// What it last did: How it runs' own Last run (lastRunOf).
-				x.last, x.working = s.lastRunOf(ctx, sc, v)
+				x.last, x.working, x.lastKnown = listLastRun(latest[ref], latestKnown)
 			}
 			if x.needsKnown && x.needs > 0 {
 				// What needs the viewer, named: its refusals are read only
@@ -634,7 +654,8 @@ var officerListNotices = map[string]string{
 // the viewer and the first of them (firstNeedOf; nil when none or not
 // named), how many of its "What it did" entries are new, how long it has been
 // stuck (officerStuckFor; 0 when it is not), its open items (when openKnown)
-// and what it last did (lastRunOf: nil for none) and whether it works now.
+// and, when lastKnown, what it last did (nil for none) and whether it works
+// now (listLastRun).
 type listExtra struct {
 	needs, unread int
 	needsKnown    bool
@@ -644,6 +665,7 @@ type listExtra struct {
 	openKnown     bool
 	last          *lastRun
 	working       bool
+	lastKnown     bool
 }
 
 // openItemCount is how many of owner's officer id's items are still its to

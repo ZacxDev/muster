@@ -79,13 +79,35 @@ func refusalTitle(rf builtin.Refusal) string {
 	return refusalWhat(rf.TargetKind) + where + " was not sent"
 }
 
+// listLastRun is a row's last run from the list's one read (LatestActivity):
+// its newest finished item as How it runs titles it (itemTitle), whether an
+// item is held now, and whether that is known — false when the read failed
+// (read false), so an unread officer is never drawn as one that never ran.
+func listLastRun(l builtin.LatestRun, read bool) (last *lastRun, working, known bool) {
+	if !read {
+		return nil, false, false
+	}
+	if l.Finished != nil {
+		last = &lastRun{at: l.Finished.At, title: itemTitle(*l.Finished)}
+	}
+	return last, l.Working, true
+}
+
+// listLastRunUnknown is a row's last-run line when it could not be read.
+const listLastRunUnknown = "Couldn't read its last run just now."
+
 // listLastHTML is a row's line of what its officer last did: How it runs'
 // Last run in the same words (relative, redrawn against the reader's clock)
 // and its title; "Has not run yet." for none; and that it is working now.
-// "" for an officer whose runs muster does not keep (not builtin).
+// When it could not be read (lastKnown false) it says so, quietly, and
+// nothing else. "" for an officer whose runs muster does not keep (not
+// builtin).
 func listLastHTML(x listExtra, builtinBackend bool, now time.Time) string {
 	if !builtinBackend {
 		return ""
+	}
+	if !x.lastKnown {
+		return `<p class="min-w-0 break-words text-xs text-muted" data-officer-last="unknown">` + listLastRunUnknown + `</p>`
 	}
 	esc := html.EscapeString
 	line := "Has not run yet."
