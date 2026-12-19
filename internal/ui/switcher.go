@@ -995,8 +995,11 @@ const (
 // SwitcherTmuxLineClass is switcherTmuxLineClass, for internal/api's tests.
 const SwitcherTmuxLineClass = switcherTmuxLineClass
 
-// switcherEntry is one entry: a real-load link (hx-boost="false", like a
-// sidebar row's), or — the page's own session — the same chip, not a link.
+// switcherEntry is one entry: a link (hx-boost="false", like a sidebar row's)
+// that the router opens in place where it can (navInPlaceRowAttrs: an agent's
+// page or a Rendered view, on an in-place-capable page) and is otherwise the
+// real load it always was, or — the page's own session — the same chip, not a
+// link.
 func switcherEntry(it SwitcherItem) g.Node {
 	// 🔴 A 44px TAP TARGET AROUND A 32px PILL: the entry fills the bar's h-11
 	// row (every control in the app is a 44px target; e2e/tests/layout.spec.ts
@@ -1060,6 +1063,10 @@ func switcherEntry(it SwitcherItem) g.Node {
 		search,
 		Class("press group "+box),
 		g.Attr("data-switcher-name", it.Label),
+		// Opened in place, as a sidebar row is (nav_inplace.go): an agent's
+		// page or a window's Rendered view. A terminal stays the real load.
+		// The dock's rows copy this wiring from the pill (switcher_dock.go).
+		navInPlaceRowAttrs(it.Href),
 		Span(Class(pill+"bg-s1/70 text-fg ring-line transition group-hover:bg-s2"), inner),
 		// The entry's waiting mark, for the command palette's row (palette.go),
 		// which draws a copy of it: the SIDEBAR's mark, the same call

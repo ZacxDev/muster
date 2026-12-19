@@ -28,12 +28,17 @@ import { toTerminal } from '../lib/agent-menu';
 //      a row tapped in the Rendered view's FRAME over a terminal (the TOP
 //      window goes there — never the frame alone, never the old terminal).
 //
+//   6. the session switcher's pills (the bar under the composer) and, on a
+//      touch screen, the dock's rows open their session the same way: no
+//      document load, the session's address, a live view, Back returns.
+//
 // An officer's row is not driven here: a running officer's row opens its
 // session's agent page by the same wiring as an agent's row (internal/ui
 // TestARunningOfficersRowOpensItsSessionInPlace), and the agent-page hop is.
 //
 // 🔴 REGRESSION TEST: at origin/main the rows are hx-boost="false" links, so
-// every tap is a full load: the marker is gone and a `load` fires.
+// every tap is a full load: the marker is gone and a `load` fires. (The pills
+// and the dock's rows, too, until the dock joined the sidebar.)
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -80,6 +85,12 @@ const viewOf = (s: string) => `/mirror/view?host=${encodeURIComponent(rig.host)}
 const termOf = (s: string) => `/mirror/terminal?host=${encodeURIComponent(rig.host)}&session=${s}&window=%401`;
 const agentRow = (page: Page) => page.locator(`#sidebar-agents-list a[data-nav-agent="agent"][href^="/agents/${AGENT}"]`);
 const rowOf = (page: Page, s: string) => page.locator(`#sidebar-agents-list a[data-nav-agent="mirror"][href*="session=${s}&"]`);
+// The switcher bar's pill for s, in its All view (showAll), and the dock's row.
+const pillOf = (page: Page, s: string) => page.locator(`#session-switcher [data-switcher-list="all"] a[data-switcher-entry="mirror"][href*="session=${s}&"]`);
+const dockRowOf = (page: Page, s: string) => page.locator(`#switcher-dock #dock-list a[data-dock-row][href*="session=${s}&"]`);
+// showAll has the bar draw its All view on every document of this page (the
+// view is kept per device), so every window has a pill.
+const showAll = (page: Page) => page.addInitScript(() => { try { localStorage.setItem('muster.switcher.view', 'all'); } catch (e) {} });
 const sessionOf = (u: URL) => (u.pathname === '/mirror/view' ? u.searchParams.get('session') : null);
 const marker = (page: Page) => page.evaluate(() => (window as unknown as { __navMarker?: string }).__navMarker ?? null);
 
@@ -276,6 +287,91 @@ test.describe('desktop', () => {
     expect(await marker(page), 'a real load starts a new window').toBeNull();
   });
 
+  test('a switcher pill opens its session in place; Back and Forward walk the hops; the view is live', async ({ page }) => {
+    test.setTimeout(120_000);
+    const w = watch(page);
+    await showAll(page);
+    await openView(page, ALPHA, w);
+    await expect.poll(() => w.sockets, { message: 'CONTROL: the watch sees the first view socket' }).toBe(1);
+    // CONTROL: the pill is the wired link the router takes.
+    await expect(pillOf(page, BRAVO)).toHaveAttribute('data-nav-inplace', '');
+    // The sidebar's list loaded (opened once, then closed), so the hop
+    // carries its rows over.
+    await page.locator('#sidebar-open').click();
+    await expect(rowOf(page, BRAVO)).toBeVisible();
+    await expect(rowOf(page, ALPHA)).toHaveAttribute('aria-current', 'true');
+    await page.locator('#sidebar-close').click();
+    await expect(page.locator('#sidebar-root')).toHaveAttribute('data-open', 'false');
+
+    // ── pill hop 1: ALPHA → BRAVO ──
+    await pillOf(page, BRAVO).click();
+    await arrived(page, w, BRAVO);
+    // The carried-over rows mark the pill's session, not the page left (the
+    // pill has no row id: the router finds the row by its href).
+    await expect(rowOf(page, BRAVO)).toHaveAttribute('aria-current', 'true');
+    await expect(rowOf(page, ALPHA)).not.toHaveAttribute('aria-current', 'true');
+    fs.appendFileSync(tr[BRAVO], cc.reply('bravo streamed after the pill hop'));
+    await expect(page.locator('#mv-log')).toContainText('bravo streamed after the pill hop', { timeout: 20_000 });
+    // The bar swapped in is the new page's: BRAVO is its own (not a link),
+    // ALPHA a pill again.
+    await expect(page.locator(`#session-switcher [data-switcher-list="all"] [data-switcher-current][data-switcher-entry="mirror"]`)).toHaveCount(1);
+    await expect(pillOf(page, BRAVO)).toHaveCount(0);
+    await expect(pillOf(page, ALPHA)).toHaveCount(1);
+
+    // ── pill hop 2: BRAVO → CHARLIE ──
+    await pillOf(page, CHARLIE).click();
+    await arrived(page, w, CHARLIE);
+    expect(w.seen, 'one socket per view visited, no more').toBe(3);
+
+    // ── Back, Back, Forward: in place, each live ──
+    await page.goBack();
+    await arrived(page, w, BRAVO);
+    await page.goBack();
+    await arrived(page, w, ALPHA);
+    await page.goForward();
+    await arrived(page, w, BRAVO);
+    expect(w.loads, 'no document load in five hops').toBe(0);
+    expect(w.errors, 'no uncaught error').toEqual([]);
+
+    // CONTROL: the load listener sees a real reload.
+    await page.reload();
+    await expect.poll(() => w.loads).toBe(1);
+    expect(await marker(page), 'CONTROL: a real reload loses the marker').toBeNull();
+  });
+
+  // 🔴 A REGRESSION TEST: the view switch rewrites the address to its
+  // frame's terminal, and htmx stamps that entry with it. A Forward back to
+  // it missed htmx's cache and fetched the TERMINAL into this window (its own
+  // socket, no page-leave). Now a miss on an entry that is not an in-place
+  // page is a real load of that address.
+  test('Forward to an entry whose address the terminal frame rewrote is a real load of the terminal, never its body swapped in', async ({ page }) => {
+    test.setTimeout(120_000);
+    const w = watch(page);
+    await openView(page, ALPHA, w);
+    await page.locator('#sidebar-open').click();
+    await rowOf(page, BRAVO).click();
+    await arrived(page, w, BRAVO);
+    // BRAVO's Terminal, in the frame: the address is the terminal's now.
+    await toTerminal(page);
+    await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);
+    await expect(page).toHaveURL((u) => u.pathname === '/mirror/terminal' && u.searchParams.get('session') === BRAVO);
+    const term = page.url();
+    // Back: ALPHA's view, in place (an in-place page; the frame went with
+    // the page it was over).
+    await page.goBack();
+    await arrived(page, w, ALPHA);
+    await expect(page.locator('iframe[data-muster-view]')).toHaveCount(0);
+    expect(w.loads, 'CONTROL: Back was in place').toBe(0);
+    // Forward: the terminal's address, as a real load.
+    await page.goForward();
+    await expect.poll(() => w.loads, { message: 'a real document load' }).toBe(1);
+    await page.waitForLoadState('load');
+    expect(page.url()).toBe(term);
+    expect(await marker(page), 'a new window, not the terminal swapped into this one').toBeNull();
+    await expect(page.locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);
+    expect(w.errors, 'no uncaught error').toEqual([]);
+  });
+
   test("a row tapped in the Rendered view's frame over a terminal sends the TOP window there", async ({ page }) => {
     test.setTimeout(120_000);
     await rig.login(page);
@@ -316,6 +412,36 @@ test.describe('phone', () => {
     await page.locator('#sidebar-open').tap();
     await rowOf(page, CHARLIE).tap();
     await arrived(page, w, CHARLIE);
+    expect(w.loads, 'no document load').toBe(0);
+    expect(w.errors, 'no uncaught error').toEqual([]);
+  });
+
+  test("a tap on a switcher pill, and on the dock's row, opens the session in place; Back returns", async ({ page }) => {
+    test.setTimeout(120_000);
+    const w = watch(page);
+    await showAll(page);
+    await openView(page, ALPHA, w);
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'CONTROL: the touch layout (the dock, not the view menu)').toBe(true);
+
+    // The bar's pill.
+    await expect(pillOf(page, BRAVO)).toHaveAttribute('data-nav-inplace', '');
+    await pillOf(page, BRAVO).tap();
+    await arrived(page, w, BRAVO);
+
+    // The dock's row (its rows are the bar's pills, with their wiring).
+    await page.locator('#switcher-toggle').tap();
+    await expect.poll(() => page.evaluate(() => (document.getElementById('switcher-dock') as HTMLDialogElement).open)).toBe(true);
+    await page.locator('#switcher-dock [data-dock-tab="all"]').tap();
+    await expect(dockRowOf(page, CHARLIE)).toHaveAttribute('data-nav-inplace', '');
+    await dockRowOf(page, CHARLIE).tap();
+    await arrived(page, w, CHARLIE);
+    expect(await page.evaluate(() => [!!document.querySelector('dialog[open]'), !!document.querySelector('[inert]'), !!document.querySelector(':modal')]), 'no dock left open, nothing inert').toEqual([false, false, false]);
+
+    // Back: the pill's hop, then the first view.
+    await page.goBack();
+    await arrived(page, w, BRAVO);
+    await page.goBack();
+    await arrived(page, w, ALPHA);
     expect(w.loads, 'no document load').toBe(0);
     expect(w.errors, 'no uncaught error').toEqual([]);
   });

@@ -27,7 +27,9 @@ import { toTerminal } from '../lib/agent-menu';
 //   13      the filter: name, display name, tmux session and host, the counts,
 //           "No sessions match", ×, Escape twice, reset on reopen; the keyboard;
 //   9 / 9b  closing never touches history, on a boosted page too; a row tap
-//           is one real load, the dock closed BEFORE it (back/forward cache);
+//           adds one history entry (in place, as its pill: nav-inplace.spec
+//           measures that), the dock closed BEFORE it; a row the router does
+//           not take is the real load, the page cached with the dock shut;
 //           the shell's back-claim pair;
 //   15      reduced motion;
 //   18      Recent past the bar's 8 (the 30 itself is pinned in Go);
@@ -318,7 +320,7 @@ test.describe('phone 390×844 touch', () => {
     await expect.poll(() => dockOpen(page)).toBe(false);
   });
 
-  test('9/21: on a page reached by a boosted link, no close touches history; htmx\'s history cache never holds the dock open; a row tap is one real load', async ({ page }) => {
+  test('9/21: on a page reached by a boosted link, no close touches history; htmx\'s history cache never holds the dock open; a row tap is one history entry', async ({ page }) => {
     test.setTimeout(120_000);
     await ready(page);
     expect(await coarse(page)).toBe(true);
@@ -371,7 +373,8 @@ test.describe('phone 390×844 touch', () => {
     expect(await page.evaluate(() => document.getElementById('switcher-dock')!.hasAttribute('open')), 'the restored dock is not open').toBe(false);
     expect(await page.evaluate(() => [document.body.inert, !!document.querySelector('[inert]'), !!document.querySelector('dialog[open]')]), 'nothing inert, no open dialog').toEqual([false, false, false]);
 
-    // A row tap: one real load, history +1; Back lands here with the dock shut.
+    // A row tap (in place, as its pill): history +1; Back lands here with the
+    // dock shut.
     const n1 = await page.evaluate(() => history.length);
     const here = page.url();
     await toggle(page).tap();
@@ -469,6 +472,10 @@ test.describe('phone 390×844 touch', () => {
 
       // A row tap navigates the TOP window: history +1, no frame left.
       const n0 = await page.evaluate(() => history.length);
+      // The address the frame rewrote: the Terminal's.
+      const term = page.url();
+      expect(new URL(term).pathname, `${from}: precondition, the address is the Terminal's`).toMatch(/terminal$/);
+      await page.evaluate(() => ((window as any).__marker = 'kept'));
       await fl.locator('#switcher-toggle').tap();
       await expect.poll(() => dockOpen(page)).toBe(true);
       await dock(page).locator('[data-dock-tab="all"]').tap();
@@ -477,6 +484,26 @@ test.describe('phone 390×844 touch', () => {
       await expect(page.locator('#mv-status')).toHaveText('Live');
       expect(await page.evaluate(() => history.length), `${from}: one entry`).toBe(n0 + 1);
       await expect(frameEl(page), `${from}: no frame left`).toHaveCount(0);
+      expect(await page.evaluate(() => (window as any).__marker ?? null), `${from}: CONTROL: the row opened in place`).toBe('kept');
+
+      // 🔴 Back to the entry the frame's address was stamped on: a REAL load
+      // of the Terminal's address, never the terminal page swapped into this
+      // window (htmx's cache has no snapshot under that address).
+      // Counted by the page's own load event (an in-place swap fires none);
+      // the window is read only once that load is done.
+      let loads = 0;
+      const onLoad = () => { loads++; };
+      page.on('load', onLoad);
+      try {
+        await page.goBack();
+        await expect.poll(() => page.url(), `${from}: Back is the Terminal's address`).toBe(term);
+        await expect.poll(() => loads, `${from}: a real document load`).toBe(1);
+        await page.waitForLoadState('load');
+        expect(await page.evaluate(() => (window as any).__marker ?? null), `${from}: a new window, not the terminal swapped into this one`).toBeNull();
+        await expect(page.locator('#session-switcher').first(), `${from}: the terminal page drew`).toBeAttached();
+      } finally {
+        page.off('load', onLoad);
+      }
     }
     await page.evaluate(() => { try { localStorage.removeItem('muster.switcher.view'); } catch (e) {} });
   });
@@ -965,11 +992,17 @@ test.describe('phone 390×844 touch, back/forward cache on', () => {
       expect(cs[0]).toBe(CLAIM_ON);
       expect(cs[cs.length - 1]).toBe(CLAIM_OFF);
 
-      // A row tap: the dock is shut BEFORE the page goes into the cache.
+      // A row tap that is a real load: the dock is shut BEFORE the page goes
+      // into the cache. A row the router opens in place (a Rendered view, an
+      // agent's page: nav-inplace.spec) never stores the page; a terminal's
+      // row is still a real load. This rig's windows are all Claude Code, so
+      // the row stands in for one with the in-place wiring taken off.
       await fresh();
       await toggle(page).tap();
       await expect.poll(() => dockOpen(page)).toBe(true);
       const row = rows(page).filter({ has: page.locator('[data-dock-label]', { hasText: new RegExp('^' + sess(2) + '$') }) });
+      expect(await row.getAttribute('data-nav-inplace'), 'CONTROL: the row came wired in place').toBe('');
+      await row.evaluate((a) => a.removeAttribute('data-nav-inplace'));
       await Promise.all([page.waitForURL((u) => u.searchParams.get('session') === sess(2)), row.tap()]);
       expect(JSON.parse((await page.evaluate(() => sessionStorage.getItem('dock-at-hide')))!), 'stored in the cache with the dock shut').toEqual({ open: false, persisted: true });
       await page.goBack({ waitUntil: 'commit' });

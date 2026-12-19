@@ -308,6 +308,10 @@ func TestAPluginListErrorDrawsNoChipAndLeavesTheCSP(t *testing.T) {
 // with nothing — a zero count, no entry, or a host that never reports (an
 // older muster-mirror) — draws NO button; its slot, panel and frame-src stay,
 // so the button can appear live. The window with counts is the control.
+// previewPlaceParam is the retired second-row slot's `place` query parameter
+// in a URL in a page.
+var previewPlaceParam = regexp.MustCompile(`[?&;]place=`)
+
 func TestThePreviewButtonIsDrawnOnlyWhileTheWindowHasSomethingToPreview(t *testing.T) {
 	_, get, _, fm := chipServerFm(t, chipZone, viewerRow(3, "Live", chipZone, "https://w.viewer.example.net/e"))
 	frame := "frame-src 'self' " + chipZone + "; "
@@ -324,8 +328,11 @@ func TestThePreviewButtonIsDrawnOnlyWhileTheWindowHasSomethingToPreview(t *testi
 		case wantCount != "" && !strings.Contains(b, `data-preview-count="`+wantCount+`"`):
 			t.Errorf("%s: GET %s: Preview button %q, want one counting %s", what, path, b, wantCount)
 		}
-		// ONE slot (the header row's, at every width): no second row's.
-		if strings.Contains(page, `preview-toggle-row`) || strings.Contains(page, `preview-slot-row`) || strings.Contains(page, `place=`) {
+		// ONE slot (the header row's, at every width): no second row's — its
+		// ids, or a slot polling its own place (the retired `place` query
+		// parameter: ?place= or &place=, &amp;place= in markup; NOT any
+		// attribute that ends in "place", such as data-nav-inplace).
+		if strings.Contains(page, `preview-toggle-row`) || strings.Contains(page, `preview-slot-row`) || previewPlaceParam.MatchString(page) {
 			t.Errorf("%s: GET %s draws a second row's slot or button", what, path)
 		}
 		if !strings.Contains(page, `id="preview-slot"`) || len(chipIDs(page)) != 1 {

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -60,6 +61,67 @@ func TestASidebarRowOpensInPlaceOnlyWhereTheRouterCan(t *testing.T) {
 	}
 }
 
+// TestASwitcherPillOpensInPlaceAsItsSidebarRowDoes: the session switcher's
+// pills (the bar under the composer, and through it the dock's rows, which
+// copy the pill's wiring) carry the in-place wiring exactly where a sidebar
+// row does — an agent's page and a Rendered view; a terminal does not; the
+// page's own pill is no link. Every pill stays a plain link.
+func TestASwitcherPillOpensInPlaceAsItsSidebarRowDoes(t *testing.T) {
+	list, mirrors := switcherFixture()
+	page := renderString(t, switcherBar(NewSwitcher(list, mirrors, nil, SwitcherCurrent{AgentID: 1}), false))
+	view := MirrorRef{Host: "tower", Session: "w", Window: "@1"}.ViewPath()
+	term := MirrorRef{Host: "tower", Session: "w", Window: "@2"}.TerminalPath()
+	cases := map[string]bool{
+		"/agents/ag-two":   true,
+		"/agents/ag-three": true,
+		view:               true,
+		term:               false,
+	}
+	for href, want := range cases {
+		tag := navOpenTag(t, page, href)
+		if !strings.Contains(tag, ` data-switcher-entry=`) {
+			t.Fatalf("%s: CONTROL: not a switcher pill: %s", href, tag)
+		}
+		if !strings.Contains(tag, ` hx-boost="false"`) {
+			t.Errorf("%s: not a plain link (hx-boost=false): %s", href, tag)
+		}
+		if got := strings.Contains(tag, navInPlaceWiring); got != want {
+			t.Errorf("%s: in place = %v, want %v: %s", href, got, want, tag)
+		}
+		if !want && (strings.Contains(tag, NavInPlaceAttr) || strings.Contains(tag, "hx-push-url")) {
+			t.Errorf("%s: carries part of the wiring: %s", href, tag)
+		}
+	}
+	// The page's own pill is a span: nothing to open.
+	if regexp.MustCompile(`<span [^>]*data-switcher-current[^>]*` + NavInPlaceAttr).MatchString(page) {
+		t.Error("the page's own pill carries the in-place wiring")
+	}
+	// The dock's row copies the pill's wiring, by the names the server sets,
+	// onto every row that is a link (not the page's own, which is a span):
+	// the names, and the copy itself in the link branch of rowOf, whole.
+	if want := `var IN_PLACE = ["` + NavInPlaceAttr + `","hx-push-url","hx-params"];`; !strings.Contains(dockJS, want) {
+		t.Errorf("the dock does not name the pill's wiring %s", want)
+	}
+	link := regexp.MustCompile(`(?s)if \(cur\) r\.setAttribute\('aria-current', 'page'\);\s*else \{(.*?)\n    \}`).FindStringSubmatch(dockJS)
+	if link == nil {
+		t.Fatal("CONTROL: no link branch in the dock's rowOf")
+	}
+	var lines []string
+	for _, l := range strings.Split(link[1], "\n") {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "//") {
+			lines = append(lines, l)
+		}
+	}
+	want := []string{
+		"r.setAttribute('href', p.getAttribute('href'));",
+		"r.setAttribute('hx-boost', 'false');",
+		"IN_PLACE.forEach(function (n) { if (p.hasAttribute(n)) r.setAttribute(n, p.getAttribute(n)); });",
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the dock's link row is drawn\n%q\nwant\n%q", lines, want)
+	}
+}
+
 // TestARunningOfficersRowOpensItsSessionInPlace: a running officer's row
 // opens its instance's page in place; an asleep one's officer page (a
 // server-authored document, not in-place capable) is a real load.
@@ -87,18 +149,20 @@ func TestARunningOfficersRowOpensItsSessionInPlace(t *testing.T) {
 // edges: the agent's page with and without its session, not its terminal,
 // not the retired list, not a window's terminal.
 func TestOnlyAnAgentsPageOrARenderedViewIsInPlace(t *testing.T) {
-	for href, want := range map[string]bool{
-		"/agents/keen-wren":                         true,
-		"/agents/keen-wren?session=3&from=list":     true,
-		"/agents/keen-wren#session-moment":          true,
-		"/agents/keen-wren/terminal":                false,
-		"/agents":                                   false,
-		"/agents/":                                  false,
-		"/mirror/view?host=h&session=s&window=%401": true,
-		"/mirror/terminal?host=h&session=s":         false,
-		"/officers/scout:docs":                      false,
-		"/tasks":                                    false,
-	} {
+	// The table the router's copy (inPlaceHref) is held to as well
+	// (e2e/nav-inplace.test.mjs).
+	raw, err := os.ReadFile(filepath.Join("..", "..", "e2e", "testdata", "nav-inplace-hrefs.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]bool
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) < 10 {
+		t.Fatalf("CONTROL: %d cases", len(cases))
+	}
+	for href, want := range cases {
 		if got := navInPlaceHref(href); got != want {
 			t.Errorf("navInPlaceHref(%q) = %v, want %v", href, got, want)
 		}

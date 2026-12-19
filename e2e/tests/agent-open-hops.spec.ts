@@ -89,8 +89,9 @@ async function openOtherSession(page: Page) {
 // requests (/agents/<name>, then its 303's target). The sidebar's row now
 // opens the page IN PLACE (internal/ui nav_inplace.go): NO document request,
 // the address the session URL all the same. The switcher's Recent and Pins
-// entries are still real loads: ONE document request each.
-test('a sidebar row opens the page in place (no document request); a pinned chip and a Recent entry in ONE document request', async ({ page }) => {
+// entries open it in place too (they were real loads, ONE document request
+// each, until the dock joined the sidebar): no document request either.
+test('a sidebar row, a Recent entry and a pinned chip each open the page in place (no document request)', async ({ page }) => {
   const canon = await canonical(page);
   // A list link is the 303 target plus the from=list marker (ui.AgentListHref),
   // which only moves a STALE link to the latest session.
@@ -116,9 +117,11 @@ test('a sidebar row opens the page in place (no document request); a pinned chip
   const recent = page.locator('#session-switcher [data-switcher-list="recent"] a[data-switcher-entry="agent"]').and(page.locator(agentLink(name)));
   await expect(recent).toHaveCount(1);
   docs = documents(page);
-  await Promise.all([page.waitForURL((u) => u.pathname === '/agents/' + name), recent.tap()]);
-  await page.waitForLoadState('domcontentloaded');
-  expect(docs, 'the Recent entry: one document, the session URL').toEqual([want]);
+  await page.evaluate(() => { (window as unknown as { __hopMarker: string }).__hopMarker = 'kept'; });
+  await Promise.all([page.waitForURL((u) => u.pathname + u.search === want), recent.tap()]);
+  await expect(page.locator('#chat-log'), "this agent's page, not the one left").toContainText('Synthetic message 199');
+  expect(docs, 'the Recent entry: no document request — it opens in place').toEqual([]);
+  expect(await page.evaluate(() => (window as unknown as { __hopMarker?: string }).__hopMarker ?? null), 'the window survived the Recent tap').toBe('kept');
 
   await pin(page, true);
   try {
@@ -127,9 +130,11 @@ test('a sidebar row opens the page in place (no document request); a pinned chip
     const chip = page.locator('#session-switcher [data-switcher-list="pins"] a[data-switcher-entry="agent"]').and(page.locator(agentLink(name)));
     await expect(chip).toHaveCount(1);
     docs = documents(page);
-    await Promise.all([page.waitForURL((u) => u.pathname === '/agents/' + name), chip.tap()]);
-    await page.waitForLoadState('domcontentloaded');
-    expect(docs, 'the Pins entry: one document, the session URL').toEqual([want]);
+    await page.evaluate(() => { (window as unknown as { __hopMarker: string }).__hopMarker = 'kept'; });
+    await Promise.all([page.waitForURL((u) => u.pathname + u.search === want), chip.tap()]);
+    await expect(page.locator('#chat-log'), "this agent's page, not the one left").toContainText('Synthetic message 199');
+    expect(docs, 'the Pins entry: no document request — it opens in place').toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __hopMarker?: string }).__hopMarker ?? null), 'the window survived the Pins tap').toBe('kept');
   } finally {
     await page.evaluate(() => localStorage.removeItem('muster.switcher.view')).catch(() => undefined);
     await pin(page, false);
