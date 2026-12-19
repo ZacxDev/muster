@@ -290,3 +290,50 @@ test("a Back from htmx's cache restores the page's viewport and body attributes"
   assert.equal(w.doc.body.getAttribute('class'), 'page-a');
   assert.equal(w.doc.getElementById('nav-body-attrs'), null, 'the stash is removed once applied');
 });
+
+// ---- A history miss on an entry that is not an in-place page reloads ------
+// The view switch rewrites the address to its frame's view (a terminal), and
+// htmx stamps that entry with it. A Back or Forward to it misses htmx's
+// cache; htmx must reload then, never fetch the terminal into this window.
+// The router tells it so on every htmx restore, by navInPlaceHref's rule:
+// e2e/testdata/nav-inplace-hrefs.json is the table the Go rule is held to.
+const hrefs = JSON.parse(fs.readFileSync(path.join(here, 'testdata', 'nav-inplace-hrefs.json'), 'utf8'));
+function historyWorld(base) {
+  const win = new EventTarget();
+  const doc = new EventTarget();
+  const location = { pathname: '/', search: '' };
+  const htmx = { config: { refreshOnHistoryMiss: base } };
+  win.frameElement = null;
+  win.htmx = htmx;
+  vm.runInContext(router, vm.createContext({ window: win, document: doc, location, htmx, CustomEvent, Event, JSON }));
+  const pop = (href, state) => {
+    const u = new URL(href, 'http://x');
+    location.pathname = u.pathname;
+    location.search = u.search;
+    const e = new Event('popstate');
+    e.state = state;
+    win.dispatchEvent(e);
+    return htmx.config.refreshOnHistoryMiss;
+  };
+  return { pop, htmx };
+}
+
+test('a restore reloads on a miss exactly where the entry is not an in-place page', () => {
+  assert.ok(Object.keys(hrefs).length >= 10, 'CONTROL: the table loaded');
+  assert.ok(Object.values(hrefs).includes(true) && Object.values(hrefs).includes(false), 'CONTROL: both outcomes in the table');
+  const w = historyWorld(false);
+  // Hash-free entries: location carries no hash, as a popstate's address
+  // is read here (pathname + search).
+  for (const [href, inPlace] of Object.entries(hrefs)) {
+    if (href.includes('#')) continue;
+    assert.equal(w.pop(href, { htmx: true }), !inPlace, `${href}: reload on a miss`);
+  }
+});
+
+test("a popstate that is not htmx's leaves htmx's setting alone; a page that always reloads on a miss still does", () => {
+  const w = historyWorld(false);
+  assert.equal(w.pop('/mirror/terminal?host=h&session=s', null), false, 'not an htmx entry: untouched');
+  assert.equal(w.pop('/mirror/terminal?host=h&session=s', { htmx: true }), true, 'CONTROL: the same entry, htmx\'s');
+  const always = historyWorld(true);
+  assert.equal(always.pop('/mirror/view?host=h&session=s&window=%401', { htmx: true }), true);
+});

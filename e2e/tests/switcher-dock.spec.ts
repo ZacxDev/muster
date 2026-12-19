@@ -472,6 +472,10 @@ test.describe('phone 390×844 touch', () => {
 
       // A row tap navigates the TOP window: history +1, no frame left.
       const n0 = await page.evaluate(() => history.length);
+      // The address the frame rewrote: the Terminal's.
+      const term = page.url();
+      expect(new URL(term).pathname, `${from}: precondition, the address is the Terminal's`).toMatch(/terminal$/);
+      await page.evaluate(() => ((window as any).__marker = 'kept'));
       await fl.locator('#switcher-toggle').tap();
       await expect.poll(() => dockOpen(page)).toBe(true);
       await dock(page).locator('[data-dock-tab="all"]').tap();
@@ -480,6 +484,15 @@ test.describe('phone 390×844 touch', () => {
       await expect(page.locator('#mv-status')).toHaveText('Live');
       expect(await page.evaluate(() => history.length), `${from}: one entry`).toBe(n0 + 1);
       await expect(frameEl(page), `${from}: no frame left`).toHaveCount(0);
+      expect(await page.evaluate(() => (window as any).__marker ?? null), `${from}: CONTROL: the row opened in place`).toBe('kept');
+
+      // 🔴 Back to the entry the frame's address was stamped on: a REAL load
+      // of the Terminal's address, never the terminal page swapped into this
+      // window (htmx's cache has no snapshot under that address).
+      await page.goBack();
+      await expect.poll(() => page.url(), `${from}: Back is the Terminal's address`).toBe(term);
+      await expect.poll(() => page.evaluate(() => (window as any).__marker ?? null), `${from}: a new window — a real load`).toBeNull();
+      await expect(page.locator('#session-switcher').first(), `${from}: the terminal page drew`).toBeAttached();
     }
     await page.evaluate(() => { try { localStorage.removeItem('muster.switcher.view'); } catch (e) {} });
   });

@@ -339,6 +339,38 @@ test.describe('desktop', () => {
     expect(await marker(page), 'CONTROL: a real reload loses the marker').toBeNull();
   });
 
+  // 🔴 A REGRESSION TEST: the view switch rewrites the address to its
+  // frame's terminal, and htmx stamps that entry with it. A Forward back to
+  // it missed htmx's cache and fetched the TERMINAL into this window (its own
+  // socket, no page-leave). Now a miss on an entry that is not an in-place
+  // page is a real load of that address.
+  test('Forward to an entry whose address the terminal frame rewrote is a real load of the terminal, never its body swapped in', async ({ page }) => {
+    test.setTimeout(120_000);
+    const w = watch(page);
+    await openView(page, ALPHA, w);
+    await page.locator('#sidebar-open').click();
+    await rowOf(page, BRAVO).click();
+    await arrived(page, w, BRAVO);
+    // BRAVO's Terminal, in the frame: the address is the terminal's now.
+    await toTerminal(page);
+    await expect(page.frameLocator('iframe[data-muster-view]').locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);
+    await expect(page).toHaveURL((u) => u.pathname === '/mirror/terminal' && u.searchParams.get('session') === BRAVO);
+    const term = page.url();
+    // Back: ALPHA's view, in place (an in-place page; the frame went with
+    // the page it was over).
+    await page.goBack();
+    await arrived(page, w, ALPHA);
+    await expect(page.locator('iframe[data-muster-view]')).toHaveCount(0);
+    expect(w.loads, 'CONTROL: Back was in place').toBe(0);
+    // Forward: the terminal's address, as a real load.
+    await page.goForward();
+    await expect.poll(() => w.loads, { message: 'a real document load' }).toBe(1);
+    expect(page.url()).toBe(term);
+    expect(await marker(page), 'a new window, not the terminal swapped into this one').toBeNull();
+    await expect(page.locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);
+    expect(w.errors, 'no uncaught error').toEqual([]);
+  });
+
   test("a row tapped in the Rendered view's frame over a terminal sends the TOP window there", async ({ page }) => {
     test.setTimeout(120_000);
     await rig.login(page);

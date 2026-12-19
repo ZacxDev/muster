@@ -177,7 +177,35 @@
   // A Back/Forward htmx restores: the page on screen is left before htmx
   // swaps (this listener is bound before htmx's own onpopstate: the script
   // runs in <body>, htmx is deferred).
-  window.addEventListener('popstate', function (e) { if (e.state && e.state.htmx) leave(); });
+  //
+  // 🔴 A MISS ON AN ENTRY THAT IS NOT AN IN-PLACE PAGE IS A REAL LOAD. The
+  // view switch (view_swap.go) rewrites the address to the frame's view —
+  // a terminal — and htmx then stamps that entry with it, while its snapshot
+  // is kept under the page's own path, or not kept at all (the Rendered
+  // view). A Back or Forward to it misses htmx's cache, and htmx would fetch
+  // the terminal and swap its body — its own socket, no page-leave — into
+  // this window. So on every restore htmx is told to reload on a miss when
+  // the entry's address is not one the router enters in place (inPlaceHref,
+  // navInPlaceHref's rule). A hit is a snapshot this window took of a page it
+  // was on, and is restored as before.
+  var VIEW = "/mirror/view?", AGENT = "/agents/";
+  function inPlaceHref(h) {
+    if (h.indexOf(VIEW) === 0) return true;
+    var p = h, i = p.search(/[?#]/);
+    if (i >= 0) p = p.slice(0, i);
+    if (p.indexOf(AGENT) !== 0) return false;
+    var name = p.slice(AGENT.length);
+    return name !== '' && name.indexOf('/') < 0;
+  }
+  var baseRefresh = null;
+  window.addEventListener('popstate', function (e) {
+    if (!(e.state && e.state.htmx)) return;
+    if (window.htmx) {
+      if (baseRefresh === null) baseRefresh = !!htmx.config.refreshOnHistoryMiss;
+      htmx.config.refreshOnHistoryMiss = baseRefresh || !inPlaceHref(location.pathname + location.search);
+    }
+    leave();
+  });
   document.addEventListener('htmx:historyCacheMiss', function () { leave(); });
   document.addEventListener('htmx:historyCacheMissLoad', function (e) {
     var x = e.detail && e.detail.xhr;
