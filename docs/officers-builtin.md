@@ -587,8 +587,10 @@ message. A turn that cannot be taken yet (its instance starting, its chat
 busy) is retried for up to 5 minutes.
 
 **Its questions to you, and what it did next, are in the chat too.** Its
-queue work runs in its instance's own session, not in your chat, so the chat
-also draws, in time order among the messages:
+queue work runs in its instance's own session, not in your chat, so the Chat
+tab draws them in a section of their own, **Its questions to you**, above
+the conversation, **newest first** — one entry per item, its question and
+then what came of it:
 
 - **Each question it asks you** about its work (`officer_ask_person`), as a
   card at the moment it asked: the question, its options as buttons, **Open
@@ -599,7 +601,15 @@ also draws, in time order among the messages:
   it**), so nothing you type is lost when the chat refreshes. Answered
   anywhere — here, on the Asks page, from your phone — the card shows the
   answer, who gave it (*You*, or a team member's name) and when, and its
-  buttons go. A question it withdrew, or one nobody answered in time, says so.
+  buttons go. Only a question still waiting on you carries the dot; an
+  answered, expired or withdrawn one has none. A question it withdrew, or
+  one nobody answered in time, says so and **leaves the list**: it is folded
+  under *N questions nobody answered* at the end. The card says it in plain
+  words: an older escalation's head ("Officer … escalated item … to you:")
+  reads as what the item is (*It handed you a reply to one of your posts*),
+  a passage the officer quoted (`<<<BODY … BODY>>>`) is drawn as a quote,
+  and the machine parts — the item's number, kind and key, raw JSON, file
+  paths — are folded under **ⓘ Details**.
 - **What it does after your answer**, one short line per item: *Your answer
   is on its way to it…* and *…picking this back up…* until it takes the item
   again, *Working on it…* while it works it (only while it really holds the
@@ -616,8 +626,7 @@ up or worked, as soon as a question is answered or asked anywhere, and every
 20 seconds otherwise. Only what you may read is drawn: the officer's own
 items, and only the questions it asked its owner (for a team's officer, the
 team) that your own sign-in can read — never another owner's, nor another
-officer's. The chat draws its 20 newest items with questions; an item older
-than the oldest message it shows is left out.
+officer's. The chat draws its 20 newest items with questions.
 
 In the chat the officer reads and acts on **its own state** with four tools
 (nothing else of anyone's — each reads only its own officer's rows):
@@ -828,6 +837,34 @@ The override, for a rollback only: `PUT
 stops defaults being applied (for asks already filed too), `"on"` makes new
 asks' defaults apply at once, and `"auto"` (the default) returns to the
 14-day rule (`officer_defs.apply_no_answer_default`: NULL, true or false).
+
+##### Asks nobody answers: expired at 14 days, asked again once
+
+An ask lives at most a week (an escalation's, a day), but the item stayed
+escalated once it lapsed — handed to you, holding its subject, its card in
+the Chat tab — for as long as nobody answered. Now an item escalated to its
+owner that **nobody answers for 14 days expires** (`builtin.AskLapseAfter`;
+the sweep reads them every 10 minutes):
+
+- **the first time**, it goes back to its officer — re-opened, judgement
+  tier — with its question on its `asks[]` marked `status: "expired"`,
+  `lapsed: true` and a `note` saying what it may do: the same way an answer
+  reaches it. If it still matters, the officer may **ask it again once** (a
+  fresh question, at the top of its Chat tab); otherwise it completes the
+  item;
+- an item whose re-ask was withdrawn or expired unanswered refuses a second
+  one (`officer_ask_person` or an escalating complete: 409 `asked_again`);
+  an answered re-ask re-opens the matter, so a follow-up is not refused;
+- **the second time** an item expires unanswered it is closed for good
+  (`done`, `no_action`, "Closed unanswered: …"), never re-opened.
+
+**The no-answer default wins.** A decision whose snapshot applies its
+`on_expiry` option is settled with it at its own deadline, long before 14
+days, and never reaches this. One still escalated at 14 days whose owner's
+escalation ask applies its default (its re-open could not land then) is
+settled by the default here too — re-opened with it, `defaulted: true` —
+never expired; with the override `off` it expires like any other. An
+answered ask is never touched: an answer re-opens its item.
 
 🔴 **The contract ships with the screen that draws it.** No officer's clock
 starts, and no snapshot applies a default, on a server that does not draw

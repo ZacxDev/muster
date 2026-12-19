@@ -143,7 +143,8 @@ func (s *Server) RunOfficerAttentionSweep(ctx context.Context, interval time.Dur
 // every HELD draft.refused item whose officer is back under the bound is
 // delivered (promoteHeldRefusals), and every read-back its plugin will not
 // answer is answered unknown (sweepReadbacks), and the post-metric reads
-// are filed and the overdue ones settled missing (sweepPostMetrics).
+// are filed and the overdue ones settled missing (sweepPostMetrics). Last,
+// every item escalated and unanswered for 14 days lapses (lapseOfficerItem).
 func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	if s.officerStore == nil {
 		return
@@ -171,8 +172,71 @@ func (s *Server) SweepOfficerAttention(ctx context.Context) {
 		return s.officerStore.OpenEscalations(sys, after, officerAttentionBatch)
 	}, func(e builtin.OpenEscalation) int64 { return e.Item }, func(e builtin.OpenEscalation) { s.settleOfficerEscalation(ctx, sys, e) },
 		"escalation asks", s.logger.Printf)
+	// An item escalated and unanswered for 14 days lapses (builtin.Lapse),
+	// read every officerLapseEvery.
+	if s.officerLapseDue() {
+		pageThrough(func(after int64) ([]builtin.LapseCandidate, error) {
+			return s.officerStore.LapseDue(sys, s.officerNow(), after, officerAttentionBatch)
+		}, func(c builtin.LapseCandidate) int64 { return c.Item }, func(c builtin.LapseCandidate) { s.lapseOfficerItem(ctx, sys, c) },
+			"unanswered escalations", s.logger.Printf)
+	}
 	// A host instance that never claimed its item (officer_unclaimed.go).
 	s.sweepUnclaimedInstances(ctx)
+}
+
+// officerLapseEvery is how often the sweep reads the items due to lapse: the
+// bound is 14 days, so a sweep every 15 s need not read them each time.
+const officerLapseEvery = 10 * time.Minute
+
+// officerLapseDue reports whether this sweep reads the items due to lapse (the
+// first sweep does), and if so moves the next read officerLapseEvery on.
+func (s *Server) officerLapseDue() bool {
+	now := time.Now()
+	s.officerLapseMu.Lock()
+	defer s.officerLapseMu.Unlock()
+	if now.Before(s.officerLapseNext) {
+		return false
+	}
+	s.officerLapseNext = now.Add(officerLapseEvery)
+	return true
+}
+
+// lapseOfficerItem lapses candidate c (builtin.Store.Lapse): settled by its
+// no-answer default when its owner's own escalation ask's snapshot applies
+// one (escalationDefault: THE rule SettleEscalation's caller reads), else
+// sent back to its officer to ask again once, or closed for good; every
+// escalation ask still open is withdrawn.
+func (s *Server) lapseOfficerItem(ctx, sys context.Context, c builtin.LapseCandidate) {
+	def := ""
+	if c.OwnerAsk > 0 {
+		a, err := s.ext.Attention.Get(s.attentionPrincipal(ctx, c.Owner), c.OwnerAsk)
+		switch {
+		case errors.Is(err, attention.ErrNotFound):
+		case err != nil:
+			s.logger.Printf("officers: %s: item %d: its escalation ask %d could not be read before its lapse: %v", c.Officer, c.Item, c.OwnerAsk, err)
+			return
+		default:
+			def = escalationDefault(a, c.Owner, c.Owner)
+		}
+	}
+	got, withdraw, err := s.officerStore.Lapse(sys, c.Owner, c.Item, c.OwnerAsk, def, s.officerNow())
+	if err != nil {
+		s.logger.Printf("officers: %s: item %d: lapse after 14 days unanswered: %v", c.Officer, c.Item, err)
+		return
+	}
+	switch got {
+	case builtin.LapseReopened:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days, sent back to the officer to ask again once", c.Officer, c.Item)
+	case builtin.LapseClosed:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days after it was asked again, closed", c.Officer, c.Item)
+	case builtin.LapseDefaulted:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days, settled by its no-answer default", c.Officer, c.Item)
+	}
+	for _, w := range withdraw {
+		if _, err := s.cancelAsk(s.attentionPrincipal(ctx, w.Recipient), w.AttentionID); err != nil && !errors.Is(err, attention.ErrNotOpen) {
+			s.logger.Printf("officers: %s: item %d: withdraw user %d's escalation ask %d after its lapse: %v", w.Officer, w.Item, w.Recipient, w.AttentionID, err)
+		}
+	}
 }
 
 // officerAttentionPages bounds the pages one sweep reads of each kind

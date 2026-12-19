@@ -587,6 +587,11 @@ type Server struct {
 	// officerStore is the built-in officer backend's store (EnableOfficerStore);
 	// nil while it is off.
 	officerStore *builtin.Store
+	// officerLapseNext is when the officer sweep next reads the items due to
+	// lapse (officerLapseDue: a day-scale bound, read every
+	// officerLapseEvery, not every sweep).
+	officerLapseMu   sync.Mutex
+	officerLapseNext time.Time
 	// charterKick wakes RunCharterSummaries (charter_summary.go), made once
 	// by charterSummaryKicks.
 	charterKick     chan struct{}

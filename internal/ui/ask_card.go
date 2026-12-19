@@ -127,7 +127,20 @@ type AskCard struct {
 	// markers name, as the server's index of the VIEWER's own sessions holds
 	// them (ask_card_sessions.go); a marker missing here draws "a session".
 	Sessions map[string]SessionCard
+	// Block: the card is a row of its own, NEVER inside a sentence (an
+	// officer's Chat tab: internal/api chatAskCardHTML), so its body is drawn
+	// as ask text — markdown (AskTextHTML), a quote as a quote — in a block,
+	// and Machine is folded under "Details". Unset, the body is plain phrasing
+	// text (the card may sit inside a paragraph) and Machine is not drawn.
+	Block bool
+	// Machine is the ask's machine parts (an item's number and kind, raw
+	// JSON, file paths: internal/api officerAskFace), drawn ONLY on a Block
+	// card, folded under "Details" and verbatim (HiddenFlagHTML). "" for none.
+	Machine string
 }
+
+// AskCardMachineSummary is the words of a Block card's folded machine parts.
+const AskCardMachineSummary = "ⓘ Details"
 
 // The card's states, in words (data-ask-card).
 const (
@@ -137,13 +150,15 @@ const (
 	AskCardCancelled = "cancelled"
 )
 
-// askCardDotClass is each state's dot colour (theme tokens only).
-var askCardDotClass = map[string]string{
-	AskCardOpen:      "bg-st-warning-fg",
-	AskCardAnswered:  "bg-accent",
-	AskCardExpired:   "bg-idle-5",
-	AskCardCancelled: "bg-idle-5",
-}
+// askCardUnreadDot is the card's dot (a theme token): "this still waits on
+// you". 🔴 ONE PREDICATE, askCardUnread: only an OPEN ask draws it. An answered
+// card used to draw it in the accent colour, which read as "not answered yet";
+// an ask answered (by its owner, from a phone or MCP, by its no-answer
+// default), expired or withdrawn draws none — its state is said in words.
+const askCardUnreadDot = "bg-st-warning-fg"
+
+// askCardUnread reports whether a card in status draws the unread dot.
+func askCardUnread(status string) bool { return status == AskCardOpen }
 
 // What a card that closed unanswered says (the officer chat's card's words,
 // generalised: an expired ask was not answered in time; a cancelled one was
@@ -367,7 +382,7 @@ func AskCardHTML(c AskCard) (inline, form string) {
 // askCardNode is the card itself (see AskCardHTML).
 func askCardNode(c AskCard, formID string) g.Node {
 	status := c.Status
-	if askCardDotClass[status] == "" {
+	if askCardStateWords[status] == "" {
 		status = AskCardOpen
 	}
 	id := strconv.FormatInt(c.ID, 10)
@@ -407,8 +422,8 @@ func askCardNode(c AskCard, formID string) g.Node {
 		g.Attr("aria-label", "A question for you"),
 		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl bg-bg/60 px-3 py-2 text-sm ring-1 ring-inset ring-line"),
 		Span(Class("flex min-w-0 items-start gap-2"),
-			Span(g.Attr("data-ask-card-dot", status), g.Attr("aria-hidden", "true"), g.Attr("title", askCardStateWords[status]),
-				Class("mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full "+askCardDotClass[status])),
+			g.If(askCardUnread(status), Span(g.Attr("data-ask-card-dot", status), g.Attr("aria-hidden", "true"), g.Attr("title", askCardStateWords[status]),
+				Class("mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full "+askCardUnreadDot))),
 			Span(Class("flex min-w-0 flex-col"),
 				titleNode,
 				Span(append([]g.Node{g.Attr("data-ask-card-meta", ""), Class("min-w-0 break-words text-xs text-muted")}, meta...)...),
@@ -416,7 +431,18 @@ func askCardNode(c AskCard, formID string) g.Node {
 		),
 	}
 	if b := strings.TrimSpace(c.Body); b != "" {
-		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
+		if c.Block {
+			// Ask text (markdown.go's renderer, ask mode): a quote is a quote,
+			// a list a list, and every hidden code point is flagged.
+			parts = append(parts, Div(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(AskTextHTML(b))))
+		} else {
+			parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
+		}
+	}
+	if m := strings.TrimSpace(c.Machine); c.Block && m != "" {
+		parts = append(parts, g.El("details", g.Attr("data-ask-card-machine", ""), Class("min-w-0 text-xs text-fg2"),
+			g.El("summary", Class("cursor-pointer select-none text-muted hover:text-fg"), g.Text(AskCardMachineSummary)),
+			Div(Class("mt-1 whitespace-pre-wrap break-words font-mono text-muted"), g.Raw(HiddenFlagHTML(m)))))
 	}
 	switch {
 	case status == AskCardAnswered:
