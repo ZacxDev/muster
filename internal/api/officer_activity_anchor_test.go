@@ -16,14 +16,14 @@ import (
 func TestAnItemDrawnAsItsSentDraftCarriesItsAnchor(t *testing.T) {
 	venue, kind, item := plugins.VenueX, plugins.TargetPost, int64(740)
 	d := plugins.Draft{ID: 77, Venue: &venue, TargetKind: &kind, Body: "The recap.", Status: plugins.DraftSent, CreatedAt: time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC), OfficerItemID: &item}
-	if got := sentEntryHTMLAnchored(d, false, "", true); !strings.HasPrefix(got, `<li class="min-w-0" id="item-740" `) {
+	if got := sentEntryHTMLAnchored(d, false, "", true, time.Time{}); !strings.HasPrefix(got, `<li class="min-w-0" id="item-740" `) {
 		t.Fatalf("anchored: %.120s", got)
 	}
-	if got := sentEntryHTMLAnchored(d, false, "", false); strings.Contains(got, `id="item-`) {
+	if got := sentEntryHTMLAnchored(d, false, "", false, time.Time{}); strings.Contains(got, `id="item-`) {
 		t.Fatalf("unanchored: %.120s", got)
 	}
 	d.OfficerItemID = nil
-	if got := sentEntryHTMLAnchored(d, false, "", true); strings.Contains(got, `id="item-`) {
+	if got := sentEntryHTMLAnchored(d, false, "", true, time.Time{}); strings.Contains(got, `id="item-`) {
 		t.Fatalf("no item: %.120s", got)
 	}
 }

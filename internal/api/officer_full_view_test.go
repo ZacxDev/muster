@@ -109,7 +109,7 @@ func TestItemWakeSource(t *testing.T) {
 func TestCutFeedPage(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	at := func(m int, name string) timelineEntry {
-		return timelineEntry{t0.Add(time.Duration(m) * time.Minute), name}
+		return timelineEntry{at: t0.Add(time.Duration(m) * time.Minute), html: name}
 	}
 	names := func(p feedPage) string {
 		var out []string
@@ -213,7 +213,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	long := strings.Repeat("It read the queue and labelled one more item. ", 20) + "The last sentence only the detail shows."
 	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
 	row := itemEntryHTML(builtin.ActivityItem{ID: 4242, Kind: "scheduled.pass", SubjectKey: "scheduled-morning", Status: "done", Outcome: "done",
-		Summary: long, Schedule: "morning", At: at, Event: builtin.EventFinished}, true)
+		Summary: long, Schedule: "morning", At: at, Event: builtin.EventFinished}, true, at)
 	card := regexp.MustCompile(`(?s)<button type="button" popovertarget="([^"]+)"[^>]*data-timeline-card>(.*?)</button>`).FindStringSubmatch(row)
 	if card == nil {
 		t.Fatalf("no card:\n%s", row)
@@ -235,7 +235,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	text := strings.Repeat("A long post about the spring sale. ", 12) + "Its closing line."
 	venue, kind := plugins.VenueX, plugins.TargetPost
 	sent := sentEntryHTML(plugins.Draft{ID: 77, Venue: &venue, TargetKind: &kind, Body: text, ExternalRef: "1234567890123", Status: plugins.DraftSent,
-		CreatedAt: at}, false, "")
+		CreatedAt: at}, false, "", at)
 	for _, want := range []string{`data-timeline-card`, ">Posted</span>", "Its closing line.</p>", "data-timeline-post-link", "See the post", "draft 77"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("the sent row lacks %q:\n%s", want, sent)

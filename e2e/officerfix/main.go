@@ -7,6 +7,7 @@
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix rmplugin <owner-id> <plugin-name>
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix activity <owner-id> <officer> <n>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix sourceask <owner-id> <officer>   → prints the ids as JSON
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix page <owner-id> <officer>   → prints the page id
 //
 //   - seed: for an officer the spec declared (through the admin API, so its
 //     type and def are muster's own), a plugin of that name and, as an officer
@@ -68,7 +69,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: officerfix seed|spend|ask|sourceask|activity|rmplugin …")
+		return fmt.Errorf("usage: officerfix seed|spend|ask|sourceask|activity|page|rmplugin …")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -176,6 +177,31 @@ func run(args []string) error {
 		out["fired"] = fired
 		b, _ := json.Marshal(out)
 		fmt.Println(string(b))
+	case "page":
+		// The officer's own page (officer-full-view.spec.ts: the Overview's
+		// Its page card), as officer_page_publish leaves it: a pages row of
+		// the officer (officer_id) published by an instance's agent row, and
+		// its one version — a heading and a few paragraphs, enough to read at
+		// size. Prints the page id. It goes with the owner's pages.
+		if len(args) != 3 {
+			return fmt.Errorf("usage: page <owner-id> <officer>")
+		}
+		agentName := "e2e-officer-page-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+		var agent, page int64
+		if err := conn.QueryRow(ctx, `INSERT INTO agents (owner_id, name, namespace, display_name, status, kicked_off)
+			VALUES ($1, $2, $3, $2, 'stopped', true) RETURNING id`, owner, agentName, "devpod-"+agentName).Scan(&agent); err != nil {
+			return fmt.Errorf("page: agent: %w", err)
+		}
+		if err := conn.QueryRow(ctx, `INSERT INTO pages (owner_id, title, current_version, agent_id, creator_label, rolling_versions, officer_id)
+			VALUES ($1, 'Release board', 1, $2, $3, true, $4) RETURNING id`, owner, agent, agentName, args[2]).Scan(&page); err != nil {
+			return fmt.Errorf("page: %w", err)
+		}
+		blocks := `[{"type":"markdown","text":"# Release board\n\nThree blockers are open this week.\n\n- The export job times out on large boards.\n- The sign-in page needs a new heading.\n- The weekly digest skips Mondays."}]`
+		if _, err := conn.Exec(ctx, `INSERT INTO page_versions (owner_id, page_id, version, title, blocks, size_bytes, created_by)
+			VALUES ($1, $2, 1, 'Release board', $3::jsonb, $4, $5)`, owner, page, blocks, len(blocks), agentName); err != nil {
+			return fmt.Errorf("page: version: %w", err)
+		}
+		fmt.Println(page)
 	case "rmplugin":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: rmplugin <owner-id> <plugin-name>")

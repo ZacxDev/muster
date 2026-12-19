@@ -58,20 +58,23 @@ func TestHowItRunsSaysOnlyTheNextAndTheLastRun(t *testing.T) {
 	}
 }
 
-// TestTheLastRunLinksToWhatItDid: the session it ran in when there is one,
-// else the officer's Activity tab (a team's with its owner=).
+// TestTheLastRunLinksToWhatItDid: the officer's Activity tab AT that run —
+// the run of its item (#run-<item>), whose heading says what woke it and
+// links the session — a team's with its owner=.
+//
+// 🔴 RED at origin/main: the link was the session when there was one, else
+// the tab's top (no fragment), where the run was one card among others.
 func TestTheLastRunLinksToWhatItDid(t *testing.T) {
 	for _, c := range []struct {
-		session string
-		sc      officerScope
-		want    string
+		item int64
+		sc   officerScope
+		want string
 	}{
-		{"/agents/officer-example-1/s/41", officerScope{Owner: 1}, "/agents/officer-example-1/s/41"},
-		{"", officerScope{Owner: 1}, "/officers/example:officer?tab=activity"},
-		{"", officerScope{Owner: 900, Team: true}, "/officers/example:officer?owner=900&tab=activity"},
+		{41, officerScope{Owner: 1}, "/officers/example:officer?tab=activity#run-41"},
+		{9007, officerScope{Owner: 900, Team: true}, "/officers/example:officer?owner=900&tab=activity#run-9007"},
 	} {
-		if got := lastRunHref(c.session, c.sc, "example:officer"); got != c.want {
-			t.Errorf("lastRunHref(%q, %+v) = %q, want %q", c.session, c.sc, got, c.want)
+		if got := lastRunHref(c.item, c.sc, "example:officer"); got != c.want {
+			t.Errorf("lastRunHref(%d, %+v) = %q, want %q", c.item, c.sc, got, c.want)
 		}
 	}
 }

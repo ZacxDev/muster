@@ -162,6 +162,15 @@ const officerTimelineID = "officer-timeline"
 type timelineEntry struct {
 	at   time.Time
 	html string
+	// item is the item whose run the entry is drawn under (officer_activity_runs.go):
+	// its own, or the one a post was sent for; 0 for an entry that is its own
+	// run. trigger is what that item records about what created it, as far as
+	// the entry knows it (the run's heading reads the item's own record).
+	item    int64
+	trigger builtin.ItemTrigger
+	// kind and ownTrigger are an own run's class and words (a chief's act, an
+	// instructions change, a post for no item).
+	kind, ownTrigger string
 }
 
 // sentByOfficerReader is the plugins store's paged read of an officer's sent
@@ -188,6 +197,7 @@ type feedPage struct {
 // last looked (nil: never), for the "new" mark.
 func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOfficerView, q feedQuery, seen *time.Time) (feedPage, error) {
 	before := q.before
+	now := s.officerNow()
 	if before.IsZero() {
 		// The first page has no upper bound: not "now", whose clock a row's
 		// time need not share (a charter edit is stamped by the database).
@@ -222,7 +232,13 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 				sentItems[*d.OfficerItemID] = true
 			}
 			at := sentAt(d)
-			entries = append(entries, timelineEntry{at, sentEntryHTMLAnchored(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0), anchored)})
+			e := timelineEntry{at: at, html: sentEntryHTMLAnchored(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0), anchored, now)}
+			if d.OfficerItemID != nil {
+				e.item = *d.OfficerItemID
+			} else {
+				e.kind, e.ownTrigger = "sent", triggerPostedAlone
+			}
+			entries = append(entries, e)
 		}
 	}
 	// Its work: every item for All; for an outcome chip, the items the
@@ -236,23 +252,24 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			return feedPage{}, err
 		}
 		for _, it := range items {
+			trig := builtin.ItemTrigger{ID: it.ID, Kind: it.Kind, SubjectKey: it.SubjectKey, Origin: it.Origin, Schedule: it.Schedule, Holder: it.ClaimedBy}
 			switch it.Event {
 			case builtin.EventFinished:
 				if sentItems[it.ID] {
 					continue
 				}
-				entries = append(entries, timelineEntry{it.At, itemEntryHTML(it, isNew(it.At))})
+				entries = append(entries, timelineEntry{at: it.At, html: itemEntryHTML(it, isNew(it.At), now), item: it.ID, trigger: trig})
 			case builtin.EventWorking:
 				link := ""
 				if it.ClaimedBy != "" {
 					link = showSessionHTML(showSession(itemorigin.Origin{}, it.ClaimedBy), false)
 				}
-				entries = append(entries, timelineEntry{it.At, workingEntryHTML(it, link)})
+				entries = append(entries, timelineEntry{at: it.At, html: workingEntryHTML(it, link, now), item: it.ID, trigger: trig})
 			}
 		}
 	}
 	if q.wantsAll() {
-		entries = append(entries, s.chiefActionEntriesBefore(ctx, sc, v.ID, before, n, isNew)...)
+		entries = append(entries, s.chiefActionEntriesBefore(ctx, sc, v.ID, before, n, isNew, now)...)
 	}
 	if q.wantsAll() {
 		edits, err := s.officerStore.CharterEditsOf(ctx, sc.Owner, v.ID, before, n)
@@ -260,7 +277,7 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			return feedPage{}, err
 		}
 		for _, e := range edits {
-			entries = append(entries, timelineEntry{e.At, charterEditEntryHTML(e)})
+			entries = append(entries, timelineEntry{at: e.At, html: charterEditEntryHTML(e, now), kind: "instructions", ownTrigger: triggerInstructions})
 		}
 	}
 	return cutFeedPage(entries, feedPageSize), nil
@@ -321,7 +338,7 @@ func (s *Server) officerSentDrafts(ctx context.Context, sc officerScope, id stri
 
 // chiefActionEntriesBefore is the chief's acts on officer id before before
 // (at most limit) as feed entries; none for a team's officer.
-func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, id string, before time.Time, limit int, isNew func(time.Time) bool) []timelineEntry {
+func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, id string, before time.Time, limit int, isNew func(time.Time) bool, now time.Time) []timelineEntry {
 	if sc.Team {
 		return nil
 	}
@@ -347,7 +364,7 @@ func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, 
 	}
 	out := make([]timelineEntry, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, timelineEntry{e.At, chiefActionEntryHTML(e, isNew(e.At))})
+		out = append(out, timelineEntry{at: e.At, html: chiefActionEntryHTML(e, isNew(e.At), now), kind: "chief", ownTrigger: triggerChief})
 	}
 	return out
 }
@@ -382,10 +399,9 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-timeline-empty">` + esc(words) + `</p></section>`)
 		return b.String()
 	}
-	b.WriteString(`<ol class="` + ui.OfficerCardGridClass + `" data-timeline>`)
-	for _, e := range page.entries {
-		b.WriteString(e.html)
-	}
+	// By run: each under what woke it (officer_activity_runs.go).
+	b.WriteString(`<ol class="` + ui.OfficerFeedRunsClass + `" data-timeline>`)
+	b.WriteString(s.feedRunsHTML(ctx, sc, v.ID, page.entries, s.officerNow()))
 	if !page.next.IsZero() {
 		more := feedQuery{kind: q.kind, before: page.next}.href(sc, v.ID)
 		b.WriteString(`<li class="` + ui.OfficerFeedMoreClass + `" data-feed-more><a href="` + esc(more) + `" hx-get="` + esc(more) +
@@ -462,6 +478,9 @@ type activityCard struct {
 	kind, title string
 	at          time.Time
 	fresh       bool
+	// now is the clock the card's time is said against ("2 h ago"); its
+	// exact time is the <time>'s title and the detail's line.
+	now time.Time
 	// summary is the card's first lines (plain text, "" for none) and hint
 	// its one line (plain text, "" for none: drawn instead of summary); lead
 	// the sheet's body above its time, detail below it (HTML, escaped by the
@@ -486,7 +505,7 @@ func activityCardHTML(c activityCard) string {
 	b.WriteString(`<li class="min-w-0"` + anchor + ` ` + c.attrs + `>`)
 	b.WriteString(`<button type="button" popovertarget="` + sheetID + `" aria-haspopup="dialog" class="` + ui.OfficerCardClass + `" data-timeline-card>` +
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `" data-timeline-kind-label>` + esc(c.kind) + `</span>` +
-		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time>` + n + `</span>` +
+		`<span class="min-w-0 flex-1 text-xs text-fg2" data-timeline-when>` + ui.RelativeWhenHTML("", c.at, c.now) + `</span>` + n + `</span>` +
 		`<span class="break-words text-sm font-semibold text-fg" data-timeline-title>` + esc(c.title) + `</span>`)
 	switch {
 	case c.hint != "":
@@ -504,18 +523,18 @@ func activityCardHTML(c activityCard) string {
 // sentEntryHTML is a sent draft's entry: what it did and where, the text it
 // sent, a link to the post where muster can build one, the session it was
 // filed from (link: showSessionHTML), and its ids behind an ⓘ.
-func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
-	return sentEntryHTMLAnchored(d, fresh, link, false)
+func sentEntryHTML(d plugins.Draft, fresh bool, link string, now time.Time) string {
+	return sentEntryHTMLAnchored(d, fresh, link, false, now)
 }
 
 // sentEntryHTMLAnchored is sentEntryHTML, with — anchored — the anchor of the
 // item the draft finished (officerItemAnchor): the item is drawn as its draft
 // (officerFeed), so its link lands here.
-func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bool) string {
+func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bool, now time.Time) string {
 	esc := html.EscapeString
 	id := "draft-" + strconv.FormatInt(d.ID, 10)
 	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Posted",
-		title: sentWords(d), at: sentAt(d), fresh: fresh}
+		title: sentWords(d), at: sentAt(d), fresh: fresh, now: now}
 	if anchored && d.OfficerItemID != nil {
 		c.anchor = officerItemAnchor(*d.OfficerItemID)
 	}
@@ -547,12 +566,12 @@ func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bo
 // ended as a chip, at most one line of what it needs, proposes or did; its
 // detail the officer's report (itemReportHTML), where it came from, and the
 // summary behind Full report; its ids behind an ⓘ.
-func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
+func itemEntryHTML(it builtin.ActivityItem, fresh bool, now time.Time) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(it.ID, 10)
 	outcome, words := itemOutcomeChip(it)
 	c := activityCard{id: "item-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
-		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it)}
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it), now: now}
 	c.lead = itemReportHTML(it)
 	c.detail = fromScheduleHTML(it) + fullReportHTML(it)
 	c.sheet = itemSheet("timeline-item-"+id+"-info", it)
@@ -561,7 +580,7 @@ func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 
 // workingEntryHTML is an item it is on now: picked up, or waiting on an
 // answer or a decision; link is its instance's session.
-func workingEntryHTML(it builtin.ActivityItem, link string) string {
+func workingEntryHTML(it builtin.ActivityItem, link string, now time.Time) string {
 	id := strconv.FormatInt(it.ID, 10)
 	outcome, words := itemOutcomeChip(it)
 	hint := ""
@@ -569,7 +588,7 @@ func workingEntryHTML(it builtin.ActivityItem, link string) string {
 		hint = "Waiting on an answer"
 	}
 	return activityCardHTML(activityCard{id: "working-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
-		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, now: now, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
 }
 
 // itemOutcomeChip is THE outcome an item's row shows — its key (the row's
@@ -697,14 +716,14 @@ func fromScheduleHTML(it builtin.ActivityItem) string {
 }
 
 // charterEditEntryHTML is a change of its instructions.
-func charterEditEntryHTML(e builtin.CharterEdit) string {
+func charterEditEntryHTML(e builtin.CharterEdit, now time.Time) string {
 	title := "Its instructions changed: now version " + strconv.Itoa(e.Version)
 	if e.Version <= 1 {
 		title = "Its instructions were written"
 	}
 	v := strconv.Itoa(e.Version)
 	return activityCardHTML(activityCard{id: "charter-" + v, attrs: `data-timeline-entry="instructions" data-timeline-version="` + v + `"`, kind: "Instructions",
-		title: title, at: e.At, sheet: ui.InfoSheet{ID: "timeline-charter-" + v + "-info", Label: "Details of this entry", Heading: "Details",
+		title: title, at: e.At, now: now, sheet: ui.InfoSheet{ID: "timeline-charter-" + v + "-info", Label: "Details of this entry", Heading: "Details",
 			Lead: "What muster records for it:", Code: "charter_version " + v}})
 }
 
