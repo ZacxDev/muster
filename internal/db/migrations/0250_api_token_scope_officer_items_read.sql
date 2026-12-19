@@ -19,7 +19,7 @@
 --       officer). Every other clause of 0232's CHECK is kept as written.
 --
 -- No new column, no row-level security change. Every statement is
--- idempotent. Must apply after its predecessor, 0246 (the contiguity test
+-- idempotent. Must apply after its predecessor, 0249 (the contiguity test
 -- refuses a gap). 🔴 RENUMBER IT at merge if main moved (and
 -- officerItemsReadScopeMigrationVersion in internal/db/rollback.go with it).
 --
