@@ -612,7 +612,7 @@ func stepUpCardHTML(c *attention.StepUpCard) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<div class="flex min-w-0 flex-col gap-3" data-stepup-card data-tool="` + esc(c.Tool) + `">
-<h2 class="break-words text-xl font-semibold leading-snug text-fg" data-stepup-title>` + esc(textplain.Title(stepUpTitleText(c))) + `</h2>
+<h2 class="` + ui.StepUpTitleClass + `" data-stepup-title>` + esc(textplain.Title(stepUpTitleText(c))) + `</h2>
 <p class="break-words text-base text-fg" data-stepup-why>` + esc(c.Why) + `</p>
 `)
 	if c.About != "" {

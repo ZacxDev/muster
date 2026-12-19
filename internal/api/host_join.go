@@ -603,7 +603,7 @@ func (s *Server) renderAccountHosts(w http.ResponseWriter, r *http.Request, stat
 			agent = "(none given)"
 		}
 		b.WriteString(`<section class="` + adminCard + `" id="host-join-card"><h1 class="text-base font-semibold text-fg">A machine asks to join your muster</h1>
-<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+<dl class="` + ui.HostJoinFactsClass + `">
 <dt class="text-fg2">Asking from</dt><dd class="text-fg" id="host-join-ip">` + html.EscapeString(a.IP) + `</dd>
 <dt class="text-fg2">You are at</dt><dd class="text-fg" id="host-join-you">` + html.EscapeString(clientIP(r)) + `</dd>
 <dt class="text-fg2">Its program says</dt><dd class="text-fg break-all" id="host-join-agent">` + html.EscapeString(agent) + `</dd>

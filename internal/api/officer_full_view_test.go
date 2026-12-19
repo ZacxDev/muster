@@ -82,6 +82,13 @@ func TestItemWakeSource(t *testing.T) {
 		{"plugin.note", "", "", false, wakePlugin, "Messages from an app connected to it"},
 		{minderItemKind, "", "", false, wakeSession, "One of your sessions stopped"},
 		{"weird.kind", "", "", false, wakeOther, "Other work sent to it"},
+		// The owner's caller picks the kind (officer_item_enqueue, the command
+		// line): a borrowed reserved kind is still work they queued.
+		{"plugin.reply", officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{"plugin.note", officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{builtin.EngagementItemKind, officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{minderItemKind, officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{runNowKind, officers.OriginOwner, chiefRunNowSubject, false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
 	} {
 		got := itemWakeSource(c.kind, c.origin, c.runSubject, c.scheduled)
 		if got != c.want || wakeLabels[got] != c.words {

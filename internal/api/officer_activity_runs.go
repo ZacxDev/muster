@@ -73,6 +73,9 @@ func itemTriggerWords(t builtin.ItemTrigger) string {
 	case wakeSession:
 		return "One of your sessions stopped"
 	case wakeYouQueued:
+		if t.Requested {
+			return "One of your sessions sent it this work"
+		}
 		return "You sent it this work"
 	}
 	switch t.Kind {
@@ -86,14 +89,24 @@ func itemTriggerWords(t builtin.ItemTrigger) string {
 
 // triggerChat is a chat turn's trigger class: a chat item is not one
 // itemWakeSource classes (How it runs says the chat wakes it in words of its
-// own), so the feed tells it apart first.
+// own), so the feed tells it apart.
 const triggerChat = "chat"
 
-// itemTriggerSource is the class of what created t: triggerChat, else
-// itemWakeSource's (a Run now's subject says whose it was).
+// itemTriggerSource is the class of what created t: itemWakeSource's, which
+// reads WHO created it (its schedule, its origin) before its kind — a kind is
+// the creator's to choose (officer_item_enqueue takes any), so an item the
+// owner queued (origin owner, from a session, the command line or the admin
+// API) is never classed by a reserved kind it borrowed. A chat item is
+// triggerChat only when nothing of the owner's queued it.
 func itemTriggerSource(t builtin.ItemTrigger) string {
-	if t.Kind == officers.ItemKindChat {
+	if t.Kind == officers.ItemKindChat && t.Schedule == "" && t.Origin != officers.OriginOwner && !t.Requested {
 		return triggerChat
+	}
+	if t.Requested && t.Schedule == "" {
+		// Only officer_item_enqueue, from one of the owner's own sessions,
+		// records a requester: whatever kind it chose (manual.run run-now
+		// included — the Run now button records none), the session sent it.
+		return wakeYouQueued
 	}
 	runSubject := ""
 	if t.Kind == runNowKind {
@@ -182,6 +195,21 @@ func (s *Server) feedRunsHTML(ctx context.Context, sc officerScope, officer stri
 		}
 	}
 	sessions := map[string]string{}
+	sessionOf := func(holder string) string {
+		link, seen := sessions[holder]
+		if !seen {
+			link = s.officerOriginHref(ctx, sc, officer, itemorigin.Origin{}, holder)
+			sessions[holder] = link
+		}
+		return link
+	}
+	return feedRunsBody(sc, officer, runs, triggers, sessionOf, now)
+}
+
+// feedRunsBody draws runs: each run's heading from its item's record in
+// triggers (else what its first entry carries), and — for a run some copy
+// held, never a chat's — Show session, sessionOf(holder) ("" for none).
+func feedRunsBody(sc officerScope, officer string, runs []feedRun, triggers map[int64]builtin.ItemTrigger, sessionOf func(string) string, now time.Time) string {
 	var b strings.Builder
 	for _, r := range runs {
 		h := runHead{at: r.at}
@@ -202,13 +230,9 @@ func (s *Server) feedRunsHTML(ctx context.Context, sc officerScope, officer stri
 			case triggerChat:
 				h.href = officerHref(sc, officer, "") + joinQuery(sc, officerTabParam+"="+officerTabChat)
 			}
-			if t.Holder != "" && t.Kind != officers.ItemKindChat {
-				link, seen := sessions[t.Holder]
-				if !seen {
-					link = s.officerOriginHref(ctx, sc, officer, itemorigin.Origin{}, t.Holder)
-					sessions[t.Holder] = link
-				}
-				h.session = link
+			// A chat turn runs in a lane of its own, not the copy's session.
+			if t.Holder != "" && h.source != triggerChat {
+				h.session = sessionOf(t.Holder)
 			}
 		default:
 			h.words, h.source = r.entries[0].ownTrigger, r.entries[0].kind

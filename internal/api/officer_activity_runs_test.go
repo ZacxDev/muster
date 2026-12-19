@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +37,7 @@ func TestActivityTriggerWords(t *testing.T) {
 		{"a schedule whose name is only marks", builtin.ItemTrigger{Kind: "scheduled.pass", SubjectKey: "s-5", Schedule: "--"}, "From its schedule"},
 		{"the owner's Run now", builtin.ItemTrigger{Kind: runNowKind, SubjectKey: runNowSubject, Origin: officers.OriginOwner}, "You pressed Run now"},
 		{"the chief's Run now", builtin.ItemTrigger{Kind: runNowKind, SubjectKey: chiefRunNowSubject}, "Your chief asked it to run"},
-		{"a chat turn", builtin.ItemTrigger{Kind: officers.ItemKindChat, SubjectKey: "chat:c-9", Origin: officers.OriginOwner}, "Answered a message in its chat"},
+		{"a chat turn", builtin.ItemTrigger{Kind: officers.ItemKindChat, SubjectKey: "chat:c-9"}, "Answered a message in its chat"},
 		{"a reply to a post", builtin.ItemTrigger{Kind: "plugin.reply", SubjectKey: "r-1"}, "Someone replied to one of its posts"},
 		{"engagement", builtin.ItemTrigger{Kind: builtin.EngagementItemKind, SubjectKey: "e-1"}, "People engaged with its posts"},
 		{"a plugin's message", builtin.ItemTrigger{Kind: "plugin.note", SubjectKey: "n-1"}, "An app connected to it sent it something to handle"},
@@ -52,6 +53,52 @@ func TestActivityTriggerWords(t *testing.T) {
 		if got := itemTriggerWords(c.t); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+}
+
+// TestActivityTriggerIsWhoCreatedItNotItsKind: officer_item_enqueue (and
+// the command line, the admin API) let the owner's caller pick ANY kind, so
+// an item the owner queued (origin owner) that borrows a reserved kind reads
+// as work they sent — from one of their sessions when the session recorded
+// itself as its requester — never as a plugin's reply, a chat, a stopped
+// session, a hand-off or the chief's Run now. Only the owner's own Run now
+// and re-file keep their words.
+//
+// 🔴 RED before the audit fix: the kind was read first — a session's
+// plugin.reply read "Someone replied to one of its posts", its chat
+// "Answered a message in its chat".
+func TestActivityTriggerIsWhoCreatedItNotItsKind(t *testing.T) {
+	reserved := []struct{ kind, subject string }{
+		{"plugin.reply", "r-1"}, {"plugin.acme", "x-1"}, {builtin.EngagementItemKind, "e-1"}, {officers.ItemKindChat, "chat:c-1"},
+		{minderItemKind, "sess-1"}, {officers.TaskDoneKind, "task:1"}, {officers.HandoffNotStartedKind, "task:2"},
+		{runNowKind, chiefRunNowSubject}, {runNowKind, "run-later"}, {"scheduled.pass", "s-1"},
+	}
+	for _, r := range reserved {
+		session := builtin.ItemTrigger{Kind: r.kind, SubjectKey: r.subject, Origin: officers.OriginOwner, Requested: true}
+		if got := itemTriggerWords(session); got != "One of your sessions sent it this work" {
+			t.Errorf("a session's %s/%s: %q", r.kind, r.subject, got)
+		}
+		owner := builtin.ItemTrigger{Kind: r.kind, SubjectKey: r.subject, Origin: officers.OriginOwner}
+		if got := itemTriggerWords(owner); got != "You sent it this work" {
+			t.Errorf("the owner's %s/%s: %q", r.kind, r.subject, got)
+		}
+		// a requester with no origin (not a path muster has) is still the owner's
+		if got := itemTriggerSource(builtin.ItemTrigger{Kind: r.kind, SubjectKey: r.subject, Requested: true}); got != wakeYouQueued {
+			t.Errorf("a requested %s/%s is classed %q", r.kind, r.subject, got)
+		}
+	}
+	// A session's manual.run with subject run-now is the session's, not a
+	// pressed Run now (the button records no requester).
+	if got := itemTriggerWords(builtin.ItemTrigger{Kind: runNowKind, SubjectKey: runNowSubject, Origin: officers.OriginOwner, Requested: true}); got != "One of your sessions sent it this work" {
+		t.Errorf("a session's run-now: %q", got)
+	}
+	// The owner's own paths keep their words.
+	if got := itemTriggerWords(builtin.ItemTrigger{Kind: draftRefusedKind, SubjectKey: "draft:9", Origin: officers.OriginOwner}); got != "A post it drafted was turned down" {
+		t.Errorf("the owner's re-file: %q", got)
+	}
+	// A plugin's own chat-kinded item (origin "") is not the owner's.
+	if got := itemTriggerSource(builtin.ItemTrigger{Kind: officers.ItemKindChat, SubjectKey: "chat:c-2"}); got != triggerChat {
+		t.Errorf("a chat item no owner queued: %q", got)
 	}
 }
 
@@ -165,5 +212,68 @@ func TestActivityCardTimeIsRelative(t *testing.T) {
 	}
 	if strings.Contains(card[1], "UTC") || !strings.Contains(row, "2026-03-10 12:50 UTC") {
 		t.Errorf("the card shows an absolute time, or the detail lost it:\n%s", row)
+	}
+}
+
+// TestFeedRunHeadingSessionAndEscaping: a run some copy held has Show session
+// at the link its holder resolves to (literal), asked once per holder; a chat
+// run's never does, held or not; a run whose holder resolves to no link has
+// none. A schedule name carrying markup is drawn as text, never as markup.
+//
+// 🔴 RED before the audit fix: no test drew a held run, so dropping Show
+// session or its chat exclusion, or the words' escaping, survived.
+func TestFeedRunHeadingSessionAndEscaping(t *testing.T) {
+	now := time.Date(2026, 3, 10, 15, 0, 0, 0, time.UTC)
+	entry := func(item int64) timelineEntry {
+		return timelineEntry{at: now.Add(-time.Hour), html: "<li>card " + strconv.FormatInt(item, 10) + "</li>", item: item}
+	}
+	runs := groupFeedRuns([]timelineEntry{entry(61), entry(62), entry(63), entry(64)})
+	triggers := map[int64]builtin.ItemTrigger{
+		61: {ID: 61, Kind: "plugin.reply", SubjectKey: "r-1", Holder: "officer-example-1"},
+		62: {ID: 62, Kind: officers.ItemKindChat, SubjectKey: "chat:c-1", Holder: "officer-example-1"},
+		63: {ID: 63, Kind: "scheduled.pass", SubjectKey: "s-1", Schedule: `night<img src=x onerror=alert(1)>"q`, Holder: "officer-example-2"},
+		64: {ID: 64, Kind: "plugin.reply", SubjectKey: "r-2", Holder: "officer-gone-9"},
+	}
+	asked := map[string]int{}
+	sessionOf := func(holder string) string {
+		asked[holder]++
+		switch holder {
+		case "officer-example-1":
+			return "/agents/officer-example-1/s/41"
+		case "officer-example-2":
+			return "/agents/officer-example-2/s/7"
+		}
+		return ""
+	}
+	out := feedRunsBody(officerScope{Owner: 1}, "example:officer", runs, triggers, sessionOf, now)
+	head := func(item string) string {
+		m := regexp.MustCompile(`(?s)id="run-` + item + `"[^>]*><p [^>]*data-run-head>(.*?)</p>`).FindStringSubmatch(out)
+		if m == nil {
+			t.Fatalf("no run %s:\n%s", item, out)
+		}
+		return m[1]
+	}
+	session := regexp.MustCompile(`<a href="([^"]*)"[^>]*data-run-session>Show session</a>`)
+	for item, want := range map[string]string{"61": "/agents/officer-example-1/s/41", "63": "/agents/officer-example-2/s/7"} {
+		if m := session.FindStringSubmatch(head(item)); m == nil || m[1] != want {
+			t.Errorf("run %s's Show session: %v, want %q", item, m, want)
+		}
+	}
+	for _, item := range []string{"62", "64"} {
+		if session.MatchString(head(item)) {
+			t.Errorf("run %s has Show session:\n%s", item, head(item))
+		}
+	}
+	if asked["officer-example-1"] != 1 || asked["officer-example-2"] != 1 {
+		t.Errorf("holders asked %v: the chat run asked, or a holder twice", asked)
+	}
+	h := head("63")
+	if strings.Contains(h, "<img") || !strings.Contains(h, `>From its night&lt;img src=x onerror=alert(1)&gt;&#34;q schedule</a>`) {
+		t.Errorf("the schedule's name is not escaped:\n%s", h)
+	}
+	// The unlinked heading escapes its words too.
+	plain := feedRunHTML(runHead{words: `<b onclick="x">bold</b>`, source: "chief", at: now}, nil, now)
+	if strings.Contains(plain, "<b ") || !strings.Contains(plain, `data-run-trigger>&lt;b onclick=&#34;x&#34;&gt;bold&lt;/b&gt;</span>`) {
+		t.Errorf("an unlinked heading's words are not escaped:\n%s", plain)
 	}
 }

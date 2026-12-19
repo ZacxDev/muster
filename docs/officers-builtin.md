@@ -478,8 +478,10 @@ everything it sent under it, and each run is headed by what woke it in plain
 words — *From its morning schedule* (linked to How it runs), *You pressed Run
 now*, *Your chief asked it to run*, *Answered a message in its chat* (linked
 to its Chat), *Someone replied to one of its posts*, *An app connected to it
-sent it something to handle*, *You sent it this work* — read from what the
-item records (above), with when, relatively (*2 h ago*; the exact time on
+sent it something to handle*, *You sent it this work* (*One of your
+sessions sent it this work* when a session queued it) — read from what the
+item records (above), WHO created it before its kind: work you queued keeps
+your words whatever kind it was given, with when, relatively (*2 h ago*; the exact time on
 hover), and **Show session** for the copy that ran it. Your chief's acts, an
 instructions change and a post sent for no work are runs of their own. Every
 card's time is relative too. The Overview's **Last run** opens the Activity

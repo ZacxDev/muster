@@ -105,7 +105,53 @@ func TestActivityRunsThroughTheStore(t *testing.T) {
 	if f := trig[fired]; f.Schedule != "morning" || f.Kind != "acme.daily-check" || !f.CreatedAt.Equal(fire) {
 		t.Errorf("the fired item's record: %+v (want schedule morning, kind acme.daily-check, queued %v)", f, fire)
 	}
-	if g := trig[run]; g.Kind != runNowKind || g.SubjectKey != runNowSubject || g.Origin != officers.OriginOwner || g.Schedule != "" {
+	if g := trig[run]; g.Kind != runNowKind || g.SubjectKey != runNowSubject || g.Origin != officers.OriginOwner || g.Schedule != "" || g.Requested {
 		t.Errorf("the Run now's record: %+v", g)
+	}
+
+	// A SECOND OWNER with an officer of the SAME id: the operator's context
+	// reads every row (row-level security does not hide them), so only
+	// ItemTriggers' owner predicate keeps each owner to its own items.
+	sys := authz.System(context.Background())
+	dbtest.OwnerExec(t, dbtest.DSN(t), `INSERT INTO users (id, role) OVERRIDING SYSTEM VALUE VALUES (2, 'member') ON CONFLICT DO NOTHING`)
+	if err := r.store.PutType(sys, 2, builtin.Type{Key: "scout", Name: "Scout", Charter: rdCharter1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.store.PutDef(sys, 2, builtin.Def{Officer: rdA, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	theirs, _, err := r.store.Enqueue(ctx, 2, builtin.NewItem{Officer: rdA, Kind: "plugin.reply", SubjectKey: "r-two"}, fire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Positive control: the second owner's own read sees its item.
+	if got, err := r.store.ItemTriggers(ctx, 2, rdA, []int64{theirs}); err != nil || got[theirs].SubjectKey != "r-two" {
+		t.Fatalf("the second owner's own item: %+v, %v", got, err)
+	}
+	if got, err := r.store.ItemTriggers(ctx, 1, rdA, []int64{fired, theirs}); err != nil || len(got) != 1 || got[fired].ID != fired {
+		t.Errorf("owner 1 read another owner's item of the same officer id: %+v, %v", got, err)
+	}
+	if got, err := r.store.ItemTriggers(ctx, 2, rdA, []int64{fired, run, reply}); err != nil || len(got) != 0 {
+		t.Errorf("owner 2 read owner 1's items: %+v, %v", got, err)
+	}
+
+	// A session's enqueue (its requester recorded) with a reserved kind reads
+	// as the session's work on the page, not as a reply.
+	sess, _, err := r.store.Enqueue(ctx, 1, builtin.NewItem{Officer: rdA, Kind: "plugin.reply", SubjectKey: "r-from-a-session", Origin: officers.OriginOwner}, fire.Add(30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mine, err := r.store.SetItemRequester(ctx, 1, sess, "host-a", "session-a"); err != nil || !mine {
+		t.Fatalf("record the requester: %v %v", mine, err)
+	}
+	if _, err := r.store.ResolveItem(ctx, 1, rdA, sess, "done", "ok", fire.Add(31*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.store.ItemTriggers(ctx, 1, rdA, []int64{sess}); err != nil || !got[sess].Requested {
+		t.Fatalf("the session's item is not marked requested: %+v, %v", got, err)
+	}
+	tl = section(r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String(), officerTimelineID, `id="officer-instances"`)
+	if !regexp.MustCompile(`id="run-` + id(sess) + `" data-run="you-queued"><p [^>]*data-run-head><span [^>]*data-run-trigger>One of your sessions sent it this work</span>`).MatchString(tl) {
+		t.Errorf("the session's plugin.reply is not headed as the session's work:\n%s", tl)
 	}
 }

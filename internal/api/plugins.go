@@ -727,7 +727,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 		b.WriteString(`<div class="flex flex-col gap-2 rounded-md bg-bg px-3 py-3 ring-1 ring-inset ring-edge" data-testid="minted-plugin-token">
 <p class="text-sm font-semibold text-fg">Copy it now — it will not be shown again. It can only post this plugin's messages.</p>
 <div class="flex flex-wrap items-center gap-2">
-<code id="minted-plugin-token" class="min-h-[44px] min-w-0 flex-1 select-all break-all rounded-md bg-s1 px-3 py-2 font-mono text-sm text-fg ring-1 ring-inset ring-edge">` + esc(minted) + `</code>
+<code id="minted-plugin-token" class="` + ui.MintedTokenClass + `">` + esc(minted) + `</code>
 <button type="button" class="` + flowsQuietButton + `" data-copy-plugin-token>Copy</button>
 </div>
 </div>

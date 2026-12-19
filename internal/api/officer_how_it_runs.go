@@ -71,21 +71,30 @@ var wakeLabels = map[string]string{
 	wakeChiefMessage: "Messages from your chief",
 }
 
-// itemWakeSource is THE rule for where one of an officer's items came from:
-// a schedule (its recorded officer_items.schedule_name: never inferred), a Run now — the person's
-// (run-now) or the chief's (chiefRunNowSubject) — work the owner queued
-// (origin owner: the command line, officer_item_enqueue), a plugin's message
-// (plugin.*), a refused draft's follow-up, a stopped session (the session
-// minder), else "other work". Recent activity and How it runs both classify
-// by it.
+// itemWakeSource is THE rule for where one of an officer's items came from,
+// WHO CREATED IT FIRST, its kind only where the creator agrees with it: a
+// schedule (its recorded officer_items.schedule_name, written by a fire
+// alone: never inferred); then an item the OWNER queued (origin owner) —
+// their Run now (manual.run, run-now), their re-file of a refused draft, and
+// every other kind as work they queued (officer_item_enqueue, the command
+// line and the admin API take any kind, so a borrowed plugin.reply or chat
+// is never read as a plugin's or a chat's); then, of what muster and its
+// plugins create (origin ""), the chief's Run now (chiefRunNowSubject), a
+// refused draft's follow-up, a plugin's message (plugin.*), a stopped
+// session (the session minder), else "other work". Recent activity and How
+// it runs both classify by it.
 func itemWakeSource(kind, origin, runSubject string, scheduled bool) string {
 	switch {
 	case scheduled:
 		return wakeSchedule
+	case origin == officers.OriginOwner && kind == runNowKind && runSubject == runNowSubject:
+		return wakeRunNow
+	case origin == officers.OriginOwner && kind == draftRefusedKind:
+		return wakeRefused
+	case origin == officers.OriginOwner:
+		return wakeYouQueued
 	case kind == runNowKind && runSubject == chiefRunNowSubject:
 		return wakeChiefRun
-	case kind == runNowKind && runSubject == runNowSubject && origin == officers.OriginOwner:
-		return wakeRunNow
 	case kind == draftRefusedKind:
 		return wakeRefused
 	case kind == "plugin.reply":
@@ -96,8 +105,6 @@ func itemWakeSource(kind, origin, runSubject string, scheduled bool) string {
 		return wakePlugin
 	case kind == minderItemKind:
 		return wakeSession
-	case origin == officers.OriginOwner:
-		return wakeYouQueued
 	}
 	return wakeOther
 }

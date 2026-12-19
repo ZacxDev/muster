@@ -181,7 +181,10 @@ func (s *Store) ActivityOutcomes(ctx context.Context, owner int64, officer strin
 type ItemTrigger struct {
 	ID                                         int64
 	Kind, SubjectKey, Origin, Schedule, Holder string
-	CreatedAt                                  time.Time
+	// Requested: one of the owner's own sessions queued it
+	// (officer_item_enqueue records its requester, 0178).
+	Requested bool
+	CreatedAt time.Time
 }
 
 // ItemTriggers is ItemTrigger of each of owner's officer's items ids, by id;
@@ -191,14 +194,14 @@ func (s *Store) ItemTriggers(ctx context.Context, owner int64, officer string, i
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, kind, subject_key, origin, coalesce(schedule_name, ''), coalesce(claimed_by, ''), created_at
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, subject_key, origin, coalesce(schedule_name, ''), coalesce(claimed_by, ''), requested_session <> '', created_at
 		FROM officer_items WHERE owner_id = $1 AND officer = $2 AND id = ANY($3)`, owner, officer, ids)
 	if err != nil {
 		return nil, err
 	}
 	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ItemTrigger, error) {
 		var t ItemTrigger
-		err := r.Scan(&t.ID, &t.Kind, &t.SubjectKey, &t.Origin, &t.Schedule, &t.Holder, &t.CreatedAt)
+		err := r.Scan(&t.ID, &t.Kind, &t.SubjectKey, &t.Origin, &t.Schedule, &t.Holder, &t.Requested, &t.CreatedAt)
 		return t, err
 	})
 	for _, t := range got {

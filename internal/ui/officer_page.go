@@ -119,9 +119,10 @@ const (
 	// the page reads at full size there (Open shows it whole).
 	//
 	// 🔴 IT LIVES HERE, NOT IN internal/api: Tailwind scans internal/ui only
-	// (tailwind.config.js), and the frame's old h-[50vh] min-h-[280px],
-	// written in internal/api/officer_page.go, were never emitted — the
-	// frame fell back to the browser's default 150px.
+	// (tailwind.config.js), and the frame's old height utilities (half the
+	// screen, at least 280 pixels), written in internal/api/officer_page.go,
+	// were never emitted — the frame fell back to the browser's default
+	// 150px.
 	OfficerPageFrameClass = "block h-[75dvh] min-h-[480px] w-full rounded-lg border border-line bg-bg"
 	// OfficerCardTextClass is a card's first lines of text, clamped.
 	OfficerCardTextClass = "line-clamp-3 whitespace-pre-wrap break-words text-sm text-fg2"
