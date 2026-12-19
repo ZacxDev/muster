@@ -23,10 +23,11 @@ import (
 // An officer working an item asks its owner something (officer_ask_person:
 // an Attention ask, recorded on the item's asks[]). Its work runs in its
 // instance's own session, not in the chat, so the chat used to look idle
-// while the owner answered and the officer carried on. The Chat tab draws,
-// in a section of their own ABOVE the conversation, NEWEST FIRST (operator
-// decision: the oldest-first trail buried what was new under month-old
-// cards), one entry per item (chatQuestionLists):
+// while the owner answered and the officer carried on. The Chat tab draws
+// them in a section of their own ABOVE the conversation, NEWEST FIRST, one
+// entry per item (chatQuestionLists); the conversation keeps its time order
+// under it. Only the questions are newest first: the operator chose that
+// over reversing the whole chat.
 //
 //   - each ask as a card where it was asked: the question, its options as
 //     buttons, "Open the question" (the ask's own page) and "Show session"
@@ -199,8 +200,8 @@ type chatItemRows struct {
 	work   *chatTrailRow
 }
 
-// chatQuestionLists is items as the Chat tab's two lists, each NEWEST FIRST
-// (operator decision): one entry per item in each list it has cards in, at
+// chatQuestionLists is items as the Chat tab's two lists, each NEWEST FIRST:
+// one entry per item in each list it has cards in, at
 // its newest row. An item's still-open and answered cards — and the work
 // after them — are its OPEN entry; its expired and withdrawn cards are its
 // CLOSED entry, which the open view leaves out. An item with no open-view

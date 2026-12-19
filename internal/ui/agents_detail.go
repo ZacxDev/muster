@@ -129,12 +129,6 @@ const (
 	ChatSurfaceOfficer ChatSurface = "officer"
 )
 
-// ChatInsert is one row drawn into a log before message Before
-// (AgentDetailView.Inserts).
-type ChatInsert struct {
-	Before int
-	HTML   string
-}
 
 // OfficerChatEmpty is an officer's empty chat (ChatSurfaceOfficer).
 const OfficerChatEmpty = "Ask it what it is doing, what waits on you, or to get something ready for you to approve. It answers here, and it can read and act on its own work."
@@ -246,12 +240,6 @@ type AgentDetailView struct {
 	// re-reads them whenever an ask changes (TurnAsksSlot), even mid-turn.
 	TurnAsks     []AskCard
 	TurnAsksLive bool
-	// Inserts are rows the caller draws INTO the log at a point in time: each
-	// before message Before (len(Messages) or more: after the last), in the
-	// order given (sorted by Before). An officer chat's ask cards and the work
-	// that followed them (internal/api officer_chat_asks.go). The HTML is the
-	// caller's own, escaped there. nil on every other log.
-	Inserts []ChatInsert
 	// Starters are an officer's starter prompts (its type's: internal/officers/
 	// builtin PolicyStarterPrompts), drawn as quick actions (QuickActions) in
 	// its EMPTY chat, each filling the box StarterTarget names (its id) —
@@ -1818,17 +1806,8 @@ func chatLogInner(v AgentDetailView) g.Node {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	// The caller's rows (Inserts), each before its message: a row of its own
-	// in the log, never folded into a run of tool rows.
-	ins := 0
-	insertBefore := func(i int) {
-		for ; ins < len(v.Inserts) && v.Inserts[ins].Before <= i; ins++ {
-			items = append(items, logItem{node: g.Raw(v.Inserts[ins].HTML)})
-		}
-	}
 	for i := 0; i < len(v.Messages); i++ {
 		m := v.Messages[i]
-		insertBefore(i)
 		if !marked && m.ID >= v.MomentID {
 			items = append(items, logItem{node: momentMarker(v.MomentID)})
 			marked = true
@@ -1942,9 +1921,6 @@ func chatLogInner(v AgentDetailView) g.Node {
 	}
 	if !marked && len(v.Messages) > 0 {
 		items = append(items, logItem{node: momentMarker(v.MomentID)})
-	}
-	for ; ins < len(v.Inserts); ins++ {
-		items = append(items, logItem{node: g.Raw(v.Inserts[ins].HTML)})
 	}
 	if v.MomentGone {
 		items = append(items, logItem{node: momentGoneNote()})

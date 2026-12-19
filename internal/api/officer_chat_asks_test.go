@@ -8,7 +8,7 @@ import (
 )
 
 // TestTheChatTabListsQuestionsNewestFirst: the Chat tab's questions read
-// NEWEST FIRST (operator decision), one entry per item at its newest row,
+// NEWEST FIRST, one entry per item at its newest row,
 // inside an entry the question before what came of it. An item's expired or
 // withdrawn ask leaves the open view for the closed list (newest first too),
 // while an answered one stays; an item with nothing left in the open view
