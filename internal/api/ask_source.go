@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"html"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -59,6 +60,8 @@ const (
 	askOfficerPageWords   = "Officer's page"
 	askAboutSessionWords  = "Session it is about"
 	askFollowsWordsPrefix = "Follows ask #"
+	askOriginSessionWords = "Where this came from"
+	askOriginCurrentWords = "Its current session"
 	// askWorkSheetHeading heads a work chip's popover.
 	askWorkSheetHeading = "Officer work"
 )
@@ -79,6 +82,13 @@ func askSourceChips(it attentionItem, session string, attrs askSourceAttrs) []st
 	}
 	if it.officerPage != "" {
 		out = append(out, chip(it.officerPage, "data-ask-officer-page", askOfficerPageWords))
+	}
+	if it.originSession != "" && !sameSession(session, it.originSession, it.originExact) {
+		words := askOriginCurrentWords
+		if it.originExact {
+			words = askOriginSessionWords
+		}
+		out = append(out, chip(it.originSession, "data-ask-origin-session", words))
 	}
 	if it.aboutSession != "" && it.aboutSession != session {
 		out = append(out, chip(it.aboutSession, "data-ask-about-session", askAboutSessionWords))
@@ -187,6 +197,7 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 	if viewer <= 0 {
 		return
 	}
+	s.withAskDefaultsOff(ctx, items)
 	var follow []int64
 	at := map[int64]int{}
 	for i := range items {
@@ -221,6 +232,72 @@ func (s *Server) withAskSources(ctx context.Context, items []attentionItem, link
 			items[i].followsAsk = b.ID
 		}
 	}
+}
+
+// sameSession reports whether origin (exact: the very session the ask was
+// made from; else its instance's current one) names the session view
+// ("View in session") already links: the same page, and — where both name a
+// session (?session=) — the same session; a current-session origin on the
+// same page is the same. Compared by session identity, never the exact
+// address (a moment link and a session link differ only in the moment).
+func sameSession(view, origin string, exact bool) bool {
+	if view == "" || origin == "" {
+		return false
+	}
+	vu, err1 := url.Parse(view)
+	ou, err2 := url.Parse(origin)
+	if err1 != nil || err2 != nil || vu.Path != ou.Path {
+		return false
+	}
+	vs, os := vu.Query().Get("session"), ou.Query().Get("session")
+	return vs == os || !exact
+}
+
+// withAskDefaultsOff sets defaultOff on each contract ask whose snapshot
+// applies a default its officer has switched OFF since — what expiry acts on
+// (officers.ApplyAtExpiry: the override can turn a filed default off, never
+// on), so the card shows what will happen. One read per owner, for every
+// officer among the list's asks.
+func (s *Server) withAskDefaultsOff(ctx context.Context, items []attentionItem) {
+	if s.officerStore == nil {
+		return
+	}
+	byOwner := map[int64][]string{}
+	for _, it := range items {
+		if c := askContractOf(it); c != nil && c.DefaultApplies && askOfficerOf(it) != "" {
+			byOwner[it.ask.Owner] = append(byOwner[it.ask.Owner], askOfficerOf(it))
+		}
+	}
+	for owner, ids := range byOwner {
+		off, err := s.officerStore.NoAnswerDefaultsOff(s.officerPrincipal(ctx, owner), owner, ids)
+		if err != nil {
+			s.logger.Printf("asks: which of %d officers' no-answer defaults are off: %v", len(ids), err)
+			continue
+		}
+		for i := range items {
+			if it := &items[i]; it.ask != nil && it.ask.Owner == owner && off[askOfficerOf(*it)] {
+				it.defaultOff = true
+			}
+		}
+	}
+}
+
+// withAskOrigins sets officer ask it's originSession — ON THE ASK'S OWN PAGE
+// ONLY (attention_ask_page.go): it reads the ask's origin, its agent and,
+// for a pod with no session recorded, that agent's latest session, which a
+// feed of many asks must not do per card.
+func (s *Server) withAskOrigins(ctx context.Context, it *attentionItem, viewer int64) {
+	if s.officerStore == nil || !s.officersOn() || it.ask == nil || askOfficerOf(*it) == "" {
+		return
+	}
+	o, ok := s.askOrigins(ctx, it.ask.Owner, []attention.Ask{*it.ask})[it.ask.ID]
+	if !ok || o.AgentID <= 0 {
+		return
+	}
+	sc, officer := officerScope{Owner: it.ask.Owner, Team: it.ask.Owner != viewer}, askOfficerOf(*it)
+	it.originSession = s.officerOriginHref(ctx, sc, officer, o, "")
+	ro, running := s.runningOfficer(sc.Owner, officer)
+	it.originExact = o.SessionID > 0 && !(running && ro.OnHost())
 }
 
 // proposalSessionPath is the page of the session the chief proposal whose

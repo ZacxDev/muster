@@ -105,7 +105,8 @@ async function openWork(page: Page, chip: Locator, line: string, officer: string
   await expect(sheet.locator('[data-ask-work-line]')).toHaveText(line);
   await expect(sheet).not.toContainText('A note from its plugin');
   await expect(sheet.locator('[data-ask-work-state]')).toHaveText('Waiting on an answer');
-  await expect(sheet.locator('[data-ask-work-link]')).toHaveAttribute('href', `/officers/${officer}?tab=activity#officer-timeline`);
+  // the work link opens THAT item: the Activity page starting at it, at its entry
+  await expect(sheet.locator('[data-ask-work-link]')).toHaveAttribute('href', new RegExp(`^/officers/${officer}\\?activity_before=[^&]+&tab=activity#item-\\d+$`));
   return sheet;
 }
 

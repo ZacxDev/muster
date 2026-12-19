@@ -80,6 +80,7 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 			`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
 			`>Note · queued</button>`,
 			`data-ask-work-line>Reply to the launch thread</p>`,
+			// a queued item is not on the Activity timeline: its link is the timeline
 			`<a href="/officers/` + builtinOfficerID + `?tab=activity#officer-timeline" class=`,
 			`data-ask-officer-page>Officer&#39;s page</a>`,
 			follows,

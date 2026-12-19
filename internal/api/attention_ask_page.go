@@ -149,6 +149,8 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 	src := []attentionItem{it}
 	s.withAskSources(r.Context(), src, true)
 	it = src[0]
+	// where the ask was made: read here, for this one ask (never per card)
+	s.withAskOrigins(r.Context(), &it, requestOwner(r.Context()))
 	if !s.askShowsSuggestions(r.Context(), a) {
 		it.suggestions = nil
 	}

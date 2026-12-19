@@ -59,6 +59,9 @@ func askFeedBadge(it attentionItem) (kind, label string) {
 func asksCardContextInner(it attentionItem, now time.Time) string {
 	var inner string
 	switch w := askCardWhy(it); {
+	case askWhyNowHTML(it) != "":
+		// an officer's contract ask: "Why now: …" (ask_contract_render.go)
+		inner = askWhyNowHTML(it)
 	case w != (ui.AskWhy{}):
 		inner = ui.AskContextInline(w)
 	case textplain.Title(it.Focus) != "":
@@ -729,7 +732,8 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 		// complete answer.
 		b.WriteString(`<div class="` + ui.AsksOptionsCheckClass + `" role="group" aria-label="The asker's options">`)
 		for _, o := range it.Options {
-			b.WriteString(`<label class="` + ui.AsksOptionCheckClass + `"><input type="checkbox" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>` + esc(o) + `</label>`)
+			inner, rec := askOptionInner(askContractOf(it), o)
+			b.WriteString(`<label class="` + ui.AsksOptionCheckClass + `"` + rec + `><input type="checkbox" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>` + inner + `</label>`)
 		}
 		b.WriteString("</div>\n")
 	} else if len(it.Options) > 0 {
@@ -738,11 +742,16 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 			cls = ui.AsksOptionsPairClass
 		}
 		b.WriteString(`<div class="` + cls + `" role="group" aria-label="The asker's options">`)
+		// in the asker's order; a contract ask's recommended option marked
+		// (ask_contract_render.go)
 		for _, o := range it.Options {
-			b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-attention-option>` + esc(o) + `</button>`)
+			inner, rec := askOptionInner(askContractOf(it), o)
+			b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-attention-option` + rec + `>` + inner + `</button>`)
 		}
 		b.WriteString("</div>\n")
 	}
+	// a contract ask's recommendation, no-answer line and Read more
+	b.WriteString(askContractLinesHTML(it))
 	if p.chips {
 		b.WriteString(askSuggestionChipsHTML(it.suggestions))
 	}

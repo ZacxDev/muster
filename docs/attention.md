@@ -233,15 +233,22 @@ alike, its parts in this order (each marked `data-ask-part`):
 2. **where it came from**: one row of chips under the head, each a link —
    **View in session** (the asking session or agent; on the compact card the
    head is that link already), **Open task #N**, an officer's ask's
-   **Officer's page**, a chief proposal card's **Session it is about** (from
-   the proposal's own row), and **Follows ask #N** when an officer's ask
+   **Officer's page**, on an officer's ask's own page **Where this came from**
+   (the session its instance asked from, at that moment, where that is
+   stored) or **Its current session** (where only that can be linked: a host
+   officer's window) — left out when **View in session** already names the
+   same session — a chief
+   proposal card's **Session it is about** (from the proposal's own row), and
+   **Follows ask #N** when an officer's ask
    follows up an earlier one (below) — then one small chip per piece of
    officer work ("Plan · waiting"): the item the ask was raised from first,
    then each item it references, one chip per item. A tap on a work chip
    opens a sheet saying what the work is — its first line of real content:
    the plugin message's subject or first line, else the officer's summary —
-   whose it is, its state in words, and a link to it on the officer's
-   Activity tab; its ids are behind the sheet's ⓘ. On a desktop, a mouse
+   whose it is, its state in words, and a link to THAT item on the officer's
+   Activity tab (the page starting at it, at its own entry; a still-queued
+   item, which the timeline does not list, links the timeline); its ids are
+   behind the sheet's ⓘ. On a desktop, a mouse
    resting on the chip opens the same words as a hover card under it,
    without dimming the page, which closes when the pointer leaves the chip
    and the card (a click pins it as the sheet). An officer's own page's
@@ -260,6 +267,22 @@ alike, its parts in this order (each marked `data-ask-part`):
 8. **Details**: the long context, folded and closed by default — an officer's
    item line (left out when that item is a work chip, as the item it was
    raised from always is once readable) and the outside message it is about.
+
+**A contract ask.** A builtin officer's ask that met the [ask
+contract](officers-builtin.md#the-ask-contract) is readable without expanding
+anything: its decision line is the headline, its why reads **Why now: …**,
+its options keep the officer's order with the recommended one marked
+**Recommended**, and under the buttons the badge again with its reason (an
+opinion says **Used for: …** instead), then a quieter no-answer line: a
+decision's **If no answer: <option>** — qualified, when that option is NOT
+taken at this ask's deadline, with why ("not applied to this ask: it comes
+back to you; defaults apply from <date>", or "never applied: defaults are
+off"). The line reads the ask's own snapshot, taken when it was filed, and
+its officer's switch as it is now — exactly what expiry acts on — so it says
+what will happen. Another kind's line is **If no answer by <deadline>: …**. **Read more** under them opens what each option does. Its
+notification reads the decision line, `Rec: <option>` (or `For: …`), the
+options in order and `No answer: …`. An ask without the contract — every ask
+from before it, and every one that is not an officer's — is drawn as before.
 
 **Follows ask #N.** Nothing extra is stored: ask A follows ask B when B is
 the newest older ask of the same owner that an officer raised (it has an

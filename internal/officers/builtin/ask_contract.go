@@ -173,3 +173,22 @@ func (s *Store) ContractShown(ctx context.Context, owner int64, officer string, 
 	}
 	return override, firstShown, nil
 }
+
+// NoAnswerDefaultsOff is which of owner's officers ids have their no-answer
+// defaults switched OFF now (apply_no_answer_default false): what a card of
+// an ask filed before the switch reads (officers.ApplyAtExpiry).
+func (s *Store) NoAnswerDefaultsOff(ctx context.Context, owner int64, ids []string) (map[string]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT officer FROM officer_defs WHERE owner_id = $1 AND officer = ANY($2) AND apply_no_answer_default = false`, owner, ids)
+	if err != nil {
+		return nil, err
+	}
+	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, nil
+}

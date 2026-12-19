@@ -158,12 +158,13 @@ func TestTheClockStartsOnlyOnceAnAskIsFiled(t *testing.T) {
 	}
 }
 
-// TestNoDefaultAppliesUntilTheServerDrawsContracts: until the rendering
-// ships (askContractRendered), a snapshot never applies a default — whatever
-// the ask carried — and the officer's clock is never started.
+// TestNoDefaultAppliesUntilTheServerDrawsContracts: this tree draws contract
+// asks (ask_contract_render.go), so askContractRendered is set; and a
+// snapshot with no store to read still never applies a default, whatever the
+// ask carried.
 func TestNoDefaultAppliesUntilTheServerDrawsContracts(t *testing.T) {
-	if askContractRendered {
-		t.Fatal("askContractRendered is set without the rendering in this tree")
+	if !askContractRendered {
+		t.Fatal("askContractRendered is off in the tree that draws contract asks")
 	}
 	c, _ := officers.CheckAskContract(officers.AskContractInput{Kind: "decision", Decision: "Post the recap tonight?", WhyNow: "It is due at eight.",
 		Options:   []officers.AskOption{{Label: "Post it", Effect: "It goes out at eight."}, {Label: "Hold it", Effect: "It waits for your edit."}},

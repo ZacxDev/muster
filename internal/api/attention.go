@@ -445,6 +445,18 @@ type attentionItem struct {
 	// withAskSources; not serialised.
 	officerPage, aboutSession string
 	followsAsk                int64
+	// originSession is where an officer's ask was made (askOriginLink, from
+	// the ask's stored origin), "" when none is stored or it cannot be
+	// linked; originExact: it is the session the ask was made from (else its
+	// instance's current one: a host officer's window, a pod with no session
+	// recorded). Set on the ask's own page only (withAskOrigins).
+	originSession string
+	originExact   bool
+	// defaultOff: this contract ask's officer has switched its no-answer
+	// defaults OFF since the ask was filed, so expiry will not apply the
+	// default its snapshot showed (officers.ApplyAtExpiry) — the card says so
+	// (askDefaultApplies). Read by withAskSources, one read per owner.
+	defaultOff bool
 	// headline and headlineSummary are an ask's asker-given headline and
 	// muster's summary of its question (attention.Ask's, migration 0218):
 	// askHeadline picks what the card, page and push show. Set by askItem.
@@ -1598,9 +1610,14 @@ func askPushBodyOf(it attentionItem, opts string) string {
 	if h := askPushHeadline(it); h != "" {
 		parts = append(parts, h)
 	}
+	// a contract ask: its recommendation (or what the answer is used for)
+	// before the options, the no-answer line after them
+	before, after := askContractPushLines(it)
+	parts = append(parts, before...)
 	if opts != "" {
 		parts = append(parts, opts)
 	}
+	parts = append(parts, after...)
 	// Judged on the redacted text, as the headline was made (askPushHeadline).
 	red := it
 	red.Text, red.headline, red.headlineSummary = redact.Secrets(it.Text), redact.Secrets(it.headline), redact.Secrets(it.headlineSummary)
@@ -2518,7 +2535,10 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
 	}
-	if w := askCardWhy(it); w != (ui.AskWhy{}) {
+	if h := askWhyNowHTML(it); h != "" {
+		// a contract ask's "Why now:", as the feed's card and its page draw it
+		b.WriteString(asksCardContextRow(h, ""))
+	} else if w := askCardWhy(it); w != (ui.AskWhy{}) {
 		b.WriteString(asksCardContextRow(ui.AskContextInline(w), ""))
 	}
 	b.WriteString(askRefsHTML(it.Key, it.refCards))

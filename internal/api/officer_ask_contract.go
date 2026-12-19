@@ -366,7 +366,7 @@ func attentionContract(c *officers.AskContract) *attention.Contract {
 // was not shown. The rendering ships in the SAME release as the contract
 // (the pull request that draws them sets this true); until then every
 // contract ask's snapshot is "not applied", and no clock starts.
-const askContractRendered = false
+const askContractRendered = true
 
 // snapshotDefault takes contract ask c's no-answer snapshot as owner's
 // officer is about to file it now with timeout (its deadline: attention.
@@ -442,6 +442,16 @@ func (s *Server) askingOfficer(ctx context.Context, c toolCaller) (o officers.Of
 	}
 	o, ok = ctx.Value(askOfficerKey{}).(officers.Officer)
 	return o, ok, ok
+}
+
+// recipientSnapshot is escalation ask c's snapshot as raised for recipient
+// of owner's item: only the OWNER's own ask applies a default
+// (escalationDefault), so another recipient's card says it is not applied to
+// their ask — what its expiry does.
+func recipientSnapshot(c *officers.AskContract, recipient, owner int64) {
+	if c != nil && recipient != owner {
+		c.DefaultApplies = false
+	}
 }
 
 // escalationDefault is the no-answer default an expired escalation ask a
