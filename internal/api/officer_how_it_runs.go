@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/cronspec"
-	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -72,21 +71,30 @@ var wakeLabels = map[string]string{
 	wakeChiefMessage: "Messages from your chief",
 }
 
-// itemWakeSource is THE rule for where one of an officer's items came from:
-// a schedule (its recorded officer_items.schedule_name: never inferred), a Run now — the person's
-// (run-now) or the chief's (chiefRunNowSubject) — work the owner queued
-// (origin owner: the command line, officer_item_enqueue), a plugin's message
-// (plugin.*), a refused draft's follow-up, a stopped session (the session
-// minder), else "other work". Recent activity and How it runs both classify
-// by it.
+// itemWakeSource is THE rule for where one of an officer's items came from,
+// WHO CREATED IT FIRST, its kind only where the creator agrees with it: a
+// schedule (its recorded officer_items.schedule_name, written by a fire
+// alone: never inferred); then an item the OWNER queued (origin owner) —
+// their Run now (manual.run, run-now), their re-file of a refused draft, and
+// every other kind as work they queued (officer_item_enqueue, the command
+// line and the admin API take any kind, so a borrowed plugin.reply or chat
+// is never read as a plugin's or a chat's); then, of what muster and its
+// plugins create (origin ""), the chief's Run now (chiefRunNowSubject), a
+// refused draft's follow-up, a plugin's message (plugin.*), a stopped
+// session (the session minder), else "other work". Recent activity and How
+// it runs both classify by it.
 func itemWakeSource(kind, origin, runSubject string, scheduled bool) string {
 	switch {
 	case scheduled:
 		return wakeSchedule
+	case origin == officers.OriginOwner && kind == runNowKind && runSubject == runNowSubject:
+		return wakeRunNow
+	case origin == officers.OriginOwner && kind == draftRefusedKind:
+		return wakeRefused
+	case origin == officers.OriginOwner:
+		return wakeYouQueued
 	case kind == runNowKind && runSubject == chiefRunNowSubject:
 		return wakeChiefRun
-	case kind == runNowKind && runSubject == runNowSubject && origin == officers.OriginOwner:
-		return wakeRunNow
 	case kind == draftRefusedKind:
 		return wakeRefused
 	case kind == "plugin.reply":
@@ -97,8 +105,6 @@ func itemWakeSource(kind, origin, runSubject string, scheduled bool) string {
 		return wakePlugin
 	case kind == minderItemKind:
 		return wakeSession
-	case origin == officers.OriginOwner:
-		return wakeYouQueued
 	}
 	return wakeOther
 }
@@ -263,8 +269,7 @@ type runTimes struct {
 type lastRun struct {
 	at    time.Time
 	title string
-	// href is what that run did: the session it ran in, else the Activity
-	// tab (lastRunOf).
+	// href is what that run did: its run on the Activity tab (lastRunHref).
 	href string
 }
 
@@ -282,10 +287,9 @@ func nextFire(list []builtin.Schedule) (*time.Time, string) {
 }
 
 // lastRunOf is the item officer v last finished, with the link to what it
-// did — the session its instance ran it in (officerOriginHref: one of THIS
-// officer's instances, or no link), else its Activity tab — and whether an
-// instance holds an item now. nil when it has finished none (or they cannot
-// be read: logged).
+// did — its run on the Activity tab (lastRunHref), whose heading links the
+// session that ran it — and whether an instance holds an item now. nil when
+// it has finished none (or they cannot be read: logged).
 func (s *Server) lastRunOf(ctx context.Context, sc officerScope, v declaredOfficerView) (*lastRun, bool) {
 	items, err := s.officerStore.ActivityItems(ctx, sc.Owner, v.ID, []string{builtin.EventFinished, builtin.EventWorking}, false, feedNoCursor, 10)
 	if err != nil {
@@ -298,23 +302,18 @@ func (s *Server) lastRunOf(ctx context.Context, sc officerScope, v declaredOffic
 			working = true
 			continue
 		}
-		session := ""
-		if it.ClaimedBy != "" {
-			session = s.officerOriginHref(ctx, sc, v.ID, itemorigin.Origin{}, it.ClaimedBy)
-		}
-		return &lastRun{at: it.At, title: itemTitle(it), href: lastRunHref(session, sc, v.ID)}, working
+		return &lastRun{at: it.At, title: itemTitle(it), href: lastRunHref(it.ID, sc, v.ID)}, working
 	}
 	return nil, working
 }
 
-// lastRunHref is THE target of Last run's link: session, the session the
-// run happened in, when there is one; else officer id's Activity tab, where
-// the run is an entry.
-func lastRunHref(session string, sc officerScope, id string) string {
-	if session != "" {
-		return session
-	}
-	return officerHref(sc, id, "") + joinQuery(sc, officerTabParam+"="+officerTabActivity)
+// lastRunHref is THE target of Last run's link: officer id's Activity tab AT
+// the run of item (runAnchor) — what woke it and everything that run did, the
+// session it ran in one link further (its heading's Show session). It was the
+// session when there was one, else the tab's top, where the run was one card
+// among others ("I'm back on the activity page … it seems kind of random").
+func lastRunHref(item int64, sc officerScope, id string) string {
+	return officerHref(sc, id, "") + joinQuery(sc, officerTabParam+"="+officerTabActivity) + "#" + runAnchor(item)
 }
 
 // runTimesHTML is How it runs' top at now: "Next run" — in relative words

@@ -1505,7 +1505,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 		}
 		b.WriteString(`<label class="flex items-start gap-2"><input type="checkbox" name="cap" value="` + c.Key + `"` + checkedIf(on) + ` class="mt-1"><span class="text-sm text-fg">` + esc(c.Label) + `</span></label>`)
 		if c.Key == builtin.CapSessionMinder {
-			b.WriteString(`<p class="pl-6 text-xs text-fg2" data-minder-note>Only one session minder is used per owner, and it has no effect on a team's officers.</p>`)
+			b.WriteString(`<p class="` + ui.CapabilityNoteClass + `" data-minder-note>Only one session minder is used per owner, and it has no effect on a team's officers.</p>`)
 		}
 	}
 	b.WriteString(fieldErrNode(errs, "cap"))

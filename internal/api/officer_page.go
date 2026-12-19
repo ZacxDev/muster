@@ -137,6 +137,6 @@ func (s *Server) officerPageHTML(ctx context.Context, sc officerScope, v declare
 		`<a href="` + esc(ui.PageViewPath(p.ID)) + `" class="` + adminButton + ` inline-flex items-center" id="officer-page-open">Open</a></div>
 <p class="text-xs text-fg2" data-officer-page-updated>Updated ` + esc(ui.PlainWhen(p.UpdatedAt, s.now())) + `. Earlier versions are on the full page.</p>
 <iframe src="` + esc(ui.SessionPageEmbedPath(p.ID)) + `" sandbox="` + ui.SessionPageSandbox + `" title="` + esc(title) + `" loading="lazy" ` +
-		`class="h-[50vh] min-h-[280px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>
+		`class="` + ui.OfficerPageFrameClass + `" data-officer-page-frame></iframe>
 </section>`
 }

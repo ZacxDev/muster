@@ -235,6 +235,43 @@ func (s *Store) ActivityOutcomes(ctx context.Context, owner int64, officer strin
 	return out, nil
 }
 
+// ItemTrigger is what an officer's item records about what CREATED it — the
+// Activity tab's "why it ran" (its trigger) is read from these alone: its
+// kind, its subject (a Run now's says whose), who queued it (origin), the
+// schedule whose fire queued it (schedule_name: recorded at the fire, never
+// inferred), the instance that holds or held it, and when it was queued.
+type ItemTrigger struct {
+	ID                                         int64
+	Kind, SubjectKey, Origin, Schedule, Holder string
+	// Requested: one of the owner's own sessions queued it
+	// (officer_item_enqueue records its requester, 0178).
+	Requested bool
+	CreatedAt time.Time
+}
+
+// ItemTriggers is ItemTrigger of each of owner's officer's items ids, by id;
+// an id that is not one of its items is left out.
+func (s *Store) ItemTriggers(ctx context.Context, owner int64, officer string, ids []int64) (map[int64]ItemTrigger, error) {
+	out := map[int64]ItemTrigger{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, subject_key, origin, coalesce(schedule_name, ''), coalesce(claimed_by, ''), requested_session <> '', created_at
+		FROM officer_items WHERE owner_id = $1 AND officer = $2 AND id = ANY($3)`, owner, officer, ids)
+	if err != nil {
+		return nil, err
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ItemTrigger, error) {
+		var t ItemTrigger
+		err := r.Scan(&t.ID, &t.Kind, &t.SubjectKey, &t.Origin, &t.Schedule, &t.Holder, &t.Requested, &t.CreatedAt)
+		return t, err
+	})
+	for _, t := range got {
+		out[t.ID] = t
+	}
+	return out, err
+}
+
 // ScheduleOf is the name of the schedule whose fire queued owner's officer's
 // item id ("" for none).
 func (s *Store) ScheduleOf(ctx context.Context, owner int64, officer string, id int64) (string, error) {

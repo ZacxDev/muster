@@ -186,7 +186,7 @@ func progressChart(k metrics.KPI) string {
 	y := func(v float64) float64 { return height - pad - v/(top*1.1)*(height-2*pad) }
 	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
 	var b strings.Builder
-	b.WriteString(`<svg viewBox="0 0 320 80" class="h-20 w-full max-w-md text-fg" role="img" aria-label="Weekly values, with the starting point as a dashed line" data-progress-chart>`)
+	b.WriteString(`<svg viewBox="0 0 320 80" class="` + ui.ProgressChartClass + `" role="img" aria-label="Weekly values, with the starting point as a dashed line" data-progress-chart>`)
 	if k.Baseline != nil {
 		yb := f(y(k.Baseline.Value))
 		b.WriteString(`<line x1="0" x2="320" y1="` + yb + `" y2="` + yb + `" stroke="currentColor" stroke-opacity="0.5" stroke-dasharray="4 3" data-progress-baseline-line/>`)

@@ -101,6 +101,29 @@ const (
 	OfficerCardClass = "press flex w-full min-w-0 flex-col gap-2 rounded-xl bg-bg px-3 py-3 text-left ring-1 ring-inset ring-edge transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
 	// OfficerFeedMoreClass is the feed's Show more row: the grid's whole width.
 	OfficerFeedMoreClass = "col-span-full flex justify-center py-3"
+	// OfficerFeedRunsClass is the Activity feed's list of runs: one run (what
+	// woke it, and the entries that run made) under another.
+	OfficerFeedRunsClass = "flex min-w-0 flex-col gap-5"
+	// OfficerFeedRunClass is one run of the feed; OfficerFeedRunHeadClass its
+	// heading line (what woke it, when, and its links), wrapping on a phone.
+	OfficerFeedRunClass     = "flex min-w-0 scroll-mt-24 flex-col gap-2"
+	OfficerFeedRunHeadClass = "flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm"
+	// OfficerFeedTriggerClass is a run's trigger words; OfficerFeedTriggerLinkClass
+	// the same words as a link to where the trigger lives (its schedule).
+	OfficerFeedTriggerClass     = "min-w-0 break-words font-semibold text-fg"
+	OfficerFeedTriggerLinkClass = "min-w-0 break-words font-semibold text-fg underline underline-offset-2 hover:text-accent"
+	// OfficerFeedRunLinkClass is a run heading's quiet link (Show session).
+	OfficerFeedRunLinkClass = "text-xs text-fg2 underline underline-offset-2 hover:text-accent"
+	// OfficerPageFrameClass is the Overview's frame of the officer's own
+	// page: most of the screen's height on a phone and a desktop alike, so
+	// the page reads at full size there (Open shows it whole).
+	//
+	// 🔴 IT LIVES HERE, NOT IN internal/api: Tailwind scans internal/ui only
+	// (tailwind.config.js), and the frame's old height utilities (half the
+	// screen, at least 280 pixels), written in internal/api/officer_page.go,
+	// were never emitted — the frame fell back to the browser's default
+	// 150px.
+	OfficerPageFrameClass = "block h-[75dvh] min-h-[480px] w-full rounded-lg border border-line bg-bg"
 	// OfficerCardTextClass is a card's first lines of text, clamped.
 	OfficerCardTextClass = "line-clamp-3 whitespace-pre-wrap break-words text-sm text-fg2"
 	// OfficerCardHintClass is a card's one line of text (an activity row's

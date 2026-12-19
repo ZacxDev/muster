@@ -223,7 +223,7 @@ func TestAnItemChipLinksTheItemItself(t *testing.T) {
 	if want := "/officers/content:main?activity_before=2001-02-03T10%3A00%3A00.000001Z&tab=activity#item-740"; c.Href != want {
 		t.Fatalf("item chip href %q; want %q", c.Href, want)
 	}
-	entry := itemEntryHTML(builtin.ActivityItem{ID: 740, Kind: "plugin.note", Status: "done", At: at}, false)
+	entry := itemEntryHTML(builtin.ActivityItem{ID: 740, Kind: "plugin.note", Status: "done", At: at}, false, at)
 	if !strings.HasPrefix(entry, `<li class="min-w-0" id="item-740" `) {
 		t.Fatalf("timeline entry: %s", entry[:min(len(entry), 120)])
 	}

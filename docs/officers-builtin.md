@@ -476,6 +476,20 @@ instructions (*Its instructions changed: now version 3*, recorded by the
 database whatever made the change: the page, the admin API, the chief or the
 wizard). Today's spend heads it.
 
+The feed is drawn **by run**, newest first: each piece of work is a run, with
+everything it sent under it, and each run is headed by what woke it in plain
+words — *From its morning schedule* (linked to How it runs), *You pressed Run
+now*, *Your chief asked it to run*, *Answered a message in its chat* (linked
+to its Chat), *Someone replied to one of its posts*, *An app connected to it
+sent it something to handle*, *You sent it this work* (*One of your
+sessions sent it this work* when a session queued it) — read from what the
+item records (above), WHO created it before its kind: work you queued keeps
+your words whatever kind it was given, with when, relatively (*2 h ago*; the exact time on
+hover), and **Show session** for the copy that ran it. Your chief's acts, an
+instructions change and a post sent for no work are runs of their own. Every
+card's time is relative too. The Overview's **Last run** opens the Activity
+tab at that run.
+
 A piece of work is titled by the officer's own **headline** (below), with how
 it ended as a chip — **Needs you**, **Did something**, **Nothing to do** or
 **Working…** — and at most one line of what it needs from you, proposes or

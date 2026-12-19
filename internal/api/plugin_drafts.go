@@ -1099,7 +1099,7 @@ func draftCardHTMLIn(c plugins.DraftCard, now time.Time, p cardPlace) string {
 	}
 	b.WriteString(p.requestContext)
 	pills := []string{
-		`<span class="` + ui.AsksPillClass + ` whitespace-normal" data-draft-state>` + esc(draftStatusText(d)) + `</span>`,
+		`<span class="` + ui.DraftStatePillClass + `" data-draft-state>` + esc(draftStatusText(d)) + `</span>`,
 	}
 	if exp := draftExpiryText(d, now); exp != "" {
 		pills = append(pills, `<span class="`+ui.AsksPillClass+`" data-draft-expiry><time datetime="`+d.ExpiresAt.UTC().Format(time.RFC3339)+`">`+esc(exp)+`</time></span>`)

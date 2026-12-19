@@ -307,6 +307,9 @@ func TestTheOfficerScreenEmbedsItsPage(t *testing.T) {
 		`<iframe src="/pages/` + id + `/view?embed=1" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"`,
 		`<a href="/pages/` + id + `/view" `,
 		`id="officer-page-open">Open</a>`,
+		// the frame, sized by a ui constant Tailwind sees (a utility written
+		// here in internal/api was never emitted: a 150px frame)
+		`class="block h-[75dvh] min-h-[480px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>`,
 	} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the officer's page section lacks %q:\n%s", want, sec)
