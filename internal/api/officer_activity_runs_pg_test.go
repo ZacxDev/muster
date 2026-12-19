@@ -109,30 +109,45 @@ func TestActivityRunsThroughTheStore(t *testing.T) {
 		t.Errorf("the Run now's record: %+v", g)
 	}
 
-	// A SECOND OWNER with an officer of the SAME id: the operator's context
-	// reads every row (row-level security does not hide them), so only
-	// ItemTriggers' owner predicate keeps each owner to its own items.
+	// A SECOND OWNER with an officer of the SAME id. Its rows are written, and
+	// every cross-owner read made, as the SYSTEM principal: row-level security
+	// lets it see every owner's rows (the operator may write only its own), so
+	// only ItemTriggers' owner predicate keeps each owner to its own items.
 	sys := authz.System(context.Background())
-	dbtest.OwnerExec(t, dbtest.DSN(t), `INSERT INTO users (id, role) OVERRIDING SYSTEM VALUE VALUES (2, 'member') ON CONFLICT DO NOTHING`)
-	if err := r.store.PutType(sys, 2, builtin.Type{Key: "scout", Name: "Scout", Charter: rdCharter1}); err != nil {
+	// Its id from the sequence (an explicit id would leave the sequence behind
+	// it, and the next test's user insert would collide), its rows removed
+	// after.
+	var two int64
+	if err := r.f.pool.QueryRow(sys, `INSERT INTO users (role, display_name) VALUES ('member', 'activity-runs-other') RETURNING id`).Scan(&two); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.store.PutDef(sys, 2, builtin.Def{Officer: rdA, Enabled: true}); err != nil {
+	t.Cleanup(func() {
+		for _, q := range []string{`DELETE FROM officer_items WHERE owner_id = $1`, `DELETE FROM officer_defs WHERE owner_id = $1`,
+			`DELETE FROM officer_types WHERE owner_id = $1`, `DELETE FROM users WHERE id = $1`} {
+			if _, err := r.f.pool.Exec(sys, q, two); err != nil {
+				t.Errorf("clean up the second owner: %s: %v", q, err)
+			}
+		}
+	})
+	if err := r.store.PutType(sys, two, builtin.Type{Key: "scout", Name: "Scout", Charter: rdCharter1}); err != nil {
 		t.Fatal(err)
 	}
-	theirs, _, err := r.store.Enqueue(ctx, 2, builtin.NewItem{Officer: rdA, Kind: "plugin.reply", SubjectKey: "r-two"}, fire)
+	if err := r.store.PutDef(sys, two, builtin.Def{Officer: rdA, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	theirs, _, err := r.store.Enqueue(sys, two, builtin.NewItem{Officer: rdA, Kind: "plugin.reply", SubjectKey: "r-two"}, fire)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Positive control: the second owner's own read sees its item.
-	if got, err := r.store.ItemTriggers(ctx, 2, rdA, []int64{theirs}); err != nil || got[theirs].SubjectKey != "r-two" {
+	if got, err := r.store.ItemTriggers(sys, two, rdA, []int64{theirs}); err != nil || got[theirs].SubjectKey != "r-two" {
 		t.Fatalf("the second owner's own item: %+v, %v", got, err)
 	}
-	if got, err := r.store.ItemTriggers(ctx, 1, rdA, []int64{fired, theirs}); err != nil || len(got) != 1 || got[fired].ID != fired {
+	if got, err := r.store.ItemTriggers(sys, 1, rdA, []int64{fired, theirs}); err != nil || len(got) != 1 || got[fired].ID != fired {
 		t.Errorf("owner 1 read another owner's item of the same officer id: %+v, %v", got, err)
 	}
-	if got, err := r.store.ItemTriggers(ctx, 2, rdA, []int64{fired, run, reply}); err != nil || len(got) != 0 {
-		t.Errorf("owner 2 read owner 1's items: %+v, %v", got, err)
+	if got, err := r.store.ItemTriggers(sys, two, rdA, []int64{fired, run, reply}); err != nil || len(got) != 0 {
+		t.Errorf("the second owner read owner 1's items: %+v, %v", got, err)
 	}
 
 	// A session's enqueue (its requester recorded) with a reserved kind reads

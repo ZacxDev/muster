@@ -102,6 +102,9 @@ test.beforeAll(async () => {
   server = await startServer(versionTerm, officerFullViewPort, {
     MUSTER_OFFICERS: JSON.stringify(roster),
     MUSTER_FOCUS_INTERVAL: '0',
+    // Pages on: the Overview's Its page card is drawn only where pages are
+    // served (officerPageHTML; off unless MUSTER_PAGES=1).
+    MUSTER_PAGES: '1',
     MUSTER_E2E_CHARTER_SUMMARY_URL: `http://127.0.0.1:${officerFullViewSummaryPort}/chat`,
     MUSTER_CONNECTOR_ENCRYPTION_KEY: Buffer.alloc(32, 0x53).toString('base64'),
     MUSTER_CONNECT_PORT: String(officerFullViewConnectPort),
