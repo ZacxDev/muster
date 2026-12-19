@@ -28,17 +28,20 @@ the admin API.
 ## The Officers page
 
 **Officers** in the sidebar (under **More**; shown whenever muster has a
-database) opens `/officers`: your officers, and each team's you belong to, one row each with its id, where it
-runs, its status — **Live**, **Trial run**, **Paused**, or **Not running** with
-the reason — and how many items are open on it (or that it is
-[stuck](#stuck)), how many things from it need you (*2 need you*: its
-drafts, asks and refusals) and how many of its [What it did](#an-officers-page)
-entries are new since you last opened its page (*3 new*). An officer
-`MUSTER_OFFICERS` declares is listed **read-only**.
-
-At the top, **Needs you** gathers every officer of yours (and your teams')
-that has something that needs you, with how many, each a link to that
-officer's own Needs-you section.
+database) opens `/officers`, laid out in the officer page's own column: your
+officers, and each team's you belong to, one row each — tap anywhere on it to
+open the officer. A row says its name and status — **Live**, **Trial run**,
+**Paused**, or **Not running** with the reason — where it runs when that is a
+machine of yours, and what it last did, as its page's **Last run** says it
+(*Last run 2 h ago · Answered two replies*, or *Has not run yet.*). When
+something from it needs you (its drafts, asks and refusals), the row names the
+first of them, in the order its page's Needs you draws them, and links
+straight to it — a draft's or batch's card, an ask's own page, a refusal's
+card on the officer's page — with how many more (*Needs you: Post on X* *and
+2 more*). Then how many items are open on it (or that it is [stuck](#stuck))
+and how many of its [What it did](#an-officers-page) entries are new since you
+last opened its page (*3 new*). Where an officer is declared (in
+`MUSTER_OFFICERS`, or built in) is in its row's ⓘ.
 
 <a id="stuck"></a>**Stuck.** A live or trial-run officer is **stuck** when
 work is due for it and nothing has been claimed or finished for **2 hours**

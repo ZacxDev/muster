@@ -340,13 +340,9 @@ func refusalBy(by string) string {
 func refusalCardHTML(sc officerScope, officer string, rf builtin.Refusal, writable bool, now time.Time, showSession string) string {
 	esc := html.EscapeString
 	item := strconv.FormatInt(rf.Item, 10)
-	where := ""
-	if rf.Venue != "" {
-		where = " on " + venueWords(rf.Venue)
-	}
 	var b strings.Builder
 	b.WriteString(`<article class="flex flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" id="refusal-` + item + `" data-refusal="` + item + `">
-<p class="text-sm font-semibold text-fg">` + esc(refusalWhat(rf.TargetKind)+where+" was not sent") + `</p>
+<p class="text-sm font-semibold text-fg">` + esc(refusalTitle(rf)) + `</p>
 <p class="break-words text-sm text-fg2" data-refusal-why>` + esc(capFirst(refusalBy(rf.By))) + ` refused it, saying «` + esc(textscreen.VisibleEscape(plugins.RefusalText(rf.Detail))) + `».</p>
 `)
 	switch {
@@ -906,40 +902,6 @@ func sentWords(d plugins.Draft) string {
 		return "Liked a post on " + where
 	}
 	return "Posted on " + where
-}
-
-// --- the Officers list's Needs you ---------------------------------------------------
-
-// needsLink is one officer's line in the Officers list's combined Needs you.
-type needsLink struct {
-	name, href string
-	n          int
-}
-
-// needsSummaryHTML is the Officers list's combined Needs you: each officer
-// with something waiting on the viewer, how much, and a link to its section.
-func needsSummaryHTML(links []needsLink) string {
-	esc := html.EscapeString
-	total := 0
-	for _, l := range links {
-		total += l.n
-	}
-	var b strings.Builder
-	b.WriteString(`<section class="` + adminCard + `" id="officers-needs-you" data-needs-count="` + strconv.Itoa(total) + `"><h2 class="text-base font-semibold text-fg">Needs you` + needsCountHTML(total) + `</h2>`)
-	if total == 0 {
-		b.WriteString(`<p class="text-sm text-fg2">` + needsYouNone + `</p></section>`)
-		return b.String()
-	}
-	b.WriteString(`<ul class="flex flex-col gap-1">`)
-	for _, l := range links {
-		if l.n == 0 {
-			continue
-		}
-		b.WriteString(`<li><a class="press flex min-h-[44px] items-center gap-2 rounded-lg px-2 text-sm text-fg hover:bg-s2" href="` + esc(l.href+"#"+officerNeedsYouID) + `" data-needs-officer><span class="min-w-0 flex-1 truncate">` +
-			esc(l.name) + `</span><span class="text-xs text-fg2">` + esc(needsYouWords(l.n)) + `</span></a></li>`)
-	}
-	b.WriteString(`</ul></section>`)
-	return b.String()
 }
 
 // unreadWords is a "new" count in words, "" for none.
