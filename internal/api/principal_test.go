@@ -50,6 +50,9 @@ const (
 	// pOfficerRelayToken is the walk's officer-relay key, for the routes
 	// only that scope reaches (officerRelayRoutes).
 	pOfficerRelayToken = "mst_CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+	// pOfficerItemsToken is the walk's officer-items-read key, for the one
+	// route only that scope reaches (explicitScopeRoutes).
+	pOfficerItemsToken = "mst_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
 	pAgentToken        = "principal-test-agent-own-token-0123456789"
 	// pRunnerToken is shaped like a minted flow runner token
 	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
@@ -813,6 +816,9 @@ var routeVias = map[authz.Via][]string{
 		"GET /api/token-relay/templates",
 		"POST /api/token-relay/queue",
 		"GET /api/token-relay/queue",
+		// An officer-items-read key's one read (token_officer_items.go): the
+		// same door, and ONLY that scope (explicitScopeRoutes).
+		"GET /api/token-officer-items",
 		"DELETE /api/tasks/{id}",
 		"DELETE /api/tasks/{id}/comments/{cid}",
 		"DELETE /api/tokens/{id}",
@@ -1143,6 +1149,10 @@ func (principalAPITokens) Authenticate(_ context.Context, tok string) (apitokens
 		return apitokens.Token{ID: 5, UserID: authz.OperatorUserID, Name: "principal-test-relay", Scope: apitokens.ScopeOfficerRelay,
 			RelayReadOfficer: "inbox:principal", RelayQueueOfficer: "inbox-judge:principal"}, nil
 	}
+	if tok == pOfficerItemsToken {
+		return apitokens.Token{ID: 6, UserID: authz.OperatorUserID, Name: "principal-test-items", Scope: apitokens.ScopeOfficerItemsRead,
+			RelayReadOfficer: "inbox:principal"}, nil
+	}
 	return apitokens.Token{}, apitokens.ErrBadToken
 }
 
@@ -1248,6 +1258,9 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 		}
 		if strings.HasPrefix(req.URL.Path, "/api/token-relay/") {
 			tok = pOfficerRelayToken
+		}
+		if req.URL.Path == "/api/token-officer-items" {
+			tok = pOfficerItemsToken
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	case authz.ViaRunner:

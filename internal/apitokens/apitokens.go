@@ -101,6 +101,16 @@ const (
 	// 🔴 ONLY A MACHINE'S REQUEST MINTS ONE (CreateApproved): the browser's
 	// Create names no officers, so CleanScope refuses this scope.
 	ScopeOfficerRelay = "officer-relay"
+	// ScopeOfficerItemsRead reaches ONE route and nothing else (migration
+	// 0250, internal/api token_officer_items.go): GET the items of ONE of
+	// the owner's built-in officers (Token.RelayReadOfficer), bound when the
+	// key is requested. It reads only: no contacts, no templates, no queue,
+	// no answer, resolve or pause, and no other officer. What a scheduled
+	// job that reports an officer's latest work holds instead of a full
+	// token. A full token does NOT reach that route (explicitScopeRoutes).
+	// 🔴 ONLY A MACHINE'S REQUEST MINTS ONE (CreateApproved), as for
+	// officer-relay: the browser's Create names no officer.
+	ScopeOfficerItemsRead = "officer-items-read"
 )
 
 // PhoneApprovable reports whether a key of scope may be minted by a machine's
@@ -108,12 +118,12 @@ const (
 // rather than in the browser. 🔴 THE ONE ALLOWLIST: the request route refuses
 // any other scope before it files a card, and CreateApproved refuses it again
 // before it inserts, both through this function. Today it is task-delivery,
-// owner-asks and officer-relay; a full-access key is never minted this way, and neither is
+// owner-asks, officer-relay and officer-items-read; a full-access key is never minted this way, and neither is
 // any scope not named here (an allowlist: a scope added later is refused
 // until someone writes it in). The database's api_tokens_approved_scope CHECK
-// (0219, widened by 0226 and 0232) is the wall behind it.
+// (0219, widened by 0226, 0232 and 0250) is the wall behind it.
 func PhoneApprovable(scope string) bool {
-	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks || scope == ScopeOfficerRelay
+	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks || scope == ScopeOfficerRelay || scope == ScopeOfficerItemsRead
 }
 
 // MaxNameLen bounds a token's label, in characters.
@@ -153,6 +163,9 @@ var (
 	// ErrRelayOfficers: an officer-relay key must name two different
 	// officers, and no other key names any.
 	ErrRelayOfficers = errors.New("apitokens: an officer-relay key names a read officer and a different queue officer; no other key names officers")
+	// ErrItemsReadOfficer: an officer-items-read key names exactly one
+	// officer (its read officer) and no queue officer.
+	ErrItemsReadOfficer = errors.New("apitokens: an officer-items-read key names one read officer and no queue officer")
 )
 
 // MaxOfficerLen bounds an officer id an officer-relay key names (0232's CHECK).
@@ -164,6 +177,16 @@ const MaxOfficerLen = 200
 func RelayOfficersRefusal(read, queue string) error {
 	if read == "" || queue == "" || read == queue || len(read) > MaxOfficerLen || len(queue) > MaxOfficerLen {
 		return ErrRelayOfficers
+	}
+	return nil
+}
+
+// ItemsReadOfficerRefusal is ErrItemsReadOfficer unless read is a non-empty
+// officer id of at most MaxOfficerLen bytes and queue is empty; nil when it
+// is. Whether the owner defines read is the caller's check.
+func ItemsReadOfficerRefusal(read, queue string) error {
+	if read == "" || queue != "" || len(read) > MaxOfficerLen {
+		return ErrItemsReadOfficer
 	}
 	return nil
 }
@@ -195,7 +218,9 @@ type Token struct {
 	// officer-relay key is bound to (migration 0232): the one whose items,
 	// contacts and approved templates it reads, and the one it queues items
 	// for. Both set iff Scope is ScopeOfficerRelay, never the same officer
-	// (api_tokens_relay_officers); "" for every other key.
+	// (api_tokens_relay_officers). An officer-items-read key (migration
+	// 0250) sets RelayReadOfficer only: the one officer whose items it
+	// reads. "" for every other key.
 	RelayReadOfficer  string `json:"relayReadOfficer,omitempty"`
 	RelayQueueOfficer string `json:"relayQueueOfficer,omitempty"`
 }
@@ -464,8 +489,8 @@ type ApprovedMint struct {
 	// is refused ErrSessionEnded.
 	ApprovedAt time.Time
 	// ReadOfficer and QueueOfficer are an officer-relay key's two officers
-	// (both required, and different, for that scope; both empty for any
-	// other).
+	// (both required, and different, for that scope); an officer-items-read
+	// key names ReadOfficer only; both empty for any other.
 	ReadOfficer, QueueOfficer string
 }
 
@@ -508,13 +533,21 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 	}
 	// 🔴 AN OFFICER-RELAY KEY NAMES ITS TWO OFFICERS, AND NO OTHER KEY NAMES
 	// ANY (api_tokens_relay_officers is the wall behind this).
+	// An officer-items-read key names its ONE read officer and no queue
+	// officer (the same CHECK, widened by 0250).
 	var read, queue any
-	if m.Scope == ScopeOfficerRelay {
+	switch {
+	case m.Scope == ScopeOfficerRelay:
 		if err := RelayOfficersRefusal(m.ReadOfficer, m.QueueOfficer); err != nil {
 			return "", Token{}, err
 		}
 		read, queue = m.ReadOfficer, m.QueueOfficer
-	} else if m.ReadOfficer != "" || m.QueueOfficer != "" {
+	case m.Scope == ScopeOfficerItemsRead:
+		if err := ItemsReadOfficerRefusal(m.ReadOfficer, m.QueueOfficer); err != nil {
+			return "", Token{}, err
+		}
+		read = m.ReadOfficer
+	case m.ReadOfficer != "" || m.QueueOfficer != "":
 		return "", Token{}, ErrRelayOfficers
 	}
 	tok, err := New()

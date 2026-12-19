@@ -17,7 +17,7 @@ The verb set is pinned in two places:
 | an agent's own task | `agent task get`, `agent task comment`, `agent task status` |
 | agents | `agent ls`, `agent messages`, `agent resolve`, `agent rm` (remove an agent; a [host officer instance](officers-builtin.md#officers-in-the-compose-stack-host-sessions)'s left-over row needs no provisioner), `agent create` ([creating an agent without the chief](provisioner.md#creating-an-agent-without-the-chief)), `chief ask`, `chief replace` ([replacing the chief](chief.md#replacing-the-chief-on-another-kind)) |
 | browser flows | `flow enqueue`, `flow ls`, `flow status`, `flow cancel` |
-| credentials | `token ls`, `token revoke`, `whoami`, `token request --scope task-delivery|owner-asks|officer-relay [--name N] [--read-officer O --queue-officer O] [--wait] [--save-env PATH] [--mirror-env PATH]` and `token collect <id> [--wait] [--save-env PATH]` (a narrow key this machine asks for and your phone approves: [below](#a-narrow-key-approved-on-your-phone)) |
+| credentials | `token ls`, `token revoke`, `whoami`, `token request --scope task-delivery|owner-asks|officer-relay|officer-items-read [--name N] [--read-officer O [--queue-officer O]] [--wait] [--save-env PATH] [--mirror-env PATH]` and `token collect <id> [--wait] [--save-env PATH]` (a narrow key this machine asks for and your phone approves: [below](#a-narrow-key-approved-on-your-phone)) |
 | session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session)) |
 | plugins | `plugins retry <message-id>` ([retry an unconfirmed message](plugins.md#retrying-an-unconfirmed-message)), `plugins deliver-to <plugin-id> officer:<id>` / `--clear` ([bind a plugin to an officer](plugins.md#a-plugin-bound-to-an-officer)) |
 | content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order). Both need `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused. `content-set policy put <plugin> --posting-officer O --author-officer O --venue V [--max-entries N --max-per-day N --max-per-week N --veto-hours H --days D] [--trust-host H [--auto-start-repo owner/name --max-starts-per-week N]]`, `content-set policy ls`, `content-set policy disable <id>` ([auto-approval policies](plugins.md#auto-approval-policies): `put` proposes, you enable it in your browser). `agent content-set put <plugin> --file set.json` and `agent content-set media <entry-id> <file>...` are an agent's own, for a task an officer handed off (they send `MUSTER_AGENT_TOKEN`, a trusted host's launch token, when set) |
@@ -80,7 +80,7 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   `MUSTER_MIRROR_TOKEN`, the file `MUSTER_MIRROR_TOKEN_FILE` names, or `token`
   beside it) and sent **only** to that file's `MUSTER_MIRROR_URL`. A personal
   token or the shared hook token cannot request one (exit 3).
-- **Only `task-delivery`, `owner-asks` or `officer-relay`** can be requested:
+- **Only `task-delivery`, `owner-asks`, `officer-relay` or `officer-items-read`** can be requested:
   any other scope is refused (exit 2) and asks you nothing. An `owner-asks`
   key is what a scheduled job that alerts you holds
   ([attention.md](attention.md#a-keys-asks)). An `officer-relay` key is bound
@@ -90,7 +90,13 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   officer-relay --name zavria-inbox-relay --read-officer inbox:zavria
   --queue-officer inbox-judge:zavria`; both are required for that scope, must
   differ and must exist, and no other scope takes them
-  ([officers-builtin.md](officers-builtin.md#a-relay-key)).
+  ([officers-builtin.md](officers-builtin.md#a-relay-key)). An
+  `officer-items-read` key is bound to ONE of your built-in officers, named
+  with `--read-officer`, and reads that officer's items and nothing else
+  (`GET /api/token-officer-items`), for example `muster token request --scope
+  officer-items-read --name status-page --read-officer gtm:zavria`;
+  `--read-officer` is required and must exist, and `--queue-officer` is
+  refused for that scope.
 - **Nothing is minted until you confirm.** Your phone gets the card; without
   `--wait` the command prints the request (`id`, and the `secret` that collects
   it) and exits **13**. `token collect <id>` collects it later, the secret on

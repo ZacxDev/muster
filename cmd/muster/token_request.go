@@ -133,7 +133,7 @@ func newTokenRequestCmd(a *app) *cobra.Command {
 		Use:   "request",
 		Short: "POST " + tokenRequestsRoute + " — ask for a narrow key that your owner approves on their phone",
 		Long: `Ask muster for a personal access key of a narrow scope, with THIS
-MACHINE's mirror token. Three scopes can be requested:
+MACHINE's mirror token. Four scopes can be requested:
 
   task-delivery  add files and comments to your own tasks and set their status
   owner-asks     ask you questions (and read back and withdraw its own), and
@@ -145,6 +145,11 @@ MACHINE's mirror token. Three scopes can be requested:
                  triages an officer's inbox holds. Both officers are required
                  for this scope, must differ and must exist, and no other
                  scope takes them
+  officer-items-read
+                 read ONE of your built-in officers' items (--read-officer)
+                 and nothing else: what a scheduled job that reports an
+                 officer's latest work holds. --read-officer is required,
+                 must exist, and --queue-officer is refused
 
 Nothing is minted yet: your owner gets a confirmation card on their paired
 phone ("<machine> asks for a key that can only …. Allow?") and confirms it with
@@ -165,13 +170,17 @@ secret. A refused or expired request exits 5.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(scope) == "" {
-				return failf(exitUsage, "--scope is required (task-delivery, owner-asks or officer-relay)")
+				return failf(exitUsage, "--scope is required (task-delivery, owner-asks, officer-relay or officer-items-read)")
 			}
 			body := map[string]string{"scope": scope, "name": name}
-			if readOfficer != "" || queueOfficer != "" {
+			if readOfficer != "" {
 				// Only when named: the server refuses officers on any other
-				// scope, and an officer-relay request without both.
-				body["read_officer"], body["queue_officer"] = readOfficer, queueOfficer
+				// scope, an officer-relay request without both, and a queue
+				// officer on an officer-items-read request.
+				body["read_officer"] = readOfficer
+			}
+			if queueOfficer != "" {
+				body["queue_officer"] = queueOfficer
 			}
 			c, err := a.mirrorCredential(mirrorEnv)
 			if err != nil {
@@ -202,8 +211,8 @@ secret. A refused or expired request exits 5.`,
 			return a.collectToken(cmd.Context(), cl, int64(idf), secret, true, saveEnv)
 		},
 	}
-	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery, owner-asks or officer-relay (the only ones that can be requested)")
-	cmd.Flags().StringVar(&readOfficer, "read-officer", "", "officer-relay only: the officer whose items, contacts and approved templates the key reads (e.g. inbox:zavria)")
+	cmd.Flags().StringVar(&scope, "scope", "", "the key's scope: task-delivery, owner-asks, officer-relay or officer-items-read (the only ones that can be requested)")
+	cmd.Flags().StringVar(&readOfficer, "read-officer", "", "officer-relay and officer-items-read only: the officer whose items (and, for officer-relay, contacts and approved templates) the key reads (e.g. inbox:zavria)")
 	cmd.Flags().StringVar(&queueOfficer, "queue-officer", "", "officer-relay only: the officer the key queues relay.* items for (e.g. inbox-judge:zavria)")
 	cmd.Flags().StringVar(&name, "name", "", "the key's name on the access keys page (default: task delivery on <machine>)")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the owner's answer, then collect the key")

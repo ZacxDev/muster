@@ -193,6 +193,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		// migration 0232: what a scheduled job relaying one officer's inbox to another holds
 		"officer-relay": {"GET /api/token-relay/items": true, "GET /api/token-relay/contacts": true, "GET /api/token-relay/contacts/{venue}/{handle}": true,
 			"GET /api/token-relay/templates": true, "POST /api/token-relay/queue": true, "GET /api/token-relay/queue": true},
+		// migration 0250: what a scheduled job reporting one officer's latest work holds
+		"officer-items-read": {"GET /api/token-officer-items": true},
 	}
 	if !reflect.DeepEqual(tokenScopeRoutes, want) {
 		t.Fatalf("tokenScopeRoutes = %v; want %v", tokenScopeRoutes, want)
@@ -201,7 +203,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		"POST /api/token-asks/{id}/cancel": true, "POST /api/token-pages": true, "POST /api/token-pages/{id}/versions": true,
 		"GET /api/token-relay/items": true, "GET /api/token-relay/contacts": true, "GET /api/token-relay/contacts/{venue}/{handle}": true,
 		"GET /api/token-relay/templates": true,
-		"POST /api/token-relay/queue":    true, "GET /api/token-relay/queue": true}; !reflect.DeepEqual(explicitScopeRoutes, wantExplicit) {
+		"POST /api/token-relay/queue":    true, "GET /api/token-relay/queue": true,
+		"GET /api/token-officer-items": true}; !reflect.DeepEqual(explicitScopeRoutes, wantExplicit) {
 		t.Fatalf("explicitScopeRoutes = %v; want %v", explicitScopeRoutes, wantExplicit)
 	}
 	golden := map[string]bool{}
