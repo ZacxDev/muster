@@ -875,6 +875,14 @@ jobs:
       - name: the chat time label reads the server's ladder
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/chat-time.test.mjs
+      # A Rendered-view script's own page-leave cleanup (the rendered helper,
+      # e2e/testdata/page-leave.js, kept current by internal/ui
+      # TestThePageLeaveFixtureIsCurrent): what a page script binds through it
+      # is undone when the page is left, and nothing else is. Node
+      # only, < 1 s.
+      - name: the in-place navigation releases the page it leaves
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/nav-inplace.test.mjs
       # A page's chat block in the content document's SDK (the rendered
       # script, e2e/testdata/pages-chat-sdk.js, kept current by internal/pages
       # TestTheChatSDKFixtureIsCurrent): Ctrl+Enter in its feedback note sends

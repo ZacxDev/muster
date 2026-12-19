@@ -116,6 +116,7 @@ func sendSplit(q *ComposerQueue, off bool) g.Node {
 func sendMenuScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var more = document.getElementById('mv-send-more');
   var menu = document.getElementById('mv-send-menu');
   if (!more || !menu || typeof menu.showPopover !== 'function') return;
@@ -167,7 +168,7 @@ func sendMenuScript() g.Node {
     var t = e.target && e.target.closest ? e.target.closest('[role=menuitem]') : null;
     if (t && !t.disabled) { try { menu.hidePopover(); } catch (err) {} }
   });
-  window.addEventListener('resize', function () { if (menu.matches(':popover-open')) place(); });
+  pageOn(window, 'resize', function () { if (menu.matches(':popover-open')) place(); });
 })();
 `))
 }
@@ -219,6 +220,7 @@ func composerMenuScript(src string) g.Node {
 	}
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
 ` + rankJS + `
   var input = document.getElementById('mv-input');
   var form = document.getElementById('mv-form');
@@ -408,8 +410,8 @@ func composerMenuScript(src string) g.Node {
   // the box without an input event: the menu is re-read against what the box
   // now holds (closed on an empty box), or it stays open over it and the next
   // Enter puts the command back.
-  document.addEventListener('mv-sent', refresh);
-  document.addEventListener('selectionchange', function () { if (document.activeElement === input && token) refresh(); });
+  pageOn(document, 'mv-sent', refresh);
+  pageOn(document, 'selectionchange', function () { if (document.activeElement === input && token) refresh(); });
   form.addEventListener('keydown', function (e) {
     if (e.target !== input || box.hidden || !token || e.isComposing) return;
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { close(); return; }
@@ -436,8 +438,8 @@ func composerMenuScript(src string) g.Node {
     var li = e.target && e.target.closest ? e.target.closest('[role=option]') : null;
     if (li) insert(Number(li.getAttribute('data-index')));
   });
-  window.addEventListener('resize', function () { if (!box.hidden) fit(); });
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', function () { if (!box.hidden) fit(); });
+  pageOn(window, 'resize', function () { if (!box.hidden) fit(); });
+  if (window.visualViewport) pageOn(window.visualViewport, 'resize', function () { if (!box.hidden) fit(); });
 })();
 `))
 }

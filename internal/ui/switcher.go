@@ -1304,6 +1304,7 @@ var switcherJS = func() string {
 	}
 	return `
 (function () {
+` + pageLeaveJS + `
   var bar = document.getElementById('` + SwitcherID + `');
   if (bar) bar.removeAttribute('data-switcher-pending'); // whole now (see switcherBar)
   // A property, not an attribute: htmx's history snapshot carries attributes,
@@ -1409,9 +1410,11 @@ var switcherJS = func() string {
     btn.setAttribute('aria-controls', dock ? '` + DockID + `' : '` + switcherMenuID + `');
   }
   syncHandle();
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncHandle);
-  window.addEventListener('pageshow', syncHandle);
-  try { window.matchMedia('` + DockTouchQuery + `').addEventListener('change', syncHandle); } catch (e) {}
+  // The bar's own, released with its page (nav_inplace.go): a hop in place
+  // brings a new bar, which binds its own.
+  if (document.readyState === 'loading') pageOn(document, 'DOMContentLoaded', syncHandle);
+  pageOn(window, 'pageshow', syncHandle);
+  try { pageOn(window.matchMedia('` + DockTouchQuery + `'), 'change', syncHandle); } catch (e) {}
   // Opened by a click, a key or a tap, it puts focus on the shown view, so
   // the arrows work at once (a pointer user never sees the ring: focus-visible).
   btn.addEventListener('click', function (e) {
@@ -1498,7 +1501,7 @@ var switcherJS = func() string {
     });
   }
 
-  window.addEventListener('resize', function () {
+  pageOn(window, 'resize', function () {
     if (isOpen(menu)) placeMenu();
     if (more && moreBtn && isOpen(more)) place(more, moreBtn, true);
   });

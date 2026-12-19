@@ -1,5 +1,21 @@
 
 (function () {
+  var pageOffs = [];
+  function pageOn(t, type, fn, opts) {
+    t.addEventListener(type, fn, opts);
+    pageOffs.push(function () { t.removeEventListener(type, fn, opts); });
+    if (t === window && type === 'pagehide') pageOffs.push(function () { fn.call(window, { type: 'pagehide', persisted: false }); });
+  }
+  function pageEvery(fn, ms) { var id = setInterval(fn, ms); pageOffs.push(function () { clearInterval(id); }); return id; }
+  function pageLater(fn, ms) { var id = setTimeout(fn, ms); pageOffs.push(function () { clearTimeout(id); }); return id; }
+  function pageClose(o) { pageOffs.push(function () { try { o.close(); } catch (e) {} }); return o; }
+  function pageLeave(fn) { pageOffs.push(fn); }
+  document.addEventListener('muster:page-leave', function pageLeft() {
+    document.removeEventListener('muster:page-leave', pageLeft);
+    var fs = pageOffs;
+    pageOffs = [];
+    for (var i = fs.length - 1; i >= 0; i--) { try { fs[i](); } catch (e) {} }
+  });
   var compose = document.getElementById('mv-compose');
   var form = document.getElementById('mv-form');
   var input = document.getElementById('mv-input');
@@ -55,7 +71,7 @@
   }
   function listen(on) {
     if (vs) vs.want('chief', on);
-    if (on && !timer) timer = setInterval(refresh, 20000);
+    if (on && !timer) timer = pageEvery(refresh, 20000);
     if (!on && timer) { clearInterval(timer); timer = null; }
   }
   function apply() {
@@ -178,8 +194,8 @@
   cb.addEventListener('change', function () { save(cb.checked); apply(); });
   // The composer says a line went to the chief (composer_pending.go): its
   // "working…" is drawn by the server as soon as the turn is counted.
-  document.addEventListener('mv-chief-sent', refresh);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  pageOn(document, 'mv-chief-sent', refresh);
+  pageOn(document, 'visibilitychange', function () { if (!document.hidden) refresh(); });
   cb.checked = !!load();
   apply();
 })();

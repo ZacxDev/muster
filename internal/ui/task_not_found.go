@@ -38,6 +38,9 @@ func TaskNotFoundPage(id string, feat Features) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(label+" not found · muster")),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				Script(Src(web.Asset("/static/vendor/htmx.min.js")), Defer()),

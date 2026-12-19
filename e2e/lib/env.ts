@@ -817,6 +817,10 @@ export const agentTurnAsksConnectPort = port + 921;
 export const askStepUpMainPort = port + 930;
 export const askStepUpBrowserPort = port + 931;
 export const askStepUpGotruePort = Number(process.env.MUSTER_E2E_ASKSTEPUP_GOTRUE_PORT ?? port + 932);
+// tests/nav-inplace.spec.ts: a sidebar row opening its session in place —
+// its own server (mirror plugin on) and the mirrored windows its rows open.
+// +940: clear of the blocks above.
+export const navInPlacePort = port + 940;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

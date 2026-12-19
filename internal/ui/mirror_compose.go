@@ -625,6 +625,7 @@ const pinnedShellSwitcherClass = "flex h-[var(--mv-vh,100dvh)] flex-col overflow
 func composerPinScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var box = document.getElementById('mv-compose');
   if (!box) return;
   // The last child of the composer: it is whole now (mirrorComposer).
@@ -659,13 +660,13 @@ func composerPinScript() g.Node {
   // The suggested replies' row says when it took or gave back its room.
   window.musterPinMeasure = measure;
   if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(schedule).observe(box); }
-  window.addEventListener('resize', schedule);
-  window.addEventListener('pageshow', schedule);
+  pageOn(window, 'resize', schedule);
+  pageOn(window, 'pageshow', schedule);
   if (vw.visualViewport) {
-    vw.visualViewport.addEventListener('resize', schedule);
-    vw.visualViewport.addEventListener('scroll', schedule);
+    pageOn(vw.visualViewport, 'resize', schedule);
+    pageOn(vw.visualViewport, 'scroll', schedule);
     // A frame that goes away leaves nothing listening on the top window.
-    if (vw !== window) window.addEventListener('pagehide', function () {
+    if (vw !== window) pageOn(window, 'pagehide', function () {
       vw.visualViewport.removeEventListener('resize', schedule);
       vw.visualViewport.removeEventListener('scroll', schedule);
     });

@@ -274,16 +274,26 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(v.Nav.Feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(mirrorViewDocTitle(v))),
 				UserMarker(v.Nav.Feat),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				overlayNavHead(),
+				// Not used by this page: an agent's page needs it, and a page
+				// whose head lacks an asset the next one names is left by a
+				// real load, not in place (nav_inplace.go's sameAssets).
+				Script(Src(web.Asset("/static/vendor/sse.js")), Defer()),
 				faroHead(),
 			),
 			Body(
 				// The app shell (only #mv-log scrolls), sized to the visible
 				// viewport and ending above the pinned composer.
 				Class(shell+" bg-bg text-fg antialiased"),
+				// Its scripts are page-scoped (nav_inplace.go): a sidebar row
+				// may leave it, and enter it, in place.
+				g.Attr(NavInPlacePageAttr, ""),
 				// The navigation: position:fixed, so it takes no room in the
 				// column (nothing below moves), and an overlay at every width.
 				overlayNav(v.Nav, ""),
@@ -357,6 +367,12 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
+					// Never in htmx's history cache: a Back to this view loads it
+					// from the server (in place) rather than re-running its
+					// scripts over a snapshot of what they already drew
+					// (nav_inplace.go). On the content, not <body>: htmx reads it
+					// as it saves the page being LEFT.
+					g.Attr("data-hx-history", "false"),
 					g.Attr("data-ws", ref.ViewWSPath()),
 					// Where an opened subagent card reads its steps
 					// (subagent_cards.go), before it adds `agent`.
@@ -1575,6 +1591,7 @@ func noticeRow(ev cctranscript.Event) g.Node {
 func mirrorViewScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var log = document.getElementById('mv-log');
   if (!log) return;
 ` + liveRetryJS + `
@@ -1932,7 +1949,7 @@ func mirrorViewScript() g.Node {
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + base +
       (gen ? '&gen=' + encodeURIComponent(gen) + '&offset=' + offset : '') + (tp ? '&tp=' + encodeURIComponent(tp) : '');
     statusEl.textContent = 'Connecting…';
-    var s = sock = new WebSocket(url);
+    var s = sock = pageClose(new WebSocket(url));
     madeAt = lastAt = Date.now(); beat = false;
     if (opening) opening.mark('socket_created');
     var first = true;
@@ -2056,13 +2073,16 @@ func mirrorViewScript() g.Node {
   // it costs only freshness: the stored snapshot is the last one saved, whole
   // at its own offset, and a later open resumes from there.
   var leaving = false;
-  window.addEventListener('pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
+  pageOn(window, 'pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
   // Back and Forward (restore.go): the pagehide above closed the socket; a
   // restore opens it again, resuming from the offset the page already drew,
   // so nothing is painted twice. Caught up is the socket's first answer.
   var restoring = null;
   function caughtUp() { if (restoring) { var r = restoring; restoring = null; r(); } }
-  ` + restoreJoinJS(`{
+  var restorePart = {
+    // Only while this view is on screen: a view left in place
+    // (nav_inplace.go) must never be woken or shown again.
+    alive: function () { return log.isConnected; },
     show: function (why) {
       closed = false; leaving = false; retry = 0;
       return new Promise(function (resolve) {
@@ -2071,11 +2091,14 @@ func mirrorViewScript() g.Node {
       });
     },
     wake: wake
-  }`) + `
+  };
+  ` + restoreJoinJS("restorePart") + `
+  // ...and leaves the window's list with its page.
+  pageLeave(function () { var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(restorePart); if (k >= 0) a.splice(k, 1); });
   // Leaving fires visibilitychange BEFORE pagehide, so the hidden save waits
   // a quarter second and is skipped once pagehide has said the page may be kept:
   // a tab that was only switched away gets no pagehide and saves then.
-  document.addEventListener('visibilitychange', function () {
+  pageOn(document, 'visibilitychange', function () {
     if (document.hidden) setTimeout(function () { if (!leaving) save(); }, 250);
   });
   // Open: read this window's snapshot, if there is one this user may see,
@@ -2099,8 +2122,8 @@ func mirrorViewScript() g.Node {
           if (n && n.loadEventStart > 0) o.markAt('load', n.loadEventStart);
         } catch (e) {}
       };
-      if (document.readyState === 'complete') nav(); else window.addEventListener('load', nav);
-      document.addEventListener('DOMContentLoaded', nav);
+      if (document.readyState === 'complete') nav(); else pageOn(window, 'load', nav);
+      pageOn(document, 'DOMContentLoaded', nav);
     }
     snap = window.musterSnap && window.musterSnap.enabled ? window.musterSnap : null;
     snapRef = snap ? snap.refOf(log.getAttribute('data-ws')) : null;
@@ -2138,7 +2161,7 @@ func mirrorViewScript() g.Node {
     queued.splice(0).forEach(function (fn) { fn(); });
   }
   start();
-  if (parsed) whenParsed(); else document.addEventListener('DOMContentLoaded', whenParsed);
+  if (parsed) whenParsed(); else pageOn(document, 'DOMContentLoaded', whenParsed);
 
 })();
 `))

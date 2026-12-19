@@ -616,6 +616,7 @@ const StepUpFreshForHeader = "X-Muster-Fresh-For"
 func stepUpScript() g.Node {
 	return Script(g.Raw(PasskeyJS + PasskeyPrefetchJS + `
 window.musterStepUp = (function () {
+` + pageLeaveJS + `
   var dlg = document.getElementById('term-confirm');
   if (!dlg) return null;
   var path = dlg.getAttribute('data-confirm');
@@ -815,7 +816,7 @@ window.musterStepUp = (function () {
         // Read now as well as on each tick: the top opens its dialog in ask,
         // and a close inside the first tick must still count.
         var d0 = topDialog(), seen = !!(d0 && d0.open);
-        var iv = setInterval(function () {
+        var iv = pageEvery(function () {
           if (confirmed) { clearInterval(iv); return; }
           var d = topDialog();
           if (d && d.open) { seen = true; return; }
@@ -1038,15 +1039,19 @@ window.musterStepUp = (function () {
     if (v === null || v === undefined || v === '' || isNaN(+v)) return;
     freshUntil = performance.now() + (+v);
   }
-  document.addEventListener('htmx:afterRequest', function (ev) {
+  pageOn(document, 'htmx:afterRequest', function (ev) {
     var x = ev.detail && ev.detail.xhr;
     if (x && x.getResponseHeader) slid(x.getResponseHeader('` + StepUpFreshForHeader + `'));
   });
+  // The wrapper is made once per window and outlives the page (an in-place
+  // swap, nav_inplace.go, runs this script again on the next page): it slides
+  // the window of whichever dialog is on screen NOW, never the first one's.
+  window.__musterSlid = slid;
   if (typeof window.fetch === 'function' && !window.fetch.musterSlid) {
     var plainFetch = window.fetch;
     var slidFetch = function () {
       return plainFetch.apply(this, arguments).then(function (res) {
-        try { slid(res.headers.get('` + StepUpFreshForHeader + `')); } catch (e) {}
+        try { if (window.__musterSlid) window.__musterSlid(res.headers.get('` + StepUpFreshForHeader + `')); } catch (e) {}
         return res;
       });
     };

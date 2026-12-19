@@ -126,6 +126,7 @@ const attentionCatchUpMs = 2000
 func AttentionLiveScript(listID, src, event, mark string) string {
 	return `<script>
 (function () {
+` + pageLeaveJS + `
   var busy = ` + askBusyFunc + `;
   var list = document.getElementById(` + strconv.Quote(listID) + `);
   if (!list || !window.EventSource) return;
@@ -183,7 +184,7 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   function open() {
     if (es) { try { es.close(); } catch (e) {} }
     if (helloWait) { clearTimeout(helloWait); helloWait = null; }
-    try { es = new EventSource('/events'); } catch (e) { es = null; return; }
+    try { es = pageClose(new EventSource('/events')); } catch (e) { es = null; return; }
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
@@ -199,15 +200,29 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   }
   open();
   if (!es) return;
-  ` + restoreJoinJS(`{
+  // Left in place (nav_inplace.go): its stream closed, its timers cleared,
+  // its restore entry out of the window's list — a hop must not leave a
+  // second /events stream open (six per host is the browser's limit).
+  var left = false;
+  var part = {
+    alive: function () { return !left; },
     hide: function () { gone = true; if (helloWait) { clearTimeout(helloWait); helloWait = null; } if (es) { try { es.close(); } catch (e) {} } },
     show: function () { gone = false; open(); },
     wake: function (why, staleMs) {
       if (gone || !es) return;
       if (es.readyState === 2 ? why !== 'tick' : (es.readyState === 1 && beat && Date.now() - lastAt > staleMs)) { open(); }
     }
-  }`) + `
-  setInterval(refresh, 60000);
+  };
+  ` + restoreJoinJS("part") + `
+  pageLeave(function () {
+    left = true; gone = true;
+    if (helloWait) { clearTimeout(helloWait); helloWait = null; }
+    if (catchHeld) { clearTimeout(catchHeld); catchHeld = null; }
+    if (es) { try { es.close(); } catch (e) {} es = null; }
+    var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(part);
+    if (k >= 0) a.splice(k, 1);
+  });
+  pageEvery(refresh, 60000);
 })();
 </script>`
 }

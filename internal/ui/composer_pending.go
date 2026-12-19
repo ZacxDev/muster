@@ -165,6 +165,7 @@ const (
 
 var mirrorComposerJS = `
 (function () {
+` + pageLeaveJS + `
   var form = document.getElementById('mv-form');
   if (!form) return;
   var input = document.getElementById('mv-input');
@@ -660,8 +661,8 @@ var mirrorComposerJS = `
   // itself: a request that failed meanwhile waits (whenHere) and is then a
   // failure, with its text kept and Retry, if the page is still here.
   var gone = false, unloadUntil = 0, onShow = [];
-  window.addEventListener('pagehide', function () { gone = true; });
-  window.addEventListener('beforeunload', function () { unloadUntil = Date.now() + ` + strconv.Itoa(pendingUnloadWaitMS) + `; });
+  pageOn(window, 'pagehide', function () { gone = true; });
+  pageOn(window, 'beforeunload', function () { unloadUntil = Date.now() + ` + strconv.Itoa(pendingUnloadWaitMS) + `; });
   // whenHere runs fn once the page is known to still be here: after the
   // beforeunload's wait, or — for a page that went into the back/forward
   // cache — when it is shown again. A page that left for good runs nothing.
@@ -671,7 +672,7 @@ var mirrorComposerJS = `
     if (w > 0) { setTimeout(function () { whenHere(fn); }, w + 50); return; }
     fn();
   }
-  window.addEventListener('pageshow', function (e) {
+  pageOn(window, 'pageshow', function (e) {
     gone = false;
     unloadUntil = 0;
     if (!e.persisted) return;

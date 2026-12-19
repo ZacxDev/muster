@@ -575,6 +575,7 @@ const askCancelNameAttr = "data-ask-cancel-name"
 func askScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var region = document.getElementById('mv-asks');
   if (!region) return;
   var busy = false, again = false;
@@ -626,7 +627,7 @@ func askScript() g.Node {
   }
   window.musterAskHold = hold;
   ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (t) {
-    document.addEventListener(t, function () { held = null; }, { capture: true, passive: true });
+    pageOn(document, t, function () { held = null; }, { capture: true, passive: true });
   });
   // 🔴 A CALL WITH NO RESULT IS SHOWN BY ITS LIVE CARD WHEN THERE IS ONE: the
   // conversation's "asking…" row (data-ask-state waiting) is the fallback for
@@ -688,8 +689,8 @@ func askScript() g.Node {
   // The socket says when the window's questions change (type "asks"); the
   // interval is the fallback for a socket that is down.
   window.musterAskPoll = function () { if (busy) { again = true; return; } poll(); };
-  setInterval(poll, 3000);
-  document.addEventListener('visibilitychange', poll);
+  pageEvery(poll, 3000);
+  pageOn(document, 'visibilitychange', poll);
   poll();
   function send(form) {
     var card = form.closest('[data-ask-live]');
@@ -718,7 +719,7 @@ func askScript() g.Node {
       }, function () { say(navigator.onLine === false ? 'You are offline — the answers were not sent.' : 'The answers were not sent.'); })
       .then(function () { if (btn && document.body.contains(btn)) btn.disabled = false; });
   }
-  document.addEventListener('submit', function (e) {
+  pageOn(document, 'submit', function (e) {
     var cf = e.target && e.target.closest && e.target.closest('form[data-ask-cancel-form]');
     if (cf && typeof fetch === 'function') { e.preventDefault(); cancelAsk(cf); return; }
     var form = e.target && e.target.closest && e.target.closest('form[data-ask-form]');
@@ -727,7 +728,7 @@ func askScript() g.Node {
     send(form);
   });
   // "Cancel question" opens its dialog; "Keep it" closes it, sending nothing.
-  document.addEventListener('click', function (e) {
+  pageOn(document, 'click', function (e) {
     var t = e.target && e.target.closest ? e.target : null;
     if (!t) return;
     var open = t.closest('[data-ask-cancel]');
@@ -763,7 +764,7 @@ func askScript() g.Node {
       .then(function () { if (btn && document.body.contains(btn)) btn.disabled = false; });
   }
   // Typing an answer of one's own chooses "Other".
-  document.addEventListener('input', function (e) {
+  pageOn(document, 'input', function (e) {
     var t = e.target;
     if (!t || !t.matches || !t.matches('[data-ask-other-text]')) return;
     var box = document.getElementById(t.getAttribute('data-ask-other-for'));

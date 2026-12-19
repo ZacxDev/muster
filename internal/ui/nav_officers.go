@@ -306,6 +306,9 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 			Href(href),
 			hx("hx-boost", "false"),
 			g.Attr("data-nav-officer", o.Key),
+			// A running officer's row opens its session's page in place
+			// (nav_inplace.go); an asleep one's officer page is a real load.
+			navInPlaceRowAttrs(href),
 			g.If(waiting, g.Attr("data-nav-wait", "")),
 			g.If(state != "", g.Attr("data-nav-officer-state", state)),
 			g.If(o.TeamOwner != 0, g.Attr("data-nav-officer-team", strconv.FormatInt(o.TeamOwner, 10))),

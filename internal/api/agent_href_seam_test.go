@@ -290,6 +290,10 @@ var agentJSLedger = map[string]int{
 // an agent's page (and the redirects that must agree with them).
 var agentHrefCallLedger = map[string]int{
 	"AgentPath ← internal/ui/agent_href.go:AgentSessionHref": 2,
+	// Not a link: the sidebar's in-place router (nav_inplace.go) reads
+	// AgentPath("") as the prefix of the pages it opens in place, so the two
+	// cannot disagree on where an agent's page is.
+	"AgentPath ← internal/ui/nav_inplace.go:navInPlaceHref": 1,
 	// The fleet digest's Open session for an agent (fleet_read.go): its stop's
 	// conversation, or the bare page when it has none.
 	"AgentSessionHref ← internal/api/fleet_read.go:fleetSessionHref": 1,
