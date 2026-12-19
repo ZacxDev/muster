@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -30,14 +31,21 @@ func newInstructionsWorld(t *testing.T) *outboundWorld {
 	return newOutboundWorldWith(t, false, outboundFixture{})
 }
 
-// propose runs officer_propose_instructions as the world's instance with args.
+// propose runs officer_propose_instructions as the world's instance with
+// args, from user 1's chat with it (laneCtx): the one place it is offered.
 func (w *outboundWorld) propose(args map[string]any) string {
+	w.t.Helper()
+	return w.proposeFrom(laneCtx(w.ctx, 1), args)
+}
+
+// proposeFrom runs it from the call context ctx (a lane, or the primary).
+func (w *outboundWorld) proposeFrom(ctx context.Context, args map[string]any) string {
 	w.t.Helper()
 	b, err := json.Marshal(args)
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	return w.call(officers.ToolProposeInstructions, string(b))
+	return w.srv.dispatchAgentTool(ctx, w.agent, officers.ToolProposeInstructions, string(b))
 }
 
 // typeState is the world's type as the store reads it.
@@ -325,4 +333,144 @@ func TestAManagedTypeShowsTheDiffersFromSourceMarker(t *testing.T) {
 	if strings.Contains(w.officerPage(), "data-charter-differs-from-source") {
 		t.Fatal("the marker stays after the source pushed the approved text")
 	}
+}
+
+// TestProposeInstructionsRunsOnlyInItsOwnersChat (audit D1): the tool is
+// listed and runs ONLY in the officer's chat with its owner — where the owner
+// corrects it. The instance's primary (which works the queue and reads
+// outside content), an HQ chat, a forged key and another officer's chat are
+// refused with the owner-chat-only words, store nothing, and are not listed
+// it; the owner's chat is listed it and files.
+//
+// 🔴 RED at 4cdcd8832: the primary was listed the tool and its call filed a
+// proposal.
+func TestProposeInstructionsRunsOnlyInItsOwnersChat(t *testing.T) {
+	w := newInstructionsWorld(t)
+	args := map[string]any{"summary": "Thank the reader first", "reason": "You said my replies sounded abrupt", "new_charter": "warm fixture charter"}
+	for where, ctx := range map[string]context.Context{
+		"the primary":            w.ctx,
+		"an HQ chat":             withChatLaneCall(w.ctx, officers.ChatSessionKey("4242")),
+		"a forged key":           withChatLaneCall(w.ctx, officers.ChatSessionKey("operator-01")),
+		"another officer's chat": withChatLaneCall(w.ctx, chatKey(1, 1, tOtherOfficer)),
+	} {
+		if out := w.proposeFrom(ctx, args); !strings.Contains(toolError(out), tChatOnlyWords) {
+			t.Errorf("from %s: %s; want the owner-chat-only refusal", where, out)
+		}
+		for _, d := range w.srv.MCPToolDefsFor(ctx, w.agent) {
+			if d.Name == officers.ToolProposeInstructions {
+				t.Errorf("%s is listed %s", where, d.Name)
+			}
+		}
+	}
+	w.assertUnchanged("a refused proposal")
+	if st := w.typeState(); st.Proposal != nil {
+		t.Fatalf("a refused call stored a proposal: %+v", st.Proposal)
+	}
+	listed := false
+	for _, d := range w.srv.MCPToolDefsFor(laneCtx(w.ctx, 1), w.agent) {
+		listed = listed || d.Name == officers.ToolProposeInstructions
+	}
+	if !listed {
+		t.Error("control: the owner's chat is not listed officer_propose_instructions")
+	}
+	if p := w.proposeOK("warm fixture charter"); p.Officer != builtinOfficerID {
+		t.Fatalf("control: the owner's chat filed %+v", p)
+	}
+}
+
+// TestAProposalCarryingAnInvisibleCharacterIsRefused (audit F1): text the
+// owner could not see in the before/after — a zero-width space in the text,
+// a bidi override in the summary — is refused with words naming it, and
+// nothing is stored.
+//
+// 🔴 RED at 4cdcd8832: both were filed.
+func TestAProposalCarryingAnInvisibleCharacterIsRefused(t *testing.T) {
+	w := newInstructionsWorld(t)
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"summary": "Thank the reader first", "reason": "You said my replies sounded abrupt", "new_charter": "warm\u200b fixture charter"},
+			"the proposal was not filed: there is an invisible character in your proposed instructions (U+200B)"},
+		{map[string]any{"summary": "Thank the \u202ereader first", "reason": "You said my replies sounded abrupt", "new_charter": "warm fixture charter"},
+			"the proposal was not filed: there is an invisible character in your summary (U+202E)"},
+		{map[string]any{"summary": "Thank the reader first", "reason": "You said my replies sounded abrupt",
+			"patch": []map[string]string{{"find": "neutral", "replace": "warm\U000E0041"}}},
+			"the proposal was not filed: there is an invisible character in your proposed instructions (U+E0041)"},
+	} {
+		if out := w.propose(c.args); !strings.Contains(toolError(out), c.want) {
+			t.Errorf("%v: %s; want %q", c.args, out, c.want)
+		}
+	}
+	w.assertUnchanged("a refused proposal")
+	if st := w.typeState(); st.Proposal != nil {
+		t.Fatalf("a refused proposal was stored: %+v", st.Proposal)
+	}
+}
+
+// TestAStaleProposalsApplyIsRefusedAndWritesNothing (audit F3): a proposal
+// made against version 1, then its owner saves version 2 on the page: the
+// card's Apply is refused (409), and version 2 — its text, its number — is
+// left exactly as the owner saved it, the proposal not applied over it.
+// An invariant guard at 4cdcd8832 (the handler's stale check held it there
+// too); it pins the end state the base-version compare-and-set
+// (proposalApplyWrite, TestApplyComparesAndSetsOnTheProposalsBaseVersion)
+// now also guarantees.
+func TestAStaleProposalsApplyIsRefusedAndWritesNothing(t *testing.T) {
+	w := newInstructionsWorld(t)
+	p := w.proposeOK("warm fixture charter")
+	if rec := w.do("POST", "/officers/"+builtinOfficerID+"/charter", url.Values{"charter": {"owner's own fixture charter"}}.Encode(), w.operatorForm); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the owner's save: %d %s", rec.Code, rec.Body.String())
+	}
+	if st := w.typeState(); st.Version != 2 || st.Charter != "owner's own fixture charter" {
+		t.Fatalf("the owner's save wrote version %d %q", st.Version, st.Charter)
+	}
+	if !strings.Contains(w.officerPage(), `data-proposal-state="stale"`) {
+		t.Error("the page does not draw the proposal stale")
+	}
+	if rec := w.instructionsPost("apply", url.Values{"proposal": {p.ID}}); rec.Code != http.StatusConflict {
+		t.Fatalf("apply of a stale proposal: %d", rec.Code)
+	}
+	st := w.typeState()
+	if st.Version != 2 || st.Charter != "owner's own fixture charter" || st.Source == builtin.CharterSourceProposal {
+		t.Fatalf("a stale apply wrote: version %d %q source %q", st.Version, st.Charter, st.Source)
+	}
+}
+
+// TestADeclineHoldsOffTheNextProposalForAnHour (audit F4): after its owner
+// declines, the type takes no new proposal for builtin.ProposalDeclineCooldown
+// — the officer is told so in words it can act on, and nothing is stored —
+// and once the hour has passed it may propose again. Dismissing an expired
+// proposal starts no cooldown.
+//
+// 🔴 RED at 4cdcd8832: the proposal right after a decline was filed.
+func TestADeclineHoldsOffTheNextProposalForAnHour(t *testing.T) {
+	w := newInstructionsWorld(t)
+	p := w.proposeOK("warm fixture charter")
+	if rec := w.instructionsPost("decline", url.Values{"proposal": {p.ID}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("decline: %d", rec.Code)
+	}
+	out := w.propose(map[string]any{"summary": "Thank the reader first", "reason": "You said my replies sounded abrupt", "new_charter": "kind fixture charter"})
+	if !strings.Contains(toolError(out), "your owner declined your last proposed change to your instructions less than an hour ago") {
+		t.Fatalf("a proposal right after a decline: %s", out)
+	}
+	if st := w.typeState(); st.Proposal != nil {
+		t.Fatalf("a proposal inside the cooldown was stored: %+v", st.Proposal)
+	}
+	// 61 minutes later it may propose again.
+	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE officer_types SET charter_proposal_declined_at = now() - interval '61 minutes'
+		WHERE owner_id = 1 AND key = 'marketing'`); err != nil {
+		t.Fatal(err)
+	}
+	next := w.proposeOK("kind fixture charter")
+	// Dismissing an EXPIRED proposal is not a decline: no cooldown.
+	aged := time.Now().Add(-builtin.ProposalLifetime - time.Minute).UTC().Format(time.RFC3339Nano)
+	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE officer_types SET charter_proposal = jsonb_set(charter_proposal, '{at}', to_jsonb($1::text))
+		WHERE owner_id = 1 AND key = 'marketing'`, aged); err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.instructionsPost("decline", url.Values{"proposal": {next.ID}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("dismiss: %d", rec.Code)
+	}
+	w.proposeOK("gentle fixture charter")
 }

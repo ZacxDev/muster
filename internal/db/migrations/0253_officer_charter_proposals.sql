@@ -32,6 +32,10 @@
 --       CONSTRUCTION (a column, not a table). It changes NOTHING by itself:
 --       only its owner's Apply writes the charter, through the type PUT's
 --       own path.
+--   officer_types.charter_proposal_declined_at  when its owner last
+--       DECLINED a proposal that could still be applied (NULL: never). For
+--       builtin.ProposalDeclineCooldown after it the type takes no new
+--       proposal, so an officer told no does not ask again at once.
 --
 -- Columns on an existing table: they inherit officer_types' row-level
 -- security and team share class (read viewer, write manager), no policy
@@ -48,7 +52,8 @@
 -- columns, so a proposal left open is simply never shown):
 --   DROP TRIGGER IF EXISTS officer_types_charter_history ON public.officer_types;
 --   DROP FUNCTION IF EXISTS public.officer_types_charter_history();
---   ALTER TABLE public.officer_types DROP COLUMN IF EXISTS charter_proposal,
+--   ALTER TABLE public.officer_types DROP COLUMN IF EXISTS charter_proposal_declined_at,
+--       DROP COLUMN IF EXISTS charter_proposal,
 --       DROP COLUMN IF EXISTS charter_pushed_at, DROP COLUMN IF EXISTS charter_pushed_sha256,
 --       DROP COLUMN IF EXISTS charter_history, DROP COLUMN IF EXISTS charter_source_by,
 --       DROP COLUMN IF EXISTS charter_source;
@@ -67,7 +72,8 @@ ALTER TABLE public.officer_types
         CONSTRAINT officer_types_charter_pushed_sha256_hex CHECK (charter_pushed_sha256 ~ '^[0-9a-f]{64}$'),
     ADD COLUMN IF NOT EXISTS charter_pushed_at TIMESTAMPTZ,
     ADD COLUMN IF NOT EXISTS charter_proposal JSONB
-        CONSTRAINT officer_types_charter_proposal_object CHECK (jsonb_typeof(charter_proposal) = 'object');
+        CONSTRAINT officer_types_charter_proposal_object CHECK (jsonb_typeof(charter_proposal) = 'object'),
+    ADD COLUMN IF NOT EXISTS charter_proposal_declined_at TIMESTAMPTZ;
 
 -- The trigger owns charter_history, charter_source and charter_source_by.
 CREATE OR REPLACE FUNCTION public.officer_types_charter_history() RETURNS trigger

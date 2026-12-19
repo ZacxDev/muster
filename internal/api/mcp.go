@@ -246,7 +246,17 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// session's model (mcpOpencodeSession).
 	ocSession := r.Header.Get(agents.HeaderOCSession)
 	s.serveMCP(w, r, mcpSurface{
-		tools: func() []agents.ToolDef { return s.MCPToolDefsFor(r.Context(), a) },
+		// A chat lane's listing is its lane's (verifyChatLaneCall, as its
+		// calls are): officers.OperatorChatOnlyTool's tools are listed only
+		// to the officer's owner's chat. A key without its secret lists as
+		// the primary.
+		tools: func() []agents.ToolDef {
+			lctx, refusal := s.verifyChatLaneCall(r.Context(), a, session, secret)
+			if refusal != "" {
+				lctx = r.Context()
+			}
+			return s.MCPToolDefsFor(lctx, a)
+		},
 		call: func(ctx context.Context, name, args string) string {
 			// 🔴 A CALL NAMING A CHAT SESSION IS THAT LANE'S ONLY WITH ITS
 			// SECRET (verifyChatLaneCall); without it the call is refused,

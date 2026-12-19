@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 
@@ -53,6 +55,56 @@ const ProposalLifetime = 7 * 24 * time.Hour
 // ErrProposalOpen is a proposal refused because the type already has an open
 // one (one per type).
 var ErrProposalOpen = errors.New("builtin: this officer already has a proposed change to its instructions waiting for its owner")
+
+// ProposalDeclineCooldown is how long after its owner declined a proposal
+// the type takes no new one (officer_types.charter_proposal_declined_at): an
+// officer told no does not ask again at once.
+const ProposalDeclineCooldown = time.Hour
+
+// ErrDeclinedRecently is a proposal refused because its owner declined the
+// type's last one less than ProposalDeclineCooldown ago.
+var ErrDeclinedRecently = errors.New("builtin: its owner declined this officer's last proposed change to its instructions within the hour")
+
+// invisibleRune is the first rune of text its owner could not SEE in a
+// before/after — Unicode category Cf (format: zero-width spaces and joiners,
+// bidirectional overrides and isolates, the tag characters U+E0000–E007F, the
+// byte-order mark, the soft hyphen) or Co (private use) — and the 1-based line
+// it is on; ok false for none.
+func invisibleRune(text string) (r rune, line int, ok bool) {
+	line = 1
+	for _, c := range text {
+		if c == '\n' {
+			line++
+			continue
+		}
+		if unicode.In(c, unicode.Cf, unicode.Co) {
+			return c, line, true
+		}
+	}
+	return 0, 0, false
+}
+
+// CheckProposedText is the rule for what an OFFICER proposes for its owner to
+// read (its instructions' text, and the card's summary and reason): no
+// character the owner could not see (invisibleRune). ErrInvalid with a
+// refusal the officer can act on, naming the character and where it is; nil
+// when there is none. what names the text ("your proposed instructions").
+//
+// 🔴 THE OFFICER'S TEXT ONLY. An owner typing their own instructions on the
+// page (SetCharter, CheckCharter) is not refused: they see what they type,
+// and a joined emoji needs U+200D.
+func CheckProposedText(what, text string) error {
+	r, line, ok := invisibleRune(text)
+	if !ok {
+		return nil
+	}
+	where := ""
+	if strings.Contains(text, "\n") {
+		where = fmt.Sprintf(", on line %d", line)
+	}
+	return fmt.Errorf("%w: there is an invisible character in %s (U+%04X%s), which your owner could not see in the before and after: "+
+		"remove every invisible or formatting character (zero-width, direction marks, tags) and propose again", ErrInvalid, what, r, where)
+}
 
 // ErrNoProposal is an Apply or Don't apply of a proposal that is not the
 // type's open one (decided, replaced, or never there).
@@ -187,6 +239,9 @@ func (s *Store) ProposeCharter(ctx context.Context, owner int64, key string, bas
 	if err := CheckCharter(p.Charter); err != nil {
 		return CharterProposal{}, err
 	}
+	if err := CheckProposedText("your proposed instructions", p.Charter); err != nil {
+		return CharterProposal{}, err
+	}
 	id, err := newProposalID()
 	if err != nil {
 		return CharterProposal{}, err
@@ -197,19 +252,21 @@ func (s *Store) ProposeCharter(ctx context.Context, owner int64, key string, bas
 	// One statement: the base text is the row's own, read under the update's
 	// row lock; the refusals are told apart by what it answers.
 	err = s.pool.QueryRow(ctx, `WITH cur AS (
-			SELECT charter, charter_version, charter_proposal FROM officer_types WHERE owner_id = $1 AND key = $2 FOR UPDATE),
+			SELECT charter, charter_version, charter_proposal, charter_proposal_declined_at FROM officer_types WHERE owner_id = $1 AND key = $2 FOR UPDATE),
 		upd AS (
 			UPDATE officer_types t SET charter_proposal = $3::jsonb || jsonb_build_object('base_charter', cur.charter)
 			FROM cur
 			WHERE t.owner_id = $1 AND t.key = $2 AND cur.charter_version = $4 AND cur.charter <> ($3::jsonb->>'charter')
 			  AND (cur.charter_proposal IS NULL OR (cur.charter_proposal->>'at')::timestamptz <= $5)
+			  AND (cur.charter_proposal_declined_at IS NULL OR cur.charter_proposal_declined_at <= $6)
 			RETURNING t.charter_proposal)
 		SELECT coalesce((SELECT charter_proposal::text FROM upd), ''),
 			CASE WHEN (SELECT count(*) FROM upd) = 1 THEN ''
 			     WHEN cur.charter_version <> $4 THEN 'stale'
 			     WHEN cur.charter = ($3::jsonb->>'charter') THEN 'same'
+			     WHEN cur.charter_proposal_declined_at > $6 THEN 'declined'
 			     ELSE 'open' END
-		FROM cur`, owner, key, json.RawMessage(mustJSON(p)), baseVersion, p.At.Add(-ProposalLifetime)).Scan(&out, &reason)
+		FROM cur`, owner, key, json.RawMessage(mustJSON(p)), baseVersion, p.At.Add(-ProposalLifetime), p.At.Add(-ProposalDeclineCooldown)).Scan(&out, &reason)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return CharterProposal{}, ErrNotFound
@@ -221,6 +278,8 @@ func (s *Store) ProposeCharter(ctx context.Context, owner int64, key string, bas
 		return CharterProposal{}, ErrStale
 	case "same":
 		return CharterProposal{}, fmt.Errorf("%w: those are already its instructions: propose a change", ErrInvalid)
+	case "declined":
+		return CharterProposal{}, ErrDeclinedRecently
 	case "open":
 		return CharterProposal{}, ErrProposalOpen
 	}
@@ -232,14 +291,18 @@ func (s *Store) ProposeCharter(ctx context.Context, owner int64, key string, bas
 }
 
 // DropCharterProposal clears owner's type key's open proposal id (Don't
-// apply), answering it; ErrNoProposal when id is not the open one. Nothing
-// else is written.
-func (s *Store) DropCharterProposal(ctx context.Context, owner int64, key, id string) (CharterProposal, error) {
+// apply), answering it; ErrNoProposal when id is not the open one. declinedAt,
+// when set, is a real decline — its owner said no to a proposal that could
+// still be applied — and starts the type's ProposalDeclineCooldown
+// (charter_proposal_declined_at); nil (a Dismiss of an expired or stale one)
+// leaves it. Nothing else is written.
+func (s *Store) DropCharterProposal(ctx context.Context, owner int64, key, id string, declinedAt *time.Time) (CharterProposal, error) {
 	var out []byte
-	err := s.pool.QueryRow(ctx, `UPDATE officer_types t SET charter_proposal = NULL
+	err := s.pool.QueryRow(ctx, `UPDATE officer_types t SET charter_proposal = NULL,
+			charter_proposal_declined_at = coalesce($4::timestamptz, t.charter_proposal_declined_at)
 		FROM (SELECT charter_proposal FROM officer_types WHERE owner_id = $1 AND key = $2 FOR UPDATE) old
 		WHERE t.owner_id = $1 AND t.key = $2 AND old.charter_proposal->>'id' = $3
-		RETURNING old.charter_proposal::text`, owner, key, id).Scan(&out)
+		RETURNING old.charter_proposal::text`, owner, key, id, declinedAt).Scan(&out)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CharterProposal{}, ErrNoProposal
 	}

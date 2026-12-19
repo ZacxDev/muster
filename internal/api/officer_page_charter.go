@@ -162,7 +162,7 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 		instructionsVersionHTML(sc, v, c.Version, st, editable, now) + `</div>` +
 		`<div class="` + ui.OfficerPreviewClass + `" data-charter-preview>` + ui.OfficerMarkdownHTML(charterPreview(c.Text)) + `</div>`)
 	if st != nil {
-		b.WriteString(proposalCardHTML(sc, v, *st, editable, now) + sourceDriftHTML(st, now))
+		b.WriteString(proposalCardHTML(sc, v, *st, c.SharedBy, editable, now) + sourceDriftHTML(st, now))
 	}
 	b.WriteString(`<details class="group flex min-w-0 flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerCharterSummaryClass + `" data-charter-open>` +
 		`<span class="` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +

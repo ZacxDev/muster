@@ -2140,6 +2140,14 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return toolErr("%s is refused: instance %s serves chat sessions only (it is past max_instances %d, which bounds queue work); end your turn",
 			name, o.InstanceLabel(n), o.MaxInstances), true
 	}
+	// 🔴 AN OWNER-CHAT-ONLY TOOL RUNS ONLY IN THIS OFFICER'S OWNER'S CHAT
+	// (officers.OperatorChatOnlyTool; listed only there too, toolsFor): the
+	// primary works the queue and reads outside content.
+	if officers.OperatorChatOnlyTool(name) {
+		if _, ok := operatorChatUserOf(ctx, o); !ok {
+			return toolErr(operatorChatOnly, name), true
+		}
+	}
 	if isShipTool(name) {
 		return s.dispatchShipTool(ctx, a, o, name, arguments), true
 	}

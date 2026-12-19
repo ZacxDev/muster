@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -203,6 +204,13 @@ func (s *Server) putOfficerType(ctx context.Context, owner int64, t builtin.Type
 		if err := builtin.CheckCharter(t.Charter); err != nil {
 			return builtin.TypeInfo{}, "", err
 		}
+		// An officer's proposed text is held to the propose path's rule too
+		// (builtin.CheckProposedText): nothing its owner could not see.
+		if t.Source == builtin.CharterSourceProposal {
+			if builtin.CheckProposedText("the suggested instructions", t.Charter) != nil {
+				return builtin.TypeInfo{}, "", fmt.Errorf("%w: the suggested instructions contain a hidden character, so they cannot be applied. Nothing changed", builtin.ErrInvalid)
+			}
+		}
 	} else {
 		// A type is never created or replaced without its starter prompts
 		// (builtin.CheckStarterPrompts): a type stored before them still runs.
@@ -218,7 +226,13 @@ func (s *Server) putOfficerType(ctx context.Context, owner int64, t builtin.Type
 	if err != nil {
 		return builtin.TypeInfo{}, "", err
 	}
-	s.logger.Printf("officers: user %d put officer type %s (charter version %d, source %q, by %d)", owner, out.Key, out.CharterVersion, t.Source, t.By)
+	// owner is the type's owner (a team's id in team scope), not the person:
+	// that is t.By, when one is named.
+	by := ""
+	if t.By > 0 {
+		by = fmt.Sprintf(", by user %d", t.By)
+	}
+	s.logger.Printf("officers: owner %d's officer type %s written (charter version %d, source %q%s)", owner, out.Key, out.CharterVersion, t.Source, by)
 	// A new charter version is summarised in the background.
 	s.kickCharterSummaries()
 	return out, "", nil

@@ -130,9 +130,15 @@ func applyCharterPatch(text string, patch []charterPatch) (string, error) {
 }
 
 // proposalContract is the card's ask contract for a proposal with summary
-// and reason against version: a DECISION whose recommendation is Apply and
-// whose no-answer default is Don't apply — checked by the contract's one
-// validator, so its lines carry no ids or markup and fit the card.
+// and reason against version: a DECISION whose no-answer default is Don't
+// apply — checked by the contract's one validator, so its lines carry no ids
+// or markup and fit the card.
+//
+// 🔴 MUSTER RECOMMENDS NOTHING HERE. It cannot know whether the officer's
+// change is good, nor even that a correction happened (the officer says so;
+// that is untrusted). The validator needs a decision's recommend to be one of
+// its options, so it is the safe default — the no-answer one, which changes
+// nothing — and the card never draws it as advice (proposalCardHTML).
 func proposalContract(summary, reason string, version int) (officers.AskContract, []officers.AskProblem) {
 	return officers.CheckAskContract(officers.AskContractInput{
 		Kind: officers.AskKindDecision, Decision: summary, WhyNow: reason,
@@ -140,7 +146,7 @@ func proposalContract(summary, reason string, version int) (officers.AskContract
 			{Label: instructionsApplyLabel, Effect: "Saves this as its instructions, version " + strconv.Itoa(version+1) + ". Version " + strconv.Itoa(version) + " is kept and can be restored."},
 			{Label: instructionsDeclineLabel, Effect: "Nothing changes, and it is told you declined."},
 		},
-		Recommend: instructionsApplyLabel, RecommendWhy: "It drafted this itself after a correction; read the before and after first.",
+		Recommend: instructionsDeclineLabel, RecommendWhy: "Nothing changes unless you choose Apply.",
 		IfNoAnswer: "Nothing changes: its instructions stay as they are.", OnExpiry: instructionsDeclineLabel,
 	})
 }
@@ -161,6 +167,16 @@ func proposalProblems(probs []officers.AskProblem) string {
 func (s *Server) officerProposeInstructions(ctx context.Context, a agents.Agent, o officers.Officer, arguments string) string {
 	if !o.IsBuiltin() || s.officerStore == nil {
 		return toolErr("%s is not one of officer %s's tools: its instructions are not kept in muster", officers.ToolProposeInstructions, o.ID)
+	}
+	// 🔴 ONLY IN ITS OWNER'S CHAT (officers.OperatorChatOnlyTool; dispatch
+	// refuses every other caller first), and only while that person may still
+	// decide its work — as the acting own-state tools (officer_own_state.go).
+	uid, ok := operatorChatUserOf(ctx, o)
+	if !ok {
+		return toolErr(operatorChatOnly, officers.ToolProposeInstructions)
+	}
+	if _, ok := s.chatPersonPrincipal(ctx, o, uid); !ok {
+		return toolErr("the person in this chat can no longer decide officer %s's work: %s is refused", o.ID, officers.ToolProposeInstructions)
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &raw); err != nil {
@@ -205,6 +221,13 @@ func (s *Server) officerProposeInstructions(ctx context.Context, a agents.Agent,
 	if _, probs := proposalContract(in.Summary, in.Reason, c.Version); len(probs) > 0 {
 		return toolErr("the proposal was not filed: %s", proposalProblems(probs))
 	}
+	// The card's own lines: nothing its owner could not see (the text itself
+	// is checked by the store, builtin.ProposeCharter).
+	for _, f := range []struct{ what, text string }{{"your summary", in.Summary}, {"your reason", in.Reason}} {
+		if err := builtin.CheckProposedText(f.what, f.text); err != nil {
+			return toolErr("the proposal was not filed: %s", strings.TrimPrefix(err.Error(), builtin.ErrInvalid.Error()+": "))
+		}
+	}
 	text := ""
 	if in.NewCharter != nil {
 		text = strings.ReplaceAll(*in.NewCharter, "\r\n", "\n")
@@ -217,6 +240,9 @@ func (s *Server) officerProposeInstructions(ctx context.Context, a agents.Agent,
 	case err == nil:
 	case errors.Is(err, builtin.ErrProposalOpen):
 		return toolErr("you already have a proposed change waiting for your owner: wait for their answer (one at a time)")
+	case errors.Is(err, builtin.ErrDeclinedRecently):
+		return toolErr("the proposal was not filed: your owner declined your last proposed change to your instructions less than an hour ago. " +
+			"Do not propose again yet; if you are unsure what they want, ask them in this chat")
 	case errors.Is(err, builtin.ErrStale):
 		return toolErr("your instructions changed while you drafted this: call %s, then propose again against them", officers.ToolBrief)
 	case errors.Is(err, builtin.ErrInvalid):
@@ -415,7 +441,13 @@ func sourceDriftHTML(st *builtin.TypeCharterState, now time.Time) string {
 // person who may change the officer Apply and Don't apply. An expired one
 // says nothing changed and offers no Apply; a stale one (the instructions
 // moved since) offers only Don't apply.
-func proposalCardHTML(sc officerScope, v declaredOfficerView, st builtin.TypeCharterState, editable bool, now time.Time) string {
+//
+// 🔴 THE TYPE IS SHARED. sharedBy officers work from these instructions
+// (builtin.Charter.SharedBy), and any of them may have proposed this: the card
+// names the one that did (in words, ui.OfficerSourceName — never its id) and,
+// when more than one shares them, says so before Apply, outside the collapsed
+// editor where the section's own line is.
+func proposalCardHTML(sc officerScope, v declaredOfficerView, st builtin.TypeCharterState, sharedBy int, editable bool, now time.Time) string {
 	p := st.Proposal
 	if p == nil {
 		return ""
@@ -432,12 +464,18 @@ func proposalCardHTML(sc officerScope, v declaredOfficerView, st builtin.TypeCha
 	}
 	var b strings.Builder
 	b.WriteString(`<div class="` + ui.OfficerProposalCardClass + `" data-proposal="` + esc(p.ID) + `" data-proposal-state="` + state + `">`)
-	b.WriteString(`<p class="text-xs font-medium text-fg2">It suggests a change to its instructions · ` + esc(ui.RelativeWhen(p.At, now)) + `</p>`)
+	b.WriteString(`<p class="text-xs font-medium text-fg2" data-proposal-by>` + esc(ui.OfficerSourceName(p.Officer)) + ` suggests a change to its instructions · ` +
+		esc(ui.RelativeWhen(p.At, now)) + `</p>`)
 	b.WriteString(`<p class="break-words text-base font-semibold text-fg" data-proposal-summary>` + esc(contract.Decision) + `</p>`)
 	b.WriteString(`<p class="break-words text-sm text-fg" data-proposal-why><span class="font-medium">Why: </span>` + esc(contract.WhyNow) + `</p>`)
 	if !expired && !stale {
-		b.WriteString(`<p class="text-sm text-fg2" data-proposal-recommend><span class="font-medium">Recommended: </span>` + esc(contract.Recommend) + ` — ` + esc(contract.RecommendWhy) + `</p>`)
+		// No recommendation (proposalContract): the decision is the owner's.
+		b.WriteString(`<p class="text-sm text-fg2" data-proposal-your-call>Your call: read the before and after first. Nothing changes unless you choose Apply.</p>`)
 		b.WriteString(`<p class="text-sm text-fg2" data-proposal-default><span class="font-medium">If you don't answer: </span>` + esc(contract.IfNoAnswer) + `</p>`)
+		if sharedBy > 1 {
+			b.WriteString(`<p class="` + ui.OfficerStaleClass + `" data-proposal-shared="` + strconv.Itoa(sharedBy) + `">` +
+				esc(fmt.Sprintf("%d officers share these instructions: applying this changes them for all %d.", sharedBy, sharedBy)) + `</p>`)
+		}
 		if st.PushedSHA256 != "" {
 			b.WriteString(`<p class="` + ui.OfficerStaleClass + `" data-proposal-differs-from-source>Its instructions are sent to muster from outside. ` +
 				`Applying this changes them here only, so they will differ from that source: copy the change there too, or the next time the source is sent it replaces this change.</p>`)
@@ -511,8 +549,7 @@ func (s *Server) handleOfficerInstructionsApply(w http.ResponseWriter, r *http.R
 		return
 	}
 	uid := authz.MustFrom(ctx).UserID
-	t, field, err := s.putOfficerType(ctx, sc.Owner, builtin.Type{Key: c.TypeKey, Name: st.Name, Policy: st.Policy, Charter: p.Charter,
-		Source: builtin.CharterSourceProposal, By: uid, IfVersion: st.Version, ClearProposal: p.ID})
+	t, field, err := s.putOfficerType(ctx, sc.Owner, proposalApplyWrite(st, c.TypeKey, *p, uid))
 	if problem := typeWriteProblem(field, err); problem != "" {
 		if !errors.Is(err, builtin.ErrStale) && !errors.Is(err, builtin.ErrInvalid) && field == "" {
 			s.logger.Printf("officers: user %d applying %s's proposal (owner %d): %v", uid, id, sc.Owner, err)
@@ -531,6 +568,19 @@ func (s *Server) handleOfficerInstructionsApply(w http.ResponseWriter, r *http.R
 	s.officerActionDone(w, r, sc, id, notice, nil)
 }
 
+// proposalApplyWrite is the type write person uid's Apply of proposal p
+// makes on type key (read as st): p's text, attributed to uid, the type's
+// CURRENT name and policy written back unchanged, and the proposal cleared.
+//
+// 🔴 ITS COMPARE-AND-SET IS ON p.BaseVersion — the version the before/after
+// was computed against — never on st.Version: a proposal made against an
+// older version is refused by the store (ErrStale) even if the handler's own
+// stale check were gone, so it can never overwrite a newer version.
+func proposalApplyWrite(st builtin.TypeCharterState, key string, p builtin.CharterProposal, uid int64) builtin.Type {
+	return builtin.Type{Key: key, Name: st.Name, Policy: st.Policy, Charter: p.Charter,
+		Source: builtin.CharterSourceProposal, By: uid, IfVersion: p.BaseVersion, ClearProposal: p.ID}
+}
+
 // handleOfficerInstructionsDecline is POST
 // /officers/{officer}/instructions/decline {proposal}: the proposal cleared,
 // nothing else written, and the officer told (an instructions.declined item).
@@ -545,7 +595,15 @@ func (s *Server) handleOfficerInstructionsDecline(w http.ResponseWriter, r *http
 		s.officerActionDone(w, r, sc, id, "instructions-declined", err)
 		return
 	}
-	p, err := s.officerStore.DropCharterProposal(ctx, sc.Owner, c.TypeKey, r.FormValue("proposal"))
+	now := time.Now()
+	// A real decline — of the open proposal, still applicable — starts the
+	// type's cooldown (builtin.ProposalDeclineCooldown); a Dismiss of an
+	// expired or stale one does not.
+	var declinedAt *time.Time
+	if op := st.Proposal; op != nil && op.ID == r.FormValue("proposal") && !op.Expired(now) && op.BaseVersion == st.Version {
+		declinedAt = &now
+	}
+	p, err := s.officerStore.DropCharterProposal(ctx, sc.Owner, c.TypeKey, r.FormValue("proposal"), declinedAt)
 	if errors.Is(err, builtin.ErrNoProposal) {
 		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, "That suggested change is no longer waiting.")
 		return
@@ -554,7 +612,6 @@ func (s *Server) handleOfficerInstructionsDecline(w http.ResponseWriter, r *http
 		s.officerActionDone(w, r, sc, id, "instructions-declined", err)
 		return
 	}
-	now := time.Now()
 	// An expired proposal was already "nothing changed"; a stale one could
 	// not be applied. Either way the officer that proposed it is told.
 	outcome := "declined"

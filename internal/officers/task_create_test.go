@@ -70,7 +70,7 @@ func TestEveryBuiltinKickoffTellsItToFileATask(t *testing.T) {
 	for _, o := range builtins {
 		got := officers.KickoffText(o, 1)
 		for _, want := range []string{
-			", officer_task_create, officer_task_handoff, officer_propose_instructions. They act for officer " + o.ID,
+			", officer_task_create, officer_task_handoff. They act for officer " + o.ID,
 			"do not escalate that you cannot do it: file a task on your owner's board with officer_task_create{item_id, title, body}",
 			"you may file at most 5 tasks a day and have at most 10 open",
 			"list, read and comment on with tasks_list, task_get, task_comment; you cannot mark one complete",
