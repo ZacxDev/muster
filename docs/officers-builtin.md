@@ -754,7 +754,7 @@ filled example of the kind sent, so the instance fixes it in one retry. The
 tool result is `{error, code: "ask_contract_refused", codes, fields,
 problems}`.
 
-**Rollout, per officer** (`officer_defs.ask_contract`, migration 0250): every
+**Rollout, per officer** (`officer_defs.ask_contract`, migration 0251): every
 officer starts in `warn` — an ask that breaks the contract is still filed as
 before, and its problems are returned to the officer under `ask_contract`
 with the date such asks are refused from. It moves to `refuse` by itself after **3 clean days** (three

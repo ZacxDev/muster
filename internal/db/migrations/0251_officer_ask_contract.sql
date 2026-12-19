@@ -1,4 +1,4 @@
--- muster 0250 — THE OFFICER ASK CONTRACT (internal/officers ask_contract.go
+-- muster 0251 — THE OFFICER ASK CONTRACT (internal/officers ask_contract.go
 -- CheckAskContract; internal/api officer_ask_contract.go; docs/officers-builtin.md
 -- "The ask contract").
 --
@@ -42,7 +42,7 @@
 --       default), true (applied now), false (never applied).
 --
 -- Columns on existing tables; they inherit the tables' row-level security,
--- no policy changes. Must apply after 0249 (the contiguity test refuses a
+-- no policy changes. Must apply after 0250 (the contiguity test refuses a
 -- gap). Idempotent. 🔴 RENUMBER IT at merge if main moved.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads the
@@ -57,7 +57,7 @@
 --   ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract_clean_days;
 --   ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract_warn_until;
 --   ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract;
---   DELETE FROM schema_migrations WHERE version = 250;
+--   DELETE FROM schema_migrations WHERE version = 251;
 -- [/rollback-sql]
 
 SET LOCAL lock_timeout = '3s';

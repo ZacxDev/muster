@@ -7,7 +7,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// AN OFFICER'S ASK CONTRACT, AS AN ASK STORES IT (migration 0250;
+// AN OFFICER'S ASK CONTRACT, AS AN ASK STORES IT (migration 0251;
 // internal/officers ask_contract.go is the validator)
 //
 // The contract's decision line is the ask's Headline, its why_now the Why's
@@ -66,7 +66,7 @@ func (c *Contract) EffectOf(options []string, label string) string {
 }
 
 // cleanContract checks n's contract against the parts of the ask that hold
-// the rest of it (the 0250 CHECK's rules, so a refusal names them before the
+// the rest of it (the 0251 CHECK's rules, so a refusal names them before the
 // database does): a question ask with a headline, a why and a no-answer line;
 // a decision's recommendation one of its options; effects aligned to the
 // options; never both a contract and violations.

@@ -11,7 +11,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
-// --- the ask contract's per-officer state (migration 0250) ---------------------
+// --- the ask contract's per-officer state (migration 0251) ---------------------
 
 // AskContractGate is the mode owner's officer's ask, checked at now with or
 // without a problem (violated), is judged under — warn or refuse — with the

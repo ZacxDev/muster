@@ -374,7 +374,7 @@ type Ask struct {
 	// too (internal/api chief_say_so.go).
 	SaySoMessageID int64 `json:"-"`
 	// Contract is an officer's ask that met the ask contract (New.Contract,
-	// migration 0250; contract.go), nil for every other ask.
+	// migration 0251; contract.go), nil for every other ask.
 	Contract *Contract `json:"-"`
 }
 
@@ -538,7 +538,7 @@ type New struct {
 	// as open.
 	Closed bool
 	// Contract is an officer's ask's contract when it met it (migration
-	// 0250; contract.go). Set ONLY by muster's officer paths, never from an
+	// 0251; contract.go). Set ONLY by muster's officer paths, never from an
 	// asker's arguments; Clean checks it against the ask's headline, why and
 	// options.
 	Contract *Contract

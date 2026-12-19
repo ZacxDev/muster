@@ -14,7 +14,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE ASK CONTRACT IN THE STORE (migration 0250): what an expired contract
+// THE ASK CONTRACT IN THE STORE (migration 0251): what an expired contract
 // ask does to its item (officers.PlanAskExpiry, applied by ResolveAsk), the
 // no-answer policy switch, and the per-officer rollout state.
 // ---------------------------------------------------------------------------

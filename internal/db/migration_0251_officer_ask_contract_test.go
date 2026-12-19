@@ -7,8 +7,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestMigration0250OfficerAskContract: at 0249 attention_asks has no contract
-// column (the control). At 0250 a row with no contract inserts as before; a
+// TestMigration0251OfficerAskContract: at 0250 attention_asks has no contract
+// column (the control). At 0251 a row with no contract inserts as before; a
 // contract row that meets the rules inserts; each rule the validator holds is
 // refused by its CHECK on its own (23514): a recommendation or a no-answer
 // default that is not an option, a decision with no default, effects that
@@ -19,9 +19,9 @@ import (
 // only), the first contract ask's time and the no-answer override (no
 // default: NULL is automatic). The body re-applies, and the header's
 // ROLLBACK block runs as written and the file applies again after it.
-func TestMigration0250OfficerAskContract(t *testing.T) {
+func TestMigration0251OfficerAskContract(t *testing.T) {
 	ctx := ctx0006(t)
-	pool := freshAt(ctx, t, "ms_0250_officer_ask_contract", 249)
+	pool := freshAt(ctx, t, "ms_0251_officer_ask_contract", 250)
 	column := func(table, col string) (def string, n int) {
 		t.Helper()
 		if err := pool.QueryRow(ctx, `SELECT coalesce(column_default, '') FROM information_schema.columns
@@ -31,9 +31,9 @@ func TestMigration0250OfficerAskContract(t *testing.T) {
 		return def, 1
 	}
 	if _, n := column("attention_asks", "contract"); n != 0 {
-		t.Fatal("control: attention_asks already has a contract column before 0250")
+		t.Fatal("control: attention_asks already has a contract column before 0251")
 	}
-	applyThroughFrom(ctx, t, pool, 250)
+	applyThroughFrom(ctx, t, pool, 251)
 
 	const ok = `{"kind":"decision","recommend":"Move it","recommend_why":"It is right.","on_expiry":"Keep it","option_effects":["I move it.","It stays."]}`
 	insert := func(kind, headline, why, options, contract string) error {
@@ -87,9 +87,9 @@ func TestMigration0250OfficerAskContract(t *testing.T) {
 		t.Fatalf("officer_defs_ask_contract_check = %q, %v", check, err)
 	}
 
-	mustExec(ctx, t, pool, readMigration(t, "0250_officer_ask_contract.sql"))
+	mustExec(ctx, t, pool, readMigration(t, "0251_officer_ask_contract.sql"))
 	if _, n := column("attention_asks", "contract"); n != 1 {
-		t.Fatal("re-applying 0250 dropped the contract column")
+		t.Fatal("re-applying 0251 dropped the contract column")
 	}
 	for _, stmt := range []string{
 		`ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS contract`,
@@ -100,15 +100,15 @@ func TestMigration0250OfficerAskContract(t *testing.T) {
 		`ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract_clean_days`,
 		`ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract_warn_until`,
 		`ALTER TABLE public.officer_defs DROP COLUMN IF EXISTS ask_contract`,
-		`DELETE FROM schema_migrations WHERE version = 250`,
+		`DELETE FROM schema_migrations WHERE version = 251`,
 	} {
 		mustExec(ctx, t, pool, stmt)
 	}
 	if _, n := column("attention_asks", "contract"); n != 0 {
 		t.Fatal("the ROLLBACK block did not drop the contract column")
 	}
-	applyThroughFrom(ctx, t, pool, 250)
+	applyThroughFrom(ctx, t, pool, 251)
 	if _, n := column("officer_defs", "ask_contract"); n != 1 {
-		t.Fatal("0250 did not re-apply after its ROLLBACK block")
+		t.Fatal("0251 did not re-apply after its ROLLBACK block")
 	}
 }

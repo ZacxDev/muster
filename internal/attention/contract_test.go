@@ -15,7 +15,7 @@ func contractNew() New {
 }
 
 // TestCleanChecksAContractAgainstItsAsk: a contract ask cleans; each rule the
-// 0250 CHECK holds is refused alone, before the database sees it.
+// 0251 CHECK holds is refused alone, before the database sees it.
 func TestCleanChecksAContractAgainstItsAsk(t *testing.T) {
 	if _, err := Clean(contractNew()); err != nil {
 		t.Fatalf("a contract ask: %v", err)
