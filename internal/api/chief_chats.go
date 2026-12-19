@@ -779,6 +779,10 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 		b.NewChatModels = agents.ClaudeCodeModels
 	}
 	b.OpenRouter = slices.Contains(rts, agents.SessionRuntimeOpencode)
+	if len(b.NewChatModels) > 0 || b.OpenRouter {
+		// The "+ New chat" menu names the chief's own model (no bare "Default").
+		b.DefaultModel = s.chiefDefaultModel(a)
+	}
 	// "Continue in a new session"'s runtimes: the same gate, labelled.
 	b.Runtimes = s.pickerRuntimes(ctx, a)
 	// 🔴 THE MESSAGE SEARCH ONLY ON THE VIEWER'S OWN CHIEF: its route
@@ -793,6 +797,30 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 	// (chief_limit.go).
 	s.limitBarFor(ctx, a, sess, b)
 	return b
+}
+
+// chiefDefaultModel is the model chief a's own chats — those opened on no
+// model of their own — run on, as the deployment's configuration ALREADY IN
+// MEMORY names it, for the "+ New chat" menu to name: a gateway chief's
+// configured model (its row, in hand), or the model the chief LLM pins every
+// request of the admin's claude-code chief to (MUSTER_CHIEF_LLM_MODEL,
+// EnableChiefLLM). "" when configuration does not name it — a claude-code chief
+// on its Claude account runs the account's default, which only the CLI knows.
+//
+// 🔴 NO STORE READ: it is asked on every draw of the chief's chat bar, so it
+// reads nothing but a and the server's own settings (an audit decision; it
+// read up to four usage rows per draw).
+func (s *Server) chiefDefaultModel(a agents.Agent) string {
+	if agents.ResolveKind(a.Kind) != agents.KindClaudeCode {
+		return a.Model
+	}
+	// 🔴 NOT WITH A CLAUDE TOKEN: Compose turns the proxy on whatever the
+	// credential, and a chief with MUSTER_CHIEF_CLAUDE_TOKEN runs on its Claude
+	// subscription's default, never on the proxy's model.
+	if s.chiefLLM != nil && !s.chiefLLM.claudeToken && ChiefLLMOwner(a.OwnerID) {
+		return s.chiefLLM.model
+	}
+	return ""
 }
 
 // chiefContextReader is the telemetry store's context read (chiefusage.PGStore).

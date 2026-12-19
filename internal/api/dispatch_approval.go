@@ -262,13 +262,12 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
 	}
 	where := one(r.target)
-	l, modelShown := filledTargetLabel(r.target, r.model)
-	if l != r.target {
+	if l := dispatchTargetLabel(r.target); l != r.target {
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if r.model != "" && !modelShown {
-		b.WriteString(", model " + one(r.model))
+	if m := dispatchModelName(r.model); m != "" {
+		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
 	switch {

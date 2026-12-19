@@ -341,8 +341,8 @@ func TestTheStripSwitchesAndManagesChats(t *testing.T) {
 		if strings.Contains(html, "surface=chief-panel") {
 			t.Errorf("%s: a page action asks for the panel's answer", c.kind)
 		}
-		// "+ New session", at the drawer's top, before the rows.
-		plus := regexp.MustCompile(`<form hx-post="/agents/42/sessions/side" hx-swap="none" class="contents"><button type="submit" ` + chiefSideChatAttr + `="" title="New chat"[^>]*>.*?<span>New chat</span></button></form><nav aria-label="Chief sessions">`)
+		// "+ New chat", at the drawer's top, before the rows.
+		plus := regexp.MustCompile(`<form hx-post="/agents/42/sessions/side" hx-swap="none" class="contents"><button type="submit" ` + chiefSideChatAttr + `="" title="New chat"[^>]*>.*?<span>New chat</span></button></form></div><nav aria-label="Chief sessions">`)
 		if !plus.MatchString(html) {
 			t.Errorf("%s: no New session posting to the side chat route above the rows", c.kind)
 		}

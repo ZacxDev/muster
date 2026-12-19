@@ -1266,7 +1266,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			return agentprovision.ChiefLLMRouted(ctx, ag, rule)
 		}
 		if err := srv.EnableChiefLLM(api.ChiefLLM{Model: cfg.ChiefLLMModel, Key: cfg.AgentOpenRouterKey, Upstream: upstream,
-			Routed: routed}); err != nil {
+			Routed: routed, ClaudeToken: cfg.ChiefClaudeToken != ""}); err != nil {
 			a.Close()
 			if cfg.chiefCompose() {
 				return nil, fmt.Errorf("%s=%s: %w", envChiefRuntime, chiefRuntimeCompose, err)

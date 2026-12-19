@@ -266,39 +266,49 @@ type dispatchChoice struct {
 	When   string `json:"when"`
 }
 
-// dispatchTargetLabel is a pod target in the owner's words: what the refusal's
-// choices offer, and what a started agent's card says it runs on
-// (dispatchRuntimeLabel, chat_log_live.go).
+// dispatchTargetLabel is a pod target in the owner's words — THE ONE MAPPING
+// from a target to its name: what the refusal's choices offer, what an
+// approval card and its phone summary say a start runs on, and what a task
+// card's start and Release & dispatch buttons name (dispatchOptionLabel,
+// releaseDispatchLabel), each read back by dispatchLabelTarget. Words only —
+// no placeholder for the chief to fill: a label is shown to the owner as it
+// is (the gateway's held a "<model>" slot, drawn raw on the approval card).
 func dispatchTargetLabel(target string) string {
 	switch target {
 	case "pod/claude-code":
-		return "Claude Code (your Claude account)"
+		return "Claude Code"
 	case "pod/gateway":
-		return "Gateway (OpenRouter model: " + dispatchModelSlot + ")"
+		return "OpenRouter"
 	}
 	return target
 }
 
-// dispatchModelSlot is the placeholder in dispatchTargetLabel's gateway label:
-// the chief fills it with the model when it offers the choice.
-const dispatchModelSlot = "<model>"
-
-// filledTargetLabel is target in the owner's words with its model filled in,
-// for a text muster shows the owner ITSELF (an approval card, its phone
-// summary): dispatchTargetLabel's placeholder never reaches them. inLabel
-// reports whether the label now names the model (so the text need not repeat
-// it). A gateway target with no model yet says so.
-func filledTargetLabel(target, model string) (label string, inLabel bool) {
-	l := dispatchTargetLabel(target)
-	if !strings.Contains(l, dispatchModelSlot) {
-		return l, false
-	}
-	m := strings.TrimPrefix(strings.TrimSpace(model), agents.OpenRouterModelPrefix)
-	if m == "" {
-		return strings.Replace(l, dispatchModelSlot, "not chosen yet", 1), false
-	}
-	return strings.Replace(l, dispatchModelSlot, m, 1), true
+// dispatchModelName is a start's model as the owner reads it beside its
+// target's name: an OpenRouter id without the route's "openrouter/" prefix.
+func dispatchModelName(model string) string {
+	return strings.TrimPrefix(strings.TrimSpace(model), agents.OpenRouterModelPrefix)
 }
+
+// dispatchLabelTargets are the pod targets with words of their own.
+var dispatchLabelTargets = []string{"pod/claude-code", "pod/gateway"}
+
+// dispatchLabelTarget is the target a name in a button names: one
+// dispatchTargetLabel gives, or a raw pod/ target (any other kind's label,
+// and the buttons' old wording); ok false for neither.
+func dispatchLabelTarget(name string) (string, bool) {
+	for _, t := range dispatchLabelTargets {
+		if name == dispatchTargetLabel(t) {
+			return t, true
+		}
+	}
+	if rawPodTargetRE.MatchString(name) {
+		return name, true
+	}
+	return "", false
+}
+
+// rawPodTargetRE is a raw pod target, of any kind.
+var rawPodTargetRE = regexp.MustCompile(`^pod/[a-z-]+$`)
 
 // dispatchTargetWhen is when a pod target is the one, in the mapping the
 // tool's description states.
@@ -537,13 +547,31 @@ func renderChiefRelay(text string, onTask bool) string {
 }
 
 // dispatchOptionLabel is task_route_attention's agent_dispatch option for
-// target: the button the owner taps and the answer the chief receives.
+// target: the button the owner taps and the answer the chief receives — the
+// target by its one name (dispatchTargetLabel), never the tool's name and the
+// raw target (it said "agent_dispatch on pod/gateway: start a new agent on it").
 func dispatchOptionLabel(target string) string {
-	return "agent_dispatch on " + target + ": start a new agent on it"
+	return dispatchOptionLead + dispatchTargetLabel(target)
 }
 
-// dispatchOptionRE reads the target back out of a dispatchOptionLabel answer.
-var dispatchOptionRE = regexp.MustCompile(`^agent_dispatch on (pod/[a-z-]+): start a new agent on it$`)
+// dispatchOptionLead begins every dispatchOptionLabel.
+const dispatchOptionLead = "Start a new agent on "
+
+// legacyDispatchOptionRE is the option's old wording, still read back: an ask
+// filed before the change keeps the options it was filed with.
+var legacyDispatchOptionRE = regexp.MustCompile(`^agent_dispatch on (pod/[a-z-]+): start a new agent on it$`)
+
+// dispatchOptionTarget is the target an agent_dispatch option's answer names,
+// ok false for an answer that is none.
+func dispatchOptionTarget(answer string) (string, bool) {
+	if name, ok := strings.CutPrefix(answer, dispatchOptionLead); ok {
+		return dispatchLabelTarget(name)
+	}
+	if m := legacyDispatchOptionRE.FindStringSubmatch(answer); m != nil {
+		return m[1], true
+	}
+	return "", false
+}
 
 // agentDispatchNotTheOwnersTarget refuses a target other than the one the
 // owner picked on the task's ask.
@@ -574,11 +602,11 @@ type ownerChoice struct {
 // task_route_attention's options.
 func choiceOf(answer string) (ownerChoice, bool) {
 	answer = sameWords(answer)
-	if m := dispatchOptionRE.FindStringSubmatch(answer); m != nil {
-		return ownerChoice{target: m[1]}, true
+	if t, ok := dispatchOptionTarget(answer); ok {
+		return ownerChoice{target: t}, true
 	}
-	if m := releaseDispatchRE.FindStringSubmatch(answer); m != nil {
-		return ownerChoice{target: m[1], repo: m[2], repoBound: true}, true
+	if t, repo, ok := releaseDispatchOf(answer); ok {
+		return ownerChoice{target: t, repo: repo, repoBound: true}, true
 	}
 	if answer == releaseOnlyLabel {
 		return ownerChoice{releasedOnly: true}, true

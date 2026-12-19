@@ -24,6 +24,10 @@ import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-se
 // token, so every turn it is sent fails before anything leaves the server:
 // what is under test is the picker, the stored session and the list.
 
+// OWN_MODEL is the "+ New chat" menu's first entry, the chief's own model:
+// "<model> (default)" where the configuration names it, else "Default model"
+// (internal/ui chiefDefaultModelLabel).
+const OWN_MODEL = /\(default\)$|^Default model$/;
 const origin = `http://localhost:${chiefRuntimesPort}`;
 const chief = 'e2e-runtimes-chief-' + Date.now().toString(36);
 
@@ -105,11 +109,12 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   const tab = sessionsTab(page, 'panel');
   const menu = page.locator('#chief-panel-new-chat-menu');
 
-  // The "+" menu: Default and the Claude models; the retired gateway entry
-  // draws nothing, and there is no OpenRouter search on this server.
-  await tab.locator('button[data-chief-side-chat]').tap();
+  // The "+ New chat" chevron's menu: the chief's own model (named) and the
+  // Claude models; the retired gateway entry draws nothing, and there is no
+  // OpenRouter search on this server.
+  await tab.locator('button[data-chief-new-chat-models]').tap();
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku']);
+  await expect(menu.getByRole('menuitem')).toHaveText([OWN_MODEL, 'Opus', 'Sonnet', 'Haiku']);
   await expect(menu.locator('[data-chief-new-chat-openrouter]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   // The original chat is the primary, and names no model of its own.
@@ -127,7 +132,7 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   for (const model of ['Sonnet', 'Haiku']) {
     const was = await active.getAttribute('data-chief-active-session');
     await openPanelTab(page);
-    await tab.locator('button[data-chief-side-chat]').tap();
+    await tab.locator('button[data-chief-new-chat-models]').tap();
     await expect(menu).toBeVisible();
     await menu.getByRole('menuitem', { name: model }).tap();
     await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
@@ -487,27 +492,27 @@ for (const vp of [
   });
 }
 
-// THE SIDE CHAT "+" MODEL MENU (internal/ui chiefNewChatChip): with the
-// runtimes gate on, "+ New session" in the chief page's sessions dropdown opens a
-// small menu
-// (Default, Opus, Sonnet, Haiku), not a modal. Sonnet opens a new side chat on
+// THE SIDE CHAT "+" MODEL MENU (internal/ui chiefNewChatControl): with the
+// runtimes gate on, the chevron beside "+ New chat" in the chief page's
+// sessions dropdown opens a small menu (the chief's own model, named; Opus,
+// Sonnet, Haiku), not a modal; "+ New chat" itself opens a chat at once. Sonnet opens a new side chat on
 // sonnet: its row is current and carries "sonnet" as its model (so does the
 // bar naming the chat on screen; neither draws it), the cursor is in its
 // message box, and the model is the STORED one (a reload carries it again). The gate-off
 // "+" (a chat at once) is chief-ux.spec.ts's.
-test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
+test('the "+ New chat" chevron opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
   const strip = () => sessionsTab(page, 'page');
   const chipIds = () => strip().locator('[data-chief-chip]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip') ?? ''));
   const menu = page.locator('#chief-new-chat-menu');
   // pick taps "+", then the entry named name, and returns the chat it landed on.
-  const pick = async (name: string) => {
+  const pick = async (name: string | RegExp) => {
     const url0 = page.url();
-    const plus = strip().locator('button[data-chief-side-chat]');
+    const plus = strip().locator('button[data-chief-new-chat-models]');
     await openSessions(strip(), true);
-    await expect(plus).toHaveAccessibleName('New chat');
+    await expect(plus).toHaveAccessibleName('New chat on another model');
     await plus.tap();
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku']);
+    await expect(menu.getByRole('menuitem')).toHaveText([OWN_MODEL, 'Opus', 'Sonnet', 'Haiku']);
     // A menu, not a navigation: nothing is opened yet.
     expect(page.url()).toBe(url0);
     await menu.getByRole('menuitem', { name }).tap();
@@ -524,7 +529,7 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   // of theirs, so it is new, untagged, and makes the Sonnet pick below a new
   // chat too.
   let before = await chipIds();
-  const def = await pick('Default');
+  const def = await pick(OWN_MODEL);
   expect(before, 'Default opened a NEW chat').not.toContain(def);
   await expect(strip().locator(`[data-chief-chat-row="${def}"]`)).toHaveAttribute('aria-current', 'true');
   expect(chatModel(chief, def), 'Default is the chief\'s own model').toBe('');
@@ -559,7 +564,7 @@ test('the header\'s context chip: a tap opens its popover naming the model, and 
   await page.goto(origin + '/agents/' + chief);
   const tab = sessionsTab(page, 'page');
   await openSessions(tab, true);
-  const plus = tab.locator('button[data-chief-side-chat]');
+  const plus = tab.locator('button[data-chief-new-chat-models]');
   const menu = page.locator('#chief-new-chat-menu');
   const url0 = page.url();
   await plus.tap();

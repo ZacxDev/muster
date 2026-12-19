@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/notes"
 )
 
 // The chief's approval card says what muster KNOWS. A card raised in a turn
@@ -46,32 +47,45 @@ func TestTheApprovalCardSaysWhatMusterKnows(t *testing.T) {
 	}
 }
 
-// 🔴 THE GATEWAY LABEL'S <model> PLACEHOLDER NEVER REACHES THE OWNER. It is
-// the chief's to fill when it offers the choice (the refusal's choices keep
-// it); the approval card and the phone's summary fill it with the model, or
-// say none is chosen yet — and do not name the model twice.
+// 🔴 NO PLACEHOLDER REACHES THE OWNER. The approval card names the target by
+// its one name (dispatchTargetLabel, which holds no slot for the chief to
+// fill — the gateway's "<model>" was drawn raw on the card) and the model
+// after it, once.
 func TestTheApprovalCardNamesTheGatewayModel(t *testing.T) {
 	q, _ := approvalQuestionFor(approvalRequest{target: "pod/gateway", model: "openrouter/vendor-x/model-y-2", prompt: "reply hello"}, false, false)
-	if strings.Contains(q, dispatchModelSlot) {
+	if strings.Contains(q, "<model>") {
 		t.Fatalf("the card shows the placeholder:\n%s", q)
 	}
-	if !strings.Contains(q, "On: Gateway (OpenRouter model: vendor-x/model-y-2) (pod/gateway)\n") {
-		t.Errorf("the card's On line does not name the model:\n%s", q)
+	if !strings.Contains(q, "On: OpenRouter (pod/gateway), model vendor-x/model-y-2\n") {
+		t.Errorf("the card's On line:\n%s", q)
 	}
 	if strings.Count(q, "model-y-2") != 1 {
 		t.Errorf("the model is named %d times:\n%s", strings.Count(q, "model-y-2"), q)
 	}
-	q, _ = approvalQuestionFor(approvalRequest{target: "pod/gateway", prompt: "reply hello"}, false, false)
-	if strings.Contains(q, dispatchModelSlot) || !strings.Contains(q, "OpenRouter model: not chosen yet") {
-		t.Errorf("a gateway card with no model:\n%s", q)
-	}
-	// Claude Code's label has no slot: its model follows it, as before.
 	q, _ = approvalQuestionFor(approvalRequest{target: "pod/claude-code", model: "claude-opus-5-5", prompt: "x"}, false, false)
-	if !strings.Contains(q, "On: Claude Code (your Claude account) (pod/claude-code), model claude-opus-5-5\n") {
+	if !strings.Contains(q, "On: Claude Code (pod/claude-code), model claude-opus-5-5\n") {
 		t.Errorf("a claude-code card:\n%s", q)
 	}
-	// The chief's own choices keep the slot (it fills it when it asks).
-	if dispatchTargetLabel("pod/gateway") != "Gateway (OpenRouter model: <model>)" {
-		t.Errorf("the chief's choice label changed: %q", dispatchTargetLabel("pod/gateway"))
+	for _, target := range []string{"pod/gateway", "pod/claude-code"} {
+		if l := dispatchTargetLabel(target); strings.ContainsAny(l, "<>") {
+			t.Errorf("%s: its name %q holds a placeholder", target, l)
+		}
+	}
+}
+
+// 🔴 THE PHONE'S SUMMARY NAMES THE GATEWAY MODEL: the target by its one name
+// and the model beside it, without the route's "openrouter/" prefix (the
+// gateway's name says no model, so the summary lost it when the label's
+// placeholder went).
+func TestThePhoneSummaryNamesTheGatewayModel(t *testing.T) {
+	r := approvalRequest{task: notes.Note{ID: 7, Title: "Fix the loader"}, onTask: true, target: "pod/gateway",
+		model: "openrouter/vendor-s/model-s-3", prompt: "brief"}
+	lines := strings.Split(officerCardSummary(r, handoffCard{}, false), "\n")
+	if len(lines) < 2 || lines[1] != "On: OpenRouter, vendor-s/model-s-3" {
+		t.Errorf("the On line: %q", lines)
+	}
+	r.target, r.model = "pod/claude-code", ""
+	if lines := strings.Split(officerCardSummary(r, handoffCard{}, false), "\n"); lines[1] != "On: Claude Code" {
+		t.Errorf("no model: %q", lines[1])
 	}
 }

@@ -216,7 +216,8 @@ func TestTheChiefPageOffersTheModelMenuOnlyWithTheGate(t *testing.T) {
 	for _, m := range newChatEntryRE.FindAllStringSubmatch(page(primary.ID), -1) {
 		got = append(got, m[1])
 	}
-	if want := []string{"", "opus", "sonnet", "haiku"}; strings.Join(got, ",") != strings.Join(want, ",") {
+	// Twice: the sessions dropdown's "+ New chat" menu, and the bar's own.
+	if want := []string{"", "opus", "sonnet", "haiku", "", "opus", "sonnet", "haiku"}; strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("gate on: the menu's entries are %q, want %q", got, want)
 	}
 

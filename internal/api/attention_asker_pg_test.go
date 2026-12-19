@@ -417,7 +417,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 	res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "Who should take it?"})
 	var out struct {
 		ID      int64    `json:"id"`
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 || !containsStr(out.Offered, agentDispatchTool) {
 		t.Fatalf("task_route_attention answered %s", res)
@@ -449,7 +449,7 @@ func TestTheChiefsTaskAskOffersItsActionsOnItsFilteredAsksPage(t *testing.T) {
 	if !asksListed(page)[out.ID] {
 		t.Fatalf("the chief's filtered Asks page does not list its ask %d", out.ID)
 	}
-	for _, want := range []string{`data-attention-option>agent_dispatch on pod/`, `hx-post="/asks/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
+	for _, want := range []string{`data-attention-option>Start a new agent `, `hx-post="/asks/asks/` + strconv.FormatInt(out.ID, 10) + `/answer"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the chief's filtered Asks page lacks %q", want)
 		}
