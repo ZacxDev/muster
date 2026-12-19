@@ -647,6 +647,61 @@ func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bo
 	return d, true, nil
 }
 
+// heldDeclines reports whether label, an answer to the card whose stored
+// options are options, is that card's REFUSAL: one of its own stored options,
+// whose value in its dispatch hold (d.Options, written when the card was
+// filed) is declineValue. THE ONE predicate for "this answer declines the
+// start": completeHeld reads it from the answered row, startCardDecline from
+// an answer about to be recorded. Structural — the hold's own option values,
+// never the label's words.
+func heldDeclines(d heldDetail, options []string, label string) bool {
+	label = strings.TrimSpace(label)
+	return slices.Contains(options, label) && d.Options[label] == declineValue
+}
+
+// startCardDecline reports whether answer, given to ask id through
+// attention_answer, is the refusal option (heldDeclines) of a chief's
+// "start this agent?" card: an owner card whose dispatch hold is an approval
+// (heldDetail.Approval — the approval, repository and clone cards). Such an
+// answer is the one MCP answer an owner card takes (attention.Store.
+// DeclineCardFromSession), and the step-up gate files no confirmation card
+// for it (hostStepUpGate).
+//
+// 🔴 WHY A DECLINE NEEDS NO STEP-UP (operator decision): the step-up and the
+// owner-door rule exist because an answer could make something run in the
+// owner's name. Declining a start runs nothing — the hold is never completed
+// (completeHeld refuses it as declined, from any door) — so it is the safe
+// direction. Approving, "Change repo" and every typed answer keep the owner's
+// doors only. The accepted risk: on a machine that runs host officers or other
+// agents as the owner's user, one of them can name the owner's pane and
+// decline the owner's pending start; it is recorded as answered over MCP from
+// that host and session, and the chief is told. A session muster started for
+// the chief is still refused (ownersOwnSession).
+//
+// It does NOT read the card's status: a decline of a card already settled is
+// then refused by the store as no longer open, with no confirmation card. A
+// card or hold that cannot be read is not a decline (the answer takes the
+// ordinary path).
+func (s *Server) startCardDecline(ctx context.Context, id int64, answer string) bool {
+	st := s.hostDispatches()
+	if st == nil || s.ext.Attention == nil || id <= 0 {
+		return false
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerCard || a.Kind == attention.KindNotice {
+		return false
+	}
+	h, err := st.CardHoldByAsk(ctx, id)
+	if err != nil {
+		return false
+	}
+	var d heldDetail
+	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval || d.AskID != id {
+		return false
+	}
+	return heldDeclines(d, a.Options, answer)
+}
+
 // approvalNext is a held answer's "next" for an approval card.
 func approvalNext(blank string) string {
 	if blank == blankClone {

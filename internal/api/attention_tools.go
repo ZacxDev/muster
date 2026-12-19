@@ -394,7 +394,9 @@ func attentionAnswerToolDef() agents.ToolDef {
 			"through MCP from this host and session); it counts as your owner's own words, also as a dispatch's instructions, so relay only " +
 			"words your owner actually gave you. answer is free " +
 			"text or one of the ask's options. You cannot answer an ask raised by a session on this same host, nor one that is no longer open, " +
-			"nor a card only your owner answers themselves (such as a card asking to start an agent).",
+			"nor a card only your owner answers themselves (such as a card asking to start an agent) — with ONE exception: you can DECLINE a " +
+			"card asking to start an agent, by answering exactly its refusal option (\"" + declineLabel + "\"). That settles it at once, starts " +
+			"nothing and needs no confirmation from your owner; approving it, changing its repository or any other answer stays your owner's own.",
 		Parameters: objSchema(map[string]any{
 			"id":      intProp("The ask's id, as the Attention view shows it. Give this OR task_id.", 1, 1<<53),
 			"task_id": intProp("The task the ask is about (the number in \"Task #N needs you\"). Give this OR id.", 1, 1<<53),
@@ -502,23 +504,8 @@ func (s *Server) attentionAnswerOwnerCard(ctx context.Context, c toolCaller, arg
 	if s.ext.Attention == nil {
 		return ""
 	}
-	var in struct {
-		ID     *int64 `json:"id"`
-		TaskID *int64 `json:"task_id"`
-	}
-	if json.Unmarshal([]byte(orEmptyJSON(arguments)), &in) != nil || (in.ID == nil) == (in.TaskID == nil) {
-		return ""
-	}
-	var id int64
-	if in.ID != nil {
-		id = *in.ID
-	} else {
-		var bad string
-		if id, bad = s.openAskForTask(ctx, *in.TaskID); bad != "" {
-			return ""
-		}
-	}
-	if id <= 0 {
+	id, _, ok := s.attentionAnswerTarget(ctx, arguments)
+	if !ok {
 		return ""
 	}
 	a, err := s.ext.Attention.Get(ctx, id)
@@ -530,6 +517,31 @@ func (s *Server) attentionAnswerOwnerCard(ctx context.Context, c toolCaller, arg
 		return s.attentionAnswerErr(id, a, src, err)
 	}
 	return attentionAnswerOwnerCardRefusal(id)
+}
+
+// attentionAnswerTarget is the ask an attention_answer call's arguments name
+// — its id, or the one open ask of its task_id (openAskForTask) — and the
+// answer it gives; ok false for arguments that name none (the tool itself then
+// answers as it always does). The step-up gate's reads of the call
+// (attentionAnswerOwnerCard, the start card's decline) resolve it here.
+func (s *Server) attentionAnswerTarget(ctx context.Context, arguments string) (id int64, answer string, ok bool) {
+	var in struct {
+		ID     *int64 `json:"id"`
+		TaskID *int64 `json:"task_id"`
+		Answer string `json:"answer"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(arguments)), &in) != nil || (in.ID == nil) == (in.TaskID == nil) {
+		return 0, "", false
+	}
+	if in.ID != nil {
+		id = *in.ID
+	} else {
+		var bad string
+		if id, bad = s.openAskForTask(ctx, *in.TaskID); bad != "" {
+			return 0, "", false
+		}
+	}
+	return id, in.Answer, id > 0
 }
 
 // openAskForTask is the id of the ONE open ask of the caller's owner about

@@ -728,6 +728,14 @@ func (s *Server) completeHeld(ctx context.Context, in agentDispatchIn, t *hostTa
 		c.refusal = fmt.Sprintf(agentDispatchHeldNone, in.RequestKey)
 		return c
 	}
+	// 🔴 A DECLINE BINDS FROM ANY DOOR: it starts nothing, so it is the one
+	// answer attention_answer records on an owner card
+	// (DeclineCardFromSession), and it is read before the door rule below,
+	// which guards what an answer can START.
+	if heldDeclines(d, ask.Options, ask.Answer) {
+		c.refusal = agentDispatchHeldDeclined
+		return c
+	}
 	if !ask.AnsweredVia.OwnerDoor() {
 		c.refusal = agentDispatchHeldDoor
 		return c

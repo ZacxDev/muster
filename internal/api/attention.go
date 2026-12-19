@@ -1700,6 +1700,9 @@ func attentionTag(key string) string { return "attention-" + key }
 func (s *Server) askSettled(a attention.Ask) {
 	s.attentionClear(a.Owner, attentionAskKey(a.ID))
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
+	// A confirmation card that would answer this ask can only be refused now:
+	// it is closed with it (host_stepup.go).
+	s.closeAnswerStepUps(a)
 }
 
 // attentionRepushAfter: a session that goes waiting again within this long of
@@ -2884,6 +2887,10 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 		// A team member's answer to a team agent's page share card: its own
 		// recording door (page_share.go recordTeamPageCardAnswer).
 		a, err = s.recordTeamPageCardAnswer(ctx, id, answer)
+	} else if src.ViaSession() && s.startCardDecline(ctx, id, answer) {
+		// The refusal of a chief's "start this agent?" card: the one answer
+		// attention_answer records on an owner card (startCardDecline says why).
+		a, err = s.ext.Attention.DeclineCardFromSession(ctx, id, answer, src.Host, src.Session)
 	} else if src.ViaSession() {
 		a, err = s.ext.Attention.AnswerFromSession(ctx, id, answer, src.Host, src.Session)
 	} else {

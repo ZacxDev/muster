@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -83,7 +84,10 @@ import (
 // machine, force included (operator decision "fully ungated"; its accepted
 // risk is stated at its entry in hostStepUpExempt); and session_route, on
 // every machine, with the reply to a session's route above (operator decision
-// "exempt both"; its accepted risk is at its entry in hostStepUpExempt).
+// "exempt both"; its accepted risk is at its entry in hostStepUpExempt); and
+// an attention_answer that DECLINES a chief's "start this agent?" card with
+// its own refusal option (operator decision: declining starts nothing; its
+// accepted risk is at startCardDecline).
 // ---------------------------------------------------------------------------
 
 // hostStepUpTools is THE LEDGER of the mirror door's owner-authority tools, by
@@ -305,6 +309,69 @@ func (h *hostDecisions) peek(id int64) (hostDecision, bool) {
 	return d, ok
 }
 
+// answering is the confirmation cards (ids, sorted) whose pending decision is
+// owner's attention_answer naming ask id by its id. A call that named the ask
+// by task_id is not matched: which ask it answers is resolved only when it runs.
+func (h *hostDecisions) answering(owner, id int64) []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []int64
+	for card, d := range h.pending {
+		if d.owner != owner || d.tool != attentionAnswerTool || d.confirm != nil {
+			continue
+		}
+		var in struct {
+			ID *int64 `json:"id"`
+		}
+		if json.Unmarshal([]byte(orEmptyJSON(d.args)), &in) == nil && in.ID != nil && *in.ID == id {
+			out = append(out, card)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// closeAnswerStepUps withdraws every open confirmation card whose pending
+// decision would answer ask a — an attention_answer naming it — now that a is
+// settled (askSettled: answered on any door, withdrawn, expired). Such a card
+// could only be refused if confirmed (the ask is no longer open), so it is not
+// left pending in front of the owner: it is withdrawn by the store's open-only
+// update and its decision dropped. The same claim as a Confirm
+// (hostDecisionForAnswer): a card another door is deciding right now is that
+// door's, and is left as it is.
+func (s *Server) closeAnswerStepUps(a attention.Ask) {
+	if s.ext.Attention == nil || a.ID <= 0 || a.Status == attention.Open {
+		return
+	}
+	cards := s.hostDecisions.answering(a.Owner, a.ID)
+	if len(cards) == 0 {
+		return
+	}
+	// askSettled carries no context (its callers' may already be done): a
+	// bounded one of its own, as the ask's owner.
+	bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx := s.attentionPrincipal(bg, a.Owner)
+	for _, id := range cards {
+		if _, claimed := s.hostDecisions.claim(id); !claimed {
+			continue
+		}
+		card, err := func() (attention.Ask, error) {
+			defer s.hostDecisions.settled(id)
+			return s.ext.Attention.Cancel(ctx, id)
+		}()
+		switch {
+		case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):
+			continue
+		case err != nil:
+			s.logger.Printf("step-up: ask %d settled: withdraw its confirmation card %d: %v", a.ID, id, err)
+			continue
+		}
+		s.logger.Printf("step-up: card %d withdrawn: the ask it would answer, %d, is %s", id, a.ID, a.Status)
+		s.askSettled(card)
+	}
+}
+
 // hostOfficersOnMachine is what gates owner's machine host: the host officers
 // of owner declared on it, and every officer one of whose windows is still
 // open there (hostOfficerWindowsOpen). A non-empty answer gates the door.
@@ -473,6 +540,14 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// answer path's own lapse rule (attentionAnswerOwnerCard). An uncovered
 	// machine's call is not the gate's at all: the tool answers it.
 	if name == attentionAnswerTool && own == "" {
+		// 🔴 THE ONE CARVE-OUT FOR AN OWNER CARD: the refusal option of a
+		// chief's "start this agent?" card (startCardDecline, structural: its
+		// dispatch hold's option values). Declining starts nothing, so it files
+		// no confirmation card — the tool records it, or refuses it when the
+		// card is no longer open. Approving, and any other answer, is unchanged.
+		if id, answer, ok := s.attentionAnswerTarget(ctx, args); ok && s.startCardDecline(ctx, id, answer) {
+			return "", false
+		}
 		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
 			return why, true
 		}
