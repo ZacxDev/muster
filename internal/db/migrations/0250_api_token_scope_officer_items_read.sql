@@ -1,4 +1,4 @@
--- muster 0247 — THE 'officer-items-read' PERSONAL API TOKEN SCOPE
+-- muster 0250 — THE 'officer-items-read' PERSONAL API TOKEN SCOPE
 -- (internal/apitokens ScopeOfficerItemsRead; internal/api
 -- token_officer_items.go; docs/auth.md "Token scopes").
 --
@@ -38,7 +38,7 @@
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_approved_scope CHECK (approved_for IS NULL OR scope IN ('task-delivery', 'owner-asks', 'officer-relay'));
 --   ALTER TABLE public.api_tokens DROP CONSTRAINT IF EXISTS api_tokens_scope_check;
 --   ALTER TABLE public.api_tokens ADD CONSTRAINT api_tokens_scope_check CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay'));
---   DELETE FROM schema_migrations WHERE version = 247;
+--   DELETE FROM schema_migrations WHERE version = 250;
 
 SET LOCAL lock_timeout = '3s';
 

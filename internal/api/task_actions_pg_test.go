@@ -55,18 +55,24 @@ func TestTheActionsOfferedOnATaskAreExactlyTheToolsThatWouldAct(t *testing.T) {
 					res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "Who should take it?"})
 					var out struct {
 						ID      int64    `json:"id"`
-						Offered []string `json:"actions_offered"`
+						Offered offeredTools `json:"actions_offered"`
 					}
 					if err := json.Unmarshal([]byte(res), &out); err != nil || out.ID <= 0 || out.Offered == nil {
 						t.Fatalf("task_route_attention answered %s", res)
+					}
+					// Each entry's button (its label), as the chief is handed it.
+					var full struct {
+						Offered []offeredAction `json:"actions_offered"`
+					}
+					if err := json.Unmarshal([]byte(res), &full); err != nil {
+						t.Fatal(err)
 					}
 					ask, err := f.srv.ext.Attention.Get(f.asOwner, out.ID)
 					if err != nil {
 						t.Fatal(err)
 					}
-					// Every button names one offered action — agent_dispatch once
-					// per target ("agent_dispatch on <target>: …") — and every
-					// offered action has a button.
+					// Every button is one offered entry's label — agent_dispatch
+					// once per target — and every offered action has a button.
 					offered := map[string]bool{}
 					for _, tool := range out.Offered {
 						offered[tool] = true
@@ -74,9 +80,9 @@ func TestTheActionsOfferedOnATaskAreExactlyTheToolsThatWouldAct(t *testing.T) {
 					buttoned := map[string]bool{}
 					for i, opt := range ask.Options {
 						named := ""
-						for tool := range offered {
-							if strings.HasPrefix(opt, tool+": ") || strings.HasPrefix(opt, tool+" on pod/") {
-								named = tool
+						for _, e := range full.Offered {
+							if e.Label == opt && offered[e.Tool] {
+								named = e.Tool
 							}
 						}
 						if named == "" {
@@ -135,7 +141,7 @@ func TestATaskWithALiveAgentOffersForwardNotDispatch(t *testing.T) {
 	}
 	res := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": n.ID, "note": "?"})
 	var out struct {
-		Offered []string `json:"actions_offered"`
+		Offered offeredTools `json:"actions_offered"`
 	}
 	if err := json.Unmarshal([]byte(res), &out); err != nil {
 		t.Fatal(res)

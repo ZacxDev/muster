@@ -336,6 +336,8 @@ and `muster server mirror token ls` lists them).
   [tags](#session-tags) on it (`needs-review`). The Sessions dock's filter
   matches the same words. The arrows move and Enter opens
   it. On a page with no switcher it searches the sidebar's list.
+  A session's result, like its Sessions dock row, starts with its
+  repository chip: see [the repository chip](focus.md#the-repository-chip).
 
   The same box finds more than sessions. It also lists:
 

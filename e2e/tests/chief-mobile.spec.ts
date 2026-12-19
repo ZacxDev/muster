@@ -593,3 +593,48 @@ for (const vp of [
     });
   });
 }
+
+// THE BAR'S "+ NEW CHAT" ON A NARROW PHONE (internal/ui chiefBarNewChat): at
+// 320 and 360px it is icon-only, so the chat's name keeps room — at least ~8
+// characters visible — and nothing on the page is wider than the screen. A
+// side chat with a long title (its first line) is the worst case; the test
+// ends back on the primary, the chat the other cases open on.
+test.describe('the chat bar on a narrow phone', () => {
+  test.use({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+  test('the chat name keeps ~8 characters beside the bar\'s + New chat at 360 and 320px, and nothing overflows', async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, origin);
+    await page.goto(origin + '/agents/' + CHIEF);
+    await expect(page.locator('#chat-form')).toBeVisible();
+    const primary = await page.locator('#chief-sessions-picker-open').getAttribute('data-chief-current-chat');
+    const barBtn = page.locator('body > [data-chief-strip-row] [data-chief-bar-new-chat] button[data-chief-side-chat]');
+    await expect(barBtn).toHaveAccessibleName('New chat');
+    const url0 = page.url();
+    await barBtn.tap();
+    await page.waitForURL((u) => u.toString() !== url0);
+    appendToLatest(CHIEF, 'Investigate why the nightly fleet report keeps missing the long-running sessions on the second host');
+    await page.reload();
+    const name = page.locator('#chief-sessions-picker-open [data-chief-current-chat-name]');
+    await expect(name).toContainText('Investigate why');
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 780 });
+      await expect(barBtn).toBeVisible();
+      const m = await name.evaluate((el) => {
+        const text = el.textContent || '';
+        return { client: el.clientWidth, scroll: el.scrollWidth, chars: text.length };
+      });
+      const visible = m.chars * Math.min(1, m.client / Math.max(1, m.scroll));
+      expect.soft(visible, `${width}px: the chat's name shows ~8 characters or more (${m.client}/${m.scroll}px of ${m.chars})`).toBeGreaterThanOrEqual(8);
+      const over = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
+      expect.soft(over.doc, `${width}px: nothing is wider than the screen`).toBeLessThanOrEqual(over.vw);
+      const bar = (await page.locator('body > [data-chief-strip-row] [data-chief-chat-strip]').boundingBox())!;
+      expect.soft(bar.x + bar.width, `${width}px: the bar is on screen`).toBeLessThanOrEqual(width + 0.5);
+      const b = (await barBtn.boundingBox())!;
+      expect.soft(b.x + b.width, `${width}px: + New chat is on screen`).toBeLessThanOrEqual(width + 0.5);
+      expect.soft(b.width, `${width}px: + New chat is a 44px target`).toBeGreaterThanOrEqual(44);
+    }
+    // Back on the primary, where the other cases open.
+    await page.goto(origin + '/agents/' + CHIEF + '?session=' + primary);
+    await expect(page.locator('#chief-sessions-picker-open')).toHaveAttribute('data-chief-current-chat', primary!);
+  });
+});

@@ -214,6 +214,14 @@ const (
 	// nothing about who wrote it. 🔴 NEVER PAIRABLE: a plugin asking to be
 	// believed is the threat; only its owner turns it on, on /plugins.
 	CapTrustedSenders Capability = "trusted_senders"
+	// CapPostMetrics is a plugin that READS ENGAGEMENT COUNTERS of the posts it
+	// sent (migrations 0247/0248, post_metrics.go): muster schedules reads of
+	// each of its sent post drafts at fixed offsets after the send, and it
+	// opens POST /plugin/v1/post-metrics/claim and …/{id}/answer. A plugin
+	// without it gets no reads scheduled. Needs messages (only a messages
+	// plugin sends drafts). Not pairable: its owner turns it on, on the
+	// plugin's card.
+	CapPostMetrics Capability = "post_metrics"
 )
 
 // The scopes a plugin row has (migration 0172, plugins_scope_check).

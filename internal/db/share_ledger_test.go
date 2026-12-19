@@ -177,6 +177,10 @@ var personalOwned = []string{
 	// 0246: an owner's auto-approval policies for content sets; only the
 	// owner's principal proposes, enables or disables one (a team has none).
 	"plugin_content_policies",
+	// 0248: engagement snapshots of sent posts; only the owner's principal
+	// (the scheduler acting as the owner, the owner's plugin, the owner's
+	// officer reading them) writes or reads it.
+	"plugin_post_metrics",
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",

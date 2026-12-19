@@ -42,6 +42,8 @@ import (
 //     plugin_reply_drafts        its drafts — a SENT one is the record of what
 //                                went out under the owner's name
 //     plugin_readbacks           its read-backs of posts that went out
+//     plugin_post_metrics        the engagement reads of its sent posts (they
+//                                go with the drafts, not with the def)
 //     plugin_content_sets        the content sets the owner approved for it
 //     officer_llm_usage          what it spent: the owner's money, a ledger
 //     officer_pr_loops,          the pull requests and branches it made in

@@ -34,13 +34,15 @@ type FocusView struct {
 //     (SwitcherCurrent.Now), the sidebar's rows (NavAgentsList's now), the
 //     Asks list's rows, a chief notice's push body, and the attention
 //     summary's why (the push's first line);
+//   - the Work report page's cards (fleet_report.go fleetReportFocus): each
+//     session's current focus;
 //   - the chief's: fleet_list, sessions_overview and focus_search rows and
 //     attention_list items (internal/api's focusAgeFields), and the chief
 //     nudge's prompt (FocusAgeLabel, chiefnudge.Session.TitleAge).
 //
-// Not here: focus_search with since_hours, fleet_report and the session
-// hints, which list PAST titles each with the time it was written, not a
-// current title's age; and a plugin message's pull-request author hint
+// Not here: focus_search with since_hours, the fleet_report tool and the
+// session hints, which list PAST titles each with the time it was written,
+// not a current title's age; and a plugin message's pull-request author hint
 // (internal/api's prAuthorHint), which uses the current title as the
 // session's NAME beside its own last_seen time — named here so it is not
 // mistaken for covered.
@@ -172,4 +174,35 @@ const focusAgeLineJS = `  function focusAgeLine(age, stale, title) {
     a.setAttribute('aria-label', label);
     line.appendChild(a);
     return line;
+  }
+  // repoLine(repo, full, inner) is inner (a focus line, or null for none)
+  // with the entry's repo chip before it when repo is set
+  // (data-switcher-repo: the short name the server chose, RepoShortName;
+  // full, data-switcher-repo-full, its whole label, the chip's tooltip and
+  // accessible name). A flex line whose chip never shrinks past its own cap
+  // and whose inner line takes the rest, so the title is what is cut and the
+  // age after it still never is. No repo: inner itself (null stays null).
+  function repoLine(repo, full, inner) {
+    if (!repo) return inner;
+    var line = el('span', '` + repoLineClass + `');
+    line.setAttribute('data-repo-line', '');
+    var c = el('span', '` + repoChipClass + `', repo);
+    c.setAttribute('data-repo-chip', '');
+    var label = 'Repository ' + (full || repo);
+    c.setAttribute('title', label);
+    c.setAttribute('aria-label', label);
+    line.appendChild(c);
+    if (inner) {
+      inner.className += ' min-w-0 flex-1';
+      line.appendChild(inner);
+    }
+    return line;
   }`
+
+// The repo chip's line and the chip (repoLine): one muted line, the chip a
+// small outlined name capped at 8rem (cut with … past it), the focus line
+// beside it taking the rest.
+const (
+	repoLineClass = "flex min-w-0 items-baseline gap-1.5 text-xs text-muted"
+	repoChipClass = "shrink-0 max-w-[8rem] truncate rounded px-1 text-[10px] font-medium leading-4 text-fg2 ring-1 ring-line"
+)

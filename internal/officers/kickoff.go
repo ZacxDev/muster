@@ -532,6 +532,13 @@ const (
 	// a BUILTIN officer's, while its type grants outbound_drafts (checked at
 	// call time by internal/api).
 	ToolPostReadback = "officer_post_readback"
+	// ToolPostMetrics reads the ENGAGEMENT SNAPSHOTS of the officer's sent
+	// posts (internal/plugins post_metrics.go): the reads muster scheduled at
+	// fixed offsets after each send and the counters its bound plugin
+	// answered. Read-only. Offered with officer_post_draft: a BUILTIN
+	// officer's, while its type grants outbound_drafts (checked at call time
+	// by internal/api).
+	ToolPostMetrics = "officer_post_metrics"
 	// ToolContentDue lists the entries of the owner's approved content sets
 	// for the officer whose day has come (internal/plugins content_sets.go):
 	// the posts it files, exactly, with officer_post_draft's content_entry.
@@ -618,7 +625,7 @@ var hostTools = map[string]bool{
 	ToolBrief: true, ToolItems: true, ToolClaim: true, ToolHeartbeat: true, ToolComplete: true, ToolRelease: true, ToolAskPerson: true,
 	// officer_post_draft: filed against the instance's agent row (migration
 	// 0125), the type's outbound_drafts grant read at call time, as on pods.
-	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true,
+	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true, ToolPostMetrics: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
 	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true, ToolEngagementByPost: true,
@@ -637,6 +644,13 @@ const ReleaseOfficerType = "release"
 func (o Officer) Type() string {
 	t, _, _ := strings.Cut(o.ID, ":")
 	return t
+}
+
+// Area is the officer's area — the project it serves: the part of its id
+// after the colon (`inbox:acme` → `acme`).
+func (o Officer) Area() string {
+	_, a, _ := strings.Cut(o.ID, ":")
+	return a
 }
 
 // ToolOffered is THE rule for which officer tools officer o's instances get:
@@ -716,7 +730,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// pool that reads compare diffs and attributes. HQ also refuses a
 		// type without pr_context_read.
 		return o.Type() == WebPerformanceOfficerType && o.Tier == TierJudgement
-	case ToolPostDraft, ToolContentDue, ToolPostReadback:
+	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics:
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()

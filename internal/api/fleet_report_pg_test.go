@@ -411,7 +411,7 @@ func TestABadWindowIsAnsweredWithAnError(t *testing.T) {
 func TestTheSizeCapCountsWhatItLeavesOut(t *testing.T) {
 	f := newFleetReportFixture(t)
 	now := time.Now()
-	full, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, 1<<20)
+	full, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, 1<<20, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestTheSizeCapCountsWhatItLeavesOut(t *testing.T) {
 		t.Fatalf("control: the uncapped report has %d sessions, omitted %d", len(all.Sessions), all.Coverage.Omitted)
 	}
 	limit := len(full) - 1
-	capped, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, limit)
+	capped, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil, nil, limit, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestTheSubjectCapDescribesAtMostTheCapAndCountsTheRest(t *testing.T) {
 	}
 	now := time.Now()
 	out, err := f.srv.buildFleetReport(f.asOwner, f.chief.ID, now.Add(-time.Hour), now.Add(time.Minute), fleetWindow{}, nil,
-		&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 8<<20)
+		&fleetMail{paths: plugins.FleetReportPaths{frPrefix}}, 8<<20, fleetEncodeOpts{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -579,4 +579,52 @@ func TestTheSubjectCapDescribesAtMostTheCapAndCountsTheRest(t *testing.T) {
 	if _, ok := r.byID()["mirror:inside-"+strconv.Itoa(n-1)]; !ok {
 		t.Fatal("the newest session is not among those described")
 	}
+}
+
+// TestAPullRequestsLatestRowDecidesTheReportsTie: SessionPRs gives each pull
+// request the LATEST last_seen of its rows (max), and the report's
+// repository tie goes by it. The session (no GitHub repository of its window,
+// so no checkout vote) creates alpha-tool#1 on a branch, then zeta-tool#2,
+// then pushes alpha-tool's branch again: one pull request in each repository,
+// alpha-tool's rows seen first AND last. Each record is its own transaction,
+// so each now() is later than the one before.
+//
+// With max, alpha-tool#1 is the most recently seen and wins the tie. With
+// min (its creation row) zeta-tool would be newer and win, and any_value
+// could go either way — the golden cannot tell them apart, since each of its
+// pull requests has one row.
+func TestAPullRequestsLatestRowDecidesTheReportsTie(t *testing.T) {
+	f := newFleetReportFixture(t)
+	alpha, zeta := "acme-labs/alpha-tool", "acme-labs/zeta-tool"
+	f.authored(t, f.asOwner, routeSID, prroute.Signal{Kind: prroute.KindPRCreate, Repo: alpha, PR: 1, HeadRef: "tie-branch"})
+	f.authored(t, f.asOwner, routeSID, prroute.Signal{Kind: prroute.KindPRCreate, Repo: zeta, PR: 2})
+	f.authored(t, f.asOwner, routeSID, prroute.Signal{Kind: prroute.KindPush, Repo: alpha, HeadRef: "tie-branch"})
+
+	got, err := f.plugins.SessionPRs(f.asOwner, []string{routeSID}, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs := got[routeSID]
+	if len(prs) != 2 || prs[0].Ref() != alpha+"#1" || prs[1].Ref() != zeta+"#2" {
+		t.Fatalf("SessionPRs %+v; want alpha-tool#1 then zeta-tool#2, in name order", prs)
+	}
+	if !prs[0].LastSeen.After(prs[1].LastSeen) {
+		t.Fatalf("alpha-tool#1 last seen %v, zeta-tool#2 %v: want alpha-tool's push, the latest row, to count", prs[0].LastSeen, prs[1].LastSeen)
+	}
+
+	text := f.srv.AgentToolDispatch(f.asOwner, f.chief)("fleet_report", `{"since":"`+time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	var rep fleetReport
+	if err := json.Unmarshal([]byte(text), &rep); err != nil {
+		t.Fatalf("%v: %s", err, text)
+	}
+	for _, s := range rep.Sessions {
+		if s.ID != "mirror:"+routeSID {
+			continue
+		}
+		if s.Repository == nil || *s.Repository != alpha || strings.Join(s.PRs, ",") != alpha+"#1,"+zeta+"#2" {
+			t.Fatalf("the session's repository %v, prs %v; want %s by its latest row", s.Repository, s.PRs, alpha)
+		}
+		return
+	}
+	t.Fatalf("no row for the session: %s", text)
 }

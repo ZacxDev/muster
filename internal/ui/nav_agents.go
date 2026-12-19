@@ -700,6 +700,8 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			// The current focus title's age, which the palette's result
 			// draws beside it (switcherEntry's).
 			focusAgeAttrs(it),
+			// The repo chip the palette's result draws (switcherEntry's).
+			entryRepoAttrs(it),
 			// "Show tmux sessions": the place the palette's row draws, as a
 			// switcher pill carries it (the one helper).
 			entryTmuxAttr(it),

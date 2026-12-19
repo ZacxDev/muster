@@ -137,7 +137,8 @@ func (s *Server) RunOfficerAttentionSweep(ctx context.Context, interval time.Dur
 // (settleOfficerEscalation). First, with or without the attention store,
 // every HELD draft.refused item whose officer is back under the bound is
 // delivered (promoteHeldRefusals), and every read-back its plugin will not
-// answer is answered unknown (sweepReadbacks).
+// answer is answered unknown (sweepReadbacks), and the post-metric reads
+// are filed and the overdue ones settled missing (sweepPostMetrics).
 func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	if s.officerStore == nil {
 		return
@@ -147,6 +148,9 @@ func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	// Read-backs no plugin will answer (plugin_readbacks.go): with or
 	// without the attention store, as the held refusals.
 	s.sweepReadbacks(ctx, sys)
+	// Post-metric reads to file and to settle missing (plugin_post_metrics.go):
+	// likewise with or without the attention store.
+	s.sweepPostMetrics(ctx, sys)
 	if s.ext.Attention == nil {
 		return
 	}

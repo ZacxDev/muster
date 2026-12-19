@@ -488,8 +488,12 @@ var agentReadCallers = map[string]string{
 	// officer's instance is the team's agent, linked for a member who reads
 	// the officer's page; the link is drawn only when the agent is the item
 	// owner's officer's own instance, and nothing acts on it.
-	"Get Server.officerOriginHref":           "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
-	"GetByName Server.officerOriginHref":     "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	"Get Server.officerOriginHref":       "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	"GetByName Server.officerOriginHref": "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	// focus_search (focus_tools.go): a focus hit's agent read for its own
+	// repository, the hit's `repository` label (focus.RepoOf) — a read the
+	// caller already sees the hit for; nothing acts on the row.
+	"Get Server.toolFocusSearch":             "visible: a focus hit's agent read for its repository label only (read; nothing acts on it)",
 	"AgentsByNoteIDs Server.dismissTask":     "visible: a member's dismiss leaves a team's linked agent running (memberOnTeamAgent)",
 	"AgentsByNoteIDs Server.taskCardView":    "visible: the task card names its agent (read)",
 	"AgentsByNoteIDs Server.taskCardViews":   "visible: the task cards name their agents (read)",

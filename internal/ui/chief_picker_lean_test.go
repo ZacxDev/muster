@@ -63,6 +63,10 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 			if strings.Contains(attrOf(c, "popovertarget"), "chat-menu-") {
 				return false // a row's ⋯: counted below
 			}
+			if hasAttr(c, "data-chief-new-chat-models") {
+				buttons = append(buttons, "⌄") // "+ New chat"'s model chevron (an icon)
+				return false
+			}
 			if c.Data == "button" || c.Data == "summary" {
 				buttons = append(buttons, focusNodeText(c))
 			}
@@ -71,7 +75,7 @@ func TestTheSessionsPickerIsALeanList(t *testing.T) {
 		// The list's own controls, in order: the Archived toggle, New
 		// session and the four rows' switches (a panel row is a button; a
 		// page row is a link, so not listed).
-		want := "Archived (1) | +New session"
+		want := "Archived (1) | +New chat | ⌄"
 		if surface == ChatSurfaceChiefPanel {
 			want += " | ★Primary | Side one | Side two | Put away"
 		}

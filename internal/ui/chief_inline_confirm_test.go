@@ -131,7 +131,7 @@ func TestPrimaryModelPicksConfirmInsideTheMenu(t *testing.T) {
 		want := inlineConfirmShape{
 			Sentence: words, Go: "Use this model", Picked: true, Hidden: true,
 			Forms:   []string{c.route, c.route, c.route, c.route, c.route},
-			Choices: []string{"Default", "Opus", "Sonnet", "Haiku"},
+			Choices: []string{ChiefDefaultModelUnknown, "Opus", "Sonnet", "Haiku"},
 		}
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: Primary model's confirm is\n%+v\nwant\n%+v", c.surface, got, want)

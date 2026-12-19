@@ -651,7 +651,7 @@ jobs:
       # two steps: `go test` for the status, then a `-json` re-run piped into
       # verdict.py, on the claim that Go's test cache would answer the re-run in
       # "a few hundred milliseconds". MEASURED FALSE on hosted runners: the
-      # re-run took 42 s here and 65 s in `ccd-tmux` (matching that suite's real
+      # re-run took 42 s here and 65 s in the former `ccd-tmux` job (matching that suite's real
       # time), and the verdict was a claim about a SECOND execution, not the one
       # that set the status. Now the one `-json` run is piped straight into
       # verdict.py, which re-renders the plain `go test` log (`--echo summary`:
@@ -957,6 +957,15 @@ jobs:
         run: nix flake check -L
 
   # Local: go test -tags tmuxit -race -run '^TestTmux' ./cmd/ccd/
+  #        go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
+  #
+  # 🔴 ONE JOB FOR ALL THREE REAL-TMUX LEGS (2026-12-17): they were three jobs
+  # (`ccd-tmux`, `mirror-tmux`, `mirror-tmux-pre37`) and a full run started ~20
+  # jobs against the plan's ~20 concurrent-job limit. They run sequentially here
+  # (~13 min total, still under the ~28 min e2e critical path) to free two job
+  # slots; `if: !cancelled()` on every step keeps all three verdicts running
+  # when one fails. `-count=1` on both mirror legs is load-bearing: they share
+  # one Go build/test cache in the same job and must not replay each other.
   #
   # 🔴 cmd/ccd's REAL-TMUX SUITE: ccd pastes into a real tmux pane running a fake
   # CLI, the image's real hook template calls the real `ccd hook`, and the turn is
@@ -973,9 +982,10 @@ jobs:
   # claude-code-agent image, whose tmux is 3.3a; the runner's apt tmux (3.4)
   # behaves the same for what this suite pins (see CCD_TMUXIT_RAW_ESC below).
   # muster-mirror runs on the operators' hosts instead, with THEIR tmux — its
-  # suite is the `mirror-tmux` job below.
-  ccd-tmux:
-    name: ccd (real tmux)
+  # two legs below use nix-built tmux binaries (3.7+ and 3.4), selected by a
+  # step-local PATH prefix so neither replaces the system tmux.
+  tmux:
+    name: real tmux (ccd + muster-mirror on 3.7 and 3.4)
     needs: main-verdict
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
     runs-on: ubuntu-latest
@@ -999,6 +1009,7 @@ jobs:
       # advice must start the conversation even when a `work` session already
       # exists, and must not close the window when there is nothing to resume.
       - name: the docs' tmux one-liners do what they say
+        if: ${{ !cancelled() }}
         run: python3 tests/docs_tmux_test.py
 
       # CCD_TMUXIT_RAW_ESC=1: Ubuntu 24.04's tmux (3.4 — measured in an
@@ -1012,44 +1023,31 @@ jobs:
       # re-run is gone (it cost 65 s here) and why `set -o pipefail` is explicit.
       # `--echo all` re-renders the `-v` log this step used to print.
       - name: go test (tmuxit), and assert the tmux tests ran and none skipped
+        if: ${{ !cancelled() }}
         env:
           CCD_TMUXIT_RAW_ESC: "1"
         run: |
           set -o pipefail
           go test -tags tmuxit -race -run '^TestTmux' -json ./cmd/ccd/ | python3 -u tests/verdict.py --echo all
 
-  # Local: go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
-  #
   # The mirrored-agents tunnel and muster-mirror's tmux backend against real
-  # tmux, on private sockets — the same suite discipline as `ccd-tmux` above
+  # tmux, on private sockets — the same suite discipline as ccd above
   # (tmux asserted, the suite fails rather than skips, the verdict counts).
   #
   # 🔴 TWO tmux VERSIONS, BECAUSE muster-mirror TYPES ANSWERS TWO WAYS.
   # It types AskUserQuestion answers with `paste-buffer -S` on tmux 3.7+ (3.7
   # added -S together with the sanitizing it turns off; CHANGES 3.6b -> 3.7,
   # tmuxver.MinRawPaste) and with plain `paste-buffer` before 3.7, which never
-  # sanitized (mirrorhost.Tmux.KeyPaste). This job runs the suite against the
-  # flake's locked nixpkgs tmux, asserted to be at least 3.7 before any test;
-  # `mirror-tmux-pre37` below runs it against tmux 3.4 — what Ubuntu 24.04
-  # ships — asserted to be older than 3.7.
-  mirror-tmux:
-    name: muster-mirror (real tmux, the hosts' version)
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
+  # sanitized (mirrorhost.Tmux.KeyPaste). The first leg runs the suite against
+  # the flake's locked nixpkgs tmux, asserted to be at least 3.7 before any
+  # test; the second runs it against tmux 3.4 — what Ubuntu 24.04 ships —
+  # asserted to be older than 3.7.
       # zsh: TestTmuxPastePaneIntoAShellSubmitsOnce pastes into a real bash AND
       # a real zsh (the two shells a mirrored session is most likely to be
       # running) and, like the rest of this suite, fails rather than skips when
       # one is missing. bash is already on the runner.
       - name: install zsh, and fail if it is not there
+        if: ${{ !cancelled() }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq zsh
@@ -1058,11 +1056,13 @@ jobs:
           bash --version | head -1
 
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        if: ${{ !cancelled() }}
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - name: tmux from the flake's nixpkgs, and fail unless it has paste-buffer -S (tmux >= 3.7)
+        if: ${{ !cancelled() }}
         run: |
           bin="$(nix build --no-link --print-out-paths --inputs-from . 'nixpkgs#tmux^out')/bin"
           v="$("$bin/tmux" -V)"
@@ -1073,52 +1073,10 @@ jobs:
           assert m, f"cannot read the tmux version {sys.argv[1]!r}"
           assert (int(m[1]), int(m[2])) >= (3, 7), f"{sys.argv[1]} has no paste-buffer -S (added in tmux 3.7)"
           PY
-          echo "$bin" >> "$GITHUB_PATH"
-
-      - name: go test (tmuxit), and assert the tmux tests ran and none skipped
-        run: |
-          set -o pipefail
-          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer
-
-  # Local: PATH="$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/nixos-24.05#tmux^out')/bin:$PATH" \
-  #          go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
-  #
-  # The same suite against a tmux BEFORE 3.7 — 3.4, Ubuntu 24.04's — where
-  # `paste-buffer -S` does not exist and answers are typed with the plain paste
-  # (mirrorhost.KeyPastePlain). Pinned from the frozen nixos-24.05 branch, not
-  # the runner's apt, so a runner upgrade cannot turn this into a second 3.7+
-  # run without failing the version assertion by name.
-  # TestTmuxKeyPasteMatchesTheVersion is --require'd (it fails unless the
-  # server reports the plain paste on this tmux), and so are the answer and
-  # the picker Escape: the only tests that fail when AnswerAsk or CancelAsk
-  # stops passing the paste mode on (a -S paste is refused by tmux 3.4; 3.7+
-  # never sees it).
-  mirror-tmux-pre37:
-    name: muster-mirror (real tmux 3.4, before paste-buffer -S)
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-
-      - name: install zsh, and fail if it is not there
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq zsh
-          command -v zsh
-          zsh --version
-
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
+          echo "TMUX37_BIN=$bin" >> "$GITHUB_ENV"
 
       - name: tmux 3.4 from nixos-24.05, and fail unless it is older than 3.7
+        if: ${{ !cancelled() }}
         run: |
           bin="$(nix build --no-link --print-out-paths 'github:NixOS/nixpkgs/nixos-24.05#tmux^out')/bin"
           v="$("$bin/tmux" -V)"
@@ -1129,12 +1087,19 @@ jobs:
           assert m, f"cannot read the tmux version {sys.argv[1]!r}"
           assert (int(m[1]), int(m[2])) < (3, 7), f"{sys.argv[1]} is not older than 3.7: this job would not exercise the plain paste"
           PY
-          echo "$bin" >> "$GITHUB_PATH"
+          echo "TMUX34_BIN=$bin" >> "$GITHUB_ENV"
 
-      - name: go test (tmuxit), and assert the tmux tests ran, none skipped, and the plain paste was the one used
+      - name: go test (tmuxit >= 3.7), and assert the tmux tests ran and none skipped
+        if: ${{ !cancelled() }}
         run: |
           set -o pipefail
-          go test -tags tmuxit -race -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
+          PATH="$TMUX37_BIN:$PATH" go test -tags tmuxit -race -count=1 -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxADaemonStartedBeforeItsServerStillGetsItsQuestions --require TestTmuxASymlinkedTMUX_TMPDIRMatches --require TestTmuxATenantSpawnLandsInItsServerAndReachesItsOwnMuster --require TestTmuxATenantSpawnNeverStartsItsServer --require TestTmuxAMisSetTenantUnitNeitherSpawnsNorSweepsTheDefaultsWorktrees --require TestTmuxATenantOpenCodeSpawnBindsInItsServer
+
+      - name: go test (tmuxit 3.4), and assert the tmux tests ran, none skipped, and the plain paste was the one used
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          PATH="$TMUX34_BIN:$PATH" go test -tags tmuxit -race -count=1 -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
 
   # Local: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent . \
   #          && docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent cc-smoke
@@ -2011,7 +1976,7 @@ jobs:
   # images/claude-code-agent/Dockerfile . Pushing is CI's.
   publish-gate:
     name: publish gate (every test job green)
-    needs: [main-verdict, build, test, nix, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind]
+    needs: [main-verdict, build, test, nix, tmux, ccd-image, e2e, release-dry-run, chart, chart-kind]
     # 🔴 `!cancelled()`, AND THE VERDICT IS THE STEP BELOW, NOT `success()`: a
     # test job SKIPPED because main-verdict answered retest=false must not skip
     # this gate (and every publish behind it). tag_gate.py gate passes a job
@@ -2061,7 +2026,7 @@ jobs:
   # The ONLY job that can write issues, and it can do nothing else.
   main-red:
     name: main red? (open or close the main-red issue)
-    needs: [main-verdict, build, test, nix, ccd-tmux, mirror-tmux, mirror-tmux-pre37, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
+    needs: [main-verdict, build, test, nix, tmux, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:

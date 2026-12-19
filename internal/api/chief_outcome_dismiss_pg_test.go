@@ -133,7 +133,7 @@ func TestNobodyButTheOwnerDismissesTheirChiefsFailure(t *testing.T) {
 	}
 
 	// Not the chief: a 404, nothing stored.
-	applied, err := o.srv.ext.Outcomes.Fail(o.asOwner, o.worker.ID, "a turn failed: boom", false, o.clock.Now())
+	applied, err := o.srv.ext.Outcomes.Fail(o.asOwner, o.worker.ID, "a turn failed: boom", agentoutcome.FailureKind{}, false, o.clock.Now())
 	if err != nil || !applied {
 		t.Fatalf("instrument check: worker failure applied %v: %v", applied, err)
 	}

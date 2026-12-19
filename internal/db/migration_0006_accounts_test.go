@@ -134,6 +134,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - session_shares (0211, a mirrored session's share links).
 //   - asks_wait_done (0243, a waiting window's Done on the Asks page).
 //   - plugin_content_policies (0246, an owner's auto-approval policies for content sets).
+//   - plugin_post_metrics (0248, engagement snapshots of sent posts, read by their plugin).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -185,7 +186,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages",
 	"preview_chat_llm_usage",
 	"asks_wait_done",
-	"plugin_content_policies"}
+	"plugin_content_policies",
+	"plugin_post_metrics"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -285,6 +287,10 @@ var wantForeignKeys = []string{
 	// 0246: an auto-approval policy goes with its owner and with its plugin.
 	"plugin_content_policies|plugin_content_policies_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_content_policies|plugin_content_policies_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0248: a post-metric read goes with its owner, its plugin and its draft.
+	"plugin_post_metrics|plugin_post_metrics_draft_id_fkey|FOREIGN KEY (draft_id) REFERENCES plugin_reply_drafts(id) ON DELETE CASCADE",
+	"plugin_post_metrics|plugin_post_metrics_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"plugin_post_metrics|plugin_post_metrics_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
 	// 0211: a share link goes with its owner and its maker; the account a
 	// full link bound to may go without it.
 	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",

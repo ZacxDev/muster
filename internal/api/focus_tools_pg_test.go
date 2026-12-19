@@ -366,7 +366,10 @@ func TestTheRetentionSweepNeedsNoRefreshPass(t *testing.T) {
 }
 
 // TestAnAgentsTailCarriesNoToolArguments: a stored tool_call's argument JSON
-// (here a bearer token in a shell command) never reaches the summarizer.
+// (here a bearer token in a shell command) never reaches the summarizer. A
+// reply sits between the two calls so each is its own tool line (a run of
+// two or more is one count line, focus.RenderTail) and the file path a
+// single call names is still checked.
 func TestAnAgentsTailCarriesNoToolArguments(t *testing.T) {
 	g := newGatedFixture(t)
 	sess, err := g.srv.ext.Agents.CreateSession(g.asOwner, g.worker.ID, g.worker.Name)
@@ -376,6 +379,7 @@ func TestAnAgentsTailCarriesNoToolArguments(t *testing.T) {
 	for _, m := range []agents.ChatMessage{{Role: "user", Content: "deploy it"},
 		{Role: "assistant", Kind: "tool_call", ToolName: "Bash", ToolID: "t1",
 			Content: `{"command":"curl -H 'Authorization: Bearer FAKE-TOKEN-0099' https://x.invalid/deploy"}`},
+		{Role: "assistant", Content: "checking the values"},
 		{Role: "assistant", Kind: "tool_call", ToolName: "Read", ToolID: "t2", Content: `{"file_path":"deploy/values.yaml"}`}} {
 		m.AgentID, m.SessionID = g.worker.ID, sess.ID
 		if _, err := g.srv.ext.Agents.AddChatMessage(g.asOwner, m); err != nil {

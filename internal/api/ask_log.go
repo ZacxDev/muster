@@ -238,7 +238,7 @@ func (s *Server) askLogRepo(ctx context.Context, claudeSession string) string {
 	}
 	repo := ""
 	for _, p := range prs[claudeSession] {
-		r, _, _ := strings.Cut(p, "#")
+		r := p.Repo
 		if repo != "" && r != repo {
 			return ""
 		}

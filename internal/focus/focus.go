@@ -191,7 +191,20 @@ const (
 	ReasonTranscriptText = "the summarizer repeated the session's text"
 	// ReasonMarkdown: the answer was markdown — a code fence, or a title that
 	// is a heading, **bold** or a link (ErrMarkdown).
-	ReasonMarkdown    = "the summarizer answered in markdown"
+	ReasonMarkdown = "the summarizer answered in markdown"
+	// The title rules (CheckTitle): the title is refused — the session keeps
+	// the one it had — and, when it had one, the new description is stored.
+	ReasonTitleTooLong = "the summarizer's title was too long"
+	ReasonTitleWords   = "the summarizer's title had too many words"
+	ReasonTitleOpener  = "the summarizer's title opened with a filler word"
+	ReasonTitleStatus  = "the summarizer's title was a status update, not the work"
+	ReasonTitleNumber  = "the summarizer's title was only a pull request number"
+	// ReasonTitleCutOff: the title was transcript text cut off mid-word
+	// (ErrTitleCutOff); handled like the title rules above.
+	ReasonTitleCutOff = "the summarizer's title was a cut-off copy of the transcript"
+	// ReasonTitleCopied: the title was another session's name or title, whole
+	// (ErrTitleCopied); handled like the title rules above.
+	ReasonTitleCopied = "the summarizer's title was another session's name or title"
 	ReasonUnreachable = "the summarizer could not be reached"
 	ReasonFailed      = "the refresh failed"
 )
@@ -217,6 +230,20 @@ func Reason(err error) string {
 		return ReasonTranscriptText
 	case errors.Is(err, ErrMarkdown):
 		return ReasonMarkdown
+	case errors.Is(err, ErrTitleTooLong):
+		return ReasonTitleTooLong
+	case errors.Is(err, ErrTitleTooManyWords):
+		return ReasonTitleWords
+	case errors.Is(err, ErrTitleOpener):
+		return ReasonTitleOpener
+	case errors.Is(err, ErrTitleStatusUpdate):
+		return ReasonTitleStatus
+	case errors.Is(err, ErrTitleBareNumber):
+		return ReasonTitleNumber
+	case errors.Is(err, ErrTitleCutOff):
+		return ReasonTitleCutOff
+	case errors.Is(err, ErrTitleCopied):
+		return ReasonTitleCopied
 	case errors.Is(err, ErrMalformed), errors.Is(err, ErrOversized), errors.Is(err, ErrEmpty):
 		return ReasonUnusable
 	case errors.Is(err, ErrUnreachable):

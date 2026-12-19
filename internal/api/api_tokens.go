@@ -276,7 +276,7 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// relay.* items for its queue officer and read them back. ONLY this
 	// scope reaches them (explicitScopeRoutes).
 	apitokens.ScopeOfficerRelay: officerRelayRoutes,
-	// The officer-items-read scope (migration 0247, token_officer_items.go):
+	// The officer-items-read scope (migration 0250, token_officer_items.go):
 	// read the key's ONE bound officer's items, and nothing else. ONLY this
 	// scope reaches it (explicitScopeRoutes).
 	apitokens.ScopeOfficerItemsRead: officerItemsReadRoutes,

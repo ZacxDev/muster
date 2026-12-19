@@ -653,6 +653,9 @@ var isolationClasses = map[string]routeClass{
 	// must get the ghost's 404 (the store's owner filter).
 	"POST /plugins/{id}/threads":         classParam,
 	"POST /plugins/{id}/trusted-senders": classParam,
+	// Post metrics (0247) names A's plugin by id: B's session must get the
+	// ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/post-metrics": classParam,
 	// A plugin's chief instructions (0141): the toggle and the approval name
 	// A's plugin by id; B's session must get the ghost's 404 (row-level
 	// security and the store's owner filter).
@@ -804,6 +807,11 @@ var isolationClasses = map[string]routeClass{
 	// which B's plugin must not answer (404, as a missing one).
 	"POST /plugin/v1/readbacks/claim":       classPlugin,
 	"POST /plugin/v1/readbacks/{id}/answer": classPlugin,
+	// Post-metric reads (plugin_post_metrics.go): the claim names nothing and
+	// sees only this plugin's rows; the answer names A's read by id, which B's
+	// plugin must not answer (404, as a missing one).
+	"POST /plugin/v1/post-metrics/claim":       classPlugin,
+	"POST /plugin/v1/post-metrics/{id}/answer": classPlugin,
 
 	// The mirrored rendered view (tunnel v2) addresses its session like the
 	// mirrored terminal above (?host=&session=); the
@@ -1490,7 +1498,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		// capability: A's own check of A's draft (awaiting it) differs from a
 		// ghost's, and B's plugin must get the ghost's answer.
 		tok, p, err := ps.CreatePlugin(as2(u), plugins.NewPlugin{Name: "iso-inbox", Label: "Iso inbox", DataScope: "iso",
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapDraftChecks}})
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapDraftChecks, plugins.CapPostMetrics}})
 		must(err, u.name+" plugin")
 		w.pluginTokens[u.uid] = tok
 		if u.uid == w.a.uid {
@@ -1547,6 +1555,14 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	err = pool.QueryRow(ua, `INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:a', 'officer-marketing-a-1', $2) RETURNING id`,
 		aPlugin1.ID, `{"venue":"x","text":"`+w.canary+` post"}`).Scan(&aReadback)
 	must(err, "a read-back")
+	// A pending post-metric read for A's FIRST plugin (0248, post_metrics
+	// above): the object POST /plugin/v1/post-metrics/{id}/answer names. A's
+	// own plugin answering an unclaimed read is 409 where a ghost's is 404;
+	// B's plugin must get the ghost's answer.
+	var aPostMetric int64
+	err = pool.QueryRow(ua, `INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_id, post_ref, sent_at, offset_label, due_at)
+		VALUES ($1, $2, 'x', $3, $3, now(), '24h', now() + interval '1 day') RETURNING id`, aPlugin1.ID, w.aDraft.ID, "iso-"+w.suffix).Scan(&aPostMetric)
+	must(err, "a post-metric read")
 	// A's chief routed that message to a mirrored session (0021): the object
 	// POST /api/routes/{id}/reply names.
 	aRoute, err := ps.CreateRoute(ua, w.a.agent.ID, w.a.uid, aMsg.ID,
@@ -1689,7 +1705,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		tag: w.aTag, link: w.aSessionLink, mirrorHost: w.canary + "-host", mirrorSession: "main", token: w.aToken2.ID,
 		pushDevice: w.objA.pushDevice, flowJob: w.aJob.ID, runnerTok: w.aRunner2.ID, flowReq: w.aFlowReq.ID,
 		plugin: w.aPlugin2.ID, draft: w.aDraft.ID, queued: aQueued.ID, route: aRoute.RouteID, upload: aUpload.PublicID, ask: aAsk.ID,
-		pluginMsg: aMsg.ID, readback: aReadback, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
+		pluginMsg: aMsg.ID, readback: aReadback, postMetric: aPostMetric, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
 		page: aPage.ID, pageLink: aPageLink.ID, pageDel: aPageDel.ID, pageResp: aPageResp.ID, team: w.aTeam,
 		officerType: aOffType, officer: aOffType + ":a", officerItem: aOffItem, spawn: aSpawn.ID, morningDate: isoMorningDate}
 	// The ghost: ids and names that exist for NOBODY. A refusal of A's object
@@ -1700,7 +1716,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		mirrorHost: "ghost-host", mirrorSession: "main", ccAccount: "ghostacct", token: ghostID, pushDevice: ghostID,
 		flowJob: ghostID, runnerTok: ghostID, flowReq: ghostID, plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
 		queued: ghostID, route: "rt_000000000000000000000000", upload: "GhostGhostGhostGhost00", ask: ghostID, pluginMsg: ghostID, standing: ghostID,
-		device: ghostID, readback: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
+		device: ghostID, readback: ghostID, postMetric: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
 		chief: ghostID, chiefChat: ghostID, chiefName: "ghost-agent" + w.suffix,
 		page: ghostID, pageLink: ghostID, pageDel: ghostID, pageResp: ghostID,
 		officerType: "ghostofficer", officer: "ghostofficer:a", officerItem: ghostID, morningDate: "1999-01-01"}
@@ -2067,6 +2083,7 @@ type isoObjs struct {
 	route       string // a session route's id (0021)
 	pluginMsg   int64  // a plugin message's id (its retry route)
 	readback    int64  // an officer's read-back for A's first plugin (0210)
+	postMetric  int64  // a pending post-metric read for A's first plugin (0248)
 	refWrite    int64  // a write queued on a plugin task reference (0072)
 	refTask     int64  // the reference refWrite is on (its retry/dismiss routes' {id})
 	ask         int64  // an attention ask's id (0025)
@@ -2177,6 +2194,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.refWrite, 10)
 	case strings.HasPrefix(path, "/plugin/v1/readbacks/{id}"):
 		id = strconv.FormatInt(o.readback, 10)
+	case strings.HasPrefix(path, "/plugin/v1/post-metrics/{id}"):
+		id = strconv.FormatInt(o.postMetric, 10)
 	case strings.Contains(path, "/ref-writes/{wid}"):
 		// The owner's retry/dismiss: {id} is the reference the write is on
 		// ({wid} is replaced below). A's write is leased (then settled by A's
@@ -2286,6 +2305,11 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 	}
 	if method == http.MethodGet || method == http.MethodDelete {
 		return method, path, ""
+	}
+	if strings.HasPrefix(path, "/plugin/v1/post-metrics/") && strings.HasSuffix(path, "/answer") {
+		// A valid post-metric answer (its status vocabulary is not the
+		// read-back's), so a refusal is about WHOSE read, not a bad field.
+		return method, path, `{"status":"unavailable","detail":"iso-write"}`
 	}
 	if strings.HasPrefix(path, "/plugin/") {
 		// A whole valid message: what B's plugin posts is accepted as B's own.
@@ -2889,8 +2913,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		t.Errorf("CONTROL: B's personal API token was admitted on only %d routes — the leg is not walking", tokAdmitted)
 	}
 	// The plugin-token leg too: B's plugin must have been ADMITTED on its own
-	// door (its message stored as B's, its three claims — the drafts', the
-	// task writes' and the read-backs' — answered "nothing for you", and GET /plugin/v1/self naming
+	// door (its message stored as B's, its four claims — the drafts', the
+	// task writes', the read-backs' and the post-metric reads' — answered "nothing for you", and GET /plugin/v1/self naming
 	// B's own plugin, and GET /plugin/v1/drafts/checks listing only B's own
 	// drafts awaiting a check), or its clean answers
 	// everywhere else are only the refusal of an unknown token. The result
@@ -2905,8 +2929,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if plugAdmitted != 6 {
-		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, three claim routes, its drafts awaiting a check and its self", plugAdmitted)
+	if plugAdmitted != 7 {
+		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, four claim routes, its drafts awaiting a check and its self", plugAdmitted)
 	}
 	// The device-credential leg: B's device must have been ADMITTED on its own
 	// tier (its config read, its stale-notification sweep, its own unpair)

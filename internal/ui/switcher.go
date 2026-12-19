@@ -13,6 +13,7 @@ import (
 	. "maragu.dev/gomponents/html"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -228,7 +229,8 @@ type SwitcherItem struct {
 	// is called beyond that (its display name, its focus), "" for nothing more.
 	Code, Title string
 	// Words are what the search finds the entry by AFTER its codename and
-	// title, as plain words: its repository, its kind, — a window's — its
+	// title, as plain words: its repository (its checkout folder or an agent's,
+	// and the chip's when that differs: chipRepoWord), its kind, — a window's — its
 	// raw tmux session name and host, and the viewer's own tags on it
 	// (sessionTagWords); "" for none. Space-separated, lower-cased.
 	Words string
@@ -244,6 +246,9 @@ type SwitcherItem struct {
 	// the palette draw it beside the title (data-switcher-focus-age,
 	// data-switcher-focus-stale).
 	FocusAge FocusAge
+	// Repository is the entry's repository: the rule is focus.RepoOf's. The
+	// dock and the palette draw it as a chip (entryRepoAttrs).
+	Repository string
 	// Named: the entry is called by a HUMAN name (internal/sessionname), so
 	// its technical ids — the host the dock writes beside the name — are
 	// left off the main surfaces (they stay in Tip and in Words).
@@ -479,7 +484,8 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			it.Title = switcherSearchTitle(a.Name, sessionTitle(a.SessionName, a.DisplayName, ""), plainOr(a.DisplayName, ""), focusTitle(a.Focus))
 			// The host is a word too (the retired Agents list's host tabs): a
 			// dispatched agent's is the cluster.
-			it.Words = switcherSearchWords(a.Repo, agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
+			it.Repository = focus.RepoOf("", a.Repo, nil)
+			it.Words = switcherSearchWords(a.Repo, chipRepoWord(it.Repository, a.Repo), agents.KindLabel(a.Kind), podHost, team, sessionTagWords(a.Tags))
 			it.Prev = switcherPrevTitles(a.PrevFocus)
 			it.Focus = focusTitle(a.Focus)
 			it.FocusAge = focusAgeOf(a.Focus, now)
@@ -493,7 +499,8 @@ func switcherItems(es []listEntry, cur SwitcherCurrent, now time.Time) []Switche
 			// called (its human name is the Title, after it).
 			it.Code = mirrorCodeName(*m)
 			it.Title = switcherSearchTitle(it.Code, nameIfHuman(m.SessionName), focusTitle(m.Focus))
-			it.Words = switcherSearchWords(m.Repo, mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
+			it.Repository = focus.RepoOf(m.GitHubRepo, m.Repo, m.PRRepos)
+			it.Words = switcherSearchWords(m.Repo, chipRepoWord(it.Repository, m.Repo), mirrorKind(*m), m.Session, m.Host, team, sessionTagWords(m.Tags))
 			it.Prev = switcherPrevTitles(m.PrevFocus)
 			it.Focus = focusTitle(m.Focus)
 			it.FocusAge = focusAgeOf(m.Focus, now)
@@ -515,6 +522,47 @@ func focusAgeAttrs(it SwitcherItem) g.Node {
 		g.Attr("data-switcher-focus-age", it.FocusAge.Text),
 		g.If(it.FocusAge.Stale, g.Attr("data-switcher-focus-stale", "")),
 	}
+}
+
+// entryRepoAttrs is it's repository as the attributes the dock's row and the
+// palette's result draw their repo chip from (the server decided both
+// strings; the scripts only draw them): data-switcher-repo, what the chip
+// says (RepoShortName), and data-switcher-repo-full, the whole label for its
+// tooltip and accessible name. None when the entry has no repository: no
+// placeholder is drawn. The repository rule: focus.RepoOf.
+func entryRepoAttrs(it SwitcherItem) g.Node {
+	short := RepoShortName(it.Repository)
+	if short == "" {
+		return nil
+	}
+	return g.Group{
+		g.Attr("data-switcher-repo", short),
+		g.Attr("data-switcher-repo-full", it.Repository),
+	}
+}
+
+// RepoShortName is what a repo chip says for a focus.RepoOf label (always an
+// <owner>/<name>, or ""): its name alone ("acme/widget" → "widget"); "" for
+// anything else. The owner is left off to keep the chip narrow — it
+// shares one line with the focus title and its age — and is rarely what tells
+// two of the viewer's sessions apart; the whole label stays in the chip's
+// tooltip and accessible name.
+func RepoShortName(label string) string {
+	_, name, _ := strings.Cut(strings.TrimSpace(label), "/")
+	return name
+}
+
+// chipRepoWord is the entry's chip repository (SwitcherItem.Repository) as a
+// search word, so typing what the chip says finds the entry — "" when it is
+// the repository word already there (repo: a window's checkout folder, an
+// agent's repository), so the words do not repeat it. The folder is not
+// always the chip's: a worktree folder, a GitHub origin named otherwise, or a
+// session whose pull requests land elsewhere.
+func chipRepoWord(chip, repo string) string {
+	if strings.EqualFold(strings.TrimSpace(chip), strings.TrimSpace(repo)) {
+		return ""
+	}
+	return chip
 }
 
 // focusTitle is f's title, plained; "" for none.
@@ -982,6 +1030,8 @@ func switcherEntry(it SwitcherItem) g.Node {
 		g.If(it.Host != "" && !it.Named, g.Attr("data-switcher-host", it.Host)),
 		g.If(it.Focus != "", g.Attr("data-switcher-focus", it.Focus)),
 		focusAgeAttrs(it),
+		// The repo chip the dock's row and the palette draw (entryRepoAttrs).
+		entryRepoAttrs(it),
 		// The dock row's and the palette's codename line ("Show tmux sessions").
 		entryTmuxAttr(it),
 	}

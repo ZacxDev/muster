@@ -1896,6 +1896,12 @@ func chatLogInner(v AgentDetailView) g.Node {
 			if m.Role == "assistant" && isSentinelReply(m.Content) {
 				continue
 			}
+			// muster's delivery of the owner's answer to the chief's question:
+			// the chief's input, not a line of the person's (its card already
+			// shows the answer). Never drawn as their bubble.
+			if IsAttentionAnswerDelivery(m.Role, m.Typed, m.Content) {
+				continue
+			}
 			// A plugin message muster relayed to the chief is muster's turn, not
 			// the person's: a collapsed system row, never their bubble.
 			if m.Relay != nil {
@@ -1946,7 +1952,8 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// the top, before the conversation, answerable here — less any the
 		// replies above already drew from an [[ask:N]] marker (the items were
 		// drawn, so v.Mentions knows them).
-		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions))),
+		// Folded to one line in a chat with nothing in it yet (askPinGroup).
+		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions), len(v.Messages) == 0)),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT
 		// PLACEMENT IS WHAT MAKES IT DISAPPEAR. The panel body is fetched on OPEN
 		// only; #chat-log re-fetches this very partial on every `sse:chat.reply`. An
@@ -3036,7 +3043,16 @@ func chatClientJS(name string, preview bool) string {
 
   // A standalone bubble (user messages, and assistant text when there's no turn
   // container — defensive).
+  // dropEmpty takes the empty transcript's "No messages yet" (chatEmptyState)
+  // out the moment this page draws a message of its own: the server draws it
+  // only for a transcript with nothing in it, and the refetch that would drop
+  // it waits for the turn's end (it stayed up under the first message).
+  function dropEmpty() {
+    var em = logEl.querySelector(':scope > [data-chat-empty]');
+    if (em) em.remove();
+  }
   function bubble(role) {
+    dropEmpty();
     var d = document.createElement('div');
     var mine = role === 'user';
     // data-bubble, like chatBubbleOf's: what bubbleClampScript clamps. (The
@@ -3057,6 +3073,7 @@ func chatClientJS(name string, preview bool) string {
   // Start a fresh assistant turn container. Chips/thinking/text are appended to it
   // in arrival order so they group and interleave naturally.
   function newTurn() {
+    dropEmpty();
     var t = document.createElement('div');
     t.className = 'flex max-w-[92%] flex-col gap-1.5 self-start';
     // Names the streamed turn (tool-groups.spec.ts reads its layout).
@@ -3337,6 +3354,23 @@ func chatClientJS(name string, preview bool) string {
           et.setAttribute('data-unsent', '');
           note.textContent = msg.content || '';
           if (msg.text && !input.value.trim()) { input.value = msg.text; if (window.musterComposerFit) window.musterComposerFit(input); }
+        } else if (msg.worded && !msg.retry) {
+          // A failure the server said in words with no Retry (it may have
+          // run: ui.TurnFailureWords): its words, not an "[error]".
+          note.textContent = msg.content || '';
+        } else if (msg.retry && msg.text) {
+          // A failure whose message provably did not run, said in words by the
+          // server (ui.TurnFailureWords): Retry sends the SAME text again, once.
+          note.textContent = msg.content || '';
+          et.setAttribute('` + ChatRetryAttr + `', '');
+          var rb = document.createElement('button');
+          rb.type = 'button';
+          rb.setAttribute('` + ChatRetryButtonAttr + `', '');
+          rb.className = 'press mt-2 flex min-h-[44px] items-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90';
+          rb.textContent = ` + strconv.Quote(ChatRetryLabel) + `;
+          var again = msg.text;
+          rb.addEventListener('click', function () { rb.disabled = true; rb.remove(); sendText(again); });
+          note.appendChild(rb);
         } else {
           note.textContent = '[error] ' + (msg.content || '');
         }
@@ -3784,6 +3818,10 @@ func chatClientJS(name string, preview bool) string {
     // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
     // its chat at it), the same way.
     var moment = document.getElementById('session-moment') || ` + askInChatAnchorJS + `;
+    // An ask's card inside the folded "N open asks" line: opened, so the log
+    // can be laid out at it (askPinGroup).
+    var folded = moment && moment.closest && moment.closest('details[` + askPinFoldedAttr + `]');
+    if (folded && !folded.open) folded.open = true;
     var cf = document.getElementById('chat-form');
     if (moment) {
       log.scrollTop += moment.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;
@@ -3824,8 +3862,12 @@ func chatClientJS(name string, preview bool) string {
     document.body.addEventListener('htmx:beforeSwap', function (e) {
       var t = e.detail && e.detail.target;
       if (t === document.body) disposeChat();
-      // Where a #chat-log refetch found the reader (afterSwap below).
-      if (t && t.id === 'chat-log') t.__cgTop = t.scrollTop;
+      // Where a #chat-log refetch found the reader (afterSwap below), and
+      // whether they had opened the folded "N open asks" line (askPinGroup).
+      if (t && t.id === 'chat-log') {
+        t.__cgTop = t.scrollTop;
+        t.__cgPinOpen = !!t.querySelector('details[` + askPinFoldedAttr + `][open]');
+      }
     });
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
@@ -3885,6 +3927,9 @@ func chatClientJS(name string, preview bool) string {
         var xhr = e.detail.xhr;
         var ver = xhr && xhr.getResponseHeader('` + ChatLogVersionHeader + `');
         if (ver) t.setAttribute('data-chat-version', ver); else t.removeAttribute('data-chat-version');
+        // A folded "N open asks" the reader opened stays open across the
+        // re-render (the server draws it closed).
+        if (t.__cgPinOpen) { var fp = t.querySelector('details[` + askPinFoldedAttr + `]'); if (fp) fp.open = true; }
         // While THIS page's own turn streams, the row stays up whatever the
         // render said: the page knows a turn is running that a render can
         // have been drawn before (the guard below cancels most refetches then,

@@ -159,6 +159,15 @@ func outcomeAtKey(a agents.Agent) int64 {
 	return a.OutcomeAt.UnixMicro()
 }
 
+// outcomeFailureView is a's stored failure kind for its card (nil: a failure
+// recorded before the kind was, or none).
+func outcomeFailureView(a agents.Agent) *ui.TurnFailureKind {
+	if a.OutcomeFailureType == nil {
+		return nil
+	}
+	return &ui.TurnFailureKind{Type: *a.OutcomeFailureType, Code: a.OutcomeFailureCode}
+}
+
 // outcomeDismissed is whether a's owner dismissed the failure a shows now.
 func outcomeDismissed(a agents.Agent) bool {
 	return a.Outcome == agentoutcome.Failed && a.OutcomeDismissedAt != nil

@@ -102,7 +102,7 @@ const (
 	// Create names no officers, so CleanScope refuses this scope.
 	ScopeOfficerRelay = "officer-relay"
 	// ScopeOfficerItemsRead reaches ONE route and nothing else (migration
-	// 0247, internal/api token_officer_items.go): GET the items of ONE of
+	// 0250, internal/api token_officer_items.go): GET the items of ONE of
 	// the owner's built-in officers (Token.RelayReadOfficer), bound when the
 	// key is requested. It reads only: no contacts, no templates, no queue,
 	// no answer, resolve or pause, and no other officer. What a scheduled
@@ -121,7 +121,7 @@ const (
 // owner-asks, officer-relay and officer-items-read; a full-access key is never minted this way, and neither is
 // any scope not named here (an allowlist: a scope added later is refused
 // until someone writes it in). The database's api_tokens_approved_scope CHECK
-// (0219, widened by 0226, 0232 and 0247) is the wall behind it.
+// (0219, widened by 0226, 0232 and 0250) is the wall behind it.
 func PhoneApprovable(scope string) bool {
 	return scope == ScopeTaskDelivery || scope == ScopeOwnerAsks || scope == ScopeOfficerRelay || scope == ScopeOfficerItemsRead
 }
@@ -219,7 +219,7 @@ type Token struct {
 	// contacts and approved templates it reads, and the one it queues items
 	// for. Both set iff Scope is ScopeOfficerRelay, never the same officer
 	// (api_tokens_relay_officers). An officer-items-read key (migration
-	// 0247) sets RelayReadOfficer only: the one officer whose items it
+	// 0250) sets RelayReadOfficer only: the one officer whose items it
 	// reads. "" for every other key.
 	RelayReadOfficer  string `json:"relayReadOfficer,omitempty"`
 	RelayQueueOfficer string `json:"relayQueueOfficer,omitempty"`
@@ -534,7 +534,7 @@ func (s *PGStore) CreateApproved(ctx context.Context, m ApprovedMint) (string, T
 	// 🔴 AN OFFICER-RELAY KEY NAMES ITS TWO OFFICERS, AND NO OTHER KEY NAMES
 	// ANY (api_tokens_relay_officers is the wall behind this).
 	// An officer-items-read key names its ONE read officer and no queue
-	// officer (the same CHECK, widened by 0247).
+	// officer (the same CHECK, widened by 0250).
 	var read, queue any
 	switch {
 	case m.Scope == ScopeOfficerRelay:

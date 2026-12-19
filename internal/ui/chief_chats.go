@@ -9,6 +9,7 @@ import (
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/textplain"
 )
 
@@ -169,6 +170,11 @@ type ChiefChatBar struct {
 	// box filters the rows by title only: that route would answer the VIEWER's
 	// chief's messages, not this one's.
 	MessageSearch bool
+	// DefaultModel is the model the chief's own chats (opened on no model of
+	// their own) run on, as the configuration names it (internal/api
+	// chiefDefaultModel): what the "+ New chat" menu's first entry names. ""
+	// when the configuration does not name it.
+	DefaultModel string
 	// FallbackModel is the OpenRouter model the "Continue on OpenRouter"
 	// card's picker starts on (chief_limit.go): MUSTER_CHIEF_FALLBACK_MODEL,
 	// else the chief's most recently used OpenRouter model, else "" (internal/api
@@ -509,7 +515,7 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 		g.El("details",
 			ID(id),
 			g.Attr(chiefSessionsPickerAttr, ""),
-			Class("group/sessions min-w-0 max-w-full"),
+			Class("group/sessions min-w-0 max-w-full shrink"),
 			// A 44px target that fills the 44px bar, its focus ring INSET: nothing
 			// of it overhangs the bar, so neither the panel body's overflow-hidden
 			// column nor the sticky header above the page's bar clips it.
@@ -523,7 +529,9 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				Class("press flex h-11 min-w-[44px] cursor-pointer list-none items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
 				Span(Class("sr-only"), g.Text("Session: ")),
 				g.If(primary, Span(g.Attr(sessionDefaultAttr, ""), g.Attr("aria-hidden", "true"), Class("shrink-0 text-accent"), g.Text("★"))),
-				Span(Class("min-w-0 truncate"), g.Text(label)),
+				// 🔴 THE NAME KEEPS ROOM: at least 4rem (~8 characters) beside the
+				// bar's "+ New chat", which is icon-only below sm (chiefBarNewChat).
+				Span(g.Attr(chiefCurrentChatNameAttr, ""), Class("min-w-[4rem] truncate"), g.Text(label)),
 				g.If(surface == ChatSurfaceChiefPanel, chiefContextSlot(b.AgentName, b.SessionID, surface)),
 				count,
 				g.Raw(`<svg class="h-4 w-4 shrink-0 text-muted transition group-open/sessions:rotate-180" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
@@ -535,6 +543,8 @@ func chiefCurrentChat(v AgentDetailView) g.Node {
 				chiefSessionsPanel(b, v.Name, v.Sessions, surface, id),
 			),
 		),
+		// "+ New chat" on the bar itself, at its end (chiefBarNewChat).
+		chiefBarNewChat(b, surface),
 		// The panel's chip's popover: beside the <details>, never in it (a
 		// closed <details> renders nothing but its summary).
 		g.If(surface == ChatSurfaceChiefPanel, chiefContextPopover(surface)),
@@ -1108,65 +1118,136 @@ func chiefPopoverMenuWidth(id, attr, name, width string, items []g.Node) g.Node 
 	)
 }
 
-// ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and name).
-const ChiefNewSessionLabel = "New session"
+// ChiefNewSessionLabel is the sessions dropdown's new-chat control's words (and
+// name): "New chat", the name the chat it opens carries until its first line
+// titles it (ChiefNewChatLabel) — one name for the control and what it makes
+// (it said "New session" and made a "New chat").
+const ChiefNewSessionLabel = ChiefNewChatLabel
 
-// chiefNewChatChip is the sessions dropdown's "+ New session": a new side chat (or the newest one,
-// reused while it is still empty and on the same model: internal/api
-// openSideChatOn). Its answer moves the view to that chat, with the cursor in its
-// message box (the route's answer asks for it: ComposerFocusParam).
-//
-// 🔴 WHERE A MODEL MAY BE PICKED (b.NewChatModels), "+" OPENS A SMALL MENU, NOT
-// A MODAL (the operator's ask: chief side chats on different models, picked
-// when the chat is made): Default (the chief's own model, what "+" opened
-// before) and each model, each entry posting it as the route's model. A chat's
-// model is fixed once it is made. Elsewhere "+" opens a chat at once, as
-// before.
+// chiefNewChatChip is the sessions dropdown's "+ New chat" (chiefNewChatControl,
+// full width at the top of the list).
 func chiefNewChatChip(b *ChiefChatBar, surface ChatSurface) g.Node {
-	post := chiefChatPost(surface, onSurface(surface, ChiefSideChatPath(b.AgentID)))
-	cls := "press flex min-h-[44px] w-full items-center gap-2 rounded-lg bg-s1 px-3 text-left text-sm font-medium text-fg ring-1 ring-inset ring-line transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-	// The name is the visible words, "New session".
-	plus := g.Group{
-		Span(g.Attr("aria-hidden", "true"), Class("text-lg leading-none text-accent"), g.Text("+")),
-		Span(g.Text(ChiefNewSessionLabel)),
-	}
-	if len(b.NewChatModels) == 0 && !b.OpenRouter {
-		return Form(
-			post,
-			Class("contents"),
-			Button(
-				Type("submit"),
-				g.Attr(chiefSideChatAttr, ""),
-				g.Attr("title", ChiefNewSessionLabel),
-				Class(cls),
-				plus,
-			),
-		)
-	}
 	id := "chief-new-chat-menu"
 	if surface == ChatSurfaceChiefPanel {
 		id = "chief-panel-new-chat-menu"
 	}
-	items := chiefModelChoices(b, chiefModelChoice{post: post, fieldID: id + "-or",
+	return chiefNewChatControl(b, surface, id, false)
+}
+
+// chiefBarNewChat is the "+ New chat" on the bar over the transcript itself
+// (chiefCurrentChat), beside the chat's name: one tap from any chat, not only
+// inside the dropdown (an operator ask). The same control as the dropdown's,
+// compact, with its own menu id.
+func chiefBarNewChat(b *ChiefChatBar, surface ChatSurface) g.Node {
+	if b.SharedRoom {
+		return nil
+	}
+	id := "chief-bar-new-chat-menu"
+	if surface == ChatSurfaceChiefPanel {
+		id = "chief-panel-bar-new-chat-menu"
+	}
+	return Div(g.Attr(chiefBarNewChatAttr, ""), Class("ml-auto flex shrink-0 items-center"),
+		chiefNewChatControl(b, surface, id, true))
+}
+
+// chiefNewChatModelsAttr marks the "+ New chat" control's model chevron.
+const chiefNewChatModelsAttr = "data-chief-new-chat-models"
+
+// chiefCurrentChatNameAttr marks the bar's name of the chat on screen.
+const chiefCurrentChatNameAttr = "data-chief-current-chat-name"
+
+// chiefBarNewChatAttr marks the bar's own "+ New chat".
+const chiefBarNewChatAttr = "data-chief-bar-new-chat"
+
+// chiefNewChatControl is "+ New chat": a new side chat (or the newest one,
+// reused while it is still empty and on the same model: internal/api
+// openSideChatOn). Its answer moves the view to that chat, with the cursor in its
+// message box (the route's answer asks for it: ComposerFocusParam).
+//
+// 🔴 ONE TAP STARTS THE CHAT, ON THE DEFAULT MODEL (an operator decision: the
+// "+" used to open a model menu first — a second tap for the usual case).
+// Where a model may be picked (b.NewChatModels, b.OpenRouter) a small chevron
+// beside it is the SECONDARY control: a menu (not a modal) of the chief's own
+// model, named (chiefDefaultModelLabel), and each other model, each entry
+// posting it as the route's model. A chat's model is fixed once it is made.
+// menuID is the menu's element id (one per place the control is drawn);
+// compact draws the bar's size, else the dropdown's full-width row.
+func chiefNewChatControl(b *ChiefChatBar, surface ChatSurface, menuID string, compact bool) g.Node {
+	post := chiefChatPost(surface, onSurface(surface, ChiefSideChatPath(b.AgentID)))
+	cls := "press flex min-h-[44px] w-full items-center gap-2 rounded-lg bg-s1 px-3 text-left text-sm font-medium text-fg ring-1 ring-inset ring-line transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	wrap := "flex w-full min-w-0 items-stretch gap-1"
+	chev := "press inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg bg-s1 text-muted ring-1 ring-inset ring-line transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+	if compact {
+		cls = "press flex h-11 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-sm font-medium text-fg transition hover:bg-s2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+		wrap = "flex items-center"
+		chev = "press inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-lg text-muted transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
+	}
+	// The name is the visible words, "New chat" — on the bar ICON-ONLY below
+	// sm (an audit finding: at 320–360px the words and the chevron squeezed the
+	// chat's name to "…"), named by aria-label there.
+	words := Span(g.Text(ChiefNewSessionLabel))
+	if compact {
+		words = Span(Class("hidden sm:inline"), g.Text(ChiefNewSessionLabel))
+		cls += " min-w-[44px] justify-center"
+	}
+	plus := Form(
+		post,
+		Class("contents"),
+		Button(
+			Type("submit"),
+			g.Attr(chiefSideChatAttr, ""),
+			g.If(compact, g.Attr("aria-label", ChiefNewSessionLabel)),
+			g.Attr("title", ChiefNewSessionLabel),
+			Class(cls),
+			Span(g.Attr("aria-hidden", "true"), Class("text-lg leading-none text-accent"), g.Text("+")),
+			words,
+		),
+	)
+	if len(b.NewChatModels) == 0 && !b.OpenRouter {
+		if compact {
+			return plus
+		}
+		return Div(Class(wrap), plus)
+	}
+	items := chiefModelChoices(b, chiefModelChoice{post: post, fieldID: menuID + "-or",
 		modelAttr: chiefNewChatModelAttr, openRouterAttr: chiefNewChatOpenRouterAttr, start: "Start"})
-	width := "w-48"
+	width := "w-56"
 	if b.OpenRouter {
 		width = "w-80"
 	}
-	menu := chiefPopoverMenuWidth(id, chiefNewChatMenuAttr, "New side chat on", width, items)
-	return g.Group{
+	menu := chiefPopoverMenuWidth(menuID, chiefNewChatMenuAttr, "New chat on", width, items)
+	return Div(Class(wrap),
+		plus,
 		Button(
 			Type("button"),
-			g.Attr(chiefSideChatAttr, ""),
-			g.Attr("popovertarget", id),
+			g.Attr(chiefNewChatModelsAttr, ""),
+			g.Attr("popovertarget", menuID),
 			g.Attr("aria-haspopup", "menu"),
 			g.Attr("aria-expanded", "false"),
-			g.Attr("title", ChiefNewSessionLabel),
-			Class(cls),
-			plus,
+			g.Attr("aria-label", ChiefNewChatModelsLabel),
+			g.Attr("title", ChiefNewChatModelsLabel),
+			Class(chev),
+			g.Raw(`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`),
 		),
 		menu,
+	)
+}
+
+// ChiefNewChatModelsLabel names the "+ New chat" control's chevron.
+const ChiefNewChatModelsLabel = "New chat on another model"
+
+// ChiefDefaultModelUnknown is the menu's entry for the chief's own model when
+// the configuration does not name it.
+const ChiefDefaultModelUnknown = "Default model"
+
+// chiefDefaultModelLabel is the menu's entry for the chief's own model
+// (ChiefChatBar.DefaultModel): the model, named, "(default)" after it — never a
+// bare "Default", which named nothing.
+func chiefDefaultModelLabel(model string) string {
+	if strings.TrimSpace(model) == "" {
+		return ChiefDefaultModelUnknown
 	}
+	return agents.SessionModelLabel(model) + " (default)"
 }
 
 // chiefModelChoice is how one use of the model choices (chiefModelChoices)
@@ -1206,7 +1287,7 @@ func chiefModelChoices(b *ChiefChatBar, c chiefModelChoice) []g.Node {
 				g.Text(label)),
 		)
 	}
-	items := []g.Node{entry("", "Default")}
+	items := []g.Node{entry("", chiefDefaultModelLabel(b.DefaultModel))}
 	for _, m := range b.NewChatModels {
 		items = append(items, entry(m, chiefModelLabel(m)))
 	}

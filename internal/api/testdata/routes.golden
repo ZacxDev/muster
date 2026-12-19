@@ -516,6 +516,8 @@ POST /plugin/v1/messages/{id}/owner-answered
 POST /plugin/v1/notify
 POST /plugin/v1/owners/check
 POST /plugin/v1/pair
+POST /plugin/v1/post-metrics/claim
+POST /plugin/v1/post-metrics/{id}/answer
 POST /plugin/v1/preview-chat/close
 POST /plugin/v1/preview-chat/tokens
 POST /plugin/v1/readbacks/claim
@@ -544,6 +546,7 @@ POST /plugins/{id}/autostart
 POST /plugins/{id}/chief-extension
 POST /plugins/{id}/deliver-to
 POST /plugins/{id}/draft-checks
+POST /plugins/{id}/post-metrics
 POST /plugins/{id}/revoke
 POST /plugins/{id}/tasks
 POST /plugins/{id}/threads

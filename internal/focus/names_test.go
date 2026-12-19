@@ -16,7 +16,10 @@ func TestNameableTitleIsTheBar(t *testing.T) {
 	}{
 		{"Fixing the Stripe webhook retry", true},
 		{"Billing migration", true},
-		{"Greeting the billing team", true}, // one word outside the vocabularies
+		{"Greeting cards for the team", true}, // a word outside the vocabularies
+		// A greeting followed by "the" is a title-rule opener (CheckTitle,
+		// which FeedableTitle applies), so the bar refuses it.
+		{"Greeting the billing team", false},
 		{"C# build fix", true},
 		// Words that open a session in one phrase name work in another: not
 		// openers ("check", "first", "work" are not in the vocabulary).
@@ -97,8 +100,10 @@ func TestTheRefreshFreezesTheFirstNameableTitleOnly(t *testing.T) {
 		}
 		return store.rows[sub]
 	}
-	if f := step("Greeting the user", src.tails[sub]); f.Name.Auto != "" {
-		t.Fatalf("a greeting froze the name %q", f.Name.Auto)
+	// An opener title the title rules let through (its first word is not a
+	// greeting: those are refused before they are stored).
+	if f := step("Awaiting user instructions", src.tails[sub]); f.Name.Auto != "" {
+		t.Fatalf("an opener froze the name %q", f.Name.Auto)
 	}
 	real := []Entry{{Role: "user", Text: "hi"}, {Role: "assistant", Text: "Hello."}, {Role: "user", Text: "Migrate billing to v2"},
 		{Role: "assistant", Text: "Reading the schema."}}
@@ -106,6 +111,9 @@ func TestTheRefreshFreezesTheFirstNameableTitleOnly(t *testing.T) {
 		t.Fatalf("first nameable title: name %q, want frozen to it", f.Name.Auto)
 	}
 	real = append(real, Entry{Role: "user", Text: "now the webhooks"}, Entry{Role: "assistant", Text: "Ok."})
+	step("Fixing the Stripe webhook retry", real)
+	// A new title takes two consecutive differing summaries (HoldTitle).
+	real = append(real, Entry{Role: "assistant", Text: "Still on the webhook."})
 	f := step("Fixing the Stripe webhook retry", real)
 	if f.Name.Auto != "Billing migration" || f.Title != "Fixing the Stripe webhook retry" {
 		t.Fatalf("later title: name %q title %q; want the name kept and the focus moved", f.Name.Auto, f.Title)

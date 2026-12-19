@@ -120,6 +120,15 @@ type MirrorCardView struct {
 	// "" when the host did not say (an older muster-mirror). The palette finds
 	// the entry by it (switcherItems' Words); the entry's NAME is unchanged.
 	Repo string
+	// GitHubRepo is the GitHub <owner>/<name> the window's checkout's origin
+	// names (mirror.SessionView.GitHubRepo), "" when its host did not say.
+	// The repository rule: focus.RepoOf.
+	GitHubRepo string
+	// PRRepos is the repositories of the window's newest pull requests,
+	// newest first — what fleet_list weighs for its `repository`, from
+	// internal/api's cache (session_repo_cache.go) — nil when not known (no
+	// read yet, the fleet digest off). The repository rule: focus.RepoOf.
+	PRRepos []string
 	// Attention is the entry's attention count (cards_attention.go), drawn on
 	// its sidebar row (navAttentionPill), nil for none.
 	Attention *CardAttention

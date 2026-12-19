@@ -6,12 +6,12 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 )
 
-// TestAnOfficerItemsReadKeyIsBoundToOneOfficer: 0247's widened
+// TestAnOfficerItemsReadKeyIsBoundToOneOfficer: 0250's widened
 // api_tokens_relay_officers. An officer-items-read key names its read officer
 // and NO queue officer; an officer-relay key still names both; no other scope
 // names any. CONTROL: a bound key of each kind inserts.
 func TestAnOfficerItemsReadKeyIsBoundToOneOfficer(t *testing.T) {
-	f := newRLSFixture(t, "ms_0247_bound")
+	f := newRLSFixture(t, "ms_0250_bound")
 	ins := func(hash, scope string, read, queue any) error {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope, relay_read_officer, relay_queue_officer)
 			VALUES (1, 'k', sha256($1::bytea), $2, $3, $4)`, []byte(hash), scope, read, queue)
@@ -47,13 +47,13 @@ func TestAnOfficerItemsReadKeyIsBoundToOneOfficer(t *testing.T) {
 // inserts, and so does an officer-relay one. CONTROL: a scope no migration
 // names is still refused.
 func TestRLSOnKeepsTheOfficerItemsReadScope(t *testing.T) {
-	f := newRLSFixture(t, "ms_0247_rls_on")
+	f := newRLSFixture(t, "ms_0250_rls_on")
 	items := func(hash string) error {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope, relay_read_officer)
 			VALUES (1, 'items', sha256($1::bytea), 'officer-items-read', 'gtm:a')`, []byte(hash))
 		return err
 	}
-	if err := items("h-0247-a"); err != nil {
+	if err := items("h-0250-a"); err != nil {
 		t.Fatalf("control: an officer-items-read key after migrating: %v", err)
 	}
 	if err := db.RLSOff(f.base, f.pool); err != nil {
@@ -62,14 +62,14 @@ func TestRLSOnKeepsTheOfficerItemsReadScope(t *testing.T) {
 	if err := db.RLSOn(f.base, f.pool); err != nil {
 		t.Fatalf("--rls-on with an officer-items-read key stored: %v", err)
 	}
-	if err := items("h-0247-b"); err != nil {
+	if err := items("h-0250-b"); err != nil {
 		t.Fatalf("after --rls-off and --rls-on an officer-items-read key is refused: %v", err)
 	}
 	if _, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope, relay_read_officer, relay_queue_officer)
-		VALUES (1, 'relay', sha256('h-0247-c'::bytea), 'officer-relay', 'inbox:a', 'inbox-judge:a')`); err != nil {
+		VALUES (1, 'relay', sha256('h-0250-c'::bytea), 'officer-relay', 'inbox:a', 'inbox-judge:a')`); err != nil {
 		t.Fatalf("after --rls-off and --rls-on an officer-relay key is refused: %v", err)
 	}
-	if _, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope) VALUES (1, 'k', sha256('h-0247-d'::bytea), 'no-such-scope')`); err == nil {
+	if _, err := f.pool.Exec(f.mig, `INSERT INTO api_tokens (user_id, name, token_hash, scope) VALUES (1, 'k', sha256('h-0250-d'::bytea), 'no-such-scope')`); err == nil {
 		t.Error("after --rls-on a key of an unknown scope inserts")
 	}
 }

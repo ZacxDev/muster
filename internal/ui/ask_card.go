@@ -123,6 +123,10 @@ type AskCard struct {
 	// Dictate is the microphone path (TranscribePath) an answerable card's
 	// box carries, "" for none (no speech-to-text service).
 	Dictate string
+	// Sessions are the sessions the title's and body's [[session:<id>]]
+	// markers name, as the server's index of the VIEWER's own sessions holds
+	// them (ask_card_sessions.go); a marker missing here draws "a session".
+	Sessions map[string]SessionCard
 }
 
 // The card's states, in words (data-ask-card).
@@ -220,7 +224,15 @@ const AskPinHeading = "Open asks"
 // (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
 // nothing for none. A card that closes leaves it (askCardJS drops it; the
 // next draw of the log no longer lists it).
-func askPinGroup(cards []AskCard) g.Node {
+//
+// 🔴 FOLDED IN A NEW CHAT (folded: the chat has nothing in it yet). A new
+// chat opened on a screen of other chats' asks — each with its options and a
+// box and Send of its own, a second composer above the real one — before
+// anything of the new chat's own. There the group is ONE LINE, "N open asks ›"
+// (AskPinFoldedWords), a <details> that opens to the same cards; the cards'
+// controls are not drawn open until it is. Once the chat has a message the
+// group is drawn open, as before.
+func askPinGroup(cards []AskCard, folded bool) g.Node {
 	if len(cards) == 0 {
 		return nil
 	}
@@ -228,10 +240,46 @@ func askPinGroup(cards []AskCard) g.Node {
 	for _, c := range cards {
 		b.WriteString(AskCardRow(c, ""))
 	}
+	if folded {
+		n := len(cards)
+		return g.El("details", g.Attr("data-ask-pin", ""), g.Attr(askPinFoldedAttr, ""), g.Attr("aria-label", AskPinHeading),
+			Class("group/pin w-full min-w-0 rounded-xl ring-1 ring-inset ring-line"),
+			g.El("summary", Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
+				// The words for one and for more ride with the count, so the
+				// script that recounts (askCardJS) says them as this does.
+				Span(g.Attr(askPinCountAttr, strconv.Itoa(n)), g.Attr(askPinOneAttr, askPinOne),
+					g.Attr(askPinManyAttr, askPinMany), g.Text(AskPinFoldedWords(n))),
+				Span(g.Attr("aria-hidden", "true"), Class("text-muted transition group-open/pin:rotate-90"), g.Text("›"))),
+			Div(Class("flex flex-col gap-2 p-2 pt-0"), g.Raw(b.String())))
+	}
 	return Section(g.Attr("data-ask-pin", ""), g.Attr("aria-label", AskPinHeading),
 		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl p-2 ring-1 ring-inset ring-line"),
 		H2(Class("text-xs font-semibold text-fg2"), g.Text(AskPinHeading)),
 		g.Raw(b.String()))
+}
+
+// The folded group's marks: askPinFoldedAttr on the <details>, askPinCountAttr
+// on its line's words, valued with the count (askCardJS keeps both current as
+// cards leave).
+const (
+	askPinFoldedAttr = "data-ask-pin-folded"
+	askPinCountAttr  = "data-ask-pin-count"
+	// askPinOneAttr and askPinManyAttr carry AskPinFoldedWords' two forms
+	// (askPinMany with askPinCountSlot for the count) for askCardJS.
+	askPinOneAttr  = "data-ask-pin-one"
+	askPinManyAttr = "data-ask-pin-many"
+	// The two forms.
+	askPinOne       = "1 open ask"
+	askPinCountSlot = "{n}"
+	askPinMany      = askPinCountSlot + " open asks"
+)
+
+// AskPinFoldedWords is the folded group's line for n asks.
+func AskPinFoldedWords(n int) string {
+	if n == 1 {
+		return askPinOne
+	}
+	return strings.Replace(askPinMany, askPinCountSlot, strconv.Itoa(n), 1)
 }
 
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
@@ -338,10 +386,10 @@ func askCardNode(c AskCard, formID string) g.Node {
 	// hidden character is its visible U+XXXX mark, never written raw, so what
 	// the owner reads is what was asked. Plain text, not markdown: the card is
 	// phrasing content and may sit inside a sentence.
-	titleHTML := g.Raw(HiddenFlagHTML(title))
+	titleHTML := g.Raw(askCardTextHTML(title, c.Sessions, false))
 	titleNode := g.Node(Span(g.Attr("data-ask-card-title", ""), Class("min-w-0 break-words font-medium text-fg"), titleHTML))
 	if c.Href != "" {
-		label := "Open the ask " + title
+		label := "Open the ask " + askTextPlain(title, c.Sessions)
 		if source != "" {
 			label += ", from " + source
 		}
@@ -368,7 +416,7 @@ func askCardNode(c AskCard, formID string) g.Node {
 		),
 	}
 	if b := strings.TrimSpace(c.Body); b != "" {
-		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(HiddenFlagHTML(b))))
+		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
 	}
 	switch {
 	case status == AskCardAnswered:
@@ -507,7 +555,14 @@ var askCardJS = `(function () {
       if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
         var row = old.closest('[data-ask-card-row]');
         if (row) row.remove(); else old.remove();
-        if (!pin.querySelector('[data-ask-card-row]')) pin.remove();
+        if (!pin.querySelector('[data-ask-card-row]')) { pin.remove(); continue; }
+        // A folded pin's line counts what is left (AskPinFoldedWords).
+        var cnt = pin.querySelector('[` + askPinCountAttr + `]');
+        if (cnt) {
+          var left = pin.querySelectorAll('[data-ask-card-row]').length;
+          cnt.setAttribute('` + askPinCountAttr + `', String(left));
+          cnt.textContent = left === 1 ? cnt.getAttribute('` + askPinOneAttr + `') : String(cnt.getAttribute('` + askPinManyAttr + `')).replace('` + askPinCountSlot + `', String(left));
+        }
         continue;
       }
       var copy = fresh.cloneNode(true);

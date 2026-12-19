@@ -37,6 +37,15 @@ func outcomeShown(a AgentCardView) bool {
 	return a.Outcome == outcomeStuck || a.Outcome == outcomeFailed && !a.KickoffFailed && !a.OutcomeDismissed
 }
 
+// outcomeReasonOf is a's outcome reason as it is drawn: a failure's in words
+// from its stored kind (outcomeReasonWords), a stuck agent's as written.
+func outcomeReasonOf(a AgentCardView) string {
+	if a.Outcome != outcomeFailed {
+		return a.OutcomeReason
+	}
+	return outcomeReasonWords(a.OutcomeReason, a.OutcomeFailure)
+}
+
 // outcomeBadge is the strip's badge for a failed or stuck agent.
 func outcomeBadge(a AgentCardView) g.Node {
 	if !outcomeShown(a) {
@@ -49,7 +58,7 @@ func outcomeBadge(a AgentCardView) g.Node {
 	}
 	title := "This agent " + outcomeVerb(a.Outcome)
 	if a.OutcomeReason != "" {
-		title += ": " + a.OutcomeReason
+		title += ": " + outcomeReasonOf(a)
 	}
 	return Span(
 		g.Attr("data-agent-outcome", a.Outcome),
@@ -104,7 +113,9 @@ func outcomeNotice(a AgentCardView) g.Node {
 	// The × only for the chief's own person-owner: nobody else can use it (a
 	// team's chief has none), so it is not drawn for them.
 	dismissible := a.IsChief && a.ViewerOwns && a.Outcome == outcomeFailed && a.OutcomeAt > 0
-	reason := a.OutcomeReason
+	// A failure the runtime typed is said in words (turn_failure_words.go),
+	// never as its wire text.
+	reason := outcomeReasonOf(a)
 	if reason == "" {
 		reason = "no reason was recorded."
 	}
@@ -158,7 +169,7 @@ func navOutcome(a *AgentCardView) g.Node {
 	}
 	title := "This agent " + outcomeVerb(a.Outcome)
 	if a.OutcomeReason != "" {
-		title += ": " + a.OutcomeReason
+		title += ": " + outcomeReasonOf(*a)
 	}
 	return Span(
 		g.Attr("data-nav-outcome", a.Outcome),

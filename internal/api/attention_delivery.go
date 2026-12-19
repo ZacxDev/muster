@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -87,8 +88,10 @@ const attentionDeliveryGiveUp = 24 * time.Hour
 // attentionDeliveryBatch bounds one sweep's deliveries.
 const attentionDeliveryBatch = 50
 
-// attentionDeliveryMarker is the delivered answer's fence marker.
-const attentionDeliveryMarker = "attention-answer"
+// attentionDeliveryMarker is the delivered answer's fence marker: the one the
+// chat transcript reads to keep the delivery out of the person's bubbles
+// (ui.AttentionAnswerMarker).
+const attentionDeliveryMarker = ui.AttentionAnswerMarker
 
 // attentionDeliveryLease is a delivery's lease: past the longest turn budget
 // any kind has, so it cannot lapse while the turn still runs.

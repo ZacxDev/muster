@@ -262,11 +262,17 @@ func TestAMirroredSessionsFocusIsRefreshedFromItsTranscriptStream(t *testing.T) 
 	if time.Since(start) > focusTailQuiet {
 		t.Errorf("the tail read took %s: it did not stop at the prompt index", time.Since(start))
 	}
-	// A tool call is its name and file path: the Bash command line (with its
-	// bearer token) and the Edit's body never leave.
-	want := "user: why does the tunnel drop?\ntool: Bash\ntool: Edit internal/mirror/hub.go\nassistant: The backoff resets too early."
+	// A tool call is its name and file path — and a run of them one count
+	// line (focus.RenderTail): the Bash command line (with its bearer token),
+	// the Edit's body and the tool output never leave.
+	want := "user: why does the tunnel drop?\ntool: 2 calls (Bash×1, Edit×1)\nassistant: The backoff resets too early."
 	if len(summ.tails) != 1 || summ.tails[0] != want {
 		t.Fatalf("tail = %q, want %q", summ.tails, want)
+	}
+	for _, secret := range []string{"FAKE-TOKEN-0001", "secret body", "SECRET-TOOL-OUTPUT"} {
+		if strings.Contains(summ.tails[0], secret) {
+			t.Errorf("the tail carries %q", secret)
+		}
 	}
 	if fm.asked[len(fm.asked)-1] != "@1" {
 		t.Fatalf("watched window %q, want @1", fm.asked)

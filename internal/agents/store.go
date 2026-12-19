@@ -255,6 +255,12 @@ type Agent struct {
 	// notice (migration 0222); nil while nobody did. Every failed turn's write
 	// clears it, so it only ever names the failure being shown.
 	OutcomeDismissedAt *time.Time `json:"-"`
+	// OutcomeFailureType and OutcomeFailureCode are the current failure's
+	// kind as the runtime typed it (migration 0249): ccd's `type` ("" for an
+	// untyped failure) and `code`. Type nil: a failure recorded before the
+	// columns, whose kind is not known.
+	OutcomeFailureType *string `json:"-"`
+	OutcomeFailureCode string  `json:"-"`
 	// DispatchedBy is the chief agent that started this one (agent_dispatch);
 	// nil for every other start.
 	DispatchedBy *int64 `json:"-"`

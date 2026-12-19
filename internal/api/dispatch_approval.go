@@ -63,8 +63,9 @@ import (
 // (renderApprovedBrief) — not one they typed.
 //
 // ⚠ AN UNTYPED TURN CAN NOW PUT A CARD IN FRONT OF THE OWNER (a plugin
-// message's turn included). It always could with ask_owner; this card says it
-// was not typed in the chat, shows the whole request, and starts nothing
+// message's turn included). It always could with ask_owner; this card says
+// muster could not confirm it was typed in the chat, shows the whole request,
+// and starts nothing
 // without the tap. The Attention store's per-owner cap bounds how many are
 // open.
 // ---------------------------------------------------------------------------
@@ -255,8 +256,7 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		b.WriteString("Start this agent? " + one(r.handoff) + " filed this task and handed it off for an agent to do, naming where " +
 			"it should run. Nothing starts unless you approve it here.\n")
 	default:
-		b.WriteString("Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless " +
-			"you approve it here.\n")
+		b.WriteString(approvalCardLead + "\n")
 	}
 	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
@@ -266,8 +266,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if r.model != "" {
-		b.WriteString(", model " + one(r.model))
+	if m := dispatchModelName(r.model); m != "" {
+		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
 	switch {
@@ -479,11 +479,7 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerAnswer:
 		if t.AskID > 0 && s.ext.Attention != nil {
 			if a, err := s.ext.Attention.Get(ctx, t.AskID); err == nil && a.Asker.AgentID == chief.ID && a.Status == attention.Answered {
-				where := "on the Attention view"
-				if a.AnsweredVia.Via == attention.ViaDevice {
-					where = "from your phone's notification"
-				}
-				return r.serial, "your answer " + where + " to its question " + quote(a.Question)
+				return r.serial, answerTriggerWords(a, quote)
 			}
 		}
 		return r.serial, "your answer to one of its questions"
@@ -496,7 +492,34 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerKickoff:
 		return r.serial, "its first turn"
 	}
-	return r.serial, "a turn you did not type"
+	return r.serial, approvalTriggerUnknown
+}
+
+// approvalCardLead is the chief's approval card's first line.
+//
+// 🔴 IT SAYS WHAT MUSTER KNOWS, NOT WHAT THE OWNER DID. It used to say "a turn
+// you did not type", and the owner had typed it: their message's turn was
+// never confirmed (ccd's not_submitted, its 103 never sent), so muster could
+// not count it, and the card is raised for any turn it cannot count — a typed
+// one it could not confirm included.
+const approvalCardLead = "Start this agent? Your chief asked for it in a turn muster could not confirm you typed in its chat, " +
+	"so nothing starts unless you approve it here."
+
+// approvalTriggerUnknown is the trigger a turn muster cannot name is said as.
+const approvalTriggerUnknown = "a turn muster could not confirm you typed"
+
+// answerTriggerWords is how the card names a turn started by the delivery of
+// the owner's answer to ask a, its question quoted by quote. It says WHERE the
+// answer came from only when muster knows: the phone's notification (the
+// device door). A signed-in browser's answer may have been given on the
+// Attention view or on the card in the chief's own chat — both record the
+// same door — so it names neither (it used to say "on the Attention view" for
+// an answer tapped in the chat).
+func answerTriggerWords(a attention.Ask, quote func(string) string) string {
+	if a.AnsweredVia.Via == attention.ViaDevice {
+		return "your answer from your phone's notification to its question " + quote(a.Question)
+	}
+	return "your answer to its question " + quote(a.Question)
 }
 
 // approvalCapRefusal is "" when the chief may put one more approval card in

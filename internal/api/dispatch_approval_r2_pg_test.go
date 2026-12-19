@@ -145,7 +145,7 @@ func TestTheCardNamesTheRunningTurnsTrigger(t *testing.T) {
 		t.Fatalf("in the answer's turn: %q", text)
 	}
 	answer := f.newestCard(t)
-	if !strings.Contains(answer.Question, `while handling your answer on the Attention view to its question "Start this agent?`) {
+	if !strings.Contains(answer.Question, `while handling your answer to its question "Start this agent?`) {
 		t.Fatalf("the answer turn's card:\n%s", answer.Question)
 	}
 

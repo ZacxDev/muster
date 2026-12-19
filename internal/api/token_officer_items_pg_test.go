@@ -12,7 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 )
 
-// token_officer_items.go: the officer-items-read key (migration 0247). Every
+// token_officer_items.go: the officer-items-read key (migration 0250). Every
 // expected value is a literal; the file runs against the commit before the
 // feature too, where the route and the scope do not exist and every test
 // fails.

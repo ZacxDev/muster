@@ -7,7 +7,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE OFFICER-ITEMS-READ KEY (scope officer-items-read, migration 0247;
+// THE OFFICER-ITEMS-READ KEY (scope officer-items-read, migration 0250;
 // docs/auth.md "Token scopes").
 //
 // A scheduled job that only REPORTS one officer's latest work (a daily status

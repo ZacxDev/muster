@@ -27,7 +27,7 @@ func recordOutcome(t *testing.T, pool *pgxpool.Pool, id int64, outcome, reason s
 	}
 	switch outcome {
 	case agentoutcome.Failed:
-		if _, err := st.Fail(ctx, id, reason, true, now); err != nil {
+		if _, err := st.Fail(ctx, id, reason, agentoutcome.FailureKind{}, true, now); err != nil {
 			t.Fatal(err)
 		}
 	case agentoutcome.Running:

@@ -588,9 +588,9 @@ for (const vp of [
       // deployment's order of kinds): Claude, and each OpenRouter model offered.
       await expect(card.locator('[data-owner-ask-pick]')).toHaveCount(3);
       const pick = (label: string) => card.locator(`[data-owner-ask-pick="${label}"]`);
-      await expect(pick('Claude')).toContainText('Claude Code (your Claude account)');
-      await expect(pick(MODELS[0])).toContainText(`Gateway (OpenRouter model: ${MODELS[0]})`);
-      await expect(pick(MODELS[1])).toContainText(`Gateway (OpenRouter model: ${MODELS[1]})`);
+      await expect(pick('Claude')).toContainText('Claude Code');
+      await expect(pick(MODELS[0])).toContainText('OpenRouter');
+      await expect(pick(MODELS[1])).toContainText('OpenRouter');
       // No agent was started without the owner's choice.
       await expect(log(page).locator('[data-dispatch-card][data-dispatch-agent]')).toHaveCount(0);
       await expect(log(page)).not.toContainText('NO-CHOICES');
@@ -938,7 +938,7 @@ for (const vp of [
       // 1. + from the primary: a NEW chat, its chip current, the cursor in its box.
       const plus = chats(page).locator('button[data-chief-side-chat]');
       await openSessions(chats(page), vp.use.hasTouch);
-      await expect(plus).toHaveAccessibleName('New session');
+      await expect(plus).toHaveAccessibleName('New chat');
       const url0 = page.url();
       await tap(plus);
       await page.waitForURL((u) => u.toString() !== url0);

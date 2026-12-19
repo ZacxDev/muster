@@ -114,6 +114,7 @@ var tablesThisSchemaMustHave = []string{
 	"plugin_messages",
 	"plugin_pair_decoys",
 	"plugin_pair_requests",
+	"plugin_post_metrics",
 	"plugin_readbacks",
 	"plugin_reply_drafts",
 	"plugin_server_pairs",

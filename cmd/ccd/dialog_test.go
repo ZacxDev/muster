@@ -51,6 +51,12 @@ func TestDialogOnScreenReadsTheRealCLIsScreens(t *testing.T) {
 	if _, shown := dialogOnScreen(string(fixture(t, "pane_permission_2.1.296.txt"))); !shown {
 		t.Error("pane_permission_2.1.296.txt: no dialog read; want the permission prompt")
 	}
+	// 2.1.351 at its prompt with the session TITLED, so the title sits in the
+	// input box's top border: still no dialog (ccdialog.InputBox reads the box
+	// there; IsRule, which this uses, still rejects the titled border).
+	if what, shown := dialogOnScreen(string(fixture(t, "pane_idle_titledborder_2.1.351.txt"))); shown {
+		t.Errorf("pane_idle_titledborder_2.1.351.txt: read as %s; want no dialog", what)
+	}
 }
 
 // Each of the permission prompt's two marks is enough alone, and neither counts

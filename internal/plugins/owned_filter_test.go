@@ -153,6 +153,26 @@ var pluginRowReads = map[string]string{
 	"PGStore.pairMintable":      "a name's uniqueness among the pairing owner's own (owner_id = $1)",
 	"PGStore.FileOutbound":      "an officer's draft names its owner's plugin (owner_id = $1)",
 	"PGStore.FileReadback":      "an officer's read-back names its owner's plugin (owner_id = $1)",
+	// 0248: the post-metric timer's owner list, under System, ids only; each
+	// owner is then swept as that owner (internal/api sweepPostMetrics).
+	"PGStore.PostMetricOwners": "the post-metric timer's owner list, under System: ids only, each swept as its owner",
+	// 0248: the post-metric scheduler files reads of the principal's OWN
+	// plugins only — a team's, which a member's principal also reads (0127),
+	// would be filed as the team's rows and refused by its RLS.
+	"schedulePostMetricsTx":    "own",
+	"PGStore.AnswerPostMetric": "the presenting plugin's own read (m.plugin_id = its id): its name, read with it",
+	"PGStore.ListPostMetrics":  "an officer's reads of a named owner (m.owner_id = $1): each read's plugin name",
+	// JOIN plugins readers (the ledger matches JOIN since 0248; each existing
+	// one classed by what bounds its rows):
+	"PGStore.ApprovedChiefSections":    "a named owner's approved sections: c.owner_id = p.owner_id = $1",
+	"PGStore.ContentTemplateForFiling": "the plugin of a named owner's own set (s.owner_id = $2), by name",
+	"PGStore.LiveServerGrants":         "a server app's grants, under System: g.plugin_id = the app's id",
+	"PGStore.QueuedForOwner":           "a named owner's queued messages (m.owner_id = $1) and their plugins' liveness",
+	"PGStore.RoutableMessages":         "the plugin label of messages read under the message table's row-level security",
+	"PGStore.outboundDraftCards":       "the plugin name and label of drafts read under row-level security and draftCards' filter",
+	"PGStore.replyDraftCards":          "the plugin name and label of drafts read under row-level security and draftCards' filter",
+	"PGStore.sweepReadbacks":           "the plugin name of read-backs read under the owner's row-level security (personal)",
+	"checkStateFor":                    "a message's own plugin, by the message id: its draft_checks capability",
 	// approved content sets (content_sets.go)
 	"PGStore.CreateContentSet":  "own",
 	// auto-approval policies (content_policies.go)
@@ -207,7 +227,7 @@ func TestEveryPluginRowReadSaysWhoseRowsItReads(t *testing.T) {
 			}
 			body := string(src[fset.Position(fd.Pos()).Offset:fset.Position(fd.End()).Offset])
 			if !strings.Contains(body, "FROM plugins\n") && !strings.Contains(body, "FROM plugins ") && !strings.Contains(body, "UPDATE plugins") &&
-				!strings.Contains(body, "INTO plugins") && !strings.Contains(body, "FROM plugins`") {
+				!strings.Contains(body, "INTO plugins") && !strings.Contains(body, "FROM plugins`") && !strings.Contains(body, "JOIN plugins ") {
 				continue
 			}
 			class := "other"
