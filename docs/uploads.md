@@ -1,7 +1,8 @@
 # File attachments
 
 The composer on a mirrored window's Rendered and Terminal views, on a
-dispatched agent's Terminal view, and in your chief's chat
+dispatched agent's Terminal view, on an officer's Chat tab
+([Chat with it](officers-builtin.md#chat-with-it)), and in your chief's chat
 ([below](#the-chiefs-chat)) can attach files: tap the paperclip, paste an
 image, or drop a file on the composer. The file is uploaded at once and shows
 above the input as a chip (a thumbnail for an image, an icon for anything else,

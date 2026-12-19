@@ -166,6 +166,9 @@ type outboundFixture struct {
 	// bus, when set, is the server's event bus (from New, so nothing races
 	// its assignment): a test subscribes to read what was broadcast.
 	bus *sse.Broadcaster
+	// transcriber, when set, is the server's speech-to-text service (set
+	// before anything starts, as pushes): a message box draws its mic.
+	transcriber Transcriber
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -228,6 +231,9 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	}
 	if fx.gateway != nil {
 		ext.Gateway = fx.gateway
+	}
+	if fx.transcriber != nil {
+		ext.Transcriber = fx.transcriber
 	}
 	var pusher *payloadPusher
 	if fx.pushes {

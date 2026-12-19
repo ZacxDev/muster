@@ -283,6 +283,21 @@ func unprefixed(err error) string {
 	return strings.ToUpper(msg[:1]) + msg[1:] + "."
 }
 
+// withComposerTools is c with what every enabled message box carries: a
+// fresh nonce (one message, one delivery: ui.ComposerView.Nonce), the
+// microphone where this server has dictation and the paperclip where it has
+// attachments — or, where it has neither, their muted controls linking to
+// the Features page. 🔴 ONE RULE, ONE PLACE: the Terminal views, the
+// mirrored Terminal view and an officer's chat all take theirs from here, so
+// a message box cannot quietly lack the microphone the others have.
+func (s *Server) withComposerTools(c ui.ComposerView) ui.ComposerView {
+	c.Nonce = newSendNonce()
+	c.Dictate, c.DictateOff = s.dictatePath(), s.dictateOff()
+	c.Upload = s.uploadPath()
+	c.UploadOff = c.Upload == ""
+	return c
+}
+
 // composerNotice is the notice a page was redirected to with: its text and
 // whether it is good news. An unknown code is no notice.
 func composerNotice(r *http.Request) (text string, ok bool) {

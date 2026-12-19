@@ -180,8 +180,15 @@ var mirrorComposerJS = `
   // a message held behind a refusal or a sign-in, or posted by the browser,
   // can go out after the view moved on to another session.
   var shownEl = form.querySelector('input[name="` + AgentSessionField + `"]');
-  // The conversation (the Rendered view's).
-  var log = document.getElementById('mv-log');
+  // The conversation its pending bubbles are drawn in: the Rendered view's
+  // (#mv-log), or the one the form names (data-compose-log: an officer's
+  // chat, ComposerView.Log). 🔴 READ AGAIN AT EACH USE (relog): a log its
+  // page swaps whole (the officer's, by htmx) is a new element after each
+  // swap, and the page then calls musterPendingSends.redrawn.
+  var logID = form.getAttribute('data-compose-log') || 'mv-log';
+  var log = null;
+  function relog() { log = document.getElementById(logID); return log; }
+  relog();
   function say(msg) { note.textContent = msg || ''; note.hidden = !msg; note.removeAttribute('data-ok'); }
   function sayOK(msg) { say(msg); note.setAttribute('data-ok', ''); }
   // noteBy: the message the status line is about, when it is about one. The
@@ -334,12 +341,19 @@ var mirrorComposerJS = `
     held: ` + strconv.Quote(PendingWaitingText) + `,
     unknown: ` + strconv.Quote(PendingUnknownText) + `
   };
-  function tail() { var t = document.getElementById('` + mirrorAsksID + `'); return t && log && t.parentNode === log ? t : null; }
+  // tail: what a pending bubble is drawn before — the Rendered view's asks,
+  // or the standard log's "working…" row (#chat-working, an officer's chat);
+  // none: the log's end.
+  function tail() {
+    var t = document.getElementById('` + mirrorAsksID + `');
+    if (!(t && log && t.parentNode === log)) t = document.getElementById('chat-working');
+    return t && log && t.parentNode === log ? t : null;
+  }
   // bubbled: p is drawn in the conversation (a Send on the Rendered view).
   // 🔴 A LINE TO THE CHIEF (view_chief.go) IS NEVER DRAWN IN THE SESSION'S
   // CONVERSATION: it is not the session's, and no row of it will ever come;
   // the chief strip shows it. It is settled like a Terminal view's send.
-  function bubbled(p) { return !p.queued && !p.chief && !!log; }
+  function bubbled(p) { relog(); return !p.queued && !p.chief && !!log; }
   function draw(p) {
     if (!bubbled(p)) { paint(p); return; }
     var el = document.createElement('div');
@@ -449,6 +463,7 @@ var mirrorComposerJS = `
     var row = p.aside;
     p.aside = null;
     if (used && row) used.delete(row);
+    relog();
     if (p.el && log && !p.el.parentNode) { log.insertBefore(p.el, tail()); log.scrollTop = log.scrollHeight; }
   }
 
@@ -565,6 +580,7 @@ var mirrorComposerJS = `
   // settled by one of them.
   function seenRows() {
     var s = typeof WeakSet === 'function' ? new WeakSet() : null;
+    relog();
     if (!s || !log) return null;
     var rs = log.querySelectorAll('[data-bubble="user"]');
     for (var i = 0; i < rs.length; i++) s.add(rs[i]);
@@ -586,7 +602,7 @@ var mirrorComposerJS = `
   // conversation's end. mirrorViewScript calls it after each batch it draws —
   // in the SAME task, so the row and its bubble are never on screen together.
   function reconcile() {
-    if (!log) return;
+    if (!relog()) return;
     // 🔴 ONLY "SENT" IS SETTLED: the server already confirmed these, and their
     // drafts were let go at the OK. A message still waiting its turn, asking
     // for a step-up, refused or NOT CONFIRMED is never settled by a row (see
@@ -637,9 +653,13 @@ var mirrorComposerJS = `
         if (n > had + taken) { ccTaken[a] = taken + 1; settle(p); }
       });
     }
-    // What is still pending stays the newest thing in the conversation.
+    // What is still pending stays the newest thing in the conversation —
+    // drawn again in a log that was swapped whole while it was out
+    // (redrawn), never one standing aside for its row. 🔴 isConnected, NOT
+    // a null parent: a swap of the log's container takes the bubble off the
+    // page still inside the OLD log element, so its parentNode is not null.
     var t = tail();
-    live.forEach(function (p) { if (p.el && p.el.parentNode === log) log.insertBefore(p.el, t); });
+    live.forEach(function (p) { if (p.el && !p.aside && !p.done && (p.el.parentNode === log || !p.el.isConnected)) log.insertBefore(p.el, t); });
   }
   window.musterPendingSends = {
     reconcile: reconcile,
@@ -650,6 +670,15 @@ var mirrorComposerJS = `
       // One standing aside is not on the page, and a reset does not put it
       // back (its row is redrawn as a new one).
       return live.filter(function (p) { return p.el && !p.aside; }).map(function (p) { return p.el; });
+    },
+    // redrawn: the page swapped its log whole (an officer's chat, by htmx:
+    // OfficerChatLogSwapScript), in this task. Every row is new, so none is
+    // "seen" (as kept); the pending bubbles the swap took off are drawn
+    // again at its end, and each one the new rows show is settled — in the
+    // swap's own task, so a row and its bubble are never on screen together.
+    redrawn: function () {
+      live.forEach(function (p) { p.before = null; });
+      reconcile();
     }
   };
 

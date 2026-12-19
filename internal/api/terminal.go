@@ -131,13 +131,12 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	// why, when the message could not be delivered: an agent that is not
 	// running, or a build with no gateway to deliver through. The route refuses
 	// such a send regardless.
-	c := ui.ComposerView{SendPath: ui.AgentSendPath(a.Name),
+	c := s.withComposerTools(ui.ComposerView{SendPath: ui.AgentSendPath(a.Name),
 		// The session the terminal shows: a message typed here is that
 		// session's turn, as one typed in its chat is.
 		Extra:       terminalComposerFields(active.ID),
 		Placeholder: "Message the agent…", Aria: "Send a message to this agent", DisabledPlaceholder: "Cannot be sent a message",
-		Nonce: newSendNonce(), Dictate: s.dictatePath(), Upload: s.uploadPath(), DraftKey: ui.AgentTerminalDraftKey(draftUser(r.Context()), a.Name),
-		DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == ""}
+		DraftKey: ui.AgentTerminalDraftKey(draftUser(r.Context()), a.Name)})
 	c.Notice, c.NoticeOK = composerNotice(r)
 	switch {
 	case s.ext.Gateway == nil:

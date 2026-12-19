@@ -406,11 +406,9 @@ func (s *Server) handleMirrorTerminalPage(w http.ResponseWriter, r *http.Request
 	// -interactive host whose muster-mirror cannot paste into this pane (an
 	// older one, and no Claude Code here).
 	if h.Online {
-		c := ui.ComposerView{SendPath: ui.MirrorTerminalSendPath, Host: h.Host, Session: session, Window: e.Window,
+		c := s.withComposerTools(ui.ComposerView{SendPath: ui.MirrorTerminalSendPath, Host: h.Host, Session: session, Window: e.Window,
 			Placeholder: "Message…", Aria: "Send a message into this session", DisabledPlaceholder: "Cannot send here yet",
-			Nonce: newSendNonce(), Dictate: s.dictatePath(), Upload: s.uploadPath(),
-			DictateOff: s.dictatePath() == "", UploadOff: s.uploadPath() == "",
-			DraftKey: ui.MirrorDraftKey(draftUser(r.Context()), "terminal", h.Host, session, e.Window)}
+			DraftKey: ui.MirrorDraftKey(draftUser(r.Context()), "terminal", h.Host, session, e.Window)})
 		// The outcome of a send the browser submitted, which was answered with a
 		// redirect back here (composer.go).
 		c.Notice, c.NoticeOK = composerNotice(r)

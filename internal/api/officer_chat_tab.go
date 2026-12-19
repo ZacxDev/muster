@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -49,6 +50,10 @@ import (
 // officerChatLogID is the Chat tab's log container.
 const officerChatLogID = "officer-chat-log"
 
+// officerChatMessagesID is the conversation inside the log (ui.ChatLogBody's
+// bubbles): where the composer draws a Send at once (ui.ComposerView.Log).
+const officerChatMessagesID = "officer-chat-messages"
+
 // officerChatInputID is the Chat tab composer's message box (the composer's
 // own id: ui.OfficerChatComposer draws THE composer).
 const officerChatInputID = "mv-input"
@@ -79,33 +84,45 @@ func officerChatLogPath(sc officerScope, id string) string {
 func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declaredOfficerView) string {
 	esc := html.EscapeString
 	var b strings.Builder
-	// One column (a conversation and its box), capped at the prose measure:
-	// on the wide nav column a chat at full width is unreadable.
-	b.WriteString(`<section class="` + adminCard + ` ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>`)
+	// Why there is no chat: a card that says so.
+	unavailable := func(why string) string {
+		return `<section class="` + adminCard + ` ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>` +
+			`<p class="text-sm text-fg2" data-chat-unavailable>` + esc(why) + `</p></section>`
+	}
 	switch {
 	case v.Backend != officers.BackendBuiltin:
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-unavailable>Its queue is in its HQ: chat with it there.</p></section>`)
-		return b.String()
+		return unavailable("Its queue is in its HQ: chat with it there.")
 	case !sc.Manage:
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-unavailable>` + esc(TeamOfficerManagerOnly) + `</p></section>`)
-		return b.String()
+		return unavailable(TeamOfficerManagerOnly)
 	}
 	o, why, ok := s.officerChatOfficer(sc, v)
 	if !ok {
-		b.WriteString(`<p class="text-sm text-fg2" data-chat-unavailable>` + esc(why) + `</p></section>`)
-		return b.String()
+		return unavailable(why)
 	}
+	// One column (a conversation and its box), capped at the prose measure:
+	// on the wide nav column a chat at full width is unreadable. 🔴 NO CARD
+	// AROUND THE CONVERSATION: the messages sit straight on the page, as an
+	// agent's chat draws them (ui agentChatPane's #chat-log, an operator
+	// report: a transcript in a card read as a different kind of screen).
+	b.WriteString(`<section class="flex min-w-0 flex-col gap-3 ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="sr-only">Chat with it</h2>`)
 	src := esc(officerChatLogPath(sc, v.ID))
 	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(officerChatLogTrigger(o)) +
 		`" hx-swap="innerHTML" data-officer-chat-log="` + src + `">`)
 	b.WriteString(s.officerChatLogHTML(r.Context(), sc, v, o))
 	b.WriteString(`</div>`)
 	// The messages' time labels, kept current in the reader's own zone, and
-	// a tap's date and time (ui chat_time.go): this is a chat view too.
+	// a tap's date and time (ui chat_time.go): this is a chat view too. Then
+	// the agent chat's long-reply clamp, and the hook that tells the composer
+	// its log was re-read whole (a Send's pending bubble is settled by the
+	// row the server draws for it).
 	b.WriteString(ui.ChatTimeScriptHTML())
+	b.WriteString(ui.OfficerChatLogScriptHTML(officerChatLogID))
 	name := ui.OfficerPlainName(v.Name, v.ID)
-	cv := ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
-		DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)}
+	// THE composer, with every tool an agent's message box has
+	// (withComposerTools: the nonce, the microphone, the paperclip), its
+	// Send drawn at once in the conversation (Log).
+	cv := s.withComposerTools(ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
+		Log: officerChatMessagesID, DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)})
 	if sc.Team {
 		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
 	}
@@ -167,12 +184,16 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		}
 		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(msgs))
 	}
+	turn, inTurn := s.officerChats.get(operatorChatKey(o, chatID))
+	if inTurn {
+		lv.Messages = withTurnShown(lv.Messages, turn)
+	}
 	// Its asks and the work after each answer (officer_chat_asks.go): their
 	// own section ABOVE the conversation, newest first, the unanswered ones
 	// folded (chatQuestionsHTML). The conversation reads in time order, its
 	// composer under it.
 	questions := chatQuestionsHTML(s.officerChatTrail(ctx, sc, v.ID, uid, s.officerNow()))
-	if len(msgs) == 0 {
+	if len(lv.Messages) == 0 {
 		// Its type's starter prompts, in its empty chat: a tap fills the
 		// composer's box (#mv-input), the person sends.
 		lv.Starters, lv.StarterTarget = s.officerStarterPrompts(ctx, sc.Owner, v.ID), officerChatInputID
@@ -184,7 +205,7 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		s.logger.Printf("officers: render %s's chat log: %v", o.ID, err)
 		b.WriteString(`<p class="text-sm text-fg2">Its chat could not be drawn just now.</p>`)
 	} else {
-		b.WriteString(`<div class="flex min-w-0 flex-col gap-3" data-chat-log>` + string(body) + `</div>`)
+		b.WriteString(`<div id="` + officerChatMessagesID + `" class="flex min-w-0 flex-col gap-3" data-chat-log>` + string(body) + `</div>`)
 	}
 	cards, err := s.officerStore.ChatCards(ctx, sc.Owner, v.ID, operatorChatCardsShown)
 	if err != nil {
@@ -197,7 +218,7 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		}
 		b.WriteString(`</ol>`)
 	}
-	if t, ok := s.officerChats.get(operatorChatKey(o, chatID)); ok {
+	if t := turn; inTurn {
 		switch {
 		case t.running:
 			b.WriteString(`<p class="text-sm text-fg2" role="status" data-chat-working>Answering…</p>`)
@@ -206,6 +227,34 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		}
 	}
 	return b.String()
+}
+
+// turnShownSkew is how much earlier than its turn's start a stored message
+// may be dated and still be that turn's (the database's clock against this
+// replica's).
+const turnShownSkew = 2 * time.Second
+
+// withTurnShown is lines with this replica's latest turn of the chat (t) at
+// the end, as the person's message, while the lane has not stored it — so
+// the message a person sent is in the conversation at once and stays there
+// (the composer's pending bubble is settled by it: ui.OfficerChatComposer),
+// whether the turn is still waiting for an instance to come up, running, or
+// failed (its reason is drawn under it). 🔴 A STORED MESSAGE IS THE TURN'S
+// ONLY WHEN IT IS DATED FROM THE TURN'S START ON (less turnShownSkew) AND
+// SAYS THE SAME WORDS: an earlier message of the same words (a second "yes")
+// is not this one. Both are read as the tab draws them (officerChatLines).
+func withTurnShown(lines []ui.ChatLine, t operatorChatTurn) []ui.ChatLine {
+	if strings.TrimSpace(t.text) == "" {
+		return lines
+	}
+	turn := officerChatLines([]ui.ChatLine{{Role: "user", Kind: "text", Content: t.text, At: t.started}})[0]
+	since := t.started.Add(-turnShownSkew)
+	for _, l := range lines {
+		if l.Role == "user" && (l.Kind == "" || l.Kind == "text") && !l.At.Before(since) && l.Content == turn.Content {
+			return lines
+		}
+	}
+	return append(lines, turn)
 }
 
 // officerChatLines is a chat's lines as the Chat tab shows them: the person's

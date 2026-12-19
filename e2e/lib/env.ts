@@ -656,6 +656,12 @@ export const officerPageRedesignConnectPort = port + 497;
 // the connect listener a pod officer needs (+947), clear of every block in this file.
 export const officerPagePassPort = port + 946;
 export const officerPagePassConnectPort = port + 947;
+// tests/officer-chat-ui.spec.ts: an officer's chat in the agent chat's own
+// components — its own server with a builtin pod officer (+948), the connect
+// listener a pod officer needs (+949) and its own fake speech-to-text (+950).
+export const officerChatUiPort = port + 948;
+export const officerChatUiConnectPort = port + 949;
+export const officerChatUiSttPort = port + 950;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.
