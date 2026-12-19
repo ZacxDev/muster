@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
+	g "maragu.dev/gomponents"
 )
 
 // ---------------------------------------------------------------------------
@@ -543,9 +544,18 @@ func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bo
 		c.attrs = `data-timeline-entry="shadow" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`
 		c.kind, c.title = "Would have posted", "Would have sent (shadow mode): "+sentWords(d)
 	}
+	var spelled string
 	if body := strings.TrimSpace(d.Body); body != "" {
-		c.summary = textscreen.VisibleEscape(body)
-		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(textscreen.VisibleEscape(body)) + `</p>`
+		text, hidden := sentTextHTML(body)
+		c.summary = body
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + text + `</p>`
+		if hidden {
+			// The card's face would write the hidden character raw: it says
+			// so instead, and the detail flags each one where it sits.
+			c.hint = sentHiddenHint
+			c.detail = `<p class="text-sm font-medium text-fg" data-timeline-hidden-note>` + sentHiddenNote + `</p>` + c.detail
+			spelled = body
+		}
 	}
 	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
 		link = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="text-sm text-fg underline underline-offset-2" data-timeline-post-link>See the post</a>` + link
@@ -559,7 +569,46 @@ func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bo
 		code += " · reference " + d.ExternalRef
 	}
 	c.sheet = ui.InfoSheet{ID: "timeline-" + id + "-info", Label: "Details of this post", Heading: "Details", Lead: "What muster records for it:", Code: code}
+	if spelled != "" {
+		c.sheet.Extra = g.Raw(sentSpelledHTML(spelled))
+	}
 	return activityCardHTML(c)
+}
+
+// A SENT POST IS A RECORD, NOT A DECISION. Its owner reads what went out as
+// it was written — "página", "¿Conoces", its blank lines — so its text is
+// drawn as written (sentTextHTML), never through textscreen.VisibleEscape:
+// that is the APPROVAL card's spelling, one-to-one so a look-alike cannot
+// pass for the letter it imitates, and on a record it wrote every accent as
+// "\u{e1}" and every line break as "\n". Approval and decision cards keep it.
+//
+// 🔴 The security property stays: a hidden character (ui.HiddenRune — the
+// same predicate every display flag uses) is never written raw. It is flagged
+// where it sits (plainTextHTML), the post says in plain words that it holds
+// one (sentHiddenNote), and its ⓘ carries the spelled-out form
+// (sentSpelledHTML).
+
+// sentHiddenNote is the line above a sent post's text that holds a hidden
+// character.
+const sentHiddenNote = "This post contains hidden characters. Each is marked where it sits, and was part of what was sent. ⓘ shows the text spelled out."
+
+// sentHiddenHint is a sent post's card line, in place of its first lines,
+// when its text holds a hidden character.
+const sentHiddenHint = "This post contains hidden characters. Open it to see where."
+
+// sentTextHTML is a sent post's text as HTML, as written (plainTextHTML:
+// escaped, its line breaks kept for a whitespace-pre-wrap box, each hidden
+// character a visible flag); hidden reports whether it holds one.
+func sentTextHTML(body string) (text string, hidden bool) {
+	return plainTextHTML(body), stepUpHiddenIn(body)
+}
+
+// sentSpelledHTML is the spelled-out form of a sent post's text for its ⓘ:
+// textscreen.VisibleEscape, every character that is not plain ASCII written
+// as its code, so a hidden one can be told from its neighbours.
+func sentSpelledHTML(body string) string {
+	return `<p class="text-sm text-fg2">The text spelled out, every character that is not a plain letter, digit or sign written as its code:</p>` +
+		`<code class="whitespace-pre-wrap break-all font-mono text-xs text-fg" data-sent-spelled>` + html.EscapeString(textscreen.VisibleEscape(body)) + `</code>`
 }
 
 // itemEntryHTML is a finished item's entry: its title (itemTitle) and how it

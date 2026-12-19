@@ -21,9 +21,9 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
+	g "maragu.dev/gomponents"
 )
 
 // ---------------------------------------------------------------------------
@@ -854,7 +854,21 @@ func postedCardHTML(d plugins.Draft) string {
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `">` + esc(venueWords(d.VenueText())) + `</span>` +
 		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + at.UTC().Format(time.RFC3339) + `" data-content-posted-at>` + esc(fmtTime(at)) + `</time></span>` +
 		`<span class="text-xs font-medium text-fg" data-content-posted-what>` + esc(sentWords(d)) + `</span>` +
-		`<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + esc(textscreen.VisibleEscape(d.Body)) + `</span>` + link + `</div></li>`
+		postedBodyHTML(d) + link + `</div></li>`
+}
+
+// postedBodyHTML is a Posted card's text, as written (sentTextHTML: a record
+// of what went out, not a decision); a text holding a hidden character says
+// so under it, with the spelled-out form behind an ⓘ (sentSpelledHTML).
+func postedBodyHTML(d plugins.Draft) string {
+	text, hidden := sentTextHTML(d.Body)
+	out := `<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + text + `</span>`
+	if !hidden {
+		return out
+	}
+	return out + `<span class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg" data-content-hidden-note>` + sentHiddenNote + `</span>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "content-posted-" + strconv.FormatInt(d.ID, 10) + "-text", Label: "This post's text spelled out", Heading: "Its text, spelled out",
+			Extra: g.Raw(sentSpelledHTML(d.Body))}) + `</span>`
 }
 
 // officerTemplateRowHTML is one template on the officer page's Content tab:
