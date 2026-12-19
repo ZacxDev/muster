@@ -157,12 +157,18 @@ func stepUpLookalikeIn(t string) bool {
 // stepUpMarkedHTML is t escaped (stepUpHiddenHTML: every hidden code point a
 // visible flag), every space kept exactly where it is, with each flagged word
 // (stepUpLookalike) inside a <mark data-stepup-lookalike>.
-func stepUpMarkedHTML(t string) string {
+func stepUpMarkedHTML(t string) string { return stepUpMarkedHTMLBy(t, stepUpSpace, stepUpHiddenHTML) }
+
+// stepUpMarkedHTMLBy is stepUpMarkedHTML under another hidden-character rule:
+// space is a space the text splits into words on (never a hidden one: it is
+// written as itself), flag draws each word escaped with its hidden code points
+// flagged (a sent post's record: sentSpace, sentFlagHTML).
+func stepUpMarkedHTMLBy(t string, space func(rune) bool, flag func(string) string) string {
 	var b strings.Builder
 	for len(t) > 0 {
-		i := strings.IndexFunc(t, stepUpSpace)
+		i := strings.IndexFunc(t, space)
 		if i == 0 {
-			j := strings.IndexFunc(t, func(r rune) bool { return !stepUpSpace(r) })
+			j := strings.IndexFunc(t, func(r rune) bool { return !space(r) })
 			if j < 0 {
 				j = len(t)
 			}
@@ -175,9 +181,9 @@ func stepUpMarkedHTML(t string) string {
 		}
 		w := t[:i]
 		if stepUpLookalike(w) {
-			b.WriteString(`<mark class="` + ui.StepUpLookalikeClass + `" data-stepup-lookalike>` + stepUpHiddenHTML(w) + `</mark>`)
+			b.WriteString(`<mark class="` + ui.StepUpLookalikeClass + `" data-stepup-lookalike>` + flag(w) + `</mark>`)
 		} else {
-			b.WriteString(stepUpHiddenHTML(w))
+			b.WriteString(flag(w))
 		}
 		t = t[i:]
 	}
