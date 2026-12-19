@@ -28,6 +28,7 @@ import (
 //	DELETE /api/officers/defs/{officer}              409 while it has items or schedules
 //	                                                 ?with_history=true: 403, naming the officer's page (a
 //	                                                 token is never a fresh sign-in; officer_delete_history.go)
+//	PUT    /api/officers/defs/{officer}/ask-contract {mode?: warn|refuse, no_answer_default?: auto|on|off} (officer_ask_contract.go)
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
@@ -69,6 +70,7 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs", h(s.handleOfficerDefs))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefPut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}", h(s.handleOfficerDefDelete))
+	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}/ask-contract", h(s.handleOfficerAskContractPut))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItems))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItemEnqueue))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items/{id}/resolve", h(s.handleOfficerItemResolve))

@@ -1131,7 +1131,7 @@ func TestNoBackgroundGoroutineInThisPackageIsWrittenBare(t *testing.T) {
 					return true
 				}
 				total++
-				if fn.Name.Name == "safeGo" || fn.Name.Name == "safeGoDone" {
+				if fn.Name.Name == "safeGo" || fn.Name.Name == "safeGoThen" {
 					return true // the recover machinery itself
 				}
 				if goStmtHasRecover(g) {

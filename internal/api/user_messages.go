@@ -1007,15 +1007,22 @@ func (s *Server) umWatchFrom(ctx context.Context, e mirror.SessionView, sid stri
 	out := map[int64]*umSegment{}
 	var cur *umSegment
 	var curFrom int64 // where cur's prompt ended (its Line)
-	done := make(chan struct{})
 	got := make(chan struct{}, 1)
 	finish := func() {
 		cur = nil
 		cancel()
 	}
-	safeGo(s.logger, "user_messages: read older history", func() {
-		defer close(done)
-		_ = s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, sid, start, func(m mirror.Msg) error {
+	caughtUp := func() {
+		// Caught up: the host has sent what the file holds.
+		mu.Lock()
+		if cur != nil {
+			cur.toEnd = true
+		}
+		cur = nil
+		mu.Unlock()
+	}
+	_ = s.awaitMirrorWatch(ctx, cancel, "user_messages: read older history", umOlderTimeout, got, caughtUp, func() error {
+		return s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, sid, start, func(m mirror.Msg) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if ctx.Err() != nil {
@@ -1055,27 +1062,9 @@ func (s *Server) umWatchFrom(ctx context.Context, e mirror.SessionView, sid stri
 			return nil
 		})
 	})
-	quiet := time.NewTimer(umOlderTimeout)
-	defer quiet.Stop()
-	for {
-		select {
-		case <-done:
-			mu.Lock()
-			defer mu.Unlock()
-			return out
-		case <-got:
-			quiet.Reset(focusTailQuiet)
-		case <-quiet.C:
-			// Caught up: the host has sent what the file holds.
-			mu.Lock()
-			if cur != nil {
-				cur.toEnd = true
-			}
-			cur = nil
-			mu.Unlock()
-			cancel()
-		}
-	}
+	mu.Lock()
+	defer mu.Unlock()
+	return out
 }
 
 // umAnswer draws the page: every session's rows after cur in (time, session

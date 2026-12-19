@@ -664,6 +664,13 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			// outcomes and investigation differ per pool)
 			t.def = officerToolDefFor(o, t.def)
 		}
+		// attention_ask, as a builtin officer's instance is offered it: with
+		// the ask contract's properties (officer_ask_contract.go)
+		if t.def.Name == attentionAskTool {
+			if o, _, officer := s.officerOf(a); officer && o.IsBuiltin() {
+				t.def = withAskContractProps(t.def)
+			}
+		}
 		if t.chiefOnly || t.notChief {
 			decide()
 			if (t.chiefOnly && !acting) || (t.notChief && chief) {

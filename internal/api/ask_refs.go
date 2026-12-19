@@ -16,7 +16,6 @@ import (
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/textplain"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -353,10 +352,12 @@ func refDay(t time.Time) string {
 	return t.Format("Jan 2")
 }
 
-// excerptOf is text's start on one line, its hidden code points made visible
-// (textscreen.VisibleEscape): what a reference card quotes.
+// excerptOf is text's start on one line: what a reference card quotes. Its
+// hidden code points are flagged where the card draws it (ui.HiddenFlagHTML),
+// never spelled out here: textscreen.VisibleEscape spelled out EVERY
+// non-ASCII letter too, so a post in Spanish read "\u{bf}Qu\u{e9}…".
 func excerptOf(text string) string {
-	return cutRunes(oneLineText(textscreen.VisibleEscape(text)), askRefExcerptRunes)
+	return cutRunes(oneLineText(text), askRefExcerptRunes)
 }
 
 // askRefFinalLead starts a final reference card's state line.
@@ -393,7 +394,8 @@ func askRefsHTML(key string, cards []askRefCard) string {
 		b.WriteString(`<li class="flex min-w-0 flex-col gap-1 rounded-xl bg-s1 px-3 py-2 ring-1 ring-line" data-ask-ref="` + esc(c.Kind) + `"` + final + `>`)
 		b.WriteString(`<span class="break-words text-sm font-semibold text-fg" data-ask-ref-title>` + esc(textplain.Title(c.Title)) + `</span>`)
 		if c.Excerpt != "" {
-			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + esc(c.Excerpt) + `</span>`)
+			// hidden code points flagged in place; every letter as itself
+			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + ui.HiddenFlagHTML(c.Excerpt) + `</span>`)
 		}
 		b.WriteString(`<span class="break-words text-sm text-fg" data-ask-ref-state>` + state + `</span>`)
 		var foot []string

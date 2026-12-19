@@ -373,6 +373,9 @@ type Ask struct {
 	// RecordSaySo), 0 for none: its answer may then be the owner's say-so
 	// too (internal/api chief_say_so.go).
 	SaySoMessageID int64 `json:"-"`
+	// Contract is an officer's ask that met the ask contract (New.Contract,
+	// migration 0251; contract.go), nil for every other ask.
+	Contract *Contract `json:"-"`
 }
 
 // NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
@@ -534,6 +537,11 @@ type New struct {
 	// is never open, so it is never pushed, listed on the Open tab or counted
 	// as open.
 	Closed bool
+	// Contract is an officer's ask's contract when it met it (migration
+	// 0251; contract.go). Set ONLY by muster's officer paths, never from an
+	// asker's arguments; Clean checks it against the ask's headline, why and
+	// options.
+	Contract *Contract
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
@@ -614,6 +622,9 @@ func Clean(n New) (New, error) {
 	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
 		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if err := cleanContract(n); err != nil {
+		return n, err
+	}
 	if n.Proposes, err = cleanProposal(n); err != nil {
 		return n, err
 	}
@@ -642,15 +653,24 @@ func Clean(n New) (New, error) {
 	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
 		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
-	switch {
-	case n.Timeout <= 0:
-		n.Timeout = DefaultTimeout
-	case n.Timeout < MinTimeout:
-		n.Timeout = MinTimeout
-	case n.Timeout > MaxTimeout:
-		n.Timeout = MaxTimeout
-	}
+	n.Timeout = EffectiveTimeout(n.Timeout)
 	return n, nil
+}
+
+// EffectiveTimeout is how long an ask with timeout d stays open: 0 (or
+// less) is DefaultTimeout, anything else clamped to [MinTimeout,
+// MaxTimeout]. THE one rule (Clean): what an officer's no-answer snapshot
+// reads its deadline from before the ask is filed.
+func EffectiveTimeout(d time.Duration) time.Duration {
+	switch {
+	case d <= 0:
+		return DefaultTimeout
+	case d < MinTimeout:
+		return MinTimeout
+	case d > MaxTimeout:
+		return MaxTimeout
+	}
+	return d
 }
 
 // MaxSuggestions and MaxSuggestionRunes bound an ask's stored suggested
@@ -907,11 +927,11 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
 	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
-	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0)`
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone, contract []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
@@ -919,7 +939,8 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID,
+		&contract); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -975,6 +996,11 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(phone) > 0 {
 		if err := json.Unmarshal(phone, &a.PhoneDecision); err != nil {
 			return Ask{}, fmt.Errorf("attention: phone decision of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(contract) > 0 {
+		if err := json.Unmarshal(contract, &a.Contract); err != nil {
+			return Ask{}, fmt.Errorf("attention: contract of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -1156,13 +1182,22 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		phone = raw
 	}
+	var contract any
+	if n.Contract != nil {
+		raw, err := json.Marshal(n.Contract)
+		if err != nil {
+			return Ask{}, err
+		}
+		contract = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
 			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents,
-			status, resolved_at)
+			status, resolved_at, contract)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[],
-			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END)
+			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END, $30::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed,
+		contract))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {

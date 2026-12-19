@@ -84,7 +84,7 @@ func TestAnEscalationTheOwnerSettlesDropsItsReport(t *testing.T) {
 	if won, err := w.store.NoticeRaised(sys, 1, dropped, 1, 9102); err != nil || !won {
 		t.Fatalf("raise: %v %v", won, err)
 	}
-	if got, _, err := w.store.SettleEscalation(sys, 1, dropped, 1, 9102, true, "Drop it", w.clock()); err != nil || got != builtin.EscalationDropped {
+	if got, _, err := w.store.SettleEscalation(sys, 1, dropped, 1, 9102, true, "Drop it", "", w.clock()); err != nil || got != builtin.EscalationDropped {
 		t.Fatalf("drop: %v %v", got, err)
 	}
 	if st := statusOf(t, w, dropped); st != "done/no_action" {

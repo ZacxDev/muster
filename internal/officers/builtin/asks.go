@@ -47,8 +47,11 @@ const MaxAsksPerItem = 20
 // the question breaks, 409 when the owner's open asks are at their cap);
 // anything else is an outage.
 type Asker interface {
-	// headline is the instance's one-line headline ("" for none).
-	Raise(ctx context.Context, o officers.Officer, about AskAbout, question, headline string, options []string, multi bool, timeout time.Duration) (askID int64, err error)
+	// headline is the instance's one-line headline ("" for none); contract
+	// the ask's contract when it met it (internal/officers ask_contract.go),
+	// nil for none.
+	Raise(ctx context.Context, o officers.Officer, about AskAbout, question, headline string, options []string, multi bool, timeout time.Duration,
+		contract *officers.AskContract) (askID int64, err error)
 	Withdraw(ctx context.Context, o officers.Officer, askID int64)
 }
 
@@ -74,10 +77,17 @@ var _ officers.AsksBackend = (*Backend)(nil)
 
 // askEntry is one element of officer_items.asks.
 type askEntry struct {
-	AskID      int64      `json:"ask_id"`
-	Question   string     `json:"question"`
-	Options    []string   `json:"options,omitempty"`
-	Multi      bool       `json:"multi,omitempty"`
+	AskID    int64    `json:"ask_id"`
+	Question string   `json:"question"`
+	Options  []string `json:"options,omitempty"`
+	Multi    bool     `json:"multi,omitempty"`
+	// Contract is the ask's contract when it met it (nil before the contract
+	// and for a warn-mode ask that broke it): what its expiry reads
+	// (officers.PlanAskExpiry), so a re-ask carries every field.
+	Contract *officers.AskContract `json:"contract,omitempty"`
+	// Defaulted: the ask expired and was settled with its no-answer default
+	// (Answer, its on_expiry option) — nobody answered it.
+	Defaulted  bool       `json:"defaulted,omitempty"`
 	AskedBy    string     `json:"asked_by"`
 	AskedAt    time.Time  `json:"asked_at"`
 	Status     string     `json:"status"`
@@ -141,12 +151,12 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
 		}
 		text := askQuestion(q)
-		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout)
+		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout, a.Contract)
 		if err != nil {
 			raised = 0
 			return nil, err
 		}
-		entry, _ := json.Marshal([]askEntry{{AskID: raised, Question: q, Options: a.Options, Multi: a.Multi, AskedBy: instance, AskedAt: now, Status: AskOpen}})
+		entry, _ := json.Marshal([]askEntry{{AskID: raised, Question: q, Options: a.Options, Multi: a.Multi, Contract: a.Contract, AskedBy: instance, AskedAt: now, Status: AskOpen}})
 		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'waiting', claimed_by = NULL, lease_expires_at = NULL,
 			asks = asks || $2::jsonb, updated_at = $3 WHERE id = $1 RETURNING `+itemCols, it.ID, entry, now))
 		if err != nil {
@@ -230,8 +240,14 @@ const (
 
 // ResolveAsk records the settled Attention ask askID of owner's waiting item
 // — status AskAnswered (with answer), AskWithdrawn or AskExpired — and moves
-// the item: re-opened once no ask on it is open, escalated when the ask
-// EXPIRED (HQ's rule: an ask nobody answered in time goes to the owner).
+// the item: re-opened once no ask on it is open; on EXPIRY, what the ask's
+// contract and its own no-answer snapshot say (officers.PlanAskExpiry,
+// officers.ApplyAtExpiry: the snapshot taken when it was filed, which the
+// override now can only turn off): escalated to the owner (an ask from before
+// the contract, an info ask, or a decision whose snapshot does not apply —
+// carrying every contract field), re-opened without an answer (an opinion:
+// never re-asked), or settled with its on_expiry option (a decision whose
+// snapshot applies).
 // One transaction, each statement conditional on the item still waiting and
 // the ask still open, so two replicas settle it once.
 func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status, answerText string, now time.Time) (Settlement, error) {
@@ -245,14 +261,43 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 		return "", err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	var plan officers.AskExpiry
+	extra := []byte(`{}`)
+	if status == AskExpired {
+		var raw []byte
+		var override *bool
+		err := tx.QueryRow(ctx, `SELECT e, d.apply_no_answer_default
+			FROM officer_items i CROSS JOIN LATERAL jsonb_array_elements(i.asks) e
+			LEFT JOIN officer_defs d ON d.owner_id = i.owner_id AND d.officer = i.officer
+			WHERE i.owner_id = $1 AND i.id = $2 AND i.status = 'waiting' AND (e->>'ask_id')::bigint = $3 AND e->>'status' = 'open'`, owner, item, askID).Scan(&raw, &override)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Stale, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		var e askEntry
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return "", fmt.Errorf("builtin: item %d: ask %d does not read: %w", item, askID, err)
+		}
+		// 🔴 THE ASK'S OWN SNAPSHOT DECIDES (officers.ApplyAtExpiry): what its
+		// card showed when it was filed; the override now can only turn it off
+		snapshot := e.Contract != nil && e.Contract.DefaultApplies
+		plan = officers.PlanAskExpiry(e.Contract, e.Question, e.Options, e.Multi, officers.ApplyAtExpiry(snapshot, override), now)
+		if plan.Action == officers.AskExpiryApply {
+			// settled with its no-answer default, as an answer the item
+			// re-opens with — marked as the default, never as a person's
+			status, answerText, extra = AskAnswered, plan.Answer, []byte(`{"defaulted": true}`)
+		}
+	}
 	var officer string
 	err = tx.QueryRow(ctx, `UPDATE officer_items SET updated_at = $6, asks = (
 			SELECT jsonb_agg(CASE WHEN (e->>'ask_id')::bigint = $3 AND e->>'status' = 'open'
-				THEN e || jsonb_build_object('status', $4::text, 'answer', $5::text, 'resolved_at', $6::timestamptz) ELSE e END ORDER BY ord)
+				THEN e || jsonb_build_object('status', $4::text, 'answer', $5::text, 'resolved_at', $6::timestamptz) || $7::jsonb ELSE e END ORDER BY ord)
 			FROM jsonb_array_elements(asks) WITH ORDINALITY t(e, ord))
 		WHERE owner_id = $1 AND id = $2 AND status = 'waiting'
 			AND asks @> jsonb_build_array(jsonb_build_object('ask_id', $3::bigint, 'status', 'open'))
-		RETURNING officer`, owner, item, askID, status, answerText, now).Scan(&officer)
+		RETURNING officer`, owner, item, askID, status, answerText, now, extra).Scan(&officer)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Stale, nil
 	}
@@ -260,26 +305,29 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 		return "", err
 	}
 	out := Settled
-	if status == AskExpired {
+	switch {
+	case plan.Action == officers.AskExpiryEscalate:
 		notices, err := noticesFor(ctx, tx, owner, officer, 0)
 		if err != nil {
 			return "", err
 		}
 		// 🔴 THE EXPIRED ASK HEADS ITS ESCALATION (officers.EscalationAsk):
-		// its own question and options, read from the item's asks[] in this
-		// statement, so the escalation's card asks what the owner left
-		// unanswered — never a summary of muster's — and a multi-select ask
-		// stays multi-select.
+		// its own question and options — and, for an ask that met the
+		// contract, every contract field (officers.PlanAskExpiry) — so the
+		// escalation's card asks what the owner left unanswered, never a
+		// summary of muster's, and a multi-select ask stays multi-select.
+		esc, err := json.Marshal(plan.Escalation)
+		if err != nil {
+			return "", err
+		}
 		if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'escalated', outcome = 'escalated', notices = $3,
 			summary = 'An ask to the officer''s owner expired unanswered, so the item is escalated to them.', updated_at = $4,
-			escalation = (SELECT jsonb_build_object('question', e->>'question', 'why', $6::text, 'options', coalesce(e->'options', '[]'::jsonb),
-					'multi', coalesce(e->'multi', 'false'::jsonb))
-				FROM jsonb_array_elements(asks) e WHERE (e->>'ask_id')::bigint = $5 LIMIT 1)
-			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now, askID, ExpiredAskWhy); err != nil {
+			escalation = $5::jsonb
+			WHERE owner_id = $1 AND id = $2`, owner, item, notices, now, esc); err != nil {
 			return "", err
 		}
 		out = Escalated
-	} else {
+	default:
 		tag, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'open', updated_at = $3
 			WHERE owner_id = $1 AND id = $2 AND status = 'waiting' AND NOT asks @> '[{"status": "open"}]'`, owner, item, now)
 		if err != nil {
@@ -295,9 +343,9 @@ func (s *Store) ResolveAsk(ctx context.Context, owner, item, askID int64, status
 	return out, nil
 }
 
-// ExpiredAskWhy is the why of an escalation an expired ask raised: the
-// owner's own question came back to them.
-const ExpiredAskWhy = "Your officer asked you this and the deadline passed without an answer, so the item is waiting on you."
+// ExpiredAskWhy is the why of an escalation an expired ask from before the
+// ask contract raised (officers.ExpiredAskWhy).
+const ExpiredAskWhy = officers.ExpiredAskWhy
 
 // --- escalation notices ------------------------------------------------------
 
@@ -493,7 +541,13 @@ const (
 // expired) only marks the recipient settled. One transaction, conditional on
 // the entry being unsettled, so two replicas settle it once. ctx must act for
 // every owner (the recipient need not be the owner).
-func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, attentionID int64, answered bool, answerText string, now time.Time) (out EscalationSettled, withdraw []OpenEscalation, err error) {
+//
+// expiredDefault is, for an escalation ask that EXPIRED, the no-answer
+// default its own snapshot said would apply (attention.Contract.OnExpiry with
+// DefaultApplies; "" for none): it is applied as the answer — marked
+// defaulted, never as a person's — unless the officer's override is off now
+// (officers.ApplyAtExpiry).
+func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, attentionID int64, answered bool, answerText, expiredDefault string, now time.Time) (out EscalationSettled, withdraw []OpenEscalation, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return "", nil, err
@@ -513,6 +567,16 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 	}
 	if err != nil {
 		return "", nil, err
+	}
+	defaulted := false
+	if !answered && expiredDefault != "" && status == officers.StatusEscalated {
+		var override *bool
+		if err := tx.QueryRow(ctx, `SELECT apply_no_answer_default FROM officer_defs WHERE owner_id = $1 AND officer = $2`, owner, officer).Scan(&override); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", nil, err
+		}
+		if officers.ApplyAtExpiry(true, override) {
+			answered, answerText, defaulted = true, expiredDefault, true
+		}
 	}
 	if answered && status == officers.StatusEscalated {
 		var esc *officers.EscalationAsk
@@ -542,7 +606,7 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 			if esc != nil {
 				opts, multi = esc.Options, esc.Multi
 			}
-			entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: esc.QuestionOrFallback(), Options: opts, Multi: multi,
+			entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: esc.QuestionOrFallback(), Options: opts, Multi: multi, Defaulted: defaulted,
 				AskedBy: fmt.Sprintf("user %d", recipient), AskedAt: now, Status: AskAnswered, Answer: answerText, ResolvedAt: &now}})
 			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
 				notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb

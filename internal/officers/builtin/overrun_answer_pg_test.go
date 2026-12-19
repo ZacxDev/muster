@@ -57,7 +57,7 @@ func TestTheWallTimeCapsAnswersDoWhatTheySay(t *testing.T) {
 	}
 
 	retry, esc := capped("retry", 9001)
-	got, withdraw, err := w.store.SettleEscalation(sys, 1, retry, 1, 9001, true, "Try again", w.clock())
+	got, withdraw, err := w.store.SettleEscalation(sys, 1, retry, 1, 9001, true, "Try again", "", w.clock())
 	if err != nil || got != builtin.EscalationReopened || len(withdraw) != 1 || withdraw[0].Recipient != 2 {
 		t.Fatalf("Try again: %q withdraw %+v (%v); want re-opened, user 2's ask withdrawn", got, withdraw, err)
 	}
@@ -69,7 +69,7 @@ func TestTheWallTimeCapsAnswersDoWhatTheySay(t *testing.T) {
 	}
 
 	drop, _ := capped("drop", 9011)
-	got, withdraw, err = w.store.SettleEscalation(sys, 1, drop, 1, 9011, true, "Drop it", w.clock())
+	got, withdraw, err = w.store.SettleEscalation(sys, 1, drop, 1, 9011, true, "Drop it", "", w.clock())
 	if err != nil || got != builtin.EscalationDropped || len(withdraw) != 1 || withdraw[0].Recipient != 2 || withdraw[0].AttentionID != 9012 {
 		t.Fatalf("Drop it: %q withdraw %+v (%v); want dropped, user 2's ask withdrawn", got, withdraw, err)
 	}
@@ -81,12 +81,12 @@ func TestTheWallTimeCapsAnswersDoWhatTheySay(t *testing.T) {
 	if open, _ := w.store.OpenEscalations(sys, 0, 10); len(open) != 0 {
 		t.Fatalf("escalation asks still open after Drop it: %+v", open)
 	}
-	if again, _, err := w.store.SettleEscalation(sys, 1, drop, 2, 9012, true, "Try again", w.clock()); err != nil || again != builtin.EscalationRecorded {
+	if again, _, err := w.store.SettleEscalation(sys, 1, drop, 2, 9012, true, "Try again", "", w.clock()); err != nil || again != builtin.EscalationRecorded {
 		t.Fatalf("a later answer to a dropped item: %q %v, want nothing", again, err)
 	}
 
 	words, _ := capped("words", 9021)
-	if got, _, err := w.store.SettleEscalation(sys, 1, words, 1, 9021, true, "Drop it, then retry tomorrow", w.clock()); err != nil || got != builtin.EscalationReopened {
+	if got, _, err := w.store.SettleEscalation(sys, 1, words, 1, 9021, true, "Drop it, then retry tomorrow", "", w.clock()); err != nil || got != builtin.EscalationReopened {
 		t.Fatalf("an answer in the owner's own words: %q %v; want it sent back to the officer, never read as Drop it", got, err)
 	}
 }

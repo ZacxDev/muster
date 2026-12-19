@@ -63,7 +63,8 @@ var _ builtin.Asker = officerAsker{}
 // muster as its asker (nothing waits on its answer in a session: the sweep
 // carries it to the item) and what it is about (officerItemContext), and the
 // owner's devices told.
-func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about builtin.AskAbout, question, headline string, options []string, multi bool, timeout time.Duration) (int64, error) {
+func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about builtin.AskAbout, question, headline string, options []string, multi bool, timeout time.Duration,
+	contract *officers.AskContract) (int64, error) {
 	s := a.s
 	if s.ext.Attention == nil {
 		return 0, fmt.Errorf("%w: no attention store", officers.ErrHQUnavailable)
@@ -72,6 +73,10 @@ func (a officerAsker) Raise(ctx context.Context, o officers.Officer, about built
 		Asker:    attention.Asker{System: true, Label: officerAskLabel(o.ID)},
 		Question: question, Headline: headline, Options: options, Multi: multi, Timeout: timeout,
 		Context: s.officerItemContext(ctx, o.Owner, o.ID, about),
+		// the ask contract (officer_ask_contract.go): its why_now is the
+		// ask's why; a warn-mode ask's problems are recorded instead
+		// its snapshot was taken when it was checked (snapshotDefault)
+		Why: contractWhy(contract), Contract: attentionContract(contract),
 	})
 	switch {
 	case errors.Is(err, attention.ErrInvalid):
@@ -253,7 +258,14 @@ func (s *Server) settleOfficerEscalation(ctx, sys context.Context, e builtin.Ope
 	case a.Status == attention.Open:
 		return
 	}
-	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, s.officerNow())
+	// an EXPIRED decision escalation whose own snapshot applies its
+	// no-answer default (what its card showed) — the owner's own ask only —
+	// is settled with it, unless the override is off now (SettleEscalation)
+	expiredDefault := ""
+	if err == nil {
+		expiredDefault = escalationDefault(a, e.Recipient, e.Owner)
+	}
+	got, withdraw, err := s.officerStore.SettleEscalation(sys, e.Owner, e.Item, e.Recipient, e.AttentionID, answered, answer, expiredDefault, s.officerNow())
 	if err != nil {
 		s.logger.Printf("officers: %s: item %d: record escalation ask %d: %v", e.Officer, e.Item, e.AttentionID, err)
 		return
@@ -299,7 +311,16 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 		return
 	}
 	rctx := s.attentionPrincipal(ctx, n.Recipient)
-	a, err := s.ext.Attention.Create(rctx, officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n)))
+	nw := officerNoticeAsk(n, officerNoticeContext(s.officerItemContext(ctx, n.Owner, n.Officer, n.About()), n))
+	// a contract escalation (a re-ask included) takes its own no-answer
+	// snapshot as it is raised — what its card shows and what its expiry
+	// applies (settleOfficerEscalation) — and counts as a contract ask
+	if e := n.Escalation; e != nil && e.Contract != nil {
+		cc := *e.Contract
+		s.snapshotDefault(ctx, n.Owner, n.Officer, &cc, nw.Timeout)
+		nw.Contract = attentionContract(&cc)
+	}
+	a, err := s.ext.Attention.Create(rctx, nw)
 	var pg *pgconn.PgError
 	switch {
 	case errors.Is(err, attention.ErrInvalid) || errors.As(err, &pg) && pg.Code == "23503":
@@ -328,6 +349,10 @@ func (s *Server) raiseOfficerNotice(ctx, sys context.Context, n builtin.DueNotic
 		// Where the escalating call was made, recorded on the owner's own
 		// notice only (builtin.noticesFor): the ask's origin_* (0185).
 		s.recordAskOrigin(rctx, n.Owner, a.ID, n.Origin)
+	}
+	if nw.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, n.Owner, n.Officer)
 	}
 	s.officerAskFiled(officerPushEscalation, a)
 }
@@ -368,6 +393,13 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 		if w := strings.TrimSpace(e.Why); w != "" {
 			nw.Why = &attention.AskWhy{Text: cutRunes(w, attention.MaxWhyRunes)}
 		}
+		// 🔴 AN ESCALATION THAT MET THE ASK CONTRACT (officers.EscalationAsk.
+		// Contract): its decision line heads the card, its detail (when it
+		// has one) is the question, and the rest is the ask's contract.
+		if c := e.Contract; c != nil {
+			nw.Headline, nw.Question = c.Decision, orStr(c.Detail, c.Decision)
+			nw.Contract = attentionContract(c)
+		}
 	} else {
 		nw.Question = officers.FallbackEscalationQuestion
 		if first, _, _ := strings.Cut(sum, "\n"); strings.TrimSpace(first) != "" {
@@ -383,6 +415,15 @@ func officerNoticeAsk(n builtin.DueNotice, c *attention.ItemContext) attention.N
 		nw.Context = &cc
 	}
 	return nw
+}
+
+// contractWhy is the why of an ask that met the contract (its why_now), nil
+// for none.
+func contractWhy(c *officers.AskContract) *attention.AskWhy {
+	if c == nil {
+		return nil
+	}
+	return &attention.AskWhy{Text: c.WhyNow}
 }
 
 // officerNow is the officer runtime's clock, or time.Now without one.

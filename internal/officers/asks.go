@@ -64,6 +64,9 @@ type Ask struct {
 	ContextURL string   `json:"context_url,omitempty"`
 	// DeadlineSeconds is passed through verbatim (absent: HQ's default).
 	DeadlineSeconds json.RawMessage `json:"deadline_seconds,omitempty"`
+	// Contract is the builtin backend's ask's contract when it met it
+	// (ask_contract.go; internal/api checkOfficerAsk). NEVER SENT TO HQ.
+	Contract *AskContract `json:"-"`
 }
 
 // UploadAskImage is POST /officers/{id}/ask-images: data as the raw body.

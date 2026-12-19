@@ -2277,11 +2277,13 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		Proposes string `json:"proposes"`
 		NeedsYou string `json:"needs_you"`
 		// officer_ask_person's.
-		To              string          `json:"to"`
-		Question        string          `json:"question"`
-		Headline        string          `json:"headline"`
-		Options         []string        `json:"options"`
-		Multi           bool            `json:"multi"`
+		To       string `json:"to"`
+		Question string `json:"question"`
+		Headline string `json:"headline"`
+		Multi    bool   `json:"multi"`
+		// The ask contract's arguments (officer_ask_contract.go), options
+		// included: officer_ask_person's and officer_complete's escalation.
+		askContractArgs
 		ImageIDs        []string        `json:"image_ids"`
 		ContextURL      string          `json:"context_url"`
 		DeadlineSeconds json.RawMessage `json:"deadline_seconds"`
@@ -2450,9 +2452,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := officers.CheckChoices(in.Choices, in.Outcome); bad != "" {
 			return toolErr("%s", bad), true
 		}
-		escalation, bad := completeEscalation(o, in.Outcome, in.Question, in.Why, in.Options, in.Refs)
-		if bad != "" {
-			return toolErr("%s", bad), true
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ESCALATION
+		// (officer_ask_contract.go): refused, or accepted with its problems
+		// recorded (warn mode), before anything else is checked or sent.
+		escalation, askWarning, refusal := s.completeEscalationAsk(ctx, o, in.Outcome, in.Question, in.Why, in.askContractArgs, in.Refs)
+		if refusal != "" {
+			return refusal, true
 		}
 		if strings.TrimSpace(in.Summary) == "" || utf8.RuneCountInString(in.Summary) > officers.MaxSummaryChars {
 			return toolErr("summary is required and at most %d characters", officers.MaxSummaryChars), true
@@ -2505,6 +2510,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if err == nil {
 			s.officerRT.forgetShadow(o.ID, in.ItemID)
 			s.officerItemEnded(o, instance, in.ItemID)
+			body = withAskContractWarning(body, askWarning)
 		}
 	case officers.ToolRelease:
 		if bad := needItem(); bad != "" {
@@ -2521,8 +2527,24 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := needItem(); bad != "" {
 			return bad, true
 		}
-		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
-		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask), true
+		opts, perr := in.askContractArgs.options()
+		if perr != nil {
+			return toolErr("%v", perr), true
+		}
+		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: officers.AskOptionLabels(opts), Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ASK
+		// (officer_ask_contract.go); an HQ officer's is HQ's, and the
+		// contract's arguments are refused on it, never dropped.
+		var askWarning map[string]any
+		if o.IsBuiltin() {
+			var refusal string
+			if ask, askWarning, refusal = s.askPersonContract(ctx, o, ask, in.askContractArgs, opts); refusal != "" {
+				return refusal, true
+			}
+		} else if in.askContractArgs.given(opts) {
+			return contractNotServed(o, name), true
+		}
+		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask, askWarning), true
 	case officers.ToolReleaseEvaluation:
 		post, perr := officers.ParseCaptainPost([]byte(orEmptyJSON(arguments)))
 		if perr != nil {
@@ -2559,14 +2581,20 @@ const askedNote = "asked. Your lease on this item has ENDED: HQ set it to waitin
 // forwarder and the LLM proxy's item meter stop for the item as on
 // complete/release, and the result says so
 // in words (askedNote): the instance's next move is to stop working the item.
-func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask) string {
+func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask, askWarning map[string]any) string {
 	ab, err := officers.Serves[officers.AsksBackend](c, officers.CapAsks)
 	if err != nil {
 		return notServedResult(officers.ToolAskPerson, err)
 	}
 	body, err := ab.CreateAsk(ctx, item, instance, ask)
+	if err == nil && ask.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, o.Owner, o.ID)
+	}
 	if err == nil {
 		s.officerItemEnded(o, instance, item)
+		// a warn-mode ask's problems, shown to the officer
+		body = withAskContractWarning(body, askWarning)
 	}
 	return askToolResult(o, body, err)
 }
