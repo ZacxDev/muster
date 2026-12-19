@@ -408,12 +408,15 @@ func (s *Store) EnqueueOnce(ctx context.Context, owner int64, n NewItem, now tim
 	if prio == "" {
 		prio = "normal"
 	}
-	err = s.pool.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, not_before, created_at, updated_at)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $9
+	// 🔴 n.Origin IS WRITTEN, as Enqueue writes it: an owner item (an
+	// instructions.declined after its owner's Don't apply) is the owner's,
+	// which is what lets it past a spent daily budget (overBudgetClaimable).
+	err = s.pool.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, payload, tier, priority, not_before, created_at, updated_at, origin)
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10
 		WHERE EXISTS (SELECT 1 FROM officer_defs WHERE owner_id = $1 AND officer = $2)
 			AND NOT EXISTS (SELECT 1 FROM officer_items WHERE owner_id = $1 AND officer = $2 AND kind = $3 AND subject_key = $4)
 		ON CONFLICT (owner_id, officer, kind, subject_key) WHERE status IN ('open', 'claimed', 'waiting') DO NOTHING
-		RETURNING id`, owner, n.Officer, n.Kind, n.SubjectKey, payload, tier, prio, n.NotBefore, now).Scan(&id)
+		RETURNING id`, owner, n.Officer, n.Kind, n.SubjectKey, payload, tier, prio, n.NotBefore, now, n.Origin).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil
 	}

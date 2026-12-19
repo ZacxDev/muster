@@ -191,7 +191,11 @@ func TestDeclineChangesNothingAndTellsTheOfficer(t *testing.T) {
 		t.Fatalf("the officer was not told: %v", err)
 	}
 	if subject != "proposal:"+p.ID || outcome != "declined" || origin == nil || *origin != officers.OriginOwner {
-		t.Fatalf("the item: %s %s %s %v", kind, subject, outcome, origin)
+		got := "<nil>"
+		if origin != nil {
+			got = *origin
+		}
+		t.Fatalf("the item: %s %s %s origin %q", kind, subject, outcome, got)
 	}
 }
 
