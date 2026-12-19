@@ -417,6 +417,12 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 		status := officers.StatusDone
 		notices := json.RawMessage(`[]`)
 		if done.Outcome == "escalated" {
+			// its question lapsed and was asked again unanswered (lapse.go)
+			var asks []askEntry
+			_ = json.Unmarshal(it.Asks, &asks)
+			if err := askedAgainRefusal(asks); err != nil {
+				return nil, err
+			}
 			status = officers.StatusEscalated
 			// 🔴 WHO IS NOTIFIED IS WRITTEN IN THIS TRANSACTION: an escalation
 			// that commits has its notices, and one that does not has none.

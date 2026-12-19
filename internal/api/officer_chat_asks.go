@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -24,8 +23,11 @@ import (
 // An officer working an item asks its owner something (officer_ask_person:
 // an Attention ask, recorded on the item's asks[]). Its work runs in its
 // instance's own session, not in the chat, so the chat used to look idle
-// while the owner answered and the officer carried on. The chat now draws,
-// IN TIME ORDER among its messages (ui.AgentDetailView.Inserts):
+// while the owner answered and the officer carried on. The Chat tab draws
+// them in a section of their own ABOVE the conversation, NEWEST FIRST, one
+// entry per item (chatQuestionLists); the conversation keeps its time order
+// under it. Only the questions are newest first: the operator chose that
+// over reversing the whole chat.
 //
 //   - each ask as a card where it was asked: the question, its options as
 //     buttons, "Open the question" (the ask's own page) and "Show session"
@@ -36,7 +38,11 @@ import (
 //     "Working on it…" while it is picked back up and worked, then how it
 //     ended (done, nothing to do, handed back) with the officer's summary —
 //     and a new ask on it is the next card. The full transcript is one tap
-//     away (Show session), never drawn here.
+//     away (Show session), never drawn here;
+//   - an ask nobody answered (expired, withdrawn — an item 14 days
+//     unanswered expires its ask: builtin.LapseDue) LEAVES the open view: it
+//     is folded under "N questions nobody answered" (chatAskClosed). An
+//     answered ask stays.
 //
 // 🔴 ONE CARD, ONE ANSWER PATH. Each ask is THE inline ask card every chat
 // draws (ui/ask_card.go, askCardOf): its controls post to the Attention
@@ -86,21 +92,23 @@ func officerChatReturn(sc officerScope, id string) string {
 	return back + "?" + officerTabParam + "=" + officerTabChat
 }
 
-// officerChatTrail is the rows of scope sc's officer's asks the viewer may
-// read, and what followed each item's answered asks, oldest first.
+// officerChatTrail is scope sc's officer's asks the viewer may read, with
+// what followed each item's answered asks, as the Chat tab's two lists
+// (chatQuestionLists): open, the open view, and closed, the asks that went
+// unanswered (expired or withdrawn) — each NEWEST FIRST.
 //
 // What one refresh costs: one read of the items (0215's index), one
 // Attention read per ask (at most operatorChatAsksRead), ONE read of where
 // they were all asked (askOrigins), and one agent read per distinct session
 // link (chatLinks).
-func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer string, uid int64, now time.Time) []chatTrailRow {
+func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer string, uid int64, now time.Time) (open, closed []chatTrailRow) {
 	if s.officerStore == nil || s.ext.Attention == nil {
-		return nil
+		return nil, nil
 	}
 	items, err := s.officerStore.ChatAskItems(ctx, sc.Owner, officer, operatorChatAskItems)
 	if err != nil {
 		s.logger.Printf("officers: read %s's asks for user %d's chat: %v", officer, uid, err)
-		return nil
+		return nil, nil
 	}
 	type itemAsks struct {
 		it    builtin.ChatAskItem
@@ -142,36 +150,147 @@ func (s *Server) officerChatTrail(ctx context.Context, sc officerScope, officer 
 		}
 	}
 	if len(all) == 0 {
-		return nil
+		return nil, nil
 	}
 	origins := s.askOrigins(ctx, sc.Owner, every)
 	links := chatLinks{s: s, ctx: ctx, sc: sc, officer: officer, first: s.officerFirstInstance(sc.Owner, officer), seen: map[string]string{}}
 	back := officerChatReturn(sc, officer)
-	var rows []chatTrailRow
+	groups := make([]chatItemRows, 0, len(all))
 	for _, ia := range all {
-		open := false
+		var g chatItemRows
+		waiting := false
 		var after time.Time
 		for i, a := range ia.shown {
-			rows = append(rows, chatTrailRow{at: ia.asked[i], html: s.chatAskCardHTML(ctx, sc, a, back, uid, links.of(origins[a.ID], ""))})
+			g.cards = append(g.cards, chatTrailRow{at: ia.asked[i], html: s.chatAskCardHTML(ctx, sc, a, back, uid, links.of(origins[a.ID], ""))})
+			g.closed = append(g.closed, chatAskClosed(a.Status))
 			if ia.asked[i].After(after) {
 				after = ia.asked[i]
 			}
 			if a.Status == attention.Open {
-				open = true
+				waiting = true
 			} else if a.ResolvedAt.After(after) {
 				after = a.ResolvedAt
 			}
 		}
 		// Still waiting on an answer: the card is the newest thing.
-		if open {
-			continue
+		if !waiting {
+			if row, ok := s.chatWorkRow(sc, officer, ia.it, after.Add(time.Microsecond), now, links); ok {
+				g.work = &row
+			}
 		}
-		if row, ok := s.chatWorkRow(sc, officer, ia.it, after.Add(time.Microsecond), now, links); ok {
-			rows = append(rows, row)
+		groups = append(groups, g)
+	}
+	return chatQuestionLists(groups)
+}
+
+// chatAskClosed reports whether an ask in status has LEFT the Chat tab's open
+// view: nobody answered it — it expired (its own deadline, or its item went 14
+// days unanswered: builtin.LapseDue) or it was withdrawn. 🔴 An ANSWERED ask
+// stays, whoever or whatever answered it (its no-answer default included).
+func chatAskClosed(st attention.Status) bool {
+	return st == attention.Expired || st == attention.Cancelled
+}
+
+// chatItemRows is one item's rows on the Chat tab: its ask cards, oldest
+// first, whether each has left the open view (chatAskClosed), and the work
+// after them (nil for none).
+type chatItemRows struct {
+	cards  []chatTrailRow
+	closed []bool
+	work   *chatTrailRow
+}
+
+// chatQuestionLists is items as the Chat tab's two lists, each NEWEST FIRST:
+// one entry per item in each list it has cards in, at
+// its newest row. An item's still-open and answered cards — and the work
+// after them — are its OPEN entry; its expired and withdrawn cards are its
+// CLOSED entry, which the open view leaves out. An item with no open-view
+// card is closed whole, its work with it. Inside an entry the rows read in
+// time order: the question, then what came of it.
+func chatQuestionLists(items []chatItemRows) (open, closed []chatTrailRow) {
+	entry := func(rows []chatTrailRow) chatTrailRow {
+		var e chatTrailRow
+		var b strings.Builder
+		for _, r := range rows {
+			b.WriteString(r.html)
+			if r.at.After(e.at) {
+				e.at = r.at
+			}
+		}
+		e.html = b.String()
+		return e
+	}
+	for _, it := range items {
+		var live, gone []chatTrailRow
+		for i, c := range it.cards {
+			if i < len(it.closed) && it.closed[i] {
+				gone = append(gone, c)
+			} else {
+				live = append(live, c)
+			}
+		}
+		if it.work != nil {
+			if len(live) > 0 {
+				live = append(live, *it.work)
+			} else {
+				gone = append(gone, *it.work)
+			}
+		}
+		if len(live) > 0 {
+			open = append(open, entry(live))
+		}
+		if len(gone) > 0 {
+			closed = append(closed, entry(gone))
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.Before(rows[j].at) })
-	return rows
+	newest := func(rows []chatTrailRow) {
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].at.After(rows[j].at) })
+	}
+	newest(open)
+	newest(closed)
+	return open, closed
+}
+
+// The Chat tab's questions section: its heading, and the fold of the asks
+// that left the open view.
+const (
+	chatQuestionsHeading = "Its questions to you"
+	chatQuestionsClosed1 = "1 question nobody answered"
+	chatQuestionsClosedN = " questions nobody answered"
+)
+
+// chatQuestionsHTML is the Chat tab's questions section (above the
+// conversation): the open view, newest first, then the closed ones folded
+// under one line; "" when there are none.
+func chatQuestionsHTML(open, closed []chatTrailRow) string {
+	if len(open) == 0 && len(closed) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(`<section class="flex min-w-0 flex-col gap-2" data-chat-questions aria-label="` + chatQuestionsHeading + `">` +
+		`<h3 class="text-sm font-semibold text-fg2">` + chatQuestionsHeading + `</h3>`)
+	if len(open) > 0 {
+		b.WriteString(`<ol class="flex min-w-0 flex-col gap-3" data-chat-questions-open>`)
+		for _, r := range open {
+			b.WriteString(`<li class="flex min-w-0 flex-col gap-2">` + r.html + `</li>`)
+		}
+		b.WriteString(`</ol>`)
+	}
+	if len(closed) > 0 {
+		words := chatQuestionsClosed1
+		if len(closed) != 1 {
+			words = strconv.Itoa(len(closed)) + chatQuestionsClosedN
+		}
+		b.WriteString(`<details class="min-w-0 rounded-xl ring-1 ring-inset ring-line" data-chat-questions-closed>` +
+			`<summary class="cursor-pointer select-none px-3 py-2 text-sm text-fg2 hover:text-fg">` + words + `</summary>` +
+			`<ol class="flex min-w-0 flex-col gap-3 p-2 pt-0">`)
+		for _, r := range closed {
+			b.WriteString(`<li class="flex min-w-0 flex-col gap-2">` + r.html + `</li>`)
+		}
+		b.WriteString(`</ol></details>`)
+	}
+	b.WriteString(`</section>`)
+	return b.String()
 }
 
 // chatLinks draws a row's "Show session" (officerOriginHref), each distinct
@@ -213,6 +332,10 @@ func (s *Server) chatAskCardHTML(ctx context.Context, sc officerScope, a attenti
 	}
 	// The ask's own page, as this tab has always opened it.
 	c.Href, c.Return, c.Extra = askPagePath(a.ID), back, link
+	// A row of its own: its title in plain words, its body as text, its
+	// machine parts behind Details (officerAskFace).
+	f := officerAskFace(c.Title, c.Body)
+	c.Title, c.Body, c.Machine, c.Block = f.Title, f.Body, f.Machine, true
 	if c.Status == ui.AskCardAnswered {
 		c.AnsweredBy = s.chatAskAnswerer(ctx, sc, a, uid)
 		if a.AnsweredVia.Via == attention.ViaDevice {
@@ -326,28 +449,4 @@ func sepFor(href string) string {
 		return "&"
 	}
 	return "?"
-}
-
-// chatInserts places rows among msgs (the chat's messages, oldest first, as
-// read: chatLinesOf keeps their order) by time, BETWEEN TURNS ONLY: each row
-// before the first message at or after it that STARTS a turn (the person's or
-// their chief's message, chatTurnStart), or after the last — never inside a
-// turn, between its tool calls, their results and its closing words. A row
-// whose moment fell mid-turn is drawn after that whole turn. rows must be
-// oldest first.
-func chatInserts(msgs []agents.ChatMessage, rows []chatTrailRow) []ui.ChatInsert {
-	out := make([]ui.ChatInsert, 0, len(rows))
-	i := 0
-	for _, r := range rows {
-		for i < len(msgs) && (msgs[i].CreatedAt.Before(r.at) || !chatTurnStart(msgs[i])) {
-			i++
-		}
-		out = append(out, ui.ChatInsert{Before: i, HTML: r.html})
-	}
-	return out
-}
-
-// chatTurnStart reports whether m starts a turn: a user text message.
-func chatTurnStart(m agents.ChatMessage) bool {
-	return m.Role == "user" && (m.Kind == "" || m.Kind == "text")
 }

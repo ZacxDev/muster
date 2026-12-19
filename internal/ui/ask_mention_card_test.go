@@ -84,8 +84,9 @@ func TestAnAskMarkerDrawsTheOwnersCard(t *testing.T) {
 }
 
 // TestEachStateIsSaidInWords: open, answered, expired and cancelled each say
-// their own words on the card (pinned literally here) and carry their own
-// dot, and a state the card does not know is drawn as open, never as nothing.
+// their own words on the card (pinned literally here), and a state the card
+// does not know is drawn as open, never as nothing. (Which states carry the
+// dot: TestOnlyAnOpenAskShowsTheUnreadDot.)
 func TestEachStateIsSaidInWords(t *testing.T) {
 	words := map[string]string{AskCardOpen: "open", AskCardAnswered: "answered", AskCardExpired: "expired", AskCardCancelled: "cancelled", "bogus": "open"}
 	for st, w := range words {
@@ -94,8 +95,7 @@ func TestEachStateIsSaidInWords(t *testing.T) {
 		if st == "bogus" {
 			drawn = AskCardOpen
 		}
-		if !strings.Contains(html, `data-ask-card="`+drawn+`"`) || !strings.Contains(html, `<span data-ask-card-state="">`+w+`</span>`) ||
-			!strings.Contains(html, `data-ask-card-dot="`+drawn+`"`) || !strings.Contains(html, " "+askCardDotClass[drawn]+`"`) {
+		if !strings.Contains(html, `data-ask-card="`+drawn+`"`) || !strings.Contains(html, `<span data-ask-card-state="">`+w+`</span>`) {
 			t.Errorf("%s: not said in words %q:\n%s", st, w, html)
 		}
 	}

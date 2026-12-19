@@ -143,7 +143,8 @@ func (s *Server) RunOfficerAttentionSweep(ctx context.Context, interval time.Dur
 // every HELD draft.refused item whose officer is back under the bound is
 // delivered (promoteHeldRefusals), and every read-back its plugin will not
 // answer is answered unknown (sweepReadbacks), and the post-metric reads
-// are filed and the overdue ones settled missing (sweepPostMetrics).
+// are filed and the overdue ones settled missing (sweepPostMetrics). Last,
+// every item escalated and unanswered for 14 days lapses (lapseOfficerItem).
 func (s *Server) SweepOfficerAttention(ctx context.Context) {
 	if s.officerStore == nil {
 		return
@@ -171,8 +172,123 @@ func (s *Server) SweepOfficerAttention(ctx context.Context) {
 		return s.officerStore.OpenEscalations(sys, after, officerAttentionBatch)
 	}, func(e builtin.OpenEscalation) int64 { return e.Item }, func(e builtin.OpenEscalation) { s.settleOfficerEscalation(ctx, sys, e) },
 		"escalation asks", s.logger.Printf)
+	// An item escalated and unanswered for 14 days lapses (builtin.Lapse),
+	// read every officerLapseEvery.
+	// At most officerLapsesPerOwner of one owner's items lapse in one read,
+	// so a backlog is spread across reads, never handed back at once.
+	if s.officerLapseDue() {
+		pageThrough(func(after int64) ([]builtin.LapseCandidate, error) {
+			return s.officerStore.LapseDue(sys, s.officerNow(), after, officerAttentionBatch)
+		}, func(c builtin.LapseCandidate) int64 { return c.Item },
+			lapsesCapped(func(c builtin.LapseCandidate) builtin.Lapsed { return s.lapseOfficerItem(ctx, sys, c) }),
+			"unanswered escalations", s.logger.Printf)
+	}
 	// A host instance that never claimed its item (officer_unclaimed.go).
 	s.sweepUnclaimedInstances(ctx)
+}
+
+// officerLapseEvery is how often the sweep reads the items due to lapse: the
+// bound is 14 days, so a sweep every 15 s need not read them each time.
+const officerLapseEvery = 10 * time.Minute
+
+// officerLapsesPerOwner bounds how many of ONE owner's items a single read
+// lapses (officerLapseEvery apart): a backlog that came due together — the
+// items escalated before the lapse was deployed, 14 days after it — reaches
+// its owner a few at a time, never all in one sweep.
+const officerLapsesPerOwner = 5
+
+// lapsedAttentionAskRefusal is attention_ask's refusal from built-in officer
+// o's instance (c; host: its host's mirrored session, which names no
+// instance, so every item the officer holds is read) while it holds an item
+// whose question lapsed (builtin.Store.AttentionAskRefusal): "" for none. An
+// unreadable store refuses too (fail closed): the ask would otherwise be the
+// very bypass the rule closes.
+func (s *Server) lapsedAttentionAskRefusal(ctx context.Context, c toolCaller, o officers.Officer, host bool) string {
+	if s.officerStore == nil {
+		return ""
+	}
+	instance := ""
+	if !host && c.agent != nil {
+		instance = c.agent.Name
+	}
+	text, err := s.officerStore.AttentionAskRefusal(s.officerPrincipal(ctx, o.Owner), o.Owner, o.ID, instance, s.officerNow())
+	if err != nil {
+		s.logger.Printf("officers: %s: attention_ask: its held items could not be read: %v", o.ID, err)
+		return toolErr("the question could not be filed")
+	}
+	if text != "" {
+		return toolErr("%s (%s)", text, builtin.AskedAgainCode)
+	}
+	return ""
+}
+
+// lapsesCapped is one read's per-candidate step: lapse (lapseOfficerItem)
+// each candidate until officerLapsesPerOwner of its owner's items have lapsed
+// in this read; the rest of that owner's are left due for the next read. A
+// candidate that did not lapse (stale, or an error) does not count.
+func lapsesCapped(lapse func(builtin.LapseCandidate) builtin.Lapsed) func(builtin.LapseCandidate) {
+	lapsed := map[int64]int{}
+	return func(c builtin.LapseCandidate) {
+		if lapsed[c.Owner] >= officerLapsesPerOwner {
+			return
+		}
+		if lapse(c) != builtin.LapseStale {
+			lapsed[c.Owner]++
+		}
+	}
+}
+
+// officerLapseDue reports whether this sweep reads the items due to lapse (the
+// first sweep does), and if so moves the next read officerLapseEvery on, on
+// the officers' clock (officerNow).
+func (s *Server) officerLapseDue() bool {
+	now := s.officerNow()
+	s.officerLapseMu.Lock()
+	defer s.officerLapseMu.Unlock()
+	if now.Before(s.officerLapseNext) {
+		return false
+	}
+	s.officerLapseNext = now.Add(officerLapseEvery)
+	return true
+}
+
+// lapseOfficerItem lapses candidate c (builtin.Store.Lapse): settled by its
+// no-answer default when its owner's own escalation ask's snapshot applies
+// one (escalationDefault: THE rule SettleEscalation's caller reads), else
+// sent back to its officer to ask again once, or closed for good; every
+// escalation ask still open is withdrawn.
+func (s *Server) lapseOfficerItem(ctx, sys context.Context, c builtin.LapseCandidate) builtin.Lapsed {
+	def := ""
+	if c.OwnerAsk > 0 {
+		a, err := s.ext.Attention.Get(s.attentionPrincipal(ctx, c.Owner), c.OwnerAsk)
+		switch {
+		case errors.Is(err, attention.ErrNotFound):
+		case err != nil:
+			s.logger.Printf("officers: %s: item %d: its escalation ask %d could not be read before its lapse: %v", c.Officer, c.Item, c.OwnerAsk, err)
+			return builtin.LapseStale
+		default:
+			def = escalationDefault(a, c.Owner, c.Owner)
+		}
+	}
+	got, withdraw, err := s.officerStore.Lapse(sys, c.Owner, c.Item, c.OwnerAsk, def, s.officerNow())
+	if err != nil {
+		s.logger.Printf("officers: %s: item %d: lapse after 14 days unanswered: %v", c.Officer, c.Item, err)
+		return builtin.LapseStale
+	}
+	switch got {
+	case builtin.LapseReopened:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days, sent back to the officer to ask again once", c.Officer, c.Item)
+	case builtin.LapseClosed:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days, closed", c.Officer, c.Item)
+	case builtin.LapseDefaulted:
+		s.logger.Printf("officers: %s: item %d: unanswered for 14 days, settled by its no-answer default", c.Officer, c.Item)
+	}
+	for _, w := range withdraw {
+		if _, err := s.cancelAsk(s.attentionPrincipal(ctx, w.Recipient), w.AttentionID); err != nil && !errors.Is(err, attention.ErrNotOpen) {
+			s.logger.Printf("officers: %s: item %d: withdraw user %d's escalation ask %d after its lapse: %v", w.Officer, w.Item, w.Recipient, w.AttentionID, err)
+		}
+	}
+	return got
 }
 
 // officerAttentionPages bounds the pages one sweep reads of each kind

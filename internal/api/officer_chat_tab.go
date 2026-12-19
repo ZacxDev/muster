@@ -20,9 +20,9 @@ import (
 // THE standard chat log (ui.ChatLogBody: the agent page's bubbles, tool calls
 // as chips) for its chat session (operatorChatSession: the session keyed by
 // officers.ChatSessionKey(OperatorChatID(uid, owner, id)), on one of its own
-// instances), on its own surface (ui.ChatSurfaceOfficer), with its asks and
-// the work after each answer drawn in time among the messages
-// (officer_chat_asks.go), then its confirm cards and whether it is answering.
+// instances), on its own surface (ui.ChatSurfaceOfficer), under its asks and
+// the work after each answer — their own section, newest first
+// (officer_chat_asks.go) — then its confirm cards and whether it is answering.
 //
 //	GET /officers/{officer}/chat-log   the log's partial (htmx), as the page draws it
 //
@@ -167,26 +167,18 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		}
 		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(msgs))
 	}
-	// Its asks and the work after each answer (officer_chat_asks.go), in time
-	// among the messages. A chat read only to its newest messages draws no
-	// row older than the oldest of them: it would sit above messages not drawn.
-	rows := s.officerChatTrail(ctx, sc, v.ID, uid, s.officerNow())
-	if len(msgs) >= chatHistoryCap && len(msgs) > 0 {
-		kept := rows[:0]
-		for _, r := range rows {
-			if !r.at.Before(msgs[0].CreatedAt) {
-				kept = append(kept, r)
-			}
-		}
-		rows = kept
-	}
-	lv.Inserts = chatInserts(msgs, rows)
+	// Its asks and the work after each answer (officer_chat_asks.go): their
+	// own section ABOVE the conversation, newest first, the unanswered ones
+	// folded (chatQuestionsHTML). The conversation reads in time order, its
+	// composer under it.
+	questions := chatQuestionsHTML(s.officerChatTrail(ctx, sc, v.ID, uid, s.officerNow()))
 	if len(msgs) == 0 {
 		// Its type's starter prompts, in its empty chat: a tap fills the
 		// composer's box (#mv-input), the person sends.
 		lv.Starters, lv.StarterTarget = s.officerStarterPrompts(ctx, sc.Owner, v.ID), officerChatInputID
 	}
 	var b strings.Builder
+	b.WriteString(questions)
 	body, _, err := ui.ChatLogBody(lv)
 	if err != nil {
 		s.logger.Printf("officers: render %s's chat log: %v", o.ID, err)

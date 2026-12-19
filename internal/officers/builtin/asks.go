@@ -87,7 +87,12 @@ type askEntry struct {
 	Contract *officers.AskContract `json:"contract,omitempty"`
 	// Defaulted: the ask expired and was settled with its no-answer default
 	// (Answer, its on_expiry option) — nobody answered it.
-	Defaulted  bool       `json:"defaulted,omitempty"`
+	Defaulted bool `json:"defaulted,omitempty"`
+	// Lapsed: the item was escalated with this question and nobody answered
+	// it for AskLapseAfter (Store.Lapse); Note is what the officer may do
+	// about it (LapseNote). The item re-opened with it is told by it.
+	Lapsed     bool       `json:"lapsed,omitempty"`
+	Note       string     `json:"note,omitempty"`
 	AskedBy    string     `json:"asked_by"`
 	AskedAt    time.Time  `json:"asked_at"`
 	Status     string     `json:"status"`
@@ -149,6 +154,10 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 		_ = json.Unmarshal(it.Asks, &asks)
 		if len(asks) >= MaxAsksPerItem {
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
+		}
+		// its question lapsed and was asked again unanswered (lapse.go)
+		if err := askedAgainRefusal(asks); err != nil {
+			return nil, err
 		}
 		text := askQuestion(q)
 		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout, a.Contract)
@@ -586,65 +595,11 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 				esc = &e
 			}
 		}
-		// A savepoint: re-opening fails on the live-subject index when another
-		// live item now holds this subject, and that must not undo the
-		// settlement above.
-		if _, err := tx.Exec(ctx, `SAVEPOINT reopen`); err != nil {
+		if out, err = sendEscalationBack(ctx, tx, owner, item, attentionID, esc, fmt.Sprintf("user %d", recipient), answerText, defaulted, now); err != nil {
 			return "", nil, err
 		}
-		var rerr error
-		if esc.Drops(answerText) {
-			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
-				summary = $3, updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2 AND status = 'escalated'`,
-				owner, item, fmt.Sprintf("Closed with nothing done: %q was the answer to %q.", strings.TrimSpace(answerText), esc.QuestionOrFallback()), now)
-			if rerr == nil {
-				out = EscalationDropped
-			}
-		} else {
-			var opts []string
-			var multi bool
-			if esc != nil {
-				opts, multi = esc.Options, esc.Multi
-			}
-			entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: esc.QuestionOrFallback(), Options: opts, Multi: multi, Defaulted: defaulted,
-				AskedBy: fmt.Sprintf("user %d", recipient), AskedAt: now, Status: AskAnswered, Answer: answerText, ResolvedAt: &now}})
-			_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
-				notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb
-					THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord) FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)),
-				updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
-			if rerr == nil {
-				out = EscalationReopened
-			}
-		}
-		var pg *pgconn.PgError
-		switch {
-		case rerr == nil:
-		case errors.As(rerr, &pg) && (pg.Code == "23505" || pg.Code == "23514"):
-			// 23505: another live item now holds the subject; 23514: the item
-			// already carries its 20 asks. Either way the re-open cannot land,
-			// and the settlement above must still commit.
-			if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT reopen`); err != nil {
-				return "", nil, err
-			}
-		default:
-			return "", nil, rerr
-		}
 		if out != EscalationRecorded {
-			rows, err := tx.Query(ctx, `SELECT (n->>'recipient')::bigint, (n->>'attention_id')::bigint FROM officer_items i, jsonb_array_elements(i.notices) n
-				WHERE i.owner_id = $1 AND i.id = $2 AND n->'settled' = 'false'::jsonb AND n->'attention_id' <> 'null'::jsonb`, owner, item)
-			if err != nil {
-				return "", nil, err
-			}
-			withdraw, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (OpenEscalation, error) {
-				e := OpenEscalation{Owner: owner, Item: item, Officer: officer}
-				err := r.Scan(&e.Recipient, &e.AttentionID)
-				return e, err
-			})
-			if err != nil {
-				return "", nil, err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE officer_items SET notices = (SELECT jsonb_agg(n || '{"settled": true}'::jsonb ORDER BY ord)
-				FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)) WHERE owner_id = $1 AND id = $2`, owner, item); err != nil {
+			if withdraw, err = settleAllNotices(ctx, tx, owner, item, officer); err != nil {
 				return "", nil, err
 			}
 		}
@@ -653,6 +608,90 @@ func (s *Store) SettleEscalation(ctx context.Context, owner, item, recipient, at
 		return "", nil, err
 	}
 	return out, withdraw, nil
+}
+
+// settleAllNotices marks every escalation notice on owner's item settled in
+// tx and returns the raised ones that were still open: the Attention asks
+// the caller withdraws (nobody needs to answer them any more).
+func settleAllNotices(ctx context.Context, tx pgx.Tx, owner, item int64, officer string) ([]OpenEscalation, error) {
+	rows, err := tx.Query(ctx, `SELECT (n->>'recipient')::bigint, (n->>'attention_id')::bigint FROM officer_items i, jsonb_array_elements(i.notices) n
+		WHERE i.owner_id = $1 AND i.id = $2 AND n->'settled' = 'false'::jsonb AND n->'attention_id' <> 'null'::jsonb`, owner, item)
+	if err != nil {
+		return nil, err
+	}
+	withdraw, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (OpenEscalation, error) {
+		e := OpenEscalation{Owner: owner, Item: item, Officer: officer}
+		err := r.Scan(&e.Recipient, &e.AttentionID)
+		return e, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE officer_items SET notices = (SELECT jsonb_agg(n || '{"settled": true}'::jsonb ORDER BY ord)
+		FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)) WHERE owner_id = $1 AND id = $2 AND notices <> '[]'::jsonb`, owner, item); err != nil {
+		return nil, err
+	}
+	return withdraw, nil
+}
+
+// sendEscalationBack carries answer (defaulted: the escalation's no-answer
+// default, nobody's choice) to owner's ESCALATED item in tx: one of the
+// escalation's DropOn options FINISHES it (done, no_action); any other
+// answer re-opens it for the officer — open, judgement tier, no outcome, the
+// answer on its asks[] UNDER THE ESCALATION'S OWN QUESTION (by: who
+// answered), every unraised notice settled. A re-open that cannot land
+// (another live item holds the subject: 23505; the item carries its 20
+// asks: 23514) is rolled back to a savepoint and reported as
+// EscalationRecorded, so the caller's own writes still commit. THE ONE
+// answer path of an escalation: SettleEscalation's and an unanswered item's
+// lapse (Lapse) both send it back through here.
+func sendEscalationBack(ctx context.Context, tx pgx.Tx, owner, item, attentionID int64, esc *officers.EscalationAsk, by, answerText string, defaulted bool,
+	now time.Time) (EscalationSettled, error) {
+	// A savepoint: re-opening fails on the live-subject index when another
+	// live item now holds this subject, and that must not undo the caller's
+	// own writes.
+	if _, err := tx.Exec(ctx, `SAVEPOINT reopen`); err != nil {
+		return "", err
+	}
+	out := EscalationRecorded
+	var rerr error
+	if esc.Drops(answerText) {
+		_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
+			summary = $3, updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2 AND status = 'escalated'`,
+			owner, item, fmt.Sprintf("Closed with nothing done: %q was the answer to %q.", strings.TrimSpace(answerText), esc.QuestionOrFallback()), now)
+		if rerr == nil {
+			out = EscalationDropped
+		}
+	} else {
+		var opts []string
+		var multi bool
+		if esc != nil {
+			opts, multi = esc.Options, esc.Multi
+		}
+		entry, _ := json.Marshal([]askEntry{{AskID: attentionID, Question: esc.QuestionOrFallback(), Options: opts, Multi: multi, Defaulted: defaulted,
+			AskedBy: by, AskedAt: now, Status: AskAnswered, Answer: answerText, ResolvedAt: &now}})
+		_, rerr = tx.Exec(ctx, `UPDATE officer_items SET status = 'open', outcome = NULL, tier = 'judgement', asks = asks || $3::jsonb,
+			notices = (SELECT jsonb_agg(CASE WHEN n->'settled' = 'false'::jsonb AND n->'attention_id' = 'null'::jsonb
+				THEN n || '{"settled": true}'::jsonb ELSE n END ORDER BY ord) FROM jsonb_array_elements(notices) WITH ORDINALITY t(n, ord)),
+			updated_at = $4, `+clearItemReport+` WHERE owner_id = $1 AND id = $2`, owner, item, entry, now)
+		if rerr == nil {
+			out = EscalationReopened
+		}
+	}
+	var pg *pgconn.PgError
+	switch {
+	case rerr == nil:
+	case errors.As(rerr, &pg) && (pg.Code == "23505" || pg.Code == "23514"):
+		// 23505: another live item now holds the subject; 23514: the item
+		// already carries its 20 asks. Either way the re-open cannot land,
+		// and the caller's own writes must still commit.
+		if _, err := tx.Exec(ctx, `ROLLBACK TO SAVEPOINT reopen`); err != nil {
+			return "", err
+		}
+	default:
+		return "", rerr
+	}
+	return out, nil
 }
 
 // NoticeAbandoned gives up recipient's unraised escalation entry on owner's

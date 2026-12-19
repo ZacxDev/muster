@@ -164,12 +164,12 @@ func TestAnAnswerElsewhereUpdatesTheChatCard(t *testing.T) {
 	}
 }
 
-// TestTheWorkAfterTheAnswerFollowsTheCardInTimeOrder: among the chat's own
-// messages, the ask's card is where it was asked; after the answer the item
-// reads as being picked up (live), then being worked (live), then finished
-// with the officer's own summary — each after the card and before a message
-// sent later. RED at main: the chat draws none of it.
-func TestTheWorkAfterTheAnswerFollowsTheCardInTimeOrder(t *testing.T) {
+// TestTheWorkAfterTheAnswerFollowsItsCardAboveTheChat: after the answer the
+// item reads as being picked up (live), then being worked (live), then
+// finished with the officer's own summary — right after its card, in the
+// questions section ABOVE the conversation (newest first, operator
+// decision), whose messages keep their own time order under it.
+func TestTheWorkAfterTheAnswerFollowsItsCardAboveTheChat(t *testing.T) {
 	gw := &laneChat{reply: func() (string, error) { return "Noted.", nil }}
 	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
 	wipeCards(t)
@@ -215,14 +215,30 @@ func TestTheWorkAfterTheAnswerFollowsTheCardInTimeOrder(t *testing.T) {
 	if !strings.Contains(wk, `data-chat-work-state="done"`) || !strings.Contains(wk, tDoneSummary) || strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
 		t.Errorf("the finished item does not read done with its summary, settled\n%.1500s", wk)
 	}
-	order := []string{before, `data-chat-ask="` + strconv.FormatInt(a.ID, 10) + `"`, `data-chat-work="` + si + `"`, later}
+	order := []string{`data-chat-questions`, `data-chat-ask="` + strconv.FormatInt(a.ID, 10) + `"`, `data-chat-work="` + si + `"`, `data-chat-log`, before, later}
 	last := -1
 	for _, s := range order {
 		i := strings.Index(log, s)
 		if i < 0 || i < last {
-			t.Fatalf("the chat is not in time order: %q at %d (after %d); want %q\n%.4000s", s, i, last, order, log)
+			t.Fatalf("the Chat tab is not in its order: %q at %d (after %d); want %q\n%.4000s", s, i, last, order, log)
 		}
 		last = i
+	}
+}
+
+// TestTheNewestQuestionIsFirst: two asks on two items read newest first in
+// the Chat tab, through the real stores and the officer's own
+// officer_ask_person. RED at main: the trail was drawn oldest first.
+func TestTheNewestQuestionIsFirst(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	_, older := w.askOnItem("plan-chat-order-1", "Which venue first?", "X", "Forum")
+	time.Sleep(10 * time.Millisecond) // two distinct asked-at moments
+	_, newer := w.askOnItem("plan-chat-order-2", tAskQuestion, tAskPostToday, tAskKeepHeld)
+	log := w.chatLog()
+	iNew := strings.Index(log, `data-chat-ask="`+strconv.FormatInt(newer.ID, 10)+`"`)
+	iOld := strings.Index(log, `data-chat-ask="`+strconv.FormatInt(older.ID, 10)+`"`)
+	if iNew < 0 || iOld < 0 || iNew > iOld {
+		t.Fatalf("the newer ask (at %d) is not drawn before the older one (at %d)\n%.4000s", iNew, iOld, log)
 	}
 }
 

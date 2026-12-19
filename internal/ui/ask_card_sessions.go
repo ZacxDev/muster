@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 
 	g "maragu.dev/gomponents"
@@ -75,17 +76,25 @@ func askCardTextHTML(text string, sessions map[string]SessionCard, link bool) st
 		}
 		b.WriteString(HiddenFlagHTML(text[from:m[0]]))
 		from = m[1]
-		id := text[m[4]:m[5]]
-		c, ok := sessions[id]
-		if !ok || c.Href == "" {
-			_ = Span(g.Attr(askCardSessionUnknownAttr, ""), g.Text(sessionCardUnknown)).Render(&b)
-			continue
-		}
-		if link {
-			c.Address = "" // no ⓘ sheet inside a card's text
-			_ = Span(g.Attr(askCardSessionAttr, id), sessionCardFormNode(c, "", SessionCardInline, "")).Render(&b)
-			continue
-		}
+		b.WriteString(askCardSessionHTML(text[m[4]:m[5]], sessions, link))
+	}
+	b.WriteString(HiddenFlagHTML(text[from:]))
+	return b.String()
+}
+
+// askCardSessionHTML is one session marker (session id) as a card draws it
+// (askCardTextHTML): a link (inline card) when link, else a name pill; "a
+// session" when sessions does not hold it.
+func askCardSessionHTML(id string, sessions map[string]SessionCard, link bool) string {
+	var b strings.Builder
+	c, ok := sessions[id]
+	switch {
+	case !ok || c.Href == "":
+		_ = Span(g.Attr(askCardSessionUnknownAttr, ""), g.Text(sessionCardUnknown)).Render(&b)
+	case link:
+		c.Address = "" // no ⓘ sheet inside a card's text
+		_ = Span(g.Attr(askCardSessionAttr, id), sessionCardFormNode(c, "", SessionCardInline, "")).Render(&b)
+	default:
 		status := c.Status
 		if sessionCardStatusWords[status] == "" {
 			status = SessionCardIdle
@@ -96,6 +105,41 @@ func askCardTextHTML(text string, sessions map[string]SessionCard, link bool) st
 			g.Text(plainOr(c.Title, sessionCardUnknown)),
 		).Render(&b)
 	}
-	b.WriteString(HiddenFlagHTML(text[from:]))
 	return b.String()
+}
+
+// askCardBlockHTML is a Block card's body (AskCard.Block): text as ask text
+// (AskTextHTML: markdown, every hidden code point flagged) with each session
+// marker its session's inline card, as askCardTextHTML draws it in a phrasing
+// body. Each marker is swapped for a plain word token the renderer passes
+// through untouched — one the text itself does not contain — and the token
+// for the marker's card after rendering; the [[ask:…]] and [[attention:…]]
+// markers stay as written.
+func askCardBlockHTML(text string, sessions map[string]SessionCard) string {
+	ms := chatCardMarkerRe.FindAllStringSubmatchIndex(text, -1)
+	if len(ms) == 0 {
+		return AskTextHTML(text)
+	}
+	prefix := "askcardsession"
+	for strings.Contains(text, prefix) {
+		prefix += "z"
+	}
+	var b strings.Builder
+	var cards []string
+	from := 0
+	for _, m := range ms {
+		if text[m[2]:m[3]] != "session" {
+			continue
+		}
+		b.WriteString(text[from:m[0]])
+		from = m[1]
+		b.WriteString(prefix + strconv.Itoa(len(cards)) + "q")
+		cards = append(cards, askCardSessionHTML(text[m[4]:m[5]], sessions, true))
+	}
+	b.WriteString(text[from:])
+	out := AskTextHTML(b.String())
+	for i := len(cards) - 1; i >= 0; i-- {
+		out = strings.Replace(out, prefix+strconv.Itoa(i)+"q", cards[i], 1)
+	}
+	return out
 }

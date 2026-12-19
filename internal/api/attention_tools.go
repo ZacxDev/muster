@@ -707,6 +707,13 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	asking, host, officer := s.askingOfficer(ctx, c)
 	officer = officer && asking.IsBuiltin()
 	if officer {
+		// 🔴 "ASK IT AGAIN ONCE" HOLDS HERE TOO (builtin lapse.go): an
+		// attention_ask is not recorded on any item, so from an instance
+		// holding an item whose question lapsed it is refused —
+		// officer_ask_person's and an escalating complete's refusal.
+		if refusal := s.lapsedAttentionAskRefusal(ctx, c, asking, host); refusal != "" {
+			return refusal
+		}
 		var refusal string
 		if n, askWarning, refusal = s.attentionAskContract(ctx, asking, host, n, in.Context, in.askContractArgs, opts); refusal != "" {
 			return refusal
