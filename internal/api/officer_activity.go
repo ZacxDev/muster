@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -546,14 +547,15 @@ func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bo
 	}
 	var spelled string
 	if body := strings.TrimSpace(d.Body); body != "" {
-		text, hidden := sentTextHTML(body)
-		c.summary = body
-		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + text + `</p>`
-		if hidden {
-			// The card's face would write the hidden character raw: it says
-			// so instead, and the detail flags each one where it sits.
-			c.hint = sentHiddenHint
-			c.detail = `<p class="text-sm font-medium text-fg" data-timeline-hidden-note>` + sentHiddenNote + `</p>` + c.detail
+		st := sentTextHTML(body)
+		c.summary = st.plain
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + st.html + `</p>`
+		if st.marked() {
+			// The card's face would draw the hidden character raw, or the
+			// look-alike word as the real one: it says so instead, and the
+			// detail marks each where it sits.
+			c.hint = st.hint()
+			c.detail = st.notesHTML(`<p class="text-sm font-medium text-fg" `, `</p>`) + c.detail
 			spelled = body
 		}
 	}
@@ -578,30 +580,96 @@ func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bo
 // A SENT POST IS A RECORD, NOT A DECISION. Its owner reads what went out as
 // it was written — "página", "¿Conoces", its blank lines — so its text is
 // drawn as written (sentTextHTML), never through textscreen.VisibleEscape:
-// that is the APPROVAL card's spelling, one-to-one so a look-alike cannot
-// pass for the letter it imitates, and on a record it wrote every accent as
-// "\u{e1}" and every line break as "\n". Approval and decision cards keep it.
+// that is the APPROVAL card's spelling, and on a record it wrote every accent
+// as "\u{e1}" and every line break as "\n". Approval and decision cards keep it.
 //
-// 🔴 The security property stays: a hidden character (ui.HiddenRune — the
-// same predicate every display flag uses) is never written raw. It is flagged
-// where it sits (plainTextHTML), the post says in plain words that it holds
-// one (sentHiddenNote), and its ⓘ carries the spelled-out form
-// (sentSpelledHTML).
+// 🔴 What VisibleEscape guarded is still guarded, as marks instead of
+// spelling:
+//   - a HIDDEN character is never written raw: it is flagged where it sits.
+//     Which characters are hidden is the POSTING SCREEN's rule
+//     (textscreen.HiddenInPostAt, the one HiddenCharRefusalInPost refuses by),
+//     so an emoji sequence the screen accepted (👩🏽‍💻, ↔️) is not flagged;
+//   - a LOOK-ALIKE word ("Pаypal" with a Cyrillic а, a link with a non-ASCII
+//     letter, an overlay mark) is highlighted (stepUpLookalike, the step-up
+//     card's rule), while "página" and "café" are ordinary text;
+//   - either one puts a plain line on the post (sentHiddenNote,
+//     sentLookalikeNote) and the spelled-out form behind its ⓘ
+//     (sentSpelledHTML). Each is decided from what was DRAWN, so the line never
+//     claims a mark the text does not show.
 
-// sentHiddenNote is the line above a sent post's text that holds a hidden
-// character.
+// sentHiddenNote is the line above a sent post's text that shows a hidden
+// character's flag.
 const sentHiddenNote = "This post contains hidden characters. Each is marked where it sits, and was part of what was sent. ⓘ shows the text spelled out."
 
-// sentHiddenHint is a sent post's card line, in place of its first lines,
-// when its text holds a hidden character.
-const sentHiddenHint = "This post contains hidden characters. Open it to see where."
+// sentLookalikeNote is the line above a sent post's text that shows a
+// highlighted look-alike word.
+const sentLookalikeNote = "Some words in this post use letters that only look like the usual ones. They are highlighted. ⓘ shows the text spelled out."
 
-// sentTextHTML is a sent post's text as HTML, as written (plainTextHTML:
-// escaped, its line breaks kept for a whitespace-pre-wrap box, each hidden
-// character a visible flag); hidden reports whether it holds one.
-func sentTextHTML(body string) (text string, hidden bool) {
-	return plainTextHTML(body), stepUpHiddenIn(body)
+// sentHiddenHint and sentLookalikeHint are a sent post's card line, in place
+// of its first lines, when its text shows a hidden character or a look-alike
+// word (hidden first).
+const (
+	sentHiddenHint    = "This post contains hidden characters. Open it to see where."
+	sentLookalikeHint = "Some words in this post use look-alike letters. Open it to see which."
+)
+
+// sentText is a sent post's text as drawn (sentTextHTML), and which marks the
+// drawing shows; plain is the text it drew, line breaks made "\n" and tabs
+// spaces (a card's first lines, which draw no marks: only when marked() is
+// false is it what the owner should see).
+type sentText struct {
+	html, plain       string
+	hidden, lookalike bool
 }
+
+// marked reports whether the drawing shows any mark.
+func (s sentText) marked() bool { return s.hidden || s.lookalike }
+
+// hint is the card's line for a marked text.
+func (s sentText) hint() string {
+	if s.hidden {
+		return sentHiddenHint
+	}
+	return sentLookalikeHint
+}
+
+// notesHTML is a marked text's note lines, each open + its data attribute +
+// ">" + its words + closer.
+func (s sentText) notesHTML(open, closer string) string {
+	out := ""
+	if s.hidden {
+		out += open + `data-sent-hidden-note>` + sentHiddenNote + closer
+	}
+	if s.lookalike {
+		out += open + `data-sent-lookalike-note>` + sentLookalikeNote + closer
+	}
+	return out
+}
+
+// sentTextHTML is a sent post's text as HTML, as written: line by line (a
+// "\r\n" or a lone "\r" is a line break, a tab a space), each line escaped
+// with its look-alike words highlighted and its hidden characters flagged
+// (stepUpMarkedHTMLBy under the posting screen's rule: sentSpace,
+// sentFlagHTML), its line breaks kept for a whitespace-pre-wrap box. Its
+// marks are read off the drawing itself.
+func sentTextHTML(body string) sentText {
+	plain := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n"), "\t", " ")
+	lines := strings.Split(plain, "\n")
+	for i, l := range lines {
+		lines[i] = stepUpMarkedHTMLBy(l, sentSpace, sentFlagHTML)
+	}
+	h := strings.Join(lines, "\n")
+	return sentText{html: h, plain: plain, hidden: strings.Contains(h, "data-stepup-hidden="), lookalike: strings.Contains(h, "data-stepup-lookalike")}
+}
+
+// sentSpace reports whether r is a space a sent post's line splits into words
+// on: a space the posting screen does not refuse (a refused one stays in its
+// word, and is flagged there).
+func sentSpace(r rune) bool { return unicode.IsSpace(r) && !textscreen.HiddenInPostAt([]rune{r}, 0) }
+
+// sentFlagHTML is word w escaped, each character the posting screen refuses
+// (textscreen.HiddenInPostAt) drawn as its flag.
+func sentFlagHTML(w string) string { return ui.HiddenFlagHTMLBy(w, textscreen.HiddenInPostAt) }
 
 // sentSpelledHTML is the spelled-out form of a sent post's text for its ⓘ:
 // textscreen.VisibleEscape, every character that is not plain ASCII written

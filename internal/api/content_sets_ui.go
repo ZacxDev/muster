@@ -858,15 +858,17 @@ func postedCardHTML(d plugins.Draft) string {
 }
 
 // postedBodyHTML is a Posted card's text, as written (sentTextHTML: a record
-// of what went out, not a decision); a text holding a hidden character says
-// so under it, with the spelled-out form behind an ⓘ (sentSpelledHTML).
+// of what went out, not a decision); a text showing a hidden character's flag
+// or a look-alike word says so under it, with the spelled-out form behind an
+// ⓘ (sentSpelledHTML).
 func postedBodyHTML(d plugins.Draft) string {
-	text, hidden := sentTextHTML(d.Body)
-	out := `<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + text + `</span>`
-	if !hidden {
+	st := sentTextHTML(d.Body)
+	out := `<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + st.html + `</span>`
+	if !st.marked() {
 		return out
 	}
-	return out + `<span class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg" data-content-hidden-note>` + sentHiddenNote + `</span>` +
+	return out + `<span class="flex flex-wrap items-center gap-2"><span class="flex min-w-0 flex-1 flex-col gap-1">` +
+		st.notesHTML(`<span class="text-xs font-medium text-fg" `, `</span>`) + `</span>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "content-posted-" + strconv.FormatInt(d.ID, 10) + "-text", Label: "This post's text spelled out", Heading: "Its text, spelled out",
 			Extra: g.Raw(sentSpelledHTML(d.Body))}) + `</span>`
 }
