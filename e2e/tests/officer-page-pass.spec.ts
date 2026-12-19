@@ -145,7 +145,13 @@ for (const vp of vps) {
       const crumbs = page.locator('main[data-nav-document] nav[aria-label="Breadcrumb"]');
       await expect(crumbs.locator('a[data-breadcrumb]')).toHaveText('Officers');
       await expect(crumbs.locator('a[data-breadcrumb]')).toHaveAttribute('href', '/officers');
-      await expect(crumbs.locator('[aria-current="page"]')).toHaveText(`Backup check ${vp.key}`);
+      // The last crumb is what the card's heading calls it. A MUSTER_OFFICERS
+      // officer has no name of its own (its type's is shared by every env
+      // officer of that type), so both say its id in words — never the
+      // type's name.
+      const title = `E2epass${vp.key}${stamp} — Main`;
+      await expect(page.locator('#officer-head h1')).toHaveText(title);
+      await expect(crumbs.locator('[aria-current="page"]')).toHaveText(title);
       const cb = (await crumbs.boundingBox())!;
       const hb = (await page.locator('#officer-head').boundingBox())!;
       expect(cb.y + cb.height, 'the breadcrumbs are above the card').toBeLessThanOrEqual(hb.y);
@@ -168,7 +174,10 @@ for (const vp of vps) {
       const run = page.locator('#officer-run');
       await expect(run.locator('[data-run-spend]')).toHaveText('$3.50 of $10 today');
       await expect(run.locator('[data-spend-details]')).toHaveCount(0);
-      const buttons = run.locator('[data-run-actions] button, [data-run-actions] summary');
+      // The row's own buttons only: Edit limit's <details> holds its form's
+      // Save button (and, with a limit set here, a Clear) in the DOM even
+      // while closed, so a descendant `button` would count it as a fourth.
+      const buttons = run.locator('[data-run-actions] > form > button, [data-run-actions] > details > summary');
       await expect(buttons).toHaveText(['Run now', 'Pause', 'Edit limit']);
       const boxes = await buttons.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, h: r.height })));
       for (const b of boxes) expect(b.h, 'a 44px target').toBeGreaterThanOrEqual(44);
