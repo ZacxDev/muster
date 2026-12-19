@@ -667,8 +667,10 @@ previews.
 - **Both mint at click time.** The page posts `POST /plugin-handoffs` for that
   plugin and the window on screen, then goes to the URL it answers. A refused
   mint (the token revoked since the page loaded, the window gone, the rate
-  cap) says why in the panel and goes nowhere. One mint at a time: a tap while
-  one is in flight is ignored.
+  cap) says why in the panel and goes nowhere. One mint at a time: a second
+  tap on New tab while its first is still minting is ignored, and a tap on New
+  tab while the panel's frame is still minting its own hand-off is not lost:
+  the tab opens at once and is minted right after the frame's.
 - **New tab** opens a blank tab within the tap itself, before minting. The
   tab's `opener` is cleared while it is still blank, and only then is it sent
   to the minted URL. So the plugin's page gets no `window.opener` handle on
