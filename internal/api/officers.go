@@ -1741,7 +1741,7 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
 	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef(), postReadbackToolDef(), postMetricsToolDef(), scoreboardToolDef()), contactToolDefs()...)
-	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef())
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef(), proposeInstructionsToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -2180,6 +2180,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerTaskCreate(ctx, a, o, arguments), true // officer_task_create.go
 	case officers.ToolTaskHandoff:
 		return s.officerTaskHandoff(ctx, a, o, arguments), true // officer_task_handoff.go
+	case officers.ToolProposeInstructions:
+		return s.officerProposeInstructions(ctx, a, o, arguments), true // officer_instructions.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is

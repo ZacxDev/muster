@@ -57,6 +57,9 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if ToolServed(o, caps, ToolTaskHandoff) {
 		list = append(list, ToolTaskHandoff)
 	}
+	if ToolServed(o, caps, ToolProposeInstructions) {
+		list = append(list, ToolProposeInstructions)
+	}
 	tools := strings.Join(list, ", ")
 	ask := ""
 	if ToolServed(o, caps, ToolAskPerson) {
@@ -75,8 +78,26 @@ Start now:
 %[12]s`,
 		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
 		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
-		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + hostAskNote(o) + freshNote(o)
+		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + instructionsNote(o, caps) + hostAskNote(o) + freshNote(o)
 }
+
+// instructionsNote tells a builtin officer it may propose a change to its
+// own instructions, and when: after its owner corrects how it did something.
+// Nothing for an officer not offered the tool (an HQ officer, whose text the
+// golden pins).
+func instructionsNote(o Officer, caps Capabilities) string {
+	if !ToolServed(o, caps, ToolProposeInstructions) {
+		return ""
+	}
+	return InstructionsGuidance
+}
+
+// InstructionsGuidance is what an officer is told about
+// officer_propose_instructions, in its kickoff and in its owner's chat.
+var InstructionsGuidance = fmt.Sprintf(`
+
+Improving your own instructions: when your owner corrects how you did something ("you did this a little wrong, do it like this"), and the correction should hold for your future work, propose the fix to your own instructions with %[1]s{summary, reason, new_charter} — or {summary, reason, patch: [{find, replace}]} for a small edit. summary says in a few plain words what changes; reason says why, in their terms (the correction they made). It changes nothing by itself: muster shows your owner a card with the before and after, and only their Apply writes it, as a new version (the old one is kept and they can revert it). If nobody answers, nothing changes. You may have one proposal waiting at a time, for your own instructions only: never your name, policy, capabilities or kpis. If they decline, muster queues you an %[2]s item: do not propose the same change again unless they ask.`,
+	ToolProposeInstructions, InstructionsDeclinedKind)
 
 // taskNote tells a builtin officer what to do when its work needs something
 // only a person, or a machine with a shell, can do: file a task on its
@@ -137,6 +158,10 @@ const (
 	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
 	// any 24 hours (builtin.RecordHandoff).
 	MaxHandoffsPerDay = 3
+	// InstructionsDeclinedKind is the item muster queues an officer when its
+	// owner declined its proposed change to its instructions, or the change
+	// could no longer be applied (builtin.EnqueueInstructionsDeclined).
+	InstructionsDeclinedKind = "instructions.declined"
 )
 
 // chatOnlyKickoff is the first message of a chat-only instance (Officer.
@@ -619,6 +644,15 @@ const (
 	// Bounded per officer (MaxHandoffsPerDay; a task once). Offered with
 	// officer_task_create: a BUILTIN officer's only.
 	ToolTaskHandoff = "officer_task_handoff"
+	// ToolProposeInstructions PROPOSES a change to the officer's OWN type's
+	// charter (internal/api officer_instructions.go, builtin
+	// charter_proposals.go): muster draws its owner a card with the officer's
+	// summary and reason and a before/after of the text, and only the owner's
+	// Apply writes it. It changes nothing by itself, one open proposal per
+	// type, never the type's name, policy, capabilities or kpis. Offered to a
+	// BUILTIN officer only (ToolOffered), host officers included; muster
+	// serves it, never the backend.
+	ToolProposeInstructions = "officer_propose_instructions"
 )
 
 // OwnTaskTools are the all-agents task tools an officer reads and comments
@@ -655,6 +689,8 @@ var hostTools = map[string]bool{
 	// officer_task_create: a task on its owner's board, as on pods; and its
 	// hand-off to the chief.
 	ToolTaskCreate: true, ToolTaskHandoff: true,
+	// officer_propose_instructions: a proposal its owner decides on its page.
+	ToolProposeInstructions: true,
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -762,6 +798,10 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
 		// host): the task goes on its owner's board in muster. An HQ
 		// officer's outward actions are HQ's.
+		return o.IsBuiltin()
+	case ToolProposeInstructions:
+		// 🔴 A BUILTIN OFFICER'S ONLY: its charter is in muster's store (an
+		// HQ officer's is HQ's).
 		return o.IsBuiltin()
 	}
 	return false

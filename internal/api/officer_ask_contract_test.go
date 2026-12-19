@@ -73,9 +73,13 @@ func askGateCallersOf(t *testing.T, name string) map[string]int {
 // three ask paths — officer_ask_person, officer_complete's escalation and
 // attention_ask from a builtin officer — each once. A fourth path, or one
 // dropped, fails here; and each path's caller in turn is pinned, so a path
-// that stops calling its gate fails too.
+// that stops calling its gate fails too. The one other caller is
+// proposalContract (officer_instructions.go): the card of an officer's
+// proposed change to its instructions is a fixed-shape decision muster
+// builds itself, checked by the same validator and always refused on a
+// problem (no warn rollout: it is not an ask the officer writes).
 func TestOfficerAskContractSeamLedger(t *testing.T) {
-	if got, want := askGateCallersOf(t, "CheckAskContract"), map[string]int{"checkOfficerAsk": 1}; !reflect.DeepEqual(got, want) {
+	if got, want := askGateCallersOf(t, "CheckAskContract"), map[string]int{"checkOfficerAsk": 1, "proposalContract": 1}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("CheckAskContract is called by %v; want %v", got, want)
 	}
 	want := map[string]int{"askPersonContract": 1, "completeEscalationAsk": 1, "attentionAskContract": 1}

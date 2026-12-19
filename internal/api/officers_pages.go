@@ -90,6 +90,10 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/daily-limit", s.requireOperatorWrite(s.handleOfficerDailyLimit))
 	// Its Instructions section's Save and Save and refresh (officer_page_charter.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter", s.requireOperatorWrite(s.handleOfficerCharter))
+	// A proposed change to its instructions, and its revert (officer_instructions.go).
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/apply", s.requireOperatorWrite(s.handleOfficerInstructionsApply))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/decline", s.requireOperatorWrite(s.handleOfficerInstructionsDecline))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/revert", s.requireOperatorWrite(s.handleOfficerInstructionsRevert))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/delete", s.requireOperatorWrite(s.handleOfficerDeletePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules", s.requireOperatorWrite(s.handleOfficerSchedulePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules/{name}/delete", s.requireOperatorWrite(s.handleOfficerScheduleDeletePage))
@@ -2311,6 +2315,9 @@ func officerPageNotice(code string) (string, bool) {
 		return n, true
 	}
 	if n, ok := charterNotices[code]; ok {
+		return n, true
+	}
+	if n, ok := instructionsNotices[code]; ok {
 		return n, true
 	}
 	if n, ok := dailyLimitNotices[code]; ok {

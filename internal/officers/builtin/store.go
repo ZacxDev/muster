@@ -38,21 +38,75 @@ type Type struct {
 	Key, Name, Charter string
 	// Policy is the type's policy object; nil is {}.
 	Policy json.RawMessage
+	// Source is how this write came to be, recorded as the new version's
+	// charter_source when the charter changes (migration 0253): CharterSource*
+	// ("" any other writer). CharterSourcePut also records the charter as
+	// the one its source last pushed (charter_pushed_sha256), changed or not.
+	Source string
+	// By is the person who approved or reverted it (0: nobody named).
+	By int64
+	// IfVersion, when > 0, writes only while the type still exists at that
+	// charter_version with this exact Name and Policy — a compare-and-set,
+	// ErrStale otherwise (an approval or a revert decided on what the page
+	// showed). 0 is an ordinary create-or-replace.
+	IfVersion int
+	// ClearProposal, when set, clears the type's open proposal of that id in
+	// the same statement (an approval: never applied twice).
+	ClearProposal string
 }
 
+// ErrStale is a compare-and-set write (Type.IfVersion) refused because the
+// type changed since it was read.
+var ErrStale = errors.New("builtin: the officer's instructions changed since this was shown")
+
 // PutType creates or replaces type t for owner. A changed charter bumps
-// charter_version; an unchanged one keeps it.
+// charter_version; an unchanged one keeps it. One transaction: its source
+// (Type.Source, Type.By) is set for the history trigger (migration 0253)
+// before the write.
 func (s *Store) PutType(ctx context.Context, owner int64, t Type) error {
 	policy := t.Policy
 	if len(policy) == 0 {
 		policy = json.RawMessage(`{}`)
 	}
-	_, err := s.pool.Exec(ctx, `INSERT INTO officer_types (owner_id, key, name, charter, policy) VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (owner_id, key) DO UPDATE SET name = EXCLUDED.name, policy = EXCLUDED.policy, updated_at = now(),
-			charter = EXCLUDED.charter,
-			charter_version = officer_types.charter_version + CASE WHEN officer_types.charter = EXCLUDED.charter THEN 0 ELSE 1 END`,
-		owner, t.Key, t.Name, t.Charter, policy)
-	return err
+	by := ""
+	if t.By > 0 {
+		by = fmt.Sprint(t.By)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('muster.charter_source', $1, true), set_config('muster.charter_source_by', $2, true)`, t.Source, by); err != nil {
+		return err
+	}
+	pushed := t.Source == CharterSourcePut
+	// The bump rule, the push record and the proposal clear are spelled once
+	// for both statements.
+	const set = `name = $3, policy = $5, updated_at = now(), charter = $4,
+			charter_version = officer_types.charter_version + CASE WHEN officer_types.charter = $4 THEN 0 ELSE 1 END,
+			charter_pushed_sha256 = CASE WHEN $6 THEN encode(sha256(convert_to($4, 'UTF8')), 'hex') ELSE officer_types.charter_pushed_sha256 END,
+			charter_pushed_at = CASE WHEN $6 THEN now() ELSE officer_types.charter_pushed_at END,
+			charter_proposal = CASE WHEN $7 <> '' AND officer_types.charter_proposal->>'id' = $7 THEN NULL ELSE officer_types.charter_proposal END`
+	if t.IfVersion > 0 {
+		tag, err := tx.Exec(ctx, `UPDATE officer_types SET `+set+`
+			WHERE owner_id = $1 AND key = $2 AND charter_version = $8 AND name = $3 AND policy = $5::jsonb`,
+			owner, t.Key, t.Name, t.Charter, policy, pushed, t.ClearProposal, t.IfVersion)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrStale
+		}
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO officer_types (owner_id, key, name, charter, policy, charter_pushed_sha256, charter_pushed_at)
+		VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN encode(sha256(convert_to($4, 'UTF8')), 'hex') END, CASE WHEN $6 THEN now() END)
+		ON CONFLICT (owner_id, key) DO UPDATE SET `+set,
+		owner, t.Key, t.Name, t.Charter, policy, pushed, t.ClearProposal); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // Def is an officer the built-in backend serves.

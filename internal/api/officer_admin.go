@@ -167,27 +167,61 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAdmin(w, r, &in) {
 		return
 	}
-	// A type is never created or replaced without its starter prompts
-	// (builtin.CheckStarterPrompts): a type stored before them still runs.
-	if err := builtin.CheckStarterPrompts(in.Policy); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": builtin.PolicyStarterPrompts})
+	// 🔴 A PUT IS THE TYPE'S SOURCE PUSHING IT (builtin.CharterSourcePut):
+	// its charter is recorded as the one last pushed, so a change made in
+	// muster since (an approved proposal, a revert) shows as differing from
+	// it on the officer's page.
+	t, field, err := s.putOfficerType(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy,
+		Source: builtin.CharterSourcePut})
+	if field != "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": field})
 		return
 	}
-	// …nor with kpis that are not registry metrics (metrics.CheckKPIs).
-	if err := metrics.CheckKPIs(in.Policy); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": metrics.PolicyKPIs})
-		return
-	}
-	t, err := s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy})
 	if err != nil {
 		s.adminStoreErr(w, "type", err)
 		return
 	}
-	s.logger.Printf("officers: user %d put officer type %s (charter version %d)", adminOwner(r), t.Key, t.CharterVersion)
-	// A new charter version is summarised in the background.
-	s.kickCharterSummaries()
 	t.Charter = "" // the caller has it; the answer is the version
 	s.writeJSON(w, http.StatusOK, t)
+}
+
+// putOfficerType is THE write of an officer type's charter, name and policy
+// that PUT /api/officers/types/{key} makes — and the one an approved
+// proposal and a revert make too (officer_instructions.go): the policy's
+// validation, the store's version bump and history (builtin.Store.PutType,
+// migration 0253), the log line and the summary kick. field names the policy
+// field a refusal is about ("" for none: err is then the store's).
+//
+// A compare-and-set write (t.IfVersion > 0: an Apply or a Revert) writes the
+// type's CURRENT name and policy back unchanged — the store refuses it
+// otherwise — so it replaces no policy, and the policy's rules (asked of a
+// type created or its policy replaced, never of one only read: starters.go)
+// are not asked again; its charter is checked instead (builtin.CheckCharter,
+// the page Save's rule).
+func (s *Server) putOfficerType(ctx context.Context, owner int64, t builtin.Type) (builtin.TypeInfo, string, error) {
+	if t.IfVersion > 0 {
+		if err := builtin.CheckCharter(t.Charter); err != nil {
+			return builtin.TypeInfo{}, "", err
+		}
+	} else {
+		// A type is never created or replaced without its starter prompts
+		// (builtin.CheckStarterPrompts): a type stored before them still runs.
+		if err := builtin.CheckStarterPrompts(t.Policy); err != nil {
+			return builtin.TypeInfo{}, builtin.PolicyStarterPrompts, err
+		}
+		// …nor with kpis that are not registry metrics (metrics.CheckKPIs).
+		if err := metrics.CheckKPIs(t.Policy); err != nil {
+			return builtin.TypeInfo{}, metrics.PolicyKPIs, err
+		}
+	}
+	out, err := s.officerStore.PutTypeReturning(ctx, owner, t)
+	if err != nil {
+		return builtin.TypeInfo{}, "", err
+	}
+	s.logger.Printf("officers: user %d put officer type %s (charter version %d, source %q, by %d)", owner, out.Key, out.CharterVersion, t.Source, t.By)
+	// A new charter version is summarised in the background.
+	s.kickCharterSummaries()
+	return out, "", nil
 }
 
 func (s *Server) handleOfficerTypeDelete(w http.ResponseWriter, r *http.Request) {

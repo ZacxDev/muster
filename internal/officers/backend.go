@@ -282,9 +282,10 @@ func ToolCapability(tool string) (capability string, known bool) {
 		// muster serves it (its pages store), never the backend: every
 		// officer's, HQ or builtin.
 		return "", true
-	case ToolTaskCreate, ToolTaskHandoff:
-		// muster serves them (its tasks store, the chief), never the backend:
-		// ToolOffered gives them to builtin officers only.
+	case ToolTaskCreate, ToolTaskHandoff, ToolProposeInstructions:
+		// muster serves them (its tasks store, the chief, the type's
+		// proposal), never the backend: ToolOffered gives them to builtin
+		// officers only.
 		return "", true
 	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics, ToolScoreboard:
 		// muster serves it (a plugin draft or read-back), never the backend: ToolOffered

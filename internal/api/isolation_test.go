@@ -56,9 +56,9 @@ import (
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
-	"github.com/ZacxDev/muster/internal/waitdone"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // ---------------------------------------------------------------------------
@@ -495,8 +495,8 @@ var isolationClasses = map[string]routeClass{
 	// The agent door of content sets (content_policies.go): the agent's own
 	// token, its chain read under its owner's principal; another owner's
 	// entry is the same 404 (TestOnlyTheAuthoringAgentBindsItsPinnedMedia).
-	"POST /agent/content-sets/{plugin}":        classAgentToken,
-	"POST /agent/content-entries/{id}/media":   classAgentToken,
+	"POST /agent/content-sets/{plugin}":      classAgentToken,
+	"POST /agent/content-entries/{id}/media": classAgentToken,
 	// The built-in officer store's admin API (officer_admin.go): hook tier
 	// (personal token: its owner; shared hook token: the operator), every
 	// store call naming the caller's owner and under its principal.
@@ -786,7 +786,7 @@ var isolationClasses = map[string]routeClass{
 	"GET /plugins/content-entries/{id}": classParam,
 	// Auto-approval policies' page and its forms (content_policies.go): the
 	// page lists the reader's own; A's policy by id is B's 404.
-	"GET /plugins/content-policies":                classList,
+	"GET /plugins/content-policies":               classList,
 	"POST /plugins/content-policies/{id}/enable":  classParam,
 	"POST /plugins/content-policies/{id}/disable": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
@@ -1040,6 +1040,9 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/daily-limit":             classParam,
 	"GET /officers/{officer}/chat-log":                 classParam,
 	"POST /officers/{officer}/charter":                 classParam,
+	"POST /officers/{officer}/instructions/apply":      classParam,
+	"POST /officers/{officer}/instructions/decline":    classParam,
+	"POST /officers/{officer}/instructions/revert":     classParam,
 	"POST /officers/{officer}/delete":                  classParam,
 	"POST /officers/{officer}/schedules":               classParam,
 	"POST /officers/{officer}/schedules/{name}/delete": classParam,
