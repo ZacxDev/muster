@@ -357,10 +357,14 @@ func (s *Server) mirrorRead(ctx context.Context, e mirror.SessionView, sid strin
 	var idx mirrorIndex
 	var otherConversation bool
 	got := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	safeGo(s.logger, "focus: read a mirrored tail", func() {
-		done <- s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, "", 0, func(m mirror.Msg) error {
+	err := s.awaitMirrorWatch(ctx, cancel, "focus: read a mirrored tail", focusTailTimeout, got, nil, func() error {
+		return s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, "", 0, func(m mirror.Msg) error {
 			mu.Lock()
+			if ctx.Err() != nil {
+				// The read is over (it may have returned already): touch nothing.
+				mu.Unlock()
+				return nil
+			}
 			if m.Gen != sid {
 				otherConversation = true
 				mu.Unlock()
@@ -392,20 +396,6 @@ func (s *Server) mirrorRead(ctx context.Context, e mirror.SessionView, sid strin
 			return nil
 		})
 	})
-	quiet := time.NewTimer(focusTailTimeout)
-	defer quiet.Stop()
-	var err error
-loop:
-	for {
-		select {
-		case err = <-done:
-			break loop
-		case <-got:
-			quiet.Reset(focusTailQuiet)
-		case <-quiet.C:
-			cancel()
-		}
-	}
 	mu.Lock()
 	defer mu.Unlock()
 	if otherConversation {

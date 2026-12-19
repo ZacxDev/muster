@@ -161,6 +161,16 @@ func (m *hostOfficerMirror) AgentState(_ context.Context, host, session, window 
 	return mirror.AgentState{Unknown: errors.New("unknown")}
 }
 
+// WatchWindow is a window with no transcript to send: the watch ends at once
+// (ctx's error if the read is already over). Without it the embedded nil
+// Mirror PANICKED here — an attention_ask's fallback why reads the window's
+// last words (lastAssistantWords → mirrorRead) — and the read waited on a
+// watch that would never answer: a host officer's attention_ask hung CI's
+// whole package timeout.
+func (m *hostOfficerMirror) WatchWindow(ctx context.Context, _, _, _, _ string, _ int64, _ func(mirror.Msg) error) error {
+	return ctx.Err()
+}
+
 // list makes host list exactly windows.
 func (m *hostOfficerMirror) list(host string, windows ...mirror.Window) {
 	m.setHost(host, func(v *mirror.HostView) { v.Windows = windows })
