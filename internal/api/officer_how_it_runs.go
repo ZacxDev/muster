@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/cronspec"
+	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -168,16 +169,31 @@ func (s *Server) chiefMessagesSince(ctx context.Context, sc officerScope, id str
 	return n
 }
 
-// howItRunsHTML is the section for officer v: its schedules (with add and
-// delete when writable) and what else wakes it. chat says the page draws a
-// chat with it (which wakes it too). form is what its Add a schedule form is
-// drawn with (postedScheduleForm).
-func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool, form scheduleFormState) string {
+// howItRunsHTML is the section for officer v, SIMPLIFIED (operator
+// decision): its top says only two things, in relative words — when it
+// runs next (its schedules' soonest fire, and that time in words) and when it
+// last ran, a link to what that run did (runTimesHTML). Its schedules (with
+// add and delete when writable) and what else wakes it are folded under one
+// disclosure below them, open only when a schedule save was refused. chat
+// says the page draws a chat with it (which wakes it too). form is what its
+// Add a schedule form is drawn with (postedScheduleForm).
+func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredOfficerView, writable, chat bool, form scheduleFormState, held bool) string {
 	esc := html.EscapeString
 	now := s.officerNow()
 	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
 	var b strings.Builder
 	b.WriteString(`<section class="` + adminCard + `" id="officer-schedules"><h2 class="text-base font-semibold text-fg">How it runs</h2>`)
+	rt := runTimes{schedulesRead: err == nil, paused: v.Paused != nil && *v.Paused, held: held}
+	if err == nil {
+		rt.next, rt.nextWords = nextFire(list)
+	}
+	rt.last, rt.working = s.lastRunOf(ctx, sc, v)
+	b.WriteString(runTimesHTML(rt, now))
+	open := ""
+	if form.Refused {
+		open = " open"
+	}
+	b.WriteString(`<details class="flex min-w-0 flex-col gap-3" id="officer-schedules-more"` + open + `><summary class="` + ui.OfficerDisclosureClass + `">Its schedules and what wakes it</summary><div class="flex min-w-0 flex-col gap-3">`)
 	b.WriteString(`<h3 class="text-sm font-semibold text-fg">Its schedules</h3>`)
 	switch {
 	case err != nil:
@@ -187,7 +203,7 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 	default:
 		b.WriteString(`<ul class="flex flex-col divide-y divide-line" data-schedule-groups>`)
 		for _, g := range scheduleGroups(list) {
-			b.WriteString(scheduleGroupHTML(sc, v.ID, g, writable))
+			b.WriteString(scheduleGroupHTML(sc, v.ID, g, writable, now))
 		}
 		b.WriteString(`</ul>`)
 	}
@@ -221,7 +237,120 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 	if chat {
 		b.WriteString(`<p class="text-xs text-fg2" data-wakes-chat>Writing to it in its chat on this page wakes it too.</p>`)
 	}
-	b.WriteString(`</div></section>`)
+	b.WriteString(`</div></div></details></section>`)
+	return b.String()
+}
+
+// runTimes is what How it runs' top says: its next run and its last.
+type runTimes struct {
+	// schedulesRead: its schedules were read (next is then known).
+	schedulesRead bool
+	// next is its schedules' soonest fire (nil: none is on); nextWords what
+	// that schedule does ("Its morning run": scheduleDoesWords) — never its
+	// time in words, which its folded line below says once (grouped).
+	next      *time.Time
+	nextWords string
+	// paused: it is paused; held: its daily limit holds it now — either
+	// says so instead of a countdown nothing will honour.
+	paused, held bool
+	// last is the item it last finished (nil: none yet); working: an
+	// instance holds an item now.
+	last    *lastRun
+	working bool
+}
+
+// lastRun is the item an officer last finished, as How it runs links it.
+type lastRun struct {
+	at    time.Time
+	title string
+	// href is what that run did: the session it ran in, else the Activity
+	// tab (lastRunOf).
+	href string
+}
+
+// nextFire is list's soonest fire among the schedules switched on, and what
+// that schedule does (scheduleDoesWords); nil when none is on.
+func nextFire(list []builtin.Schedule) (*time.Time, string) {
+	var next *time.Time
+	words := ""
+	for _, sch := range list {
+		if sch.Enabled && sch.NextFireAt != nil && (next == nil || sch.NextFireAt.Before(*next)) {
+			next, words = sch.NextFireAt, scheduleDoesWords(sch)
+		}
+	}
+	return next, words
+}
+
+// lastRunOf is the item officer v last finished, with the link to what it
+// did — the session its instance ran it in (officerOriginHref: one of THIS
+// officer's instances, or no link), else its Activity tab — and whether an
+// instance holds an item now. nil when it has finished none (or they cannot
+// be read: logged).
+func (s *Server) lastRunOf(ctx context.Context, sc officerScope, v declaredOfficerView) (*lastRun, bool) {
+	items, err := s.officerStore.ActivityItems(ctx, sc.Owner, v.ID, []string{builtin.EventFinished, builtin.EventWorking}, false, feedNoCursor, 10)
+	if err != nil {
+		s.logger.Printf("officers: read %s's last run for How it runs: %v", v.ID, err)
+		return nil, false
+	}
+	working := false
+	for _, it := range items {
+		if it.Event == builtin.EventWorking {
+			working = true
+			continue
+		}
+		session := ""
+		if it.ClaimedBy != "" {
+			session = s.officerOriginHref(ctx, sc, v.ID, itemorigin.Origin{}, it.ClaimedBy)
+		}
+		return &lastRun{at: it.At, title: itemTitle(it), href: lastRunHref(session, sc, v.ID)}, working
+	}
+	return nil, working
+}
+
+// lastRunHref is THE target of Last run's link: session, the session the
+// run happened in, when there is one; else officer id's Activity tab, where
+// the run is an entry.
+func lastRunHref(session string, sc officerScope, id string) string {
+	if session != "" {
+		return session
+	}
+	return officerHref(sc, id, "") + joinQuery(sc, officerTabParam+"="+officerTabActivity)
+}
+
+// runTimesHTML is How it runs' top at now: "Next run" — in relative words
+// kept live (ui.RelativeUntilHTML), with its schedule's time in words — and "Last run" —
+// how long ago (ui.RelativeWhenHTML, redrawn against the reader's clock) and
+// what it was, ONE link to what it did. Nothing else.
+func runTimesHTML(rt runTimes, now time.Time) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<dl class="` + ui.OfficerRunTimesClass + `" data-run-times>`)
+	b.WriteString(`<dt class="text-fg2">Next run</dt><dd class="min-w-0 break-words text-fg" data-next-run>`)
+	switch {
+	case !rt.schedulesRead:
+		b.WriteString(`Its schedules could not be read just now.`)
+	case rt.paused:
+		b.WriteString(`<span data-next-run-off="paused">Paused: it does not run until you resume it.</span>`)
+	case rt.held:
+		b.WriteString(`<span data-next-run-off="held">Held: today's limit is spent, so it is not woken until the next UTC day or a raise.</span>`)
+	case rt.next == nil:
+		b.WriteString(`Not scheduled: it runs when you give it work or something sends it some.`)
+	default:
+		// Live: the page's relative-time script redraws it as it nears.
+		b.WriteString(`<span data-next-run-at>` + ui.RelativeUntilHTML(*rt.next, now) + `</span>` +
+			`<span class="text-fg2"> · ` + esc(rt.nextWords) + `</span>`)
+	}
+	b.WriteString(`</dd><dt class="text-fg2">Last run</dt><dd class="min-w-0 break-words text-fg" data-last-run>`)
+	if rt.last == nil {
+		b.WriteString(`Not yet.`)
+	} else {
+		b.WriteString(`<a href="` + esc(rt.last.href) + `" class="` + ui.OfficerLastRunLinkClass + `" data-last-run-link>` +
+			ui.RelativeWhenHTML("", rt.last.at, now) + `<span class="min-w-0 break-words"> · ` + esc(rt.last.title) + `</span></a>`)
+	}
+	if rt.working {
+		b.WriteString(`<span class="block text-xs text-fg2" data-run-working>It is working on something now.</span>`)
+	}
+	b.WriteString(`</dd></dl>`)
 	return b.String()
 }
 
@@ -285,7 +414,7 @@ func scheduleDoesWords(sch builtin.Schedule) string {
 // (one cron), the time in words (cronspec.Describe) once, its next fire, and
 // each schedule as what it does, its last run, its ⓘ (its name and cron) and
 // Delete when writable.
-func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule, writable bool) string {
+func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule, writable bool, now time.Time) string {
 	esc := html.EscapeString
 	cron := group[0].Cron
 	var next *time.Time
@@ -296,7 +425,7 @@ func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule
 	}
 	when := "Switched off"
 	if next != nil {
-		when = "Next " + fmtTime(*next)
+		when = "Next " + ui.RelativeUntil(*next, now)
 	}
 	var b strings.Builder
 	b.WriteString(`<li class="flex flex-col gap-1 py-2" data-schedule-time="` + esc(cron) + `">` +
@@ -305,7 +434,7 @@ func scheduleGroupHTML(sc officerScope, officer string, group []builtin.Schedule
 	for _, sch := range group {
 		last := "has not run yet"
 		if sch.LastFiredAt != nil {
-			last = "last ran " + fmtTime(*sch.LastFiredAt)
+			last = "last ran " + ui.RelativeWhen(*sch.LastFiredAt, now)
 		}
 		if !sch.Enabled {
 			last = "Switched off · " + last

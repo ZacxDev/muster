@@ -105,13 +105,13 @@ for (const vp of [
       await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
 
       // The head in plain words: no id, no setting's name (both behind its ⓘ),
-      // and the raw queue folded away in Technical details.
+      // and no Technical details (the raw queue) at all.
       const head = page.locator('#officer-head');
       await expect(head).not.toContainText(id, { useInnerText: true });
       await expect(head).not.toContainText('MUSTER_', { useInnerText: true });
       await expect(page.locator('#officer-reason')).toContainText("it runs on e2e-laptop, and this server can't start it on that machine right now.");
-      await expect(page.locator('#officer-technical')).not.toHaveAttribute('open');
-      await expect(page.locator('#officer-queue')).toBeHidden();
+      await expect(page.locator('#officer-technical')).toHaveCount(0);
+      await expect(page.locator('#officer-queue')).toHaveCount(0);
 
       const needs = page.locator('#officer-needs-you');
       await expect(needs).toBeVisible();

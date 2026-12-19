@@ -17,7 +17,7 @@ import (
 //
 //   - Overview: the head card (who, status, what it does, a preview of its
 //     instructions that opens the editor, what it uses), Needs you, How it
-//     runs, its page, its instances, Technical details and Delete.
+//     runs, its page, what waits, its instances and Delete.
 //   - Content: what it plans to post and what it posted (content_sets_ui.go)
 //     — drawn only for an officer that posts (officerContentShown).
 //   - Activity: its feed, each row a card (officer_activity.go).

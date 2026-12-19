@@ -133,15 +133,17 @@ func TestCutFeedPage(t *testing.T) {
 }
 
 // TestScheduleRowSaysItInWords: a schedule's time line is its words and next
-// fire, and under it what the schedule does and its last run; its cron only
-// behind the ⓘ; a switched-off one says so.
+// fire, and under it what the schedule does and its last run — both times
+// RELATIVE to now (a fixed clock: next in 1 day 21 h, last 1 day 3 h ago);
+// its cron only behind the ⓘ; a switched-off one says so.
 func TestScheduleRowSaysItInWords(t *testing.T) {
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	next := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 	last := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	row := scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "morning", Cron: "0 9 * * 1-5", Kind: "scheduled.pass",
-		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}}, false)
+		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}}, false, now)
 	top := visibleText(row)
-	for _, want := range []string{"Weekdays at 09:00 UTC", "Next 2026-11-23 09:00 UTC", "Its morning run", "Last ran 2026-11-20 09:00 UTC"} {
+	for _, want := range []string{"Weekdays at 09:00 UTC", "Next in 1 day", "Its morning run", "Last ran 1 day ago"} {
 		if !strings.Contains(top, want) {
 			t.Errorf("the row's top layer lacks %q: %s", want, top)
 		}
@@ -152,7 +154,10 @@ func TestScheduleRowSaysItInWords(t *testing.T) {
 	if !strings.Contains(row, "cron 0 9 * * 1-5 (UTC)") || strings.Contains(row, "/delete") {
 		t.Fatalf("the row's ⓘ lacks the cron, or a read-only row draws Delete")
 	}
-	off := visibleText(scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "x", Cron: "*/7 * * * *", Enabled: false}}, true))
+	if strings.Contains(top, "2026-11") {
+		t.Fatalf("an absolute timestamp is in the top layer: %s", top)
+	}
+	off := visibleText(scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "x", Cron: "*/7 * * * *", Enabled: false}}, true, now))
 	if !strings.Contains(off, "On a custom timetable (UTC)") || !strings.Contains(off, "Switched off · has not run yet") || !strings.Contains(off, "Delete") {
 		t.Fatalf("a switched-off custom schedule: %s", off)
 	}

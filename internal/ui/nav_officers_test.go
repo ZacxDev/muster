@@ -225,7 +225,7 @@ func TestAWaitingOfficerInstanceMarksItsRowOnly(t *testing.T) {
 			t.Errorf("%s waiting mark = %v, flag = %v", k, marked, flagged)
 		}
 	}
-	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "needs you" {
 		t.Errorf("the audit desk's row is not marked \"waiting\"")
 	}
 	for key, want := range map[string]string{NavTabAgents: "0", NavTabOfficers: "1"} {
@@ -397,7 +397,7 @@ func TestATeamOfficersWaitingInstanceIsMarkedInOfficers(t *testing.T) {
 	}
 	_, by := navOfficerRows(root)
 	ops := navOfficerRowOf(t, by, navOffOps)
-	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "needs you" {
 		t.Errorf("the team officer's row is not marked \"waiting\"")
 	}
 	// Two officers wait now (the own audit desk and the team's ops watch);

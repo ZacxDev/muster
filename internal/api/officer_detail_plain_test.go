@@ -71,18 +71,19 @@ func TestTheDeleteAsksForTheOfficersName(t *testing.T) {
 }
 
 // TestInstancesAreCopiesNotIDs (UI audit B6): the Instances card counts its
-// copies in words — "2 copies, not started" on one line when none has
-// started — and their names are behind the heading's ⓘ, never its text.
-// Red before: each copy's name (officer-<id>-<n>) was a line of its own.
+// copies in words ("2 copies", "1 copy"), and their names are behind the
+// heading's ⓘ, never its text — each copy is a card labelled "Copy N"
+// (TestEachInstanceIsACard pins the cards).
 func TestInstancesAreCopiesNotIDs(t *testing.T) {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	names := []string{"officer-ledger-main-a1b2-1", "officer-ledger-main-a1b2-2"}
 	v := declaredOfficerView{ID: "ledger:main", RunsOn: officers.RuntimeHost, Instances: names}
 	out := s.officerInstances(context.Background(), officerScope{Owner: 1, Manage: true}, v)
-	if !strings.Contains(out, `<p class="text-sm text-fg" data-instances-count>2 copies, not started: it starts when there is work.</p>`) {
+	if !strings.Contains(out, `<p class="text-sm text-fg2" data-instances-count>2 copies</p>`) {
 		t.Errorf("no copy count:\n%s", out)
 	}
 	sheet := regexp.MustCompile(`(?s)id="officer-instances-info.*`).FindString(out)
+	sheet = sheet[:strings.Index(sheet, "data-instances-count")]
 	top := strings.Replace(out, sheet, "", 1)
 	for _, n := range names {
 		if !strings.Contains(sheet, n) {
@@ -93,7 +94,7 @@ func TestInstancesAreCopiesNotIDs(t *testing.T) {
 		}
 	}
 	one := s.officerInstances(context.Background(), officerScope{Owner: 1, Manage: true}, declaredOfficerView{ID: "x:y", RunsOn: officers.RuntimeHost, Instances: names[:1]})
-	if !strings.Contains(one, `data-instances-count>1 copy, not started`) {
+	if !strings.Contains(one, `data-instances-count>1 copy</p>`) {
 		t.Errorf("one copy is not counted as one:\n%s", one)
 	}
 }

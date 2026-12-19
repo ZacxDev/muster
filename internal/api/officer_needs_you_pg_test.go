@@ -643,13 +643,20 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 			t.Errorf("the head does not say %q", want)
 		}
 	}
-	tech := section(page, "officer-technical", "</details>")
-	if !strings.Contains(page, `<details class="`) || strings.Contains(tech, " open") || !strings.Contains(tech, `id="officer-queue"`) ||
-		strings.Index(page, `id="officer-technical"`) < strings.Index(page, `id="officer-schedules"`) {
-		t.Errorf("the queue is not in a closed Technical details after Schedules")
+	// No Technical details at all (item 7): the raw queue is the Activity
+	// tab's in words and GET /api/officers/defs/{officer}/items whole.
+	for _, gone := range []string{`id="officer-technical"`, `id="officer-queue"`, "Technical details"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still draws %s", gone)
+		}
 	}
-	if !strings.Contains(page, ui.NavDocumentColumnClass) {
-		t.Errorf("the officer's page does not take the full content width")
+	// The agent page's column, with the layout's breadcrumbs (items 1, 2).
+	if !strings.Contains(page, `class="`+ui.NavDocumentAgentClass+`"`) || strings.Contains(page, `class="`+ui.NavDocumentColumnClass+`"`) {
+		t.Errorf("the officer's page is not in the agent page's column")
+	}
+	if !strings.Contains(page, `<nav aria-label="Breadcrumb" data-breadcrumbs=""><ol class="`+ui.BreadcrumbsClass+`"><li class="flex min-w-0 items-center gap-1"><a href="/officers" class="`) ||
+		strings.Contains(page, "← Officers") {
+		t.Errorf("the way back is not the layout's breadcrumbs")
 	}
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
 	row := section(list, "officers-mine", `id="officers-runtimes"`)

@@ -1,6 +1,9 @@
 package ui
 
-import "html"
+import (
+	"html"
+	"strconv"
+)
 
 // THE OFFICER PAGE's classes that only its own sections draw (internal/api
 // officers_pages.go, officer_needs_you.go, officer_page_charter.go). They live
@@ -18,7 +21,13 @@ const (
 	QuietDangerButtonClass = "press inline-flex min-h-[44px] items-center justify-center rounded-lg px-4 text-sm font-semibold text-st-error-fg ring-1 ring-inset ring-st-error-fg/40 transition hover:bg-st-error-bg"
 	// OfficerCharterTextClass is the charter read where it cannot be edited:
 	// its own line breaks kept, long words wrapped, never wider than the card.
-	OfficerCharterTextClass = "max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-bg px-3 py-2 text-sm text-fg ring-1 ring-inset ring-edge"
+	// It is markdown RENDERED (OfficerMarkdownHTML): its blocks break the
+	// lines, so no whitespace-pre-wrap.
+	OfficerCharterTextClass = "flex max-h-[60dvh] min-w-0 flex-col gap-2 overflow-y-auto break-words rounded-lg bg-bg px-3 py-2 text-sm text-fg ring-1 ring-inset ring-edge"
+	// OfficerCharterSectionClass is the Instructions block: a named group,
+	// so its preview hides while its own <details> (a direct child) is open
+	// — a code block's <details> inside the preview does not count.
+	OfficerCharterSectionClass = "group/charter flex min-w-0 flex-col gap-2 border-t border-line pt-3"
 	// OfficerCharterInputClass is the charter's editor: the card's full width.
 	OfficerCharterInputClass = "block min-h-[11rem] w-full min-w-0 resize-y rounded-md bg-bg px-3 py-2 text-base leading-relaxed text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus"
 	// OfficerButtonRowClass is a row of a section's buttons: stacked and full
@@ -35,6 +44,37 @@ const (
 	// OfficerSpendWordsClass is the spend bar's line: "$8.00 of $10 today"
 	// and its state, wrapping under each other on a phone.
 	OfficerSpendWordsClass = "flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1"
+	// OfficerSpendClass is the compact spend strip: one line over one thin
+	// bar, no card of its own (the old card's padding and ring are gone).
+	OfficerSpendClass = "flex min-w-0 flex-col gap-1.5"
+	// OfficerRunActionsClass is the run strip's one row of buttons (Run now,
+	// Pause, Edit limit): side by side on a phone too — three short labels
+	// fit 390px — wrapping only if they must.
+	OfficerRunActionsClass = "flex min-w-0 flex-wrap items-start gap-2"
+	// OfficerRunFormClass is a one-button form in that row.
+	OfficerRunFormClass = "flex"
+	// OfficerRunButtonClass is a button in that row: a 44px target (the
+	// admin button classes' min-h) with centred words.
+	OfficerRunButtonClass = "inline-flex items-center justify-center"
+	// OfficerLimitEditClass is Edit limit's <details>: once open it takes the
+	// row's whole width, so its panel is never squeezed beside the buttons.
+	OfficerLimitEditClass = "min-w-0 open:basis-full"
+	// OfficerLimitSummaryClass makes its <summary> a button: no marker.
+	OfficerLimitSummaryClass = "w-fit cursor-pointer list-none [&::-webkit-details-marker]:hidden"
+	// OfficerLimitPanelClass is what Edit limit opens.
+	OfficerLimitPanelClass = "mt-2 flex min-w-0 flex-col gap-2 rounded-lg bg-bg px-3 py-3 ring-1 ring-inset ring-edge"
+	// OfficerRunTimesClass is How it runs' two lines, Next run and Last
+	// run: a label column and a value column that wraps inside the card.
+	OfficerRunTimesClass = "grid grid-cols-[auto,1fr] items-baseline gap-x-3 gap-y-2 text-sm"
+	// OfficerLastRunLinkClass is Last run's link to what that run did: the
+	// whole line, a 44px target.
+	OfficerLastRunLinkClass = "inline-flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-1 text-fg underline underline-offset-2 hover:text-accent"
+	// OfficerInstanceGridClass lays out the instance cards: one column on a
+	// phone, more as the column widens.
+	OfficerInstanceGridClass = "grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3"
+	// OfficerInstanceIdleCardClass is an instance card with no page to open
+	// yet (not started): the card's look, not a link.
+	OfficerInstanceIdleCardClass = "flex min-h-[44px] w-full min-w-0 flex-col gap-1 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge"
 	// OfficerSpendHeldClass is the held line under a full bar.
 	OfficerSpendHeldClass = "text-sm text-st-error-fg"
 	// OfficerSpendNearClass is the "getting close" line under an amber bar.
@@ -73,10 +113,13 @@ const (
 	OfficerKindBadgeClass = "inline-flex shrink-0 items-center rounded-full bg-s2 px-2 py-0.5 text-xs font-semibold text-fg2"
 	// OfficerPreviewClass is the instructions' preview on the head card: its
 	// first lines, clamped.
-	OfficerPreviewClass = "line-clamp-4 whitespace-pre-wrap break-words text-sm text-fg"
-	// OfficerCharterSummaryClass is the instructions' <summary>: the whole
-	// preview is the tap target that opens them, with no marker of its own.
-	OfficerCharterSummaryClass = "flex min-h-[44px] min-w-0 cursor-pointer list-none flex-col gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden"
+	// It is markdown rendered (OfficerMarkdownHTML), so it is clamped by
+	// height, its last lines faded, rather than by line count; hidden while
+	// the whole text is open (OfficerCharterSectionClass).
+	OfficerPreviewClass = "flex max-h-24 min-w-0 flex-col gap-1 overflow-hidden break-words text-sm text-fg [mask-image:linear-gradient(to_bottom,black_4.5rem,transparent_6rem)] group-has-[>details[open]]/charter:hidden"
+	// OfficerCharterSummaryClass is the instructions' <summary>: "Read or
+	// change them" (and "Close" once open), a 44px target with no marker.
+	OfficerCharterSummaryClass = "flex min-h-[44px] w-fit cursor-pointer list-none items-center rounded-lg text-sm font-medium text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden"
 	// OfficerOpenHiddenClass hides a <summary>'s part once its <details>
 	// (class group) is open; OfficerOpenShownClass shows one only then.
 	OfficerOpenHiddenClass = "group-open:hidden"
@@ -99,6 +142,24 @@ const (
 	AgentMomentGoneClass   = "my-2 rounded-lg bg-s2 px-3 py-2 text-xs text-fg2"
 	AgentMomentMarkerClass = "my-2 flex scroll-mt-24 items-center gap-2 text-xs font-semibold text-accent before:h-px before:flex-1 before:bg-accent/50 after:h-px after:flex-1 after:bg-accent/50"
 )
+
+// OfficerMarkdownHTML is an officer's text (its instructions) as the app
+// draws markdown: markdownHTML, the chat's own escape-first renderer — every
+// author character escaped, only the renderer's own tags emitted, a link only
+// for http(s) or one of muster's own paths. Raw HTML in the text (a <script>,
+// an <img onerror>) is drawn as text, never live.
+func OfficerMarkdownHTML(src string) string { return markdownHTML(src) }
+
+// StatusDotHTML is a small round marker beside a label: the running colour
+// when on, a muted one when not. Decoration only (aria-hidden): the words
+// beside it say the state.
+func StatusDotHTML(on bool) string {
+	tone := "bg-muted/60"
+	if on {
+		tone = "bg-st-running-fg"
+	}
+	return `<span class="h-2 w-2 shrink-0 rounded-full ` + tone + `" aria-hidden="true" data-status-dot="` + strconv.FormatBool(on) + `"></span>`
+}
 
 // OfficerSheetMountID is the officer page's mount for a detail loaded by
 // hx-get (a content entry's): OfficerModalHTML is swapped into it, and its

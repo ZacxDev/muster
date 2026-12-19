@@ -191,7 +191,7 @@ func TestAStoppedOfficerShowsItsStoredLimit(t *testing.T) {
 	if !strings.Contains(page, `id="officer-reason"`) {
 		t.Fatalf("control: the officer runs (no Not running line)")
 	}
-	sec := regexp.MustCompile(`(?s)<div[^>]*id="officer-daily-limit".*?</p>`).FindString(page)
+	sec := regexp.MustCompile(`(?s)<details[^>]*id="officer-daily-limit".*?</p>`).FindString(page)
 	if !strings.Contains(sec, `data-daily-limit="6.4"`) || !strings.Contains(sec, "Daily limit: $6.40") {
 		t.Fatalf("a stopped officer's limit line does not say its stored $6.40:\n%s", sec)
 	}

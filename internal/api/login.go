@@ -550,6 +550,9 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 		case navLayout:
 			v.Narrow = o == navNarrow
 			v.Full = o == navFull
+			v.AgentColumn = o == navAgentColumn
+		case []ui.Breadcrumb:
+			v.Crumbs = o
 		}
 	}
 	writeDocumentHeaders(w, code)
@@ -561,12 +564,17 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 // navLayout is a writeNavDocument option: navNarrow keeps the page in the
 // narrow column (ui.NavDocumentView.Narrow); navFull drops the column's cap
 // (ui.NavDocumentView.Full: a page of cards in an auto-fill grid). Who passes
-// navFull is a ledger too: TestTheFullWidthPagesAreEnumerated.
+// navFull is a ledger too: TestTheFullWidthPagesAreEnumerated. navAgentColumn
+// lays the page out in the agent page's own column
+// (ui.NavDocumentView.AgentColumn); its ledger is
+// TestTheAgentColumnPagesAreEnumerated. A []ui.Breadcrumb option is the
+// page's breadcrumbs, which the layout draws above its content.
 type navLayout int
 
 const (
-	navNarrow navLayout = 1
-	navFull   navLayout = 2
+	navNarrow      navLayout = 1
+	navFull        navLayout = 2
+	navAgentColumn navLayout = 3
 )
 
 // writeDocumentHeaders is the header set both document writers send, then the

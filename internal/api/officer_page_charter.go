@@ -124,19 +124,23 @@ func charterPreview(text string) string {
 }
 
 // charterSectionHTML is the Instructions block of officer v's head card,
-// whose charter is c: a PREVIEW (its first lines, clamped) that opens — in
-// place, so a long text has the whole column — to the full instructions:
-// which version it read and who shares them, and for a person who may change
-// them (editable) the editor with Save and Save and refresh; read-only text
-// for anyone else. draft, when set, is a refused Save: its text in the
-// editor, its problem beside it, and the block open. A stale officer opens
-// it too (the line that says so is inside).
+// whose charter is c: its heading and version, a PREVIEW (its first lines,
+// RENDERED as markdown — ui.OfficerMarkdownHTML, the app's own escape-first
+// renderer, so no HTML the charter holds is ever live — and clamped), then
+// "Read or change them", which opens — in place, so a long text has the whole
+// column — to the whole of it rendered: which version it read and who shares
+// them, and for a person who may change them (editable) the editor with Save
+// and Save and refresh. The preview hides while it is open
+// (ui.OfficerPreviewClass), so the text is never drawn twice on screen.
+// draft, when set, is a refused Save: its text in the editor, its problem
+// beside it, and the block open. A stale officer opens it too (the line that
+// says so is inside).
 func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft) string {
 	esc := html.EscapeString
 	read := charterReadOf(c, v.Instances)
 	stale := read.any && read.min < c.Version
 	var b strings.Builder
-	b.WriteString(`<section class="flex min-w-0 flex-col gap-2 border-t border-line pt-3" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
+	b.WriteString(`<section class="` + ui.OfficerCharterSectionClass + `" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
 		`" data-charter-read="` + strconv.Itoa(read.min) + `" data-charter-stale="` + strconv.FormatBool(stale) + `">
 `)
 	open := ""
@@ -151,13 +155,12 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	if !editable {
 		cue = "Read them"
 	}
-	// The summary IS the preview: a tap anywhere on it opens the whole.
+	b.WriteString(`<div class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
+		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span></div>` +
+		`<div class="` + ui.OfficerPreviewClass + `" data-charter-preview>` + ui.OfficerMarkdownHTML(charterPreview(c.Text)) + `</div>`)
 	b.WriteString(`<details class="group flex min-w-0 flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerCharterSummaryClass + `" data-charter-open>` +
-		`<span class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
-		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span></span>` +
-		`<span class="` + ui.OfficerPreviewClass + ` ` + ui.OfficerOpenHiddenClass + `" data-charter-preview>` + esc(charterPreview(c.Text)) + `</span>` +
-		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
-		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenShownClass + `">Close</span></summary>
+		`<span class="` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
+		`<span class="` + ui.OfficerOpenShownClass + `">Close</span></summary>
 `)
 	b.WriteString(`<div class="flex items-start gap-1"><div class="flex min-w-0 flex-1 flex-col gap-2">`)
 	switch {
@@ -176,12 +179,14 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="1">Every copy of this officer works from these instructions.</p>`)
 	}
 	b.WriteString(`</div>` + ui.InfoSheetHTML(charterSheet(v, c)) + `</div>`)
+	// The whole of them, rendered (the stored text, never a refused draft).
+	b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + ui.OfficerMarkdownHTML(c.Text) + `</div>`)
 	if !editable {
-		b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
+		b.WriteString(`</details></section>`)
 		return b.String()
 	}
 	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/charter") + `" class="flex flex-col gap-3" data-charter-form>` + sc.ownerField() + `
-<label for="officer-charter-text" class="text-sm font-medium text-fg">Its standing instructions</label>` + charterProblemHTML(problem) + `
+<label for="officer-charter-text" class="text-sm font-medium text-fg">Change them (markdown)</label>` + charterProblemHTML(problem) + `
 <textarea id="officer-charter-text" name="charter" rows="16" required maxlength="` + strconv.Itoa(builtin.MaxCharterRunes) + `" class="` + ui.OfficerCharterEditorClass + `" data-charter-input>` + esc(text) + `</textarea>
 <div class="` + ui.OfficerButtonRowClass + `">` +
 		`<button type="submit" name="refresh" value="1" class="` + adminButton + ` ` + ui.OfficerRowButtonClass + `" data-charter-save-refresh>Save and refresh</button>` +

@@ -376,7 +376,8 @@
       "tests/tool-context.spec.ts",
       "tests/tool-groups.spec.ts",
       "tests/tool-rows.spec.ts",
-      "tests/uploads.spec.ts"
+      "tests/uploads.spec.ts",
+      "tests/officer-page-pass.spec.ts"
     ]
   }
 }

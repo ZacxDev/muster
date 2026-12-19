@@ -650,6 +650,12 @@ export const sessionPlaceNamePort = port + 645;
 // +496 and +497: clear of the blocks above.
 export const officerPageRedesignPort = port + 496;
 export const officerPageRedesignConnectPort = port + 497;
+// tests/officer-page-pass.spec.ts: the officer page's layout, breadcrumbs,
+// rendered instructions, compact spend strip, How it runs and instance cards
+// — its own password-mode server with a budgeted builtin officer (+946) and
+// the connect listener a pod officer needs (+947), clear of every block in this file.
+export const officerPagePassPort = port + 946;
+export const officerPagePassConnectPort = port + 947;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.
