@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -42,5 +43,53 @@ func TestAQuestionMayBeAskedAgainOnce(t *testing.T) {
 func TestTheLapseIsFourteenDays(t *testing.T) {
 	if AskLapseAfter != 336*time.Hour {
 		t.Fatalf("AskLapseAfter = %v, want 336h (14 days)", AskLapseAfter)
+	}
+}
+
+// TestAReAskStillWaitingIsToldSo: the refusal of another ask while the ONE
+// re-ask is still open says it is waiting for its answer — never that it
+// "went unanswered" — and the refusal once it settled unanswered says that.
+// RED at 84197d5a3: both read "…already asked it again once, without an
+// answer", also while the re-ask was still open.
+func TestAReAskStillWaitingIsToldSo(t *testing.T) {
+	lapse := askEntry{Status: AskExpired, Lapsed: true}
+	pending := askedAgainText([]askEntry{lapse, {Status: AskOpen}})
+	if !strings.Contains(pending, "that ask is still waiting for an answer") || strings.Contains(pending, "without an answer") {
+		t.Errorf("refused while the re-ask is open: %q", pending)
+	}
+	for _, asks := range [][]askEntry{{lapse, {Status: AskWithdrawn}}, {lapse, {Status: AskOpen}, {Status: AskExpired}}} {
+		if got := askedAgainText(asks); !strings.Contains(got, "you already asked it again once, without an answer") {
+			t.Errorf("refused once the re-ask settled unanswered (%v): %q", asks, got)
+		}
+	}
+	if got := askedAgainText([]askEntry{lapse}); got != "" {
+		t.Errorf("the one re-ask is refused: %q", got)
+	}
+}
+
+// TestAnAttentionAskFromAnOfficerHoldingALapsedItem: attention_ask is not
+// recorded on an item, so from an instance holding one whose question lapsed
+// it is refused — sent to officer_ask_person on the item (where the ONE
+// re-ask is counted) while it is not asked again yet, and with the
+// asked-again refusal once that re-ask is unanswered. An item with no lapse,
+// or whose re-ask was answered, refuses nothing.
+// RED at 84197d5a3: attentionAskText does not exist (attention_ask was never
+// checked).
+func TestAnAttentionAskFromAnOfficerHoldingALapsedItem(t *testing.T) {
+	lapse := askEntry{Status: AskExpired, Lapsed: true}
+	for _, c := range []struct {
+		name string
+		asks []askEntry
+		want string
+	}{
+		{"no asks", nil, ""},
+		{"no lapse", []askEntry{{Status: AskExpired}}, ""},
+		{"lapsed, not asked again", []askEntry{lapse}, "an item you hold had its question go unanswered for 14 days: if it still matters, ask it again ONCE with officer_ask_person on that item (or complete it escalated), not attention_ask; otherwise complete the item (done or no_action)"},
+		{"asked again, unanswered", []askEntry{lapse, {Status: AskWithdrawn}}, AskedAgainRefusal},
+		{"asked again, answered", []askEntry{lapse, {Status: AskAnswered}}, ""},
+	} {
+		if got := attentionAskText(c.asks); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

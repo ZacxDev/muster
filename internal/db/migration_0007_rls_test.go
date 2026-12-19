@@ -234,7 +234,10 @@ var userKeyedTables = []string{"api_tokens", "audit_log", "invites", "team_membe
 //     re-check; policy pinned by TestMigration0201UserIdentities).
 //   - usage_ping (0200, the usage ping's random install id and last attempt;
 //     read and written as System by its background loop).
-var instanceTables = []string{"instance_branding", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping", "user_identities"}
+//   - officer_lapse_epoch (0253, when the server started lapsing unanswered
+//     escalations; read as System by the officer sweep; policy pinned by
+//     TestMigration0253OfficerLapseEpoch).
+var instanceTables = []string{"instance_branding", "officer_lapse_epoch", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping", "user_identities"}
 
 // TestRLSCoversExactlyTheOwnedTables is the LEDGER: the set of public tables
 // with an owner_id column and the set carrying the owner_isolation policy must

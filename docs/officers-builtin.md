@@ -844,17 +844,31 @@ An ask lives at most a week (an escalation's, a day), but the item stayed
 escalated once it lapsed — handed to you, holding its subject, its card in
 the Chat tab — for as long as nobody answered. Now an item escalated to its
 owner that **nobody answers for 14 days expires** (`builtin.AskLapseAfter`;
-the sweep reads them every 10 minutes):
+the sweep reads them every 10 minutes, and sends back at most 5 of one
+owner's items per read, so a backlog reaches you a few at a time):
 
+- only an item whose escalation **asked its owner** (a raised ask) expires.
+  An item you escalated by hand asked nobody, and stays escalated;
+- an item is not expired while one of its raised asks is still unsettled:
+  an answer that arrives at the deadline is carried back first;
+- the 14 days count from the item's last change, but never from before the
+  release that added this (migration `0253`, `officer_lapse_epoch`): an item
+  escalated before it gets its 14 days from the deploy;
 - **the first time**, it goes back to its officer — re-opened, judgement
   tier — with its question on its `asks[]` marked `status: "expired"`,
   `lapsed: true` and a `note` saying what it may do: the same way an answer
   reaches it. If it still matters, the officer may **ask it again once** (a
   fresh question, at the top of its Chat tab); otherwise it completes the
-  item;
-- an item whose re-ask was withdrawn or expired unanswered refuses a second
-  one (`officer_ask_person` or an escalating complete: 409 `asked_again`);
-  an answered re-ask re-opens the matter, so a follow-up is not refused;
+  item. If it cannot go back (another live item now holds its subject, or
+  it carries its 20 asks) it is closed instead, saying so;
+- every way an officer can ask follows that rule. A second ask on an item
+  whose re-ask is still waiting, or was withdrawn or expired unanswered, is
+  refused (`officer_ask_person` or an escalating complete: 409
+  `asked_again`, saying which of the two it is); an answered re-ask
+  re-opens the matter, so a follow-up is not refused. `attention_ask` is
+  recorded on no item, so from an instance holding an item whose question
+  expired it is refused too (`asked_again`): the one re-ask goes through
+  `officer_ask_person` on that item, where it is counted;
 - **the second time** an item expires unanswered it is closed for good
   (`done`, `no_action`, "Closed unanswered: …"), never re-opened.
 

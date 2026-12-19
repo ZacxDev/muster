@@ -434,7 +434,8 @@ func askCardNode(c AskCard, formID string) g.Node {
 		if c.Block {
 			// Ask text (markdown.go's renderer, ask mode): a quote is a quote,
 			// a list a list, and every hidden code point is flagged.
-			parts = append(parts, Div(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(AskTextHTML(b))))
+			// Its session markers are session cards, as in a phrasing body.
+			parts = append(parts, Div(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardBlockHTML(b, c.Sessions))))
 		} else {
 			parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
 		}

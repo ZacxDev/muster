@@ -271,7 +271,12 @@ func (s *Store) ResolveItem(ctx context.Context, owner int64, officer string, id
 	case it.live(now):
 		return nil, refuse(http.StatusConflict, "held", "an instance holds the item under a live lease: wait for it, or switch the officer off", map[string]any{"held_by": it.ClaimedBy})
 	}
-	it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, claimed_by = NULL, lease_expires_at = NULL, updated_at = $5
+	// An escalation by hand notifies nobody, so it carries no notices (as an
+	// escalating complete writes its own): a notice left from an EARLIER
+	// escalation of the item would read as an ask raised to its owner, and
+	// the item would lapse at 14 days (lapse.go lapseDueWhere).
+	it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = $2, outcome = $3, summary = $4, claimed_by = NULL, lease_expires_at = NULL, updated_at = $5,
+		notices = CASE WHEN $2 = 'escalated' THEN '[]'::jsonb ELSE notices END
 		WHERE id = $1 RETURNING `+itemCols, it.ID, status, outcome, summary, now))
 	if err != nil {
 		return nil, classify(err)

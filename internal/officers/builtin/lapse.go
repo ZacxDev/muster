@@ -22,14 +22,19 @@ import (
 // handed to the owner, still holding its subject, its card still there a
 // month on. Now an item escalated to its owner that nobody has answered for
 // AskLapseAfter (14 days) LAPSES (Store.Lapse, driven by internal/api's
-// sweep):
+// sweep, at most 5 of one owner's a read) — only one that raised an ask to
+// its owner, none of whose raised asks is unsettled, its 14 days counted
+// from no earlier than the release (lapseDueWhere):
 //
 //   - the FIRST time, it goes back to its officer — re-opened, judgement
 //     tier — with its question on its asks[] marked expired and lapsed, and
 //     LapseNote saying what it may do: THE SAME CHANNEL an answer reaches it
 //     on (an answered escalation re-opens its item with the answer on its
 //     asks[]). The officer may ask it again ONCE (askedAgain): a fresh ask,
-//     at the top of its Chat tab;
+//     at the top of its Chat tab — officer_ask_person, an escalating
+//     complete and attention_ask (AttentionAskRefusal) all hold to it. One
+//     that cannot go back (its subject held, its 20 asks) is closed
+//     (LapseClosedFirstSummary);
 //   - the SECOND time — the item already carries a lapsed question — it is
 //     closed for good (done, no_action, LapseClosedSummary), never re-opened.
 //
@@ -57,10 +62,27 @@ const LapseNote = "Nobody answered this for 14 days, so it expired. If it still 
 // went unanswered again after it was asked again.
 const LapseClosedSummary = "Closed unanswered: nobody answered this question in 14 days, after it had already been asked again once."
 
+// LapseClosedFirstSummary is the summary of an item closed at its FIRST lapse
+// because it could not go back to its officer: another live item holds its
+// subject, or it already carries its 20 asks.
+const LapseClosedFirstSummary = "Closed unanswered: nobody answered this question in 14 days, and it could not go back to its officer to be asked again."
+
 // AskedAgainRefusal is the refusal of a second ask (or escalation) on an item
 // whose question lapsed and was asked again without an answer (askedAgain).
 const AskedAgainRefusal = "this item's question went unanswered for 14 days and you already asked it again once, without an answer: " +
 	"do not ask it a third time — complete the item (done or no_action) with what you know"
+
+// AskedAgainPendingRefusal is the refusal of another ask on such an item
+// while its one re-ask is still waiting for an answer.
+const AskedAgainPendingRefusal = "this item's question went unanswered for 14 days and you already asked it again once; that ask is still waiting for an answer: " +
+	"do not ask it again — wait for that answer, or complete the item (done or no_action) with what you know"
+
+// LapsedUseItemAskRefusal is attention_ask's refusal from a built-in officer
+// holding an item whose question lapsed and was not yet asked again: its ONE
+// re-ask goes through officer_ask_person on that item (or an escalating
+// officer_complete), where it is counted — an attention_ask is not.
+const LapsedUseItemAskRefusal = "an item you hold had its question go unanswered for 14 days: if it still matters, ask it again ONCE with " +
+	officers.ToolAskPerson + " on that item (or complete it escalated), not attention_ask; otherwise complete the item (done or no_action)"
 
 // AskedAgainCode is AskedAgainRefusal's code.
 const AskedAgainCode = "asked_again"
@@ -89,14 +111,38 @@ type LapseCandidate struct {
 	OwnerAsk int64
 }
 
-// LapseDue is one PAGE of every owner's items due to lapse at now: still
-// escalated, unchanged for AskLapseAfter, id above after, oldest first, at
-// most limit. ctx must act for every owner (the system scope).
+// lapseDueWhere is THE predicate of an item i due to lapse, cutoff the SQL
+// parameter holding now - AskLapseAfter — LapseDue's page and Lapse's own
+// conditional read both test it, so the two never disagree:
+//
+//   - still escalated;
+//   - 🔴 IT RAISED AN ASK TO ITS OWNER: a notice to the owner carrying an
+//     attention_id. An item the owner escalated BY HAND (ResolveItem) asked
+//     nobody, so it never lapses;
+//   - no raised notice is still unsettled: an answer that arrives at the
+//     deadline is carried back by the attention sweep (SettleEscalation)
+//     first, never raced by a lapse;
+//   - unchanged for AskLapseAfter, counted from no earlier than the moment
+//     the lapse was deployed (officer_lapse_epoch, migration 0253): an item
+//     escalated before the release gets its 14 days from then, so the first
+//     deploy does not re-ask a whole backlog at once.
+func lapseDueWhere(cutoff string) string {
+	return `i.status = 'escalated'
+		AND EXISTS (SELECT 1 FROM jsonb_array_elements(i.notices) n
+			WHERE (n->>'recipient')::bigint = i.owner_id AND n->'attention_id' <> 'null'::jsonb)
+		AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i.notices) n
+			WHERE n->'attention_id' <> 'null'::jsonb AND n->'settled' = 'false'::jsonb)
+		AND GREATEST(i.updated_at, coalesce((SELECT e.started_at FROM officer_lapse_epoch e), '-infinity'::timestamptz)) <= ` + cutoff
+}
+
+// LapseDue is one PAGE of every owner's items due to lapse at now
+// (lapseDueWhere), id above after, oldest first, at most limit. ctx must act
+// for every owner (the system scope).
 func (s *Store) LapseDue(ctx context.Context, now time.Time, after int64, limit int) ([]LapseCandidate, error) {
 	rows, err := s.pool.Query(ctx, `SELECT i.owner_id, i.id, i.officer, coalesce((SELECT (n->>'attention_id')::bigint
 			FROM jsonb_array_elements(i.notices) WITH ORDINALITY t(n, ord)
 			WHERE (n->>'recipient')::bigint = i.owner_id AND n->'attention_id' <> 'null'::jsonb ORDER BY ord DESC LIMIT 1), 0)
-		FROM officer_items i WHERE i.status = 'escalated' AND i.updated_at <= $1 AND i.id > $2 ORDER BY i.id LIMIT $3`,
+		FROM officer_items i WHERE `+lapseDueWhere("$1")+` AND i.id > $2 ORDER BY i.id LIMIT $3`,
 		now.Add(-AskLapseAfter), after, limit)
 	if err != nil {
 		return nil, err
@@ -127,7 +173,7 @@ func (s *Store) Lapse(ctx context.Context, owner, item, ownerAsk int64, defaultA
 	var override *bool
 	err = tx.QueryRow(ctx, `SELECT i.officer, i.asks, i.escalation, i.updated_at, d.apply_no_answer_default
 		FROM officer_items i LEFT JOIN officer_defs d ON d.owner_id = i.owner_id AND d.officer = i.officer
-		WHERE i.owner_id = $1 AND i.id = $2 AND i.status = 'escalated' AND i.updated_at <= $3 FOR UPDATE OF i`,
+		WHERE i.owner_id = $1 AND i.id = $2 AND `+lapseDueWhere("$3")+` FOR UPDATE OF i`,
 		owner, item, now.Add(-AskLapseAfter)).Scan(&officer, &asksRaw, &escRaw, &escalatedAt, &override)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LapseStale, nil, nil
@@ -173,6 +219,11 @@ func (s *Store) Lapse(ctx context.Context, owner, item, ownerAsk int64, defaultA
 	if room {
 		add, _ = json.Marshal([]askEntry{entry})
 	}
+	// what a closed item says: asked again already, or it could not go back
+	summary := LapseClosedSummary
+	if !lapsedBefore(asks) {
+		summary = LapseClosedFirstSummary
+	}
 	if !lapsedBefore(asks) && room {
 		if _, err := tx.Exec(ctx, `SAVEPOINT lapse`); err != nil {
 			return LapseStale, nil, err
@@ -198,7 +249,7 @@ func (s *Store) Lapse(ctx context.Context, owner, item, ownerAsk int64, defaultA
 	}
 	if _, err := tx.Exec(ctx, `UPDATE officer_items SET status = 'done', outcome = 'no_action', claimed_by = NULL, lease_expires_at = NULL,
 		summary = $3, asks = asks || $4::jsonb, updated_at = $5, `+clearItemReport+` WHERE owner_id = $1 AND id = $2`,
-		owner, item, LapseClosedSummary, add, now); err != nil {
+		owner, item, summary, add, now); err != nil {
 		return LapseStale, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -219,29 +270,93 @@ func lapsedBefore(asks []askEntry) bool {
 }
 
 // askedAgain reports whether an item with asks may NOT be asked again: its
-// question lapsed, and since then an ask was filed that nobody answered
-// (withdrawn, expired). THE one rule of "ask it again once" — a new ask
-// (CreateAsk) and an escalating complete both read it. An answered re-ask
+// question lapsed, and since then an ask was filed that is not answered
+// (still open, withdrawn, expired). THE one rule of "ask it again once" — a
+// new ask (CreateAsk), an escalating complete and a built-in officer's
+// attention_ask (AttentionAskRefusal) all read it. An answered re-ask
 // re-opens the matter: a follow-up after it is not refused.
-func askedAgain(asks []askEntry) bool {
+func askedAgain(asks []askEntry) bool { return askedAgainText(asks) != "" }
+
+// askedAgainText is askedAgain's refusal in words, "" for none: the re-ask
+// still waiting for its answer (AskedAgainPendingRefusal) is told so, not
+// that it went unanswered (AskedAgainRefusal).
+func askedAgainText(asks []askEntry) string {
+	last := lastLapse(asks)
+	if last < 0 {
+		return ""
+	}
+	out := ""
+	for _, e := range asks[last+1:] {
+		switch e.Status {
+		case AskAnswered:
+		case AskOpen:
+			if out == "" {
+				out = AskedAgainPendingRefusal
+			}
+		default:
+			return AskedAgainRefusal
+		}
+	}
+	return out
+}
+
+// lastLapse is the index of asks' last lapsed question, -1 for none.
+func lastLapse(asks []askEntry) int {
 	last := -1
 	for i, e := range asks {
 		if e.Lapsed {
 			last = i
 		}
 	}
-	if last < 0 {
-		return false
-	}
-	for _, e := range asks[last+1:] {
-		if e.Status != AskAnswered {
-			return true
-		}
-	}
-	return false
+	return last
 }
 
-// askedAgainRefusal is askedAgain's refusal (409, AskedAgainCode).
-func askedAgainRefusal() error {
-	return refuse(http.StatusConflict, AskedAgainCode, AskedAgainRefusal, nil)
+// askedAgainRefusal is askedAgain's refusal (409, AskedAgainCode), nil when
+// the item may be asked.
+func askedAgainRefusal(asks []askEntry) error {
+	if text := askedAgainText(asks); text != "" {
+		return refuse(http.StatusConflict, AskedAgainCode, text, nil)
+	}
+	return nil
+}
+
+// attentionAskText is what attention_ask from a built-in officer holding an
+// item with asks is refused with ("" for nothing): askedAgain's refusal, and
+// — the item's question lapsed and not yet asked again — the one re-ask is
+// sent through the item (LapsedUseItemAskRefusal), where it is counted.
+func attentionAskText(asks []askEntry) string {
+	if text := askedAgainText(asks); text != "" {
+		return text
+	}
+	if last := lastLapse(asks); last >= 0 && last == len(asks)-1 {
+		return LapsedUseItemAskRefusal
+	}
+	return ""
+}
+
+// AttentionAskRefusal is the refusal of attention_ask from owner's built-in
+// officer's instance (instance "" for any of its instances: a host's
+// mirrored session, which names none) while it holds a live claim on an item
+// whose question lapsed (attentionAskText): "" for none. 🔴 THE SAME RULE AS
+// officer_ask_person's and an escalating complete's — an attention_ask is
+// not recorded on the item, so without this an officer could ask a lapsed
+// question again through it however often. ctx must act for owner.
+func (s *Store) AttentionAskRefusal(ctx context.Context, owner int64, officer, instance string, now time.Time) (string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT asks FROM officer_items WHERE owner_id = $1 AND officer = $2 AND status = 'claimed'
+		AND lease_expires_at > $3 AND ($4 = '' OR claimed_by = $4) AND asks @> '[{"lapsed": true}]'::jsonb ORDER BY id`, owner, officer, now, instance)
+	if err != nil {
+		return "", err
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return "", err
+	}
+	for _, raw := range all {
+		var asks []askEntry
+		_ = json.Unmarshal(raw, &asks)
+		if text := attentionAskText(asks); text != "" {
+			return text, nil
+		}
+	}
+	return "", nil
 }

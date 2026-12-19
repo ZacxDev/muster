@@ -37,3 +37,41 @@ func TestABlockCardDrawsItsBodyAsTextAndFoldsItsMachineParts(t *testing.T) {
 		t.Errorf("a card that may sit in a sentence draws block markup or its machine parts\n%s", inline)
 	}
 }
+
+// TestABlockCardDrawsItsSessionMarkersAsSessions: a Block card's body (an
+// officer's Chat tab) draws each [[session:…]] marker as the session's card,
+// as a phrasing body does — the one its viewer's index holds as a link to the
+// session, one it does not as "a session" with no id — inside the ask text's
+// markdown (the quote stays a quote, the marker inside it a card), and never
+// the raw marker. An [[ask:…]] marker stays as written. Markup pinned
+// literally.
+// RED at 84197d5a3: the Block body drew every marker raw.
+func TestABlockCardDrawsItsSessionMarkersAsSessions(t *testing.T) {
+	c := AskCard{ID: 9, Title: "Resume the author session?", Status: AskCardOpen, Block: true, Asked: askCardNow, Now: askCardNow,
+		Body: "It is [[session:mirror:k-1]]; the other was [[session:mirror:gone]].\n\n> Quoted: [[session:mirror:k-1]] and [[ask:12]]",
+		Sessions: map[string]SessionCard{"mirror:k-1": {Title: "Fix the flaky loader", Computer: "box-a",
+			Status: SessionCardBusy, Href: "/sessions/view?k=k-1", Address: "tmux w:1 @ box-a"}}}
+	html, _ := AskCardHTML(c)
+	if strings.Contains(html, "[[session:") || strings.Contains(html, "askcardsession") {
+		t.Fatalf("a raw marker (or its stand-in) is drawn:\n%s", html)
+	}
+	if n := strings.Count(html, `data-ask-card-session="mirror:k-1"`); n != 2 {
+		t.Errorf("%d resolved markers drawn, want 2 (the body's line and its quote):\n%s", n, html)
+	}
+	if n := strings.Count(html, `href="/sessions/view?k=k-1"`); n != 2 {
+		t.Errorf("%d links to the session, want 2:\n%s", n, html)
+	}
+	for _, want := range []string{
+		`<div data-ask-card-body="" class="whitespace-pre-wrap break-words text-fg2">It is <span data-ask-card-session="mirror:k-1">`,
+		`; the other was <span data-ask-card-session-unknown="">a session</span>.`,
+		`<blockquote class="my-1 border-l-2 border-accent/60 bg-s2 py-1 pl-3 text-fg2">Quoted: <span data-ask-card-session="mirror:k-1">`,
+		`[[ask:12]]`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("the block card lacks %q\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, "gone") {
+		t.Errorf("an unresolved marker's id is drawn:\n%s", html)
+	}
+}

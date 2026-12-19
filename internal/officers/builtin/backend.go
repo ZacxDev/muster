@@ -420,8 +420,8 @@ func (b *Backend) Complete(ctx context.Context, item officers.ItemID, instance s
 			// its question lapsed and was asked again unanswered (lapse.go)
 			var asks []askEntry
 			_ = json.Unmarshal(it.Asks, &asks)
-			if askedAgain(asks) {
-				return nil, askedAgainRefusal()
+			if err := askedAgainRefusal(asks); err != nil {
+				return nil, err
 			}
 			status = officers.StatusEscalated
 			// 🔴 WHO IS NOTIFIED IS WRITTEN IN THIS TRANSACTION: an escalation

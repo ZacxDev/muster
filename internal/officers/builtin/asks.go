@@ -156,8 +156,8 @@ func (b *Backend) CreateAsk(ctx context.Context, item officers.ItemID, instance 
 			return nil, refuse(http.StatusConflict, "too_many_asks", fmt.Sprintf("the item already carries %d asks", MaxAsksPerItem), nil)
 		}
 		// its question lapsed and was asked again unanswered (lapse.go)
-		if askedAgain(asks) {
-			return nil, askedAgainRefusal()
+		if err := askedAgainRefusal(asks); err != nil {
+			return nil, err
 		}
 		text := askQuestion(q)
 		raised, err = b.asker.Raise(ctx, b.officer, it.about(), text, a.Headline, a.Options, a.Multi, timeout, a.Contract)

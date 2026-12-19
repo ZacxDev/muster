@@ -22,8 +22,13 @@ import (
 //     item is, in words ("It handed you a reply to one of your posts"), the
 //     item's number, kind and key go to Details, the mechanics are dropped;
 //   - a marked block an officer quoted (<<<BODY … BODY>>>) is a quote;
-//   - a line that is raw JSON (alone or after one label word, `target
-//     {"kind":…}`) or a file path alone goes to Details, as written.
+//   - a line that is a raw JSON OBJECT (alone or after one label word,
+//     `target {"kind":…}`), or an array holding one, or an absolute file path
+//     alone, goes to Details, as written. 🔴 NOT a short list (`Tags: ["#ai",
+//     "#tools"]`, `Options [1, 2]`), a relative path or a domain
+//     (`src/main.go`, `example.com/launch.html`), or a fraction (`1/2.5`):
+//     those are what the officer is telling its owner, and stay. A fenced
+//     block (``` or ~~~) is the officer's own and is never touched.
 // ---------------------------------------------------------------------------
 
 // askFace is a card's title, body and machine parts.
@@ -46,9 +51,9 @@ var askMarkedBlock = regexp.MustCompile(`(?s)<<<([A-Z][A-Z0-9_]{0,31})[ \t]*\n?(
 // ("target", "ref:", "file =").
 var askMachineLabel = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,40}[:=]?[ \t]+`)
 
-// askPathLine is a file path alone: absolute, or relative with a directory
-// and an extension.
-var askPathLine = regexp.MustCompile(`^(?:/[^\s/]+(?:/[^\s/]*)+|[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,8})$`)
+// askPathLine is an absolute file path alone: at least two segments, the
+// first a name (not a number: "/2.5" is no path).
+var askPathLine = regexp.MustCompile(`^/[A-Za-z_.][^\s/]*(?:/[^\s/]*)+$`)
 
 // officerAskFace is an ask's card title and body (as askCardOf drew them) as
 // its officer's Chat tab says them (see above).
@@ -69,7 +74,24 @@ func officerAskFace(title, body string) askFace {
 	}
 	body = askMarkedBlocks(body)
 	var keep []string
+	fence := ""
 	for _, line := range strings.Split(body, "\n") {
+		// a fenced block is the officer's own, kept whatever it holds: from
+		// its opening fence to a closing one (the same character, at least
+		// as long, alone on its line)
+		f := askFenceOf(line)
+		if fence != "" {
+			if f != "" && f[0] == fence[0] && len(f) >= len(fence) && strings.TrimSpace(line) == f {
+				fence = ""
+			}
+			keep = append(keep, line)
+			continue
+		}
+		if f != "" {
+			fence = f
+			keep = append(keep, line)
+			continue
+		}
 		// a quoted line is the officer's quote, kept whatever it holds
 		quote := strings.HasPrefix(line, ">")
 		if !quote && askMachineLine(line) {
@@ -117,18 +139,53 @@ func askQuote(text string) string {
 	return strings.Join(lines, "\n")
 }
 
-// askMachineLine reports whether line is a machine part: raw JSON (an object
-// or an array, alone or after one label word) or a file path alone.
+// askFenceOf is line's code fence (its run of three or more backticks or
+// tildes, indented at most three spaces), "" when it opens none.
+func askFenceOf(line string) string {
+	t := strings.TrimLeft(line, " ")
+	if len(line)-len(t) > 3 || len(t) < 3 || (t[0] != '`' && t[0] != '~') {
+		return ""
+	}
+	n := len(t) - len(strings.TrimLeft(t, t[:1]))
+	if n < 3 {
+		return ""
+	}
+	return t[:n]
+}
+
+// askMachineLine reports whether line is a machine part: a raw JSON object,
+// or an array holding one (alone or after one label word), or an absolute
+// file path alone. A list of plain values is not.
 func askMachineLine(line string) bool {
 	t := strings.TrimSpace(line)
 	if t == "" {
 		return false
 	}
 	rest := askMachineLabel.ReplaceAllString(t, "")
-	if (strings.HasPrefix(rest, "{") || strings.HasPrefix(rest, "[")) && json.Valid([]byte(rest)) {
-		return true
+	if strings.HasPrefix(rest, "{") || strings.HasPrefix(rest, "[") {
+		var v any
+		if json.Unmarshal([]byte(rest), &v) == nil {
+			return askJSONHasObject(v)
+		}
+		return false
 	}
 	return askPathLine.MatchString(rest)
+}
+
+// askJSONHasObject reports whether v (decoded JSON) is a non-empty object or
+// an array holding one.
+func askJSONHasObject(v any) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		return len(x) > 0
+	case []any:
+		for _, e := range x {
+			if askJSONHasObject(e) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // collapseBlankLines is s with every run of blank lines cut to one.

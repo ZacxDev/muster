@@ -49,3 +49,34 @@ func TestAnOfficersAskReadsInPlainWords(t *testing.T) {
 		}
 	}
 }
+
+// TestOrdinaryLinesStayInTheAsksBody: what an officer tells its owner stays
+// in the card's body, as written — a short list after a label, a domain with
+// a page, a relative path, a fraction, and a fenced block whatever it holds
+// (its JSON is not moved out, leaving an empty fence). Only a JSON object (or
+// an array holding one) and an absolute path alone go to Details. Values
+// pinned literally.
+// RED at 84197d5a3: each of the first six lines went to Details (and the
+// fence's JSON left an empty fence behind).
+func TestOrdinaryLinesStayInTheAsksBody(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       askFace
+	}{
+		{"a short list of tags", `Tags: ["#ai", "#tools"]`, askFace{Title: "Q?", Body: `Tags: ["#ai", "#tools"]`}},
+		{"a short list of numbers", "Options [1, 2]", askFace{Title: "Q?", Body: "Options [1, 2]"}},
+		{"a domain with a page", "example.com/launch.html", askFace{Title: "Q?", Body: "example.com/launch.html"}},
+		{"a relative path", "src/main.go", askFace{Title: "Q?", Body: "src/main.go"}},
+		{"a fraction", "1/2.5", askFace{Title: "Q?", Body: "1/2.5"}},
+		{"json in a fence", "The payload:\n```json\n{\"kind\":\"reply\",\"ref\":\"r-1\"}\n```\nOK?",
+			askFace{Title: "Q?", Body: "The payload:\n```json\n{\"kind\":\"reply\",\"ref\":\"r-1\"}\n```\nOK?"}},
+		{"a tilde fence, then a machine line after it", "~~~\n/srv/a/b.txt\n~~~\n/srv/notes/plan.md",
+			askFace{Title: "Q?", Body: "~~~\n/srv/a/b.txt\n~~~", Machine: "/srv/notes/plan.md"}},
+		{"an object after a label moves", "Before.\nref: {\"id\":7}", askFace{Title: "Q?", Body: "Before.", Machine: "ref: {\"id\":7}"}},
+		{"an array of objects moves", "[{\"id\":7},{\"id\":8}]", askFace{Title: "Q?", Machine: "[{\"id\":7},{\"id\":8}]"}},
+	} {
+		if got := officerAskFace("Q?", c.body); got != c.want {
+			t.Errorf("%s:\n got %#v\nwant %#v", c.name, got, c.want)
+		}
+	}
+}
