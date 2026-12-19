@@ -251,6 +251,35 @@ test('the Preview button on both session views: drawn only while the window has 
   await expect(frameEl).toHaveAttribute('src', 'about:blank');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
+  // A TAP ON NEW TAB WHILE THE FRAME IS STILL MINTING opens the tab. The panel
+  // mints its frame's hand-off as it opens; New tab used to share that mint's
+  // in-flight flag, so a tap in that moment was swallowed (no tab, no word).
+  // The frame's mint is HELD at the route until after the tap, so the tap
+  // lands mid-mint on every run, not only when the timing happens to.
+  const mintPath = (await panel.getAttribute('data-mint'))!;
+  let releaseMint!: () => void;
+  const mintHeld = new Promise<void>((r) => (releaseMint = r));
+  let mintsSeen = 0;
+  const isMint = (u: URL) => u.pathname === mintPath;
+  await page.route(isMint, async (route) => {
+    if (++mintsSeen === 1) await mintHeld;
+    await route.continue();
+  });
+  await toggle.click();
+  await expect(panel).toBeVisible();
+  await expect.poll(() => mintsSeen, { message: "the frame's mint is in flight (held)" }).toBe(1);
+  const midTab = context.waitForEvent('page', { timeout: 10_000 });
+  await newTab.click();
+  const tab3 = await midTab;
+  releaseMint();
+  await expect(tab3.locator('#fake-redeem')).toHaveText(`200 ${rig.host} @1`);
+  await expect(framed.locator('#fake-redeem'), 'the frame still lands too').toHaveText(`200 ${rig.host} @1`);
+  expect(mintsSeen, 'one mint for the frame, one for the tab').toBe(2);
+  await tab3.close();
+  await page.unroute(isMint);
+  await page.locator('#preview-panel [data-preview-close]').click();
+  await expect(panel).toBeHidden();
+
   // POSITIVE CONTROL for 'self' in frame-src: the ⋯ menu's Terminal entry (the
   // view switch's link) still opens this origin's other view in its frame, which draws the button
   // too, aimed at the same window.

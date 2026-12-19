@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { Page } from '@playwright/test';
+import { Page, Request } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
 import { chiefUxConnectPort, chiefUxFakePort, chiefUxPort, dsn, hookToken, repoRoot, versionTerm } from '../lib/env';
@@ -1774,15 +1774,38 @@ test.describe("the chief's question card answered elsewhere", () => {
   //     server), answered 204 — htmx's "nothing new": no swap — to the end.
   // The tap's own re-read is let through: a capturing click listener marks
   // the tap before the chat's handler fetches.
+  //
+  // 🔴 THE BLOCK HOLDS ONLY ONCE NOTHING LET THROUGH BEFORE IT IS STILL IN
+  // FLIGHT. Each route decides at request time, so a chat-log refetch (or a
+  // live read) let through just before the block can still be at the server
+  // when the answer is posted: its response then draws the card answered, the
+  // page's live reads stop asking about it (they read only OPEN cards), and
+  // wouldFlip stays 0 — this test's flake on CI. So the block is set FIRST
+  // (no new request gets through), then every request let through is waited
+  // out to its last byte, and only then is the answer posted: whatever the
+  // page draws from them was rendered while the ask was still open.
   test('a tap on a card whose ask is no longer open sends nothing', async ({ page }) => {
     test.setTimeout(120_000);
     const tag = `stale-${stamp}`;
     let id = '';
     let block = false;
     let wouldFlip = 0; // swallowed live reads that would have drawn the card answered
-    await page.route(`**/ui/agents/${chiefName}/chat-log**`, (route) => (block ? route.fulfill({ status: 204 }) : route.continue()));
+    // The chat-log refetches and live reads let through whose response has
+    // not fully arrived (see above).
+    const letThrough = new Set<Request>();
+    const settled = (r: Request) => letThrough.delete(r);
+    page.on('requestfinished', settled);
+    page.on('requestfailed', settled);
+    await page.route(`**/ui/agents/${chiefName}/chat-log**`, (route) => {
+      if (block) return route.fulfill({ status: 204 });
+      letThrough.add(route.request());
+      return route.continue();
+    });
     await page.route('**/ui/ask-cards?**', async (route) => {
-      if (!block || (await page.evaluate(() => !!(window as any).__staleTapped).catch(() => false))) return route.continue();
+      if (!block || (await page.evaluate(() => !!(window as any).__staleTapped).catch(() => false))) {
+        letThrough.add(route.request());
+        return route.continue();
+      }
       const real = await route.fetch();
       if ((await real.text()).includes(`data-ask-card="answered" data-ask-card-id="${id}"`)) wouldFlip++;
       return route.fulfill({ status: 200, contentType: 'text/html', body: '' });
@@ -1801,6 +1824,9 @@ test.describe("the chief's question card answered elsewhere", () => {
     });
 
     block = true;
+    await expect
+      .poll(() => letThrough.size, { timeout: 20_000, message: 'every refetch and live read let through before the block has fully arrived' })
+      .toBe(0);
     await answerOnRoute(page, id, 'Stable');
     await expect.poll(() => wouldFlip, { timeout: 20_000, message: 'the page heard the answer: a live read would have flipped the card' }).toBeGreaterThan(0);
     await expect(namedCard(page, id), 'the card on screen is stale').toHaveAttribute('data-ask-card', 'open');
