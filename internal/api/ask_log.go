@@ -962,6 +962,12 @@ func (w askLoggingAttention) AnswerFromSession(ctx context.Context, id int64, an
 	return a, err
 }
 
+func (w askLoggingAttention) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (attention.Ask, error) {
+	a, err := w.Store.DeclineCardFromSession(ctx, id, option, host, session)
+	w.settled(a, err)
+	return a, err
+}
+
 func (w askLoggingAttention) AnswerByChief(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	a, err := w.Store.AnswerByChief(ctx, id, answer)
 	w.settled(a, err)

@@ -13,7 +13,7 @@ import (
 // settleMethods are the attention store's writes that move an ask out of
 // open (attention.Store): each one's caller must withdraw its notification.
 var settleMethods = map[string]bool{
-	"Answer": true, "AnswerFromSession": true, "AnswerByChief": true, "Cancel": true,
+	"Answer": true, "AnswerFromSession": true, "DeclineCardFromSession": true, "AnswerByChief": true, "Cancel": true,
 	"ExpireDue": true, "WithdrawAbout": true, "AnswerInSession": true,
 }
 

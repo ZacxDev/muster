@@ -1902,7 +1902,12 @@ the owner-authority tools (`attention_answer`, `connector_request_decide`,
 `agent_destroy`, `officer_item_enqueue` and the rest of the step-up ledger,
 `hostStepUpTools`) from such a machine as your decision. (`session_route` is
 exempt by operator decision, and so is a `route_reply` to a session's route:
-[chief.md](chief.md#routing-from-your-own-session).) On a
+[chief.md](chief.md#routing-from-your-own-session). So is an `attention_answer`
+that declines a chief's *Start this agent?* card with its own refusal option:
+declining starts nothing, so it is recorded at once with no card, from any
+caller the door takes (a remote one included), when the call names the card by
+`id` —
+[attention.md](attention.md#the-agent-tools).) On a
 machine that **starts agents for the chief**, each of them is a **confirmation
 card**, whichever of your sessions the call names, and nothing runs until you
 answer Confirm on your paired phone (a signed action) —

@@ -772,6 +772,11 @@ type Store interface {
 	// session): the same transition as Answer, plus its provenance (ViaMCP).
 	// ErrSameHost when a mirrored session on host raised the (open) ask.
 	AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error)
+	// DeclineCardFromSession records, as AnswerFromSession, the refusal option
+	// of an open OWNER card (which AnswerFromSession refuses: ErrNotOwnerDoor).
+	// option must be one of the card's own stored options; the caller
+	// establishes it is the refusal.
+	DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error)
 	// OpenForTask is the caller's open, unexpired asks linked to taskID
 	// (migration 0032), oldest first.
 	OpenForTask(ctx context.Context, taskID int64) ([]Ask, error)
@@ -1339,13 +1344,26 @@ func (s *PGStore) settle(ctx context.Context, id int64, q string, args ...any) (
 // STATEMENT ($4 'browser' or 'device', which answerVia stamps from the
 // principal): attention_answer ('mcp') and any other principal (NULL) leave it
 // open, and the caller names why (ErrNotOwnerDoor).
-const answerSQL = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
+const answerSQL = answerTransition + `
+	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	RETURNING ` + cols
+
+// answerTransition is the answer's UPDATE up to its door rule: answerSQL's,
+// and declineCardSQL's, so the two cannot drift apart in anything else (the
+// delivery owed, the same-host refusal, open and unexpired questions only).
+const answerTransition = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
 	  delivery = CASE WHEN agent_id IS NOT NULL THEN 'queued' WHEN mirror_session IS NOT NULL THEN 'pull' END,
 	  delivery_queued_at = CASE WHEN agent_id IS NOT NULL THEN now() END,
 	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text
 	WHERE id = $1 AND status = 'open' AND expires_at > now() AND kind = 'ask'
-	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)
-	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)`
+
+// declineCardSQL is DeclineCardFromSession's transition: answerSQL's, with the
+// owner-card door rule replaced by its one exception — an OPEN OWNER CARD
+// answered with one of its OWN stored options ($2 is in options), which the
+// caller has established is the card's refusal (DeclineCardFromSession).
+const declineCardSQL = answerTransition + `
+	  AND owner_card AND options @> jsonb_build_array($2::text)
 	RETURNING ` + cols
 
 // Answer records the owner's answer from the Attention view or their phone,
@@ -1467,6 +1485,25 @@ func noticeRefused(a Ask, err error) (Ask, error) {
 // security keeps it to the caller's own asks, so another owner's ask is
 // ErrNotFound exactly as a missing one is.
 func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, answerSQL, id, answer, host, session)
+}
+
+// DeclineCardFromSession records, through attention_answer (ViaMCP, host,
+// session), the REFUSAL of an open owner card: the one MCP answer an owner
+// card takes (declineCardSQL). The store checks the card is an open owner
+// card and option one of its own stored options; WHICH option is the card's
+// refusal is the caller's to establish from the card's own record (internal/api
+// startCardDecline: the dispatch hold's option values). ErrNotOpen (with the
+// row) for any other ask or a card no longer open; ErrNotOwnerDoor for an open
+// owner card answered with a text that is not one of its options (it stays
+// open); ErrSameHost as AnswerFromSession.
+func (s *PGStore) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, declineCardSQL, id, option, host, session)
+}
+
+// answerFromSession is AnswerFromSession's and DeclineCardFromSession's one
+// body: q is the transition.
+func (s *PGStore) answerFromSession(ctx context.Context, q string, id int64, answer, host, session string) (Ask, error) {
 	answer, err := CleanAnswer(answer)
 	if err != nil {
 		return Ask{}, err
@@ -1477,7 +1514,7 @@ func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host,
 	if !mirror.ValidClaudeSession(session) {
 		return Ask{}, fmt.Errorf("%w: not a Claude session id", ErrInvalid)
 	}
-	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, ViaMCP, host, session)))
+	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session)))
 	// Only a STILL-OPEN ask is refused for its host: one already answered,
 	// cancelled or expired says so (ErrNotOpen), whoever asked.
 	if errors.Is(err, ErrNotOpen) && a.Status == Open && a.Asker.MirrorHost == host {
