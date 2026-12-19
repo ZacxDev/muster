@@ -135,6 +135,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - asks_wait_done (0243, a waiting window's Done on the Asks page).
 //   - plugin_content_policies (0246, an owner's auto-approval policies for content sets).
 //   - plugin_post_metrics (0248, engagement snapshots of sent posts, read by their plugin).
+//   - officer_kpi_baselines (0252, an officer's frozen KPI baselines).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -187,7 +188,8 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"preview_chat_llm_usage",
 	"asks_wait_done",
 	"plugin_content_policies",
-	"plugin_post_metrics"}
+	"plugin_post_metrics",
+	"officer_kpi_baselines"}
 
 // droppedAfter0006 are tables in ownedTables a LATER migration dropped. They
 // stay in ownedTables because the backfill fixture stops at version 6, where
@@ -291,6 +293,8 @@ var wantForeignKeys = []string{
 	"plugin_post_metrics|plugin_post_metrics_draft_id_fkey|FOREIGN KEY (draft_id) REFERENCES plugin_reply_drafts(id) ON DELETE CASCADE",
 	"plugin_post_metrics|plugin_post_metrics_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"plugin_post_metrics|plugin_post_metrics_plugin_id_fkey|FOREIGN KEY (plugin_id) REFERENCES plugins(id) ON DELETE CASCADE",
+	// 0252: a frozen KPI baseline goes with its owner.
+	"officer_kpi_baselines|officer_kpi_baselines_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0211: a share link goes with its owner and its maker; the account a
 	// full link bound to may go without it.
 	"session_shares|session_shares_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",

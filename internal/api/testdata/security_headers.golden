@@ -69,6 +69,7 @@ GET /api/officers/defs/{officer}/contacts	csp1	pp2
 GET /api/officers/defs/{officer}/contacts/{venue}/{handle}	csp1	pp2
 GET /api/officers/defs/{officer}/items	csp1	pp2
 GET /api/officers/defs/{officer}/schedules	csp1	pp2
+GET /api/officers/defs/{officer}/scoreboard	csp1	pp2
 GET /api/officers/defs/{officer}/usage	csp1	pp2
 GET /api/officers/runtime-options	csp1	pp2
 GET /api/officers/types	csp1	pp2

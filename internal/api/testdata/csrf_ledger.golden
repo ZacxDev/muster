@@ -52,6 +52,7 @@ bearer-only POST /api/officers/declared/{officer}/pause
 bearer-only POST /api/officers/declared/{officer}/resume
 bearer-only POST /api/officers/defs/{officer}/items
 bearer-only POST /api/officers/defs/{officer}/items/{id}/resolve
+bearer-only POST /api/officers/defs/{officer}/scoreboard/baseline
 bearer-only POST /api/pages/{id}/versions
 bearer-only POST /api/plugin-threads
 bearer-only POST /api/plugins/messages/{id}/retry
@@ -249,6 +250,7 @@ cookie POST /officers/{officer}/delete
 cookie POST /officers/{officer}/edit
 cookie POST /officers/{officer}/mode
 cookie POST /officers/{officer}/pause
+cookie POST /officers/{officer}/progress/baseline
 cookie POST /officers/{officer}/raise-cap
 cookie POST /officers/{officer}/refusals/{item}/drop
 cookie POST /officers/{officer}/refusals/{item}/refile

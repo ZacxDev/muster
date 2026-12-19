@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/officers/metrics"
 )
 
 // ---------------------------------------------------------------------------
@@ -32,6 +33,8 @@ import (
 //	GET    /api/officers/defs/{officer}/items        ?status=&limit=
 //	POST   /api/officers/defs/{officer}/items        {kind, subject_key, payload?, tier?, priority?, not_before?}
 //	POST   /api/officers/defs/{officer}/items/{id}/resolve   {outcome, summary}
+//	GET    /api/officers/defs/{officer}/scoreboard   ?weeks=N: its progress scoreboard (officer_scoreboard.go)
+//	POST   /api/officers/defs/{officer}/scoreboard/baseline   re-baseline: a new baseline row per KPI
 //	GET    /api/officers/defs/{officer}/schedules    the officer's cron schedules
 //	PUT    /api/officers/defs/{officer}/schedules/{name}   {cron, kind, subject_key, payload?, tier?, priority?, skip_if_live?, enabled?}
 //	DELETE /api/officers/defs/{officer}/schedules/{name}
@@ -75,6 +78,9 @@ func (s *Server) registerOfficerAdminRoutes(mux Mux) {
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items", h(s.handleOfficerItemEnqueue))
 	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/items/{id}/resolve", h(s.handleOfficerItemResolve))
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/usage", h(s.handleOfficerUsage))
+	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/scoreboard", h(s.handleOfficerScoreboard))           // officer_scoreboard.go
+	mux.HandleFunc("POST "+officerAdminPrefix+"/defs/{officer}/scoreboard/baseline", h(s.handleOfficerRebaseline)) // officer_scoreboard.go
+	s.registerOfficerProgressRoutes(mux)                                                                           // the page's Reset, officer_progress.go
 	mux.HandleFunc("GET "+officerAdminPrefix+"/defs/{officer}/schedules", h(s.handleOfficerSchedules))
 	mux.HandleFunc("PUT "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerSchedulePut))
 	mux.HandleFunc("DELETE "+officerAdminPrefix+"/defs/{officer}/schedules/{name}", h(s.handleOfficerScheduleDelete))
@@ -165,6 +171,11 @@ func (s *Server) handleOfficerTypePut(w http.ResponseWriter, r *http.Request) {
 	// (builtin.CheckStarterPrompts): a type stored before them still runs.
 	if err := builtin.CheckStarterPrompts(in.Policy); err != nil {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": builtin.PolicyStarterPrompts})
+		return
+	}
+	// …nor with kpis that are not registry metrics (metrics.CheckKPIs).
+	if err := metrics.CheckKPIs(in.Policy); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "field": metrics.PolicyKPIs})
 		return
 	}
 	t, err := s.officerStore.PutTypeReturning(r.Context(), adminOwner(r), builtin.Type{Key: r.PathValue("key"), Name: in.Name, Charter: in.Charter, Policy: in.Policy})

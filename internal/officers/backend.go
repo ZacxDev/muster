@@ -286,7 +286,7 @@ func ToolCapability(tool string) (capability string, known bool) {
 		// muster serves them (its tasks store, the chief), never the backend:
 		// ToolOffered gives them to builtin officers only.
 		return "", true
-	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics:
+	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics, ToolScoreboard:
 		// muster serves it (a plugin draft or read-back), never the backend: ToolOffered
 		// gives it to builtin officers only, and internal/api checks the
 		// type's outbound_drafts grant at call time.

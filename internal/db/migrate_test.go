@@ -87,6 +87,7 @@ var tablesThisSchemaMustHave = []string{
 	"officer_host_spawns",
 	"officer_items",
 	"officer_judgement_sessions",
+	"officer_kpi_baselines",
 	"officer_llm_usage",
 	"officer_pr_loops",
 	"officer_pr_queue",

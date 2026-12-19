@@ -111,6 +111,7 @@ GET /api/officers/defs/{officer}/contacts
 GET /api/officers/defs/{officer}/contacts/{venue}/{handle}
 GET /api/officers/defs/{officer}/items
 GET /api/officers/defs/{officer}/schedules
+GET /api/officers/defs/{officer}/scoreboard
 GET /api/officers/defs/{officer}/usage
 GET /api/officers/runtime-options
 GET /api/officers/types
@@ -390,6 +391,7 @@ POST /api/officers/declared/{officer}/pause
 POST /api/officers/declared/{officer}/resume
 POST /api/officers/defs/{officer}/items
 POST /api/officers/defs/{officer}/items/{id}/resolve
+POST /api/officers/defs/{officer}/scoreboard/baseline
 POST /api/pages/{id}/versions
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry
@@ -488,6 +490,7 @@ POST /officers/{officer}/delete
 POST /officers/{officer}/edit
 POST /officers/{officer}/mode
 POST /officers/{officer}/pause
+POST /officers/{officer}/progress/baseline
 POST /officers/{officer}/raise-cap
 POST /officers/{officer}/refusals/{item}/drop
 POST /officers/{officer}/refusals/{item}/refile

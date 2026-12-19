@@ -471,6 +471,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /officers/{officer}/edit",
 		"POST /officers/{officer}/edit",
 		"POST /officers/{officer}/pause",
+		"POST /officers/{officer}/progress/baseline",
 		"POST /officers/{officer}/resume",
 		"POST /officers/{officer}/mode",
 		"POST /officers/{officer}/run",
@@ -754,6 +755,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
+		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
@@ -870,6 +873,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/items/{id}/resolve",
 		"GET /api/officers/defs/{officer}/schedules",
 		"GET /api/officers/defs/{officer}/usage",
+		"GET /api/officers/defs/{officer}/scoreboard",
+		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.

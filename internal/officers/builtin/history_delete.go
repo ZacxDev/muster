@@ -44,6 +44,8 @@ import (
 //     plugin_readbacks           its read-backs of posts that went out
 //     plugin_post_metrics        the engagement reads of its sent posts (they
 //                                go with the drafts, not with the def)
+//     officer_kpi_baselines      its frozen KPI baselines (0252, insert-only;
+//                                computed from the drafts it keeps)
 //     plugin_content_sets        the content sets the owner approved for it
 //     officer_llm_usage          what it spent: the owner's money, a ledger
 //     officer_pr_loops,          the pull requests and branches it made in

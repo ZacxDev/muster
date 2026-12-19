@@ -264,6 +264,7 @@ var apiExempt = map[string]exemption{
 	"flows.go Server.writeFlowsSetup p.Label":              {2, whyStatic},
 	"officers_pages.go Server.renderOfficerForm c.Label":   {1, whyStatic},
 	"officers_pages.go Server.renderOfficerForm who.Label": {1, whyPerson},
+	"officer_progress.go progressHTML k.Metric.Label":      {1, "a metric registry label (internal/officers/metrics, a Go constant), never author text"},
 	// A team dispatch's push names the member whose say-so it was (team
 	// sharing 4.7): cut to one line and sanitised by teamDispatchPushBody.
 	"team_dispatch.go Server.personName u.DisplayName": {2, whyPerson},
