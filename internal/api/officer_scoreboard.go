@@ -37,6 +37,7 @@ type scoreboardWeek struct {
 	N                int      `json:"n"`
 	Missing          int      `json:"missing"`
 	Posts            int      `json:"posts"`
+	NotMeasurable    int      `json:"not_measurable"`
 	Coverage         *bool    `json:"coverage"`
 	UnobservedVenues []string `json:"unobserved_venues,omitempty"`
 }
@@ -82,7 +83,7 @@ func scoreboardAnswer(sb metrics.Scoreboard) map[string]any {
 			RebaselineReady: k.NextBaseline != nil, Weeks: make([]scoreboardWeek, 0, len(k.Buckets))}
 		for _, b := range k.Buckets {
 			out.Weeks = append(out.Weeks, scoreboardWeek{WeekStart: day(b.WeekStart), Status: string(b.Status), Value: b.Value,
-				N: b.N, Missing: b.Missing, Posts: b.Posts, Coverage: b.Coverage, UnobservedVenues: b.UnobservedVenues})
+				N: b.N, Missing: b.Missing, Posts: b.Posts, NotMeasurable: b.NotMeasurable, Coverage: b.Coverage, UnobservedVenues: b.UnobservedVenues})
 		}
 		kpis = append(kpis, out)
 	}
@@ -160,9 +161,9 @@ func scoreboardToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolScoreboard,
 		Description: "Read your PROGRESS SCOREBOARD: for each KPI your officer type declares (its policy's kpis, registry metrics named name@version), " +
 			"weekly buckets over your sent posts, oldest first — value (the mean over the posts measured), n (posts measured), missing (posts with no measurement in their window), " +
-			"posts (sent that week) and coverage (did the metric source observe that week's venues at all) — and the baseline: the newest stored, frozen from the first two qualifying weeks (closed, covered, at least " + strconv.Itoa(metrics.BaselineMinMeasured) + " posts and " + strconv.Itoa(metrics.BaselineMinMeasuredPercent) + "% of the week's posts measured) or set by your owner's re-baseline. " +
+			"posts (sent that week), not_measurable (sent posts that can never be measured — a story, a status, a post sent before post metrics were on: never in n or missing) and coverage (did the metric source observe that week's venues at all) — and the baseline: the newest stored, frozen from the first two qualifying weeks (closed, covered, at least " + strconv.Itoa(metrics.BaselineMinMeasured) + " posts and " + strconv.Itoa(metrics.BaselineMinMeasuredPercent) + "% of the week's posts measured) or set by your owner's re-baseline. " +
 			"A week's status: ok; too_few_posts (fewer than " + strconv.Itoa(metrics.MinBucketN) + " measured: no conclusion); not_measured (coverage failed: the value is null, NEVER read it as 0); " +
-			"collecting (its posts' measurement window has not closed); no_posts. A post is measured 7 days after it was sent. " +
+			"collecting (its posts' measurement window has not closed); nothing_measurable (only posts that can never be measured); no_posts. A post is measured 7 days after it was sent. " +
 			"Read-only. No significance is computed: a difference between weeks is not evidence of an effect.",
 		Parameters: objSchema(map[string]any{
 			"weeks": intProp("Optional: how many weeks, the current one last (default "+strconv.Itoa(metrics.DefaultWeeks)+").", 1, metrics.MaxWeeks),

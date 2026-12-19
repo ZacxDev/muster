@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // THE PROGRESS SCOREBOARD: per KPI an officer type declares (policy.kpis),
@@ -47,6 +49,9 @@ const (
 	StatusCollecting BucketStatus = "collecting"
 	// StatusNoPosts: nothing was sent that week.
 	StatusNoPosts BucketStatus = "no_posts"
+	// StatusNothingMeasurable: posts were sent, none of them measurable
+	// (Unit.Measurable).
+	StatusNothingMeasurable BucketStatus = "nothing_measurable"
 	// StatusNotMeasured: the coverage check failed — the source observed
 	// nothing on one of the week's venues — so no value.
 	StatusNotMeasured BucketStatus = "not_measured"
@@ -64,11 +69,14 @@ type Bucket struct {
 	// Value is the mean over the measured posts; nil unless the week has
 	// closed, its coverage passed and at least one post was measured.
 	Value *float64 `json:"value"`
-	// Posts is how many posts were sent that week; N how many were
-	// measured; Missing how many have no measurement in their window.
-	Posts   int `json:"posts"`
-	N       int `json:"n"`
-	Missing int `json:"missing"`
+	// Posts is how many posts were sent that week; NotMeasurable how many
+	// of them can never be measured (Unit.Measurable: excluded from N, from
+	// Missing and from the baseline's share); N how many were measured;
+	// Missing how many measurable ones have no measurement in their window.
+	Posts         int `json:"posts"`
+	NotMeasurable int `json:"not_measurable"`
+	N             int `json:"n"`
+	Missing       int `json:"missing"`
 	// Coverage is the coverage check's answer; nil while it is not decided
 	// (collecting, no posts).
 	Coverage *bool `json:"coverage"`
@@ -119,12 +127,34 @@ func WeekStart(t time.Time) time.Time {
 
 const week = 7 * 24 * time.Hour
 
+// settleOf is how long after a unit's MeasureUntil its source may still
+// deliver a measurement observed INSIDE the window: for post-metric reads, a
+// read claimed just before it is settled missing is the plugin's for
+// plugins.PostMetricLease, and its answer may carry an observed_at up to
+// plugins.PostMetricObservedMaxAge before it arrives. A week is collecting
+// until then, so a post is never scored missing (nor a baseline frozen)
+// while a read of it can still land.
+func settleOf(m Metric) time.Duration {
+	if m.Source == SourcePostMetrics {
+		return plugins.PostMetricLease + plugins.PostMetricObservedMaxAge
+	}
+	return 0
+}
+
 // bucketOf is m's bucket of the week starting ws: units are that week's
 // posts, byDraft each unit's snapshots, obs every observation read.
 func bucketOf(m Metric, ws time.Time, units []Unit, byDraft map[int64][]Snapshot, obs []Snapshot, now time.Time) Bucket {
 	b := Bucket{WeekStart: ws, Posts: len(units)}
 	we := ws.Add(week)
-	if now.Before(we.Add(m.MeasureUntil)) {
+	var measurable []Unit
+	for _, u := range units {
+		if u.Measurable {
+			measurable = append(measurable, u)
+		} else {
+			b.NotMeasurable++
+		}
+	}
+	if now.Before(we.Add(m.MeasureUntil + settleOf(m))) {
 		b.Status = StatusCollecting
 		return b
 	}
@@ -132,9 +162,14 @@ func bucketOf(m Metric, ws time.Time, units []Unit, byDraft map[int64][]Snapshot
 		b.Status = StatusNoPosts
 		return b
 	}
-	// The coverage check, per venue the week posted on.
+	if len(measurable) == 0 {
+		b.Status = StatusNothingMeasurable
+		return b
+	}
+	// The coverage check, per venue the week's MEASURABLE posts went to (a
+	// venue whose posts are never read is not a source that saw nothing).
 	var venues []string
-	for _, u := range units {
+	for _, u := range measurable {
 		if !slices.Contains(venues, u.Venue) {
 			venues = append(venues, u.Venue)
 		}
@@ -152,7 +187,7 @@ func bucketOf(m Metric, ws time.Time, units []Unit, byDraft map[int64][]Snapshot
 		b.Status = StatusNotMeasured
 		return b
 	}
-	for _, u := range units {
+	for _, u := range measurable {
 		switch o := m.Eval(u, byDraft[u.DraftID], now); o.State {
 		case Measured:
 			b.N++
@@ -192,12 +227,13 @@ func buckets(m Metric, first, last time.Time, units []Unit, byDraft map[int64][]
 // baselineCandidate is whether b may be a baseline week: closed and covered
 // (a status with a measured value: ok or too_few_posts), at least
 // BaselineMinMeasured posts measured, and at least
-// BaselineMinMeasuredPercent of the week's sent posts measured. (The count
+// BaselineMinMeasuredPercent of the week's MEASURABLE posts measured (a post
+// that can never be measured is not in the share). (The count
 // floor is its own rule, not "status ok": MinBucketN is the scoreboard's
 // display rule and may move apart from it.)
 func baselineCandidate(b Bucket) bool {
 	closedAndCovered := b.Status == StatusOK || b.Status == StatusTooFew
-	return closedAndCovered && b.N >= BaselineMinMeasured && 100*b.N >= BaselineMinMeasuredPercent*b.Posts
+	return closedAndCovered && b.N >= BaselineMinMeasured && 100*b.N >= BaselineMinMeasuredPercent*(b.Posts-b.NotMeasurable)
 }
 
 // chooseBaseline is the baseline over the FIRST TWO candidate weeks of bs
@@ -237,8 +273,8 @@ type Store interface {
 	// FreezeBaseline stores b only when NO baseline of its metric is stored
 	// yet, and answers the newest stored one.
 	FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error)
-	// InsertBaseline stores b as a new row (the re-baseline) and answers it
-	// as stored.
+	// InsertBaseline stores b as a new row (the re-baseline) unless a row
+	// of the same two weeks exists, and answers the newest stored one.
 	InsertBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error)
 }
 

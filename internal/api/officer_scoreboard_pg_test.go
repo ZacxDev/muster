@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -28,13 +29,14 @@ type scoreboardRead struct {
 		} `json:"baseline"`
 		RebaselineReady bool `json:"rebaseline_ready"`
 		Weeks           []struct {
-			WeekStart string   `json:"week_start"`
-			Status    string   `json:"status"`
-			Value     *float64 `json:"value"`
-			N         int      `json:"n"`
-			Missing   int      `json:"missing"`
-			Posts     int      `json:"posts"`
-			Coverage  *bool    `json:"coverage"`
+			WeekStart     string   `json:"week_start"`
+			Status        string   `json:"status"`
+			Value         *float64 `json:"value"`
+			N             int      `json:"n"`
+			Missing       int      `json:"missing"`
+			Posts         int      `json:"posts"`
+			NotMeasurable int      `json:"not_measurable"`
+			Coverage      *bool    `json:"coverage"`
 		} `json:"weeks"`
 	} `json:"kpis"`
 	Note string `json:"note"`
@@ -80,6 +82,16 @@ func (w *outboundWorld) postsInWeek(tag string, ws time.Time, n int, first int64
 	return ids
 }
 
+// missingRead files draft's 7d read as muster settles one nobody answered:
+// the post was measurable (its read was scheduled) and has no measurement.
+func (w *outboundWorld) missingRead(draft int64, sent time.Time) {
+	w.t.Helper()
+	dbtest.OwnerExec(w.t, dbtest.DSN(w.t), `INSERT INTO plugin_post_metrics (owner_id, plugin_id, draft_id, officer, venue, post_id, post_ref, sent_at,
+		offset_label, due_at, state, settled_at, detail)
+		VALUES (1, $1, $2, $3, 'x', $4, $4, $5, '7d', $6, 'missing', now(), 'fixture')`,
+		w.plugin.ID, draft, builtinOfficerID, "p"+strconv.FormatInt(draft, 10), sent, sent.Add(7*24*time.Hour))
+}
+
 func (w *outboundWorld) baselineRows() int {
 	w.t.Helper()
 	var n int
@@ -94,13 +106,18 @@ func (w *outboundWorld) baselineRows() int {
 // bound plugin), answered 7d reads, an officer type declaring two KPIs —
 // read through GET …/scoreboard and officer_scoreboard alike.
 //
-//   - Week A: two posts, one measured (interactions 41, reach 409), one
-//     missing → too few posts, covered; no baseline from it.
+//   - Week A: three sends — one measured (interactions 41, reach 409), one
+//     whose scheduled read went missing, one muster never scheduled a read
+//     for (not measurable: not in n, not missing) → too few posts, covered;
+//     no baseline from it.
 //   - Weeks B–E: five posts each, all measured. The first read freezes B+C
 //     (101..105 and 111..115: 108 over 10) and offers D+E next.
 //   - The re-baseline (POST …/scoreboard/baseline) stores D+E (121..125 and
 //     131..135: 128 over 10) as a NEW row; the old row stays; reads answer
 //     the newest. The page's Reset with nothing further stores nothing.
+//   - A second insert of the same two weeks (a concurrent first read, a
+//     double-clicked reset) is a no-op: ON CONFLICT DO NOTHING on the
+//     one-per-window index.
 //   - The database refuses an UPDATE of a baseline row; an unknown KPI is
 //     refused when the type is written.
 func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) {
@@ -119,13 +136,15 @@ func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) 
 	}
 
 	weekA := metrics.WeekStart(time.Now()).AddDate(0, 0, -49)
-	sentA1, sentA2 := weekA.Add(26*time.Hour), weekA.Add(29*time.Hour)
+	sentA1, sentA2, sentA3 := weekA.Add(26*time.Hour), weekA.Add(29*time.Hour), weekA.Add(31*time.Hour)
 	a1 := w.sentPostWith("Scoreboard post one.", `{"ok":true,"external_ref":"https://social.example/p/SB1/","post_id":"9001"}`)
 	a2 := w.sentPostWith("Scoreboard post two.", `{"ok":true,"external_ref":"https://social.example/p/SB2/","post_id":"9002"}`)
-	for d, at := range map[int64]time.Time{a1: sentA1, a2: sentA2} {
+	a3 := w.sentPostWith("Scoreboard story.", `{"ok":true,"external_ref":"https://social.example/s/SB3/"}`)
+	for d, at := range map[int64]time.Time{a1: sentA1, a2: sentA2, a3: sentA3} {
 		dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE plugin_reply_drafts SET finished_at = $2 WHERE id = $1`, d, at)
 	}
 	w.answeredRead(a1, sentA1, 41, 409)
+	w.missingRead(a2, sentA2)
 
 	if code, _, out := w.scoreboardAPI("?weeks=0"); code != http.StatusBadRequest {
 		t.Fatalf("weeks=0: %d %s; want 400", code, out)
@@ -140,8 +159,8 @@ func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) 
 	}
 	wa := sb.KPIs[0].Weeks[0] // the current week last: week A is the first of 8
 	if wa.WeekStart != weekA.Format("2006-01-02") || wa.Status != "too_few_posts" || wa.Value == nil || *wa.Value != 41 ||
-		wa.N != 1 || wa.Missing != 1 || wa.Posts != 2 || wa.Coverage == nil || !*wa.Coverage {
-		t.Fatalf("week A of interactions: %+v; want too_few_posts, 41 over 1, 1 missing, 2 posts, covered (%s)", wa, out)
+		wa.N != 1 || wa.Missing != 1 || wa.Posts != 3 || wa.NotMeasurable != 1 || wa.Coverage == nil || !*wa.Coverage {
+		t.Fatalf("week A of interactions: %+v; want too_few_posts, 41 over 1, 1 missing, 3 sent of which 1 not measurable, covered (%s)", wa, out)
 	}
 	if r := sb.KPIs[1].Weeks[0]; r.Value == nil || *r.Value != 409 {
 		t.Fatalf("week A of reach: %+v; want 409", r)
@@ -197,6 +216,17 @@ func TestTheScoreboardReadsTheOfficersSentPostsOnTheAPIAndTheTool(t *testing.T) 
 	_, sb, out = w.scoreboardAPI("?weeks=8")
 	if bl := sb.KPIs[0].Baseline; bl == nil || bl.Value != 128 || bl.Weeks != [2]string{day(3), day(4)} || sb.KPIs[0].RebaselineReady {
 		t.Fatalf("a read after the re-baseline: %s; want the newest row (128 from D and E), nothing further", out)
+	}
+	// The same two weeks inserted again — a double-clicked reset, a
+	// concurrent first read — store nothing.
+	own := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	again := metrics.Baseline{Metric: "post.interactions@1", Value: 1, N: 99, WeekA: weekA.AddDate(0, 0, 21), WeekB: weekA.AddDate(0, 0, 28)}
+	ps := metrics.PGStore{Q: w.f.pool}
+	if got, err := ps.InsertBaseline(own, 1, builtinOfficerID, again); err != nil || got.Value != 128 || w.baselineRows() != 2 {
+		t.Fatalf("a second reset insert of D and E: %+v %v, %d rows; want a no-op answering the stored 128, still 2 rows", got, err, w.baselineRows())
+	}
+	if got, err := ps.FreezeBaseline(own, 1, builtinOfficerID, again); err != nil || got.Value != 128 || w.baselineRows() != 2 {
+		t.Fatalf("a freeze over a stored baseline: %+v %v, %d rows; want a no-op, still 2 rows", got, err, w.baselineRows())
 	}
 	// The page's Reset with no further pair: back to the section, nothing stored.
 	if rec := w.post("/officers/"+builtinOfficerID+"/progress/baseline", url.Values{}); rec.Code != http.StatusSeeOther ||

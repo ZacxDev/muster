@@ -25,11 +25,16 @@ const (
 	snapshotLateV1 = 24 * time.Hour
 )
 
-// snapshotUnitsSQLV1 is the units a snapshot metric is evaluated on: the
-// officer's SENT POSTS ($1 owner, $2 officer, sent in [$3, $4)). A post
-// with no read at all (sent before its plugin reported post ids, or never
-// readable) is still a unit: it is missing, not absent.
-const snapshotUnitsSQLV1 = `SELECT d.id, d.venue, d.finished_at FROM plugin_reply_drafts d
+// snapshotUnitsSQLV1 is the officer's SENT POSTS ($1 owner, $2 officer, sent
+// in [$3, $4)), each with whether it is MEASURABLE: muster scheduled its 7d
+// read (a plugin_post_metrics row of offset 7d — filed only for a post its
+// plugin reported with a post id while holding post_metrics). Only a
+// measurable post is a unit; the rest (a story, a status, a post sent before
+// post metrics were on) are counted apart, never missing and never 0. A
+// measurable post with no answered read in its window is missing.
+const snapshotUnitsSQLV1 = `SELECT d.id, d.venue, d.finished_at,
+       EXISTS (SELECT 1 FROM plugin_post_metrics m WHERE m.draft_id = d.id AND m.offset_label = '7d')
+  FROM plugin_reply_drafts d
  WHERE d.owner_id = $1 AND d.officer = $2 AND d.target_kind = 'post' AND d.status = 'sent'
    AND d.venue IS NOT NULL AND d.finished_at IS NOT NULL AND d.finished_at >= $3 AND d.finished_at < $4
  ORDER BY d.finished_at, d.id`

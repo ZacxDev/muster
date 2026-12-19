@@ -32,7 +32,7 @@ func (s PGStore) Units(ctx context.Context, owner int64, officer string, from, t
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Unit, error) {
 		var u Unit
-		err := r.Scan(&u.DraftID, &u.Venue, &u.SentAt)
+		err := r.Scan(&u.DraftID, &u.Venue, &u.SentAt, &u.Measurable)
 		return u, err
 	})
 }
@@ -88,7 +88,8 @@ func (s PGStore) Baseline(ctx context.Context, owner int64, officer, metric stri
 func (s PGStore) FreezeBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error) {
 	if _, err := s.Q.Exec(ctx, `INSERT INTO officer_kpi_baselines (owner_id, officer, metric, week_a, week_b, value, n)
 		SELECT $1, $2, $3, $4::date, $5::date, $6, $7
-		 WHERE NOT EXISTS (SELECT 1 FROM officer_kpi_baselines WHERE owner_id = $1 AND officer = $2 AND metric = $3)`, owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N); err != nil {
+		 WHERE NOT EXISTS (SELECT 1 FROM officer_kpi_baselines WHERE owner_id = $1 AND officer = $2 AND metric = $3)
+		ON CONFLICT (owner_id, officer, metric, week_a, week_b) DO NOTHING`, owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N); err != nil {
 		return Baseline{}, err
 	}
 	got, ok, err := s.Baseline(ctx, owner, officer, b.Metric)
@@ -98,12 +99,20 @@ func (s PGStore) FreezeBaseline(ctx context.Context, owner int64, officer string
 	return got, err
 }
 
-// InsertBaseline is Store.InsertBaseline: a NEW row, always (the
-// re-baseline); the rows before it stay.
+// InsertBaseline is Store.InsertBaseline: a NEW row (the re-baseline); the
+// rows before it stay. A row of the same two weeks already stored (a
+// concurrent or repeated reset) is kept as it is: ON CONFLICT DO NOTHING on
+// officer_kpi_baselines_one_per_window, then the newest row is answered.
 func (s PGStore) InsertBaseline(ctx context.Context, owner int64, officer string, b Baseline) (Baseline, error) {
-	got := Baseline{Metric: b.Metric}
-	err := s.Q.QueryRow(ctx, `INSERT INTO officer_kpi_baselines (owner_id, officer, metric, week_a, week_b, value, n)
-		VALUES ($1, $2, $3, $4::date, $5::date, $6, $7) RETURNING value, n, week_a, week_b, computed_at`,
-		owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N).Scan(&got.Value, &got.N, &got.WeekA, &got.WeekB, &got.ComputedAt)
+	if _, err := s.Q.Exec(ctx, `INSERT INTO officer_kpi_baselines (owner_id, officer, metric, week_a, week_b, value, n)
+		VALUES ($1, $2, $3, $4::date, $5::date, $6, $7)
+		ON CONFLICT (owner_id, officer, metric, week_a, week_b) DO NOTHING`,
+		owner, officer, b.Metric, b.WeekA, b.WeekB, b.Value, b.N); err != nil {
+		return Baseline{}, err
+	}
+	got, ok, err := s.Baseline(ctx, owner, officer, b.Metric)
+	if err == nil && !ok {
+		err = errors.New("the baseline was not stored")
+	}
 	return got, err
 }

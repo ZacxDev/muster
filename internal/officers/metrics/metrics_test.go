@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // TestEveryMetricVersionIsPinned: every (name, version) in the registry is
@@ -22,10 +24,10 @@ import (
 // a pin to make this pass. A NEW metric adds its own pin.
 func TestEveryMetricVersionIsPinned(t *testing.T) {
 	pins := map[string]string{
-		"post.interactions@1": "a1bc04eef526880e2c51f581a763777671515979735bf42ee1e8990445fbdc59",
-		"post.reach@1":        "6845094577203835b9188a03302f3d965e58974027c89fc0087847d015a7006c",
+		"post.interactions@1": "9663f7de327181e1dd99dd290c978b046b52e929a1df5df6c31c9f3835ec2f18",
+		"post.reach@1":        "e7a1552872dc3d76ad981ee567cdfdd65b490ad9ef49a28e47f607ca8f05d7dc",
 	}
-	const snapshotV1File = "d105a399d0b8c9e4c37439282633a2506dbd050208e6fada7c7cc019cb606622"
+	const snapshotV1File = "472201d5baaacfb4e82369792708294110b5cf1aa4d6d6913f5e26d027182d12"
 
 	var refs []string
 	for _, m := range All() {
@@ -132,7 +134,17 @@ func TestASnapshotMetricTakesTheMeasurementInsideItsToleranceOnly(t *testing.T) 
 func weekUnits(first int64, venue string, n int) []Unit {
 	var out []Unit
 	for i := 0; i < n; i++ {
-		out = append(out, Unit{DraftID: first + int64(i), Venue: venue, SentAt: sentAt.Add(time.Duration(i) * time.Hour)})
+		out = append(out, Unit{DraftID: first + int64(i), Venue: venue, SentAt: sentAt.Add(time.Duration(i) * time.Hour), Measurable: true})
+	}
+	return out
+}
+
+// unmeasurable is n sends on venue, ids from first, in the week `weeks`
+// after 2030-01-07, that muster never scheduled a read for.
+func unmeasurable(weeks int, first int64, venue string, n int) []Unit {
+	out := shifted(weekUnits(first, venue, n), time.Duration(weeks)*7*24*time.Hour)
+	for i := range out {
+		out[i].Measurable = false
 	}
 	return out
 }
@@ -308,7 +320,8 @@ var afterAll = time.Date(2030, 2, 20, 6, 0, 0, 0, time.UTC)
 // week counts toward the baseline only with at least 5 posts measured AND at
 // least 90% of its sent posts measured. Fixtures on both sides of each floor,
 // none on it: 4 measured of 4 (100%, too few) and 17 of 20 (85%) do not
-// count; 6 of 6 and 19 of 20 (95%) do — so the baseline is those two, the
+// count; 6 of 6 (plus 2 sends that can never be measured, outside the
+// share) and 19 of 20 (95%) do — so the baseline is those two, the
 // pooled mean (11+17+29+41+53+67 + 101+103+…+137) / 25 = 2479/25 = 99.16.
 func TestOnlyAWeekWithFiveMeasuredAndNinetyPercentCountsTowardTheBaseline(t *testing.T) {
 	m := mustLookup(t, "post.interactions@1")
@@ -316,7 +329,10 @@ func TestOnlyAWeekWithFiveMeasuredAndNinetyPercentCountsTowardTheBaseline(t *tes
 	st.addWeek(0, 1001, "alpha", 4, 211, 223, 227, 229)     // 4 of 4: too few
 	st.addWeek(1, 1101, "alpha", 20, seq(301, 2, 17)...)    // 17 of 20: 85%
 	st.addWeek(2, 1201, "alpha", 6, 11, 17, 29, 41, 53, 67) // 6 of 6
-	st.addWeek(3, 1301, "alpha", 20, seq(101, 2, 19)...)    // 19 of 20: 95%
+	// …and 2 stories never readable: counted in the share they would make it
+	// 6 of 8 (75%) and the week would not count.
+	st.units = append(st.units, unmeasurable(2, 1251, "story", 2)...)
+	st.addWeek(3, 1301, "alpha", 20, seq(101, 2, 19)...) // 19 of 20: 95%
 	b := readAt(t, st, m, afterAll).Baseline
 	if b == nil || !b.WeekA.Equal(monday(1, 21)) || !b.WeekB.Equal(monday(1, 28)) || b.N != 25 || math.Abs(b.Value-99.16) > 1e-9 {
 		t.Fatalf("baseline %+v; want 99.16 over 25 posts from the weeks of Jan 21 and Jan 28", b)
@@ -471,5 +487,48 @@ func TestWeekStartIsMondayUTC(t *testing.T) {
 		if got := WeekStart(at).Format("2006-01-02"); got != want {
 			t.Errorf("WeekStart(%s) = %s; want %s", in, got, want)
 		}
+	}
+}
+
+// TestAWeekIsCollectingUntilALeasedReadCanNoLongerLand: a week stays
+// collecting past its posts' measurement window for as long as a read of
+// them claimed at the last moment can still be answered with an observed_at
+// inside the window (the claim lease, then the answer's observed_at age);
+// only then is a post without a read scored missing.
+func TestAWeekIsCollectingUntilALeasedReadCanNoLongerLand(t *testing.T) {
+	m := mustLookup(t, "post.interactions@1")
+	units := weekUnits(4001, "alpha", 6)
+	obs := atPoint(units, 11, 17, 29, 41, 53) // the sixth not read (yet)
+	by := map[int64][]Snapshot{}
+	for _, o := range obs {
+		by[o.DraftID] = append(by[o.DraftID], o)
+	}
+	ws := WeekStart(sentAt)
+	closes := ws.Add(7*24*time.Hour + m.MeasureUntil)
+	at := func(now time.Time) Bucket { return buckets(m, ws, ws, units, by, obs, now)[0] }
+	if b := at(closes.Add(plugins.PostMetricLease)); b.Status != StatusCollecting || b.Missing != 0 || b.Value != nil {
+		t.Fatalf("a lease after the window: %+v; want still collecting, nothing missing", b)
+	}
+	if b := at(closes.Add(plugins.PostMetricLease + plugins.PostMetricObservedMaxAge)); b.Status != StatusOK || b.N != 5 || b.Missing != 1 {
+		t.Fatalf("once no read can land: %+v; want ok, 5 measured, 1 missing", b)
+	}
+}
+
+// TestASendThatCanNeverBeMeasuredIsCountedApart: sends muster scheduled no
+// read for (a story, a status, a post from before post metrics were on) are
+// not units — not in n, not missing, not a venue the coverage check needs —
+// and are counted apart; a week of only such sends is nothing_measurable,
+// with no value.
+func TestASendThatCanNeverBeMeasuredIsCountedApart(t *testing.T) {
+	m := mustLookup(t, "post.interactions@1")
+	units := append(weekUnits(5001, "alpha", 6), unmeasurable(0, 5101, "story", 3)...)
+	b := bucketFor(m, units, atPoint(units[:6], 11, 17, 29, 41, 53, 67))
+	if b.Status != StatusOK || b.N != 6 || b.Missing != 0 || b.NotMeasurable != 3 || b.Posts != 9 ||
+		b.Coverage == nil || !*b.Coverage || b.Value == nil || math.Abs(*b.Value-218.0/6) > 1e-9 {
+		t.Fatalf("six measured and three stories: %+v; want ok, n 6, missing 0, 3 not measurable of 9, covered, mean 36.33", b)
+	}
+	only := bucketFor(m, unmeasurable(0, 5201, "story", 4), nil)
+	if only.Status != StatusNothingMeasurable || only.Value != nil || only.NotMeasurable != 4 || only.Missing != 0 {
+		t.Fatalf("only stories: %+v; want nothing_measurable, no value, 4 not measurable, none missing", only)
 	}
 }

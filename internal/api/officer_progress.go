@@ -104,7 +104,12 @@ func progressHTML(sb metrics.Scoreboard, reset string) string {
 		for j := len(k.Buckets) - 1; j >= 0; j-- { // newest first
 			w := k.Buckets[j]
 			b.WriteString(`<li class="flex flex-wrap justify-between gap-2 py-1" data-progress-week="` + string(w.Status) + `">` +
-				`<span class="text-fg2">Week of ` + w.WeekStart.Format("Jan 2") + `</span><span class="text-fg">` + progressWeekWords(w) + `</span></li>`)
+				`<span class="text-fg2">Week of ` + w.WeekStart.Format("Jan 2") + `</span><span class="text-fg">` + progressWeekWords(w) + `</span>`)
+			if w.NotMeasurable > 0 {
+				b.WriteString(`<span class="w-full text-xs text-fg2" data-progress-not-measurable>` + progressPosts(w.NotMeasurable) +
+					` can't be measured (for example, stories).</span>`)
+			}
+			b.WriteString(`</li>`)
 		}
 		b.WriteString(`</ul></div>`)
 	}
@@ -121,6 +126,8 @@ func progressWeekWords(w metrics.Bucket) string {
 		return "No posts"
 	case metrics.StatusNotMeasured:
 		return "Not measured"
+	case metrics.StatusNothingMeasurable:
+		return "No posts that can be measured"
 	}
 	words := ""
 	if w.Value != nil {

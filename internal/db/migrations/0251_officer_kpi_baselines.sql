@@ -15,8 +15,10 @@
 --
 -- 🔴 INSERT-ONLY. A baseline is frozen: a new baseline is a NEW ROW, never an
 -- edit: muster_kpi_baseline_frozen refuses every UPDATE that reaches a row,
--- and muster never deletes one. Nothing makes a row unique beyond its id: a
--- re-baseline is always another row. (The app role keeps the UPDATE and DELETE
+-- and muster never deletes one. A re-baseline is always another row, of
+-- later weeks; officer_kpi_baselines_one_per_window makes the same two weeks
+-- one row, so concurrent first reads or a repeated reset (both insert ON
+-- CONFLICT DO NOTHING) store one. (The app role keeps the UPDATE and DELETE
 -- grants every owned table has, so the row-level-security sweeps can prove
 -- another principal reaches none of its rows.) Reads take the officer's
 -- newest row per metric. It goes with its owner (ON DELETE CASCADE);
@@ -58,6 +60,8 @@ CREATE TABLE IF NOT EXISTS public.officer_kpi_baselines (
 
 CREATE INDEX IF NOT EXISTS officer_kpi_baselines_officer
     ON public.officer_kpi_baselines (owner_id, officer, metric, computed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS officer_kpi_baselines_one_per_window
+    ON public.officer_kpi_baselines (owner_id, officer, metric, week_a, week_b);
 
 -- 🔴 FROZEN: no row is ever changed.
 CREATE OR REPLACE FUNCTION public.muster_kpi_baseline_frozen() RETURNS trigger

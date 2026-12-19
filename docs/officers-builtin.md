@@ -1080,19 +1080,34 @@ test pins every version's definition so an edit in place fails CI):
 `observed_at` is in [sent + 7d − 24h, sent + 7d]; when there is none, the
 earliest in (sent + 7d, sent + 7d + 24h] — the 7d read is filed due at
 sent + 7d and can only be taken once due, so it is normally observed just
-after. A post with no such read (none answered, the counter `null`, or a
-post sent without a post id) is **missing**, never 0; a post whose window
-has not closed is not counted yet.
+after. A measurable post with no such read (none answered, or the counter
+`null`) is **missing**, never 0.
+
+**Which sends count.** Only a **measurable** post: one muster scheduled its
+7d read for (a `plugin_post_metrics` row of offset `7d` — filed only for a
+post its plugin reported with the venue's post id while holding
+`post_metrics`). Stories, statuses and posts sent before post metrics were
+on are **not measurable**: they are counted apart (`not_measurable`), never
+in `n`, never `missing`, never 0, and their venues are not part of the
+coverage check.
+
+**When a week closes.** A week is `collecting` until its last post's window
+(sent + 7d + 24h) has passed **plus** the plugin's claim lease and the
+longest an answer's `observed_at` may predate it (`PostMetricLease` +
+`PostMetricObservedMaxAge`): until then a read claimed at the last moment
+can still land inside the window, so no post is scored missing and no
+baseline frozen while it could.
 
 **The weeks.** Weekly buckets (Monday 00:00 UTC) over the officer's sent
 posts, the current week last (`weeks`: default 8, at most 26). Per week and
 KPI: `value` (the mean over the measured posts), `n` (posts measured),
-`missing`, `posts` (sent) and `coverage`, and a `status`:
+`missing`, `posts` (sent), `not_measurable` and `coverage`, and a `status`:
 
 | status | meaning | value |
 |---|---|---|
 | `collecting` | the week's posts are still inside their measurement window | null |
 | `no_posts` | nothing was sent that week | null |
+| `nothing_measurable` | posts were sent, none of them measurable | null |
 | `not_measured` | the **coverage check** failed: the source observed nothing (no answered read reporting the counter) on one of the week's venues during its measurement window; `unobserved_venues` names them | null — never 0 |
 | `too_few_posts` | fewer than 5 posts measured | the mean, not a conclusion |
 | `ok` | 5 or more posts measured | the mean |
@@ -1102,8 +1117,9 @@ two weeks is not evidence of an effect.
 
 **The baseline.** Frozen automatically from the **first two qualifying
 weeks**. A week qualifies only when it is closed and its coverage passed,
-**at least 5** of its posts were measured, **and at least 90%** of the posts
-it sent were measured. The baseline is the mean over both weeks' measured
+**at least 5** of its posts were measured, **and at least 90%** of its
+**measurable** posts were measured (not-measurable sends are outside the
+share). The baseline is the mean over both weeks' measured
 posts, with its `n`, stored by the first scoreboard read that finds them in
 `officer_kpi_baselines` (migration 0251). A later read never recomputes it.
 `baseline` is `null` until then.
@@ -1116,7 +1132,9 @@ the current baseline's second week**; a KPI with no such pair yet keeps its
 baseline (`reset: false`). There is no choosing a pair by hand. The read's
 `rebaseline_ready` says whether a re-baseline would store anything now, and
 the page offers Reset only then. Rows are never edited (the database refuses
-an `UPDATE`) and old rows are kept: the **newest** row is the baseline.
+an `UPDATE`) and old rows are kept: the **newest** row is the baseline. The
+same two weeks are one row (a unique index; both inserts are `ON CONFLICT DO
+NOTHING`), so concurrent first reads or a double-clicked Reset store one.
 
 The page's **Progress** section draws each KPI's weeks as a small chart with
 the baseline as a dashed line, and a week-by-week list in words ("Not

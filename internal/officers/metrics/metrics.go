@@ -55,6 +55,9 @@ type Unit struct {
 	DraftID int64
 	Venue   string
 	SentAt  time.Time
+	// Measurable: its source scheduled the measurement (snapshotUnitsSQLV1).
+	// A post that is not is never evaluated: not a unit, not missing.
+	Measurable bool
 }
 
 // Snapshot is one ANSWERED post-metric read (plugin_post_metrics, state
