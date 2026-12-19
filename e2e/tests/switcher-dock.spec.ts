@@ -489,10 +489,21 @@ test.describe('phone 390×844 touch', () => {
       // 🔴 Back to the entry the frame's address was stamped on: a REAL load
       // of the Terminal's address, never the terminal page swapped into this
       // window (htmx's cache has no snapshot under that address).
-      await page.goBack();
-      await expect.poll(() => page.url(), `${from}: Back is the Terminal's address`).toBe(term);
-      await expect.poll(() => page.evaluate(() => (window as any).__marker ?? null), `${from}: a new window — a real load`).toBeNull();
-      await expect(page.locator('#session-switcher').first(), `${from}: the terminal page drew`).toBeAttached();
+      // Counted by the page's own load event (an in-place swap fires none);
+      // the window is read only once that load is done.
+      let loads = 0;
+      const onLoad = () => { loads++; };
+      page.on('load', onLoad);
+      try {
+        await page.goBack();
+        await expect.poll(() => page.url(), `${from}: Back is the Terminal's address`).toBe(term);
+        await expect.poll(() => loads, `${from}: a real document load`).toBe(1);
+        await page.waitForLoadState('load');
+        expect(await page.evaluate(() => (window as any).__marker ?? null), `${from}: a new window, not the terminal swapped into this one`).toBeNull();
+        await expect(page.locator('#session-switcher').first(), `${from}: the terminal page drew`).toBeAttached();
+      } finally {
+        page.off('load', onLoad);
+      }
     }
     await page.evaluate(() => { try { localStorage.removeItem('muster.switcher.view'); } catch (e) {} });
   });

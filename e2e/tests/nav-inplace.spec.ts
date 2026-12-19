@@ -365,6 +365,7 @@ test.describe('desktop', () => {
     // Forward: the terminal's address, as a real load.
     await page.goForward();
     await expect.poll(() => w.loads, { message: 'a real document load' }).toBe(1);
+    await page.waitForLoadState('load');
     expect(page.url()).toBe(term);
     expect(await marker(page), 'a new window, not the terminal swapped into this one').toBeNull();
     await expect(page.locator('#term .xterm-rows')).toContainText(`FAKE-MIRROR session=${BRAVO} window=@1`);

@@ -294,6 +294,11 @@ var agentHrefCallLedger = map[string]int{
 	// AgentPath("") as the prefix of the pages it opens in place, so the two
 	// cannot disagree on where an agent's page is.
 	"AgentPath ← internal/ui/nav_inplace.go:navInPlaceHref": 1,
+	// Not a link either: the same prefix in the router's own copy of that
+	// rule (inPlaceHref, in navInPlaceJS), which decides whether a Back or
+	// Forward that misses htmx's cache may be fetched in place. Both copies
+	// are held to one table (e2e/testdata/nav-inplace-hrefs.json).
+	"AgentPath ← internal/ui/nav_inplace.go:navInPlaceJS": 1,
 	// The fleet digest's Open session for an agent (fleet_read.go): its stop's
 	// conversation, or the bare page when it has none.
 	"AgentSessionHref ← internal/api/fleet_read.go:fleetSessionHref": 1,
