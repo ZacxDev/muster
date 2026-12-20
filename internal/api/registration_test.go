@@ -190,6 +190,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		AgentsIdleAfter: ui.DefaultIdleSectionAfter,
 		PluginGateway:   stubPluginGateway{},
 		Push:            stubPush{},
+		PushLog:         &memPushLog{},
 		Devices:         principalDevices{},
 		SignInRequests:  stubSignInRequests{},
 		AllowPINKeys:    true,

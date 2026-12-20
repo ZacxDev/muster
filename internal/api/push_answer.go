@@ -78,7 +78,8 @@ func (s *Server) handlePushAnswer(w http.ResponseWriter, r *http.Request, id int
 		reply(http.StatusBadRequest, pushAnswerInvalid)
 		return
 	}
-	if _, err := s.answerAsk(withOptionTap(ctx), id, answer); err != nil {
+	// Its channel (migration 0255): a browser notification's own button.
+	if _, err := s.answerAsk(attention.WithAnswerChannel(withOptionTap(ctx), attention.ChannelWebShade), id, answer); err != nil {
 		if errors.Is(err, attention.ErrNotOpen) {
 			// Settled between the read and the answer: say how.
 			if cur, gerr := s.ext.Attention.Get(ctx, id); gerr == nil {

@@ -488,7 +488,13 @@ func (s *Server) handleDeviceAskAnswer(w http.ResponseWriter, r *http.Request) {
 	// with it to its session wake, as a fresh sign-in at this moment — and
 	// what the phone signed it drew, to the card's check (shownRefusal).
 	ctx := withShownDraft(withVerifiedDeviceAction(r.Context(), s.stepUpNow()), body.Shown)
-	a, err := s.answerAskFrom(ctx, id, body.Answer, attention.AnswerSource{})
+	// Its channel (migration 0255): the notification's signed button, or the
+	// app's own screen when it drew the draft in full first.
+	ch := attention.ChannelShadeButton
+	if body.Shown != nil {
+		ch = attention.ChannelApp
+	}
+	a, err := s.answerAskFrom(attention.WithAnswerChannel(ctx, ch), id, body.Answer, attention.AnswerSource{})
 	s.askActionResult(w, r, c, a, err)
 }
 
@@ -621,7 +627,7 @@ func (s *Server) handleDeviceAskCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withVerifiedDeviceAction(r.Context(), s.stepUpNow())
-	a, err := s.cancelAsk(ctx, id)
+	a, err := s.cancelAsk(attention.WithCancelActor(ctx, attention.CancelledByOwner), id)
 	if err == nil {
 		// The owner's Dismiss from their phone: as the Asks page's
 		// (session_wake.go).

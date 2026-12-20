@@ -178,6 +178,10 @@ func TestAPhoneAnswersAnAskWithASignedAction(t *testing.T) {
 	if got := a.status(t, a.uid, id); got.Status != attention.Answered || got.Answer != answer || got.AnsweredBy != attention.ByOperator {
 		t.Fatalf("the ask after the signed answer: %+v", got)
 	}
+	// Its channel (0255): the phone notification's signed button.
+	if ch, _ := askSettledBy(t, a.pool, id); ch != attention.ChannelShadeButton {
+		t.Fatalf("the signed answer's channel %q, want %q", ch, attention.ChannelShadeButton)
+	}
 	var n int
 	if err := a.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = 'device.action'
 		AND object = $2 AND detail->>'target' = $3 AND detail->>'text_sha256' = $4 AND detail->>'outcome' = 'answered'`, a.uid, devices.Object(a.dev), strconv.FormatInt(id, 10), hex.EncodeToString(sum[:])).Scan(&n); err != nil || n != 1 {
@@ -321,6 +325,10 @@ func TestAPhoneDismissesAnAskSigned(t *testing.T) {
 	}
 	if got := a.status(t, a.uid, id); got.Status != attention.Cancelled {
 		t.Fatalf("the ask after the signed dismissal: %+v", got)
+	}
+	// Who withdrew it (0255): its owner, from the phone.
+	if _, by := askSettledBy(t, a.pool, id); by != attention.CancelledByOwner {
+		t.Fatalf("the signed dismissal: cancelled_by %q, want owner", by)
 	}
 }
 

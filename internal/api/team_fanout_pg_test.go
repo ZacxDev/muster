@@ -349,7 +349,7 @@ func TestATeamPushHonoursEachMembersMutesAndCap(t *testing.T) {
 	// INVARIANT: sendPush itself is not taught about teams.
 	real := &ownerPush{}
 	w.srv.ext.Push = real
-	w.srv.sendPush(context.Background(), f.team, push.Payload{Title: "direct", Tag: "fan-direct"})
+	w.srv.sendPush(context.Background(), f.team, push.EventReview, push.Payload{Title: "direct", Tag: "fan-direct"})
 	if got := real.to("fan-direct", f.ana, f.ben, f.cal); len(got) != 0 {
 		t.Errorf("sendPush to the team id reached members %v; it sends to its owner only", got)
 	}

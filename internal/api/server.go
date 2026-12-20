@@ -1670,7 +1670,8 @@ func (s *Server) RunTaskRetention(ctx context.Context, interval time.Duration) {
 }
 
 // taskRetentionPass runs one retention sweep over muster's domains — connector
-// audit entries, agent chat messages — and then reaps idle tasks.
+// audit entries, agent chat messages, the push log — and then reaps idle
+// tasks.
 //
 // 🔴 THE SINGLE-SNAPSHOT PROPERTY IS PRESERVED WITHIN THIS PASS. It takes one
 // timestamp and keys every domain's cutoff on it. No cutoff here was ever
@@ -1696,6 +1697,7 @@ func (s *Server) taskRetentionPass(ctx context.Context) {
 			s.logger.Printf("retention: deleted %d chat message(s) older than %s", n, chatRetention)
 		}
 	}
+	s.prunePushLog(ctx, now)
 	s.reapIdleTasks(ctx, now)
 }
 
@@ -2017,7 +2019,7 @@ func (s *Server) goNotify(owner int64, event string, n RouterNotification, onDel
 						// withdrawal shows nothing, and carries neither.
 						p.Kind, p.Badge, p.WebActions = webPresentation(event, m, to)
 					}
-					rep := s.sendPush(ctx, to, p)
+					rep := s.sendPush(ctx, to, event, p)
 					n.outcome.addDelivered(rep.Devices, rep.Delivered)
 					switch {
 					case event == push.EventResolved:

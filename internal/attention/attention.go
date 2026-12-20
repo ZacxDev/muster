@@ -1354,7 +1354,8 @@ const answerSQL = answerTransition + `
 const answerTransition = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
 	  delivery = CASE WHEN agent_id IS NOT NULL THEN 'queued' WHEN mirror_session IS NOT NULL THEN 'pull' END,
 	  delivery_queued_at = CASE WHEN agent_id IS NOT NULL THEN now() END,
-	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text
+	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text,
+	  answered_channel = $7::text
 	WHERE id = $1 AND status = 'open' AND expires_at > now() AND kind = 'ask'
 	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)`
 
@@ -1373,7 +1374,8 @@ func (s *PGStore) Answer(ctx context.Context, id int64, answer string) (Ask, err
 	if err != nil {
 		return Ask{}, err
 	}
-	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil)))
+	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil,
+		nullable(answerChannel(ctx)))))
 }
 
 // AnswerTeamPageCard records a team MEMBER's answer to a team agent's page
@@ -1514,7 +1516,7 @@ func (s *PGStore) answerFromSession(ctx context.Context, q string, id int64, ans
 	if !mirror.ValidClaudeSession(session) {
 		return Ask{}, fmt.Errorf("%w: not a Claude session id", ErrInvalid)
 	}
-	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session)))
+	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session, ChannelMCP)))
 	// Only a STILL-OPEN ask is refused for its host: one already answered,
 	// cancelled or expired says so (ErrNotOpen), whoever asked.
 	if errors.Is(err, ErrNotOpen) && a.Status == Open && a.Asker.MirrorHost == host {
@@ -1693,9 +1695,11 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context) ([]Ask, error) {
 		WHERE delivery = 'delivering' AND delivery_lease_until < now() RETURNING `+cols, DeliveryLapsedDetail))
 }
 
+// Cancel records who withdrew it (cancelledBy: the actor ctx is marked with,
+// else the owner's own door, else the system).
 func (s *PGStore) Cancel(ctx context.Context, id int64) (Ask, error) {
-	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
-		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id)
+	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $2
+		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, cancelledBy(ctx, ""))
 }
 
 // GetByToken runs under the caller's principal (row-level security keeps it
@@ -1717,8 +1721,9 @@ func (s *PGStore) CancelByToken(ctx context.Context, id, tokenID int64) (Ask, er
 	if tokenID <= 0 {
 		return Ask{}, ErrNotFound
 	}
-	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
-		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID))
+	// The asker's own key withdrew it: the statement knows who.
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $3
+		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID, cancelledBy(ctx, CancelledByAsker)))
 	if err == nil {
 		return a, nil
 	}
@@ -1742,10 +1747,12 @@ func (s *PGStore) WithdrawAbout(ctx context.Context, agentID int64, key string, 
 	if agentID <= 0 || strings.TrimSpace(key) == "" {
 		return nil, nil
 	}
-	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
+	// The asker asked again about the same subject: superseded, whoever's
+	// context it runs on.
+	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $4
 		WHERE status = 'open' AND expires_at > now() AND kind = 'ask' AND NOT to_chief
 		  AND agent_id = $1 AND about_key = $2 AND id <> $3
-		RETURNING `+cols, agentID, key, except))
+		RETURNING `+cols, agentID, key, except, cancelledBy(ctx, CancelledBySuperseded)))
 }
 
 // AnswerCardInSession runs under the caller's principal, like AnswerInSession
@@ -1761,7 +1768,8 @@ func (s *PGStore) AnswerCardInSession(ctx context.Context, asker Asker, id int64
 	if asker.AgentID > 0 {
 		agent = asker.AgentID
 	}
-	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now()
+	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now(),
+		  answered_channel = 'in_session'
 		WHERE id = $4 AND owner_card AND status = 'open' AND expires_at > now()
 		  AND agent_id IS NOT DISTINCT FROM $1::bigint AND mirror_host IS NOT DISTINCT FROM $2::text AND mirror_session IS NOT DISTINCT FROM $3::text
 		RETURNING `+cols, agent, nullable(asker.MirrorHost), nullable(asker.MirrorSession), id, message, ByOperator))
@@ -1809,7 +1817,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 	host, session := nullable(asker.MirrorHost), nullable(asker.MirrorSession)
 	if keep == nil {
 		return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
 	}
 	// With keep: the candidates first, then ONLY those not kept, by id — and
 	// still only while they settle (an ask answered in between is not).
@@ -1827,7 +1835,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 		return nil, nil
 	}
 	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
 }
 
 // AnsweredByQueue runs under the caller's principal (row-level security keeps

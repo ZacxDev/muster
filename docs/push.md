@@ -392,6 +392,75 @@ notifications are on, and a notification that names no owner. On a server with
 no push at all, every notification is dropped, so that is logged once, for the
 first.
 
+### What is recorded
+
+So that "which notifications do I act on, and which do I ignore?" has an
+answer, muster keeps a record of each push it sends, of what a tap on it
+opened, and of how each question was settled. None of it holds a
+notification's text.
+
+**The push log (`push_log`, migration 0255).** Every push muster hands to the
+push service for a person is one row, whatever its kind: it is written by the
+one function that sends (`sendPush`), before the send, so a new kind of
+notification is recorded without anyone remembering to, and a test fails if
+any other code sends a push. Each row has:
+
+- the person, the push's **tag**, its **event** (the switch in Account →
+  Notifications it falls under, or `test` / `security` for the two pushes no
+  switch mutes), its **kind** (the badge in the table above; `resolved` for a
+  withdrawal) and its **type**: `send` (a new notification), `update` (a quiet
+  replacement under the same tag) or `withdraw`;
+- the **item** its tag names, when it names one by number: an ask, a session
+  episode, a content set, a reply draft, a task, a page, a connector request,
+  an agent, a host dispatch, a chief chat, a pairing request or an app. A
+  held question's window, a machine's coalesced task pushes, the morning
+  report, an agent's own notification, an officer's notices, a dispatch
+  approval named by its agent, an outreach batch and the test and security
+  pushes name none;
+- when it was sent, how many of the person's devices it was tried on and how
+  many accepted it ("accepted" is the push service's 2xx, not "shown");
+- **when its person first opened it from the notification.** A push's link
+  carries `via=push&p=<key>`, a random key of its own (added to the query;
+  the path is unchanged, so the Android app's payload v2 `url` is still a
+  path on muster). When that person's own signed-in session opens a link with
+  the marker, the row's `opened_at` is set, once. A tap in a browser and in
+  the Android app (its web view is a signed-in session) both count; another
+  person opening the link, the phone's device credential, and the same page
+  reached any other way do not. A withdrawal has no link.
+
+Rows older than 90 days are deleted by the retention pass.
+
+The table holds every push handed to the push service, so it also holds
+**withdrawals** (`type = 'withdraw'`: they show nothing and are never opened)
+and pushes to a person with **no device** (`devices = 0`: nothing reached a
+phone or a browser). A question such as "what share of notifications are
+opened" must leave both out — `WHERE type <> 'withdraw' AND devices > 0` —
+or it counts pushes nobody could have tapped.
+
+**How a question was answered (`attention_asks.answered_channel`).** Next to
+`answered_via` (unchanged: `browser`, `device`, `mcp`):
+
+| channel | the answer came from |
+|---|---|
+| `shade_button` | a button on the paired phone's notification (a signed action) |
+| `app` | the paired phone's app itself (a draft card it drew in full before Approve) |
+| `web` | the ask in a signed-in browser, or in the Android app's web view |
+| `web_shade` | a browser notification's own answer button |
+| `mcp` | `attention_answer` from a mirrored session |
+| `in_session` | a message written to the asker |
+
+The Android app's web view and a desktop browser send the same session, so
+both are `web`: muster cannot tell them apart.
+
+**Who withdrew a question (`attention_asks.cancelled_by`).** `owner` (the
+Asks page's Dismiss, the phone's Dismiss, or anything done on the owner's own
+request), `asker` (`attention_cancel`, or the asker's own key), `superseded`
+(the asker asked again about the same subject) or `system` (muster's own
+sweeps and settlements).
+
+Not recorded: the chief's answer to a question put to it, and a team page
+card answered or withdrawn by a team member, have no channel or canceller.
+
 ### Officer notifications: decisions only
 
 An [officer](officers.md) pushes you **only when you have something to

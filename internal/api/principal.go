@@ -262,6 +262,10 @@ func (s *Server) admit(w http.ResponseWriter, r *http.Request, next http.Handler
 		return
 	}
 	r = r.WithContext(authz.WithPrincipal(r.Context(), p))
+	// A tap on a push: its record's first open (push_log.go). Here, where
+	// every door's principal passes, so no route can serve a push's url
+	// without it.
+	s.notePushOpen(r, p)
 	if s.principalProbe != nil {
 		s.principalProbe(r)
 	}
