@@ -2,29 +2,33 @@ package agents
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
-// TestAPersonsOfficerChatIsNeverAnAgentsLatest: on an officer's instance whose
-// NEWEST session is a person's chat with the officer (its key under
-// PersonOfficerChatKeyPrefix), the instance's latest conversation — where a
-// delivery goes and its page opens (LatestOrCreateSession) and the
-// notifications link (LatestSessionIDs) — is its own session, never the
-// person's chat; the person's chat's unread replies are not counted
-// (UnreadByAgent); and a tool row is never an unread reply, by the ONE rule
-// the notifications and a chat's unread dot share (ListChats).
+// TestAnOfficerChatLaneIsNeverAnAgentsLatest: on an officer's instance whose
+// newer sessions are officer chat lanes — a person's chat SET ASIDE by a move
+// (the real EnsureClaudeCodeSession, then SetAsideOfficerChat), a person's
+// chat where it is, and an HQ chat's lane, each newer than the instance's own
+// session — the instance's latest conversation (where a delivery goes and its
+// page opens: LatestOrCreateSession; the notifications' link:
+// LatestSessionIDs) is its own session, never a lane; no lane's unread reply
+// is counted (UnreadByAgent); and a tool row is never an unread reply, by the
+// ONE rule the notifications and a chat's unread dot share (ListChats).
 //
-// RED at 96b6295e1: LatestOrCreateSession and LatestSessionIDs answered the
-// person's chat, UnreadByAgent counted its reply, and ListChats' dot counted a
-// tool row.
-func TestAPersonsOfficerChatIsNeverAnAgentsLatest(t *testing.T) {
+// RED at 792c9b045: LatestOrCreateSession and LatestSessionIDs answered the
+// moved person's chat (its key escaped the original-shape filter) and
+// UnreadByAgent counted it. (At 96b6295e1 the unfiltered person's chat too,
+// and ListChats' dot counted a tool row.)
+func TestAnOfficerChatLaneIsNeverAnAgentsLatest(t *testing.T) {
 	ctx, cancel := context.WithTimeout(dbtest.AsOperator(context.Background()), 30*time.Second)
 	defer cancel()
 	store := requirePGStore(t, ctx)
-	name := "pocl-" + time.Now().Format("150405.000000")
+	stamp := time.Now().Format("150405.000000")
+	name := "pocl-" + stamp
 	ag, err := store.Create(ctx, Agent{Name: name, Namespace: "devpod-" + name, DisplayName: "plan 1", Status: StatusRunning})
 	if err != nil {
 		t.Fatal(err)
@@ -34,25 +38,60 @@ func TestAPersonsOfficerChatIsNeverAnAgentsLatest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var person int64
-	if err := store.pool.QueryRow(ctx, `INSERT INTO chat_sessions (agent_id, owner_id, session_key, title)
-		VALUES ($1, (SELECT owner_id FROM agents WHERE id = $1), $2, '') RETURNING id`,
-		ag.ID, PersonOfficerChatKeyPrefix+"7-00112233aabbccdd").Scan(&person); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.AddChatMessage(ctx, ChatMessage{AgentID: ag.ID, SessionID: person, Role: "assistant", Kind: "text", Content: "a reply to the person"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.pool.Exec(ctx, `UPDATE chat_sessions SET updated_at = now() + interval '1 minute' WHERE id = $1`, person); err != nil {
-		t.Fatal(err)
-	}
 	// The instance's own session: a tool row only (never a reply).
 	if _, err := store.AddChatMessage(ctx, ChatMessage{AgentID: ag.ID, SessionID: own.ID, Role: "assistant", Kind: "tool_call", ToolID: "x", ToolName: "Bash", Content: "{}"}); err != nil {
 		t.Fatal(err)
 	}
+	newer := func(id int64, minutes int) {
+		t.Helper()
+		if _, err := store.pool.Exec(ctx, `UPDATE chat_sessions SET updated_at = now() + make_interval(mins => $2) WHERE id = $1`, id, minutes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply := func(id int64) {
+		t.Helper()
+		if _, err := store.AddChatMessage(ctx, ChatMessage{AgentID: ag.ID, SessionID: id, Role: "assistant", Kind: "text", Content: "a reply"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A person's chat, moved away: its key set aside, as a re-home does.
+	personKey := PersonOfficerChatKeyPrefix + "7-" + fmt.Sprintf("%016x", time.Now().UnixNano())
+	moved, err := store.EnsureClaudeCodeSession(ctx, ag.ID, personKey, "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply(moved.ID)
+	if ok, err := store.SetAsideOfficerChat(ctx, ag.ID, personKey); err != nil || !ok {
+		t.Fatalf("set aside: %v %v", ok, err)
+	}
+	var movedKey string
+	if err := store.pool.QueryRow(ctx, `SELECT session_key FROM chat_sessions WHERE id = $1`, moved.ID).Scan(&movedKey); err != nil {
+		t.Fatal(err)
+	}
+	if l := ClassifySessionKey(movedKey); !l.Lane || !l.Moved || l.PersonUID != 7 {
+		t.Fatalf("CONTROL: the moved key %q reads %+v; want a moved lane of person 7", movedKey, l)
+	}
+	newer(moved.ID, 3)
+	// The person's chat again, on the same instance (its new session), and an
+	// HQ chat's lane.
+	person, err := store.EnsureClaudeCodeSession(ctx, ag.ID, personKey, "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply(person.ID)
+	newer(person.ID, 2)
+	hq, err := store.EnsureClaudeCodeSession(ctx, ag.ID, OfficerChatKeyPrefix+"c-"+stamp, "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply(hq.ID)
+	newer(hq.ID, 1)
+	t.Cleanup(func() {
+		_, _ = store.pool.Exec(context.WithoutCancel(ctx), `DELETE FROM chat_sessions WHERE id = ANY($1)`, []int64{moved.ID, person.ID, hq.ID})
+	})
 
 	if got, err := store.LatestOrCreateSession(ctx, ag.ID, ag.Name); err != nil || got.ID != own.ID {
-		t.Errorf("LatestOrCreateSession = %d (%v); want the instance's own %d, not the person's chat %d", got.ID, err, own.ID, person)
+		t.Errorf("LatestOrCreateSession = %d %q (%v); want the instance's own %d", got.ID, got.SessionKey, err, own.ID)
 	}
 	if ids, err := store.LatestSessionIDs(ctx, []int64{ag.ID}); err != nil || ids[ag.ID] != own.ID {
 		t.Errorf("LatestSessionIDs = %v (%v); want %d", ids, err, own.ID)
@@ -63,7 +102,7 @@ func TestAPersonsOfficerChatIsNeverAnAgentsLatest(t *testing.T) {
 	}
 	for _, u := range unread {
 		if u.AgentID == ag.ID {
-			t.Errorf("UnreadByAgent counts %d for the instance (session %d); want none: the person's chat is not counted and a tool row is no reply", u.Count, u.SessionID)
+			t.Errorf("UnreadByAgent counts %d for the instance (session %d); want none: no lane is counted and a tool row is no reply", u.Count, u.SessionID)
 		}
 	}
 	chats, err := store.ListChats(ctx, ag.ID)
@@ -74,9 +113,47 @@ func TestAPersonsOfficerChatIsNeverAnAgentsLatest(t *testing.T) {
 	for _, c := range chats {
 		dots[c.ID] = c.Unread
 	}
-	// CONTROL: the person's chat's text reply IS an unread reply (the dot's
-	// rule sees text), so the instance's dot being off is the tool row's.
-	if !dots[person] || dots[own.ID] {
-		t.Errorf("ListChats' unread dots: person's chat %v (want true), own %v (want false: a tool row is no reply)", dots[person], dots[own.ID])
+	// CONTROL: a lane's text reply IS an unread reply (the dot's rule sees
+	// text: the officer Chat tab's dot reads it), so the instance's dot being
+	// off is the tool row's.
+	if !dots[person.ID] || dots[own.ID] {
+		t.Errorf("ListChats' unread dots: person's chat %v (want true), own %v (want false: a tool row is no reply)", dots[person.ID], dots[own.ID])
+	}
+}
+
+// TestTheLaneSQLReadsKeysAsClassifySessionKeyDoes: the store's SQL reading of
+// an officer chat lane (notAnOfficerChatLane) agrees with ClassifySessionKey
+// on every shape of key — original and moved, a person's and an HQ chat's,
+// and keys that only look like them.
+func TestTheLaneSQLReadsKeysAsClassifySessionKeyDoes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(dbtest.AsOperator(context.Background()), 30*time.Second)
+	defer cancel()
+	store := requirePGStore(t, ctx)
+	lanes := 0
+	for _, key := range []string{
+		"officer-chat:operator-7-00112233aabbccdd",
+		"officer-chat:c-41",
+		"officer-chat-moved:12:officer-chat:operator-7-00112233aabbccdd",
+		"officer-chat-moved:9:officer-chat:c-41",
+		"agent:plan-1:webchat",
+		"session-0a1b2c",
+		"officer-chatter",
+		"xofficer-chat:c-41",
+		"officer-chat",
+	} {
+		var notLane bool
+		if err := store.pool.QueryRow(ctx, `SELECT `+notAnOfficerChatLane("$1::text"), key).Scan(&notLane); err != nil {
+			t.Fatal(err)
+		}
+		lane := ClassifySessionKey(key).Lane
+		if notLane == lane {
+			t.Errorf("key %q: SQL says lane %v, ClassifySessionKey says %v", key, !notLane, lane)
+		}
+		if lane {
+			lanes++
+		}
+	}
+	if lanes != 4 {
+		t.Errorf("CONTROL: %d of the corpus read as lanes; want the 4 lane keys", lanes)
 	}
 }

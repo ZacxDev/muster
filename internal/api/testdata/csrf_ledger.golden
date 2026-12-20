@@ -245,6 +245,7 @@ cookie POST /officers/{officer}/charter
 cookie POST /officers/{officer}/chat
 cookie POST /officers/{officer}/chat/cards/{card}/approve
 cookie POST /officers/{officer}/chat/cards/{card}/reject
+cookie POST /officers/{officer}/chat/read
 cookie POST /officers/{officer}/daily-limit
 cookie POST /officers/{officer}/delete
 cookie POST /officers/{officer}/edit

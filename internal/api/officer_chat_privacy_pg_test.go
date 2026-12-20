@@ -28,12 +28,25 @@ import (
 // routes, so the routes are reachable and the canary is the scope; the
 // person reads their own chat there.
 //
+// The same for A's chat after a MOVE (set aside: its key
+// officer-chat-moved:<id>:<key>). RED at 792c9b045 for the moved shape: the
+// guards read only the original key.
+//
 // RED at origin/main 2f1346c58 and at b0cda763d: a viewer and an operator
 // member read it on the instance's chat log (named, and as its latest
 // session) and its page (named) — a pre-existing exposure that the tool
 // rows made larger.
 func TestATeamMemberCannotReadAPersonsOfficerChat(t *testing.T) {
-	f := newPersonChatFixture(t)
+	for _, moved := range []bool{false, true} {
+		name := "where it is"
+		if moved {
+			name = "set aside by a move"
+		}
+		t.Run(name, func(t *testing.T) { memberCannotReadPersonChat(t, newPersonChatFixtureMoved(t, moved)) })
+	}
+}
+
+func memberCannotReadPersonChat(t *testing.T, f personChatFixture) {
 	tw, w, inst, own, sid, canary := f.tw, f.tw.w, f.inst, f.own, f.sid, f.canary
 	s := strconv.FormatInt(sid, 10)
 	routes := []string{
@@ -100,7 +113,11 @@ type personChatFixture struct {
 	canary string
 }
 
-func newPersonChatFixture(t *testing.T) personChatFixture {
+// newPersonChatFixtureMoved builds a personChatFixture; with moved, A's chat is
+// set aside as a re-home leaves it (the real
+// SetAsideOfficerChat: its key becomes officer-chat-moved:<id>:<key>, its
+// history kept on the row).
+func newPersonChatFixtureMoved(t *testing.T, moved bool) personChatFixture {
 	t.Helper()
 	tw := newTeamAgentWalk(t)
 	w := tw.w
@@ -111,6 +128,11 @@ func newPersonChatFixture(t *testing.T) personChatFixture {
 		Namespace: "ns-occ-" + w.suffix, Status: agents.StatusRunning, Kind: agents.KindClaudeCode, CCAccount: "acct",
 		HooksToken: "occ-hooks-" + w.suffix})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// The team's turn credential, as the walk's chief carries it: a member's
+	// turn on a team agent runs as the team (turnActingContext).
+	if err := as.SetGatewaySecret(tw.teamCtx, inst.ID, tw.secret); err != nil {
 		t.Fatal(err)
 	}
 	own, err := as.LatestOrCreateSession(tw.teamCtx, inst.ID, inst.Name)
@@ -138,6 +160,11 @@ func newPersonChatFixture(t *testing.T) personChatFixture {
 			t.Fatal(err)
 		}
 	}
+	if moved {
+		if ok, err := as.SetAsideOfficerChat(tw.teamCtx, inst.ID, key); err != nil || !ok {
+			t.Fatalf("set A's chat aside: %v %v", ok, err)
+		}
+	}
 	// The person's chat is the instance's newest conversation.
 	if _, err := w.pool.Exec(w.sys, `UPDATE chat_sessions SET updated_at = now() + interval '1 minute' WHERE id = $1`, sid); err != nil {
 		t.Fatal(err)
@@ -145,10 +172,11 @@ func newPersonChatFixture(t *testing.T) personChatFixture {
 	return personChatFixture{tw: tw, inst: inst, own: own, sid: sid, canary: canary}
 }
 
-// rowsIn is how many messages session sid holds, and how many of them say text.
+// rowsIn is how many messages session sid holds, and how many of the user's
+// say text (a reply quoting it is not the message).
 func (f personChatFixture) rowsIn(t *testing.T, sid int64, text string) (all, saying int) {
 	t.Helper()
-	if err := f.tw.w.pool.QueryRow(f.tw.w.sys, `SELECT count(*), count(*) FILTER (WHERE content LIKE '%' || $2 || '%') FROM chat_messages WHERE session_id = $1`,
+	if err := f.tw.w.pool.QueryRow(f.tw.w.sys, `SELECT count(*), count(*) FILTER (WHERE role = 'user' AND content LIKE '%' || $2 || '%') FROM chat_messages WHERE session_id = $1`,
 		sid, text).Scan(&all, &saying); err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +192,23 @@ func (f personChatFixture) rowsIn(t *testing.T, sid int64, text string) (all, sa
 // person's chat never gains a row. The machine door's delivery (POST
 // /api/agents/{name}/messages) picks the same session.
 //
+// The same for A's chat after a move: RED at 792c9b045 (the moved chat was
+// the instance's latest session, so B's words landed in it).
+//
 // RED at 96b6295e1: the room was the agent's latest session, the person's
 // chat, so B's words were stored in A's chat (2 more rows), and B's send
 // naming the instance's own session was refused as "not the team room".
 func TestATeamMembersMessageNeverLandsInAPersonsOfficerChat(t *testing.T) {
-	f := newPersonChatFixture(t)
+	for _, moved := range []bool{false, true} {
+		name := "where it is"
+		if moved {
+			name = "set aside by a move"
+		}
+		t.Run(name, func(t *testing.T) { memberMessageMissesPersonChat(t, newPersonChatFixtureMoved(t, moved)) })
+	}
+}
+
+func memberMessageMissesPersonChat(t *testing.T, f personChatFixture) {
 	w, inst, own, sid := f.tw.w, f.inst, f.own, f.sid
 	before, _ := f.rowsIn(t, sid, "")
 	send := func(text, session string) int {
@@ -178,12 +218,20 @@ func TestATeamMembersMessageNeverLandsInAPersonsOfficerChat(t *testing.T) {
 		}
 		return w.do(w.h, "POST", "/agents/"+inst.Name+"/send", form.Encode(), cred{sessionUser: w.b.uid}).Code
 	}
+	// A message is stored when the runtime takes it: a second one waits for
+	// the turn before it (chat_busy.go), so the wait is a turn's, not a tick.
 	landed := func(text string) {
 		t.Helper()
-		eventuallyAPI(t, "B's message "+text+" stored in the instance's own session", func() bool {
-			_, n := f.rowsIn(t, own.ID, text)
-			return n == 1
-		})
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			if _, n := f.rowsIn(t, own.ID, text); n == 1 {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("B's message %q was never stored in the instance's own session", text)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 	}
 	if code := send("member bare "+w.suffix, ""); code != http.StatusNoContent {
 		t.Errorf("B's send with no session: %d; want 204", code)
@@ -245,10 +293,28 @@ func TestATeamMembersMessageNeverLandsInAPersonsOfficerChat(t *testing.T) {
 // chat with an officer (agents.PersonOfficerChatKeyPrefix) heads exactly the
 // keys officers builds for one, and no HQ chat lane's.
 func TestThePersonChatKeyPrefixIsTheOfficersOwn(t *testing.T) {
-	if k := officers.ChatSessionKey(officers.OperatorChatID(7, 3, "plan:main")); !strings.HasPrefix(k, agents.PersonOfficerChatKeyPrefix) {
-		t.Errorf("a person's chat key %q does not carry %q", k, agents.PersonOfficerChatKeyPrefix)
+	if agents.OfficerChatKeyPrefix != officers.ChatSessionKeyPrefix {
+		t.Errorf("agents.OfficerChatKeyPrefix %q is not officers.ChatSessionKeyPrefix %q", agents.OfficerChatKeyPrefix, officers.ChatSessionKeyPrefix)
 	}
-	if k := officers.ChatSessionKey("c-41"); strings.HasPrefix(k, agents.PersonOfficerChatKeyPrefix) {
-		t.Errorf("an HQ chat lane's key %q carries the person-chat prefix", k)
+	person := officers.ChatSessionKey(officers.OperatorChatID(7, 3, "plan:main"))
+	if !strings.HasPrefix(person, agents.PersonOfficerChatKeyPrefix) {
+		t.Errorf("a person's chat key %q does not carry %q", person, agents.PersonOfficerChatKeyPrefix)
+	}
+	hq := officers.ChatSessionKey("c-41")
+	for _, c := range []struct {
+		key        string
+		lane, move bool
+		uid        int64
+	}{
+		{person, true, false, 7},
+		{agents.OfficerChatMovedPrefix + "12:" + person, true, true, 7},
+		{hq, true, false, 0},
+		{agents.OfficerChatMovedPrefix + "9:" + hq, true, true, 0},
+		{"agent:plan-1:webchat", false, false, 0},
+		{"officer-chatter", false, false, 0},
+	} {
+		if got := agents.ClassifySessionKey(c.key); got.Lane != c.lane || got.Moved != c.move || got.PersonUID != c.uid {
+			t.Errorf("ClassifySessionKey(%q) = %+v; want lane %v moved %v person %d", c.key, got, c.lane, c.move, c.uid)
+		}
 	}
 }

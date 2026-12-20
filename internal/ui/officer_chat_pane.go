@@ -55,6 +55,21 @@ type OfficerChatMode struct {
 	// /officers/{id}/chat-questions); Questions its content as drawn now.
 	QuestionsSrc string
 	Questions    string
+	// ReadPath is the chat's read mark (POST /officers/{id}/chat/read): the
+	// pane's script posts it when the Chat tab is on screen, and takes the
+	// tab's unread dot away (OfficerChatUnreadDot).
+	ReadPath string
+}
+
+// OfficerChatUnreadAttr marks the Chat tab's unread dot.
+const OfficerChatUnreadAttr = "data-officer-chat-unread"
+
+// OfficerChatUnreadDot is the dot after the officer page's Chat tab label: a
+// reply of the officer's the person has not seen (the chief chat switcher's
+// unread dot, the same look). No bell entry and no push carry it.
+func OfficerChatUnreadDot() g.Node {
+	return Span(g.Attr(OfficerChatUnreadAttr, ""), g.Attr("role", "img"), g.Attr("aria-label", "New reply"),
+		Class("ml-1.5 h-2 w-2 shrink-0 rounded-full bg-accent"))
 }
 
 // OfficerChatSectionID is the Chat tab's section (the officer page's
@@ -98,7 +113,43 @@ func OfficerChatPane(v AgentDetailView) g.Node {
 		agentChatPane(v),
 		officerLogRedrawnScript(),
 		officerChatFitScript(),
+		officerChatReadScript(v),
 	)
+}
+
+// officerChatReadScript marks the chat read while its tab is on screen: when
+// the page opens on it, when the tab is chosen, and when a re-read of the log
+// lands while it shows (a reply read as it arrives) — POSTing ReadPath, and
+// taking the tab's dot away. Nothing is posted while the tab is hidden.
+func officerChatReadScript(v AgentDetailView) g.Node {
+	if v.Officer == nil || v.Officer.ReadPath == "" {
+		return nil
+	}
+	q, _ := json.Marshal(OfficerChatSectionID)
+	path, _ := json.Marshal(v.Officer.ReadPath)
+	return Script(g.Raw(`
+(function () {
+` + pageLeaveJS + `
+  var el = document.getElementById(` + string(q) + `);
+  if (!el || el.__musterRead) return;
+  el.__musterRead = true;
+  var busy = false;
+  function read() {
+    if (busy || document.visibilityState !== 'visible' || !el.getClientRects().length) return;
+    var dots = document.querySelectorAll('[` + OfficerChatUnreadAttr + `]');
+    busy = true;
+    fetch(` + string(path) + `, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { if (r.ok) dots.forEach(function (d) { d.remove(); }); })
+      .catch(function () {})
+      .then(function () { busy = false; });
+  }
+  read();
+  pageOn(document, 'click', function (e) { if (e.target && e.target.closest && e.target.closest('[role="tab"]')) setTimeout(read, 0); });
+  pageOn(document, 'visibilitychange', read);
+  var log = document.getElementById(` + "'" + OfficerChatLogID + "'" + `);
+  if (log) pageOn(log, 'htmx:afterSwap', function (e) { if (e.target === log) read(); });
+})();
+`))
 }
 
 // officerPaneComposer is the pane's composer in officer mode: THE composer,

@@ -2646,23 +2646,21 @@ func (s *Server) resolveSession(ctx context.Context, a agents.Agent, sessionPara
 // chat's own doors (officer_chat_tab.go) read it only for that person. An HQ
 // chat's lane is no person's (OperatorChatUser false) and is unaffected.
 func otherPersonsOfficerChat(ctx context.Context, sess agents.ChatSession) bool {
-	chatID, ok := strings.CutPrefix(sess.SessionKey, officers.ChatSessionKeyPrefix)
-	if !ok {
-		return false
-	}
-	uid, person := officers.OperatorChatUser(chatID)
-	if !person {
+	// Original or set aside after a move: agents.ClassifySessionKey, the one
+	// reading every guard shares.
+	uid := agents.ClassifySessionKey(sess.SessionKey).PersonUID
+	if uid == 0 {
 		return false
 	}
 	p, ok := authz.From(ctx)
 	return !ok || p.UserID != uid
 }
 
-// latestSessionFor is agent a's latest chat session — never a person's chat
-// with an officer (agents.PersonOfficerChatKeyPrefix: the store's
-// LatestOrCreateSession never answers one, so the page, the composer, the
-// socket and every muster delivery agree on it) — with create, made when it
-// has none.
+// latestSessionFor is agent a's latest chat session — never an officer chat
+// lane, a person's or an HQ chat's, original or moved (agents.ClassifySessionKey;
+// the store's LatestOrCreateSession never answers one either, so the page,
+// the composer, the socket and every muster delivery agree on it) — with
+// create, made when it has none.
 func (s *Server) latestSessionFor(ctx context.Context, a agents.Agent, create bool) (agents.ChatSession, error) {
 	if create {
 		return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
@@ -2672,7 +2670,7 @@ func (s *Server) latestSessionFor(ctx context.Context, a agents.Agent, create bo
 		return agents.ChatSession{}, err
 	}
 	for _, sess := range list {
-		if !strings.HasPrefix(sess.SessionKey, agents.PersonOfficerChatKeyPrefix) {
+		if !agents.ClassifySessionKey(sess.SessionKey).Lane {
 			return sess, nil
 		}
 	}

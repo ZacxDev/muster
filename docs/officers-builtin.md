@@ -632,7 +632,15 @@ that page opens on, never where a message typed there (or delivered by
 muster) goes, never in another person's session list or notifications, and a
 link naming it shows that person the instance's own conversation instead.
 Only you read it, here and on the instance's page; to write in it, use this
-tab.
+tab. The same holds after your chat moves to another of its instances (its
+instance stopped): the earlier part stays on the old instance, set aside,
+still yours alone — you can read it there, from that instance's page, and
+this tab carries on with the new part. No officer chat, yours or an HQ
+chat's, is ever where a message to the instance itself goes.
+
+**A reply you have not seen** puts a dot on the **Chat** tab. Opening the
+tab clears it. It is the only place it shows: an officer's reply is never in
+the bell and never pushed to your phone.
 
 **Its questions to you, and what it did next, are in the chat too.** Its
 queue work runs in its instance's own session, not in your chat, so the Chat

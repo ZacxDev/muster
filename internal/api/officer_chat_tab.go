@@ -78,6 +78,11 @@ func officerChatLogPath(sc officerScope, id string) string {
 	return officerHref(sc, id, "/chat-log")
 }
 
+// officerChatReadPath is officer id's chat read mark in scope sc (POST).
+func officerChatReadPath(sc officerScope, id string) string {
+	return officerHref(sc, id, "/chat/read")
+}
+
 // officerChatQuestionsPath is officer id's questions-slot partial in scope sc.
 func officerChatQuestionsPath(sc officerScope, id string) string {
 	return officerHref(sc, id, "/chat-questions")
@@ -125,6 +130,7 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		EventID:      officerChatEventID(o),
 		Composer:     cv,
 		QuestionsSrc: officerChatQuestionsPath(sc, v.ID),
+		ReadPath:     officerChatReadPath(sc, v.ID),
 		Questions:    s.officerChatQuestionsHTML(ctx, sc, v.ID),
 	}
 	var b strings.Builder
@@ -345,6 +351,69 @@ func (s *Server) handleOfficerChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(body)
+}
+
+// THE OFFICER CHAT'S OWN UNREAD MARK. A reply of the officer's that the
+// person has not seen draws a dot on the page's Chat tab (officerChatUnread);
+// showing the tab marks the chat read (handleOfficerChatRead, from the pane's
+// script). 🔴 NO BELL ENTRY AND NO PUSH (operator decision: no pushes but
+// decisions): the notifications never count an officer chat lane
+// (agents.notAnOfficerChatLane), so this tab's dot is the one place a reply
+// waiting shows. The mark is the chat session's own read_at, and the dot is
+// ListChats' unread rule (agents.unreadReply: an assistant TEXT row written
+// after it) — the person's own chat only, so no one else ever sees it.
+
+// officerChatSessionOf is the viewer's chat session with officer v of scope
+// sc, its agent and the context to read it in; ok false when there is none
+// (no chat yet, or the viewer may not chat with it here).
+func (s *Server) officerChatSessionOf(ctx context.Context, sc officerScope, v declaredOfficerView) (agents.ChatSession, agents.Agent, context.Context, bool) {
+	if !s.officerChatAvailable(sc, v) {
+		return agents.ChatSession{}, agents.Agent{}, nil, false
+	}
+	o, _, ok := s.officerChatOfficer(sc, v)
+	if !ok {
+		return agents.ChatSession{}, agents.Agent{}, nil, false
+	}
+	return s.operatorChatSession(ctx, o, officers.OperatorChatID(authz.MustFrom(ctx).UserID, o.Owner, o.ID))
+}
+
+// officerChatUnread reports whether the viewer's chat with officer v holds a
+// reply they have not seen (its session's unread mark, ListChats' rule).
+func (s *Server) officerChatUnread(ctx context.Context, sc officerScope, v declaredOfficerView) bool {
+	sess, a, octx, ok := s.officerChatSessionOf(ctx, sc, v)
+	cs, isChats := s.ext.Agents.(agents.ChatStore)
+	if !ok || !isChats {
+		return false
+	}
+	list, err := cs.ListChats(octx, a.ID)
+	if err != nil {
+		s.logger.Printf("officers: %s: read the unread mark of chat session %d: %v", v.ID, sess.ID, err)
+		return false
+	}
+	for _, c := range list {
+		if c.ID == sess.ID {
+			return c.Unread
+		}
+	}
+	return false
+}
+
+// handleOfficerChatRead is POST /officers/{officer}/chat/read: the viewer has
+// the Chat tab on screen — their chat with the officer is read now. Answered
+// 204 whether or not there was a chat to mark.
+func (s *Server) handleOfficerChatRead(w http.ResponseWriter, r *http.Request) {
+	sc, v, ok := s.officerChatTabRead(w, r, "chat read mark")
+	if !ok {
+		return
+	}
+	if sess, _, octx, ok := s.officerChatSessionOf(r.Context(), sc, v); ok {
+		if err := s.ext.Agents.MarkSessionRead(octx, sess.ID); err != nil {
+			s.logger.Printf("officers: %s: mark chat session %d read: %v", v.ID, sess.ID, err)
+			http.Error(w, "could not mark the chat read", http.StatusInternalServerError)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleOfficerChatQuestions is GET /officers/{officer}/chat-questions: the

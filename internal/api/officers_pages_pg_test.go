@@ -277,6 +277,7 @@ func TestAnotherOwnerCannotReadOrChangeAnOfficer(t *testing.T) {
 		{http.MethodPost, "/daily-limit", url.Values{"daily_usd": {"3"}}},
 		{http.MethodGet, "/chat-log", nil},
 		{http.MethodGet, "/chat-questions", nil},
+		{http.MethodPost, "/chat/read", url.Values{}},
 	}
 	for _, c := range routes {
 		for _, q := range []string{"", "?owner=1"} {

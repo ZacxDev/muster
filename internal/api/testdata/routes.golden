@@ -484,6 +484,7 @@ POST /officers/spawns/{id}/share
 POST /officers/spawns/{id}/unshare
 POST /officers/{officer}/charter
 POST /officers/{officer}/chat
+POST /officers/{officer}/chat/read
 POST /officers/{officer}/chat/cards/{card}/approve
 POST /officers/{officer}/chat/cards/{card}/reject
 POST /officers/{officer}/daily-limit

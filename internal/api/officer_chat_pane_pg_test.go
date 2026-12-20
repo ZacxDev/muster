@@ -207,6 +207,54 @@ func TestTheOfficerChatsQuestionsAreTheirOwnSlot(t *testing.T) {
 	}
 }
 
+// TestTheChatTabShowsAnUnseenReplyAndShowingItReadsIt: the officer chat has
+// its own unread mark. A reply of the officer's the person has not seen draws
+// a dot after the page's Chat tab label (never a bell entry: the
+// notifications count no officer chat lane — the store's test,
+// TestAnOfficerChatLaneIsNeverAnAgentsLatest); POST /officers/{id}/chat/read —
+// what the pane's script sends while the tab is on screen — takes it away.
+// Another person's view of the same officer has no dot: the mark is read off
+// the viewer's own chat only.
+//
+// RED at 792c9b045: no dot at all (and no read route: 404).
+func TestTheChatTabShowsAnUnseenReplyAndShowingItReadsIt(t *testing.T) {
+	gw := &laneChat{reply: func() (string, error) { return "Three drafts are ready.", nil }}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	wipeCards(t)
+	t.Cleanup(func() { wipeCards(t) })
+	const dot = `data-officer-chat-unread=""`
+	if page := w.officerPage(); strings.Contains(page, dot) {
+		t.Fatal("a chat with nothing in it draws the unread dot")
+	}
+	if rec := w.post(tChatPath, url.Values{"text": {"What is ready?"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("send: %d", rec.Code)
+	}
+	w.srv.WaitForOfficerChats()
+	page := w.officerPage()
+	tab := page[strings.LastIndex(page[:strings.Index(page, ">Chat<")], "<"):]
+	if i := strings.Index(tab, "</button>"); i < 0 || !strings.Contains(tab[:i], dot) {
+		t.Fatalf("the Chat tab draws no dot for the unseen reply:\n%.600s", tab)
+	}
+	// Another person's view of the officer: no chat of theirs, no dot.
+	v, found, err := w.srv.officerView(asUser(1), 1, builtinOfficerID)
+	if err != nil || !found {
+		t.Fatalf("the officer: %v %v", found, err)
+	}
+	sc := officerScope{Owner: 1, Manage: true}
+	if !w.srv.officerChatUnread(asUser(1), sc, v) {
+		t.Fatal("CONTROL: the person's own chat does not read unread")
+	}
+	if w.srv.officerChatUnread(asUser(2), sc, v) {
+		t.Error("another person reads the person's chat as unread")
+	}
+	if rec := w.post(tChatPath+"/read", url.Values{}); rec.Code != http.StatusNoContent {
+		t.Fatalf("the read mark: %d %.300s", rec.Code, rec.Body.String())
+	}
+	if page := w.officerPage(); strings.Contains(page, dot) {
+		t.Error("the Chat tab still draws the dot after the chat was read")
+	}
+}
+
 // jsonInt is n in decimal.
 func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
 
