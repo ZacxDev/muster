@@ -287,7 +287,7 @@ ask, `page_tools.go` for pages, `morning_report.go` for the report):
 
 | what | where it is instead | why |
 |---|---|---|
-| muster's own question about a plugin message nothing routed — a direct message or agent mail muster could not place in a session (`… Not routed to a session …`) | the Asks page and its badge, with **No action needed** | its answer settles the message and sends nothing to anybody |
+| muster's own question about **any** plugin message nothing routed and its plugin did not mark a status message — from every plugin: a direct message, agent mail, a `no_reply` release approval or review request, whatever muster could not place in a session (`… Not routed to a session …`, or not acted on after 15 minutes) | the Asks page and its badge, with **No action needed** | its answer settles the message and sends nothing to anybody; a message that needs you is read there, not on your phone |
 | a new version of a page an agent published (`page_update`) | the page, which shows its current version when you open it | you heard of the page once (`Page ready`); only your own script's publish with `notify` pushes a version |
 | the morning report, unless `MUSTER_MORNING_REPORT_PUSH=1` | the chief panel's **This morning** link (once today's report is written), and `/morning` | it decides nothing ([configuration.md](configuration.md)) |
 

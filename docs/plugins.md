@@ -824,8 +824,10 @@ from an address that does not take replies. Then:
 
 `no_reply` does **not** mean the message needs nothing: a message nobody may
 reply to can still need your owner (a release approval, a review request), and
-it raises an ask like any other. To say a message needs nothing, send
-[`class: "status"`](#class-status).
+muster puts it in front of them like any other — on the Asks page and its
+badge, as muster's own ask, which is **not pushed** (no ask muster raises about
+a message nothing routed is: [push.md](push.md#what-is-not-pushed)). To say a
+message needs nothing, send [`class: "status"`](#class-status).
 
 #### `class: "status"`
 

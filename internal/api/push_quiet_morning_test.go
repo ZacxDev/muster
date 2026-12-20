@@ -21,13 +21,13 @@ func TestTheMorningReportPushesWhenItsPushIsOn(t *testing.T) {
 	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Users: stubUsers{}, Push: pushes, MorningReport: &MorningReport{Store: store, Push: true}})
 	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaSession})
-	pushed, err := s.morningReportFor(ctx, 1, morning.Day{Date: "2030-01-02"})
+	pushed, err := s.morningReportFor(ctx, 1, morning.Day{Date: "2000-01-02"})
 	s.WaitForPushes()
 	if err != nil || !pushed {
 		t.Fatalf("morningReportFor = %v, %v; want pushed", pushed, err)
 	}
 	got := pushes.shown(morning.PushTag)
-	if len(got) != 1 || store.claims != 1 || got[0].Data["url"] != morningDatePath("2030-01-02") {
-		t.Fatalf("%d push(es) %+v, %d claim(s); want one of each, opening %s", len(got), got, store.claims, morningDatePath("2030-01-02"))
+	if len(got) != 1 || store.claims != 1 || got[0].Data["url"] != morningDatePath("2000-01-02") {
+		t.Fatalf("%d push(es) %+v, %d claim(s); want one of each, opening %s", len(got), got, store.claims, morningDatePath("2000-01-02"))
 	}
 }

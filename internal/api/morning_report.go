@@ -216,10 +216,12 @@ func (s *Server) morningReportFor(octx context.Context, owner int64, day morning
 	return true, nil
 }
 
-// morningLink is the chief panel's way into today's morning report (ctx's
-// principal's own, today in the report's zone): its page when that report
-// exists, "" when the report is off, not written yet, or cannot be read. With
-// its push off by default, this is where the report is found.
+// morningLink is the chief panel's way into the latest morning report (ctx's
+// principal's own, dates in the report's zone): today's page when it exists,
+// else yesterday's when that is the newest — between midnight and the report
+// time, the one just written — and "" when the report is off, none that
+// recent exists, or it cannot be read. With its push off by default, this is
+// where the report is found.
 func (s *Server) morningLink(ctx context.Context) string {
 	mr := s.ext.MorningReport
 	if mr == nil || mr.Store == nil {
@@ -229,16 +231,25 @@ func (s *Server) morningLink(ctx context.Context) string {
 	if loc == nil {
 		loc = time.UTC
 	}
-	date := s.now().In(loc).Format("2006-01-02")
-	_, have, err := mr.Store.Get(ctx, date)
+	now := s.now().In(loc)
+	today := now.Format("2006-01-02")
+	_, have, err := mr.Store.Get(ctx, today)
 	if err != nil {
 		s.logger.Printf("morning report: read today's for the chief panel: %v", err)
 		return ""
 	}
-	if !have {
+	if have {
+		return morningDatePath(today)
+	}
+	latest, have, err := mr.Store.Latest(ctx)
+	if err != nil {
+		s.logger.Printf("morning report: read the latest for the chief panel: %v", err)
 		return ""
 	}
-	return morningDatePath(date)
+	if yesterday := now.AddDate(0, 0, -1).Format("2006-01-02"); have && latest.Date == yesterday {
+		return morningDatePath(yesterday)
+	}
+	return ""
 }
 
 // capLines is ls cut to morningLinesMax.

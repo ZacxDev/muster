@@ -1696,8 +1696,8 @@ can still send feedback.
   push says which) — opening the page's screen, where Revoke is.
 
 They are three toggles on Account → Notifications: **An agent published a page
-for you**, **An agent published a new version of one of your pages** (its own:
-today only your own script's `notify` publish sends it)
+for you**, **Your own script published a new version of one of your pages**
+(its own: only your script's `notify` publish sends it)
 and **An agent shared one of your pages without asking**. 🔴 The
 last is its own on purpose: it is the one notice that a page went public
 with nobody approving it, so muting "a page is ready" must never also mute it.

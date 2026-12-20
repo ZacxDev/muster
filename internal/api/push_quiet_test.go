@@ -132,14 +132,14 @@ func TestAPagesNewVersionPushesNothing(t *testing.T) {
 }
 
 // quietMornings is the morning store in memory: one owner's report of
-// 2030-01-02, already recorded, not quiet. ClaimPush counts its calls.
+// 2000-01-02, already recorded, not quiet. ClaimPush counts its calls.
 type quietMornings struct {
 	morning.Store
 	claims int
 }
 
 func (m *quietMornings) Get(context.Context, string) (morning.Row, bool, error) {
-	return morning.Row{Date: "2030-01-02", Questions: 2}, true, nil
+	return morning.Row{Date: "2000-01-02", Questions: 2}, true, nil
 }
 
 func (m *quietMornings) ClaimPush(context.Context, string, time.Time) (bool, error) {
@@ -157,7 +157,7 @@ func TestTheMorningReportIsNotPushedByDefault(t *testing.T) {
 	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Users: stubUsers{}, Push: pushes, MorningReport: &MorningReport{Store: store}})
 	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaSession})
-	pushed, err := s.morningReportFor(ctx, 1, morning.Day{Date: "2030-01-02"})
+	pushed, err := s.morningReportFor(ctx, 1, morning.Day{Date: "2000-01-02"})
 	s.WaitForPushes()
 	if err != nil || pushed {
 		t.Fatalf("morningReportFor = %v, %v; want not pushed, no error", pushed, err)
