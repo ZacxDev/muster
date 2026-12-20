@@ -995,6 +995,9 @@ type DueContentEntry struct {
 	// date in THIS entry's zone (contentConsumedToday, the cap rule's own
 	// count), never below 0. At 0 a draft filed for it waits for the owner.
 	SetDayLeft int `json:"set_day_left"`
+	// SetTitle is the title of the content set the entry belongs to, as its
+	// owner approved it.
+	SetTitle string `json:"set_title"`
 }
 
 // DueContentMedia is one bound medium as officer_content_due lists it.
@@ -1089,7 +1092,7 @@ func (s *PGStore) ContentDue(ctx context.Context, officer string, now time.Time)
 			if st != ContentStateDue && st != ContentStateInVeto && !(st == ContentStateWaitingMedia && !ContentToday(now, e.TZ).Before(e.PostOn)) {
 				continue
 			}
-			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
+			d := DueContentEntry{EntryID: e.ID, SetID: cs.ID, SetTitle: cs.Title, Key: e.Key, Plugin: name, Venue: e.Venue, Kind: e.TargetKind, Body: e.Body,
 				PostOn: e.PostOnText(), TZ: e.TZ, State: st, MediaN: len(e.MediaSHA256), Media: dueMediaOf(e), VetoEnds: VetoEndsAt(cs, e)}
 			k := dayKey{cs.ID, e.Venue, e.TZ}
 			n, ok := consumed[k]

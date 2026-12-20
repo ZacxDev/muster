@@ -2192,8 +2192,10 @@ be filed is refused then, naming its key.
    Tapping the push opens the review on the Asks page. An entry
    whose set named its hashes takes exactly those bytes.
 4. **Post it**: `officer_content_due` lists the officer's entries whose day
-   has come, each with its state (`due`, `waiting_for_media`, `in_veto`) and
-   the draft already filed for it, and its bound media in order (a
+   has come, each with its state (`due`, `waiting_for_media`, `in_veto`),
+   its `set_id` and `set_title` (the title of the content set it belongs to,
+   so an officer can apply a rule its owner keyed on the set), the draft
+   already filed for it, and its bound media in order (a
    carousel's, the cover first): each medium's `ref` (`<entry key>/<n>`,
    1-based), its `sha256`, its `content_type` and the `path` its bytes are
    read from. Each entry also carries `set_day_left`: how many more entries

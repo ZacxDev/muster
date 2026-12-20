@@ -1154,7 +1154,7 @@ does. No names (`MON`) or `@daily`. muster checks every 30 seconds:
 6. Posts its owner already approved as an [approved content
    set](plugins.md#approved-content-sets) are listed by `officer_content_due`
    (offered with `officer_post_draft`): each entry whose day has come, its
-   exact body, its media count, its state and `set_day_left` (how many more
+   exact body, its set's `set_title`, its media count, its state and `set_day_left` (how many more
    of its set on its venue muster would still approve today; at 0 the
    officer skips it until a later day). The officer files a due entry
    with `officer_post_draft` and `content_entry`, the body exactly as listed;
