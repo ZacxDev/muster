@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/cctranscript"
@@ -274,11 +276,17 @@ func (s *Server) agentTail(ctx context.Context, id int64) ([]focus.Entry, error)
 	if err != nil {
 		return nil, errNoSession
 	}
-	sessions, err := s.ext.Agents.ListSessions(ctx, a.ID)
-	if err != nil || len(sessions) == 0 {
+	// Its newest conversation that is not an officer chat lane
+	// (latestSessionFor): a person's chat with an officer is theirs, and
+	// focus is read for the agent's owner — a team's, for a team officer.
+	latest, err := s.latestSessionFor(ctx, a, false)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, sessions[0].ID, focusAgentMessages)
+	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, latest.ID, focusAgentMessages)
 	if err != nil {
 		return nil, err
 	}
