@@ -58,7 +58,7 @@ const OfficerChatMovedPrefix = "officer-chat-moved:"
 
 // OfficerChatKeyPrefix heads every officer chat lane's session key (a
 // person's chat with an officer, or an HQ chat): officers.ChatSessionKeyPrefix,
-// pinned to it by TestTheOfficerChatKeyPrefixesAreTheOfficersOwn.
+// pinned to it by TestThePersonChatKeyPrefixIsTheOfficersOwn.
 const OfficerChatKeyPrefix = "officer-chat:"
 
 // PersonChatIDPrefix heads a PERSON'S chat id with an officer
