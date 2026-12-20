@@ -809,7 +809,7 @@ it**. The conversation is, above a line, **what it did in that run**: the
 messages of the copy that ran it, in that copy's own conversation, from the
 message muster sent the turn that took the work to the work's end (at most
 200; the line says when there was more). muster records which copy took an
-item when it takes it (`officer_items.ran_by`, migration `0256`: the claim
+item when it takes it (`officer_items.ran_by`, migration `0257`: the claim
 writes it and nothing clears it, where `claimed_by` is cleared when the work
 ends); a run taken before that, or by a copy that is gone, says so and shows
 its card alone.

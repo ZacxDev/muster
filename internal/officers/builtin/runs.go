@@ -15,7 +15,7 @@ import (
 // docs/officers-builtin.md "A run as a chat"). A run is one of an officer's
 // items: what queued it (its schedule, its kind, who), what it was sent (its
 // payload, and the prompt in it: SchedulePrompt), which of its copies ran it
-// (ran_by, 0256: kept after it finished, where claimed_by is cleared) and
+// (ran_by, 0257: kept after it finished, where claimed_by is cleared) and
 // when, and how it ended (its outcome, headline, report and summary).
 // ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ type Run struct {
 	// officer_complete (0234); Summary its full report.
 	Headline, Checked, Did, Proposes, NeedsYou, Summary string
 	// RanBy is the instance that last claimed it ("" for none, or claimed
-	// before 0256); ClaimedAt when (nil: never claimed).
+	// before 0257); ClaimedAt when (nil: never claimed).
 	RanBy     string
 	ClaimedAt *time.Time
 	// CreatedAt is when it was queued; UpdatedAt when it last changed (its

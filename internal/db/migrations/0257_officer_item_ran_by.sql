@@ -1,4 +1,4 @@
--- muster 0256 — WHICH OF ITS COPIES RAN AN OFFICER'S ITEM, KEPT AFTER IT
+-- muster 0257 — WHICH OF ITS COPIES RAN AN OFFICER'S ITEM, KEPT AFTER IT
 -- FINISHED (internal/officers/builtin backend.go Claim and ClaimNext, runs.go
 -- RunOf; internal/api officer_run_chat.go; docs/officers-builtin.md "A run as
 -- a chat").
@@ -20,7 +20,7 @@
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   ALTER TABLE public.officer_items DROP COLUMN IF EXISTS ran_by;
---   DELETE FROM schema_migrations WHERE version = 256;
+--   DELETE FROM schema_migrations WHERE version = 257;
 
 SET LOCAL lock_timeout = '3s';
 

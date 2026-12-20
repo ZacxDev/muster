@@ -35,7 +35,7 @@ import (
 // WHERE A RUN RAN. A builtin officer's run is one of its items, worked in its
 // instance's OWN conversation (the instance's latest session that is no
 // chat lane — where the wake loop's prompt goes). The item records which copy
-// ran it (officer_items.ran_by, 0256: written by the claim, kept after the
+// ran it (officer_items.ran_by, 0257: written by the claim, kept after the
 // item finishes) and when (claimed_at, and its finish): the Chat tab draws
 // that conversation over that span, read-only, from the turn that started it
 // (runConversation).
