@@ -101,3 +101,37 @@ func TestEmptyOfficerEgressLeavesTheOfficerLockAsToday(t *testing.T) {
 		t.Errorf("officer network = %+v, want %+v", got, want)
 	}
 }
+
+// TestOfficerReachesPublicAddressesIsReadOffTheOfficersOwnNetwork pins
+// OfficerReachesPublicAddresses as literals per configuration — locked on
+// Kubernetes (bare, with the connect port, with the officer egress blocks and
+// DNS), unconfined in the Compose container — AND as a relationship with the
+// network Build gives an officer's spec under the same configuration: it says
+// "reaches" exactly when that network is unconfined or keeps a public port.
+// So a change to the officer's network this answer does not follow reds here.
+func TestOfficerReachesPublicAddressesIsReadOffTheOfficersOwnNetwork(t *testing.T) {
+	compose := ccConfig()
+	compose.ComposeContainer = true
+	connect := lockedConfig()
+	connect.ConnectURL, connect.ConnectPort = "http://muster.example.test:18191", 18191
+	for _, c := range []struct {
+		name string
+		cfg  Config
+		want bool
+	}{
+		{"kubernetes", lockedConfig(), false},
+		{"kubernetes, connect port", connect, false},
+		{"kubernetes, officer egress blocks and DNS", officerEgressConfig(true), false},
+		{"compose container", compose, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := OfficerReachesPublicAddresses(c.cfg); got != c.want {
+				t.Errorf("OfficerReachesPublicAddresses = %v, want %v", got, c.want)
+			}
+			n := mustBuild(t, ccAgent(), c.cfg, officerSession).Network
+			if open := !n.Isolate || len(n.PublicEgressTCPPorts) > 0; open != c.want {
+				t.Errorf("the officer's built network %+v: reaches public = %v, but the answer is %v", n, open, c.want)
+			}
+		})
+	}
+}

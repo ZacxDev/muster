@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/json"
 	"net/url"
 	"strconv"
 
@@ -133,6 +134,12 @@ type ComposerView struct {
 	// control does not vanish without a word. False draws nothing — the zero
 	// value is the composer as it was.
 	DictateOff, UploadOff bool
+	// UploadOffWhy, set beside UploadOff, is why THIS composer's paperclip is
+	// muted when the feature itself is on (an egress-locked officer cannot
+	// fetch a file's link): the muted paperclip then says it, and links
+	// nowhere — the Features page could not change it. "" is the feature-off
+	// paperclip (AttachOffLabel, linking to Features).
+	UploadOffWhy string
 	// Pinned draws the composer position:fixed to the bottom of the VISIBLE
 	// viewport instead of as the last in-flow child of the page's column, and
 	// adds composerPinScript. The page must reserve the room it takes
@@ -144,6 +151,13 @@ type ComposerView struct {
 	// Rendered view sets it; nil — no database, or any other composer — draws
 	// neither. A disabled composer draws neither either.
 	Queue *ComposerQueue
+	// Log is the id of the conversation a Send is drawn in at once, as a
+	// pending bubble (composer_pending.go), when that is not the Rendered
+	// view's #mv-log: an officer's chat (OfficerChatComposer), whose page
+	// re-reads the log whole and says so (OfficerChatLogScriptHTML). "" is
+	// #mv-log where the page has one, else no bubble (the status line says
+	// "Sending…", as a Terminal view's does).
+	Log string
 	// DraftKey is the localStorage key its text is kept under as it is typed
 	// (composer_draft.go: MirrorDraftKey, AgentTerminalDraftKey); "" keeps no
 	// draft. A disabled composer keeps none either way.
@@ -182,15 +196,41 @@ type ComposerView struct {
 
 // OfficerChatComposer is an officer's chat box on its page: THE composer
 // (mirrorComposer: the box that grows, Enter to send and Shift+Enter for a
-// new line, the draft kept per officer, the same look) and its script
+// new line, the draft kept per officer, the microphone and the paperclip
+// where the server has them, the nonce, the same look) and its script
 // (mirrorComposerScript), which posts the message to v.SendPath without
 // leaving the page and settles it by the answer — or, without script, the
-// browser's own submit of the same form. It has no conversation of its own
-// to draw a pending message in (the chat log is the officer page's, which
-// re-reads itself on the turn's event), so it says "Sending…" in its status
-// line, as a Terminal view's does; a refusal's words come back there.
+// browser's own submit of the same form.
+//
+// A Send is drawn at once at the end of the officer's conversation (v.Log,
+// the standard chat log the page draws), as a pending bubble, exactly as on
+// a mirrored session's Rendered view: "Sending…", then "Sent", or failed
+// with Retry and Dismiss. The page re-reads its log whole (htmx) on the
+// turn's event and says so (OfficerChatLogScriptHTML), and the bubble is
+// settled by the row the server draws for that message in the same task.
 func OfficerChatComposer(v ComposerView) g.Node {
 	return g.Group{mirrorComposer(v), mirrorComposerScript()}
+}
+
+// OfficerChatLogScriptHTML is what an officer's chat log needs beside its
+// composer, for the page internal/api writes: the agent chat's long-reply
+// clamp (bubbleClampScript, which every chat view loads) and the hook that
+// tells the composer its log was swapped whole (musterPendingSends.redrawn,
+// composer_pending.go) — bound once on container, the element htmx swaps.
+// 🔴 htmx fires afterSwap in the swap's own task, so a pending bubble and
+// the row that settles it are never on screen together.
+func OfficerChatLogScriptHTML(container string) string {
+	q, _ := json.Marshal(container)
+	return nodeString(g.Group{bubbleClampScript(), Script(g.Raw(`
+(function () {
+  var el = document.getElementById(` + string(q) + `);
+  if (!el || el.__musterRedrawn) return;
+  el.__musterRedrawn = true;
+  el.addEventListener('htmx:afterSwap', function (e) {
+    if (e.target === el && window.musterPendingSends) window.musterPendingSends.redrawn();
+  });
+})();
+`))})
 }
 
 // MirrorComposerView is ComposerView under the name it had while only mirrored
@@ -486,6 +526,9 @@ func mirrorComposer(v ComposerView) g.Node {
 			// The chief's route, which the composer's script reads to tell a
 			// line to the chief from one to the pane (composer_pending.go).
 			g.If(v.Chief != nil, g.Attr("data-chief-path", MirrorChiefPath)),
+			// The conversation its pending bubbles are drawn in, when it is
+			// not #mv-log (ComposerView.Log).
+			g.If(v.Log != "", g.Attr("data-compose-log", v.Log)),
 			// The page may be hx-boost'ed (an agent's): a boosted form would be
 			// submitted by htmx as well as by the script.
 			hx("hx-boost", "false"),
@@ -522,7 +565,7 @@ func mirrorComposer(v ComposerView) g.Node {
 				g.If(v.Chief != nil, viewChiefToggle(v.Chief)),
 				// The paperclip: a button of the row, never inside the box
 				// (attach.go), shown collapsed and open alike.
-				attachControlOrOff(composerAttach, upload, uploadOff),
+				attachControlOrOff(composerAttach, upload, uploadOff, v.UploadOffWhy),
 				// One row: the box, between the paperclip and the mic — and,
 				// while recording, the waveform in its place (dictate.go).
 				g.If(!twoRows, box),

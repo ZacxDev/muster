@@ -105,9 +105,14 @@ const attachButtonClass = "press inline-flex min-h-[40px] min-w-[40px] shrink-0 
 // attachControlOrOff is the paperclip of the composer's button row:
 // attachControl, or — when attachments are off on this server (path "" and
 // off) — a MUTED paperclip in its place, linking to the feature's ⓘ sheet on the
-// Features page. Nothing for neither.
-func attachControlOrOff(ids attachIDs, path string, off bool) g.Node {
+// Features page — or, with why set, a muted paperclip saying why (a composer
+// whose reader cannot fetch a file's link, whatever the feature's state).
+// Nothing for neither.
+func attachControlOrOff(ids attachIDs, path string, off bool, why string) g.Node {
 	if path == "" && off {
+		if why != "" {
+			return attachUnreachableControl(ids, why)
+		}
 		return attachOffControl(ids)
 	}
 	return attachControl(ids, path)
@@ -125,6 +130,17 @@ const AttachOffLabel = features.AttachmentsName + " aren't turned on. An admin t
 func attachOffControl(ids attachIDs) g.Node {
 	return A(ID(ids.Off), Href(FeatureHref(features.Attachments)), g.Attr("data-feature-off", features.Attachments),
 		g.Attr("aria-label", AttachOffLabel), g.Attr("title", AttachOffLabel),
+		Class(attachButtonClass+" opacity-40 hover:opacity-100"),
+		g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`))
+}
+
+// attachUnreachableControl is the muted paperclip of a composer whose reader
+// cannot open an attached file (ComposerView.UploadOffWhy): the same place
+// and look as attachOffControl, saying why, and a link to nothing — turning
+// the feature on would not change it.
+func attachUnreachableControl(ids attachIDs, why string) g.Node {
+	return Span(ID(ids.Off), g.Attr("role", "img"), g.Attr("data-attach-unreachable", ""),
+		g.Attr("aria-label", why), g.Attr("title", why),
 		Class(attachButtonClass+" opacity-40 hover:opacity-100"),
 		g.Raw(`<svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`))
 }

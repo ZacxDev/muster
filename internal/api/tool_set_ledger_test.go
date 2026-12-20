@@ -101,9 +101,9 @@ func TestTheChiefOfficerToolSetIsOneSet(t *testing.T) {
 // exactly the own-state tools, so a fifth own-state tool cannot be offered in
 // the chat without the header telling the officer about it — and
 // officer_propose_instructions, since a chat is where its owner corrects it
-// (officer_instructions.go operatorChatInstructionsNote).
+// (internal/officers operatorChatInstructionsNote).
 func TestTheOperatorChatHeaderNamesEveryOwnStateTool(t *testing.T) {
-	h := operatorChatHeader(officers.Officer{ID: "scout:main", Backend: officers.BackendBuiltin})
+	h := officers.OperatorChatHeader(officers.Officer{ID: "scout:main", Backend: officers.BackendBuiltin})
 	var named []string
 	for _, n := range regexp.MustCompile(`\bofficer_[a-z_]+\b`).FindAllString(h, -1) {
 		if !slices.Contains(named, n) {

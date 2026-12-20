@@ -167,6 +167,22 @@ func claudeCodeNetworkFor(cfg Config, officer, poolLocked bool) provision.Networ
 	return n
 }
 
+// OfficerReachesPublicAddresses reports whether an officer instance's pod may
+// open a connection to an arbitrary public address — what it needs to fetch a
+// link on muster's public URL (a file attached in its chat: docs/uploads.md).
+//
+// 🔴 ONE RULE: it is read off the network an officer's spec IS built with
+// (claudeCodeNetworkFor, officer=true), never a second guess at it. True only
+// where that network is not confined (the Compose container) or keeps a public
+// egress port; an egress-locked officer's network keeps neither. The officer
+// egress settings ([Config.OfficerEgressCIDRs], [Config.OfficerEgressDNS]) do
+// not count: they admit the named blocks of the model's API, not muster's
+// address.
+func OfficerReachesPublicAddresses(cfg Config) bool {
+	n := claudeCodeNetworkFor(cfg, true, false)
+	return !n.Isolate || len(n.PublicEgressTCPPorts) > 0
+}
+
 // ComposeChiefAllowedMCPTools are the muster MCP tools the Compose chief runs
 // without a prompt (operator decision): reading the fleet and the board, and
 // routing work to a session — and asking its owner a question in its own chat

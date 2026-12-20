@@ -588,11 +588,26 @@ every agent's chat is drawn (the same bubbles, a tool call as a chip you can
 open), and keeps it up to date with no reload: it re-reads when a turn of your
 chat starts or ends (the page's event stream), when you send, and when a
 question is asked or answered — and every few seconds only while something is
-in flight; an idle chat is never re-read on a timer. Its message box is the
+in flight; an idle chat is never re-read on a timer. The conversation sits on
+the page, as an agent's does (no card around it), and a long reply is folded
+to its last lines with **Show more**, as in every chat. Its message box is the
 one every agent view has: it grows with what you type, **Enter** sends and
 **Shift+Enter** starts a new line, what you type is kept as a draft for that
-officer on this device, and a message is sent without leaving the page (with
-JavaScript off, the form is sent and you come back to the Chat tab). With no
+officer on this device, it has the [microphone](dictation.md) when the server
+has dictation (muted, linking to the Features page, when it does not) and the
+[paperclip](uploads.md#an-officers-chat) when the server has attachments **and
+the officer can fetch a file's link**. An officer in a pod (Kubernetes) cannot:
+its pod is egress-locked ([officers.md](officers.md#the-instances-network)),
+so it could never open the link a file is sent as, and its paperclip is muted,
+saying so. In the Compose container it is the live paperclip (muted, linking
+to the Features page, when the server has no attachments). A message is sent without
+leaving the page (with JavaScript off, the form is sent and you come back to
+the Chat tab). What you send shows at once at the end of the conversation,
+*Sending…*, and stays there as your message while it answers — while its
+instance is still starting too, and with the reason under it if the turn
+failed; a send that was refused turns red with **Retry** and **Dismiss**, as
+on a session's view. Each message is sent once: a repeat of the same send
+(its answer lost, the browser posting it again) starts no second turn. With no
 chat yet, it says what you can ask and offers its type's **starter prompts**
 (below): tap one and it is put in the message box — appended to anything you
 have typed — for you to send; a tap never sends. Your message goes to one

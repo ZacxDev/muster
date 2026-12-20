@@ -1,9 +1,11 @@
 # File attachments
 
 The composer on a mirrored window's Rendered and Terminal views, on a
-dispatched agent's Terminal view, and in your chief's chat
+dispatched agent's Terminal view, on an officer's Chat tab
+([Chat with it](officers-builtin.md#chat-with-it)), and in your chief's chat
 ([below](#the-chiefs-chat)) can attach files: tap the paperclip, paste an
-image, or drop a file on the composer. The file is uploaded at once and shows
+image, or drop a file on the composer (an officer's Chat tab only where the
+officer can fetch the link: [below](#an-officers-chat)). The file is uploaded at once and shows
 above the input as a chip (a thumbnail for an image, an icon for anything else,
 its name and size). × takes it off again and ends its link.
 
@@ -287,6 +289,25 @@ upload; the signed link in the message is what the chief uses.
 A message the chief's chat gives back to the box unsent (the chief stayed
 busy) comes back without its attachment lines: the box never shows a signed
 link. Attach the files again.
+
+## An officer's chat
+
+An officer's Chat tab has the same paperclip **only where the officer can
+fetch the link**. A file reaches the officer exactly as it reaches an agent: a
+signed link on `MUSTER_PUBLIC_URL` in the message, which the officer downloads
+itself. Where its instances run decides whether it can:
+
+| The officer runs | How it fetches the file |
+|---|---|
+| in a pod (Kubernetes) | **it cannot.** An officer's pod is egress-locked ([officers.md](officers.md#the-instances-network)): it reaches muster's connect port and nothing else — no public address, and no name resolution — so it could never open the link. Its Chat tab draws the **muted** paperclip, saying it can't open files attached here; tapping it does nothing. The officer egress settings (`MUSTER_OFFICER_EGRESS_CIDRS`, `MUSTER_OFFICER_EGRESS_DNS`) do not change this: they admit the model API's own address blocks, not muster's. |
+| in the Compose add-on's container | over the network its container is on, which is not confined, as the Compose chief does: the live paperclip. It needs to reach `MUSTER_PUBLIC_URL` from that container. |
+| on one of your machines (`runtime: host`) | it has no Chat tab: you chat with it in its window, whose composer has the paperclip ([chief's chat](#the-chiefs-chat), last row). |
+
+Which of the first two applies is read off the same configuration the pod's
+network is built from (`agentspec.OfficerReachesPublicAddresses`), never set
+separately, so the paperclip cannot offer a file the officer's pod cannot
+fetch. With attachments off on the server, a locked officer's paperclip says
+the officer's reason too: turning attachments on would not help it.
 
 ## Not done
 

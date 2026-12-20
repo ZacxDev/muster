@@ -1,7 +1,8 @@
 # Dictation
 
 Every message box can carry a microphone: a mirrored window's Rendered and
-Terminal views, a dispatched agent's chat and Terminal views, and the chief
+Terminal views, a dispatched agent's chat and Terminal views, an officer's
+Chat tab ([Chat with it](officers-builtin.md#chat-with-it)), and the chief
 panel. So does every answer box of the [Asks](attention.md) queue: the
 question's own page (`/asks/asks/<id>`), each question on the Asks list,
 and the questions shown on a session's page. In your own view of a
@@ -20,7 +21,9 @@ the chief's, a mirrored session's Rendered view). There the ↑ stands in for
 the card's own **Submit** or **Send**, so a spoken answer is sent exactly as a
 typed one; on a mirrored session's card, words in an **Other** box choose
 **Other**, as typing does. While dictation is off these card boxes draw no
-mic at all. An officer's Chat tab has no microphone, on its ask cards either.
+mic at all. An officer's ask cards in its Chat tab have no answer box (a
+question with no options is answered on its own page), so no microphone; its
+message box has one.
 
 To use it, tap the mic and speak. While it records, the box is replaced by a
 **live waveform** of your microphone, the time recorded so far, and a **×**.

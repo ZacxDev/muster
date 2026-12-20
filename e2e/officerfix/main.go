@@ -8,6 +8,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix activity <owner-id> <officer> <n>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix sourceask <owner-id> <officer>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix page <owner-id> <officer>   → prints the page id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chat <owner-id> <officer> <user-id>   → prints the agent id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix rmchat <owner-id> <officer>
 //
 //   - seed: for an officer the spec declared (through the admin API, so its
 //     type and def are muster's own), a plugin of that name and, as an officer
@@ -39,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/e2e/internal/e2edb"
+	"github.com/ZacxDev/muster/internal/officers"
 )
 
 func main() {
@@ -61,6 +64,11 @@ const (
 	SentRef       = "2122780902921224250"
 	RefusalDetail = "cadence: 1 days since the last post, next window tomorrow"
 	DoneSummary   = "Read four replies; none needed an answer."
+
+	// ChatAsk and ChatReply are chat's first exchange: the person's words
+	// and the officer's markdown reply (bold, code, a list and a link).
+	ChatAsk   = "What waits on me today?"
+	ChatReply = "**Two drafts** wait on you:\n\n- `release-notes` for Monday\n- a [reply](https://example.com/thread) to the export question"
 )
 
 func run(args []string) error {
@@ -202,6 +210,50 @@ func run(args []string) error {
 			return fmt.Errorf("page: version: %w", err)
 		}
 		fmt.Println(page)
+	case "chat":
+		// A person's chat with the officer, as its instance's chat lane
+		// leaves it (officer-chat-ui.spec.ts): the officer's instance 1 (an
+		// agent row of the owner's named officers.InstanceName), the person's
+		// chat session on it (officers.ChatSessionKey of OperatorChatID), and
+		// its first exchange: the person's turn behind muster's header, then
+		// the officer's markdown reply (ChatReply). Prints the agent id; the
+		// session and messages go with it (rmchat).
+		if len(args) != 4 {
+			return fmt.Errorf("usage: chat <owner-id> <officer> <user-id>")
+		}
+		user, err := strconv.ParseInt(args[3], 10, 64)
+		if err != nil {
+			return fmt.Errorf("chat: the user id: %w", err)
+		}
+		name := officers.InstanceName(args[2], 1)
+		var agent, sess int64
+		if err := conn.QueryRow(ctx, `INSERT INTO agents (owner_id, name, namespace, display_name, status, kicked_off)
+			VALUES ($1, $2, $3, $2, 'stopped', true) RETURNING id`, owner, name, "devpod-"+name).Scan(&agent); err != nil {
+			return fmt.Errorf("chat: agent: %w", err)
+		}
+		key := officers.ChatSessionKey(officers.OperatorChatID(user, owner, args[2]))
+		if err := conn.QueryRow(ctx, `INSERT INTO chat_sessions (agent_id, owner_id, session_key) VALUES ($1, $2, $3) RETURNING id`, agent, owner, key).Scan(&sess); err != nil {
+			return fmt.Errorf("chat: session: %w", err)
+		}
+		for i, m := range []struct{ role, text string }{
+			// The first turn as the lane stores it (header, then the words):
+			// the Chat tab must draw only the words.
+			{"user", officers.OperatorChatFirstTurn(officers.Officer{ID: args[2], Owner: owner}, ChatAsk)},
+			{"assistant", ChatReply},
+		} {
+			if _, err := conn.Exec(ctx, `INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, created_at)
+				VALUES ($1, $2, $3, $4, $5, now() - make_interval(mins => $6))`, agent, owner, sess, m.role, m.text, 10-i); err != nil {
+				return fmt.Errorf("chat: message %d: %w", i, err)
+			}
+		}
+		fmt.Println(agent)
+	case "rmchat":
+		if len(args) != 3 {
+			return fmt.Errorf("usage: rmchat <owner-id> <officer>")
+		}
+		if _, err := conn.Exec(ctx, `DELETE FROM agents WHERE owner_id = $1 AND name = $2`, owner, officers.InstanceName(args[2], 1)); err != nil {
+			return err
+		}
 	case "rmplugin":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: rmplugin <owner-id> <plugin-name>")

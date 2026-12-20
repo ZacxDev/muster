@@ -319,19 +319,23 @@ func (s *Server) officerChatTurnMoved(uid int64, o officers.Officer) {
 	s.broadcastTo(uid, EventChatTurn, officerChatEventID(o))
 }
 
-// operatorChatHeaderEnd ends the first turn's header (operatorChatHeader):
-// the page draws what follows it, the person's own words.
-const operatorChatHeaderEnd = "\n\n--- Your owner says:\n"
+// operatorChatWords is a stored user message of a person's chat with an
+// officer as its writer wrote it, and whether the chief wrote it: muster's
+// first-turn header cut off, then the chief's mark.
+//
+// The header is officers.OperatorChatHeaderCut's to cut: the same package
+// builds it (officers.OperatorChatFirstTurn), so reader and writer share one
+// definition — and it cuts only muster's own header, never a person's words
+// that hold its end marker (withTurnShown's in-flight turn holds the words
+// as sent, and must match).
+func operatorChatWords(text string) (words string, fromChief bool) {
+	return chiefChatWords(officers.OperatorChatHeaderCut(text))
+}
 
-// operatorChatHeader is the first turn of a person's chat with officer o:
-// who it talks to, and what it may do here.
-func operatorChatHeader(o officers.Officer) string {
-	return fmt.Sprintf("[muster] This is a chat on your page in muster with your owner, a person, not queue work. Answer them in plain words, briefly. "+
-		"Call %s first if you have not loaded your charter in this session. Read your own state with %s. When they want something of yours approved "+
-		"(a draft, your outreach batch), call %s: muster shows them a confirm card with the exact text and media, and only their own click decides it — "+
-		"you cannot approve anything, ever. When they ask you to re-file or drop a refusal, use %s or %s: each also only shows them a card to confirm. You take no queue work here: "+
-		"never claim, complete or release an item in this chat.",
-		officers.ToolBrief, officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop) + operatorChatInstructionsNote(o) + operatorChatHeaderEnd
+// chiefChatWords is text without the chief's mark (chiefChatMark), and
+// whether it had it.
+func chiefChatWords(text string) (string, bool) {
+	return strings.CutPrefix(text, chiefChatMark)
 }
 
 // runOperatorChat sends text as person uid's next turn in their chat with o:
@@ -403,7 +407,7 @@ var (
 )
 
 // operatorChatTurn is one attempt at the turn: the lane's first turn carries
-// operatorChatHeader, and a sent turn is marked seen on the lane.
+// officers.OperatorChatHeader, and a sent turn is marked seen on the lane.
 func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chatID, text string) (string, error) {
 	ok, err := lanes.Supports(ctx, o, n)
 	switch {
@@ -418,7 +422,7 @@ func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o
 	}
 	send := text
 	if marks.Seen == 0 {
-		send = operatorChatHeader(o) + text
+		send = officers.OperatorChatFirstTurn(o, text)
 	}
 	reply, err := lanes.Turn(ctx, o, n, chatID, send)
 	if errors.Is(err, officers.ErrChatLaneUnavailable) {
@@ -560,12 +564,7 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		msg := operatorChatMessage{Role: m.Role, Text: m.Content, At: m.CreatedAt}
 		switch m.Role {
 		case "user":
-			if _, after, found := strings.Cut(msg.Text, operatorChatHeaderEnd); found {
-				msg.Text = after
-			}
-			if after, found := strings.CutPrefix(msg.Text, chiefChatMark); found {
-				msg.Text, msg.FromChief = after, true
-			}
+			msg.Text, msg.FromChief = operatorChatWords(msg.Text)
 		case "assistant":
 		default:
 			continue

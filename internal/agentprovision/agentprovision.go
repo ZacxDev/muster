@@ -472,6 +472,14 @@ func (a *Adapter) UseClaudeCodeSession(f func(agents.Agent) (agentspec.ClaudeCod
 	a.ccSession = f
 }
 
+// OfficerReachesPublicAddresses reports whether the officer instances this
+// adapter builds may reach an arbitrary public address
+// (agentspec.OfficerReachesPublicAddresses over the adapter's own spec
+// config: the network their pods are built with).
+func (a *Adapter) OfficerReachesPublicAddresses() bool {
+	return agentspec.OfficerReachesPublicAddresses(a.spec)
+}
+
 // UseBeforeStop installs f, handed the agent's row on every Stop and Destroy
 // BEFORE the driver scales the instance to zero or removes it — while its pod
 // can still answer. internal/api's consumer usage collector is the one caller
