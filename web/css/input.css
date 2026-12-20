@@ -401,6 +401,17 @@
 }
 
 /*
+ * …except an officer's empty chat (ui.OfficerChatEmptyAttr): its line and
+ * starter prompts sit at the log's TOP, right under the questions, not at the
+ * foot of its fixed-height column under a tall blank gap. The spacer takes no
+ * room while the log holds that line; the first message takes the line out
+ * and the log is bottom-aligned again.
+ */
+#chat-log:has(> [data-officer-chat-empty])::before {
+  margin-bottom: 0;
+}
+
+/*
  * BOTH LISTS OF WAITING MESSAGES OPEN AT ONCE — Claude Code's own queue
  * (internal/ui/cc_queued.go) and muster's send queue (send_queue.go) — share
  * the room one alone may take: each one's rows are bounded at 6rem (or 12dvh)

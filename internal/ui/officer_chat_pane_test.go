@@ -3,6 +3,8 @@ package ui
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -191,4 +193,63 @@ func openTagOf(page, id string) string {
 	start := strings.LastIndex(page[:i], "<")
 	end := strings.Index(page[i:], ">")
 	return page[start : i+end+1]
+}
+
+// TestAnOfficersEmptyChatSitsUnderItsQuestions: an officer's chat with no
+// message draws its line and starter prompts at the TOP of #chat-log, right
+// under the questions slot — not at the foot of the fixed-height column under
+// a tall blank gap (every chat log is bottom-aligned by input.css's spacer).
+// Pinned on the structure the CSS keys on: the log's first element is the
+// line, marked data-officer-chat-empty (and still data-chat-empty, which the
+// composer's pending bubble takes out), the starters straight after it; and
+// input.css's rule that lets the spacer take no room while the log holds that
+// mark. The pane keeps its order — questions, then #chat-log (still the flex-1
+// scroller), then the composer — and a chat with messages carries no mark, so
+// it stays bottom-aligned. (The browser half: e2e officer-starter-tap.)
+//
+// RED at origin/main 0283b9e83: the line carried no mark and input.css had no
+// such rule, so the spacer took the log's free space above it.
+func TestAnOfficersEmptyChatSitsUnderItsQuestions(t *testing.T) {
+	v := officerPaneView()
+	v.Messages, v.Tail = nil, nil
+	v.Starters, v.StarterTarget = []string{"What waits on me?"}, "mv-input"
+	body, _, err := ChatLogBody(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := strings.TrimSpace(string(body))
+	const line = `<p data-chat-empty="" data-officer-chat-empty="" class="text-sm text-fg2">`
+	if !strings.HasPrefix(log, line) {
+		t.Errorf("the empty chat's log does not open on its marked line:\n%.600s", log)
+	}
+	if i, j := strings.Index(log, "</p>"), strings.Index(log, `<div data-officer-starters="">`); i < 0 || j != i+len("</p>") {
+		t.Errorf("the starters do not follow the line at once (line ends %d, starters at %d):\n%.900s", i, j, log)
+	}
+	css, err := os.ReadFile("../../web/css/input.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?m)^#chat-log:has\(> \[data-officer-chat-empty\]\)::before \{\s*margin-bottom: 0;\s*\}`).Match(css) {
+		t.Error("input.css has no rule letting #chat-log's spacer take no room in an officer's empty chat")
+	}
+	page := renderString(t, OfficerChatPane(v))
+	order := []string{`id="officer-chat-questions"`, `id="chat-log"`, `data-officer-chat-empty=""`, `data-officer-starters=""`, `<form id="mv-form"`}
+	last := -1
+	for _, s := range order {
+		i := strings.Index(page, s)
+		if i <= last {
+			t.Fatalf("the empty Chat tab is not in order at %q (%d after %d)", s, i, last)
+		}
+		last = i
+	}
+	if tag := openTagOf(page, "chat-log"); !strings.Contains(tag, " flex-1 ") || !strings.Contains(tag, " overflow-auto ") {
+		t.Errorf("#chat-log is no longer the column's flex-1 scroller: %s", tag)
+	}
+	full, _, err := ChatLogBody(officerPaneView())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(full), "data-officer-chat-empty") || strings.Contains(string(full), "data-chat-empty") {
+		t.Error("a chat with messages carries the empty chat's mark")
+	}
 }

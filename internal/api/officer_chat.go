@@ -219,7 +219,12 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 		return "", cerr
 	}
 	store := context.WithoutCancel(octx)
-	_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user", Content: text})
+	// ⚠ A failed store is logged, not retried: the turn was typed, so the lane
+	// has it. A lost FIRST turn (the one headed row) no longer hides the chat
+	// (officers.OperatorChatStart fails open without it).
+	if _, serr := s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user", Content: text}); serr != nil {
+		s.logger.Printf("officers: %s: store chat %s's turn on instance %s: %v", o.ID, chatID, o.InstanceLabel(n), serr)
+	}
 	// The reply, when there is one (as before). A PERSON'S chat with the
 	// officer (its page's Chat tab, which draws it as an agent chat) that
 	// answered stores the turn's parts instead, as every agent chat door does

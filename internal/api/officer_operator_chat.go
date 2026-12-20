@@ -341,6 +341,30 @@ func operatorChatWords(text string) (words string, fromChief bool) {
 	return chiefChatWords(officers.OperatorChatHeaderCut(text))
 }
 
+// operatorChatRows is a person's chat's stored messages as its readers show
+// them: msgs (oldest first) from the chat's first turn on
+// (officers.OperatorChatStart). Every message before it — the instance's
+// start-up prompt an instance's kickoff stored in the chat's session, and
+// anything else written there ahead of the person's first turn — is not the
+// chat's, and is left out; with no first turn among msgs, all of them are
+// shown (OperatorChatStart fails open). 🔴 ONE RULE FOR EVERY READER: the
+// Chat tab (officerChatLogView) and the chief/MCP readers
+// (operatorChatMessages) both read the chat through it.
+func operatorChatRows(msgs []agents.ChatMessage) []agents.ChatMessage {
+	var texts []string
+	var at []int // texts[i] is msgs[at[i]]
+	for i, m := range msgs {
+		if m.Role == "user" && (m.Kind == "" || m.Kind == "text") {
+			texts, at = append(texts, m.Content), append(at, i)
+		}
+	}
+	start := officers.OperatorChatStart(texts)
+	if start == officers.OperatorChatStartsEarlier {
+		return msgs
+	}
+	return msgs[at[start]:]
+}
+
 // chiefChatWords is text without the chief's mark (chiefChatMark), and
 // whether it had it.
 func chiefChatWords(text string) (string, bool) {
@@ -569,7 +593,7 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		return nil
 	}
 	var out []operatorChatMessage
-	for _, m := range msgs {
+	for _, m := range operatorChatRows(msgs) {
 		if m.Kind != "" && m.Kind != "text" {
 			continue
 		}

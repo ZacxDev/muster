@@ -2035,9 +2035,11 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// doubled up.
 		g.If(v.Surface != ChatSurfaceChiefPanel && v.Surface != ChatSurfaceViewStrip && v.Surface != ChatSurfaceOfficer && len(msgs) == 0 && !chatIsProvisioning(v.Status),
 			chatEmptyState()),
-		// An officer's chat with nothing in it yet: what to ask it.
+		// An officer's chat with nothing in it yet: what to ask it — at the
+		// log's TOP, right under its questions (OfficerChatEmptyAttr: the
+		// bottom-align rule in input.css steps aside for it).
 		g.If(v.Surface == ChatSurfaceOfficer && len(msgs) == 0,
-			P(g.Attr("data-chat-empty", ""), Class("text-sm text-fg2"), g.Text(OfficerChatEmpty))),
+			P(g.Attr("data-chat-empty", ""), g.Attr(OfficerChatEmptyAttr, ""), Class("text-sm text-fg2"), g.Text(OfficerChatEmpty))),
 		// …and its type's starter prompts, the chief's quick actions (a tap
 		// fills its box; the person sends).
 		g.If(v.Surface == ChatSurfaceOfficer && len(msgs) == 0 && len(v.Starters) > 0,

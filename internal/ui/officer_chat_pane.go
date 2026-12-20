@@ -61,6 +61,16 @@ type OfficerChatMode struct {
 	ReadPath string
 }
 
+// OfficerChatEmptyAttr marks an officer's empty chat's line (chatLogInner),
+// a child of #chat-log. 🔴 IT IS WHAT TOPS THE EMPTY CHAT: every chat log is
+// bottom-aligned (input.css, "Chat logs are bottom-aligned"), which drew the
+// line — and the starter prompts after it — at the foot of the fixed-height
+// column, a tall blank gap under the questions. While the log holds it, the
+// rule's spacer takes no room (input.css, "an officer's empty chat"), so the
+// line sits right under the questions; the first message (the server's, or a
+// pending bubble, which removes the line) brings the bottom-align back.
+const OfficerChatEmptyAttr = "data-officer-chat-empty"
+
 // OfficerChatUnreadAttr marks the Chat tab's unread dot.
 const OfficerChatUnreadAttr = "data-officer-chat-unread"
 

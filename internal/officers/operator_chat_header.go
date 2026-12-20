@@ -61,10 +61,54 @@ func OperatorChatFirstTurn(o Officer, words string) string {
 // words as sent, no header) no longer matches its stored message — the
 // bubble is drawn twice.
 func OperatorChatHeaderCut(text string) string {
+	words, _ := operatorChatFirstTurnWords(text)
+	return words
+}
+
+// operatorChatFirstTurnWords is THE reading of a stored user message as a
+// person's chat's first turn (OperatorChatFirstTurn's shape): the person's
+// words after muster's header, and true; text unchanged, and false, for a
+// message muster did not head. OperatorChatHeaderCut and OperatorChatStart
+// both read it here, so where a chat begins and what its first turn says
+// cannot disagree.
+func operatorChatFirstTurnWords(text string) (string, bool) {
 	if strings.HasPrefix(text, OperatorChatHeaderStart) {
 		if _, after, found := strings.Cut(text, OperatorChatHeaderEnd); found {
-			return after
+			return after, true
 		}
 	}
-	return text
+	return text, false
 }
+
+// OperatorChatStart is where a person's chat with an officer begins among its
+// stored user messages (texts, oldest first): the index of the first one that
+// is its first turn (OperatorChatFirstTurn's shape: the lane sends every
+// chat's first turn behind muster's header, and stores it as sent), or
+// OperatorChatStartsEarlier when none is.
+//
+// 🔴 A MESSAGE BEFORE THE CHAT'S FIRST TURN IS NOT THE PERSON'S, WHATEVER IT
+// SAYS. Nothing the person sends is stored before it (the lane's first stored
+// user row is always its first turn), so anything earlier was put in the
+// session by another writer — the instance's own start-up prompt, which an
+// instance's kickoff once stored in the newest session of the instance's agent
+// when that was a person's chat. It is read by POSITION, never by its words:
+// a person may type anything, and no rule here matches what they could type.
+//
+// 🔴 NO FIRST TURN FOUND FAILS OPEN: every message is the chat's. The first
+// turn is often simply GONE — older than the window read, or deleted by the
+// chat retention sweep (internal/api chatRetention) while the later turns,
+// which carry no header, remain. Reading its absence as "none of this is the
+// chat's" hid a whole chat for good. The cost of failing open is that a
+// start-up prompt stored with no first turn after it stays drawn.
+func OperatorChatStart(texts []string) int {
+	for i, t := range texts {
+		if _, first := operatorChatFirstTurnWords(t); first {
+			return i
+		}
+	}
+	return OperatorChatStartsEarlier
+}
+
+// OperatorChatStartsEarlier is OperatorChatStart's answer when texts hold no
+// first turn: the chat is taken to begin before every message read.
+const OperatorChatStartsEarlier = -1

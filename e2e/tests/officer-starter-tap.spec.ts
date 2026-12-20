@@ -33,6 +33,9 @@ const vps = [
 ];
 const typeOf = (key: string) => `e2est${key}${stamp}`;
 const idOf = (key: string) => `${typeOf(key)}:main`;
+// A second officer of the same type, whose chat stays empty (the tap test
+// sends a message in its own).
+const emptyIdOf = (key: string) => `${typeOf(key)}:quiet`;
 let server: Running | undefined;
 
 // Three prompts, pairwise distinct and none a prefix of another, so a fill
@@ -52,7 +55,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  const roster = vps.map((v) => ({ id: idOf(v.key), backend: 'builtin' }));
+  const roster = vps.flatMap((v) => [{ id: idOf(v.key), backend: 'builtin' }, { id: emptyIdOf(v.key), backend: 'builtin' }]);
   server = await startServer(versionA, officerStarterTapPort, {
     MUSTER_OFFICERS: JSON.stringify(roster),
     MUSTER_FOCUS_INTERVAL: '0',
@@ -83,6 +86,40 @@ for (const vp of vps) {
     test.use(vp.use);
     const id = idOf(vp.key);
     const type = typeOf(vp.key);
+
+    // AN EMPTY CHAT SITS UNDER ITS QUESTIONS: its line and starter prompts
+    // at the TOP of #chat-log, not at the foot of the fixed-height column
+    // under a tall blank gap (every chat log is bottom-aligned; input.css
+    // lets the spacer take no room while the log holds the empty line); and
+    // the composer is on screen.
+    // 🔴 RED at 0283b9e83: the line sat at the log's foot, hundreds of px down.
+    test("an officer's empty chat sits at the top of its log, the composer on screen", async ({ page }) => {
+      const quiet = emptyIdOf(vp.key);
+      const t = await api('PUT', `/api/officers/types/${type}`, { name: `Starter ${vp.key}`, charter: 'Read the queue each morning.', policy: { starter_prompts: STARTERS } });
+      expect(t.status, `the type is put: ${await t.text()}`).toBeLessThan(300);
+      const d = await api('PUT', `/api/officers/defs/${encodeURIComponent(quiet)}`, { enabled: true });
+      expect(d.status, `the def is put: ${await d.text()}`).toBeLessThan(300);
+
+      await signIn(page, origin);
+      await page.goto(`${origin}/officers/${encodeURIComponent(quiet)}?tab=chat`);
+      const log = page.locator('#chat-log');
+      const line = page.locator('#chat-log > [data-officer-chat-empty]');
+      const starters = page.locator('#chat-log > [data-officer-starters]');
+      await expect(line).toBeVisible();
+      await expect(starters).toBeVisible();
+      // The log is taller than its content (the gap would be there to see).
+      const lb = (await log.boundingBox())!;
+      const eb = (await line.boundingBox())!;
+      const sb = (await starters.boundingBox())!;
+      expect(lb.height, 'the log fills the column').toBeGreaterThan(sb.y + sb.height - lb.y + 100);
+      // The line at the log's top (its py-1 aside), the starters right under it.
+      expect(eb.y - lb.y, 'the empty line sits at the top of the log').toBeLessThan(16);
+      expect(sb.y - (eb.y + eb.height), 'the starters follow the line').toBeLessThan(24);
+      // The composer is on screen.
+      const vh = page.viewportSize()!.height;
+      const fb = (await page.locator('#mv-form').boundingBox())!;
+      expect(fb.y + fb.height, 'the composer is on screen').toBeLessThanOrEqual(vh + 1);
+    });
 
     test("a starter tap fills the officer's chat box, keeps a draft, and sends nothing", async ({ page }) => {
       const t = await api('PUT', `/api/officers/types/${type}`, { name: `Starter ${vp.key}`, charter: 'Read the queue each morning.', policy: { starter_prompts: STARTERS } });
