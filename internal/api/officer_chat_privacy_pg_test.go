@@ -1,10 +1,16 @@
 package api
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -14,9 +20,10 @@ import (
 // officer is a session on one of the officer's instances — a team agent,
 // which every member of the team may open. A member who is not that person
 // (a viewer, an operator who does not manage the officer) must not read it
-// through the instance's agent routes: its log, its page (named, or as the
-// agent's latest session), its session list or its session's partial. The
-// person's words, the officer's reply and its tool rows each carry a canary.
+// through the instance's agent routes: its log (named, or as the agent's
+// latest), its page (named, or bare: its session drawer and the session it
+// opens on), its notification link, or its read mark. The person's words, the
+// officer's reply and its tool rows each carry a canary.
 // CONTROL: the same member reads the team agent's OWN chat on the same
 // routes, so the routes are reachable and the canary is the scope; the
 // person reads their own chat there.
@@ -26,6 +33,75 @@ import (
 // session) and its page (named) — a pre-existing exposure that the tool
 // rows made larger.
 func TestATeamMemberCannotReadAPersonsOfficerChat(t *testing.T) {
+	f := newPersonChatFixture(t)
+	tw, w, inst, own, sid, canary := f.tw, f.tw.w, f.inst, f.own, f.sid, f.canary
+	s := strconv.FormatInt(sid, 10)
+	routes := []string{
+		"/ui/agents/" + inst.Name + "/chat-log?session=" + s,
+		"/ui/agents/" + inst.Name + "/chat-log",
+		"/agents/" + inst.Name + "?session=" + s,
+		// The bare page: its session drawer lists the agent's chats by their
+		// titles (the person's words), and it opens on its latest.
+		"/agents/" + inst.Name,
+	}
+	// CONTROL: the person whose chat it is still reads it there (the rule is
+	// the person's, not "nobody").
+	if rec := w.do(w.h, "GET", routes[0], "", cred{sessionUser: w.a.uid}); !strings.Contains(rec.Body.String(), "officer replies "+canary) {
+		t.Fatalf("CONTROL: the person cannot read their own officer chat on the instance (%d)", rec.Code)
+	}
+	// The notifications, first (opening a page may mark the instance's own
+	// session read): the person's chat is neither counted nor linked; the
+	// instance's own unread reply is (CONTROL: the panel lists the instance).
+	for _, who := range []isoUser{tw.v, w.b} {
+		body := w.do(w.h, "GET", "/ui/notifications", "", cred{sessionUser: who.uid}).Body.String()
+		if strings.Contains(body, "session="+s) {
+			t.Errorf("LEAK: %s's notifications link the person's officer chat:\n%.2000s", who.name, body)
+		}
+		if !strings.Contains(body, "session="+strconv.FormatInt(own.ID, 10)) {
+			t.Errorf("CONTROL: %s's notifications do not link the instance's own session:\n%.2000s", who.name, body)
+		}
+	}
+	for _, who := range []isoUser{tw.v, w.b} {
+		for _, p := range routes {
+			rec := w.do(w.h, "GET", p, "", cred{sessionUser: who.uid})
+			// The bare page answers with a redirect to the session it opens
+			// on: followed once, and its address read too.
+			if loc := rec.Header().Get("Location"); rec.Code/100 == 3 && loc != "" {
+				if strings.Contains(loc, "session="+s) {
+					t.Errorf("LEAK: %s (a member, not the person) GET %s is sent to the person's officer chat (%s)", who.name, p, loc)
+				}
+				rec = w.do(w.h, "GET", loc, "", cred{sessionUser: who.uid})
+			}
+			if strings.Contains(rec.Body.String(), canary) {
+				t.Errorf("LEAK: %s (a member, not the person) GET %s → %d carries the person's officer chat", who.name, p, rec.Code)
+			}
+		}
+		// Its read mark is not theirs to set.
+		if rec := w.do(w.h, "POST", "/agents/sessions/"+s+"/read", "", cred{sessionUser: who.uid}); rec.Code == http.StatusNoContent {
+			t.Errorf("%s marked the person's officer chat read (204)", who.name)
+		}
+		// CONTROL: the team agent's own chat is readable to them there.
+		if rec := w.do(w.h, "GET", "/ui/agents/"+inst.Name+"/chat-log?session="+strconv.FormatInt(own.ID, 10), "", cred{sessionUser: who.uid}); rec.Code != http.StatusOK ||
+			!strings.Contains(rec.Body.String(), "ownwork"+w.suffix) {
+			t.Errorf("CONTROL: %s cannot read the instance's own chat (%d)", who.name, rec.Code)
+		}
+	}
+}
+
+// personChatFixture is a team's officer instance (a team agent) with its own
+// session, holding an unread reply, and — newer — the team manager A's chat
+// with the officer: A's words, a tool call and its result, and the officer's
+// reply, each carrying canary.
+type personChatFixture struct {
+	tw     *teamAgentWalk
+	inst   agents.Agent
+	own    agents.ChatSession
+	sid    int64
+	canary string
+}
+
+func newPersonChatFixture(t *testing.T) personChatFixture {
+	t.Helper()
 	tw := newTeamAgentWalk(t)
 	w := tw.w
 	const officer = "plan:team"
@@ -37,9 +113,6 @@ func TestATeamMemberCannotReadAPersonsOfficerChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Its own (non-chat) session first, then the person's (A, the team's
-	// manager) chat with the officer — the newest, so the instance's page
-	// would open on it.
 	own, err := as.LatestOrCreateSession(tw.teamCtx, inst.ID, inst.Name)
 	if err != nil {
 		t.Fatal(err)
@@ -65,30 +138,117 @@ func TestATeamMemberCannotReadAPersonsOfficerChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := strconv.FormatInt(sid, 10)
-	routes := []string{
-		"/ui/agents/" + inst.Name + "/chat-log?session=" + s,
-		"/ui/agents/" + inst.Name + "/chat-log",
-		"/agents/" + inst.Name + "?session=" + s,
-		"/agents/" + inst.Name,
-		"/agents/" + strconv.FormatInt(inst.ID, 10) + "/sessions",
+	// The person's chat is the instance's newest conversation.
+	if _, err := w.pool.Exec(w.sys, `UPDATE chat_sessions SET updated_at = now() + interval '1 minute' WHERE id = $1`, sid); err != nil {
+		t.Fatal(err)
 	}
-	// CONTROL: the person whose chat it is still reads it there (the rule is
-	// the person's, not "nobody").
-	if rec := w.do(w.h, "GET", routes[0], "", cred{sessionUser: w.a.uid}); !strings.Contains(rec.Body.String(), "officer replies "+canary) {
-		t.Fatalf("CONTROL: the person cannot read their own officer chat on the instance (%d)", rec.Code)
+	return personChatFixture{tw: tw, inst: inst, own: own, sid: sid, canary: canary}
+}
+
+// rowsIn is how many messages session sid holds, and how many of them say text.
+func (f personChatFixture) rowsIn(t *testing.T, sid int64, text string) (all, saying int) {
+	t.Helper()
+	if err := f.tw.w.pool.QueryRow(f.tw.w.sys, `SELECT count(*), count(*) FILTER (WHERE content LIKE '%' || $2 || '%') FROM chat_messages WHERE session_id = $1`,
+		sid, text).Scan(&all, &saying); err != nil {
+		t.Fatal(err)
 	}
-	for _, who := range []isoUser{tw.v, w.b} {
-		for _, p := range routes {
-			rec := w.do(w.h, "GET", p, "", cred{sessionUser: who.uid})
-			if strings.Contains(rec.Body.String(), canary) {
-				t.Errorf("LEAK: %s (a member, not the person) GET %s → %d carries the person's officer chat", who.name, p, rec.Code)
+	return all, saying
+}
+
+// TestATeamMembersMessageNeverLandsInAPersonsOfficerChat: the team's shared
+// room on an officer's instance is the instance's own conversation, never a
+// person's chat with the officer, even when that chat is the newest. An
+// operator member's message through the composer's POST and through the chat
+// socket — with no session named, and naming the room — lands in the
+// instance's own session; naming the person's chat is refused; and the
+// person's chat never gains a row. The machine door's delivery (POST
+// /api/agents/{name}/messages) picks the same session.
+//
+// RED at 96b6295e1: the room was the agent's latest session, the person's
+// chat, so B's words were stored in A's chat (2 more rows), and B's send
+// naming the instance's own session was refused as "not the team room".
+func TestATeamMembersMessageNeverLandsInAPersonsOfficerChat(t *testing.T) {
+	f := newPersonChatFixture(t)
+	w, inst, own, sid := f.tw.w, f.inst, f.own, f.sid
+	before, _ := f.rowsIn(t, sid, "")
+	send := func(text, session string) int {
+		form := url.Values{"text": {text}}
+		if session != "" {
+			form.Set("session", session)
+		}
+		return w.do(w.h, "POST", "/agents/"+inst.Name+"/send", form.Encode(), cred{sessionUser: w.b.uid}).Code
+	}
+	landed := func(text string) {
+		t.Helper()
+		eventuallyAPI(t, "B's message "+text+" stored in the instance's own session", func() bool {
+			_, n := f.rowsIn(t, own.ID, text)
+			return n == 1
+		})
+	}
+	if code := send("member bare "+w.suffix, ""); code != http.StatusNoContent {
+		t.Errorf("B's send with no session: %d; want 204", code)
+	} else {
+		landed("member bare " + w.suffix)
+	}
+	if code := send("member named "+w.suffix, strconv.FormatInt(own.ID, 10)); code != http.StatusNoContent {
+		t.Errorf("B's send naming the instance's own session: %d; want 204 (it is the team room)", code)
+	} else {
+		landed("member named " + w.suffix)
+	}
+	if code := send("member into A "+w.suffix, strconv.FormatInt(sid, 10)); code != http.StatusForbidden {
+		t.Errorf("B's send naming A's officer chat: %d; want 403", code)
+	}
+
+	// The chat socket, with no session named.
+	ts := httptest.NewServer(w.h)
+	t.Cleanup(ts.Close)
+	h := http.Header{}
+	h.Set("Cookie", sessionCookieFor(w.srv))
+	h.Set(isoUserHeader, strconv.FormatInt(w.b.uid, 10))
+	h.Set("Origin", ts.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	c, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/agents/"+inst.Name+"/ws", &websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		code := 0
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		t.Fatalf("B dials the instance's chat socket with no session: %v (%d)", err, code)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	go func() {
+		for {
+			if _, _, err := c.Read(ctx); err != nil {
+				return
 			}
 		}
-		// CONTROL: the team agent's own chat is readable to them there.
-		if rec := w.do(w.h, "GET", "/ui/agents/"+inst.Name+"/chat-log?session="+strconv.FormatInt(own.ID, 10), "", cred{sessionUser: who.uid}); rec.Code != http.StatusOK ||
-			!strings.Contains(rec.Body.String(), "ownwork"+w.suffix) {
-			t.Errorf("CONTROL: %s cannot read the instance's own chat (%d)", who.name, rec.Code)
-		}
+	}()
+	if err := c.Write(ctx, websocket.MessageText, []byte(`{"type":"message","text":"member socket `+w.suffix+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	landed("member socket " + w.suffix)
+
+	// The machine door's delivery session (deliverySession), as the
+	// instance's owner reads it: the instance's own conversation.
+	room, err := w.srv.deliverySession(f.tw.teamCtx, inst)
+	if err != nil || room.ID != own.ID {
+		t.Errorf("the machine door's delivery session is %d (%v); want the instance's own %d", room.ID, err, own.ID)
+	}
+
+	if after, _ := f.rowsIn(t, sid, ""); after != before {
+		t.Errorf("the person's officer chat went from %d to %d rows: a member's message landed in it", before, after)
+	}
+}
+
+// TestThePersonChatKeyPrefixIsTheOfficersOwn: the store's mark of a person's
+// chat with an officer (agents.PersonOfficerChatKeyPrefix) heads exactly the
+// keys officers builds for one, and no HQ chat lane's.
+func TestThePersonChatKeyPrefixIsTheOfficersOwn(t *testing.T) {
+	if k := officers.ChatSessionKey(officers.OperatorChatID(7, 3, "plan:main")); !strings.HasPrefix(k, agents.PersonOfficerChatKeyPrefix) {
+		t.Errorf("a person's chat key %q does not carry %q", k, agents.PersonOfficerChatKeyPrefix)
+	}
+	if k := officers.ChatSessionKey("c-41"); strings.HasPrefix(k, agents.PersonOfficerChatKeyPrefix) {
+		t.Errorf("an HQ chat lane's key %q carries the person-chat prefix", k)
 	}
 }

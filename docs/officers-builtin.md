@@ -624,6 +624,16 @@ chat. When none of its instances is running, muster starts one for the
 message. A turn that cannot be taken yet (its instance starting, its chat
 busy) is retried for up to 5 minutes.
 
+**Your chat with it is yours.** It runs as a session on one of the
+officer's instances, but nobody else reads or writes it there: not a member
+of its team (who may open a team officer's instances), and not an admin of
+the server either. On the instance's own page it is never the conversation
+that page opens on, never where a message typed there (or delivered by
+muster) goes, never in another person's session list or notifications, and a
+link naming it shows that person the instance's own conversation instead.
+Only you read it, here and on the instance's page; to write in it, use this
+tab.
+
 **Its questions to you, and what it did next, are in the chat too.** Its
 queue work runs in its instance's own session, not in your chat, so the Chat
 tab draws them in a section of their own, **Its questions to you**, above

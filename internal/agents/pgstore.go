@@ -1095,7 +1095,7 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) ORDER BY agent_id, `+latestSessionOrder, ids)
+		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) AND `+notAPersonsOfficerChat("session_key")+` ORDER BY agent_id, `+latestSessionOrder, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1113,10 +1113,11 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 // LatestOrCreateSession returns the agent's most-recently-updated session, or
 // creates one. The created session uses the LEGACY key (so a pre-sessions agent
 // keeps its gateway context) — the legacy key is UNIQUE, so a second call after
-// one exists takes the latest branch and never collides.
+// one exists takes the latest branch and never collides. A person's chat with
+// an officer is never its answer (notAPersonsOfficerChat).
 func (s *PGStore) LatestOrCreateSession(ctx context.Context, agentID int64, agentName string) (ChatSession, error) {
 	c, err := scanSession(s.pool.QueryRow(ctx,
-		`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
+		`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 AND `+notAPersonsOfficerChat("session_key")+` ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
 	if err == nil {
 		return c, nil
 	}
@@ -1633,9 +1634,11 @@ func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
 // id (the deep-link target). Unread = an assistant message created after its
 // session's read_at. Ordered by most-recent unread message first.
 //
-// 🔴 A MESSAGE IS A TEXT ROW (kind 'text'): a tool call's and its result's
-// rows are the transcript's chips, never a reply, so a turn that ran tools
-// counts as many unread as its replies, not its rows.
+// 🔴 A MESSAGE IS A TEXT ROW (unreadReply, ListChats' rule too), and a
+// person's chat with an officer is never counted or linked
+// (notAPersonsOfficerChat): it has no read mark of its own (the officer's Chat
+// tab is where it is read), and its link would hand its session to every
+// member who can open the officer's instance.
 //
 // The per-agent count sums unread assistant messages across all the agent's
 // sessions; the link target is the session with the newest updated_at (the one
@@ -1648,12 +1651,13 @@ func (s *PGStore) UnreadByAgent(ctx context.Context) ([]AgentUnread, error) {
 			       max(cm.created_at)      AS last_unread
 			FROM chat_messages cm
 			JOIN chat_sessions cs ON cs.id = cm.session_id
-			WHERE cm.role = 'assistant' AND cm.kind = 'text' AND cm.created_at > cs.read_at
+			WHERE `+unreadReply("cm", "cs")+` AND `+notAPersonsOfficerChat("cs.session_key")+`
 			GROUP BY cs.agent_id
 		),
 		target AS (
 			SELECT DISTINCT ON (agent_id) agent_id, id AS session_id
 			FROM chat_sessions
+			WHERE `+notAPersonsOfficerChat("session_key")+`
 			ORDER BY agent_id, updated_at DESC, id DESC
 		)
 		SELECT u.agent_id, a.name, a.display_name, a.display_name_source, t.session_id, u.cnt

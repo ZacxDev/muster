@@ -251,6 +251,9 @@ var _ eventChatter = (*agentgateway.Gateway)(nil)
 // telling emit its whole stream where the gateway can (eventChatter: its
 // tool rows too), else only its text.
 func (s *Server) officerChatEvents(ctx context.Context, a agents.Agent, sessionKey, text string, emit agents.StreamEmit) (string, error) {
+	if s.ext.Gateway == nil {
+		return "", errors.New("officers: no agent gateway to send a chat turn through")
+	}
 	if ec, ok := s.ext.Gateway.(eventChatter); ok {
 		return ec.ChatEvents(ctx, a, sessionKey, text, emit)
 	}

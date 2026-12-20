@@ -54,6 +54,35 @@ type OfficerChatStore interface {
 // session finds it and no MCP call naming it is a chat lane's.
 const OfficerChatMovedPrefix = "officer-chat-moved:"
 
+// PersonOfficerChatKeyPrefix heads the session key of a PERSON'S chat with an
+// officer (officers.ChatSessionKey of an officers.OperatorChatID:
+// "officer-chat:operator-<user>-<hex>"); an HQ chat's lane key does not carry
+// it. TestThePersonChatKeyPrefixIsTheOfficersOwn pins it to the builders.
+const PersonOfficerChatKeyPrefix = "officer-chat:operator-"
+
+// notAPersonsOfficerChat is the SQL condition, on a chat_sessions row (its
+// session_key column, named by col), that it is NOT a person's chat with an
+// officer. 🔴 A PERSON'S CHAT WITH AN OFFICER IS NEVER AN AGENT'S "LATEST"
+// CONVERSATION: it sits on one of the officer's instances, and an instance's
+// latest session is where muster delivers a message to it and where its page
+// opens — for a team officer, any member's. So no latest pick (the
+// delivery session, the page's opening one, the notification's link) and no
+// unread count ever lands on one; the person reads and writes it through the
+// officer's own chat route.
+func notAPersonsOfficerChat(col string) string {
+	return col + ` NOT LIKE '` + PersonOfficerChatKeyPrefix + `%'`
+}
+
+// unreadReply is THE SQL condition that a chat_messages row (alias cm) is an
+// unread reply of its session (alias cs): a TEXT row of the assistant's
+// written after the session was last read. 🔴 ONE RULE for the
+// notifications' counts (UnreadByAgent) and a chat's unread dot (ListChats):
+// a tool call's and its result's rows are the transcript's chips, never a
+// reply, so a turn that ran tools is as unread as its replies.
+func unreadReply(cm, cs string) string {
+	return cm + `.role = 'assistant' AND ` + cm + `.kind = 'text' AND ` + cm + `.created_at > ` + cs + `.read_at`
+}
+
 // ChatLaneMarks is a chat lane's marks (internal/officers ChatMarks): the
 // highest chat seq it has seen, the last one HQ took a reply for, and the
 // charter version it last loaded ("" for none).

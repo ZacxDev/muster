@@ -517,6 +517,13 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad session id", http.StatusBadRequest)
 		return
 	}
+	// Never another person's chat with an officer (otherPersonsOfficerChat):
+	// a team member could otherwise clear it, the same 404 as a session the
+	// viewer cannot read.
+	if sess, err := s.ext.Agents.GetSession(r.Context(), sid); err == nil && otherPersonsOfficerChat(r.Context(), sess) {
+		http.NotFound(w, r)
+		return
+	}
 	if err := s.ext.Agents.MarkSessionRead(r.Context(), sid); err != nil {
 		s.logger.Printf("agents: mark session %d read: %v", sid, err)
 		http.Error(w, "could not mark read", http.StatusInternalServerError)
@@ -1980,7 +1987,6 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
 		return agents.ChatSession{}, false
 	}
-	list = readableSessions(ctx, list)
 	if chief {
 		for _, sess := range list {
 			if sess.IsDefault {
@@ -1988,8 +1994,8 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 			}
 		}
 	}
-	if len(list) > 0 {
-		return list[0], true
+	if latest, err := s.latestSessionFor(ctx, a, false); err == nil {
+		return latest, true
 	}
 	return agents.ChatSession{}, false
 }
@@ -2652,27 +2658,25 @@ func otherPersonsOfficerChat(ctx context.Context, sess agents.ChatSession) bool 
 	return !ok || p.UserID != uid
 }
 
-// latestSessionFor is agent a's latest chat session the viewer may read
-// (never another person's officer chat: otherPersonsOfficerChat) — with
-// create, made when it has none such (LatestOrCreateSession's rule).
+// latestSessionFor is agent a's latest chat session — never a person's chat
+// with an officer (agents.PersonOfficerChatKeyPrefix: the store's
+// LatestOrCreateSession never answers one, so the page, the composer, the
+// socket and every muster delivery agree on it) — with create, made when it
+// has none.
 func (s *Server) latestSessionFor(ctx context.Context, a agents.Agent, create bool) (agents.ChatSession, error) {
 	if create {
-		latest, err := s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
-		if err != nil || !otherPersonsOfficerChat(ctx, latest) {
-			return latest, err
-		}
+		return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
 	}
 	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
 	if err != nil {
 		return agents.ChatSession{}, err
 	}
-	for _, sess := range readableSessions(ctx, list) {
-		return sess, nil
+	for _, sess := range list {
+		if !strings.HasPrefix(sess.SessionKey, agents.PersonOfficerChatKeyPrefix) {
+			return sess, nil
+		}
 	}
-	if !create {
-		return agents.ChatSession{}, pgx.ErrNoRows
-	}
-	return s.ext.Agents.CreateSession(ctx, a.ID, a.Name)
+	return agents.ChatSession{}, pgx.ErrNoRows
 }
 
 // readableSessions is list less another person's officer chats

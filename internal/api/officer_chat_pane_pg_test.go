@@ -235,14 +235,20 @@ func TestAnHQChatLaneStoresOnlyItsReply(t *testing.T) {
 	}
 }
 
-// TestTheQuestionsSlotSaysWhyThereIsNoChatAsTheLogDoes: for an officer that
-// cannot chat here now (one that runs in a window on one of your machines),
-// the questions slot's route answers what the log's does — why — never the
-// questions of a chat that is not there.
+// TestTheQuestionsSlotIsEmptyWhenThereIsNoChat: for an officer that cannot
+// chat here now (one that runs in a window on one of your machines), the
+// questions slot's route draws nothing — never the questions of a chat that
+// is not there, nor the reason a second time: the log says it, once.
 //
-// RED at b0cda763d: it drew the questions regardless.
-func TestTheQuestionsSlotSaysWhyThereIsNoChatAsTheLogDoes(t *testing.T) {
+// RED at b0cda763d: it drew the questions regardless (an ask on its item).
+func TestTheQuestionsSlotIsEmptyWhenThereIsNoChat(t *testing.T) {
 	w := newOutboundWorldWith(t, true, outboundFixture{onHost: true})
+	_, a := w.askOnItem("plan-chat-host-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
+	// CONTROL: the ask is one the slot would draw (the officer's page draws
+	// it in Needs you, so it is there to be drawn).
+	if !strings.Contains(w.officerPage(), tAskQuestion) {
+		t.Fatalf("CONTROL: the officer's ask %d is not on its page", a.ID)
+	}
 	get := func(path string) string {
 		rec := w.do("GET", path, "", func(r *http.Request) {
 			r.Header.Set("Cookie", sessionCookieFor(w.srv))
@@ -259,7 +265,7 @@ func TestTheQuestionsSlotSaysWhyThereIsNoChatAsTheLogDoes(t *testing.T) {
 	if !strings.Contains(log, "data-chat-unavailable") || !strings.Contains(log, why) {
 		t.Fatalf("CONTROL: the log does not say why there is no chat:\n%.1000s", log)
 	}
-	if questions != log {
-		t.Errorf("the questions slot answers %q; want the log's %q", questions, log)
+	if questions != "" {
+		t.Errorf("the questions slot answers %q; want nothing (the log says why)", questions)
 	}
 }
