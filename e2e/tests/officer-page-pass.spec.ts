@@ -192,7 +192,7 @@ for (const vp of vps) {
       await expect(run.locator('#officer-daily-limit [data-daily-limit-words]')).toHaveText('Daily limit: $10.');
 
       // 5. How it runs: the next run in relative words, the last run a link
-      //    to what it did (no instance ran it here: its Activity).
+      //    to what it did (that run, opened as a chat).
       const how = page.locator('#officer-schedules');
       await expect(how.locator('[data-next-run]')).toContainText('Its morning run');
       // Live: a <time data-rel-until> the page's relative-time script keeps
@@ -217,10 +217,11 @@ for (const vp of vps) {
       await noSidewaysScroll(page);
       await shoot(page, testInfo, `officer-page-pass-${vp.key}.png`);
 
-      // The last run opens what it did.
+      // The last run opens what it did: that run as a chat (the Chat tab on
+      // it, its card heading the conversation).
       await last.click();
-      await page.waitForURL((u) => u.searchParams.get('tab') === 'activity');
-      await expect(page.locator('#officer-timeline')).toBeVisible();
+      await page.waitForURL((u) => u.searchParams.get('tab') === 'chat' && !!u.searchParams.get('run'));
+      await expect(page.locator('#officer-chat [data-run-card]')).toBeVisible();
 
       if (vp.key === 'desktop') {
         // Below lg, the column is the window's width — the agent page's —

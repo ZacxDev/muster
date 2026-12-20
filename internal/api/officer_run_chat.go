@@ -336,7 +336,7 @@ func (s *Server) runCardHTML(ctx context.Context, sc officerScope, v declaredOff
 	b.WriteString(`<section class="flex min-w-0 flex-col gap-2 rounded-xl bg-bg px-3 py-3 ring-1 ring-inset ring-edge" data-run-card="` + strconv.FormatInt(run.ID, 10) + `">`)
 	b.WriteString(`<p class="flex flex-wrap items-baseline gap-2 text-xs text-fg2"><span class="font-medium" data-run-card-trigger>` + esc(itemTriggerWords(runTrigger(run))) + `</span>` +
 		ui.RelativeWhenHTML("", run.CreatedAt, now) + `</p>`)
-	b.WriteString(`<p class="break-words text-sm font-semibold text-fg"><span class="mr-2 text-xs font-medium text-fg2" data-run-card-state>` + esc(runStateWords(run)) + `</span>` +
+	b.WriteString(`<p class="flex flex-wrap items-baseline gap-2 break-words text-sm font-semibold text-fg"><span class="text-xs font-medium text-fg2" data-run-card-state>` + esc(runStateWords(run)) + `</span>` +
 		`<span data-run-card-title>` + esc(runTitle(run)) + `</span></p>`)
 	b.WriteString(runSentHTML(run.Payload, "It was sent"))
 	if n := s.runVersion(ctx, sc, v.ID, run); n > 0 {
