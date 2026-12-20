@@ -68,9 +68,15 @@ func TestTheHeadCardMergesTheInstructionsPreviewAndWhatItUses(t *testing.T) {
 			t.Errorf("the head card lacks %q", want)
 		}
 	}
-	// The model id is not in the top layer (only the ⓘ's code holds it).
-	if strings.Count(head, "claude-opus-4-5-20251101") != 1 {
-		t.Errorf("the model id is drawn %d times in the head; want once, in the ⓘ", strings.Count(head, "claude-opus-4-5-20251101"))
+	// The model id is not in the top layer (only the ⓘ's code holds it). Change
+	// model's picker carries it as its current option's VALUE (what a save
+	// posts back), never as words: its option reads "Opus, a fixed version".
+	picker := regexp.MustCompile(`(?s)<details [^>]*id="officer-model-edit".*?</details>`).FindString(head)
+	if !strings.Contains(picker, `<option value="claude-opus-4-5-20251101" selected>Opus, a fixed version</option>`) || strings.Contains(visibleText(picker), "claude-opus") {
+		t.Errorf("Change model does not offer its current model in words:\n%s", picker)
+	}
+	if rest := strings.Replace(head, picker, "", 1); strings.Count(rest, "claude-opus-4-5-20251101") != 1 {
+		t.Errorf("the model id is drawn %d times in the head outside Change model's value; want once, in the ⓘ", strings.Count(rest, "claude-opus-4-5-20251101"))
 	}
 	// The other officer is on the account's default.
 	if beta := headCard(t, r.page(t, 1, http.MethodGet, "/officers/tabs:beta", nil).Body.String()); !strings.Contains(beta, `data-officer-model>Your account&#39;s default</dd>`) {
