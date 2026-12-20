@@ -1221,4 +1221,6 @@ picks one) or by `runtime` in a `MUSTER_OFFICERS` entry:
   refuses the boot (there is no provisioner). The per-officer
   `MUSTER_OFFICER_*_<NAME>` variables are not forwarded (a host officer needs
   none).
+- A pod officer's model can be changed on its page:
+  [An officer's page](officers-builtin.md#an-officers-page).
 - **Check:** `officers: ON — N declared in MUSTER_OFFICERS (H on HQ, B on the built-in backend; P in pods, S on hosts); …`, then one `officers: <id> backend …` line per officer, and for a host officer `officers: <id> on: runtime host on <machine> …`.

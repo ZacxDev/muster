@@ -253,6 +253,7 @@ cookie POST /officers/{officer}/instructions/apply
 cookie POST /officers/{officer}/instructions/decline
 cookie POST /officers/{officer}/instructions/revert
 cookie POST /officers/{officer}/mode
+cookie POST /officers/{officer}/model
 cookie POST /officers/{officer}/pause
 cookie POST /officers/{officer}/progress/baseline
 cookie POST /officers/{officer}/raise-cap

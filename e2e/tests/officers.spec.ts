@@ -129,13 +129,14 @@ for (const size of sizes) {
       await row.locator('a[data-officer-open]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}`);
 
-      // Pause, then resume: the Needs-you section's run controls.
-      await page.click('#officer-run button:has-text("Pause")');
+      // Pause, then resume: the Budget card's run controls, icon buttons
+      // named by their aria-label.
+      await page.getByRole('button', { name: 'Pause', exact: true }).click();
       await page.waitForURL((u) => u.searchParams.get('notice') === 'paused');
-      await expect(page.locator('#officer-run button', { hasText: 'Resume' })).toBeVisible();
-      await page.click('#officer-run button:has-text("Resume")');
+      await expect(page.locator('#officer-run button[aria-label="Resume"]')).toBeVisible();
+      await page.getByRole('button', { name: 'Resume', exact: true }).click();
       await page.waitForURL((u) => u.searchParams.get('notice') === 'resumed');
-      await expect(page.locator('#officer-run button', { hasText: 'Pause' })).toBeVisible();
+      await expect(page.locator('#officer-run button[aria-label="Pause"]')).toBeVisible();
 
       // Delete: folded, and only with its name typed (UI audit B5).
       await page.locator('#officer-delete > summary').click();

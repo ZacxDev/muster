@@ -313,8 +313,9 @@ func TestEditLimitHoldsWhatTheOldCardScattered(t *testing.T) {
 	v := declaredOfficerView{ID: "example:officer", Backend: officers.BackendBuiltin, RunsOn: officers.RuntimePod}
 	out := dailyLimitHTML(ctx, officerScope{Owner: 1, Manage: true}, v, officerBudget{known: true, today: 6.4, limit: 6.4, declared: 10, set: &set},
 		officerSpend{read: true, spent: 1, budget: 6.4, reset: "00:00 UTC"}, week)
-	if !regexp.MustCompile(`^<details class="[^"]*" id="officer-daily-limit" data-daily-limit="6.4" data-daily-limit-edit><summary class="[^"]*">Edit limit</summary>`).MatchString(out) {
-		t.Fatalf("Edit limit is not a closed disclosure button:\n%s", out)
+	// An ICON button: its name in aria-label and title, a 44px target.
+	if !regexp.MustCompile(`^<details class="[^"]*" id="officer-daily-limit" data-daily-limit="6.4" data-daily-limit-edit><summary class="[^"]*min-h-\[44px\][^"]*min-w-\[44px\][^"]*" aria-label="Edit limit" title="Edit limit"><svg [^>]*aria-hidden="true"[^>]*>(?:<[^>]+>)+</svg></summary>`).MatchString(out) {
+		t.Fatalf("Edit limit is not a closed disclosure icon button:\n%s", out)
 	}
 	for _, want := range []string{">Daily limit: $6.40.</p>", ">You set it here; it was declared as $10.</p>", week, `data-daily-limit-form`, "Go back to the declared $10"} {
 		if !strings.Contains(out, want) {

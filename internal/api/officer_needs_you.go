@@ -119,6 +119,9 @@ func (s *Server) withDictation(p cardPlace) cardPlace {
 // decision made in it returns to.
 const officerNeedsYouID = "officer-needs-you"
 
+// officerBudgetID is the Budget card's id (officerBudgetHTML).
+const officerBudgetID = "officer-budget"
+
 // officerPageReturn is an officer page's address as a decision's `return`
 // may name it: /officers/<id>, with owner= for a team's, and tab=chat for
 // its Chat tab (an ask's card in the chat: officerChatReturn). Nothing else.
@@ -206,10 +209,7 @@ func needsYouCount(drafts []plugins.DraftCard, asks, refusals int) int {
 // no "decisions", "asks", "waiting on you" or "handed to you" beside it): "needs you". The
 // officer page's section, the Officers list, the sidebar's row and an
 // escalated item's outcome all say it in these words.
-const (
-	needsYouPhrase = "needs you"
-	needsYouNone   = "Nothing needs you."
-)
+const needsYouPhrase = "needs you"
 
 // needsYouWords is n things that need the viewer: "1 needs you", "3 need
 // you"; "" for none (ui.NeedsYouWords: the sidebar's row says it the same).
@@ -252,19 +252,33 @@ func (s *Server) officerNeedsOf(ctx context.Context, rd needsReads, owner int64,
 	return n
 }
 
-// needsYouHTML is the officer page's Needs-you section: run is its budget and
-// run controls (officerRunHTML, drawn first), then each decision.
-func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOfficerView, n officerNeeds, run string, controllable bool) string {
+// officerBudgetHTML is the officer page's Budget card: its spend and run
+// controls (officerRunHTML) under their own heading — "" when there are none
+// (an HQ officer's). 🔴 NOT "NEEDS YOU" (operator decision): an officer over
+// its limit does not need its owner, so its spend is not drawn as an ask.
+func officerBudgetHTML(run string) string {
+	if run == "" {
+		return ""
+	}
+	return `<section class="` + adminCard + `" id="` + officerBudgetID + `">
+<h2 class="text-base font-semibold text-fg">Budget</h2>
+` + run + `</section>`
+}
+
+// needsYouHTML is the officer page's Needs-you section: each decision that
+// waits on the viewer. 🔴 ONLY WHEN SOMETHING DOES: with
+// nothing to decide there is no card at all — no "Nothing needs you." — and
+// its spend and run controls are the Budget card's (officerBudgetHTML).
+func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOfficerView, n officerNeeds, controllable bool) string {
+	count := n.count()
+	if count == 0 && len(n.drafts) == 0 && len(n.asks) == 0 && len(n.refusals) == 0 {
+		return ""
+	}
 	back := officerHref(sc, v.ID, "")
 	var b strings.Builder
-	count := n.count()
 	b.WriteString(`<section class="` + adminCard + `" id="` + officerNeedsYouID + `" data-needs-count="` + strconv.Itoa(count) + `">
 <h2 class="text-base font-semibold text-fg">Needs you` + needsCountHTML(count) + `</h2>
 `)
-	b.WriteString(run)
-	if count == 0 {
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-needs-none">` + needsYouNone + `</p>`)
-	}
 	// "Show session" on each item (officer_origin.go): the session that made
 	// it, at the moment; an older item, its instance's session as a whole.
 	first := s.officerFirstInstance(sc.Owner, v.ID)
@@ -797,7 +811,7 @@ func (s *Server) officerUsageWeek(ctx context.Context, owner int64, id string) s
 	return fmt.Sprintf("Last 7 days: %d requests · about $%.2f (an estimate at list price).", reqs, cost)
 }
 
-// officerRunHTML is the Needs-you section's spend bar and run controls, as
+// officerRunHTML is the Budget card's spend bar and run controls, as
 // ONE compact strip: today's spend against today's limit (officerSpendHTML),
 // held once the cap stops it (the cap's own predicate,
 // officers.Officer.OverBudget's rule over the same sum), then one row of
@@ -805,7 +819,6 @@ func (s *Server) officerUsageWeek(ctx context.Context, owner int64, id string) s
 // it, and Edit limit (dailyLimitHTML) for one who may change the limit. A
 // host officer, which has no limit, says so in one muted line.
 func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declaredOfficerView, controllable bool) string {
-	esc := html.EscapeString
 	if v.Backend != officers.BackendBuiltin {
 		return ""
 	}
@@ -818,16 +831,7 @@ func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declared
 	}
 	var actions strings.Builder
 	if controllable {
-		form := func(suffix, label, cls, attr string) string {
-			return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `" class="` + ui.OfficerRunFormClass + `">` + sc.ownerField() +
-				`<button type="submit" class="` + cls + ` ` + ui.OfficerRunButtonClass + `" ` + attr + `>` + label + `</button></form>`
-		}
-		actions.WriteString(form("/run", "Run now", adminButton, "data-run-now"))
-		if v.Paused != nil && *v.Paused {
-			actions.WriteString(form("/resume", "Resume", adminQuiet, "data-run-resume"))
-		} else {
-			actions.WriteString(form("/pause", "Pause", adminQuiet, "data-run-pause"))
-		}
+		actions.WriteString(runActionsHTML(sc, v))
 	}
 	limit := dailyLimitHTML(ctx, sc, v, bud, sp, s.officerUsageWeek(ctx, sc.Owner, v.ID))
 	if !officerOnHost(v) {
@@ -844,6 +848,23 @@ func (s *Server) officerRunHTML(ctx context.Context, sc officerScope, v declared
 	}
 	b.WriteString(`</div>`)
 	return b.String()
+}
+
+// runActionsHTML is the Budget card's Run now and Pause / Resume, for a
+// viewer who may control the officer. 🔴 ICON BUTTONS (operator decision):
+// each one's name is its aria-label and its title (the tooltip), never
+// visible words; a 44px target each way (ui.OfficerRunIconButtonClass).
+func runActionsHTML(sc officerScope, v declaredOfficerView) string {
+	esc := html.EscapeString
+	form := func(suffix, label, icon, cls, attr string) string {
+		return `<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+suffix) + `" class="` + ui.OfficerRunFormClass + `">` + sc.ownerField() +
+			`<button type="submit" class="` + cls + ` ` + ui.OfficerRunIconButtonClass + `" aria-label="` + label + `" title="` + label + `" ` + attr + `>` + ui.OfficerRunIcon(icon) + `</button></form>`
+	}
+	out := form("/run", "Run now", ui.OfficerIconRunNow, adminButton, "data-run-now")
+	if v.Paused != nil && *v.Paused {
+		return out + form("/resume", "Resume", ui.OfficerIconResume, adminQuiet, "data-run-resume")
+	}
+	return out + form("/pause", "Pause", ui.OfficerIconPause, adminQuiet, "data-run-pause")
 }
 
 // navUSDWords is a budget in dollars, whole dollars without cents ("$10").

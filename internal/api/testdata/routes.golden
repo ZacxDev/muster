@@ -495,6 +495,7 @@ POST /officers/{officer}/instructions/apply
 POST /officers/{officer}/instructions/decline
 POST /officers/{officer}/instructions/revert
 POST /officers/{officer}/mode
+POST /officers/{officer}/model
 POST /officers/{officer}/pause
 POST /officers/{officer}/progress/baseline
 POST /officers/{officer}/raise-cap

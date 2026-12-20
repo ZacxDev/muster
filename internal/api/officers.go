@@ -77,12 +77,17 @@ type officerRuntime struct {
 	// the last load's DB-declared officers by declKey, and whether a load has
 	// run. (Where a "runtime": "auto" officer is placed is the database's,
 	// DeclaredRow.AutoHost — never this process's memory: round 2.)
-	reloadMu sync.Mutex
-	declMu   sync.Mutex
-	declared map[string]declaredState
-	loaded   bool
-	hq       *officers.Backends
-	rec      *officers.Reconciler
+	// modelSets is the last load's models chosen on the pages of env
+	// officers (builtin.Store.ModelSets), under declMu too: while it holds
+	// one, a load is never skipped as idle, so clearing the last one reaches
+	// the roster.
+	reloadMu  sync.Mutex
+	declMu    sync.Mutex
+	declared  map[string]declaredState
+	modelSets map[builtin.OfficerRef]string
+	loaded    bool
+	hq        *officers.Backends
+	rec       *officers.Reconciler
 	// claimOwner names this process on an instance's session claim while it
 	// sends a re-prompt.
 	claimOwner string

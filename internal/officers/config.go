@@ -259,6 +259,32 @@ func (o Officer) RuntimeKind() string {
 	return RuntimePod
 }
 
+// ModelSettable reports whether o's model can be chosen on its page: a
+// builtin officer whose instances run in pods on ONE model. A host officer
+// runs its machine's own default (no model reaches it), and a tiered one has a
+// model per pool (tiers.<pool>.model), which only its declaration sets.
+func (o Officer) ModelSettable() bool { return o.IsBuiltin() && !o.OnHost() && o.Tiers == nil }
+
+// ValidModel reports whether m is a model name an officer's pod can run (an
+// alias such as sonnet, or a model id): the declaration's own check.
+func ValidModel(m string) error { return podagent.ValidModel(m) }
+
+// WithModelSet is o running the model its owner chose on its page
+// (officer_defs.model_set, 0256) instead of the declared one: "" is the
+// account's default, any other value a model name. THE one rule every reader
+// of an env officer's model applies — the roster the pods are built from and
+// the page — so what the page says is what the next pod runs. An officer whose
+// model cannot be chosen (ModelSettable), or a stored value that is not a
+// model name, is o unchanged.
+func (o Officer) WithModelSet(m string) Officer {
+	m = strings.TrimSpace(m)
+	if !o.ModelSettable() || (m != "" && ValidModel(m) != nil) {
+		return o
+	}
+	o.Model = m
+	return o
+}
+
 // String names the officer without its token.
 func (o Officer) String() string {
 	where := "hq " + o.HQURL

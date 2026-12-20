@@ -73,12 +73,15 @@ func (s *Store) ListDeclared(ctx context.Context) ([]DeclaredRow, error) {
 }
 
 // AnyDeclared reports whether the caller's principal reads any DB-declared
-// officer: one probe of the partial unique index on instance_slug (a row
-// declares a runtime iff it has a slug, officer_defs_declared_check), so a
-// muster with none declared pays no list on the roster refresh.
+// officer, or any model chosen on an env officer's page (ModelSets): one
+// probe each of the partial unique index on instance_slug (a row declares a
+// runtime iff it has a slug, officer_defs_declared_check) and the partial
+// index on model_set (0256), so a muster with neither pays no list on the
+// roster refresh.
 func (s *Store) AnyDeclared(ctx context.Context) (bool, error) {
 	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_defs WHERE instance_slug IS NOT NULL)`).Scan(&ok)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM officer_defs WHERE instance_slug IS NOT NULL)
+		OR EXISTS (SELECT 1 FROM officer_defs WHERE model_set IS NOT NULL)`).Scan(&ok)
 	return ok, err
 }
 

@@ -186,8 +186,9 @@ func TestNeedsYouDecidesADraftThroughTheAsksPagesBinding(t *testing.T) {
 	if d.Status != plugins.DraftApproved || d.ApprovedBodySHA256 == nil || *d.ApprovedBodySHA256 != sumHex([]byte(edited)) {
 		t.Fatalf("after the approval: %s, bound %v", d.Status, d.ApprovedBodySHA256)
 	}
-	if nd := needsYou(w.officerPage()); strings.Contains(nd, `data-draft-id="`+sid+`"`) || !strings.Contains(nd, `data-needs-count="0"`) {
-		t.Fatalf("the approved draft is still in Needs you")
+	// Nothing else waits, so there is no Needs-you card at all.
+	if page := w.officerPage(); strings.Contains(page, `data-draft-id="`+sid+`"`) || strings.Contains(page, `id="`+tNeedsYou+`"`) {
+		t.Fatalf("the approved draft is still in Needs you, or an empty Needs-you card is drawn")
 	}
 }
 
@@ -330,9 +331,9 @@ func TestARefusalIsRefiledAtItsTimeOrDropped(t *testing.T) {
 	if out := w.call(officers.ToolClaim, `{}`); !strings.Contains(out, `"item":null`) {
 		t.Fatalf("a claim-next took a decided refusal: %s", out)
 	}
-	nd = needsYou(w.officerPage())
-	if strings.Contains(nd, `data-refusal="`) || !strings.Contains(nd, `data-needs-count="0"`) {
-		t.Fatal("a decided refusal is still in Needs you")
+	// Nothing else waits, so there is no Needs-you card at all.
+	if page := w.officerPage(); strings.Contains(page, `data-refusal="`) || strings.Contains(page, `id="`+tNeedsYou+`"`) {
+		t.Fatal("a decided refusal is still in Needs you, or an empty Needs-you card is drawn")
 	}
 	for _, c := range []struct {
 		item int64
@@ -575,15 +576,15 @@ func TestWhatItDidReadsInPlainWordsNewestFirst(t *testing.T) {
 }
 
 // TestRunControlsTakeAnEnvOfficerToo: the officer MUSTER_OFFICERS declares
-// (the world's) is read-only, yet its run controls are drawn in Needs you and
+// (the world's) is read-only, yet its run controls are drawn in its Budget card and
 // work — Run now queues its owner's item, Pause switches its def off (the
 // switch the wake loop honours) — because they write its queue and switch,
 // never its declaration.
 func TestRunControlsTakeAnEnvOfficerToo(t *testing.T) {
 	w := newOutboundWorld(t, true)
-	nd := needsYou(w.officerPage())
+	nd := section(w.officerPage(), officerBudgetID, "</section>")
 	if !strings.Contains(nd, `id="officer-run"`) || !strings.Contains(nd, `action="`+tOfficerBack+`/run"`) || !strings.Contains(nd, `action="`+tOfficerBack+`/pause"`) {
-		t.Fatalf("the env officer's Needs you has no run controls:\n%.800s", nd)
+		t.Fatalf("the env officer's Budget card has no run controls:\n%.800s", nd)
 	}
 	if rec := w.post(tOfficerBack+"/run", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("Run now: %d %.300s", rec.Code, rec.Body.String())
@@ -628,7 +629,7 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
 	}
 	page := r.page(t, 1, http.MethodGet, "/officers/"+declID, nil).Body.String()
-	head := section(page, "officer-head", `id="officer-needs-you"`)
+	head := section(page, "officer-head", `id="officer-budget"`)
 	top := visibleText(head)
 	for _, hidden := range []string{declID, "MUSTER_", "Claude Code window", "scratch directory"} {
 		if strings.Contains(top, hidden) {

@@ -42,6 +42,7 @@ import (
 //	POST /officers/{officer}/schedules/{name}/delete
 //	POST /officers/{officer}/refusals/{item}/refile|drop   a refusal waiting on its owner (officer_needs_you.go)
 //	POST /officers/{officer}/daily-limit                   its daily spending limit (officer_daily_limit.go)
+//	POST /officers/{officer}/model                         its model, restarted on it (officer_model.go)
 //	GET  /officers/{officer}/chat-log                      its Chat tab's log, live (officer_chat_tab.go)
 //	POST /officers/{officer}/chat                          chat with it (officer_operator_chat.go)
 //	POST /officers/{officer}/chat/cards/{card}/approve|reject   a confirm card it asked for in the chat
@@ -88,6 +89,8 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/raise-cap", s.requireOperatorWrite(s.handleOfficerRaiseCap))
 	// Its daily spending limit, set on the page (officer_daily_limit.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/daily-limit", s.requireOperatorWrite(s.handleOfficerDailyLimit))
+	// Its model, changed on the page and redeployed (officer_model.go).
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/model", s.requireOperatorWrite(s.handleOfficerModel))
 	// Its Instructions section's Save and Save and refresh (officer_page_charter.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter", s.requireOperatorWrite(s.handleOfficerCharter))
 	// A proposed change to its instructions, and its revert (officer_instructions.go).
@@ -2325,6 +2328,9 @@ func officerPageNotice(code string) (string, bool) {
 	if n, ok := dailyLimitNotices[code]; ok {
 		return n, true
 	}
+	if n, ok := modelNotices[code]; ok {
+		return n, true
+	}
 	if n, ok := composerNotices[code]; ok && strings.HasPrefix(code, "ask-") {
 		return n.text, true
 	}
@@ -2376,9 +2382,12 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		b.WriteString(`<p class="text-sm text-st-error-fg" id="officer-reason">Not running: ` + esc(plainNotRunning(v)) + `</p>`)
 	}
 	b.WriteString(officerUsesHTML(sc, v))
+	// Change model (officer_model.go): what it runs, chosen here and
+	// redeployed — for whoever may change its daily limit too.
+	b.WriteString(officerModelEditHTML(ctx, sc, v))
 	switch v.ManagedBy {
 	case officers.ManagedByEnv:
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">Its setup comes from this server's own settings, so it is changed there, not here. What needs you, Run now and Pause still work here.</p>`)
+		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">` + envReadOnlyWords(v) + `</p>`)
 	case managedByDef:
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">It has instructions but nowhere to run yet, so muster does not start it.</p>`)
 	}
@@ -2387,7 +2396,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// setup wizard's host step (officerFormPage, hostRiskLine) — and Shadow
 	// stays a setting of the API, the edit form and MUSTER_OFFICERS
 	// (POST /officers/{id}/mode still answers). Run now and Pause / Resume
-	// are the Needs-you section's run controls (officerRunHTML).
+	// are the Budget card's run controls (officerRunHTML).
 	if writable {
 		b.WriteString(`<div class="flex flex-wrap gap-2" id="officer-actions">` +
 			`<a href="` + officerHref(sc, v.ID, "/edit") + `" class="` + adminQuiet + ` inline-flex items-center" id="officer-edit">Edit settings</a></div>`)
@@ -2400,7 +2409,8 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
 	b.WriteString(`</section>`)
 
-	// Needs you (officer_needs_you.go), then its page, then How it runs.
+	// Budget and Needs you (officer_needs_you.go), then its page, then How
+	// it runs.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
 	rd := s.readNeeds(ctx)
 	needs := s.officerNeedsOf(ctx, rd, sc.Owner, v.ID, builtinBackend)
@@ -2410,7 +2420,11 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	if pst.needsKnown {
 		needs.counted = &pst.needsYou
 	}
-	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
+	// The Budget card (its spend and run controls, where the old Needs-you
+	// card drew them first) — never under a "Needs you" heading; then Needs
+	// you, only when something does.
+	b.WriteString(officerBudgetHTML(s.officerRunHTML(ctx, sc, v, controllable)))
+	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, controllable))
 	if builtinBackend {
 		// What waits for it (a stuck officer shows what is stuck).
 		b.WriteString(s.officerWaitingHTML(ctx, sc, v))
@@ -2442,7 +2456,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// own compact card, drawn only while that queue holds something.
 	b.WriteString(s.officerPRQueueHTML(ctx, sc, v.ID))
 
-	// Its spend is the Needs-you section's spend strip (officerRunHTML),
+	// Its spend is the Budget card's spend strip (officerRunHTML),
 	// whose Edit limit holds the last 7 days' usage (officerUsageWeek).
 
 	if writable {

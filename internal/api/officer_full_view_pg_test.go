@@ -47,8 +47,9 @@ func (f *fakeCharterSum) CanSummarize(context.Context, int64) error {
 	return nil
 }
 
-// headOf is the page's head (through its Instructions block).
-func headOf(page string) string { return section(page, "officer-head", `id="officer-needs-you"`) }
+// headOf is the page's head (through its Instructions block): it ends where
+// the Budget card starts.
+func headOf(page string) string { return section(page, "officer-head", `id="officer-budget"`) }
 
 // TestTheHeadShowsItsTitleAndItsCharterSummary: before a pass the head says
 // the summary is being written; after one, it shows the model's summary of
@@ -113,8 +114,8 @@ func TestTheHeadShowsItsTitleAndItsCharterSummary(t *testing.T) {
 			t.Errorf("the Instructions block lacks %q", want)
 		}
 	}
-	if strings.Index(get(), `id="officer-charter"`) > strings.Index(get(), `id="officer-needs-you"`) {
-		t.Error("the Instructions block is not in the head, above Needs you")
+	if ins, budget := strings.Index(get(), `id="officer-charter"`), strings.Index(get(), `id="officer-budget"`); budget < 0 || ins > budget {
+		t.Error("the Instructions block is not in the head, above the Budget card")
 	}
 
 	// No key: nothing about a summary while one is due.

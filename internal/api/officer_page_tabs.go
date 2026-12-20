@@ -7,6 +7,7 @@ import (
 
 	g "maragu.dev/gomponents"
 
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -195,7 +196,19 @@ func officerUsesHTML(sc officerScope, v declaredOfficerView) string {
 	return `<dl class="` + ui.OfficerUsesClass + `" data-officer-uses>` +
 		row("Runs", "data-officer-where", where) +
 		row("Uses", "data-officer-harness", "Claude Code") +
-		row("Model", "data-officer-model", officerModelWords(v)) + `</dl>`
+		row("Model", "data-officer-model", officerModelRowWords(v)) + `</dl>`
+}
+
+// officerModelRowWords is the head's Model line: its model in words and, when
+// the one chosen on its page differs from what this server's settings
+// declare, both — so an edit of the server's settings is never silently
+// overridden on the page that shows it.
+func officerModelRowWords(v declaredOfficerView) string {
+	w := officerModelWords(v)
+	if v.ManagedBy == officers.ManagedByEnv && v.ModelChosen && v.DeclaredModel != v.Model {
+		w += " (you chose it here; this server's settings say " + lowerFirst(modelWords(v.DeclaredModel)) + ")"
+	}
+	return w
 }
 
 // officerModelWords is an officer's model in a person's words: the account's
