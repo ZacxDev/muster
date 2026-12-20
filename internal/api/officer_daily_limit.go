@@ -18,7 +18,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// AN OFFICER'S DAILY SPENDING LIMIT, EDITED ON ITS PAGE (Needs you).
+// AN OFFICER'S DAILY SPENDING LIMIT, EDITED ON ITS PAGE (its Budget card).
 //
 //	POST /officers/{officer}/daily-limit {daily_usd} | {clear=1}
 //
@@ -239,7 +239,8 @@ func dailyLimitHTML(ctx context.Context, sc officerScope, v declaredOfficerView,
 	}
 	var b strings.Builder
 	b.WriteString(`<details class="` + ui.OfficerLimitEditClass + `" id="officer-daily-limit" data-daily-limit="` + strconv.FormatFloat(limit, 'f', -1, 64) + `" data-daily-limit-edit>` +
-		`<summary class="` + adminQuiet + ` ` + ui.OfficerRunButtonClass + ` ` + ui.OfficerLimitSummaryClass + `">Edit limit</summary><div class="` + ui.OfficerLimitPanelClass + `">`)
+		`<summary class="` + adminQuiet + ` ` + ui.OfficerRunIconButtonClass + ` ` + ui.OfficerLimitSummaryClass + `" aria-label="Edit limit" title="Edit limit">` +
+		ui.OfficerRunIcon(ui.OfficerIconEditLimit) + `</summary><div class="` + ui.OfficerLimitPanelClass + `">`)
 	b.WriteString(`<p class="text-sm font-medium text-fg" data-daily-limit-words>` + esc(words) + `</p>`)
 	for _, l := range lines {
 		b.WriteString(`<p class="text-xs text-fg2" data-daily-limit-from>` + esc(l) + `</p>`)

@@ -148,9 +148,10 @@ for (const vp of [
       await r.locator('select[name=when]').selectOption('1h');
       await r.locator('[data-refusal-refile-submit]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}` && u.searchParams.get('notice') === 'refiled');
-      await expect(page.locator('#officer-needs-you [data-refusal]')).toHaveCount(0);
-      await expect(page.locator('#officer-needs-you')).toHaveAttribute('data-needs-count', '0');
-      await expect(page.locator('#officer-needs-none')).toBeVisible();
+      // Nothing waits any more: no Needs-you card at all (no "Nothing needs
+      // you."), and the Budget card is still there.
+      await expect(page.locator('#officer-needs-you')).toHaveCount(0);
+      await expect(page.locator('#officer-budget')).toBeVisible();
 
       // 4. What it did, on the Activity tab: the sent post, with a link to
       // it, and the finished item — each a card whose detail holds the whole

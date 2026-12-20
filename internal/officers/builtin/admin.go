@@ -129,17 +129,21 @@ type DefInfo struct {
 	Mode       string    `json:"mode"`
 	EscalateTo []int64   `json:"escalate_to"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// ModelSet is the model its owner chose on its page for an officer this
+	// server's settings declare (officer_defs.model_set, 0256); nil: none, so
+	// the declared model applies (officers.Officer.WithModelSet).
+	ModelSet *string `json:"-"`
 }
 
 // ListDefs is owner's officers, by id.
 func (s *Store) ListDefs(ctx context.Context, owner int64) ([]DefInfo, error) {
-	rows, err := s.pool.Query(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at FROM officer_defs WHERE owner_id = $1 ORDER BY officer`, owner)
+	rows, err := s.pool.Query(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at, model_set FROM officer_defs WHERE owner_id = $1 ORDER BY officer`, owner)
 	if err != nil {
 		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (DefInfo, error) {
 		var d DefInfo
-		err := r.Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt)
+		err := r.Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt, &d.ModelSet)
 		return d, err
 	})
 	if out == nil {
@@ -151,8 +155,8 @@ func (s *Store) ListDefs(ctx context.Context, owner int64) ([]DefInfo, error) {
 // GetDef is owner's officer.
 func (s *Store) GetDef(ctx context.Context, owner int64, officer string) (DefInfo, error) {
 	var d DefInfo
-	err := s.pool.QueryRow(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
-		owner, officer).Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `SELECT officer, type_key, enabled, mode, escalate_to, updated_at, model_set FROM officer_defs WHERE owner_id = $1 AND officer = $2`,
+		owner, officer).Scan(&d.Officer, &d.TypeKey, &d.Enabled, &d.Mode, &d.EscalateTo, &d.UpdatedAt, &d.ModelSet)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return DefInfo{}, ErrNotFound
 	}

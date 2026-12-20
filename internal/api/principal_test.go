@@ -477,6 +477,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /officers/{officer}/run",
 		"POST /officers/{officer}/raise-cap",
 		"POST /officers/{officer}/daily-limit",
+		"POST /officers/{officer}/model",
 		"GET /officers/{officer}/chat-log",
 		"GET /officers/{officer}/chat-questions",
 		"POST /officers/{officer}/charter",

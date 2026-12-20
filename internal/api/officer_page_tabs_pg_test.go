@@ -37,10 +37,10 @@ func tabsRig(t *testing.T) *declRig {
 	return r
 }
 
-// headCard is the page's head card (it ends where Needs you starts).
+// headCard is the page's head card (it ends where the Budget card starts).
 func headCard(t *testing.T, page string) string {
 	t.Helper()
-	head := section(page, "officer-head", `id="officer-needs-you"`)
+	head := section(page, "officer-head", `id="officer-budget"`)
 	if head == "" {
 		t.Fatalf("the page has no head card:\n%.2000s", page)
 	}

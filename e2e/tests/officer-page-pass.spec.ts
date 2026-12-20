@@ -169,8 +169,10 @@ for (const vp of vps) {
       expect(await page.evaluate(() => (window as unknown as { __charterRan?: number }).__charterRan), 'the charter\'s script never ran').toBeUndefined();
       await charter.locator('[data-charter-body] > summary').click();
 
-      // 4. The spend strip: one line, one bar, then Run now, Pause and Edit
-      //    limit on one row — each a 44px target — and no Spending details.
+      // 4. The spend strip, in the Budget card: one line, one bar, then Run
+      //    now, Pause and Edit limit on one row — icon buttons named by their
+      //    aria-label, each a 44px target both ways — and no Spending details.
+      await expect(page.locator('#officer-budget > h2')).toHaveText('Budget');
       const run = page.locator('#officer-run');
       await expect(run.locator('[data-run-spend]')).toHaveText('$3.50 of $10 today');
       await expect(run.locator('[data-spend-details]')).toHaveCount(0);
@@ -178,9 +180,13 @@ for (const vp of vps) {
       // Save button (and, with a limit set here, a Clear) in the DOM even
       // while closed, so a descendant `button` would count it as a fourth.
       const buttons = run.locator('[data-run-actions] > form > button, [data-run-actions] > details > summary');
-      await expect(buttons).toHaveText(['Run now', 'Pause', 'Edit limit']);
-      const boxes = await buttons.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, h: r.height })));
-      for (const b of boxes) expect(b.h, 'a 44px target').toBeGreaterThanOrEqual(44);
+      expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Run now', 'Pause', 'Edit limit']);
+      expect(await buttons.evaluateAll((els) => els.map((e) => e.getAttribute('title')))).toEqual(['Run now', 'Pause', 'Edit limit']);
+      const boxes = await buttons.evaluateAll((els) => els.map((e) => e.getBoundingClientRect()).map((r) => ({ top: r.top, h: r.height, w: r.width })));
+      for (const b of boxes) {
+        expect(b.h, 'a 44px target').toBeGreaterThanOrEqual(44);
+        expect(b.w, 'a 44px target').toBeGreaterThanOrEqual(44);
+      }
       expect(new Set(boxes.map((b) => Math.round(b.top))).size, 'the three buttons share one row').toBe(1);
       await run.locator('#officer-daily-limit > summary').click();
       await expect(run.locator('#officer-daily-limit [data-daily-limit-words]')).toHaveText('Daily limit: $10.');

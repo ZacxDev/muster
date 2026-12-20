@@ -72,6 +72,11 @@ const (
 	// OfficerRunButtonClass is a button in that row: a 44px target (the
 	// admin button classes' min-h) with centred words.
 	OfficerRunButtonClass = "inline-flex items-center justify-center"
+	// OfficerRunIconButtonClass is an ICON button in that row (Run now, Pause
+	// / Resume, Edit limit): its icon centred in a target at least 44px wide
+	// as well as tall (the admin button classes' min-h), so a phone's finger
+	// lands on it. Its name is its aria-label and title (OfficerRunIcon).
+	OfficerRunIconButtonClass = "inline-flex min-w-[44px] items-center justify-center"
 	// OfficerLimitEditClass is Edit limit's <details>: once open it takes the
 	// row's whole width, so its panel is never squeezed beside the buttons.
 	OfficerLimitEditClass = "min-w-0 open:basis-full"
@@ -235,4 +240,34 @@ func OfficerCardSheetHTML(id, heading, body string) string {
 		`<button type="button" popovertarget="` + esc(id) + `" popovertargetaction="hide" aria-label="Close" class="press inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted transition hover:bg-s2 hover:text-fg">` +
 		`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>` +
 		`<div class="flex min-h-0 flex-col gap-3 overflow-y-auto px-4 py-3">` + body + `</div></div>`
+}
+
+// The Budget card's icon buttons (internal/api officerRunHTML,
+// dailyLimitHTML): each is drawn by OfficerRunIcon, with its name as its
+// aria-label and title, so a screen reader says it and a pointer shows it.
+const (
+	OfficerIconRunNow    = "run-now"
+	OfficerIconPause     = "pause"
+	OfficerIconResume    = "resume"
+	OfficerIconEditLimit = "edit-limit"
+)
+
+// officerRunIconPaths are each icon's strokes (a 24px grid): a bolt for Run
+// now (once, now — not a play, which is Resume's), two bars for Pause, a
+// play triangle for Resume, a pencil for Edit limit.
+var officerRunIconPaths = map[string]string{
+	OfficerIconRunNow:    `<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>`,
+	OfficerIconPause:     `<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>`,
+	OfficerIconResume:    `<path d="M7 4v16l13-8z"/>`,
+	OfficerIconEditLimit: `<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>`,
+}
+
+// OfficerRunIcon is icon's SVG, hidden from assistive technology (its
+// button's aria-label names it); "" for an icon it does not know.
+func OfficerRunIcon(icon string) string {
+	p, ok := officerRunIconPaths[icon]
+	if !ok {
+		return ""
+	}
+	return `<svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" data-run-icon="` + icon + `">` + p + `</svg>`
 }

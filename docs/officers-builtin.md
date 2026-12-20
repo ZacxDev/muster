@@ -195,7 +195,8 @@ An officer's page is where you deal with it. It uses the full width of the
 screen, as an agent's page does (on a phone, the screen less a 16px margin
 each side, and nothing scrolls the page sideways), and it has up to four tabs:
 
-- **Overview** — its head card, then **Needs you**, then **Its page** (once
+- **Overview** — its head card, then **Budget**, then **Needs you** (only
+  while something waits on you), then **Its page** (once
   it has published one: its title, when it was updated, **Open**, and the
   newest version framed), **How it runs**, its instances, **Technical
   details** and **Delete**.
@@ -250,6 +251,25 @@ family, *Opus, a fixed version*; an officer on one of your machines uses
 that machine's own default). Its id, the exact model and the technical
 where-it-runs line are behind the head's ⓘ.
 
+**Change model**, under what it uses, opens in place the models it may run
+(the account's default, Opus, Sonnet, Haiku, and its current one) and
+**Save**. Saving restarts it on the new model straight away: every running
+copy is stopped and started again, in a new conversation, the way **Save and
+refresh** restarts it, and a copy that is not running starts on it next time.
+Its owner, or a manager of its team, changes it — exactly who changes its
+daily limit — and the change is in the audit log (`officer.model`; a team
+officer's in the team's). For an officer `MUSTER_OFFICERS` declares, the
+model chosen here is stored on the officer (`officer_defs.model_set`,
+migration `0256`) and **takes precedence over the declared `model`** until
+you choose **Go back to** the declared one; the page then says *You chose it
+here* and what the server's own setting is. For a database-declared officer
+it is its declaration's own model, the one **Edit settings** shows. An
+officer on one of your machines (which uses that machine's own default) and
+one with [two pools](officers.md#the-two-pools) (a model per pool) have no
+Change model. The model is not part of the officer's type (`muster officer
+type put` writes a charter, a name and a policy), so a type kept in git does
+not fix it.
+
 The same card shows its **Instructions**: the first lines of its charter.
 Tap them to open the whole text in place, with the editor (see below); a
 long text gets most of a phone's screen to read and change it in.
@@ -287,8 +307,17 @@ decided right there:
   you approve the draft it files then. **Drop it**: the officer never
   redrafts it. A refusal you rejected yourself is not listed (that was your
   decision), nor one older than 7 days.
+With nothing waiting on you there is no **Needs you** card at all.
+
+**Budget** — its spend and run controls, right after the head card. An
+officer over its limit does not need you, so this is not under **Needs
+you**:
+
 - **Its spend and run controls**: one bar, **$X of $Y today**, against its
-  daily limit. Under the bar, **Daily limit: $Y** with **Edit**: its owner,
+  daily limit. Under the bar, three icon buttons — **Run now**, **Pause**
+  (**Resume** while paused) and **Edit limit** — each named for a screen
+  reader and in a tooltip, and each a 44px target on a phone. **Edit limit**
+  opens **Daily limit: $Y** and its form: its owner,
   or a manager of its team, sets the most it may spend in a UTC day, from
   $0 (no limit) to $1,000, and it applies from its next check, within a
   minute. **Raising it, or setting 0 (no limit), needs a recent sign-in**:
@@ -571,9 +600,10 @@ switch, and an Edit neither (the mode only when you changed it on the form),
 so none undoes another made while a page was open. An officer
 `MUSTER_OFFICERS` declares is read-only here — Edit, the mode, schedules and
 Delete are changed in the environment with a restart — but its Needs you,
-Run now and Pause / Resume work as for any other: they write its queue and
-its switch (its def's `enabled`, the one `muster officer def put --enabled`
-sets), never its declaration. A team's viewers and operators read a team
+Run now, Pause / Resume, its daily limit and its model work as for any
+other: they write its queue, its switch (its def's `enabled`, the one
+`muster officer def put --enabled` sets) and its def's limit and model,
+never its declaration. A team's viewers and operators read a team
 officer's page — its machine instances' windows and its Needs you
 included; only a manager decides, re-files, runs or changes it, and Postgres
 refuses anyone else again. A manager's writes to a team officer (create,

@@ -135,8 +135,10 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	// runs this every DefaultRefreshEvery; while the last load found no
 	// DB-declared officer, one index probe (AnyDeclared) stands in for the
 	// list, the resolution and the swap.
+	// …and while it holds no model chosen on an env officer's page
+	// (modelSets): the probe (AnyDeclared) asks for those too.
 	rt.declMu.Lock()
-	idle := rt.loaded && len(rt.declared) == 0
+	idle := rt.loaded && len(rt.declared) == 0 && len(rt.modelSets) == 0
 	rt.declMu.Unlock()
 	if idle {
 		any, err := rt.store.AnyDeclared(authz.System(ctx))
@@ -148,11 +150,25 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	if err != nil {
 		return nil, err
 	}
+	// 🔴 AN ENV OFFICER RUNS THE MODEL CHOSEN ON ITS PAGE (officer_defs.
+	// model_set, 0256): the roster the pods are built from
+	// (OfficerClaudeCodeSession reads o.Model from it) carries it, through the
+	// one rule the page reads too (officers.Officer.WithModelSet).
+	sets, err := rt.store.ModelSets(authz.System(ctx))
+	if err != nil {
+		return nil, err
+	}
 	envSlugs := map[string]string{}
 	for _, o := range rt.env {
 		envSlugs[o.AgentSlug()] = o.ID
 	}
-	list := append([]officers.Officer(nil), rt.env...)
+	list := make([]officers.Officer, 0, len(rt.env)+len(rows))
+	for _, o := range rt.env {
+		if m, ok := sets[builtin.OfficerRef{Owner: o.Owner, Officer: o.ID}]; ok {
+			o = o.WithModelSet(m)
+		}
+		list = append(list, o)
+	}
 	states := make(map[string]declaredState, len(rows))
 	for _, r := range rows {
 		st := declaredState{row: r}
@@ -174,7 +190,9 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	var moved []officers.Officer
 	for _, o := range old {
 		n, ok := now[o.Key()]
-		if o.FromDB() && (!ok || !reflect.DeepEqual(n, o)) {
+		// A changed officer's cached backend is dropped: a DB-declared one's
+		// declaration, or an env one's model chosen on its page.
+		if !ok || !reflect.DeepEqual(n, o) {
 			rt.hq.Forget(o.Key())
 		}
 		if o.FromDB() && ok && n.Owner == o.Owner && n.ID == o.ID && (n.RuntimeKind() != o.RuntimeKind() || n.Host != o.Host) {
@@ -186,7 +204,7 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	rt.hq.Retain(list)
 	rt.declMu.Lock()
 	prev := rt.declared
-	rt.declared, rt.loaded = states, true
+	rt.declared, rt.modelSets, rt.loaded = states, sets, true
 	rt.declMu.Unlock()
 	s.logDeclaredChanges(prev, states)
 	return moved, nil
@@ -599,8 +617,15 @@ type declaredOfficerView struct {
 	IdleAfter    string   `json:"idle_scale_to_zero_after"`
 	PollInterval string   `json:"poll_interval"`
 	Model        string   `json:"model,omitempty"`
-	InstanceSlug string   `json:"instance_slug"`
-	Instances    []string `json:"instances"`
+	// ModelChosen: Model is the one chosen on the page of an officer this
+	// server's settings declare (officer_defs.model_set), over its declared
+	// DeclaredModel. ModelSettable: its model can be chosen on its page at all
+	// (officers.Officer.ModelSettable). The page reads them.
+	ModelChosen   bool     `json:"model_chosen,omitempty"`
+	DeclaredModel string   `json:"-"`
+	ModelSettable bool     `json:"-"`
+	InstanceSlug  string   `json:"instance_slug"`
+	Instances     []string `json:"instances"`
 	// Paused, Mode and EscalateTo are its def's (nil Paused: an env officer
 	// on HQ, which has no switch here).
 	Paused     *bool   `json:"paused,omitempty"`
@@ -633,7 +658,10 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 	v := declaredOfficerView{ID: st.row.Officer, Owner: st.row.Owner, ManagedBy: officers.ManagedByDB, Name: st.row.TypeName,
 		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, Reason: st.reason, Repo: f.Repo,
 		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: f.Model,
-		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{}}
+		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{},
+		// A declared officer's model is its declaration's, which runs on one
+		// model unless it runs on a machine (its own default).
+		ModelSettable: f.Runtime != officers.RuntimeHost}
 	v.IdleAfter, v.PollInterval = officers.DefaultIdleAfter.String(), officers.DefaultPollInterval.String()
 	if f.MaxInstances == 0 {
 		v.MaxInstances = officers.DefaultMaxInstances
@@ -651,9 +679,15 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 }
 
 // viewOfEnv is env officer o, read-only; d is its def when the built-in store
-// has one (its switch).
+// has one (its switch, and the model chosen on its page: WithModelSet, the
+// rule the roster applies too).
 func viewOfEnv(o officers.Officer, d *builtin.DefInfo) declaredOfficerView {
-	v := declaredOfficerView{ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
+	declared := o.Model
+	chosen := false
+	if d != nil && d.ModelSet != nil && o.ModelSettable() {
+		o, chosen = o.WithModelSet(*d.ModelSet), true
+	}
+	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
 		Runtime: o.RuntimeKind(), Host: o.Host, RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
 		Connectors: noneIfNil(o.Connectors), ReadRepos: noneIfNil(o.ReadRepos), MaxInstances: o.MaxInstances, IdleAfter: o.IdleAfter.String(),
 		PollInterval: o.PollInterval.String(), Model: o.Model, InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
