@@ -300,7 +300,7 @@ the file reaches it:
 
 | The officer runs | How it fetches the file |
 |---|---|
-| in a pod (Kubernetes), with the connect port offered (`MUSTER_AGENT_CONNECT_URL` set) | **through muster's connect port** — the one address its egress-locked pod reaches ([officers.md](officers.md#the-instances-network)), the same port its MCP tools and GitHub reads use. The officer is not sent the public link: the line it gets says to run `curl` inside its pod against `$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=…&exp=…&sig=…` with its own token (`-H "X-Muster-Token: $MUSTER_HOOK_TOKEN"`), both read from the pod's environment ([below](#the-in-pod-line)). The live paperclip. |
+| in a pod (Kubernetes), with the connect port offered (`MUSTER_AGENT_CONNECT_URL` set) | **through muster's connect port** — the one address its egress-locked pod reaches ([officers.md](officers.md#the-instances-network)), the same port its MCP tools and GitHub reads use. The officer is not sent the public link: the line it gets says to save it under `files/<chat>/<id>-<name>` in its working directory, with one `mkdir -p … && curl` inside its pod against `$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=…&exp=…&sig=…` with its own token (`-H "X-Muster-Token: $MUSTER_HOOK_TOKEN"`), both read from the pod's environment ([below](#the-in-pod-line)). The live paperclip. |
 | in a pod (Kubernetes), with no connect port offered | **it cannot.** Its pod reaches no public address and no muster port, so it could never open the file. Its Chat tab draws the **muted** paperclip, saying it can't open files attached here; tapping it does nothing. The officer egress settings (`MUSTER_OFFICER_EGRESS_CIDRS`, `MUSTER_OFFICER_EGRESS_DNS`) do not change this: they admit the model API's own address blocks, not muster's. |
 | in the Compose add-on's container | over the network its container is on, which is not confined, as the Compose chief does: the public link, and the live paperclip. It needs to reach `MUSTER_PUBLIC_URL` from that container. |
 | on one of your machines (`runtime: host`) | it has no Chat tab: you chat with it in its window, whose composer has the paperclip ([chief's chat](#the-chiefs-chat), last row). |
@@ -316,8 +316,18 @@ the officer's reason too: turning attachments on would not help it.
 ### The in-pod line
 
 ```
-[attached: shot.png (image/png, 312 KB) — fetch it inside your pod with curl -sSfo shot.png -H "X-Muster-Token: $MUSTER_HOOK_TOKEN" "$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=<chat>&exp=…&sig=…"]
+[attached: shot.png (image/png, 312 KB) — fetch it inside your pod into files/<chat>/<id>-shot.png with mkdir -p files/<chat> && curl -sSfo files/<chat>/<id>-shot.png -H "X-Muster-Token: $MUSTER_HOOK_TOKEN" "$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=<chat>&exp=…&sig=…"]
 ```
+
+The file is saved under its chat and its id (`files/<chat>/<id>-<name>`,
+relative to the officer's working directory), never as a bare name: the chat
+sessions of one instance share one workspace, so two people attaching
+`image.png` would otherwise overwrite each other's file.
+
+Only muster writes this line. In what a person types into the chat, muster
+breaks the line's opening words ("fetch it inside your pod", any case) and
+every spelling of `MUSTER_HOOK_TOKEN` before the officer sees it, so a typed
+imitation cannot pass for it or have the officer send its own token.
 
 Only the copy of your message the officer's Claude Code receives carries it.
 The chat keeps the line you sent, so the transcript draws the same chip with
@@ -342,6 +352,15 @@ for every refusal, otherwise:
 - the file is still **that person's** upload, not revoked and not past its own
   expiry — a credential naming another person's file is refused even if
   signed.
+
+⚠ **These checks hold at the HTTP layer, and the pod is one trust domain.**
+No credential opens another file, another person's chat, or works from
+another officer's or another instance's token. But inside the pod, every
+chat session of an instance — one per person chatting with it, up to the
+instance's cap — runs as the same user in the same workspace, so a file one
+person's chat saved there can be read by the instance's other chat sessions,
+as any of their working files can. Separating people's chats inside one
+pod is not something this path provides.
 
 The route is on the connect listener (under `/agent/officer`, a prefix it
 already serves), and answers 404 on a server whose officers reach a public

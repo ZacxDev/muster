@@ -198,6 +198,12 @@ func OfficerReachesConnectSurface(cfg Config) bool {
 	if !cfg.ClaudeCodeMCPOffered() {
 		return false
 	}
+	// ⚠ A RELATIONSHIP GUARD, TRUE TODAY WHENEVER THE LINE ABOVE PASSES:
+	// claudeCodeNetworkFor adds the connect port exactly when
+	// ClaudeCodeMCPOffered, and the Compose container is unconfined. It is
+	// kept, not dropped, so that a future change that stops admitting the
+	// port to an officer turns this answer false (and the paperclip muted)
+	// instead of offering a file the pod could no longer fetch.
 	n := claudeCodeNetworkFor(cfg, true, false)
 	return !n.Isolate || slices.Contains(n.ControllerEgressTCPPorts, cfg.ConnectPort)
 }

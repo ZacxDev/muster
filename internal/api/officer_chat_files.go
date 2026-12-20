@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -40,6 +41,14 @@ import (
 // credential's use with it), the signature verifies for that file and chat,
 // it has not expired, and the upload is still that person's, unrevoked.
 //
+// ⚠ THE POD IS ONE TRUST DOMAIN. These checks hold at the HTTP layer: no
+// credential opens another file, another chat's, or from another officer's
+// or instance's token. Inside the pod, every chat lane of an instance runs as
+// the same user in the same workspace (up to the instance's lane cap of
+// people at once), so a file saved there is readable by the instance's other
+// chat sessions, as their own working files are. Each file is saved under its
+// chat and its id (officerChatFileDir), so two people's files never collide.
+//
 // 🔴 THE TRANSCRIPT KEEPS THE PUBLIC LINE. Only the gateway's copy of the turn
 // is rewritten (officerChatLanes.Turn); the chat message muster records is
 // the line as sent, so it draws as the same chip with Revoke as every other
@@ -76,34 +85,79 @@ func (rt *officerRuntime) chatFilesViaConnect() bool {
 	return !rt.reachPublic && rt.reachConnect
 }
 
+// officerChatFileDir is the directory, under the lane CLI's working
+// directory, chat chatID's files are saved in. 🔴 PER CHAT, AND EACH FILE
+// UNDER ITS OWN ID: a chat lane runs in the instance's shared workspace (ccd
+// passes a chat turn no workdir of its own) beside the other people's chat
+// lanes on that instance, so a bare `-o shot.png` from two people's chats
+// would overwrite one another and could put one person's file in front of
+// another's chat.
+func officerChatFileDir(chatID string) string { return "files/" + chatID }
+
 // officerChatFileLine is the line a locked instance is given for a file it
 // fetches from inside its pod: name, type and size as uploads.AgentLine
-// writes them, then a curl against the connect surface — its address and the
-// instance's own token read from the pod's environment (agentspec.
-// EnvConnectURL, agentspec.EnvToken), never written into the text — at path
-// (officerChatFilePath, the id and the scoped query).
+// writes them, where it is saved (officerChatFileDir, then "<id>-<name>"),
+// then the one command that saves it there — a curl against the connect
+// surface, its address and the instance's own token read from the pod's
+// environment (agentspec.EnvConnectURL, agentspec.EnvToken), never written
+// into the text — with the scoped query q.
 //
-//	[attached: shot.png (image/png, 312 KB) — fetch it inside your pod with curl -sSfo shot.png -H "X-Muster-Token: $MUSTER_HOOK_TOKEN" "$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=…&exp=…&sig=…"]
+//	[attached: shot.png (image/png, 312 KB) — fetch it inside your pod into files/<chat>/<id>-shot.png with mkdir -p files/<chat> && curl -sSfo files/<chat>/<id>-shot.png -H "X-Muster-Token: $MUSTER_HOOK_TOKEN" "$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=<chat>&exp=…&sig=…"]
 //
-// name must be a SafeName; path's alphabet holds no quote, `$` or space.
-func officerChatFileLine(name, contentType string, size int64, path string) string {
-	return "[attached: " + name + " (" + contentType + ", " + uploads.HumanSize(size) + ") — fetch it inside your pod with curl -sSfo " + name +
-		` -H "X-Muster-Token: $` + agentspec.EnvToken + `" "$` + agentspec.EnvConnectURL + path + `"]`
+// name must be a SafeName, chatID a valid chat id and publicID a public id:
+// none of their alphabets holds a quote, `$`, `/` or space.
+func officerChatFileLine(name, contentType string, size int64, chatID, publicID, q string) string {
+	dir := officerChatFileDir(chatID)
+	dst := dir + "/" + publicID + "-" + name
+	return "[attached: " + name + " (" + contentType + ", " + uploads.HumanSize(size) + ") — " + officerChatFileMarker + " into " + dst +
+		" with mkdir -p " + dir + " && curl -sSfo " + dst +
+		` -H "X-Muster-Token: $` + agentspec.EnvToken + `" "$` + agentspec.EnvConnectURL + officerChatFilePath + publicID + "?chat=" + chatID + "&" + q + `"]`
+}
+
+// officerChatFileMarker is the words that open the fetch instruction of
+// officerChatFileLine — what neutraliseChatFileLines keeps a person from
+// typing.
+const officerChatFileMarker = "fetch it inside your pod"
+
+// typedMarker and typedToken are what a person's own typing of the marker and
+// of the instance token's variable become (neutraliseChatFileLines).
+const (
+	typedMarker = "fetch it [typed in the chat, not from muster]"
+	typedToken  = "MUSTER-HOOK-TOKEN(typed-in-chat)"
+)
+
+var (
+	chatFileMarkerPattern = regexp.MustCompile(`(?i)` + regexp.QuoteMeta(officerChatFileMarker))
+	chatFileTokenPattern  = regexp.MustCompile(regexp.QuoteMeta(agentspec.EnvToken))
+)
+
+// neutraliseChatFileLines is text, a turn of a person's chat as typed, with
+// every spelling of officerChatFileMarker (any case) and of the instance
+// token's variable name (agentspec.EnvToken, with or without `$` or braces)
+// broken, so a person cannot type a line that reads as muster's in-pod
+// instruction or that has the officer send its own token: only
+// officerChatFileLine, written after this, produces that shape. muster's own
+// lines in the turn (uploads.AgentLine; the first-turn header) hold neither.
+func neutraliseChatFileLines(text string) string {
+	text = chatFileMarkerPattern.ReplaceAllLiteralString(text, typedMarker)
+	return chatFileTokenPattern.ReplaceAllLiteralString(text, typedToken)
 }
 
 // officerChatFileLines is text, a turn of chat chatID with officer o, as the
-// lane's CLI is given it: where the chat's files go through the connect
-// surface (chatFilesViaConnect), each attachment line naming a working link
-// to a file of the chat's own person becomes officerChatFileLine with a
-// credential for that file and that chat. Every other line, every other chat
-// (an HQ chat's), and every other server leaves text as it is.
+// lane's CLI is given it. For a person's chat (not an HQ chat's), the
+// person's text is first neutralised (neutraliseChatFileLines); then, where
+// the chat's files go through the connect surface (chatFilesViaConnect),
+// each attachment line naming a working link to a file of the chat's own
+// person becomes officerChatFileLine with a credential for that file and that
+// chat. Every other line is left as it is.
 func (s *Server) officerChatFileLines(ctx context.Context, o officers.Officer, chatID, text string) string {
-	rt, svc := s.officerRT, s.ext.Uploads
-	if rt == nil || svc == nil || !rt.chatFilesViaConnect() {
-		return text
-	}
 	user, ok := officers.OperatorChatUser(chatID)
 	if !ok || officers.OperatorChatID(user, o.Owner, o.ID) != chatID {
+		return text
+	}
+	text = neutraliseChatFileLines(text)
+	rt, svc := s.officerRT, s.ext.Uploads
+	if rt == nil || svc == nil || !rt.chatFilesViaConnect() {
 		return text
 	}
 	refs := uploads.FindRefs(text)
@@ -121,8 +175,7 @@ func (s *Server) officerChatFileLines(ctx context.Context, o officers.Officer, c
 			continue
 		}
 		b.WriteString(text[last:ref.Start])
-		b.WriteString(officerChatFileLine(uploads.SafeName(u.Filename), u.ContentType, u.Size,
-			officerChatFilePath+u.PublicID+"?chat="+chatID+"&"+q))
+		b.WriteString(officerChatFileLine(uploads.SafeName(u.Filename), u.ContentType, u.Size, chatID, u.PublicID, q))
 		last = ref.End
 	}
 	b.WriteString(text[last:])

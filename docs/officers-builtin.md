@@ -606,10 +606,14 @@ the officer can fetch the file**. An officer in a pod (Kubernetes) is
 egress-locked ([officers.md](officers.md#the-instances-network)): it cannot
 open the public link a file is normally sent as, so it is given the file
 **through muster's connect port** instead — the one address its pod already
-reaches — on a short-lived credential that opens only that file, only from that
-officer's instance holding **your** chat (each person's chat is their own; a
-team officer's other members cannot use it), and the line tells it the `curl`
-to run inside its pod. With no connect port offered to its pods
+reaches — on a short-lived credential that muster checks opens only that
+file, only from that officer's instance holding **your** chat (another
+member's chat with a team officer cannot use it over HTTP), and the line
+tells it the one command that saves it under your chat's own folder in its
+workspace (`files/<chat>/<id>-<name>`). ⚠ The pod itself is one trust
+domain: the chat sessions of one instance share its workspace, so a saved
+file is readable by that instance's other chats
+([uploads.md](uploads.md#the-in-pod-line)). With no connect port offered to its pods
 (`MUSTER_AGENT_CONNECT_URL` unset) there is no such path and its paperclip is
 muted, saying so. In the Compose container it is the live paperclip (muted,
 linking to the Features page, when the server has no attachments). A message is sent without
