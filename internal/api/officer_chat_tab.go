@@ -286,7 +286,7 @@ func withTurnShown(lines []ui.ChatLine, t operatorChatTurn) []ui.ChatLine {
 }
 
 // officerChatLines is a chat's lines as the Chat tab shows them: the person's
-// first turn without muster's header (operatorChatHeader), and a chief's
+// first turn without muster's header (officers.OperatorChatHeader), and a chief's
 // message without its mark, named "Your chief" (operatorChatMessages' rule,
 // for the standard log).
 func officerChatLines(lines []ui.ChatLine) []ui.ChatLine {

@@ -21,12 +21,12 @@ func TestOperatorChatWordsReadsTheStoredFirstTurn(t *testing.T) {
 		name, stored, words string
 		chief               bool
 	}{
-		{"first turn", OperatorChatFirstTurn(o, "What waits on me today?"), "What waits on me today?", false},
-		{"first turn holding the marker", OperatorChatFirstTurn(o, marked), marked, false},
+		{"first turn", officers.OperatorChatFirstTurn(o, "What waits on me today?"), "What waits on me today?", false},
+		{"first turn holding the marker", officers.OperatorChatFirstTurn(o, marked), marked, false},
 		{"a later message holding the marker", marked, marked, false},
 		{"not muster's header", "[muster] header\n\n--- Your owner says:\nWhat waits on me today?",
 			"[muster] header\n\n--- Your owner says:\nWhat waits on me today?", false},
-		{"the chief's first turn", OperatorChatFirstTurn(o, chiefChatMark+"Check the queue"), "Check the queue", true},
+		{"the chief's first turn", officers.OperatorChatFirstTurn(o, chiefChatMark+"Check the queue"), "Check the queue", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if w, chief := operatorChatWords(c.stored); w != c.words || chief != c.chief {

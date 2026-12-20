@@ -695,14 +695,3 @@ func typeWriteProblem(field string, err error) string {
 	}
 	return "The instructions could not be written just now. Try again in a moment."
 }
-
-// operatorChatInstructionsNote is the chat header's sentence on
-// officer_propose_instructions: a chat is where its owner corrects it. ""
-// for an officer not offered the tool.
-func operatorChatInstructionsNote(o officers.Officer) string {
-	if !officers.ToolOffered(o, officers.ToolProposeInstructions) {
-		return ""
-	}
-	return " When they correct how you did something and the correction should hold for your future work, propose the fix to your own instructions with " +
-		officers.ToolProposeInstructions + ": muster shows them a card with the before and after, and only their Apply changes anything."
-}

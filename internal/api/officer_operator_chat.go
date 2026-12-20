@@ -319,58 +319,23 @@ func (s *Server) officerChatTurnMoved(uid int64, o officers.Officer) {
 	s.broadcastTo(uid, EventChatTurn, officerChatEventID(o))
 }
 
-// operatorChatHeaderEnd ends the first turn's header (operatorChatHeader):
-// the page draws what follows it, the person's own words.
-const operatorChatHeaderEnd = "\n\n--- Your owner says:\n"
-
-// operatorChatHeaderStart opens the first turn's header (operatorChatHeader):
-// only a stored message that begins with it carries a header to cut
-// (operatorChatWords).
-const operatorChatHeaderStart = "[muster] This is a chat on your page in muster with your owner, a person, not queue work."
-
 // operatorChatWords is a stored user message of a person's chat with an
 // officer as its writer wrote it, and whether the chief wrote it: muster's
 // first-turn header cut off, then the chief's mark.
 //
-// 🔴 THE HEADER IS CUT ONLY FROM A MESSAGE THAT BEGINS WITH IT, AT ITS OWN
-// END (the first operatorChatHeaderEnd: the header holds no other). A person's
-// own words may contain operatorChatHeaderEnd; cut anywhere else, they lose
-// everything before it, and the Chat tab's in-flight turn (withTurnShown,
-// which holds the words as sent, no header) no longer matches its stored
-// message — the bubble is drawn twice.
+// The header is officers.OperatorChatHeaderCut's to cut: the same package
+// builds it (officers.OperatorChatFirstTurn), so reader and writer share one
+// definition — and it cuts only muster's own header, never a person's words
+// that hold its end marker (withTurnShown's in-flight turn holds the words
+// as sent, and must match).
 func operatorChatWords(text string) (words string, fromChief bool) {
-	if strings.HasPrefix(text, operatorChatHeaderStart) {
-		if _, after, found := strings.Cut(text, operatorChatHeaderEnd); found {
-			text = after
-		}
-	}
-	return chiefChatWords(text)
+	return chiefChatWords(officers.OperatorChatHeaderCut(text))
 }
 
 // chiefChatWords is text without the chief's mark (chiefChatMark), and
 // whether it had it.
 func chiefChatWords(text string) (string, bool) {
 	return strings.CutPrefix(text, chiefChatMark)
-}
-
-// OperatorChatFirstTurn is the first turn of a person's chat with officer o
-// as the lane sends — and stores — it: muster's header, then the person's
-// words. THE one builder of that shape: runOperatorChat sends it, and the
-// e2e fixture seeds a stored chat with it (e2e/officerfix), so the shape
-// operatorChatWords reads back cannot drift from what is stored.
-func OperatorChatFirstTurn(o officers.Officer, words string) string {
-	return operatorChatHeader(o) + words
-}
-
-// operatorChatHeader is the first turn's header in a person's chat with officer o:
-// who it talks to, and what it may do here.
-func operatorChatHeader(o officers.Officer) string {
-	return fmt.Sprintf(operatorChatHeaderStart+" Answer them in plain words, briefly. "+
-		"Call %s first if you have not loaded your charter in this session. Read your own state with %s. When they want something of yours approved "+
-		"(a draft, your outreach batch), call %s: muster shows them a confirm card with the exact text and media, and only their own click decides it — "+
-		"you cannot approve anything, ever. When they ask you to re-file or drop a refusal, use %s or %s: each also only shows them a card to confirm. You take no queue work here: "+
-		"never claim, complete or release an item in this chat.",
-		officers.ToolBrief, officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop) + operatorChatInstructionsNote(o) + operatorChatHeaderEnd
 }
 
 // runOperatorChat sends text as person uid's next turn in their chat with o:
@@ -442,7 +407,7 @@ var (
 )
 
 // operatorChatTurn is one attempt at the turn: the lane's first turn carries
-// operatorChatHeader, and a sent turn is marked seen on the lane.
+// officers.OperatorChatHeader, and a sent turn is marked seen on the lane.
 func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chatID, text string) (string, error) {
 	ok, err := lanes.Supports(ctx, o, n)
 	switch {
@@ -457,7 +422,7 @@ func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o
 	}
 	send := text
 	if marks.Seen == 0 {
-		send = OperatorChatFirstTurn(o, text)
+		send = officers.OperatorChatFirstTurn(o, text)
 	}
 	reply, err := lanes.Turn(ctx, o, n, chatID, send)
 	if errors.Is(err, officers.ErrChatLaneUnavailable) {
