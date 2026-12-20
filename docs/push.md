@@ -36,8 +36,8 @@ has its own toggle, and all are on by default:
 | `page` | Someone sent a response through one of your [pages](pages.md)' links: at most one notification per page a minute. |
 | `page_published` | An agent published a new page for you (`page_create`): `Page ready: <title>`, its body `From agent <name>.` or `From session "<name>".`, tagged `page-<id>-ready`; a tap opens your view of it. |
 | `page_shared` | An agent shared one of your pages without asking (your own opt-in, [pages.md](pages.md#when-an-agent-shares)): its own toggle, so muting `page_published` never hides that a page went public. |
-| `morning_report` | Your [morning report](features.md#morning-report): once a day at the server's report time, only on a day something happened overnight. Titled `While you were away`, its body counts only (`1 question for you · 3 merged · 2 stuck`), never a session's, a task's or a question's text; tagged `morning-report`, so the next day's replaces it. A tap opens that day's report (`/morning/<date>`), where its open questions are answered in place. Sent at most once per day. |
-| `page_updated` | An agent published a new **version** of one of your pages (`page_update`): `Page updated: <title> (v<N>)`, its body `From agent <name>.` or `From session "<name>".`; a tap opens that version in your view of the page (`/pages/<id>/view?v=<N>`). One tag per page (`page-<id>-updated`), so a newer version replaces the older on the device. At most 6 per 10 minutes from one agent or session ([the sender's cap](#an-agent-notifies-you)); the rest are dropped and logged. Its own toggle, apart from `page_published`, so you can mute an iterating agent's revisions and still hear of a new page. |
+| `morning_report` | Your [morning report](features.md#morning-report), **only with `MUSTER_MORNING_REPORT_PUSH=1`** (off by default: the report is stored and served at `/morning` every day either way, and it decides nothing): once a day at the server's report time, only on a day something happened overnight. Titled `While you were away`, its body counts only (`1 question for you · 3 merged · 2 stuck`), never a session's, a task's or a question's text; tagged `morning-report`, so the next day's replaces it. A tap opens that day's report (`/morning/<date>`), where its open questions are answered in place. Sent at most once per day. |
+| `page_updated` | A new **version** of one of your pages was published **with `notify`** by your own script ([the publish API](pages.md)): `Page updated: <title> (v<N>)`, its body naming the token; a tap opens that version in your view of the page (`/pages/<id>/view?v=<N>`). One tag per page (`page-<id>-updated`), so a newer version replaces the older on the device. At most 6 per 10 minutes from one token ([the sender's cap](#an-agent-notifies-you)); the rest are dropped and logged. **An agent's `page_update` pushes nothing**: you heard of the page once (`page_published`), and opening it shows its current version ([below](#what-is-not-pushed)). Its own toggle, apart from `page_published`. |
 | `agent_notify` | One of your agents sent you a notification with `notify_owner` ([below](#an-agent-notifies-you)). |
 | `app` | One of your [app plugins](plugins.md#post-pluginv1notify-a-knock-notification) needs you: someone is waiting to join your meeting (a `knock`). Labelled **An app needs you**. The text is muster's, never the plugin's: titled with the tab label you gave the plugin, its body `Someone is waiting to join your meeting` or `<count> people are waiting to join your meeting`, never a guest's name. Tagged `app-<plugin id>-<ref>`, so a later count replaces the earlier one; a tap opens the app's tab, `/apps/<plugin id>?ref=<ref>`. Payload v2 `type: "app"`. The plugin withdraws it (`DELETE /plugin/v1/notify/<ref>`, a `resolved`, silent on a paired phone). At most one per meeting every 30 s and 30 an hour from one plugin; the rest are refused `429` and logged. Knocks have their own budget of 10 per 10 minutes and never spend the cap of 30 that every other event shares. |
 | `chief_reply` | Your chief finished replying to a message you typed in one of its chats, or to your answer to its question, and no open muster page was showing that chat ([below](#your-chief-replied)). Titled `Your chief replied`, its body the reply's first line of prose as plain text (secrets redacted, fenced code skipped, a web address said as "a link", at most 140 characters), tagged `chief-reply-<chat session id>` so a newer reply in the same chat replaces the older one; a tap opens that chat. |
@@ -278,6 +278,24 @@ when it has answered — but not while you are watching it answer.
 - **Turn it off** with **Your chief replied while you were away from its
   chat** in Account → Notifications. On by default, and counted against your
   cap of 30 notifications per 10 minutes like every other.
+
+### What is not pushed
+
+A push is for a decision only you can make. These are listed and counted as
+before, and send nothing to your devices (`internal/api/push_quiet.go` for the
+ask, `page_tools.go` for pages, `morning_report.go` for the report):
+
+| what | where it is instead | why |
+|---|---|---|
+| muster's own question about **any** plugin message nothing routed and its plugin did not mark a status message — from every plugin: a direct message, agent mail, a `no_reply` release approval or review request, whatever muster could not place in a session (`… Not routed to a session …`, or not acted on after 15 minutes) | the Asks page and its badge, with **No action needed** | its answer settles the message and sends nothing to anybody; a message that needs you is read there, not on your phone |
+| a new version of a page an agent published (`page_update`) | the page, which shows its current version when you open it | you heard of the page once (`Page ready`); only your own script's publish with `notify` pushes a version |
+| the morning report, unless `MUSTER_MORNING_REPORT_PUSH=1` | the chief panel's **This morning** link (once today's report is written), and `/morning` | it decides nothing ([configuration.md](configuration.md)) |
+
+Still pushed, unchanged: step-up confirmations, owner cards, phone decision
+cards (an officer's outreach batch included: nothing is sent until you tick
+it), officers' asks, access-key asks, dispatched agents' and mirrored
+sessions' asks, the stop ask of an agent muster auto-started, waiting and
+stalled sessions.
 
 ### When a notification is withdrawn
 

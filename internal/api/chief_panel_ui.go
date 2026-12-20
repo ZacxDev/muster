@@ -164,8 +164,9 @@ func (s *Server) writeChiefPanelBodyWith(ctx context.Context, w http.ResponseWri
 	chat.Upload, chat.UploadOff = s.chiefAttach(ctx, a)
 	chat.FocusComposer = focus
 	write(ui.ChiefPanelView{
-		Configured: true,
-		Chat:       chat,
-		Prefill:    prefill,
+		Configured:  true,
+		Chat:        chat,
+		Prefill:     prefill,
+		MorningLink: s.morningLink(ctx),
 	})
 }

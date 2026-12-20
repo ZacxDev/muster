@@ -375,11 +375,13 @@ services:
       # (docs/features.md#fleet-cairn). Off by default.
       MUSTER_FLEET_CAIRN: ${MUSTER_FLEET_CAIRN:-}
 
-      # The morning report: one notification a morning, on days something
-      # happened, opening a read-only page (docs/features.md#morning-report).
-      # Off by default; needs only the database.
+      # The morning report: a read-only page each morning
+      # (docs/features.md#morning-report), pushed on days something happened
+      # only with MUSTER_MORNING_REPORT_PUSH=1. Off by default; needs only the
+      # database.
       MUSTER_MORNING_REPORT: ${MUSTER_MORNING_REPORT:-}
       MUSTER_MORNING_REPORT_TZ: ${MUSTER_MORNING_REPORT_TZ:-}
+      MUSTER_MORNING_REPORT_PUSH: ${MUSTER_MORNING_REPORT_PUSH:-}
 
       # Shareable pages: agents publish pages and ask before a share link goes
       # live (docs/features.md#pages). Off by default; needs only the database.

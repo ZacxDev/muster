@@ -479,9 +479,10 @@ var bannerLedger = []string{
 	// owner's hosts to read a session's arc from the store that host routes it
 	// to — so the log must say which state this is.
 	envFleetCairn,
-	// THE MORNING REPORT IS LEDGERED: ON, every person gets a push each
-	// morning built from their sessions, tasks and questions — so the log must
-	// say which state this is, and at what time.
+	// THE MORNING REPORT IS LEDGERED: ON, every person gets a report each
+	// morning built from their sessions, tasks and questions (pushed only with
+	// MUSTER_MORNING_REPORT_PUSH=1) — so the log must say which state this is,
+	// and at what time.
 	envMorningReport,
 	// THE DIAL GUARD IS LEDGERED: ON, postgres connectors refuse non-public
 	// databases; OFF, they reach whatever address they name — so the log must
@@ -526,6 +527,8 @@ var bannerExempt = map[string]string{
 		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
+	envMorningReportPush: "printed on the `morning report: ON` line, which says whether the report is pushed or NOT PUSHED; off, " +
+		"the report does not run, so it pushes nothing whatever this says",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
 		"announced on that variable's own line (set, or unset), so a second line would say the same thing twice; an unreadable " +
 		"file refuses boot",

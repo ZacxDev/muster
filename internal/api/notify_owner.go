@@ -545,15 +545,17 @@ func (s *Server) accountNotifyLog(r *http.Request) string {
 
 // --- page_update's push ---
 
-// pageUpdated tells the owner an agent published a NEW VERSION of a page:
-// "Page updated: <title> (v<N>)", opening that version in the owner's view, under the
-// page_updated toggle and the sender's own cap (its page_update bucket), so
-// an agent iterating on a page buzzes at most notifySenderBurst times per
-// notifySenderWindow — and each version replaces the last on the device
-// (one tag per page).
+// pageUpdated tells the owner a NEW VERSION of a page was published with
+// notify (the publish API, the owner's own script asking for it): "Page
+// updated: <title> (v<N>)", opening that version in the owner's view, under
+// the page_updated toggle and the sender's own cap, so a script publishing in
+// a loop buzzes at most notifySenderBurst times per notifySenderWindow — and
+// each version replaces the last on the device (one tag per page). An agent's
+// page_update never calls it (page_tools.go: the owner hears of a page once);
+// an officer's page goes through it and is held quiet by officerPushSends.
 //
-// sender is the bucket's key: a tool caller's askerKey, or a script's
-// personal token (pagePublishSender) — each its own bucket, never shared.
+// sender is the bucket's key: a script's personal token (pagePublishSender),
+// or an officer's key — each its own bucket, never shared.
 func (s *Server) pageUpdated(sender string, p pageUpdatedRef) {
 	tag := "page-" + strconv.FormatInt(p.id, 10) + "-updated"
 	// An officer's new version pushes nothing (officer_push.go): information.

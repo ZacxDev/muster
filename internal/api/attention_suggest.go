@@ -51,7 +51,11 @@ func (s *Server) askFiled(a attention.Ask) {
 	// Its push is the turn's: the chief's reply push stands down while it is
 	// open (chiefReplied).
 	s.noteChiefAsk(a)
-	s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
+	// muster's own routing ask is listed, never pushed (askPushedWhenFiled,
+	// push_quiet.go).
+	if askPushedWhenFiled(a) {
+		s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
+	}
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 	s.startAskSuggestions(a)
 }
@@ -180,6 +184,10 @@ func (s *Server) suggestAsk(ctx context.Context, a attention.Ask) (attention.Ask
 // again). Once delivered, the ask is read again: one settled meanwhile — its
 // clear may have overtaken this push — is withdrawn again.
 func (s *Server) repushAsk(a attention.Ask) {
+	if !askPushedWhenFiled(a) {
+		// Never pushed, so there is nothing to update (push_quiet.go).
+		return
+	}
 	it := s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a)
 	s.goNotify(a.Owner, push.EventAttention, attentionNotification(it, true), func(int) {
 		ctx, cancel := context.WithTimeout(s.attentionPrincipal(context.Background(), a.Owner), pushTargetLookupTimeout)

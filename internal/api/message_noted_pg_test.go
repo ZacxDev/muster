@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -22,7 +23,8 @@ import (
 // identifier names a session for — or, from a threads plugin, nobody acted
 // on — is recorded for the owner as a NOTICE FILED CLOSED (on the Done tab,
 // never open, never pushed) and settled, once however many routes race. Any
-// other message, a no_reply one included, still raises its open ask and push.
+// other message, a no_reply one included, still raises its open ask, listed
+// and not pushed (push_quiet.go).
 // The first line of either names the sender by the plugin's display name
 // (sender_name), else the raw sender, with no id; an unverified sender keeps
 // a short "(unverified)" mark there. Every sender, channel and subject is
@@ -37,6 +39,27 @@ func notedPushFixture(t *testing.T, endpoint string) (*routeFixture, *payloadPus
 	claim(t, store, f.owner, ep(endpoint))
 	f.srv.ext.Push = push.NewService(store, pusher, push.VAPIDConfig{PublicKey: "k"}, log.New(io.Discard, "", 0))
 	return f, pusher
+}
+
+// wantControlPush is the POSITIVE CONTROL behind every "pushes nothing" below:
+// an ordinary ask (muster's own, about no plugin message) filed through the
+// same askFiled on the same server must reach endpoint exactly once, so a zero
+// for the routing ask is a measurement and not a dead capture.
+func wantControlPush(t *testing.T, srv *Server, pusher *payloadPusher, owner int64, endpoint string) {
+	t.Helper()
+	a := attention.Ask{ID: 990001, Owner: owner, Kind: attention.KindAsk, Status: attention.Open,
+		Asker: attention.Asker{System: true, Label: attention.SystemAskerLabel}, Question: "Control: an ordinary ask."}
+	srv.askFiled(a)
+	srv.WaitForPushes()
+	n := 0
+	for _, p := range pusher.to(ep(endpoint)) {
+		if p.ID == attentionAskKey(a.ID) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("CONTROL: an ordinary ask pushed %d time(s) to %s; want exactly 1 (the capture is dead otherwise)", n, endpoint)
+	}
 }
 
 // messageRows is every attention_asks row about message id, oldest first.
@@ -144,6 +167,7 @@ func TestAStatusMessageTheChiefCannotRouteIsNoted(t *testing.T) {
 	if got := pusher.to(ep("noted")); len(got) != 0 {
 		t.Fatalf("%d push(es) for a noted message; want none: %+v", len(got), got)
 	}
+	wantControlPush(t, f.srv, pusher, f.owner, "noted")
 
 	r = parseRefusal(t, f.chiefRoute(t, routeArgs(m, "")))
 	if r.Refused != RefusedNoExactTarget || r.Error != noExactTargetHead+unresolvedSettled {
@@ -157,7 +181,7 @@ func TestAStatusMessageTheChiefCannotRouteIsNoted(t *testing.T) {
 // TestANoReplyMessageWithoutTheStatusMarkIsStillAsked (REGRESSION, the audit's
 // 🟡1): no_reply says nobody may reply, not that nobody needs to act — a
 // release approval arrives no_reply. Without the status mark it raises an
-// OPEN ask and its push, as before. RED at 20747a3c, which noted every
+// OPEN ask, listed (not pushed: push_quiet.go). RED at 20747a3c, which noted every
 // no_reply message silently.
 func TestANoReplyMessageWithoutTheStatusMarkIsStillAsked(t *testing.T) {
 	f, pusher := notedPushFixture(t, "noreply")
@@ -179,17 +203,20 @@ func TestANoReplyMessageWithoutTheStatusMarkIsStillAsked(t *testing.T) {
 	if got := settleReason(t, f.gatedFixture, m.ID); got != "" {
 		t.Fatalf("settled %q; want it waiting on the owner", got)
 	}
+	// Listed, never pushed: muster's routing ask decides nothing anybody
+	// waits on (push_quiet.go).
 	f.srv.WaitForPushes()
-	if got := pusher.to(ep("noreply")); len(got) != 1 || got[0].ID != attentionAskKey(rows[0].ID) {
-		t.Fatalf("pushes %+v; want the ask's one push", got)
+	if got := pusher.to(ep("noreply")); len(got) != 0 {
+		t.Fatalf("pushes %+v; want none (muster's routing ask is listed, not pushed)", got)
 	}
+	wantControlPush(t, f.srv, pusher, f.owner, "noreply")
 }
 
 // TestAMessageThatCanBeAnsweredIsStillAsked: a message with no status mark
-// raises the open ask, offering "No action needed", and pushes it once. Its
+// raises the open ask, offering "No action needed", listed and not pushed. Its
 // first line names the sender by the plugin's display name, or the raw
 // sender, with no id; an unverified sender carries "(unverified)" there — a
-// display name included, so a push cannot pass as the person it names — and
+// display name included, so its text cannot pass as the person it names — and
 // a verified one carries none. The From line keeps the raw sender and mark.
 func TestAMessageThatCanBeAnsweredIsStillAsked(t *testing.T) {
 	for _, tc := range []struct {
@@ -250,12 +277,12 @@ func TestAMessageThatCanBeAnsweredIsStillAsked(t *testing.T) {
 				t.Fatalf("the question:\n got %q\nwant %q", a.Question, want)
 			}
 			f.srv.WaitForPushes()
-			got := pusher.to(ep(tc.endpoint))
-			if len(got) != 1 || got[0].Type != "attention" {
-				t.Fatalf("pushes %+v; want the ask's one attention push", got)
+			if got := pusher.to(ep(tc.endpoint)); len(got) != 0 {
+				t.Fatalf("pushes %+v; want none (muster's routing ask is listed, not pushed)", got)
 			}
-			if got[0].Title == "" || got[0].Body[:len(tc.head)] != tc.head {
-				t.Fatalf("the push leads with %q; want %q", got[0].Body, tc.head)
+			wantControlPush(t, f.srv, pusher, f.owner, tc.endpoint)
+			if body := attentionPushBody(askItem(a)); !strings.HasPrefix(body, tc.head) {
+				t.Fatalf("the ask's notification text leads with %q; want %q", body, tc.head)
 			}
 		})
 	}
@@ -328,7 +355,8 @@ func TestANotedMessageWhoseSettleFailsIsNotCalledSettled(t *testing.T) {
 // TestAStatusMessageNobodyActedOnIsNotedBySweep: a threads plugin's status
 // message nobody acted on within plugins.UnroutedAskAfter is noted by the
 // sweep; a second sweep files nothing more. The control, the same plugin's
-// message without the mark, gets its open ask and push in the same sweep.
+// message without the mark, gets its open ask (listed, not pushed) in the same
+// sweep.
 func TestAStatusMessageNobodyActedOnIsNotedBySweep(t *testing.T) {
 	g := newUnroutedFixture(t)
 	store, pusher := &memPush{}, &payloadPusher{}
@@ -383,10 +411,13 @@ func TestAStatusMessageNobodyActedOnIsNotedBySweep(t *testing.T) {
 	if len(c) != 1 || c[0].Kind != attention.KindAsk || c[0].Status != attention.Open {
 		t.Fatalf("the control's asks %+v; want one open question", c)
 	}
+	// Neither pushes: the notice is filed closed, and the control's routing
+	// ask is listed, not pushed (push_quiet.go).
 	g.srv.WaitForPushes()
-	if got := pusher.to(ep("status-sweep")); len(got) != 1 || got[0].ID != attentionAskKey(c[0].ID) {
-		t.Fatalf("pushes %+v; want exactly the control's", got)
+	if got := pusher.to(ep("status-sweep")); len(got) != 0 {
+		t.Fatalf("pushes %+v; want none", got)
 	}
+	wantControlPush(t, g.srv, pusher, g.owner, "status-sweep")
 	unroutedSweep(t, g, 2*plugins.UnroutedAskAfter)
 	if n := len(unroutedAsks(t, g, status.ID)); n != 1 {
 		t.Fatalf("%d rows after a second sweep; want still 1", n)

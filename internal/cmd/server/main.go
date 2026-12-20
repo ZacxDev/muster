@@ -762,10 +762,10 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// mirroring and the queue are on.
 		ext.SessionWakes = sessionwake.NewPG(a.pool)
 		// The morning report (MUSTER_MORNING_REPORT=1, migration 0161): one
-		// report per owner per day and its push. Off by default; it needs a
-		// database.
+		// report per owner per day, and its push only with
+		// MUSTER_MORNING_REPORT_PUSH=1. Off by default; it needs a database.
 		if cfg.MorningReport {
-			ext.MorningReport = &api.MorningReport{Store: morning.NewPG(a.pool), Schedule: cfg.MorningReportAt}
+			ext.MorningReport = &api.MorningReport{Store: morning.NewPG(a.pool), Schedule: cfg.MorningReportAt, Push: cfg.MorningReportPush}
 		}
 		// The chief's stall nudges (migration 0064): off unless
 		// MUSTER_CHIEF_NUDGES=1, and then shadow for every owner not listed live.
@@ -2566,8 +2566,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	switch {
 	case ext.MorningReport != nil:
 		sc := ext.MorningReport.Schedule
-		l.Printf("morning report: ON (%s=1) — one push a day at %02d:%02d %s, only on a day something happened; "+
-			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPlanUsageLine(ext))
+		l.Printf("morning report: ON (%s=1) — one report a day at %02d:%02d %s, %s; "+
+			"plan usage %s", envMorningReport, sc.Hour, sc.Minute, morningZoneLine(sc.Loc), morningPushLine(ext.MorningReport.Push), morningPlanUsageLine(ext))
 	case a.cfg.MorningReport:
 		l.Printf("morning report: INERT — %s=1 but there is no database", envMorningReport)
 	default:
@@ -3204,6 +3204,16 @@ func morningZoneLine(loc *time.Location) string {
 		return fmt.Sprintf("in the server's local zone, now %s (%s unset)", time.Now().Format("MST, UTC-07:00"), envMorningReportTZ)
 	}
 	return fmt.Sprintf("%s (%s)", loc, envMorningReportTZ)
+}
+
+// morningPushLine says, on the morning report's boot line, whether the report
+// is pushed (MUSTER_MORNING_REPORT_PUSH) or only stored for the hub and
+// /morning.
+func morningPushLine(push bool) string {
+	if push {
+		return "pushed only on a day something happened (" + envMorningReportPush + "=1)"
+	}
+	return "NOT PUSHED: it is at /morning (" + envMorningReportPush + " is unset)"
 }
 
 // morningPlanUsageLine says, on the morning report's boot line, whether its

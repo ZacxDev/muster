@@ -824,8 +824,10 @@ from an address that does not take replies. Then:
 
 `no_reply` does **not** mean the message needs nothing: a message nobody may
 reply to can still need your owner (a release approval, a review request), and
-it raises an ask like any other. To say a message needs nothing, send
-[`class: "status"`](#class-status).
+muster puts it in front of them like any other — on the Asks page and its
+badge, as muster's own ask, which is **not pushed** (no ask muster raises about
+a message nothing routed is: [push.md](push.md#what-is-not-pushed)). To say a
+message needs nothing, send [`class: "status"`](#class-status).
 
 #### `class: "status"`
 
@@ -4305,7 +4307,9 @@ awaiting a disposition **15 minutes** after its
 delivery is put in front of you by muster: the attention sweep (every 30 s)
 raises an [ask](attention.md), asked by `muster`, showing the sender (with the
 **UNVERIFIED** mark unless the plugin verified the sender), the subject, the
-plugin and id, and the first 600 characters — except a message its plugin sent
+plugin and id, and the first 600 characters. It is listed on the Asks page
+and counted in its badge, and **not pushed**: it decides nothing anybody waits
+on ([push.md](push.md#what-is-not-pushed)) — except a message its plugin sent
 with [`class: "status"`](#class-status), which is recorded as a closed notice
 and settled instead, with no ask and no notification
 ([how](#routing-a-message-to-a-session)). Messages from every other plugin,

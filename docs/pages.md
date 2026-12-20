@@ -51,7 +51,7 @@ With the chief turned off, it reads only its own pages, like any agent.
 | tool | what it does |
 |---|---|
 | `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. You are notified of each version: *Page updated: <title> (v<N>)*, opening that version, under its own toggle `page_updated` — at most 6 per 10 minutes from one agent or session, the newer replacing the older on your device ([push.md](push.md#an-agent-notifies-you)). |
+| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
 | `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
@@ -1684,18 +1684,20 @@ can still send feedback.
 
 - **Page ready: <title>** when an agent publishes a NEW page (`page_create`),
   opening your view of it.
-- **Page updated: <title> (v<N>)** when an agent publishes a new VERSION
-  (`page_update`), opening that version (`/pages/{id}/view?v=<N>`). An agent
-  iterating publishes many versions in minutes, so this one is capped: at most
-  6 per 10 minutes from one agent or session, and each replaces the page's last
-  one on your device ([push.md](push.md#an-agent-notifies-you)).
+- **Page updated: <title> (v<N>)** only when your own script publishes a
+  new VERSION with `notify: true` (the publish API, above), opening that
+  version (`/pages/{id}/view?v=<N>`): at most 6 per 10 minutes from one token,
+  each replacing the page's last one on your device
+  ([push.md](push.md#an-agent-notifies-you)). An agent's new version
+  (`page_update`) sends nothing: you heard of the page once, and opening it
+  shows its current version ([push.md](push.md#what-is-not-pushed)).
 - **Page shared: <title>** EVERY time an agent hands a page's link on without
   asking (the switch is on) — a new link, or the one you had already shared (the
   push says which) — opening the page's screen, where Revoke is.
 
 They are three toggles on Account → Notifications: **An agent published a page
-for you**, **An agent published a new version of one of your pages** (its own,
-so you can mute an iterating agent's revisions and still hear of a new page)
+for you**, **Your own script published a new version of one of your pages**
+(its own: only your script's `notify` publish sends it)
 and **An agent shared one of your pages without asking**. 🔴 The
 last is its own on purpose: it is the one notice that a page went public
 with nobody approving it, so muting "a page is ready" must never also mute it.
