@@ -29,6 +29,7 @@ GET /agent/approvals/{id}	csp1	pp2
 GET /agent/connectors	csp1	pp2
 GET /agent/connectors/{name}	csp1	pp2
 GET /agent/muster	csp1	pp2
+GET /agent/officer/chat-files/{id}	csp1	pp2
 GET /agent/task	csp1	pp2
 GET /agents	csp1	pp2
 GET /agents/{name}	csp1	pp2
