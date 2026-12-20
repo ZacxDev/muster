@@ -358,7 +358,7 @@ func (s *Server) closeAnswerStepUps(a attention.Ask) {
 		}
 		card, err := func() (attention.Ask, error) {
 			defer s.hostDecisions.settled(id)
-			return s.ext.Attention.Cancel(ctx, id)
+			return s.ext.Attention.Cancel(attention.WithCancelActor(ctx, attention.CancelledBySystem, "closeAnswerStepUps"), id)
 		}()
 		switch {
 		case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):

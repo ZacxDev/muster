@@ -144,13 +144,19 @@ var (
 	//             device was pruned
 	//   oversize — a paired phone's payload v2 was refused before sending: it
 	//             would not fit in ntfy's 4096-byte message (push.ErrNativeTooLarge)
+	// and by the notification's kind and type: kind is its push.Kinds entry
+	// (task, ask, confirm, session, … — "resolved" for a withdrawal, "none"
+	// for the test push and a security notice) and type is send, update or
+	// withdraw (push.Payload.Op). Both are closed enumerations, so the series
+	// stay bounded (5 results × 15 kinds × 3 types at most).
 	// A notification to an owner with no devices counts nothing. The owner is
 	// deliberately NOT a label (an identifier — see the cardinality rule); the
-	// per-owner line is in the log (`push: delivered … owner=<id>`).
+	// per-owner line is in the log (`push: delivered … owner=<id>`), and the
+	// per-push record in the push_log table (migration 0255).
 	PushDelivery = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "muster_push_delivery_total",
-		Help: "Web Push delivery attempts by result (ok|expired|failed|disallowed|oversize).",
-	}, []string{"result"})
+		Help: "Web Push delivery attempts by result (ok|expired|failed|disallowed|oversize), kind (push.Kinds or none) and type (send|update|withdraw).",
+	}, []string{"result", "kind", "type"})
 
 	// PushSuppressed counts notifications NOT sent, one per notification (not
 	// per device), by reason:

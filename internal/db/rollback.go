@@ -658,6 +658,13 @@ const pluginPostMetricsMigrationVersion = 248
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const kpiBaselinesMigrationVersion = 252
 
+// pushLogMigrationVersion is 0255: push_log (one row per push sent to a
+// person, internal/push ledger.go), owned and under the same row-level
+// security, personal; same treatment again. Its body is idempotent (the
+// attention_asks columns it adds too).
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const pushLogMigrationVersion = 255
+
 // RLSOn re-applies migration 0007's body (it is idempotent): RLS enabled and
 // forced on every owned table, the policies, owner_id defaulting to the
 // principal, the role and its grants — and 0008's for mirror_tokens when that
@@ -668,7 +675,7 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	ctx = asMigrator(ctx)
-	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasOutboundMediaTen, hasDraftProject, hasContentSets, hasOfficerTaskHandoffs, hasPluginReadbacks, hasSessionShares, hasGuestAccounts, hasContentTemplates, hasPreviewChat, hasAsksWaitDone, hasContentPolicies, hasPluginPostMetrics, hasKPIBaselines, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope, hasOfficerItemsReadScope bool
+	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasOutboundMediaTen, hasDraftProject, hasContentSets, hasOfficerTaskHandoffs, hasPluginReadbacks, hasSessionShares, hasGuestAccounts, hasContentTemplates, hasPreviewChat, hasAsksWaitDone, hasContentPolicies, hasPluginPostMetrics, hasKPIBaselines, hasPushLog, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope, hasOfficerItemsReadScope bool
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.mirror_tokens') IS NOT NULL,
 		to_regclass('public.user_credentials') IS NOT NULL,
 		to_regclass('public.flow_jobs') IS NOT NULL,
@@ -755,12 +762,13 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		to_regclass('public.plugin_content_policies') IS NOT NULL,
 		to_regclass('public.plugin_post_metrics') IS NOT NULL,
 		to_regclass('public.officer_kpi_baselines') IS NOT NULL,
+		to_regclass('public.push_log') IS NOT NULL,
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $2),
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $3),
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $4),
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $5)`, outboundMediaTenMigrationVersion, taskDeliveryScopeMigrationVersion, ownerAsksScopeMigrationVersion,
 		officerRelayScopeMigrationVersion, officerItemsReadScopeMigrationVersion).Scan(&hasMirrorTokens, &hasUserCredentials,
-		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasOutboundMediaTen, &hasDraftProject, &hasContentSets, &hasOfficerTaskHandoffs, &hasPluginReadbacks, &hasSessionShares, &hasGuestAccounts, &hasContentTemplates, &hasPreviewChat, &hasAsksWaitDone, &hasContentPolicies, &hasPluginPostMetrics, &hasKPIBaselines, &hasTaskDeliveryScope, &hasOwnerAsksScope, &hasOfficerRelayScope, &hasOfficerItemsReadScope); err != nil {
+		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasOutboundMediaTen, &hasDraftProject, &hasContentSets, &hasOfficerTaskHandoffs, &hasPluginReadbacks, &hasSessionShares, &hasGuestAccounts, &hasContentTemplates, &hasPreviewChat, &hasAsksWaitDone, &hasContentPolicies, &hasPluginPostMetrics, &hasKPIBaselines, &hasPushLog, &hasTaskDeliveryScope, &hasOwnerAsksScope, &hasOfficerRelayScope, &hasOfficerItemsReadScope); err != nil {
 		return fmt.Errorf("rls on: %w", err)
 	}
 	applied := false
@@ -846,7 +854,8 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 			!(m.version == asksWaitDoneMigrationVersion && hasAsksWaitDone) &&
 			!(m.version == contentPoliciesMigrationVersion && hasContentPolicies) &&
 			!(m.version == pluginPostMetricsMigrationVersion && hasPluginPostMetrics) &&
-			!(m.version == kpiBaselinesMigrationVersion && hasKPIBaselines) {
+			!(m.version == kpiBaselinesMigrationVersion && hasKPIBaselines) &&
+			!(m.version == pushLogMigrationVersion && hasPushLog) {
 			continue
 		}
 		body, err := rlsOnSQL(m, hasOutboundMediaTen, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope, hasOfficerItemsReadScope)

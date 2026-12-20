@@ -617,7 +617,7 @@ func TestPushCarriesTheLogoIconWhenSet(t *testing.T) {
 	send := func() push.Payload {
 		t.Helper()
 		cp.got = nil
-		s.sendPush(ctx, 1, push.Payload{Type: "notify", Title: "t", Body: "b"})
+		s.sendPush(ctx, 1, push.EventReview, push.Payload{Type: "notify", Title: "t", Body: "b"})
 		if len(cp.got) != 1 {
 			t.Fatalf("sent %d", len(cp.got))
 		}
@@ -651,7 +651,7 @@ func TestPushCarriesTheLogoIconWhenSet(t *testing.T) {
 	noIconInV2(p)
 
 	cp.got = nil
-	s.sendPush(ctx, 1, push.Payload{Type: push.TypeResolved, Tag: "x"})
+	s.sendPush(ctx, 1, push.EventReview, push.Payload{Type: push.TypeResolved, Tag: "x"})
 	if len(cp.got) != 1 || cp.got[0].Icon != "" {
 		t.Fatalf("a resolved push carries an icon: %+v", cp.got)
 	}

@@ -220,10 +220,14 @@ test('a knock reaches the paired phone as muster\'s text, is capped per ref, and
     const first = await bearer!.post('/plugin/v1/notify', { headers: plug, data: { kind: 'knock', ref, count: 1 } });
     expect(first.status(), await first.text()).toBe(202);
     const knock = await nthToPhone(1);
-    expect(knock).toEqual({
+    // The tap URL carries the push log's marker (docs/push.md "What is
+    // recorded"): its own query, then via=push and the push's random key.
+    const { url: knockURL, ...knockRest } = knock;
+    expect(knockRest).toEqual({
       v: 2, type: 'app', id: tag, tag,
-      title: tabLabel, body: 'Someone is waiting to join your meeting', url: `/apps/${id}?ref=${ref}`,
+      title: tabLabel, body: 'Someone is waiting to join your meeting',
     });
+    expect(String(knockURL)).toMatch(new RegExp(`^/apps/${id}\\?ref=${ref}&via=push&p=[A-Za-z0-9_-]{16}$`));
 
     // A guest's name the plugin tries to send is refused, never delivered.
     const named = await bearer!.post('/plugin/v1/notify', { headers: plug, data: { kind: 'knock', ref: ref + 'x', count: 1, name: guestName } });

@@ -969,7 +969,7 @@ func (s *Server) toolAttentionCancel(ctx context.Context, c toolCaller, argument
 	if _, bad := s.ownAsk(ctx, c, in.ID); bad != "" {
 		return bad
 	}
-	a, err := s.cancelAsk(ctx, in.ID)
+	a, err := s.cancelAsk(attention.WithCancelActor(ctx, attention.CancelledByAsker, "attention_cancel"), in.ID)
 	if err != nil {
 		if errors.Is(err, attention.ErrNotOpen) {
 			return toolJSON(askView(a))

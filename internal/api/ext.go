@@ -34,6 +34,7 @@ import (
 	"github.com/ZacxDev/muster/internal/pins"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
 	"github.com/ZacxDev/muster/internal/sendqueue"
@@ -258,6 +259,10 @@ type Extensions struct {
 	// VAPID keys are configured — no Enable button is drawn, the key route
 	// answers 503, and nothing is ever sent.
 	Push PushService
+	// PushLog records every push sendPush hands to Push (push_log.go;
+	// internal/push ledger.go, migration 0255). nil: nothing is recorded,
+	// and no push URL carries the tap marker.
+	PushLog push.LogStore
 
 	// Transcriber turns a recording into text for the message box's microphone
 	// (transcribe.go; internal/stt). nil: no speech-to-text service is

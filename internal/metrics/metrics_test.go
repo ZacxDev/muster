@@ -85,7 +85,7 @@ var wantMetrics = map[string][]string{
 	"muster_plugin_handoffs_total":                    {"outcome", "purpose"},
 	"muster_plugin_server_grants_total":               {"outcome"},
 	"muster_agent_provision_total":                    {"result"},
-	"muster_push_delivery_total":                      {"result"},
+	"muster_push_delivery_total":                      {"result", "kind", "type"},
 	"muster_push_suppressed_total":                    {"reason"},
 	"muster_agent_provision_duration_seconds":         {},
 	"muster_agent_kickoff_resend_total":               {"result"},
@@ -128,7 +128,7 @@ func gather(t *testing.T) map[string][]string {
 	AskAnswerSeconds.WithLabelValues("plain_text", "owner")
 	AskCaptureErrors.WithLabelValues("plain_text", "write")
 	AgentProvision.WithLabelValues("ok")
-	PushDelivery.WithLabelValues("ok")
+	PushDelivery.WithLabelValues("ok", "task", "send")
 	PushSuppressed.WithLabelValues("muted")
 	PushSuppressed.WithLabelValues("team_read_failed")
 	PushSuppressed.WithLabelValues("owner_kind_unread")

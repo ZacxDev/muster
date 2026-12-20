@@ -1028,6 +1028,8 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	// subscriptions are rows; config.validate refuses a partial triple).
 	if cfg.pushConfigured() && a.pool != nil {
 		ext.Push = buildPushService(cfg, a.pool, logger)
+		// Every push sent is recorded (push_log, migration 0255).
+		ext.PushLog = push.NewLogPG(a.pool)
 	}
 
 	// Dictation: the message box's microphone, only with MUSTER_STT_TOKEN.

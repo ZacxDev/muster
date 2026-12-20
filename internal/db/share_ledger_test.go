@@ -185,6 +185,9 @@ var personalOwned = []string{
 	// (the scoreboard read, as the owner or the owner's officer) writes or
 	// reads it.
 	"officer_kpi_baselines",
+	// 0255: the record of each push sent to a person; only that person's
+	// principal marks it opened (the send and the retention prune are System).
+	"push_log",
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",
@@ -229,6 +232,8 @@ func ownerReadArm(r int) string {
 var neverShared = []string{
 	"user_credentials", "agent_secrets", "connectors", "connector_grants", "connector_standing_grants", "connector_audit",
 	"devices", "device_pairing_codes", "device_challenges", "push_subscriptions", "push_preferences",
+	// 0255: the record of each push sent to a person; push stays personal.
+	"push_log",
 }
 
 // notSharedUntil is an owned table that stays personal FOR NOW, with the

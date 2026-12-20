@@ -138,7 +138,7 @@ func TestTheNativeLinesAreShortAndCutOnACharacter(t *testing.T) {
 func TestTheOversizeCounterMoves(t *testing.T) {
 	before := map[string]float64{}
 	for _, r := range []string{ResultOK, ResultFailed, ResultOversize} {
-		before[r] = testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r))
+		before[r] = testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r, "none", OpSend))
 	}
 	b := dev(1, 7, "https://fcm.googleapis.com/fcm/send/b")
 	b.Kind = KindBrowser
@@ -146,7 +146,7 @@ func TestTheOversizeCounterMoves(t *testing.T) {
 	NewService(store, &bodyPusher{}, VAPIDConfig{}, log.New(io.Discard, "", 0)).SendTo(context.Background(), 7,
 		Payload{Type: "review", ID: strings.Repeat("9", NativeMaxPlaintext), Tag: "t"})
 	for r, want := range map[string]float64{ResultOK: 1, ResultFailed: 0, ResultOversize: 2} {
-		if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r)) - before[r]; got != want {
+		if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r, "none", OpSend)) - before[r]; got != want {
 			t.Errorf("muster_push_delivery_total{result=%q} moved %v, want %v", r, got, want)
 		}
 	}
