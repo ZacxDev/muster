@@ -41,6 +41,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/e2e/internal/e2edb"
+	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -236,7 +237,9 @@ func run(args []string) error {
 			return fmt.Errorf("chat: session: %w", err)
 		}
 		for i, m := range []struct{ role, text string }{
-			{"user", "[muster] header\n\n--- Your owner says:\n" + ChatAsk},
+			// The first turn as the lane stores it (header, then the words):
+			// the Chat tab must draw only the words.
+			{"user", api.OperatorChatFirstTurn(officers.Officer{ID: args[2], Owner: owner}, ChatAsk)},
 			{"assistant", ChatReply},
 		} {
 			if _, err := conn.Exec(ctx, `INSERT INTO chat_messages (agent_id, owner_id, session_id, role, content, created_at)

@@ -353,7 +353,16 @@ func chiefChatWords(text string) (string, bool) {
 	return strings.CutPrefix(text, chiefChatMark)
 }
 
-// operatorChatHeader is the first turn of a person's chat with officer o:
+// OperatorChatFirstTurn is the first turn of a person's chat with officer o
+// as the lane sends — and stores — it: muster's header, then the person's
+// words. THE one builder of that shape: runOperatorChat sends it, and the
+// e2e fixture seeds a stored chat with it (e2e/officerfix), so the shape
+// operatorChatWords reads back cannot drift from what is stored.
+func OperatorChatFirstTurn(o officers.Officer, words string) string {
+	return operatorChatHeader(o) + words
+}
+
+// operatorChatHeader is the first turn's header in a person's chat with officer o:
 // who it talks to, and what it may do here.
 func operatorChatHeader(o officers.Officer) string {
 	return fmt.Sprintf(operatorChatHeaderStart+" Answer them in plain words, briefly. "+
@@ -448,7 +457,7 @@ func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o
 	}
 	send := text
 	if marks.Seen == 0 {
-		send = operatorChatHeader(o) + text
+		send = OperatorChatFirstTurn(o, text)
 	}
 	reply, err := lanes.Turn(ctx, o, n, chatID, send)
 	if errors.Is(err, officers.ErrChatLaneUnavailable) {

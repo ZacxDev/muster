@@ -63,6 +63,12 @@ func TestWithTurnShownDrawsTheTurnUntilTheLaneStoresIt(t *testing.T) {
 			[]ui.ChatLine{user(markedWords, start.Add(40*time.Second))}},
 		{"a first message holding the header's marker, not stored yet: drawn whole", nil, turn(markedWords),
 			[]ui.ChatLine{user(markedWords, start)}},
+		// The exact first message the e2e fixture seeds (e2e/officerfix: the
+		// lane's own builder, OperatorChatFirstTurn) is drawn as its words.
+		{"the stored first turn as the lane writes it: its words, once",
+			officerChatLines([]ui.ChatLine{user(OperatorChatFirstTurn(officers.Officer{ID: "o1", Owner: 7}, "What waits on me today?"), start.Add(40*time.Second))}),
+			turn("What waits on me today?"),
+			[]ui.ChatLine{user("What waits on me today?", start.Add(40*time.Second))}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := withTurnShown(append([]ui.ChatLine(nil), c.lines...), c.t)
