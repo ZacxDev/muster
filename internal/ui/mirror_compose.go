@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"encoding/json"
 	"net/url"
 	"strconv"
 
@@ -154,7 +153,7 @@ type ComposerView struct {
 	// Log is the id of the conversation a Send is drawn in at once, as a
 	// pending bubble (composer_pending.go), when that is not the Rendered
 	// view's #mv-log: an officer's chat (OfficerChatComposer), whose page
-	// re-reads the log whole and says so (OfficerChatLogScriptHTML). "" is
+	// re-reads the log whole and says so (officerLogRedrawnScript). "" is
 	// #mv-log where the page has one, else no bubble (the status line says
 	// "Sending…", as a Terminal view's does).
 	Log string
@@ -206,31 +205,10 @@ type ComposerView struct {
 // the standard chat log the page draws), as a pending bubble, exactly as on
 // a mirrored session's Rendered view: "Sending…", then "Sent", or failed
 // with Retry and Dismiss. The page re-reads its log whole (htmx) on the
-// turn's event and says so (OfficerChatLogScriptHTML), and the bubble is
+// turn's event and says so (officerLogRedrawnScript), and the bubble is
 // settled by the row the server draws for that message in the same task.
 func OfficerChatComposer(v ComposerView) g.Node {
 	return g.Group{mirrorComposer(v), mirrorComposerScript()}
-}
-
-// OfficerChatLogScriptHTML is what an officer's chat log needs beside its
-// composer, for the page internal/api writes: the agent chat's long-reply
-// clamp (bubbleClampScript, which every chat view loads) and the hook that
-// tells the composer its log was swapped whole (musterPendingSends.redrawn,
-// composer_pending.go) — bound once on container, the element htmx swaps.
-// 🔴 htmx fires afterSwap in the swap's own task, so a pending bubble and
-// the row that settles it are never on screen together.
-func OfficerChatLogScriptHTML(container string) string {
-	q, _ := json.Marshal(container)
-	return nodeString(g.Group{bubbleClampScript(), Script(g.Raw(`
-(function () {
-  var el = document.getElementById(` + string(q) + `);
-  if (!el || el.__musterRedrawn) return;
-  el.__musterRedrawn = true;
-  el.addEventListener('htmx:afterSwap', function (e) {
-    if (e.target === el && window.musterPendingSends) window.musterPendingSends.redrawn();
-  });
-})();
-`))})
 }
 
 // MirrorComposerView is ComposerView under the name it had while only mirrored

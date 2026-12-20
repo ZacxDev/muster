@@ -151,6 +151,7 @@ GET /officers/new	csp1	pp2
 GET /officers/spawns	csp1	pp2
 GET /officers/{officer}	csp1	pp2
 GET /officers/{officer}/chat-log	csp1	pp2
+GET /officers/{officer}/chat-questions	csp1	pp2
 GET /officers/{officer}/edit	csp1	pp2
 GET /pages	csp1	pp2
 GET /pages/{id}	csp1	pp2

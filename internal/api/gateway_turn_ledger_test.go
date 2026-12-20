@@ -84,15 +84,15 @@ var gatewayTurnLedger = map[string]gatewayTurnSite{
 	"internal/agentkickoff.(*Deliverer).firstTurnSender → agentkickoff.Gateway.Send": {1, turnToollessNoTool},
 	"internal/api.(*Server).runJobTurn → api.Gateway.Chat":                           {1, turnToollessCC}, // namedJobAgent and the pool chooser refuse every other kind
 	"internal/api.officerFleet.Reprompt → api.Gateway.Chat":                          {1, turnToollessCC}, // an officer's instances are created claude-code (officerFleet.Start)
-	"internal/api.officerChatLanes.Turn → api.Gateway.Chat":                          {1, turnToollessCC}, // a chat lane is an officer instance's ccd lane (officer_chat.go)
+	"internal/api.(*Server).officerChatEvents → api.Gateway.Chat":                    {1, turnToollessCC}, // a chat lane is an officer instance's ccd lane (officer_chat.go: officerChatLanes.Turn, through ChatEvents where the gateway has it)
 	"internal/api.(*Server).askChiefForNudge → api.Gateway.Chat":                     {1, turnToollessNudge},
 	"cmd/ccd/livecheck.main → *agentgateway.Gateway.Chat":                            {1, turnLivecheck},
 
 	// The gateway itself.
 	"internal/agentgateway.(*Gateway).Chat → *agentgateway.Gateway.Send":                   {1, turnImplementation},
 	"internal/agentgateway.(*Gateway).ChatWithTools → *agentgateway.Gateway.SendWithTools": {1, turnImplementation},
-	"internal/agentgateway.(*Gateway).Send → agents.RunToollessTurn":                       {1, turnImplementation},
-	"internal/agentgateway.(*Gateway).Send → agents.ChatStream":                            {1, turnImplementation},
+	"internal/agentgateway.(*Gateway).sendTurn → agents.RunToollessTurn":                   {1, turnImplementation}, // Send's and ChatEvents' one toolless turn
+	"internal/agentgateway.(*Gateway).sendTurn → agents.ChatStream":                        {1, turnImplementation},
 	"internal/agentgateway.(*Gateway).SendWithTools → agents.RunToolLoop":                  {1, turnImplementation},
 }
 

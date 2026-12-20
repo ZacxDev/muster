@@ -517,6 +517,13 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad session id", http.StatusBadRequest)
 		return
 	}
+	// Never another person's chat with an officer (otherPersonsOfficerChat):
+	// a team member could otherwise clear it, the same 404 as a session the
+	// viewer cannot read.
+	if sess, err := s.ext.Agents.GetSession(r.Context(), sid); err == nil && otherPersonsOfficerChat(r.Context(), sess) {
+		http.NotFound(w, r)
+		return
+	}
 	if err := s.ext.Agents.MarkSessionRead(r.Context(), sid); err != nil {
 		s.logger.Printf("agents: mark session %d read: %v", sid, err)
 		http.Error(w, "could not mark read", http.StatusInternalServerError)
@@ -1917,7 +1924,7 @@ func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionPar
 		// discard the error still leave a trace, and no caller has to remember to.
 		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
 	}
-	return active, s.sessionViews(ctx, a, list, active.ID), err
+	return active, s.sessionViews(ctx, a, readableSessions(ctx, list), active.ID), err
 }
 
 // viewedSession is THE chat session an agent's view shows for its ?session=
@@ -1944,7 +1951,7 @@ func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam
 // primarySession before the read-only form existed.
 func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionParam string, create bool) (active agents.ChatSession, found bool) {
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
-		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
+		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID && !otherPersonsOfficerChat(ctx, sess) {
 			return sess, true
 		}
 	}
@@ -1964,7 +1971,7 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 			}
 		}
 		if active.ID == 0 {
-			active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+			active, _ = s.latestSessionFor(ctx, a, true)
 		}
 		return active, active.ID != 0
 	}
@@ -1987,8 +1994,8 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 			}
 		}
 	}
-	if len(list) > 0 {
-		return list[0], true
+	if latest, err := s.latestSessionFor(ctx, a, false); err == nil {
+		return latest, true
 	}
 	return agents.ChatSession{}, false
 }
@@ -2582,17 +2589,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 // persistTurn stores a finished turn's parts and tells open pages a reply was
 // persisted.
 func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) {
-	var lastID int64 // the turn's last stored message (the ask log's anchor)
-	for _, part := range parts {
-		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
-			AgentID: a.ID, SessionID: session.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
-			ToolMS: part.ToolMS,
-		})
-		if err == nil && m.ID > lastID {
-			lastID = m.ID
-		}
-	}
+	lastID := s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
 	if len(parts) > 0 {
 		// Nudge the shell's notification FAB to refetch its panel + badge: one
 		// broadcast per completed turn. Carries the agent name (the client only
@@ -2603,16 +2600,93 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 	s.askLogAgentTurn(ctx, a, session, parts, lastID)
 }
 
+// storeTurnParts stores a finished turn's parts in session sessionID of agent
+// a, in order — its text and its tool rows, as the transcript draws them —
+// and answers the last stored message's id (0 for none). THE ONE writer of a
+// turn's parts: persistTurn (every agent chat door) and an officer's chat
+// lane (officerChatLanes.Turn).
+func (s *Server) storeTurnParts(ctx context.Context, a agents.Agent, sessionID int64, parts []agents.TurnPart) int64 {
+	var lastID int64
+	for _, part := range parts {
+		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
+			AgentID: a.ID, SessionID: sessionID, Role: "assistant",
+			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
+			ToolMS: part.ToolMS,
+		})
+		if err == nil && m.ID > lastID {
+			lastID = m.ID
+		}
+	}
+	return lastID
+}
+
 // resolveSession picks the chat session for a request: the ?session=<id> one
 // when valid + owned by this agent, else the agent's latest (created if none).
 // Returns just the session (no view list) for the WS + operator-steer paths.
 func (s *Server) resolveSession(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, error) {
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
-		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
+		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID && !otherPersonsOfficerChat(ctx, sess) {
 			return sess, nil
 		}
 	}
-	return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+	return s.latestSessionFor(ctx, a, true)
+}
+
+// otherPersonsOfficerChat reports whether sess is a PERSON'S chat with an
+// officer (its key officers.ChatSessionKey of an officers.OperatorChatID)
+// that is not the viewer's (ctx's principal).
+//
+// 🔴 A PERSON'S CHAT WITH AN OFFICER IS THAT PERSON'S, WHOEVER ELSE MAY OPEN
+// THE INSTANCE IT RUNS ON. The chat is a session on one of the officer's
+// instances, and a team officer's instance is a team agent, which every
+// member of the team may open (team_agents.go teamAgentRead): before this, a
+// viewer of the team read a manager's chat with the officer — their words,
+// its replies and its tool rows — on the instance's chat log, named or as its
+// latest session (TestATeamMemberCannotReadAPersonsOfficerChat). The officer
+// chat's own doors (officer_chat_tab.go) read it only for that person. An HQ
+// chat's lane is no person's (OperatorChatUser false) and is unaffected.
+func otherPersonsOfficerChat(ctx context.Context, sess agents.ChatSession) bool {
+	// Original or set aside after a move: agents.ClassifySessionKey, the one
+	// reading every guard shares.
+	uid := agents.ClassifySessionKey(sess.SessionKey).PersonUID
+	if uid == 0 {
+		return false
+	}
+	p, ok := authz.From(ctx)
+	return !ok || p.UserID != uid
+}
+
+// latestSessionFor is agent a's latest chat session — never an officer chat
+// lane, a person's or an HQ chat's, original or moved (agents.ClassifySessionKey;
+// the store's LatestOrCreateSession never answers one either, so the page,
+// the composer, the socket and every muster delivery agree on it) — with
+// create, made when it has none.
+func (s *Server) latestSessionFor(ctx context.Context, a agents.Agent, create bool) (agents.ChatSession, error) {
+	if create {
+		return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+	}
+	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
+	if err != nil {
+		return agents.ChatSession{}, err
+	}
+	for _, sess := range list {
+		if !agents.ClassifySessionKey(sess.SessionKey).Lane {
+			return sess, nil
+		}
+	}
+	return agents.ChatSession{}, pgx.ErrNoRows
+}
+
+// readableSessions is list less another person's officer chats
+// (otherPersonsOfficerChat), in its order.
+func readableSessions(ctx context.Context, list []agents.ChatSession) []agents.ChatSession {
+	out := list[:0:0]
+	for _, sess := range list {
+		if !otherPersonsOfficerChat(ctx, sess) {
+			out = append(out, sess)
+		}
+	}
+	return out
 }
 
 // wsAllowedOrigins returns muster's own origin hosts: the host the browser

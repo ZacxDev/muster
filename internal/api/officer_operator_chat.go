@@ -63,7 +63,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // officerChatSectionID is the chat's section on the officer's page.
-const officerChatSectionID = "officer-chat"
+const officerChatSectionID = ui.OfficerChatSectionID
 
 // Bounds on a chat.
 const (
@@ -304,10 +304,19 @@ func (s *Server) startOperatorChat(ctx context.Context, o officers.Officer, uid 
 	if !s.officerChats.begin(key, text, time.Now()) {
 		return key, false
 	}
+	// 🔴 COUNTED AS EVERY TURN OF A STORED CONVERSATION IS (sessionTurns),
+	// under the chat's session key, from NOW — before the Send is answered —
+	// so the log's re-read that the composer's OK starts (mv-sent) already
+	// draws it working, as does a reload, until runOperatorChat ends it.
+	// ⚠ NO BROADCAST HERE (countSessionTurn's): that one tells the AGENT's
+	// owner's pages, by the instance's name — for a team officer, every
+	// member. A person's chat with an officer is that person's alone, and
+	// officerChatTurnMoved tells them, by the chat's own event id.
+	_, endCount := s.sessionTurns.beginEdge(officerChatSessionKey(uid, o))
 	// The person's open chats with it re-read: it is answering.
 	s.officerChatTurnMoved(uid, o)
 	bg := context.WithoutCancel(ctx)
-	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chatID, text, key) })
+	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chatID, text, key, func() { endCount() }) })
 	return key, true
 }
 
@@ -344,10 +353,13 @@ func chiefChatWords(text string) (string, bool) {
 //
 // 🔴 NEVER THE BUDGET: nothing here reads it (the turn of a held officer, or
 // one past its cap, is sent like any other).
-func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chatID, text, key string) {
+func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chatID, text, key string, endCount func()) {
 	failed, reply := "", ""
 	defer func() {
 		s.officerChats.end(key, failed, reply)
+		// No longer working (startOperatorChat's count), before the open
+		// chats are told: the re-read they make draws it so.
+		endCount()
 		// …and again once it is over: its answer, or why there is none.
 		s.officerChatTurnMoved(uid, o)
 	}()

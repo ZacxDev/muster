@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 )
 
@@ -134,24 +135,7 @@ func OperatorChatID(user, owner int64, officer string) string {
 // OperatorChatUser is the person whose operator chat chatID is; ok false for
 // any other chat id (an HQ chat's included). It does not say WHICH officer's:
 // a caller compares chatID with OperatorChatID for the officer it acts for.
-func OperatorChatUser(chatID string) (int64, bool) {
-	rest, found := strings.CutPrefix(chatID, operatorChatPrefix)
-	if !found {
-		return 0, false
-	}
-	uid, tag, found := strings.Cut(rest, "-")
-	if !found || len(tag) != 16 {
-		return 0, false
-	}
-	if _, err := hex.DecodeString(tag); err != nil || strings.ToLower(tag) != tag {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(uid, 10, 64)
-	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != uid {
-		return 0, false
-	}
-	return n, true
-}
+func OperatorChatUser(chatID string) (int64, bool) { return agents.PersonChatUser(chatID) }
 
 // chatHolderSuffix is what a chat claim's holder adds to the instance name.
 const chatHolderSuffix = "/chat"

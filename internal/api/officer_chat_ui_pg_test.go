@@ -51,7 +51,7 @@ func TestTheOfficerChatHasTheAgentComposersTools(t *testing.T) {
 		`id="mv-dictate"`, `data-dictate="` + ui.TranscribePath + `"`, `data-dictate-input="mv-input"`, `id="mv-dictate-wave"`,
 		`window.__musterDictate`,
 		`id="mv-attach"`, `data-upload="` + ui.UploadPath + `"`,
-		`data-compose-log="` + officerChatMessagesID + `"`, `id="` + officerChatMessagesID + `"`,
+		`data-compose-log="chat-log"`, `<div id="chat-log"`,
 		`window.muClamp`, `musterPendingSends.redrawn()`,
 	} {
 		if !strings.Contains(chat, want) {
@@ -64,11 +64,6 @@ func TestTheOfficerChatHasTheAgentComposersTools(t *testing.T) {
 	}
 	if again := regexp.MustCompile(`id="mv-nonce" type="hidden" name="nonce" value="([0-9a-f]{32})"`).FindStringSubmatch(chatSection(w.officerPage())); again == nil || again[1] == nonce[1] {
 		t.Errorf("two loads of the page share the nonce %q: one message per nonce", nonce[1])
-	}
-	// The pending bubble's log is the conversation's own column, inside the
-	// re-read log (so a re-read swaps it and the hook re-draws the bubble).
-	if i, j := strings.Index(chat, `id="`+officerChatLogID+`"`), strings.Index(chat, `id="`+officerChatMessagesID+`"`); i < 0 || j < i {
-		t.Errorf("the conversation (%d) is not inside the re-read log (%d)", j, i)
 	}
 	if sec := openTag(page, officerChatSectionID); sec == "" || strings.Contains(sec, adminCard) {
 		t.Errorf("the conversation is drawn in a card: %s", sec)
@@ -133,8 +128,8 @@ func TestASentMessageStaysInTheOfficerChatWhileItsTurnRuns(t *testing.T) {
 	if n := userBubbles(running); n != 1 {
 		t.Fatalf("while its turn runs the log draws the message %d times; want once:\n%.4000s", n, running)
 	}
-	if !strings.Contains(running, "data-chat-working") {
-		t.Errorf("the running turn's log does not say it is answering:\n%.2000s", running)
+	if !strings.Contains(running, `<div id="chat-working" data-turn-in-flight=""`) {
+		t.Errorf("the running turn's log does not say it is working:\n%.2000s", running)
 	}
 	close(release)
 	released = true

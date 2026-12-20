@@ -380,12 +380,20 @@ var mirrorComposerJS = `
     st.setAttribute('role', 'status');
     st.className = 'mt-1 text-right text-[11px] text-muted';
     el.appendChild(st);
-    var empty = log.querySelector('[data-mirror-empty]');
-    if (empty) empty.remove();
+    // The empty conversation's line goes with the first message: the
+    // Rendered view's, or the standard log's (an officer's chat: its words and
+    // its starter prompts).
+    log.querySelectorAll('[data-mirror-empty], :scope > [data-chat-empty], :scope > [data-officer-starters]').forEach(function (e) { e.remove(); });
     log.insertBefore(el, tail());
     // Its own message: brought into view, whatever was being read.
     log.scrollTop = log.scrollHeight;
     el.setAttribute('data-pending-id', p.id);
+    // 🔴 DRAWN HERE, NOT BY THE SERVER (the agent chat's own mark): while it is
+    // in the standard log (an officer's #chat-log) a re-read of the log asks
+    // for the whole log — never the 204 "unchanged" (chatClientJS's
+    // configRequest) — so the swap that settles it (redrawn) happens, and it
+    // counts as something new for the "New messages" button.
+    el.setAttribute('data-chat-local', '');
     p.el = el;
     paint(p);
   }
@@ -672,7 +680,7 @@ var mirrorComposerJS = `
       return live.filter(function (p) { return p.el && !p.aside; }).map(function (p) { return p.el; });
     },
     // redrawn: the page swapped its log whole (an officer's chat, by htmx:
-    // OfficerChatLogSwapScript), in this task. Every row is new, so none is
+    // officerLogRedrawnScript), in this task. Every row is new, so none is
     // "seen" (as kept); the pending bubbles the swap took off are drawn
     // again at its end, and each one the new rows show is settled — in the
     // swap's own task, so a row and its bubble are never on screen together.

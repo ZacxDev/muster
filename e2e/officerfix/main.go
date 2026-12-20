@@ -9,6 +9,9 @@
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix sourceask <owner-id> <officer>   → prints the ids as JSON
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix page <owner-id> <officer>   → prints the page id
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix chat <owner-id> <officer> <user-id>   → prints the agent id
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chattools <owner-id> <officer> <user-id> <n>
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chatsay <owner-id> <officer> <user-id> <text>
+//	DATABASE_URL=…_e2e go run ./e2e/officerfix chatask <owner-id> <officer> <question>   → prints the ask id
 //	DATABASE_URL=…_e2e go run ./e2e/officerfix rmchat <owner-id> <officer>
 //
 //   - seed: for an officer the spec declared (through the admin API, so its
@@ -69,6 +72,11 @@ const (
 	// and the officer's markdown reply (bold, code, a list and a link).
 	ChatAsk   = "What waits on me today?"
 	ChatReply = "**Two drafts** wait on you:\n\n- `release-notes` for Monday\n- a [reply](https://example.com/thread) to the export question"
+
+	// ChatToolsAsk and ChatToolsReply are chattools' turn whose officer ran
+	// two tools.
+	ChatToolsAsk   = "Which drafts are ready?"
+	ChatToolsReply = "The launch draft is ready for you."
 )
 
 func run(args []string) error {
@@ -247,6 +255,78 @@ func run(args []string) error {
 			}
 		}
 		fmt.Println(agent)
+	case "chattools", "chatsay":
+		// More of a person's chat (after chat), as the lane stores a turn
+		// (officer-chat-pane.spec.ts):
+		//   chattools <owner-id> <officer> <user-id> <n>: n short exchanges
+		//     (so the log scrolls), then a turn whose officer ran two tools — a
+		//     tool_call and tool_result row each (Bash, then Read) — and its
+		//     reply ChatToolsReply;
+		//   chatsay <owner-id> <officer> <user-id> <text>: one new reply, now.
+		if len(args) != 5 {
+			return fmt.Errorf("usage: %s <owner-id> <officer> <user-id> <n|text>", args[0])
+		}
+		user, err := strconv.ParseInt(args[3], 10, 64)
+		if err != nil {
+			return fmt.Errorf("%s: the user id: %w", args[0], err)
+		}
+		var agent, sess int64
+		key := officers.ChatSessionKey(officers.OperatorChatID(user, owner, args[2]))
+		if err := conn.QueryRow(ctx, `SELECT agent_id, id FROM chat_sessions WHERE owner_id = $1 AND session_key = $2`, owner, key).Scan(&agent, &sess); err != nil {
+			return fmt.Errorf("%s: the chat (run chat first): %w", args[0], err)
+		}
+		type row struct{ role, kind, text, toolID, toolName string }
+		var rows []row
+		if args[0] == "chatsay" {
+			rows = []row{{"assistant", "text", args[4], "", ""}}
+		} else {
+			n, err := strconv.Atoi(args[4])
+			if err != nil {
+				return fmt.Errorf("chattools: n: %w", err)
+			}
+			for i := 1; i <= n; i++ {
+				rows = append(rows, row{"user", "text", fmt.Sprintf("Question number %d about the board?", i), "", ""},
+					row{"assistant", "text", fmt.Sprintf("Answer number %d: the board is on track.\n\nNothing else needs you for this one.", i), "", ""})
+			}
+			rows = append(rows, row{"user", "text", ChatToolsAsk, "", ""},
+				row{"assistant", "tool_call", `{"command":"ls drafts"}`, "call-e2e-a", "Bash"},
+				row{"assistant", "tool_result", "launch.md", "call-e2e-a", "Bash"},
+				row{"assistant", "tool_call", `{"file_path":"drafts/launch.md"}`, "call-e2e-b", "Read"},
+				row{"assistant", "tool_result", "# Launch", "call-e2e-b", "Read"},
+				row{"assistant", "text", ChatToolsReply, "", ""})
+		}
+		for i, m := range rows {
+			// Dated in order, the last now; tool rows succeeded.
+			if _, err := conn.Exec(ctx, `INSERT INTO chat_messages (agent_id, owner_id, session_id, role, kind, content, tool_id, tool_name, tool_ok, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() - make_interval(secs => $10))`,
+				agent, owner, sess, m.role, m.kind, m.text, m.toolID, m.toolName, true, len(rows)-1-i); err != nil {
+				return fmt.Errorf("%s: message %d: %w", args[0], i, err)
+			}
+		}
+	case "chatask":
+		// An OPEN ask the officer raised on an item of its own, recorded on
+		// the item's asks as officer_ask_person records one — what the Chat
+		// tab's questions slot draws (officer-chat-ui.spec.ts). Prints its id.
+		if len(args) != 4 {
+			return fmt.Errorf("usage: chatask <owner-id> <officer> <question>")
+		}
+		var item, id int64
+		if err := conn.QueryRow(ctx, `INSERT INTO officer_items (owner_id, officer, kind, subject_key, status, summary)
+			VALUES ($1, $2, 'plugin.plan', 'e2e-chat-ask', 'waiting', 'A plan for the week') RETURNING id`, owner, args[2]).Scan(&item); err != nil {
+			return fmt.Errorf("chatask: item: %w", err)
+		}
+		ictx, _ := json.Marshal(map[string]any{"officer": args[2], "item_id": item, "kind": "plugin.plan", "subject": "e2e-chat-ask"})
+		if err := conn.QueryRow(ctx, `INSERT INTO attention_asks (owner_id, asker_label, question, options, expires_at, system_asker, item_context)
+			VALUES ($1, 'officer ' || $2, $3, '["Post it", "Not yet"]'::jsonb, now() + interval '1 hour', true, $4) RETURNING id`,
+			owner, args[2], args[3], ictx).Scan(&id); err != nil {
+			return fmt.Errorf("chatask: ask: %w", err)
+		}
+		entry, _ := json.Marshal([]map[string]any{{"ask_id": id, "question": args[3], "options": []string{"Post it", "Not yet"},
+			"asked_by": officers.InstanceName(args[2], 1), "asked_at": time.Now().UTC(), "status": "open"}})
+		if _, err := conn.Exec(ctx, `UPDATE officer_items SET asks = $2::jsonb WHERE id = $1`, item, entry); err != nil {
+			return fmt.Errorf("chatask: the item's asks: %w", err)
+		}
+		fmt.Println(id)
 	case "rmchat":
 		if len(args) != 3 {
 			return fmt.Errorf("usage: rmchat <owner-id> <officer>")

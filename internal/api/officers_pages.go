@@ -102,6 +102,8 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	// Chat with it, and its confirm cards (officer_operator_chat.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat", s.requireOperatorWrite(s.handleOfficerChat))
 	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-log", s.requireSession(s.handleOfficerChatLog))
+	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-questions", s.requireSession(s.handleOfficerChatQuestions))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/read", s.requireOperatorWrite(s.handleOfficerChatRead))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/approve", s.requireOperatorWrite(s.handleOfficerChatCardApprove))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/reject", s.requireOperatorWrite(s.handleOfficerChatCardReject))
 }
@@ -2489,7 +2491,13 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	if contentShown {
 		panels[officerTabContent] = content
 	}
-	page.WriteString(officerTabsHTML(r, panels))
+	// The Chat tab's dot: a reply of the officer's the viewer has not seen
+	// (officer_chat_tab.go officerChatUnread).
+	var marks []officerTabMark
+	if chatOn && s.officerChatUnread(ctx, sc, v) {
+		marks = append(marks, officerTabMark{tab: officerTabChat, node: ui.OfficerChatUnreadDot()})
+	}
+	page.WriteString(officerTabsHTML(r, panels, marks...))
 	switch {
 	case len(needs.drafts) > 0 || chatOn:
 		// The Approve's "Confirm it's you" dialog and form script — the Asks

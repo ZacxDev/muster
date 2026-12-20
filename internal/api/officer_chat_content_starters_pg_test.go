@@ -188,7 +188,7 @@ func TestTheOfficerChatIsTheSharedComposerWithItsStarters(t *testing.T) {
 	// A type with no starter prompts (written before they were required)
 	// still draws its chat, with no quick actions.
 	chat := chatSection(w.officerPage())
-	if !strings.Contains(chat, "data-chat-empty") || strings.Contains(chat, "data-officer-starters") {
+	if !strings.Contains(chat, "data-chat-empty") || strings.Contains(chat, `data-officer-starters=""`) {
 		t.Fatalf("a starter-less type's empty chat:\n%.2000s", chat)
 	}
 	putStarters(t, w.store, "marketing")
@@ -208,24 +208,18 @@ func TestTheOfficerChatIsTheSharedComposerWithItsStarters(t *testing.T) {
 			t.Errorf("the empty chat lacks the starter %q as a fill-only quick action\n%.3000s", p, chat)
 		}
 	}
-	trigger := officerChatLogTrigger(officers.Officer{Owner: 1, ID: builtinOfficerID})
-	if !strings.Contains(chat, `hx-trigger="`+htmlEsc(trigger)+`"`) {
-		t.Errorf("the log's trigger is not its turn event's:\n%.2000s", chat)
-	}
-	if !strings.Contains(trigger, `sse:chat.turn[JSON.parse(detail.data).id==="officer-chat/1/`+builtinOfficerID+`"]`) {
-		t.Errorf("the trigger %q does not re-read on its chat's turn event", trigger)
-	}
-	for _, idle := range strings.Split(trigger, ", ") {
-		if strings.HasPrefix(idle, "every ") && !strings.Contains(idle, "data-chat-working") {
-			t.Errorf("the log re-reads on a timer while idle: %q", idle)
-		}
+	// Only the chat's own events: its turn event, the event stream
+	// (re)connecting and the composer's send — no timer, no fleet-wide event.
+	trigger := `sse:chat.turn[JSON.parse(detail.data).id==="officer-chat/1/` + builtinOfficerID + `"] from:body, htmx:sseOpen from:body, mv-sent from:document`
+	if log := openTag(chat, "chat-log"); !strings.Contains(log, `hx-trigger="`+htmlEsc(trigger)+`"`) {
+		t.Errorf("the log's trigger is not its turn event's:\n%s", log)
 	}
 	if rec := w.post(tChatPath, url.Values{"text": {"What waits on me?"}}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("send: %d", rec.Code)
 	}
 	w.srv.WaitForOfficerChats()
 	chat = chatSection(w.officerPage())
-	if !strings.Contains(chat, "Two drafts wait on you.") || strings.Contains(chat, "data-officer-starters") || strings.Contains(chat, ui.QuickActionAttr+`=`) {
+	if !strings.Contains(chat, "Two drafts wait on you.") || strings.Contains(chat, `data-officer-starters=""`) || strings.Contains(chat, ui.QuickActionAttr+`=`) {
 		t.Errorf("a chat with messages still offers the starters, or lacks its reply:\n%.2000s", chat)
 	}
 }

@@ -1039,6 +1039,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/raise-cap":               classParam,
 	"POST /officers/{officer}/daily-limit":             classParam,
 	"GET /officers/{officer}/chat-log":                 classParam,
+	"GET /officers/{officer}/chat-questions":           classParam,
 	"POST /officers/{officer}/charter":                 classParam,
 	"POST /officers/{officer}/instructions/apply":      classParam,
 	"POST /officers/{officer}/instructions/decline":    classParam,
@@ -1136,6 +1137,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
 	"POST /officers/{officer}/refusals/{item}/drop":      classParam,
 	"POST /officers/{officer}/chat":                      classParam,
+	"POST /officers/{officer}/chat/read":                 classParam,
 	"POST /officers/{officer}/chat/cards/{card}/approve": classParam,
 	"POST /officers/{officer}/chat/cards/{card}/reject":  classParam,
 }

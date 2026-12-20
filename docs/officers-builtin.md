@@ -583,14 +583,20 @@ team's audit.
 ### Chat with it
 
 The **Chat** tab of an officer's page is there for its owner
-(and a manager of its team) when it runs in pods. It draws the chat as
-every agent's chat is drawn (the same bubbles, a tool call as a chip you can
-open), and keeps it up to date with no reload: it re-reads when a turn of your
-chat starts or ends (the page's event stream), when you send, and when a
-question is asked or answered — and every few seconds only while something is
-in flight; an idle chat is never re-read on a timer. The conversation sits on
-the page, as an agent's does (no card around it), and a long reply is folded
-to its last lines with **Show more**, as in every chat. Its message box is the
+(and a manager of its team) when it runs in pods. It **is** an agent's chat:
+the same conversation, drawn by the same code — its bubbles, the tools the
+officer ran as chips you can open (several in a row folded into one *N tool
+calls* row), *working…* at the end while it answers (drawn by the server, so
+a reload mid-answer still shows it), and the **New messages** button when
+something arrives while you are scrolled up to read. Its reply arrives whole
+when the turn ends, as an agent's does when you are not watching it stream.
+The tab is a column the height of the screen: the conversation scrolls inside
+it, its questions (below) sit above it, and the message box stays at the
+bottom. It keeps up to date with no reload: the conversation re-reads when a
+turn of your chat starts or ends (the page's event stream) and when you send,
+and is never re-read on a timer. The conversation sits on the page, as an
+agent's does (no card around it), and a long reply is folded to its last
+lines with **Show more**, as in every chat. Its message box is the
 one every agent view has: it grows with what you type, **Enter** sends and
 **Shift+Enter** starts a new line, what you type is kept as a draft for that
 officer on this device, it has the [microphone](dictation.md) when the server
@@ -618,10 +624,29 @@ chat. When none of its instances is running, muster starts one for the
 message. A turn that cannot be taken yet (its instance starting, its chat
 busy) is retried for up to 5 minutes.
 
+**Your chat with it is yours.** It runs as a session on one of the
+officer's instances, but nobody else reads or writes it there: not a member
+of its team (who may open a team officer's instances), and not an admin of
+the server either. On the instance's own page it is never the conversation
+that page opens on, never where a message typed there (or delivered by
+muster) goes, never in another person's session list or notifications, and a
+link naming it shows that person the instance's own conversation instead.
+Only you read it, here and on the instance's page; to write in it, use this
+tab. The same holds after your chat moves to another of its instances (its
+instance stopped): the earlier part stays on the old instance, set aside,
+still yours alone — you can read it there, from that instance's page, and
+this tab carries on with the new part. No officer chat, yours or an HQ
+chat's, is ever where a message to the instance itself goes.
+
+**A reply you have not seen** puts a dot on the **Chat** tab. Opening the
+tab clears it. It is the only place it shows: an officer's reply is never in
+the bell and never pushed to your phone.
+
 **Its questions to you, and what it did next, are in the chat too.** Its
 queue work runs in its instance's own session, not in your chat, so the Chat
 tab draws them in a section of their own, **Its questions to you**, above
-the conversation, **newest first** — one entry per item, its question and
+the conversation and scrolling on its own (never more than about 40% of the
+screen), **newest first** — one entry per item, its question and
 then what came of it:
 
 - **Each question it asks you** about its work (`officer_ask_person`), as a

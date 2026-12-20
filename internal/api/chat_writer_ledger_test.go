@@ -64,7 +64,9 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// The one owner-typed writer, and its replies.
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
-		`internal/api/agents.go (*Server).persistTurn → AddChatMessage(role "assistant", TypedBy -)`:     chatReply,
+		// A turn's parts (its replies and tool rows): persistTurn's, and an
+		// officer chat lane's (officer_chat.go Turn), through one writer.
+		`internal/api/agents.go (*Server).storeTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// A turn typed in an opencode chat's Terminal, and its answer (terminal_turns.go).
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "user", TypedBy -)`:      chatTerminalTyped,
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
@@ -108,7 +110,6 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/officers.go Reprompt → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
 		`internal/api/officers.go Reprompt → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/api/officer_chat.go Turn → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
-		`internal/api/officer_chat.go Turn → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "user", TypedBy -)`:      chatAgentSent,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// The e2e seeders: fixture rows from JSON, never built into the server.

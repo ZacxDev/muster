@@ -248,7 +248,7 @@ func TestTheChatTabEmbedsTheStandardChatLog(t *testing.T) {
 	t.Cleanup(func() { wipeCards(t) })
 	logPath := "/officers/" + builtinOfficerID + "/chat-log"
 	chat := chatSection(w.officerPage())
-	for _, want := range []string{`hx-get="` + logPath + `"`, `id="` + officerChatLogID + `"`, "data-chat-empty", ui.OfficerChatEmpty, `action="` + tChatPath + `"`} {
+	for _, want := range []string{`hx-get="` + logPath + `"`, `id="chat-log"`, "data-chat-empty", ui.OfficerChatEmpty, `action="` + tChatPath + `"`} {
 		if !strings.Contains(chat, want) {
 			t.Errorf("the empty Chat tab lacks %q\n%.1500s", want, chat)
 		}
@@ -266,7 +266,7 @@ func TestTheChatTabEmbedsTheStandardChatLog(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the chat log: %d %.600s", rec.Code, body)
 	}
-	for _, want := range []string{`data-chat-log`, `data-bubble="user"`, `data-md-rendered`, msg, `data-bubble="assistant"`, "Three posts are planned."} {
+	for _, want := range []string{`data-bubble="user"`, `data-md-rendered`, msg, `data-bubble="assistant"`, "Three posts are planned."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the chat log lacks %q\n%.2000s", want, body)
 		}

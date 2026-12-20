@@ -199,6 +199,10 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 	}
 	tctx, cancel := context.WithTimeout(officerChatTurnContext(octx, a, sess, secret), agents.KindTurnTimeout(a.Kind)+officerChatTurnSlack)
 	defer cancel()
+	// The turn's parts, as an agent chat's are collected (its reply's text
+	// and the tools its Claude Code ran), so the chat is stored — and drawn —
+	// as an agent's is: its tool calls as chips (officerChatEvents).
+	pc := &agents.PartCollector{Now: s.now}
 	reply, err := func() (string, error) {
 		// Held open for the outcome watchdog while it runs, as a job's turn.
 		defer s.OutcomeHold(a)()
@@ -207,7 +211,7 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 		if s.officerRT != nil {
 			defer s.officerRT.laneTurns.begin(a.ID, sess.SessionKey)()
 		}
-		return s.ext.Gateway.Chat(tctx, a, sess.SessionKey, text, nil)
+		return s.officerChatEvents(tctx, a, sess.SessionKey, text, pc.Observe)
 	}()
 	cerr, unsent := chatTurnError(err)
 	cerr = l.withPoolReset(octx, a, cerr)
@@ -216,10 +220,44 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 	}
 	store := context.WithoutCancel(octx)
 	_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user", Content: text})
+	// The reply, when there is one (as before). A PERSON'S chat with the
+	// officer (its page's Chat tab, which draws it as an agent chat) that
+	// answered stores the turn's parts instead, as every agent chat door does
+	// (storeTurnParts): its tool calls too. An HQ chat's lane stores only the
+	// reply's text: nothing reads its tool rows.
+	var parts []agents.TurnPart
 	if reply != "" {
-		_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant", Content: reply})
+		parts = []agents.TurnPart{{Kind: "text", Content: reply}}
 	}
+	if _, person := officers.OperatorChatUser(chatID); person && err == nil {
+		if p := pc.Parts(); len(p) > 0 {
+			parts = p
+		}
+	}
+	s.storeTurnParts(store, a, sess.ID, parts)
 	return reply, cerr
+}
+
+// eventChatter is a gateway that tells a toolless turn's whole event stream
+// (agentgateway.Gateway.ChatEvents), asserted at run time: the Gateway
+// interface is not widened for it (every fake of it would have to grow one).
+type eventChatter interface {
+	ChatEvents(ctx context.Context, a agents.Agent, sessionKey, message string, emit agents.StreamEmit) (string, error)
+}
+
+var _ eventChatter = (*agentgateway.Gateway)(nil)
+
+// officerChatEvents is a chat lane's turn — Gateway.Chat's, the same turn —
+// telling emit its whole stream where the gateway can (eventChatter: its
+// tool rows too), else only its text.
+func (s *Server) officerChatEvents(ctx context.Context, a agents.Agent, sessionKey, text string, emit agents.StreamEmit) (string, error) {
+	if s.ext.Gateway == nil {
+		return "", errors.New("officers: no agent gateway to send a chat turn through")
+	}
+	if ec, ok := s.ext.Gateway.(eventChatter); ok {
+		return ec.ChatEvents(ctx, a, sessionKey, text, emit)
+	}
+	return s.ext.Gateway.Chat(ctx, a, sessionKey, text, func(delta string) { emit(agents.StreamEvent{Kind: "text", Text: delta}) })
 }
 
 // chatTurnError is a chat turn's gateway error as the runner reads it, and
