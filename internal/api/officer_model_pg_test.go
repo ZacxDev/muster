@@ -100,7 +100,7 @@ func TestTheModelIsChosenOnThePageAndItsNextStartRunsIt(t *testing.T) {
 		t.Errorf("audit rows for the change: %d (%v), want 1", audits, err)
 	}
 	page = r.page(t, 1, http.MethodGet, "/officers/"+rdA, nil).Body.String()
-	if !strings.Contains(page, `data-officer-model>Haiku</dd>`) || !strings.Contains(page, "Go back to your account&#39;s default") {
+	if !strings.Contains(page, `data-officer-model>Haiku (you chose it here; this server&#39;s settings say your account&#39;s default)</dd>`) || !strings.Contains(page, "Go back to your account&#39;s default") {
 		t.Errorf("the page does not show the chosen model and Go back:\n%.3000s", page)
 	}
 

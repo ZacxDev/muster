@@ -266,7 +266,7 @@ func officerBudgetHTML(run string) string {
 }
 
 // needsYouHTML is the officer page's Needs-you section: each decision that
-// waits on the viewer. 🔴 ONLY WHEN SOMETHING DOES (operator decision): with
+// waits on the viewer. 🔴 ONLY WHEN SOMETHING DOES: with
 // nothing to decide there is no card at all — no "Nothing needs you." — and
 // its spend and run controls are the Budget card's (officerBudgetHTML).
 func (s *Server) needsYouHTML(ctx context.Context, sc officerScope, v declaredOfficerView, n officerNeeds, controllable bool) string {

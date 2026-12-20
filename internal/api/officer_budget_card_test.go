@@ -8,6 +8,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 )
 
 // THE OFFICER PAGE'S BUDGET CARD AND CHANGE MODEL (officer_needs_you.go
@@ -128,5 +129,64 @@ func TestChangeModelIsOfferedToWhoMayChangeIt(t *testing.T) {
 	}
 	if got := envReadOnlyWords(tiered); strings.Contains(got, "Its model") {
 		t.Errorf("a tiered officer's line says its model is changed here: %q", got)
+	}
+}
+
+// TestAChosenModelOverTheServersSettingShowsBoth: an env officer whose model
+// chosen on its page (Opus) differs from what this server's settings declare
+// (Sonnet) says both on the Model line; the same model, or none chosen, says
+// just the model; a database-declared officer has no server setting to name.
+func TestAChosenModelOverTheServersSettingShowsBoth(t *testing.T) {
+	env := declaredOfficerView{ID: "gtm:area", Backend: officers.BackendBuiltin, ManagedBy: officers.ManagedByEnv, RunsOn: officers.RuntimePod,
+		Model: "opus", DeclaredModel: "sonnet", ModelChosen: true, ModelSettable: true}
+	if got := officerModelRowWords(env); got != "Opus (you chose it here; this server's settings say Sonnet)" {
+		t.Errorf("the Model line: %q", got)
+	}
+	if !strings.Contains(officerUsesHTML(officerScope{Owner: 1, Manage: true}, env), `data-officer-model>Opus (you chose it here; this server&#39;s settings say Sonnet)</dd>`) {
+		t.Errorf("the head's Model row does not say both")
+	}
+	same := env
+	same.Model = "sonnet"
+	notChosen := env
+	notChosen.Model, notChosen.ModelChosen = "sonnet", false
+	db := env
+	db.ManagedBy = officers.ManagedByDB
+	for name, v := range map[string]declaredOfficerView{"same": same, "none chosen": notChosen} {
+		if got := officerModelRowWords(v); got != "Sonnet" {
+			t.Errorf("%s: %q, want Sonnet", name, got)
+		}
+	}
+	if got := officerModelRowWords(db); got != "Opus" {
+		t.Errorf("a database-declared officer: %q, want Opus", got)
+	}
+}
+
+// TestAnOverriddenModelIsLoggedAtBootAndOnEachChange: the first load logs one
+// line per env officer whose chosen model overrides its declared one (and none
+// for one without, a host one, or one of another owner's that is not chosen);
+// a later load logs only a change, and a clear.
+func TestAnOverriddenModelIsLoggedAtBootAndOnEachChange(t *testing.T) {
+	a := officers.Officer{ID: "gtm:area", Owner: 1, Backend: officers.BackendBuiltin, Runtime: officers.RuntimePod, Model: "sonnet"}
+	b := officers.Officer{ID: "ops:watch", Owner: 7, Backend: officers.BackendBuiltin, Runtime: officers.RuntimePod, Model: "haiku"}
+	host := officers.Officer{ID: "ops:desk", Owner: 1, Backend: officers.BackendBuiltin, Runtime: officers.RuntimeHost}
+	env := []officers.Officer{a, b, host}
+	ref := func(o officers.Officer) builtin.OfficerRef { return builtin.OfficerRef{Owner: o.Owner, Officer: o.ID} }
+	boot := map[builtin.OfficerRef]string{ref(a): "opus", ref(host): "opus"}
+	got := modelSetLogLines(env, nil, boot, false)
+	want := []string{`officers: gtm:area (owner 1) runs model "opus", chosen on its page, over its declared model "sonnet" (MUSTER_OFFICERS) until it is cleared there`}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("boot lines:\n%q\nwant\n%q", got, want)
+	}
+	if got := modelSetLogLines(env, boot, boot, true); len(got) != 0 {
+		t.Errorf("an unchanged load logs %q", got)
+	}
+	later := map[builtin.OfficerRef]string{ref(b): ""}
+	got = modelSetLogLines(env, boot, later, true)
+	want = []string{
+		`officers: gtm:area (owner 1): the model chosen on its page was cleared; it runs its declared model "sonnet"`,
+		`officers: ops:watch (owner 7) runs model "", chosen on its page, over its declared model "haiku" (MUSTER_OFFICERS) until it is cleared there`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("change lines:\n%q\nwant\n%q", got, want)
 	}
 }

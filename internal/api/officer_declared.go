@@ -190,9 +190,11 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	var moved []officers.Officer
 	for _, o := range old {
 		n, ok := now[o.Key()]
-		// A changed officer's cached backend is dropped: a DB-declared one's
-		// declaration, or an env one's model chosen on its page.
-		if !ok || !reflect.DeepEqual(n, o) {
+		// A DB-declared officer whose declaration changed has its cached
+		// backend dropped. An env officer's never is: the only thing a load
+		// changes in one is its model chosen on its page (WithModelSet), which
+		// no backend reads — the pod spec takes it from the roster.
+		if o.FromDB() && (!ok || !reflect.DeepEqual(n, o)) {
 			rt.hq.Forget(o.Key())
 		}
 		if o.FromDB() && ok && n.Owner == o.Owner && n.ID == o.ID && (n.RuntimeKind() != o.RuntimeKind() || n.Host != o.Host) {
@@ -203,11 +205,39 @@ func (s *Server) loadDeclaredRoster(ctx context.Context) ([]officers.Officer, er
 	// (Backends.Retain): the cache holds the live roster's, no more.
 	rt.hq.Retain(list)
 	rt.declMu.Lock()
-	prev := rt.declared
+	prev, prevSets, wasLoaded := rt.declared, rt.modelSets, rt.loaded
 	rt.declared, rt.modelSets, rt.loaded = states, sets, true
 	rt.declMu.Unlock()
 	s.logDeclaredChanges(prev, states)
+	for _, l := range modelSetLogLines(rt.env, prevSets, sets, wasLoaded) {
+		s.logger.Print(l)
+	}
 	return moved, nil
+}
+
+// modelSetLogLines is one log line per env officer whose model chosen on its
+// page (now) overrides its declared one — every such officer on the first
+// load (wasLoaded false: the boot), then each one that starts, changes or
+// stops overriding it (against prev) — so the operator sees outside the page
+// that an edit of `model` in the server's settings is not what runs.
+func modelSetLogLines(env []officers.Officer, prev, now map[builtin.OfficerRef]string, wasLoaded bool) []string {
+	var out []string
+	for _, o := range env {
+		if !o.ModelSettable() {
+			continue
+		}
+		ref := builtin.OfficerRef{Owner: o.Owner, Officer: o.ID}
+		m, set := now[ref]
+		p, had := prev[ref]
+		switch {
+		case set && (!wasLoaded || !had || p != m):
+			out = append(out, fmt.Sprintf("officers: %s (owner %d) runs model %q, chosen on its page, over its declared model %q (MUSTER_OFFICERS) until it is cleared there",
+				o.ID, o.Owner, o.WithModelSet(m).Model, o.Model))
+		case !set && had && wasLoaded:
+			out = append(out, fmt.Sprintf("officers: %s (owner %d): the model chosen on its page was cleared; it runs its declared model %q", o.ID, o.Owner, o.Model))
+		}
+	}
+	return out
 }
 
 // logDeclaredChanges logs each DB-declared officer that appeared, went, or

@@ -262,7 +262,10 @@ officer's in the team's). For an officer `MUSTER_OFFICERS` declares, the
 model chosen here is stored on the officer (`officer_defs.model_set`,
 migration `0256`) and **takes precedence over the declared `model`** until
 you choose **Go back to** the declared one; the page then says *You chose it
-here* and what the server's own setting is. For a database-declared officer
+here* and what the server's own setting is. While the two differ, the head's
+**Model** line says both (*Opus (you chose it here; this server's settings
+say Sonnet)*), and the server logs one line per officer so overridden at
+start-up and on each change. For a database-declared officer
 it is its declaration's own model, the one **Edit settings** shows. An
 officer on one of your machines (which uses that machine's own default) and
 one with [two pools](officers.md#the-two-pools) (a model per pool) have no
