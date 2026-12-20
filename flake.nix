@@ -187,21 +187,21 @@
       # bump would move it again silently. Move this, `go.mod`'s `go` directive
       # and the CI job's toolchain together or not at all.
       #
-      # 🔴 IT IS `buildGo126Module`, NOT `buildGoModule` WITH THE COMPILER IN
+      # 🔴 IT IS `buildGo127Module`, NOT `buildGoModule` WITH THE COMPILER IN
       # `nativeBuildInputs`. That spelling is a NO-OP for the pin:
       # `buildGoModule` uses the `go` from its OWN scope, so the build would
-      # fetch whatever nixpkgs' default is while the derivation advertised 1.26
+      # fetch whatever nixpkgs' default is while the derivation advertised 1.27
       # in its inputs — a pin that reads as one and is not.
       #
-      # ⚠ `go_1_26` TRACKS A SERIES, NOT A PATCH RELEASE. This binding holds
+      # ⚠ `go_1_27` TRACKS A SERIES, NOT A PATCH RELEASE. This binding holds
       # the MINOR version; the PATCH floor is held by `go.mod`'s `go` directive
-      # (`go 1.26.12`), which makes a toolchain older than that refuse to build
-      # the module at all. So a `flake.lock` whose `go_1_26` is below the floor
+      # (`go 1.27.4`), which makes a toolchain older than that refuse to build
+      # the module at all. So a `flake.lock` whose `go_1_27` is below the floor
       # fails loudly instead of building an unpatched binary — move the lock
       # forward, never the directive back.
       # `internal/modulegate/gotoolchain_test.go` pins that every Go build site
       # names the `go` directive's minor.
-      buildGoPinned = pkgs: pkgs.buildGo126Module;
+      buildGoPinned = pkgs: pkgs.buildGo127Module;
 
       # 🔴 ONE BINDING, READ BY EVERY GO DERIVATION, BECAUSE THERE IS ONE
       # MODULE. Several literals would be several chances for one to go stale,
@@ -719,7 +719,7 @@
           packages = [
             # The same toolchain the package and the CI job use — see
             # `buildGoPinned` above for why it is pinned rather than inherited.
-            pkgs.go_1_26
+            pkgs.go_1_27
             pkgs.git
             pkgs.python3
             # For `make test-db` and the compose file.
