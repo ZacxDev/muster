@@ -1,0 +1,219 @@
+package ui
+
+import (
+	"encoding/json"
+
+	g "maragu.dev/gomponents"
+	. "maragu.dev/gomponents/html"
+)
+
+// ---------------------------------------------------------------------------
+// AN OFFICER'S CHAT TAB IS THE AGENT CHAT, IN OFFICER MODE (operator ask: "the
+// officer chat should use the same components as the rest of the agent chat").
+//
+// OfficerChatPane draws agentChatPane — the same #chat-log (the bubbles, the
+// tool calls as chips and their "N tool calls" groups, the version a re-read
+// sends back, the working row the server draws from its count of the chat's
+// turns), the same "New messages" button and the same client (chatClientJS in
+// officer mode: the follow, the tool groups, the conditional re-read) — with
+// what is the OFFICER's in the agent's place:
+//
+//   - its composer (OfficerChatComposer: THE composer, its microphone,
+//     paperclip, nonce and pending bubble), which posts to the officer's own
+//     chat route, so its rules (who may chat, one turn at a time, the lane)
+//     still apply — never the agent socket;
+//   - its log's route and turn event (OfficerChatMode.LogSrc, EventID);
+//   - its questions, in their own slot ABOVE the conversation and outside its
+//     scroll (officerQuestionsSlot), re-read on their own route.
+//
+// What the agent page has and an officer's chat has not is left out: the
+// session drawer and switcher, the presence pings, the chief's bar, the
+// read mark, the "new chat" button.
+//
+// Replies arrive WHOLE, as an agent's do when a turn is not streamed to this
+// page (operator decision: match agents now, live progress later): the log is
+// re-read when the turn starts and ends (EventChatTurn).
+//
+// 🔴 THE TAB IS A FIXED-HEIGHT COLUMN, so #chat-log is the scroller (as on the
+// agent page, whose body is h-dvh): the officer page scrolls the WINDOW, so
+// the column is sized to the viewport under the page's header and tabs
+// (officerChatFitScript), and again when the viewport changes (a phone's
+// keyboard, a rotation).
+// ---------------------------------------------------------------------------
+
+// OfficerChatMode is what an officer's Chat tab gives the pane in place of an
+// agent's (AgentDetailView.Officer).
+type OfficerChatMode struct {
+	// LogSrc is the chat log's own route (GET /officers/{id}/chat-log).
+	LogSrc string
+	// EventID is the id the chat's EventChatTurn carries.
+	EventID string
+	// Composer is the officer's composer (OfficerChatComposer), its Log the
+	// pane's #chat-log.
+	Composer ComposerView
+	// QuestionsSrc is the questions slot's own route (GET
+	// /officers/{id}/chat-questions); Questions its content as drawn now.
+	QuestionsSrc string
+	Questions    string
+}
+
+// OfficerChatSectionID is the Chat tab's section (the officer page's
+// #officer-chat: a send without script lands back on it).
+const OfficerChatSectionID = "officer-chat"
+
+// OfficerChatLogID is the officer chat's log: THE chat log's id, which the
+// chat's document-wide hooks key on (chatClientJS's globals, the composer's
+// pending bubbles: ComposerView.Log).
+const OfficerChatLogID = "chat-log"
+
+// OfficerQuestionsID is the questions slot above the conversation.
+const OfficerQuestionsID = "officer-chat-questions"
+
+// officerChatPaneClass is the Chat tab's column: a fixed height (refined by
+// officerChatFitScript, which sets it to the viewport under the page's
+// header), so #chat-log is the scroller.
+const officerChatPaneClass = "flex h-[calc(100dvh-12rem)] min-h-[12rem] min-w-0 flex-col"
+
+// officerQuestionsClass is the questions slot: never more than about 40% of
+// the viewport, scrolling on its own, so the conversation and the composer
+// stay on screen however many questions wait.
+const officerQuestionsClass = "flex max-h-[40dvh] min-w-0 flex-none flex-col gap-2 overflow-auto empty:hidden"
+
+// OfficerChatPane is an officer's Chat tab: the agent chat pane in officer
+// mode (v.Officer set).
+func OfficerChatPane(v AgentDetailView) g.Node {
+	return Section(
+		ID(OfficerChatSectionID),
+		Class(officerChatPaneClass),
+		g.Attr("data-officer-chat-pane", ""),
+		H2(Class("sr-only"), g.Text("Chat with it")),
+		// Before the pane, as the agent page has them: the long-reply clamp
+		// watches the bubbles as they are parsed, and the time labels.
+		bubbleClampScript(),
+		chatTimeScript(),
+		agentChatPane(v),
+		officerLogRedrawnScript(),
+		officerChatFitScript(),
+	)
+}
+
+// officerPaneComposer is the pane's composer in officer mode: THE composer,
+// drawing a Send at once in #chat-log.
+func officerPaneComposer(v AgentDetailView) g.Node {
+	if v.Officer == nil {
+		return nil
+	}
+	c := v.Officer.Composer
+	c.Log = OfficerChatLogID
+	return Div(Class("flex-none"), g.Attr("data-officer-chat-composer", ""), OfficerChatComposer(c))
+}
+
+// officerQuestionsShown is a trigger filter: the page shown and the tab not
+// hidden.
+const officerQuestionsShown = `document.visibilityState==='visible' && !this.closest('[hidden]')`
+
+// OfficerQuestionsTrigger is the questions slot's hx-trigger: an ask raised or
+// answered anywhere, the event stream (re)connecting, and — only while a row
+// shows the officer still working after an answer (data-chat-working) —
+// every few seconds. 🔴 NO POLLING WHILE NOTHING MOVES.
+const OfficerQuestionsTrigger = `sse:` + askerAsksEvent + `[` + officerQuestionsShown + `] from:body delay:500ms, ` +
+	`htmx:sseOpen from:body, ` +
+	`every 3s [` + officerQuestionsShown + ` && !!this.querySelector('[data-chat-working]')]`
+
+// officerQuestionsSlot is the officer's questions, above the conversation:
+// its own element, re-read on its own route, so a re-read of the log never
+// redraws a question being answered (and its text box keeps what was typed:
+// hx-preserve on the box).
+func officerQuestionsSlot(v AgentDetailView) g.Node {
+	if v.Officer == nil {
+		return nil
+	}
+	return Div(
+		ID(OfficerQuestionsID),
+		Class(officerQuestionsClass),
+		g.Attr("data-officer-questions", ""),
+		hx("hx-get", v.Officer.QuestionsSrc),
+		hx("hx-trigger", OfficerQuestionsTrigger),
+		// Its own target: nothing it inherits may swap elsewhere.
+		hx("hx-target", "this"),
+		hx("hx-swap", "innerHTML"),
+		g.Raw(v.Officer.Questions),
+	)
+}
+
+// officerLogRedrawnScript tells the composer the log was re-read whole
+// (musterPendingSends.redrawn, composer_pending.go), in the swap's own task,
+// so a pending bubble and the row that settles it are never on screen
+// together. Bound once on #chat-log, the element htmx swaps the inside of.
+func officerLogRedrawnScript() g.Node {
+	q, _ := json.Marshal(OfficerChatLogID)
+	return Script(g.Raw(`
+(function () {
+  var el = document.getElementById(` + string(q) + `);
+  if (!el || el.__musterRedrawn) return;
+  el.__musterRedrawn = true;
+  el.addEventListener('htmx:afterSwap', function (e) {
+    if (e.target === el && window.musterPendingSends) window.musterPendingSends.redrawn();
+  });
+})();
+`))
+}
+
+// officerChatFitScript sizes the Chat tab's column to the viewport under the
+// page's header and tabs: its height is what the (visual) viewport leaves
+// below the column's top, less what the page draws under it (the padding of
+// its containers, the switcher bar's room), never under the class's floor.
+// Again on a resize (a phone's keyboard opening resizes the visual
+// viewport) and when the tab is shown (a hidden column has no top to read).
+func officerChatFitScript() g.Node {
+	q, _ := json.Marshal(OfficerChatSectionID)
+	return Script(g.Raw(`
+(function () {
+  var el = document.getElementById(` + string(q) + `);
+  if (!el || el.__musterFit) return;
+  el.__musterFit = true;
+  // below: the room the page keeps under the column — each container's
+  // bottom padding, border and margin, and what is drawn after it.
+  function below() {
+    var r = 0, n = el;
+    while (n && n !== document.body && n !== document.documentElement) {
+      var cs = getComputedStyle(n);
+      r += parseFloat(cs.paddingBottom) + parseFloat(cs.borderBottomWidth) + parseFloat(cs.marginBottom);
+      for (var s = n.nextElementSibling; s; s = s.nextElementSibling) {
+        var ss = getComputedStyle(s);
+        if (ss.position === 'fixed' || ss.position === 'absolute' || ss.display === 'none') continue;
+        r += s.offsetHeight;
+      }
+      n = n.parentElement;
+    }
+    var bs = getComputedStyle(document.body);
+    return r + parseFloat(bs.paddingBottom);
+  }
+  function fit() {
+    if (!el.getClientRects().length) return; // its tab is hidden
+    var vv = window.visualViewport;
+    var vh = vv ? vv.height : window.innerHeight;
+    var top = el.getBoundingClientRect().top + window.scrollY;
+    var room = below();
+    // At least the class's floor (12rem: the composer and a strip of the
+    // conversation), and never more than the viewport: with a phone's
+    // keyboard up the column fills what is left above it.
+    var h = Math.floor(Math.min(vh - room, Math.max(vh - top - room, 192)));
+    if (h > 0) el.style.height = h + 'px';
+  }
+  fit();
+  window.addEventListener('resize', fit);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  // The tab shown (ui tabs.go): its panel stops being hidden.
+  if (typeof ResizeObserver !== 'undefined') {
+    var seen = false;
+    new ResizeObserver(function () {
+      var on = !!el.getClientRects().length;
+      if (on && !seen) fit();
+      seen = on;
+    }).observe(el.parentElement || el);
+  }
+})();
+`))
+}

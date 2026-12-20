@@ -193,6 +193,7 @@ GET /officers/new
 GET /officers/spawns
 GET /officers/{officer}
 GET /officers/{officer}/chat-log
+GET /officers/{officer}/chat-questions
 GET /officers/{officer}/edit
 GET /pages
 GET /pages/{id}

@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // AN OFFICER'S ASKS, AND WHAT IT DID AFTER THE ANSWER, IN THE CHAT WITH IT
@@ -30,12 +31,14 @@ import (
 // The literal routes and words the tests read (pinned here, never derived
 // from the code under test).
 const (
-	tChatLogPath  = "/officers/" + builtinOfficerID + "/chat-log"
-	tChatReturn   = "/officers/" + builtinOfficerID + "?tab=chat"
-	tAskQuestion  = "Post the launch thread today, or keep it held?"
-	tAskPostToday = "Post it today"
-	tAskKeepHeld  = "Keep it held"
-	tDoneSummary  = "Posted the launch thread at noon."
+	tChatLogPath = "/officers/" + builtinOfficerID + "/chat-log"
+	// tChatQuestionsPath is the questions slot's own re-read.
+	tChatQuestionsPath = "/officers/" + builtinOfficerID + "/chat-questions"
+	tChatReturn        = "/officers/" + builtinOfficerID + "?tab=chat"
+	tAskQuestion       = "Post the launch thread today, or keep it held?"
+	tAskPostToday      = "Post it today"
+	tAskKeepHeld       = "Keep it held"
+	tDoneSummary       = "Posted the launch thread at noon."
 )
 
 // chatLog is the Chat tab's log as user 1's browser re-reads it.
@@ -47,6 +50,20 @@ func (w *outboundWorld) chatLog() string {
 	})
 	if rec.Code != http.StatusOK {
 		w.t.Fatalf("the chat log: %d %.600s", rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+// chatQuestions is the Chat tab's questions slot, as its own re-read reads it
+// (GET /officers/{id}/chat-questions).
+func (w *outboundWorld) chatQuestions() string {
+	w.t.Helper()
+	rec := w.do("GET", tChatQuestionsPath, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+	})
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("the chat questions: %d %.600s", rec.Code, rec.Body.String())
 	}
 	return rec.Body.String()
 }
@@ -103,7 +120,7 @@ func TestAnOfficersAskIsACardInItsChat(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	_, a := w.askOnItem("plan-chat-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
 	id := strconv.FormatInt(a.ID, 10)
-	card := chatCardOf(w.chatLog(), a.ID)
+	card := chatCardOf(w.chatQuestions(), a.ID)
 	for _, want := range []string{`data-chat-ask-state="open"`, tAskQuestion, `action="/asks/asks/` + id + `/answer"`,
 		`name="option" value="` + tAskPostToday + `"`, `name="option" value="` + tAskKeepHeld + `"`,
 		`name="return" value="` + tChatReturn + `"`, `href="/asks/asks/` + id + `"`} {
@@ -129,7 +146,7 @@ func TestAnAnswerFromTheChatCardIsTheAttentionAnswer(t *testing.T) {
 	if err != nil || got.Status != attention.Answered || got.Answer != tAskPostToday {
 		t.Fatalf("the ask after the chat's answer: %+v %v", got, err)
 	}
-	card := chatCardOf(w.chatLog(), a.ID)
+	card := chatCardOf(w.chatQuestions(), a.ID)
 	if !strings.Contains(card, `data-chat-ask-state="answered"`) || !strings.Contains(card, ">You answered") || !strings.Contains(card, tAskPostToday) {
 		t.Errorf("the answered card does not say who answered what\n%.2000s", card)
 	}
@@ -145,7 +162,7 @@ func TestAnAnswerElsewhereUpdatesTheChatCard(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	_, answered := w.askOnItem("plan-chat-3", tAskQuestion, tAskPostToday, tAskKeepHeld)
 	_, dismissed := w.askOnItem("plan-chat-4", "Which venue first?", "X", "Forum")
-	if c := chatCardOf(w.chatLog(), answered.ID); !strings.Contains(c, `data-chat-ask-state="open"`) {
+	if c := chatCardOf(w.chatQuestions(), answered.ID); !strings.Contains(c, `data-chat-ask-state="open"`) {
 		t.Fatalf("before any answer the card is not open\n%.1500s", c)
 	}
 	if rec := w.post("/asks/asks/"+strconv.FormatInt(answered.ID, 10)+"/answer", url.Values{"option": {tAskKeepHeld}}); rec.Code != http.StatusSeeOther {
@@ -154,7 +171,7 @@ func TestAnAnswerElsewhereUpdatesTheChatCard(t *testing.T) {
 	if rec := w.post("/asks/asks/"+strconv.FormatInt(dismissed.ID, 10)+"/cancel", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss on the Asks page: %d", rec.Code)
 	}
-	log := w.chatLog()
+	log := w.chatQuestions()
 	if c := chatCardOf(log, answered.ID); !strings.Contains(c, `data-chat-ask-state="answered"`) || !strings.Contains(c, ">You answered") || !strings.Contains(c, tAskKeepHeld) ||
 		strings.Contains(c, `name="option"`) {
 		t.Errorf("the card answered elsewhere does not read answered, without buttons\n%.1500s", c)
@@ -196,13 +213,13 @@ func TestTheWorkAfterTheAnswerFollowsItsCardAboveTheChat(t *testing.T) {
 		}
 		return log[i:]
 	}
-	if wk := work(w.chatLog()); !strings.Contains(wk, `data-chat-work-state="picking-up"`) || !strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
+	if wk := work(w.chatQuestions()); !strings.Contains(wk, `data-chat-work-state="picking-up"`) || !strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
 		t.Errorf("after the answer the item does not read as being picked up, live\n%.1500s", wk)
 	}
 	if out := w.call(officers.ToolClaim, `{"item_id":"`+si+`"}`); isToolErr(out) {
 		t.Fatalf("claim after the answer: %s", out)
 	}
-	if wk := work(w.chatLog()); !strings.Contains(wk, `data-chat-work-state="working"`) || !strings.Contains(wk, "Working on it") ||
+	if wk := work(w.chatQuestions()); !strings.Contains(wk, `data-chat-work-state="working"`) || !strings.Contains(wk, "Working on it") ||
 		!strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
 		t.Errorf("the claimed item does not read as being worked, live\n%.1500s", wk)
 	}
@@ -210,17 +227,19 @@ func TestTheWorkAfterTheAnswerFollowsItsCardAboveTheChat(t *testing.T) {
 		t.Fatalf("complete: %s", out)
 	}
 	send(later)
-	log := w.chatLog()
+	log := w.chatQuestions()
 	wk := work(log)
 	if !strings.Contains(wk, `data-chat-work-state="done"`) || !strings.Contains(wk, tDoneSummary) || strings.Contains(wk[:strings.Index(wk, ">")], "data-chat-working") {
 		t.Errorf("the finished item does not read done with its summary, settled\n%.1500s", wk)
 	}
-	order := []string{`data-chat-questions`, `data-chat-ask="` + strconv.FormatInt(a.ID, 10) + `"`, `data-chat-work="` + si + `"`, `data-chat-log`, before, later}
+	// The tab: the questions slot, then the conversation in time order.
+	tab := chatSection(w.officerPage())
+	order := []string{`id="` + ui.OfficerQuestionsID + `"`, `data-chat-questions`, `data-chat-ask="` + strconv.FormatInt(a.ID, 10) + `"`, `data-chat-work="` + si + `"`, `id="chat-log"`, before, later}
 	last := -1
 	for _, s := range order {
-		i := strings.Index(log, s)
+		i := strings.Index(tab, s)
 		if i < 0 || i < last {
-			t.Fatalf("the Chat tab is not in its order: %q at %d (after %d); want %q\n%.4000s", s, i, last, order, log)
+			t.Fatalf("the Chat tab is not in its order: %q at %d (after %d); want %q\n%.4000s", s, i, last, order, tab)
 		}
 		last = i
 	}
@@ -234,7 +253,7 @@ func TestTheNewestQuestionIsFirst(t *testing.T) {
 	_, older := w.askOnItem("plan-chat-order-1", "Which venue first?", "X", "Forum")
 	time.Sleep(10 * time.Millisecond) // two distinct asked-at moments
 	_, newer := w.askOnItem("plan-chat-order-2", tAskQuestion, tAskPostToday, tAskKeepHeld)
-	log := w.chatLog()
+	log := w.chatQuestions()
 	iNew := strings.Index(log, `data-chat-ask="`+strconv.FormatInt(newer.ID, 10)+`"`)
 	iOld := strings.Index(log, `data-chat-ask="`+strconv.FormatInt(older.ID, 10)+`"`)
 	if iNew < 0 || iOld < 0 || iNew > iOld {
@@ -272,7 +291,7 @@ func TestAnotherOwnersOfficerAsksNeverAppear(t *testing.T) {
 	if _, err := w.f.pool.Exec(sys, `UPDATE officer_items SET asks = asks || $2::jsonb WHERE id = $1`, mine, entry); err != nil {
 		t.Fatal(err)
 	}
-	log := w.chatLog()
+	log := w.chatQuestions()
 	if chatCardOf(log, own.ID) == "" {
 		t.Fatalf("CONTROL: user 1's own ask is not in its chat\n%.2000s", log)
 	}
@@ -319,7 +338,7 @@ func TestTheChatDrawsAskTextAsWritten(t *testing.T) {
 	if out := w.call(officers.ToolComplete, `{"item_id":"`+si+`","headline":"Finished the item","outcome":"done","summary":"`+summary+`"}`); isToolErr(out) {
 		t.Fatalf("complete: %s", out)
 	}
-	log := w.chatLog()
+	log := w.chatQuestions()
 	card := chatCardOf(log, a.ID)
 	work := log[strings.Index(log, `data-chat-work="`+si+`"`):]
 	for name, part := range map[string]string{"the card": card, "the work line": work} {
@@ -357,7 +376,7 @@ func TestALapsedClaimIsNotWorkingOnIt(t *testing.T) {
 		t.Fatalf("claim after the answer: %s", out)
 	}
 	head := func() string {
-		log := w.chatLog()
+		log := w.chatQuestions()
 		i := strings.Index(log, `data-chat-work="`+si+`"`)
 		if i < 0 {
 			t.Fatalf("no work line for the item\n%.2000s", log)

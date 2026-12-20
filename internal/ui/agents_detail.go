@@ -129,7 +129,6 @@ const (
 	ChatSurfaceOfficer ChatSurface = "officer"
 )
 
-
 // OfficerChatEmpty is an officer's empty chat (ChatSurfaceOfficer).
 const OfficerChatEmpty = "Ask it what it is doing, what waits on you, or to get something ready for you to approve. It answers here, and it can read and act on its own work."
 
@@ -303,6 +302,15 @@ type AgentDetailView struct {
 	// credentials (agentRotateConfirm). The server sets it only for a page
 	// that can draw such a form. nil: none.
 	StepUp *StepUpView
+	// Officer draws the pane in OFFICER MODE (officer_chat_pane.go): an
+	// officer's Chat tab, THIS pane — the same #chat-log, its follow and "New
+	// messages", the tool rows and their groups, the working row — with the
+	// officer's own composer, log route and questions; nil on every agent's.
+	Officer *OfficerChatMode
+	// Tail is drawn at the end of the conversation, inside #chat-log just
+	// before the working row (and so in the log's version): an officer's
+	// confirm cards and why its last turn failed. nil draws nothing.
+	Tail g.Node
 }
 
 // SessionView is one chat session in the switcher.
@@ -1180,14 +1188,19 @@ func chatLogSurfaceQuery(s ChatSurface) string {
 
 func agentChatPane(v AgentDetailView) g.Node {
 	withSwitcher := v.Surface == ChatSurfacePage && v.Switcher != nil
+	// officer: an officer's Chat tab (OfficerChatPane). Everything below that
+	// is an AGENT's — its socket's form, its sessions, its presence — is left
+	// out; everything the conversation is, is the same.
+	officer := v.Officer != nil
 	return Section(
 		// hx-ext="sse" + sse-connect establishes the /events EventSource on the
 		// detail page (the home shell connects on its own wrapper; the standalone
 		// chat doc had none), so the sse:chat.reply trigger below actually fires.
 		// Events dispatched here bubble to <body>, where the #chat-log listener
-		// (from:body) catches them.
-		hx("hx-ext", "sse"),
-		hx("sse-connect", "/events"),
+		// (from:body) catches them. (Not on an officer's page: it has its own
+		// stream already, and a second would carry every event twice.)
+		g.If(!officer, hx("hx-ext", "sse")),
+		g.If(!officer, hx("sse-connect", "/events")),
 		// relative: the session switcher is placed at its bottom, in the room
 		// THIS SECTION reserves (switcherRoom, its bottom padding).
 		//
@@ -1221,7 +1234,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 		//
 		// ⚠ NOR ON A CHIEF'S PAGE: its chats are the sessions dropdown on the bar
 		// under the header (chiefCurrentChat), and nothing there opens a drawer.
-		g.If(v.Surface != ChatSurfaceChiefPanel && v.ChiefChat == nil, sessionDrawer(v)),
+		g.If(v.Surface != ChatSurfaceChiefPanel && v.ChiefChat == nil && !officer, sessionDrawer(v)),
 		// The header's asks badge's live refresh, which must sit INSIDE this
 		// SSE section (askerAsksRefresh). No asks block: the asks are the
 		// header's badge, answered on the Asks page.
@@ -1234,6 +1247,10 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// dropdown on the bar over the pane (chiefCurrentChat), whose trigger
 		// names the chat on screen (chief_chats.go); its context chip is the
 		// page header's (chief_header_info.go), the panel trigger's.
+		//
+		// An officer's questions, above its conversation and outside its
+		// scroll (officerQuestionsSlot).
+		g.If(officer, officerQuestionsSlot(v)),
 		Div(
 			ID("chat-log"),
 			// 🔴 NO CARD AROUND THE TRANSCRIPT: the messages sit straight on the
@@ -1280,8 +1297,8 @@ func agentChatPane(v AgentDetailView) g.Node {
 			// dropped the surface would render the intro on a surface that never shows
 			// it (harmless) or, worse, keep rendering it in the panel after the first
 			// message because the server no longer knew where it was answering.
-			hx("hx-get", "/ui/agents/"+v.Name+"/chat-log?session="+strconv.FormatInt(v.ActiveSessionID, 10)+chatLogSurfaceQuery(v.Surface)),
-			hx("hx-trigger", chatLogTrigger(v.Name)),
+			hx("hx-get", chatLogSrc(v)),
+			hx("hx-trigger", chatLogPaneTrigger(v)),
 			hx("hx-target", "this"),
 			// 🔴 settle:0ms IS LOAD-BEARING: IT IS WHAT KEEPS A LIVE CARD LISTENING
 			// ACROSS A RE-RENDER. htmx attaches a swapped-in element's listeners at
@@ -1300,7 +1317,11 @@ func agentChatPane(v AgentDetailView) g.Node {
 			chatLogVersioned(v),
 		),
 		chatNewMessages(),
-		Form(
+		// An officer's composer (OfficerChatComposer: THE composer, its
+		// microphone, paperclip, nonce and pending bubble), posting to the
+		// officer's chat route, in the agent form's place.
+		g.If(officer, officerPaneComposer(v)),
+		g.If(!officer, Form(
 			ID("chat-form"),
 			// 🔴 hx-boost="false" IS LOAD-BEARING AND IT IS A FIXED DEFECT, NOT A
 			// PRECAUTION. This form carries no action, no method and no hx verb: its
@@ -1436,7 +1457,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 			// arrives by an htmx swap, whose afterSwap hook lays it out in the
 			// same task.
 			g.If(v.Surface == ChatSurfacePage, Script(g.Raw(`window.__cgLayoutLog && window.__cgLayoutLog();`))),
-		),
+		)),
 		// Without script nothing removes data-cg-unlaid: show the transcript
 		// and the form anyway.
 		g.If(v.Surface == ChatSurfacePage, NoScript(StyleEl(g.Raw(`#chat-form, #chat-log > * { visibility: visible !important; }`)))),
@@ -1444,8 +1465,9 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// the mirrored composer's — it travels with the pane for the chief panel.
 		// First after the form, with the draft's (composer_draft.go), so a
 		// restored draft is in the box, sized, before the pane is painted.
-		composerFitScript(),
-		composerDraftScript(),
+		// (An officer's composer brings its own.)
+		g.If(!officer, composerFitScript()),
+		g.If(!officer, composerDraftScript()),
 		g.If(v.FocusComposer, composerFocusScript(v.Surface)),
 		// The session switcher, below the input (switcher.go): the page's
 		// only — the chief panel is a pane inside another page. After the
@@ -1455,14 +1477,37 @@ func agentChatPane(v AgentDetailView) g.Node {
 		// The microphone's script travels WITH the pane, so the chief panel —
 		// which renders this pane into another page — gets it too. It is built
 		// to run again on every swap (dictate.go).
-		dictateScript(v.Dictate),
+		g.If(!officer, dictateScript(v.Dictate)),
 		// The paperclip's script travels with the pane too (the chief panel):
 		// it binds once per #chat-form, so a swapped-in form is bound again.
-		attachScript(chatAttach, v.Upload),
+		g.If(!officer, attachScript(chatAttach, v.Upload)),
 		// The live stream's tool-call grouping (tool_groups.go): with the pane, so
 		// the chief panel's copy of it groups too.
 		toolGroupScript(),
+		// The chat's client in officer mode, after its composer (the agent
+		// page's is in its head: AgentDetailPage).
+		g.If(officer, officerChatScript()),
 	)
+}
+
+// chatLogSrc is #chat-log's partial: an agent's session's, or an officer's
+// chat's own route (OfficerChatMode.LogSrc).
+func chatLogSrc(v AgentDetailView) string {
+	if v.Officer != nil {
+		return v.Officer.LogSrc
+	}
+	return "/ui/agents/" + v.Name + "/chat-log?session=" + strconv.FormatInt(v.ActiveSessionID, 10) + chatLogSurfaceQuery(v.Surface)
+}
+
+// chatLogPaneTrigger is #chat-log's hx-trigger: an agent's (chatLogTrigger),
+// or an officer chat's — the same arms keyed on its chat's own event id
+// (OfficerChatMode.EventID: a "/" no agent name holds, so no agent's event
+// matches it), and its composer's own send (mv-sent: the server took it).
+func chatLogPaneTrigger(v AgentDetailView) string {
+	if v.Officer != nil {
+		return chatLogTrigger(v.Officer.EventID) + ", mv-sent from:document"
+	}
+	return chatLogTrigger(v.Name)
 }
 
 // ChatLogSettle is #chat-log's swap modifier: settle in the swap's own task (see there).
@@ -2033,6 +2078,7 @@ func chatLogInner(v AgentDetailView) g.Node {
 		// reloaded mid-turn lost it while the turn ran on — the reply then appeared
 		// from nowhere. The refetch chat.reply asks for once the reply is stored
 		// draws it from the server again, hidden by then.
+		v.Tail,
 		chatWorkingRow(v.TurnInFlight),
 	}
 }
@@ -2685,7 +2731,30 @@ func toolPre(label, txt string) g.Node {
 // its own container so thinking / tool chips / text group visually and interleave
 // in arrival order. A "working…" indicator shows from send until done/error.
 // Auto-scroll and WS auto-reconnect are preserved.
-func agentChatScript(name string) g.Node { return Script(g.Raw(chatClientJS(name, false))) }
+func agentChatScript(name string) g.Node { return Script(g.Raw(chatClientJS(name, chatModeAgent))) }
+
+// officerChatScript is THE SAME CLIENT on an officer's Chat tab
+// (AgentDetailView.Officer): the transcript's follow and "New messages", the
+// tool rows' grouping, the version sent back on each re-read, the working
+// row — every line the officer's log needs — with no socket and no send of
+// its own. 🔴 OFFICER MODE SENDS NOTHING: a message goes through the
+// officer's composer (OfficerChatComposer, its own script) to the officer's
+// chat route, never the agent socket, the agent form's post, a session's read
+// mark or the chief's presence pings. Those are not switched off at run time:
+// officer mode does not contain them (TestTheOfficerChatClientSendsNothing).
+func officerChatScript() g.Node { return Script(g.Raw(chatClientJS("", chatModeOfficer))) }
+
+// chatClientMode is which page chatClientJS is drawn for.
+type chatClientMode int
+
+const (
+	// chatModeAgent: the agent page and the chief panel, over the agent socket.
+	chatModeAgent chatClientMode = iota
+	// chatModePreview: a preview's chat frame, over its transport.
+	chatModePreview
+	// chatModeOfficer: an officer's Chat tab (officerChatScript).
+	chatModeOfficer
+)
 
 // previewChatClientScript is THE SAME CLIENT in a preview's chat frame
 // (preview_chat.go): the transcript, the streamed reply, the tool rows, the
@@ -2703,7 +2772,7 @@ func agentChatScript(name string) g.Node { return Script(g.Raw(chatClientJS(name
 // (TestThePreviewChatFrameReachesOnlyItsDoor holds the frame to a ledger of
 // the requests it can make). The transport's are to the preview door only,
 // with the chat token, never a cookie.
-func previewChatClientScript() g.Node { return Script(g.Raw(chatClientJS("", true))) }
+func previewChatClientScript() g.Node { return Script(g.Raw(chatClientJS("", chatModePreview))) }
 
 // ChatTransportVar is the window property a page sets, BEFORE the client's
 // script, to the transport the client opens in place of the agent socket
@@ -2711,24 +2780,55 @@ func previewChatClientScript() g.Node { return Script(g.Raw(chatClientJS("", tru
 // (readyState, send(string), close(), onopen, onmessage({data}), onclose).
 const ChatTransportVar = "__musterChatTransport"
 
-// chatClientJS is muster's chat client: the agent chat's (preview false,
-// talking to /agents/{name}/ws) or a preview frame's (preview true; see
-// previewChatClientScript). Preview mode only drops or replaces code: the
-// agent page's script is the same bytes it always was.
-func chatClientJS(name string, preview bool) string {
-	// agent is s on the agent page and nothing in a preview frame.
+// chatClientJS is muster's chat client: the agent chat's (chatModeAgent,
+// talking to /agents/{name}/ws), a preview frame's (chatModePreview; see
+// previewChatClientScript) or an officer's Chat tab's (chatModeOfficer; see
+// officerChatScript). The other modes only drop or replace code: the agent
+// page's script is the same bytes it always was
+// (TestTheAgentChatClientIsUnchangedByTheOtherModes).
+func chatClientJS(name string, mode chatClientMode) string {
+	preview, officer := mode == chatModePreview, mode == chatModeOfficer
+	// agent is s on the agent page and nothing in a preview frame or on an
+	// officer's tab.
 	agent := func(s string) string {
-		if preview {
+		if mode != chatModeAgent {
 			return ""
 		}
 		return s
 	}
-	// either is a on the agent page and p in a preview frame.
+	// either is a on the agent page and p in a preview frame; on an
+	// officer's tab, a (the line has no request of its own) — see three
+	// where the officer's differs.
 	either := func(a, p string) string {
 		if preview {
 			return p
 		}
 		return a
+	}
+	// three is a on the agent page, p in a preview frame and o on an
+	// officer's tab.
+	three := func(a, p, o string) string {
+		if officer {
+			return o
+		}
+		return either(a, p)
+	}
+	// stream is s wherever a turn streams into the page (the agent socket,
+	// a preview's transport): never on an officer's tab, whose replies
+	// arrive whole, by the log's re-read.
+	stream := func(s string) string {
+		if officer {
+			return ""
+		}
+		return s
+	}
+	// pages is s on the agent page and an officer's tab: the document-wide
+	// hooks of a log muster's own partial redraws (a preview has none).
+	pages := func(s string) string {
+		if preview {
+			return ""
+		}
+		return s
 	}
 	return `
 (function () {
@@ -2762,11 +2862,20 @@ func chatClientJS(name string, preview bool) string {
   }
 
   function start() {
-  var form = document.getElementById('chat-form');
+` + three(`  var form = document.getElementById('chat-form');
   var input = document.getElementById('chat-input');
   var sendBtn = document.getElementById('chat-send');
-  (` + sendKeepsFocusJS + `)(sendBtn);
-  var logEl = document.getElementById('chat-log');
+  (`+sendKeepsFocusJS+`)(sendBtn);
+`, `  var form = document.getElementById('chat-form');
+  var input = document.getElementById('chat-input');
+  var sendBtn = document.getElementById('chat-send');
+  (`+sendKeepsFocusJS+`)(sendBtn);
+`, `  // The officer's composer (OfficerChatComposer): its own script sends
+  // and keeps Send's focus; this one only reads its box (the "New messages"
+  // button hands the focus to it).
+  var form = document.getElementById('mv-form');
+  var input = document.getElementById('mv-input');
+`) + `  var logEl = document.getElementById('chat-log');
   // Re-resolve #chat-working on each use: the sse:chat.reply refresh swaps
   // #chat-log's innerHTML, replacing this node — a captured reference would go
   // stale (detached), breaking show/hide + insertBefore.
@@ -2807,9 +2916,9 @@ func chatClientJS(name string, preview bool) string {
 ` + agent(`  // A chief's chat tells the server while it is on screen (chat_presence.go).
   session.presence = window.__cgChatPresence(form, logEl);
 `) + `
-  function scheme() { return location.protocol === 'https:' ? 'wss:' : 'ws:'; }
+` + stream(`  function scheme() { return location.protocol === 'https:' ? 'wss:' : 'ws:'; }
   var ws = null;
-` + liveRetryJS + `
+`+liveRetryJS+`
   // Liveness and reconnection (live.go): when the socket last spoke, whether
   // it has sent a heartbeat (only then can it be judged stale), when it was
   // made, the failed attempts in a row and the pending retry.
@@ -2829,7 +2938,7 @@ func chatClientJS(name string, preview bool) string {
   // server reads a socket's messages in order and echoes each, so the next
   // echo is always the oldest's. A new socket starts empty (connect).
   var pendingSent = [];
-
+`) + `
   // FOLLOWING THE END. A chat opens at its newest message (below) and follows
   // what arrives while its reader is there (session.stick: within 48px of
   // the end); scrolled up to read, it stops, and the "New messages" button
@@ -2978,7 +3087,7 @@ func chatClientJS(name string, preview bool) string {
   // bubble of its own to fill (e2e agent-chat-markdown "after a reconnect…").
   // The partial is read as TEXT, never parsed into the page: no HTML from it is
   // drawn here (TestAgentChatHTMLComesOnlyFromTheServer).
-` + either(`  function workingFromServer() {
+` + three(`  function workingFromServer() {
     var src = logEl.getAttribute('hx-get');
     if (!src || !window.fetch) return;
     fetch(src, { credentials: 'include', cache: 'no-store' }).then(function (res) {
@@ -3001,7 +3110,7 @@ func chatClientJS(name string, preview bool) string {
   }
 `, `  // A preview's chat has no partial to read: its transport runs every turn.
   function workingFromServer() {}
-`) + `  function hideWorking() {
+`, ``) + `  function hideWorking() {
     var working = workingEl();
     if (!working) return;
     working.classList.add('hidden');
@@ -3020,7 +3129,7 @@ func chatClientJS(name string, preview bool) string {
     if (notice) working.setAttribute('data-queued', ''); else working.removeAttribute('data-queued');
   }
 
-  // A standalone bubble (user messages, and assistant text when there's no turn
+` + stream(`  // A standalone bubble (user messages, and assistant text when there's no turn
   // container — defensive).
   // dropEmpty takes the empty transcript's "No messages yet" (chatEmptyState)
   // out the moment this page draws a message of its own: the server draws it
@@ -3070,11 +3179,11 @@ func chatClientJS(name string, preview bool) string {
       ensureTurn();
       text = document.createElement('div');
       text.className = 'break-words rounded-2xl bg-s2 px-3 py-2 text-sm text-fg';
-` + either("", `      // A preview's reply stays as streamed (nothing redraws it from the
+`+either("", `      // A preview's reply stays as streamed (nothing redraws it from the
       // server), so it is marked a reply as a stored bubble is; the frame has
       // no bubble clamp for the mark to trigger.
       text.setAttribute('data-bubble', 'assistant');
-`) + `      turn.appendChild(text);
+`)+`      turn.appendChild(text);
     }
     return text;
   }
@@ -3104,7 +3213,7 @@ func chatClientJS(name string, preview bool) string {
     return s.length > 4000 ? s.slice(0, 4000) + '\n…(truncated)' : s;
   }
 
-` + toolLabelsJS() + `
+`+toolLabelsJS()+`
   // Render (or fetch) the collapsible tool chip for a tool_call id.
   function toolChip(id, nm, target, label) {
     if (tools[id]) return tools[id];
@@ -3116,8 +3225,8 @@ func chatClientJS(name string, preview bool) string {
     var icon = document.createElement('span'); icon.textContent = '🔧';
     // One of muster's own tools by its plain label, its raw name in the
     // row's ⓘ (ui.toolChip's rule, from the same table: toolLabelsJS).
-` + either(`    var plain = label || musterToolLabel(nm);`, `    // A preview page's own tool: never drawn as one of muster's.
-    var plain = '';`) + `
+`+either(`    var plain = label || musterToolLabel(nm);`, `    // A preview page's own tool: never drawn as one of muster's.
+    var plain = '';`)+`
     var nameEl = document.createElement('span'); nameEl.setAttribute('data-tool-name', '');
     if (plain) { nameEl.className = 'min-w-0 max-w-[60%] shrink-0 truncate text-fg'; nameEl.setAttribute('data-tool-label', ''); nameEl.textContent = plain; }
     else { nameEl.className = 'shrink-0 font-mono text-st-review-fg'; nameEl.textContent = nm || 'tool'; }
@@ -3174,7 +3283,7 @@ func chatClientJS(name string, preview bool) string {
   // end resets as always.
   function keepOrResetTurn() { if (!session.streaming) resetTurn(); }
 
-` + either(`  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
+`+either(`  // owedRefetch pays a #chat-log refetch the streaming guard cancelled (see the
   // htmx:beforeRequest note): the turn is over, so the stored transcript is
   // drawn now. `+ChatLogRefetchEvent+` is one of chatLogTrigger's arms.
   function owedRefetch() {
@@ -3184,8 +3293,8 @@ func chatClientJS(name string, preview bool) string {
   }
 `, `  // A preview's log has no partial to refetch, and no refetch is ever owed.
   function owedRefetch() {}
-`) + `
-` + either(`  // cardTool: which of the chief's carded tools a call is ('' for none), in
+`)+`
+`+either(`  // cardTool: which of the chief's carded tools a call is ('' for none), in
   // any runtime's spelling (ui.MusterToolIs: bare, mcp__muster__, muster_).
   function cardTool(nm) {
     nm = String(nm || '').replace(/^(?:mcp__muster__|muster_)/, '');
@@ -3198,8 +3307,8 @@ func chatClientJS(name string, preview bool) string {
     var r; try { r = JSON.parse(output || ''); } catch (e) { return; }
     if (!r || typeof r !== 'object') return;
     var src = '';
-    if (r.agent_id > 0) src = ` + strconv.Quote(DispatchCardPath+"?agent=") + ` + encodeURIComponent(r.agent_id);
-    else if (r.error) src = ` + strconv.Quote(DispatchCardPath+"?refused=") + ` + encodeURIComponent(String(r.error));
+    if (r.agent_id > 0) src = `+strconv.Quote(DispatchCardPath+"?agent=")+` + encodeURIComponent(r.agent_id);
+    else if (r.error) src = `+strconv.Quote(DispatchCardPath+"?refused=")+` + encodeURIComponent(String(r.error));
     if (!src) return;
     fetch(src, { credentials: 'include' }).then(function (res) { return res.ok ? res.text() : ''; }).then(function (html) {
       if (!html || !row.parentNode) return;
@@ -3237,7 +3346,7 @@ func chatClientJS(name string, preview bool) string {
   function cardTool() { return ''; }
   function dispatchCard() {}
   function pageCard() {}
-`) + `
+`)+`
   // The stream renderer for the user-turn WebSocket's {type, content/id/name/args/
   // ok/output} messages: delta/thinking/tool_call/tool_result/user/error/done.
   //
@@ -3288,7 +3397,7 @@ func chatClientJS(name string, preview bool) string {
         break;
       case 'tool_call': {
         var c = toolChip(msg.id, msg.name, msg.target, msg.label);
-        if (!c.args && msg.args) { c.args = pre('` + ToolInputLabel + `', clip(msg.args)); c.body.appendChild(c.args); }
+        if (!c.args && msg.args) { c.args = pre('`+ToolInputLabel+`', clip(msg.args)); c.body.appendChild(c.args); }
         // Interleave: text streamed AFTER this tool call must render in a NEW bubble
         // below the chip, not merged into the pre-tool text bubble (which made tool
         // calls look out of order vs the narration).
@@ -3307,7 +3416,7 @@ func chatClientJS(name string, preview bool) string {
         r.details.setAttribute('data-tool-status', msg.ok ? 'ok' : 'error');
         if (window.musterToolGroups) window.musterToolGroups.refresh(r.details);
         if (r.result) r.result.remove();
-        r.result = pre('` + ToolOutputLabel + `', clip(msg.output));
+        r.result = pre('`+ToolOutputLabel+`', clip(msg.output));
         r.body.appendChild(r.result);
         text = null;
         scroll();
@@ -3341,12 +3450,12 @@ func chatClientJS(name string, preview bool) string {
           // A failure whose message provably did not run, said in words by the
           // server (ui.TurnFailureWords): Retry sends the SAME text again, once.
           note.textContent = msg.content || '';
-          et.setAttribute('` + ChatRetryAttr + `', '');
+          et.setAttribute('`+ChatRetryAttr+`', '');
           var rb = document.createElement('button');
           rb.type = 'button';
-          rb.setAttribute('` + ChatRetryButtonAttr + `', '');
+          rb.setAttribute('`+ChatRetryButtonAttr+`', '');
           rb.className = 'press mt-2 flex min-h-[44px] items-center rounded-lg bg-accent px-3 text-sm font-semibold text-on-accent transition hover:bg-accent/90';
-          rb.textContent = ` + strconv.Quote(ChatRetryLabel) + `;
+          rb.textContent = `+strconv.Quote(ChatRetryLabel)+`;
           var again = msg.text;
           rb.addEventListener('click', function () { rb.disabled = true; rb.remove(); sendText(again); });
           note.appendChild(rb);
@@ -3367,14 +3476,14 @@ func chatClientJS(name string, preview bool) string {
         session.streaming = false;
         sendBtn.disabled = false;
         owedRefetch();
-` + agent(`        // Mark this session read: a reply we just watched shouldn't linger as
+`+agent(`        // Mark this session read: a reply we just watched shouldn't linger as
         // "unread" in the notification FAB. Best-effort; ignore errors.
         if (sessionId) {
           try {
             fetch('/agents/sessions/' + sessionId + '/read', { method: 'POST', credentials: 'include' }).catch(function () {});
           } catch (e) {}
         }
-`) + `        break;
+`)+`        break;
     }
   }
 
@@ -3406,7 +3515,7 @@ func chatClientJS(name string, preview bool) string {
     // text (the chat log's refetch redraws it), and no echo on this socket may
     // land in it.
     pendingSent = [];
-` + either(`    var url = scheme() + '//' + location.host + '/agents/' + agent + '/ws';
+`+either(`    var url = scheme() + '//' + location.host + '/agents/' + agent + '/ws';
     if (sessionId) url += '?session=' + encodeURIComponent(sessionId);
     if (window.musterOpen) {
       opening = window.musterOpen.begin('agent', why ? { reconnect: true, reconnect_reason: why } : undefined);
@@ -3415,7 +3524,7 @@ func chatClientJS(name string, preview bool) string {
     var tp = opening ? opening.tp() : '';
     if (tp) url += (url.indexOf('?') < 0 ? '?' : '&') + 'tp=' + encodeURIComponent(tp);
     var sock = ws = new WebSocket(url);`, `    // The page's transport, in the socket's place (ChatTransportVar).
-    var sock = ws = window.`+ChatTransportVar+`.open();`) + `
+    var sock = ws = window.`+ChatTransportVar+`.open();`)+`
     session.ws = ws;
     madeAt = lastAt = Date.now(); beat = false;
     sock.onopen = function () {
@@ -3428,7 +3537,7 @@ func chatClientJS(name string, preview bool) string {
     sock.onmessage = function (ev) {
       lastAt = Date.now();
       // A heartbeat says only that the socket is alive.
-      if (ev.data === ` + strconv.Quote(LivePingFrame) + `) { beat = true; return; }
+      if (ev.data === `+strconv.Quote(LivePingFrame)+`) { beat = true; return; }
       var msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
       renderStreamMsg(msg);
@@ -3470,7 +3579,7 @@ func chatClientJS(name string, preview bool) string {
     if (beat && now - lastAt > staleMs) connect(why === 'tick' ? 'stale' : why);
   }
   connect();
-` + agent(`  // Back and Forward (restore.go): the socket is closed as the page is hidden
+`) + agent(`  // Back and Forward (restore.go): the socket is closed as the page is hidden
   // and opened again, at once, when it is restored. Caught up is the chat
   // log's refetch, which the restore's reopened event stream starts
   // (chatLogTrigger's htmx:sseOpen arm).
@@ -3519,7 +3628,7 @@ func chatClientJS(name string, preview bool) string {
     forceScroll();
   }
 
-  // 🔴 NEVER A SILENT SEND. With the socket open the message goes over it and
+` + stream(`  // 🔴 NEVER A SILENT SEND. With the socket open the message goes over it and
   // the reply streams back. With it NOT open — still connecting, dropped, or
   // refused — this used to return and do nothing at all. Now the browser sends
   // the form itself (POST, a redirect back here): the same turn, by the door
@@ -3530,7 +3639,7 @@ func chatClientJS(name string, preview bool) string {
   // (attach.go): it is posted in a hidden field of the box's name, and the box
   // keeps only what was typed — its draft too — so the signed link is never
   // put where it is seen.
-` + either(`  function nativeSend(composed) {
+`+either(`  function nativeSend(composed) {
     // The draft (composer_draft.go) is cleared by the page this comes back to,
     // if it says the message went.
     if (window.musterDraft) window.musterDraft.pending(input);
@@ -3548,7 +3657,7 @@ func chatClientJS(name string, preview bool) string {
   function nativeSend(composed) {
     var t = composed != null ? composed : input.value.trim();
     if (t && window.`+ChatTransportVar+`.later(t)) { input.value = ''; if (window.musterComposerFit) window.musterComposerFit(input); }
-  }`) + `
+  }`)+`
   function renewNonce() {
     var n = document.getElementById('chat-nonce');
     if (!n) return;
@@ -3618,7 +3727,7 @@ func chatClientJS(name string, preview bool) string {
   function sendText(t, card) {
     card = Number(card) > 0 ? Number(card) : 0;
     if (!ws || ws.readyState !== 1 || silent()) {
-` + either(`      var f = document.createElement('form');
+`+either(`      var f = document.createElement('form');
       f.method = 'post';
       f.action = form.getAttribute('action') || '';
       f.style.display = 'none';
@@ -3630,27 +3739,40 @@ func chatClientJS(name string, preview bool) string {
       document.body.appendChild(f);
       HTMLFormElement.prototype.submit.call(f);
 `, `      window.`+ChatTransportVar+`.later(t);
-`) + `      return;
+`)+`      return;
     }
     sentBubble(t);
     forceScroll();
-    ws.send(JSON.stringify(card ? { type: 'message', text: t, ` + OwnerCardField + `: card } : { type: 'message', text: t }));
+    ws.send(JSON.stringify(card ? { type: 'message', text: t, `+OwnerCardField+`: card } : { type: 'message', text: t }));
     renewNonce();
     sendBtn.disabled = true;
     keepOrResetTurn();
     session.streaming = true;
     showWorking();
   }
-` + either("", `  // The frame's bridge sends the page's ask(text) through here (preview_chat.go).
+`+either("", `  // The frame's bridge sends the page's ask(text) through here (preview_chat.go).
   session.sendText = sendText;
-`) + either(`  // preventDefault only once send() has taken the message: if it throws, the
+`)+either(`  // preventDefault only once send() has taken the message: if it throws, the
   // event is left alone and the browser submits the form.
   form.addEventListener('submit', function (e) { send(); e.preventDefault(); });`, `  // A preview's form is never sent by the browser: it has no door.
-  form.addEventListener('submit', function (e) { e.preventDefault(); send(); });`) + `
+  form.addEventListener('submit', function (e) { e.preventDefault(); send(); });`)+`
   input.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-` + agent(`
+`) + three(``, ``, `  // THE OFFICER'S SEND (OfficerChatComposer): its composer posts the
+  // message to the officer's chat route and, on the server's OK, says so
+  // (mv-sent). The turn has started, so the row says it is working at once;
+  // the log's re-read on the same event draws it from the server's count of
+  // the chat's turns, and the re-read when the turn ends hides it. Bound
+  // once per document: the listener reads the live chat.
+  if (!window.__cgOfficerSent) {
+    window.__cgOfficerSent = true;
+    document.addEventListener('mv-sent', function () {
+      var c = window.__cgChat;
+      if (c && c.showWorking) c.showWorking();
+    });
+  }
+`) + agent(`
   // THE CHIEF'S QUESTION CARDS (ui/owner_ask.go): a tapped option, the picks
   // of a multi-select card, or an "Other" answer is sent as the owner's next
   // message — through send(), so by the socket or, without one, the form post,
@@ -3666,7 +3788,7 @@ func chatClientJS(name string, preview bool) string {
   // answer is sent DIRECTLY (sendText): over the socket, or, without one, as
   // its own form post carrying the chat form's hidden fields; the box and its
   // draft are left exactly as they were.
-  (` + ownerAskWireJS + `)(logEl, function (card, a) { sendText(a.text, a.ask); });
+  (`+ownerAskWireJS+`)(logEl, function (card, a) { sendText(a.text, a.ask); });
   // THE SAME CARD, DRAWN AS AN INLINE ASK CARD (ask_card.go, AskCard.InChat):
   // the chief's own ask_owner card named in its reply ([[ask:<id>]]) in the
   // chat it was asked in. Its answer is sent as the owner's next message
@@ -3694,19 +3816,19 @@ func chatClientJS(name string, preview bool) string {
       e.textContent = words; e.classList.remove('hidden');
     }
     off(true);
-    fetch(` + strconv.Quote(AskCardsPath+"?id=") + ` + encodeURIComponent(id), { credentials: 'same-origin', headers: { 'HX-Request': 'true' } }).then(function (r) {
+    fetch(`+strconv.Quote(AskCardsPath+"?id=")+` + encodeURIComponent(id), { credentials: 'same-origin', headers: { 'HX-Request': 'true' } }).then(function (r) {
       return r.ok ? r.text() : null;
     }).then(function (t) {
       if (t === null) throw new Error('unread');
       var doc = new DOMParser().parseFromString('<body>' + t + '</body>', 'text/html');
       var fresh = doc.querySelector('[data-ask-card-id="' + id + '"]:not([data-ask-card-row])');
-      if (fresh && fresh.getAttribute('data-ask-card') === '` + AskCardOpen + `') { sendText(text, id); return; }
+      if (fresh && fresh.getAttribute('data-ask-card') === '`+AskCardOpen+`') { sendText(text, id); return; }
       // No longer open (or no longer the viewer's): drawn as it stands.
       document.querySelectorAll('[data-ask-card-id="' + id + '"]:not([data-ask-card-row])').forEach(function (old) {
         if (fresh) old.replaceWith(fresh.cloneNode(true));
       });
       f.remove();
-      say('` + AskCardStaleWords + `');
+      say('`+AskCardStaleWords+`');
     }).catch(function () {
       f.removeAttribute('data-ask-card-sent');
       off(false);
@@ -3717,7 +3839,7 @@ func chatClientJS(name string, preview bool) string {
     logEl.__askCardInChatBound = true;
     logEl.addEventListener('submit', function (e) {
       var af = e.target;
-      if (af && af.hasAttribute && af.hasAttribute('` + AskCardInChatAttr + `') && af.id) {
+      if (af && af.hasAttribute && af.hasAttribute('`+AskCardInChatAttr+`') && af.id) {
         // The option pressed; else every box ticked and the text typed. An
         // empty answer is left to askCardJS, which says what is missing.
         var s = e.submitter, picks = [], typed = '';
@@ -3730,7 +3852,7 @@ func chatClientJS(name string, preview bool) string {
         if (!picks.length) return;
         e.preventDefault();
         e.stopPropagation(); // the card's answer is this chat's, not askCardJS's post
-        logEl.__askCardInChatSend(af, picks.join(` + strconv.Quote(OwnerAskMultiSep) + `));
+        logEl.__askCardInChatSend(af, picks.join(`+strconv.Quote(OwnerAskMultiSep)+`));
       }
     });
   }
@@ -3744,7 +3866,7 @@ func chatClientJS(name string, preview bool) string {
     }
   } catch (e) {}
 `) + `  } // end start
-`+agent(`
+` + pages(`
   // 🔴 THE TRANSCRIPT IS LAID OUT BEFORE ITS FIRST PAINT, NOT AT start().
   // start() waits for DOMContentLoaded, and DOMContentLoaded waits for the
   // DEFERRED vendor scripts (htmx, sse.js in <head>). When they arrive after the
@@ -3796,10 +3918,10 @@ func chatClientJS(name string, preview bool) string {
     // and counted as scrolled away so nothing pins the log back to the end.
     // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
     // its chat at it), the same way.
-    var moment = document.getElementById('session-moment') || ` + askInChatAnchorJS + `;
+    var moment = document.getElementById('session-moment') || `+askInChatAnchorJS+`;
     // An ask's card inside the folded "N open asks" line: opened, so the log
     // can be laid out at it (askPinGroup).
-    var folded = moment && moment.closest && moment.closest('details[` + askPinFoldedAttr + `]');
+    var folded = moment && moment.closest && moment.closest('details[`+askPinFoldedAttr+`]');
     if (folded && !folded.open) folded.open = true;
     var cf = document.getElementById('chat-form');
     if (moment) {
@@ -3845,12 +3967,12 @@ func chatClientJS(name string, preview bool) string {
       // whether they had opened the folded "N open asks" line (askPinGroup).
       if (t && t.id === 'chat-log') {
         t.__cgTop = t.scrollTop;
-        t.__cgPinOpen = !!t.querySelector('details[` + askPinFoldedAttr + `][open]');
+        t.__cgPinOpen = !!t.querySelector('details[`+askPinFoldedAttr+`][open]');
       }
     });
     // ...and whenever the page is left by any swap, a history restore
     // included, which fires no htmx:beforeSwap (nav_inplace.go's leave).
-    document.addEventListener('` + PageLeaveEvent + `', disposeChat);
+    document.addEventListener('`+PageLeaveEvent+`', disposeChat);
     // (Re)connect the chat after a boosted body-swap / history restore brings a
     // chat page in. Idempotent via the form's data-cg-chat marker.
     document.body.addEventListener('htmx:load', start);
@@ -3859,7 +3981,7 @@ func chatClientJS(name string, preview bool) string {
     // turn streamed in since it was drawn (the owner's own line among it).
     document.body.addEventListener('htmx:afterSwap', function (e) {
       var t = e.detail && e.detail.target;
-      if (!t || t.id !== '` + TurnAsksID + `' || !t.parentNode) return;
+      if (!t || t.id !== '`+TurnAsksID+`' || !t.parentNode) return;
       var w = document.getElementById('chat-working');
       if (w && w.parentNode === t.parentNode) { if (t.nextElementSibling !== w) t.parentNode.insertBefore(t, w); }
       else if (t.parentNode.lastElementChild !== t) t.parentNode.appendChild(t);
@@ -3898,7 +4020,7 @@ func chatClientJS(name string, preview bool) string {
     document.body.addEventListener('htmx:configRequest', function (e) {
       var elt = e.detail && e.detail.elt;
       var ver = elt && elt.id === 'chat-log' && elt.getAttribute('data-chat-version');
-      if (ver && !elt.querySelector('[data-chat-local]')) e.detail.headers['` + ChatLogVersionHeader + `'] = ver;
+      if (ver && !elt.querySelector('[data-chat-local]')) e.detail.headers['`+ChatLogVersionHeader+`'] = ver;
     });
     // After a #chat-log refresh swap: pin to the bottom (the WS client only
     // scrolls on its own events, so a server-driven refresh needs this). The
@@ -3907,11 +4029,11 @@ func chatClientJS(name string, preview bool) string {
       var t = e.detail && e.detail.target;
       if (t && t.id === 'chat-log') {
         var xhr = e.detail.xhr;
-        var ver = xhr && xhr.getResponseHeader('` + ChatLogVersionHeader + `');
+        var ver = xhr && xhr.getResponseHeader('`+ChatLogVersionHeader+`');
         if (ver) t.setAttribute('data-chat-version', ver); else t.removeAttribute('data-chat-version');
         // A folded "N open asks" the reader opened stays open across the
         // re-render (the server draws it closed).
-        if (t.__cgPinOpen) { var fp = t.querySelector('details[` + askPinFoldedAttr + `]'); if (fp) fp.open = true; }
+        if (t.__cgPinOpen) { var fp = t.querySelector('details[`+askPinFoldedAttr+`]'); if (fp) fp.open = true; }
         // While THIS page's own turn streams, the row stays up whatever the
         // render said: the page knows a turn is running that a render can
         // have been drawn before (the guard below cancels most refetches then,

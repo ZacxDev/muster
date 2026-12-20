@@ -2,13 +2,14 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"html"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	g "maragu.dev/gomponents"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -18,41 +19,39 @@ import (
 
 // ---------------------------------------------------------------------------
 // AN OFFICER PAGE'S CHAT TAB: the person's chat with the officer, drawn by
-// THE standard chat log (ui.ChatLogBody: the agent page's bubbles, tool calls
-// as chips) for its chat session (operatorChatSession: the session keyed by
+// THE AGENT CHAT in officer mode (ui.OfficerChatPane: the agent page's
+// #chat-log — its bubbles, its tool calls as chips and their groups, its
+// follow and "New messages", its working row — and THE composer) for its chat
+// session (operatorChatSession: the session keyed by
 // officers.ChatSessionKey(OperatorChatID(uid, owner, id)), on one of its own
-// instances), on its own surface (ui.ChatSurfaceOfficer), under its asks and
-// the work after each answer — their own section, newest first
-// (officer_chat_asks.go) — then its confirm cards and whether it is answering.
+// instances), on its own surface (ui.ChatSurfaceOfficer). Above the
+// conversation, in a slot of their own, its asks and the work after each
+// answer, newest first (officer_chat_asks.go); at its end, its confirm cards
+// and why its last turn failed (officerChatTail).
 //
-//	GET /officers/{officer}/chat-log   the log's partial (htmx), as the page draws it
+//	GET /officers/{officer}/chat-log         the log's partial (htmx), as the page draws it
+//	GET /officers/{officer}/chat-questions   the questions slot's (htmx)
 //
-// 🔴 WHY ITS OWN DOOR AND NOT /ui/agents/{name}/chat-log: that door reads the
+// 🔴 WHY ITS OWN DOORS AND NOT /ui/agents/{name}/chat-log: that door reads the
 // agent and its session as the VIEWER, and an officer's instance and its chat
 // session are the officer OWNER's (a team's, for a team officer), read under
-// its officer principal (operatorChatSession). This door is scoped to the
+// its officer principal (operatorChatSession). These doors are scoped to the
 // officer — the person must manage it (sc.Manage), exactly as the chat's POST
-// is — and draws the same partial from the same renderer.
+// is — and draw the same partial from the same renderer.
 //
 // LIVE WITHOUT A RELOAD, AND NO POLLING WHILE IDLE: the log re-reads itself
-// on its chat's turn event (officerChatTurnMoved: EventChatTurn, sent when a
-// turn starts and when it ends), on the composer's own send (mv-sent), on an
-// ask answered or raised anywhere (EventAttentionChanged), and when the event
-// stream (re)connects. Only while it shows work in flight (data-chat-working:
-// a turn on another replica, the work after your answer) does it also re-read
-// every few seconds. Sending goes through THE composer (ui.OfficerChatComposer:
-// the agent views' box, its draft and Enter to send) to POST
-// /officers/{id}/chat — the officer's own chat lane (runOperatorChat), never
-// the agent page's socket — without leaving the page; without script the
-// browser posts the same form and lands back on this tab (chat-sent).
+// as an agent's does (ui chatLogTrigger), keyed on its chat's turn event
+// (officerChatTurnMoved: EventChatTurn, sent when a turn starts and when it
+// ends), and on the composer's own send (mv-sent). A re-read whose log is
+// unchanged is answered 204 (ui.ChatLogVersionHeader), as an agent's. Whether
+// it is working is the server's count of the chat's turns (sessionTurns,
+// counted by runOperatorChat), so a reload mid-turn still says so. The
+// questions re-read on their own (ui.OfficerQuestionsTrigger). Sending goes
+// through THE composer (ui.OfficerChatComposer) to POST /officers/{id}/chat —
+// the officer's own chat lane (runOperatorChat), never the agent page's
+// socket — without leaving the page; without script the browser posts the
+// same form and lands back on this tab (chat-sent).
 // ---------------------------------------------------------------------------
-
-// officerChatLogID is the Chat tab's log container.
-const officerChatLogID = "officer-chat-log"
-
-// officerChatMessagesID is the conversation inside the log (ui.ChatLogBody's
-// bubbles): where the composer draws a Send at once (ui.ComposerView.Log).
-const officerChatMessagesID = "officer-chat-messages"
 
 // officerChatInputID is the Chat tab composer's message box (the composer's
 // own id: ui.OfficerChatComposer draws THE composer).
@@ -79,11 +78,16 @@ func officerChatLogPath(sc officerScope, id string) string {
 	return officerHref(sc, id, "/chat-log")
 }
 
+// officerChatQuestionsPath is officer id's questions-slot partial in scope sc.
+func officerChatQuestionsPath(sc officerScope, id string) string {
+	return officerHref(sc, id, "/chat-questions")
+}
+
 // officerChatTabHTML is the Chat tab of officer v's page for the viewer: the
-// log (officerChatLogHTML, live) and the composer, or why there is no chat.
+// agent chat in officer mode (ui.OfficerChatPane), or why there is no chat.
 func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declaredOfficerView) string {
 	esc := html.EscapeString
-	var b strings.Builder
+	ctx := r.Context()
 	// Why there is no chat: a card that says so.
 	unavailable := func(why string) string {
 		return `<section class="` + adminCard + ` ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="text-base font-semibold text-fg">Chat with it</h2>` +
@@ -99,31 +103,15 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	if !ok {
 		return unavailable(why)
 	}
-	// One column (a conversation and its box), capped at the prose measure:
-	// on the wide nav column a chat at full width is unreadable. 🔴 NO CARD
-	// AROUND THE CONVERSATION: the messages sit straight on the page, as an
-	// agent's chat draws them (ui agentChatPane's #chat-log, an operator
-	// report: a transcript in a card read as a different kind of screen).
-	b.WriteString(`<section class="flex min-w-0 flex-col gap-3 ` + ui.ProseWidthClass + `" id="` + officerChatSectionID + `"><h2 class="sr-only">Chat with it</h2>`)
-	src := esc(officerChatLogPath(sc, v.ID))
-	b.WriteString(`<div id="` + officerChatLogID + `" class="flex min-w-0 flex-col gap-3" hx-get="` + src + `" hx-trigger="` + esc(officerChatLogTrigger(o)) +
-		`" hx-swap="innerHTML" data-officer-chat-log="` + src + `">`)
-	b.WriteString(s.officerChatLogHTML(r.Context(), sc, v, o))
-	b.WriteString(`</div>`)
-	// The messages' time labels, kept current in the reader's own zone, and
-	// a tap's date and time (ui chat_time.go): this is a chat view too. Then
-	// the agent chat's long-reply clamp, and the hook that tells the composer
-	// its log was re-read whole (a Send's pending bubble is settled by the
-	// row the server draws for it).
-	b.WriteString(ui.ChatTimeScriptHTML())
-	b.WriteString(ui.OfficerChatLogScriptHTML(officerChatLogID))
+	lv := s.officerChatLogView(ctx, sc, v, o)
 	name := ui.OfficerPlainName(v.Name, v.ID)
 	// THE composer, with every tool an agent's message box has
 	// (withComposerTools: the nonce, the microphone, the paperclip), its
-	// Send drawn at once in the conversation (Log) — the paperclip muted
-	// where its instances cannot fetch a file's link (officerChatAttach).
+	// Send drawn at once in the conversation (the pane sets its Log) — the
+	// paperclip muted where its instances cannot fetch a file's link
+	// (officerChatAttach).
 	cv := officerChatAttach(s.withComposerTools(ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
-		Log: officerChatMessagesID, DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)}), s.officerRT.reachPublic)
+		DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(ctx).UserID, sc.Owner, v.ID)}), s.officerRT.reachPublic)
 	if sc.Team {
 		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
 	}
@@ -132,9 +120,18 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		// (composer_draft.go settles a hand-off by an OK notice).
 		cv.Notice, cv.NoticeOK = officerChatSentWords, true
 	}
-	var c strings.Builder
-	_ = ui.OfficerChatComposer(cv).Render(&c)
-	b.WriteString(`<div data-officer-chat-composer>` + c.String() + `</div></section>`)
+	lv.Officer = &ui.OfficerChatMode{
+		LogSrc:       officerChatLogPath(sc, v.ID),
+		EventID:      officerChatEventID(o),
+		Composer:     cv,
+		QuestionsSrc: officerChatQuestionsPath(sc, v.ID),
+		Questions:    s.officerChatQuestionsHTML(ctx, sc, v.ID),
+	}
+	var b strings.Builder
+	if err := ui.OfficerChatPane(lv).Render(&b); err != nil {
+		s.logger.Printf("officers: render %s's chat tab: %v", v.ID, err)
+		return unavailable("Its chat could not be drawn just now.")
+	}
 	return b.String()
 }
 
@@ -173,65 +170,55 @@ func officerChatEventID(o officers.Officer) string {
 	return "officer-chat/" + strconv.FormatInt(o.Owner, 10) + "/" + o.ID
 }
 
-// officerChatLogTrigger is the Chat tab log's hx-trigger: its chat's turn
-// event, the composer's own send, an ask answered or raised anywhere, the
-// event stream (re)connecting — and, only while the log shows work in flight
-// (data-chat-working), every few seconds. 🔴 NO POLLING WHILE IDLE: an idle
-// chat is re-read only on an event. None while the page or the tab is hidden.
-func officerChatLogTrigger(o officers.Officer) string {
-	shown := `document.visibilityState==='visible' && !this.closest('[hidden]')`
-	quoted, _ := json.Marshal(officerChatEventID(o))
-	return `sse:` + EventChatTurn + `[JSON.parse(detail.data).id===` + string(quoted) + `] from:body, ` +
-		`mv-sent from:document, ` +
-		`sse:` + EventAttentionChanged + `[` + shown + `] from:body delay:500ms, ` +
-		`htmx:sseOpen from:body, ` +
-		`every 3s [` + shown + ` && !!this.querySelector('[data-chat-working]')]`
+// officerChatSessionKey is the session key of person uid's chat with o: the
+// key its turns are counted under (sessionTurns), whether or not its session
+// exists yet.
+func officerChatSessionKey(uid int64, o officers.Officer) string {
+	return officers.ChatSessionKey(officers.OperatorChatID(uid, o.Owner, o.ID))
 }
 
-// officerChatLogHTML is the Chat tab's log for the viewer and officer o (v
-// on the page): the standard chat log of their chat session (empty: the
-// officer's own empty line), its confirm cards, and whether it is answering
-// your last message or why it could not.
-func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer) string {
-	esc := html.EscapeString
+// officerChatLogView is the Chat tab's log for the viewer and officer o (v on
+// the page), as ui.ChatLogBody draws it: the standard chat log of their chat
+// session (empty: the officer's own empty line and its starter prompts), its
+// live half as every log has it (withChatLogLive: whether a turn is running,
+// the page cards, the mentions), and at its end the officer's confirm cards
+// and why its last turn failed (officerChatTail).
+func (s *Server) officerChatLogView(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer) ui.AgentDetailView {
 	uid := authz.MustFrom(ctx).UserID
 	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
 	lv := ui.AgentDetailView{Status: "running", Surface: ui.ChatSurfaceOfficer}
-	var msgs []agents.ChatMessage
+	// Before its first turn is stored the chat has no session; its turns are
+	// still counted under its key.
+	session := agents.ChatSession{SessionKey: officerChatSessionKey(uid, o)}
 	if sess, a, octx, ok := s.operatorChatSession(ctx, o, chatID); ok {
-		var err error
-		msgs, err = s.ext.Agents.ListRecentChatMessages(octx, sess.ID, chatHistoryCap)
+		msgs, err := s.ext.Agents.ListRecentChatMessages(octx, sess.ID, chatHistoryCap)
 		if err != nil {
 			s.logger.Printf("officers: %s: read chat %s's messages for its tab: %v", o.ID, chatID, err)
 		}
 		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(msgs))
+		session = sess
 	}
 	turn, inTurn := s.officerChats.get(operatorChatKey(o, chatID))
 	if inTurn {
 		lv.Messages = withTurnShown(lv.Messages, turn)
 	}
-	// Its asks and the work after each answer (officer_chat_asks.go): their
-	// own section ABOVE the conversation, newest first, the unanswered ones
-	// folded (chatQuestionsHTML). The conversation reads in time order, its
-	// composer under it.
-	questions := chatQuestionsHTML(s.officerChatTrail(ctx, sc, v.ID, uid, s.officerNow()))
 	if len(lv.Messages) == 0 {
 		// Its type's starter prompts, in its empty chat: a tap fills the
 		// composer's box (#mv-input), the person sends.
 		lv.Starters, lv.StarterTarget = s.officerStarterPrompts(ctx, sc.Owner, v.ID), officerChatInputID
 	}
+	s.withChatLogLive(ctx, &lv, session)
+	lv.Tail = s.officerChatTail(ctx, sc, v, turn, inTurn)
+	return lv
+}
+
+// officerChatTail is the end of the officer's conversation: its confirm cards
+// and, when the viewer's last turn failed, why. nil for neither.
+func (s *Server) officerChatTail(ctx context.Context, sc officerScope, v declaredOfficerView, turn operatorChatTurn, inTurn bool) g.Node {
 	var b strings.Builder
-	b.WriteString(questions)
-	body, _, err := ui.ChatLogBody(lv)
-	if err != nil {
-		s.logger.Printf("officers: render %s's chat log: %v", o.ID, err)
-		b.WriteString(`<p class="text-sm text-fg2">Its chat could not be drawn just now.</p>`)
-	} else {
-		b.WriteString(`<div id="` + officerChatMessagesID + `" class="flex min-w-0 flex-col gap-3" data-chat-log>` + string(body) + `</div>`)
-	}
 	cards, err := s.officerStore.ChatCards(ctx, sc.Owner, v.ID, operatorChatCardsShown)
 	if err != nil {
-		s.logger.Printf("officers: read user %d's confirm cards with %s: %v", uid, v.ID, err)
+		s.logger.Printf("officers: read user %d's confirm cards with %s: %v", authz.MustFrom(ctx).UserID, v.ID, err)
 	}
 	if len(cards) > 0 {
 		b.WriteString(`<ol class="flex flex-col gap-2" data-chat-cards>`)
@@ -240,15 +227,20 @@ func (s *Server) officerChatLogHTML(ctx context.Context, sc officerScope, v decl
 		}
 		b.WriteString(`</ol>`)
 	}
-	if t := turn; inTurn {
-		switch {
-		case t.running:
-			b.WriteString(`<p class="text-sm text-fg2" role="status" data-chat-working>Answering…</p>`)
-		case t.failed != "":
-			b.WriteString(`<p class="text-sm text-st-error-fg" role="status" data-chat-failed>` + esc(t.failed) + `</p>`)
-		}
+	if inTurn && !turn.running && turn.failed != "" {
+		b.WriteString(`<p class="text-sm text-st-error-fg" role="status" data-chat-failed>` + html.EscapeString(turn.failed) + `</p>`)
 	}
-	return b.String()
+	if b.Len() == 0 {
+		return nil
+	}
+	return g.Raw(b.String())
+}
+
+// officerChatQuestionsHTML is the questions slot's content: the officer's
+// asks the viewer may read and the work after each answer
+// (officer_chat_asks.go), newest first; "" for none.
+func (s *Server) officerChatQuestionsHTML(ctx context.Context, sc officerScope, officer string) string {
+	return chatQuestionsHTML(s.officerChatTrail(ctx, sc, officer, authz.MustFrom(ctx).UserID, s.officerNow()))
 }
 
 // turnShownSkew is how much earlier than its turn's start a stored message
@@ -303,33 +295,67 @@ func officerChatLines(lines []ui.ChatLine) []ui.ChatLine {
 	return lines
 }
 
-// handleOfficerChatLog is GET /officers/{officer}/chat-log: the Chat tab's
-// log, for its live re-read. Only someone who may chat with it reads it; any
-// other — another person, a team member who does not manage it — gets the
-// officer-not-found 404.
-func (s *Server) handleOfficerChatLog(w http.ResponseWriter, r *http.Request) {
+// officerChatTabRead is the shared start of the Chat tab's partials: the
+// scope and the officer, when the viewer may chat with it (else answered: the
+// officer-not-found 404, as for any other person or a team member who does
+// not manage it). what names the partial in a log line.
+func (s *Server) officerChatTabRead(w http.ResponseWriter, r *http.Request, what string) (officerScope, declaredOfficerView, bool) {
 	sc, ok := s.scopeFor(w, r)
 	if !ok {
-		return
+		return sc, declaredOfficerView{}, false
 	}
-	ctx := r.Context()
-	v, found, err := s.officerView(ctx, sc.Owner, r.PathValue("officer"))
+	v, found, err := s.officerView(r.Context(), sc.Owner, r.PathValue("officer"))
 	if err != nil {
-		s.logger.Printf("officers: read officer %s of %d for its chat log: %v", r.PathValue("officer"), sc.Owner, err)
+		s.logger.Printf("officers: read officer %s of %d for its %s: %v", r.PathValue("officer"), sc.Owner, what, err)
 		http.Error(w, "could not load the chat", http.StatusInternalServerError)
-		return
+		return sc, v, false
 	}
 	if !found || !s.officerChatAvailable(sc, v) {
 		http.NotFound(w, r)
+		return sc, v, false
+	}
+	return sc, v, true
+}
+
+// handleOfficerChatLog is GET /officers/{officer}/chat-log: the Chat tab's
+// log, for its live re-read — #chat-log's inside, as ui.ChatLogBody draws it,
+// with its version; a re-read that sends the version it holds and would get
+// the same log is answered 204 (no swap), as an agent's chat log is.
+func (s *Server) handleOfficerChatLog(w http.ResponseWriter, r *http.Request) {
+	sc, v, ok := s.officerChatTabRead(w, r, "chat log")
+	if !ok {
 		return
 	}
-	body := ""
-	if o, why, ok := s.officerChatOfficer(sc, v); ok {
-		body = s.officerChatLogHTML(ctx, sc, v, o)
-	} else {
-		body = `<p class="text-sm text-fg2" data-chat-unavailable>` + html.EscapeString(why) + `</p>`
+	w.Header().Set("Cache-Control", "no-store")
+	o, why, ok := s.officerChatOfficer(sc, v)
+	if !ok {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<p class="text-sm text-fg2" data-chat-unavailable>` + html.EscapeString(why) + `</p>`))
+		return
+	}
+	body, version, err := ui.ChatLogBody(s.officerChatLogView(r.Context(), sc, v, o))
+	if err != nil {
+		s.logger.Printf("officers: render %s's chat log: %v", o.ID, err)
+		http.Error(w, "could not render the chat", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set(ui.ChatLogVersionHeader, version)
+	if r.Header.Get(ui.ChatLogVersionHeader) == version {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(body)
+}
+
+// handleOfficerChatQuestions is GET /officers/{officer}/chat-questions: the
+// Chat tab's questions slot, for its own live re-read.
+func (s *Server) handleOfficerChatQuestions(w http.ResponseWriter, r *http.Request) {
+	sc, v, ok := s.officerChatTabRead(w, r, "chat questions")
+	if !ok {
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(body))
+	_, _ = w.Write([]byte(s.officerChatQuestionsHTML(r.Context(), sc, v.ID)))
 }

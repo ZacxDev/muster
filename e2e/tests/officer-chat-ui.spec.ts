@@ -39,6 +39,12 @@ const vps = [
 ];
 const typeOf = (key: string) => `e2eocu${key}${stamp}`;
 const idOf = (key: string) => `${typeOf(key)}:main`;
+// The pane test's officer (its own chat: the first test's turn may still run).
+const paneTypeOf = (key: string) => `e2eocp${key}${stamp}`;
+const paneIdOf = (key: string) => `${paneTypeOf(key)}:main`;
+// e2e/officerfix chattools' turn and chatask's question (pinned there too).
+const TOOLS_REPLY = 'The launch draft is ready for you.';
+const CHAT_QUESTION = 'Post the launch plan this week?';
 const STARTERS = ['What are you working on right now?', 'Which drafts are waiting on me?', 'Summarise what you did since Monday.'];
 let server: Running | undefined;
 
@@ -76,7 +82,10 @@ test.use({
 test.beforeAll(async () => {
   test.setTimeout(180_000);
   await new Promise<void>((r) => stt.listen(officerChatUiSttPort, '127.0.0.1', () => r()));
-  const roster = vps.map((v) => ({ id: idOf(v.key), backend: 'builtin' }));
+  const roster = vps.flatMap((v) => [
+    { id: idOf(v.key), backend: 'builtin' },
+    { id: paneIdOf(v.key), backend: 'builtin' },
+  ]);
   server = await startServer(versionA, officerChatUiPort, {
     MUSTER_OFFICERS: JSON.stringify(roster),
     MUSTER_FOCUS_INTERVAL: '0',
@@ -102,7 +111,10 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   try {
-    for (const v of vps) fix('rmchat', '1', idOf(v.key));
+    for (const v of vps) {
+      fix('rmchat', '1', idOf(v.key));
+      fix('rmchat', '1', paneIdOf(v.key));
+    }
   } finally {
     await server?.stop();
     await new Promise((r) => stt.close(r));
@@ -133,7 +145,7 @@ for (const vp of vps) {
 
       await signIn(page, origin);
       await page.goto(`${origin}/officers/${encodeURIComponent(id)}?tab=chat`);
-      const log = page.locator('#officer-chat-log');
+      const log = page.locator('#chat-log');
 
       // 1. The agent chat's bubbles: the person's words (muster's header cut
       // off) on the right, the officer's reply drawn by the server's markdown
@@ -199,7 +211,7 @@ for (const vp of vps) {
         await page.waitForTimeout(200);
       };
       await page.locator('#mv-send').click();
-      const pending = page.locator('#officer-chat-messages > [data-pending-send]', { hasText: said });
+      const pending = page.locator('#chat-log > [data-pending-send]', { hasText: said });
       const row = log.locator('[data-bubble="user"]', { hasText: said });
       await expect(pending, 'the Send is in the conversation at once').toBeVisible({ timeout: 2_000 });
       await expect(pending).toHaveAttribute('data-pending-send', 'sending');
@@ -226,6 +238,102 @@ for (const vp of vps) {
       await expect(row).toHaveCount(1);
       await expect(asked.first()).toHaveText(CHAT_ASK);
       await page.screenshot({ path: testInfo.outputPath(`officer-chat-${vp.key}-sent.png`) });
+    });
+
+    // THE PANE IS THE AGENT CHAT'S (officer mode): the officer's tool calls
+    // as the agent page draws them (chips, folded into one "2 tool calls"
+    // group), the "New messages" button when something arrives while the
+    // reader is scrolled up, the working row drawn by the server (so it
+    // survives a reload), and the questions in their own slot above the
+    // conversation with the composer still on screen.
+    //
+    // RED at origin/main 2f1346c58: the log was #officer-chat-log (no
+    // #chat-log, no "New messages", no working row the server draws: it said
+    // "Answering…" and only in the partial), and the questions were inside
+    // the re-read log.
+    test("an officer's chat is the agent chat pane: tool chips, New messages, a working row that survives a reload, questions above", async ({ page }, testInfo) => {
+      test.setTimeout(120_000);
+      const pid = paneIdOf(vp.key);
+      const ptype = paneTypeOf(vp.key);
+      const t = await api('PUT', `/api/officers/types/${ptype}`, { name: `Pane ${vp.key}`, charter: 'Read the queue each morning.', policy: { starter_prompts: STARTERS } });
+      expect(t.status, `the type is put: ${await t.text()}`).toBeLessThan(300);
+      const d = await api('PUT', `/api/officers/defs/${encodeURIComponent(pid)}`, { enabled: true });
+      expect(d.status, `the def is put: ${await d.text()}`).toBeLessThan(300);
+      fix('chat', '1', pid, '1');
+      fix('chattools', '1', pid, '1', '12');
+      fix('chatask', '1', pid, CHAT_QUESTION);
+
+      await signIn(page, origin);
+      await page.goto(`${origin}/officers/${encodeURIComponent(pid)}?tab=chat`);
+      const log = page.locator('#chat-log');
+      await expect(log.locator('[data-bubble="assistant"]', { hasText: TOOLS_REPLY })).toBeVisible();
+
+      // 1. The tool calls: one group of two, each a tool row, before the reply.
+      const group = log.locator('[data-tool-group]').last();
+      await expect(group.locator('[data-tool-group-count]')).toHaveAttribute('data-tool-group-count', '2');
+      await expect(group.locator('[data-tool-row]')).toHaveCount(2);
+      await group.locator('summary').first().click();
+      await expect(group.locator('[data-tool-row]').first()).toBeVisible();
+      const gb = (await group.boundingBox())!;
+      const rb = (await log.locator('[data-bubble="assistant"]', { hasText: TOOLS_REPLY }).boundingBox())!;
+      expect(gb.y, 'the tool calls are drawn before the reply').toBeLessThan(rb.y);
+
+      // 2. The questions: their own slot ABOVE the conversation, the composer
+      // on screen, and #chat-log the scroller.
+      const questions = page.locator('#officer-chat-questions');
+      await expect(questions.locator('[data-chat-ask]', { hasText: CHAT_QUESTION })).toBeVisible();
+      const qb = (await questions.boundingBox())!;
+      const lb = (await log.boundingBox())!;
+      expect(qb.y + qb.height, 'the questions are above the conversation').toBeLessThanOrEqual(lb.y + 1);
+      const onScreen = async (what: string) => {
+        const vh = page.viewportSize()!.height;
+        for (const sel of ['#mv-input', '#mv-send']) {
+          const b = (await page.locator(sel).boundingBox())!;
+          expect(b.y + b.height, `${what}: ${sel} is on screen`).toBeLessThanOrEqual(vh + 1);
+          expect(b.y, `${what}: ${sel} is on screen`).toBeGreaterThanOrEqual(0);
+        }
+      };
+      await onScreen('opened');
+      expect(await log.evaluate((el) => el.scrollHeight > el.clientHeight + 10), 'the conversation scrolls inside #chat-log').toBe(true);
+      expect(await log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight), 'it opens at its newest message').toBeLessThan(48);
+      await page.screenshot({ path: testInfo.outputPath(`officer-chat-pane-${vp.key}.png`) });
+
+      // 3. "New messages": scrolled up, a reply that arrives shows the button;
+      // a press goes back to the end and hides it.
+      const newBtn = page.locator('#chat-new-messages');
+      await expect(newBtn).toBeHidden();
+      await log.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event('scroll')); });
+      await page.waitForTimeout(200);
+      fix('chatsay', '1', pid, '1', 'A new reply arrived while you read.');
+      const swapped = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/chat-log') && r.status() === 200);
+      await page.evaluate(() => (window as unknown as { htmx: { trigger: (e: Element, n: string) => void } }).htmx.trigger(document.body, 'htmx:sseOpen'));
+      await swapped;
+      await expect(newBtn, 'the button shows for a reply that arrived while scrolled up').toBeVisible();
+      expect(await log.evaluate((el) => el.scrollTop), 'the reader is left where they were').toBeLessThan(100);
+      await newBtn.click();
+      await expect(newBtn).toBeHidden();
+      await expect.poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(48);
+
+      // 4. Send: the working row shows, and a reload (the server's count of
+      // the chat's turns, not this page) still shows it. The harness runs no
+      // officer instance, so the turn waits for one.
+      await page.locator('#mv-input').fill('Is anything else waiting?');
+      await page.locator('#mv-send').click();
+      const working = page.locator('#chat-working');
+      await expect(working, 'working after the Send').toBeVisible({ timeout: 10_000 });
+      await page.reload();
+      await expect(page.locator('#chat-working'), 'still working after a reload').toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('#chat-working')).toHaveAttribute('data-turn-in-flight', '');
+      await onScreen('reloaded mid-turn');
+
+      // 5. A phone's keyboard up (the viewport shortened): the column is
+      // fitted again, the composer still on screen.
+      if (vp.key === 'phone') {
+        await page.setViewportSize({ width: 390, height: 520 });
+        await page.waitForTimeout(300);
+        await onScreen('the keyboard up');
+      }
+      await page.screenshot({ path: testInfo.outputPath(`officer-chat-pane-${vp.key}-working.png`) });
     });
   });
 }

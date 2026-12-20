@@ -2582,17 +2582,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 // persistTurn stores a finished turn's parts and tells open pages a reply was
 // persisted.
 func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) {
-	var lastID int64 // the turn's last stored message (the ask log's anchor)
-	for _, part := range parts {
-		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
-			AgentID: a.ID, SessionID: session.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
-			ToolMS: part.ToolMS,
-		})
-		if err == nil && m.ID > lastID {
-			lastID = m.ID
-		}
-	}
+	lastID := s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
 	if len(parts) > 0 {
 		// Nudge the shell's notification FAB to refetch its panel + badge: one
 		// broadcast per completed turn. Carries the agent name (the client only
@@ -2601,6 +2591,26 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 	}
 	// The ask log (ask_log.go): a turn ended; was its last word a question?
 	s.askLogAgentTurn(ctx, a, session, parts, lastID)
+}
+
+// storeTurnParts stores a finished turn's parts in session sessionID of agent
+// a, in order — its text and its tool rows, as the transcript draws them —
+// and answers the last stored message's id (0 for none). THE ONE writer of a
+// turn's parts: persistTurn (every agent chat door) and an officer's chat
+// lane (officerChatLanes.Turn).
+func (s *Server) storeTurnParts(ctx context.Context, a agents.Agent, sessionID int64, parts []agents.TurnPart) int64 {
+	var lastID int64
+	for _, part := range parts {
+		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
+			AgentID: a.ID, SessionID: sessionID, Role: "assistant",
+			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
+			ToolMS: part.ToolMS,
+		})
+		if err == nil && m.ID > lastID {
+			lastID = m.ID
+		}
+	}
+	return lastID
 }
 
 // resolveSession picks the chat session for a request: the ?session=<id> one

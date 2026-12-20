@@ -84,6 +84,26 @@ func relayOf(m agents.ChatMessage) *ui.ChatRelay {
 // the view strip all link mentions alike. The index is lazy: a log that names
 // nothing reads nothing.
 func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, session agents.ChatSession) {
+	// 🔴 AN OFFICER'S CHAT (its page's Chat tab, ui.ChatSurfaceOfficer) IS
+	// LIVE BY THE SAME RULE, for what it can draw: whether a turn is running
+	// in it now (its turns are counted under its session's key by
+	// runOperatorChat, as every turn door counts an agent's), the page cards
+	// of its page tools, read as the viewer, and the mentions its replies
+	// make. Not the asks of its turn: its questions are their own slot
+	// above the conversation (officer_chat_tab.go). Not the chief's cards,
+	// the dispatched agents' or the routed answers: an officer's chat lane
+	// files none of them.
+	if v.Surface == ui.ChatSurfaceOfficer {
+		v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
+		v.PageCards = s.pageCardsFor(ctx, v.Messages)
+		v.Mentions = s.chatMentionIndex(ctx, false)
+		for _, l := range v.Messages {
+			if l.Role == "assistant" {
+				v.Mentions.Prime(l.Content)
+			}
+		}
+		return
+	}
 	// Every card below is drawn IN this chat: an owner card asked in it is
 	// answered here (askedInThisChat).
 	ctx, chat := withAskCardChat(ctx, session)

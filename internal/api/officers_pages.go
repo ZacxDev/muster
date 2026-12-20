@@ -102,6 +102,7 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	// Chat with it, and its confirm cards (officer_operator_chat.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat", s.requireOperatorWrite(s.handleOfficerChat))
 	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-log", s.requireSession(s.handleOfficerChatLog))
+	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-questions", s.requireSession(s.handleOfficerChatQuestions))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/approve", s.requireOperatorWrite(s.handleOfficerChatCardApprove))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/reject", s.requireOperatorWrite(s.handleOfficerChatCardReject))
 }

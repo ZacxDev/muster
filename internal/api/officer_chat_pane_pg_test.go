@@ -1,0 +1,211 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/sse"
+	"github.com/ZacxDev/muster/internal/ui"
+)
+
+// AN OFFICER'S CHAT TAB IS THE AGENT CHAT IN OFFICER MODE, through the real
+// server and store (the browser half: e2e/tests/officer-chat-pane.spec.ts).
+//
+// ⚠ THIS FILE NAMES ONLY WHAT origin/main ALREADY HAS (its routes, helpers
+// and literal markup), so it compiles there and each regression test is
+// shown RED against the code before the change, not merely absent.
+
+// toolLaneChat is laneChat whose turns also tell their whole event stream
+// (agentgateway.Gateway.ChatEvents): two tools the runtime ran, then the
+// reply's text.
+type toolLaneChat struct{ *laneChat }
+
+func (g toolLaneChat) ChatEvents(ctx context.Context, a agents.Agent, sessionKey, message string, emit agents.StreamEmit) (string, error) {
+	reply, err := g.laneChat.Chat(ctx, a, sessionKey, message, nil)
+	if err != nil || emit == nil {
+		return reply, err
+	}
+	emit(agents.StreamEvent{Kind: "tool_call", ToolID: "call-a", ToolName: "Bash", ToolArgs: `{"command":"ls drafts"}`, Native: true})
+	emit(agents.StreamEvent{Kind: "tool_result", ToolID: "call-a", ToolName: "Bash", ToolOK: true, ToolOutput: "launch.md", Native: true})
+	emit(agents.StreamEvent{Kind: "tool_call", ToolID: "call-b", ToolName: "Read", ToolArgs: `{"file_path":"launch.md"}`, Native: true})
+	emit(agents.StreamEvent{Kind: "tool_result", ToolID: "call-b", ToolName: "Read", ToolOK: true, ToolOutput: "# Launch", Native: true})
+	emit(agents.StreamEvent{Kind: "text", Text: reply})
+	return reply, nil
+}
+
+// TestAnOfficerChatsToolCallsAreStoredAndDrawnAsChips: a turn whose officer
+// ran two tools is stored as an agent chat stores one — the person's message,
+// a row per tool call and result, the reply — and the Chat tab's log draws the
+// calls as the agent page does: chips, folded into one "2 tool calls" group,
+// then the reply. The chief's reader of the chat (operatorChatMessages) still
+// reads only the words. A re-read sending the version it holds is answered
+// 204, as an agent's log is.
+//
+// RED at origin/main 2f1346c58: the lane turned through Gateway.Chat with no
+// callback, so no tool row was stored and the log drew the reply alone; and a
+// re-read was always answered in full (no version).
+func TestAnOfficerChatsToolCallsAreStoredAndDrawnAsChips(t *testing.T) {
+	const reply = "Two drafts wait on you."
+	gw := toolLaneChat{&laneChat{reply: func() (string, error) { return reply, nil }}}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	wipeCards(t)
+	t.Cleanup(func() { wipeCards(t) })
+	if rec := w.post(tChatPath, url.Values{"text": {"What waits on me?"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("send: %d", rec.Code)
+	}
+	w.srv.WaitForOfficerChats()
+	log := w.chatLog()
+	for _, want := range []string{`data-tool-group-count="2"`, `data-tool-row`, ">Bash<", ">Read<", reply} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the chat log lacks %q:\n%.4000s", want, log)
+		}
+	}
+	if strings.Count(log, `data-bubble="assistant"`) != 1 {
+		t.Errorf("the reply is not drawn once:\n%.4000s", log)
+	}
+	if i, j := strings.Index(log, `data-tool-group-count="2"`), strings.Index(log, reply); i < 0 || j < i {
+		t.Errorf("the tool calls (%d) are not drawn before the reply (%d)", i, j)
+	}
+	o, _, ok := w.srv.operatorChatOfficer(1, builtinOfficerID)
+	if !ok {
+		t.Fatal("the officer does not chat")
+	}
+	msgs := w.srv.operatorChatMessages(asUser(1), o, officers.OperatorChatID(1, 1, builtinOfficerID), operatorChatShown)
+	if len(msgs) != 2 || msgs[0].Role != "user" || msgs[1].Text != reply {
+		t.Errorf("the chief's reader reads %+v; want the message and the reply only", msgs)
+	}
+	// The conditional re-read.
+	first := w.do("GET", tChatLogPath, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+	})
+	ver := first.Header().Get(ui.ChatLogVersionHeader)
+	if ver == "" {
+		t.Fatal("the chat log carries no version")
+	}
+	again := w.do("GET", tChatLogPath, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+		r.Header.Set(ui.ChatLogVersionHeader, ver)
+	})
+	if again.Code != http.StatusNoContent || again.Body.Len() != 0 {
+		t.Errorf("an unchanged re-read is answered %d with %d bytes; want 204, empty", again.Code, again.Body.Len())
+	}
+}
+
+// TestTheOfficerChatSaysWorkingFromTheServerAndTellsOnlyThePerson: while a
+// turn runs, a FRESH read of the page (a reload) draws the agent chat's
+// working row showing — from the server's count of the chat's turns, not the
+// browser that sent it — and once it ends, hidden. Every chat.turn event of it
+// names the chat (its own event id) and goes to the person: none names the
+// officer's instance, which countSessionTurn's broadcast would (to the
+// instance's owner — for a team officer, every member).
+//
+// RED at origin/main 2f1346c58 for the row: the log drew "Answering…" beside a
+// working row always drawn hidden. The event check is an INVARIANT GUARD (the
+// base sent only the chat's own events too).
+func TestTheOfficerChatSaysWorkingFromTheServerAndTellsOnlyThePerson(t *testing.T) {
+	release, entered := make(chan struct{}), make(chan struct{}, 1)
+	gw := &laneChat{reply: func() (string, error) {
+		entered <- struct{}{}
+		<-release
+		return "Nothing waits on you.", nil
+	}}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	wipeCards(t)
+	t.Cleanup(func() { wipeCards(t) })
+	bus := sse.New(512)
+	w.srv.bus = bus
+	_, events := bus.Subscribe(1)
+	released := false
+	t.Cleanup(func() {
+		if !released {
+			close(release)
+			w.srv.WaitForOfficerChats()
+		}
+	})
+	if rec := w.post(tChatPath, url.Values{"text": {"Anything for me?"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("send: %d", rec.Code)
+	}
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the turn never reached the lane")
+	}
+	const showing, hidden = `<div id="chat-working" data-turn-in-flight="" class="flex `, `<div id="chat-working" class="hidden `
+	if tab := chatSection(w.officerPage()); !strings.Contains(tab, showing) {
+		t.Errorf("a fresh read mid-turn does not draw the working row showing:\n%.4000s", tab)
+	}
+	close(release)
+	released = true
+	w.srv.WaitForOfficerChats()
+	if tab := chatSection(w.officerPage()); !strings.Contains(tab, hidden) || strings.Contains(tab, showing) {
+		t.Errorf("after the turn the working row is not hidden:\n%.4000s", tab)
+	}
+	want, _ := json.Marshal(map[string]any{"id": "officer-chat/1/" + builtinOfficerID})
+	turns := 0
+	for drained := false; !drained; {
+		select {
+		case ev := <-events:
+			if ev.Name != EventChatTurn {
+				continue
+			}
+			turns++
+			if ev.Data != string(want) {
+				t.Errorf("a chat.turn event of the officer's chat names %s; want only %s", ev.Data, want)
+			}
+		default:
+			drained = true
+		}
+	}
+	// CONTROL: the subscription heard the chat's own start and end.
+	if turns < 2 {
+		t.Errorf("CONTROL: %d chat.turn events heard; want the start and the end", turns)
+	}
+}
+
+// TestTheOfficerChatsQuestionsAreTheirOwnSlot: the officer's asks are drawn
+// in their own slot ABOVE the conversation, re-read on their own route
+// (GET /officers/{id}/chat-questions) — on an ask raised or answered, and on a
+// timer only while a row shows the officer working after an answer — and the
+// log's re-read no longer carries them.
+//
+// RED at origin/main 2f1346c58: no such route (404), and the questions were
+// part of the log's partial.
+func TestTheOfficerChatsQuestionsAreTheirOwnSlot(t *testing.T) {
+	w := newOutboundWorld(t, true)
+	_, a := w.askOnItem("plan-chat-slot-1", tAskQuestion, tAskPostToday, tAskKeepHeld)
+	rec := w.do("GET", tChatQuestionsPath, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the questions slot's route: %d", rec.Code)
+	}
+	card := `data-chat-ask="` + jsonInt(a.ID) + `"`
+	if !strings.Contains(rec.Body.String(), card) {
+		t.Errorf("the questions slot lacks the ask:\n%.3000s", rec.Body.String())
+	}
+	if log := w.chatLog(); strings.Contains(log, "data-chat-questions") {
+		t.Errorf("the log's re-read still carries the questions:\n%.3000s", log)
+	}
+	slot := openTag(chatSection(w.officerPage()), "officer-chat-questions")
+	for _, want := range []string{
+		`hx-get="` + tChatQuestionsPath + `"`,
+		`sse:attention_queue.changed[`, `every 3s [`, `!!this.querySelector(&#39;[data-chat-working]&#39;)]`,
+	} {
+		if !strings.Contains(slot, want) {
+			t.Errorf("the questions slot lacks %q:\n%s", want, slot)
+		}
+	}
+}
+
+// jsonInt is n in decimal.
+func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
