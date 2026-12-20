@@ -67,6 +67,12 @@ func (s Signer) URL(base, id string, exp time.Time) string {
 // BEFORE the expiry is believed: an exp is only a number until the MAC over it
 // matches.
 func (s Signer) Verify(id string, q url.Values, now time.Time) error {
+	return s.verify(id, q, now, func(exp int64) []byte { return s.mac(id, exp) })
+}
+
+// verify is Verify's checks with the MAC computed by mac: one parser of a
+// link's exp and sig for every credential this key signs.
+func (s Signer) verify(id string, q url.Values, now time.Time, mac func(exp int64) []byte) error {
 	if len(s.key) == 0 || !ValidPublicID(id) {
 		return ErrBadLink
 	}
@@ -82,11 +88,42 @@ func (s Signer) Verify(id string, q url.Values, now time.Time) error {
 	if err != nil {
 		return ErrBadSig
 	}
-	if !hmac.Equal(got, s.mac(id, exp)) {
+	if !hmac.Equal(got, mac(exp)) {
 		return ErrBadSig
 	}
 	if now.Unix() >= exp {
 		return ErrLinkExpired
 	}
 	return nil
+}
+
+// scopedDomain separates a SCOPED credential's HMAC from a link's (linkDomain)
+// and from any other use of the same key: a link's signature never verifies as
+// a scoped credential, nor one scoped credential as another scope's.
+const scopedDomain = "muster-upload-scoped-v1"
+
+// scopedMAC is a scoped credential's MAC over (scope, id, exp). The scope is
+// length-prefixed, so no (scope, id) pair can spell another's input.
+func (s Signer) scopedMAC(scope, id string, exp int64) []byte {
+	m := hmac.New(sha256.New, s.key)
+	m.Write([]byte(scopedDomain + "\n" + strconv.Itoa(len(scope)) + ":" + scope + "\n" + id + "\n" + strconv.FormatInt(exp, 10)))
+	return m.Sum(nil)
+}
+
+// ScopedQuery is the query (exp=…&sig=…) of a credential for public id id
+// that holds only in scope (a caller's own name for who may use it: an
+// officer chat's id), valid until exp.
+func (s Signer) ScopedQuery(scope, id string, exp time.Time) string {
+	e := exp.Unix()
+	return "exp=" + strconv.FormatInt(e, 10) + "&sig=" + base64.RawURLEncoding.EncodeToString(s.scopedMAC(scope, id, e))
+}
+
+// VerifyScoped checks a scoped credential's exp and sig query values for id
+// in scope against now, by Verify's rules (constant time, signature before
+// expiry). An empty scope is refused: a credential always names one.
+func (s Signer) VerifyScoped(scope, id string, q url.Values, now time.Time) error {
+	if scope == "" {
+		return ErrBadLink
+	}
+	return s.verify(id, q, now, func(exp int64) []byte { return s.scopedMAC(scope, id, exp) })
 }

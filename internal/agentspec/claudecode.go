@@ -183,6 +183,25 @@ func OfficerReachesPublicAddresses(cfg Config) bool {
 	return !n.Isolate || len(n.PublicEgressTCPPorts) > 0
 }
 
+// OfficerReachesConnectSurface reports whether an officer instance's pod
+// reaches muster's connect surface AND is told where it is ([EnvConnectURL]):
+// the path a file attached in its chat takes when the pod cannot open a
+// public link (docs/uploads.md "An officer's chat") — the same port its MCP
+// tools and GitHub reads already use.
+//
+// 🔴 ONE RULE, AS ABOVE: read off the network an officer's spec IS built with
+// (claudeCodeNetworkFor, officer=true) and the env it is given
+// (ClaudeCodeMCPOffered, which claudeCodeEnv reads), never a second guess. True
+// only where the pod is told the address and its network either is not
+// confined or allows that one controller port. Nothing here widens anything.
+func OfficerReachesConnectSurface(cfg Config) bool {
+	if !cfg.ClaudeCodeMCPOffered() {
+		return false
+	}
+	n := claudeCodeNetworkFor(cfg, true, false)
+	return !n.Isolate || slices.Contains(n.ControllerEgressTCPPorts, cfg.ConnectPort)
+}
+
 // ComposeChiefAllowedMCPTools are the muster MCP tools the Compose chief runs
 // without a prompt (operator decision): reading the fleet and the board, and
 // routing work to a session — and asking its owner a question in its own chat

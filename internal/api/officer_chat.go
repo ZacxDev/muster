@@ -211,7 +211,7 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 		if s.officerRT != nil {
 			defer s.officerRT.laneTurns.begin(a.ID, sess.SessionKey)()
 		}
-		return s.officerChatEvents(tctx, a, sess.SessionKey, text, pc.Observe)
+		return s.officerChatEvents(tctx, a, sess.SessionKey, s.officerChatFileLines(octx, o, chatID, text), pc.Observe)
 	}()
 	cerr, unsent := chatTurnError(err)
 	cerr = l.withPoolReset(octx, a, cerr)

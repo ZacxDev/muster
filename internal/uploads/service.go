@@ -405,6 +405,56 @@ func (s *Service) Revoke(ctx context.Context, publicID string) (objectErr, err e
 	return nil, nil
 }
 
+// Scope mints a credential for the upload a message's line ref names, valid
+// only in scope and only while owner's: the query (exp=…&sig=…) a fetch of it
+// presents (OpenScoped), and the row it names. It expires ttl from now, or
+// with the upload, whichever comes first.
+//
+// 🔴 MINTED ONLY FOR A LINE THAT IS STILL A WORKING LINK TO OWNER's OWN FILE:
+// ref's own signature and expiry must verify (Signer.Verify), and the row must
+// be owner's and not revoked. Anything else is a refusal (IsRefusal), and the
+// caller leaves the line as it was — no credential for a file the person
+// could not themselves have sent.
+func (s *Service) Scope(ctx context.Context, ref Ref, scope string, owner int64, ttl time.Duration) (Upload, string, error) {
+	lu, err := url.Parse(ref.URL)
+	if err != nil {
+		return Upload{}, "", ErrBadLink
+	}
+	u, err := s.linkTarget(ctx, ref.PublicID, lu.Query())
+	if err != nil {
+		return Upload{}, "", err
+	}
+	if owner <= 0 || u.OwnerID != owner {
+		return Upload{}, "", ErrNotFound
+	}
+	exp := s.now().Add(ttl)
+	if u.ExpiresAt.Before(exp) {
+		exp = u.ExpiresAt
+	}
+	return u, s.Signer.ScopedQuery(scope, u.PublicID, exp), nil
+}
+
+// OpenScoped checks a scoped credential (Scope) for publicID in scope and
+// opens the file — only while the row is owner's, not revoked and not past its
+// own expiry. Every refusal is IsRefusal's, answered alike.
+func (s *Service) OpenScoped(ctx context.Context, publicID, scope string, owner int64, q url.Values) (Opened, error) {
+	now := s.now()
+	if err := s.Signer.VerifyScoped(scope, publicID, q, now); err != nil {
+		return Opened{}, err
+	}
+	u, err := s.Store.LinkTarget(ctx, publicID)
+	if err != nil {
+		return Opened{}, err
+	}
+	if u.Revoked() || owner <= 0 || u.OwnerID != owner {
+		return Opened{}, ErrNotFound
+	}
+	if !now.Before(u.ExpiresAt) {
+		return Opened{}, ErrLinkExpired
+	}
+	return s.open(ctx, u)
+}
+
 // IsRefusal reports whether err is one of the answers a link check gives
 // (every one of them is a 404 to the caller).
 func IsRefusal(err error) bool {

@@ -480,6 +480,13 @@ func (a *Adapter) OfficerReachesPublicAddresses() bool {
 	return agentspec.OfficerReachesPublicAddresses(a.spec)
 }
 
+// OfficerReachesConnectSurface reports whether the officer instances this
+// adapter builds reach muster's connect surface and are told where it is
+// (agentspec.OfficerReachesConnectSurface over the adapter's own spec config).
+func (a *Adapter) OfficerReachesConnectSurface() bool {
+	return agentspec.OfficerReachesConnectSurface(a.spec)
+}
+
 // UseBeforeStop installs f, handed the agent's row on every Stop and Destroy
 // BEFORE the driver scales the instance to zero or removes it — while its pod
 // can still answer. internal/api's consumer usage collector is the one caller

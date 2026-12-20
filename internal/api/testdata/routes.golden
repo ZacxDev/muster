@@ -71,6 +71,7 @@ GET /agent/approvals/{id}
 GET /agent/connectors
 GET /agent/connectors/{name}
 GET /agent/muster
+GET /agent/officer/chat-files/{id}
 GET /agent/task
 GET /agents
 GET /agents/{name}

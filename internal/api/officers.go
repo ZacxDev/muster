@@ -113,6 +113,8 @@ type officerRuntime struct {
 	imagePullSecret string
 	// reachPublic is OfficersConfig.InstancesReachPublic.
 	reachPublic bool
+	// reachConnect is OfficersConfig.InstancesReachConnect.
+	reachConnect bool
 	// claimLocks serialises officer_claim per instance name (*sync.Mutex) for
 	// a capped judgement pool's one-claim rule (oneClaimRefusal) and a fresh
 	// pool's one item per conversation (freshClaimRefusal).
@@ -390,6 +392,14 @@ type OfficersConfig struct {
 	// officer on Kubernetes) draws the chat's paperclip muted, saying why
 	// (officerChatAttach): fail closed, never a link it cannot open.
 	InstancesReachPublic bool
+	// InstancesReachConnect says a pod officer's instances reach muster's
+	// connect surface and are told where it is (agentprovision.Adapter.
+	// OfficerReachesConnectSurface, read off the same spec config). Where
+	// they cannot reach a public link, a file attached in a person's chat is
+	// then fetched there, on a credential scoped to that one file and that
+	// one chat (officer_chat_files.go). False (the zero value) keeps the
+	// locked officer's paperclip muted: fail closed.
+	InstancesReachConnect bool
 }
 
 // transcriptReader is the agent gateway's transcript read
@@ -655,7 +665,7 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		blocks:          cfg.ConnectorBlocks,
 		unclaimedAfter:  cfg.UnclaimedAfter,
 		claimOwner:      fmt.Sprintf("officer-reprompt/%s/%d", host, os.Getpid()),
-		imagePullSecret: cfg.ImagePullSecret, reachPublic: cfg.InstancesReachPublic}
+		imagePullSecret: cfg.ImagePullSecret, reachPublic: cfg.InstancesReachPublic, reachConnect: cfg.InstancesReachConnect}
 	if err := s.enableShips(cfg); err != nil {
 		s.officerRT = nil
 		return nil, err
@@ -3163,6 +3173,9 @@ func toolResultFrom(src, name string, body []byte, err error) string {
 // declared officer every call is refused (officerOf).
 func (s *Server) registerOfficerRoutes(mux Mux) {
 	mux.HandleFunc("POST "+podagent.AskImagePath, s.requireRelayAgent(s.handleOfficerAskImage))
+	// A file attached in a person's chat, fetched by a locked instance
+	// (officer_chat_files.go).
+	mux.HandleFunc("GET "+officerChatFilePath+"{id}", s.requireRelayAgent(s.handleOfficerChatFile))
 }
 
 // handleOfficerAskImage is POST /agent/officer/ask-images?filename=<name>. An

@@ -602,11 +602,17 @@ one every agent view has: it grows with what you type, **Enter** sends and
 officer on this device, it has the [microphone](dictation.md) when the server
 has dictation (muted, linking to the Features page, when it does not) and the
 [paperclip](uploads.md#an-officers-chat) when the server has attachments **and
-the officer can fetch a file's link**. An officer in a pod (Kubernetes) cannot:
-its pod is egress-locked ([officers.md](officers.md#the-instances-network)),
-so it could never open the link a file is sent as, and its paperclip is muted,
-saying so. In the Compose container it is the live paperclip (muted, linking
-to the Features page, when the server has no attachments). A message is sent without
+the officer can fetch the file**. An officer in a pod (Kubernetes) is
+egress-locked ([officers.md](officers.md#the-instances-network)): it cannot
+open the public link a file is normally sent as, so it is given the file
+**through muster's connect port** instead — the one address its pod already
+reaches — on a short-lived credential that opens only that file, only from that
+officer's instance holding **your** chat (each person's chat is their own; a
+team officer's other members cannot use it), and the line tells it the `curl`
+to run inside its pod. With no connect port offered to its pods
+(`MUSTER_AGENT_CONNECT_URL` unset) there is no such path and its paperclip is
+muted, saying so. In the Compose container it is the live paperclip (muted,
+linking to the Features page, when the server has no attachments). A message is sent without
 leaving the page (with JavaScript off, the form is sent and you come back to
 the Chat tab). What you send shows at once at the end of the conversation,
 *Sending…*, and stays there as your message while it answers — while its
