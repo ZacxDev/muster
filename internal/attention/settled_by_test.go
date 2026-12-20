@@ -37,32 +37,25 @@ func TestAnswerChannelReadsTheDoor(t *testing.T) {
 // TestCancelledByReadsTheStatementThenTheMarkThenTheDoor: a cancel is the
 // statement's own actor when it knows one (superseded, the asker's key),
 // else the actor its context is marked with, else the owner for the owner's
-// own door, else the system; the reason is the marked one, and a reason that
-// is not an identifier is dropped rather than refused.
+// own door, else the system.
 func TestCancelledByReadsTheStatementThenTheMarkThenTheDoor(t *testing.T) {
 	sys := authz.System(context.Background())
 	for _, c := range []struct {
-		name       string
-		ctx        context.Context
-		stmt       string
-		by, reason string
+		name string
+		ctx  context.Context
+		stmt string
+		by   string
 	}{
-		{"the owner's Dismiss in a browser", via(authz.ViaSession), "", CancelledByOwner, ""},
-		{"the owner's Dismiss on the phone", via(authz.ViaDevice), "", CancelledByOwner, ""},
-		{"a sweep", WithCancelActor(sys, "", "sweepHostJobs.func1"), "", CancelledBySystem, "sweepHostJobs.func1"},
-		{"an attention principal", WithCancelActor(via(authz.ViaAttention), "", "settleNudge"), "", CancelledBySystem, "settleNudge"},
-		{"the asker's tool", WithCancelActor(via(authz.ViaMirrorHost), CancelledByAsker, "attention_cancel"), "", CancelledByAsker, "attention_cancel"},
-		{"a mark over the owner's door", WithCancelActor(via(authz.ViaSession), CancelledBySystem, "x"), "", CancelledBySystem, "x"},
-		{"the statement over a mark", WithCancelActor(via(authz.ViaSession), CancelledByOwner, "x"), CancelledBySuperseded, CancelledBySuperseded, "x"},
-		{"a reason that is not an identifier", WithCancelActor(sys, "", "two words"), "", CancelledBySystem, ""},
-		{"a later mark keeps the earlier reason", WithCancelActor(WithCancelActor(sys, "", "first"), CancelledByOwner, ""), "", CancelledByOwner, "first"},
+		{"the owner's Dismiss in a browser", via(authz.ViaSession), "", CancelledByOwner},
+		{"the owner's Dismiss on the phone", via(authz.ViaDevice), "", CancelledByOwner},
+		{"a sweep", sys, "", CancelledBySystem},
+		{"an attention principal", via(authz.ViaAttention), "", CancelledBySystem},
+		{"the asker's tool", WithCancelActor(via(authz.ViaMirrorHost), CancelledByAsker), "", CancelledByAsker},
+		{"a mark over the owner's door", WithCancelActor(via(authz.ViaSession), CancelledBySystem), "", CancelledBySystem},
+		{"the statement over a mark", WithCancelActor(via(authz.ViaSession), CancelledByOwner), CancelledBySuperseded, CancelledBySuperseded},
 	} {
-		by, reason := cancelledBy(c.ctx, c.stmt)
-		if by != c.by || reason != c.reason {
-			t.Errorf("%s: (%q, %q), want (%q, %q)", c.name, by, reason, c.by, c.reason)
+		if by := cancelledBy(c.ctx, c.stmt); by != c.by {
+			t.Errorf("%s: %q, want %q", c.name, by, c.by)
 		}
-	}
-	if HasCancelReason(sys) || !HasCancelReason(WithCancelActor(sys, "", "r")) {
-		t.Error("HasCancelReason does not read the mark")
 	}
 }

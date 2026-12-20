@@ -541,7 +541,7 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 			} else {
 				result = s.settle(ctx, d, s.pusher.Send(ctx, d.Sub, b))
 			}
-			metrics.PushDelivery.WithLabelValues(result, metricKind(p), p.Op()).Inc()
+			metrics.PushDelivery.WithLabelValues(result).Inc()
 			mu.Lock()
 			defer mu.Unlock()
 			switch result {
@@ -555,8 +555,8 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 		}(d)
 	}
 	wg.Wait()
-	s.logger.Printf("push: delivered tag=%s owner=%d to %d/%d device(s) (expired %d, failed %d) kind=%s type=%s",
-		p.Tag, owner, rep.Delivered, rep.Devices, rep.Expired, rep.Failed, metricKind(p), p.Op())
+	s.logger.Printf("push: delivered tag=%s owner=%d to %d/%d device(s) (expired %d, failed %d)",
+		p.Tag, owner, rep.Delivered, rep.Devices, rep.Expired, rep.Failed)
 	return rep
 }
 

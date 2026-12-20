@@ -27,8 +27,7 @@ import (
 // table. LogEntry has no field that could hold one.
 
 // The push types: what a push did to the notification under its tag. A
-// closed set (migration 0255's CHECK, and muster_push_delivery_total's
-// `type` label).
+// closed set (migration 0255's CHECK).
 const (
 	// OpSend is a new notification (it alerts).
 	OpSend = "send"
@@ -55,7 +54,7 @@ func (p Payload) Op() string {
 // LedgerKind is the kind p is recorded and counted under: KindWithdraw for a
 // withdrawal, p's own Kind when it is one of Kinds, and "" when it carries
 // none (the account's test push, a security notice: neither is an event's).
-// Always a member of Kinds or "", so the label it feeds stays a closed set.
+// Always a member of Kinds or "".
 func LedgerKind(p Payload) Kind {
 	if p.Type == TypeResolved {
 		return KindWithdraw
@@ -64,15 +63,6 @@ func LedgerKind(p Payload) Kind {
 		return p.Kind
 	}
 	return ""
-}
-
-// metricKind is LedgerKind as muster_push_delivery_total's `kind` label
-// says it: "none" for no kind.
-func metricKind(p Payload) string {
-	if k := LedgerKind(p); k != "" {
-		return string(k)
-	}
-	return "none"
 }
 
 // LogEntry is one push's record, before it is sent. Every field is an

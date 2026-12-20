@@ -8,10 +8,10 @@ import (
 )
 
 // settledBy reads an ask's 0255 columns, and answered_via, as the system.
-func settledBy(t *testing.T, s *PGStore, id int64) (via, channel, by, reason string) {
+func settledBy(t *testing.T, s *PGStore, id int64) (via, channel, by string) {
 	t.Helper()
 	if err := s.pool.QueryRow(authz.System(context.Background()), `SELECT coalesce(answered_via, ''), coalesce(answered_channel, ''),
-		coalesce(cancelled_by, ''), coalesce(cancel_reason, '') FROM attention_asks WHERE id = $1`, id).Scan(&via, &channel, &by, &reason); err != nil {
+		coalesce(cancelled_by, '') FROM attention_asks WHERE id = $1`, id).Scan(&via, &channel, &by); err != nil {
 		t.Fatalf("read ask %d: %v", id, err)
 	}
 	return
@@ -53,7 +53,7 @@ func TestEachAnswerRecordsItsChannel(t *testing.T) {
 		if err := c.answer(a.ID); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if via, ch, _, _ := settledBy(t, s, a.ID); via != c.via || ch != c.ch {
+		if via, ch, _ := settledBy(t, s, a.ID); via != c.via || ch != c.ch {
 			t.Errorf("%s: answered_via %q, answered_channel %q; want %q, %q", c.name, via, ch, c.via, c.ch)
 		}
 	}
@@ -62,43 +62,42 @@ func TestEachAnswerRecordsItsChannel(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != a.ID {
 		t.Fatalf("in session: %v %+v", err, got)
 	}
-	if _, ch, _, _ := settledBy(t, s, a.ID); ch != ChannelInSession {
+	if _, ch, _ := settledBy(t, s, a.ID); ch != ChannelInSession {
 		t.Errorf("an answer in session: answered_channel %q, want %q", ch, ChannelInSession)
 	}
 }
 
-// TestEachCancelRecordsWhoAndWhy (migration 0255): a cancel records who
-// withdrew the ask — the owner through their own door, the asker it marks,
-// the system for a sweep — and the reason its context names; an answer
-// records no canceller.
-func TestEachCancelRecordsWhoAndWhy(t *testing.T) {
+// TestEachCancelRecordsWho (migration 0255): a cancel records who withdrew
+// the ask — the owner through their own door, the asker it marks, the system
+// for a sweep; an answer records no canceller.
+func TestEachCancelRecordsWho(t *testing.T) {
 	s, _, _ := pgStore(t)
 	ask := func() Ask {
 		return mustAsk(t, s, 2, New{Asker: session, Question: "Deploy now?", Options: []string{"now", "wait"}})
 	}
 	for _, c := range []struct {
-		name       string
-		ctx        context.Context
-		by, reason string
+		name string
+		ctx  context.Context
+		by   string
 	}{
-		{"the owner's Dismiss", WithCancelActor(as(2), CancelledByOwner, "asks_dismiss"), CancelledByOwner, "asks_dismiss"},
-		{"the owner's phone, unmarked", asVia(2, authz.ViaDevice), CancelledByOwner, ""},
-		{"the asker's tool", WithCancelActor(asVia(2, authz.ViaMirrorHost), CancelledByAsker, "attention_cancel"), CancelledByAsker, "attention_cancel"},
-		{"a sweep acting for the owner", WithCancelActor(asVia(2, authz.ViaAttention), "", "sweepHostJobs.func1"), CancelledBySystem, "sweepHostJobs.func1"},
+		{"the owner's Dismiss", WithCancelActor(as(2), CancelledByOwner), CancelledByOwner},
+		{"the owner's phone, unmarked", asVia(2, authz.ViaDevice), CancelledByOwner},
+		{"the asker's tool", WithCancelActor(asVia(2, authz.ViaMirrorHost), CancelledByAsker), CancelledByAsker},
+		{"a sweep acting for the owner", asVia(2, authz.ViaAttention), CancelledBySystem},
 	} {
 		a := ask()
 		if _, err := s.Cancel(c.ctx, a.ID); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if _, _, by, reason := settledBy(t, s, a.ID); by != c.by || reason != c.reason {
-			t.Errorf("%s: cancelled_by %q, cancel_reason %q; want %q, %q", c.name, by, reason, c.by, c.reason)
+		if _, _, by := settledBy(t, s, a.ID); by != c.by {
+			t.Errorf("%s: cancelled_by %q, want %q", c.name, by, c.by)
 		}
 	}
 	a := ask()
 	if _, err := s.Answer(as(2), a.ID, "now"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, by, _ := settledBy(t, s, a.ID); by != "" {
+	if _, _, by := settledBy(t, s, a.ID); by != "" {
 		t.Errorf("an answered ask records a canceller: %q", by)
 	}
 }

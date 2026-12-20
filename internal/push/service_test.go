@@ -128,7 +128,7 @@ func TestSendToSettlesEachDeviceAndReachesOnlyTheOwner(t *testing.T) {
 	}}
 	before := map[string]float64{}
 	for _, r := range []string{ResultOK, ResultExpired, ResultFailed} {
-		before[r] = testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r, "none", OpSend))
+		before[r] = testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r))
 	}
 	var logs bytes.Buffer
 	s := NewService(store, pusher, VAPIDConfig{PublicKey: "pk"}, log.New(&logs, "", 0))
@@ -155,7 +155,7 @@ func TestSendToSettlesEachDeviceAndReachesOnlyTheOwner(t *testing.T) {
 		t.Errorf("failed %v, want [3 4]", store.failed)
 	}
 	for r, want := range map[string]float64{ResultOK: 1, ResultExpired: 1, ResultFailed: 2} {
-		if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r, "none", OpSend)) - before[r]; got != want {
+		if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(r)) - before[r]; got != want {
 			t.Errorf("muster_push_delivery_total{result=%q} moved %v, want %v", r, got, want)
 		}
 	}

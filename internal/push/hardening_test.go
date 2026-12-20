@@ -88,7 +88,7 @@ func TestADisallowedRowIsPrunedAtSendTimeAndSentNothing(t *testing.T) {
 	)
 	store := &memStore{devs: []Device{dev(1, 7, ok), dev(2, 7, gone), dev(3, 7, never)}}
 	pusher := &scriptPusher{}
-	before := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(ResultDisallowed, "none", OpSend))
+	before := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(ResultDisallowed))
 	var logs bytes.Buffer
 	rep := NewService(store, pusher, VAPIDConfig{}, log.New(&logs, "", 0)).SendTo(context.Background(), 7, Payload{Type: "notify", Tag: "t"})
 	if len(pusher.asked) != 1 || pusher.asked[0] != ok {
@@ -98,7 +98,7 @@ func TestADisallowedRowIsPrunedAtSendTimeAndSentNothing(t *testing.T) {
 	if fmt.Sprint(store.pruned) != "[2 3]" || rep.Delivered != 1 || rep.Expired != 2 {
 		t.Fatalf("pruned %v, report %+v; want [2 3] pruned and one delivery", store.pruned, rep)
 	}
-	if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(ResultDisallowed, "none", OpSend)) - before; got != 2 {
+	if got := testutil.ToFloat64(metrics.PushDelivery.WithLabelValues(ResultDisallowed)) - before; got != 2 {
 		t.Errorf("muster_push_delivery_total{result=\"disallowed\"} moved %v, want 2", got)
 	}
 	if !strings.Contains(logs.String(), "no longer allowed") {

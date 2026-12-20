@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -238,32 +237,4 @@ func pushItemRef(tag string) (string, int64) {
 		return r.item, id
 	}
 	return "", 0
-}
-
-// cancelCaller is the function that called cancelAsk, as an identifier
-// cancel_reason accepts: api.(*Server).settleNudge.func1 is
-// "settleNudge.func1". "" when it cannot be read.
-func cancelCaller() string {
-	pc, _, _, ok := runtime.Caller(2)
-	if !ok {
-		return ""
-	}
-	fn := runtime.FuncForPC(pc)
-	if fn == nil {
-		return ""
-	}
-	name := fn.Name()
-	if i := strings.LastIndexByte(name, '/'); i >= 0 {
-		name = name[i+1:]
-	}
-	// "api.(*Server).settleNudge.func1" → "settleNudge.func1"
-	if i := strings.Index(name, ")."); i >= 0 {
-		name = name[i+2:]
-	} else if i := strings.IndexByte(name, '.'); i >= 0 {
-		name = name[i+1:]
-	}
-	if len(name) > 80 {
-		name = name[:80]
-	}
-	return name
 }

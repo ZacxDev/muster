@@ -412,12 +412,6 @@ any other code sends a push. Each row has:
 
 Rows older than 90 days are deleted by the retention pass.
 
-**The counter.** `muster_push_delivery_total` counts each device attempt by
-`result`, and by the push's `kind` (`none` for the test and security pushes)
-and `type`. Both extra labels are closed sets. The delivery log line ends
-with the same two: `push: delivered tag=… owner=… to 1/2 device(s) (expired
-0, failed 0) kind=ask type=send`.
-
 **How a question was answered (`attention_asks.answered_channel`).** Next to
 `answered_via` (unchanged: `browser`, `device`, `mcp`):
 
@@ -433,13 +427,11 @@ with the same two: `push: delivered tag=… owner=… to 1/2 device(s) (expired
 The Android app's web view and a desktop browser send the same session, so
 both are `web`: muster cannot tell them apart.
 
-**Who withdrew a question (`attention_asks.cancelled_by`, `cancel_reason`).**
-`owner` (the Asks page's Dismiss, the phone's Dismiss, or anything done on the
-owner's own request), `asker` (`attention_cancel`, or the asker's own key),
-`superseded` (the asker asked again about the same subject) or `system`
-(muster's own sweeps and settlements). `cancel_reason` names the code path
-that withdrew it, such as `asks_dismiss`, `phone_dismiss`,
-`attention_cancel` or the name of the function that did.
+**Who withdrew a question (`attention_asks.cancelled_by`).** `owner` (the
+Asks page's Dismiss, the phone's Dismiss, or anything done on the owner's own
+request), `asker` (`attention_cancel`, or the asker's own key), `superseded`
+(the asker asked again about the same subject) or `system` (muster's own
+sweeps and settlements).
 
 Not recorded: the chief's answer to a question put to it, and a team page
 card answered or withdrawn by a team member, have no channel or canceller.

@@ -2,7 +2,6 @@ package attention
 
 import (
 	"context"
-	"regexp"
 )
 
 // WHERE AN ANSWER CAME FROM, AND WHO WITHDREW AN ASK (migration 0255;
@@ -11,8 +10,7 @@ import (
 // answered_channel is finer than answered_via (0034, 0092), which is left
 // as it was: it tells a signed button on the phone's notification from the
 // phone's app, and a browser notification's own button from the ask's page.
-// cancelled_by / cancel_reason say who withdrew a cancelled ask and through
-// which code path. Neither is ever text an asker or the owner wrote.
+// cancelled_by says who withdrew a cancelled ask. Neither is ever text an asker or the owner wrote.
 
 // The answer channels (attention_asks.answered_channel, 0255's CHECK).
 const (
@@ -78,55 +76,31 @@ const (
 	CancelledBySystem = "system"
 )
 
-// cancelActor is a cancel's who and why (WithCancelActor).
-type cancelActor struct{ by, reason string }
-
+// cancelActorKey carries who a cancel is by (WithCancelActor).
 type cancelActorKey struct{}
 
-// cancelReasonShape is 0255's CHECK on cancel_reason.
-var cancelReasonShape = regexp.MustCompile(`^[A-Za-z0-9_.]{1,80}$`)
-
 // WithCancelActor marks ctx's cancel as by (one of the CancelledBy
-// constants) for reason, a short code-path identifier; an empty by keeps the
-// principal's reading (cancelledBy). A reason that is not an identifier is
-// dropped rather than refused: a cancel never fails for its label.
-func WithCancelActor(ctx context.Context, by, reason string) context.Context {
-	if !cancelReasonShape.MatchString(reason) {
-		reason = ""
-	}
-	if prev, ok := ctx.Value(cancelActorKey{}).(cancelActor); ok {
-		if by == "" {
-			by = prev.by
-		}
-		if reason == "" {
-			reason = prev.reason
-		}
-	}
-	return context.WithValue(ctx, cancelActorKey{}, cancelActor{by: by, reason: reason})
+// constants): the doors that know it set it (the Asks page's and the
+// phone's Dismiss, attention_cancel). Any other cancel's actor is read from
+// its principal (cancelledBy).
+func WithCancelActor(ctx context.Context, by string) context.Context {
+	return context.WithValue(ctx, cancelActorKey{}, by)
 }
 
-// HasCancelReason reports whether ctx's cancel already names its reason.
-func HasCancelReason(ctx context.Context) bool {
-	a, ok := ctx.Value(cancelActorKey{}).(cancelActor)
-	return ok && a.reason != ""
-}
-
-// cancelledBy is who a cancel under ctx is recorded as, and its reason (""
-// for none): stmt when the store's statement itself knows it
-// (WithdrawAbout's superseded, CancelByToken's asker), else the actor ctx is
-// marked with (WithCancelActor), else the owner when ctx is one of the
-// owner's own doors (answerVia), else the system.
-func cancelledBy(ctx context.Context, stmt string) (by, reason string) {
-	a, _ := ctx.Value(cancelActorKey{}).(cancelActor)
-	switch {
-	case stmt != "":
-		by = stmt
-	case a.by != "":
-		by = a.by
-	case answerVia(ctx) != "":
-		by = CancelledByOwner
-	default:
-		by = CancelledBySystem
+// cancelledBy is who a cancel under ctx is recorded as: stmt when the
+// store's statement itself knows it (WithdrawAbout's superseded,
+// CancelByToken's asker), else the actor ctx is marked with
+// (WithCancelActor), else the owner when ctx is one of the owner's own doors
+// (answerVia), else the system.
+func cancelledBy(ctx context.Context, stmt string) string {
+	if stmt != "" {
+		return stmt
 	}
-	return by, a.reason
+	if by, _ := ctx.Value(cancelActorKey{}).(string); by != "" {
+		return by
+	}
+	if answerVia(ctx) != "" {
+		return CancelledByOwner
+	}
+	return CancelledBySystem
 }

@@ -1696,12 +1696,10 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context) ([]Ask, error) {
 }
 
 // Cancel records who withdrew it (cancelledBy: the actor ctx is marked with,
-// else the owner's own door, else the system) and the reason ctx names.
+// else the owner's own door, else the system).
 func (s *PGStore) Cancel(ctx context.Context, id int64) (Ask, error) {
-	by, reason := cancelledBy(ctx, "")
-	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(),
-		  cancelled_by = $2, cancel_reason = $3::text
-		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, by, nullable(reason))
+	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $2
+		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, cancelledBy(ctx, ""))
 }
 
 // GetByToken runs under the caller's principal (row-level security keeps it
@@ -1724,13 +1722,8 @@ func (s *PGStore) CancelByToken(ctx context.Context, id, tokenID int64) (Ask, er
 		return Ask{}, ErrNotFound
 	}
 	// The asker's own key withdrew it: the statement knows who.
-	by, reason := cancelledBy(ctx, CancelledByAsker)
-	if reason == "" {
-		reason = "api_token"
-	}
-	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(),
-		  cancelled_by = $3, cancel_reason = $4
-		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID, by, reason))
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $3
+		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID, cancelledBy(ctx, CancelledByAsker)))
 	if err == nil {
 		return a, nil
 	}
@@ -1756,15 +1749,10 @@ func (s *PGStore) WithdrawAbout(ctx context.Context, agentID int64, key string, 
 	}
 	// The asker asked again about the same subject: superseded, whoever's
 	// context it runs on.
-	by, reason := cancelledBy(ctx, CancelledBySuperseded)
-	if reason == "" {
-		reason = "asked_again_about_key"
-	}
-	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(),
-		  cancelled_by = $4, cancel_reason = $5
+	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $4
 		WHERE status = 'open' AND expires_at > now() AND kind = 'ask' AND NOT to_chief
 		  AND agent_id = $1 AND about_key = $2 AND id <> $3
-		RETURNING `+cols, agentID, key, except, by, reason))
+		RETURNING `+cols, agentID, key, except, cancelledBy(ctx, CancelledBySuperseded)))
 }
 
 // AnswerCardInSession runs under the caller's principal, like AnswerInSession

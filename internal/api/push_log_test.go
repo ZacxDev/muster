@@ -293,25 +293,3 @@ func TestEveryPushTagFamilyNamesItsItem(t *testing.T) {
 		t.Fatalf("push tag families with no item declaration: %v; declared and not a family: %v", missing, extra)
 	}
 }
-
-// TestCancelCallerNamesTheFunction: the default cancel reason is the
-// function that called cancelAsk, in the shape cancel_reason accepts.
-func TestCancelCallerNamesTheFunction(t *testing.T) {
-	if got := probeCancelCaller(); got != "probeCancelCaller" {
-		t.Fatalf("cancelCaller from probeCancelCaller = %q", got)
-	}
-	if got := (&cancelProbe{}).viaMethod(); got != "viaMethod" {
-		t.Fatalf("cancelCaller from a method = %q", got)
-	}
-}
-
-func probeCancelCaller() string { return cancelCallerFrame() }
-
-type cancelProbe struct{}
-
-func (*cancelProbe) viaMethod() string { return cancelCallerFrame() }
-
-// cancelCallerFrame stands where cancelAsk does: cancelCaller reads ITS caller.
-//
-//go:noinline
-func cancelCallerFrame() string { return cancelCaller() }

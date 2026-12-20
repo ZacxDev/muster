@@ -2947,13 +2947,8 @@ func (s *Server) answerRecorded(ctx context.Context, a attention.Ask) {
 
 // cancelAsk withdraws an ask and settles it. Its record names who withdrew
 // it (attention.Cancel: the actor ctx is marked with, else the owner's own
-// door, else the system) and why: the reason ctx names, else the function
-// that called cancelAsk (cancelCaller) — every one of its callers is a reason
-// of its own, and none has to remember to say so.
+// door, else the system).
 func (s *Server) cancelAsk(ctx context.Context, id int64) (attention.Ask, error) {
-	if !attention.HasCancelReason(ctx) {
-		ctx = attention.WithCancelActor(ctx, "", cancelCaller())
-	}
 	a, err := s.ext.Attention.Cancel(ctx, id)
 	if err == nil {
 		s.askSettled(a)
@@ -3092,7 +3087,7 @@ func (s *Server) handleAttentionCancelForm(w http.ResponseWriter, r *http.Reques
 		s.renderAttentionPage(w, r, http.StatusNotFound, "No such question.")
 		return
 	}
-	a, err := s.cancelAsk(attention.WithCancelActor(r.Context(), attention.CancelledByOwner, "asks_dismiss"), id)
+	a, err := s.cancelAsk(attention.WithCancelActor(r.Context(), attention.CancelledByOwner), id)
 	if err != nil {
 		s.attentionFormFailed(w, r, err, a)
 		return

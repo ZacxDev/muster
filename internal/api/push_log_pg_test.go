@@ -14,11 +14,11 @@ import (
 )
 
 // askSettledBy reads ask id's 0255 columns as the system: its answer's
-// channel, and who withdrew it and why.
-func askSettledBy(t *testing.T, pool *pgxpool.Pool, id int64) (channel, by, reason string) {
+// channel, and who withdrew it.
+func askSettledBy(t *testing.T, pool *pgxpool.Pool, id int64) (channel, by string) {
 	t.Helper()
-	if err := pool.QueryRow(authz.System(context.Background()), `SELECT coalesce(answered_channel, ''), coalesce(cancelled_by, ''),
-		coalesce(cancel_reason, '') FROM attention_asks WHERE id = $1`, id).Scan(&channel, &by, &reason); err != nil {
+	if err := pool.QueryRow(authz.System(context.Background()), `SELECT coalesce(answered_channel, ''), coalesce(cancelled_by, '')
+		FROM attention_asks WHERE id = $1`, id).Scan(&channel, &by); err != nil {
 		t.Fatalf("read ask %d: %v", id, err)
 	}
 	return
@@ -87,7 +87,7 @@ func TestAnAsksPushIsLoggedAndItsTapAttributed(t *testing.T) {
 	if code, st := f.pushPress(t, id, "yes", nil); code != http.StatusOK || st != pushAnswerAnswered {
 		t.Fatalf("the press: %d %q", code, st)
 	}
-	if ch, _, _ := askSettledBy(t, f.pool, id); ch != "web_shade" {
+	if ch, _ := askSettledBy(t, f.pool, id); ch != "web_shade" {
 		t.Fatalf("an answer from the browser notification's button: channel %q, want web_shade", ch)
 	}
 	f.srv.WaitForPushes()
@@ -99,7 +99,7 @@ func TestAnAsksPushIsLoggedAndItsTapAttributed(t *testing.T) {
 }
 
 // TestTheAsksPageDismissRecordsTheOwner: the Asks page's Dismiss records the
-// owner as the canceller, for its own reason.
+// owner as the canceller.
 func TestTheAsksPageDismissRecordsTheOwner(t *testing.T) {
 	f := newAttnFixture(t)
 	id := f.ask(t, f.opTok, "Dismiss me from the page?", "a", "b")
@@ -108,8 +108,8 @@ func TestTheAsksPageDismissRecordsTheOwner(t *testing.T) {
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss: %d %s", w.Code, w.Body.String())
 	}
-	if _, by, reason := askSettledBy(t, f.pool, id); by != "owner" || reason != "asks_dismiss" {
-		t.Fatalf("the page's Dismiss: cancelled_by %q, cancel_reason %q; want owner, asks_dismiss", by, reason)
+	if _, by := askSettledBy(t, f.pool, id); by != "owner" {
+		t.Fatalf("the page's Dismiss: cancelled_by %q, want owner", by)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestAttentionCancelRecordsTheAsker(t *testing.T) {
 	if text, isErr, rpc := f.tool(t, f.opTok, attentionCancelTool, map[string]any{"id": id}); rpc != nil || isErr {
 		t.Fatalf("attention_cancel: %v %s", rpc, text)
 	}
-	if _, by, reason := askSettledBy(t, f.pool, id); by != "asker" || reason != "attention_cancel" {
-		t.Fatalf("attention_cancel: cancelled_by %q, cancel_reason %q; want asker, attention_cancel", by, reason)
+	if _, by := askSettledBy(t, f.pool, id); by != "asker" {
+		t.Fatalf("attention_cancel: cancelled_by %q, want asker", by)
 	}
 }

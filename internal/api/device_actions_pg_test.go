@@ -179,7 +179,7 @@ func TestAPhoneAnswersAnAskWithASignedAction(t *testing.T) {
 		t.Fatalf("the ask after the signed answer: %+v", got)
 	}
 	// Its channel (0255): the phone notification's signed button.
-	if ch, _, _ := askSettledBy(t, a.pool, id); ch != attention.ChannelShadeButton {
+	if ch, _ := askSettledBy(t, a.pool, id); ch != attention.ChannelShadeButton {
 		t.Fatalf("the signed answer's channel %q, want %q", ch, attention.ChannelShadeButton)
 	}
 	var n int
@@ -327,8 +327,8 @@ func TestAPhoneDismissesAnAskSigned(t *testing.T) {
 		t.Fatalf("the ask after the signed dismissal: %+v", got)
 	}
 	// Who withdrew it (0255): its owner, from the phone.
-	if _, by, reason := askSettledBy(t, a.pool, id); by != attention.CancelledByOwner || reason != "phone_dismiss" {
-		t.Fatalf("the signed dismissal: cancelled_by %q, cancel_reason %q; want owner, phone_dismiss", by, reason)
+	if _, by := askSettledBy(t, a.pool, id); by != attention.CancelledByOwner {
+		t.Fatalf("the signed dismissal: cancelled_by %q, want owner", by)
 	}
 }
 

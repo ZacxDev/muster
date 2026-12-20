@@ -336,7 +336,7 @@ func (s *Server) orphanWindow(ctx context.Context, r plugins.HostDispatch, w mir
 		}
 		if ok, err := st.SetHostDispatchOrphanNotice(ctx, r.ID, a.ID); err != nil || !ok {
 			// Another listing raised it first: withdraw this one.
-			_, _ = s.ext.Attention.Cancel(attention.WithCancelActor(ctx, attention.CancelledBySuperseded, "orphanWindow"), a.ID)
+			_, _ = s.ext.Attention.Cancel(attention.WithCancelActor(ctx, attention.CancelledBySuperseded), a.ID)
 			return
 		}
 		s.logger.Printf("host dispatch: ERROR: "+orphanWindowNotice, r.Host, w.ID, r.ID, why)

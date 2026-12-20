@@ -44,14 +44,12 @@
 --       to the asker). NULL for an answer recorded before 0255, the chief's
 --       answer to a question put to it, and a team member's answer to a team
 --       page card (muster_answer_team_page_card, 0165).
---   attention_asks.cancelled_by / cancel_reason   who withdrew a cancelled
---       ask: 'owner' (the owner's own door: the Asks page's Dismiss, the
---       phone's), 'asker' (attention_cancel, or the asker's own key),
---       'superseded' (the asker asked again about the same subject) or
---       'system' (muster's own sweeps and settlements); cancel_reason is the
---       code path that did it (a short identifier, never text). NULL for a
---       cancel recorded before 0255 and a team page card's
---       (muster_cancel_team_page_card, 0165).
+--   attention_asks.cancelled_by   who withdrew a cancelled ask: 'owner' (the
+--       owner's own door: the Asks page's Dismiss, the phone's), 'asker'
+--       (attention_cancel, or the asker's own key), 'superseded' (the asker
+--       asked again about the same subject) or 'system' (muster's own sweeps
+--       and settlements). NULL for a cancel recorded before 0255 and a team
+--       page card's (muster_cancel_team_page_card, 0165).
 --
 -- Columns on an existing table: they inherit attention_asks' row-level
 -- security and share class. An older image never reads or writes them.
@@ -62,7 +60,7 @@
 -- ROLLBACK (after rolling the image back; an older image never reads either):
 --   DROP TABLE IF EXISTS public.push_log;
 --   ALTER TABLE public.attention_asks DROP COLUMN IF EXISTS answered_channel,
---       DROP COLUMN IF EXISTS cancelled_by, DROP COLUMN IF EXISTS cancel_reason;
+--       DROP COLUMN IF EXISTS cancelled_by;
 --   DELETE FROM schema_migrations WHERE version = 255;
 
 SET LOCAL lock_timeout = '3s';
@@ -114,7 +112,4 @@ ALTER TABLE public.attention_asks
         CHECK (answered_channel IN ('shade_button', 'app', 'web', 'web_shade', 'mcp', 'in_session')),
     ADD COLUMN IF NOT EXISTS cancelled_by TEXT
         CONSTRAINT attention_asks_cancelled_by_known
-        CHECK (cancelled_by IN ('owner', 'asker', 'system', 'superseded')),
-    ADD COLUMN IF NOT EXISTS cancel_reason TEXT
-        CONSTRAINT attention_asks_cancel_reason_shape
-        CHECK (cancel_reason ~ '^[A-Za-z0-9_.]{1,80}$');
+        CHECK (cancelled_by IN ('owner', 'asker', 'system', 'superseded'));

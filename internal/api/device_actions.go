@@ -627,7 +627,7 @@ func (s *Server) handleDeviceAskCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := withVerifiedDeviceAction(r.Context(), s.stepUpNow())
-	a, err := s.cancelAsk(attention.WithCancelActor(ctx, attention.CancelledByOwner, "phone_dismiss"), id)
+	a, err := s.cancelAsk(attention.WithCancelActor(ctx, attention.CancelledByOwner), id)
 	if err == nil {
 		// The owner's Dismiss from their phone: as the Asks page's
 		// (session_wake.go).
