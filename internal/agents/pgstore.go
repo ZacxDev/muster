@@ -1131,7 +1131,7 @@ func (s *PGStore) LatestOrCreateSession(ctx context.Context, agentID int64, agen
 	// under the same (unique) legacy key, inserts nothing, and reads it.
 	c, err = scanSession(s.pool.QueryRow(ctx, `
 		INSERT INTO chat_sessions (agent_id, owner_id, session_key, title) VALUES ($1, `+ownerOfAgent+`, $2, '')
-		ON CONFLICT DO NOTHING
+		ON CONFLICT (session_key) DO NOTHING
 		RETURNING `+sessionCols, agentID, legacySessionKey(agentName)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return latest()
@@ -1175,6 +1175,9 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 	if _, err := s.LatestOrCreateSession(ctx, agentID, agentName); err != nil {
 		return ChatSession{}, err
 	}
+	// 🔴 NEVER AN OFFICER CHAT LANE (notAnOfficerChatLane): a person's chat
+	// with an officer, or an HQ chat's, is never an agent's primary — every
+	// delivery to the agent would land in it.
 	// 🔴 NEVER AN ARCHIVED SESSION (0115): the primary is never archived
 	// (chat_sessions_primary_not_archived), so electing one failed the CHECK —
 	// and every delivery to the agent with it, for as long as the agent had no
@@ -1184,7 +1187,7 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 		UPDATE chat_sessions SET is_default = true
 		WHERE id = (
 			SELECT id FROM chat_sessions
-			WHERE agent_id = $1 AND archived_at IS NULL
+			WHERE agent_id = $1 AND archived_at IS NULL AND `+notAnOfficerChatLane("session_key")+`
 			ORDER BY (session_key = $2) DESC, created_at, id
 			LIMIT 1)
 		  AND NOT EXISTS (SELECT 1 FROM chat_sessions WHERE agent_id = $1 AND is_default)`,
@@ -1630,6 +1633,17 @@ func (s *PGStore) DeleteChatMessagesOlderThan(ctx context.Context, cutoff time.T
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// MarkSessionReadThrough marks session sessionID read up to and including its
+// message throughID — read_at set to that message's time, never moved back —
+// so a reply stored after the one a reader was shown stays unread. A message
+// of another session marks nothing.
+func (s *PGStore) MarkSessionReadThrough(ctx context.Context, sessionID, throughID int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE chat_sessions cs SET read_at = cm.created_at
+		FROM chat_messages cm
+		WHERE cs.id = $1 AND cm.id = $2 AND cm.session_id = cs.id AND cm.created_at > cs.read_at`, sessionID, throughID)
+	return err
 }
 
 // MarkSessionRead stamps a session's read_at to now(), clearing its unread

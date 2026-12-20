@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -212,11 +214,14 @@ func TestTheOfficerChatsQuestionsAreTheirOwnSlot(t *testing.T) {
 // a dot after the page's Chat tab label (never a bell entry: the
 // notifications count no officer chat lane — the store's test,
 // TestAnOfficerChatLaneIsNeverAnAgentsLatest); POST /officers/{id}/chat/read —
-// what the pane's script sends while the tab is on screen — takes it away.
+// what the pane's script sends while the tab is on screen, naming the newest
+// stored message it drew — takes it away, but only as far as that message.
 // Another person's view of the same officer has no dot: the mark is read off
 // the viewer's own chat only.
 //
-// RED at 792c9b045: no dot at all (and no read route: 404).
+// RED at 792c9b045: no dot at all (and no read route: 404). RED at
+// bc39fc425: the mark read everything up to now, the reply after the drawn
+// message included.
 func TestTheChatTabShowsAnUnseenReplyAndShowingItReadsIt(t *testing.T) {
 	gw := &laneChat{reply: func() (string, error) { return "Three drafts are ready.", nil }}
 	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
@@ -247,11 +252,27 @@ func TestTheChatTabShowsAnUnseenReplyAndShowingItReadsIt(t *testing.T) {
 	if w.srv.officerChatUnread(asUser(2), sc, v) {
 		t.Error("another person reads the person's chat as unread")
 	}
-	if rec := w.post(tChatPath+"/read", url.Values{}); rec.Code != http.StatusNoContent {
+	// The mark goes only as far as what the page drew (through: the newest
+	// stored message on screen). Drawn up to the person's own message, the
+	// reply stored after it stays unread.
+	var asked, replied int64
+	key := officers.ChatSessionKey(officers.OperatorChatID(1, 1, builtinOfficerID))
+	if err := w.f.pool.QueryRow(authz.System(context.Background()), `SELECT
+		(SELECT m.id FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id WHERE s.session_key = $1 AND m.role = 'user' ORDER BY m.id DESC LIMIT 1),
+		(SELECT m.id FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id WHERE s.session_key = $1 AND m.role = 'assistant' ORDER BY m.id DESC LIMIT 1)`, key).Scan(&asked, &replied); err != nil {
+		t.Fatal(err)
+	}
+	if rec := w.post(tChatPath+"/read", url.Values{"through": {strconv.FormatInt(asked, 10)}}); rec.Code != http.StatusNoContent {
+		t.Fatalf("the read mark: %d %.300s", rec.Code, rec.Body.String())
+	}
+	if page := w.officerPage(); !strings.Contains(page, dot) {
+		t.Error("read up to the person's own message, the reply stored after it no longer reads unread")
+	}
+	if rec := w.post(tChatPath+"/read", url.Values{"through": {strconv.FormatInt(replied, 10)}}); rec.Code != http.StatusNoContent {
 		t.Fatalf("the read mark: %d %.300s", rec.Code, rec.Body.String())
 	}
 	if page := w.officerPage(); strings.Contains(page, dot) {
-		t.Error("the Chat tab still draws the dot after the chat was read")
+		t.Error("the Chat tab still draws the dot after the chat was read up to the reply")
 	}
 }
 

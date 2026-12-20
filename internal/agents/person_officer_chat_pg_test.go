@@ -140,6 +140,12 @@ func TestTheLaneSQLReadsKeysAsClassifySessionKeyDoes(t *testing.T) {
 		"officer-chatter",
 		"xofficer-chat:c-41",
 		"officer-chat",
+		// Malformed and nested moved keys, and a person-shaped id that does
+		// not parse: lanes all the same (fail closed).
+		"officer-chat-moved:x",
+		"officer-chat-moved:5:garbage",
+		"officer-chat-moved:5:officer-chat-moved:6:officer-chat:operator-7-00112233aabbccdd",
+		"officer-chat:operator-xyz",
 	} {
 		var notLane bool
 		if err := store.pool.QueryRow(ctx, `SELECT `+notAnOfficerChatLane("$1::text"), key).Scan(&notLane); err != nil {
@@ -153,7 +159,44 @@ func TestTheLaneSQLReadsKeysAsClassifySessionKeyDoes(t *testing.T) {
 			lanes++
 		}
 	}
-	if lanes != 4 {
-		t.Errorf("CONTROL: %d of the corpus read as lanes; want the 4 lane keys", lanes)
+	if lanes != 8 {
+		t.Errorf("CONTROL: %d of the corpus read as lanes; want the 8 lane keys", lanes)
+	}
+}
+
+// TestAnOfficerChatLaneIsNeverElectedPrimary: an agent whose OLDEST session
+// is a person's chat with an officer (the real EnsureClaudeCodeSession), with
+// a side session after it and no legacy-key session, elects the side session
+// its primary (DefaultSession) — never the lane, where every delivery to the
+// agent would land.
+//
+// RED at bc39fc425: the election took the oldest session, the person's chat.
+func TestAnOfficerChatLaneIsNeverElectedPrimary(t *testing.T) {
+	ctx, cancel := context.WithTimeout(dbtest.AsOperator(context.Background()), 30*time.Second)
+	defer cancel()
+	store := requirePGStore(t, ctx)
+	name := "pocp-" + time.Now().Format("150405.000000")
+	ag, err := store.Create(ctx, Agent{Name: name, Namespace: "devpod-" + name, DisplayName: "plan 1", Status: StatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanupAgent(ctx, store.pool, ag.ID) })
+	lane, err := store.EnsureClaudeCodeSession(ctx, ag.ID, PersonOfficerChatKeyPrefix+"7-"+fmt.Sprintf("%016x", time.Now().UnixNano()), "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	side, err := store.CreateSession(ctx, ag.ID, ag.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.DefaultSession(ctx, ag.ID, ag.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == lane.ID || ClassifySessionKey(got.SessionKey).Lane {
+		t.Fatalf("DefaultSession elected the person's chat %d (%q); want a session of the agent's own", got.ID, got.SessionKey)
+	}
+	if got.ID != side.ID {
+		t.Errorf("DefaultSession = %d; want the side session %d (the oldest that is not a lane)", got.ID, side.ID)
 	}
 }

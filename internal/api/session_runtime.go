@@ -263,6 +263,13 @@ func (s *Server) handleAgentSessionDefault(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+	// 🔴 AN OFFICER CHAT LANE IS NEVER A PRIMARY (agents.ClassifySessionKey: a
+	// person's chat with an officer or an HQ chat's, original or moved): every
+	// delivery to the agent would land in it. Refused, nothing moved.
+	if agents.ClassifySessionKey(sess.SessionKey).Lane {
+		http.Error(w, errMakePrimaryLane.Error(), http.StatusBadRequest)
+		return
+	}
 	// 🔴 THE CHIEF'S PRIMARY MODEL HAS ONE WRITER, the owner's Primary model
 	// pick (chief_primary_model.go): an OpenRouter chat is refused here, with
 	// nothing moved, pointing at that pick. Any other chat made the primary
@@ -323,3 +330,6 @@ func (s *Server) pickerRuntimes(ctx context.Context, a agents.Agent) []ui.Sessio
 	}
 	return out
 }
+
+// errMakePrimaryLane refuses making an officer chat lane an agent's primary.
+var errMakePrimaryLane = errors.New("this chat is a conversation with an officer, so it cannot be the primary: messages to this agent would land in it")

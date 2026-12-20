@@ -80,9 +80,16 @@ type SessionLane struct {
 	// Moved: set aside (SetAsideOfficerChat).
 	Moved bool
 	// PersonUID is the person whose chat with an officer it is, 0 for none
-	// (an HQ chat's lane, any other session).
+	// (an HQ chat's lane, any other session), and LaneOfNoOne (< 0) for a lane
+	// key whose owner cannot be read — a malformed or nested moved key, a
+	// person-shaped chat id that does not parse: FAIL CLOSED, it is no
+	// viewer's (otherPersonsOfficerChat refuses it to everyone).
 	PersonUID int64
 }
+
+// LaneOfNoOne is SessionLane.PersonUID for a lane key whose owner cannot be
+// read (ClassifySessionKey fails closed).
+const LaneOfNoOne int64 = -1
 
 // ClassifySessionKey is THE reading of a chat session's key as an officer
 // chat lane: "officer-chat:<chat id>", or the same set aside after a move,
@@ -95,21 +102,29 @@ type SessionLane struct {
 func ClassifySessionKey(key string) SessionLane {
 	var out SessionLane
 	if rest, ok := strings.CutPrefix(key, OfficerChatMovedPrefix); ok {
+		// A moved key is "<session id>:" + the lane's own key, written once by
+		// SetAsideOfficerChat. Any other shape — no id, an id that is not a
+		// number, a key moved again, an inner key that is no lane's — is set
+		// aside all the same, and belongs to no one (fail closed).
 		id, inner, ok := strings.Cut(rest, ":")
-		if !ok || id == "" {
-			// A moved key of a shape SetAsideOfficerChat never writes: still
-			// set aside, still a lane.
-			return SessionLane{Lane: true, Moved: true}
+		n, err := strconv.ParseInt(id, 10, 64)
+		if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != id ||
+			strings.HasPrefix(inner, OfficerChatMovedPrefix) || !strings.HasPrefix(inner, OfficerChatKeyPrefix) {
+			return SessionLane{Lane: true, Moved: true, PersonUID: LaneOfNoOne}
 		}
 		out.Moved, key = true, inner
-		out.Lane = true
 	}
 	chatID, ok := strings.CutPrefix(key, OfficerChatKeyPrefix)
 	if !ok {
 		return out
 	}
 	out.Lane = true
-	out.PersonUID, _ = PersonChatUser(chatID)
+	if uid, person := PersonChatUser(chatID); person {
+		out.PersonUID = uid
+	} else if strings.HasPrefix(chatID, PersonChatIDPrefix) {
+		// Shaped as a person's chat, but its person cannot be read.
+		out.PersonUID = LaneOfNoOne
+	}
 	return out
 }
 

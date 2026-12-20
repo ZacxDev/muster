@@ -133,15 +133,28 @@ func officerChatReadScript(v AgentDetailView) g.Node {
   var el = document.getElementById(` + string(q) + `);
   if (!el || el.__musterRead) return;
   el.__musterRead = true;
-  var busy = false;
+  // busy: a mark is on its way; again: another was asked meanwhile, and is
+  // sent when it lands (never dropped: the log may have drawn a newer reply).
+  var busy = false, again = false;
+  // through: the newest STORED message drawn (data-msg-id) — the mark goes
+  // up to it and no further, so a reply stored after it stays unread.
+  function through() {
+    var m = 0, bs = el.querySelectorAll('#` + OfficerChatLogID + ` [data-msg-id]');
+    for (var i = 0; i < bs.length; i++) { var n = +bs[i].getAttribute('data-msg-id') || 0; if (n > m) m = n; }
+    return m;
+  }
   function read() {
-    if (busy || document.visibilityState !== 'visible' || !el.getClientRects().length) return;
+    if (document.visibilityState !== 'visible' || !el.getClientRects().length) return;
+    if (busy) { again = true; return; }
+    var upTo = through();
+    if (!upTo) return;
     var dots = document.querySelectorAll('[` + OfficerChatUnreadAttr + `]');
     busy = true;
-    fetch(` + string(path) + `, { method: 'POST', credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+    fetch(` + string(path) + `, { method: 'POST', credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'through=' + upTo })
       .then(function (r) { if (r.ok) dots.forEach(function (d) { d.remove(); }); })
       .catch(function () {})
-      .then(function () { busy = false; });
+      .then(function () { busy = false; if (again) { again = false; read(); } });
   }
   read();
   pageOn(document, 'click', function (e) { if (e.target && e.target.closest && e.target.closest('[role="tab"]')) setTimeout(read, 0); });

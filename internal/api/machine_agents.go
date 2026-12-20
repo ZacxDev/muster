@@ -477,13 +477,19 @@ func (s *Server) handleAPIAgentMessages(w http.ResponseWriter, r *http.Request) 
 			})
 			return
 		}
-	} else if len(sessions) > 0 {
+	} else {
 		// The most-recently-active session — ListSessions orders updated_at DESC,
 		// and it is the SAME session POST /api/agents/{name}/messages steers into
 		// (LatestOrCreateSession), which is what `muster chief ask` posts to. A
 		// default that resolved differently would mean asking a question here and
-		// reading the answer there.
-		activeID = sessions[0].ID
+		// reading the answer there. 🔴 So never an officer chat lane
+		// (agents.ClassifySessionKey), which that pick never answers either.
+		for _, sess := range sessions {
+			if !agents.ClassifySessionKey(sess.SessionKey).Lane {
+				activeID = sess.ID
+				break
+			}
+		}
 	}
 
 	msgs := []agents.ChatMessage{}

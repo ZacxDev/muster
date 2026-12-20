@@ -398,16 +398,27 @@ func (s *Server) officerChatUnread(ctx context.Context, sc officerScope, v decla
 	return false
 }
 
-// handleOfficerChatRead is POST /officers/{officer}/chat/read: the viewer has
-// the Chat tab on screen — their chat with the officer is read now. Answered
-// 204 whether or not there was a chat to mark.
+// sessionReadThrough is the store's read mark up to one message
+// (agents.PGStore.MarkSessionReadThrough), asserted at run time.
+type sessionReadThrough interface {
+	MarkSessionReadThrough(ctx context.Context, sessionID, throughID int64) error
+}
+
+// handleOfficerChatRead is POST /officers/{officer}/chat/read {through}: the
+// viewer has the Chat tab on screen, showing their chat with the officer up
+// to message through (the newest stored message the page drew) — read up to
+// it, and no further: a reply stored after it stays unread (and its dot comes
+// back). No through marks nothing. Answered 204 whether or not there was a
+// chat to mark.
 func (s *Server) handleOfficerChatRead(w http.ResponseWriter, r *http.Request) {
 	sc, v, ok := s.officerChatTabRead(w, r, "chat read mark")
 	if !ok {
 		return
 	}
-	if sess, _, octx, ok := s.officerChatSessionOf(r.Context(), sc, v); ok {
-		if err := s.ext.Agents.MarkSessionRead(octx, sess.ID); err != nil {
+	through, _ := strconv.ParseInt(r.FormValue("through"), 10, 64)
+	st, canMark := s.ext.Agents.(sessionReadThrough)
+	if sess, _, octx, ok := s.officerChatSessionOf(r.Context(), sc, v); ok && through > 0 && canMark {
+		if err := st.MarkSessionReadThrough(octx, sess.ID, through); err != nil {
 			s.logger.Printf("officers: %s: mark chat session %d read: %v", v.ID, sess.ID, err)
 			http.Error(w, "could not mark the chat read", http.StatusInternalServerError)
 			return

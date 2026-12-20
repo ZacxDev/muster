@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,9 +313,74 @@ func TestThePersonChatKeyPrefixIsTheOfficersOwn(t *testing.T) {
 		{agents.OfficerChatMovedPrefix + "9:" + hq, true, true, 0},
 		{"agent:plan-1:webchat", false, false, 0},
 		{"officer-chatter", false, false, 0},
+		// Fail closed: a lane of no one (refused to every viewer, never latest).
+		{agents.OfficerChatMovedPrefix + "x", true, true, agents.LaneOfNoOne},
+		{agents.OfficerChatMovedPrefix + "abc:" + person, true, true, agents.LaneOfNoOne},
+		{agents.OfficerChatMovedPrefix + "5:garbage", true, true, agents.LaneOfNoOne},
+		{agents.OfficerChatMovedPrefix + "5:" + agents.OfficerChatMovedPrefix + "6:" + person, true, true, agents.LaneOfNoOne},
+		{"officer-chat:operator-xyz", true, false, agents.LaneOfNoOne},
 	} {
 		if got := agents.ClassifySessionKey(c.key); got.Lane != c.lane || got.Moved != c.move || got.PersonUID != c.uid {
 			t.Errorf("ClassifySessionKey(%q) = %+v; want lane %v moved %v person %d", c.key, got, c.lane, c.move, c.uid)
 		}
+	}
+}
+
+// TestAnOfficerChatLaneCannotBeMadePrimary: "Make primary" on an officer
+// instance's chat with a person (a lane, agents.ClassifySessionKey) is
+// refused (400), and the agent's primary does not move.
+//
+// RED at bc39fc425: the lane became the primary (200).
+func TestAnOfficerChatLaneCannotBeMadePrimary(t *testing.T) {
+	c := newChatPG(t)
+	before, err := c.pg.DefaultSession(c.ctx, c.row.ID, c.row.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane, err := c.pg.EnsureClaudeCodeSession(c.ctx, c.row.ID, officers.ChatSessionKey(officers.OperatorChatID(1, 1, offB)), "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/agents/x/sessions/y/default", nil)
+	r.SetPathValue("id", strconv.FormatInt(c.row.ID, 10))
+	r.SetPathValue("sid", strconv.FormatInt(lane.ID, 10))
+	rec := httptest.NewRecorder()
+	c.s.handleAgentSessionDefault(rec, r.WithContext(c.ctx))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("make primary on the person's chat: %d %s; want 400", rec.Code, rec.Body.String())
+	}
+	if after, err := c.pg.DefaultSession(c.ctx, c.row.ID, c.row.Name); err != nil || after.ID != before.ID {
+		t.Errorf("the primary moved from %d to %d (%v)", before.ID, after.ID, err)
+	}
+}
+
+// TestTheMachineDoorReadsTheSessionItDeliversTo: GET /api/agents/{name}/messages
+// with no session names the session POST to the same door steers into — the
+// agent's latest that is NOT an officer chat lane — even when a person's chat
+// with the officer is the agent's newest session.
+//
+// RED at bc39fc425: it read the newest session, the person's chat.
+func TestTheMachineDoorReadsTheSessionItDeliversTo(t *testing.T) {
+	c := newChatPG(t)
+	room, err := c.s.deliverySession(c.ctx, c.row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane, err := c.pg.EnsureClaudeCodeSession(c.ctx, c.row.ID, officers.ChatSessionKey(officers.OperatorChatID(1, 1, offB)), "Chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/api/agents/x/messages", nil)
+	r.SetPathValue("name", c.row.Name)
+	rec := httptest.NewRecorder()
+	c.s.handleAPIAgentMessages(rec, r.WithContext(c.ctx))
+	var got struct {
+		SessionID int64 `json:"sessionId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("the machine door's read: %d %s (%v)", rec.Code, rec.Body.String(), err)
+	}
+	if got.SessionID == lane.ID || got.SessionID != room.ID {
+		t.Errorf("the machine door reads session %d (the person's chat is %d); want the one it delivers to, %d", got.SessionID, lane.ID, room.ID)
 	}
 }
