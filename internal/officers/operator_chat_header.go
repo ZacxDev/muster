@@ -61,10 +61,58 @@ func OperatorChatFirstTurn(o Officer, words string) string {
 // words as sent, no header) no longer matches its stored message — the
 // bubble is drawn twice.
 func OperatorChatHeaderCut(text string) string {
+	words, _ := operatorChatFirstTurnWords(text)
+	return words
+}
+
+// operatorChatFirstTurnWords is THE reading of a stored user message as a
+// person's chat's first turn (OperatorChatFirstTurn's shape): the person's
+// words after muster's header, and true; text unchanged, and false, for a
+// message muster did not head. OperatorChatHeaderCut and OperatorChatStart
+// both read it here, so where a chat begins and what its first turn says
+// cannot disagree.
+func operatorChatFirstTurnWords(text string) (string, bool) {
 	if strings.HasPrefix(text, OperatorChatHeaderStart) {
 		if _, after, found := strings.Cut(text, OperatorChatHeaderEnd); found {
-			return after
+			return after, true
 		}
 	}
-	return text
+	return text, false
 }
+
+// OperatorChatStart is where a person's chat with an officer begins among its
+// stored user messages (texts, oldest first): the index of the first one that
+// is its first turn (OperatorChatFirstTurn's shape: the lane sends every
+// chat's first turn behind muster's header, and stores it as sent). whole
+// says texts begin at the chat session's OLDEST message.
+//
+// 🔴 A MESSAGE BEFORE THE CHAT'S FIRST TURN IS NOT THE PERSON'S, WHATEVER IT
+// SAYS. Nothing the person sends is stored before it (the lane's first stored
+// user row is always its first turn), so anything earlier was put in the
+// session by another writer — the instance's own start-up prompt, which an
+// instance's kickoff once stored in the newest session of the instance's agent
+// when that was a person's chat. It is read by POSITION, never by its words:
+// a person may type anything, and no rule here matches what they could type.
+//
+// Answers:
+//
+//   - the first turn's index, when texts hold it;
+//   - OperatorChatStartsEarlier when they do not and whole is false: the first
+//     turn is older than the window, so every message in it is the chat's;
+//   - len(texts) when they do not and whole is true: the session never had a
+//     first turn stored, so none of its messages is the chat's.
+func OperatorChatStart(texts []string, whole bool) int {
+	for i, t := range texts {
+		if _, first := operatorChatFirstTurnWords(t); first {
+			return i
+		}
+	}
+	if whole {
+		return len(texts)
+	}
+	return OperatorChatStartsEarlier
+}
+
+// OperatorChatStartsEarlier is OperatorChatStart's answer for a window that
+// begins inside the chat: its first turn is older than every message read.
+const OperatorChatStartsEarlier = -1

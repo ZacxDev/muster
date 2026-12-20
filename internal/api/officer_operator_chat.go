@@ -341,6 +341,34 @@ func operatorChatWords(text string) (words string, fromChief bool) {
 	return chiefChatWords(officers.OperatorChatHeaderCut(text))
 }
 
+// operatorChatRows is a person's chat's stored messages as its readers show
+// them: msgs (its newest limit, oldest first: ListRecentChatMessages) from the
+// chat's first turn on (officers.OperatorChatStart). Every message before it —
+// the instance's start-up prompt an instance's kickoff stored in the chat's
+// session, and anything else written there ahead of the person's first turn
+// — is not the chat's, and is left out. 🔴 ONE RULE FOR EVERY READER: the
+// Chat tab (officerChatLogView) and the chief/MCP readers
+// (operatorChatMessages) both read the chat through it.
+func operatorChatRows(msgs []agents.ChatMessage, limit int) []agents.ChatMessage {
+	var texts []string
+	var at []int // texts[i] is msgs[at[i]]
+	for i, m := range msgs {
+		if m.Role == "user" && (m.Kind == "" || m.Kind == "text") {
+			texts, at = append(texts, m.Content), append(at, i)
+		}
+	}
+	// whole: fewer than limit came back, so the window holds the session's
+	// oldest message (limit <= 0 reads them all).
+	switch start := officers.OperatorChatStart(texts, limit <= 0 || len(msgs) < limit); start {
+	case officers.OperatorChatStartsEarlier:
+		return msgs
+	case len(texts):
+		return nil
+	default:
+		return msgs[at[start]:]
+	}
+}
+
 // chiefChatWords is text without the chief's mark (chiefChatMark), and
 // whether it had it.
 func chiefChatWords(text string) (string, bool) {
@@ -569,7 +597,7 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		return nil
 	}
 	var out []operatorChatMessage
-	for _, m := range msgs {
+	for _, m := range operatorChatRows(msgs, limit) {
 		if m.Kind != "" && m.Kind != "text" {
 			continue
 		}

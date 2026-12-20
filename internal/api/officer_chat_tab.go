@@ -203,7 +203,7 @@ func (s *Server) officerChatLogView(ctx context.Context, sc officerScope, v decl
 		if err != nil {
 			s.logger.Printf("officers: %s: read chat %s's messages for its tab: %v", o.ID, chatID, err)
 		}
-		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(msgs))
+		lv.Name, lv.ActiveSessionID, lv.Messages = a.Name, sess.ID, officerChatLines(chatLinesOf(operatorChatRows(msgs, chatHistoryCap)))
 		session = sess
 	}
 	turn, inTurn := s.officerChats.get(operatorChatKey(o, chatID))
