@@ -167,6 +167,7 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /agent/connectors': 'agent API (JSON)',
   'GET /agent/connectors/{name}': 'agent API (JSON)',
   'GET /agent/muster': 'agent API (JSON)',
+  'GET /agent/officer/chat-files/{id}': 'a file download (a locked officer instance fetching a file attached in a person\'s chat, on its own token)',
   'GET /agent/task': 'agent API (JSON)',
   'GET /agents/{name}/logs/stream': 'event stream',
   'GET /agents/{name}/send': 'a redirect back to the agent page',

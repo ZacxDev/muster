@@ -116,7 +116,7 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	// paperclip muted where its instances cannot fetch a file's link
 	// (officerChatAttach).
 	cv := officerChatAttach(s.withComposerTools(ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
-		DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(ctx).UserID, sc.Owner, v.ID)}), s.officerRT.reachPublic)
+		DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(ctx).UserID, sc.Owner, v.ID)}), s.officerRT.chatFilesReach())
 	if sc.Team {
 		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
 	}
@@ -146,15 +146,17 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 const officerChatAttachOffWords = "It can't open files attached here: where it runs, it can't reach the link a file is sent as."
 
 // officerChatAttach is the Chat tab composer c's paperclip for an officer
-// whose instances reach (reach) or do not reach an arbitrary public address
-// (OfficersConfig.InstancesReachPublic, read off the network their pods are
-// built with). 🔴 A FILE IS SENT AS A LINK ON muster's PUBLIC URL
-// (docs/uploads.md), AND AN EGRESS-LOCKED POD REACHES ONLY muster's CONNECT
-// PORT (agentspec.claudeCodeNetworkFor): there the paperclip would hand the
-// officer a link it cannot open, so it is muted, saying why
-// (ComposerView.UploadOffWhy) — whether or not the server has attachments,
-// since turning them on would not change it. Where it can reach the link,
-// c is unchanged (the live paperclip, or the feature-off one).
+// whose instances can (reach) or cannot fetch a file attached in its chat
+// (officerRuntime.chatFilesReach: a public link, or — egress-locked —
+// muster's connect surface, officer_chat_files.go; both read off the
+// configuration their pods are built with). 🔴 A FILE IS SENT AS A LINK ON
+// muster's PUBLIC URL (docs/uploads.md), AND AN EGRESS-LOCKED POD REACHES ONLY
+// muster's CONNECT PORT (agentspec.claudeCodeNetworkFor): where that port is
+// not offered either, the paperclip would hand the officer a file it cannot
+// open, so it is muted, saying why (ComposerView.UploadOffWhy) — whether or
+// not the server has attachments, since turning them on would not change it.
+// Where it can fetch the file, c is unchanged (the live paperclip, or the
+// feature-off one).
 func officerChatAttach(c ui.ComposerView, reach bool) ui.ComposerView {
 	if !reach {
 		c.Upload, c.UploadOff, c.UploadOffWhy = "", true, officerChatAttachOffWords

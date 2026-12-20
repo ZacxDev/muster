@@ -560,6 +560,10 @@ var isolationClasses = map[string]routeClass{
 	// An officer instance's workspace image for an ask (officers.go): its own
 	// token decides the officer; any other agent is refused.
 	"POST /agent/officer/ask-images": classAgentToken,
+	// A locked officer instance fetching a file attached in a person's chat
+	// (officer_chat_files.go): its own token, then a credential scoped to
+	// that file and that chat of its own officer; anything else is 404.
+	"GET /agent/officer/chat-files/{id}": classAgentToken,
 	// A dispatched agent's ask attachment (ask_media.go): stored as the
 	// agent's owner's own upload; it names no object.
 	"POST /agent/ask-attachments": classAgentToken,
@@ -2622,6 +2626,14 @@ var sideEffectControlled = map[string]string{
 	// host's take-back revokes its owner's upload, and another owner's host
 	// naming that id gets 404 and leaves it live.
 	"DELETE /mirror/ask-attachments/{id}": "needs a listed session: controlled in TestAMirroredSessionsFileGoesFromItsHostIntoTheUploadStoreAndItsAskShowsIt",
+	// A chat file fetched by a locked officer's instance (officer_chat_files.go):
+	// it needs an officer instance's token, that instance holding the chat's
+	// lane, and a credential muster signed for that file and that chat, none of
+	// which the walk holds, so A's own call and the ghost's are both 404.
+	// Controlled in TestALockedOfficerFetchesAChatFileOnlyWithItsScopedCredential:
+	// the credential fetches its one file, and another file, another officer's
+	// or instance's token, another person's chat and an expired one get 404.
+	"GET /agent/officer/chat-files/{id}": "needs an officer instance holding the chat and a signed credential: controlled in TestALockedOfficerFetchesAChatFileOnlyWithItsScopedCredential",
 	// A machine's key request's collect (token_request.go): the request lives
 	// in memory, keyed by the mirror token that filed it AND the requester's
 	// secret, which the walk never holds, so A's own call and the ghost's are

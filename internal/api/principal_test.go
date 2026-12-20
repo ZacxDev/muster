@@ -1045,6 +1045,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /agent/approvals",
 		"POST /agent/blocked",
 		"POST /agent/officer/ask-images",
+		"GET /agent/officer/chat-files/{id}",
 		"POST /agent/ask-attachments",
 		"POST /agent/work",
 	},

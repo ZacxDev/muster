@@ -144,24 +144,44 @@ func TestTheSigningKeyHasAFloor(t *testing.T) {
 	}
 }
 
-// TestTheSignatureIsComparedInConstantTime is STRUCTURAL: Verify's body
-// compares the MAC with hmac.Equal and nothing else — no ==, bytes.Equal or
-// string comparison of the signature, which would leak its prefix by timing.
-// A timing measurement in a unit test would be a flake; the call is the
-// property.
+// TestTheSignatureIsComparedInConstantTime is STRUCTURAL: verify's body —
+// the one checker a public link (Verify) and a scoped credential
+// (VerifyScoped) both go through, which each must call — compares the MAC
+// with hmac.Equal and nothing else — no ==, bytes.Equal or string comparison
+// of the signature, which would leak its prefix by timing. A timing
+// measurement in a unit test would be a flake; the call is the property.
 func TestTheSignatureIsComparedInConstantTime(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "sign.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var verify *ast.FuncDecl
+	decls := map[string]*ast.FuncDecl{}
 	for _, d := range f.Decls {
-		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name.Name == "Verify" {
-			verify = fd
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			decls[fd.Name.Name] = fd
 		}
 	}
+	verify := decls["verify"]
 	if verify == nil {
-		t.Fatal("no Verify in sign.go")
+		t.Fatal("no verify in sign.go")
+	}
+	// Each public checker goes through verify.
+	for _, name := range []string{"Verify", "VerifyScoped"} {
+		fd, calls := decls[name], 0
+		if fd == nil {
+			t.Fatalf("no %s in sign.go", name)
+		}
+		ast.Inspect(fd.Body, func(n ast.Node) bool {
+			if c, ok := n.(*ast.CallExpr); ok {
+				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "verify" {
+					calls++
+				}
+			}
+			return true
+		})
+		if calls != 1 {
+			t.Errorf("%s calls verify %d time(s); want exactly 1", name, calls)
+		}
 	}
 	hmacEqual := 0
 	ast.Inspect(verify.Body, func(n ast.Node) bool {
@@ -173,7 +193,7 @@ func TestTheSignatureIsComparedInConstantTime(t *testing.T) {
 					case "hmac.Equal":
 						hmacEqual++
 					case "bytes.Equal", "bytes.Compare", "strings.Compare", "strings.EqualFold", "reflect.DeepEqual":
-						t.Errorf("Verify calls %s.%s: not a constant-time comparison", id.Name, sel.Sel.Name)
+						t.Errorf("verify calls %s.%s: not a constant-time comparison", id.Name, sel.Sel.Name)
 					}
 				}
 			}
@@ -181,7 +201,7 @@ func TestTheSignatureIsComparedInConstantTime(t *testing.T) {
 			if x.Op == token.EQL || x.Op == token.NEQ {
 				for _, side := range []ast.Expr{x.X, x.Y} {
 					if id, ok := side.(*ast.Ident); ok && (id.Name == "sig" || id.Name == "got") {
-						t.Errorf("Verify compares %s with %s: not constant-time", id.Name, x.Op)
+						t.Errorf("verify compares %s with %s: not constant-time", id.Name, x.Op)
 					}
 				}
 			}
@@ -189,6 +209,6 @@ func TestTheSignatureIsComparedInConstantTime(t *testing.T) {
 		return true
 	})
 	if hmacEqual != 1 {
-		t.Errorf("Verify calls hmac.Equal %d time(s); want exactly 1", hmacEqual)
+		t.Errorf("verify calls hmac.Equal %d time(s); want exactly 1", hmacEqual)
 	}
 }

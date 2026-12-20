@@ -1394,7 +1394,11 @@ func officersConfig(cfg config, prov *agentprovision.Adapter) api.OfficersConfig
 		// From the provisioner's own spec config: the network an officer's pod
 		// is built with. No provisioner, no pod officers (EnableOfficers
 		// refuses them): false, the fail-closed answer.
-		InstancesReachPublic: prov != nil && prov.OfficerReachesPublicAddresses()}
+		InstancesReachPublic: prov != nil && prov.OfficerReachesPublicAddresses(),
+		// The same spec config: whether a locked pod reaches muster's
+		// connect surface, where a chat's file is fetched instead
+		// (officer_chat_files.go). No provisioner: false, fail closed.
+		InstancesReachConnect: prov != nil && prov.OfficerReachesConnectSurface()}
 }
 
 func installSessionOn(prov *agentprovision.Adapter) func(func(agents.Agent) (agentspec.ClaudeCodeSession, bool)) {
