@@ -130,9 +130,9 @@ func TestAPersonalTokenPublishesTheCurrentVersionQuietly(t *testing.T) {
 }
 
 // TestAPublishNotifiesUnderItsOwnTokensBucket: notify: true is capped per
-// TOKEN — an agent that spent its own page_update bucket does not silence a
-// script, one token past its cap is dropped, and another token of the same
-// owner still pushes.
+// TOKEN — an agent's page_update pushes nothing at all (page_tools.go), one
+// token past its cap is dropped, and another token of the same owner still
+// pushes.
 func TestAPublishNotifiesUnderItsOwnTokensBucket(t *testing.T) {
 	f := newPageFixture(t)
 	withPersonalTokens(f)
@@ -140,8 +140,8 @@ func TestAPublishNotifiesUnderItsOwnTokensBucket(t *testing.T) {
 	for i := 0; i < notifySenderBurst+1; i++ {
 		f.tool(t, f.agent, pageUpdateTool, map[string]any{"page_id": id, "blocks": json.RawMessage(`[{"type":"markdown","text":"agent ` + strconv.Itoa(i) + `"}]`)})
 	}
-	if n := f.updatedPushes(id); n != notifySenderBurst {
-		t.Fatalf("CONTROL: the agent's updates pushed %d; want its cap, %d", n, notifySenderBurst)
+	if n := f.updatedPushes(id); n != 0 {
+		t.Fatalf("CONTROL: the agent's updates pushed %d; want none", n)
 	}
 	first := pageBearer(mintPersonalToken(t, f.connFixture, f.owner))
 	for i := 0; i < notifySenderBurst+1; i++ {
@@ -149,14 +149,14 @@ func TestAPublishNotifiesUnderItsOwnTokensBucket(t *testing.T) {
 			t.Fatalf("script publish %d: %d %+v", i, w.Code, a)
 		}
 	}
-	if n := f.updatedPushes(id) - notifySenderBurst; n != notifySenderBurst {
-		t.Fatalf("one token's %d notified publishes pushed %d; want its own cap, %d (the agent's spent bucket not shared)", notifySenderBurst+1, n, notifySenderBurst)
+	if n := f.updatedPushes(id); n != notifySenderBurst {
+		t.Fatalf("one token's %d notified publishes pushed %d; want its own cap, %d", notifySenderBurst+1, n, notifySenderBurst)
 	}
 	second := pageBearer(mintPersonalToken(t, f.connFixture, f.owner))
 	if w, a := f.publish(t, id, mdBody("another script", `,"notify":true`), second); w.Code != http.StatusCreated {
 		t.Fatalf("the second token's publish: %d %+v", w.Code, a)
 	}
-	if n := f.updatedPushes(id) - 2*notifySenderBurst; n != 1 {
+	if n := f.updatedPushes(id) - notifySenderBurst; n != 1 {
 		t.Fatalf("another token's notified publish pushed %d; want 1 (its own bucket)", n)
 	}
 }

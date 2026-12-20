@@ -350,8 +350,7 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 			Parameters: objSchema(createProps, createReq...)},
 		{Type: "function", Name: pageUpdateTool,
 			Description: "Publish a new version of one of your pages. Its links keep working and show the new version; earlier versions are " +
-				"kept, and your owner can switch back to one. Your owner is notified of each new version (at most " + strconv.Itoa(notifySenderBurst) +
-				" such notifications per " + strconv.Itoa(int(notifySenderWindow/time.Minute)) + " minutes from you; each replaces the last), so publish when a version is worth a look. " +
+				"kept, and your owner can switch back to one. Your owner is not notified of a new version: they see the current one whenever they open the page. " +
 				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
@@ -626,10 +625,11 @@ func (s *Server) pageNext(ctx context.Context, c toolCaller, p pages.Page) strin
 // pagePublished tells the owner an agent published a NEW page: one push,
 // "Page ready: <title>", opening the owner's own view of it.
 //
-// A new VERSION is pushed too, by pageUpdated (notify_owner.go): under its
-// own toggle (page_updated) and the sender's own cap, so an agent iterating
-// on a page cannot flood. This push is the owner's page_published toggle, so
-// a muted owner gets none (and the drop is logged: goNotify).
+// An agent's new VERSION (page_update) pushes nothing: the owner hears of a
+// page once. Only a version the owner's own script publishes with notify
+// pushes (pageUpdated, notify_owner.go: its own page_updated toggle and the
+// token's own cap). This push is the owner's page_published toggle, so a
+// muted owner gets none (and the drop is logged: goNotify).
 //
 // An officer's page pushes nothing (byOfficer; officer_push.go): information.
 func (s *Server) pagePublished(p pages.Page, byOfficer bool) {
@@ -702,8 +702,10 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 		}
 		return pageToolRefusal("updated", id, err)
 	}
-	s.pageUpdated(caller.askerKey(), pageUpdatedRef{id: p.ID, owner: p.OwnerID, version: v.Version, title: p.Title, creator: p.Creator,
-		byOfficer: s.agentIsOfficer(ctx, c.AgentID, p.OwnerID)})
+	// 🔴 A NEW VERSION PUSHES NOTHING: the owner was told of the page once
+	// (pagePublished), and opening it shows the current version. Only the
+	// owner's own script asks for a version's push (the publish API's
+	// notify, pageUpdated).
 	return toolJSON(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
 		"size": pageSizeLine(size), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, blocks))
 }

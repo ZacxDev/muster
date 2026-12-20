@@ -856,7 +856,7 @@ command, path or URL, never what Claude said.
 
 | item | title | body |
 |---|---|---|
-| a question (an agent's, the chief's, an officer's, muster's own) | `<asker> asks` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question) |
+| a question (an agent's, the chief's, an officer's, muster's own) | `<asker> asks` | the question, on one line, then `Options: a · b · c` when it offered any — except muster's own ask about a [plugin message nobody acted on](plugins.md#a-message-the-chief-does-not-act-on), whose long fixed sentence would fill the body: its body is `From: <sender> · Subject: <subject>`, then the option (the page shows the whole question). That ask is listed and no longer pushed ([push.md](push.md#what-is-not-pushed)) |
 | a held question (a session's `AskUserQuestion`) | `<where> is asking` | the question (each one's first line, numbered, when it asks several), then one question's choices (in the push only: `attention_list` carries no `options` for it, as it is answered on its question card, not with `attention_answer`) |
 | a session's stop, with `MUSTER_SESSION_STATE=1` ([above](#stalled--waiting-session-state); a stall the classifier judged is not pushed unless the chief said notify) | `<where> needs you` / `<where> is stalled` | `Needs you · idle 12m`: its state and idle time only — except a stop waiting on a question muster can answer, which is pushed with that question's own title and body (the row above or the waiting session's below), under the stop's `attention-episode-<id>` tag |
 | a waiting session | `A session is waiting on you` | `Waiting: <tool name> · <where>`, or `Waiting: <where>` when its host names no tool |
@@ -1917,8 +1917,13 @@ owner's mirrored sessions may ask (no allowlist, by operator decision).
    (with `answered_by`) or, past the deadline, `expired`.
 
 The question itself is **not** on your Attention queue and is not pushed to
-your phone: it is the chief's first. It shows in the chief's thread, where its
-turn lands; you see it when the chief asks you. Its answer, once given, is
+your phone when it is asked: it is the chief's first. It shows in the chief's
+thread, where its turn lands; you see it when the chief asks you. **If the
+chief has not answered it 5 minutes after it was asked**, muster pushes it to
+you once — `<session> asked your chief, still unanswered`, no answer buttons,
+opening the asking session's page — and never once the chief answered it or it
+closed ([push.md](push.md#what-is-not-pushed)). Settled inside those 5 minutes,
+it sends nothing to your devices, not even a withdrawal. Its answer, once given, is
 listed under Answered like any mirrored session's — the chief's as *"Your
 chief's answer"*.
 

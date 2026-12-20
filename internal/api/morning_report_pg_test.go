@@ -108,7 +108,7 @@ func newMorningFixture(t *testing.T) *morningFixture {
 	}
 	now := f.day.Slot.Add(5 * time.Minute)
 	f.srv.now = func() time.Time { return now }
-	f.srv.ext.MorningReport = &MorningReport{Store: morning.NewPG(f.pool), Schedule: sched}
+	f.srv.ext.MorningReport = &MorningReport{Store: morning.NewPG(f.pool), Schedule: sched, Push: true}
 	f.srv.ext.Push = f.push
 	t.Cleanup(func() {
 		sys := authz.System(context.Background())

@@ -765,6 +765,11 @@ type Store interface {
 	// it (system scope); MarkQuestionTurn takes one's turn, once;
 	// UnmarkQuestionTurn gives it back.
 	QuestionsDue(ctx context.Context, limit int) ([]Ask, error)
+	// ChiefQuestionsOverdue is every owner's open questions to the chief
+	// asked at or before asked (system scope): the ones the chief has not
+	// answered within its grace, whose owner is told (internal/api
+	// push_quiet.go).
+	ChiefQuestionsOverdue(ctx context.Context, asked time.Time, limit int) ([]Ask, error)
 	MarkQuestionTurn(ctx context.Context, id int64) (bool, error)
 	UnmarkQuestionTurn(ctx context.Context, id int64) error
 	// AnswerFromSession records the operator's answer to an open ask, given
@@ -1563,6 +1568,15 @@ func (s *PGStore) AnswerByChief(ctx context.Context, id int64, answer string) (A
 func (s *PGStore) QuestionsDue(ctx context.Context, limit int) ([]Ask, error) {
 	return collect(s.pool.Query(sys(ctx), `SELECT `+cols+` FROM attention_asks
 		WHERE to_chief AND status = 'open' AND expires_at > now() AND chief_turn_at IS NULL ORDER BY id LIMIT $1`, limit))
+}
+
+// ChiefQuestionsOverdue is every owner's open questions to the chief created
+// at or before asked, whether or not their turn has started, oldest first, at
+// most limit (system scope: the attention sweep tells each one's owner, as
+// its owner).
+func (s *PGStore) ChiefQuestionsOverdue(ctx context.Context, asked time.Time, limit int) ([]Ask, error) {
+	return collect(s.pool.Query(sys(ctx), `SELECT `+cols+` FROM attention_asks
+		WHERE to_chief AND status = 'open' AND expires_at > now() AND created_at <= $1 ORDER BY id LIMIT $2`, asked, limit))
 }
 
 // MarkQuestionTurn takes question id's turn: one conditional UPDATE on its turn

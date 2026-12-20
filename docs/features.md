@@ -51,7 +51,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Session state](#session-state) | one push per stop (none for a stall the classifier judged); stalled / waiting rows on the Asks page; a Stalled mark in the agent list | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
 | [Fleet digest](#fleet-digest) | a card at the top of the chief panel grouping every one of your sessions by what it needs, with a drill-in per session | session state, the chief; for the pull-request groups, session routing + PR mail routing and the GitHub App | off | 1 line |
 | [Fleet Cairn](#fleet-cairn) | the chief can say which recorded Cairn work arc one of your sessions belongs to, and what its summary says is next | the chief, the mirror, and on each host the `cairn` client with `MUSTER_MIRROR_CAIRN=1` | off | 1 line + per machine |
-| [Morning report](#morning-report) | one notification each morning, on days something happened overnight, opening a page of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
+| [Morning report](#morning-report) | a page each morning of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage; a notification on days something happened only with `MUSTER_MORNING_REPORT_PUSH=1` | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
 | [Ask log](#ask-log) | every question an agent asks you, with your answer and how long it took, recorded for review — read it on the Asks page's **Log** tab or with `muster asks log` / `summary` | nothing | off | 1 line |
 | [Pages](#pages) | agents publish pages — showcases, questions, forms, uploads, their own script in a sandbox — and share them with a link anyone can open (live at once by default, and you are told; you can turn on asking first) | `MUSTER_PUBLIC_URL`; attachments for uploads | off | 1 line |
 | [Scheduled host jobs](#scheduled-host-jobs) | a fixed command a mirrored machine runs on a cron, its output a page, its failures in Attention | pages, a `muster-mirror` jobs file on the machine | off (no jobs declared) | per machine |
@@ -619,8 +619,10 @@ credentials: muster's server and the chief hold no Cairn credential.
 
 "While you were away": once a day, at 08:00 in one zone the server sets
 (the server's local zone by default, which is UTC in a container that names
-none), you get **one** notification — only on a day
-something happened overnight — that opens a page with four parts:
+none), muster writes you a report at `/morning/<date>` (the newest at
+`/morning`) — and, only with `MUSTER_MORNING_REPORT_PUSH=1`, **one**
+notification on a day something happened overnight that opens it. The page
+has four parts:
 
 1. **Waiting on you**: every question still open for you — the chief's, your
    sessions' and your agents' — as the Asks page's own cards, so you answer
@@ -675,8 +677,12 @@ or a question's text.
   `/etc/localtime`, else UTC. With Docker Compose set
   `MUSTER_MORNING_REPORT_TZ` itself: a `TZ` in `.env` does not reach muster.
 - **Turning it off:** unset it. No report is written and `/morning` answers 404.
-- **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one push a day at
-  08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ) …`, or with the zone unset
+- **Its notification:** off by default — the report decides nothing, so it
+  waits at `/morning` without buzzing a phone. `MUSTER_MORNING_REPORT_PUSH=1`
+  pushes it on a day something happened, once.
+- **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one report a day at
+  08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ), NOT PUSHED: it is at /morning
+  (MUSTER_MORNING_REPORT_PUSH is unset) …`, or with the zone unset
   `08:00 in the server's local zone, now UTC, UTC+00:00 …`; off, the line reads `morning report: OFF —
   MUSTER_MORNING_REPORT is unset`.
 

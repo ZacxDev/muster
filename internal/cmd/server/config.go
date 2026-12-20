@@ -382,8 +382,9 @@ const (
 	// The morning report (internal/morning; docs/features.md#morning-report):
 	// on/off, and the zone its fixed 08:00 is read in — a server setting,
 	// since muster stores no time zone per owner yet.
-	envMorningReport   = "MUSTER_MORNING_REPORT"
-	envMorningReportTZ = "MUSTER_MORNING_REPORT_TZ"
+	envMorningReport     = "MUSTER_MORNING_REPORT"
+	envMorningReportTZ   = "MUSTER_MORNING_REPORT_TZ"
+	envMorningReportPush = "MUSTER_MORNING_REPORT_PUSH"
 
 	// THE ASK LOG (internal/asklog, internal/api/ask_log.go, docs/asks.md;
 	// asklog_config.go parses them): its switch (off by default), how long
@@ -1099,6 +1100,10 @@ type config struct {
 	// which Go reads as UTC when the host names none).
 	MorningReport   bool
 	MorningReportAt morning.Schedule
+	// MorningReportPush sends each day's report to its owner's devices
+	// (MUSTER_MORNING_REPORT_PUSH=1; off by default: the report is stored
+	// and reachable either way).
+	MorningReportPush bool
 
 	// DialDenyPrivate is MUSTER_DIAL_DENY_PRIVATE=1 (off by default): the
 	// postgres connector dials its database through safedial (dialGuard).
@@ -2346,6 +2351,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.FleetDigest = envFlag(getenv, envFleetDigest)
 	c.FleetCairn = envFlag(getenv, envFleetCairn)
 	c.MorningReport = envFlag(getenv, envMorningReport)
+	c.MorningReportPush = envFlag(getenv, envMorningReportPush)
 	if c.MorningReportAt, err = parseMorningReportTZ(getenv(envMorningReportTZ)); err != nil {
 		return config{}, err
 	}

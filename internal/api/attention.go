@@ -135,6 +135,9 @@ type attentionState struct {
 	// pushedAt is when each session item was last pushed: a session that goes
 	// waiting again within attentionRepushAfter is not pushed again.
 	pushedAt map[string]time.Time
+	// chiefEscalated is every question to the chief this process pushed to
+	// its owner once its grace ran out (push_quiet.go), while it is open.
+	chiefEscalated map[int64]bool
 	// episodeWaiting is each owner's covered waiting windows (by item key) as the
 	// last hub nudge saw them, with session state on: only a window that
 	// STARTED waiting since is looked up and pushed as an episode
@@ -1698,7 +1701,11 @@ func attentionTag(key string) string { return "attention-" + key }
 // askSettled is every path that moved an ask out of open: clear its
 // notification, update the views, wake the waiters.
 func (s *Server) askSettled(a attention.Ask) {
-	s.attentionClear(a.Owner, attentionAskKey(a.ID))
+	// Only a notification that can have been shown is withdrawn
+	// (askWithdrawalOwed, push_quiet.go).
+	if s.askWithdrawalOwed(a, s.now()) {
+		s.attentionClear(a.Owner, attentionAskKey(a.ID))
+	}
 	s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 	// A confirmation card that would answer this ask can only be refused now:
 	// it is closed with it (host_stepup.go).
@@ -2021,6 +2028,9 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.wakeDraftOutcomesDue(ctx)
 		s.deliverDueWakes(ctx)
 		s.putDueQuestions(ctx)
+		// A question the chief left unanswered past its grace reaches its
+		// owner (push_quiet.go).
+		s.escalateChiefQuestions(ctx)
 		// An officer's task handed to the chief (officer_task_handoff.go).
 		s.putDueHandoffs(ctx)
 		s.expireDraftNotes(ctx)

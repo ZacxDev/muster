@@ -27,9 +27,11 @@ import (
 // THE MORNING REPORT ("while you were away"; docs/features.md#morning-report).
 //
 // Once a day, at 08:00 (morning.ReportHour) in MUSTER_MORNING_REPORT_TZ
-// (the server's local zone by default), every enabled person gets one push saying what
-// happened overnight — only on a day when something did (morning.Report.Quiet)
-// — and the push opens the report's page:
+// (the server's local zone by default), every enabled person gets a report of
+// what happened overnight, stored and drawn on the report's page — and, only
+// with MUSTER_MORNING_REPORT_PUSH=1 (off by default: the report decides
+// nothing), one push on a day when something happened (morning.Report.Quiet)
+// that opens it:
 //
 //	GET /morning          the newest report
 //	GET /morning/{date}   the report of a local date (2006-01-02)
@@ -72,6 +74,11 @@ import (
 type MorningReport struct {
 	Store    morning.Store
 	Schedule morning.Schedule
+	// Push sends the day's report to its owner's devices
+	// (MUSTER_MORNING_REPORT_PUSH=1). Off by default: the report is built,
+	// stored and served at /morning every day either way, but it decides
+	// nothing, so it does not buzz a phone unless asked to.
+	Push bool
 }
 
 // MorningReportInterval is how often the job looks for a due report.
@@ -130,8 +137,8 @@ func (s *Server) RunMorningReportSweep(ctx context.Context, interval time.Durati
 
 // MorningReportPass is one look for a due report: when today's report time
 // has passed (within morning.CatchUp), every owner without today's report gets
-// one, and a push when it is not a quiet day. It returns how many pushes it
-// sent.
+// one, and — with its push on (MorningReport.Push) — a push when it is not a
+// quiet day. It returns how many pushes it sent.
 func (s *Server) MorningReportPass(ctx context.Context) (int, error) {
 	mr := s.ext.MorningReport
 	if mr == nil {
@@ -162,7 +169,8 @@ func (s *Server) MorningReportPass(ctx context.Context) (int, error) {
 }
 
 // morningReportFor is owner's report of day, under octx (the owner's
-// principal): built and stored once, and pushed once when it is not quiet.
+// principal): built and stored once, and pushed once when it is not quiet
+// and the push is on (MorningReport.Push).
 // True when this call sent the push.
 func (s *Server) morningReportFor(octx context.Context, owner int64, day morning.Day) (bool, error) {
 	st := s.ext.MorningReport.Store
@@ -185,7 +193,12 @@ func (s *Server) morningReportFor(octx context.Context, owner int64, day morning
 			return false, nil
 		}
 	}
-	// 🔴 ONE RULE, ONE PLACE: whether this day pushes is ClaimPush's, in SQL —
+	// The report is stored; with its push off (the default) that is all:
+	// pushed_at stays empty, so the row says it was never sent.
+	if !s.ext.MorningReport.Push {
+		return false, nil
+	}
+	// 🔴 ONE RULE, ONE PLACE: with the push on, whether this day pushes is ClaimPush's, in SQL —
 	// never a quiet day, and never a day already pushed — so a restart, a
 	// second tick and a second replica all ask the same row the same question.
 	claimed, err := st.ClaimPush(octx, day.Date, s.now())
