@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -270,8 +271,14 @@ func TestPushItemRefs(t *testing.T) {
 
 // TestEveryPushTagFamilyNamesItsItem: pushTagItems declares exactly the
 // families pushTagFamilies does — a family sent and not declared here, or
-// declared here and no longer sent, fails — and each declares an item or
-// why it has none, never both.
+// declared here and no longer sent, fails — each declares an item or why it
+// has none, never both, and each declaration is what pushItemRef reads from
+// a tag of the family's shape (every "*" replaced by a number): the declared
+// Item type with that number as its id, or no item for a None. A family
+// whose key is a Go expression rather than a tag shape (notifyTag(),
+// morning.PushTag, w.tag, proposalEventID()) must be a None. "attention-*"
+// declares one type per key shape (attentionShapes), each read and each
+// covered.
 func TestEveryPushTagFamilyNamesItsItem(t *testing.T) {
 	var missing, extra []string
 	for fam := range pushTagFamilies {
@@ -291,5 +298,44 @@ func TestEveryPushTagFamilyNamesItsItem(t *testing.T) {
 	sort.Strings(extra)
 	if len(missing) > 0 || len(extra) > 0 {
 		t.Fatalf("push tag families with no item declaration: %v; declared and not a family: %v", missing, extra)
+	}
+	// attentionShapes are the attention-* tags whose key names an item, one
+	// per type "attention-*" declares.
+	attentionShapes := map[string]string{
+		"attention-ask-7": "ask", "attention-episode-7": "episode",
+		"attention-content-review-7": "content_set", "attention-draft-7": "draft",
+	}
+	for fam, it := range pushTagItems {
+		if strings.ContainsAny(fam, "().") {
+			if it.Item != "" {
+				t.Errorf("family %q is not a tag shape, so it can declare no item (declares %q)", fam, it.Item)
+			}
+			continue
+		}
+		if fam == "attention-*" {
+			want := strings.Split(it.Item, "|")
+			sort.Strings(want)
+			var got []string
+			for tag, typ := range attentionShapes {
+				if item, id := pushItemRef(tag); item != typ || id != 7 {
+					t.Errorf("family %q: tag %q reads as (%q, %d), want (%q, 7)", fam, tag, item, id, typ)
+				}
+				got = append(got, typ)
+			}
+			sort.Strings(got)
+			if strings.Join(got, "|") != strings.Join(want, "|") {
+				t.Errorf("family %q declares %v; its key shapes read %v", fam, want, got)
+			}
+			continue
+		}
+		tag := strings.ReplaceAll(fam, "*", "7")
+		item, id := pushItemRef(tag)
+		wantID := int64(7)
+		if it.Item == "" {
+			wantID = 0
+		}
+		if item != it.Item || id != wantID {
+			t.Errorf("family %q: a tag of its shape (%q) reads as item (%q, %d); its declaration says (%q, %d)", fam, tag, item, id, it.Item, wantID)
+		}
 	}
 }

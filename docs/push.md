@@ -412,6 +412,13 @@ any other code sends a push. Each row has:
 
 Rows older than 90 days are deleted by the retention pass.
 
+The table holds every push handed to the push service, so it also holds
+**withdrawals** (`type = 'withdraw'`: they show nothing and are never opened)
+and pushes to a person with **no device** (`devices = 0`: nothing reached a
+phone or a browser). A question such as "what share of notifications are
+opened" must leave both out — `WHERE type <> 'withdraw' AND devices > 0` —
+or it counts pushes nobody could have tapped.
+
 **How a question was answered (`attention_asks.answered_channel`).** Next to
 `answered_via` (unchanged: `browser`, `device`, `mcp`):
 

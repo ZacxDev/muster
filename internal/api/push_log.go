@@ -155,8 +155,10 @@ type pushTagItem struct {
 // pushTagItems declares, for EVERY tag family pushTagFamilies declares, which
 // item its pushes are recorded against. TestEveryPushTagFamilyNamesItsItem
 // holds the two maps to the same keys (a family sent and not declared here
-// fails) and each declaration to what pushItemRef reads from a real tag of
-// the family.
+// fails) and each declaration to what pushItemRef reads from a tag of the
+// family's shape (each "*" a number): its Item type, or none for None.
+// "attention-*" declares several types, one per key shape, each read from a
+// tag of that shape.
 var pushTagItems = map[string]pushTagItem{
 	// attention-ask-<id>, attention-episode-<id>, attention-content-review-<id>
 	// and attention-draft-<id> name an ask, a session episode, a content set
@@ -171,7 +173,7 @@ var pushTagItems = map[string]pushTagItem{
 	"officer-restart-held-*": {None: "an officer instance is named by its text name"},
 	"connector-*":            {Item: "connector_request"},
 	"pair-*":                 {Item: "pair_request"},
-	"w.tag":                  {Item: "the withdrawn item's own family"},
+	"w.tag":                  {None: "it re-sends another family's withdrawal under that family's own tag, recorded by that family's item"},
 
 	"agent-*-outcome":               {Item: "agent"},
 	"chief-reply-*":                 {Item: "chat_session"},
