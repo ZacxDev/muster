@@ -449,6 +449,18 @@ func (s *Server) handleAPIAgentMessages(w http.ResponseWriter, r *http.Request) 
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not list that agent's chat sessions"})
 		return
 	}
+	// NEVER ANOTHER PERSON'S CHAT WITH AN OFFICER (otherPersonsOfficerChat:
+	// agents.ClassifySessionKey, original or moved): not in the index — its
+	// title is the person's own words — and not readable by naming it
+	// (?session= below answers it as no session of this agent's). The
+	// caller's own chat with the officer, an HQ chat's lane and every other
+	// session stay, as on the agent page.
+	// ⚠ DEFENCE IN DEPTH, NOT A LIVE LEAK: no principal of this door reaches a
+	// TEAM's officer instance today (the shared hook token is user 1, a
+	// personal token has no team scope, a team token is refused — measured
+	// 404), and only a team's instance holds more than one person's chats. The
+	// rule is here so the door agrees with the agent page if that changes.
+	sessions = readableSessions(ctx, sessions)
 
 	// 🔴 AN EXPLICIT ?session= THAT DOES NOT BELONG TO THIS AGENT IS A 404, NOT
 	// SOMEBODY ELSE'S CONVERSATION. The id is a global sequence over chat_sessions,
