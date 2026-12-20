@@ -226,17 +226,25 @@ func TestALockedOfficerFetchesAChatFileOnlyWithItsScopedCredential(t *testing.T)
 		"a task agent": {Name: "chatfile-task-agent", Namespace: "chatfile-task-agent", Status: agents.StatusRunning, Kind: agents.KindClaudeCode, CCAccount: "acct-one"},
 		"the chief":    {Name: agents.ChiefName, Namespace: "chatfile-chief", Status: agents.StatusRunning, Kind: agents.KindClaudeCode, CCAccount: "acct-one"},
 	}
+	pgs := w.srv.ext.Agents.(*agents.PGStore)
 	for who, row := range others {
-		a, err := w.srv.ext.Agents.(*agents.PGStore).Create(w.ctx, row)
-		if err != nil {
-			t.Fatalf("create %s: %v", who, err)
+		// The chief's name is unique across the table: a chief another test
+		// of this package left behind is used as it is, its token restored.
+		a, err := pgs.GetByName(authz.System(w.ctx), row.Name)
+		if err == nil {
+			id, prev := a.ID, a.HooksToken
+			t.Cleanup(func() { _ = pgs.SetHooksToken(authz.System(context.Background()), id, prev) })
+		} else {
+			if a, err = pgs.Create(w.ctx, row); err != nil {
+				t.Fatalf("create %s: %v", who, err)
+			}
+			id := a.ID
+			t.Cleanup(func() {
+				_, _ = w.f.pool.Exec(authz.System(context.Background()), `DELETE FROM agents WHERE id = $1`, id)
+			})
 		}
-		id := a.ID
-		t.Cleanup(func() {
-			_, _ = w.f.pool.Exec(authz.System(context.Background()), `DELETE FROM agents WHERE id = $1`, id)
-		})
 		tok := "fixture-chatfile-" + strings.ReplaceAll(who, " ", "-")
-		if err := w.srv.ext.Agents.(*agents.PGStore).SetHooksToken(authz.System(w.ctx), a.ID, tok); err != nil {
+		if err := pgs.SetHooksToken(authz.System(w.ctx), a.ID, tok); err != nil {
 			t.Fatal(err)
 		}
 		if rec := fetch(good, tok); rec.Code != http.StatusNotFound {
