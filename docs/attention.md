@@ -1917,13 +1917,8 @@ owner's mirrored sessions may ask (no allowlist, by operator decision).
    (with `answered_by`) or, past the deadline, `expired`.
 
 The question itself is **not** on your Attention queue and is not pushed to
-your phone when it is asked: it is the chief's first. It shows in the chief's
-thread, where its turn lands; you see it when the chief asks you. **If the
-chief has not answered it 5 minutes after it was asked**, muster pushes it to
-you once — `<session> asked your chief, still unanswered`, no answer buttons,
-opening the asking session's page — and never once the chief answered it or it
-closed ([push.md](push.md#what-is-not-pushed)). Settled inside those 5 minutes,
-it sends nothing to your devices, not even a withdrawal. Its answer, once given, is
+your phone: it is the chief's first. It shows in the chief's thread, where its
+turn lands; you see it when the chief asks you. Its answer, once given, is
 listed under Answered like any mirrored session's — the chief's as *"Your
 chief's answer"*.
 

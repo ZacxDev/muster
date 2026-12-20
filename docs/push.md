@@ -283,26 +283,19 @@ when it has answered — but not while you are watching it answer.
 
 A push is for a decision only you can make. These are listed and counted as
 before, and send nothing to your devices (`internal/api/push_quiet.go` for the
-asks, `page_tools.go` for pages, `morning_report.go` for the report):
+ask, `page_tools.go` for pages, `morning_report.go` for the report):
 
 | what | where it is instead | why |
 |---|---|---|
 | muster's own question about a plugin message nothing routed — a direct message or agent mail muster could not place in a session (`… Not routed to a session …`) | the Asks page and its badge, with **No action needed** | its answer settles the message and sends nothing to anybody |
-| a question a session put to your chief (`chief_ask`) | the chief's chat, where the chief answers it | the chief answers it, as a rule within a minute. **If it is still open 5 minutes after it was asked**, it is pushed to you once (`attention`, titled `<session> asked your chief, still unanswered`, no answer buttons), opening the asking session's page (the Asks page when muster cannot name it); never once the chief answered it or it closed, and not again after a restart. A session whose chief is off or away is told to ask you directly, and that ask is pushed at once, as before |
 | a new version of a page an agent published (`page_update`) | the page, which shows its current version when you open it | you heard of the page once (`Page ready`); only your own script's publish with `notify` pushes a version |
-| the morning report, unless `MUSTER_MORNING_REPORT_PUSH=1` | `/morning` | it decides nothing ([configuration.md](configuration.md)) |
+| the morning report, unless `MUSTER_MORNING_REPORT_PUSH=1` | the chief panel's **This morning** link (once today's report is written), and `/morning` | it decides nothing ([configuration.md](configuration.md)) |
 
 Still pushed, unchanged: step-up confirmations, owner cards, phone decision
 cards (an officer's outreach batch included: nothing is sent until you tick
 it), officers' asks, access-key asks, dispatched agents' and mirrored
 sessions' asks, the stop ask of an agent muster auto-started, waiting and
 stalled sessions.
-
-A notification that was never shown is never withdrawn either: settling one
-of the questions above sends no `resolved` to your devices — a question to the
-chief settled inside its 5 minutes, or a routing question this server process
-filed (one filed before the upgrade, or by an earlier process, was pushed, so
-it is withdrawn as before).
 
 ### When a notification is withdrawn
 

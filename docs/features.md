@@ -678,8 +678,10 @@ or a question's text.
   `MUSTER_MORNING_REPORT_TZ` itself: a `TZ` in `.env` does not reach muster.
 - **Turning it off:** unset it. No report is written and `/morning` answers 404.
 - **Its notification:** off by default — the report decides nothing, so it
-  waits at `/morning` without buzzing a phone. `MUSTER_MORNING_REPORT_PUSH=1`
-  pushes it on a day something happened, once.
+  waits without buzzing a phone: once today's report is written, the chief
+  panel shows **This morning** above the chat, opening it (and `/morning` is
+  always the newest). `MUSTER_MORNING_REPORT_PUSH=1` pushes it on a day
+  something happened, once.
 - **Check:** `morning report: ON (MUSTER_MORNING_REPORT=1) — one report a day at
   08:00 Europe/Berlin (MUSTER_MORNING_REPORT_TZ), NOT PUSHED: it is at /morning
   (MUSTER_MORNING_REPORT_PUSH is unset) …`, or with the zone unset

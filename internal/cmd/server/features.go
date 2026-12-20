@@ -189,7 +189,7 @@ func featureCatalog() []features.Feature {
 		{ID: features.MorningReport, Name: "Morning report",
 			PlainName:   "Morning report",
 			OneLine:     "A page each morning: what's waiting on you, what's done, what's stuck.",
-			Description: "A report each morning, at /morning, of what's waiting on you, what got done overnight, what's stuck and the night's usage. It sends a notification only when that is turned on.",
+			Description: "A report each morning of what's waiting on you, what got done overnight, what's stuck and the night's usage, opened from the chief panel's This morning link. It sends a notification only when that is turned on.",
 			Enable:      []features.Var{is(envMorningReport, "1")},
 			Settings:    []string{envMorningReportTZ, envMorningReportPush}},
 		{ID: features.AskLog, Name: "Ask log",

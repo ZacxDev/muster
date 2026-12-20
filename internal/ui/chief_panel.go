@@ -164,6 +164,28 @@ type ChiefPanelView struct {
 	// about this", fleet_digest.go): the panel script puts it in the box once
 	// the body lands, after any draft already there, and sends nothing.
 	Prefill string
+	// MorningLink is today's morning report's page when it exists ("" for
+	// none): drawn as "This morning" above the chat, the way into a report
+	// that is not pushed by default (internal/api morning_report.go).
+	MorningLink string
+}
+
+// chiefMorningAttr marks the panel's "This morning" link.
+const chiefMorningAttr = "data-chief-morning"
+
+// ChiefMorningLinkText is the panel's link to today's morning report.
+const ChiefMorningLinkText = "This morning"
+
+// chiefMorningLink is the panel's way into today's morning report: one line,
+// in plain words, above the chat.
+func chiefMorningLink(href string) g.Node {
+	return A(
+		Href(href),
+		g.Attr(chiefMorningAttr, ""),
+		Class("press mb-2 inline-flex min-h-[44px] flex-none items-center gap-1.5 self-start text-sm"),
+		Span(Class("font-medium text-accent underline"), g.Text(ChiefMorningLinkText)),
+		Span(Class("text-xs text-muted"), g.Text("what happened while you were away")),
+	)
 }
 
 // ChiefPanelSubtitle is the line under "Chief" in its panel's header: what
@@ -312,6 +334,9 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 	}
 	return g.Group{
 		chiefPanelActions(v),
+		// Today's morning report, when there is one: above the chat, outside
+		// its column (the column's sheet covers that column whole).
+		g.If(v.MorningLink != "", chiefMorningLink(v.MorningLink)),
 		Div(
 			// 🔴 `relative` IS LOAD-BEARING, NOT COSMETIC. It makes THIS element the
 			// containing block for the chief's sheet's `absolute inset-0`

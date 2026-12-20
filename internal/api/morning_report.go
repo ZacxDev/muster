@@ -76,8 +76,9 @@ type MorningReport struct {
 	Schedule morning.Schedule
 	// Push sends the day's report to its owner's devices
 	// (MUSTER_MORNING_REPORT_PUSH=1). Off by default: the report is built,
-	// stored and served at /morning every day either way, but it decides
-	// nothing, so it does not buzz a phone unless asked to.
+	// stored, served at /morning and linked from the chief panel
+	// (morningLink) every day either way, but it decides nothing, so it does
+	// not buzz a phone unless asked to.
 	Push bool
 }
 
@@ -213,6 +214,31 @@ func (s *Server) morningReportFor(octx context.Context, owner int64, day morning
 		Data:  map[string]string{"url": morningDatePath(day.Date)},
 	}, nil)
 	return true, nil
+}
+
+// morningLink is the chief panel's way into today's morning report (ctx's
+// principal's own, today in the report's zone): its page when that report
+// exists, "" when the report is off, not written yet, or cannot be read. With
+// its push off by default, this is where the report is found.
+func (s *Server) morningLink(ctx context.Context) string {
+	mr := s.ext.MorningReport
+	if mr == nil || mr.Store == nil {
+		return ""
+	}
+	loc := mr.Schedule.Loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	date := s.now().In(loc).Format("2006-01-02")
+	_, have, err := mr.Store.Get(ctx, date)
+	if err != nil {
+		s.logger.Printf("morning report: read today's for the chief panel: %v", err)
+		return ""
+	}
+	if !have {
+		return ""
+	}
+	return morningDatePath(date)
 }
 
 // capLines is ls cut to morningLinesMax.

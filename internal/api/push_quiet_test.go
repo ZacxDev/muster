@@ -5,7 +5,6 @@ import (
 	"io"
 	"log"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -21,53 +20,11 @@ import (
 // devices are pairPushes (every payload, withdrawals included), and the
 // re-checks one fan-out later are captured, never run.
 
-// The contract, as literals (never read back from the code under test): a
-// question to the chief waits 5 minutes for the chief before its owner is
-// told, and that push's title ends so.
-const (
-	wantChiefGrace       = 5 * time.Minute
-	wantChiefTitleSuffix = " asked your chief, still unanswered"
-)
-
-// quietAsks is the attention store in memory: the asks by id. Every sweep
-// read finds nothing but ChiefQuestionsOverdue, which keeps the SQL's
-// contract (internal/attention ChiefQuestionsOverdue): every open question to
-// the chief created at or before asked, oldest first. The rest of
-// attention.Store is nil: a call to it panics.
+// quietAsks is the attention store, unused by the paths under test: a call
+// to it panics.
 type quietAsks struct {
 	attention.Store
-	mu   sync.Mutex
-	asks map[int64]attention.Ask
-	// gets counts Get calls (the sweep's re-read as the owner).
-	gets int
 }
-
-func (m *quietAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.gets++
-	a, ok := m.asks[id]
-	if !ok {
-		return attention.Ask{}, attention.ErrNotFound
-	}
-	return a, nil
-}
-
-func (m *quietAsks) ChiefQuestionsOverdue(_ context.Context, asked time.Time, limit int) ([]attention.Ask, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var out []attention.Ask
-	for id := int64(1); id < 1000 && len(out) < limit; id++ {
-		if a, ok := m.asks[id]; ok && a.ToChief && a.Status == attention.Open && !a.CreatedAt.After(asked) {
-			out = append(out, a)
-		}
-	}
-	return out, nil
-}
-
-// The attention sweep's other reads find nothing.
-func (m *quietAsks) ExpireDue(context.Context) ([]attention.Ask, error)       { return nil, nil }
-func (m *quietAsks) QuestionsDue(context.Context, int) ([]attention.Ask, error) { return nil, nil }
 
 // quietServer is a server on asks with pushes captured, its clock at
 // startedAt+at and its re-checks captured (never run).
@@ -104,20 +61,13 @@ func routingAsk(id int64, at time.Time) attention.Ask {
 		PluginMessageID: 77, CreatedAt: at, ExpiresAt: at.Add(time.Hour)}
 }
 
-// chiefQuestion is a mirrored session's question to the chief, created at.
-func chiefQuestion(id int64, at time.Time) attention.Ask {
-	return attention.Ask{ID: id, Owner: 1, Kind: attention.KindAsk, Status: attention.Open, ToChief: true,
-		Asker:    attention.Asker{MirrorHost: "host-a", MirrorSession: "sess-" + string(rune('a'+id%26)), Label: "worker"},
-		Question: "Which branch should I rebase on?", CreatedAt: at, ExpiresAt: at.Add(time.Hour)}
-}
-
 // TestMustersRoutingAskIsListedButNeverPushed: muster's own ask about a plugin
 // message nothing routed is filed with no push, and the update its suggested
 // replies would send is not sent either. CONTROL: the same system ask with no
 // plugin message (any other muster ask) is pushed as before. RED at the base,
 // where askFiled pushed every ask.
 func TestMustersRoutingAskIsListedButNeverPushed(t *testing.T) {
-	s, pushes := quietServer(t, &quietAsks{asks: map[int64]attention.Ask{}}, time.Minute)
+	s, pushes := quietServer(t, &quietAsks{}, time.Minute)
 	a := routingAsk(41, s.now())
 	s.askFiled(a)
 	s.repushAsk(a)
@@ -132,105 +82,6 @@ func TestMustersRoutingAskIsListedButNeverPushed(t *testing.T) {
 	if got := pushes.shown(attentionTag(attentionAskKey(42))); len(got) != 1 {
 		t.Fatalf("CONTROL: another muster ask pushed %d notification(s); want 1", len(got))
 	}
-}
-
-// TestANotificationThatWasNeverShownIsNotWithdrawn: settling an ask sends a
-// withdrawal only when its notification can have been shown. A question to
-// the chief settled inside wantChiefGrace, and a routing ask this process
-// filed, send none; the same question settled past its grace, a routing ask
-// an earlier process filed (and pushed), and an ordinary ask are withdrawn.
-// RED at the base, which withdrew every settled ask.
-func TestANotificationThatWasNeverShownIsNotWithdrawn(t *testing.T) {
-	s, pushes := quietServer(t, &quietAsks{asks: map[int64]attention.Ask{}}, 20*time.Minute)
-	now := s.now()
-	ordinary := attention.Ask{ID: 50, Owner: 1, Kind: attention.KindAsk, Asker: attention.Asker{AgentID: 9, Label: "w"}, CreatedAt: now.Add(-time.Minute)}
-	for _, tc := range []struct {
-		name     string
-		a        attention.Ask
-		withdraw bool
-	}{
-		{"a question to the chief answered after 40 s", chiefQuestion(51, now.Add(-40*time.Second)), false},
-		{"a question to the chief answered a second inside its grace", chiefQuestion(52, now.Add(-wantChiefGrace+time.Second)), false},
-		{"a question to the chief answered at its grace", chiefQuestion(53, now.Add(-wantChiefGrace)), true},
-		{"a question to the chief answered after 12 minutes", chiefQuestion(54, now.Add(-12*time.Minute)), true},
-		{"a routing ask this process filed", routingAsk(55, s.startedAt.Add(time.Minute)), false},
-		{"a routing ask an earlier process filed", routingAsk(56, s.startedAt.Add(-time.Minute)), true},
-		{"an agent's ask", ordinary, true},
-	} {
-		s.askSettled(tc.a)
-		s.WaitForPushes()
-		got := len(pushes.withdrawnTo(attentionTag(attentionAskKey(tc.a.ID))))
-		if (got > 0) != tc.withdraw {
-			t.Errorf("%s: %d withdrawal(s); want withdrawn=%v", tc.name, got, tc.withdraw)
-		}
-	}
-}
-
-// TestAQuestionTheChiefLeavesUnansweredReachesItsOwnerAfterItsGrace: one
-// attention sweep pushes the owner every question to the chief still open
-// wantChiefGrace after it was asked — once: a second sweep sends nothing
-// again. Not pushed: one asked a minute ago, one the chief answered between
-// the listing and the push (the re-read), and one whose grace ran out before
-// this process started (an earlier process was due to push it). The push
-// opens the Asks page (no session to name here), carries no answer chips, and
-// its title says the chief has not answered. RED at the base, whose sweep
-// never pushed a question to the chief at all.
-func TestAQuestionTheChiefLeavesUnansweredReachesItsOwnerAfterItsGrace(t *testing.T) {
-	asks := &quietAsks{asks: map[int64]attention.Ask{}}
-	s, pushes := quietServer(t, asks, 30*time.Minute)
-	now := s.now()
-	overdue := chiefQuestion(61, now.Add(-6*time.Minute))
-	young := chiefQuestion(62, now.Add(-time.Minute))
-	answered := chiefQuestion(63, now.Add(-7*time.Minute))
-	beforeStart := chiefQuestion(64, s.startedAt.Add(-wantChiefGrace-time.Second))
-	for _, a := range []attention.Ask{overdue, young, answered, beforeStart} {
-		asks.asks[a.ID] = a
-	}
-	// The listing still sees 63 open; the owner's re-read finds it answered.
-	settled := answered
-	settled.Status = attention.Answered
-	s.ext.Attention = &answeredGet{quietAsks: asks, answered: map[int64]attention.Ask{answered.ID: settled}}
-	sweep := func() {
-		// One pass: a cancelled context ends the sweep after its first round.
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		s.RunAttentionSweep(ctx, time.Hour)
-		s.WaitForPushes()
-	}
-	sweep()
-	got := pushes.shown(attentionTag(attentionAskKey(overdue.ID)))
-	if len(got) != 1 {
-		t.Fatalf("the overdue question pushed %d notification(s); want 1", len(got))
-	}
-	if !strings.HasSuffix(got[0].Title, wantChiefTitleSuffix) || got[0].Data["url"] != attentionPath {
-		t.Fatalf("the push: title %q url %q; want a title ending %q, opening %s", got[0].Title, got[0].Data["url"], wantChiefTitleSuffix, attentionPath)
-	}
-	if got[0].Ask != nil || got[0].AskActions {
-		t.Fatalf("the push carries an answer (ask %+v, signed actions %v); want none: the question is the chief's", got[0].Ask, got[0].AskActions)
-	}
-	for _, a := range []attention.Ask{young, answered, beforeStart} {
-		if n := len(pushes.shown(attentionTag(attentionAskKey(a.ID)))); n != 0 {
-			t.Errorf("question %d pushed %d notification(s); want none", a.ID, n)
-		}
-	}
-	sweep()
-	if n := len(pushes.shown(attentionTag(attentionAskKey(overdue.ID)))); n != 1 {
-		t.Fatalf("after a second sweep the overdue question was pushed %d times; want still 1", n)
-	}
-}
-
-// answeredGet is quietAsks whose Get returns answered's asks as they are now
-// (settled after the listing read them open).
-type answeredGet struct {
-	*quietAsks
-	answered map[int64]attention.Ask
-}
-
-func (m *answeredGet) Get(ctx context.Context, id int64) (attention.Ask, error) {
-	if a, ok := m.answered[id]; ok {
-		return a, nil
-	}
-	return m.quietAsks.Get(ctx, id)
 }
 
 // quietPages is the pages store in memory, for page_update and page_create:
