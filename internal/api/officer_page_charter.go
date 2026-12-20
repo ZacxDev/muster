@@ -379,7 +379,7 @@ func (s *Server) handleOfficerCharter(w http.ResponseWriter, r *http.Request) {
 // (refreshProblem).
 func refreshOutcome(res officers.RefreshResult, err error) (notice, problem string) {
 	if err != nil || len(res.NotStopped) > 0 || len(res.NotStarted) > 0 {
-		return "", refreshProblem(res, err)
+		return "", refreshProblem(res, err, "Save and refresh")
 	}
 	switch {
 	case len(res.Restarted) == 0:
@@ -395,11 +395,14 @@ func refreshOutcome(res officers.RefreshResult, err error) (notice, problem stri
 // restarted, which could not be stopped (they keep their old conversation),
 // and which were stopped and not started again (they start with their next
 // work). err is a failure before any of that: nothing was restarted.
-func refreshProblem(res officers.RefreshResult, err error) string {
+//
+// again is the action that retries it, in the page's words ("Save and
+// refresh"; Change model's "Save").
+func refreshProblem(res officers.RefreshResult, err error, again string) string {
 	parts := []string{"Saved."}
 	total := len(res.Restarted) + len(res.NotStopped) + len(res.NotStarted)
 	if err != nil && len(res.NotStarted) == 0 && len(res.NotStopped) == 0 {
-		return "Saved, but it could not be restarted just now: try Save and refresh again in a moment."
+		return "Saved, but it could not be restarted just now: try " + again + " again in a moment."
 	}
 	parts = append(parts, fmt.Sprintf("%d of its %d running copies restarted in a new conversation.", len(res.Restarted), total))
 	if n := len(res.NotStopped); n > 0 {
@@ -411,7 +414,7 @@ func refreshProblem(res officers.RefreshResult, err error) string {
 	if n := len(res.Unreleased); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d piece(s) of work they held go back to the queue in a few minutes.", n))
 	}
-	parts = append(parts, "Try Save and refresh again to restart the rest.")
+	parts = append(parts, "Try "+again+" again to restart the rest.")
 	return strings.Join(parts, " ")
 }
 

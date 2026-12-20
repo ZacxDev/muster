@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -188,5 +189,49 @@ func TestAnOverriddenModelIsLoggedAtBootAndOnEachChange(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("change lines:\n%q\nwant\n%q", got, want)
+	}
+}
+
+// TestAModelSaveSaysExactlyWhichCopiesRestarted: a save that restarts every
+// running copy is model-saved (none running: model-saved-idle); one that
+// restarts only some says the exact counts, as Save and refresh does, and
+// never that it "could not be restarted"; a failure before any restart says
+// nothing restarted. The retry is Change model's own Save.
+func TestAModelSaveSaysExactlyWhichCopiesRestarted(t *testing.T) {
+	for name, c := range map[string]struct {
+		res             officers.RefreshResult
+		err             error
+		notice, problem string
+	}{
+		"all":  {res: officers.RefreshResult{Restarted: []string{"officer-a-1", "officer-a-2"}}, notice: "model-saved"},
+		"none": {notice: "model-saved-idle"},
+		"some": {res: officers.RefreshResult{Restarted: []string{"officer-a-1"}, NotStarted: []string{"officer-a-2"}, NotStopped: []string{"officer-a-3"}},
+			problem: "Saved. 1 of its 3 running copies restarted in a new conversation. 1 could not be stopped and keep their old conversation. " +
+				"1 stopped and did not start again; they start with their next work. Try Save again to restart the rest."},
+		"before any": {err: errors.New("roster read failed"), problem: "Saved, but it could not be restarted just now: try Save again in a moment."},
+	} {
+		n, p := modelRedeployOutcome(c.res, c.err)
+		if n != c.notice || p != c.problem {
+			t.Errorf("%s: notice %q problem %q; want %q %q", name, n, p, c.notice, c.problem)
+		}
+	}
+}
+
+// TestAnEnvOfficerWithNoRecordHasNoChangeModel: an officer this server's
+// settings declare that muster keeps no record (def) of has nowhere to store
+// a chosen model, so it is offered no Change model — a save would only answer
+// "No such officer". Control: the same officer with a record is offered it.
+func TestAnEnvOfficerWithNoRecordHasNoChangeModel(t *testing.T) {
+	owner := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleMember, Via: authz.ViaSession})
+	o := officers.Officer{ID: "gtm:area", Owner: 1, Backend: officers.BackendBuiltin, Runtime: officers.RuntimePod, Model: "sonnet"}
+	none := viewOfEnv(o, nil)
+	if got := officerModelEditHTML(owner, officerScope{Owner: 1, Manage: true}, none); got != "" {
+		t.Errorf("an env officer with no record is offered Change model:\n%s", got)
+	}
+	if modelFixedReason(none) == "" || strings.Contains(envReadOnlyWords(none), "Its model") {
+		t.Errorf("an env officer with no record says its model is changed here: %q", envReadOnlyWords(none))
+	}
+	if got := officerModelEditHTML(owner, officerScope{Owner: 1, Manage: true}, viewOfEnv(o, &builtin.DefInfo{Officer: o.ID})); !strings.Contains(got, `action="/officers/gtm:area/model"`) {
+		t.Errorf("control: with a record it is not offered Change model:\n%s", got)
 	}
 }

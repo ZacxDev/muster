@@ -651,11 +651,14 @@ type declaredOfficerView struct {
 	// server's settings declare (officer_defs.model_set), over its declared
 	// DeclaredModel. ModelSettable: its model can be chosen on its page at all
 	// (officers.Officer.ModelSettable). The page reads them.
-	ModelChosen   bool     `json:"model_chosen,omitempty"`
-	DeclaredModel string   `json:"-"`
-	ModelSettable bool     `json:"-"`
-	InstanceSlug  string   `json:"instance_slug"`
-	Instances     []string `json:"instances"`
+	ModelChosen   bool   `json:"model_chosen,omitempty"`
+	DeclaredModel string `json:"-"`
+	ModelSettable bool   `json:"-"`
+	// noRecord: an env officer with no def in the store, so nothing on its
+	// page can hold a chosen model (Change model is not offered).
+	noRecord     bool
+	InstanceSlug string   `json:"instance_slug"`
+	Instances    []string `json:"instances"`
 	// Paused, Mode and EscalateTo are its def's (nil Paused: an env officer
 	// on HQ, which has no switch here).
 	Paused     *bool   `json:"paused,omitempty"`
@@ -717,7 +720,7 @@ func viewOfEnv(o officers.Officer, d *builtin.DefInfo) declaredOfficerView {
 	if d != nil && d.ModelSet != nil && o.ModelSettable() {
 		o, chosen = o.WithModelSet(*d.ModelSet), true
 	}
-	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
+	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), noRecord: d == nil, ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
 		Runtime: o.RuntimeKind(), Host: o.Host, RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
 		Connectors: noneIfNil(o.Connectors), ReadRepos: noneIfNil(o.ReadRepos), MaxInstances: o.MaxInstances, IdleAfter: o.IdleAfter.String(),
 		PollInterval: o.PollInterval.String(), Model: o.Model, InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}

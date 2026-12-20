@@ -130,6 +130,24 @@ func TestTheModelIsChosenOnThePageAndItsNextStartRunsIt(t *testing.T) {
 	if got := sessionModel(t, r, 1, rdA); got != "" {
 		t.Errorf("after Go back its next start runs %q, want the declared default", got)
 	}
+	// Choosing the model the server's settings declare (the account's
+	// default here) is Go back too: the page's choice is cleared, not stored
+	// as an override that would hide a later edit of those settings.
+	if rec := r.page(t, 1, http.MethodPost, path, url.Values{"model": {"opus"}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("save opus: %d", rec.Code)
+	}
+	if got := storedModelSet(t, r, 1, rdA); got != "opus" {
+		t.Fatalf("stored %s, want opus", got)
+	}
+	if rec := r.page(t, 1, http.MethodPost, path, url.Values{"model": {""}}); rec.Code != http.StatusSeeOther || !modelSavedNotice.MatchString(rec.Header().Get("Location")) {
+		t.Fatalf("choose the declared model: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := storedModelSet(t, r, 1, rdA); got != "NULL" {
+		t.Errorf("choosing the declared model stored %s, want NULL (cleared)", got)
+	}
+	if got := sessionModel(t, r, 1, rdA); got != "" {
+		t.Errorf("after choosing the declared model its next start runs %q", got)
+	}
 }
 
 // TestADeclaredOfficersModelIsItsOwnDeclaration: an officer declared in the

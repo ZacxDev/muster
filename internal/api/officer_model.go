@@ -55,10 +55,9 @@ const (
 
 // modelNotices are the model's notice codes (officerPageNotice reads them).
 var modelNotices = map[string]string{
-	"model-saved":       "Saved. It is restarting on the new model, in a new conversation.",
-	"model-saved-idle":  "Saved. It is not running now: it starts on the new model next time.",
-	"model-saved-later": "Saved. It could not be restarted just now, so it switches to the new model the next time it starts.",
-	"model-unchanged":   "Nothing changed: it already uses that model.",
+	"model-saved":      "Saved. It is restarting on the new model, in a new conversation.",
+	"model-saved-idle": "Saved. It is not running now: it starts on the new model next time.",
+	"model-unchanged":  "Nothing changed: it already uses that model.",
 }
 
 // OfficerModelEditorsOnly is the refusal of anyone who may not change it.
@@ -84,6 +83,8 @@ func modelFixedReason(v declaredOfficerView) string {
 		return "It runs on one of your machines, which uses its own model."
 	case v.ManagedBy != officers.ManagedByEnv && v.ManagedBy != officers.ManagedByDB:
 		return "It has nowhere to run yet, so it has no model to change."
+	case v.ManagedBy == officers.ManagedByEnv && v.noRecord:
+		return "Its model is set in this server's own settings: muster keeps no record of it to change it here."
 	case !v.ModelSettable:
 		return "It uses a different model for each kind of work, set in this server's own settings."
 	}
@@ -150,11 +151,21 @@ func (s *Server) handleOfficerModel(w http.ResponseWriter, r *http.Request) {
 			s.renderOfficerDetail(w, r, sc, id, http.StatusBadRequest, officerModelUnknown)
 			return
 		}
-		if m == v.Model {
+		switch {
+		case v.ManagedBy == officers.ManagedByEnv && m == v.DeclaredModel:
+			// The model this server's settings declare: no choice of the
+			// page's is kept over it (Go back), so a later edit of those
+			// settings is what runs.
+			if !v.ModelChosen {
+				s.officerActionDone(w, r, sc, id, "model-unchanged", nil)
+				return
+			}
+		case m == v.Model:
 			s.officerActionDone(w, r, sc, id, "model-unchanged", nil)
 			return
+		default:
+			model = &m
 		}
-		model = &m
 	}
 	p := authz.MustFrom(ctx)
 	res, err := s.officerStore.SetModel(ctx, sc.Owner, id, model, string(p.Via), !sc.Team)
@@ -184,23 +195,33 @@ func (s *Server) handleOfficerModel(w http.ResponseWriter, r *http.Request) {
 	if sc.Team {
 		s.auditTeam(ctx, actorOf(r), sc.Owner, builtin.ModelAuditAction, "officer_def:"+id, detail)
 	}
-	s.officerActionDone(w, r, sc, id, s.redeployOfficerModel(ctx, sc.Owner, id), nil)
+	notice, problem := s.redeployOfficerModel(ctx, sc.Owner, id)
+	if problem != "" {
+		// Saved, but not every running copy restarted: exactly what did not
+		// happen, in Save and refresh's words (refreshProblem).
+		s.renderOfficerDetail(w, r, sc, id, http.StatusInternalServerError, problem)
+		return
+	}
+	s.officerActionDone(w, r, sc, id, notice, nil)
 }
 
 // redeployOfficerModel puts owner's officer id on its saved model: the
 // roster reloaded (so a start builds its pod on it), then every running copy
 // restarted (refreshOfficer, Save and refresh's restart). It answers the
-// notice that says what happened. 🔴 DETACHED FROM THE REQUEST, as Save and
-// refresh is: a browser that goes away must not leave copies stopped.
-func (s *Server) redeployOfficerModel(ctx context.Context, owner int64, id string) string {
+// notice when every running copy restarted (modelRedeployOutcome), else the
+// problem saying exactly what did not. 🔴 DETACHED FROM THE REQUEST, as Save
+// and refresh is: a browser that goes away must not leave copies stopped.
+func (s *Server) redeployOfficerModel(ctx context.Context, owner int64, id string) (notice, problem string) {
 	if s.officerRT == nil {
-		return "model-saved-later"
+		// No officer runs on this server: its next start, wherever that is,
+		// reads the saved model.
+		return "model-saved-idle", ""
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshBudget)
 	defer cancel()
 	if err := s.reloadDeclaredOfficers(rctx); err != nil {
 		s.logger.Printf("officers: reload after %s's model changed (owner %d): %v", id, owner, err)
-		return "model-saved-later"
+		return modelRedeployOutcome(officers.RefreshResult{}, err)
 	}
 	key := ""
 	if s.officerRT.reg != nil {
@@ -209,15 +230,26 @@ func (s *Server) redeployOfficerModel(ctx context.Context, owner int64, id strin
 		}
 	}
 	res, err := s.refreshOfficer(rctx, owner, id, key)
-	notice, problem := refreshOutcome(res, err)
-	switch {
-	case problem != "":
+	notice, problem = modelRedeployOutcome(res, err)
+	if problem != "" {
 		s.logger.Printf("officers: restart after %s's model changed (owner %d): %+v, %v", id, owner, res, err)
-		return "model-saved-later"
-	case notice == "refreshed-idle":
-		return "model-saved-idle"
 	}
-	return "model-saved"
+	return notice, problem
+}
+
+// modelRedeployOutcome is Save and refresh's rule (refreshOutcome) for a
+// model's save: a notice when every running copy restarted (model-saved;
+// model-saved-idle when none was running), else the exact counts of what did
+// not happen (refreshProblem), retried with Change model's Save.
+func modelRedeployOutcome(res officers.RefreshResult, err error) (notice, problem string) {
+	n, _ := refreshOutcome(res, err)
+	if err != nil || len(res.NotStopped) > 0 || len(res.NotStarted) > 0 {
+		return "", refreshProblem(res, err, "Save")
+	}
+	if n == "refreshed-idle" {
+		return "model-saved-idle", ""
+	}
+	return "model-saved", ""
 }
 
 // officerModelEditHTML is the head card's Change model (beside what it
