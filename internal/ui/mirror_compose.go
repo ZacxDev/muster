@@ -134,6 +134,12 @@ type ComposerView struct {
 	// control does not vanish without a word. False draws nothing — the zero
 	// value is the composer as it was.
 	DictateOff, UploadOff bool
+	// UploadOffWhy, set beside UploadOff, is why THIS composer's paperclip is
+	// muted when the feature itself is on (an egress-locked officer cannot
+	// fetch a file's link): the muted paperclip then says it, and links
+	// nowhere — the Features page could not change it. "" is the feature-off
+	// paperclip (AttachOffLabel, linking to Features).
+	UploadOffWhy string
 	// Pinned draws the composer position:fixed to the bottom of the VISIBLE
 	// viewport instead of as the last in-flow child of the page's column, and
 	// adds composerPinScript. The page must reserve the room it takes
@@ -559,7 +565,7 @@ func mirrorComposer(v ComposerView) g.Node {
 				g.If(v.Chief != nil, viewChiefToggle(v.Chief)),
 				// The paperclip: a button of the row, never inside the box
 				// (attach.go), shown collapsed and open alike.
-				attachControlOrOff(composerAttach, upload, uploadOff),
+				attachControlOrOff(composerAttach, upload, uploadOff, v.UploadOffWhy),
 				// One row: the box, between the paperclip and the mic — and,
 				// while recording, the waveform in its place (dictate.go).
 				g.If(!twoRows, box),

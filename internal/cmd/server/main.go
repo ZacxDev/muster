@@ -1390,7 +1390,11 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 // caller.
 func officersConfig(cfg config, prov *agentprovision.Adapter) api.OfficersConfig {
 	return api.OfficersConfig{Officers: cfg.Officers, InstallSession: installSessionOn(prov),
-		ImagePullSecret: cfg.OfficerImagePullSecret, AutoRestart: cfg.OfficerAutoRestart}
+		ImagePullSecret: cfg.OfficerImagePullSecret, AutoRestart: cfg.OfficerAutoRestart,
+		// From the provisioner's own spec config: the network an officer's pod
+		// is built with. No provisioner, no pod officers (EnableOfficers
+		// refuses them): false, the fail-closed answer.
+		InstancesReachPublic: prov != nil && prov.OfficerReachesPublicAddresses()}
 }
 
 func installSessionOn(prov *agentprovision.Adapter) func(func(agents.Agent) (agentspec.ClaudeCodeSession, bool)) {

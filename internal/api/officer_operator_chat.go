@@ -323,10 +323,40 @@ func (s *Server) officerChatTurnMoved(uid int64, o officers.Officer) {
 // the page draws what follows it, the person's own words.
 const operatorChatHeaderEnd = "\n\n--- Your owner says:\n"
 
+// operatorChatHeaderStart opens the first turn's header (operatorChatHeader):
+// only a stored message that begins with it carries a header to cut
+// (operatorChatWords).
+const operatorChatHeaderStart = "[muster] This is a chat on your page in muster with your owner, a person, not queue work."
+
+// operatorChatWords is a stored user message of a person's chat with an
+// officer as its writer wrote it, and whether the chief wrote it: muster's
+// first-turn header cut off, then the chief's mark.
+//
+// 🔴 THE HEADER IS CUT ONLY FROM A MESSAGE THAT BEGINS WITH IT, AT ITS OWN
+// END (the first operatorChatHeaderEnd: the header holds no other). A person's
+// own words may contain operatorChatHeaderEnd; cut anywhere else, they lose
+// everything before it, and the Chat tab's in-flight turn (withTurnShown,
+// which holds the words as sent, no header) no longer matches its stored
+// message — the bubble is drawn twice.
+func operatorChatWords(text string) (words string, fromChief bool) {
+	if strings.HasPrefix(text, operatorChatHeaderStart) {
+		if _, after, found := strings.Cut(text, operatorChatHeaderEnd); found {
+			text = after
+		}
+	}
+	return chiefChatWords(text)
+}
+
+// chiefChatWords is text without the chief's mark (chiefChatMark), and
+// whether it had it.
+func chiefChatWords(text string) (string, bool) {
+	return strings.CutPrefix(text, chiefChatMark)
+}
+
 // operatorChatHeader is the first turn of a person's chat with officer o:
 // who it talks to, and what it may do here.
 func operatorChatHeader(o officers.Officer) string {
-	return fmt.Sprintf("[muster] This is a chat on your page in muster with your owner, a person, not queue work. Answer them in plain words, briefly. "+
+	return fmt.Sprintf(operatorChatHeaderStart+" Answer them in plain words, briefly. "+
 		"Call %s first if you have not loaded your charter in this session. Read your own state with %s. When they want something of yours approved "+
 		"(a draft, your outreach batch), call %s: muster shows them a confirm card with the exact text and media, and only their own click decides it — "+
 		"you cannot approve anything, ever. When they ask you to re-file or drop a refusal, use %s or %s: each also only shows them a card to confirm. You take no queue work here: "+
@@ -560,12 +590,7 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		msg := operatorChatMessage{Role: m.Role, Text: m.Content, At: m.CreatedAt}
 		switch m.Role {
 		case "user":
-			if _, after, found := strings.Cut(msg.Text, operatorChatHeaderEnd); found {
-				msg.Text = after
-			}
-			if after, found := strings.CutPrefix(msg.Text, chiefChatMark); found {
-				msg.Text, msg.FromChief = after, true
-			}
+			msg.Text, msg.FromChief = operatorChatWords(msg.Text)
 		case "assistant":
 		default:
 			continue

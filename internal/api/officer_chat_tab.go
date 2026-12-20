@@ -120,9 +120,10 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	name := ui.OfficerPlainName(v.Name, v.ID)
 	// THE composer, with every tool an agent's message box has
 	// (withComposerTools: the nonce, the microphone, the paperclip), its
-	// Send drawn at once in the conversation (Log).
-	cv := s.withComposerTools(ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
-		Log: officerChatMessagesID, DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)})
+	// Send drawn at once in the conversation (Log) — the paperclip muted
+	// where its instances cannot fetch a file's link (officerChatAttach).
+	cv := officerChatAttach(s.withComposerTools(ui.ComposerView{SendPath: officerChatPath(v.ID), Placeholder: "Message " + name, Aria: "Message to " + name,
+		Log: officerChatMessagesID, DraftKey: ui.OfficerChatDraftKey(authz.MustFrom(r.Context()).UserID, sc.Owner, v.ID)}), s.officerRT.reachPublic)
 	if sc.Team {
 		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
 	}
@@ -135,6 +136,27 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	_ = ui.OfficerChatComposer(cv).Render(&c)
 	b.WriteString(`<div data-officer-chat-composer>` + c.String() + `</div></section>`)
 	return b.String()
+}
+
+// officerChatAttachOffWords is the officer chat's muted paperclip, where its
+// instances cannot fetch a file's link: why, in plain words.
+const officerChatAttachOffWords = "It can't open files attached here: where it runs, it can't reach the link a file is sent as."
+
+// officerChatAttach is the Chat tab composer c's paperclip for an officer
+// whose instances reach (reach) or do not reach an arbitrary public address
+// (OfficersConfig.InstancesReachPublic, read off the network their pods are
+// built with). 🔴 A FILE IS SENT AS A LINK ON muster's PUBLIC URL
+// (docs/uploads.md), AND AN EGRESS-LOCKED POD REACHES ONLY muster's CONNECT
+// PORT (agentspec.claudeCodeNetworkFor): there the paperclip would hand the
+// officer a link it cannot open, so it is muted, saying why
+// (ComposerView.UploadOffWhy) — whether or not the server has attachments,
+// since turning them on would not change it. Where it can reach the link,
+// c is unchanged (the live paperclip, or the feature-off one).
+func officerChatAttach(c ui.ComposerView, reach bool) ui.ComposerView {
+	if !reach {
+		c.Upload, c.UploadOff, c.UploadOffWhy = "", true, officerChatAttachOffWords
+	}
+	return c
 }
 
 // officerChatPath is officer id's chat route (POST: a message to it).
@@ -242,12 +264,18 @@ const turnShownSkew = 2 * time.Second
 // failed (its reason is drawn under it). 🔴 A STORED MESSAGE IS THE TURN'S
 // ONLY WHEN IT IS DATED FROM THE TURN'S START ON (less turnShownSkew) AND
 // SAYS THE SAME WORDS: an earlier message of the same words (a second "yes")
-// is not this one. Both are read as the tab draws them (officerChatLines).
+// is not this one. Both are read as the tab draws them (operatorChatWords:
+// the stored one with its header cut, the turn's held without one).
 func withTurnShown(lines []ui.ChatLine, t operatorChatTurn) []ui.ChatLine {
 	if strings.TrimSpace(t.text) == "" {
 		return lines
 	}
-	turn := officerChatLines([]ui.ChatLine{{Role: "user", Kind: "text", Content: t.text, At: t.started}})[0]
+	// The words as sent (no header: the lane adds it to a first turn on its
+	// way to the instance), drawn as the stored message is (operatorChatWords).
+	turn := ui.ChatLine{Role: "user", Kind: "text", Content: t.text, At: t.started}
+	if words, chief := chiefChatWords(t.text); chief {
+		turn.Content, turn.Typer = words, "Your chief"
+	}
 	since := t.started.Add(-turnShownSkew)
 	for _, l := range lines {
 		if l.Role == "user" && (l.Kind == "" || l.Kind == "text") && !l.At.Before(since) && l.Content == turn.Content {
@@ -266,11 +294,9 @@ func officerChatLines(lines []ui.ChatLine) []ui.ChatLine {
 		if l.Role != "user" || (l.Kind != "" && l.Kind != "text") {
 			continue
 		}
-		if _, after, found := strings.Cut(l.Content, operatorChatHeaderEnd); found {
-			l.Content = after
-		}
-		if after, found := strings.CutPrefix(l.Content, chiefChatMark); found {
-			l.Content, l.Typer = after, "Your chief"
+		var chief bool
+		if l.Content, chief = operatorChatWords(l.Content); chief {
+			l.Typer = "Your chief"
 		}
 		lines[i] = l
 	}

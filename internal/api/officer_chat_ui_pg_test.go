@@ -42,7 +42,7 @@ func openTag(page, id string) string {
 // log, no clamp, and the conversation in an admin card.
 func TestTheOfficerChatHasTheAgentComposersTools(t *testing.T) {
 	gw := &laneChat{reply: func() (string, error) { return "ok", nil }}
-	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw, transcriber: stubTranscriber{}})
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw, transcriber: stubTranscriber{}, reachPublic: true})
 	wipeCards(t)
 	t.Cleanup(func() { wipeCards(t) })
 	page := w.officerPage()
@@ -79,6 +79,13 @@ func TestTheOfficerChatHasTheAgentComposersTools(t *testing.T) {
 	off := chatSection(w2.officerPage())
 	if !strings.Contains(off, `id="mv-dictate-off"`) || strings.Contains(off, `id="mv-dictate"`) {
 		t.Errorf("with dictation off the Chat tab draws the real mic, or no muted one:\n%.3000s", off)
+	}
+	// The same server's uploads, its officer's instances egress-locked (the
+	// zero value: Kubernetes pods): the muted paperclip saying why, never the
+	// live one — the officer could not fetch the file's link.
+	// RED at ff801cc72: the live paperclip, posting to /uploads.
+	if strings.Contains(off, `data-upload="`+ui.UploadPath+`"`) || !strings.Contains(openTag(off, "mv-attach-off"), `data-attach-unreachable`) {
+		t.Errorf("an egress-locked officer's Chat tab draws the live paperclip, or not the muted one saying why:\n%.3000s", off)
 	}
 }
 

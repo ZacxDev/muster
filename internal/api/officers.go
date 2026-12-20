@@ -111,6 +111,8 @@ type officerRuntime struct {
 	now       func() time.Time
 	// imagePullSecret is OfficersConfig.ImagePullSecret.
 	imagePullSecret string
+	// reachPublic is OfficersConfig.InstancesReachPublic.
+	reachPublic bool
 	// claimLocks serialises officer_claim per instance name (*sync.Mutex) for
 	// a capped judgement pool's one-claim rule (oneClaimRefusal) and a fresh
 	// pool's one item per conversation (freshClaimRefusal).
@@ -380,6 +382,14 @@ type OfficersConfig struct {
 	// (agentspec.ClaudeCodeSession.ImagePullSecret, which reaches the pod spec
 	// only beside that image). "" is none.
 	ImagePullSecret string
+	// InstancesReachPublic says a pod officer's instances may reach an
+	// arbitrary public address (agentprovision.Adapter.
+	// OfficerReachesPublicAddresses: read off the network their pods are built
+	// with) — so a link on muster's public URL, a file attached in its chat,
+	// is one they can fetch. False (the zero value, and every egress-locked
+	// officer on Kubernetes) draws the chat's paperclip muted, saying why
+	// (officerChatAttach): fail closed, never a link it cannot open.
+	InstancesReachPublic bool
 }
 
 // transcriptReader is the agent gateway's transcript read
@@ -645,7 +655,7 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		blocks:          cfg.ConnectorBlocks,
 		unclaimedAfter:  cfg.UnclaimedAfter,
 		claimOwner:      fmt.Sprintf("officer-reprompt/%s/%d", host, os.Getpid()),
-		imagePullSecret: cfg.ImagePullSecret}
+		imagePullSecret: cfg.ImagePullSecret, reachPublic: cfg.InstancesReachPublic}
 	if err := s.enableShips(cfg); err != nil {
 		s.officerRT = nil
 		return nil, err

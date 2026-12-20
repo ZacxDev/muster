@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -22,6 +23,11 @@ func TestWithTurnShownDrawsTheTurnUntilTheLaneStoresIt(t *testing.T) {
 	}
 	turn := func(text string) operatorChatTurn { return operatorChatTurn{text: text, started: start, running: true} }
 	user := func(text string, at time.Time) ui.ChatLine { return ui.ChatLine{Role: "user", Kind: "text", Content: text, At: at} }
+	// markedWords: a person's message holding the first turn's header end
+	// (operatorChatHeaderEnd, as a literal) — RED at ff801cc72: the stored
+	// first turn and the in-flight one were cut differently, so the bubble
+	// was drawn twice, and a later message lost "Before".
+	const markedWords = "Before\n\n--- Your owner says:\nafter"
 	for _, c := range []struct {
 		name  string
 		lines []ui.ChatLine
@@ -46,6 +52,17 @@ func TestWithTurnShownDrawsTheTurnUntilTheLaneStoresIt(t *testing.T) {
 		{"a chief's turn is drawn as the stored one is", nil, turn(chiefChatMark + "Check the queue"),
 			[]ui.ChatLine{{Role: "user", Kind: "text", Content: "Check the queue", At: start, Typer: "Your chief"}}},
 		{"no text: nothing", earlier, turn("  "), earlier},
+		// The person's own words may contain the header's end marker: the
+		// first turn (stored with muster's header) and a later one (stored
+		// without) are each drawn whole, and once.
+		{"a first message holding the header's marker: stored, not drawn twice",
+			officerChatLines([]ui.ChatLine{user(operatorChatHeader(officers.Officer{}) + markedWords, start.Add(40*time.Second))}), turn(markedWords),
+			[]ui.ChatLine{user(markedWords, start.Add(40*time.Second))}},
+		{"a later message holding the header's marker: drawn whole, once",
+			officerChatLines([]ui.ChatLine{user(markedWords, start.Add(40*time.Second))}), turn(markedWords),
+			[]ui.ChatLine{user(markedWords, start.Add(40*time.Second))}},
+		{"a first message holding the header's marker, not stored yet: drawn whole", nil, turn(markedWords),
+			[]ui.ChatLine{user(markedWords, start)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := withTurnShown(append([]ui.ChatLine(nil), c.lines...), c.t)

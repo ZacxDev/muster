@@ -1395,7 +1395,7 @@ func agentChatPane(v AgentDetailView) g.Node {
 				Class("flex w-full items-end gap-2"),
 				// The paperclip: the row's first control, as on a Terminal
 				// view's one-row composer ("[📎][box][🎤][Send]").
-				attachControlOrOff(chatAttach, v.Upload, v.UploadOff),
+				attachControlOrOff(chatAttach, v.Upload, v.UploadOff, ""),
 				// The SAME look as every other message box (composerInputClass,
 				// composerSendIconClass): a 16px input — iOS zooms the page on focusing
 				// a smaller one, and this one was 14px — and 44px targets; Send is

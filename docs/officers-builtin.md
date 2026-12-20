@@ -593,9 +593,14 @@ the page, as an agent's does (no card around it), and a long reply is folded
 to its last lines with **Show more**, as in every chat. Its message box is the
 one every agent view has: it grows with what you type, **Enter** sends and
 **Shift+Enter** starts a new line, what you type is kept as a draft for that
-officer on this device, it has the [microphone](dictation.md) and the
-[paperclip](uploads.md) when the server has dictation and attachments (muted,
-linking to the Features page, when it does not), and a message is sent without
+officer on this device, it has the [microphone](dictation.md) when the server
+has dictation (muted, linking to the Features page, when it does not) and the
+[paperclip](uploads.md#an-officers-chat) when the server has attachments **and
+the officer can fetch a file's link**. An officer in a pod (Kubernetes) cannot:
+its pod is egress-locked ([officers.md](officers.md#the-instances-network)),
+so it could never open the link a file is sent as, and its paperclip is muted,
+saying so. In the Compose container it is the live paperclip (muted, linking
+to the Features page, when the server has no attachments). A message is sent without
 leaving the page (with JavaScript off, the form is sent and you come back to
 the Chat tab). What you send shows at once at the end of the conversation,
 *Sending…*, and stays there as your message while it answers — while its

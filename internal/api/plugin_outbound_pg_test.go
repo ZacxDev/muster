@@ -169,6 +169,10 @@ type outboundFixture struct {
 	// transcriber, when set, is the server's speech-to-text service (set
 	// before anything starts, as pushes): a message box draws its mic.
 	transcriber Transcriber
+	// reachPublic is OfficersConfig.InstancesReachPublic: the officer's
+	// instances may fetch a link on muster's public URL (false, the zero
+	// value: egress-locked pods, the chat's paperclip muted).
+	reachPublic bool
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -271,7 +275,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	if err := store.PutDef(ctx, 1, builtin.Def{Officer: builtinOfficerID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store}
+	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store, InstancesReachPublic: fx.reachPublic}
 	if fx.usage != nil {
 		ocfg.UsageSource, ocfg.NoUsageRun = fx.usage, true
 	}
