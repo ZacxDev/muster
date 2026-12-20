@@ -229,9 +229,22 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 	// and starts nothing (s.sends, the agent send's own table: the person,
 	// the nonce and the officer and words together).
 	uid := authz.MustFrom(r.Context()).UserID
-	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+text)
+	// A follow-up on one of its runs (the Chat tab opened on a run:
+	// officer_run_chat.go) goes to that run's follow-up lane, never to the
+	// person's chat — and only for a run of THIS officer the person may open.
+	chat := personOfficerChat(uid, o)
+	back := ""
+	if raw := r.FormValue(officerRunParam); raw != "" {
+		run, ok := s.officerRunFor(r.Context(), sc, id, raw)
+		if !ok {
+			refuse(sc, id, http.StatusNotFound, officerRunGoneWords)
+			return
+		}
+		chat, back = runOfficerChat(uid, o, run), "&"+officerRunParam+"="+strconv.FormatInt(run.ID, 10)
+	}
+	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+chat.id+"\x00"+text)
 	if !repeat {
-		_, ok := s.startOperatorChat(r.Context(), o, uid, text)
+		_, ok := s.startOperatorChatIn(r.Context(), o, uid, chat, text)
 		finish(ok)
 		if !ok {
 			refuse(sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
@@ -242,7 +255,7 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	http.Redirect(w, r, withNotice(officerHref(sc, id, ""), "chat-sent")+"#"+officerChatSectionID, http.StatusSeeOther)
+	http.Redirect(w, r, withNotice(officerHref(sc, id, ""), "chat-sent")+back+"#"+officerChatSectionID, http.StatusSeeOther)
 }
 
 // heldRefusal is a ResponseWriter that keeps a refusal's status and drops
@@ -299,7 +312,13 @@ func officerChatRefusedWords(code int) string {
 // rule, the same usage booking (runOperatorChat). key is the turn's key in
 // officerChats; ok false while a turn of that chat is still running.
 func (s *Server) startOperatorChat(ctx context.Context, o officers.Officer, uid int64, text string) (key string, ok bool) {
-	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
+	return s.startOperatorChatIn(ctx, o, uid, personOfficerChat(uid, o), text)
+}
+
+// startOperatorChatIn is startOperatorChat in chat (the person's own chat
+// with o, or their follow-up on one of its runs: officerChat).
+func (s *Server) startOperatorChatIn(ctx context.Context, o officers.Officer, uid int64, chat officerChat, text string) (key string, ok bool) {
+	chatID := chat.id
 	key = operatorChatKey(o, chatID)
 	if !s.officerChats.begin(key, text, time.Now()) {
 		return key, false
@@ -312,11 +331,11 @@ func (s *Server) startOperatorChat(ctx context.Context, o officers.Officer, uid 
 	// owner's pages, by the instance's name — for a team officer, every
 	// member. A person's chat with an officer is that person's alone, and
 	// officerChatTurnMoved tells them, by the chat's own event id.
-	_, endCount := s.sessionTurns.beginEdge(officerChatSessionKey(uid, o))
+	_, endCount := s.sessionTurns.beginEdge(officers.ChatSessionKey(chatID))
 	// The person's open chats with it re-read: it is answering.
 	s.officerChatTurnMoved(uid, o)
 	bg := context.WithoutCancel(ctx)
-	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chatID, text, key, func() { endCount() }) })
+	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chat, text, key, func() { endCount() }) })
 	return key, true
 }
 
@@ -377,7 +396,8 @@ func chiefChatWords(text string) (string, bool) {
 //
 // 🔴 NEVER THE BUDGET: nothing here reads it (the turn of a held officer, or
 // one past its cap, is sent like any other).
-func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chatID, text, key string, endCount func()) {
+func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chat officerChat, text, key string, endCount func()) {
+	chatID := chat.id
 	failed, reply := "", ""
 	defer func() {
 		s.officerChats.end(key, failed, reply)
@@ -402,7 +422,7 @@ func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid in
 	}
 	deadline := time.Now().Add(operatorChatWait)
 	for {
-		reply, err = s.operatorChatTurn(ctx, lanes, o, n, chatID, text)
+		reply, err = s.operatorChatTurn(ctx, lanes, o, n, chat, text)
 		if err == nil || !errors.Is(err, errOperatorChatRetry) || time.Now().After(deadline) {
 			break
 		}
@@ -443,8 +463,10 @@ var (
 )
 
 // operatorChatTurn is one attempt at the turn: the lane's first turn carries
-// officers.OperatorChatHeader, and a sent turn is marked seen on the lane.
-func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chatID, text string) (string, error) {
+// officers.OperatorChatHeader (a run's follow-up: with what it follows up,
+// officerChat.firstTurn), and a sent turn is marked seen on the lane.
+func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chat officerChat, text string) (string, error) {
+	chatID := chat.id
 	ok, err := lanes.Supports(ctx, o, n)
 	switch {
 	case err != nil:
@@ -458,7 +480,7 @@ func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o
 	}
 	send := text
 	if marks.Seen == 0 {
-		send = officers.OperatorChatFirstTurn(o, text)
+		send = chat.firstTurn(o, text)
 	}
 	reply, err := lanes.Turn(ctx, o, n, chatID, send)
 	if errors.Is(err, officers.ErrChatLaneUnavailable) {

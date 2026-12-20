@@ -195,6 +195,11 @@ func (s *Server) howItRunsHTML(ctx context.Context, sc officerScope, v declaredO
 	}
 	rt.last, rt.working = s.lastRunOf(ctx, sc, v)
 	b.WriteString(runTimesHTML(rt, now))
+	if err == nil && len(list) > 0 {
+		// What each of its schedules' runs does, a tap each (operator: "show
+		// something that we can click on to see what the run actually does").
+		b.WriteString(runDoesHTML(sc, v.ID, list, s.runDoesOf(ctx, sc, v, list), now))
+	}
 	open := ""
 	if form.Refused {
 		open = " open"
@@ -302,7 +307,7 @@ func (s *Server) lastRunOf(ctx context.Context, sc officerScope, v declaredOffic
 			working = true
 			continue
 		}
-		return &lastRun{at: it.At, title: itemTitle(it), href: lastRunHref(it.ID, sc, v.ID)}, working
+		return &lastRun{at: it.At, title: itemTitle(it), href: lastRunLink(it.ID, sc, v.ID, s.officerChatAvailable(sc, v) && s.officerRT != nil)}, working
 	}
 	return nil, working
 }
@@ -314,6 +319,18 @@ func (s *Server) lastRunOf(ctx context.Context, sc officerScope, v declaredOffic
 // among others ("I'm back on the activity page … it seems kind of random").
 func lastRunHref(item int64, sc officerScope, id string) string {
 	return officerHref(sc, id, "") + joinQuery(sc, officerTabParam+"="+officerTabActivity) + "#" + runAnchor(item)
+}
+
+// lastRunLink is THE target of Last run's link (operator: "under how it runs
+// we can have last run … clicking into it … view the session as a chat"):
+// for a viewer who may chat with the officer (chat), that run opened as a
+// chat (runChatHref: its conversation, and a follow-up on it); for anyone
+// else, the run on the Activity tab (lastRunHref).
+func lastRunLink(item int64, sc officerScope, id string, chat bool) string {
+	if chat {
+		return runChatHref(sc, id, item)
+	}
+	return lastRunHref(item, sc, id)
 }
 
 // runTimesHTML is How it runs' top at now: "Next run" — in relative words
@@ -350,6 +367,90 @@ func runTimesHTML(rt runTimes, now time.Time) string {
 		b.WriteString(`<span class="block text-xs text-fg2" data-run-working>It is working on something now.</span>`)
 	}
 	b.WriteString(`</dd></dl>`)
+	return b.String()
+}
+
+// runDoes is what "What its runs do" draws beside its schedules: the version
+// of the instructions its runs work from now (0: not known), each
+// schedule's newest runs (by its name, newest first), and whether a run
+// opens as a chat for the viewer (else it opens on the Activity tab).
+type runDoes struct {
+	version int
+	runs    map[string][]builtin.Run
+	chat    bool
+}
+
+// runDoesShown is how many of each schedule's newest runs it lists.
+const runDoesShown = 3
+
+// runDoesOf reads runDoes for officer v and its schedules list (what cannot
+// be read is left out, logged).
+func (s *Server) runDoesOf(ctx context.Context, sc officerScope, v declaredOfficerView, list []builtin.Schedule) runDoes {
+	d := runDoes{chat: s.officerChatAvailable(sc, v) && s.officerRT != nil}
+	if c, ok := s.officerCharterOf(ctx, sc, v); ok {
+		d.version = c.Version
+	}
+	names := make([]string, 0, len(list))
+	for _, sch := range list {
+		names = append(names, sch.Name)
+	}
+	runs, err := s.officerStore.ScheduleRuns(ctx, sc.Owner, v.ID, names, runDoesShown)
+	if err != nil {
+		s.logger.Printf("officers: read %s's schedules' runs for How it runs: %v", v.ID, err)
+	}
+	d.runs = runs
+	return d
+}
+
+// runDoesHTML is "What its runs do": for each schedule of list, a tap that
+// opens what a run of it is — what starts it (its schedule, when next and
+// last: its time in words is its line under "Its schedules"), what it
+// is sent (runSentHTML: its prompt as written, or none), the instructions it
+// works from, and its newest runs, each opening as a chat (runChatHref) for a
+// viewer who may chat with it, else at its run on the Activity tab.
+func runDoesHTML(sc officerScope, officer string, list []builtin.Schedule, d runDoes, now time.Time) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-1" id="officer-run-does"><h3 class="text-sm font-semibold text-fg">What its runs do</h3><ul class="flex flex-col gap-1">`)
+	for _, sch := range list {
+		b.WriteString(`<li><details class="group min-w-0" data-run-does="` + esc(sch.Name) + `"><summary class="` + ui.OfficerDisclosureClass + `">` +
+			esc(scheduleDoesWords(sch)) + `</summary><div class="flex min-w-0 flex-col gap-2 py-2">`)
+		// Its timing, relatively: the time in words is its line below, once
+		// for every schedule at that time (scheduleGroups).
+		starts := "Its schedule starts it"
+		switch {
+		case !sch.Enabled:
+			starts = "Its schedule is switched off, so nothing starts it now"
+		case sch.NextFireAt != nil:
+			starts += ": next " + ui.RelativeUntil(*sch.NextFireAt, now)
+		}
+		if sch.LastFiredAt != nil {
+			starts += ", last " + ui.RelativeWhen(*sch.LastFiredAt, now)
+		}
+		starts += "."
+		b.WriteString(`<p class="text-sm text-fg" data-run-does-starts>` + esc(starts) + `</p>`)
+		b.WriteString(runSentHTML(sch.Payload, "Each run is sent"))
+		if d.version > 0 {
+			b.WriteString(`<p class="text-sm text-fg2" data-run-does-version="` + strconv.Itoa(d.version) + `">It works from its instructions, version ` + strconv.Itoa(d.version) + `. ` +
+				`<a href="` + esc(officerHref(sc, officer, "")+joinQuery(sc, officerTabParam+"="+officerTabOverview)+"#"+officerCharterID) + `" class="` + ui.OfficerFeedRunLinkClass + `" data-run-does-instructions>Read them</a></p>`)
+		}
+		if runs := d.runs[sch.Name]; len(runs) > 0 {
+			b.WriteString(`<p class="text-xs font-medium text-fg2">Its latest runs</p><ul class="flex flex-col gap-1" data-run-does-runs>`)
+			for _, run := range runs {
+				href := lastRunHref(run.ID, sc, officer)
+				if d.chat {
+					href = runChatHref(sc, officer, run.ID)
+				}
+				b.WriteString(`<li><a href="` + esc(href) + `" class="` + ui.OfficerLastRunLinkClass + `" data-run-does-run="` + strconv.FormatInt(run.ID, 10) + `">` +
+					ui.RelativeWhenHTML("", run.CreatedAt, now) + `<span class="min-w-0 break-words"> · ` + esc(runStateWords(run)) + ` · ` + esc(runTitle(run)) + `</span></a></li>`)
+			}
+			b.WriteString(`</ul>`)
+		} else {
+			b.WriteString(`<p class="text-xs text-fg2" data-run-does-none>It has not run yet.</p>`)
+		}
+		b.WriteString(`</div></details></li>`)
+	}
+	b.WriteString(`</ul></div>`)
 	return b.String()
 }
 

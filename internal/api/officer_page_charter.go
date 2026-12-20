@@ -287,7 +287,60 @@ func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v decl
 	if t, ok := s.instructionsState(ctx, sc, c); ok {
 		st = &t
 	}
-	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now())
+	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now()) + s.schedulePromptsOf(ctx, sc, v)
+}
+
+// schedulePromptsOf is what officer v's schedules send it, under its
+// Instructions (schedulePromptsHTML); "" when its schedules cannot be read.
+func (s *Server) schedulePromptsOf(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
+	if err != nil {
+		s.logger.Printf("officers: read %s's schedules for its instructions: %v", v.ID, err)
+		return ""
+	}
+	return schedulePromptsHTML(list)
+}
+
+// schedulePromptsHTML is, under an officer's Instructions, the prompts its
+// schedules send it with each run (operator: "if we have any injected prompts
+// that were running on the scheduled workflow, I think they should show up
+// here"): each schedule that carries one (builtin.SchedulePrompt), labelled
+// by what it is in words (schedulePromptLabel), its prompt as written, folded
+// to its first lines; with schedules and none carrying one, one line saying
+// its runs are sent nothing of their own; "" with no schedules.
+func schedulePromptsHTML(list []builtin.Schedule) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	n := 0
+	for _, sch := range list {
+		p := builtin.SchedulePrompt(sch.Payload)
+		if p == "" {
+			continue
+		}
+		n++
+		b.WriteString(`<li class="flex min-w-0 flex-col gap-1" data-schedule-prompt="` + html.EscapeString(sch.Name) + `"><span class="text-xs font-medium text-fg2">` +
+			html.EscapeString(schedulePromptLabel(sch)) + `</span>` + promptFoldHTML(p) + `</li>`)
+	}
+	if n == 0 {
+		return `<p class="text-xs text-fg2" id="officer-schedule-prompts" data-schedule-prompts="none">Its schedules send it no message of their own: each run works from these instructions.</p>`
+	}
+	return `<div class="flex min-w-0 flex-col gap-2" id="officer-schedule-prompts" data-schedule-prompts="` + strconv.Itoa(n) + `"><p class="text-xs font-medium text-fg2">What its schedules send it</p>` +
+		`<ul class="flex flex-col gap-2">` + b.String() + `</ul></div>`
+}
+
+// schedulePromptLabel is what a schedule's prompt is headed by, in words:
+// "Its daily run sends:", "Its regular run sends:" (the wizard's pass), "Its
+// run that posts to Instagram sends:".
+func schedulePromptLabel(sch builtin.Schedule) string {
+	if v := scheduleVenue(sch); v != "" {
+		return "Its run that posts to " + venueWords(v) + " sends:"
+	}
+	if sch.Name == "pass" {
+		return "Its regular run sends:"
+	}
+	return scheduleDoesWords(sch) + " sends:"
 }
 
 // charterNotices are the section's notice codes (officerNotices holds them).

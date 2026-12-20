@@ -161,7 +161,7 @@ func TestFeedRunHeading(t *testing.T) {
 		{at: now.Add(-90 * time.Minute), html: "<li>pass card</li>", item: 51,
 			trigger: builtin.ItemTrigger{ID: 51, Kind: "scheduled.pass", SubjectKey: "s-1", Schedule: "morning", CreatedAt: now.Add(-2*time.Hour - 5*time.Minute)}},
 		{at: now.Add(-3 * time.Hour), html: "<li>chief card</li>", kind: "chief", ownTrigger: triggerChief},
-	}, now)
+	}, now, false)
 	heads := regexp.MustCompile(`<li class="[^"]*"( id="[^"]*")? data-run="([^"]*)"><p [^>]*data-run-head>(.*?)</p>`).FindAllStringSubmatch(out, -1)
 	if len(heads) != 3 {
 		t.Fatalf("%d runs, want 3:\n%s", len(heads), out)
@@ -245,7 +245,7 @@ func TestFeedRunHeadingSessionAndEscaping(t *testing.T) {
 		}
 		return ""
 	}
-	out := feedRunsBody(officerScope{Owner: 1}, "example:officer", runs, triggers, sessionOf, now)
+	out := feedRunsBody(officerScope{Owner: 1}, "example:officer", runs, triggers, sessionOf, now, false)
 	head := func(item string) string {
 		m := regexp.MustCompile(`(?s)id="run-` + item + `"[^>]*><p [^>]*data-run-head>(.*?)</p>`).FindStringSubmatch(out)
 		if m == nil {

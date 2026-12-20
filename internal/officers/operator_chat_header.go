@@ -51,6 +51,39 @@ func OperatorChatFirstTurn(o Officer, words string) string {
 	return OperatorChatHeader(o) + words
 }
 
+// OperatorRunChatFirstTurn is the first turn of a person's FOLLOW-UP on one
+// of officer o's runs (OperatorRunChatID's lane) as the lane sends and stores
+// it: the chat's own header (so OperatorChatHeaderCut and OperatorChatStart
+// read it as every chat's first turn), with — before its end — which run
+// this follows up (about: muster's words, the run's record), then the
+// person's words. The lane is a new conversation: what it knows of the run
+// is about, and its own tools.
+//
+// 🔴 about IS FLATTENED TO ONE LINE AND CUT (runAboutMaxRunes): it carries
+// what the officer wrote (its headline, its report), and the header's end
+// (OperatorChatHeaderEnd) begins with a line break — so nothing in about
+// can end the header early and be drawn as the person's words.
+func OperatorRunChatFirstTurn(o Officer, about, words string) string {
+	return strings.TrimSuffix(OperatorChatHeader(o), OperatorChatHeaderEnd) + " " + RunFollowUpNote + " " + RunAboutLine(about) + OperatorChatHeaderEnd + words
+}
+
+// RunFollowUpNote opens what a follow-up's header says of its run.
+const RunFollowUpNote = "This chat follows up on one of your earlier runs; you are in a new conversation, not the one that run was in, " +
+	"and this is not queue work: do not claim, complete or re-run its item here. What muster records of that run:"
+
+// runAboutMaxRunes bounds a follow-up header's record of its run.
+const runAboutMaxRunes = 6000
+
+// RunAboutLine is about on one line (every run of white space one space),
+// cut to runAboutMaxRunes with an ellipsis.
+func RunAboutLine(about string) string {
+	line := strings.Join(strings.Fields(about), " ")
+	if r := []rune(line); len(r) > runAboutMaxRunes {
+		return string(r[:runAboutMaxRunes]) + "…"
+	}
+	return line
+}
+
 // OperatorChatHeaderCut is a stored user message of a person's chat with an
 // officer without muster's first-turn header (unchanged when it has none).
 //

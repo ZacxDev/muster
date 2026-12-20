@@ -311,6 +311,12 @@ type AgentDetailView struct {
 	// before the working row (and so in the log's version): an officer's
 	// confirm cards and why its last turn failed. nil draws nothing.
 	Tail g.Node
+	// Split, when set, is drawn inside #chat-log before Messages[SplitAt]
+	// (after the last message when SplitAt is past them): an officer's run
+	// opened as a chat draws the line between the run's conversation and
+	// the person's follow-up on it there. nil draws nothing.
+	Split   g.Node
+	SplitAt int
 }
 
 // SessionView is one chat session in the switcher.
@@ -1849,8 +1855,13 @@ func chatLogInner(v AgentDetailView) g.Node {
 	if now.IsZero() {
 		now = time.Now()
 	}
+	split := v.Split == nil
 	for i := 0; i < len(v.Messages); i++ {
 		m := v.Messages[i]
+		if !split && i >= v.SplitAt {
+			items = append(items, logItem{node: v.Split})
+			split = true
+		}
 		if !marked && m.ID >= v.MomentID {
 			items = append(items, logItem{node: momentMarker(v.MomentID)})
 			marked = true
@@ -1964,6 +1975,9 @@ func chatLogInner(v AgentDetailView) g.Node {
 	}
 	if !marked && len(v.Messages) > 0 {
 		items = append(items, logItem{node: momentMarker(v.MomentID)})
+	}
+	if !split {
+		items = append(items, logItem{node: v.Split})
 	}
 	if v.MomentGone {
 		items = append(items, logItem{node: momentGoneNote()})

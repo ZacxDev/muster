@@ -132,6 +132,26 @@ func OperatorChatID(user, owner int64, officer string) string {
 	return operatorChatPrefix + strconv.FormatInt(user, 10) + "-" + hex.EncodeToString(sum[:8])
 }
 
+// OperatorRunChatID is the chat id of person user's follow-up on one of
+// owner's officer officer's RUNS (its item item): "operator-<user>-<16 hex>",
+// the shape OperatorChatID has — so agents.ClassifySessionKey, the one
+// reading every guard shares, reads its lane as user's own, and no guard
+// needed a new rule — the hex the first 8 bytes of the SHA-256 of the
+// officer's (owner, id) and the item, apart from the person's chat with the
+// officer by a "run" field no (owner, id) pair holds (an id never holds a
+// NUL).
+//
+// 🔴 A FOLLOW-UP IS A LANE OF ITS OWN, NEVER THE RUN'S CONVERSATION: the run
+// ran in its instance's own conversation, where the officer's next run goes
+// too (an instance's latest session that is no lane). Writing there would
+// put the person's words into its queue work; a lane is never that session.
+// 🔴 ONE PER (OFFICER, ITEM, PERSON): a team's managers never read each
+// other's follow-ups, as they never read each other's chats.
+func OperatorRunChatID(user, owner int64, officer string, item int64) string {
+	sum := sha256.Sum256([]byte(strconv.FormatInt(owner, 10) + "\x00" + officer + "\x00run\x00" + strconv.FormatInt(item, 10)))
+	return operatorChatPrefix + strconv.FormatInt(user, 10) + "-" + hex.EncodeToString(sum[:8])
+}
+
 // OperatorChatUser is the person whose operator chat chatID is; ok false for
 // any other chat id (an HQ chat's included). It does not say WHICH officer's:
 // a caller compares chatID with OperatorChatID for the officer it acts for.

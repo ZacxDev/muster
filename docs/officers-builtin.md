@@ -393,6 +393,17 @@ Instructions are at most 32,768 characters (the editor stops there). A
 refused or failed save shows your text again with the reason, never the
 stored instructions.
 
+**What its schedules send it** — under its Instructions, each of its
+schedules whose payload carries a prompt, headed by what it is in words
+(*Its daily run sends:*, *Its run that posts to Instagram sends:*), the
+prompt as written, folded to its first lines with **Show all**. A prompt is
+the first of the payload's `prompt`, `message`, `instructions`, `text` or
+`note` that holds text (`builtin.SchedulePrompt`, the one reading: a fire
+copies the schedule's payload into the item it queues, so the run is handed
+the same words). An officer with schedules none of which carries one says
+*Its schedules send it no message of their own: each run works from these
+instructions.*; one with no schedules says nothing here.
+
 Each manager's save of a team officer's instructions is in the team's audit
 (`officer.charter.put`).
 
@@ -441,6 +452,14 @@ other's. Details in [Chat with it](#chat-with-it).
 **How it runs** — what wakes it, in words, so you can see how it works
 without reading its settings:
 
+- **What its runs do** — right under Next run and Last run, one line per
+  schedule (*Its daily run*), each opening to what a run of it is: what
+  starts it (its schedule, when it runs next and last ran), what each run is
+  sent (its prompt as written, or *no message of its own: it works from its
+  instructions*), the version of its instructions it works from (with
+  **Read them**), and its 3 newest runs — each opening [as a
+  chat](#a-run-as-a-chat) for whoever may chat with it, else at its run on
+  the Activity tab. **Last run** opens that run as a chat too.
 - **Its schedules**, by time: each time in plain words once — *Weekdays at
   09:00 UTC*, *Every 15 minutes*, *On the 1st of every month at 06:00 UTC* —
   with when it next runs, and under it what each schedule at that time does
@@ -517,10 +536,12 @@ sent it something to handle*, *You sent it this work* (*One of your
 sessions sent it this work* when a session queued it) — read from what the
 item records (above), WHO created it before its kind: work you queued keeps
 your words whatever kind it was given, with when, relatively (*2 h ago*; the exact time on
-hover), and **Show session** for the copy that ran it. Your chief's acts, an
+hover), **Open as a chat** ([A run as a chat](#a-run-as-a-chat): only for
+whoever may chat with it, and never on a chat's own run) and **Show
+session** for the copy that ran it. Your chief's acts, an
 instructions change and a post sent for no work are runs of their own. Every
-card's time is relative too. The Overview's **Last run** opens the Activity
-tab at that run.
+card's time is relative too. The Overview's **Last run** opens that run as a
+chat (for anyone else, the Activity tab at that run).
 
 A piece of work is titled by the officer's own **headline** (below), with how
 it ended as a chip — **Needs you**, **Did something**, **Nothing to do** or
@@ -774,6 +795,52 @@ the chief never approves anything ([chief.md](chief.md#your-officers)).
 (`"runtime": "host"`) is chatted with in that window, not here; a reply
 still coming shows as "Answering…" only on the replica that took the
 message (the reply itself appears on any replica once it is stored).
+
+### A run as a chat
+
+**Open as a chat** on a run in Activity, **Last run** under How it runs, or
+one of a schedule's latest runs in *What its runs do* opens the **Chat** tab
+on that run (`?tab=chat&run=<item>`). Above the conversation, in place of its
+questions, the run's card: what woke it and when, how it ended and its
+headline, what it was sent, the version of its instructions it ran with (the
+newest change before it took the work: a copy's claim is refused while its
+instructions are newer than the ones it read), and **Back to your chat with
+it**. The conversation is, above a line, **what it did in that run**: the
+messages of the copy that ran it, in that copy's own conversation, from the
+message muster sent the turn that took the work to the work's end (at most
+200; the line says when there was more). muster records which copy took an
+item when it takes it (`officer_items.ran_by`, migration `0256`: the claim
+writes it and nothing clears it, where `claimed_by` is cleared when the work
+ends); a run taken before that, or by a copy that is gone, says so and shows
+its card alone.
+
+**Below the line, your follow-up.** Write in the message box and the officer
+answers there. 🔴 **A follow-up never writes into the run's conversation**:
+that conversation is the copy's own, where the officer's next run goes too, so
+words written there would be read by its next piece of work. A follow-up is a
+chat session of its own on one of its copies — the same kind your chat with
+it runs in, beside its work — keyed to you and that run
+(`officer-chat:operator-<you>-<16 hex>`, the hex from the officer and the
+work, apart from your chat's), so it is never the copy's latest
+conversation, and its next run goes where it always does. Its first message
+tells the officer which run it follows up and what muster records of it (the
+work, what queued it and what it was sent, which copy took it and when, how
+it ended, its headline, report and summary), and that this is a new
+conversation, not the run's.
+
+- **Who**: whoever may chat with the officer — its owner, or a manager of its
+  team — on every door (the tab, its log, its card, a follow-up), before the
+  run is read; a team's viewers and operators are refused. The run's
+  conversation is the officer's own, so every one of those managers opens the
+  same one; **each follow-up is its writer's own**, as their chat is: another
+  manager opening the same run sees the run, never your follow-up on it.
+- **Not a run**: a follow-up queues no work. It is not in Activity, it is
+  never counted as one of its schedule's runs, and it is never held by the
+  daily budget; its model spend is counted toward that budget as every chat
+  turn's is.
+- **In a follow-up** the officer cannot show you a confirm card, re-file or
+  drop a refusal, and the paperclip is muted: those are your own chat's (ask
+  there). Its unread dot on the Chat tab is your own chat's alone.
 
 ## ⚠ Before you declare one on a real deployment
 

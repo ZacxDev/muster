@@ -239,7 +239,7 @@ func (b *Backend) Claim(ctx context.Context, item officers.ItemID, instance stri
 			return nil, overBudgetRefusal(hold, now)
 		}
 		exp := now.Add(time.Duration(officers.ClampLease(leaseSeconds)) * time.Second)
-		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'claimed', claimed_by = $2, claimed_at = $3, lease_expires_at = $4,
+		it, err = scanItem(tx.QueryRow(ctx, `UPDATE officer_items SET status = 'claimed', claimed_by = $2, ran_by = $2, claimed_at = $3, lease_expires_at = $4,
 			attempts = attempts + 1, updated_at = $3 WHERE id = $1 RETURNING `+itemCols, it.ID, instance, now, exp))
 		if err != nil {
 			return nil, err
@@ -283,7 +283,7 @@ func (b *Backend) ClaimNext(ctx context.Context, instance string, leaseSeconds i
 			}
 			where, args = where+overBudgetClaimable, append(args, kinds)
 		}
-		it, err := scanItem(tx.QueryRow(b.scope(ctx), `UPDATE officer_items SET status = 'claimed', claimed_by = $5, claimed_at = $3,
+		it, err := scanItem(tx.QueryRow(b.scope(ctx), `UPDATE officer_items SET status = 'claimed', claimed_by = $5, ran_by = $5, claimed_at = $3,
 			lease_expires_at = $6, attempts = attempts + 1, updated_at = $3
 			WHERE id = (SELECT id FROM officer_items WHERE `+where+` ORDER BY `+queueOrder+` FOR UPDATE SKIP LOCKED LIMIT 1)
 			RETURNING `+itemCols, args...))
