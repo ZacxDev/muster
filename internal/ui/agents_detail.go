@@ -1499,13 +1499,11 @@ func chatLogSrc(v AgentDetailView) string {
 	return "/ui/agents/" + v.Name + "/chat-log?session=" + strconv.FormatInt(v.ActiveSessionID, 10) + chatLogSurfaceQuery(v.Surface)
 }
 
-// chatLogPaneTrigger is #chat-log's hx-trigger: an agent's (chatLogTrigger),
-// or an officer chat's — the same arms keyed on its chat's own event id
-// (OfficerChatMode.EventID: a "/" no agent name holds, so no agent's event
-// matches it), and its composer's own send (mv-sent: the server took it).
+// chatLogPaneTrigger is #chat-log's hx-trigger, by the pane's mode: an
+// agent's (chatLogTrigger), or an officer chat's (officerChatLogTrigger).
 func chatLogPaneTrigger(v AgentDetailView) string {
 	if v.Officer != nil {
-		return chatLogTrigger(v.Officer.EventID) + ", mv-sent from:document"
+		return officerChatLogTrigger(v.Officer.EventID)
 	}
 	return chatLogTrigger(v.Name)
 }

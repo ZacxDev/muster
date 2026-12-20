@@ -209,3 +209,57 @@ func TestTheOfficerChatsQuestionsAreTheirOwnSlot(t *testing.T) {
 
 // jsonInt is n in decimal.
 func jsonInt(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// TestAnHQChatLaneStoresOnlyItsReply: an HQ chat's lane turn whose officer
+// ran tools stores the member's turn and the reply's text only — as before
+// the person's chat began storing tool rows: nothing reads an HQ lane's tool
+// rows. (The person's chat stores them:
+// TestAnOfficerChatsToolCallsAreStoredAndDrawnAsChips.)
+//
+// RED at b0cda763d (the first push of this branch): every lane stored them.
+func TestAnHQChatLaneStoresOnlyItsReply(t *testing.T) {
+	c := newChatPGWith(t, chatPGOpts{tools: true})
+	c.hq.AddChat(offB, "c-77", "triage")
+	c.hq.MemberSays("c-77", "member1", "Member One", "Is the API healthy?")
+	c.pass(t)
+	if n := len(c.chat.sent()); n != 1 {
+		t.Fatalf("%d gateway turns, want 1", n)
+	}
+	sess, err := c.pg.SessionByKeyAnyAgent(c.ctx, "officer-chat:c-77")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := c.pg.ListChatMessages(c.ctx, sess.ID)
+	if err != nil || len(stored) != 2 || stored[0].Role != "user" || stored[1].Kind != "text" || stored[1].Content != "lane reply" {
+		t.Fatalf("the HQ lane's session holds %+v (%v); want the turn and the reply's text only", stored, err)
+	}
+}
+
+// TestTheQuestionsSlotSaysWhyThereIsNoChatAsTheLogDoes: for an officer that
+// cannot chat here now (one that runs in a window on one of your machines),
+// the questions slot's route answers what the log's does — why — never the
+// questions of a chat that is not there.
+//
+// RED at b0cda763d: it drew the questions regardless.
+func TestTheQuestionsSlotSaysWhyThereIsNoChatAsTheLogDoes(t *testing.T) {
+	w := newOutboundWorldWith(t, true, outboundFixture{onHost: true})
+	get := func(path string) string {
+		rec := w.do("GET", path, "", func(r *http.Request) {
+			r.Header.Set("Cookie", sessionCookieFor(w.srv))
+			r.Header.Set("HX-Request", "true")
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	const why = "It runs in a window on one of your machines: chat with it in that window."
+	log, questions := get(tChatLogPath), get(tChatQuestionsPath)
+	// CONTROL: the log says why (the rule the slot must share).
+	if !strings.Contains(log, "data-chat-unavailable") || !strings.Contains(log, why) {
+		t.Fatalf("CONTROL: the log does not say why there is no chat:\n%.1000s", log)
+	}
+	if questions != log {
+		t.Errorf("the questions slot answers %q; want the log's %q", questions, log)
+	}
+}

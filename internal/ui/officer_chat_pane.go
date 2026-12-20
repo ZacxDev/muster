@@ -76,8 +76,12 @@ const officerChatPaneClass = "flex h-[calc(100dvh-12rem)] min-h-[12rem] min-w-0 
 
 // officerQuestionsClass is the questions slot: never more than about 40% of
 // the viewport, scrolling on its own, so the conversation and the composer
-// stay on screen however many questions wait.
-const officerQuestionsClass = "flex max-h-[40dvh] min-w-0 flex-none flex-col gap-2 overflow-auto empty:hidden"
+// stay on screen however many questions wait. 🔴 AND IT GIVES WAY FIRST
+// (min-h-0, shrinking): with a phone's keyboard up the column is short, and a
+// slot that kept its height pushed the composer below the screen (e2e
+// officer-chat-ui, 390×520: the composer's foot at 583px). The conversation
+// keeps its own floor (#chat-log's min-h) and the composer its height.
+const officerQuestionsClass = "flex max-h-[40dvh] min-h-0 min-w-0 flex-col gap-2 overflow-auto empty:hidden"
 
 // OfficerChatPane is an officer's Chat tab: the agent chat pane in officer
 // mode (v.Officer set).
@@ -106,6 +110,19 @@ func officerPaneComposer(v AgentDetailView) g.Node {
 	c := v.Officer.Composer
 	c.Log = OfficerChatLogID
 	return Div(Class("flex-none"), g.Attr("data-officer-chat-composer", ""), OfficerChatComposer(c))
+}
+
+// officerChatLogTrigger is an officer chat's #chat-log hx-trigger: ONLY its
+// own events — its chat's turn starting or ending (EventChatTurn carrying
+// eventID: a "/" no agent name holds, so no agent's event matches it), its
+// composer's own send (mv-sent: the server took it), and the event stream
+// (re)connecting (a turn event missed meanwhile). 🔴 NOT THE AGENT LOG'S
+// FLEET-WIDE ARMS (chat.reply, task:changed, agent.changed): each re-ran the
+// officer log's whole render on every reply or task change anywhere in the
+// person's fleet, for a log none of them can change.
+func officerChatLogTrigger(eventID string) string {
+	quoted, _ := json.Marshal(eventID)
+	return `sse:chat.turn[JSON.parse(detail.data).id===` + string(quoted) + `] from:body, htmx:sseOpen from:body, mv-sent from:document`
 }
 
 // officerQuestionsShown is a trigger filter: the page shown and the tab not
@@ -165,10 +182,14 @@ func officerLogRedrawnScript() g.Node {
 // its containers, the switcher bar's room), never under the class's floor.
 // Again on a resize (a phone's keyboard opening resizes the visual
 // viewport) and when the tab is shown (a hidden column has no top to read).
+// 🔴 ITS LISTENERS AND OBSERVER GO WHEN THE PAGE IS LEFT (pageLeaveJS: an
+// in-place navigation, a history restore): window outlives the page, so
+// every visit to an officer's chat would otherwise leave another set.
 func officerChatFitScript() g.Node {
 	q, _ := json.Marshal(OfficerChatSectionID)
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var el = document.getElementById(` + string(q) + `);
   if (!el || el.__musterFit) return;
   el.__musterFit = true;
@@ -202,17 +223,19 @@ func officerChatFitScript() g.Node {
     if (h > 0) el.style.height = h + 'px';
   }
   fit();
-  window.addEventListener('resize', fit);
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
-  window.addEventListener('load', fit);
+  pageOn(window, 'resize', fit);
+  if (window.visualViewport) pageOn(window.visualViewport, 'resize', fit);
+  pageOn(window, 'load', fit);
   // The tab shown (ui tabs.go): its panel stops being hidden.
   if (typeof ResizeObserver !== 'undefined') {
     var seen = false;
-    new ResizeObserver(function () {
+    var ro = new ResizeObserver(function () {
       var on = !!el.getClientRects().length;
       if (on && !seen) fit();
       seen = on;
-    }).observe(el.parentElement || el);
+    });
+    ro.observe(el.parentElement || el);
+    pageLeave(function () { ro.disconnect(); });
   }
 })();
 `))

@@ -680,7 +680,7 @@ var mirrorComposerJS = `
       return live.filter(function (p) { return p.el && !p.aside; }).map(function (p) { return p.el; });
     },
     // redrawn: the page swapped its log whole (an officer's chat, by htmx:
-    // OfficerChatLogSwapScript), in this task. Every row is new, so none is
+    // officerLogRedrawnScript), in this task. Every row is new, so none is
     // "seen" (as kept); the pending bubbles the swap took off are drawn
     // again at its end, and each one the new rows show is settled — in the
     // swap's own task, so a row and its bubble are never on screen together.

@@ -121,7 +121,7 @@ func TestTheOfficerChatPaneIsTheAgentChatInOfficerMode(t *testing.T) {
 	log := openTagOf(page, "chat-log")
 	for _, want := range []string{
 		`hx-get="/officers/plan%3Amain/chat-log"`,
-		`hx-trigger="muster:chat-refetch, sse:chat.reply from:body, task:changed from:body, sse:agent.changed[JSON.parse(detail.data).id===&#34;officer-chat/1/plan:main&#34;] from:body, sse:chat.turn[JSON.parse(detail.data).id===&#34;officer-chat/1/plan:main&#34;] from:body, htmx:sseOpen from:body, mv-sent from:document"`,
+		`hx-trigger="sse:chat.turn[JSON.parse(detail.data).id===&#34;officer-chat/1/plan:main&#34;] from:body, htmx:sseOpen from:body, mv-sent from:document"`,
 		`hx-swap="innerHTML settle:0ms"`, `data-chat-version="`,
 	} {
 		if !strings.Contains(log, want) {
@@ -163,6 +163,22 @@ func TestTheOfficerChatPaneIsTheAgentChatInOfficerMode(t *testing.T) {
 	_, without, _ := ChatLogBody(v)
 	if with == without {
 		t.Error("the log's version does not change with its end (the cards, a failure)")
+	}
+}
+
+// TestTheChatTabsFitLeavesWithThePage: the column's fit binds its window
+// listeners and observer through the page-leave helpers (pageLeaveJS), so an
+// in-place navigation away removes them; none is bound to window directly.
+// RED at b0cda763d: window.addEventListener('resize', fit), never removed.
+func TestTheChatTabsFitLeavesWithThePage(t *testing.T) {
+	src := documentSource(t, officerChatFitScript())
+	for _, want := range []string{"pageOn(window, 'resize', fit)", "pageOn(window.visualViewport, 'resize', fit)", "pageOn(window, 'load', fit)", "pageLeave(function () { ro.disconnect(); })", "'" + PageLeaveEvent + "'"} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the fit script lacks %q", want)
+		}
+	}
+	if strings.Contains(src, "window.addEventListener('resize'") || strings.Contains(src, ".addEventListener('load'") {
+		t.Error("the fit script binds a window listener that outlives the page")
 	}
 }
 

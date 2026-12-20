@@ -220,15 +220,21 @@ func (l officerChatLanes) Turn(ctx context.Context, o officers.Officer, n int, c
 	}
 	store := context.WithoutCancel(octx)
 	_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "user", Content: text})
-	// The turn's parts once it answered, as every agent chat door stores a
-	// turn (storeTurnParts): a failed turn stores none, as there.
-	if err == nil {
-		parts := pc.Parts()
-		if len(parts) == 0 && reply != "" {
-			parts = []agents.TurnPart{{Kind: "text", Content: reply}}
-		}
-		s.storeTurnParts(store, a, sess.ID, parts)
+	// The reply, when there is one (as before). A PERSON'S chat with the
+	// officer (its page's Chat tab, which draws it as an agent chat) that
+	// answered stores the turn's parts instead, as every agent chat door does
+	// (storeTurnParts): its tool calls too. An HQ chat's lane stores only the
+	// reply's text: nothing reads its tool rows.
+	var parts []agents.TurnPart
+	if reply != "" {
+		parts = []agents.TurnPart{{Kind: "text", Content: reply}}
 	}
+	if _, person := officers.OperatorChatUser(chatID); person && err == nil {
+		if p := pc.Parts(); len(p) > 0 {
+			parts = p
+		}
+	}
+	s.storeTurnParts(store, a, sess.ID, parts)
 	return reply, cerr
 }
 

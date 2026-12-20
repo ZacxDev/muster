@@ -329,8 +329,7 @@ func (s *Server) handleOfficerChatLog(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	o, why, ok := s.officerChatOfficer(sc, v)
 	if !ok {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<p class="text-sm text-fg2" data-chat-unavailable>` + html.EscapeString(why) + `</p>`))
+		writeOfficerChatUnavailable(w, why)
 		return
 	}
 	body, version, err := ui.ChatLogBody(s.officerChatLogView(r.Context(), sc, v, o))
@@ -356,6 +355,20 @@ func (s *Server) handleOfficerChatQuestions(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	// The log's rule: an officer that cannot chat here now (not running, on
+	// a machine, in its HQ) draws why, not its questions.
+	if _, why, ok := s.officerChatOfficer(sc, v); !ok {
+		writeOfficerChatUnavailable(w, why)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(s.officerChatQuestionsHTML(r.Context(), sc, v.ID)))
+}
+
+// writeOfficerChatUnavailable answers a Chat tab partial with why there is no
+// chat now (officerChatOfficer's words) — the log's and the questions' one
+// answer.
+func writeOfficerChatUnavailable(w http.ResponseWriter, why string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(`<p class="text-sm text-fg2" data-chat-unavailable>` + html.EscapeString(why) + `</p>`))
 }

@@ -208,11 +208,9 @@ func TestTheOfficerChatIsTheSharedComposerWithItsStarters(t *testing.T) {
 			t.Errorf("the empty chat lacks the starter %q as a fill-only quick action\n%.3000s", p, chat)
 		}
 	}
-	// The agent chat's own trigger (ui chatLogTrigger), keyed on the chat's
-	// turn event id, and the composer's send: no timer at all.
-	ev := `JSON.parse(detail.data).id==="officer-chat/1/` + builtinOfficerID + `"`
-	trigger := `muster:chat-refetch, sse:chat.reply from:body, task:changed from:body, sse:agent.changed[` + ev + `] from:body, ` +
-		`sse:chat.turn[` + ev + `] from:body, htmx:sseOpen from:body, mv-sent from:document`
+	// Only the chat's own events: its turn event, the event stream
+	// (re)connecting and the composer's send — no timer, no fleet-wide event.
+	trigger := `sse:chat.turn[JSON.parse(detail.data).id==="officer-chat/1/` + builtinOfficerID + `"] from:body, htmx:sseOpen from:body, mv-sent from:document`
 	if log := openTag(chat, "chat-log"); !strings.Contains(log, `hx-trigger="`+htmlEsc(trigger)+`"`) {
 		t.Errorf("the log's trigger is not its turn event's:\n%s", log)
 	}

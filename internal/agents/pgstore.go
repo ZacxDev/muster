@@ -1633,6 +1633,10 @@ func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
 // id (the deep-link target). Unread = an assistant message created after its
 // session's read_at. Ordered by most-recent unread message first.
 //
+// 🔴 A MESSAGE IS A TEXT ROW (kind 'text'): a tool call's and its result's
+// rows are the transcript's chips, never a reply, so a turn that ran tools
+// counts as many unread as its replies, not its rows.
+//
 // The per-agent count sums unread assistant messages across all the agent's
 // sessions; the link target is the session with the newest updated_at (the one
 // "New chat" / the detail page lands on), resolved via DISTINCT ON.
@@ -1644,7 +1648,7 @@ func (s *PGStore) UnreadByAgent(ctx context.Context) ([]AgentUnread, error) {
 			       max(cm.created_at)      AS last_unread
 			FROM chat_messages cm
 			JOIN chat_sessions cs ON cs.id = cm.session_id
-			WHERE cm.role = 'assistant' AND cm.created_at > cs.read_at
+			WHERE cm.role = 'assistant' AND cm.kind = 'text' AND cm.created_at > cs.read_at
 			GROUP BY cs.agent_id
 		),
 		target AS (
