@@ -95,7 +95,7 @@ func TestAnotherManagerNeverReadsAPersonsRunFollowUp(t *testing.T) {
 //
 // 🔴 RED at origin/main: fromRunTurn does not exist.
 func TestFromRunTurnStartsAtTheTurnThatTookIt(t *testing.T) {
-	claimed := time.Date(2030, 1, 15, 13, 30, 40, 0, time.UTC)
+	claimed := time.Date(2000, 1, 15, 13, 30, 40, 0, time.UTC)
 	at := func(s int) time.Time { return claimed.Add(time.Duration(s) * time.Second) }
 	msgs := []agents.ChatMessage{
 		{ID: 1, Role: "user", Kind: "text", Content: "an earlier run's prompt", CreatedAt: at(-900)},
@@ -131,7 +131,7 @@ func TestFromRunTurnStartsAtTheTurnThatTookIt(t *testing.T) {
 //
 // 🔴 RED at origin/main: no run had such a link; Last run went to Activity.
 func TestRunsOpenAsAChatFromActivityAndLastRun(t *testing.T) {
-	now := time.Date(2030, 1, 15, 15, 0, 0, 0, time.UTC)
+	now := time.Date(2000, 1, 15, 15, 0, 0, 0, time.UTC)
 	entry := func(item int64) timelineEntry {
 		return timelineEntry{at: now.Add(-time.Hour), html: "<li>card " + strconv.FormatInt(item, 10) + "</li>", item: item}
 	}
@@ -214,7 +214,7 @@ func TestInstructionsShowWhatItsSchedulesSend(t *testing.T) {
 //
 // 🔴 RED at origin/main: How it runs said only the next and last run.
 func TestWhatItsRunsDo(t *testing.T) {
-	now := time.Date(2030, 1, 15, 15, 0, 0, 0, time.UTC)
+	now := time.Date(2000, 1, 15, 15, 0, 0, 0, time.UTC)
 	next, last := now.Add(22*time.Hour+30*time.Minute), now.Add(-90*time.Minute)
 	list := []builtin.Schedule{
 		{Name: "daily", Cron: "30 13 * * *", Enabled: true, Payload: json.RawMessage(`{}`), NextFireAt: &next, LastFiredAt: &last},
@@ -260,12 +260,12 @@ func TestWhatItsRunsDo(t *testing.T) {
 //
 // 🔴 RED at origin/main: runAbout does not exist.
 func TestRunAboutTellsTheOfficerWhichRun(t *testing.T) {
-	claimed := time.Date(2030, 1, 15, 13, 30, 40, 0, time.UTC)
+	claimed := time.Date(2000, 1, 15, 13, 30, 40, 0, time.UTC)
 	about := runAbout(builtin.Run{ID: 740, Kind: "gtm.daily", SubjectKey: "daily", Schedule: "daily", Payload: json.RawMessage(`{"prompt":"Count the ad sets."}`),
 		Status: "done", Outcome: "no_action", Headline: "Daily run: no cuts", Did: "Read the register.", RanBy: "officer-gtm-example-1", ClaimedAt: &claimed,
 		CreatedAt: claimed.Add(-40 * time.Second), Summary: "Six new ad sets are not in my register."})
-	for _, want := range []string{"item 740, kind gtm.daily, subject daily, queued 2030-01-15T13:30:00Z (From its daily schedule).",
-		"It was sent: Count the ad sets.", "Instance officer-gtm-example-1 took it at 2030-01-15T13:30:40Z.", "Status done, outcome no_action.",
+	for _, want := range []string{"item 740, kind gtm.daily, subject daily, queued 2000-01-15T13:30:00Z (From its daily schedule).",
+		"It was sent: Count the ad sets.", "Instance officer-gtm-example-1 took it at 2000-01-15T13:30:40Z.", "Status done, outcome no_action.",
 		"Your headline: Daily run: no cuts.", "Did: Read the register.", "Your summary: Six new ad sets are not in my register."} {
 		if !strings.Contains(about, want) {
 			t.Errorf("runAbout lacks %q:\n%s", want, about)

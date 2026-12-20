@@ -213,13 +213,6 @@ func officerChatEventID(o officers.Officer) string {
 	return "officer-chat/" + strconv.FormatInt(o.Owner, 10) + "/" + o.ID
 }
 
-// officerChatSessionKey is the session key of person uid's chat with o: the
-// key its turns are counted under (sessionTurns), whether or not its session
-// exists yet.
-func officerChatSessionKey(uid int64, o officers.Officer) string {
-	return officers.ChatSessionKey(personOfficerChat(uid, o).id)
-}
-
 // officerChatLogView is the Chat tab's log for the viewer and officer o (v on
 // the page), as ui.ChatLogBody draws it: the standard chat log of their chat
 // session (empty: the officer's own empty line and its starter prompts), its
