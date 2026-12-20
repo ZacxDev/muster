@@ -342,14 +342,15 @@ func operatorChatWords(text string) (words string, fromChief bool) {
 }
 
 // operatorChatRows is a person's chat's stored messages as its readers show
-// them: msgs (its newest limit, oldest first: ListRecentChatMessages) from the
-// chat's first turn on (officers.OperatorChatStart). Every message before it —
-// the instance's start-up prompt an instance's kickoff stored in the chat's
-// session, and anything else written there ahead of the person's first turn
-// — is not the chat's, and is left out. 🔴 ONE RULE FOR EVERY READER: the
+// them: msgs (oldest first) from the chat's first turn on
+// (officers.OperatorChatStart). Every message before it — the instance's
+// start-up prompt an instance's kickoff stored in the chat's session, and
+// anything else written there ahead of the person's first turn — is not the
+// chat's, and is left out; with no first turn among msgs, all of them are
+// shown (OperatorChatStart fails open). 🔴 ONE RULE FOR EVERY READER: the
 // Chat tab (officerChatLogView) and the chief/MCP readers
 // (operatorChatMessages) both read the chat through it.
-func operatorChatRows(msgs []agents.ChatMessage, limit int) []agents.ChatMessage {
+func operatorChatRows(msgs []agents.ChatMessage) []agents.ChatMessage {
 	var texts []string
 	var at []int // texts[i] is msgs[at[i]]
 	for i, m := range msgs {
@@ -357,16 +358,11 @@ func operatorChatRows(msgs []agents.ChatMessage, limit int) []agents.ChatMessage
 			texts, at = append(texts, m.Content), append(at, i)
 		}
 	}
-	// whole: fewer than limit came back, so the window holds the session's
-	// oldest message (limit <= 0 reads them all).
-	switch start := officers.OperatorChatStart(texts, limit <= 0 || len(msgs) < limit); start {
-	case officers.OperatorChatStartsEarlier:
+	start := officers.OperatorChatStart(texts)
+	if start == officers.OperatorChatStartsEarlier {
 		return msgs
-	case len(texts):
-		return nil
-	default:
-		return msgs[at[start]:]
 	}
+	return msgs[at[start]:]
 }
 
 // chiefChatWords is text without the chief's mark (chiefChatMark), and
@@ -597,7 +593,7 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		return nil
 	}
 	var out []operatorChatMessage
-	for _, m := range operatorChatRows(msgs, limit) {
+	for _, m := range operatorChatRows(msgs) {
 		if m.Kind != "" && m.Kind != "text" {
 			continue
 		}

@@ -42,10 +42,10 @@ func TestOperatorChatWordsReadsTheStoredFirstTurn(t *testing.T) {
 // rows every reader of a person's chat draws (the Chat tab and the chief/MCP
 // readers) — on literal row ids: an instance start-up prompt stored before
 // the chat's first turn is left out (with any reply stored before that turn);
-// a chat whose first turn is first keeps every row; a window read short of the
-// session's start (limit rows came back) without the first turn keeps every
-// row, a leading reply included; and a whole session that never stored a first
-// turn shows nothing.
+// a chat whose first turn is first keeps every row; rows without the first
+// turn keep every row, a leading reply included (the first turn older than
+// the window, or deleted by retention: FAIL OPEN); and a lone start-up prompt
+// with no first turn after it stays (the accepted cost of failing open).
 func TestOperatorChatRowsBeginAtThePersonsFirstTurn(t *testing.T) {
 	o := officers.Officer{ID: "example:main", Owner: 7, MaxInstances: 1}
 	kickoff := officers.KickoffText(o, 1)
@@ -61,27 +61,26 @@ func TestOperatorChatRowsBeginAtThePersonsFirstTurn(t *testing.T) {
 		return out
 	}
 	for _, c := range []struct {
-		name  string
-		msgs  []agents.ChatMessage
-		limit int
-		want  []int64
+		name string
+		msgs []agents.ChatMessage
+		want []int64
 	}{
 		{"start-up prompt first", []agents.ChatMessage{
 			row(11, "user", "text", kickoff), row(12, "assistant", "text", "Nothing to claim."),
 			row(13, "user", "text", first), row(14, "assistant", "tool_call", "{}"), row(15, "assistant", "text", "Two drafts."),
-		}, 200, []int64{13, 14, 15}},
+		}, []int64{13, 14, 15}},
 		{"first turn first", []agents.ChatMessage{
 			row(21, "user", "text", first), row(22, "assistant", "text", "Two drafts."), row(23, "user", "text", "And tomorrow?"),
-		}, 200, []int64{21, 22, 23}},
-		{"a window inside the chat", []agents.ChatMessage{
+		}, []int64{21, 22, 23}},
+		{"no first turn: the window begins inside the chat", []agents.ChatMessage{
 			row(31, "assistant", "text", "Earlier reply."), row(32, "user", "", "And tomorrow?"), row(33, "assistant", "text", "One."),
-		}, 3, []int64{31, 32, 33}},
-		{"a whole session with no first turn", []agents.ChatMessage{
+		}, []int64{31, 32, 33}},
+		{"no first turn, a lone start-up prompt: fails open", []agents.ChatMessage{
 			row(41, "user", "text", kickoff), row(42, "assistant", "text", "Nothing to claim."),
-		}, 200, []int64{}},
+		}, []int64{41, 42}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := ids(operatorChatRows(c.msgs, c.limit)); !reflect.DeepEqual(got, c.want) {
+			if got := ids(operatorChatRows(c.msgs)); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("operatorChatRows ids = %v; want %v", got, c.want)
 			}
 		})

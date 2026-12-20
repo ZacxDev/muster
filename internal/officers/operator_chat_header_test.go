@@ -6,9 +6,9 @@ import "testing"
 // OperatorChatStart on literal answers: the chat begins at its first turn (the
 // lane's header, then the words); a message before it is not the chat's
 // whatever it says — the instance's start-up prompt, and also words a person
-// could type; a window without the first turn is wholly the chat's when the
-// turn is older than it (whole false), and none of it when the session never
-// stored one (whole true).
+// could type; and with no first turn among the messages it FAILS OPEN — all
+// of them are the chat's (the first turn may be older than the window, or
+// deleted by the retention sweep), a lone start-up prompt included.
 func TestOperatorChatStartReadsWhereTheChatBeginsByPosition(t *testing.T) {
 	o := Officer{ID: "example:main", Owner: 7, MaxInstances: 1}
 	kickoff := KickoffText(o, 1)
@@ -16,20 +16,18 @@ func TestOperatorChatStartReadsWhereTheChatBeginsByPosition(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		texts []string
-		whole bool
 		want  int
 	}{
-		{"the start-up prompt, then the first turn", []string{kickoff, first, "And tomorrow?"}, true, 1},
-		{"a person-like line before the first turn", []string{"What waits on me today?", first}, true, 1},
-		{"the first turn first", []string{first, "And tomorrow?"}, true, 0},
-		{"a later turn holding the header's words is not the start", []string{"Hello", first}, false, 1},
-		{"no first turn, the window begins inside the chat", []string{"And tomorrow?", "Thanks"}, false, OperatorChatStartsEarlier},
-		{"no first turn in the whole session", []string{kickoff}, true, 1},
-		{"no user message at all, whole", nil, true, 0},
-		{"no user message at all, a window", nil, false, OperatorChatStartsEarlier},
+		{"the start-up prompt, then the first turn", []string{kickoff, first, "And tomorrow?"}, 1},
+		{"a person-like line before the first turn", []string{"What waits on me today?", first}, 1},
+		{"the first turn first", []string{first, "And tomorrow?"}, 0},
+		{"a later turn holding the header's words is not the start", []string{"Hello", first}, 1},
+		{"no first turn: the window begins inside the chat", []string{"And tomorrow?", "Thanks"}, OperatorChatStartsEarlier},
+		{"no first turn, a lone start-up prompt: fails open", []string{kickoff}, OperatorChatStartsEarlier},
+		{"no user message at all", nil, OperatorChatStartsEarlier},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := OperatorChatStart(c.texts, c.whole); got != c.want {
+			if got := OperatorChatStart(c.texts); got != c.want {
 				t.Errorf("OperatorChatStart = %d; want %d", got, c.want)
 			}
 		})

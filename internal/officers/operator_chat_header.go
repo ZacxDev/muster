@@ -83,8 +83,8 @@ func operatorChatFirstTurnWords(text string) (string, bool) {
 // OperatorChatStart is where a person's chat with an officer begins among its
 // stored user messages (texts, oldest first): the index of the first one that
 // is its first turn (OperatorChatFirstTurn's shape: the lane sends every
-// chat's first turn behind muster's header, and stores it as sent). whole
-// says texts begin at the chat session's OLDEST message.
+// chat's first turn behind muster's header, and stores it as sent), or
+// OperatorChatStartsEarlier when none is.
 //
 // 🔴 A MESSAGE BEFORE THE CHAT'S FIRST TURN IS NOT THE PERSON'S, WHATEVER IT
 // SAYS. Nothing the person sends is stored before it (the lane's first stored
@@ -94,25 +94,21 @@ func operatorChatFirstTurnWords(text string) (string, bool) {
 // when that was a person's chat. It is read by POSITION, never by its words:
 // a person may type anything, and no rule here matches what they could type.
 //
-// Answers:
-//
-//   - the first turn's index, when texts hold it;
-//   - OperatorChatStartsEarlier when they do not and whole is false: the first
-//     turn is older than the window, so every message in it is the chat's;
-//   - len(texts) when they do not and whole is true: the session never had a
-//     first turn stored, so none of its messages is the chat's.
-func OperatorChatStart(texts []string, whole bool) int {
+// 🔴 NO FIRST TURN FOUND FAILS OPEN: every message is the chat's. The first
+// turn is often simply GONE — older than the window read, or deleted by the
+// chat retention sweep (internal/api chatRetention) while the later turns,
+// which carry no header, remain. Reading its absence as "none of this is the
+// chat's" hid a whole chat for good. The cost of failing open is that a
+// start-up prompt stored with no first turn after it stays drawn.
+func OperatorChatStart(texts []string) int {
 	for i, t := range texts {
 		if _, first := operatorChatFirstTurnWords(t); first {
 			return i
 		}
 	}
-	if whole {
-		return len(texts)
-	}
 	return OperatorChatStartsEarlier
 }
 
-// OperatorChatStartsEarlier is OperatorChatStart's answer for a window that
-// begins inside the chat: its first turn is older than every message read.
+// OperatorChatStartsEarlier is OperatorChatStart's answer when texts hold no
+// first turn: the chat is taken to begin before every message read.
 const OperatorChatStartsEarlier = -1

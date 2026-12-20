@@ -4,7 +4,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -107,5 +109,79 @@ func TestAStoredStartUpPromptIsNotDrawnAsThePersonsMessage(t *testing.T) {
 		if strings.Contains(m.Text, tStartupPromptMark) {
 			t.Errorf("the chief's reader reads the start-up prompt: %.120q", m.Text)
 		}
+	}
+}
+
+// TestAChatWhoseFirstTurnRetentionDeletedStillShowsTheRest: the chat
+// retention sweep (chatRetention, DeleteChatMessagesOlderThan) deletes a
+// chat's first turn — the one row carrying muster's header — while its later
+// turns, which carry none, remain. The Chat tab still draws the rest (the
+// later message as the person's bubble, its reply) and the chief/MCP reader
+// still reads them: a chat with no first turn left FAILS OPEN.
+//
+// CONTROL: the sweep really deleted the first turn (its words are gone from
+// both readers).
+//
+// RED at 54a052e53: with no headed row left in the whole session, the readers
+// read none of it as the chat's — 0 user bubbles, and the chief read nothing.
+func TestAChatWhoseFirstTurnRetentionDeletedStillShowsTheRest(t *testing.T) {
+	const (
+		firstWords = "Which drafts wait on me this week?"
+		firstReply = "Two drafts wait on you."
+		laterWords = "Post the second one tomorrow morning."
+		laterReply = "Held for tomorrow at nine."
+	)
+	var mu sync.Mutex
+	replies := []string{firstReply, laterReply}
+	gw := &laneChat{reply: func() (string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		r := replies[0]
+		replies = replies[1:]
+		return r, nil
+	}}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	wipeCards(t)
+	t.Cleanup(func() { wipeCards(t) })
+	for _, text := range []string{firstWords, laterWords} {
+		if rec := w.post(tChatPath, url.Values{"text": {text}}); rec.Code != http.StatusSeeOther {
+			t.Fatalf("send %q: %d", text, rec.Code)
+		}
+		w.srv.WaitForOfficerChats()
+	}
+	o, _, ok := w.srv.operatorChatOfficer(1, builtinOfficerID)
+	if !ok {
+		t.Fatal("the officer does not chat")
+	}
+	chatID := officers.OperatorChatID(1, 1, builtinOfficerID)
+	sys := authz.System(w.ctx)
+	// The first exchange (the headed first turn and its reply) aged past
+	// retention, then the real sweep.
+	tag, err := w.f.pool.Exec(sys, `UPDATE chat_messages SET created_at = now() - interval '91 days'
+		WHERE session_id = (SELECT id FROM chat_sessions WHERE session_key = $1) AND (content LIKE $2 || '%' OR content = $3)`,
+		officers.ChatSessionKey(chatID), officers.OperatorChatHeaderStart, firstReply)
+	if err != nil || tag.RowsAffected() != 2 {
+		t.Fatalf("age the first exchange: %v (%d rows; want 2)", err, tag.RowsAffected())
+	}
+	if n, err := w.srv.ext.Agents.DeleteChatMessagesOlderThan(sys, time.Now().Add(-chatRetention)); err != nil || n < 2 {
+		t.Fatalf("the retention sweep: %d deleted, %v", n, err)
+	}
+
+	log := w.chatLog()
+	if n := strings.Count(log, `data-bubble="user"`); n != 1 {
+		t.Errorf("the chat log draws %d user bubbles; want 1 (the later message):\n%.4000s", n, log)
+	}
+	for _, want := range []string{laterWords, laterReply} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the chat log lacks %q:\n%.4000s", want, log)
+		}
+	}
+	msgs := w.srv.operatorChatMessages(asUser(1), o, chatID, operatorChatShown)
+	if len(msgs) != 2 || msgs[0].Text != laterWords || msgs[1].Text != laterReply {
+		t.Errorf("the chief's reader reads %+v; want the later message and its reply", msgs)
+	}
+	// CONTROL: the first turn is gone.
+	if strings.Contains(log, firstWords) || strings.Contains(log, firstReply) {
+		t.Errorf("CONTROL: the sweep left the first exchange:\n%.4000s", log)
 	}
 }
