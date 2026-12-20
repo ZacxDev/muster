@@ -755,7 +755,7 @@ func (s *Server) handlePluginContentMedia(w http.ResponseWriter, r *http.Request
 func contentDueToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: officers.ToolContentDue,
 		Description: "List the entries of your owner's APPROVED CONTENT SETS for your officer whose day has come: posts your owner approved once, " +
-			"for you to file on their day. Each names its content_entry, plugin, venue, the EXACT body, post_on and tz, how many media it has, and " +
+			"for you to file on their day. Each names its content_entry, its set_id and set_title (the title of the content set it belongs to), plugin, venue, the EXACT body, post_on and tz, how many media it has, and " +
 			"its state: due (file it now), waiting_for_media or in_veto (not yet: its media are not bound, or your owner may still veto it until " +
 			"veto_ends_at). draft is set when a draft is already filed for it: never file a second. set_day_left is how many more entries of " +
 			"its set on its venue muster would still approve with no click today (the set's max_per_day_per_venue less those already approved " +
