@@ -124,9 +124,6 @@ func (s *Server) handleOfficerModel(w http.ResponseWriter, r *http.Request) {
 	case !found:
 		s.renderNotice(w, r, http.StatusNotFound, "No such officer", officerNotFound)
 		return
-	case !modelChangeAllowed(ctx, sc):
-		s.renderNotice(w, r, http.StatusForbidden, "Only its owner changes its model", OfficerModelEditorsOnly)
-		return
 	}
 	if why := modelFixedReason(v); why != "" {
 		s.renderOfficerDetail(w, r, sc, id, http.StatusConflict, why)
