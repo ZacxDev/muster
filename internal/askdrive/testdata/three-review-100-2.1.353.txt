@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color ✔   Pets ✔   Name ✔   Submit                                         
+
+  Color:  Blue                                                                                      
+  Pets:   Dog, a hamster
+  Name:   Beta                                                                                      
+
+  ❯ 1. Submit answers
+    2. Cancel             
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

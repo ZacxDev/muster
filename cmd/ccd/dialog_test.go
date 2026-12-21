@@ -22,6 +22,32 @@ func askdriveFixture(t *testing.T, name string) string {
 	return string(b)
 }
 
+// TestDialogOnScreenReadsClaude2_1_353sPicker: Claude Code 2.1.353's picker
+// (internal/askdrive's *-2.1.353 captures) is read as THE PICKER in every
+// state — including with the cursor on the Next/Submit row, where no "❯ 1."
+// row is on screen and the footer is lowercase "… · esc to cancel", so a
+// select-menu reading would miss it and a paste would be typed into it — and
+// the CLI at its prompt after one is no dialog.
+func TestDialogOnScreenReadsClaude2_1_353sPicker(t *testing.T) {
+	for _, name := range []string{
+		"single-q-100", "single-typed-100", "titled-single-100", "titled-q3-80x23", "multi-q-100", "multi-typed-100",
+		"multi-submitrow-100", "three-q2-next-100", "two-q2-next-51", "three-review-100", "two-review-51",
+		"long-q2-midword-80", "clipped-80x20",
+	} {
+		if what, shown := dialogOnScreen(askdriveFixture(t, name+"-2.1.353.txt")); !shown || what != "the AskUserQuestion picker" {
+			t.Errorf("%s: read as %q (shown %v); want the AskUserQuestion picker", name, what, shown)
+		}
+	}
+	if _, shown := dialogOnScreen(askdriveFixture(t, "not-picker-permission-100-2.1.353.txt")); !shown {
+		t.Error("the 2.1.353 permission prompt: no dialog read; want one")
+	}
+	for _, name := range []string{"single-done-100", "multi-done-100", "three-done-100"} {
+		if what, shown := dialogOnScreen(askdriveFixture(t, name+"-2.1.353.txt")); shown {
+			t.Errorf("%s: read as %s; want no dialog", name, what)
+		}
+	}
+}
+
 // What dialogOnScreen reads, against captures of the real CLI.
 func TestDialogOnScreenReadsTheRealCLIsScreens(t *testing.T) {
 	for _, name := range []string{

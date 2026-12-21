@@ -121,9 +121,8 @@ type Progress = askq.Progress
 // before the submit: the review screen lists every answer, and Drive submits
 // it only when they are exactly choices'.
 func DriveFrom(ctx context.Context, p Pane, qs []askq.Question, choices []Choice, prior *Progress, opt Options) (int, error) {
-	steps, err := Plan(qs, choices)
-	if err != nil {
-		return 0, err
+	if _, err := Plan(qs, choices); err != nil {
+		return 0, err // untypeable in any layout: nothing is read or sent
 	}
 	if opt.Settle <= 0 {
 		opt.Settle = 3 * time.Second
@@ -138,13 +137,22 @@ func DriveFrom(ctx context.Context, p Pane, qs []askq.Question, choices []Choice
 		opt.Grain = time.Second
 	}
 	answers := Answers(qs, choices)
+	// The first look: it says which layout to plan for (PlanFor), where an
+	// earlier drive's keys left the picker (resumeAt, resetSteps), and it is
+	// the first key's first look below — one capture, so all three read the
+	// same screen.
+	look, err := p.Capture(ctx)
+	if err != nil {
+		return 0, err
+	}
+	shown := Parse(look)
+	steps, err := PlanFor(qs, choices, shown.Layout)
+	if err != nil {
+		return 0, err
+	}
 	first := 0
 	if prior != nil && prior.Keys > 0 {
-		scr, err := p.Capture(ctx)
-		if err != nil {
-			return 0, err
-		}
-		first = resumeAt(Parse(scr), qs, steps, prior)
+		first = resumeAt(shown, qs, steps, prior)
 	}
 	want := At(steps, first)
 	// reset is how many keys this drive sends first to put the picker back to
@@ -152,11 +160,7 @@ func DriveFrom(ctx context.Context, p Pane, qs []askq.Question, choices []Choice
 	// choices' plan, so they are not counted in what DriveFrom returns.
 	reset := 0
 	if prior != nil && prior.Reset && first == 0 {
-		scr, err := p.Capture(ctx)
-		if err != nil {
-			return 0, err
-		}
-		if from, pre := resetSteps(Parse(scr), qs); len(pre) > 0 {
+		if from, pre := resetSteps(shown, qs); len(pre) > 0 {
 			steps, want, reset = append(pre, steps...), from, len(pre)
 		}
 	}
@@ -181,10 +185,13 @@ func DriveFrom(ctx context.Context, p Pane, qs []askq.Question, choices []Choice
 		// that did not change the picker (a focus event, the mouse, a key the
 		// picker ignores) does not stop the drive; a key that did, does.
 		for waits := 0; ; waits++ {
-			scr, err := p.Capture(ctx)
-			if err != nil {
-				return planned(i), err
+			scr := look
+			if look == "" {
+				if scr, err = p.Capture(ctx); err != nil {
+					return planned(i), err
+				}
 			}
+			look = ""
 			if err := Match(Parse(scr), want, qs, answers); err != nil {
 				s := Parse(scr)
 				if i == first {
@@ -292,7 +299,7 @@ func DriveFrom(ctx context.Context, p Pane, qs []askq.Question, choices []Choice
 // a screen of prior's keys that steps do not pass through — muster's earlier,
 // different answer — is not untouched).
 func resumeAt(s Screen, qs []askq.Question, steps []Step, prior *Progress) int {
-	old, err := Plan(qs, prior.Choices)
+	old, err := PlanFor(qs, prior.Choices, s.Layout)
 	if err != nil {
 		return 0 // not an answer to these questions: nothing to continue
 	}
@@ -334,7 +341,7 @@ func changedAnswer(s Screen, w Want, qs []askq.Question, answers map[string]stri
 // whose text it shows; nil too when it shows none of theirs.
 func shownLayout(s Screen, qs []askq.Question) error {
 	for _, q := range qs {
-		if wrapEq(splitLines(s.Question), fullLines(s.QuestionEnds, s.Width), q.Question, false) {
+		if wrapEq(splitLines(s.Question), fullLines(s.QuestionEnds, s.textWidth()), q.Question, false) {
 			return layoutMatch(s, q)
 		}
 	}
@@ -385,10 +392,14 @@ func match(s Screen, w Want, qs []askq.Question, answers map[string]string, ques
 			return fmt.Errorf("the review lists %d answers for %d questions", len(s.Review), len(qs))
 		}
 		for i, q := range qs {
-			if !wrapEq(splitLines(s.Review[i].Question), fullLines(s.Review[i].QuestionEnds, s.Width), q.Question, false) {
+			// 2.1.353 names each question by its header, 2.1.289 by its text.
+			switch {
+			case s.Layout == Layout353 && (q.Header == "" || norm(s.Review[i].Header) != norm(q.Header)):
+				return fmt.Errorf("review item %d is %q, not %q", i+1, s.Review[i].Header, q.Header)
+			case s.Layout != Layout353 && !wrapEq(splitLines(s.Review[i].Question), fullLines(s.Review[i].QuestionEnds, s.textWidth()), q.Question, false):
 				return fmt.Errorf("review item %d is %q, not %q", i+1, s.Review[i].Question, q.Question)
 			}
-			if !wrapEq(splitLines(s.Review[i].Answer), fullLines(s.Review[i].AnswerEnds, s.Width), answers[q.Question], false) {
+			if !wrapEq(splitLines(s.Review[i].Answer), fullLines(s.Review[i].AnswerEnds, s.textWidth()), answers[q.Question], false) {
 				return fmt.Errorf("review answer %d is %q, not %q", i+1, s.Review[i].Answer, answers[q.Question])
 			}
 		}
@@ -404,7 +415,7 @@ func match(s Screen, w Want, qs []askq.Question, answers map[string]string, ques
 		return fmt.Errorf("no question %d", w.Q+1)
 	}
 	q := qs[w.Q]
-	if question && !wrapEq(splitLines(s.Question), fullLines(s.QuestionEnds, s.Width), q.Question, false) {
+	if question && !wrapEq(splitLines(s.Question), fullLines(s.QuestionEnds, s.textWidth()), q.Question, false) {
 		return fmt.Errorf("%w: the screen asks %q, not %q", errQuestionText, s.Question, q.Question)
 	}
 	if err := tabsMatch(s, qs, w.Q); err != nil {
@@ -434,10 +445,10 @@ func match(s Screen, w Want, qs []askq.Question, answers map[string]string, ques
 			// The typed text, wrapped over the row's lines when long (the CLI
 			// never truncates or scrolls it: measured 2.1.289, 650+ characters
 			// drawn in full, wrapped).
-			if !wrapEq(textLines(r), fullLines(r.Ends, s.Width), w.Text, true) {
+			if !wrapEq(textLines(r), fullLines(r.Ends, s.textWidth()), w.Text, true) {
 				return fmt.Errorf("the text row holds %q, not %q", strings.Join(textLines(r), "\n"), w.Text)
 			}
-		case (r.Label != "Type something" && r.Label != "Type something.") || len(r.More) > 0:
+		case !textRowPlaceholder(r.Label) || len(r.More) > 0:
 			return fmt.Errorf("the text row holds %q, not its placeholder", strings.Join(textLines(r), "\n"))
 		}
 		if r.Cursor != (w.Cursor == j+1) {
@@ -451,6 +462,18 @@ func match(s Screen, w Want, qs []askq.Question, answers map[string]string, ques
 		return errors.New("the cursor is on the Next/Submit row")
 	}
 	return nil
+}
+
+// textRowPlaceholder reports whether label is the "Type something" row's
+// placeholder, as drawn while nothing is typed in it: "Type something."
+// (2.1.289, single-select), "Type something" (2.1.289, multi-select), "Type
+// something else" (2.1.353, both).
+func textRowPlaceholder(label string) bool {
+	switch label {
+	case "Type something.", "Type something", "Type something else":
+		return true
+	}
+	return false
 }
 
 // errLayout marks a question screen whose rows are not drawn as question q's
@@ -483,7 +506,7 @@ func layoutMatch(s Screen, q askq.Question) error {
 	}
 	// A preview column wraps a label within itself, so its lines are never as
 	// wide as the pane: none is full (fullLines).
-	width := s.Width
+	width := s.textWidth()
 	if pv {
 		width = 0
 	}

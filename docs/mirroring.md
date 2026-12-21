@@ -1256,7 +1256,7 @@ How it works:
   for options, the arrow keys, your own words, Enter). Before every key it
   reads the pane twice, a quarter of a second apart, and needs the picker in
   exactly the state the last key should have produced both times — Claude
-  Code redraws a key in 6–72 ms (measured), so a key someone typed but the
+  Code redraws a key in 4–72 ms (measured), so a key someone typed but the
   screen has not drawn yet shows up in the second look. Right before each key
   it also reads when the terminal last had input from a tmux client that can
   type (muster's own read-only viewer does not count); if a key from that
@@ -1393,6 +1393,15 @@ How it works:
   entries, from its last 4 MiB). If the session wrote more than that in the
   meantime, the card stays open until the session asks a newer question,
   ends, or you dismiss it.
+- **Which Claude Code pickers it reads.** The picker as Claude Code 2.1.289
+  and 2.1.353 draw it — they differ in every line (2.1.353 indents
+  everything, heads it "Ask · …" or with a tab bar, lists the review by each
+  question's header, and drops the "Chat about this" row) and in one key: a
+  single multi-select question on 2.1.353 is submitted from its Submit row,
+  with no review screen. The host tells them apart from the screen and types
+  the keys for the one it sees (`internal/askdrive`, its package doc names
+  every measured behaviour). 2.1.353 offers no previews, so the preview
+  reading below is 2.1.289's.
 - **When Claude Code changes its picker.** If the host cannot read the picker
   — including one showing this question with its rows drawn in a layout muster
   does not know, which is never blamed on someone in the terminal —

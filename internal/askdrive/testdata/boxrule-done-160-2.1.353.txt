@@ -1,0 +1,16 @@
+● Answered Claude's questions:                                                                                                                                  
+  ⎿  · Should the nightly report also be sent to the shared channel as a short summary? → No
+     · Should the nightly report also be sent to the shared channel as a longer summary? → No
+     · Should the weekly digest of the widget package changes go out on Monday mornings, or on Friday afternoons instead? → Friday
+
+● Your answers:                                   
+
+  - Short summary to the shared channel: No                                                                                                                     
+  - Longer summary to the shared channel: No
+  - Weekly digest day: Friday afternoons
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts · ← 3 agents 

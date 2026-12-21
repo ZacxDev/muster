@@ -159,7 +159,7 @@ func TestLiveClaudePicker(t *testing.T) {
 				deadline := time.Now().Add(20 * time.Second)
 				for {
 					scr, _ := p.Capture(ctx)
-					if strings.Contains(scr, "User declined to answer questions") {
+					if declined(scr) {
 						break
 					}
 					if time.Now().After(deadline) {
@@ -183,7 +183,7 @@ func TestLiveClaudePicker(t *testing.T) {
 				deadline := time.Now().Add(20 * time.Second)
 				for {
 					scr, _ := p.Capture(ctx)
-					if strings.Contains(scr, "User declined to answer questions") {
+					if declined(scr) {
 						break
 					}
 					if time.Now().After(deadline) {
@@ -324,4 +324,11 @@ func measureRedraw(t *testing.T, ctx context.Context, p tmuxPane) {
 	if worst*3 > askdrive.SteadyDefault {
 		t.Fatalf("the picker's worst redraw lag (%s) is over a third of askdrive.SteadyDefault (%s): re-measure and raise it", worst, askdrive.SteadyDefault)
 	}
+}
+
+// declined reports whether scr shows the CLI's record of an ask dismissed:
+// "User declined to answer questions" (2.1.289), "Declined to answer
+// Claude's questions" (2.1.353).
+func declined(scr string) bool {
+	return strings.Contains(scr, "User declined to answer questions") || strings.Contains(scr, "Declined to answer Claude's questions")
 }

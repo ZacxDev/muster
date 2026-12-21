@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Pets
+
+  Which pets do you have?
+  ❯ 1. [✔] Cat                                                                                      
+           Feline                                 
+    2. [ ] Dog
+           Canine
+    3. [ ] Fish
+           Aquatic
+    4. [ ] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

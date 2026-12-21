@@ -1,0 +1,11 @@
+───────────────────────────────────────────────────
+  Ask  Color   Pets   Submit
+
+  Which color do you prefer?
+  ❯ 1. Red                                         
+       Warm                                      
+    2. Blue
+       Cool
+    3. Type something else
+
+  ←/→ to switch · enter to select · esc to cancel
