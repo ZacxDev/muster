@@ -235,12 +235,12 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 	chat := personOfficerChat(uid, o)
 	back := ""
 	if raw := r.FormValue(officerRunParam); raw != "" {
-		run, ok := s.officerRunFor(r.Context(), sc, id, raw)
+		run, v, ok := s.officerRunFor(r.Context(), sc, id, raw)
 		if !ok {
 			refuse(sc, id, http.StatusNotFound, officerRunGoneWords)
 			return
 		}
-		chat, back = runOfficerChat(uid, o, run), "&"+officerRunParam+"="+strconv.FormatInt(run.ID, 10)
+		chat, back = s.runFollowUpChat(r.Context(), sc, v, uid, o, run), "&"+officerRunParam+"="+strconv.FormatInt(run.ID, 10)
 	}
 	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+chat.id+"\x00"+text)
 	if !repeat {

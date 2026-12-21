@@ -2,10 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -47,8 +49,10 @@ import (
 // run), on the officer's instance beside its queue work, exactly as the
 // person's chat is — never the instance's latest session
 // (agents.ClassifySessionKey reads it as a lane, and as THAT person's). Its
-// first turn tells the officer which run it follows up and what muster
-// records of it (officers.OperatorRunChatFirstTurn).
+// first turn carries the run in: what muster records of it and the run's own
+// messages, the ones drawn above the line (runMessages, bounded by
+// officers.RunHistoryText), under a header that offers no owner-chat tool
+// (officers.OperatorRunChatFirstTurn).
 //
 // 🔴 WHO: the people who may chat with the officer (officerChatAvailable —
 // its owner, or a manager of its team), on every door, before the run is
@@ -77,6 +81,11 @@ type officerChat struct {
 	run *builtin.Run
 	// about is what the follow-up's first turn says of its run (runAbout).
 	about string
+	// history is the run's own messages as its first turn carries them
+	// (officers.RunHistoryText over runMessages: the messages the Chat tab
+	// draws above its line), read only when the first turn is built; nil for
+	// none.
+	history func() string
 }
 
 // firstTurn is the chat's first turn as its lane sends and stores it.
@@ -84,7 +93,11 @@ func (c officerChat) firstTurn(o officers.Officer, words string) string {
 	if c.run == nil {
 		return officers.OperatorChatFirstTurn(o, words)
 	}
-	return officers.OperatorRunChatFirstTurn(o, c.about, words)
+	history := ""
+	if c.history != nil {
+		history = c.history()
+	}
+	return officers.OperatorRunChatFirstTurn(o, c.about, history, words)
 }
 
 // personOfficerChat is person uid's own chat with o.
@@ -103,17 +116,33 @@ func runChatHref(sc officerScope, id string, item int64) string {
 	return officerHref(sc, id, "") + joinQuery(sc, officerTabParam+"="+officerTabChat+"&"+officerRunParam+"="+strconv.FormatInt(item, 10)) + "#" + officerChatSectionID
 }
 
-// officerRunFor is officerRunOf for officer id of scope sc (its view read).
-func (s *Server) officerRunFor(ctx context.Context, sc officerScope, id, raw string) (builtin.Run, bool) {
+// officerRunFor is officerRunOf for officer id of scope sc (its view read,
+// and answered with the run).
+func (s *Server) officerRunFor(ctx context.Context, sc officerScope, id, raw string) (builtin.Run, declaredOfficerView, bool) {
 	v, found, err := s.officerView(ctx, sc.Owner, id)
 	if err != nil {
 		s.logger.Printf("officers: read officer %s of %d for a run: %v", id, sc.Owner, err)
-		return builtin.Run{}, false
+		return builtin.Run{}, v, false
 	}
 	if !found {
-		return builtin.Run{}, false
+		return builtin.Run{}, v, false
 	}
-	return s.officerRunOf(ctx, sc, v, raw)
+	run, ok := s.officerRunOf(ctx, sc, v, raw)
+	return run, v, ok
+}
+
+// runFollowUpChat is person uid's follow-up on o's run (v on the page), its
+// first turn seeded with the run's own messages — the ones the Chat tab
+// draws above its line (runMessages) — read when that turn is built, not
+// before (the turn runs after the request: ctx without its cancel).
+func (s *Server) runFollowUpChat(ctx context.Context, sc officerScope, v declaredOfficerView, uid int64, o officers.Officer, run builtin.Run) officerChat {
+	c := runOfficerChat(uid, o, run)
+	bg := context.WithoutCancel(ctx)
+	c.history = func() string {
+		msgs, _, _ := s.runMessages(bg, sc, v, o, run)
+		return officers.RunHistoryText(msgs)
+	}
+	return c
 }
 
 // officerRunOf is officer v's run raw (an item id) for the viewer, ok false
@@ -190,8 +219,8 @@ const runAboutSummaryRunes = 3000
 func runAbout(run builtin.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "item %d, kind %s, subject %s, queued %s (%s).", run.ID, run.Kind, run.SubjectKey, run.CreatedAt.UTC().Format(time.RFC3339), itemTriggerWords(runTrigger(run)))
-	if p := builtin.SchedulePrompt(run.Payload); p != "" {
-		fmt.Fprintf(&b, " It was sent: %s.", p)
+	if data := payloadData(run.Payload); data != "" {
+		fmt.Fprintf(&b, " Its data: %s.", data)
 	}
 	if run.RanBy != "" && run.ClaimedAt != nil {
 		fmt.Fprintf(&b, " Instance %s took it at %s.", run.RanBy, run.ClaimedAt.UTC().Format(time.RFC3339))
@@ -213,7 +242,7 @@ func runAbout(run builtin.Run) string {
 		}
 		fmt.Fprintf(&b, " Your summary: %s", sum)
 	}
-	b.WriteString(fmt.Sprintf(" Read the item again with %s if you need more. You cannot show confirm cards or open attached files in this chat: for an approval, ask them to continue in their own chat with you.", officers.ToolItems))
+	b.WriteString(fmt.Sprintf(" Read the item again with %s if you need more.", officers.ToolItems))
 	return b.String()
 }
 
@@ -235,6 +264,30 @@ const (
 // sent it at or before its claim) to its finish, oldest first; or why it has
 // none ("" when lines are drawn). Read as o's owner, after the chat's gate.
 func (s *Server) runConversation(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, run builtin.Run) (lines []ui.ChatLine, more bool, why string) {
+	var msgs []agents.ChatMessage
+	msgs, more, why = s.runMessages(ctx, sc, v, o, run)
+	if why != "" {
+		return nil, false, why
+	}
+	lines = chatLinesOf(msgs)
+	for i := range lines {
+		if lines[i].Role == "user" && (lines[i].Kind == "" || lines[i].Kind == "text") {
+			// What muster sent it, never the person's own words.
+			lines[i].Typer = runSentTyper
+		}
+	}
+	return lines, more, ""
+}
+
+// runMessages is THE read of what run did: the stored messages of the
+// instance that ran it (ran_by) on its OWN conversation — never a chat lane —
+// from the prompt of the turn that took it (the last message muster sent it
+// at or before its claim) to its finish, oldest first, at most runLinesCap;
+// or why there are none ("" when there are). ONE READ for the Chat tab's log
+// (runConversation), the run's card (what it was sent) and a follow-up's
+// first turn (runFollowUpChat), so the three never disagree. Read as o's
+// owner, after the chat's gate.
+func (s *Server) runMessages(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, run builtin.Run) (msgs []agents.ChatMessage, more bool, why string) {
 	switch {
 	case run.Status == "open":
 		return nil, false, "It has not started this run yet."
@@ -256,7 +309,7 @@ func (s *Server) runConversation(ctx context.Context, sc officerScope, v declare
 	if run.Finished() {
 		end = run.UpdatedAt
 	}
-	msgs, more, err := rd.RunMessages(octx, a.ID, run.ClaimedAt.Add(-runTurnLookback), end.Add(runEndSkew), runLinesCap*2)
+	msgs, more, err = rd.RunMessages(octx, a.ID, run.ClaimedAt.Add(-runTurnLookback), end.Add(runEndSkew), runLinesCap*2)
 	if err != nil {
 		s.logger.Printf("officers: %s: read run %d's conversation: %v", v.ID, run.ID, err)
 		return nil, false, "What it did in this run could not be read just now."
@@ -268,14 +321,7 @@ func (s *Server) runConversation(ctx context.Context, sc officerScope, v declare
 	if len(msgs) == 0 {
 		return nil, false, "Its conversation holds nothing from this run any more."
 	}
-	lines = chatLinesOf(msgs)
-	for i := range lines {
-		if lines[i].Role == "user" && (lines[i].Kind == "" || lines[i].Kind == "text") {
-			// What muster sent it, never the person's own words.
-			lines[i].Typer = runSentTyper
-		}
-	}
-	return lines, more, ""
+	return msgs, more, ""
 }
 
 // runSentTyper labels what muster sent the officer in a run's conversation.
@@ -325,11 +371,12 @@ func (s *Server) runVersion(ctx context.Context, sc officerScope, officer string
 	return edits[0].Version
 }
 
-// runCardHTML is the Chat tab's head on a run (in its questions slot): what
-// woke it and when, how it ended, what it was sent, the instructions it ran
-// with, what the conversation below is, and the way back to the person's
-// own chat.
-func (s *Server) runCardHTML(ctx context.Context, sc officerScope, v declaredOfficerView, run builtin.Run) string {
+// runCardHTML is the Chat tab's head on a run of o (in its questions slot):
+// what woke it and when, how it ended, what it was sent (runSentHTML: the
+// SAME message the conversation below opens with, "Sent to it"), the
+// instructions it ran with, what the conversation below is, and the way back
+// to the person's own chat.
+func (s *Server) runCardHTML(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, run builtin.Run) string {
 	esc := html.EscapeString
 	now := s.officerNow()
 	var b strings.Builder
@@ -338,7 +385,8 @@ func (s *Server) runCardHTML(ctx context.Context, sc officerScope, v declaredOff
 		ui.RelativeWhenHTML("", run.CreatedAt, now) + `</p>`)
 	b.WriteString(`<p class="flex flex-wrap items-baseline gap-2 break-words text-sm font-semibold text-fg"><span class="text-xs font-medium text-fg2" data-run-card-state>` + esc(runStateWords(run)) + `</span>` +
 		`<span data-run-card-title>` + esc(runTitle(run)) + `</span></p>`)
-	b.WriteString(runSentHTML(run.Payload, "It was sent"))
+	msgs, _, _ := s.runMessages(ctx, sc, v, o, run)
+	b.WriteString(runSentHTML(msgs, run.Payload))
 	if n := s.runVersion(ctx, sc, v.ID, run); n > 0 {
 		b.WriteString(`<p class="text-xs text-fg2" data-run-card-version="` + strconv.Itoa(n) + `">It ran with version ` + strconv.Itoa(n) + ` of its instructions.</p>`)
 	}
@@ -348,17 +396,84 @@ func (s *Server) runCardHTML(ctx context.Context, sc officerScope, v declaredOff
 	return b.String()
 }
 
-// runSentHTML says what an item's payload sends its officer (lead: "It was
-// sent", "It is sent"): its prompt (builtin.SchedulePrompt), folded to its
-// first lines with the rest a tap away, or that it is sent no message of
-// its own and works from its instructions. The prompt is drawn as written,
-// as text.
-func runSentHTML(payload []byte, lead string) string {
-	p := builtin.SchedulePrompt(payload)
-	if p == "" {
-		return `<p class="text-xs text-fg2" data-run-sent="none">` + html.EscapeString(lead) + ` no message of its own: it works from its instructions.</p>`
+// runSentHTML is what a run was sent, as its card says it: the message
+// muster sent it that its conversation opens with (runSentMessage: the first
+// message of msgs, runMessages' read, drawn below as "Sent to it" — so the
+// card and the conversation say the same), folded to its first lines; or,
+// with none read, that it is not recorded. Then the data its item carried
+// (payloadDataHTML), when there is any.
+func runSentHTML(msgs []agents.ChatMessage, payload []byte) string {
+	var b strings.Builder
+	if m := runSentMessage(msgs); m != "" {
+		b.WriteString(`<div class="flex min-w-0 flex-col gap-1" data-run-sent="message"><p class="text-xs font-medium text-fg2">It was sent:</p>` + promptFoldHTML(m) + `</div>`)
+	} else {
+		b.WriteString(`<p class="text-xs text-fg2" data-run-sent="none">What muster sent it for this run is not recorded.</p>`)
 	}
-	return `<div class="flex min-w-0 flex-col gap-1" data-run-sent="prompt"><p class="text-xs font-medium text-fg2">` + html.EscapeString(lead) + `:</p>` + promptFoldHTML(p) + `</div>`
+	b.WriteString(payloadDataHTML(payload, "With this data:"))
+	return b.String()
+}
+
+// runSentMessage is the message muster sent a run (msgs, oldest first, as
+// runMessages reads them): the first stored user text, "" for none.
+func runSentMessage(msgs []agents.ChatMessage) string {
+	for _, m := range msgs {
+		if m.Role == "user" && (m.Kind == "" || m.Kind == "text") {
+			return m.Content
+		}
+	}
+	return ""
+}
+
+// payloadFields is an item's payload as its fields, in key order, each value
+// as text (a string as written, anything else as its JSON); nil for none (an
+// empty object, or not an object).
+func payloadFields(payload []byte) [][2]string {
+	var fields map[string]json.RawMessage
+	if len(payload) == 0 || json.Unmarshal(payload, &fields) != nil || len(fields) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([][2]string, 0, len(keys))
+	for _, k := range keys {
+		var text string
+		if json.Unmarshal(fields[k], &text) != nil {
+			text = string(fields[k])
+		}
+		out = append(out, [2]string{k, text})
+	}
+	return out
+}
+
+// payloadData is an item's payload on one line for the officer ("key: value;
+// …"), "" for none.
+func payloadData(payload []byte) string {
+	var parts []string
+	for _, f := range payloadFields(payload) {
+		parts = append(parts, f[0]+": "+f[1])
+	}
+	return strings.Join(parts, "; ")
+}
+
+// payloadDataHTML is an item's payload as the page draws it under lead: each
+// field's name and value, as written, as text; "" for none. It is the data
+// muster hands the officer with the item when it takes it.
+func payloadDataHTML(payload []byte, lead string) string {
+	fields := payloadFields(payload)
+	if len(fields) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-1" data-run-data><p class="text-xs font-medium text-fg2">` + esc(lead) + `</p><ul class="flex flex-col gap-1">`)
+	for _, f := range fields {
+		b.WriteString(`<li class="whitespace-pre-wrap break-words text-sm text-fg"><span class="text-fg2">` + esc(f[0]) + `:</span> ` + esc(f[1]) + `</li>`)
+	}
+	b.WriteString(`</ul></div>`)
+	return b.String()
 }
 
 // promptFoldHTML is a prompt drawn as written: its first lines

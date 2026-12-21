@@ -151,7 +151,7 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 		cv.Placeholder, cv.Aria = "Follow up on this run", "Follow-up to "+name+" on this run"
 		cv.Upload, cv.UploadOff, cv.UploadOffWhy = "", true, officerRunAttachOffWords
 		logSrc, questionsSrc, readPath = logSrc+q, questionsSrc+q, ""
-		questions = s.runCardHTML(ctx, sc, v, run)
+		questions = s.runCardHTML(ctx, sc, v, o, run)
 	} else if named {
 		questions = `<p class="text-sm text-fg2" role="status" data-run-gone>` + html.EscapeString(officerRunGoneWords) + `</p>` + questions
 	}
@@ -483,12 +483,13 @@ func (s *Server) handleOfficerChatQuestions(w http.ResponseWriter, r *http.Reque
 	// The log's rule: an officer that cannot chat here now (not running, on
 	// a machine, in its HQ) draws no questions — and not its reason either:
 	// the log says it, once (the slot is empty, and hidden).
-	if _, _, ok := s.officerChatOfficer(sc, v); !ok {
+	o, _, ok := s.officerChatOfficer(sc, v)
+	if !ok {
 		return
 	}
 	// On a run: its card, in the slot (officerChatTabHTML).
 	if run, named, ok := s.officerRunFromRequest(r.Context(), r, sc, v); ok {
-		_, _ = w.Write([]byte(s.runCardHTML(r.Context(), sc, v, run)))
+		_, _ = w.Write([]byte(s.runCardHTML(r.Context(), sc, v, o, run)))
 		return
 	} else if named {
 		_, _ = w.Write([]byte(`<p class="text-sm text-fg2" role="status" data-run-gone>` + html.EscapeString(officerRunGoneWords) + `</p>`))

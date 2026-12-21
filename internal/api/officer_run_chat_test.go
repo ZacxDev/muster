@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"regexp"
 	"strconv"
 	"strings"
@@ -165,43 +166,65 @@ func TestRunsOpenAsAChatFromActivityAndLastRun(t *testing.T) {
 	}
 }
 
-// TestInstructionsShowWhatItsSchedulesSend: under its Instructions, each
-// schedule that carries a prompt is shown, labelled in words by what it is,
-// its prompt as written (escaped), a long one folded to its first lines with
-// the rest behind "Show all"; with schedules and no prompt, one line says its
-// runs are sent nothing of their own; with no schedules, nothing.
+// TestInstructionsShowWhatMusterSendsEachRun: under its Instructions, the
+// actual message muster sends at the start of each run — the wake loop's turn
+// to an idle copy — drawn as written under the schedules it starts, in plain
+// words, schedules that get the same text sharing it; and each schedule's
+// item data under it. A payload's "message" field is shown as DATA, never as
+// the run's message (it may be a plugin's inbound text). No schedules,
+// nothing.
 //
-// 🔴 RED at origin/main: the section showed no schedule's prompt.
-func TestInstructionsShowWhatItsSchedulesSend(t *testing.T) {
-	long := "Line one of the brief.\nLine two.\nLine three.\nLine four.\nLine five: <b>not markup</b>."
-	out := schedulePromptsHTML([]builtin.Schedule{
-		{Name: "daily", Cron: "30 13 * * *", Payload: json.RawMessage(`{"prompt":"Count the new ad sets and say which are not in the register."}`)},
-		{Name: "weekly", Cron: "0 14 * * 1", Payload: json.RawMessage(`{}`)},
-		{Name: "pass-instagram", Cron: "0 17 * * *", Payload: json.RawMessage(`{"message":` + strconv.Quote(long) + `}`)},
+// 🔴 RED at origin/main: scheduleMessagesHTML does not exist (the section
+// showed nothing of what muster sends).
+func TestInstructionsShowWhatMusterSendsEachRun(t *testing.T) {
+	o := officers.Officer{ID: "gtm:example", Backend: officers.BackendBuiltin, MaxInstances: 1}
+	out := scheduleMessagesHTML(o, []builtin.Schedule{
+		{Name: "daily", Cron: "30 13 * * *", Payload: json.RawMessage(`{}`)},
+		{Name: "weekly", Cron: "0 14 * * 1", Payload: json.RawMessage(`{"message":"Reply to <b>this</b> person now"}`)},
+		{Name: "pass-instagram", Cron: "0 17 * * *", Payload: json.RawMessage(`{"venue":"instagram"}`)},
 	})
 	text := strings.Join(strings.Fields(visibleText(out)), " ")
 	for _, want := range []string{
-		"What its schedules send it",
-		"Its daily run sends: Count the new ad sets and say which are not in the register.",
-		"Its run that posts to Instagram sends:",
+		"What muster sends it at the start of each run",
+		"Its daily run, its weekly run and its run that posts to Instagram start with this message: New work for officer gtm:example (you are instance",
+		"Its weekly run also hands it this data: message: Reply to <b>this</b> person now",
+		"Its run that posts to Instagram also hands it this data: venue: instagram",
+		"When none of its copies is running, the copy started for the run gets its start-up message instead.",
 	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the prompts lack %q:\n%s", want, text)
+		if !strings.Contains(html.UnescapeString(text), want) {
+			t.Errorf("the messages lack %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "weekly") || strings.Count(out, "data-schedule-prompt=") != 2 {
-		t.Errorf("a schedule with no prompt is listed:\n%s", out)
+	if strings.Count(out, "data-schedule-message>") != 1 || strings.Contains(out, "<b>this</b>") {
+		t.Errorf("the one shared message is not drawn once, or a payload's markup is live:\n%s", out)
 	}
-	if !strings.Contains(out, `data-prompt-fold`) || !strings.Contains(out, ">Show all<") || strings.Contains(out, "<b>not markup</b>") ||
-		!strings.Contains(out, "Line five: &lt;b&gt;not markup&lt;/b&gt;.") {
-		t.Errorf("a long prompt is not folded, or its markup is live:\n%s", out)
+	if strings.Contains(text, "message: Reply to") && strings.Index(text, "Reply to") < strings.Index(text, "also hands it this data") {
+		t.Errorf("a payload's message field is drawn as the run's message:\n%s", text)
 	}
-	if got := visibleText(schedulePromptsHTML([]builtin.Schedule{{Name: "daily", Payload: json.RawMessage(`{}`)}})); strings.TrimSpace(got) !=
-		"Its schedules send it no message of their own: each run works from these instructions." {
-		t.Errorf("with no prompt: %q", got)
-	}
-	if got := schedulePromptsHTML(nil); got != "" {
+	if got := scheduleMessagesHTML(o, nil); got != "" {
 		t.Errorf("with no schedules: %q, want nothing", got)
+	}
+}
+
+// TestTheRunCardSaysWhatTheConversationOpensWith: the run's card says it was
+// sent EXACTLY the message its conversation opens with ("Sent to it"), never
+// "no message of its own" beside it; with no conversation read, that it is
+// not recorded; and the item's data under it.
+//
+// 🔴 RED at origin/main 15f6299f9 (this PR's previous head): the card read
+// the payload's guessed prompt field and said "no message of its own" while
+// the conversation opened with muster's message.
+func TestTheRunCardSaysWhatTheConversationOpensWith(t *testing.T) {
+	msgs := []agents.ChatMessage{
+		{Role: "user", Kind: "text", Content: "New work for officer gtm:example: call officer_items"},
+		{Role: "assistant", Kind: "text", Content: "Claimed it."},
+	}
+	got := strings.Join(strings.Fields(visibleText(runSentHTML(msgs, []byte(`{"venue":"x"}`)))), " ")
+	if want := "It was sent: New work for officer gtm:example: call officer_items With this data: venue: x"; got != want {
+		t.Errorf("the card says %q, want %q", got, want)
+	}
+	if got := strings.Join(strings.Fields(visibleText(runSentHTML(nil, []byte(`{}`)))), " "); got != "What muster sent it for this run is not recorded." {
+		t.Errorf("with no conversation: %q", got)
 	}
 }
 
@@ -220,7 +243,7 @@ func TestWhatItsRunsDo(t *testing.T) {
 		{Name: "daily", Cron: "30 13 * * *", Enabled: true, Payload: json.RawMessage(`{}`), NextFireAt: &next, LastFiredAt: &last},
 		{Name: "weekly", Cron: "0 14 * * 1", Enabled: false, Payload: json.RawMessage(`{"prompt":"Sum up the week."}`)},
 	}
-	d := runDoes{version: 6, chat: true, runs: map[string][]builtin.Run{"daily": {
+	d := runDoes{chat: true, runs: map[string][]builtin.Run{"daily": {
 		{ID: 740, Kind: "gtm.daily", Schedule: "daily", Status: "done", Outcome: "no_action", Headline: "Daily run: no cuts", CreatedAt: now.Add(-3 * time.Hour)},
 	}}}
 	out := runDoesHTML(officerScope{Owner: 1}, "gtm:example", list, d, now)
@@ -231,7 +254,6 @@ func TestWhatItsRunsDo(t *testing.T) {
 	}
 	dt := strings.Join(strings.Fields(visibleText(daily[1])), " ")
 	for _, want := range []string{"Its daily run", "Its schedule starts it: next in 22 h, last 1 h ago.",
-		"Each run is sent no message of its own: it works from its instructions.", "It works from its instructions, version 6. Read them",
 		"Its latest runs", "3 h ago · Nothing to do · Daily run: no cuts"} {
 		if !strings.Contains(dt, want) {
 			t.Errorf("the daily schedule's view lacks %q:\n%s", want, dt)
@@ -241,10 +263,13 @@ func TestWhatItsRunsDo(t *testing.T) {
 		t.Errorf("its run does not open as a chat:\n%s", daily[1])
 	}
 	wt := strings.Join(strings.Fields(visibleText(weekly[1])), " ")
-	for _, want := range []string{"Its schedule is switched off, so nothing starts it now.", "Each run is sent: Sum up the week.", "It has not run yet."} {
+	for _, want := range []string{"Its schedule is switched off, so nothing starts it now.", "It has not run yet."} {
 		if !strings.Contains(wt, want) {
 			t.Errorf("the weekly schedule's view lacks %q:\n%s", want, wt)
 		}
+	}
+	if strings.Contains(out, "is sent") || strings.Contains(out, "version") {
+		t.Errorf("What its runs do still says what a run is sent or its instructions' version:\n%s", out)
 	}
 	d.chat = false
 	if off := runDoesHTML(officerScope{Owner: 1}, "gtm:example", list, d, now); !strings.Contains(off, `href="/officers/gtm:example?tab=activity#run-740"`) ||
@@ -265,7 +290,7 @@ func TestRunAboutTellsTheOfficerWhichRun(t *testing.T) {
 		Status: "done", Outcome: "no_action", Headline: "Daily run: no cuts", Did: "Read the register.", RanBy: "officer-gtm-example-1", ClaimedAt: &claimed,
 		CreatedAt: claimed.Add(-40 * time.Second), Summary: "Six new ad sets are not in my register."})
 	for _, want := range []string{"item 740, kind gtm.daily, subject daily, queued 2000-01-15T13:30:00Z (From its daily schedule).",
-		"It was sent: Count the ad sets.", "Instance officer-gtm-example-1 took it at 2000-01-15T13:30:40Z.", "Status done, outcome no_action.",
+		"Its data: prompt: Count the ad sets.", "Instance officer-gtm-example-1 took it at 2000-01-15T13:30:40Z.", "Status done, outcome no_action.",
 		"Your headline: Daily run: no cuts.", "Did: Read the register.", "Your summary: Six new ad sets are not in my register."} {
 		if !strings.Contains(about, want) {
 			t.Errorf("runAbout lacks %q:\n%s", want, about)
@@ -290,5 +315,30 @@ func TestARunsFirstTurnGoesToItsFollowUp(t *testing.T) {
 	own := personOfficerChat(7, o)
 	if own.id != officers.OperatorChatID(7, 31, "gtm:example") || strings.Contains(own.firstTurn(o, "Hi"), "earlier runs") {
 		t.Errorf("the person's own chat is %q, or its first turn names a run", own.id)
+	}
+}
+
+// TestAFollowUpLaneIsRefusedTheOwnerChatTools: a call from a person's
+// follow-up on a run (its lane's verified chat) is NOT their own chat with
+// the officer, so the owner-chat-only tool (officer_propose_instructions,
+// listed and dispatched only to operatorChatUserOf's callers) and the acting
+// own-state tools are never offered or run there. CONTROL: the same person's
+// own chat is.
+//
+// 🔴 An INVARIANT GUARD at this PR's previous head (the lane was already not
+// the person's chat); the change it pins with it is the header no longer
+// asking for those tools (officers TestAFollowUpIsNeverOfferedToProposeInstructions).
+func TestAFollowUpLaneIsRefusedTheOwnerChatTools(t *testing.T) {
+	o := officers.Officer{ID: "gtm:example", Owner: 31, Backend: officers.BackendBuiltin}
+	run := withChatLaneCall(context.Background(), officers.ChatSessionKey(officers.OperatorRunChatID(7, 31, "gtm:example", 42)))
+	if _, ok := chatLaneCall(run); !ok {
+		t.Fatal("the follow-up's lane call is not read as a lane call")
+	}
+	if uid, ok := operatorChatUserOf(run, o); ok {
+		t.Errorf("a follow-up's lane reads as person %d's own chat: officer_propose_instructions would be offered there", uid)
+	}
+	own := withChatLaneCall(context.Background(), officers.ChatSessionKey(officers.OperatorChatID(7, 31, "gtm:example")))
+	if uid, ok := operatorChatUserOf(own, o); !ok || uid != 7 {
+		t.Errorf("CONTROL: the person's own chat reads as %d (%v), want 7", uid, ok)
 	}
 }

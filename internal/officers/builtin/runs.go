@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,8 +12,8 @@ import (
 // ---------------------------------------------------------------------------
 // A RUN, AS ITS PAGE OPENS IT (internal/api officer_run_chat.go;
 // docs/officers-builtin.md "A run as a chat"). A run is one of an officer's
-// items: what queued it (its schedule, its kind, who), what it was sent (its
-// payload, and the prompt in it: SchedulePrompt), which of its copies ran it
+// items: what queued it (its schedule, its kind, who), the data it carries
+// (its payload), which of its copies ran it
 // (ran_by, 0257: kept after it finished, where claimed_by is cleared) and
 // when, and how it ended (its outcome, headline, report and summary).
 // ---------------------------------------------------------------------------
@@ -90,31 +89,4 @@ func (s *Store) ScheduleRuns(ctx context.Context, owner int64, officer string, n
 		out[r.Schedule] = append(out[r.Schedule], r)
 	}
 	return out, err
-}
-
-// PromptFields are the payload fields read as the prompt a schedule (or any
-// item) sends its officer, in the order they are looked for: the first that
-// holds text is its prompt (SchedulePrompt).
-var PromptFields = []string{"prompt", "message", "instructions", "text", "note"}
-
-// SchedulePrompt is THE reading of the prompt an item's payload carries to its
-// officer: the first of PromptFields that is a string with text, trimmed; ""
-// when it carries none (an empty payload, one with other fields only, or not
-// an object). A schedule's fire copies its payload into the item it queues,
-// so a schedule's prompt and its runs' are the same reading.
-func SchedulePrompt(payload json.RawMessage) string {
-	if len(payload) == 0 {
-		return ""
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(payload, &fields) != nil {
-		return ""
-	}
-	for _, k := range PromptFields {
-		var text string
-		if raw, ok := fields[k]; ok && json.Unmarshal(raw, &text) == nil && strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
-		}
-	}
-	return ""
 }

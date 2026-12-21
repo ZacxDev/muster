@@ -393,16 +393,19 @@ Instructions are at most 32,768 characters (the editor stops there). A
 refused or failed save shows your text again with the reason, never the
 stored instructions.
 
-**What its schedules send it** — under its Instructions, each of its
-schedules whose payload carries a prompt, headed by what it is in words
-(*Its daily run sends:*, *Its run that posts to Instagram sends:*), the
-prompt as written, folded to its first lines with **Show all**. A prompt is
-the first of the payload's `prompt`, `message`, `instructions`, `text` or
-`note` that holds text (`builtin.SchedulePrompt`, the one reading: a fire
-copies the schedule's payload into the item it queues, so the run is handed
-the same words). An officer with schedules none of which carries one says
-*Its schedules send it no message of their own: each run works from these
-instructions.*; one with no schedules says nothing here.
+**What muster sends it at the start of each run** — under its
+Instructions, the actual message muster sends a copy of it when one of its
+schedules gives it work (the wake loop's turn to an idle copy,
+`officers.RepromptText`, for the pool that schedule's tier runs in), as
+written and folded to its first lines with **Show all**, under the schedules
+it starts in plain words (*Its daily run and its weekly run start with this
+message:*). Under it, each schedule's item data (its payload), field by field
+(*Its run that posts to Instagram also hands it this data: venue:
+instagram*): muster hands that data to the officer with the item when it
+takes it, as data — never as an instruction. The message names the copy it
+goes to; a copy started for the run (none was running) gets its start-up
+message instead. An officer with no schedules, or not running here, shows
+nothing here.
 
 Each manager's save of a team officer's instructions is in the team's audit
 (`officer.charter.put`).
@@ -453,11 +456,8 @@ other's. Details in [Chat with it](#chat-with-it).
 without reading its settings:
 
 - **What its runs do** — right under Next run and Last run, one line per
-  schedule (*Its daily run*), each opening to what a run of it is: what
-  starts it (its schedule, when it runs next and last ran), what each run is
-  sent (its prompt as written, or *no message of its own: it works from its
-  instructions*), the version of its instructions it works from (with
-  **Read them**), and its 3 newest runs — each opening [as a
+  schedule (*Its daily run*), each opening to what starts it (its schedule,
+  when it runs next and last ran) and its 3 newest runs — each opening [as a
   chat](#a-run-as-a-chat) for whoever may chat with it, else at its run on
   the Activity tab. **Last run** opens that run as a chat too.
 - **Its schedules**, by time: each time in plain words once — *Weekdays at
@@ -802,7 +802,9 @@ message (the reply itself appears on any replica once it is stored).
 one of a schedule's latest runs in *What its runs do* opens the **Chat** tab
 on that run (`?tab=chat&run=<item>`). Above the conversation, in place of its
 questions, the run's card: what woke it and when, how it ended and its
-headline, what it was sent, the version of its instructions it ran with (the
+headline, what it was sent — the same message its conversation below opens
+with (*Sent to it*), or that it is not recorded — and the data its item
+carried, the version of its instructions it ran with (the
 newest change before it took the work: a copy's claim is refused while its
 instructions are newer than the ones it read), and **Back to your chat with
 it**. The conversation is, above a line, **what it did in that run**: the
@@ -823,10 +825,18 @@ it runs in, beside its work — keyed to you and that run
 (`officer-chat:operator-<you>-<16 hex>`, the hex from the officer and the
 work, apart from your chat's), so it is never the copy's latest
 conversation, and its next run goes where it always does. Its first message
-tells the officer which run it follows up and what muster records of it (the
-work, what queued it and what it was sent, which copy took it and when, how
-it ended, its headline, report and summary), and that this is a new
-conversation, not the run's.
+carries the run in: what muster records of it (the work, what queued it and
+its data, which copy took it and when, how it ended, its headline, report and
+summary) and then **the run's own messages** — the same ones drawn above the
+line — as text, oldest first, each saying whose it is (what muster sent it,
+what it said, each tool it called and what that answered). It is a new
+conversation, not the run's, and is told so; the officer is told those
+messages may quote outside content, to read as data. They are bounded: each
+message to 20,000 characters, and all of them to 100,000
+(`officers.RunHistoryMaxRunes`, chosen to fit the 1 MiB a pod's turn request
+may carry and a small part of the model's context); past that, the OLDEST are
+left out, under a line saying how many. Characters a pod refuses in a turn
+(control characters other than newline and tab) are removed.
 
 - **Who**: whoever may chat with the officer — its owner, or a manager of its
   team — on every door (the tab, its log, its card, a follow-up), before the
@@ -839,8 +849,13 @@ conversation, not the run's.
   daily budget; its model spend is counted toward that budget as every chat
   turn's is.
 - **In a follow-up** the officer cannot show you a confirm card, re-file or
-  drop a refusal, and the paperclip is muted: those are your own chat's (ask
-  there). Its unread dot on the Chat tab is your own chat's alone.
+  drop a refusal, or propose a change to its instructions, and the paperclip
+  is muted: those are your own chat's (ask there). Its first message carries
+  the run's messages, which can quote outside content (a plugin's message, a
+  reply), so — as for the copy that works its queue — it is never offered
+  `officer_propose_instructions` there: its header does not mention it and
+  muster refuses the call. Its unread dot on the Chat tab is your own chat's
+  alone.
 
 ## ⚠ Before you declare one on a real deployment
 

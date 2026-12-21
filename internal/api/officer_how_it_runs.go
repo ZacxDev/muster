@@ -370,14 +370,12 @@ func runTimesHTML(rt runTimes, now time.Time) string {
 	return b.String()
 }
 
-// runDoes is what "What its runs do" draws beside its schedules: the version
-// of the instructions its runs work from now (0: not known), each
+// runDoes is what "What its runs do" draws beside its schedules: each
 // schedule's newest runs (by its name, newest first), and whether a run
 // opens as a chat for the viewer (else it opens on the Activity tab).
 type runDoes struct {
-	version int
-	runs    map[string][]builtin.Run
-	chat    bool
+	runs map[string][]builtin.Run
+	chat bool
 }
 
 // runDoesShown is how many of each schedule's newest runs it lists.
@@ -387,9 +385,6 @@ const runDoesShown = 3
 // be read is left out, logged).
 func (s *Server) runDoesOf(ctx context.Context, sc officerScope, v declaredOfficerView, list []builtin.Schedule) runDoes {
 	d := runDoes{chat: s.officerChatAvailable(sc, v) && s.officerRT != nil}
-	if c, ok := s.officerCharterOf(ctx, sc, v); ok {
-		d.version = c.Version
-	}
 	names := make([]string, 0, len(list))
 	for _, sch := range list {
 		names = append(names, sch.Name)
@@ -404,10 +399,11 @@ func (s *Server) runDoesOf(ctx context.Context, sc officerScope, v declaredOffic
 
 // runDoesHTML is "What its runs do": for each schedule of list, a tap that
 // opens what a run of it is — what starts it (its schedule, when next and
-// last: its time in words is its line under "Its schedules"), what it
-// is sent (runSentHTML: its prompt as written, or none), the instructions it
-// works from, and its newest runs, each opening as a chat (runChatHref) for a
-// viewer who may chat with it, else at its run on the Activity tab.
+// last: its time in words is its line under "Its schedules") and its newest
+// runs, each opening as a chat (runChatHref) for a viewer who may chat with
+// it, else at its run on the Activity tab. What muster sends a run is said
+// once, under its Instructions (scheduleMessagesHTML), and each run's card
+// says what that run was sent.
 func runDoesHTML(sc officerScope, officer string, list []builtin.Schedule, d runDoes, now time.Time) string {
 	esc := html.EscapeString
 	var b strings.Builder
@@ -429,11 +425,6 @@ func runDoesHTML(sc officerScope, officer string, list []builtin.Schedule, d run
 		}
 		starts += "."
 		b.WriteString(`<p class="text-sm text-fg" data-run-does-starts>` + esc(starts) + `</p>`)
-		b.WriteString(runSentHTML(sch.Payload, "Each run is sent"))
-		if d.version > 0 {
-			b.WriteString(`<p class="text-sm text-fg2" data-run-does-version="` + strconv.Itoa(d.version) + `">It works from its instructions, version ` + strconv.Itoa(d.version) + `. ` +
-				`<a href="` + esc(officerHref(sc, officer, "")+joinQuery(sc, officerTabParam+"="+officerTabOverview)+"#"+officerCharterID) + `" class="` + ui.OfficerFeedRunLinkClass + `" data-run-does-instructions>Read them</a></p>`)
-		}
 		if runs := d.runs[sch.Name]; len(runs) > 0 {
 			b.WriteString(`<p class="text-xs font-medium text-fg2">Its latest runs</p><ul class="flex flex-col gap-1" data-run-does-runs>`)
 			for _, run := range runs {

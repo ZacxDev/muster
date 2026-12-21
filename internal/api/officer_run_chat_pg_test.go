@@ -104,7 +104,7 @@ func TestARunOpensAsAChatAndAFollowUpRunsInALaneOfItsOwn(t *testing.T) {
 
 	page := chatSection(w.officerPageOf(builtinOfficerID, "?tab=chat&run="+n))
 	text := strings.Join(strings.Fields(visibleText(page)), " ")
-	for _, want := range []string{"From its daily schedule", "Nothing to do Daily run: no cuts", "It was sent: Count the new ad sets " + canary,
+	for _, want := range []string{"From its daily schedule", "Nothing to do Daily run: no cuts", "It was sent: New work for you " + canary, "With this data: prompt: Count the new ad sets " + canary,
 		"New work for you " + canary, "Checked the register " + canary, "Above: what it did in this run. Below: your follow-up.", "Back to your chat with it"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the Chat tab on the run lacks %q:\n%.4000s", want, text)
@@ -131,10 +131,15 @@ func TestARunOpensAsAChatAndAFollowUpRunsInALaneOfItsOwn(t *testing.T) {
 	if want := runChatKey(1, 1, builtinOfficerID, item); turn.sessionKey != want || turn.sessionKey == tOperatorLane {
 		t.Errorf("the follow-up went to %q, want its own lane %q (not the person's chat %q)", turn.sessionKey, want, tOperatorLane)
 	}
-	for _, want := range []string{tRunFollowUpNote, "Daily run: no cuts", "item " + n} {
+	// …with the run's own messages, as stored: "Checked the register" is in
+	// them only (not in the run's summary or headline).
+	for _, want := range []string{tRunFollowUpNote, "Daily run: no cuts", "item " + n, "New work for you " + canary, "Checked the register " + canary} {
 		if !strings.Contains(turn.text, want) {
 			t.Errorf("the officer is not told %q:\n%s", want, turn.text)
 		}
+	}
+	if strings.Contains(turn.text, "A prompt before this run "+canary) || strings.Contains(turn.text, officers.ToolProposeInstructions) {
+		t.Errorf("the follow-up carries a message from before the run, or offers %s:\n%s", officers.ToolProposeInstructions, turn.text)
 	}
 	if !strings.HasSuffix(turn.text, "Why no cuts?") {
 		t.Errorf("the turn does not end with the person's words:\n%s", turn.text)
@@ -172,8 +177,12 @@ func TestARunOpensAsAChatAndAFollowUpRunsInALaneOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	over := w.officerPageOf(builtinOfficerID, "?tab=overview")
-	if ot := strings.Join(strings.Fields(visibleText(over)), " "); !strings.Contains(ot, "What its schedules send it Its daily run sends: Count the new ad sets "+canary) {
-		t.Errorf("the Instructions do not show what its schedule sends:\n%.3000s", ot)
+	ot := strings.Join(strings.Fields(visibleText(over)), " ")
+	for _, want := range []string{"What muster sends it at the start of each run Its daily run starts with this message: New work for officer " + builtinOfficerID,
+		"Its daily run also hands it this data: prompt: Count the new ad sets " + canary} {
+		if !strings.Contains(ot, want) {
+			t.Errorf("the Instructions do not show %q:\n%.3000s", want, ot)
+		}
 	}
 	if !strings.Contains(over, `data-run-does-run="`+n+`"`) {
 		t.Errorf("What its runs do does not list the run:\n%.3000s", section(over, "officer-schedules", "</section>"))
