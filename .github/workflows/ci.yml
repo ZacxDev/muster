@@ -291,7 +291,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: ${{ !cancelled() }}
         with:
-          node-version: 20
+          node-version: 24
 
       # `npm install`, the same command the Dockerfile's css stage runs — not
       # `npm ci`, which also requires the lock file that does not exist. The
@@ -774,7 +774,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         with:
-          node-version: 22
+          node-version: 24
       - name: pick-legs.mjs can choose and refuse
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/pick-legs.test.mjs
@@ -1295,7 +1295,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
@@ -1393,7 +1393,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: ${{ env.E2E_DRAFT != 'true' }}
         with:
-          node-version: 22
+          node-version: 24
 
       - name: every leg succeeded
         if: ${{ env.E2E_DRAFT != 'true' }}
@@ -1478,7 +1478,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
@@ -1624,7 +1624,7 @@ jobs:
       # (e2e/localhost: Chromium and WebKit on http://localhost).
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: e2e/package-lock.json
 
