@@ -1,0 +1,12 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Database one ✔   Cache layers ✔   Step 1: DB ✔   Release plan ✔   Submit 
+
+  Database one:  Beta
+  Cache layers:  Beta
+  Step 1: DB:    Beta
+  Release plan:  Beta
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -113,8 +113,12 @@ func screenLines(capture string) (text, undimmed []string) {
 //   - the AskUserQuestion picker, by askdrive.Parse's STRUCTURAL kinds only
 //     (Question, Review, Clipped), each anchored to the bottom of the screen: its
 //     footer among the last three lines, or its review screen's Submit/Cancel rows
-//     as the last two. Not Unknown. (Not "below the last rule" either: the picker
-//     draws a rule of its own between its options and "Chat about this".)
+//     as the last two. Not Unknown. (Not "below the last rule" either: 2.1.289's
+//     picker draws a rule of its own between its options and "Chat about this".)
+//     Claude Code 2.1.353's picker (its rows indented, its footer lowercase "… ·
+//     esc to cancel") is read here too: with its cursor on the Next/Submit row
+//     there is no "❯ 1." on screen and no "Esc to cancel", so the reading below
+//     would miss it.
 //   - below the screen's LAST horizontal rule: a numbered select menu's cursor on
 //     an option ("❯ 1. Yes"), or the permission prompt's footer ("Esc to cancel ·
 //     Tab to amend …") as one of the last three lines. The permission prompt
@@ -124,7 +128,8 @@ func screenLines(capture string) (text, undimmed []string) {
 // Read against captures of the real CLI: 2.1.296 at its prompt, at a Bash
 // permission prompt, and at its prompt with those words in the transcript and
 // in the input box (cmd/ccd/testdata/pane_*_2.1.296.txt); and 2.1.289's
-// permission prompt, pickers and finished turns (internal/askdrive/testdata).
+// permission prompt, pickers and finished turns, and 2.1.353's
+// (internal/askdrive/testdata, *-2.1.353).
 // RewindDialog is OnScreen's name for the CLI's Rewind dialog.
 const RewindDialog = "the Rewind dialog"
 

@@ -11,9 +11,10 @@ import (
 // FakePicker is a stand-in for Claude Code's AskUserQuestion picker: the same
 // screens (laid out as the CLI draws them — Parse reads both, and the real
 // screens are its test fixtures) and the same response to keys as measured on
-// 2.1.289 (the package doc). The browser suite's fake host and the real-tmux
-// test run it where no Claude Code is; it is never a substitute for the
-// measured behaviour, only a copy of it.
+// 2.1.289, or (NewFakePickerLayout) on 2.1.353 (the package doc). The
+// browser suite's fake host and the real-tmux test run it (as 2.1.289) where
+// no Claude Code is; it is never a substitute for the measured behaviour,
+// only a copy of it.
 type FakePicker struct {
 	mu        sync.Mutex
 	qs        []askq.Question
@@ -27,10 +28,21 @@ type FakePicker struct {
 	answers   map[string]string
 	pending   string // an incomplete escape sequence
 	width     int    // the pane's width in columns: its rule, and where text wraps
+	layout    Layout // which Claude Code's picker it draws and answers as
 }
 
-// NewFakePicker shows qs, untouched, in an 80-column pane.
+// NewFakePicker shows qs, untouched, in an 80-column pane, as Claude Code
+// 2.1.289 draws it.
 func NewFakePicker(qs []askq.Question) *FakePicker { return newFakePickerWidth(qs, fakeWidth) }
+
+// NewFakePickerLayout is NewFakePicker drawn, and answering keys, as the
+// picker of layout lay. Layout353 draws no previews (2.1.353 offers none): a
+// question with previews is drawn as one without.
+func NewFakePickerLayout(qs []askq.Question, lay Layout) *FakePicker {
+	f := newFakePickerWidth(qs, fakeWidth)
+	f.layout = lay
+	return f
+}
 
 // newFakePickerWidth is NewFakePicker in a pane width columns wide: a wide
 // pane draws a boxed question (boxed) on one line, as the CLI does.
@@ -50,7 +62,14 @@ func (f *FakePicker) Result() (answers map[string]string, cancelled, done bool) 
 	return f.answers, f.cancelled, f.done
 }
 
-func (f *FakePicker) multiTabs() bool { return len(f.qs) > 1 || f.qs[0].MultiSelect }
+// multiTabs reports whether the ask ends on a review screen (2.1.289: also
+// a one-question multi-select ask, whose header is then a tab bar too).
+func (f *FakePicker) multiTabs() bool {
+	return len(f.qs) > 1 || (f.qs[0].MultiSelect && f.layout == Layout289)
+}
+
+// previews reports whether question q is drawn, and answered, with previews.
+func (f *FakePicker) previews(q askq.Question) bool { return q.Previews() && f.layout == Layout289 }
 
 // answered reports whether question i has an answer chosen.
 func (f *FakePicker) answered(i int) bool {
@@ -129,7 +148,7 @@ func (f *FakePicker) arrow(c byte) {
 	q := f.qs[f.tab]
 	k := len(q.Options)
 	last := k + 1
-	if q.Previews() {
+	if f.previews(q) {
 		last = k
 	}
 	switch c {
@@ -163,7 +182,7 @@ func (f *FakePicker) key(r rune) {
 	i := f.tab
 	q := f.qs[i]
 	k := len(q.Options)
-	if q.Previews() {
+	if f.previews(q) {
 		// A digit moves the cursor to its row; Enter takes the option under
 		// it. No text row.
 		switch {
@@ -208,6 +227,8 @@ func (f *FakePicker) key(r rune) {
 	case r >= '1' && r <= '9':
 		d := int(r - '0')
 		switch {
+		// 2.1.353: a digit on the Next/Submit row does nothing (measured).
+		case q.MultiSelect && f.cursor == 0 && f.layout == Layout353:
 		case q.MultiSelect && d <= k+1:
 			f.checked[i][d] = !f.checked[i][d]
 			if !f.checked[i][d] {
@@ -236,6 +257,10 @@ func (f *FakePicker) Screen() string {
 		line("❯ ")
 		line(rule)
 		line("  ⏸ manual mode on · ? for shortcuts")
+		return b.String()
+	}
+	if f.layout == Layout353 {
+		f.screen353(line)
 		return b.String()
 	}
 	line(rule)
@@ -286,7 +311,7 @@ func (f *FakePicker) Screen() string {
 	}
 	q := f.qs[f.tab]
 	k := len(q.Options)
-	if q.Previews() {
+	if f.previews(q) {
 		f.previewScreen(line, q)
 		return b.String()
 	}
@@ -351,6 +376,114 @@ func (f *FakePicker) Screen() string {
 	line("")
 	line("Enter to select · ↑/↓ to navigate · Esc to cancel")
 	return b.String()
+}
+
+// screen353 draws the open picker as Claude Code 2.1.353 does (Layout353,
+// testdata/*-2.1.353): everything two columns in, a full line ending three
+// columns short of the pane's edge.
+func (f *FakePicker) screen353(line func(string)) {
+	line(strings.Repeat("─", f.width))
+	if f.multiTabs() {
+		var tabs []string
+		for i, q := range f.qs {
+			h := q.Header
+			if f.answered(i) && (i < f.tab || f.review || (i == f.tab && q.MultiSelect)) {
+				h += " ✔"
+			}
+			tabs = append(tabs, h)
+		}
+		line("  Ask  " + strings.Join(append(tabs, "Submit"), "   "))
+	} else {
+		line("  Ask · " + f.qs[0].Header)
+	}
+	line("")
+	end := f.width - 3 // a full line's last column
+	footer := "  ↑/↓ to navigate · enter to select · esc to cancel"
+	if f.multiTabs() {
+		footer = "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
+	}
+	if f.review {
+		pad := 0
+		for _, q := range f.qs {
+			pad = max(pad, len([]rune(q.Header)))
+		}
+		col := 2 + pad + 1 + 2
+		for i, q := range f.qs {
+			lead := "  " + q.Header + ":" + strings.Repeat(" ", col-3-len([]rune(q.Header)))
+			for j, l := range fakeWrap(f.answerOf(i), end+1-col) {
+				if j == 0 {
+					line(lead + l)
+				} else {
+					line(strings.Repeat(" ", col) + l)
+				}
+			}
+		}
+		line("")
+		line("  ❯ 1. Submit answers")
+		line("    2. Cancel")
+		line("")
+		line(footer)
+		return
+	}
+	q := f.qs[f.tab]
+	k := len(q.Options)
+	if boxed(q.Question) {
+		for _, l := range fakeWrap(q.Question, end-4) {
+			line("  │ " + l)
+		}
+	} else {
+		line("  " + q.Question)
+	}
+	cur := func(row int) string {
+		if f.cursor == row {
+			return "  ❯ "
+		}
+		return "    "
+	}
+	box := func(row int) string {
+		if !q.MultiSelect {
+			return ""
+		}
+		if f.checked[f.tab][row] {
+			return "[✔] "
+		}
+		return "[ ] "
+	}
+	row := func(n int, label string) {
+		lead := cur(n) + itoa(n) + ". " + box(n)
+		indent := strings.Repeat(" ", len([]rune(lead)))
+		for j, l := range fakeWrap(label, end-len(indent)) {
+			if j == 0 {
+				line(lead + l)
+			} else {
+				line(indent + l)
+			}
+		}
+	}
+	descIndent := "       "
+	if q.MultiSelect {
+		descIndent += "    "
+	}
+	for j, o := range q.Options {
+		row(j+1, o.Label)
+		if o.Description != "" {
+			line(descIndent + o.Description)
+		}
+	}
+	textLabel := f.text[f.tab]
+	if textLabel == "" {
+		textLabel = "Type something else"
+	}
+	row(k+1, textLabel)
+	if q.MultiSelect {
+		nav := "Next"
+		if !f.multiTabs() {
+			nav = "Submit"
+		}
+		line(strings.TrimSuffix(cur(0), " ") + "    " + nav)
+	}
+	line("")
+	line(footer)
 }
 
 // The preview layout's geometry, as measured at 80 columns

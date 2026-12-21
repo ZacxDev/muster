@@ -1,0 +1,9 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ the picker looked like this: 
+  Ask · Color 
+  Which color do you prefer? 
+  ❯ 1. Red 
+    2. Blue 
+  ↑/↓ to navigate · enter to select · esc to cancel
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)                                      ctrl+g to edit in Nvim

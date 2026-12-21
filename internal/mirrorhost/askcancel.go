@@ -8,13 +8,15 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/askdrive"
+	"github.com/ZacxDev/muster/internal/ccdialog"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // DISMISSING AN AskUserQuestion PICKER FROM MUSTER (mirror.TypeCancelAsk): one
 // Escape into the Claude pane, after the pane is read and found to show a
-// picker (askdrive.Cancel). Measured (Claude Code 2.1.289): one Escape
-// dismisses the whole ask, and the CLI records it declined.
+// picker (askdrive.Cancel). Measured (Claude Code 2.1.289, 2.1.353): one
+// Escape dismisses the whole ask, and the CLI records it declined; 2.1.353
+// puts any text typed into the picker back in its prompt box (askTextLeftNote).
 //
 // 🔴 THE ONLY KEY IS askdrive.KeyEscape. The message names the window and
 // nothing else; a field an older or a hostile muster added is never typed,
@@ -29,6 +31,16 @@ type AskCanceller interface {
 // askStillShowingNote is the note a dismissal answers with when the picker was
 // still on screen after the Escape: it was sent; nothing more is.
 const askStillShowingNote = "Esc sent; the terminal still shows the question."
+
+// askTextLeftNote is the note a dismissal answers with when, the picker gone,
+// the session's input box holds text: Claude Code 2.1.353 puts what was typed
+// into the picker's "Type something" row (by muster's own keys, or a
+// person's) back into its prompt box when the ask is dismissed — not sent,
+// and nothing typed later reaches the prompt while it is there (the prompt
+// guard refuses a box that holds text). Muster does not clear it: it cannot
+// tell its own text from a person's draft, and keys into the prompt are not
+// a dismissal's to send.
+const askTextLeftNote = "Esc sent; the terminal's prompt now holds the text typed into the question (not sent): clear or send it there."
 
 // CancelAsk implements AskCanceller: askdrive.Cancel on the pane — the same
 // one-drive-per-pane lock as an answer (ErrPaneBusy), and the same need for
@@ -116,6 +128,17 @@ func (h *hostSide) cancelAsk(m mirror.Msg) {
 		gone, err := cb.CancelAsk(ctx, p.Pane)
 		if err == nil && !gone {
 			note = askStillShowingNote
+		}
+		if err == nil && gone {
+			// Read-only: what the dismissal left in the prompt box, said, never
+			// typed over.
+			if sb, ok := capabilityOf[ClaudeScreenBackend](h.c.cfg.Backend); ok {
+				if raw, rerr := sb.ClaudeScreen(ctx, p.Pane); rerr == nil {
+					if box, found := ccdialog.InputBox(raw); found && box != "" {
+						note = askTextLeftNote
+					}
+				}
+			}
 		}
 		return err
 	}))

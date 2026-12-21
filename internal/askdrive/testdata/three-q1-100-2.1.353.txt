@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Color   Pets   Name   Submit                                               
+
+  Which color do you prefer?                                                                        
+  ❯ 1. Red
+       Warm                                                                                         
+    2. Blue                                                           
+       Cool
+    3. Green
+       Natural
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

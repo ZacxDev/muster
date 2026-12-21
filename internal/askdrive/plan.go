@@ -88,16 +88,25 @@ func typeableText(t string) bool {
 	return true
 }
 
-// Plan is the keys that answer qs with choices, each with the screen it must
-// leave — the whole drive, from the untouched picker (Start) to the picker
-// gone. It does not touch a pane.
+// Plan is the keys that answer qs with choices in Claude Code 2.1.289's
+// picker (PlanFor).
 func Plan(qs []askq.Question, choices []Choice) ([]Step, error) {
+	return PlanFor(qs, choices, Layout289)
+}
+
+// PlanFor is the keys that answer qs with choices in a picker drawn as lay,
+// each with the screen it must leave — the whole drive, from the untouched
+// picker (Start) to the picker gone. It does not touch a pane. The layouts
+// differ in one thing (measured): a one-question multi-select ask ends on a
+// review screen on 2.1.289, and is submitted by the Submit row's Enter on
+// 2.1.353, which has a review only for several questions.
+func PlanFor(qs []askq.Question, choices []Choice, lay Layout) ([]Step, error) {
 	if len(qs) == 0 || len(choices) != len(qs) {
 		return nil, untypeable("%d choices for %d questions", len(choices), len(qs))
 	}
 	n := len(qs)
 	var steps []Step
-	review := n > 1 || qs[0].MultiSelect
+	review := n > 1 || (qs[0].MultiSelect && lay == Layout289)
 	// next is the screen after question i is answered.
 	next := func(i int) Want {
 		switch {
