@@ -310,8 +310,15 @@ func (s *Server) runMessages(ctx context.Context, sc officerScope, v declaredOff
 	claimed := *run.ClaimedAt
 	prompt, hasPrompt, err := rd.RunTurnPrompt(octx, a.ID, claimed)
 	if err == nil {
+		// From the claim (less the clocks' skew), and never anything stored
+		// before the prompt: a busy copy's earlier work, however much there
+		// is of it, cannot fill the read.
+		var after int64
+		if hasPrompt {
+			after = prompt.ID
+		}
 		var rows []agents.ChatMessage
-		rows, more, err = rd.RunMessagesFrom(octx, a.ID, claimed.Add(-runClaimSkew), runLinesCap*2)
+		rows, more, err = rd.RunMessagesFrom(octx, a.ID, claimed.Add(-runClaimSkew), after, runLinesCap*2)
 		if err == nil {
 			var p *agents.ChatMessage
 			if hasPrompt {

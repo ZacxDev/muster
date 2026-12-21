@@ -19,9 +19,11 @@ type RunMessageStore interface {
 	// before at: the prompt of the turn that was running then — however long
 	// before at that turn began. ok false for none.
 	RunTurnPrompt(ctx context.Context, agentID int64, at time.Time) (m ChatMessage, ok bool, err error)
-	// RunMessagesFrom is agent agentID's messages written from from on,
-	// oldest first, at most limit. more reports that there were more.
-	RunMessagesFrom(ctx context.Context, agentID int64, from time.Time, limit int) (msgs []ChatMessage, more bool, err error)
+	// RunMessagesFrom is agent agentID's messages written from from on and
+	// stored after message afterID (0: any), oldest first, at most limit.
+	// more reports that there were more. afterID keeps what was stored
+	// before the turn's prompt out of the read, however many there are.
+	RunMessagesFrom(ctx context.Context, agentID int64, from time.Time, afterID int64, limit int) (msgs []ChatMessage, more bool, err error)
 }
 
 var _ RunMessageStore = (*PGStore)(nil)
@@ -46,14 +48,14 @@ func (s *PGStore) RunTurnPrompt(ctx context.Context, agentID int64, at time.Time
 }
 
 // RunMessagesFrom implements RunMessageStore.
-func (s *PGStore) RunMessagesFrom(ctx context.Context, agentID int64, from time.Time, limit int) ([]ChatMessage, bool, error) {
+func (s *PGStore) RunMessagesFrom(ctx context.Context, agentID int64, from time.Time, afterID int64, limit int) ([]ChatMessage, bool, error) {
 	if limit <= 0 {
 		return []ChatMessage{}, false, nil
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+chatMessageCols+` FROM chat_messages
-		WHERE `+runOwnSessions+` AND created_at >= $2
-		ORDER BY created_at, id LIMIT $3`, agentID, from, limit+1)
+		WHERE `+runOwnSessions+` AND created_at >= $2 AND id > $3
+		ORDER BY created_at, id LIMIT $4`, agentID, from, afterID, limit+1)
 	if err != nil {
 		return nil, false, err
 	}
