@@ -89,7 +89,18 @@
 //     enter to select · esc to cancel"; "←/→ to switch" with a tab bar;
 //     "space to toggle" on a multi-select option; "enter to submit/confirm ·
 //     ctrl+g to edit in Nvim" in the text row; at 51 columns "↑/↓ to
-//     navigate" is dropped, and the footer wraps);
+//     navigate" is dropped, and the footer wraps; at 30 it is "esc to cancel"
+//     alone);
+//   - a tab bar wider than the pane is WRAPPED by the CLI at a tab's edge,
+//     each further line three columns in (four 10- to 12-character headers at
+//     30, 40, 45, 51, 60 and 72 columns: testdata/tabwrap-*); a header may
+//     hold a colon ("Step 1: DB"), which the review draws "  Step 1: DB:
+//     Beta" — the answer column is two spaces past the longest header's
+//     colon, so the item splits at the first colon two spaces follow;
+//   - the picker's header is always below the screen's last rule; the input
+//     box lies between two, and a picker quoted into it has the picker's own
+//     indent (testdata/not-picker-quote-in-box-100), so only a header below
+//     the last rule is a picker's (headerAt);
 //   - the REVIEW lists "  Color:  Blue" by HEADER (each answer in one
 //     column, a long one wrapped to it), no question text and no "Review
 //     your answers"; its rows are "  ❯ 1. Submit answers" / "    2. Cancel",
@@ -114,7 +125,9 @@
 //     line at 160 columns); a long label and a long typed answer wrap at
 //     their label's column, never truncated; ONE Escape dismisses the ask
 //     from a question or the review (the CLI records it declined, and puts
-//     any text typed into the picker in its prompt box, unsent);
+//     any text typed into the picker in its prompt box, unsent: muster's
+//     dismissal then says so, and clears nothing — it cannot tell its own
+//     text from a person's draft);
 //   - redraw lag, idle in name only (a host whose load average was about 28
 //     on 8 cores): median 6.5 ms and at most 26 ms over 50 keys in a 100x40
 //     pane, median 4.4 ms and at most 9 ms over 50 keys at 80x23 — under
@@ -305,7 +318,8 @@ var layouts = [...]layoutRules{
 		// to toggle" (narrow) — then " · " and more, "esc to cancel" last. A
 		// permission prompt's footer is indented one column and starts "tab to
 		// amend": not this.
-		footer: regexp.MustCompile(`^  (?:↑/↓ to navigate|←/→ to switch|enter to [a-z]+|space to toggle) · `),
+		// At 30 columns the footer is "esc to cancel" alone (tabwrap-q1-30).
+		footer: regexp.MustCompile(`^  (?:(?:↑/↓ to navigate|←/→ to switch|enter to [a-z]+|space to toggle) · |esc to cancel\s*$)`),
 		edge:   3,
 	},
 }
@@ -316,9 +330,15 @@ var (
 	tabRE  = regexp.MustCompile(`([☐☒]) (.+?)(?:\s{2,}|$)`)
 	// 2.1.353's header: "  Ask · Color" (one question), or the tab bar
 	// "  Ask  Color ✔   Pets   Name   Submit".
-	askOneRE  = regexp.MustCompile(`^  Ask · (\S.*?)\s*$`)
-	askTabsRE = regexp.MustCompile(`^  Ask  (\S.*?)\s{2,}Submit\s*$`)
-	sepRE     = regexp.MustCompile(`^─{10,}\s*$`)
+	// A tab bar wider than the pane is wrapped by the CLI at a tab's edge,
+	// each further line three columns in ("   Step 1: DB   Release plan
+	// Submit": testdata/tabwrap-*): askTabStartRE starts it, askTabMoreRE
+	// continues it, and askTabsRE reads the lines joined.
+	askOneRE      = regexp.MustCompile(`^  Ask · (\S.*?)\s*$`)
+	askTabsRE     = regexp.MustCompile(`^  Ask  (\S.*?)\s{2,}Submit\s*$`)
+	askTabStartRE = regexp.MustCompile(`^  Ask  \S`)
+	askTabMoreRE  = regexp.MustCompile(`^   (\S.*?)\s*$`)
+	sepRE         = regexp.MustCompile(`^─{10,}\s*$`)
 	// A session's title set into a rule ("──── widget-check ─"): 2.1.353
 	// draws it at the bottom of the pane, UNDER the picker's footer, in a
 	// titled session — with blank lines between when the pane is taller than
@@ -330,9 +350,11 @@ var (
 	reviewA    = regexp.MustCompile(`^ (?:[│┃] )?  → (.*?)\s*$`)
 	reviewMore = regexp.MustCompile(`^ (?:[│┃] )?  (\S.*?)\s*$`)
 	// 2.1.353's review item: "  Color:  Blue", the answers in one column
-	// (each header's colon padded to the longest's), a long answer's further
-	// lines starting in that column.
-	reviewItemRE = regexp.MustCompile(`^  (\S[^:]*?):( +)(\S.*?)\s*$`)
+	// (each header's colon padded to the longest's, so TWO spaces or more
+	// follow it), a long answer's further lines starting in that column. A
+	// header may hold a colon of its own: "  Step 1: DB:    Beta"
+	// (testdata/colon-review-100) splits at the first colon two spaces follow.
+	reviewItemRE = regexp.MustCompile(`^  (\S.*?:) {2,}(\S.*?)\s*$`)
 	chatRE       = regexp.MustCompile(`^  \d+\. Chat about this\s*$`)
 	// 2.1.353's line under a picker taller than the pane, its top cut off
 	// (measured: " ↑ 4 more lines", above the footer).
@@ -385,29 +407,93 @@ func footerAt(lines []string, last int) (int, Layout) {
 	return -1, Layout289
 }
 
-// isHeader reports whether line is a picker's header in layout lay.
-func isHeader(line string, lay Layout) bool {
-	if lay == Layout353 {
-		return askOneRE.MatchString(line) || askTabsRE.MatchString(line)
+// headerAt reports whether lines[i] starts a picker's header in layout lay,
+// and returns the header as one line (a wrapped 2.1.353 tab bar joined) and
+// the index of its last line.
+//
+// 🔴 2.1.353: ONLY BELOW THE SCREEN'S LAST RULE (lastRule: its index, -1 for
+// none). The picker draws its header under its own top rule, with no plain
+// rule below; Claude Code's input box lies BETWEEN two rules, and a picker
+// quoted into it has the picker's indent, line for line
+// (testdata/not-picker-quote-in-box-100-2.1.353) — read as a picker, the
+// prompt's Enter would be withheld and an Escape sent into Claude Code.
+func headerAt(lines []string, i, lastRule int, lay Layout) (string, int, bool) {
+	l := lines[i]
+	if lay == Layout289 {
+		return l, i, strings.ContainsAny(l, "☐☒") && tabsRE.MatchString(l)
 	}
-	return strings.ContainsAny(line, "☐☒") && tabsRE.MatchString(line)
+	if i <= lastRule {
+		return "", i, false
+	}
+	if askOneRE.MatchString(l) {
+		return l, i, true
+	}
+	if !askTabStartRE.MatchString(l) {
+		return "", i, false
+	}
+	end := i
+	for !askTabsRE.MatchString(l) && end+1 < len(lines) && end-i < 8 {
+		m := askTabMoreRE.FindStringSubmatch(lines[end+1])
+		if m == nil {
+			break
+		}
+		l, end = trimRight(l)+"   "+m[1], end+1
+	}
+	return l, end, askTabsRE.MatchString(l)
+}
+
+// lastRuleOf is the index of the last plain rule in lines (sepRE), -1 for
+// none.
+func lastRuleOf(lines []string) int {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if sepRE.MatchString(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// looseFooter reports whether one of the bottom three lines (last: the
+// bottom, screenLines) still reads like a footer of layout lay — more
+// loosely than its footer rule, so that a footer the CLI has reworded makes
+// a picker it otherwise draws Unknown (unrecognised), not None: 2.1.289's
+// starts "Enter to select"; 2.1.353's is two columns in and ends "esc to
+// cancel" (wrapped: "… esc" / "to cancel").
+func looseFooter(lines []string, last int, lay Layout) bool {
+	for i := last; i >= 0 && i >= last-2; i-- {
+		t := strings.TrimSpace(lines[i])
+		switch {
+		case lay == Layout289 && strings.HasPrefix(t, "Enter to select"):
+			return true
+		case lay == Layout353 && strings.HasPrefix(lines[i], "  ") && (strings.HasSuffix(t, "esc to cancel") || t == "to cancel" || t == "cancel"):
+			return true
+		}
+	}
+	return false
 }
 
 // looksLikeAPicker reports whether capture carries the AskUserQuestion
-// picker's STRUCTURE, not merely its words: a header line (2.1.289: its
-// question tabs' ☐/☒ boxes; 2.1.353: "  Ask · …" or its tab bar) AND, among
-// the bottom three lines, a line that BEGINS as that layout's footer does; or
-// 2.1.289's review screen (a "Review your answers" line and a "Submit
-// answers" row). A permission prompt ends "Esc to cancel · …" (2.1.353: " tab
-// to amend · … · esc to cancel", one column in) and prose can quote "Enter to
-// select" (or draw ☐ boxes) — neither is a picker muster failed to read.
+// picker's STRUCTURE, not merely its words: 2.1.289's question tabs' ☐/☒
+// boxes and, among the bottom three lines, one starting "Enter to select";
+// or a 2.1.353 header ("  Ask · …" or its tab bar) below the screen's last
+// rule (headerAt) and, among the bottom three lines, one ending "esc to
+// cancel" two columns in (looseFooter); or 2.1.289's review screen (a
+// "Review your answers" line and a "Submit answers" row). A permission prompt
+// ends "Esc to cancel · …" (2.1.353: " tab to amend · … · esc to cancel",
+// one column in, no header) and prose can quote "Enter to select" (or draw ☐
+// boxes) — neither is a picker muster failed to read.
 func looksLikeAPicker(capture string) bool {
 	lines, last := screenLines(capture)
-	if footer, lay := footerAt(lines, last); footer >= 0 {
-		for _, l := range lines[:footer] {
-			if lay == Layout289 && strings.ContainsAny(l, "☐☒") || lay == Layout353 && isHeader(l, lay) {
-				return true
-			}
+	if last < 0 {
+		return false
+	}
+	lastRule := lastRuleOf(lines)
+	for i, l := range lines[:last+1] {
+		if strings.ContainsAny(l, "☐☒") && looseFooter(lines, last, Layout289) {
+			return true
+		}
+		if _, _, ok := headerAt(lines, i, lastRule, Layout353); ok && looseFooter(lines, last, Layout353) {
+			return true
 		}
 	}
 	review, submit := false, false
@@ -462,11 +548,12 @@ func parse(capture string) Screen {
 		return Screen{}
 	}
 	rule := layouts[lay]
+	lastRule := lastRuleOf(lines)
 	// The header: the last header line above the bottom.
-	head := -1
+	head, headEnd, header := -1, -1, ""
 	for i := last; i >= 0; i-- {
-		if isHeader(lines[i], lay) {
-			head = i
+		if h, end, ok := headerAt(lines, i, lastRule, lay); ok {
+			head, headEnd, header = i, end, h
 			break
 		}
 	}
@@ -478,9 +565,9 @@ func parse(capture string) Screen {
 	}
 	s := Screen{Layout: lay}
 	s.Width = ruleWidth(lines)
-	body := lines[head+1 : last+1]
+	body := lines[headEnd+1 : last+1]
 	if lay == Layout353 {
-		h := lines[head]
+		h := header
 		if m := askOneRE.FindStringSubmatch(h); m != nil {
 			s.Tabs = []Tab{{Header: m[1]}}
 		} else {
@@ -490,7 +577,7 @@ func parse(capture string) Screen {
 			}
 		}
 		// The footer is not part of the body: there is no rule above it.
-		body = lines[head+1 : last]
+		body = lines[headEnd+1 : last]
 		review = isReview353(body)
 	} else {
 		for _, m := range tabRE.FindAllStringSubmatch(tabsRE.FindStringSubmatch(lines[head])[1], -1) {
@@ -829,9 +916,9 @@ func parseReview353(s Screen, body []string) Screen {
 			open = false
 			continue
 		}
-		if m := reviewItemRE.FindStringSubmatch(l); m != nil && (col < 0 || cols("  "+m[1]+":"+m[2]) == col) {
-			col = cols("  " + m[1] + ":" + m[2])
-			s.Review = append(s.Review, ReviewItem{Header: m[1], Answer: m[3], AnswerEnds: []int{cols(l)}})
+		if m := reviewItemRE.FindStringSubmatch(l); m != nil && (col < 0 || cols(l)-cols(strings.TrimLeft(l[len("  "+m[1]):], " ")) == col) {
+			col = cols(l) - cols(strings.TrimLeft(l[len("  "+m[1]):], " "))
+			s.Review = append(s.Review, ReviewItem{Header: strings.TrimSuffix(m[1], ":"), Answer: m[2], AnswerEnds: []int{cols(l)}})
 			open = true
 			continue
 		}

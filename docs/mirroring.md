@@ -1401,7 +1401,9 @@ How it works:
   with no review screen. The host tells them apart from the screen and types
   the keys for the one it sees (`internal/askdrive`, its package doc names
   every measured behaviour). 2.1.353 offers no previews, so the preview
-  reading below is 2.1.289's.
+  reading below is 2.1.289's. On 2.1.353, dismissing a question puts any
+  text typed into its own-words row back in the terminal's prompt, unsent;
+  the card's dismissal note says so, and muster does not clear it.
 - **When Claude Code changes its picker.** If the host cannot read the picker
   — including one showing this question with its rows drawn in a layout muster
   does not know, which is never blamed on someone in the terminal —

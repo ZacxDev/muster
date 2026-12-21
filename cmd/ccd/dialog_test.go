@@ -41,7 +41,9 @@ func TestDialogOnScreenReadsClaude2_1_353sPicker(t *testing.T) {
 	if _, shown := dialogOnScreen(askdriveFixture(t, "not-picker-permission-100-2.1.353.txt")); !shown {
 		t.Error("the 2.1.353 permission prompt: no dialog read; want one")
 	}
-	for _, name := range []string{"single-done-100", "multi-done-100", "three-done-100"} {
+	// A picker's lines typed into the input box (its continuation lines are
+	// indented as the picker's are): the CLI at its prompt, no dialog.
+	for _, name := range []string{"single-done-100", "multi-done-100", "three-done-100", "not-picker-quote-in-box-100"} {
 		if what, shown := dialogOnScreen(askdriveFixture(t, name+"-2.1.353.txt")); shown {
 			t.Errorf("%s: read as %s; want no dialog", name, what)
 		}
