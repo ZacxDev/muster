@@ -61,6 +61,12 @@ const officerChatInputID = "mv-input"
 // here: they manage it, and it is a builtin officer (whether it can answer
 // now is officerChatOfficer's to say).
 func (s *Server) officerChatAvailable(sc officerScope, v declaredOfficerView) bool {
+	return officerChatAvailableTo(sc, v)
+}
+
+// officerChatAvailableTo is officerChatAvailable's rule: ONE rule for the
+// chat and for a run opened as one (openRun).
+func officerChatAvailableTo(sc officerScope, v declaredOfficerView) bool {
 	return sc.Manage && v.Backend == officers.BackendBuiltin
 }
 
@@ -108,7 +114,16 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	if !ok {
 		return unavailable(why)
 	}
-	lv := s.officerChatLogView(ctx, sc, v, o)
+	// On one of its runs (?run=: officer_run_chat.go) — its conversation, then
+	// the person's follow-up on it — else the person's own chat. A run they
+	// may not open is their own chat, saying so.
+	run, named, onRun := s.officerRunFromRequest(ctx, r, sc, v)
+	var lv ui.AgentDetailView
+	if onRun {
+		lv = s.officerRunChatLogView(ctx, sc, v, o, run)
+	} else {
+		lv = s.officerChatLogView(ctx, sc, v, o)
+	}
 	name := ui.OfficerPlainName(v.Name, v.ID)
 	// THE composer, with every tool an agent's message box has
 	// (withComposerTools: the nonce, the microphone, the paperclip), its
@@ -120,18 +135,38 @@ func (s *Server) officerChatTabHTML(r *http.Request, sc officerScope, v declared
 	if sc.Team {
 		cv.Extra = []ui.ComposerField{{Name: "owner", Value: strconv.FormatInt(sc.Owner, 10)}}
 	}
+	logSrc, questionsSrc, readPath := officerChatLogPath(sc, v.ID), officerChatQuestionsPath(sc, v.ID), officerChatReadPath(sc, v.ID)
+	questions := s.officerChatQuestionsHTML(ctx, sc, v.ID)
+	if onRun {
+		// The follow-up's own: its message box (its draft kept apart), its
+		// log and head (the run's card, in the questions' slot), no read
+		// mark (the tab's dot is the person's chat's), and no paperclip (a
+		// file reaches only the person's own chat: officer_chat_files.go).
+		q := "&" + officerRunParam + "=" + strconv.FormatInt(run.ID, 10)
+		if !sc.Team {
+			q = "?" + q[1:]
+		}
+		cv.Extra = append(cv.Extra, ui.ComposerField{Name: officerRunParam, Value: strconv.FormatInt(run.ID, 10)})
+		cv.DraftKey += ":run-" + strconv.FormatInt(run.ID, 10)
+		cv.Placeholder, cv.Aria = "Follow up on this run", "Follow-up to "+name+" on this run"
+		cv.Upload, cv.UploadOff, cv.UploadOffWhy = "", true, officerRunAttachOffWords
+		logSrc, questionsSrc, readPath = logSrc+q, questionsSrc+q, ""
+		questions = s.runCardHTML(ctx, sc, v, o, run)
+	} else if named {
+		questions = `<p class="text-sm text-fg2" role="status" data-run-gone>` + html.EscapeString(officerRunGoneWords) + `</p>` + questions
+	}
 	if r.URL.Query().Get("notice") == "chat-sent" {
 		// The browser's own send landed here: the box's draft lets it go
 		// (composer_draft.go settles a hand-off by an OK notice).
 		cv.Notice, cv.NoticeOK = officerChatSentWords, true
 	}
 	lv.Officer = &ui.OfficerChatMode{
-		LogSrc:       officerChatLogPath(sc, v.ID),
+		LogSrc:       logSrc,
 		EventID:      officerChatEventID(o),
 		Composer:     cv,
-		QuestionsSrc: officerChatQuestionsPath(sc, v.ID),
-		ReadPath:     officerChatReadPath(sc, v.ID),
-		Questions:    s.officerChatQuestionsHTML(ctx, sc, v.ID),
+		QuestionsSrc: questionsSrc,
+		ReadPath:     readPath,
+		Questions:    questions,
 	}
 	var b strings.Builder
 	if err := ui.OfficerChatPane(lv).Render(&b); err != nil {
@@ -178,13 +213,6 @@ func officerChatEventID(o officers.Officer) string {
 	return "officer-chat/" + strconv.FormatInt(o.Owner, 10) + "/" + o.ID
 }
 
-// officerChatSessionKey is the session key of person uid's chat with o: the
-// key its turns are counted under (sessionTurns), whether or not its session
-// exists yet.
-func officerChatSessionKey(uid int64, o officers.Officer) string {
-	return officers.ChatSessionKey(officers.OperatorChatID(uid, o.Owner, o.ID))
-}
-
 // officerChatLogView is the Chat tab's log for the viewer and officer o (v on
 // the page), as ui.ChatLogBody draws it: the standard chat log of their chat
 // session (empty: the officer's own empty line and its starter prompts), its
@@ -192,12 +220,18 @@ func officerChatSessionKey(uid int64, o officers.Officer) string {
 // the page cards, the mentions), and at its end the officer's confirm cards
 // and why its last turn failed (officerChatTail).
 func (s *Server) officerChatLogView(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer) ui.AgentDetailView {
-	uid := authz.MustFrom(ctx).UserID
-	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
+	return s.officerChatLogViewOf(ctx, sc, v, o, personOfficerChat(authz.MustFrom(ctx).UserID, o))
+}
+
+// officerChatLogViewOf is officerChatLogView for one of the viewer's chats
+// with o (their own, or a follow-up on one of its runs: no starter prompts
+// there — it opens on the run).
+func (s *Server) officerChatLogViewOf(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, chat officerChat) ui.AgentDetailView {
+	chatID := chat.id
 	lv := ui.AgentDetailView{Status: "running", Surface: ui.ChatSurfaceOfficer}
 	// Before its first turn is stored the chat has no session; its turns are
 	// still counted under its key.
-	session := agents.ChatSession{SessionKey: officerChatSessionKey(uid, o)}
+	session := agents.ChatSession{SessionKey: officers.ChatSessionKey(chatID)}
 	if sess, a, octx, ok := s.operatorChatSession(ctx, o, chatID); ok {
 		msgs, err := s.ext.Agents.ListRecentChatMessages(octx, sess.ID, chatHistoryCap)
 		if err != nil {
@@ -210,7 +244,7 @@ func (s *Server) officerChatLogView(ctx context.Context, sc officerScope, v decl
 	if inTurn {
 		lv.Messages = withTurnShown(lv.Messages, turn)
 	}
-	if len(lv.Messages) == 0 {
+	if len(lv.Messages) == 0 && chat.run == nil {
 		// Its type's starter prompts, in its empty chat: a tap fills the
 		// composer's box (#mv-input), the person sends.
 		lv.Starters, lv.StarterTarget = s.officerStarterPrompts(ctx, sc.Owner, v.ID), officerChatInputID
@@ -340,7 +374,15 @@ func (s *Server) handleOfficerChatLog(w http.ResponseWriter, r *http.Request) {
 		writeOfficerChatUnavailable(w, why)
 		return
 	}
-	body, version, err := ui.ChatLogBody(s.officerChatLogView(r.Context(), sc, v, o))
+	lv := s.officerChatLogView(r.Context(), sc, v, o)
+	if run, named, ok := s.officerRunFromRequest(r.Context(), r, sc, v); ok {
+		lv = s.officerRunChatLogView(r.Context(), sc, v, o, run)
+	} else if named {
+		// A run the person may not open (or no longer here): nothing of it.
+		http.NotFound(w, r)
+		return
+	}
+	body, version, err := ui.ChatLogBody(lv)
 	if err != nil {
 		s.logger.Printf("officers: render %s's chat log: %v", o.ID, err)
 		http.Error(w, "could not render the chat", http.StatusInternalServerError)
@@ -441,7 +483,16 @@ func (s *Server) handleOfficerChatQuestions(w http.ResponseWriter, r *http.Reque
 	// The log's rule: an officer that cannot chat here now (not running, on
 	// a machine, in its HQ) draws no questions — and not its reason either:
 	// the log says it, once (the slot is empty, and hidden).
-	if _, _, ok := s.officerChatOfficer(sc, v); !ok {
+	o, _, ok := s.officerChatOfficer(sc, v)
+	if !ok {
+		return
+	}
+	// On a run: its card, in the slot (officerChatTabHTML).
+	if run, named, ok := s.officerRunFromRequest(r.Context(), r, sc, v); ok {
+		_, _ = w.Write([]byte(s.runCardHTML(r.Context(), sc, v, o, run)))
+		return
+	} else if named {
+		_, _ = w.Write([]byte(`<p class="text-sm text-fg2" role="status" data-run-gone>` + html.EscapeString(officerRunGoneWords) + `</p>`))
 		return
 	}
 	_, _ = w.Write([]byte(s.officerChatQuestionsHTML(r.Context(), sc, v.ID)))

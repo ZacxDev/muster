@@ -83,9 +83,10 @@ func TestActivityRunsThroughTheStore(t *testing.T) {
 	if !strings.Contains(tl, `<a href="/officers/scout:alpha?tab=overview#officer-schedules" class="`) {
 		t.Errorf("the schedule's trigger does not link to How it runs")
 	}
-	// Last run: the newest run, at its anchor.
+	// Last run: the newest run, opened as a chat (its owner may chat with
+	// it: officer_run_chat.go) — its conversation and a follow-up.
 	links := regexp.MustCompile(`<a href="([^"]*)"[^>]*data-last-run-link>`).FindAllStringSubmatch(section(page, "officer-schedules", "</section>"), -1)
-	if len(links) != 1 || links[0][1] != "/officers/scout:alpha?tab=activity#run-"+id(fired) {
+	if len(links) != 1 || links[0][1] != "/officers/scout:alpha?tab=chat&amp;run="+id(fired)+"#officer-chat" {
 		t.Errorf("Last run links %v, want the run of item %d", links, fired)
 	}
 

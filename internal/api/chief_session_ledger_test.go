@@ -195,10 +195,11 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 	for _, s := range got {
 		if strings.HasSuffix(s, "→ beginEdge") && s != "internal/api/session_turns.go (*Server).countSessionTurn → beginEdge" &&
 			s != "internal/api/session_turns.go (*sessionTurnCount).begin → beginEdge" &&
-			// A person's chat with an officer: counted under its session key
-			// with NO broadcast (startOperatorChat: the officer's instance is
-			// a team's, and its chat is one person's).
-			s != "internal/api/officer_operator_chat.go (*Server).startOperatorChat → beginEdge" {
+			// A person's chat with an officer (their own, or their follow-up
+			// on one of its runs): counted under its session key with NO
+			// broadcast (startOperatorChatIn: the officer's instance is a
+			// team's, and its chat is one person's).
+			s != "internal/api/officer_operator_chat.go (*Server).startOperatorChatIn → beginEdge" {
 			t.Errorf("a direct count outside countSessionTurn: %s", s)
 		}
 	}

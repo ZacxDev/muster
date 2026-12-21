@@ -403,7 +403,8 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 	}
 	// By run: each under what woke it (officer_activity_runs.go).
 	b.WriteString(`<ol class="` + ui.OfficerFeedRunsClass + `" data-timeline>`)
-	b.WriteString(s.feedRunsHTML(ctx, sc, v.ID, page.entries, s.officerNow()))
+	// A run opens as a chat for whoever may chat with it (officer_run_chat.go).
+	b.WriteString(s.feedRunsHTML(ctx, sc, v.ID, page.entries, s.officerNow(), s.officerChatAvailable(sc, v) && s.officerRT != nil))
 	if !page.next.IsZero() {
 		more := feedQuery{kind: q.kind, before: page.next}.href(sc, v.ID)
 		b.WriteString(`<li class="` + ui.OfficerFeedMoreClass + `" data-feed-more><a href="` + esc(more) + `" hx-get="` + esc(more) +

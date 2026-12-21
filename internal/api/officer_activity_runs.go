@@ -35,7 +35,11 @@ import (
 //     the next page under the same heading.
 //   - TRACEABLE: a schedule's trigger links to How it runs (its schedules),
 //     a chat's to the Chat tab; the session that ran it is one more link.
-//     The Overview's Last run lands on its run (runAnchor).
+//   - OPENED AS A CHAT: for whoever may chat with the officer, every run of
+//     one of its items (a chat's aside) has "Open as a chat" — the Chat tab
+//     on that run, its conversation and a follow-up (officer_run_chat.go);
+//     the Overview's Last run opens it too (else lands on its run here:
+//     runAnchor).
 // ---------------------------------------------------------------------------
 
 // The trigger words of what is not one of its items.
@@ -177,7 +181,7 @@ func groupFeedRuns(entries []timelineEntry) []feedRun {
 // woke it, when, its links: feedRunHeadHTML) above its entries' cards.
 // triggers are the page's items' records (a run whose item is not in it —
 // unreadable — falls back to what its entries carry).
-func (s *Server) feedRunsHTML(ctx context.Context, sc officerScope, officer string, entries []timelineEntry, now time.Time) string {
+func (s *Server) feedRunsHTML(ctx context.Context, sc officerScope, officer string, entries []timelineEntry, now time.Time, chat bool) string {
 	runs := groupFeedRuns(entries)
 	var ids []int64
 	for _, r := range runs {
@@ -203,13 +207,15 @@ func (s *Server) feedRunsHTML(ctx context.Context, sc officerScope, officer stri
 		}
 		return link
 	}
-	return feedRunsBody(sc, officer, runs, triggers, sessionOf, now)
+	return feedRunsBody(sc, officer, runs, triggers, sessionOf, now, chat)
 }
 
 // feedRunsBody draws runs: each run's heading from its item's record in
 // triggers (else what its first entry carries), and — for a run some copy
-// held, never a chat's — Show session, sessionOf(holder) ("" for none).
-func feedRunsBody(sc officerScope, officer string, runs []feedRun, triggers map[int64]builtin.ItemTrigger, sessionOf func(string) string, now time.Time) string {
+// held, never a chat's — Show session, sessionOf(holder) ("" for none); with
+// chat (the viewer may chat with the officer), every item's run but a chat's
+// opens as a chat (runChatHref).
+func feedRunsBody(sc officerScope, officer string, runs []feedRun, triggers map[int64]builtin.ItemTrigger, sessionOf func(string) string, now time.Time, chat bool) string {
 	var b strings.Builder
 	for _, r := range runs {
 		h := runHead{at: r.at}
@@ -234,6 +240,9 @@ func feedRunsBody(sc officerScope, officer string, runs []feedRun, triggers map[
 			if t.Holder != "" && h.source != triggerChat {
 				h.session = sessionOf(t.Holder)
 			}
+			if chat && h.source != triggerChat {
+				h.chat = runChatHref(sc, officer, r.item)
+			}
 		default:
 			h.words, h.source = r.entries[0].ownTrigger, r.entries[0].kind
 		}
@@ -247,8 +256,9 @@ func feedRunsBody(sc officerScope, officer string, runs []feedRun, triggers map[
 // queueing, else its newest entry), its anchor ("" for none), the link of
 // its trigger ("" for none) and of the session that ran it ("" for none).
 type runHead struct {
-	words, source, anchor, href, session string
-	at                                   time.Time
+	// chat is the link that opens it as a chat ("" for none: runChatHref).
+	words, source, anchor, href, session, chat string
+	at                                         time.Time
 }
 
 // feedRunHTML is one run: an <li> holding its heading and its entries' cards.
@@ -267,6 +277,9 @@ func feedRunHTML(h runHead, entries []timelineEntry, now time.Time) string {
 		b.WriteString(`<span class="` + ui.OfficerFeedTriggerClass + `" data-run-trigger>` + esc(h.words) + `</span>`)
 	}
 	b.WriteString(`<span class="text-xs text-fg2" data-run-when>` + ui.RelativeWhenHTML("", h.at, now) + `</span>`)
+	if h.chat != "" {
+		b.WriteString(`<a href="` + esc(h.chat) + `" class="` + ui.OfficerFeedRunLinkClass + `" data-run-chat>Open as a chat</a>`)
+	}
 	if h.session != "" {
 		b.WriteString(`<a href="` + esc(h.session) + `" class="` + ui.OfficerFeedRunLinkClass + `" data-run-session>Show session</a>`)
 	}

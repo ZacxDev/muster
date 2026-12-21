@@ -22,7 +22,7 @@ import { startServer, Running } from '../lib/server';
 //     ("From schedule morning", titled "Its morning run");
 //   - the feed is drawn BY RUN, each under what woke it in words ("From its
 //     morning schedule", linked to How it runs), and a card's time is
-//     relative ("1 h ago"); the Overview's Last run lands on its run;
+//     relative ("1 h ago"); the Overview's Last run opens its run as a chat;
 //   - the Overview's Its page card frames the officer's page at a readable
 //     size (at least 480px tall at both sizes), with Open still there.
 //
@@ -176,17 +176,23 @@ for (const vp of vps) {
       await expect(page.locator('#officer-page #officer-page-open')).toBeVisible();
 
       // Last run: the newest finished item (the last of the fixture's notes),
-      // and its link lands on that run on the Activity tab.
+      // and its link opens that run as a chat: the Chat tab on it, its card
+      // saying what woke it (internal/api officer_run_chat.go).
       const newest = ids.done[ids.done.length - 1];
       const lastRun = page.locator('#officer-schedules [data-last-run-link]');
-      await expect(lastRun).toHaveAttribute('href', new RegExp(`\\?tab=activity#run-${newest}$`));
+      await expect(lastRun).toHaveAttribute('href', new RegExp(`\\?tab=chat&run=${newest}#officer-chat$`));
       await lastRun.click();
-      // (a boosted link: htmx scrolls to its #anchor once the page settles)
-      await page.waitForURL((u) => u.searchParams.get('tab') === 'activity');
+      await page.waitForURL((u) => u.searchParams.get('tab') === 'chat' && u.searchParams.get('run') === String(newest));
+      const runCard = page.locator(`[data-run-card="${newest}"]`);
+      await expect(runCard).toBeVisible();
+      await expect(runCard.locator('[data-run-card-trigger]')).toHaveText('An app connected to it sent it something to handle');
+      // On the Activity tab, that run is still at its anchor, and opens as a
+      // chat too.
+      await page.locator('#officer-tabs-tab-activity').click();
       const landed = page.locator(`#run-${newest}`);
-      await expect(landed).toBeInViewport();
       await expect(landed.locator('[data-run-trigger]')).toHaveText('An app connected to it sent it something to handle');
       await expect(landed.locator(`[data-timeline-item="${newest}"]`)).toBeVisible();
+      await expect(landed.locator('[data-run-chat]')).toHaveAttribute('href', new RegExp(`\\?tab=chat&run=${newest}#officer-chat$`));
 
       // Activity (its own tab): 20 entries, then Show more appends the rest
       // in place.

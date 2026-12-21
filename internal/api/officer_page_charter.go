@@ -287,7 +287,98 @@ func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v decl
 	if t, ok := s.instructionsState(ctx, sc, c); ok {
 		st = &t
 	}
-	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now())
+	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now()) + s.scheduleMessagesOf(ctx, sc, v)
+}
+
+// scheduleMessagesOf is what muster sends officer v at the start of each of
+// its schedules' runs, under its Instructions (scheduleMessagesHTML); "" when
+// its schedules cannot be read, or it is not running here (the message is
+// its running declaration's).
+func (s *Server) scheduleMessagesOf(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+	o, ok := s.runningOfficer(sc.Owner, v.ID)
+	if !ok || !o.IsBuiltin() {
+		return ""
+	}
+	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
+	if err != nil {
+		s.logger.Printf("officers: read %s's schedules for its instructions: %v", v.ID, err)
+		return ""
+	}
+	return scheduleMessagesHTML(o, list)
+}
+
+// scheduleMessagesHTML is, under an officer's Instructions, the ACTUAL text
+// muster sends it at the start of each of its schedules' runs (operator: "if
+// we have any injected prompts that were running on the scheduled workflow,
+// I think they should show up here"; then "show muster's per-run message"):
+// the wake loop's turn to an idle copy (officers.RepromptText, for the pool
+// that schedule's tier runs in — the same call the wake loop makes, for its
+// first copy), drawn as written and folded, under the schedules it starts in
+// plain words; each schedule's item data (its payload) under it, when there is
+// any. Schedules whose runs get the same text share it. "" with no schedules.
+func scheduleMessagesHTML(o officers.Officer, list []builtin.Schedule) string {
+	if len(list) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	var texts []string
+	by := map[string][]builtin.Schedule{}
+	for _, sch := range list {
+		t := officers.RepromptText(o.Pool(sch.Tier), 1)
+		if _, seen := by[t]; !seen {
+			texts = append(texts, t)
+		}
+		by[t] = append(by[t], sch)
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-2" id="officer-schedule-messages" data-schedule-messages="` + strconv.Itoa(len(list)) + `">` +
+		`<p class="text-xs font-medium text-fg2">What muster sends it at the start of each run</p>`)
+	for _, t := range texts {
+		group := by[t]
+		labels := make([]string, 0, len(group))
+		for i, sch := range group {
+			l := scheduleRunLabel(sch)
+			if i > 0 {
+				l = strings.ToLower(l[:1]) + l[1:]
+			}
+			labels = append(labels, l)
+		}
+		verb := " starts with this message:"
+		if len(labels) > 1 {
+			verb = " start with this message:"
+		}
+		b.WriteString(`<div class="flex min-w-0 flex-col gap-1" data-schedule-message><p class="text-xs text-fg2">` + esc(joinWords(labels)+verb) + `</p>` + promptFoldHTML(t))
+		for _, sch := range group {
+			b.WriteString(payloadDataHTML(sch.Payload, scheduleRunLabel(sch)+" also hands it this data:"))
+		}
+		b.WriteString(`</div>`)
+	}
+	b.WriteString(`<p class="text-xs text-fg2" data-schedule-messages-note>The message names the copy it goes to. When none of its copies is running, the copy started for the run gets its start-up message instead.</p></div>`)
+	return b.String()
+}
+
+// scheduleRunLabel is a schedule's runs in words: "Its daily run", "Its
+// regular run" (the wizard's pass), "Its run that posts to Instagram".
+func scheduleRunLabel(sch builtin.Schedule) string {
+	if v := scheduleVenue(sch); v != "" {
+		return "Its run that posts to " + venueWords(v)
+	}
+	if sch.Name == "pass" {
+		return "Its regular run"
+	}
+	return scheduleDoesWords(sch)
+}
+
+// joinWords is words joined as a sentence lists them: "a", "a and b",
+// "a, b and c".
+func joinWords(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // charterNotices are the section's notice codes (officerNotices holds them).
