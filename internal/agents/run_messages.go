@@ -28,7 +28,7 @@ var _ RunMessageStore = (*PGStore)(nil)
 
 // runOwnSessions is the condition that a chat_messages row is on one of agent
 // $1's own conversations.
-var runOwnSessions = `session_id IN (SELECT id FROM chat_sessions WHERE agent_id = $1 AND ` + notAnOfficerChatLane("session_key") + `)`
+var runOwnSessions = `session_id IN (SELECT id FROM chat_sessions WHERE agent_id = $1 AND session_key NOT LIKE 'officer-chat:%')`
 
 // RunTurnPrompt implements RunMessageStore.
 func (s *PGStore) RunTurnPrompt(ctx context.Context, agentID int64, at time.Time) (ChatMessage, bool, error) {
