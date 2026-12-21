@@ -88,23 +88,22 @@ func TestAnotherManagerNeverReadsAPersonsRunFollowUp(t *testing.T) {
 	}
 }
 
-// TestFromRunTurnStartsAtTheTurnThatTookIt: a run's conversation starts at
-// the prompt of the turn that took its item — the last message muster sent
-// at or before the claim — leaving out what came before it (another run's
-// tail); a tool row is not a prompt; with no prompt before the claim, it
-// starts at the claim.
+// TestARunsRowsAreItsOwn: a run's messages are the prompt of the turn that
+// took it (however long before the claim), then everything from the claim to
+// its end, then — past its end — only the rest of that turn's text, up to the
+// next prompt; never the next run's prompt or work, never a tool row past
+// its end. A turn that worked two items stores its reply at the turn's end:
+// the earlier item's run still shows it. With no end yet, up to the next
+// prompt. A cut read, or a cut at the limit, says so (more).
 //
-// 🔴 RED at origin/main: fromRunTurn does not exist.
-func TestFromRunTurnStartsAtTheTurnThatTookIt(t *testing.T) {
-	claimed := time.Date(2000, 1, 15, 13, 30, 40, 0, time.UTC)
-	at := func(s int) time.Time { return claimed.Add(time.Duration(s) * time.Second) }
-	msgs := []agents.ChatMessage{
-		{ID: 1, Role: "user", Kind: "text", Content: "an earlier run's prompt", CreatedAt: at(-900)},
-		{ID: 2, Role: "assistant", Kind: "text", Content: "an earlier run's reply", CreatedAt: at(-880)},
-		{ID: 3, Role: "user", Kind: "text", Content: "New work for you", CreatedAt: at(-20)},
-		{ID: 4, Role: "user", Kind: "tool_result", Content: "a tool's result", CreatedAt: at(-5)},
-		{ID: 5, Role: "assistant", Kind: "text", Content: "Claimed it.", CreatedAt: at(3)},
-		{ID: 6, Role: "user", Kind: "text", Content: "later prompt", CreatedAt: at(60)},
+// 🔴 RED at this PR's previous head 7d564513f: the window ran to updated_at
+// (or now) and read 30 minutes before the claim, oldest first (runOwnRows did
+// not exist).
+func TestARunsRowsAreItsOwn(t *testing.T) {
+	claim := time.Date(2000, 1, 15, 13, 30, 40, 0, time.UTC)
+	at := func(s int) time.Time { return claim.Add(time.Duration(s) * time.Second) }
+	msg := func(id int64, role, kind, text string, s int) agents.ChatMessage {
+		return agents.ChatMessage{ID: id, Role: role, Kind: kind, Content: text, CreatedAt: at(s)}
 	}
 	ids := func(ms []agents.ChatMessage) string {
 		var out []string
@@ -113,14 +112,59 @@ func TestFromRunTurnStartsAtTheTurnThatTookIt(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if got := ids(fromRunTurn(msgs, claimed)); got != "3,4,5,6" {
-		t.Errorf("from the turn that took it: %s, want 3,4,5,6", got)
+	prompt := msg(3, "user", "text", "New work", -1200) // the turn began 20 minutes before the claim
+	end := at(60)
+	rows := []agents.ChatMessage{
+		msg(2, "assistant", "text", "an earlier turn's reply, read for the clocks' skew", -1), // before the prompt: not its own
+		msg(5, "assistant", "tool_call", "claim", 1),
+		msg(6, "assistant", "text", "working on it", 30),
+		msg(7, "assistant", "tool_call", "the next item's claim", 90), // past its end, same turn: not its own
+		msg(8, "assistant", "text", "Both done.", 200),                // the turn's reply, stored at its end
+		msg(9, "user", "text", "New work again", 300),                 // the next turn's prompt
+		msg(10, "assistant", "text", "the next run's reply", 400),
 	}
-	if got := ids(fromRunTurn(msgs[3:], claimed)); got != "5,6" {
-		t.Errorf("with no prompt before the claim: %s, want 5,6 (from the claim)", got)
+	got, more := runOwnRows(&prompt, rows, false, claim, &end, 200)
+	if ids(got) != "3,5,6,8" || more {
+		t.Errorf("the run's rows: %s (more %v), want 3,5,6,8", ids(got), more)
 	}
-	if got := ids(fromRunTurn(msgs[:2], claimed)); got != "1,2" {
-		t.Errorf("only an earlier prompt: %s, want 1,2", got)
+	// Not ended yet: up to the next prompt.
+	if got, _ := runOwnRows(&prompt, rows, false, claim, nil, 200); ids(got) != "3,5,6,7,8" {
+		t.Errorf("a run still being worked: %s, want 3,5,6,7,8", ids(got))
+	}
+	// A read that was cut, and a cut at the limit, both say so.
+	if _, more := runOwnRows(&prompt, rows[:4], true, claim, nil, 200); !more {
+		t.Error("a cut read does not say so")
+	}
+	if got, more := runOwnRows(&prompt, rows, false, claim, &end, 2); ids(got) != "3,5" || !more {
+		t.Errorf("at the limit: %s (more %v), want 3,5 and more", ids(got), more)
+	}
+	// The prompt read with the rows is not drawn twice; no prompt, no head.
+	if got, _ := runOwnRows(&prompt, append([]agents.ChatMessage{prompt}, rows...), false, claim, &end, 200); ids(got) != "3,5,6,8" {
+		t.Errorf("with the prompt among the rows: %s", ids(got))
+	}
+	if got, _ := runOwnRows(nil, rows[1:], false, claim, &end, 200); ids(got) != "5,6,8" {
+		t.Errorf("with no prompt: %s", ids(got))
+	}
+}
+
+// TestARunEndsAtItsOwnEndOrTheNextClaim: a run is over at the earlier of its
+// claim's end (ran_until) and its copy's next claim — never at updated_at; nil
+// while neither is known.
+//
+// 🔴 RED at this PR's previous head: runEnd did not exist (updated_at or now).
+func TestARunEndsAtItsOwnEndOrTheNextClaim(t *testing.T) {
+	t0 := time.Date(2000, 1, 15, 13, 0, 0, 0, time.UTC)
+	a, b := t0.Add(time.Minute), t0.Add(2*time.Minute)
+	for _, c := range []struct {
+		until, next *time.Time
+		want        *time.Time
+	}{
+		{&a, &b, &a}, {&b, &a, &a}, {nil, &b, &b}, {&a, nil, &a}, {nil, nil, nil},
+	} {
+		got := runEnd(builtin.Run{RanUntil: c.until, NextClaimAt: c.next, UpdatedAt: t0.Add(time.Hour)})
+		if (got == nil) != (c.want == nil) || (got != nil && !got.Equal(*c.want)) {
+			t.Errorf("runEnd(until %v, next %v) = %v, want %v", c.until, c.next, got, c.want)
+		}
 	}
 }
 

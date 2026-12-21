@@ -250,19 +250,17 @@ func runAbout(run builtin.Run) string {
 const (
 	// runLinesCap bounds the messages drawn.
 	runLinesCap = 200
-	// runTurnLookback is how far before its claim the turn that took the
-	// item is looked for (its prompt: the run's first line).
-	runTurnLookback = 30 * time.Minute
-	// runEndSkew is how far past its finish a run's last messages may be
-	// dated (the reply stored after the item's completion).
-	runEndSkew = 10 * time.Second
+	// runClaimSkew is how far before its claim (the officer store's clock) a
+	// run's messages (the database's clock) are read from.
+	runClaimSkew = 2 * time.Second
 )
 
-// runConversation is what run did, as the Chat tab draws it: the messages of
-// the instance that ran it (ran_by) on its OWN conversation — never a chat
-// lane — from the prompt of the turn that took it (the last message muster
-// sent it at or before its claim) to its finish, oldest first; or why it has
-// none ("" when lines are drawn). Read as o's owner, after the chat's gate.
+// runSentTyper labels what muster sent the officer in a run's conversation.
+const runSentTyper = "Sent to it"
+
+// runConversation is what run did, as the Chat tab draws it: runMessages'
+// read as chat lines, each message muster sent it labelled "Sent to it"
+// (never the person's own words); or why there is none.
 func (s *Server) runConversation(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, run builtin.Run) (lines []ui.ChatLine, more bool, why string) {
 	var msgs []agents.ChatMessage
 	msgs, more, why = s.runMessages(ctx, sc, v, o, run)
@@ -272,7 +270,6 @@ func (s *Server) runConversation(ctx context.Context, sc officerScope, v declare
 	lines = chatLinesOf(msgs)
 	for i := range lines {
 		if lines[i].Role == "user" && (lines[i].Kind == "" || lines[i].Kind == "text") {
-			// What muster sent it, never the person's own words.
 			lines[i].Typer = runSentTyper
 		}
 	}
@@ -281,15 +278,20 @@ func (s *Server) runConversation(ctx context.Context, sc officerScope, v declare
 
 // runMessages is THE read of what run did: the stored messages of the
 // instance that ran it (ran_by) on its OWN conversation — never a chat lane —
-// from the prompt of the turn that took it (the last message muster sent it
-// at or before its claim) to its finish, oldest first, at most runLinesCap;
-// or why there are none ("" when there are). ONE READ for the Chat tab's log
-// (runConversation), the run's card (what it was sent) and a follow-up's
-// first turn (runFollowUpChat), so the three never disagree. Read as o's
-// owner, after the chat's gate.
+// as runOwnRows picks them; or why there are none ("" when there are). ONE
+// READ for the Chat tab's log (runConversation), the run's card (what it was
+// sent) and a follow-up's first turn (runFollowUpChat), so the three never
+// disagree. Read as o's owner, after the chat's gate.
+//
+// 🔴 ANCHORED AT ITS CLAIM, NEVER AT now OR updated_at: the turn's prompt is
+// read on its own (the newest one muster sent at or before the claim, however
+// long before), and the rest from the claim on — so a busy copy's earlier
+// work never fills the read; and the run ENDS at the earlier of its own end
+// (ran_until) and the copy's next claim (NextClaimAt), so a later change to
+// the item, or a later run, is never read as this one.
 func (s *Server) runMessages(ctx context.Context, sc officerScope, v declaredOfficerView, o officers.Officer, run builtin.Run) (msgs []agents.ChatMessage, more bool, why string) {
 	switch {
-	case run.Status == "open":
+	case run.RanBy == "" && run.Status == "open":
 		return nil, false, "It has not started this run yet."
 	case run.RanBy == "" || run.ClaimedAt == nil:
 		return nil, false, "Which of its copies ran this was not recorded, so what it did there cannot be shown. Its report is above."
@@ -305,18 +307,22 @@ func (s *Server) runMessages(ctx context.Context, sc officerScope, v declaredOff
 	if err != nil || a.OwnerID != sc.Owner || !s.isOfficerInstance(sc.Owner, v.ID, a.Name) {
 		return nil, false, "The copy that ran it is gone, so what it did there cannot be shown. Its report is above."
 	}
-	end := s.officerNow()
-	if run.Finished() {
-		end = run.UpdatedAt
+	claimed := *run.ClaimedAt
+	prompt, hasPrompt, err := rd.RunTurnPrompt(octx, a.ID, claimed)
+	if err == nil {
+		var rows []agents.ChatMessage
+		rows, more, err = rd.RunMessagesFrom(octx, a.ID, claimed.Add(-runClaimSkew), runLinesCap*2)
+		if err == nil {
+			var p *agents.ChatMessage
+			if hasPrompt {
+				p = &prompt
+			}
+			msgs, more = runOwnRows(p, rows, more, claimed, runEnd(run), runLinesCap)
+		}
 	}
-	msgs, more, err = rd.RunMessages(octx, a.ID, run.ClaimedAt.Add(-runTurnLookback), end.Add(runEndSkew), runLinesCap*2)
 	if err != nil {
 		s.logger.Printf("officers: %s: read run %d's conversation: %v", v.ID, run.ID, err)
 		return nil, false, "What it did in this run could not be read just now."
-	}
-	msgs = fromRunTurn(msgs, *run.ClaimedAt)
-	if len(msgs) > runLinesCap {
-		msgs, more = msgs[:runLinesCap], true
 	}
 	if len(msgs) == 0 {
 		return nil, false, "Its conversation holds nothing from this run any more."
@@ -324,31 +330,59 @@ func (s *Server) runMessages(ctx context.Context, sc officerScope, v declaredOff
 	return msgs, more, ""
 }
 
-// runSentTyper labels what muster sent the officer in a run's conversation.
-const runSentTyper = "Sent to it"
+// runEnd is when run's own work ended: the earlier of its claim's end
+// (RanUntil) and its copy's next claim (NextClaimAt); nil while neither is
+// known (it is still being worked).
+func runEnd(run builtin.Run) *time.Time {
+	end := run.RanUntil
+	if n := run.NextClaimAt; n != nil && (end == nil || n.Before(*end)) {
+		end = n
+	}
+	return end
+}
 
-// fromRunTurn is msgs (oldest first, read from before a claim at claimed)
-// from the turn that took the item: its last user text at or before
-// claimed. With none, the messages from claimed on.
-func fromRunTurn(msgs []agents.ChatMessage, claimed time.Time) []agents.ChatMessage {
-	start := -1
-	for i, m := range msgs {
-		if m.CreatedAt.After(claimed) {
+// runOwnRows is THE rule for which of a copy's stored messages are one run's
+// (oldest first, at most limit; more when it was cut — or the read was):
+//
+//   - the prompt of the turn that took it (prompt: the newest message muster
+//     sent at or before the claim), first;
+//   - then every message from the claim (rows: read from just before the
+//     claim on, oldest first; none written before the prompt) up to the
+//     run's end (end; nil: not ended yet);
+//   - past the end, only the REST OF THE TURN that was running then — its
+//     text, no tool row — up to the next message muster sent (the next
+//     turn's prompt): muster stores a turn's reply when the turn ends, so a
+//     turn that worked several items holds an earlier item's reply after
+//     that item's end. With no end, the same: up to the next prompt.
+func runOwnRows(prompt *agents.ChatMessage, rows []agents.ChatMessage, readMore bool, claimed time.Time, end *time.Time, limit int) ([]agents.ChatMessage, bool) {
+	var out []agents.ChatMessage
+	if prompt != nil {
+		out = append(out, *prompt)
+	}
+	isPrompt := func(m agents.ChatMessage) bool { return m.Role == "user" && (m.Kind == "" || m.Kind == "text") }
+	stopped := false
+	for _, m := range rows {
+		if prompt != nil && m.ID <= prompt.ID {
+			// The prompt itself, or what came before it (read only for the
+			// clocks' skew around the claim).
+			continue
+		}
+		within := end != nil && !m.CreatedAt.After(*end)
+		if !within && isPrompt(m) && m.CreatedAt.After(claimed) {
+			// The next turn's prompt: the run, and its turn, are over.
+			stopped = true
 			break
 		}
-		if m.Role == "user" && (m.Kind == "" || m.Kind == "text") {
-			start = i
+		if !within && end != nil && m.Kind != "" && m.Kind != "text" {
+			continue // past its end, only the turn's text is the run's
 		}
+		out = append(out, m)
 	}
-	if start >= 0 {
-		return msgs[start:]
+	more := readMore && !stopped
+	if len(out) > limit {
+		out, more = out[:limit], true
 	}
-	for i, m := range msgs {
-		if !m.CreatedAt.Before(claimed) {
-			return msgs[i:]
-		}
-	}
-	return nil
+	return out, more
 }
 
 // runVersion is the version of its instructions run ran with — the one in

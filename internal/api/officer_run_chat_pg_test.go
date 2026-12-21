@@ -303,3 +303,233 @@ func TestOnlyItsManagersOpenATeamOfficersRunAndEachFollowUpIsTheirOwn(t *testing
 		t.Errorf("a second manager's run log: %d, or it carries the first manager's follow-up", code)
 	}
 }
+
+// runPage is the Chat tab on run item of the world's officer, its chat
+// section as visible text on one line.
+func runPage(w *outboundWorld, item int64) string {
+	return strings.Join(strings.Fields(visibleText(chatSection(w.officerPageOf(builtinOfficerID, "?tab=chat&run="+strconv.FormatInt(item, 10))))), " ")
+}
+
+// runFollowUpTurn sends a follow-up on run item and answers the turn its lane
+// was sent.
+func runFollowUpTurn(t *testing.T, w *outboundWorld, gw *laneChat, item int64) laneTurn {
+	t.Helper()
+	before := len(gw.sent())
+	if rec := w.post(tChatPath, url.Values{"text": {"Follow up " + strconv.FormatInt(item, 10)}, "run": {strconv.FormatInt(item, 10)}}); rec.Code != http.StatusSeeOther {
+		t.Fatalf("the follow-up on run %d: %d %.300s", item, rec.Code, rec.Body.String())
+	}
+	w.srv.WaitForOfficerChats()
+	sent := gw.sent()
+	if len(sent) != before+1 {
+		t.Fatalf("the follow-up on run %d sent %d turns", item, len(sent)-before)
+	}
+	return sent[len(sent)-1]
+}
+
+// TestTwoRunsByOneCopyEachShowOnlyTheirOwn: one copy runs two items, one
+// after the other, each in its own turn — the first handed to waiting (a draft
+// filed: its claim ends, outbound.go), and later finished by something else
+// (its updated_at moves past the second run). Before them, a busy copy's
+// earlier work: hundreds of messages. Each run's Chat tab and each follow-up's
+// first turn hold that run's prompt and work only: never the other run's,
+// never the earlier work.
+//
+// RED at this PR's previous head 7d564513f (reasoned, not run here: no local
+// Postgres): the read went 30 minutes back and took 400 rows oldest first, so
+// the earlier work filled it; and the first run's window ran to its
+// updated_at, past the second run.
+func TestTwoRunsByOneCopyEachShowOnlyTheirOwn(t *testing.T) {
+	c := "tr" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	gw := &laneChat{reply: func() (string, error) { return "ok", nil }}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	own, err := w.srv.ext.Agents.LatestOrCreateSession(authz.System(w.ctx), w.agent.ID, w.agent.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 450; i++ {
+		if _, err := w.srv.ext.Agents.AddChatMessage(authz.System(w.ctx), agents.ChatMessage{AgentID: w.agent.ID, SessionID: own.ID, Role: "assistant",
+			Content: "Earlier work " + c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(30 * time.Millisecond)
+	one, two := runItem(t, w, 1, builtinOfficerID, "one"), runItem(t, w, 1, builtinOfficerID, "two")
+	say(t, w, w.agent, own, "user", "Prompt one "+c)
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+strconv.FormatInt(one, 10)+`"}`); isToolErr(out) {
+		t.Fatalf("claim one: %s", out)
+	}
+	time.Sleep(30 * time.Millisecond)
+	say(t, w, w.agent, own, "assistant", "Work one "+c)
+	// Handed to waiting, as filing a draft does (outbound.go): its claim ends.
+	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE officer_items SET status = 'waiting', claimed_by = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = $1`, one); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	say(t, w, w.agent, own, "user", "Prompt two "+c)
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+strconv.FormatInt(two, 10)+`"}`); isToolErr(out) {
+		t.Fatalf("claim two: %s", out)
+	}
+	time.Sleep(30 * time.Millisecond)
+	say(t, w, w.agent, own, "assistant", "Work two "+c)
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(two, 10)+`","outcome":"done","headline":"Second run","summary":"done"}`); isToolErr(out) {
+		t.Fatalf("complete two: %s", out)
+	}
+	time.Sleep(30 * time.Millisecond)
+	// The first item finished long after, by its draft being sent (outbound.go).
+	if _, err := w.f.pool.Exec(authz.System(w.ctx), `UPDATE officer_items SET status = 'done', outcome = 'no_action', updated_at = now() WHERE id = $1`, one); err != nil {
+		t.Fatal(err)
+	}
+	say(t, w, w.agent, own, "user", "Prompt three "+c)
+	say(t, w, w.agent, own, "assistant", "Work three "+c)
+
+	for _, r := range []struct {
+		item      int64
+		mine, not []string
+	}{
+		{one, []string{"Prompt one " + c, "Work one " + c}, []string{"Prompt two " + c, "Work two " + c, "Prompt three " + c, "Work three " + c, "Earlier work " + c}},
+		{two, []string{"Prompt two " + c, "Work two " + c}, []string{"Prompt one " + c, "Work one " + c, "Prompt three " + c, "Work three " + c, "Earlier work " + c}},
+	} {
+		page := runPage(w, r.item)
+		turn := runFollowUpTurn(t, w, gw, r.item)
+		for _, want := range r.mine {
+			if !strings.Contains(page, want) {
+				t.Errorf("run %d's Chat tab lacks %q:\n%.3000s", r.item, want, page)
+			}
+			if !strings.Contains(turn.text, want) {
+				t.Errorf("run %d's follow-up lacks %q", r.item, want)
+			}
+		}
+		for _, bad := range r.not {
+			if strings.Contains(page, bad) {
+				t.Errorf("run %d's Chat tab holds %q, not its own:\n%.3000s", r.item, bad, page)
+			}
+			if strings.Contains(turn.text, bad) {
+				t.Errorf("run %d's follow-up holds %q, not its own", r.item, bad)
+			}
+		}
+	}
+	// The card says what the conversation opens with.
+	if page := runPage(w, one); !strings.Contains(page, "It was sent: Prompt one "+c) {
+		t.Errorf("run one's card does not say it was sent its prompt:\n%.2000s", page)
+	}
+}
+
+// TestATurnThatWorksTwoItemsShowsItsReplyOnBoth: the wake loop's turn
+// (officerFleet.Reprompt) stores its prompt when it starts and its reply when
+// it ends — stored here exactly so — and one turn may work two items. The
+// earlier item's run ends before the reply is stored; its Chat tab and its
+// follow-up still hold that reply, as the later item's do.
+//
+// RED at this PR's previous head (reasoned, not run here): with fix 1's
+// window alone (its end), the reply would be outside it; the previous head
+// read up to updated_at and held it by accident of the window.
+func TestATurnThatWorksTwoItemsShowsItsReplyOnBoth(t *testing.T) {
+	c := "tt" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	gw := &laneChat{reply: func() (string, error) { return "ok", nil }}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	own, err := w.srv.ext.Agents.LatestOrCreateSession(authz.System(w.ctx), w.agent.ID, w.agent.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := runItem(t, w, 1, builtinOfficerID, "a"), runItem(t, w, 1, builtinOfficerID, "b")
+	sys := authz.System(w.ctx)
+	// The prompt row, as Reprompt stores it before the send.
+	if _, err := w.srv.ext.Agents.AddChatMessage(sys, agents.ChatMessage{AgentID: w.agent.ID, SessionID: own.ID, Role: "user", Content: "New work " + c}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	for _, id := range []int64{a, b} {
+		n := strconv.FormatInt(id, 10)
+		if out := w.call(officers.ToolClaim, `{"item_id":"`+n+`"}`); isToolErr(out) {
+			t.Fatalf("claim %s: %s", n, out)
+		}
+		time.Sleep(30 * time.Millisecond)
+		if out := w.call(officers.ToolComplete, `{"item_id":"`+n+`","outcome":"no_action","headline":"Nothing","summary":"nothing"}`); isToolErr(out) {
+			t.Fatalf("complete %s: %s", n, out)
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	// The reply, as Reprompt stores it when the turn returns.
+	if _, err := w.srv.ext.Agents.AddChatMessage(sys, agents.ChatMessage{AgentID: w.agent.ID, SessionID: own.ID, Role: "assistant", Content: "Both checked " + c}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{a, b} {
+		page := runPage(w, id)
+		turn := runFollowUpTurn(t, w, gw, id)
+		for _, want := range []string{"New work " + c, "Both checked " + c} {
+			if !strings.Contains(page, want) || !strings.Contains(turn.text, want) {
+				t.Errorf("run %d's Chat tab or follow-up lacks %q:\n%.2000s", id, want, page)
+			}
+		}
+	}
+}
+
+// TestARunReadsNoOtherChatOnItsCopy: on the copy that ran the item, inside
+// the run's own window, ANOTHER person's chat with the officer and a chat set
+// aside by a move (officer-chat-moved:*) both hold messages. Neither is the
+// run's: neither reaches the run's Chat tab (its log or card) nor its
+// follow-up's first turn. CONTROL: the copy's own conversation in the same
+// window does.
+//
+// An INVARIANT GUARD at this PR's previous head (the read already excluded
+// every lane, original or moved); mutation-checked: a read that excludes only
+// "officer-chat:" keys lets the moved chat in.
+func TestARunReadsNoOtherChatOnItsCopy(t *testing.T) {
+	c := "oc" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	gw := &laneChat{reply: func() (string, error) { return "ok", nil }}
+	w := newOutboundWorldWith(t, true, outboundFixture{gateway: gw})
+	sys := authz.System(w.ctx)
+	st := w.srv.ext.Agents.(agents.OfficerChatStore)
+	own, err := w.srv.ext.Agents.LatestOrCreateSession(sys, w.agent.ID, w.agent.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := st.EnsureClaudeCodeSession(sys, w.agent.ID, chatKey(w.other, 1, builtinOfficerID), "Their chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	movedKey := runChatKey(w.other, 1, builtinOfficerID, 999999)
+	moved, err := st.EnsureClaudeCodeSession(sys, w.agent.ID, movedKey, "Set aside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := st.SetAsideOfficerChat(sys, w.agent.ID, movedKey); err != nil || !ok {
+		t.Fatalf("set the chat aside: %v %v", ok, err)
+	}
+	item := runItem(t, w, 1, builtinOfficerID, "x")
+	n := strconv.FormatInt(item, 10)
+	say(t, w, w.agent, own, "user", "Own prompt "+c)
+	if out := w.call(officers.ToolClaim, `{"item_id":"`+n+`"}`); isToolErr(out) {
+		t.Fatalf("claim: %s", out)
+	}
+	time.Sleep(30 * time.Millisecond)
+	say(t, w, w.agent, theirs, "user", "Their words "+c)
+	say(t, w, w.agent, moved, "user", "Moved words "+c)
+	say(t, w, w.agent, moved, "assistant", "Moved reply "+c)
+	say(t, w, w.agent, own, "assistant", "Own work "+c)
+	if out := w.call(officers.ToolComplete, `{"item_id":"`+n+`","outcome":"done","headline":"Did it","summary":"done"}`); isToolErr(out) {
+		t.Fatalf("complete: %s", out)
+	}
+	log := w.do("GET", tChatLogPath+"?run="+n, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+	}).Body.String()
+	card := w.do("GET", tChatQuestionsPath+"?run="+n, "", func(r *http.Request) {
+		r.Header.Set("Cookie", sessionCookieFor(w.srv))
+		r.Header.Set("HX-Request", "true")
+	}).Body.String()
+	turn := runFollowUpTurn(t, w, gw, item)
+	for what, text := range map[string]string{"the run's log": log, "its card": card + log, "its follow-up": turn.text} {
+		if what != "its card" && (!strings.Contains(text, "Own prompt "+c) || !strings.Contains(text, "Own work "+c)) {
+			t.Errorf("CONTROL: %s lacks the copy's own conversation", what)
+		}
+		for _, bad := range []string{"Their words " + c, "Moved words " + c, "Moved reply " + c} {
+			if strings.Contains(text, bad) {
+				t.Errorf("LEAK: %s holds %q from another chat on the copy", what, bad)
+			}
+		}
+	}
+	if !strings.Contains(card, "Own prompt "+c) {
+		t.Errorf("CONTROL: the card does not say it was sent its prompt:\n%.1500s", card)
+	}
+}

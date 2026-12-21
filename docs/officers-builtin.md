@@ -808,13 +808,23 @@ carried, the version of its instructions it ran with (the
 newest change before it took the work: a copy's claim is refused while its
 instructions are newer than the ones it read), and **Back to your chat with
 it**. The conversation is, above a line, **what it did in that run**: the
-messages of the copy that ran it, in that copy's own conversation, from the
-message muster sent the turn that took the work to the work's end (at most
-200; the line says when there was more). muster records which copy took an
-item when it takes it (`officer_items.ran_by`, migration `0257`: the claim
-writes it and nothing clears it, where `claimed_by` is cleared when the work
-ends); a run taken before that, or by a copy that is gone, says so and shows
-its card alone.
+messages of the copy that ran it, in that copy's own conversation: the
+message muster sent the turn that took the work (however long before it took
+it), then everything from the moment it took the work to the run's end, then
+the rest of that turn's text up to muster's next message to it — a turn's
+reply is stored when the turn ends, so a turn that worked two items shows its
+reply on both (at most 200 messages; the line says when there was more).
+**The run ends at the earlier of** the moment its copy let the work go (done,
+released, handed to waiting, escalated) **and** that copy's next claim of any
+work — never at a later change to the item (a draft it filed being sent, an
+answer re-opening it) and never "now", so a run never takes in a later one.
+muster records which copy took an item and when that claim ended
+(`officer_items.ran_by` and `ran_until`, migration `0257`: the claim writes
+`ran_by` and nothing clears it, where `claimed_by` is cleared when the work
+ends; a database trigger stamps `ran_until` whenever a claim ends); a run taken
+before that, or by a copy that is gone, says so and shows its card alone. Only
+the copy's own conversation is read: never a person's chat with it, an HQ
+chat, or a chat set aside by a move.
 
 **Below the line, your follow-up.** Write in the message box and the officer
 answers there. 🔴 **A follow-up never writes into the run's conversation**:
@@ -844,6 +854,9 @@ left out, under a line saying how many. Characters a pod refuses in a turn
   conversation is the officer's own, so every one of those managers opens the
   same one; **each follow-up is its writer's own**, as their chat is: another
   manager opening the same run sees the run, never your follow-up on it.
+- **How many**: one follow-up per person per run, its messages kept (and aged out) like any chat's on the
+  copy; there is no cap on how many runs
+  a person follows up.
 - **Not a run**: a follow-up queues no work. It is not in Activity, it is
   never counted as one of its schedule's runs, and it is never held by the
   daily budget; its model spend is counted toward that budget as every chat

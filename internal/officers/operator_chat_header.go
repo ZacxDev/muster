@@ -105,9 +105,11 @@ const RunHistoryLead = "That run's messages, oldest first, as they were stored (
 const runAboutMaxRunes = 6000
 
 // RunAboutLine is about on one line (every run of white space one space),
-// cut to runAboutMaxRunes with an ellipsis.
+// without the control characters a pod's ccd refuses (runHistoryClean: a
+// stray ESC in an item's data would have it refuse the follow-up's every
+// attempt), cut to runAboutMaxRunes with an ellipsis.
 func RunAboutLine(about string) string {
-	line := strings.Join(strings.Fields(about), " ")
+	line := strings.Join(strings.Fields(runHistoryClean(about)), " ")
 	if r := []rune(line); len(r) > runAboutMaxRunes {
 		return string(r[:runAboutMaxRunes]) + "…"
 	}

@@ -156,3 +156,21 @@ func TestAFollowUpIsNeverOfferedToProposeInstructions(t *testing.T) {
 		}
 	}
 }
+
+// TestARunsRecordCarriesNoControlCharacter: muster's record of the run (its
+// data included) reaches the follow-up's first turn without a control
+// character a pod's ccd refuses — a stray ESC in an item's data would have it
+// refuse the follow-up's every attempt.
+//
+// 🔴 RED at this PR's previous head 7d564513f: RunAboutLine kept it.
+func TestARunsRecordCarriesNoControlCharacter(t *testing.T) {
+	first := OperatorRunChatFirstTurn(Officer{ID: "gtm:example"}, "item 42. Its data: venue: x\u001b[31my\u0007z\u009b.", "", "Why?")
+	for _, r := range first {
+		if r != '\n' && r != '\t' && (r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f)) {
+			t.Fatalf("the first turn carries control character %U", r)
+		}
+	}
+	if !strings.Contains(first, "Its data: venue: x[31myz.") {
+		t.Errorf("the record lost its text, not just its control characters:\n%s", first)
+	}
+}

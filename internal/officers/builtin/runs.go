@@ -35,6 +35,13 @@ type Run struct {
 	// before 0257); ClaimedAt when (nil: never claimed).
 	RanBy     string
 	ClaimedAt *time.Time
+	// RanUntil is when that claim ended (0257: stamped by the database when
+	// its holder let it go — done, released, waiting, escalated; nil while it
+	// is held, and for a claim that ended before 0257). NextClaimAt is the
+	// next claim RanBy made of any of the officer's items after this one
+	// (nil for none). A run is over at the earlier of the two: never at
+	// UpdatedAt, which a later change to the item moves.
+	RanUntil, NextClaimAt *time.Time
 	// CreatedAt is when it was queued; UpdatedAt when it last changed (its
 	// finish, for a finished run).
 	CreatedAt, UpdatedAt time.Time
@@ -47,13 +54,15 @@ func (r Run) Finished() bool { return r.Status == "done" || r.Status == "escalat
 // runCols are Run's columns, in Scan order (scanRun).
 const runCols = `id, kind, subject_key, origin, coalesce(schedule_name, ''), requested_session <> '', payload, status, coalesce(outcome, ''),
 	coalesce(headline, ''), coalesce(report_checked, ''), coalesce(report_did, ''), coalesce(report_proposes, ''), coalesce(report_needs_you, ''),
-	coalesce(summary, ''), coalesce(ran_by, ''), claimed_at, created_at, updated_at`
+	coalesce(summary, ''), coalesce(ran_by, ''), claimed_at, ran_until,
+	(SELECT min(n.claimed_at) FROM officer_items n WHERE n.owner_id = i.owner_id AND n.officer = i.officer AND n.ran_by = i.ran_by AND n.claimed_at > i.claimed_at),
+	created_at, updated_at`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
 	var payload []byte
 	err := row.Scan(&r.ID, &r.Kind, &r.SubjectKey, &r.Origin, &r.Schedule, &r.Requested, &payload, &r.Status, &r.Outcome,
-		&r.Headline, &r.Checked, &r.Did, &r.Proposes, &r.NeedsYou, &r.Summary, &r.RanBy, &r.ClaimedAt, &r.CreatedAt, &r.UpdatedAt)
+		&r.Headline, &r.Checked, &r.Did, &r.Proposes, &r.NeedsYou, &r.Summary, &r.RanBy, &r.ClaimedAt, &r.RanUntil, &r.NextClaimAt, &r.CreatedAt, &r.UpdatedAt)
 	r.Payload = payload
 	return r, err
 }
@@ -62,7 +71,7 @@ func scanRun(row pgx.Row) (Run, error) {
 // of that officer's items (row-level security hides every other owner's: the
 // caller reads it as the person, never as the officer).
 func (s *Store) RunOf(ctx context.Context, owner int64, officer string, id int64) (Run, error) {
-	r, err := scanRun(s.pool.QueryRow(ctx, `SELECT `+runCols+` FROM officer_items WHERE owner_id = $1 AND officer = $2 AND id = $3`, owner, officer, id))
+	r, err := scanRun(s.pool.QueryRow(ctx, `SELECT `+runCols+` FROM officer_items i WHERE owner_id = $1 AND officer = $2 AND id = $3`, owner, officer, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Run{}, ErrNotFound
 	}
@@ -78,9 +87,9 @@ func (s *Store) ScheduleRuns(ctx context.Context, owner int64, officer string, n
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+runCols+` FROM (
-			SELECT *, row_number() OVER (PARTITION BY schedule_name ORDER BY created_at DESC, id DESC) AS n
+			SELECT *, row_number() OVER (PARTITION BY schedule_name ORDER BY created_at DESC, id DESC) AS rn
 			FROM officer_items WHERE owner_id = $1 AND officer = $2 AND schedule_name = ANY($3)) i
-		WHERE n <= $4 ORDER BY schedule_name, created_at DESC, id DESC`, owner, officer, names, perName)
+		WHERE rn <= $4 ORDER BY schedule_name, created_at DESC, id DESC`, owner, officer, names, perName)
 	if err != nil {
 		return nil, err
 	}
