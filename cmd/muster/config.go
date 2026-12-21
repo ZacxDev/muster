@@ -179,9 +179,8 @@ func resolveConfig(envFilePath string, fileVals map[string]string, getenv func(s
 	// token's do.
 	set(&c.createTok, fileVals[envAgentCreateToken])
 	set(&c.createTok, getenv(envAgentCreateToken))
-	// A host hand-off session's content-author token (mirror.ContentTokenEnv,
-	// delivered at launch): the process environment only, never a file.
-	set(&c.contentTok, getenv(envContentToken))
+	// contentTok (MUSTER_AGENT_TOKEN) is NOT read here: resolveSelected sets
+	// it once, after whichever resolver ran (withContentToken).
 
 	if c.apiURL == "" {
 		return config{}, failf(exitUsage,

@@ -362,14 +362,26 @@ func (a *app) loadSelected() (tenantSel, map[string]string, error) {
 // zero-touch path, the pair rule everywhere else.
 func resolveSelected(sel tenantSel, vals map[string]string, getenv func(string) string, flagURL, flagToken string) (config, error) {
 	if sel.zeroTouch {
-		return resolveConfig(sel.envFile, vals, getenv, flagURL, flagToken)
+		cfg, err := resolveConfig(sel.envFile, vals, getenv, flagURL, flagToken)
+		return withContentToken(cfg, getenv), err
 	}
 	cfg, err := resolvePaired(sel.where(), vals, getenv, flagURL, flagToken)
 	var ce *cliError
 	if err != nil && len(sel.stray) > 0 && errors.As(err, &ce) && ce.err == nil {
 		ce.msg += " Note: " + strayNote(sel.stray) + "."
 	}
-	return cfg, err
+	return withContentToken(cfg, getenv), err
+}
+
+// withContentToken sets a host hand-off session's content-author token
+// (MUSTER_AGENT_TOKEN, mirror.ContentTokenEnv, delivered at launch) from the
+// process environment ONLY, never from a file, whichever resolver ran. It is
+// set here, once, so every config path carries it: it used to be read inside
+// resolveConfig alone, and the paired path then sent the hook token to the
+// agent door (401 "invalid agent token").
+func withContentToken(cfg config, getenv func(string) string) config {
+	cfg.contentTok = getenv(envContentToken)
+	return cfg
 }
 
 // tenantNote is the stderr label for a resolved selection, or "" when this
