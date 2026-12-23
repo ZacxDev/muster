@@ -136,20 +136,23 @@ a connector grant (granted per agent, decided per request) — works unchanged.
 - **No token reaches the session.** A builtin officer has no token at all; the
   spawn carries only the kickoff. The window gets exactly what every
   host-spawned window gets: the host's user-scope `mcpServers.muster` entry and
-  its per-host loopback secret (chief-dispatch §3.5). muster adds nothing to
-  its environment.
+  its per-host loopback secret (chief-dispatch §3.5). The only additions to
+  its environment are the officer marker and, lean, the CLAUDE.md switch
+  (next bullet).
 - **An instance starts LEAN** (context audit, 2026-12-23; `officerContext`
   in `internal/mirrorhost/agentspawn.go`): measured across 143 officer
   sessions, an instance used muster's tools, Bash and the web tools — two
   skill calls in all, no other MCP server — yet loaded its user's whole
   interactive context first (~56K tokens). So its claude gets
-  `--disable-slash-commands` (no skill listing), `--strict-mcp-config` with
+  `--strict-mcp-config` with
   this mirror's `muster` alone (only while `-mcp-listen` is up: strict with no
   config would leave it no tools), and `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` (no
   CLAUDE.md files). Measured with Claude Code 2.1.357 (`claude -p`, a real
-  configuration): 55.7K first-turn input tokens → 24.1K with all three, still
-  signed in and still listing `mcp__muster__` tools. A type whose charter
-  needs a skill or another server grants `host_full_context`
+  configuration): 55.7K first-turn input tokens → 24.1K with those two plus
+  `--disable-slash-commands`, still signed in and still listing
+  `mcp__muster__` tools. That flag is deliberately NOT used: it also disables
+  `/exit`, which is how muster closes an instance. A type whose charter
+  needs another server or a CLAUDE.md grants `host_full_context`
   (`mirror.AgentSpawnReq.FullContext`) and starts with the full context. Every
   instance, lean or not, runs with `MUSTER_SPAWN_KIND=officer`
   (`mirror.SpawnKindEnv`) — for a hook that must tell an officer's session

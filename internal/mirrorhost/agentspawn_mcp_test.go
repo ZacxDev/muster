@@ -66,7 +66,8 @@ func TestASpawnedClaudesArgvNamesTheMirrorsMCPConfig(t *testing.T) {
 // TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext pins an officer
 // spawn's argv as LITERAL words (officerContext): a lean officer's wrapper
 // exports the officer marker and the CLAUDE.md switch, its MCP config is
-// strict (muster alone, as the chief's) and it lists no skills; a
+// strict (muster alone, as the chief's) and it keeps the slash commands
+// (muster closes it by typing /exit); a
 // full-context officer's exports the marker only and is otherwise the
 // agent's argv; a chief's and an agent's carry neither (controls).
 func TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext(t *testing.T) {
@@ -86,13 +87,13 @@ func TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext(t *testing.T) {
 
 	strict := spawnMCPWords{secret: secret, config: config, strict: true}
 	want := []string{shell, "-l", "-c", lean + mcpWrapper, shell, prompt, secret, claude, "--strict-mcp-config", "--mcp-config", config,
-		"--session-id", sid, "--disable-slash-commands", "--permission-mode", "bypassPermissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`, "--"}
+		"--session-id", sid, "--permission-mode", "bypassPermissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`, "--"}
 	if got := spawnArgv(shell, prompt, claude, sid, strict, officerLean, false, "", true); !slices.Equal(got, want) {
 		t.Fatalf("a lean officer:\n got %q\nwant %q", got, want)
 	}
 	// No endpoint: no MCP words (a strict config with none would leave it no
-	// tools), but still no skills and no CLAUDE.md.
-	want = []string{shell, "-l", "-c", lean + plain, shell, prompt, claude, "--session-id", sid, "--disable-slash-commands", "--"}
+	// tools), but still no CLAUDE.md.
+	want = []string{shell, "-l", "-c", lean + plain, shell, prompt, claude, "--session-id", sid, "--"}
 	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, officerLean, false, "", false); !slices.Equal(got, want) {
 		t.Fatalf("a lean officer, no endpoint:\n got %q\nwant %q", got, want)
 	}
@@ -117,7 +118,7 @@ func TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext(t *testing.T) {
 			t.Errorf("officerContextOf(%q, %v) = %d, want %d", c.kind, c.full, got, c.want)
 		}
 	}
-	for _, w := range []string{lean + plain, lean + mcpWrapper, full + plain, full + mcpWrapper, "--disable-slash-commands"} {
+	for _, w := range []string{lean + plain, lean + mcpWrapper, full + plain, full + mcpWrapper} {
 		if !slices.Contains(spawnConstantWords, w) {
 			t.Errorf("%q is not in spawnConstantWords, so the ';' check does not cover it", w)
 		}

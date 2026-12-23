@@ -364,11 +364,10 @@ const CapContacts = "contacts"
 
 // CapHostFullContext is the type capability that starts a builtin HOST
 // officer's instances with their machine user's whole Claude Code context —
-// skills and slash commands, every MCP server the user configured, and the
-// CLAUDE.md files (mirror.AgentSpawnReq.FullContext): "capabilities":
+// every MCP server the user configured and the CLAUDE.md files (mirror.AgentSpawnReq.FullContext): "capabilities":
 // ["host_full_context"] in its type's policy. Without it an instance starts
-// lean: no skills, only muster's MCP server, no CLAUDE.md (internal/mirrorhost
-// officerContext). For a charter that needs a skill or another MCP server.
+// lean: only muster's MCP server, no CLAUDE.md (internal/mirrorhost
+// officerContext). For a charter that needs another MCP server or a CLAUDE.md.
 // It offers no tool.
 const CapHostFullContext = "host_full_context"
 

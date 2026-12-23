@@ -100,7 +100,7 @@ func hostKickoff(o Officer, n int, g KickoffGrants) string {
 		"Never AskUserQuestion or attention_ask unless your charter says so: on an officer they may reach nobody.\n", ToolComplete, ask)
 	step := 4
 	if ToolServed(o, caps, ToolTaskCreate) {
-		fmt.Fprintf(&b, "%d. Work only a person or a machine with a shell can do: file it with %s instead of escalating that you cannot; never file again one your owner dismissed.", step, ToolTaskCreate)
+		fmt.Fprintf(&b, "%d. Work only a person or a machine with a shell can do: file it with %s instead of escalating that you cannot, then finish the item as your charter says (it may wait on the task); never file again one your owner dismissed.", step, ToolTaskCreate)
 		if ToolServed(o, caps, ToolTaskHandoff) {
 			fmt.Fprintf(&b, " %s sends a task you filed to the chief or a target; a person still approves it, so never say the work has started.", ToolTaskHandoff)
 		}

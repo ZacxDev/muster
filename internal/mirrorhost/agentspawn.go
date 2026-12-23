@@ -240,7 +240,7 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenPrefix + claudeWrapper, contentTokenPrefix + claudeMCPWrapper,
 	officerEnvPrefix + claudeWrapper, officerEnvPrefix + claudeMCPWrapper, officerLeanEnvPrefix + claudeWrapper, officerLeanEnvPrefix + claudeMCPWrapper,
 	officerEnvPrefix + contentTokenPrefix + claudeWrapper, officerEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
-	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper, officerSlashOffFlag,
+	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
 	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
@@ -294,8 +294,6 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // first (~56K tokens before its first word). So an officer's claude starts
 // LEAN unless its type grants host_full_context (mirror.AgentSpawnReq.
 // FullContext):
-//   - --disable-slash-commands: no skill or command listing ("Disable all
-//     skills and commands", claude --help, 2.1.357);
 //   - --strict-mcp-config with this mirror's `muster` alone, as the chief's
 //     (agentspawn_mcp.go) — only when that endpoint is up: strict with no
 //     config would leave the officer no tools;
@@ -307,9 +305,17 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // the owner's real configuration, first-turn input tokens): 55.7K as before;
 // 52.8K with --disable-slash-commands alone, 44.6K with the strict config
 // alone, 39.1K with CLAUDE_CODE_DISABLE_CLAUDE_MDS alone, 24.1K with all
-// three — still signed in (OAuth), still answering, and still listing the
+// three (so roughly 27K without the slash flag, which is not used: below) — still signed in (OAuth), still answering, and still listing the
 // mcp__muster__ tools (and no other server's). A probe for a heading of the
 // user's CLAUDE.md answered YES without the variable and NO with it.
+//
+// NOT --disable-slash-commands, though it measured another ~3K (52.8K alone):
+// it also disables the built-in /exit, and muster closes a host officer by
+// typing /exit into its window (agentclose.go). With the flag, Claude Code
+// 2.1.357 answers "Unknown command: /exit" and keeps running, so every
+// scale-to-zero waited out mirror.AgentCloseGrace and killed the window (the
+// PR #1546 audit; TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext
+// pins its absence).
 //
 // Every officer spawn, lean or not, also exports mirror.SpawnKindEnv=officer,
 // so a hook or the MCP header can tell its session from the owner's own.
@@ -348,9 +354,6 @@ const (
 	officerLeanEnvPrefix = "export " + mirror.SpawnKindEnv + "=" + mirror.SpawnKindOfficer + " CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; "
 )
 
-// officerSlashOffFlag is claude's flag that lists no skill or command.
-const officerSlashOffFlag = "--disable-slash-commands"
-
 func (oc officerContext) envPrefix() string {
 	switch oc {
 	case officerFull:
@@ -372,7 +375,7 @@ func (oc officerContext) envPrefix() string {
 // <config>` follows the binary (after `--strict-mcp-config` when mcp.strict,
 // the chief's and a lean officer's); its zero value leaves the argv as it
 // was. oc (claude only) is the officer's context: its env prefix on the
-// wrapper and, lean, officerSlashOffFlag; notOfficer leaves the argv as it was.
+// wrapper; notOfficer leaves the argv as it was.
 func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, oc officerContext, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
 		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
@@ -391,9 +394,6 @@ func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, oc officer
 			argv = append(argv, spawnMCPStrictFlag)
 		}
 		argv = append(argv, spawnMCPConfigFlag, mcp.config, "--session-id", sid)
-	}
-	if oc == officerLean {
-		argv = append(argv, officerSlashOffFlag)
 	}
 	if skip {
 		argv = append(argv, claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1])

@@ -230,8 +230,8 @@ type AgentSpawnReq struct {
 	// spawn; an older host ignores the field (the session then has none).
 	ContentToken string `json:"content_token,omitempty"`
 	// FullContext asks, for an OFFICER instance only, that the host start
-	// claude with the user's whole context — skills and slash commands, every
-	// MCP server the user configured, and the CLAUDE.md files — instead of the
+	// claude with the user's whole context — every MCP server the user
+	// configured, and the CLAUDE.md files — instead of the
 	// lean officer context (internal/mirrorhost spawnArgv). muster sets it when
 	// the officer's type grants host_full_context. Ignored for any other kind,
 	// and by an older host (which starts every officer with the full context).

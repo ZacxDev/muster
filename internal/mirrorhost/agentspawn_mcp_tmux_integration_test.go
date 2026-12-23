@@ -116,7 +116,7 @@ func TestTmuxASpawnedClaudeGetsItsOwnMirrorsMCPEndpoint(t *testing.T) {
 // claude in a real window is started with `--strict-mcp-config` right before
 // `--mcp-config <file>`, and that file names one server, `muster`, at THIS
 // mirror's URL; so is an officer instance's (its lean context, officerContext,
-// which also lists no skills), unless its type grants the full context; an
+// which keeps its slash commands, /exit among them), unless its type grants the full context; an
 // agent the chief starts and a full-context officer get --mcp-config but
 // never --strict-mcp-config (they keep the user's servers).
 // And without the endpoint the chief is REFUSED, unavailable, with the cause
@@ -164,8 +164,8 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 			if _, e := r.spawn(t, 822, officer); e != nil {
 				t.Fatalf("control, an officer with no endpoint: %+v", e)
 			}
-			if argv := r.waitArgv(t, 822); slices.Contains(argv, "--mcp-config") || slices.Contains(argv, strict) || !slices.Contains(argv, "--disable-slash-commands") {
-				t.Fatalf("control, an officer with no endpoint: argv %q (want no MCP words, and no skills)", argv)
+			if argv := r.waitArgv(t, 822); slices.Contains(argv, "--mcp-config") || slices.Contains(argv, strict) || slices.Contains(argv, "--disable-slash-commands") {
+				t.Fatalf("control, an officer with no endpoint: argv %q (want no MCP words, and its slash commands kept)", argv)
 			}
 			// The endpoint up.
 			src := filepath.Join(r.tmp, "mcp-secret")
@@ -197,12 +197,12 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 			if b, _ := os.ReadFile(filepath.Join(r.recs, "823.secret")); string(b) != mcpFixtureSecret {
 				t.Fatalf("MUSTER_SPAWN_MCP_SECRET in the chief = %q", b)
 			}
-			// A lean officer: strict, like the chief, and no skills.
+			// A lean officer: strict, like the chief; /exit still works.
 			if _, e := r.spawn(t, 826, officer); e != nil {
 				t.Fatalf("a lean officer with the endpoint: %+v", e)
 			}
-			if argv := r.waitArgv(t, 826); slices.Index(argv, strict) < 0 || slices.Index(argv, "--mcp-config") != slices.Index(argv, strict)+1 || !slices.Contains(argv, "--disable-slash-commands") {
-				t.Fatalf("a lean officer's argv %q: want %s before --mcp-config, and --disable-slash-commands", argv, strict)
+			if argv := r.waitArgv(t, 826); slices.Index(argv, strict) < 0 || slices.Index(argv, "--mcp-config") != slices.Index(argv, strict)+1 || slices.Contains(argv, "--disable-slash-commands") {
+				t.Fatalf("a lean officer's argv %q: want %s before --mcp-config, and no --disable-slash-commands (it disables /exit)", argv, strict)
 			}
 			// An agent and a full-context officer: the endpoint, never strict.
 			for d, req := range map[int64]mirror.AgentSpawnReq{824: widgets(testPrompt), 825: fullOfficer} {

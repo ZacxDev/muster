@@ -77,7 +77,7 @@ func TestEveryBuiltinKickoffTellsItToFileATask(t *testing.T) {
 			// what no description says stays here.
 			for _, want := range []string{
 				", officer_task_create, officer_task_handoff. They act for officer " + o.ID,
-				"file it with officer_task_create instead of escalating that you cannot; never file again one your owner dismissed.",
+				"file it with officer_task_create instead of escalating that you cannot, then finish the item as your charter says (it may wait on the task); never file again one your owner dismissed.",
 				"officer_task_handoff sends a task you filed to the chief or a target; a person still approves it, so never say the work has started.",
 			} {
 				if !strings.Contains(got, want) {
