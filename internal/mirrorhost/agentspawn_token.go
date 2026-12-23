@@ -3,6 +3,7 @@ package mirrorhost
 import (
 	"errors"
 	"regexp"
+	"strings"
 
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -40,10 +41,22 @@ func validContentToken(tok string) bool { return contentTokenRE.MatchString(tok)
 // contentTokenPrefix+wrapper and tokenFile its first positional parameter.
 // An argv that is not a claude wrapper's is refused (never an opencode one).
 func withContentTokenFile(argv []string, tokenFile string) ([]string, error) {
-	if len(argv) < 6 || argv[1] != "-l" || argv[2] != "-c" || (argv[3] != claudeWrapper && argv[3] != claudeMCPWrapper) {
+	if len(argv) < 6 || argv[1] != "-l" || argv[2] != "-c" {
+		return nil, errors.New("not a claude spawn's argv")
+	}
+	// An officer's env prefix (officerContext) stays first: it moves no
+	// positional parameter, so the token's read still finds $1.
+	env, wrapper := "", argv[3]
+	for _, p := range []string{officerLeanEnvPrefix, officerEnvPrefix} {
+		if rest, ok := strings.CutPrefix(wrapper, p); ok {
+			env, wrapper = p, rest
+			break
+		}
+	}
+	if wrapper != claudeWrapper && wrapper != claudeMCPWrapper {
 		return nil, errors.New("not a claude spawn's argv")
 	}
 	out := make([]string, 0, len(argv)+1)
-	out = append(out, argv[0], argv[1], argv[2], contentTokenPrefix+argv[3], argv[4], tokenFile)
+	out = append(out, argv[0], argv[1], argv[2], env+contentTokenPrefix+wrapper, argv[4], tokenFile)
 	return append(out, argv[5:]...), nil
 }

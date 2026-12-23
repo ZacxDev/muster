@@ -935,6 +935,7 @@ func presetCron(key string) string {
 var officerCaps = []struct{ Key, Label string }{
 	{builtin.CapOutboundDrafts, "Draft posts and replies for your approval (outbound drafts through a bound plugin)"},
 	{builtin.CapContacts, "Keep a record of the people it hears from (contacts)"},
+	{builtin.CapHostFullContext, "On a host, start it with my machine's whole Claude Code setup: my skills, every MCP server I configured and my CLAUDE.md files (otherwise it gets muster's tools only, which most officers need)"},
 	{builtin.CapSessionMinder, "Mind my stopped sessions: muster queues each one as an item for it, and my chief stops nudging me while it is switched on and running (needs session state; my stop notifications still arrive)"},
 }
 

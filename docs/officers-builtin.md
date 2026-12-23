@@ -143,6 +143,16 @@ mode by then (status `shadow`, nothing sent). Watch it, then **Switch to
 Live**: its escalations then ask you (and whoever you picked) at once, and
 its drafts follow the ordinary path.
 
+### Host full context
+
+An officer that runs on one of your machines starts lean: muster's tools
+only, no skills and no CLAUDE.md files (most officers need nothing else, and
+it saves more than half of each start's context). If its instructions need a
+skill or another MCP server you configured, tick *On a host, start it with my
+machine's whole Claude Code setup* (`"capabilities": ["host_full_context"]` in
+its type's policy); its next instance starts with everything your own
+sessions have ([officers-on-hosts](design/officers-on-hosts.md#tokens-and-tools)).
+
 ### Templates
 
 A template only fills in the wizard: every value it sets — name,

@@ -831,6 +831,13 @@ func (p *MCPProxy) primaryRequest(w http.ResponseWriter, r *http.Request, method
 	if sid != "" && !openCode {
 		req.Header.Set(MCPSessionHeader, sid)
 	}
+	// An officer instance's spawn marks itself (mirror.MCPSpawnKindHeader,
+	// expanded from its environment by its --mcp-config): passed on as the
+	// one constant value, so muster words its instructions for an officer.
+	// Wording only — muster never reads it as who the caller is.
+	if !openCode && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer {
+		req.Header.Set(mirror.MCPSpawnKindHeader, mirror.SpawnKindOfficer)
+	}
 	if openCode {
 		// Every request of an opencode caller is marked so upstream too: muster
 		// lists, instructs and binds it as an opencode session.

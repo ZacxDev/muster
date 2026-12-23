@@ -544,3 +544,34 @@ func TestASessionMinderIsFedEachStopOnce(t *testing.T) {
 		t.Fatalf("after the next stop: %+v; want a second item for its own episode", got)
 	}
 }
+
+// TestAHostOfficerStartsWithTheFullContextOnlyWhenItsTypeGrantsIt: the host
+// spawn asks for the full context (mirror.AgentSpawnReq.FullContext) exactly
+// when the officer's type grants host_full_context; a type granting another
+// capability, an officer of another owner's id, and an HQ officer start lean
+// (controls).
+func TestAHostOfficerStartsWithTheFullContextOnlyWhenItsTypeGrantsIt(t *testing.T) {
+	r := newMinderRig(t, false)
+	ctx := context.Background()
+	declareMinder(t, r.store, authz.OperatorUserID, "watch:full", builtin.CapHostFullContext)
+	declareMinder(t, r.store, authz.OperatorUserID, "watch:lean", builtin.CapContacts)
+	of := func(id string, owner int64, backend string) officers.Officer {
+		return officers.Officer{ID: id, Owner: owner, Backend: backend, Runtime: officers.RuntimeHost}
+	}
+	// As hostStart calls it: under the officer's owner's principal.
+	grants := func(o officers.Officer) bool {
+		return r.srv.officerHostFullContext(r.srv.officerPrincipal(ctx, o.Owner), o)
+	}
+	if !grants(of("watch:full", authz.OperatorUserID, officers.BackendBuiltin)) {
+		t.Fatal("a type granting host_full_context: started lean")
+	}
+	for name, o := range map[string]officers.Officer{
+		"another capability": of("watch:lean", authz.OperatorUserID, officers.BackendBuiltin),
+		"another owner":      of("watch:full", r.member, officers.BackendBuiltin),
+		"an HQ officer":      of("watch:full", authz.OperatorUserID, officers.BackendHQ),
+	} {
+		if grants(o) {
+			t.Errorf("control, %s: asked for the full context", name)
+		}
+	}
+}

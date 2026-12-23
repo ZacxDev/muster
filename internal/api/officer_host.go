@@ -13,6 +13,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
 )
@@ -260,7 +261,8 @@ func (f officerFleet) hostStart(ctx context.Context, o officers.Officer, n int, 
 		return fmt.Errorf("officers: %s was deleted while %s started; not sending its spawn", o.ID, name)
 	}
 	// No repo: a SCRATCH spawn (the host makes a private directory for it).
-	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Repo: o.Repo, Prompt: prompt, Name: name, Scratch: o.Repo == ""}
+	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Repo: o.Repo, Prompt: prompt, Name: name, Scratch: o.Repo == "",
+		FullContext: s.officerHostFullContext(octx, o)}
 	owner, host := o.Owner, o.Host
 	// Ends with the server's streams (shutdown): the request was written or
 	// not; a reply after that arrives on the late-reply hook.
@@ -288,6 +290,23 @@ func (f officerFleet) hostStart(ctx context.Context, o officers.Officer, n int, 
 	})
 	s.logger.Printf("officers: %s: asked host %s to start it (spawn %d, in %s)", name, host, row.ID, spawnWhere(o))
 	return nil
+}
+
+// officerHostFullContext reports whether host officer o's type grants
+// builtin.CapHostFullContext: its instances then start with their machine
+// user's whole context (mirror.AgentSpawnReq.FullContext). A grant that
+// cannot be read is NOT granted: the instance starts lean — muster's tools
+// only — rather than with every MCP server the user configured.
+func (s *Server) officerHostFullContext(ctx context.Context, o officers.Officer) bool {
+	if s.officerStore == nil || !o.IsBuiltin() {
+		return false
+	}
+	ok, err := s.officerStore.TypeGrants(ctx, o.Owner, o.ID, builtin.CapHostFullContext)
+	if err != nil {
+		s.logger.Printf("officers: %s: read its type's %s grant: %v (starting it lean)", o.ID, builtin.CapHostFullContext, err)
+		return false
+	}
+	return ok
 }
 
 // ensureHostInstanceRow is instance n's agent row, created on its first start:

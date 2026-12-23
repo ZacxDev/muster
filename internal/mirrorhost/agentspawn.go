@@ -237,7 +237,11 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenPrefix + claudeWrapper, contentTokenPrefix + claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenPrefix + claudeWrapper, contentTokenPrefix + claudeMCPWrapper,
+	officerEnvPrefix + claudeWrapper, officerEnvPrefix + claudeMCPWrapper, officerLeanEnvPrefix + claudeWrapper, officerLeanEnvPrefix + claudeMCPWrapper,
+	officerEnvPrefix + contentTokenPrefix + claudeWrapper, officerEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
+	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper, officerSlashOffFlag,
+	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
@@ -283,6 +287,80 @@ var (
 // wrapper passes "$@" on verbatim (TestTmuxASpawnedClaudeGetsThePromptVerbatimInATaggedWorktree).
 var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissionPrompt":true}`}
 
+// THE OFFICER'S CONTEXT (the context audit of 2026-12-23). A host officer
+// instance is a queue worker: across 143 measured officer sessions it called
+// muster's tools, Bash, WebFetch and WebSearch, two skills in all, and no MCP
+// server but muster — yet each loaded the owner's whole interactive context
+// first (~56K tokens before its first word). So an officer's claude starts
+// LEAN unless its type grants host_full_context (mirror.AgentSpawnReq.
+// FullContext):
+//   - --disable-slash-commands: no skill or command listing ("Disable all
+//     skills and commands", claude --help, 2.1.357);
+//   - --strict-mcp-config with this mirror's `muster` alone, as the chief's
+//     (agentspawn_mcp.go) — only when that endpoint is up: strict with no
+//     config would leave the officer no tools;
+//   - CLAUDE_CODE_DISABLE_CLAUDE_MDS=1: the user's and the worktree's
+//     CLAUDE.md files are not loaded; the officer's instructions are its
+//     kickoff and charter.
+//
+// Measured against Claude Code 2.1.357 (`claude -p` from an empty directory,
+// the owner's real configuration, first-turn input tokens): 55.7K as before;
+// 52.8K with --disable-slash-commands alone, 44.6K with the strict config
+// alone, 39.1K with CLAUDE_CODE_DISABLE_CLAUDE_MDS alone, 24.1K with all
+// three — still signed in (OAuth), still answering, and still listing the
+// mcp__muster__ tools (and no other server's). A probe for a heading of the
+// user's CLAUDE.md answered YES without the variable and NO with it.
+//
+// Every officer spawn, lean or not, also exports mirror.SpawnKindEnv=officer,
+// so a hook or the MCP header can tell its session from the owner's own.
+//
+// officerContext is which of those a spawn gets.
+type officerContext int
+
+const (
+	// notOfficer: the chief, or an agent the chief started: unchanged.
+	notOfficer officerContext = iota
+	// officerFull: an officer whose type grants host_full_context: the
+	// owner's whole context, plus the officer marker.
+	officerFull
+	// officerLean: every other officer (the default).
+	officerLean
+)
+
+// officerContextOf is the context of a claude spawn of kind with full
+// (AgentSpawnReq.FullContext): THE one rule.
+func officerContextOf(kind string, full bool) officerContext {
+	switch {
+	case kind != mirror.SpawnKindOfficer:
+		return notOfficer
+	case full:
+		return officerFull
+	default:
+		return officerLean
+	}
+}
+
+// officerEnvPrefix is the constant shell text put before a claude wrapper for
+// an officer (no positional parameter moves): the marker, and for a lean one
+// the CLAUDE.md switch. Constant words, so the shell parses no host value.
+const (
+	officerEnvPrefix     = "export " + mirror.SpawnKindEnv + "=" + mirror.SpawnKindOfficer + "; "
+	officerLeanEnvPrefix = "export " + mirror.SpawnKindEnv + "=" + mirror.SpawnKindOfficer + " CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; "
+)
+
+// officerSlashOffFlag is claude's flag that lists no skill or command.
+const officerSlashOffFlag = "--disable-slash-commands"
+
+func (oc officerContext) envPrefix() string {
+	switch oc {
+	case officerFull:
+		return officerEnvPrefix
+	case officerLean:
+		return officerLeanEnvPrefix
+	}
+	return ""
+}
+
 // spawnArgv is the argv a spawn's window runs: THE one place it is built.
 // claude: the constant wrapper reads promptFile and appends the prompt after
 // `--`; opencode: the launcher (bin, this host's own absolute binary, then
@@ -292,8 +370,10 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // MCP endpoint (agentspawn_mcp.go): its secret file follows the prompt file,
 // read by claudeMCPWrapper instead of claudeWrapper, and `--mcp-config
 // <config>` follows the binary (after `--strict-mcp-config` when mcp.strict,
-// the chief's); its zero value leaves the argv as it was.
-func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
+// the chief's and a lean officer's); its zero value leaves the argv as it
+// was. oc (claude only) is the officer's context: its env prefix on the
+// wrapper and, lean, officerSlashOffFlag; notOfficer leaves the argv as it was.
+func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, oc officerContext, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
 		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
 		argv = append(argv, "opencode", "--opencode-bin", openCodeBin, "-s", sid)
@@ -302,15 +382,18 @@ func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode b
 		}
 		return argv
 	}
-	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin, "--session-id", sid}
+	argv := []string{shell, "-l", "-c", oc.envPrefix() + claudeWrapper, shell, promptFile, bin, "--session-id", sid}
 	if mcp.on() {
 		// --mcp-config takes several values: the next word, --session-id,
 		// ends them.
-		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
+		argv = []string{shell, "-l", "-c", oc.envPrefix() + claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
 		if mcp.strict {
 			argv = append(argv, spawnMCPStrictFlag)
 		}
 		argv = append(argv, spawnMCPConfigFlag, mcp.config, "--session-id", sid)
+	}
+	if oc == officerLean {
+		argv = append(argv, officerSlashOffFlag)
 	}
 	if skip {
 		argv = append(argv, claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1])
@@ -1466,8 +1549,14 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	var mcp spawnMCPWords
 	kind, _ := mirror.SpawnKindOf(req.Prompt)
 	chief := kind == mirror.SpawnKindChief && !opencode
+	// An officer's context (officerContext): lean unless its type grants the
+	// full one. opencode spawns are never officers (scratch is claude only).
+	offCtx := notOfficer
+	if !opencode {
+		offCtx = officerContextOf(kind, req.FullContext)
+	}
 	if mcpEP != nil && !opencode {
-		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
+		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief || offCtx == officerLean}
 		words = append(words, mcp.secret, mcp.config)
 	}
 	// The content-author token muster minted for this dispatch, if any
@@ -1605,7 +1694,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if opencode {
 		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
-	argv := spawnArgv(shell, promptFile, bin, sid, mcp, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	argv := spawnArgv(shell, promptFile, bin, sid, mcp, offCtx, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {
 			return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))

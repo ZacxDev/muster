@@ -20,7 +20,7 @@ var fixtureContentToken = "mca_" + strings.Repeat("Q", 21) + "z" + strings.Repea
 // prefix; the token itself is no argv word. An opencode argv is refused.
 func TestTheTokenFileIsHandedFirstAndNeverAsAWord(t *testing.T) {
 	for _, mcp := range []spawnMCPWords{{}, {secret: "/run/p/1.mcp", config: "/run/p/mcp-config.json"}} {
-		base := spawnArgv("/bin/sh", "/run/p/1", "/usr/bin/claude", "sid-1", mcp, false, "", false)
+		base := spawnArgv("/bin/sh", "/run/p/1", "/usr/bin/claude", "sid-1", mcp, notOfficer, false, "", false)
 		got, err := withContentTokenFile(base, "/run/p/1.tok")
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +32,7 @@ func TestTheTokenFileIsHandedFirstAndNeverAsAWord(t *testing.T) {
 			t.Fatal("the token is an argv word")
 		}
 	}
-	oc := spawnArgv("/bin/sh", "/run/p/1", "/usr/bin/muster-mirror", "sid-1", spawnMCPWords{}, true, "/usr/bin/opencode", false)
+	oc := spawnArgv("/bin/sh", "/run/p/1", "/usr/bin/muster-mirror", "sid-1", spawnMCPWords{}, notOfficer, true, "/usr/bin/opencode", false)
 	if _, err := withContentTokenFile(oc, "/run/p/1.tok"); err == nil {
 		t.Fatal("an opencode argv took the token")
 	}
@@ -60,7 +60,7 @@ func TestTheWrapperExportsTheTokenAndDeletesItsFile(t *testing.T) {
 	}
 	run := func(withToken bool) string {
 		prompt := write("p", "the prompt text")
-		argv := spawnArgv(sh, prompt, "/usr/bin/env", "sid-1", spawnMCPWords{}, false, "", false)
+		argv := spawnArgv(sh, prompt, "/usr/bin/env", "sid-1", spawnMCPWords{}, notOfficer, false, "", false)
 		var tok string
 		if withToken {
 			tok = write("p.tok", fixtureContentToken)
@@ -103,5 +103,56 @@ func TestTheWrapperExportsTheTokenAndDeletesItsFile(t *testing.T) {
 	}
 	if ctl := run(false); !strings.Contains(ctl, "TOKEN=\n") || strings.Contains(ctl, fixtureContentToken) {
 		t.Fatalf("control, no token:\n%s", ctl)
+	}
+}
+
+// TestAnOfficersWrapperExportsItsMarkerWithAndWithoutAToken runs the real
+// wrapper (sh) of each officer context, with and without a content token, and
+// a stand-in for claude that prints its environment and last argument: a
+// lean officer gets MUSTER_SPAWN_KIND=officer and CLAUDE_CODE_DISABLE_CLAUDE_MDS=1,
+// a full one the marker only, an agent neither (control) — and the token and
+// the prompt still arrive whichever prefix leads.
+func TestAnOfficersWrapperExportsItsMarkerWithAndWithoutAToken(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	for _, c := range []struct {
+		oc       officerContext
+		kind, md string
+	}{{officerLean, "officer", "1"}, {officerFull, "officer", ""}, {notOfficer, "", ""}} {
+		for _, withToken := range []bool{false, true} {
+			dir := t.TempDir()
+			write := func(name, body string, mode os.FileMode) string {
+				p := filepath.Join(dir, name)
+				if err := os.WriteFile(p, []byte(body), mode); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			prompt := write("p", "the officer prompt", 0o600)
+			script := write("claude.sh", "#!/bin/sh\nprintf 'KIND=%s\\nMDS=%s\\nTOKEN=%s\\n' \"$"+mirror.SpawnKindEnv+"\" \"$CLAUDE_CODE_DISABLE_CLAUDE_MDS\" \"$"+mirror.ContentTokenEnv+"\"\nfor a; do last=$a; done\nprintf 'LAST=%s\\n' \"$last\"\n", 0o700)
+			argv := spawnArgv(sh, prompt, script, "sid-1", spawnMCPWords{}, c.oc, false, "", false)
+			if withToken {
+				if argv, err = withContentTokenFile(argv, write("p.tok", fixtureContentToken, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			argv = slices.DeleteFunc(argv, func(w string) bool { return w == "-l" })
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("context %d, token %v: %v\n%s", c.oc, withToken, err, out)
+			}
+			tok := ""
+			if withToken {
+				tok = fixtureContentToken
+			}
+			want := "KIND=" + c.kind + "\nMDS=" + c.md + "\nTOKEN=" + tok + "\nLAST=the officer prompt\n"
+			if string(out) != want {
+				t.Errorf("context %d, token %v:\n got %q\nwant %q", c.oc, withToken, out, want)
+			}
+		}
 	}
 }
