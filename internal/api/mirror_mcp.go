@@ -506,6 +506,12 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 	// it is refused at the call.
 	remote := strings.EqualFold(strings.TrimSpace(r.Header.Get(mirrorClientHeader)), mirrorClientRemote)
 	remoteSID := strings.TrimSpace(r.Header.Get(mirrorRemoteSessionHeader))
+	// A HOST OFFICER INSTANCE's session (its spawn's marker, passed on by its
+	// host's proxy: mirror.MCPSpawnKindHeader): told to reach a person the way
+	// its kickoff says, not with AskUserQuestion, and not asked to track a
+	// task. 🔴 WORDING ONLY: any local process can send the header, so it
+	// decides no tool and no binding (a call still binds by its session).
+	officerSession := !remote && !openCode && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer
 	// 🔴 A TEAM TOKEN IS NEVER SERVED REMOTELY (TeamHostRemoteRefusal): the
 	// remote set keeps the task tools, unbound to any listed session.
 	if team && remote {
@@ -599,9 +605,13 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 		instructions = strings.Replace(instructions, "muster's tools for", "muster's tools, on a team host, for", 1)
 	}
 	if s.attentionToolsOn() && !remote {
-		instructions += " " + s.mirrorAttentionInstructionFor(openCode)
+		if officerSession {
+			instructions += " " + mirrorOfficerAttentionInstruction
+		} else {
+			instructions += " " + s.mirrorAttentionInstructionFor(openCode)
+		}
 	}
-	if s.trackTaskOn() && !remote {
+	if s.trackTaskOn() && !remote && !officerSession {
 		instructions += " " + trackTaskInstruction()
 	}
 	// 🔴 THE SESSION IS BOUND AT tools/call, NOT AT CONNECT. initialize,

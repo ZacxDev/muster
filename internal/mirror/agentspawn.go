@@ -112,6 +112,23 @@ const (
 	SpawnKindChief = "chief"
 )
 
+// SpawnKindEnv is the environment variable a host-spawned OFFICER instance's
+// claude runs with, set to SpawnKindOfficer (internal/mirrorhost
+// officerEnvPrefix). It is how anything on the host — a hook, the MCP config's
+// MCPSpawnKindHeader — tells an officer's session from the owner's own: e.g.
+// a turn-end hook that tells sessions to ask with AskUserQuestion skips one
+// where it equals "officer". Unset for the chief and for agents the chief
+// starts. 🔴 NEVER AN AUTHORITY: any process of the host's user can set it; it
+// only picks wording.
+const SpawnKindEnv = "MUSTER_SPAWN_KIND"
+
+// MCPSpawnKindHeader carries SpawnKindEnv's value from a spawned claude (its
+// --mcp-config expands it) through the host's MCP proxy to muster, which
+// words its server instructions for an officer instance when it is
+// SpawnKindOfficer (internal/api mirror_mcp.go). Like SpawnKindEnv it picks
+// wording only, never a tool or a power.
+const MCPSpawnKindHeader = "X-Muster-Spawn-Kind"
+
 // SpawnKindOf is the kind of host spawn whose first message is prompt, and
 // whether it is one at all: THE rule the host applies to every agent-spawn's
 // prompt (a prompt with none of muster's prefaces is refused). The kind
@@ -212,6 +229,13 @@ type AgentSpawnReq struct {
 	// and deletes — never an argv word, never logged. "" for every other
 	// spawn; an older host ignores the field (the session then has none).
 	ContentToken string `json:"content_token,omitempty"`
+	// FullContext asks, for an OFFICER instance only, that the host start
+	// claude with the user's whole context — every MCP server the user
+	// configured, and the CLAUDE.md files — instead of the
+	// lean officer context (internal/mirrorhost spawnArgv). muster sets it when
+	// the officer's type grants host_full_context. Ignored for any other kind,
+	// and by an older host (which starts every officer with the full context).
+	FullContext bool `json:"full_context,omitempty"`
 }
 
 // ContentTokenEnv is the variable a spawned claude session finds its

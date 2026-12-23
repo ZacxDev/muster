@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/ZacxDev/muster/internal/atomicfile"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // A SPAWNED CLAUDE IS STARTED WITH THIS MIRROR'S OWN MCP ENDPOINT AS `muster`
@@ -51,8 +52,10 @@ import (
 // an HTTP listener per server): without the flag the user-scope servers and
 // an approved project `.mcp.json` server are contacted beside the
 // --mcp-config one; with it, only the --mcp-config server is; with it and no
-// --mcp-config, none. An agent or officer instance keeps the user's servers
-// plus this mirror's `muster` (their owner's tools are their job).
+// --mcp-config, none. An agent the chief starts keeps the user's servers plus
+// this mirror's `muster` (its owner's tools are its job); an officer instance
+// gets muster alone too unless its type grants host_full_context
+// (officerContext, agentspawn.go).
 //
 // The chief's config names `muster` alone, not this mirror's `preview` server
 // (/preview-mcp on the same listener): it is this mirror's own, but the chief
@@ -141,6 +144,9 @@ func spawnMCPConfig(url string) ([]byte, error) {
 				"Authorization": "Bearer ${" + spawnMCPSecretEnv + ":-}",
 				MCPPaneHeader:   "${TMUX_PANE:-}",
 				MCPTmuxHeader:   "${TMUX:-}",
+				// "officer" in an officer's spawn (officerEnvPrefix), empty
+				// in any other: muster words its instructions by it.
+				mirror.MCPSpawnKindHeader: "${" + mirror.SpawnKindEnv + ":-}",
 			},
 		},
 	}})

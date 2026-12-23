@@ -362,6 +362,15 @@ const CapOutboundDrafts = "outbound_drafts"
 // The outreach guards (OutreachGuardTx) hold whether or not it is granted.
 const CapContacts = "contacts"
 
+// CapHostFullContext is the type capability that starts a builtin HOST
+// officer's instances with their machine user's whole Claude Code context —
+// every MCP server the user configured and the CLAUDE.md files (mirror.AgentSpawnReq.FullContext): "capabilities":
+// ["host_full_context"] in its type's policy. Without it an instance starts
+// lean: only muster's MCP server, no CLAUDE.md (internal/mirrorhost
+// officerContext). For a charter that needs another MCP server or a CLAUDE.md.
+// It offers no tool.
+const CapHostFullContext = "host_full_context"
+
 // CapSessionMinder is the type capability that makes a builtin officer its
 // owner's SESSION MINDER (the wizard's "Session minder" template; internal/api
 // session_minder.go): "capabilities": ["session_minder"] in its type's

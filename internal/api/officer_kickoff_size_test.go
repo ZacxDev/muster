@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -23,5 +24,42 @@ func TestABuiltinHostOfficersFirstMessageFitsAHostSpawn(t *testing.T) {
 	const room = 512
 	if n := len(prompt); n > mirror.MaxSpawnPrompt-room {
 		t.Fatalf("the first message is %d bytes; a host spawn takes %d, and this leaves less than %d to spare", n, mirror.MaxSpawnPrompt, room)
+	}
+}
+
+// TestAHostOfficersToolDescriptionsCarryWhatItsKickoffDropped is the SEAM
+// between a host officer's compact kickoff (officers.hostKickoff) and its
+// tools: the kickoff no longer spells out the claim rules, the ask contract,
+// the lease an ask ends, the task caps and follow-ups or the hand-off
+// targets, because each of these tool descriptions does — the ones a host
+// instance is served (hostOfficerToolDefs). A description that drops one of
+// these lines leaves the officer told it nowhere, and fails here.
+func TestAHostOfficersToolDescriptionsCarryWhatItsKickoffDropped(t *testing.T) {
+	desc := map[string]string{}
+	for _, d := range hostOfficerToolDefs() {
+		desc[d.Name] = d.Description
+	}
+	for tool, wants := range map[string][]string{
+		"officer_claim": {"item null when nothing is claimable", "Give an item_id only when your charter says to claim a particular item",
+			"A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item"},
+		"officer_complete": {"escalate with the ask contract's fields and refs", "do not escalate about one already sent",
+			"A decision goes through officer_ask_person or an escalation, never attention_ask"},
+		"officer_ask_person": {"Asking ENDS your lease on the item", "do not heartbeat, complete or release it",
+			"say the default was applied because they did not answer"},
+		"officer_task_create": {"Use it INSTEAD of escalating that you cannot do something", "tasks_list, task_get, task_comment",
+			"only your owner marks one complete", "muster queues you a task.done item", "At most 5 a day and 10 open"},
+		"officer_task_handoff": {"host/<host>/claude", "pod/claude-code", "do not say the work has started", "at most 3 a day"},
+		"officer_brief":        {"Call it first when you wake, instead of looking for an earlier conversation"},
+	} {
+		d, ok := desc[tool]
+		if !ok {
+			t.Errorf("a host officer is not served %s", tool)
+			continue
+		}
+		for _, w := range wants {
+			if !strings.Contains(d, w) {
+				t.Errorf("%s's description no longer says %q (its host kickoff relies on it)", tool, w)
+			}
+		}
 	}
 }

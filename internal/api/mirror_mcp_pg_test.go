@@ -124,6 +124,46 @@ func TestAMirroredSessionGetsTheAllAgentsToolsAndNothingElse(t *testing.T) {
 	}
 }
 
+// TestAHostOfficersSessionIsToldToAskAsItsKickoffSays: a session whose host
+// passed on the officer spawn marker (mirror.MCPSpawnKindHeader: officer) is
+// told, in initialize's instructions, the officer paragraph — pinned whole —
+// and not the general one that sends an owner's decision to AskUserQuestion,
+// nor to track a task. Control: the same session without the marker, or with
+// another value, gets the general paragraph.
+func TestAHostOfficersSessionIsToldToAskAsItsKickoffSays(t *testing.T) {
+	f, ws, _, _ := newMirrorMCPFixture(t)
+	const officerPara = "You are a muster officer instance: your kickoff and charter say how you reach a person — " +
+		"officer_ask_person or an escalation (officer_complete with outcome \"escalated\"). " +
+		"Do not ask with AskUserQuestion or attention_ask unless your charter says to: on an officer they may reach nobody."
+	initBody := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
+	instr := func(kind string) string {
+		h := mirrorAs(ws, focusSID)
+		if kind != "" {
+			h["X-Muster-Spawn-Kind"] = kind
+		}
+		_, r, body := f.mirrorRPC(t, h, initBody)
+		if r == nil || r.Error != nil {
+			t.Fatalf("initialize (%q): %s", kind, body)
+		}
+		var res struct {
+			Instructions string `json:"instructions"`
+		}
+		if err := json.Unmarshal(r.Result, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res.Instructions
+	}
+	got := instr("officer")
+	if !strings.Contains(got, officerPara) || strings.Contains(got, "AskUserQuestion tool") || strings.Contains(got, "track_task") {
+		t.Fatalf("an officer's instructions:\n%s", got)
+	}
+	for _, kind := range []string{"", "chief"} {
+		if ctl := instr(kind); strings.Contains(ctl, officerPara) || !strings.Contains(ctl, "ask it with your AskUserQuestion tool") {
+			t.Fatalf("control (%q): %s", kind, ctl)
+		}
+	}
+}
+
 // TestAMirroredSessionAsksAndItsWaitReturnsTheAnswer: the ask is the
 // session's (its host and Claude session id, its window's title), it is on the
 // view, and the operator's answer reaches the session's wait.

@@ -191,6 +191,16 @@ func mirrorAttentionInstructionFor(openCode, files bool) string {
 	return out
 }
 
+// mirrorOfficerAttentionInstruction replaces the mirrored session's attention
+// paragraph for a HOST OFFICER INSTANCE (mirror.MCPSpawnKindHeader): the
+// general paragraph sends an owner's decision to AskUserQuestion, which
+// contradicted the officer's kickoff (officers.hostKickoff) — an officer's
+// question goes through officer_ask_person or an escalation, which carry the
+// ask contract and reach its owner.
+const mirrorOfficerAttentionInstruction = "You are a muster officer instance: your kickoff and charter say how you reach a person — " +
+	officers.ToolAskPerson + " or an escalation (" + officers.ToolComplete + " with outcome \"escalated\"). " +
+	"Do not ask with AskUserQuestion or attention_ask unless your charter says to: on an officer they may reach nobody."
+
 // answeredInSessionNote is what attention_wait says of an answered_in_session
 // ask — in its description and in the result itself: the answer is only the
 // owner's next message, so the agent must not read it as a reply or a consent

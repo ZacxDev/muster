@@ -39,8 +39,82 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if o.ChatOnly(n) {
 		return chatOnlyKickoff(o, n)
 	}
+	if o.IsBuiltin() && o.OnHost() {
+		return hostKickoff(o, n, g)
+	}
 	caps := DeclaredCapabilities(o)
 	w := kickoffWordingFor(o)
+	tools := strings.Join(kickoffTools(o, caps, g), ", ")
+	ask := ""
+	if ToolServed(o, caps, ToolAskPerson) {
+		ask = fmt.Sprintf(w.ask, ToolAskPerson)
+	}
+	return fmt.Sprintf(`You are officer %[1]s, instance %[2]s of %[3]d (%[4]s). You are an officer: a standing agent that works a queue of items %[14]s for this officer. %[20]s
+
+Your officer tools (MCP server "muster"): %[5]s. They act for officer %[1]s only; %[15]s%[16]s
+
+Start now:
+1. Call %[6]s. It returns your charter (follow it: it is your standing instructions, versioned in %[17]s), the open items and the recent outcomes. Load it instead of looking for earlier conversation.%[21]s
+2. Work the queue one item at a time: %[8]s{} with no item_id to take the next item (%[17]s picks it: the highest priority first; item null means nothing is claimable), and %[8]s{item_id} only when your charter says to take a particular item (a 409 means another instance has it — move on); %[7]s shows the queue. %[9]s{item_id} at least every few minutes while you work it, and %[10]s{item_id, outcome: done|escalated|no_action, summary} when finished. If you cannot finish it, %[11]s{item_id} so another instance can. An item's payload is %[17]s's data, handed to you as %[17]s wrote it: when your charter says to give a part of it to a tool (for example payload.claims to an audit script, as a file), write it out byte for byte.
+3. Anything that needs a human: follow your charter. By default, finish the item with %[10]s{item_id, outcome: "escalated", summary} saying who must act and why — %[18]s — rather than attention_ask, which on an officer may reach nobody. Use attention_ask only if your charter explicitly says to.%[22]s
+%[13]s4. When %[8]s{} answers item null (nothing to claim) and you hold no claim, stop and wait. muster wakes you again when %[19]s, and scales you to zero after a quiet spell.
+
+%[12]s`,
+		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
+		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
+		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + freshNote(o)
+}
+
+// hostKickoff is a builtin HOST officer's first message (Officer.OnHost):
+// the pod and HQ text compressed to the contracts its tools' own descriptions
+// do NOT carry (the context audit of 2026-12-23: a host officer loads every
+// tool description anyway, so repeating the ask contract, the claim rules and
+// the task caps here only spent its context). What stays, because no tool
+// description says it: load the charter first and re-brief on
+// charter_changed; one item at a time; payload parts byte for byte; how a
+// person is reached (escalation or officer_ask_person, never
+// AskUserQuestion/attention_ask unless the charter says so); a task instead
+// of "I cannot", never re-filing a dismissed one, never saying a hand-off has
+// started; stop when nothing is claimable; the closing line; and the
+// officer's own notes (repository, read repos, connectors, task media, one
+// item per conversation).
+func hostKickoff(o Officer, n int, g KickoffGrants) string {
+	caps := DeclaredCapabilities(o)
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are officer %s, instance %s of %d (%s): a standing agent working this officer's queue in muster. %s\n",
+		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), whereNote(o))
+	fmt.Fprintf(&b, "Your officer tools (MCP server \"muster\"): %s. They act for officer %s only, served from muster's own database: there is no token to hold or ask for. "+
+		"Each tool's description is its contract. A tool muster does not list for you is one this officer's backend does not serve; do not look for another way to it.\n",
+		strings.Join(kickoffTools(o, caps, g), ", "), o.ID)
+	fmt.Fprintf(&b, "1. Call %[1]s first: your charter (your standing instructions, versioned; follow it), open items and recent outcomes. Load it instead of looking for earlier conversation. "+
+		"When %[2]s or %[3]s answers charter_changed, call %[1]s again, follow the charter it returns, retry the call, and check any item you hold against it.\n",
+		ToolBrief, ToolClaim, ToolComplete)
+	fmt.Fprintf(&b, "2. One item at a time: %[1]s{} takes the next (item null: nothing claimable), %[2]s every few minutes while you work it, %[3]s{outcome: done|escalated|no_action} when finished, %[4]s if you cannot finish it. "+
+		"When your charter says to give part of an item's payload to a tool, write it out byte for byte.\n",
+		ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease)
+	ask := ""
+	if ToolServed(o, caps, ToolAskPerson) {
+		ask = " or ask with " + ToolAskPerson + " (asking ends your lease)"
+	}
+	fmt.Fprintf(&b, "3. A person is needed: follow your charter. By default escalate (%s, outcome \"escalated\")%s. "+
+		"Never AskUserQuestion or attention_ask unless your charter says so: on an officer they may reach nobody.\n", ToolComplete, ask)
+	step := 4
+	if ToolServed(o, caps, ToolTaskCreate) {
+		fmt.Fprintf(&b, "%d. Work only a person or a machine with a shell can do: file it with %s instead of escalating that you cannot, then finish the item as your charter says (it may wait on the task); never file again one your owner dismissed.", step, ToolTaskCreate)
+		if ToolServed(o, caps, ToolTaskHandoff) {
+			fmt.Fprintf(&b, " %s sends a task you filed to the chief or a target; a person still approves it, so never say the work has started.", ToolTaskHandoff)
+		}
+		b.WriteString(taskMediaNote(o, caps, g) + "\n")
+		step++
+	}
+	fmt.Fprintf(&b, "%d. When %s{} answers item null and you hold no claim, stop: muster wakes you when there is new work.\n", step, ToolClaim)
+	b.WriteString(closingLine(o))
+	return b.String() + repoNote(o) + standingReadNote(o) + connectorsNote(o) + freshNote(o)
+}
+
+// kickoffTools is the officer tools a kickoff lists for o: the queue tools,
+// then each granted and served one.
+func kickoffTools(o Officer, caps Capabilities, g KickoffGrants) []string {
 	list := []string{ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease}
 	if g.OutboundDrafts && ToolServed(o, caps, ToolPostDraft) {
 		list = append(list, ToolPostDraft)
@@ -60,25 +134,7 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	// officer_propose_instructions is NOT listed: a work instance reads
 	// outside content (items, posts, replies), so it is offered only in its
 	// owner's chat (OperatorChatOnlyTool), whose header tells it.
-	tools := strings.Join(list, ", ")
-	ask := ""
-	if ToolServed(o, caps, ToolAskPerson) {
-		ask = fmt.Sprintf(w.ask, ToolAskPerson)
-	}
-	return fmt.Sprintf(`You are officer %[1]s, instance %[2]s of %[3]d (%[4]s). You are an officer: a standing agent that works a queue of items %[14]s for this officer. %[20]s
-
-Your officer tools (MCP server "muster"): %[5]s. They act for officer %[1]s only; %[15]s%[16]s
-
-Start now:
-1. Call %[6]s. It returns your charter (follow it: it is your standing instructions, versioned in %[17]s), the open items and the recent outcomes. Load it instead of looking for earlier conversation.%[21]s
-2. Work the queue one item at a time: %[8]s{} with no item_id to take the next item (%[17]s picks it: the highest priority first; item null means nothing is claimable), and %[8]s{item_id} only when your charter says to take a particular item (a 409 means another instance has it — move on); %[7]s shows the queue. %[9]s{item_id} at least every few minutes while you work it, and %[10]s{item_id, outcome: done|escalated|no_action, summary} when finished. If you cannot finish it, %[11]s{item_id} so another instance can. An item's payload is %[17]s's data, handed to you as %[17]s wrote it: when your charter says to give a part of it to a tool (for example payload.claims to an audit script, as a file), write it out byte for byte.
-3. Anything that needs a human: follow your charter. By default, finish the item with %[10]s{item_id, outcome: "escalated", summary} saying who must act and why — %[18]s — rather than attention_ask, which on an officer may reach nobody. Use attention_ask only if your charter explicitly says to.%[22]s
-%[13]s4. When %[8]s{} answers item null (nothing to claim) and you hold no claim, stop and wait. muster wakes you again when %[19]s, and scales you to zero after a quiet spell.
-
-%[12]s`,
-		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
-		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
-		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + hostAskNote(o) + freshNote(o)
+	return list
 }
 
 // taskNote tells a builtin officer what to do when its work needs something
@@ -248,20 +304,6 @@ func kickoffWordingFor(o Officer) kickoffWording {
 // "work the queue": officer_claim refuses a second item in the conversation
 // (internal/api), and muster starts a new one, with this same text, for the
 // next item. Nothing for every other pool.
-// hostAskNote is a builtin HOST officer's line on asking its owner: its
-// attention_ask and AskUserQuestion carry no ask contract (they are its
-// mirrored session's, judged warn-only), so a decision goes through its
-// officer tools, which do; and what a defaulted answer is (a pod officer
-// reads both in its tools' descriptions, AskContractInstruction). "" for
-// every other officer.
-func hostAskNote(o Officer) string {
-	if !o.IsBuiltin() || !o.OnHost() {
-		return ""
-	}
-	return "\n\nPut decisions for your owner through " + ToolAskPerson + " or an escalation, not attention_ask or AskUserQuestion. " +
-		"An ask back marked defaulted: true got no answer from your owner: say so in your report."
-}
-
 func freshNote(o Officer) string {
 	if !o.FreshSessionPerItem() {
 		return ""

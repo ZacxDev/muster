@@ -115,8 +115,10 @@ func TestTmuxASpawnedClaudeGetsItsOwnMirrorsMCPEndpoint(t *testing.T) {
 // tmux server and a tenant's: with this mirror's endpoint up, the CHIEF's
 // claude in a real window is started with `--strict-mcp-config` right before
 // `--mcp-config <file>`, and that file names one server, `muster`, at THIS
-// mirror's URL; an agent the chief starts and an officer instance get
-// --mcp-config but never --strict-mcp-config (they keep the user's servers).
+// mirror's URL; so is an officer instance's (its lean context, officerContext,
+// which keeps its slash commands, /exit among them), unless its type grants the full context; an
+// agent the chief starts and a full-context officer get --mcp-config but
+// never --strict-mcp-config (they keep the user's servers).
 // And without the endpoint the chief is REFUSED, unavailable, with the cause
 // in the reply and the log, and no window: never started on the user's own
 // MCP configuration. Control for that refusal: an officer's scratch spawn
@@ -126,6 +128,8 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 	const noMCP = "the chief needs this mirror's MCP endpoint (-mcp-listen), which is not up: it is never started with the user's own MCP servers"
 	chief := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: mirror.ChiefSpawnPreface + ".\n\nYou are chief", Name: "chief", Scratch: true}
 	officer := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: mirror.OfficerSpawnPreface + ".\n\nYou are officer sentinel:sessions", Name: "officer-sentinel-sessions-1", Scratch: true}
+	fullOfficer := officer
+	fullOfficer.FullContext = true
 	for _, tenant := range []bool{false, true} {
 		name := map[bool]string{false: "the default server", true: "a tenant's server"}[tenant]
 		t.Run(name, func(t *testing.T) {
@@ -160,8 +164,8 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 			if _, e := r.spawn(t, 822, officer); e != nil {
 				t.Fatalf("control, an officer with no endpoint: %+v", e)
 			}
-			if argv := r.waitArgv(t, 822); slices.Contains(argv, "--mcp-config") || slices.Contains(argv, strict) {
-				t.Fatalf("control, an officer with no endpoint: argv %q", argv)
+			if argv := r.waitArgv(t, 822); slices.Contains(argv, "--mcp-config") || slices.Contains(argv, strict) || slices.Contains(argv, "--disable-slash-commands") {
+				t.Fatalf("control, an officer with no endpoint: argv %q (want no MCP words, and its slash commands kept)", argv)
 			}
 			// The endpoint up.
 			src := filepath.Join(r.tmp, "mcp-secret")
@@ -193,8 +197,15 @@ func TestTmuxOnlyTheChiefsClaudeLoadsItsMirrorsMCPServerAlone(t *testing.T) {
 			if b, _ := os.ReadFile(filepath.Join(r.recs, "823.secret")); string(b) != mcpFixtureSecret {
 				t.Fatalf("MUSTER_SPAWN_MCP_SECRET in the chief = %q", b)
 			}
-			// An agent and an officer: the endpoint, never strict.
-			for d, req := range map[int64]mirror.AgentSpawnReq{824: widgets(testPrompt), 825: officer} {
+			// A lean officer: strict, like the chief; /exit still works.
+			if _, e := r.spawn(t, 826, officer); e != nil {
+				t.Fatalf("a lean officer with the endpoint: %+v", e)
+			}
+			if argv := r.waitArgv(t, 826); slices.Index(argv, strict) < 0 || slices.Index(argv, "--mcp-config") != slices.Index(argv, strict)+1 || slices.Contains(argv, "--disable-slash-commands") {
+				t.Fatalf("a lean officer's argv %q: want %s before --mcp-config, and no --disable-slash-commands (it disables /exit)", argv, strict)
+			}
+			// An agent and a full-context officer: the endpoint, never strict.
+			for d, req := range map[int64]mirror.AgentSpawnReq{824: widgets(testPrompt), 825: fullOfficer} {
 				if _, e := r.spawn(t, d, req); e != nil {
 					t.Fatalf("spawn %d with the endpoint: %+v", d, e)
 				}
