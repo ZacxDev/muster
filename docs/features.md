@@ -462,6 +462,13 @@ your phone. [mirroring.md](mirroring.md#answering-claudes-questions).
 
   `muster-mirror` must be on the `PATH` Claude Code runs hooks with (INSTALL.md
   puts it in `~/.local/bin`).
+
+  A hook of your own that wraps it works too (a script that vets the question
+  first, say): it must run `muster-mirror ask` with the hook's stdin and print
+  nothing for it. Each run leaves the time in
+  `$XDG_STATE_HOME/muster-mirror/ask-last-run` (else `~/.local/state/…`), which
+  `muster doctor` reads to confirm the wrapper runs it: until it has run once in
+  14 days, doctor says the cards are unconfirmed.
 - **Check:** ask a Claude Code session in tmux to ask you a multiple-choice
   question; the Rendered view shows it as a form.
 

@@ -25,6 +25,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/ZacxDev/muster/internal/askq"
 	"github.com/ZacxDev/muster/internal/attemptcode"
 	"github.com/ZacxDev/muster/internal/loopback"
 	"github.com/ZacxDev/muster/internal/mirrorpath"
@@ -1689,6 +1690,11 @@ func (d *doctorRun) checkAskHook() {
 		d.add(name, statusFail, "Claude Code's settings "+path+" could not be read as JSON", fix)
 		return
 	}
+	// wrapped: an AskUserQuestion hook whose command is not `muster-mirror
+	// ask` — a gate script, say, that runs `muster-mirror ask` itself. The
+	// settings cannot show whether it does; the stamp the hook writes can. The
+	// command itself is never shown: a hook line can carry a credential.
+	wrapped := false
 	for _, h := range st.Hooks.PreToolUse {
 		if !hookMatcherMatches(h.Matcher, "AskUserQuestion") {
 			continue
@@ -1698,9 +1704,48 @@ func (d *doctorRun) checkAskHook() {
 				d.add(name, statusPass, "Claude Code runs `muster-mirror ask` before AskUserQuestion ("+path+")", "")
 				return
 			}
+			if strings.TrimSpace(c.Command) != "" {
+				wrapped = true
+			}
 		}
 	}
-	d.add(name, statusSkip, "ask cards are off on this machine: no PreToolUse hook runs `muster-mirror ask` ("+path+")", fix)
+	if !wrapped {
+		d.add(name, statusSkip, "ask cards are off on this machine: no PreToolUse hook runs `muster-mirror ask` ("+path+")", fix)
+		return
+	}
+	stamp := mirrorpath.AskLastRunFile(d.a.getenv, d.a.homeDir)
+	if at, err := askq.LastRun(stamp); err == nil {
+		age := max(time.Since(at), 0)
+		if age <= askStampFresh {
+			d.add(name, statusPass, "an AskUserQuestion hook in "+path+" wraps `muster-mirror ask`, which last ran "+
+				ageText(age)+" ago ("+stamp+")", "")
+			return
+		}
+	}
+	d.add(name, statusSkip, "an AskUserQuestion hook in "+path+" does not run `muster-mirror ask` directly, and "+stamp+
+		" shows no run of `muster-mirror ask` in the last "+ageText(askStampFresh)+": ask cards are unconfirmed until it runs once",
+		"have that hook run `muster-mirror ask`, passing it the hook's stdin (docs/features.md#ask-cards); then ask a Claude Code session in tmux a multiple-choice question")
+}
+
+// askStampFresh is how recent the stamp `muster-mirror ask` leaves must be for
+// a WRAPPING hook to count as running it. Two weeks: a machine whose sessions
+// asked no multiple-choice question for that long has not shown the cards work
+// lately, and a wrapper that stopped calling `muster-mirror ask` (edited, or
+// replaced) stops being vouched for within two weeks instead of forever; short
+// enough to catch that, long enough that a week off does not turn it SKIP.
+const askStampFresh = 14 * 24 * time.Hour
+
+// ageText is a duration as a person reads an age: minutes under an hour,
+// hours under two days, else days.
+func ageText(d time.Duration) string {
+	switch {
+	case d < time.Hour:
+		return fmt.Sprintf("%d minutes", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d hours", int(d/time.Hour))
+	default:
+		return fmt.Sprintf("%d days", int(d/(24*time.Hour)))
+	}
 }
 
 // mirrorRestartHint is the command, in backticks, that restarts this
