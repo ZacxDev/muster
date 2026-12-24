@@ -96,9 +96,11 @@ func claudeLogin(ctx context.Context, bin string) string {
 
 // watchSpawnReady re-reads the readiness every spawnReadyEvery and sends it
 // (TypeSpawnReady, through send: the connection's own) when it differs from
-// what this connection last sent: the hello's at first. It ends with the
-// connection.
-func (h *hostSide) watchSpawnReady(sent *mirror.SpawnReadiness, send func(mirror.Msg) error) {
+// what this connection last sent: the hello's at first. offered is whether
+// the hello offered claude (Msg.AgentSpawn); when a re-read disagrees with it,
+// reconnect ends the connection so a fresh hello carries the new offer. It
+// ends with the connection.
+func (h *hostSide) watchSpawnReady(sent *mirror.SpawnReadiness, offered bool, reconnect func(), send func(mirror.Msg) error) {
 	if sent == nil {
 		return
 	}
@@ -115,7 +117,26 @@ func (h *hostSide) watchSpawnReady(sent *mirror.SpawnReadiness, send func(mirror
 		case <-t.C:
 		}
 		now := h.spawnReadiness()
-		if now == nil || now.Same(sent) {
+		if now == nil {
+			continue
+		}
+		if offered != offersClaude(now) {
+			// 🔴 THE OFFER IS THE HELLO'S, AND ONLY A NEW HELLO CHANGES IT.
+			// muster places agents by Msg.AgentSpawn, which it reads from the
+			// hello alone; a spawn-ready frame does not touch it. A mirror
+			// that connected before its tmux server existed (a host just
+			// booted) read "claude is not offered" and kept that for the whole
+			// connection, though the readiness said "found" a minute later:
+			// muster never placed an agent here. Reconnecting sends a fresh
+			// hello, which re-reads the offer (and carries this readiness).
+			// Compared against every re-read, not only a changed one: the
+			// hello's offer and its readiness are two reads, and the binary
+			// can appear between them.
+			h.c.log.Printf("muster-mirror: -agent-spawn: the claude offer changed since this connection's hello; reconnecting to send it")
+			reconnect()
+			return
+		}
+		if now.Same(sent) {
 			continue
 		}
 		if err := send(mirror.Msg{Type: mirror.TypeSpawnReady, SpawnReady: now}); err != nil {
@@ -124,6 +145,13 @@ func (h *hostSide) watchSpawnReady(sent *mirror.SpawnReadiness, send func(mirror
 		h.logReadyChange(sent, now)
 		sent = now
 	}
+}
+
+// offersClaude is whether readiness r means the hello would offer claude now:
+// the same two conditions agentSpawnRuntimes checks (spawning available, and
+// the binary resolves).
+func offersClaude(r *mirror.SpawnReadiness) bool {
+	return r.Unavailable == "" && r.Claude == mirror.ClaudeFound
 }
 
 // logSpawnReady logs a readiness as the mirror's startup sees it: what would

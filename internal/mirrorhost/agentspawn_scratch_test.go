@@ -339,7 +339,7 @@ func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
 		t.Fatalf("no MCP endpoint: readiness %+v; want scratch spawns but not the chief", first)
 	}
 	sent := make(chan mirror.Msg, 8)
-	go h.watchSpawnReady(first, func(m mirror.Msg) error { sent <- m; return nil })
+	go h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
 	u.c.SetSpawnMCP("http://127.0.0.1:47934/mcp", filepath.Join(u.tmp, "mcp-secret"))
 	select {
 	case m := <-sent:
@@ -373,7 +373,7 @@ func TestAChangedReadinessIsSentAgain(t *testing.T) {
 	if first.Login != mirror.LoginNo {
 		t.Fatalf("the first readiness %+v", first)
 	}
-	go h.watchSpawnReady(first, func(m mirror.Msg) error { sent <- m; return nil })
+	go h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
 	select {
 	case m := <-sent:
 		t.Fatalf("an unchanged readiness was sent again: %+v", m)
