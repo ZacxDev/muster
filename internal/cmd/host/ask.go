@@ -15,6 +15,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/askq"
 	"github.com/ZacxDev/muster/internal/loopback"
+	"github.com/ZacxDev/muster/internal/mirrorpath"
 	"github.com/ZacxDev/muster/internal/noredirect"
 )
 
@@ -48,6 +49,11 @@ func runAsk(args []string, getenv func(string) string, in io.Reader, _, stderr i
 			code = 0
 		}
 	}()
+	// First, whatever follows: the stamp that says this hook ran, which
+	// `muster doctor` reads when the settings name a hook WRAPPING this one
+	// (internal/askq RecordRun). It never fails and never prints.
+	home, _ := os.UserHomeDir()
+	askq.RecordRun(mirrorpath.AskLastRunFile(getenv, home), time.Now())
 	fs := flag.NewFlagSet("muster-mirror ask", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	envBool := func(k string) bool { v := getenv(k); return v == "1" || strings.EqualFold(v, "true") }
