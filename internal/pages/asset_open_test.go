@@ -337,7 +337,7 @@ func TestTheSDKRunsAPagesCodeAssetsInPlaceWithNoNewSource(t *testing.T) {
 		`else{n=D.createElement("style");`,
 		`var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);`,
 		`R(PT,R(BT,x,[]),[function(t){texts[a]=t;done();},done]);`,
-		`if(k==="font"){var fr=new FRD();`,
+		`if(k==="font"&&FRD){var fr=new FRD();`,
 		`asset:function(id){return new P(function(res,rej){`,
 		`assetBytes:function(id){return new P(function(res,rej){`,
 		`send("asset",a,kind(a)==="media",function(ok,x){`,

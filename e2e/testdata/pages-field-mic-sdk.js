@@ -2,7 +2,7 @@
 var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p&&Object.getOwnPropertyDescriptor(p,k);return x&&x.get;},
  PM=MessagePort.prototype.postMessage,RAF=W.requestAnimationFrame,AEL=EventTarget.prototype.addEventListener,SIP=Event.prototype.stopImmediatePropagation,
  DE=EventTarget.prototype.dispatchEvent,EV=W.Event,P=W.Promise,ST=W.setTimeout,BL=W.Blob,COU=URL.createObjectURL,
- PT=P.prototype.then,BT=BL.prototype.text,BAB=BL.prototype.arrayBuffer,FRD=W.FileReader,FRU=FRD.prototype.readAsDataURL,
+ PT=P.prototype.then,BT=BL.prototype.text,BAB=BL.prototype.arrayBuffer,FRD=W.FileReader,FRU=FRD&&FRD.prototype.readAsDataURL,
  QSA=Document.prototype.querySelectorAll,CLO=Element.prototype.closest,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
  gTag=gd(Element.prototype,"tagName"),gPar=gd(Node.prototype,"parentNode"),
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
@@ -68,7 +68,7 @@ function got(a,x,done){
   blobs[a]=x;try{urls[a]=R(COU,URL,[x]);}catch(e){}
   var k=kind(a);
   if(k==="script"||k==="style"){R(PT,R(BT,x,[]),[function(t){texts[a]=t;done();},done]);return;}
-  if(k==="font"){var fr=new FRD();fr.onload=function(){datas[a]=String(fr.result);done();};fr.onerror=done;R(FRU,fr,[x]);return;}
+  if(k==="font"&&FRD){var fr=new FRD();fr.onload=function(){datas[a]=String(fr.result);done();};fr.onerror=done;R(FRU,fr,[x]);return;}
  }else if(x&&typeof x.stream==="string"){urls[a]=x.stream;streamed[a]=true;}
  done();
 }
