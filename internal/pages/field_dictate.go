@@ -4,7 +4,7 @@ package pages
 // answer"; operator ask: "dictate replies inside the pages").
 //
 // In the OWNER's view of a version with NO html block, every text box of
-// muster's built-in components — a chat's feedback note, a form's textarea
+// muster's built-in components — a chat's Feedback note, a form's textarea
 // field, an approval's comment, a multi-line question's answer, a review's
 // "What should change?" note — gets a microphone beside it. Tap it and
 // speak; tap it again and the transcript is INSERTED AT THE BOX'S CARET. Nothing is ever sent by it: the owner reads,
@@ -14,9 +14,9 @@ package pages
 // 🔴 THE FRAME NEVER RECORDS. The content document is an opaque origin with
 // microphone=() (ContentPermissionsPolicy) and connect-src 'none': it can
 // neither open the microphone nor post a recording. The SHELL records — with
-// the one recorder every message box uses (internal/ui dictate.go, already in
-// the owner's shell for the Feedback pill: same codecs, limits, error words,
-// and POST /transcribe with the owner's session) — on a hidden control of its
+// the one recorder every message box uses (internal/ui dictate.go: same
+// codecs, limits, error words, and POST /transcribe with the owner's session,
+// DictationChrome.Script) — on a hidden control of its
 // own (FieldDictateMicID, a hidden box FieldDictateInputID and its note
 // FieldDictateNoteID). The frame's mic only says "toggle" over the frame's
 // private port; the shell clicks its hidden control, and hands back, over the
@@ -26,9 +26,9 @@ package pages
 //
 // 🔴 ONLY WHERE NO SCRIPT BUT MUSTER'S RUNS, AND ONLY FOR THE OWNER. The shell
 // draws the hidden control and its script (fieldDictateShellJS) only when
-// Shell's fieldDictation holds: the owner's view (Owner), of a version the
-// SERVER said holds no html block (OwnerChrome.ScriptFree), on a server with
-// speech-to-text (FeedbackChrome.FieldMic, set by internal/api only when
+// ShellDictates holds: the owner's view (Owner), of a version the SERVER said
+// holds no html block (OwnerChrome.ScriptFree), on a server with
+// speech-to-text (ShellView.Dictation, set by internal/api only when
 // /transcribe exists, and never for a link's viewer nor a team member). Any
 // other shell has no listener for "dictate", and the frame draws a mic only
 // when the shell says {op:"dictate", on:true} — so a link's viewer, a
@@ -54,26 +54,49 @@ const (
 	FieldMicBusy      = "Transcribing…"
 	// FieldMicRecording is the note while recording, after "● Recording m:ss".
 	FieldMicRecording = " — tap the mic again to insert the text"
-	// MicSendLabel is a box's own send button while its mic records (a page
-	// box's: fieldDictateFrameJS's micSend; the Feedback panel's:
-	// feedbackScript): pressed, it stops the recording, inserts the
-	// transcript and sends as that button would.
+	// MicSendLabel is a page box's own send button while its mic records
+	// (fieldDictateFrameJS's micSend): pressed, it stops the recording,
+	// inserts the transcript and sends as that button would.
 	MicSendLabel = "Transcribe & send"
 )
 
-// fieldDictation is THE predicate: the shell drives the page's own text
+// DictationChrome is the recorder the owner's shell carries for the page's
+// own text boxes (internal/api sets it on a server with speech-to-text, for
+// the page's owner only).
+type DictationChrome struct {
+	// Script is the recorder's script (internal/ui DictateScriptJS), written
+	// into the shell's own nonce'd script.
+	Script string
+	// FieldMic is the recorder's control and note for the page's OWN text
+	// boxes: ui's dictate control for FieldDictateInputID and its note
+	// FieldDictateNoteID, drawn hidden in the shell and driven by the frame's
+	// mics.
+	//
+	// 🔴 TRUSTED MARKUP AND SCRIPT, written as they are: muster's own
+	// renderer's output, never a page's words.
+	FieldMic string
+}
+
+// ShellMicPermissionsPolicy is the owner's shell's Permissions-Policy when it
+// draws the field microphone (ShellDictates): ContentPermissionsPolicy with
+// the microphone allowed to the shell's own origin ('self') — never to the
+// content frame, whose opaque origin is not 'self' and whose own header says
+// microphone=().
+const ShellMicPermissionsPolicy = "camera=(), microphone=(self), geolocation=(), display-capture=(), usb=(), payment=()"
+
+// ShellDictates is THE predicate: the shell drives the page's own text
 // boxes' microphones only in the owner's view of a version with no html
-// block, on a server whose owner chrome carries the field control and the
+// block, on a server whose Dictation carries the field control and the
 // recorder.
-func fieldDictation(v ShellView) bool {
-	return v.Owner != nil && v.Owner.ScriptFree && v.Feedback != nil && v.Feedback.FieldMic != "" && v.Feedback.MicScript != ""
+func ShellDictates(v ShellView) bool {
+	return v.Owner != nil && v.Owner.ScriptFree && v.Dictation != nil && v.Dictation.FieldMic != "" && v.Dictation.Script != ""
 }
 
 // fieldDictateHTML is the shell's hidden control: the recorder's mic and note
-// (fc.FieldMic, internal/ui's) and the box a transcript lands in before the
+// (dc.FieldMic, internal/ui's) and the box a transcript lands in before the
 // shell hands it to the frame. Never shown: the frame's mic is the face.
-func fieldDictateHTML(fc *FeedbackChrome) string {
-	return `<div hidden data-field-dictate><textarea id="` + FieldDictateInputID + `" tabindex="-1" aria-hidden="true"></textarea>` + fc.FieldMic + `</div>
+func fieldDictateHTML(dc *DictationChrome) string {
+	return `<div hidden data-field-dictate><textarea id="` + FieldDictateInputID + `" tabindex="-1" aria-hidden="true"></textarea>` + dc.FieldMic + `</div>
 `
 }
 

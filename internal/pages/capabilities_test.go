@@ -261,3 +261,29 @@ func TestMissingIsWhatARequestAddsAndNothingElse(t *testing.T) {
 		t.Errorf("union = %+v", u)
 	}
 }
+
+// TestTheShellsOwnPolicyCombinesTheRecorderAndTheGrant: the shell's
+// Permissions-Policy keeps its own microphone where it records the page's
+// text boxes, adds the owner's granted camera and microphone, and gives a
+// link's shell neither, whatever its policy says.
+func TestTheShellsOwnPolicyCombinesTheRecorderAndTheGrant(t *testing.T) {
+	dictating := func(pol Policy) ShellView {
+		return ShellView{Policy: pol, Owner: &OwnerChrome{ScriptFree: true}, Dictation: &DictationChrome{FieldMic: "<button>mic</button>", Script: "x"}}
+	}
+	cam, mic := PolicyFor(Caps{Set: []Capability{CapCamera}}, true), PolicyFor(Caps{Set: []Capability{CapMicrophone}}, true)
+	for name, c := range map[string]struct {
+		v    ShellView
+		want string
+	}{
+		"a link's shell":                    {ShellView{Policy: cam}, capsPP},
+		"the owner's, nothing granted":      {ShellView{Owner: &OwnerChrome{}, Policy: NoCaps()}, capsPP},
+		"the owner's, recording":            {dictating(NoCaps()), "camera=(), microphone=(self), geolocation=(), display-capture=(), usb=(), payment=()"},
+		"the owner's, recording + camera":   {dictating(cam), "camera=*, microphone=(self), geolocation=(), display-capture=(), usb=(), payment=()"},
+		"the owner's, recording + mic":      {dictating(mic), "camera=(), microphone=*, geolocation=(), display-capture=(), usb=(), payment=()"},
+		"the owner's, camera, no recording": {ShellView{Owner: &OwnerChrome{}, Policy: cam}, "camera=*, microphone=(), geolocation=(), display-capture=(), usb=(), payment=()"},
+	} {
+		if got := ShellPermissions(c.v); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

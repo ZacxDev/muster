@@ -1181,10 +1181,10 @@ type ShellView struct {
 	// come from it, and the content route serves the SAME policy's headers.
 	// The zero value draws the policy of a page granted nothing.
 	Policy Policy
-	// Feedback draws the Feedback pill and its panel (feedback.go), posting
-	// to Base+FeedbackPathSuffix; nil draws none. Its microphone is the
-	// owner's alone (FeedbackChrome).
-	Feedback *FeedbackChrome
+	// Dictation is the recorder for the page's own text boxes
+	// (field_dictate.go), drawn only where ShellDictates holds; nil draws
+	// none.
+	Dictation *DictationChrome
 }
 
 // OwnerChrome is what the owner's own view draws beyond a link's: the
@@ -1401,9 +1401,6 @@ func Shell(v ShellView) string {
 	if v.Live != nil {
 		css += "\n" + liveCSS
 	}
-	if v.Feedback != nil {
-		css += "\n" + feedbackCSS
-	}
 	b.WriteString(`<style>` + contentThemeCSS + "\n" + themeBlock(v.ThemeCSS) + css + `</style></head>
 <body><header data-page-brand>`)
 	if v.BrandLogo != "" {
@@ -1479,20 +1476,11 @@ func Shell(v ShellView) string {
 `)
 		script += "\n" + liveJS(*v.Live)
 	}
-	if v.Feedback != nil {
-		// The Feedback pill (feedback.go): muster's own markup in the shell,
-		// where the page's script cannot reach.
-		b.WriteString(feedbackHTML(v.Feedback, o != nil))
-		script += "\n" + feedbackScript(v.Base+FeedbackPathSuffix, o != nil)
-		if v.Feedback.MicScript != "" {
-			script += "\n" + v.Feedback.MicScript
-		}
-		// The page's own text boxes' microphones (field_dictate.go): the
-		// owner's view of a version with no html block only.
-		if fieldDictation(v) {
-			b.WriteString(fieldDictateHTML(v.Feedback))
-			script += "\n" + fieldDictateShellJS()
-		}
+	// The page's own text boxes' microphones (field_dictate.go): the owner's
+	// view of a version with no html block only.
+	if ShellDictates(v) {
+		b.WriteString(fieldDictateHTML(v.Dictation))
+		script += "\n" + v.Dictation.Script + "\n" + fieldDictateShellJS()
 	}
 	if o != nil {
 		if o.Switcher != nil {
@@ -1671,7 +1659,7 @@ func Shell(v ShellView) string {
 // keydown after the quiet window; any other keydown in the bar (a letter, a
 // modified Enter, a repeat) starts the window again, so a held Enter or the
 // burst that opened the bar never sends, and an Enter elsewhere in the shell
-// (Feedback, the chip) never confirms — and Escape cancels. An Enter on
+// (the chip, the switcher's search) never confirms — and Escape cancels. An Enter on
 // Cancel is Cancel's own.
 func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	creds, refpol, gate, ask := `"omit"`, `"no-referrer"`, "false", "false"
@@ -1748,9 +1736,10 @@ function ask(what,summary,cb){
  box.querySelector("[data-send-what]").textContent=what;
  box.querySelector("[data-send-summary]").textContent=summary;
  box.hidden=false;guard();
- // The bar takes the keyboard — unless the owner is typing in the shell's own
- // part of the screen (Feedback): then the keyboard stays there, and its keys
- // never reach the bar (audit round 2, 🟡-B). Send and Tab still reach it.
+ // The bar takes the keyboard — unless the owner is typing in a text field
+ // of the shell's own (the page switcher's search): then the keyboard stays
+ // there, and its keys never reach the bar (audit round 2, 🟡-B). Send and Tab
+ // still reach it.
  var ae=document.querySelector(":focus");
  if(!(ae&&(ae.isContentEditable||ae.tagName==="TEXTAREA"||(ae.tagName==="INPUT"&&!/^(checkbox|radio|button|submit|reset|file|image|range|color)$/.test(ae.type)))))box.focus();
  giveUp=setTimeout(function(){decide(false);},` + confirmWaitMs + `);
@@ -1776,8 +1765,8 @@ if(box){
 }
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&asking){e.preventDefault();decide(false);}},true);
 // The bar's keyboard (audit round 1, 🔴-1). ONLY A KEY WHOSE TARGET IS IN
-// THE BAR counts (the bar takes focus on opening): an Enter in the Feedback
-// box, on the version chip or anywhere else in the shell never confirms.
+// THE BAR counts (the bar takes focus on opening): an Enter in the switcher's
+// search, on the version chip or anywhere else in the shell never confirms.
 // In the bar, a plain Enter (no Shift, Ctrl, Meta or Alt), trusted, not a
 // repeat, after the quiet window confirms; EVERY other keydown that reaches
 // the bar starts the window again — so typing that lands in it, a modified

@@ -13,9 +13,7 @@
 //	DATABASE_URL=…_e2e MUSTER_CONNECTOR_ENCRYPTION_KEY=… \
 //	  go run ./e2e/pagesfix themed <owner>   the theme page (pages-theme-width.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix themed-clear <owner>
-//	  go run ./e2e/pagesfix feedback <owner>    the feedback page (pages-feedback.spec.ts), {page, token}
-//	DATABASE_URL=…_e2e go run ./e2e/pagesfix feedback-clear <owner>
-//	  go run ./e2e/pagesfix dictate <owner>    the dictation pages (pages-feedback.spec.ts), {page, html, token}
+//	  go run ./e2e/pagesfix dictate <owner>    the dictation pages (pages-field-mic.spec.ts), {page, html, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix dictate-clear <owner>
 //	  go run ./e2e/pagesfix review <owner>    the review page (pages-review.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix review-clear <owner>
@@ -33,8 +31,7 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix search-clear <owner>
 //
 // phone and phone-clear touch only the page titled PhoneTitle; themed and
-// themed-clear only the page titled ThemedTitle; feedback and
-// feedback-clear only the one titled FeedbackTitle; dictate and
+// themed-clear only the page titled ThemedTitle; dictate and
 // dictate-clear only the two titled DictateTitle; review and review-clear
 // only the one titled ReviewTitle; rank and rank-clear only the one titled
 // RankTitle; chat and chat-clear only the one titled ChatTitle; titled and
@@ -91,11 +88,11 @@ func run(args []string) error {
 	}
 	titled := len(args) == 3 && (args[0] == "titled" || args[0] == "titled-clear")
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
-		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
+		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
 		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
 		args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
 		args[0] != "live" && args[0] != "live-clear" && args[0] != "live-publish" && args[0] != "live-data")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -131,18 +128,16 @@ func run(args []string) error {
 		}
 		return titledPage(as, pages.NewPG(pool), args[2])
 	}
-	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
+	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "review") ||
 		strings.HasPrefix(args[0], "dictate") ||
 		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
 		strings.HasPrefix(args[0], "fleet") || strings.HasPrefix(args[0], "live") {
-		// Only the phone, theme, feedback, dictation, review, ranking or chat page:
+		// Only the phone, theme, dictation, review, ranking, chat or live page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
 		switch {
 		case strings.HasPrefix(args[0], "themed"):
 			title = ThemedTitle
-		case strings.HasPrefix(args[0], "feedback"):
-			title = FeedbackTitle
 		case strings.HasPrefix(args[0], "dictate"):
 			title = DictateTitle
 		case strings.HasPrefix(args[0], "review"):
@@ -178,9 +173,6 @@ func run(args []string) error {
 	}
 	if args[0] == "themed" {
 		return linkedPage(as, st, ThemedTitle, themedBlocks())
-	}
-	if args[0] == "feedback" {
-		return feedbackPage(as, st)
 	}
 	if args[0] == "dictate" {
 		return dictatePages(as, st)
@@ -546,36 +538,11 @@ func fleetBlocks(now time.Time) []pages.Block {
 	}
 }
 
-// FeedbackTitle is the feedback page's title (e2e/tests/pages-feedback.spec.ts).
-const FeedbackTitle = "Feedback check"
-
-// feedbackPage publishes the feedback page — a heading and enough text to
-// scroll on a phone — made by a mirrored session on a host that does not
-// mirror to the e2e server (so its feedback is stored, and its sender told
-// the session is not reachable), with a live link; prints {page, token}.
-func feedbackPage(ctx context.Context, st *pages.PGStore) error {
-	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
-	text := "# Feedback check\n\n" + strings.Repeat("A paragraph for the viewer to read before saying what should change.\n\n", 20)
-	blocks, size, err := pages.Validate([]pages.Block{{Type: pages.BlockMarkdown, Text: text}})
-	if err != nil {
-		return err
-	}
-	p, _, err := st.Create(ctx, cr, FeedbackTitle, blocks, size)
-	if err != nil {
-		return err
-	}
-	l, _, err := st.ShareLink(ctx, p.ID, "you", false)
-	if err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "token": l.Token})
-}
-
-// DictateTitle is the dictation pages' title (e2e/tests/pages-feedback.spec.ts).
+// DictateTitle is the dictation pages' title (e2e/tests/pages-field-mic.spec.ts).
 const DictateTitle = "Dictation check"
 
 // dictatePages publishes the two dictation pages, both titled DictateTitle:
-// "page", with no html block — a chat with a feedback note (its Send
+// "page", with no html block — a chat with a Feedback note (its Send
 // labelled "Send feedback", the label Transcribe & send gives back), a form with a
 // textarea field, an approval with a comment, every box a field mic dictates
 // into — with a live link; and "html", the same approval beside an html

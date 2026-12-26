@@ -61,8 +61,9 @@ import (
 //
 // 🔴 THREE KINDS CARRY WORDS THAT ARE NOT THE OWNER'S, AND EACH SAYS SO IN ITS
 // FENCE: a plugin's refusal reason (plugin_refused, 0183) and FEEDBACK a share
-// link's viewer sent from a page's Feedback pill (page_feedback with a link,
-// 0191, page_feedback.go) — a stranger's message — both by operator decision;
+// link's viewer sent from a page's former Feedback pill (page_feedback with a
+// link, 0191; the pill is gone and files none, but a wake already stored still
+// renders) — a stranger's message — both by operator decision;
 // and a TOOL's refusal of a confirmed step-up call (stepup_decided
 // confirmed_failed, 0202, stepUpToolRefusal): one line, only for a tool whose
 // refusals are muster's own words (stepUpRefusalRelay). Each is fenced as
@@ -254,8 +255,7 @@ func pageWake(pg pages.Page, r pages.Response) (n sessionwake.New, own, ok bool)
 }
 
 // pageResponseIsOwners reports whether response r on page pg is the PAGE'S
-// OWNER'S OWN — THE one rule both a response's wake (pageWake) and a feedback
-// message's (pageFeedbackWake) read.
+// OWNER'S OWN — THE one rule a response's wake (pageWake) reads.
 //
 // 🔴 THE OWNER'S OWN, AND ONLY THEIRS: sent from their own view (no link) AND
 // recorded as sent by the page's owner (responder_user, forced to the caller
@@ -263,33 +263,6 @@ func pageWake(pg pages.Page, r pages.Response) (n sessionwake.New, own, ok bool)
 // viewer's.
 func pageResponseIsOwners(pg pages.Page, r pages.Response) bool {
 	return r.ByOwner && r.LinkID == 0 && r.ResponderUser > 0 && r.ResponderUser == pg.OwnerID
-}
-
-// pageFeedbackWake is the wake a feedback message r on page pg owes the
-// session that made the page (the same target as pageWake's): the owner's own
-// message (pageResponseIsOwners) as theirs, or a share link viewer's as the
-// link's — ok false for a page no mirrored Claude Code session made, a
-// response that is not feedback, and a team member's message from the owner's
-// view (neither the owner's words nor a link's). version is the version it
-// was sent from. The page's title is not on the line (an agent's words).
-func pageFeedbackWake(pg pages.Page, r pages.Response, version int) (sessionwake.New, bool) {
-	host, sess, ok := wakeClaudeTarget(pg.Creator.MirrorHost, pg.Creator.MirrorSession)
-	text := pages.FeedbackText(r.Data)
-	if !ok || r.PageID != pg.ID || r.Kind != pages.KindFeedback || strings.TrimSpace(text) == "" || version < 1 {
-		return sessionwake.New{}, false
-	}
-	n := sessionwake.New{Kind: sessionwake.KindPageFeedback, PageID: pg.ID, ResponseID: r.ID, Count: version,
-		OperatorText: text, Host: host, Session: sess}
-	switch {
-	case !r.ByOwner && r.LinkID > 0:
-		n.LinkID = r.LinkID
-	case pageResponseIsOwners(pg, r):
-	default:
-		return sessionwake.New{}, false
-	}
-	// The message fits the wake: pages.MaxFeedbackRunes (4000) of at most 4
-	// bytes each is under sessionwake.MaxOperatorTextBytes.
-	return n, true
 }
 
 // pageResponseText is an owner's submit as the lines the fence carries: each
@@ -415,9 +388,11 @@ func renderWake(w sessionwake.Wake) string {
 		return fenced("you responded on "+at+", which this session made, from your own view. The block below is your response, relayed by muster.",
 			wakeResponseMarker, "response:", w.OperatorText, readPage)
 	case sessionwake.KindPageFeedback:
-		// Feedback from the page viewer's pill (page_feedback.go): the page
-		// and version by number in muster's sentence; the message inside the
-		// fence, as data. The page's title is not on the line.
+		// Feedback from the page viewer's former Feedback pill: nothing files
+		// one any more, but a wake stored before it was removed is still
+		// delivered as it was. The page and version by number in muster's
+		// sentence; the message inside the fence, as data. The page's title
+		// is not on the line.
 		at := page + " (version " + strconv.Itoa(w.Count) + ")"
 		next := " Read it with " + readPage + ", and change the page with page_update if it calls for that."
 		if w.LinkID > 0 {

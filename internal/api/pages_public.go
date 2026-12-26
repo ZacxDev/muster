@@ -55,8 +55,6 @@ var PagesPublicRoutes = []string{
 	"POST " + pages.SharePrefix + "{token}/upload",
 	// The shell's live stream (page_live.go).
 	"GET " + pages.SharePrefix + "{token}/live",
-	// The Feedback pill's message (page_feedback.go).
-	"POST " + pages.SharePrefix + "{token}" + pages.FeedbackPathSuffix,
 	"GET " + pages.SharePrefix + "{token}/assets/{asset}",
 	// The shell's header logo and its icon on a branded server
 	// (ShellView.BrandLogo, Brand.Icon192), and muster's own icon on an

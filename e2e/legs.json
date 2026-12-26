@@ -99,7 +99,7 @@
     "tests/opencode-view.spec.ts": 13.8,
     "tests/optimistic-send.spec.ts": 286.4,
     "tests/pages-declutter.spec.ts": 20.0,
-    "tests/pages-feedback.spec.ts": 30.0,
+    "tests/pages-field-mic.spec.ts": 25.0,
     "tests/pages-phone.spec.ts": 8.0,
     "tests/pages-search.spec.ts": 12.0,
     "tests/pages-switcher.spec.ts": 15.0,
@@ -175,7 +175,8 @@
     "tests/officer-chat-ui.spec.ts": 30.0,
     "tests/chief-chat-asks.spec.ts": 30.0,
     "tests/chief-turn-asks.spec.ts": 40.0,
-    "tests/agent-turn-asks.spec.ts": 30.0
+    "tests/agent-turn-asks.spec.ts": 30.0,
+    "tests/pages-live.spec.ts": 70.0
   },
   "legs": {
     "1": [
@@ -319,7 +320,7 @@
       "tests/opencode-send.spec.ts",
       "tests/pages-chat.spec.ts",
       "tests/pages-display-blocks.spec.ts",
-      "tests/pages-feedback.spec.ts",
+      "tests/pages-field-mic.spec.ts",
       "tests/pages-fleet-blocks.spec.ts",
       "tests/pages-phone.spec.ts",
       "tests/passkeys.spec.ts",
@@ -334,7 +335,8 @@
       "tests/responsive-gotrue.spec.ts",
       "tests/ui-kit-parity.spec.ts",
       "tests/update.spec.ts",
-      "tests/view-swap.spec.ts"
+      "tests/view-swap.spec.ts",
+      "tests/pages-live.spec.ts"
     ],
     "4": [
       "tests/agent-cards.spec.ts",

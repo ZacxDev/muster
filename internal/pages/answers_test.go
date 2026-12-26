@@ -181,3 +181,19 @@ func TestAResponseDrawsAtMostItsBudget(t *testing.T) {
 		t.Errorf("a response draws %d runes, past its budget of %d", used, maxAnswerBudget)
 	}
 }
+
+// TestAStoredFeedbackResponseStillReads: the Feedback pill is gone, but a
+// message it stored (kind feedback, {"text": …}) still reads on the owner's
+// screen as one line under its own heading; data that is not one reads as
+// left empty, never as an error.
+func TestAStoredFeedbackResponseStillReads(t *testing.T) {
+	if a := DescribeFeedback([]byte(`{"text":"stored-words-71"}`)); a.Heading != "Feedback" || len(a.Lines) != 1 ||
+		a.Lines[0].Label != "Message" || a.Lines[0].Value != "stored-words-71" {
+		t.Errorf("a stored message: %+v", a)
+	}
+	for _, data := range []string{`{"text":"  "}`, `not json`, `{}`} {
+		if a := DescribeFeedback([]byte(data)); len(a.Lines) != 1 || a.Lines[0].Value != "(left empty)" {
+			t.Errorf("%s: %+v", data, a)
+		}
+	}
+}
