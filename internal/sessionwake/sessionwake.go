@@ -6,7 +6,8 @@
 // work it ASKED for: an officer's draft for an item it enqueued was decided and
 // later sent or not, or a step-up card its call raised was settled — and
 // (migration 0191) someone sent feedback on a page it made, from the viewer's
-// Feedback pill: the owner's words, or a link viewer's, fenced as untrusted —
+// former Feedback pill (removed: nothing files one now, a stored one is still
+// delivered): the owner's words, or a link viewer's, fenced as untrusted —
 // and (migration 0202) a confirmed step-up call the TOOL refused carries the
 // tool's one-line refusal, fenced as untrusted, so the session learns why.
 //
@@ -88,7 +89,9 @@ const (
 	// stepUpRefusalRelay), fenced as untrusted on the line.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
-	// from the viewer's Feedback pill (migration 0191): one wake per message,
+	// from the viewer's former Feedback pill (migration 0191; the pill is
+	// gone and nothing files one now, but a stored one is still delivered,
+	// and 0191's CHECK still admits the kind): one wake per message,
 	// its words in OperatorText. LinkID 0 is the page's OWNER, from their own
 	// view (their words); LinkID set is a share link's viewer (a stranger's
 	// words, fenced as untrusted on the line).
