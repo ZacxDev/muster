@@ -110,6 +110,9 @@ var featureOffSites = []featureOffSite{
 	{fn: "handlePageRevokeLink", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageRevokeLink(w, r) }},
 	{fn: "handlePageRollback", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageRollback(w, r) }},
 	{fn: "handlePageDelete", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageDelete(w, r) }},
+	// The page screen's capability toggles and decision (page_caps.go), both
+	// through pageCapsTarget.
+	{fn: "pageCapsTarget", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageCaps(w, r) }},
 	{fn: "requirePluginsOn", feature: features.Plugins, call: func(s *Server, w http.ResponseWriter, r *http.Request) {
 		s.requirePluginsOn(func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
 	}},
