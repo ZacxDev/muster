@@ -221,6 +221,28 @@ func TestRunBacksOffOnFailure(t *testing.T) {
 	}
 }
 
+// TestRunStopsWhenCancelledAsTheTimerFires: with ctx done and the timer ready
+// at once, Run returns without another wait. A select between two ready cases
+// picks at random, so one try passes half the time without the check; 64 do
+// not.
+func TestRunStopsWhenCancelledAsTheTimerFires(t *testing.T) {
+	for range 64 {
+		r := &Reporter{Token: "k", Store: &Mem{}, State: &MemState{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		waits := 0
+		r.Run(ctx, func(time.Duration) <-chan time.Time {
+			waits++
+			cancel()
+			c := make(chan time.Time, 1)
+			c <- time.Time{}
+			return c
+		})
+		if waits != 1 {
+			t.Fatalf("Run waited %d times, want 1: it went on after ctx ended", waits)
+		}
+	}
+}
+
 // TestEveryBatchFitsTheBodyLimit: 250 long non-ASCII groups, and 250 whose
 // messages are mostly "<n>" (six bytes each under Go's default HTML escape),
 // are cut into batches that each encode within ReportMaxBody and together

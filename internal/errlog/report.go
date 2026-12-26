@@ -388,6 +388,10 @@ func (r *Reporter) Run(ctx context.Context, after func(time.Duration) <-chan tim
 			return
 		case <-after(wait):
 		}
+		// Both may be ready, and select then picks either.
+		if ctx.Err() != nil {
+			return
+		}
 		n, err := r.Pass(ctx)
 		switch {
 		case err != nil:
