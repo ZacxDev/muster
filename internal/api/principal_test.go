@@ -975,13 +975,15 @@ var routeVias = map[authz.Via][]string{
 		"POST /mirror/token-requests",
 		"POST /mirror/token-requests/{id}/collect",
 	},
-	// A page's SHARE LINK (0116) opens exactly the five share-link routes; the
+	// A page's SHARE LINK (0116) opens exactly the share-link routes; the
 	// token is in the path (credential rewrites the path's placeholder).
 	authz.ViaPageLink: {
 		"GET /s/{token}",
 		"GET /s/{token}/content",
 		// The shell's live stream (page_live.go).
 		"GET /s/{token}/live",
+		// The picture of the link's preview (page_link_card.go).
+		"GET /s/{token}/card.png",
 		"POST /s/{token}/submit",
 		"POST /s/{token}/upload",
 		// An author's asset the page's current version uses (page_assets.go).

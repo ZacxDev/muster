@@ -27,6 +27,7 @@ var pagesPublicLedger = []string{
 	"GET /page-media/{cap}",
 	"GET /s/{token}/assets/{asset}",
 	"GET /s/{token}/assets/{asset}/stream",
+	"GET /s/{token}/card.png",
 	"GET /s/{token}/content",
 	"GET /s/{token}/live",
 	"POST /s/{token}/submit",

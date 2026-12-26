@@ -91,12 +91,12 @@ type quietPages struct {
 	version int
 }
 
-func (m *quietPages) Create(_ context.Context, c pages.Creator, title string, _ []pages.Block, _ int) (pages.Page, pages.Version, error) {
+func (m *quietPages) Create(_ context.Context, c pages.Creator, title string, _ []pages.Block, _ int, _ ...pages.VersionOption) (pages.Page, pages.Version, error) {
 	m.version = 1
 	return pages.Page{ID: 300, OwnerID: 1, Title: title, Creator: c}, pages.Version{Version: 1}, nil
 }
 
-func (m *quietPages) AddVersion(_ context.Context, c pages.Creator, id int64, title string, _ []pages.Block, _ int) (pages.Page, pages.Version, error) {
+func (m *quietPages) AddVersion(_ context.Context, c pages.Creator, id int64, title string, _ []pages.Block, _ int, _ ...pages.VersionOption) (pages.Page, pages.Version, error) {
 	m.version++
 	return pages.Page{ID: id, OwnerID: 1, Title: title, Creator: c}, pages.Version{Version: m.version}, nil
 }

@@ -36,10 +36,11 @@ import (
 // owner's included — reads as missing.
 type Store interface {
 	// Create makes a page with version 1. ErrTooMany past MaxPagesPerOwner.
-	Create(ctx context.Context, c Creator, title string, blocks []Block, size int) (Page, Version, error)
+	Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersion adds the next version of c's page id and makes it current.
-	// ErrTooMany past MaxVersionsPerPage.
-	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int) (Page, Version, error)
+	// ErrTooMany past MaxVersionsPerPage. Without WithSummary it keeps the
+	// summary of the version that was current (as every publish does).
+	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersionAsOwner adds the next version of page id, which the CALLER
 	// OWNS (owner_id is the principal's user: a team's page, or another
 	// person's, is ErrNotFound), and makes it current — a script of the
@@ -301,14 +302,19 @@ func (s *PGStore) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title string, blocks []Block, size int, by string) (Version, error) {
+// insertVersion writes version v of page. A nil summary keeps the one of the
+// version that is current now: every caller holds the page row's lock (or has
+// just made the page, which has none) and moves current_version only after.
+func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title string, summary *string, blocks []Block, size int, by string) (Version, error) {
 	enc, err := json.Marshal(blocks)
 	if err != nil {
 		return Version{}, err
 	}
 	out := Version{PageID: page, Version: v, Title: title, Blocks: blocks, SizeBytes: size, CreatedBy: by}
-	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`, page, v, title, enc, size, by).Scan(&out.ID, &out.CreatedAt)
+	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by, summary)
+		VALUES ($1, $2, $3, $4, $5, $6, coalesce($7::text,
+			(SELECT v.summary FROM page_versions v JOIN pages p ON p.id = v.page_id WHERE v.page_id = $1 AND v.version = p.current_version), ''))
+		RETURNING id, created_at, summary`, page, v, title, enc, size, by, summary).Scan(&out.ID, &out.CreatedAt, &out.Summary)
 	if err != nil {
 		return out, err
 	}
@@ -351,7 +357,7 @@ func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, bloc
 }
 
 // Create inserts the page and its version 1 in one transaction.
-func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []Block, size int) (Page, Version, error) {
+func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error) {
 	if !c.Valid() {
 		return Page{}, Version{}, fmt.Errorf("pages: create: a page needs one creator")
 	}
@@ -402,7 +408,7 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 		if p, err = scanPage(row); err != nil {
 			return err
 		}
-		v, err = insertVersion(ctx, tx, p.ID, 1, title, blocks, size, truncate(c.Label, 200))
+		v, err = insertVersion(ctx, tx, p.ID, 1, title, summaryOf(opts), blocks, size, truncate(c.Label, 200))
 		return err
 	})
 	if err != nil {
@@ -412,7 +418,7 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 }
 
 // AddVersion adds the next version under the page row's lock.
-func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int) (Page, Version, error) {
+func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error) {
 	var p Page
 	var v Version
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -437,7 +443,7 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 		} else if last >= MaxVersionsPerPage {
 			return fmt.Errorf("%w: page %d has %d versions, the most a page may", ErrTooMany, id, last)
 		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(c.Label, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, id, last+1, title, summaryOf(opts), blocks, size, truncate(c.Label, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now() WHERE p.id = $1 RETURNING `+pageCols,
@@ -482,7 +488,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 		if title == "" {
 			title = p.Title
 		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(o.By, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, id, last+1, title, o.Summary, blocks, size, truncate(o.By, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
@@ -720,7 +726,7 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, size_bytes, created_by, created_at
 		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, wrap("versions", err)
@@ -729,7 +735,7 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 	var out []Version
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
 			return nil, wrap("versions", err)
 		}
 		out = append(out, v)
@@ -741,10 +747,10 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error) {
 	var out Version
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.blocks, v.size_bytes, v.created_by, v.created_at
+	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.blocks, v.size_bytes, v.created_by, v.created_at
 		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
 		WHERE v.page_id = $1 AND v.version = CASE WHEN $2::int = 0 THEN p.current_version ELSE $2::int END`, id, v).
-		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
+		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &out.Summary, &raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}

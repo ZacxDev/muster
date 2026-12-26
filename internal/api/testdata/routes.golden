@@ -229,6 +229,7 @@ GET /rules
 GET /s/{token}
 GET /s/{token}/assets/{asset}
 GET /s/{token}/assets/{asset}/stream
+GET /s/{token}/card.png
 GET /s/{token}/content
 GET /s/{token}/live
 GET /send-queue

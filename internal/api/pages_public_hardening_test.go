@@ -253,7 +253,7 @@ func TestNoCookieLeavesThePublicListenerByAnyPath(t *testing.T) {
 // guard (it was already redacted); the other two are the regression.
 func TestNoLogLineCarriesAShareLinksToken(t *testing.T) {
 	tok := strings.Repeat("T", 43)
-	paths := []string{"/s/" + tok, "/%73/" + tok + "/content"}
+	paths := []string{"/s/" + tok, "/%73/" + tok + "/content", "/s/" + tok + "/card.png"}
 	pats, err := plugins.ParseOrigins("https://*.preview.example.net")
 	if err != nil {
 		t.Fatal(err)

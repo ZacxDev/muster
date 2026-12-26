@@ -1280,6 +1280,10 @@ type ShellView struct {
 	// ThemeCSS is the server's theme block, as RenderOptions.ThemeCSS: the
 	// header is drawn in the instance's palette, as the frame is.
 	ThemeCSS string
+	// Preview is what a chat app draws of the link (preview.go), set for a
+	// LIVE share link's shell only. The owner's view draws none, whatever is
+	// set here.
+	Preview *LinkPreview
 	// Live is the shell's live stream (liveJS; internal/api page_live.go):
 	// a new version reloads the page, and its live data reaches the page's
 	// script. nil draws none.
@@ -1506,6 +1510,11 @@ func Shell(v ShellView) string {
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex, nofollow">
 <title>` + esc(v.Title) + `</title>
 `)
+	// Early in the document: some readers of these tags stop after its first
+	// few KiB.
+	if v.Preview != nil && v.Owner == nil {
+		b.WriteString(v.Preview.tags())
+	}
 	if v.Icon != "" {
 		b.WriteString(`<link rel="icon" type="image/png" sizes="192x192" href="` + esc(v.Icon) + `"><link rel="apple-touch-icon" href="` + esc(v.Icon) + `">
 `)

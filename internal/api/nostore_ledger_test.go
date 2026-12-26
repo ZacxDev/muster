@@ -158,7 +158,7 @@ var noStoreLiterals = map[string]string{
 	"mintSharePreview":            "a session share's preview hand-off: its code, spent once",
 	"handleSharesCheck":           "a preview gateway's share check: which links are live now",
 	"refusePagesPublic":           "the public pages listener's one 404 for every path off its allowlist: no shared proxy keeps it",
-	"serveLinkAsset":              "a link past its asset-read cap: the refusal (an asset itself is cached, page_assets.go)",
+	"throttlePageLink":            "a link past its file-read caps: the refusal (an asset itself is cached, page_assets.go)",
 	"servePageAsset":              "an asset read as a script, a frame or a page, or a range not in it: the refusal (an asset itself is cached)",
 	"writeMediaMint":              "a stream's cap (page_asset_stream.go): a short-lived credential, never cached",
 	"handlePageShare":             "the Share button's answer: a page's live link, a bearer capability",

@@ -55,6 +55,8 @@ var PagesPublicRoutes = []string{
 	"POST " + pages.SharePrefix + "{token}/upload",
 	// The shell's live stream (page_live.go).
 	"GET " + pages.SharePrefix + "{token}/live",
+	// The picture a chat app draws of the link (page_link_card.go).
+	"GET " + pages.SharePrefix + "{token}" + pages.LinkCardPath,
 	"GET " + pages.SharePrefix + "{token}/assets/{asset}",
 	// A video or audio asset streamed (page_asset_stream.go): the link's
 	// shell mints the cap, the frame's media element reads it. An owner's

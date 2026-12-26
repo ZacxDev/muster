@@ -320,15 +320,23 @@ func pageToolDefs() []agents.ToolDef { return pageToolDefsFor(false) }
 // the file), as page_asset_upload takes path.
 func mirrorPageToolDefs() []agents.ToolDef { return pageToolDefsFor(true) }
 
+// pageSummaryDescription tells an agent what a page's summary is for, and
+// that it is public.
+const pageSummaryDescription = "One plain line, up to 200 characters, saying what the page is. It is shown in the link preview a chat app " +
+	"(Slack, Discord, iMessage, …) draws when the page's share link is posted, and chat apps copy and keep it, even after the link " +
+	"is revoked: put nothing private in it. The title is shown there too."
+
 func pageToolDefsFor(mirror bool) []agents.ToolDef {
 	id := intProp("The page's id, as page_create returned it.", 1, 1<<53)
 	createProps := map[string]any{
-		"title":  strProp("The page's title (up to 200 characters)."),
-		"blocks": pageBlocksSchema(),
+		"title":   strProp("The page's title (up to 200 characters)."),
+		"summary": strProp("Optional. " + pageSummaryDescription + " Without one the preview says only which server shared the page."),
+		"blocks":  pageBlocksSchema(),
 	}
 	updateProps := map[string]any{
 		"page_id": id,
 		"title":   strProp("The new title (the current one when omitted)."),
+		"summary": strProp("The new summary (the current one when omitted; \"\" removes it). " + pageSummaryDescription),
 		"blocks":  pageBlocksSchema(),
 	}
 	createReq, updateReq := []string{"title", "blocks"}, []string{"page_id", "blocks"}
@@ -354,7 +362,7 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
-			Description: "Read one of your pages: its title, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
+			Description: "Read one of your pages: its title, summary, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
 				chiefRead,
 			Parameters: objSchema(map[string]any{"page_id": id}, "page_id")},
 		{Type: "function", Name: pageListTool,
@@ -545,16 +553,18 @@ func pageToolRefusal(what string, id int64, err error) string {
 	return toolErr("the page could not be %s", what)
 }
 
-// pageInput reads a create or update's title and blocks.
-func pageInput(arguments string, needTitle bool) (id int64, title string, blocks []pages.Block, size int, bad string) {
+// pageInput reads a create or update's title, summary (nil when none is
+// given) and blocks.
+func pageInput(arguments string, needTitle bool) (id int64, title string, summary *string, blocks []pages.Block, size int, bad string) {
 	var in struct {
 		PageID     int64           `json:"page_id"`
 		Title      *string         `json:"title"`
+		Summary    *string         `json:"summary"`
 		Blocks     json.RawMessage `json:"blocks"`
 		BlocksPath *string         `json:"blocks_path"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return 0, "", nil, 0, toolErr("arguments are {title, blocks} (page_update: {page_id, title?, blocks})")
+		return 0, "", nil, nil, 0, toolErr("arguments are {title, summary?, blocks} (page_update: {page_id, title?, summary?, blocks})")
 	}
 	// blocks_path is read on a mirrored session's HOST, which sends the
 	// file's contents as blocks in its place (internal/mirrorhost
@@ -563,19 +573,45 @@ func pageInput(arguments string, needTitle bool) (id int64, title string, blocks
 	// muster-mirror is older than blocks_path.
 	if in.BlocksPath != nil {
 		if hasBlocks(in.Blocks) {
-			return 0, "", nil, 0, toolErr("give blocks or blocks_path, not both")
+			return 0, "", nil, nil, 0, toolErr("give blocks or blocks_path, not both")
 		}
-		return 0, "", nil, 0, toolErr("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
+		return 0, "", nil, nil, 0, toolErr("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
 			"from a dispatched agent, send blocks; from a mirrored session, update muster-mirror on its machine")
 	}
 	if !hasBlocks(in.Blocks) {
-		return 0, "", nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
+		return 0, "", nil, nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
 	}
 	title, blocks, size, refusal := pageVersionInput(in.Title, needTitle, in.Blocks)
-	if refusal != "" {
-		return 0, "", nil, 0, toolErr("%s", refusal)
+	if refusal == "" {
+		summary, refusal = pageSummaryInput(in.Summary)
 	}
-	return in.PageID, title, blocks, size, ""
+	if refusal != "" {
+		return 0, "", nil, nil, 0, toolErr("%s", refusal)
+	}
+	return in.PageID, title, summary, blocks, size, ""
+}
+
+// pageSummaryInput is THE check of a version's summary, shared by page_create,
+// page_update and the publish API: nil (none given) stays nil, which keeps the
+// page's; "" removes it.
+func pageSummaryInput(raw *string) (*string, string) {
+	if raw == nil {
+		return nil, ""
+	}
+	clean, err := pages.CleanSummary(*raw)
+	if err != nil {
+		return nil, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")
+	}
+	return &clean, ""
+}
+
+// withPageSummary adds a published version's summary to a result, when it has
+// one: a version that gave none may have kept the last.
+func withPageSummary(out map[string]any, v pages.Version) map[string]any {
+	if v.Summary != "" {
+		out["summary"] = v.Summary
+	}
+	return out
 }
 
 // pageVersionInput is THE check of a new version's title and blocks, shared
@@ -651,11 +687,11 @@ func (s *Server) pagePublished(p pages.Page, byOfficer bool) {
 }
 
 func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	_, title, blocks, size, bad := pageInput(arguments, true)
+	_, title, summary, blocks, size, bad := pageInput(arguments, true)
 	if bad != "" {
 		return bad
 	}
-	p, v, err := s.ext.Pages.Create(ctx, c, title, blocks, size)
+	p, v, err := s.ext.Pages.Create(ctx, c, title, blocks, size, pages.WithSummary(summary))
 	if err != nil {
 		if !errors.Is(err, pages.ErrTooMany) {
 			s.logger.Printf("pages: create by %s: %v", c.Label, err)
@@ -663,8 +699,8 @@ func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.
 		return pageToolRefusal("created", 0, err)
 	}
 	s.pagePublished(p, s.agentIsOfficer(ctx, c.AgentID, p.OwnerID))
-	return toolJSON(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
-		"size": pageSizeLine(size), "next": s.pageNext(ctx, caller, p)}, blocks))
+	return toolJSON(withPageSummary(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
+		"size": pageSizeLine(size), "next": s.pageNext(ctx, caller, p)}, blocks), v))
 }
 
 // withPageNotes adds a published version's checks to a create or update's
@@ -686,7 +722,7 @@ func withPageNotes(out map[string]any, blocks []pages.Block) map[string]any {
 }
 
 func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	id, title, blocks, size, bad := pageInput(arguments, false)
+	id, title, summary, blocks, size, bad := pageInput(arguments, false)
 	if bad != "" {
 		return bad
 	}
@@ -700,7 +736,7 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 		}
 		title = p.Title
 	}
-	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, blocks, size)
+	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, blocks, size, pages.WithSummary(summary))
 	if err != nil {
 		if !errors.Is(err, pages.ErrNotFound) && !errors.Is(err, pages.ErrTooMany) {
 			s.logger.Printf("pages: update %d by %s: %v", id, c.Label, err)
@@ -713,8 +749,8 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 	// (pagePublished), and opening it shows the current version. Only the
 	// owner's own script asks for a version's push (the publish API's
 	// notify, pageUpdated).
-	return toolJSON(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
-		"size": pageSizeLine(size), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, blocks))
+	return toolJSON(withPageSummary(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
+		"size": pageSizeLine(size), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, blocks), v))
 }
 
 // pageIDArg reads {page_id}.
@@ -810,12 +846,18 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 	for _, v := range listed {
 		vs = append(vs, map[string]any{"version": v.Version, "title": v.Title, "size_bytes": v.SizeBytes, "created_at": v.CreatedAt.UTC().Format(time.RFC3339)})
 	}
+	summary := ""
+	for _, v := range versions {
+		if v.Version == p.CurrentVersion {
+			summary = v.Summary
+		}
+	}
 	ls := make([]map[string]any, 0, len(links))
 	for _, l := range links {
 		ls = append(ls, s.pageLinkView(l))
 	}
 	av, abytes := pageAssetsView(assets)
-	out := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
+	out := map[string]any{"page_id": p.ID, "title": p.Title, "summary": summary, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
 		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
 	if len(versions) > len(vs) {

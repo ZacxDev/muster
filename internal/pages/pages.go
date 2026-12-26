@@ -80,6 +80,8 @@ const (
 	reviewDecisionFraming = 56
 	// MaxTitleRunes bounds a page's title (0116's CHECK).
 	MaxTitleRunes = 200
+	// MaxSummaryRunes bounds a version's summary (0263's CHECK).
+	MaxSummaryRunes = 200
 )
 
 // DefaultUploadBytesPerPage bounds the files one page may hold in all
@@ -188,6 +190,29 @@ type OwnerPublish struct {
 	// any other refuses the publish with a *StaleVersionError, checked under
 	// the page row's lock.
 	IfVersion *int
+	// Summary is the version's, as WithSummary: nil keeps the current one.
+	Summary *string
+}
+
+// VersionOption is an optional part of a new version (Store.Create,
+// Store.AddVersion).
+type VersionOption func(*versionExtras)
+
+type versionExtras struct{ summary *string }
+
+// WithSummary sets the version's summary (CleanSummary's output); "" is none.
+// nil, like no option at all, keeps the page's current version's.
+func WithSummary(s *string) VersionOption {
+	return func(x *versionExtras) { x.summary = s }
+}
+
+// summaryOf is the summary opts name, nil for none given.
+func summaryOf(opts []VersionOption) *string {
+	var x versionExtras
+	for _, o := range opts {
+		o(&x)
+	}
+	return x.summary
 }
 
 // Creator is who made a page, and so who a tool may act on it as: a
@@ -367,10 +392,13 @@ type Summary struct {
 
 // Version is one immutable version of a page.
 type Version struct {
-	ID        int64
-	PageID    int64
-	Version   int
-	Title     string
+	ID      int64
+	PageID  int64
+	Version int
+	Title   string
+	// Summary is the one line its author wrote for a share link's preview
+	// (preview.go), "" for none. 🔴 It is PUBLIC: chat apps copy it.
+	Summary   string
 	Blocks    []Block
 	SizeBytes int
 	CreatedBy string
