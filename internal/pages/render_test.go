@@ -178,11 +178,14 @@ func TestThePagesMarkupIsNotInTheDocument(t *testing.T) {
 		// placeholder (asset.go: render first, fill in), and only THEN are
 		// the version's assets asked for.
 		`if(!port&&ps.length===1&&d&&d.muster===1&&d.op==="port"){port=ps[0];port.onmessage=answer;report();show();load();}`,
-		`ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
- shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
- ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});`,
-		`if(!shown)return;if(urls[a])fill(a);else mark(a,"failed");`,
-		`shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));`,
+		// The page's own code assets (a script or stylesheet of its, a font
+		// its styles name) are waited for, and the page goes in only once
+		// they have come or failed (later(), from settle): the rest fill in.
+		`if(port&&!ready())return;
+ ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
+ shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);`,
+		`if(!shown){if(ready())later();return;}
+ if(urls[a])fill(a);else mark(a,"failed");`,
 		// Framed, it asks for the port; it shows nothing until it has it.
 		`if(PARENT===W)show();else hello();`,
 	} {
@@ -266,7 +269,7 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
  R(SIP,ev,[]);`,
 		`},true]);`,
 		`if(ev.isTrusted!==true||R(gTarget,ev,[])!==D)return;if(port&&!queued){queued=true;R(RAF,W,[report]);}`,
-		`R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
+		`R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component,stream:value===true}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
   op==="keep"?{muster:1,id:id,op:"keep",key:component,value:value}:op==="recall"?{muster:1,id:id,op:"recall",key:component}:{muster:1,id:id,op:"submit",component:component,data:value}]);`,
 		// A gallery's viewer (gallery.go): open or closed, nothing else.
 		`function viewer(open){if(port)R(PM,port,[{muster:1,op:"viewer",open:open===true}]);}`,
@@ -364,11 +367,16 @@ func TestTheShellChecksASendsOwnCopy(t *testing.T) {
 			t.Errorf("the shell lacks %q", want)
 		}
 	}
-	// Two fetches: fetchJSON (every send) and an asset's read (asset.go),
-	// which takes only a 22-character id and fetches it under base.
-	if strings.Count(js, "fetch(") != 2 || !strings.Contains(js, `if(!only(d,["muster","id","op","asset"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset))return reply(false,"muster does not take that");
-  return fetch(base+"/assets/"+d.asset,{credentials:"omit",referrerPolicy:"no-referrer"})`) {
-		t.Errorf("the shell fetches in %d places, want the two (a send, an asset)", strings.Count(js, "fetch("))
+	// Three fetches: fetchJSON (every send), an asset's read (asset.go),
+	// which takes only a 22-character id and fetches it under base, and a
+	// stream's mint for a video (page_asset_stream.go), only when STREAM,
+	// whose answer is taken only as a URL under the stream route.
+	if strings.Count(js, "fetch(") != 3 || !strings.Contains(js, `if(!only(d,["muster","id","op","asset","stream"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset)||(d.stream!==undefined&&typeof d.stream!=="boolean"))return reply(false,"muster does not take that");
+  var whole=function(){return fetch(base+"/assets/"+d.asset,{credentials:"omit",referrerPolicy:"no-referrer"})`) ||
+		!strings.Contains(js, `if(d.stream!==true||!STREAM)return whole();
+  return fetch(base+"/assets/"+d.asset+"/stream",{credentials:"omit",referrerPolicy:"no-referrer"})`) ||
+		!strings.Contains(js, `if(!j||typeof j.url!=="string"||j.url.indexOf(MEDIA)!==0||j.url.length>400)throw new Error("not a stream");reply(true,{stream:j.url});`) {
+		t.Errorf("the shell fetches in %d places, want the three (a send, an asset, a stream's mint)", strings.Count(js, "fetch("))
 	}
 }
 
