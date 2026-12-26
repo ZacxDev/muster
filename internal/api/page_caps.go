@@ -432,7 +432,10 @@ func pageCapsSectionHTML(id int64, st pages.CapState, manage bool, now time.Time
 `)
 	}
 	if manage {
-		b.WriteString(`<form method="POST" action="` + base + `/capabilities" class="flex flex-col gap-2" data-page-caps-form>
+		// The toggles fold away (the page's screen draws a thing only when
+		// there is one): "Change" opens them.
+		b.WriteString(`<details data-page-caps-change><summary class="press flex min-h-[44px] cursor-pointer list-none items-center text-sm text-fg2 [&::-webkit-details-marker]:hidden" data-page-caps-change-summary>Change what this page may do</summary>
+<form method="POST" action="` + base + `/capabilities" class="flex flex-col gap-2" data-page-caps-form>
 <fieldset class="flex flex-col gap-1"><legend class="sr-only">What this page may do</legend>
 `)
 		for _, c := range pages.AllCapabilities {
@@ -440,15 +443,17 @@ func pageCapsSectionHTML(id int64, st pages.CapState, manage bool, now time.Time
 			if st.Granted.Has(c) {
 				checked = " checked"
 			}
-			b.WriteString(`<label class="flex min-h-[44px] items-start gap-2 text-sm text-fg"><input type="checkbox" name="cap" value="` + string(c) + `"` + checked +
-				` class="mt-1" data-page-cap="` + string(c) + `"><span><span class="font-semibold">` + string(c) + `</span> <span class="text-fg2">` + esc(c.Describe()) + `</span></span></label>
+			// Each one a toggle chip, the Pages screen's own (ui.PagesWaitingClass:
+			// the checkbox invisible over the whole 44px chip), its meaning beside it.
+			b.WriteString(`<div class="flex flex-wrap items-center gap-x-2 gap-y-1"><label class="` + ui.PagesWaitingClass + `"><input type="checkbox" name="cap" value="` + string(c) + `"` + checked +
+				` class="` + ui.PagesWaitingInputClass + `" data-page-cap="` + string(c) + `">` + string(c) + `</label><span class="text-sm text-fg2">` + esc(c.Describe()) + `</span></div>
 `)
 		}
 		b.WriteString(`</fieldset>
 <label class="flex flex-col gap-1 text-sm text-fg">Network origins, one per line (https only)<textarea name="origins" rows="3" class="rounded-lg bg-bg p-2 text-sm text-fg ring-1 ring-inset ring-edge" data-page-caps-origins>` +
 			esc(strings.Join(st.Granted.Origins, "\n")) + `</textarea></label>
 <div><button type="submit" class="` + pageQuietButton + `" data-page-caps-save>Save</button></div>
-</form>
+</form></details>
 `)
 	}
 	if len(st.Log) > 0 {
