@@ -26,8 +26,9 @@ SET LOCAL lock_timeout = '3s';
 ALTER TABLE public.pages ADD COLUMN IF NOT EXISTS live_data JSONB NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE public.pages DROP CONSTRAINT IF EXISTS pages_live_data_shape;
--- NOT VALID, then VALIDATE: the ADD takes only a brief lock, and the scan
--- that proves every row (all '{}' here) runs under VALIDATE's weaker one.
+-- NOT VALID, then VALIDATE, in this migration's one transaction: the lock
+-- the ADD takes is held to its end anyway, so this saves no lock time; the
+-- scan proves every row ('{}', the column's default, on every one).
 ALTER TABLE public.pages ADD CONSTRAINT pages_live_data_shape CHECK (
     jsonb_typeof(live_data) = 'object' AND pg_column_size(live_data) <= 393216) NOT VALID;
 ALTER TABLE public.pages VALIDATE CONSTRAINT pages_live_data_shape;

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // LIVE UPDATES through the real server against a real Postgres
@@ -329,7 +331,7 @@ func TestPageDataIsCapped(t *testing.T) {
 func (f *pageFixture) liveFrom(t *testing.T, path, addr string, hdr map[string]string) (int, string) {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, path, nil)
-	r.RemoteAddr = addr + ":40000"
+	r.RemoteAddr = net.JoinHostPort(addr, "40000")
 	for k, v := range hdr {
 		r.Header.Set(k, v)
 	}
@@ -497,5 +499,108 @@ func TestTheShellsOpenTheirStream(t *testing.T) {
 	// frames on that screen, each a connection on HTTP/1.1).
 	if w := f.get(t, pageViewPath(id)+"?embed=1", f.ownerHdr()); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "EventSource") {
 		t.Errorf("the embedded owner's view opens a stream: %d", w.Code)
+	}
+}
+
+// TestAViewerIsAnIPv6SlashSixtyFour: two addresses in one IPv6 /64 are one
+// viewer of a link (its connect share is theirs together); an address in
+// another /64 is another viewer.
+//
+// 🔴 REGRESSION TEST (audit round 2, #1556 🟡1): the raw address was the
+// key, so one host could pose as many viewers.
+func TestAViewerIsAnIPv6SlashSixtyFour(t *testing.T) {
+	old := pageLiveLimit
+	pageLiveLimit = 2
+	t.Cleanup(func() { pageLiveLimit = old })
+	oldMax := pageLiveMax
+	pageLiveMax = 10 * time.Millisecond
+	t.Cleanup(func() { pageLiveMax = oldMax })
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Six", formBlocks)
+	l := f.liveLink(t, f.owner, id)
+	path := pages.LinkPath(l.Token) + "/live"
+	for _, a := range []string{"2001:db8:1:2::1", "2001:db8:1:2::2"} {
+		if _, body := f.liveFrom(t, path, a, nil); strings.Contains(body, "event: busy") {
+			t.Fatalf("%s: busy within the share", a)
+		}
+	}
+	if _, body := f.liveFrom(t, path, "2001:db8:1:2:ffff::9", nil); !strings.Contains(body, "event: busy") {
+		t.Errorf("a third address in the same /64 is not counted with the other two")
+	}
+	if _, body := f.liveFrom(t, path, "2001:db8:1:3::1", nil); strings.Contains(body, "event: busy") {
+		t.Errorf("CONTROL: an address in another /64 is busy too")
+	}
+}
+
+// TestACrossReplicaRevokeIsBoundedByTheRecheck: with the re-check at a
+// small, non-zero interval, a link revoked behind the server's back gets no
+// event sent once that interval has passed since the stream's last check.
+func TestACrossReplicaRevokeIsBoundedByTheRecheck(t *testing.T) {
+	slowPoll(t, time.Hour)
+	old := pageLiveRecheck
+	pageLiveRecheck = 300 * time.Millisecond
+	t.Cleanup(func() { pageLiveRecheck = old })
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Bound", formBlocks)
+	l := f.liveLink(t, f.owner, id)
+	s, _, stop := f.liveStream(t, pages.LinkPath(l.Token)+"/live?since=1", nil)
+	defer stop()
+	f.tool(t, f.agent, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "before"})
+	next(t, s, "data", 3*time.Second)
+	if _, err := f.pages.RevokeLink(f.as(f.owner, authz.ViaSession), id, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * pageLiveRecheck)
+	f.tool(t, f.agent, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "after"})
+	endsWithout(t, s, "data", 3*time.Second)
+}
+
+// TestARemovedMemberStopsReceivingATeamsPage: a team's page open in the
+// creator's and two members' own views; one member removed here (the
+// team's closer) has their stream ended at once; another removed behind
+// the server's back (the store alone) gets nothing more and their stream
+// ends; the creator's stream keeps receiving (the control).
+//
+// 🔴 REGRESSION TEST (audit round 2, #1556 🔴1): the owner's stream on a
+// team's page never checked the membership again.
+func TestARemovedMemberStopsReceivingATeamsPage(t *testing.T) {
+	slowPoll(t, time.Hour)
+	old := pageLiveRecheck
+	pageLiveRecheck = 0
+	t.Cleanup(func() { pageLiveRecheck = old })
+	f := newTeamPageFixture(t)
+	id := f.teamPage(t, "Team board")
+	open := func(uid int64) <-chan liveEvent {
+		f.session = uid
+		ch, _, stop := f.liveStream(t, pagePath(id)+"/live?since=2", f.operator())
+		t.Cleanup(stop)
+		return ch
+	}
+	creator, viewer, both := open(f.creator), open(f.viewer), open(f.both)
+	put := func(v string) {
+		if out := f.teamTool(t, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": v}); out["error"] != nil {
+			t.Fatalf("page_data_put: %v", out)
+		}
+	}
+	put("one")
+	for _, ch := range []<-chan liveEvent{creator, viewer, both} {
+		next(t, ch, "data", 3*time.Second)
+	}
+	sys := authz.System(context.Background())
+	by := users.Actor{UserID: authz.OperatorUserID, Via: authz.ViaSession}
+	// Removed here: the team's closer ends the stream with no write at all.
+	if err := f.users.RemoveTeamMember(sys, by, f.teamA, f.viewer); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.teamMembershipEnded(f.teamA, f.viewer)
+	endsWithout(t, viewer, "data", 3*time.Second)
+	// Removed behind the server's back: the next value never reaches them.
+	if err := f.users.RemoveTeamMember(sys, by, f.teamA, f.both); err != nil {
+		t.Fatal(err)
+	}
+	put("two")
+	endsWithout(t, both, "data", 3*time.Second)
+	if e := next(t, creator, "data", 3*time.Second); e.data != `{"key":"k","value":"two"}` {
+		t.Errorf("CONTROL: the creator's stream: %s", e.data)
 	}
 }

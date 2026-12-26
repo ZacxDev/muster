@@ -527,8 +527,11 @@ reconnects.
 **A stream lasts only as long as its link or your sign-in.** Revoking a link
 ends its open streams before they send anything more (at once when this server
 revoked it; otherwise before the next thing the stream would send, and within
-30 seconds). The same holds for the feature being turned off and for your
-session: a signed-out or expired session's stream ends.
+30 seconds). The same holds for the feature being turned off, for your
+session (an expired one; a sign-out ends a GoTrue session's streams at once,
+while a password session's cookie is stateless, so signing out of one ends no
+stream already open, as everywhere else in muster), and on a team's page for
+your membership: removed from the team, your open view of its page stops.
 
 **Connections.** A stream is open only while its tab is visible: a hidden tab
 closes it, and showing the tab again reopens it (a version missed meanwhile

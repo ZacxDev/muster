@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/features"
 	"github.com/ZacxDev/muster/internal/pages"
 )
@@ -105,6 +107,9 @@ type liveSnap struct {
 
 // pageFeed is one page's shared read (pageLive).
 type pageFeed struct {
+	// rmu serializes the feed's reads, so a slow read never hands out an
+	// older snapshot after a newer one (audit round 2, #1556 🟡2).
+	rmu     sync.Mutex
 	subs    map[chan liveSnap]struct{}
 	read    func() liveSnap
 	pending bool
@@ -214,16 +219,22 @@ func (p *pageLive) recheck(id int64) {
 
 // refresh is the feed's one read, handed to every stream (a stream that
 // has not taken the last one gets this one instead).
+//
+// One read at a time per feed (rmu): a wake during a read schedules the
+// next, which reads after it, so the snapshots go out in order. The
+// generation is taken AFTER the read: a recheck during it is on the
+// snapshot it produces.
 func (p *pageLive) refresh(id int64, f *pageFeed) {
+	f.rmu.Lock()
+	defer f.rmu.Unlock()
 	p.mu.Lock()
 	f.pending = false
-	gen := f.gen
 	p.reads++
 	p.mu.Unlock()
 	snap := f.read()
-	snap.gen = gen
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	snap.gen = f.gen
 	for c := range f.subs {
 		select {
 		case <-c:
@@ -245,7 +256,9 @@ func (s *Server) pageLiveRecheck(id int64) { s.pageState.live.recheck(id) }
 func (s *Server) handlePageLinkLive(w http.ResponseWriter, r *http.Request) {
 	l, _ := pageLinkOf(r.Context())
 	token := r.PathValue("token")
-	viewer := "link-" + strconv.FormatInt(l.ID, 10) + "-" + clientIP(r)
+	// A viewer is a client address as every rate limit keys it: an IPv6
+	// address by its /64, so one host cannot pose as many viewers.
+	viewer := "link-" + strconv.FormatInt(l.ID, 10) + "-" + clientaddr.RateKey(clientIP(r))
 	door := func(ctx context.Context) bool {
 		if !s.pagesOn() {
 			return false
@@ -268,18 +281,55 @@ func (s *Server) handlePageOwnerLive(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if _, err := s.ext.Pages.Page(r.Context(), id); err != nil {
+	p, err := s.ext.Pages.Page(r.Context(), id)
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	person := "user-" + strconv.FormatInt(pageActor(r.Context()), 10)
+	uid := pageActor(r.Context())
+	person := "user-" + strconv.FormatInt(uid, 10)
 	password := s.hasValidSession(r)
+	// 🔴 A MEMBER'S VIEW OF A TEAM'S PAGE LIVES ONLY AS LONG AS THE
+	// MEMBERSHIP (audit round 2, #1556 🔴1): the stream is registered with
+	// the team surface's closer (teamLiveOpen: a removal here ends it at
+	// once, the sweep one elsewhere), and its door reads the membership
+	// again, so a removal on another replica ends it before its next send.
+	team := int64(0)
+	if memberOnTeamPage(r.Context(), p) {
+		ctx, done := s.teamLiveOpen(r.Context(), p.OwnerID, uid, authz.TeamViewer, errTeamStreamClosed)
+		defer done()
+		r = r.WithContext(ctx)
+		team = p.OwnerID
+	}
 	door := func(context.Context) bool {
 		// A password session's cookie is checked again (its expiry); a GoTrue
 		// session's sign-out ends this request's context itself.
-		return s.pagesOn() && (!password || s.hasValidSession(r))
+		return s.pagesOn() && (!password || s.hasValidSession(r)) && (team == 0 || s.stillTeamMember(team, uid))
 	}
 	s.servePageLive(w, r, id, true, person, []string{person}, []int{pageLiveViewerConns}, door)
+}
+
+// stillTeamMember reports whether person is a member of team now (any
+// role), read from the account store; a failed read is no (the stream ends
+// and the browser reconnects through the door). No membership reader: the
+// in-process closes and the sweep are all there is.
+func (s *Server) stillTeamMember(team, person int64) bool {
+	mr, ok := s.ext.Users.(membershipsReader)
+	if !ok {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ms, err := mr.MembershipsAmong(ctx, []int64{person})
+	if err != nil {
+		return false
+	}
+	for _, m := range ms[person] {
+		if m.Team == team {
+			return true
+		}
+	}
+	return false
 }
 
 // ownerLive is the owner's view's live stream: none for the view framed in a
