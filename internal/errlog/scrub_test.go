@@ -40,6 +40,13 @@ var scrubFixtures = []struct {
 	{"runtime error: invalid memory address or nil pointer dereference", nil, []string{"invalid memory address or nil pointer dereference"}},
 	{"Authorization: Bearer ghp_" + "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 refused", []string{"AbCdEf", "ghp_"}, []string{"refused"}},
 	{"mail to someone@example.test bounced from mx1.example.test", []string{"someone", "example"}, nil},
+	// Round 2's: every word of a name, not only its first.
+	{"user Will Page not found", []string{"Will", "Page"}, []string{"user", "not found"}},
+	{"x509: certificate is valid for Workbench Server, not Gateway", []string{"Workbench", "Server", "Gateway"}, []string{"certificate is valid for", "not"}},
+	{"can't find window: agent", []string{"agent"}, []string{"can't find window:"}},
+	{"can't find pane: build output", []string{"build", "output"}, []string{"can't find pane:"}},
+	{"dial tcp: lookup zachs-laptop on [::1]:53: no such host", []string{"zachs", "laptop"}, []string{"no such host"}},
+	{"can't find session: acme-payroll", []string{"acme", "payroll"}, []string{"can't find session"}},
 }
 
 // TestScrubLeavesNoIdentifyingDetail: none of each fixture's identifying
@@ -82,6 +89,49 @@ func TestScrubIsAnAllowList(t *testing.T) {
 	} {
 		if got := Scrub(in); got != want {
 			t.Errorf("Scrub(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestTheSharedFingerprintRevealsNothingTheMessageDoesNot: two errors that
+// differ only in a name have DIFFERENT local fingerprints but the SAME shared
+// one, and it is exactly Fingerprint over the scrubbed text — so it carries
+// nothing the scrubbed message does not. Red with SharedFingerprint hashing
+// the unscrubbed message (mutation-checked).
+func TestTheSharedFingerprintRevealsNothingTheMessageDoesNot(t *testing.T) {
+	a, b := "dial tcp: lookup zachs-laptop on [::1]:53: no such host", "dial tcp: lookup build-box on [::1]:53: no such host"
+	if Fingerprint("mirror.tunnel.connect", a, "x") == Fingerprint("mirror.tunnel.connect", b, "x") {
+		t.Fatal("CONTROL: the two names have one local fingerprint")
+	}
+	fa, fb := SharedFingerprint("mirror.tunnel.connect", a, "mirrorhost.(*Client).Run"), SharedFingerprint("mirror.tunnel.connect", b, "mirrorhost.(*Client).Run")
+	if fa != fb {
+		t.Errorf("two names, two shared fingerprints: %s %s", fa, fb)
+	}
+	if want := Fingerprint("mirror.tunnel.connect", Scrub(a), "mirrorhost.(*Client).Run"); fa != want {
+		t.Errorf("shared %s is not the fingerprint of the scrubbed text %s", fa, want)
+	}
+	gs := SharedGroups([]Group{{Fingerprint: "local1", Kind: "k", Message: a, Count: 2}, {Fingerprint: "local2", Kind: "k", Message: b, Count: 3}})
+	if len(gs) != 1 || gs[0].Count != 5 || strings.Contains(gs[0].Message, "zachs") || gs[0].Fingerprint == "local1" {
+		t.Errorf("shared groups %+v", gs)
+	}
+}
+
+// TestALocationLeavesOnlyInAKnownShape: routes, static paths, function names
+// and known words pass; anything else is ScrubMark.
+func TestALocationLeavesOnlyInAKnownShape(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /agents/{name}":             "GET /agents/{name}",
+		"/static/js/mirror-view.js":      "/static/js/mirror-view.js",
+		"internal/api.(*Server).handleX": "internal/api.(*Server).handleX",
+		"mirrorhost.(*hostSide).paste":   "mirrorhost.(*hostSide).paste",
+		"claude-code typed":              "claude-code typed",
+		"page":                           "page",
+		"zachs-laptop":                   ScrubMark,
+		"host muster.acme.example":       ScrubMark,
+		`C:\Users\jsmith`:                ScrubMark,
+	} {
+		if got := ScrubLocation(in); got != want {
+			t.Errorf("ScrubLocation(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
