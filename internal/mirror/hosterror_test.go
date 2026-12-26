@@ -63,6 +63,18 @@ func TestAHostsErrorReachesTheErrorLogHookWithItsVersions(t *testing.T) {
 	if mv, cv := r.svc.HostVersions(1, "ws"); mv != "v1.2.3" || cv != "2.1.300" {
 		t.Errorf("HostVersions = %q, %q", mv, cv)
 	}
+	// The SAME hello field is the host's release in its HostView (Build),
+	// what the sidebar's "older muster-mirror" count reads (internal/api
+	// updates.go): one field, two readers.
+	var build string
+	for _, v := range r.svc.Hub().Hosts(1) {
+		if v.Host == "ws" {
+			build = v.Build
+		}
+	}
+	if build != "v1.2.3" {
+		t.Errorf("HostView.Build = %q, want the hello's muster-mirror version v1.2.3", build)
+	}
 	// A report made while connected is sent at once.
 	c.ReportError("paste.failed", "mirrorhost.(*hostSide).paste", errors.New("tmux: paste-buffer failed"))
 	eventually(t, "a live report reaches the hook", func() bool {

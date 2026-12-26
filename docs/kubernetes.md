@@ -353,6 +353,13 @@ restore into it.
 helm upgrade muster <chart> -n muster -f my-values.yaml --set image.tag=<X.Y.Z>
 ```
 
+With no values file, Helm 3.14 or later keeps the release's own values over
+the new chart's defaults with `--reset-then-reuse-values`; never use
+`--reuse-values`, which keeps the old chart's defaults too, so a setting a
+later chart adds is missing. A pinned `image.digest` wins over the tag: clear
+it (`--set image.digest=`) or set the new one. muster's Update page and its
+agent use exactly these ([upgrading.md](upgrading.md#updating-from-muster)).
+
 The server is replaced with Recreate, so an upgrade is a short outage; its
 migrations run at the new pod's start. `helm rollback muster <revision>`
 restores the previous manifests and image, but not the database: a migration

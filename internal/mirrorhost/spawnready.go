@@ -49,6 +49,9 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 		// runs on its own goroutine); the next re-read (spawnReadyEvery)
 		// sends the change.
 		Chief: sc.Enabled && mcpUp, ChiefNoMCP: sc.Enabled && !mcpUp,
+		// An admin's update agent (mirror.UpdateSpawnPreface) starts where
+		// any scratch spawn does: it needs no MCP endpoint of its own.
+		Update: sc.Enabled,
 		Claude: mirror.ClaudeMissing, Login: mirror.LoginUnknown}
 	if r.Repos == nil {
 		r.Repos = []string{}

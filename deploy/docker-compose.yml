@@ -262,6 +262,10 @@ services:
       MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       MUSTER_DEPLOY_MODE: compose
+      # The update check (docs/upgrading.md): every 6 hours, one plain request
+      # to GitHub for the latest release. ON unless .env says
+      # MUSTER_UPDATE_CHECK=off or DO_NOT_TRACK=1.
+      MUSTER_UPDATE_CHECK: ${MUSTER_UPDATE_CHECK:-}
       # Opt-in error reports (docs/errors.md): OFF unless .env sets both.
       MUSTER_ERROR_REPORT_URL: ${MUSTER_ERROR_REPORT_URL:-}
       MUSTER_ERROR_REPORT_TOKEN: ${MUSTER_ERROR_REPORT_TOKEN:-}

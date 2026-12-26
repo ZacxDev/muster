@@ -223,9 +223,11 @@ func TestAMemberCannotReachAnyAdminRoute(t *testing.T) {
 	// TestServerAppearanceLinkIsAnAdminsOnly: this world has no branding
 	// store) + the Errors page (errors.go, whose admin control is
 	// TestTheErrorLogIsAnAdminsToRead) + the error-report intake's page
-	// (error_reports.go, requireAdminRole, as /errors).
-	if len(routes) != 30 {
-		t.Fatalf("the admin-only class has %d routes, want 30: %v", len(routes), routes)
+	// (error_reports.go, requireAdminRole, as /errors) + the Update page, its
+	// start and its Cancel (updates.go, whose admin controls are
+	// updates_test.go's: no update is known here).
+	if len(routes) != 33 {
+		t.Fatalf("the admin-only class has %d routes, want 33: %v", len(routes), routes)
 	}
 	cs, ts := strconv.FormatInt(cID, 10), strconv.FormatInt(team.ID, 10)
 	concrete := func(route string) (string, string, string) {

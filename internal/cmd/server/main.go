@@ -112,6 +112,8 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatecheck"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/usageping"
 	"github.com/ZacxDev/muster/internal/waitdone"
@@ -352,6 +354,9 @@ type app struct {
 	// usagePing is the anonymous daily heartbeat (usageping.go); nil when it
 	// is off (MUSTER_USAGE_PING=off, DO_NOT_TRACK, or no database).
 	usagePing *usageping.Pinger
+	// updateCheck asks GitHub for the latest release (updatecheck.go); nil
+	// when it is off.
+	updateCheck *updatecheck.Checker
 }
 
 // buildApp wires the whole service from cfg WITHOUT binding a port.
@@ -1161,6 +1166,19 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		hub = mirrorSvc.Hub()
 	}
 	a.usagePing = buildUsagePinger(cfg, usagePingStore(a.pool), hub, logger)
+	// The update check (updatecheck.go): nil when it is off. The UI shows
+	// the running version either way; only a check's answer can say a newer
+	// one is out. Started by startBackgroundLoops.
+	a.updateCheck = buildUpdateChecker(cfg, logger)
+	if a.updateCheck != nil {
+		srv.UseUpdates(a.updateCheck)
+	}
+	srv.UseDeployMode(cfg.UsagePingDeploy)
+	// One update at a time, server-wide (internal/updatelock): in the audit
+	// log with a database; else this process's own.
+	if a.pool != nil {
+		srv.UseUpdateLock(updatelock.NewPG(a.pool))
+	}
 	if port.Configured() {
 		srv.UseRouter(port)
 	}
@@ -1766,6 +1784,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	if a.srv != nil {
 		a.loop(ctx, "a.srv.RunSuggestSweep", func(ctx context.Context) { a.srv.RunSuggestSweep(ctx) })
 	}
+	// The update check (updatecheck.go): one plain request every 6 hours,
+	// nothing waits on it (nil when off). In memory, no database.
+	if a.updateCheck != nil {
+		a.loop(ctx, "a.updateCheck.Run", func(ctx context.Context) { a.updateCheck.Run(ctx) })
+	}
 	if a.pool == nil {
 		return
 	}
@@ -2038,6 +2061,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	// The anonymous usage ping (usageping.go), in both directions, and how
 	// to turn it off.
 	l.Print(usagePingBannerLine(a.cfg, a.pool != nil))
+	// The update check (updatecheck.go), in both directions.
+	l.Print(updateCheckBannerLine(a.cfg))
 	// Opt-in error reports (errorreport.go): ON and where to, or OFF.
 	l.Print(errorReportBannerLine(a.cfg, a.pool != nil))
 

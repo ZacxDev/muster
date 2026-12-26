@@ -213,6 +213,12 @@ const (
 	envUsagePing       = "MUSTER_USAGE_PING"
 	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
 	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
+	// The update check (internal/updatecheck; docs/upgrading.md): ON by
+	// default; off turns it off, and so does DO_NOT_TRACK, always, with the
+	// usage ping's own rule (usageping.Decide). The URL overrides GitHub's
+	// latest-release address (a test stub, a mirror of GitHub).
+	envUpdateCheck    = "MUSTER_UPDATE_CHECK"
+	envUpdateCheckURL = "MUSTER_UPDATE_CHECK_URL"
 	// Opt-in error reports (internal/errlog report.go; docs/errors.md): OFF
 	// unless the URL is set — the intake, another muster server's POST
 	// /api/error-reports — and then the token, that intake's error-report
@@ -1006,6 +1012,11 @@ type config struct {
 	UsagePing       usageping.Decision
 	UsagePingURL    string
 	UsagePingDeploy string
+	// UpdateCheck is the update check's decision (usageping.Decide over
+	// MUSTER_UPDATE_CHECK and DO_NOT_TRACK); UpdateCheckURL its address (""
+	// is updatecheck.LatestURL).
+	UpdateCheck    usageping.Decision
+	UpdateCheckURL string
 	// ErrorReportURL and ErrorReportToken are the opt-in error reports'
 	// intake and its key; "" (the default) sends nothing (errorreport.go).
 	ErrorReportURL   string
@@ -2278,6 +2289,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
+	updateCheck, err := usageping.Decide(envUpdateCheck, getenv(envUpdateCheck), getenv(usageping.DoNotTrackEnv))
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %w: want off or on", err)
+	}
+	c.UpdateCheck = updateCheck
+	c.UpdateCheckURL = strings.TrimSpace(getenv(envUpdateCheckURL))
+	if c.UpdateCheckURL != "" {
+		if u, perr := url.Parse(c.UpdateCheckURL); perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("invalid %s: want an http(s) URL", envUpdateCheckURL)
+		}
+	}
 	if c.ErrorReportURL, c.ErrorReportToken, err = errorReportConfig(getenv); err != nil {
 		return config{}, err
 	}
