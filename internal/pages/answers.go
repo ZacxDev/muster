@@ -383,6 +383,23 @@ func scalarText(v any) string {
 	return nestedData
 }
 
+// FeedbackHeading heads a stored feedback response (KindFeedback) on the
+// owner's screen.
+const FeedbackHeading = "Feedback"
+
+// DescribeFeedback describes a stored feedback response for its owner: one
+// line, the message (bounded as every answer's value is).
+func DescribeFeedback(data []byte) Answer {
+	var in struct {
+		Text string `json:"text"`
+	}
+	t := ""
+	if json.Unmarshal(data, &in) == nil {
+		t = in.Text
+	}
+	return Answer{Heading: FeedbackHeading, Lines: bounded([]AnswerLine{{Label: "Message", Value: orEmpty(t)}})}
+}
+
 func orEmpty(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return emptyAnswer

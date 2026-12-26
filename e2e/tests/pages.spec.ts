@@ -1584,7 +1584,7 @@ for (const vp of ROUND_VIEWPORTS) {
       await expect(frame.locator('#b-out')).toHaveText('refused:Not sent');
       expect(await rowsOf(id)).toBe(0);
       // Where it sits: bottom-centre on a desktop, a full-width sheet on a
-      // phone — either way just above the Feedback pill's row (feedback.go).
+      // phone — either way at the bottom.
       await q1.locator('input[name="answer"]').fill('first');
       await q1.getByRole('button', { name: 'Send answer' }).click();
       await expect(bar).toBeVisible();
@@ -1648,7 +1648,7 @@ const AUDIT_TWO = [
   { type: 'approval', id: 'a2', label: 'Second?' },
 ];
 for (const vp of ROUND_VIEWPORTS) {
-  test(`at ${vp.name}, only a plain Enter in the bar confirms: Enter in Feedback, on the chip, modified or after typing records nothing (audit 🔴-1)`, async ({ browser }) => {
+  test(`at ${vp.name}, only a plain Enter in the bar confirms: Enter on the chip, modified or after typing records nothing (audit 🔴-1)`, async ({ browser }) => {
     await asOwner(browser, vp, async (page) => {
       const frame = pageButton(page);
       const pg = await call('page_create', { title: 'Bar focus ' + vp.name + ' ' + stamp, blocks: BAR_BLOCKS });
@@ -1673,19 +1673,6 @@ for (const vp of ROUND_VIEWPORTS) {
           await page.locator('[data-version-chip]').focus();
           await page.keyboard.press('Enter');
         }],
-        ['Shift+Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.press('Shift+Enter');
-        }],
-        ['Ctrl+Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.press('Control+Enter');
-        }],
-        ['letters then Enter in Feedback', async () => {
-          await page.locator('[data-feedback-text]').focus();
-          await page.keyboard.type('abc');
-          await page.keyboard.press('Enter');
-        }],
         ['Shift+Enter in the bar', async () => { await bar.focus(); await page.keyboard.press('Shift+Enter'); }],
         ['Ctrl+Enter in the bar', async () => { await bar.focus(); await page.keyboard.press('Control+Enter'); }],
         ['letters then Enter in the bar', async () => { await bar.focus(); await page.keyboard.type('abc'); await page.keyboard.press('Enter'); }],
@@ -1700,10 +1687,6 @@ for (const vp of ROUND_VIEWPORTS) {
         }]),
       ];
       for (const [what, act] of cases) {
-        if (what.includes('Feedback') && !(await page.locator('[data-feedback-text]').isVisible())) {
-          if (await page.locator('#page-versions').isVisible()) await page.locator('[data-versions-scrim]').click({ position: { x: 5, y: 300 } });
-          await page.locator('[data-feedback-pill]').click();
-        }
         await open();
         const before = posts.length;
         await act();
@@ -1777,8 +1760,8 @@ for (const vp of ROUND_VIEWPORTS) {
 // Audit round 2. 🟡-A: a bare modifier keydown on a landed text box does
 // not end the landing window, so a double Ctrl+Enter does not also send the
 // next (optional) question empty. 🟡-B: a script opening the bar while the
-// owner types in Feedback leaves the keyboard there; a pause and Enter is a
-// new line in Feedback, never a confirm.
+// owner types in a text field of the shell's own (the page switcher's
+// search) leaves the keyboard there, and what they type stays there.
 const TWO_QUESTIONS = [
   { type: 'question', id: 'q1', label: 'First note' },
   { type: 'question', id: 'q2', label: 'Second note' },
@@ -1820,7 +1803,7 @@ for (const vp of ROUND_VIEWPORTS) {
   });
 
   // A keyboard flow: desktop only (the verdict allows no skipped test).
-  if (!vp.touch) test(`at ${vp.name}, a bar opened while the owner types in Feedback leaves the keyboard there; Enter records nothing (audit 🟡-B)`, async ({ browser }) => {
+  if (!vp.touch) test(`at ${vp.name}, a bar opened while the owner types in the switcher's search leaves the keyboard there; typing records nothing (audit 🟡-B)`, async ({ browser }) => {
     await asOwner(browser, vp, async (page) => {
       const frame = pageButton(page);
       const pg = await call('page_create', { title: 'Typing ' + vp.name + ' ' + stamp, blocks: BAR_BLOCKS });
@@ -1829,23 +1812,23 @@ for (const vp of ROUND_VIEWPORTS) {
       page.on('request', (r) => { if (r.method() === 'POST' && /\/versions\/\d+\/submit$/.test(new URL(r.url()).pathname)) posts.push(r.url()); });
       await page.goto(origin + `/pages/${id}/view`);
       await expect(frame.locator('#b-out')).toHaveText('-');
-      await page.locator('[data-feedback-pill]').click();
-      const fb = page.locator('[data-feedback-text]');
-      await fb.focus();
+      // The switcher's search is the shell's own text field. (Its Enter
+      // opens a card, so this case types letters only.)
+      await page.locator('[data-page-switcher-open]').click();
+      const q = page.locator('[data-page-switcher-search]');
+      await expect(q).toBeFocused();
       await page.keyboard.type('hello');
       // The page's script opens the bar mid-typing.
       await frame.locator('body').evaluate(() => (window as unknown as { sendIt: () => void }).sendIt());
       const bar = confirmBar(page);
       await expect(bar).toBeVisible();
-      await expect.soft(fb, 'the bar took the keyboard from Feedback').toBeFocused();
+      await expect.soft(q, "the bar took the keyboard from the switcher's search").toBeFocused();
       await page.waitForTimeout(700);
       await page.keyboard.type(' more');
       await page.waitForTimeout(700);
-      await page.keyboard.press('Enter');
-      await page.waitForTimeout(400);
-      expect(posts.length, 'Enter in Feedback confirmed the bar').toBe(0);
+      expect(posts.length, "typing in the switcher's search confirmed the bar").toBe(0);
       await expect(bar).toBeVisible();
-      await expect(fb).toHaveValue('hello more\n');
+      await expect(q).toHaveValue('hello more');
       // The control: Tab is not needed — click Send after the window: ONE post.
       await answerConfirm(page, '"by": "script"', true);
       await expect(frame.locator('#b-out')).toHaveText(/^saved:\d+$/);

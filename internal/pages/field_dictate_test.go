@@ -8,10 +8,10 @@ import (
 )
 
 // fieldShell is the owner's shell of a version, scriptFree or not, with the
-// owner chrome a server with speech-to-text gives (fc), or a link's (owner
+// dictation a server with speech-to-text gives (dc), or a link's (owner
 // false).
-func fieldShell(owner, scriptFree bool, fc *FeedbackChrome) string {
-	v := ShellView{Title: "Replies", FrameSrc: "/pages/7/versions/2/content", Base: "/pages/7/versions/2", Nonce: "N7", Feedback: fc}
+func fieldShell(owner, scriptFree bool, dc *DictationChrome) string {
+	v := ShellView{Title: "Replies", FrameSrc: "/pages/7/versions/2/content", Base: "/pages/7/versions/2", Nonce: "N7", Dictation: dc}
 	if owner {
 		v.Owner = &OwnerChrome{PageID: 7, Version: 2, ScriptFree: scriptFree}
 	} else {
@@ -20,9 +20,8 @@ func fieldShell(owner, scriptFree bool, fc *FeedbackChrome) string {
 	return Shell(v)
 }
 
-func micChrome() *FeedbackChrome {
-	return &FeedbackChrome{Mic: `<button data-dictate="/transcribe" id="page-feedback-mic">mic-3</button>`, MicNote: `<p id="page-feedback-note"></p>`,
-		MicScript: `/*recorder-js-5*/`, FieldMic: `<button data-dictate="/transcribe" id="page-field-dictate-mic">field-mic-11</button><p id="page-field-dictate-note" hidden></p>`}
+func micChrome() *DictationChrome {
+	return &DictationChrome{Script: `/*recorder-js-5*/`, FieldMic: `<button data-dictate="/transcribe" id="page-field-dictate-mic">field-mic-11</button><p id="page-field-dictate-note" hidden></p>`}
 }
 
 // TestTheFieldMicIsTheOwnersOnAScriptFreeVersionOnly: the shell draws the
@@ -30,8 +29,8 @@ func micChrome() *FeedbackChrome {
 // mics: the shell is what says {on:true}) in exactly one case — the owner's
 // view of a version with no html block, on a server with speech-to-text. A
 // version with an html block, a link's viewer, an owner on a server without
-// speech-to-text, and a shell with no Feedback chrome (a team member) draw
-// none. Where it is drawn the one-tap send is untouched: no "Send as you?"
+// speech-to-text (no Dictation), and a team member (no Dictation either) draw
+// none — nor the recorder's script. Where it is drawn the one-tap send is untouched: no "Send as you?"
 // bar, CONFIRM false.
 func TestTheFieldMicIsTheOwnersOnAScriptFreeVersionOnly(t *testing.T) {
 	on := fieldShell(true, true, micChrome())
@@ -60,14 +59,15 @@ func TestTheFieldMicIsTheOwnersOnAScriptFreeVersionOnly(t *testing.T) {
 
 	for name, s := range map[string]string{
 		"the owner's view of a version with an html block": fieldShell(true, false, micChrome()),
-		"a link's viewer":                     fieldShell(false, true, &FeedbackChrome{}),
+		"a link's viewer":                     fieldShell(false, true, &DictationChrome{}),
 		"a link's viewer, given the chrome":   fieldShell(false, true, micChrome()),
-		"an owner on a server without speech": fieldShell(true, true, &FeedbackChrome{}),
-		"a team member (no Feedback chrome)":  fieldShell(true, true, nil),
-		"chrome without the recorder script":  fieldShell(true, true, &FeedbackChrome{FieldMic: "x-field-mic-13"}),
-		"chrome without the field control":    fieldShell(true, true, &FeedbackChrome{Mic: "m", MicScript: "/*recorder-js-17*/"}),
+		"an owner on a server without speech": fieldShell(true, true, nil),
+		"empty chrome":                        fieldShell(true, true, &DictationChrome{}),
+		"chrome without the recorder script":  fieldShell(true, true, &DictationChrome{FieldMic: "x-field-mic-13"}),
+		"chrome without the field control":    fieldShell(true, true, &DictationChrome{Script: "/*recorder-js-17*/"}),
 	} {
-		if strings.Contains(s, "data-field-dictate") || strings.Contains(s, "__musterFieldMic={") || strings.Contains(s, "field-mic-11") || strings.Contains(s, "x-field-mic-13") {
+		if strings.Contains(s, "data-field-dictate") || strings.Contains(s, "__musterFieldMic={") || strings.Contains(s, "field-mic-11") || strings.Contains(s, "x-field-mic-13") ||
+			strings.Contains(s, "recorder-js-") {
 			t.Errorf("%s draws the field microphone", name)
 		}
 		// The port still ignores "dictate" there: fm is undefined.
@@ -177,29 +177,5 @@ func TestTheFieldMicSDKFixtureIsCurrent(t *testing.T) {
 	}
 	if !strings.Contains(got, "function dictate(d){") {
 		t.Error("CONTROL: the fixture's script has no field-mic dictate")
-	}
-}
-
-// TestTheFeedbackShellFixtureIsCurrent keeps e2e/testdata/pages-feedback-shell.js
-// — the owner's Feedback panel script (feedbackScript) — the one Shell writes,
-// so the node test that runs it (e2e/pages-field-mic-shell.test.mjs, the
-// panel's "Transcribe & send") runs the real script. After a change to it:
-//
-//	MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'
-func TestTheFeedbackShellFixtureIsCurrent(t *testing.T) {
-	got := feedbackScript("/pages/7/versions/2/feedback", true) + "\n"
-	if on := fieldShell(true, true, micChrome()); !strings.Contains(on, strings.TrimSuffix(got, "\n")) {
-		t.Fatal("CONTROL: the owner's shell does not carry this feedbackScript")
-	}
-	path := filepath.Join("..", "..", "e2e", "testdata", "pages-feedback-shell.js")
-	if os.Getenv("MUSTER_UPDATE_GOLDEN") == "1" {
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil || string(want) != got {
-		t.Errorf("%s is not the current Feedback panel script (%v): MUSTER_UPDATE_GOLDEN=1 go test ./internal/pages -run 'Fixture'", path, err)
 	}
 }

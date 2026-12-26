@@ -434,6 +434,28 @@ func PolicyFor(x Caps, owner bool) Policy {
 		ShellPermissions: perm, TrustedSends: has(CapTrustedSends)}
 }
 
+// ShellPermissions is the shell's own Permissions-Policy for v: the base
+// (ContentPermissionsPolicy); the microphone for the shell itself where it
+// records the page's text boxes (ShellDictates: microphone=(self)); and, in
+// the OWNER's view only, what the page's granted camera and microphone need
+// the shell to delegate (Policy.ShellPermissions: camera=*, microphone=*).
+func ShellPermissions(v ShellView) string {
+	pp := ContentPermissionsPolicy
+	if ShellDictates(v) {
+		pp = ShellMicPermissionsPolicy
+	}
+	if v.Owner == nil {
+		return pp
+	}
+	if strings.Contains(v.Policy.ShellPermissions, "camera=*") {
+		pp = strings.Replace(pp, "camera=()", "camera=*", 1)
+	}
+	if strings.Contains(v.Policy.ShellPermissions, "microphone=*") {
+		pp = strings.Replace(strings.Replace(pp, "microphone=(self)", "microphone=*", 1), "microphone=()", "microphone=*", 1)
+	}
+	return pp
+}
+
 // NoCaps is the policy of a page granted nothing (any view).
 func NoCaps() Policy { return PolicyFor(Caps{}, false) }
 

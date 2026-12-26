@@ -103,9 +103,7 @@ type pageState struct {
 	misses  boundedWindow
 	submits boundedWindow
 	uploads boundedWindow
-	// feedback counts feedback messages per responder (page_feedback.go).
-	feedback boundedWindow
-	assets   boundedWindow
+	assets  boundedWindow
 	// assetBytes counts BYTES, per link (spend), not requests.
 	assetBytes boundedWindow
 	pushes     boundedWindow
@@ -125,8 +123,6 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/content", s.requirePageLink(s.handlePageContent))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/submit", s.requirePageLink(s.handlePageSubmit))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/upload", s.requirePageLink(s.handlePageUpload))
-	// The Feedback pill's message through the link (page_feedback.go).
-	mux.HandleFunc("POST "+pages.SharePrefix+"{token}"+pages.FeedbackPathSuffix, s.requirePageLink(s.handlePageFeedback))
 	// The owner's: a signed-in session; writes same-origin too.
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
@@ -149,7 +145,6 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/upload", s.requireOperatorWrite(s.handleOwnerPageUpload))
-	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}"+pages.FeedbackPathSuffix, s.requireOperatorWrite(s.handleOwnerPageFeedback))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/links/{link}/revoke", s.requireOperatorWrite(s.handlePageRevokeLink))
 	// The Share button and its ⋯ menu (page_card.go): the page's one reusable
 	// link. And the chat's page card, for the live stream.
@@ -200,8 +195,6 @@ func pageRouteLabel(r *http.Request) string {
 		return "submit"
 	case strings.HasSuffix(r.URL.Path, "/upload"):
 		return "upload"
-	case strings.HasSuffix(r.URL.Path, pages.FeedbackPathSuffix):
-		return "feedback"
 	case strings.Contains(r.URL.Path, "/assets/"):
 		return "asset"
 	}
@@ -314,17 +307,12 @@ func serveShell(w http.ResponseWriter, v pages.ShellView) {
 	} else {
 		pages.SetShellHeaders(w.Header(), v.Nonce)
 	}
-	if v.Owner != nil && v.Feedback != nil && v.Feedback.Mic != "" {
-		// The owner's Feedback microphone runs in the shell itself
-		// (muster's own origin). The content frame stays without one: its own
-		// header says microphone=(), and its opaque origin is not 'self'.
-		w.Header().Set("Permissions-Policy", pages.FeedbackMicPermissionsPolicy)
-	}
-	if v.Owner != nil && v.Policy.ShellPermissions != "" && v.Policy.ShellPermissions != pages.ContentPermissionsPolicy {
-		// The owner granted the page their camera or microphone: a frame is
-		// delegated a feature only when the shell has it (pages.PolicyFor).
-		// Never a link's shell: its policy never grants them.
-		w.Header().Set("Permissions-Policy", v.Policy.ShellPermissions)
+	if pp := pages.ShellPermissions(v); pp != pages.ContentPermissionsPolicy {
+		// The page's own text boxes' microphone records in the shell itself
+		// (ShellDictates), and/or the owner granted the page their camera or
+		// microphone, which a frame is delegated only when the shell has it
+		// (pages.PolicyFor). Never a link's shell: neither reaches it.
+		w.Header().Set("Permissions-Policy", pp)
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, pages.Shell(v))
@@ -370,7 +358,7 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	base := pages.LinkPath(l.Token)
 	metrics.PageLinkRequests.WithLabelValues("shell", "served").Inc()
 	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
-		Policy: s.pagePolicy(r.Context(), l.PageID, false), Feedback: &pages.FeedbackChrome{}}))
+		Policy: s.pagePolicy(r.Context(), l.PageID, false)}))
 }
 
 // handlePageContent is GET /s/{token}/content: the current version, sandboxed.
@@ -482,8 +470,8 @@ func (s *Server) recordPageResponse(ctx context.Context, p pageResponder, v int,
 }
 
 // storePageResponse stores one response as the responder, waking nothing, and
-// names the page's owner: THE store call both a response (recordPageResponse)
-// and a feedback message (page_feedback.go) make.
+// names the page's owner: THE store call a response (recordPageResponse)
+// makes.
 func (s *Server) storePageResponse(ctx context.Context, p pageResponder, v int, component string, kind pages.ResponseKind, data []byte, uploadID string) (pages.Response, int64, error) {
 	var r pages.Response
 	var err error
@@ -765,8 +753,6 @@ func (s *Server) pageResponded(ctx context.Context, p pageResponder, v pages.Ver
 	switch r.Kind {
 	case pages.KindUpload:
 		what = "a file"
-	case pages.KindFeedback:
-		what = "feedback"
 	}
 	s.pushTask(p.link.OwnerID, pushEventPage, RouterNotification{
 		Type:  taskNotificationType,
@@ -783,9 +769,6 @@ func (s *Server) pageResponded(ctx context.Context, p pageResponder, v pages.Ver
 func pageResponsePushBody(blocks []pages.Block, r pages.Response) string {
 	if r.Component == pages.CustomComponent {
 		return "From the page's own script. Open the page in muster to see it."
-	}
-	if r.Kind == pages.KindFeedback {
-		return "From the Feedback button. Open the page in muster to read it."
 	}
 	part := pages.UploadHeading(blocks, r.Component)
 	if r.Kind != pages.KindUpload {
@@ -1757,7 +1740,8 @@ func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now tim
 	var a pages.Answer
 	cut := false
 	if x.Kind == pages.KindFeedback {
-		// A Feedback pill's message: its words, whatever its version's form.
+		// A message from the former Feedback pill (stored before it was
+		// removed): its words, whatever its version's form.
 		a = pages.DescribeFeedback(x.Data)
 	} else if x.Kind == pages.KindUpload {
 		a.Heading = pages.UploadHeading(blocks, x.Component)
@@ -1914,6 +1898,25 @@ func pageResponseByAttr(x pages.Response) string {
 	return ""
 }
 
+// pageDictationChrome is the recorder the owner's own view of page p carries
+// for the page's own text boxes (internal/pages field_dictate.go) on a
+// server with speech-to-text (dictatePath, the one predicate) — and nil, no
+// microphone, on a server without it and for a team member reading a team's
+// page. A link's viewer is never given one (/transcribe is an operator's
+// alone): its shell is built without this. pages.Shell draws it only for a
+// version with no html block (OwnerChrome.ScriptFree).
+func (s *Server) pageDictationChrome(ctx context.Context, p pages.Page) *pages.DictationChrome {
+	path := s.dictatePath()
+	if path == "" || memberOnTeamPage(ctx, p) {
+		return nil
+	}
+	return &pages.DictationChrome{
+		Script: ui.DictateScriptJS(path),
+		FieldMic: ui.DictateControlHTML(path, pages.FieldDictateInputID, pages.FieldDictateNoteID, pages.FieldDictateMicID) +
+			ui.DictateNoteHTML(path, pages.FieldDictateNoteID, ""),
+	}
+}
+
 // handlePageView is GET /pages/{id}/view[?v=N]: the OWNER's own view of their
 // page — the same shell and content a link's viewer gets, with the version
 // chip — where what they send is recorded as theirs (pageSubmit, pageUpload:
@@ -1993,8 +1996,8 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 	}
 	vb := pagePath(id) + "/versions/" + strconv.Itoa(v.Version)
 	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
-		Policy:   s.pagePolicy(ctx, id, pageOwnerView(ctx, p)),
-		Feedback: s.pageFeedbackChrome(ctx, p),
+		Policy:    s.pagePolicy(ctx, id, pageOwnerView(ctx, p)),
+		Dictation: s.pageDictationChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
 			SessionHref: sessHref, SessionLabel: sessLabel,
