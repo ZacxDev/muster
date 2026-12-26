@@ -276,6 +276,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
 		"POST /pages/{id}/rollback",
+		"POST /pages/{id}/capabilities",
+		"POST /pages/{id}/capabilities/request",
 		"POST /pages/{id}/delete",
 		// Routing rules (routing_rules.go) and the usage page (usage.go).
 		"GET /rules",

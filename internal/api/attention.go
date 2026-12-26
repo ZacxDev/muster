@@ -2883,6 +2883,14 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 			return a, err
 		}
 	}
+	// A page's capability request card (page_caps.go): the owner's own door,
+	// one of its two options, the request still waiting — then it is granted
+	// or declined.
+	if note == nil && !teamCard {
+		if _, err := s.pageCapsForAnswer(ctx, id, answer, src); err != nil {
+			return a, err
+		}
+	}
 	if teamCard {
 		// A team member's answer to a team agent's page share card: its own
 		// recording door (page_share.go recordTeamPageCardAnswer).

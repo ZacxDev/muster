@@ -505,6 +505,8 @@ POST /officers/{officer}/resume
 POST /officers/{officer}/run
 POST /officers/{officer}/schedules
 POST /officers/{officer}/schedules/{name}/delete
+POST /pages/{id}/capabilities
+POST /pages/{id}/capabilities/request
 POST /pages/{id}/delete
 POST /pages/{id}/links/{link}/revoke
 POST /pages/{id}/rollback

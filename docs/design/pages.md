@@ -45,6 +45,20 @@ questions, upload things, fill out a form etc."*
 
 - **Hosting websites.** A page is small (512 KiB), self-contained, and has no
   external network. No custom domains.
+
+  > **As built (capabilities, migration 0260):** this non-goal is narrowed on
+  > purpose. A page still starts self-contained with no network, but its
+  > OWNER can grant it, per page, network to named https origins, WebAssembly,
+  > eval, workers, fullscreen, pointer lock and downloads, and in the owner's
+  > own view the camera, the microphone and trusted sends
+  > ([pages.md](../pages.md#capabilities)). The agent asks
+  > (`page_capabilities_request`, or the publish API's `capabilities`); only
+  > a person who may manage the page grants, at their own door; nothing is
+  > granted by default and no setting grants on its own. The sandbox's core
+  > does not move: no `allow-same-origin` on muster's origin (that waits for a
+  > separate pages origin), no top navigation, popups or modals,
+  > `frame-ancestors 'self'`, and never network to muster itself. Still no
+  > custom domains.
 - **Viewer accounts.** A link is a bearer capability; there is no viewer
   sign-in, and v1 records no viewer identity beyond what they submit.
 - **Making page content safe.** It is untrusted and is kept away from muster.
@@ -172,8 +186,18 @@ the tests). What they buy:
   forges opens nothing. **No network** stays true: the page still makes no
   request; the new tab is the browser's own navigation, outside the frame.
 - The frame's `sandbox` attribute and the header carry the **same** flags
-  (`pages.ContentSandbox`): a browser applies their intersection, so a flag in
-  only one of them would be a flag the page does not have.
+  (`pages.PolicyFor`'s `Sandbox`, built from the page's granted
+  [capabilities](../pages.md#capabilities) for the view — the shell route and
+  the content route each call it): a browser applies their intersection, so a
+  flag in only one of them would be a flag the page does not have. The same
+  holds for the frame's `allow` attribute and the content's and the shell's
+  `Permissions-Policy`.
+- **As built:** everything above is the policy of a page granted **nothing**,
+  every page's default. Each capability widens exactly one thing
+  ([pages.md](../pages.md#capabilities) lists them; `TestEachCapabilityIsExactlyItsPolicy`
+  pins every value whole, in both views); none adds `allow-same-origin`, top
+  navigation, popups or modals, or touches `frame-ancestors`, `form-action`
+  or `base-uri`.
 - **`frame-ancestors 'self'`**: only muster's shell may frame it. `'self'`
   is the origin of the response's URL, not the sandboxed document's opaque
   one, so the shell on muster's origin may frame it (measured in Chromium by
@@ -491,6 +515,14 @@ label. Viewer data is never logged.
 | Exhaustion | [limits](../pages.md#limits) | bandwidth |
 | User B reaches user A's pages | RLS on all four tables; composite keys; the isolation walk covers every new route | none |
 | The shell's relay is abused | accepts only its own frame's messages and two ops; calls only two fixed routes, `credentials: 'omit'` | equal to the page's own power |
+| A granted page reaches the network (`network`) | off by default; granted per page by a person who may manage it, at their own door (an owner card, a session's answer refused; or the page's screen behind a session and muster's Origin); each https origin named and shown to the owner before it applies, canonicalised to `https://host[:port]` or `https://*.domain` (the CSP can carry no second directive), never `http`, an IP, a bare `*` or muster's own hosts (any port, or a wildcard over them); the page's origin stays opaque, so its requests carry `Origin: null` and no muster cookie; logged on the page; revocable at once (next load) | **what the page shows, and what a viewer types into it, can be sent to those origins**, and a script loaded from them runs as the page's own — the owner trusts each origin they grant; a compromised CDN is the page's compromise. Without `allow-same-origin` it still cannot reach muster |
+| `eval` granted | as `network`; the owner reads a plain warning | injected text that reaches a string the page evaluates runs; the page is still sandboxed and opaque, so this is the page's compromise, not muster's |
+| `wasm`, `workers` | as `network` | WebAssembly and blob: workers run with the page's own (sandboxed, opaque) powers; a worker from an allowlisted origin needs `network` too, and `worker-src 'none'` holds without `workers` |
+| `fullscreen`, `pointer-lock` | as `network`; the frame's `allow` / sandbox flag and the header come from one function | a fullscreen or pointer-locked page can draw a convincing imitation of anything (the browser's own fullscreen and pointer-lock notices are the control) |
+| `downloads` | as `network` | the page can make the viewer's browser download a file it built; the browser's download UI decides what then happens |
+| `camera`, `microphone` | as `network`, and **the owner's view only**: `PolicyFor` drops them for any other view, so a share link's viewer — a stranger on their own device — is never asked for theirs, even when granted; the shell's own `Permissions-Policy` is widened only in the owner's view | the owner's page can record them once the browser's own permission prompt is accepted |
+| `trusted-sends` | **the owner's view only**; the server decides it when it renders the shell (the frame cannot); the response is still `by_owner`, fenced data | the page's script records as the owner without a confirm, which is exactly what the owner opted into for that page |
+| An agent grants itself a capability | no tool grants: `page_capabilities_request` only files a request; the card's answer runs `pageCapsForAnswer`, which refuses every door but the owner's own (attention.IsOwnerDoor) and a session's `attention_answer`; the screen's routes need a session and muster's Origin, and `teamPageCreator` and 0165's `pages_team_guard` refuse every other team member | none known |
 | A phishing page on muster's host | the shell shows the instance branding, so a page looks like the operator's; agents write pages only for their owner, who approves sharing | a page can draw a convincing form inside its frame |
 
 ## Phased plan

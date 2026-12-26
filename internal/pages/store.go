@@ -167,6 +167,24 @@ type Store interface {
 	// bound), NEWEST first, at most limit (the owner's screen's pages).
 	ResponsesBefore(ctx context.Context, id, before int64, limit int) ([]Response, error)
 
+	// The page's capabilities (capabilities.go, store_caps.go, migration 0260).
+
+	// Capabilities is page id's granted set, pending request and log.
+	Capabilities(ctx context.Context, id int64) (CapState, error)
+	// RequestCapabilities records r as page id's one pending request (what it
+	// asks that is not granted), returning the request it replaced; stored
+	// false when the page already has everything r asks for.
+	RequestCapabilities(ctx context.Context, id int64, r CapRequest) (st CapState, prev *CapRequest, stored bool, err error)
+	// SetCapabilityAsk records the owner card that decides page id's request.
+	SetCapabilityAsk(ctx context.Context, id, askID int64) error
+	// CapabilityRequestByAsk is the page whose request card askID decides.
+	CapabilityRequestByAsk(ctx context.Context, askID int64) (int64, CapRequest, error)
+	// DecideCapabilityRequest grants or declines page id's pending request
+	// (only card askID's when askID > 0), once: ErrNoCapRequest otherwise.
+	DecideCapabilityRequest(ctx context.Context, id, askID int64, grant bool, by string, byUser int64) (CapState, *CapRequest, error)
+	// SetCapabilities makes x page id's granted set exactly, logged.
+	SetCapabilities(ctx context.Context, id int64, x Caps, by string, byUser int64) (CapState, error)
+
 	// The author's assets (asset.go, migration 0164).
 
 	// AssetRoom is what c's page id may still take, under its caps: the bytes
