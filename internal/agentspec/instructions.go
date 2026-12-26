@@ -366,46 +366,43 @@ new one. Renaming back to the old name sets it as a manual name, like any rename
 //     muster does not serve. The contrast is the load-bearing half — it is what
 //     stops the store filling with stale status — so it is kept against "a live
 //     read" generally.
-//   - THE CANONICAL WRITE PROTOCOL IS NAMED BY ITS PROPERTY, NOT ITS PATH.
-//     Upstream cited a file in the operator's own private configuration
-//     repository. That path is exactly the kind of private-infrastructure detail
-//     this repository's leak gate exists to keep out, and it is unreachable from
-//     an instance anyway, so the prose says what it is and whose step it is.
-//   - THE DATED MEASUREMENT NARRATION IS GONE. Upstream attributed the
-//     append-versus-put asymmetry to a dated probe from a specific pod. The
-//     PROPERTY is what the agent needs; the date and the pod are incident
-//     narration, which this repository does not carry.
+//   - THE DATED MEASUREMENT NARRATION IS GONE. The PROPERTY is what the agent
+//     needs; a date and a pod are incident narration, which this repository does
+//     not carry.
 //
-// 🔴 EVERY VERB FORM IN THE CHEAT-SHEET IS MEASURED AGAINST THE CLIENT AT
-// [cairnRev] BY RUNNING IT, AND THE NEXT EDITOR MUST DO THE SAME. Three forms in
-// the first draft of this section did not run, and a supervisor cannot tell a
-// mis-spelled verb from an absent one: both exit 2. What was wrong, and what the
-// client actually accepts —
+// 🔴 EVERY VERB FORM, FLAG AND EXIT CODE IN THIS SECTION IS MEASURED AGAINST THE
+// CLIENT AT [cairnRev] BY RUNNING IT, AND THE NEXT EDITOR MUST DO THE SAME. A
+// supervisor cannot tell a mis-spelled verb from an absent one: both exit 2. This
+// section was once left describing a client that had been deleted upstream — its
+// "argparse error" and its separate `cairn-validate` binary were Python-era facts
+// that stayed in the prompt after [cairnRev] stopped being able to install that
+// client. What was run against the Go client at [cairnRev], on drafts and a store
+// URL that refuses connections, so nothing was written anywhere:
 //
-//   - `cairn recall <scope>` took no positional and exited 2 on the scope name.
-//     The scope is a FLAG: `cairn recall --scope <scope>`. This same section
-//     already spelled `validate` that way, so the two disagreed with each other.
-//   - `cairn search <terms>` invited more than one word. `search` takes ONE
-//     positional, so a second word exited 2.
-//   - `cairn routes` was annotated "repo -> scope". It prints the
-//     scope-to-instance table; repo-to-scope is a different function of the
-//     client entirely, and on the single-instance shape this package installs the
-//     command reports that no routes are configured at all.
+//   - every cheat-sheet form's `--help` exits 0 and lists the flags shown;
+//     `recall <scope>` (a positional) and `search` with two words each exit 2,
+//     and so do `--version` and an unknown verb;
+//   - `validate --file <draft> --scope <s> --ref <e>`: a new bullet with no kind,
+//     or with `Decision:`, prints a `kind (advisory)` warning and exits 0; a new
+//     `OPEN:` or `RESOLVED <sha>:` bullet exits 5; flipping an existing `OPEN:` to
+//     `RESOLVED <sha>:` in place exits 0. Without a base (no `--base`, no cached
+//     copy) every marker in the draft counts as new, which is why the prose says
+//     sync first;
+//   - `append` whose `--text` starts `OPEN:` and `create` of a draft holding one
+//     both exit 6 before anything is sent; `append` with no `--session` exits 2;
+//     a kind-less `append` warns and is still sent.
 //
-// The remaining verbs were re-measured and do run as written. ⚠ THE "RUN ANY VERB
-// WITH `--help`" LINE DOES NOT MAKE THIS SECTION SELF-CORRECTING: an agent tries
-// the printed form first, and exit 2 is what this same section teaches it to read
-// as a verb that does not exist. A form that does not run is a dead end, not a
-// hint.
+// Read from the source at [cairnRev] rather than run, because each needs a live
+// store: the store refuses a multi-line or bullet-opening `text` (400) and a
+// marker-adding write that reaches it (422, `X-Store-Status: entry-shape`), and
+// the client maps both to exit 6; `put` and `create` never check for a dropped
+// line or an out-of-reach marker (only `validate` scans for those).
 //
 // 🔴 IT IS DELIBERATELY NOT A SECOND COPY OF THE WRITE PROTOCOL. The store's own
 // project consolidated every writer onto one document precisely because two
-// documents each described one write and nothing ever compared them. A protocol
-// restated in full here would be a fork with no detector — and an early upstream
-// draft of this section HAD already drifted, telling the agent to validate BEFORE
-// writing, which is the wrong check at the wrong time. So it states only what the
-// agent can act on from inside its instance, and says plainly that the mandated
-// check is unavailable rather than offering a substitute.
+// documents each described one write and nothing ever compared them. So it states
+// only what the agent can act on from inside its instance, and points at the
+// client's own `--help` and refusal text for the rest.
 const chiefCairnSection = `## ` + "`cairn`" + ` — the subsystem store, and you can WRITE to it
 ` + "`cairn`" + ` is on your PATH. It is the client for the operator's hosted subsystem
 store: curated, durable notes about how his subsystems actually work. It outlives
@@ -419,18 +416,18 @@ cairn ls-entries                 # what exists
 cairn routes                     # which store instance a scope resolves to
 cairn sync                       # refresh the cache
 cairn doctor                     # check your client
-cairn validate --scope <scope>   # parse-check a scope
+cairn validate --scope <scope>   # the post-write check over the cached scope
+cairn validate --file <draft> --scope <scope> --ref <entry>   # check a draft, offline
 cairn append --scope <scope> --ref <entry> --text <one line> --session <id>
 cairn put    --scope <scope> --ref <entry> --file <path>   # replace an entry
 cairn create --scope <scope> --ref <entry> --file <path>   # add a new entry
 ` + "```" + `
-Those forms are the ones this client accepts; a wrong one costs you an argparse error
-(exit 2), not a hint. Run any verb with ` + "`--help`" + ` for the rest of its flags, and
-trust that over anything written here.
+Those forms are the ones this client accepts; a wrong one costs you a usage error
+(exit 2), not a hint. Run any verb with ` + "`--help`" + ` for the rest of its flags and
+its exit codes, and trust that over anything written here.
 
-⚠ THERE IS NO ` + "`cairn --version`" + `. The client has no such option and it requires a
-subcommand, so ` + "`cairn --version`" + ` exits 2 with a usage error — the SAME exit code
-as a verb that does not exist. It cannot tell you whether anything works. Use
+⚠ THERE IS NO ` + "`cairn --version`" + `. It exits 2 with a usage error — the SAME exit
+code as a verb that does not exist. It cannot tell you whether anything works. Use
 ` + "`cairn doctor`" + `.
 
 🔴 **Write discipline. This section is long because you have write access.**
@@ -443,28 +440,38 @@ as a verb that does not exist. It cannot tell you whether anything works. Use
   durable one. Confusing the two poisons the store with confident stale facts.
 - **A bullet is a durable lesson**: something measured, surprising, and still true
   next month. If it would not change what the next person does, do not write it.
+- **Start every NEW bullet with one of four kinds**, spelled exactly, lower case:
+  ` + "`conclusion:`" + `, ` + "`decision:`" + `, ` + "`gotcha:`" + ` or ` + "`pointer:`" + `. With ` + "`append`" + ` that is the
+  start of ` + "`--text`" + ` (` + "`--text 'gotcha: <the lesson>'`" + `); the store adds the
+  ` + "`- `" + ` and the date, so the bullet reads ` + "`- YYYY-MM-DD: gotcha: <the lesson>`" + `. Do
+  not type a dash or a date yourself. ` + "`Decision:`" + ` is an unknown kind, not a
+  decision. A missing or unknown kind is only a warning today, so read the warning
+  rather than relying on a refusal.
+- 🔴 **NEVER add an ` + "`OPEN:`" + ` or ` + "`RESOLVED`" + ` bullet.** Those lifecycle markers are
+  frozen: a write that adds one is refused (exit 6). Track unfinished work in a task
+  instead, and record its outcome as a ` + "`conclusion:`" + ` bullet. The one edit allowed is
+  flipping an existing ` + "`OPEN:`" + ` to ` + "`RESOLVED <sha>:`" + ` in place, with ` + "`put`" + `.
 - ` + "`search`" + ` and ` + "`recall`" + ` the scope BEFORE writing, and prefer ` + "`append`" + ` to a
   rewrite — so you extend the existing entry instead of forking a second one.
 - **Tell the operator what you wrote**, naming the scope and the entry.
 
-🔴 **YOUR WRITES ARE UNVALIDATED.** The operator's mandated post-write check is
-` + "`cairn sync && cairn-validate --scope <scope>`" + `. ` + "`cairn-validate`" + ` is a SEPARATE
-binary — a launcher over a writer-side module that exists only on his own machines
-and is deliberately absent from the client's repository — so it is not installed in
-your instance and you cannot run it. There is no substitute for it. Do not invent one
-and do not report a write as validated.
+🔴 **CHECK A ` + "`put`" + ` OR ` + "`create`" + ` DRAFT BEFORE YOU SEND IT:** ` + "`cairn sync`" + `, then
+` + "`cairn validate --file <draft> --scope <scope> --ref <entry>`" + `. It is offline, judges the
+draft against your cached copy of that entry, prints the same findings blocks as the
+post-write check below, and exits 5 for a draft the write would refuse — including
+one that adds an ` + "`OPEN:`" + `/` + "`RESOLVED`" + ` marker. Edit a COPY of the entry, never the
+cached file itself, or it is compared with itself. Without a cached copy every marker
+already in the draft counts as new.
 
-What you CAN run is ` + "`cairn validate --scope <scope>`" + ` — one word, a subcommand of
-the client you have, and a DIFFERENT and WEAKER check. Run it after every write.
-⚠ It reports how many of the scope's entries parse, and alongside that it prints one
-findings block per write-protocol hazard it can see — a dropped line means content is
-ALREADY lost; an out-of-reach marker means no reader will ever surface it. 🔴 **The
-blocks you must read are whatever that command prints on the day you run it, never a
-list memorised from this prompt.** The client GAINS blocks as the write protocol
-learns new hazards, so any enumeration written here is stale the next time it grows.
-Read EVERY block its output contains; a hazard you skipped because this prompt did
-not name it is still silent loss. It is still not the mandated check and it still
-exits 0 over findings it only reports, so a clean result from it is not evidence your
+🔴 **AFTER EVERY WRITE, run ` + "`cairn validate --scope <scope>`" + `.** It reports how many of
+the scope's entries parse, and alongside that it prints one findings block per
+write-protocol hazard it can see — a dropped line means content is ALREADY lost; an
+out-of-reach marker means no reader will ever surface it. 🔴 **The blocks you must read
+are whatever that command prints on the day you run it, never a list memorised from
+this prompt.** The client GAINS blocks as the write protocol learns new hazards, so any
+enumeration written here is stale the next time it grows. Read EVERY block its output
+contains; a hazard you skipped because this prompt did not name it is still silent
+loss. It exits 0 over findings it only reports, so a clean exit is not evidence your
 bullet is well-formed.
 
 🔴 **WHICH WRITE ROUTE YOU USE DECIDES WHICH FAILURES ARE EVEN POSSIBLE — that is
@@ -472,21 +479,19 @@ why ` + "`append`" + ` is preferred above, and the reason is not style.**
 ` + "`cairn append`" + ` is guarded AT THE SERVER, which refuses a multi-line ` + "`text`" + `
 outright (exit 6) and builds the bullet line itself — so on that route a dropped line
 or an out-of-reach marker is structurally impossible, not merely reported after the
-fact. ` + "`cairn put`" + ` and ` + "`cairn create`" + ` run the loader ONLY and have no such
-guard: they accept a headless bullet, and the content is then lost to every reader.
-**So prefer ` + "`append`" + `. When you must ` + "`put`" + `, every findings block that
+fact. ` + "`cairn put`" + ` and ` + "`cairn create`" + ` never check for either: they will store a
+headless bullet, and the content is then lost to every reader. **So prefer
+` + "`append`" + `. When you must ` + "`put`" + `, every findings block that
 ` + "`cairn validate --scope <scope>`" + ` prints is the only thing between you and silent
 loss — read all of them; do not just check the exit code.**
 
 ⚠ ` + "`cairn append`" + ` writes to the store and does not touch your local cache, so
 anything reading the cache after a write is reading the PRE-WRITE bytes unless it
-syncs first. ` + "`cairn validate`" + ` syncs by default; if you pass ` + "`--no-sync`" + ` you are
-validating bytes your write never reached.
+syncs first. ` + "`cairn validate --scope`" + ` syncs by default; if you pass ` + "`--no-sync`" + ` you
+are validating bytes your write never reached.
 
-So, every time you write: run the weaker check, then **say that the write was not
-fully validated**, naming the scope. The rules above are the whole protocol you can
-honour here. The canonical one lives on the operator's own machines — one copy,
-deliberately — and running it is his step, not yours.
+So, every time you write: check the draft if it is a file, run the post-write check,
+read every block it prints, and tell the operator the scope and the entry you wrote.
 `
 
 // chiefPluginSection is concatenated ONLY when the plugin interface is on
