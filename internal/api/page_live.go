@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -110,6 +111,7 @@ type liveSnap struct {
 
 // pageFeed is one page's shared read (pageLive).
 type pageFeed struct {
+	logger *log.Logger
 	// rmu serializes the feed's reads, so a slow read never hands out an
 	// older snapshot after a newer one (audit round 2, #1556 🟡2).
 	rmu  sync.Mutex
@@ -139,8 +141,8 @@ type pageLive struct {
 // subscribe registers a stream of page id under every key of keys (each
 // capped: keys[i] at caps[i]) and pageLiveTotal in all; read is how the
 // page's feed reads it (the first stream's, as the page's owner). ok false
-// when a share is full.
-func (p *pageLive) subscribe(id int64, keys []string, caps []int, read func() liveSnap) (snaps <-chan liveSnap, leave func(), ok bool) {
+// when a share is full. logger takes a panic of the feed's goroutines.
+func (p *pageLive) subscribe(logger *log.Logger, id int64, keys []string, caps []int, read func() liveSnap) (snaps <-chan liveSnap, leave func(), ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.feeds == nil {
@@ -156,9 +158,9 @@ func (p *pageLive) subscribe(id int64, keys []string, caps []int, read func() li
 	}
 	f := p.feeds[id]
 	if f == nil {
-		f = &pageFeed{subs: map[chan liveSnap]struct{}{}, read: read, stop: make(chan struct{}), idleEvery: pageLiveIdle, debounce: pageLiveDebounce}
+		f = &pageFeed{logger: logger, subs: map[chan liveSnap]struct{}{}, read: read, stop: make(chan struct{}), idleEvery: pageLiveIdle, debounce: pageLiveDebounce}
 		p.feeds[id] = f
-		go p.idle(id, f, f.idleEvery)
+		safeGo(f.logger, "page live feed", func() { p.idle(id, f, f.idleEvery) })
 	}
 	c := make(chan liveSnap, 1)
 	f.subs[c] = struct{}{}
@@ -210,7 +212,11 @@ func (p *pageLive) wake(id int64) {
 		return
 	}
 	f.pending = true
-	time.AfterFunc(f.debounce, func() { p.refresh(id, f) })
+	// The timer's own goroutine: a panic in the read must not end the process.
+	time.AfterFunc(f.debounce, func() {
+		defer recoverGoroutine(f.logger, "page live read")
+		p.refresh(id, f)
+	})
 }
 
 // snapshot reads page id's feed now, on the same serialized path as the
@@ -423,7 +429,7 @@ func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64,
 		st, err := s.liveRead(rctx, id)
 		return liveSnap{version: st.version, data: st.data, ok: err == nil}
 	}
-	snaps, leave, ok := s.pageState.live.subscribe(id, keys, caps, read)
+	snaps, leave, ok := s.pageState.live.subscribe(s.logger, id, keys, caps, read)
 	if !ok {
 		pageLiveBusy(w)
 		return
