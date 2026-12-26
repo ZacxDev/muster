@@ -3,6 +3,7 @@ package errlog
 import (
 	"regexp"
 	"strings"
+	"sync/atomic"
 )
 
 // SCRUBBING: what an error's text may be once it LEAVES the install — `muster
@@ -126,7 +127,7 @@ const scrubClauseEnd = ",;.):"
 func Scrub(message string) string {
 	words := strings.Fields(Normalise(RedactMessage(message)))
 	out := make([]string, 0, len(words))
-	naming, validFor, prev := false, false, ""
+	naming, validFor, afterNot, prev := false, false, false, ""
 	for _, w := range words {
 		core := strings.Trim(w, scrubEdge)
 		if core == "" { // punctuation alone (a quoted value Normalise emptied): it ends a name
@@ -147,10 +148,17 @@ func Scrub(message string) string {
 		}
 		out = append(out, lead+core+trail)
 		ends := strings.ContainsAny(trail, scrubClauseEnd)
+		// A certificate's "valid for A, B, C" is ONE list of names: a comma
+		// inside it does not end the name, only "not" or the message's end.
+		if validFor && !afterNot && strings.HasSuffix(trail, ",") {
+			ends = false
+		}
 		switch {
 		case naming:
 			naming = !ends
-		case keep && (scrubNamers[lower] || (lower == "for" && prev == "valid") || (lower == "not" && validFor)):
+		case keep && (scrubNamers[lower] || (lower == "for" && prev == "valid") || (lower == "not" && validFor) ||
+			// "session not found: <name>", "user not found: <name>"
+			(lower == "found" && prev == "not" && strings.HasSuffix(trail, ":"))):
 			// A naming word names what follows; a trailing ':' names too
 			// ("session: <name>"), other punctuation ends it first.
 			naming = !ends || strings.HasSuffix(trail, ":")
@@ -158,33 +166,52 @@ func Scrub(message string) string {
 		if lower == "for" && prev == "valid" {
 			validFor = true
 		}
+		if lower == "not" && validFor {
+			afterNot = true
+		}
 		prev = lower
 	}
 	return strings.Join(out, " ")
 }
 
-// Shapes a code location may leave in (ScrubLocation): a route pattern or a
-// static path (muster's own, registered constants), and a Go function name.
+// Shapes a Go function name may leave in (ScrubLocation): one of muster's
+// own packages (a module-relative path under internal/ or cmd/, as
+// PanicLocation writes it, or a known short package name), then a function or
+// a method — "internal/api.(*Server).handleX", "mirrorhost.(*Client).Run",
+// "telemetry.Setup" — optionally a closure's ".funcN".
 var (
-	locRoute = regexp.MustCompile(`^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?/[A-Za-z0-9_{}./~-]*$`)
-	locFunc  = regexp.MustCompile(`^[a-z][a-z0-9_/]*\.[A-Za-z0-9_().*]+$`)
+	locFunc      = regexp.MustCompile(`^(?:internal|cmd)/[a-z0-9_]+(?:/[a-z0-9_]+)*\.(?:\(\*?[A-Za-z_][A-Za-z0-9_]*\)\.)?[A-Za-z_][A-Za-z0-9_]*(?:\.func[0-9]+(?:\.[0-9]+)*)?$`)
+	locShortFunc = regexp.MustCompile(`^(?:mirrorhost|mirror|telemetry|githubapp|errlog|api|asklog)\.(?:\(\*?[A-Za-z_][A-Za-z0-9_]*\)\.)?[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-// locWords are the plain words a location may be besides the vocabulary:
-// sources, runtimes and answer methods (errlog's own callers').
+// locWords are the plain words a location may be (each word of it): errlog's
+// own callers' — sources, runtimes and answer methods.
 var locWords = map[string]bool{"page": true, "unmatched": true, "claude-code": true, "opencode": true, "typed": true, "relayed": true,
-	"escape": true, "message": true, "server": true, "mirror": true, "browser": true, "job": true}
+	"escape": true, "message": true, "server": true, "mirror": true, "browser": true, "job": true, "telemetry": true}
 
-// ScrubLocation is a code location as it may leave the install: a route
-// pattern, a static path, a Go function name, or plain known words — else
-// ScrubMark. An allow-list of SHAPES, so a future caller that hands in a
-// name or an address as a location leaks nothing.
+// knownPath reports whether a route pattern or a /static/ path is one muster
+// itself registers or serves (SetKnownPath: internal/api installs it, from
+// its registered routes and its served files). Unset, no path is known.
+var knownPath atomic.Pointer[func(string) bool]
+
+// SetKnownPath installs knownPath.
+func SetKnownPath(fn func(string) bool) { knownPath.Store(&fn) }
+
+// ScrubLocation is a code location as it may leave the install, else
+// ScrubMark: a route pattern muster registers or a /static/ file it serves
+// (knownPath, never a pattern guess: "/srv/zach/x" and "/static/zach.js"
+// are not), a Go function name of muster's own packages (locFunc,
+// locShortFunc: "zach.laptop" and "acme.example" are not), or known plain
+// words (locWords).
 func ScrubLocation(loc string) string {
-	if loc == "" || locRoute.MatchString(loc) || locFunc.MatchString(loc) {
+	if loc == "" || locFunc.MatchString(loc) || locShortFunc.MatchString(loc) {
+		return loc
+	}
+	if fn := knownPath.Load(); fn != nil && (*fn)(loc) {
 		return loc
 	}
 	for _, w := range strings.Split(loc, " ") {
-		if !locWords[w] && !scrubVocabulary[w] {
+		if !locWords[w] {
 			return ScrubMark
 		}
 	}

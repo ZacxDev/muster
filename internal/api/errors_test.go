@@ -311,3 +311,36 @@ func TestAnAttemptWithNoLogSaysNothingOfAMissingReason(t *testing.T) {
 		}
 	}
 }
+
+// TestALocationLeavesAsAPathOnlyWhenThisServerHasIt: with internal/api's
+// knownPath, a registered route pattern and a served /static/ file leave;
+// a path of the same shape that is not one does not.
+func TestALocationLeavesAsAPathOnlyWhenThisServerHasIt(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET /agents/{name}":        "GET /agents/{name}",
+		"POST /telemetry/errors":    "POST /telemetry/errors",
+		"/static/js/page-errors.js": "/static/js/page-errors.js",
+		"/static/zach.js":           errlog.ScrubMark,
+		"GET /agents/zach":          errlog.ScrubMark,
+		"/srv/zach/x":               errlog.ScrubMark,
+	} {
+		if got := errlog.ScrubLocation(in); got != want {
+			t.Errorf("ScrubLocation(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestAnUnknownMirrorKindIsOther: a host's kind muster does not list is
+// recorded as mirror.other; a listed one as itself.
+func TestAnUnknownMirrorKindIsOther(t *testing.T) {
+	s, _, rec, mem := errorsRig(t)
+	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: "tunnel.zachs-laptop", Message: "x"})
+	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: mirror.HostErrorPasteFailed, Message: "y"})
+	kinds := map[string]bool{}
+	for _, r := range errorRows(t, rec, mem) {
+		kinds[r.Kind] = true
+	}
+	if !kinds["mirror.other"] || !kinds["mirror.paste.failed"] || len(kinds) != 2 {
+		t.Errorf("kinds %v", kinds)
+	}
+}

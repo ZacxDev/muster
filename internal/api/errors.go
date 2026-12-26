@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"net/http"
 	"path"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/web"
 )
 
 // ---------------------------------------------------------------------------
@@ -117,7 +119,9 @@ type hostVersions interface {
 // MirrorHostError is THE hub's host-error hook (mirror.Service.SetHostErrorNotify;
 // internal/cmd/server): a host's own report of its errors, over its tunnel.
 func (s *Server) MirrorHostError(owner int64, host string, r mirror.HostErrorReport) {
-	s.recordError(errlog.Event{Source: errlog.SourceMirror, Kind: "mirror." + r.Kind, Message: r.Message, Location: r.Where,
+	// Only a kind the mirror package names (mirror.HostErrorKinds) is kept: a
+	// host's own string could name anything.
+	s.recordError(errlog.Event{Source: errlog.SourceMirror, Kind: "mirror." + mirror.KnownHostErrorKind(r.Kind), Message: r.Message, Location: r.Where,
 		MirrorVersion: r.MirrorVersion, ClaudeVersion: r.ClaudeVersion, Origin: host, Count: r.Count, At: r.At})
 }
 
@@ -134,6 +138,42 @@ func (s *Server) recordAskFailure(a askattempt.Attempt) {
 	}
 	s.recordError(errlog.Event{Source: errlog.SourceMirror, Kind: "ask." + a.Reason, Message: askattempt.Reasons[a.Reason].Text,
 		Location: a.Runtime + " " + a.Method, MirrorVersion: mv, ClaudeVersion: cv, Origin: a.Host})
+}
+
+// The error log's known paths (errlog.ScrubLocation): a location leaves the
+// install as a path only when it is a route pattern this server registers or
+// a /static/ file it serves.
+func init() { errlog.SetKnownPath(knownErrorPath) }
+
+// registeredPatterns is every route pattern RegisterRoutes registers.
+var registeredPatterns = sync.OnceValue(func() map[string]bool {
+	m := patternSet{}
+	RegisterRoutes(m)
+	return m
+})
+
+// patternSet is a Mux that records patterns.
+type patternSet map[string]bool
+
+func (p patternSet) Handle(pattern string, _ http.Handler) { p[pattern] = true }
+func (p patternSet) HandleFunc(pattern string, _ func(http.ResponseWriter, *http.Request)) {
+	p[pattern] = true
+}
+
+// knownErrorPath reports whether p is a registered route pattern or a
+// /static/ file this server serves.
+func knownErrorPath(p string) bool {
+	if registeredPatterns()[p] {
+		return true
+	}
+	// web.Files' root holds the static/ directory; a path that is not clean
+	// ("/static/../x") is never one.
+	rest, ok := strings.CutPrefix(p, "/static/")
+	if !ok || rest == "" || path.Clean(p) != p {
+		return false
+	}
+	_, err := fs.Stat(web.Files, strings.TrimPrefix(p, "/"))
+	return err == nil
 }
 
 // errorLogPruneEvery is how often the attention sweep prunes the log.

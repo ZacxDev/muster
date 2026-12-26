@@ -124,11 +124,11 @@ func (c *Client) keepAgain(r mirror.HostErrorReport) {
 func (c *Client) reportTunnel(err error, welcomed bool) {
 	switch {
 	case errors.Is(err, ErrUnauthorized):
-		c.ReportError("tunnel.unauthorized", "mirrorhost.(*Client).Run", err)
+		c.ReportError(mirror.HostErrorTunnelUnauthorized, "mirrorhost.(*Client).Run", err)
 	case welcomed:
-		c.ReportError("tunnel.lost", "mirrorhost.(*Client).Run", err)
+		c.ReportError(mirror.HostErrorTunnelLost, "mirrorhost.(*Client).Run", err)
 	default:
-		c.ReportError("tunnel.connect", "mirrorhost.(*Client).Run", err)
+		c.ReportError(mirror.HostErrorTunnelConnect, "mirrorhost.(*Client).Run", err)
 	}
 }
 
@@ -140,7 +140,7 @@ func (h *hostSide) pasteFailed(err error) error {
 	// paste's ordinary outcomes, not the host failing.
 	if err != nil && pasteRefusalOf(err) == "" && !errors.Is(err, errNotClaudeNow) &&
 		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		h.c.ReportError("paste.failed", "mirrorhost.(*hostSide).paste", err)
+		h.c.ReportError(mirror.HostErrorPasteFailed, "mirrorhost.(*hostSide).paste", err)
 	}
 	return err
 }

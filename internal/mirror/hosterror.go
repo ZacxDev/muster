@@ -31,6 +31,29 @@ import (
 // TypeHostError is the host → muster message carrying Msg.HostError.
 const TypeHostError = "host-error"
 
+// The kinds a host reports (mirrorhost errreport.go): THE ONE LIST, so a
+// kind muster does not know (a newer host's, or one that names something)
+// is recorded as HostErrorOther (internal/api MirrorHostError), never as sent.
+const (
+	HostErrorTunnelConnect      = "tunnel.connect"
+	HostErrorTunnelUnauthorized = "tunnel.unauthorized"
+	HostErrorTunnelLost         = "tunnel.lost"
+	HostErrorPasteFailed        = "paste.failed"
+	HostErrorOther              = "other"
+)
+
+// HostErrorKinds is every kind above but HostErrorOther.
+var HostErrorKinds = map[string]bool{HostErrorTunnelConnect: true, HostErrorTunnelUnauthorized: true, HostErrorTunnelLost: true,
+	HostErrorPasteFailed: true}
+
+// KnownHostErrorKind is k when HostErrorKinds names it, else HostErrorOther.
+func KnownHostErrorKind(k string) string {
+	if HostErrorKinds[k] {
+		return k
+	}
+	return HostErrorOther
+}
+
 // HostErrorReport is one of a host's errors: a stable kind, the error's
 // text, where in the host's code, how many times since the last report and
 // when last. The versions are filled in by muster from the connection's
