@@ -166,7 +166,9 @@ func TestAFullIntakeAnswers507(t *testing.T) {
 	h, _, intake, report, _, _ := intakeRig(t)
 	intake.Budget = errlog.IntakeBudget{RowsPerHour: 3}
 	row := func(i int, count int64) errlog.ReportedError {
-		return errlog.ReportedError{Fingerprint: fmt.Sprintf("%016x", i), Source: errlog.SourceServer, Kind: "k", Count: count}
+		// A distinct location each: the intake keys a row by its OWN
+		// fingerprint of the fields, not the one sent.
+		return errlog.ReportedError{Fingerprint: fmt.Sprintf("%016x", i), Source: errlog.SourceServer, Kind: "k", Location: fmt.Sprintf("internal/x.f%d", i), Count: count}
 	}
 	b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{row(0, 1), row(1, 1), row(2, 1)}})
 	if rec := intakePost(h, report, string(b)); rec.Code != http.StatusAccepted {

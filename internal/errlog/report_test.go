@@ -132,8 +132,15 @@ func TestAPassSendsOnlyWhatChangedAndKeepsItsPlaceOnAFailure(t *testing.T) {
 	if n, err := r.Pass(ctx); n != 1 || err != nil {
 		t.Fatalf("first pass: %d, %v", n, err)
 	}
+	// The next pass sends the newest rows once more (the overlap: a write
+	// not yet committed when the first read); the one after, nothing.
 	clk.tick()
-	if n, err := r.Pass(ctx); n != 0 || err != nil || f.count() != 1 {
+	if n, err := r.Pass(ctx); n > 1 || err != nil {
+		t.Fatalf("the overlap's pass: %d, %v", n, err)
+	}
+	sentBefore := f.count()
+	clk.tick()
+	if n, err := r.Pass(ctx); n != 0 || err != nil || f.count() != sentBefore {
 		t.Fatalf("a pass with nothing new: %d, %v, %d batches", n, err, f.count())
 	}
 	_, _ = m.Record(ctx, []Event{{At: t0.Add(time.Minute), Source: SourceServer, Kind: "http.502", Message: "b"}})
@@ -164,7 +171,7 @@ func TestALargeLogIsSentInBatches(t *testing.T) {
 	ctx := context.Background()
 	var evs []Event
 	for i := range ReportBatchMax + 7 {
-		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "pkg.f" + itoa(i)})
+		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "internal/x.f" + itoa(i)})
 	}
 	_, _ = m.Record(ctx, evs)
 	f := &fakeIntake{}
@@ -297,7 +304,12 @@ func TestAnOldEventTimeIsStillReported(t *testing.T) {
 	clk.tick()
 	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceMirror, Kind: "b", Message: "b", Origin: "h"}}) // older than the first
 	clk.tick()
-	if n, err := r.Pass(ctx); n != 1 || err != nil || f.reports[1].Errors[0].Kind != "b" {
+	n, err := r.Pass(ctx)
+	sentB := false
+	for _, e := range f.reports[len(f.reports)-1].Errors {
+		sentB = sentB || e.Kind == "b"
+	}
+	if n < 1 || err != nil || !sentB {
 		t.Errorf("an old event time was not sent: %d, %v", n, err)
 	}
 }
@@ -328,20 +340,21 @@ func TestTheIntakeHoldsEachInstallToItsShare(t *testing.T) {
 	in := &MemIntake{}
 	ctx := context.Background()
 	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	fp := func(i int) string { return fmt.Sprintf("%016x", i) }
+	loc := func(i int) string { return fmt.Sprintf("internal/x.f%d", i) }
+	fp := func(i int) string { return SharedFingerprint("k", "", loc(i)) }
 	at := func(i int) time.Time { return t0.Add(time.Duration(i) * time.Second) }
 	now := t0.Add(48 * time.Hour)
 	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
 		rep := Batch{Format: ReportFormat, InstallID: a}
 		for i := start + 1; i <= start+ReportBatchMax; i++ {
-			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: at(i)})
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Location: loc(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: at(i)})
 		}
 		if _, err := in.Take(ctx, rep, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	one := func(install string, i int, seen time.Time) error {
-		_, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: seen}}}, now)
+		_, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: fp(i), Location: loc(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: seen}}}, now)
 		return err
 	}
 	if err := one(a, 5000, at(5000)); err != nil {
@@ -373,7 +386,7 @@ func TestTheIntakeHoldsEachInstallToItsShare(t *testing.T) {
 // sending oldest first AND the intake refusing past the share (the round-2
 // finding: 0 delivered).
 func TestAFullShareStillLetsNewErrorsArrive(t *testing.T) {
-	clk := &testClock{t: t0}
+	clk := &testClock{t: t0.Add(2 * time.Hour)} // later than every earlier error
 	m := &Mem{Now: clk.now}
 	in := &MemIntake{Budget: IntakeBudget{RowsPerHour: 100000}}
 	ctx := context.Background()
@@ -389,7 +402,7 @@ func TestAFullShareStillLetsNewErrorsArrive(t *testing.T) {
 	t.Cleanup(srv.Close)
 	var evs []Event
 	for i := range 1100 {
-		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "pkg.f" + itoa(i)})
+		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "internal/x.f" + itoa(i)})
 	}
 	_, _ = m.Record(ctx, evs)
 	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}, Now: clk.now}
@@ -397,7 +410,7 @@ func TestAFullShareStillLetsNewErrorsArrive(t *testing.T) {
 	_, _ = r.Pass(ctx)
 	for pass := range 3 {
 		clk.tick()
-		loc := "pkg.new" + itoa(pass)
+		loc := "internal/x.new" + itoa(pass)
 		_, _ = m.Record(ctx, []Event{{At: clk.now(), Source: SourceServer, Kind: "k", Message: "m", Location: loc}})
 		clk.tick()
 		if _, err := r.Pass(ctx); err != nil {
@@ -475,5 +488,52 @@ func TestTheReportedFingerprintIsTheScrubbedOnes(t *testing.T) {
 	}
 	if strings.Contains(errs[0].Message, "zachs") || strings.Contains(errs[0].Message, "payroll") {
 		t.Errorf("message %q", errs[0].Message)
+	}
+}
+
+// TestAProbeThatTheBudgetRefusesEvictsNobody: with the table full and the
+// hour's new rows spent, a report from a fresh install id stores nothing
+// (ErrIntakeFull) AND deletes nothing — the least recently active install's
+// rows survive. Red with the table's eviction run before the budget's check
+// (the round-3 finding).
+func TestAProbeThatTheBudgetRefusesEvictsNobody(t *testing.T) {
+	in := &MemIntake{MaxRows: 2, Budget: IntakeBudget{RowsPerHour: 2}}
+	ctx := context.Background()
+	id := func(c byte) string { return strings.Repeat(string(c), 32) }
+	row := func(loc string) ReportedError {
+		return ReportedError{Fingerprint: "0123456789abcdef", Source: SourceServer, Kind: "k", Location: loc, Count: 1}
+	}
+	if _, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: id('a'), Errors: []ReportedError{row("internal/x.f1")}}, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: id('b'), Errors: []ReportedError{row("internal/x.f2")}}, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: id('c'), Errors: []ReportedError{row("internal/x.f3")}}, t0.Add(2*time.Minute)); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("the probe: %v", err)
+	}
+	rows, _ := in.Rows(ctx, time.Time{})
+	if len(rows) != 2 || rows[0].InstallID == id('c') || rows[1].InstallID == id('c') {
+		t.Errorf("after the probe: %+v; want a's and b's rows, untouched", rows)
+	}
+	// CONTROL: the next hour has budget, and the same report evicts the least
+	// recently active install (a) to land.
+	if _, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: id('c'), Errors: []ReportedError{row("internal/x.f3")}}, t0.Add(2*time.Hour)); err != nil {
+		t.Errorf("CONTROL, the next hour: %v", err)
+	}
+}
+
+// TestTheIntakeStoresItsOwnFingerprint: whatever fingerprint a sender claims,
+// the row holds SharedFingerprint over its re-scrubbed fields.
+func TestTheIntakeStoresItsOwnFingerprint(t *testing.T) {
+	in := &MemIntake{}
+	_, err := in.Take(context.Background(), Batch{Format: ReportFormat, InstallID: strings.Repeat("a", 32), Errors: []ReportedError{{
+		Fingerprint: "ffffffffffffffff", Source: SourceServer, Kind: "k", Location: "internal/x.f", Message: "lookup zachs-laptop: no such host", Count: 1}}}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := in.Rows(context.Background(), time.Time{})
+	if want := SharedFingerprint("k", "lookup zachs-laptop: no such host", "internal/x.f"); len(rows) != 1 || rows[0].Fingerprint != want {
+		t.Errorf("rows %+v; want the fingerprint %s", rows, want)
 	}
 }

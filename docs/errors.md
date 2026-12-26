@@ -182,8 +182,11 @@ sent twice counts once), and takes at most 20 reports an hour from one
 install and 3000 from all. It holds at most 50000 rows, 1000 per install:
 past its share an install's newer error replaces its oldest, so new errors
 always land. New rows (2000) and new installs (100) are budgeted per hour
-across every install, so one key holder cannot fill it, and a full table
-first evicts its least recently active install. When a report's new rows
+across every install — counted from the table itself, so the budget holds
+across restarts and replicas — so one key holder cannot fill it; a full
+table evicts its least recently active install, but only for a row the
+budget has room for. The intake stores its own fingerprint of each error,
+computed from the fields as it scrubbed them, never the sender's. When a report's new rows
 still find no room it answers **507**, and the reporter keeps them to send
 again. A row is deleted 90 days after it was last
 received, and 180 days after it was first, however often it is re-sent. It

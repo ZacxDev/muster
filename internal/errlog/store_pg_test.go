@@ -240,17 +240,18 @@ func TestPGIntakeEvictsAnInstallsOldestPastItsShare(t *testing.T) {
 	ctx := context.Background()
 	const a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	now := t0.Add(48 * time.Hour)
-	fp := func(i int) string { return fmt.Sprintf("%016x", i) }
+	loc := func(i int) string { return fmt.Sprintf("internal/x.f%d", i) }
+	fp := func(i int) string { return SharedFingerprint("k", "", loc(i)) }
 	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
 		rep := Batch{Format: ReportFormat, InstallID: a}
 		for i := start + 1; i <= start+ReportBatchMax; i++ {
-			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Duration(i) * time.Second)})
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Location: loc(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Duration(i) * time.Second)})
 		}
 		if _, err := in.Take(ctx, rep, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	newer := Batch{Format: ReportFormat, InstallID: a, Errors: []ReportedError{{Fingerprint: fp(9999), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Hour)}}}
+	newer := Batch{Format: ReportFormat, InstallID: a, Errors: []ReportedError{{Fingerprint: fp(9999), Location: loc(9999), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Hour)}}}
 	if _, err := in.Take(ctx, newer, now); err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +263,15 @@ func TestPGIntakeEvictsAnInstallsOldestPastItsShare(t *testing.T) {
 	if len(rows) != IntakeInstallRows || !have[fp(9999)] || have[fp(1)] {
 		t.Errorf("%d rows; the newer kept %v, the oldest kept %v", len(rows), have[fp(9999)], have[fp(1)])
 	}
-	other := Batch{Format: ReportFormat, InstallID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Errors: []ReportedError{{Fingerprint: fp(1), Source: SourceServer, Kind: "k", Count: 1}}}
-	if _, err := in.Take(ctx, other, now); !errors.Is(err, ErrIntakeFull) {
-		t.Errorf("a second new install in an hour of one: %v", err)
+	// A fresh intake — a restart, or another replica — counts the hour from
+	// the table, so the budget holds.
+	again := NewPGIntake(s)
+	again.Budget = IntakeBudget{RowsPerHour: 100000, InstallsPerHour: 1}
+	other := Batch{Format: ReportFormat, InstallID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Errors: []ReportedError{{Fingerprint: fp(1), Location: loc(1), Source: SourceServer, Kind: "k", Count: 1}}}
+	if _, err := again.Take(ctx, other, now); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("a second new install in an hour of one, on a fresh intake: %v", err)
+	}
+	if _, err := again.Take(ctx, other, now.Add(2*time.Hour)); err != nil {
+		t.Errorf("CONTROL, the next hour: %v", err)
 	}
 }

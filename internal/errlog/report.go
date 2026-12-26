@@ -56,7 +56,8 @@ const (
 	ReportFirstAfter = time.Minute
 	ReportBackoff    = time.Minute
 	ReportBackoffMax = 6 * time.Hour
-	// ReportOverlap is how far behind a pass's start its cursor stays.
+	// ReportOverlap is how far behind the newest written_at a pass read its
+	// cursor stays, for the pass that first read it (Pass).
 	ReportOverlap = 5 * time.Second
 	reportTimeout = 30 * time.Second
 )
@@ -140,6 +141,9 @@ type ReportState struct {
 	// last tried; LastError why the last attempt failed ("" when it did not).
 	LastSuccess, LastAttempt time.Time
 	LastError                string
+	// SeenThrough is the newest written_at the last successful pass read
+	// (SentThrough stays an overlap behind it for one pass).
+	SeenThrough time.Time
 }
 
 // StateStore keeps the ReportState.
@@ -224,7 +228,6 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("errlog: report state: %w", err)
 	}
 	r.setStatus(st)
-	passStart := r.now()
 	rows, err := r.Store.Rows(ctx, time.Time{}, MaxRows+len(Sources))
 	if err != nil {
 		return 0, err
@@ -249,12 +252,19 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 	// NEWEST first: an intake that holds this install to a share keeps its
 	// most recent errors, so what happened last always arrives.
 	sort.SliceStable(errs, func(i, j int) bool { return errs[i].LastSeen.After(errs[j].LastSeen) })
-	// The cursor never passes passStart - ReportOverlap: a row whose write
-	// had not committed when it was read (a write's time is taken before its
-	// commit) is read by the next pass. Rows written in that window are sent
-	// once more, which the intake takes as the same rows.
-	if limit := passStart.Add(-ReportOverlap); through.After(limit) {
-		through = limit
+	// The cursor's overlap, in the DATABASE's clock (written_at's): a pass
+	// that reads a newer written_at than any before (SeenThrough) keeps its
+	// cursor ReportOverlap behind it, so a row whose write had not committed
+	// when it was read — with an earlier written_at — is read by the next
+	// pass; that next pass, reading nothing newer, moves the cursor up to it.
+	// So a row near the end is sent at most twice, which the intake takes as
+	// the same row.
+	seen := through
+	if seen.After(st.SeenThrough) {
+		through = seen.Add(-ReportOverlap)
+		if through.Before(st.SentThrough) {
+			through = st.SentThrough
+		}
 	}
 	st.LastAttempt = r.now()
 	head := Batch{Format: ReportFormat, InstallID: st.InstallID, Version: r.Version, SentAt: r.now().UTC()}
@@ -268,7 +278,7 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 		}
 		sent += len(batch)
 	}
-	st.SentThrough, st.LastSuccess, st.LastError = through, st.LastAttempt, ""
+	st.SentThrough, st.SeenThrough, st.LastSuccess, st.LastError = through, seen, st.LastAttempt, ""
 	r.save(ctx, st)
 	return sent, nil
 }
@@ -442,15 +452,15 @@ func (s *PGState) Load(ctx context.Context) (ReportState, error) {
 		return ReportState{}, err
 	}
 	var st ReportState
-	var through, success, attempt *time.Time
-	if err := s.pg.pool.QueryRow(ctx, `SELECT install_id, sent_through, last_success_at, last_attempt_at, last_error FROM error_report_state WHERE singleton`).
-		Scan(&st.InstallID, &through, &success, &attempt, &st.LastError); err != nil {
+	var through, success, attempt, seen *time.Time
+	if err := s.pg.pool.QueryRow(ctx, `SELECT install_id, sent_through, last_success_at, last_attempt_at, last_error, seen_through FROM error_report_state WHERE singleton`).
+		Scan(&st.InstallID, &through, &success, &attempt, &st.LastError, &seen); err != nil {
 		return ReportState{}, err
 	}
 	for _, p := range []struct {
 		src *time.Time
 		dst *time.Time
-	}{{through, &st.SentThrough}, {success, &st.LastSuccess}, {attempt, &st.LastAttempt}} {
+	}{{through, &st.SentThrough}, {success, &st.LastSuccess}, {attempt, &st.LastAttempt}, {seen, &st.SeenThrough}} {
 		if p.src != nil {
 			*p.dst = *p.src
 		}
@@ -466,7 +476,7 @@ func (s *PGState) Save(ctx context.Context, st ReportState) error {
 		}
 		return &t
 	}
-	_, err := s.pg.pool.Exec(sys(ctx), `UPDATE error_report_state SET sent_through = $1, last_success_at = $2, last_attempt_at = $3, last_error = $4 WHERE singleton`,
-		opt(st.SentThrough), opt(st.LastSuccess), opt(st.LastAttempt), cut(st.LastError, MaxMessage))
+	_, err := s.pg.pool.Exec(sys(ctx), `UPDATE error_report_state SET sent_through = $1, last_success_at = $2, last_attempt_at = $3, last_error = $4, seen_through = $5 WHERE singleton`,
+		opt(st.SentThrough), opt(st.LastSuccess), opt(st.LastAttempt), cut(st.LastError, MaxMessage), opt(st.SeenThrough))
 	return err
 }

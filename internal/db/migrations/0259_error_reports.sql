@@ -59,6 +59,9 @@ CREATE TABLE IF NOT EXISTS public.error_report_state (
     sent_through    TIMESTAMPTZ,
     last_success_at TIMESTAMPTZ,
     last_attempt_at TIMESTAMPTZ,
+    -- The newest written_at a pass read: a cursor stays an overlap behind
+    -- it only for the pass that first saw it.
+    seen_through    TIMESTAMPTZ,
     last_error      TEXT        NOT NULL DEFAULT '' CHECK (char_length(last_error) <= 2000)
 );
 
@@ -93,6 +96,8 @@ CREATE TABLE IF NOT EXISTS public.error_reports (
 );
 
 CREATE INDEX IF NOT EXISTS error_reports_received_at ON public.error_reports (received_at);
+-- The hourly budget's count (errlog.IntakeBudget: new rows and installs).
+CREATE INDEX IF NOT EXISTS error_reports_created_at ON public.error_reports (created_at);
 
 ALTER TABLE public.error_reports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.error_reports FORCE  ROW LEVEL SECURITY;
