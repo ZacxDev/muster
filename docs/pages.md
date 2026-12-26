@@ -55,6 +55,7 @@ With the chief turned off, it reads only its own pages, like any agent.
 | `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
+| `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
 | `page_link_revoke{page_id, link_id}` | Revokes a pending or live link at once. Only the page owner's **Let my agents share pages without asking** (on unless they turned it off) lets a tool make a link live. |
 | `page_asset_upload{page_id, path, content_type?}` | Attaches a file — an image, video, audio, 3D model, script, stylesheet, font, WebAssembly or data file — to the page ([below](#assets)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only: a dispatched agent is not offered it (or `page_asset_delete`); with its owner's personal token it uses `muster page asset add`. |
@@ -139,6 +140,12 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
     version, checked under the page's lock. Any other is **409**
     `{"error", "error_code": "stale_version", "current_version"}` and nothing
     is published.
+  - `capabilities` (optional): `{"capabilities": [...], "origins": [...],
+    "reason": "..."}` **asks** you for [capabilities](#capabilities), exactly
+    as `page_capabilities_request` does (a card, or a team page's screen);
+    it never grants anything. Checked before anything is published: a bad
+    capability or origin is **400** and nothing is published. The answer then
+    carries `capabilities: {"status", "granted", "requested"?, "ask_id"?}`.
 - **Every publish rolls.** A published-to page is a rolling one: at 1000
   versions (a normal page stops at 100) it drops its oldest version nothing
   references — never the current version, never one a response was sent at
@@ -149,7 +156,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
 - The answer is **201** `{"page_id", "version", "title", "size",
-  "theme_notes"?, "phone_notes"?, "layout_notes"?}`, `page_update`'s own fields. The version
+  "theme_notes"?, "phone_notes"?, "layout_notes"?, "capabilities"?}`, `page_update`'s own fields. The version
   is labelled `API (token <name>)` in the page's versions.
 
 ## Blocks
@@ -464,13 +471,90 @@ dispatched, so it must not wait for either (put its setup at its top level). Tal
 `muster.upload`: a message posted to the parent window directly is ignored.
 
 Inside the share page's frame the page has **no network**: `fetch`, images
-from elsewhere and fonts from elsewhere are refused by its policy. A small
+from elsewhere and fonts from elsewhere are refused by its policy, unless you
+granted the page [network](#capabilities) to named origins. A small
 image can be inline as a `data:` URI ([which ones a markdown block
 draws](#images-in-a-markdown-block)); a full-size image or a video is an
 [asset](#assets). The policy cannot stop a top-level navigation, so the
 content is served only into a frame: a browser opening `/s/<token>/content`
 on its own (`Sec-Fetch-Dest: document`) gets the link's 404, and only muster's
 shell may frame it (`frame-ancestors 'self'`).
+
+## Capabilities
+
+Every page runs in the [sandbox](#what-a-viewer-sees): no network, no `eval`,
+no WebAssembly, no workers, no fullscreen, no pointer lock, no downloads, no
+camera or microphone, and every send from [your own view](#the-owners-view) of
+a scripted version confirmed (*Send as you?*). An agent that needs more for a
+page — a 3D view from a CDN library, a game, a dashboard that calls an API —
+asks with `page_capabilities_request`, and **you** grant it. Nothing is granted
+by default, and no setting grants a request on its own (unlike
+[sharing](#when-an-agent-shares)): you read each one first.
+
+| capability | what the page gets |
+|---|---|
+| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, `localhost` or a `.localhost` name, a port outside 1 to 65535, a bare `*`, a wildcard over a public suffix or over a domain with public suffixes beneath it (`*.co.uk`, `*.github.io`, `*.amazonaws.com`: the public suffix list), names for your own network (`.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`) and the DNS services that answer with your own machine's address (`nip.io`, `sslip.io`, `xip.io`, `lvh.me`, `localtest.me`, `vcap.me`, `lacolhost.com`, `traefik.me`), a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either; on a server with neither set there is nothing to compare against, so set `MUSTER_PUBLIC_URL`). At most 20. Without `workers`, `worker-src 'none'`. |
+| `wasm` | `'wasm-unsafe-eval'` in `script-src`: WebAssembly. |
+| `eval` | `'unsafe-eval'` in `script-src`. **A plain warning**: code built from text (`eval`, `new Function`) runs, which also makes injected text easier to run. Grant it only to a page you trust. |
+| `workers` | `worker-src blob:` (and network's origins): `new Worker(URL.createObjectURL(blob))`. |
+| `fullscreen` | `allow="fullscreen"` on the frame. |
+| `pointer-lock` | `allow-pointer-lock` in the sandbox. |
+| `downloads` | `allow-downloads` in the sandbox: an `<a download href="blob:…">` the page makes downloads. |
+| `camera`, `microphone` | **Your own view only.** `camera=*` / `microphone=*` in the content's and the shell's `Permissions-Policy`, and on the frame's `allow`. A share link's viewer never gets them, even when granted: a link's viewer is a stranger on their own device, and granting a page *your* camera is not a decision about theirs. |
+| `trusted-sends` | **Your own view only.** `muster.submit` from the page's own script is sent as you at once, without *Send as you?*; the response is still recorded as yours (`by_owner`). Never through a share link (a link's viewer's sends were never confirmed: they are the link's, not yours). |
+
+Whatever is granted, the page never gets `allow-same-origin`, top navigation,
+popups or modals; `frame-ancestors 'self'`, `form-action 'none'` and
+`base-uri 'none'` stay. Its script is never muster's origin and reaches muster
+only through the SDK.
+
+**Asking.** `page_capabilities_request{page_id, capabilities, origins?,
+reason?}` records what the page does not already have as its one pending
+request (a new one replaces it, and its card is withdrawn) and sends you a
+card: the page by its title, who asks, every capability and origin, the
+reason. A request for what the page already has, or the same request again,
+files nothing. New requests are limited per hour: 6 a page, 12 a requester
+(an agent, a session's machine, a script's token) and 20 for you across all
+your pages, counted from the pages' own logs (a restart forgets nothing). Each card decides only the request it describes: a
+card whose request was replaced before it was attached is withdrawn. **Grant** or **Not now**, from muster or your paired phone; an answer
+from a session is refused. A team's page files no card (no person is the
+team): its creator decides on the page's screen. A script publishing [over
+the API](#publishing-a-version-over-the-api) asks the same way.
+
+**The page's screen** lists what the page may do, the waiting request with
+**Grant** and **Decline**, a toggle for each capability and the network
+origins, one per line, with **Save** (behind *Change what this page may do*;
+a page with nothing granted or asked shows one closed *Capabilities*): you can
+turn each one off at any time. **Grant decides exactly the request the screen
+showed you**: if the agent replaced it since, your tap is refused (*That
+request changed. Review it again.*) and nothing is granted. Every change is
+logged on the page, under *Changes*: who requested, granted, revoked or
+declined what, and when. The log keeps the newest 20 requests and the newest
+50 decisions, each kind apart, so it always shows who asked last and what
+you decided. Only a person who may
+manage the page changes it: you, on a team's page its creator; never an
+agent, a share link's viewer or another member of the team.
+
+**A change applies the next time the page is opened** (the shell and the
+page are never cached). The frame's `sandbox` and `allow` attributes and the
+page's headers are built by one function from the same granted set, because
+a browser applies only what both say.
+
+**What you accept when you grant:**
+
+- **network**: a script loaded from an allowed origin runs as the page's own.
+  It can read everything the page shows and everything typed into it, and send
+  it to any allowed origin. Grant only origins you trust as much as the page.
+- **trusted-sends**: the page's script, including one loaded from an allowed
+  origin, can send responses as you as soon as you open the page, without a
+  confirm.
+- **A grant is for the page, not one version**: it applies to every version
+  the agent publishes later, as a share link shows the latest version.
+- **A revoke applies the next time the page is opened**: a view already open
+  keeps what it loaded until it reloads.
+- **An allowed name may resolve to your own machine or network**: muster
+  refuses the well-known names that do, but any domain's owner can point it
+  at a private address.
 
 ## Showing information
 
@@ -1687,7 +1771,7 @@ deleted, the page is kept and Delete can be pressed again).
 
 `/s/<token>` is a thin page: your server's [branding](branding.md) (logo and
 display name, when set; no muster mark) and the page's title in [one slim
-header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly:
+header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly this, for a page granted no [capability](#capabilities) (each capability changes exactly what its row says; a link's viewer never gets the camera, the microphone or trusted sends):
 
 ```
 Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
@@ -1703,7 +1787,7 @@ The `sandbox` is an HTTP header, so the page has an opaque origin even when
 it is opened directly: its script is never muster's, cannot read a muster
 cookie, and its requests carry `Origin: null`. The page cannot open a window
 or navigate the viewer's tab (no `allow-popups`, no `allow-top-navigation` of
-any kind). A click on a link in it is sent to the parent, which opens the
+any kind), whatever it is granted. A click on a link in it is sent to the parent, which opens the
 address in a new tab only if it is an `http(s)` URL or a path naming one of
 muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only by
 posting a message to the frame's parent; the parent (muster's own script)
@@ -1805,6 +1889,10 @@ means a push service accepted it, not that the device showed it.
 | one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
 | a `blocks_path` file | 1024 KiB |
 | one MCP request (any other tool or method) | 64 KiB |
+| a page's [network](#capabilities) origins | 20, each at most 200 characters |
+| a capability request's reason | 500 characters (cut) |
+| a page's capability log | the newest 20 requests and the newest 50 decisions |
+| new capability requests an hour | 6 a page, 12 a requester, 20 an owner |
 
 The MCP request bound is one constant (`mirror.MaxMCPRequestBytes`, derived
 from the page limit) read by both hops a mirrored session's call crosses:
@@ -1850,11 +1938,21 @@ blocks to test a large page.
 - **An asset from an opencode session**: a mirrored opencode session is not
   offered the page tools.
 - **A streamed video by default**: the stream route, its caps and the shell's
-  side are built, but the frame plays a stream only once its policy's
-  `media-src` names the stream route (a per-page capability); until then a
-  video plays once it has all arrived.
+  side are built, but the frame plays a stream only once its page's policy's
+  `media-src` names the stream route. No [capability](#capabilities) adds it yet
+  (the stream source must name the origin the page is served on), so a video
+  plays once it has all arrived.
 - **A loader that fetches by URL inside the frame** (`fetch`, an
   `XMLHttpRequest`, a Worker): the frame has no network, `blob:` included;
   read the bytes with `muster.assetBytes`.
 - **An image named only inside a stylesheet asset** shows only if it arrived
   before the stylesheet was applied; name it in an `<img>` too, or as a font.
+- **Capabilities in a session's panel**: the owner's view framed in a
+  session's panel sits in that panel's own sandboxed frame, which grants no
+  fullscreen, pointer lock, downloads, camera or microphone; open the page on
+  its own for those.
+- **A capability card's "Open the page" button**: the card names the page by
+  its title; open it from Pages to see the request on its screen.
+- **A separate origin for pages**: a page still runs on muster's host, so it
+  never gets `allow-same-origin` (and so no storage of its own); that waits
+  for a dedicated pages domain.

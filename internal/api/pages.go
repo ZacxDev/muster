@@ -49,7 +49,7 @@ import (
 // from anywhere, by design.
 //
 // 🔴 THE CONTENT DOCUMENT IS SERVED SANDBOXED BY HTTP HEADER
-// (pages.SetContentHeaders): an opaque origin even when opened directly.
+// (pages.SetContentHeadersFor): an opaque origin even when opened directly.
 // Every content response — a link's and the owner's view's — goes through
 // servePageContent, the one writer.
 //
@@ -156,6 +156,10 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// (page_share_pref.go).
 	mux.HandleFunc("POST "+accountPagesAgentSharePath, s.requireOperatorWrite(s.handleAccountPagesAgentShare))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/rollback", s.requireOperatorWrite(s.handlePageRollback))
+	// What the page may do beyond the sandbox (page_caps.go): the owner's
+	// toggles, and their decision on an agent's request.
+	mux.HandleFunc("POST "+pagesPath+"/{id}/capabilities", s.requireOperatorWrite(s.handlePageCaps))
+	mux.HandleFunc("POST "+pagesPath+"/{id}/capabilities/request", s.requireOperatorWrite(s.handlePageCapsDecide))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/delete", s.requireOperatorWrite(s.handlePageDelete))
 	// The author's images and video (page_assets.go).
 	s.registerPageAssetRoutes(mux)
@@ -272,7 +276,7 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 }
 
 // servePageContent is THE writer of a content document: every one — a link's
-// and the owner's view's — is served with pages.SetContentHeaders, which
+// and the owner's view's — is served with pages.SetContentHeadersFor, which
 // replaces the app's own page policy.
 //
 // 🔴 ONLY INTO A FRAME. A browser that says where the document is going
@@ -281,12 +285,15 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 // top-level navigation), so a top-level open is refused with the one 404.
 // frame-ancestors 'self' then keeps every frame but muster's own. A client
 // that sends no Sec-Fetch-Dest runs no script of the page, and is served.
-func servePageContent(w http.ResponseWriter, r *http.Request, body string) bool {
+//
+// pol is the view's policy (Server.pagePolicy): the shell that frames this
+// document drew its frame from the same one.
+func servePageContent(w http.ResponseWriter, r *http.Request, body string, pol pages.Policy) bool {
 	if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "iframe" {
 		refusePageLink(w, "content")
 		return false
 	}
-	pages.SetContentHeaders(w.Header())
+	pages.SetContentHeadersFor(w.Header(), pol)
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
 	return true
@@ -300,11 +307,12 @@ func serveShell(w http.ResponseWriter, v pages.ShellView) {
 	} else {
 		pages.SetShellHeaders(w.Header(), v.Nonce)
 	}
-	if pages.ShellDictates(v) {
+	if pp := pages.ShellPermissions(v); pp != pages.ContentPermissionsPolicy {
 		// The page's own text boxes' microphone records in the shell itself
-		// (muster's own origin). The content frame stays without one: its own
-		// header says microphone=(), and its opaque origin is not 'self'.
-		w.Header().Set("Permissions-Policy", pages.ShellMicPermissionsPolicy)
+		// (ShellDictates), and/or the owner granted the page their camera or
+		// microphone, which a frame is delegated only when the shell has it
+		// (pages.PolicyFor). Never a link's shell: neither reaches it.
+		w.Header().Set("Permissions-Policy", pp)
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, pages.Shell(v))
@@ -349,7 +357,9 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	}
 	base := pages.LinkPath(l.Token)
 	metrics.PageLinkRequests.WithLabelValues("shell", "served").Inc()
-	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v), MediaStream: s.pageMediaStream()}))
+	pol := s.pagePolicy(r.Context(), l.PageID, false)
+	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
+		Policy: pol, MediaStream: s.pageMediaStream(pol)}))
 }
 
 // handlePageContent is GET /s/{token}/content: the current version, sandboxed.
@@ -361,7 +371,9 @@ func (s *Server) handlePageContent(w http.ResponseWriter, r *http.Request) {
 		refusePageLink(w, "content")
 		return
 	}
-	if servePageContent(w, r, pages.Content(v, s.pageRenderOptions(r.Context(), v))) {
+	// 🔴 A LINK'S VIEWER IS NEVER THE OWNER: owner false, so the owner's
+	// view's capabilities (camera, microphone, trusted-sends) never reach it.
+	if servePageContent(w, r, pages.Content(v, s.pageRenderOptions(r.Context(), v)), s.pagePolicy(r.Context(), l.PageID, false)) {
 		metrics.PageLinkRequests.WithLabelValues("content", "served").Inc()
 	}
 }
@@ -1376,6 +1388,12 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		b.WriteString(`</section>
 `)
 	}
+	// Capabilities: what the page may do beyond the sandbox (page_caps.go).
+	if st, cerr := s.ext.Pages.Capabilities(ctx, id); cerr != nil {
+		s.logger.Printf("pages: page %d: capabilities: %v", id, cerr)
+	} else {
+		b.WriteString(pageCapsSectionHTML(id, st, manage, now))
+	}
 	// Versions: only when there is more than one, newest first, each row
 	// opening that version in the owner's view; an older one's ⋯ makes it the
 	// current one (what the page's links show). The newest
@@ -1978,7 +1996,9 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		sessHref, sessLabel = "", ""
 	}
 	vb := pagePath(id) + "/versions/" + strconv.Itoa(v.Version)
-	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v), MediaStream: s.pageMediaStream(),
+	pol := s.pagePolicy(ctx, id, pageOwnerView(ctx, p))
+	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
+		Policy: pol, MediaStream: s.pageMediaStream(pol),
 		Dictation: s.pageDictationChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
@@ -2027,13 +2047,16 @@ func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	opts := s.pageRenderOptions(r.Context(), v)
+	p, perr := s.ext.Pages.Page(r.Context(), id)
 	// A team member's own view of a TEAM's page takes no file yet (0165;
 	// team_pages.go teamPageNoFile refuses the upload too): its file fields
 	// are drawn off, saying so.
-	if p, err := s.ext.Pages.Page(r.Context(), id); err == nil && memberOnTeamPage(r.Context(), p) {
+	if perr == nil && memberOnTeamPage(r.Context(), p) {
 		opts.Uploads, opts.UploadsOff = false, pages.TeamUploadsOff
 	}
-	_ = servePageContent(w, r, pages.Content(v, opts))
+	// The same view handlePageView drew the frame for: the owner's own when
+	// the reader may manage the page (a page read failing is none of it).
+	_ = servePageContent(w, r, pages.Content(v, opts), s.pagePolicy(r.Context(), id, perr == nil && pageOwnerView(r.Context(), p)))
 }
 
 // handlePageRevokeLink is the owner's Revoke.

@@ -169,8 +169,8 @@ func TestAnAssetIsNeverAPage(t *testing.T) {
 // which the public pages listener refuses while it serves a link's.
 func TestAVideoStreamsThroughItsCapAndNothingElse(t *testing.T) {
 	// A frame policy that plays streams (the per-page capability's).
-	defer func(f func() string) { pageContentPolicy = f }(pageContentPolicy)
-	pageContentPolicy = func() string {
+	defer func(f func(pages.Policy) string) { pageContentPolicy = f }(pageContentPolicy)
+	pageContentPolicy = func(pages.Policy) string {
 		return "default-src 'none'; media-src data: blob: " + pages.MediaStreamSource("http://example.com")
 	}
 	w := newAssetWorld(t)
@@ -277,18 +277,18 @@ func TestNoStreamIsMintedOrServedThatTheFrameCannotPlay(t *testing.T) {
 	sess := map[string]string{"Cookie": sessionCookieFor(w.srv)}
 	linkMint := pages.LinkPath(l.Token) + "/assets/" + vid + "/stream"
 	ownerMint := "/pages/" + strconv.FormatInt(id, 10) + "/versions/" + strconv.Itoa(v) + "/assets/" + vid + "/stream"
-	if w.srv.pageMediaStream() {
-		t.Fatal("today's content policy is read as playing streams")
+	if w.srv.pageMediaStream(pages.NoCaps()) || w.srv.pageMediaStream(pages.PolicyFor(pages.Caps{Set: pages.AllCapabilities, Origins: []string{"https://cdn.example.net"}}, true)) {
+		t.Fatal("a page's content policy, nothing or everything granted, is read as playing streams")
 	}
-	defer func(f func() string) { pageContentPolicy = f }(pageContentPolicy)
-	pageContentPolicy = func() string { return "media-src 'self'" }
+	defer func(f func(pages.Policy) string) { pageContentPolicy = f }(pageContentPolicy)
+	pageContentPolicy = func(pages.Policy) string { return "media-src 'self'" }
 	r := w.get(t, linkMint, nil)
 	var out struct{ URL string }
 	_ = json.Unmarshal(r.Body.Bytes(), &out)
 	if r.Code != http.StatusOK || out.URL == "" {
 		t.Fatalf("control: a policy that plays streams mints one: %d", r.Code)
 	}
-	pageContentPolicy = func() string { return pages.ContentCSP }
+	pageContentPolicy = func(pol pages.Policy) string { return pol.CSP }
 	for name, c := range map[string]struct {
 		path string
 		hdr  map[string]string

@@ -26,7 +26,7 @@ import (
 // or the page's script (muster.asset, muster.assetBytes) uses.
 //
 // 🔴 THE CONTENT FRAME KEEPS ITS SANDBOX: NO NETWORK. The frame's policy
-// (ContentCSP) is not widened for assets. The SHELL — muster's own document,
+// (PolicyFor) is not widened for assets. The SHELL — muster's own document,
 // on muster's origin — fetches each asset the version refers to (a link's
 // with no credentials, through its token; the owner's with their session) and
 // hands the bytes over the private port as a Blob; the SDK makes a blob: URL

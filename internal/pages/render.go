@@ -19,24 +19,29 @@ import (
 // ---------------------------------------------------------------------------
 // THE SANDBOX (docs/design/pages.md#the-sandbox).
 //
-// 🔴 ContentCSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY THE
-// FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
+// 🔴 THE CONTENT'S CSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY
+// THE FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
 // document an OPAQUE origin however it is reached — framed by the shell,
 // opened directly in a tab, fetched — so agent-written script is never
 // muster's origin: it cannot read document.cookie (it throws), storage, or any
 // muster window, and its requests carry `Origin: null`, which every
-// cookie-authenticated write refuses (requireSameOrigin). connect-src 'none'
-// and no external img/font/media source leave page script NO network at all:
-// it reaches muster only through the shell's relay (ShellScript), which calls
-// the two capability routes itself with credentials omitted.
+// cookie-authenticated write refuses (requireSameOrigin). With nothing granted,
+// connect-src 'none' and no external img/font/media source leave page script
+// NO network at all: it reaches muster only through the shell's relay
+// (ShellScript), which calls the two capability routes itself with
+// credentials omitted. What a page's OWNER grants it beyond that (network to
+// named https origins, WebAssembly, eval, workers, fullscreen, pointer lock,
+// downloads; in their own view the camera, the microphone and trusted sends)
+// is capabilities.go's, and PolicyFor builds the header from the granted set.
 //
-// The flags are ContentSandbox, and the frame's attribute and this header use
-// the SAME constant: a browser applies the intersection of the two, so a flag
-// in only one of them is a flag the page does not have.
+// The flags are Policy.Sandbox, and the frame's attribute and this header use
+// the SAME string from the same PolicyFor: a browser applies the intersection
+// of the two, so a flag in only one of them is a flag the page does not have.
 //
-// No allow-top-navigation (of any kind), allow-popups, allow-modals or
-// allow-downloads: page script cannot move the viewer's tab, open a window,
-// show a dialog or download a file. A LINK in the page still opens: the SDK
+// No allow-top-navigation (of any kind), allow-popups or allow-modals, whatever
+// is granted (allow-downloads only with the downloads capability): page script
+// cannot move the viewer's tab, open a window or show a dialog. A LINK in the
+// page still opens: the SDK
 // sends a click on one to the shell ({op:"open", href}, over its private
 // port), and the SHELL checks the address (an http(s) URL, or a path naming
 // one of muster's routes: internal/siteroutes) and opens it in a new tab,
@@ -47,45 +52,11 @@ import (
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
 // stranger reads the page through the shell's frame).
 //
-// TestTheContentHeadersAreExactlyTheSandbox (and the api route tests) assert
-// the WHOLE value of each, so a weakened policy is a red test, not a review
+// TestTheContentHeadersAreExactlyTheSandbox and
+// TestEachCapabilityIsExactlyItsPolicy (and the api route tests) assert the
+// WHOLE value of each, so a weakened policy is a red test, not a review
 // comment.
 // ---------------------------------------------------------------------------
-
-// ContentSandbox is the content document's sandbox flags: the frame's
-// sandbox attribute (Shell) and the sandbox directive of ContentCSP.
-const ContentSandbox = "allow-scripts allow-forms"
-
-// ContentCSP is the content document's Content-Security-Policy.
-const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-	"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
-
-// ContentPermissionsPolicy denies the content document every powerful
-// feature (the app's own policy grants the microphone to muster's pages).
-const ContentPermissionsPolicy = "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()"
-
-// ContentHeaders is every header a content document is served with, exactly.
-func ContentHeaders() map[string]string {
-	return map[string]string{
-		"Content-Security-Policy":      ContentCSP,
-		"X-Content-Type-Options":       "nosniff",
-		"X-Frame-Options":              "SAMEORIGIN",
-		"Referrer-Policy":              "no-referrer",
-		"Cross-Origin-Resource-Policy": "same-origin",
-		"Permissions-Policy":           ContentPermissionsPolicy,
-		"Cache-Control":                "no-store",
-		"Content-Type":                 "text/html; charset=utf-8",
-	}
-}
-
-// SetContentHeaders sets ContentHeaders on h, REPLACING whatever the app's
-// middleware set (its page CSP allows script from 'self' with the origin
-// intact; this one does not).
-func SetContentHeaders(h http.Header) {
-	for k, v := range ContentHeaders() {
-		h.Set(k, v)
-	}
-}
 
 // ShellCSP is the shell's Content-Security-Policy for a script nonce: its one
 // script, its own styles, the brand logo, and frames of this origin only.
@@ -276,7 +247,7 @@ func renderBlock(b Block, o RenderOptions) string {
 		return `<section class="mp-block mp-markdown"><pre>` + esc(b.Text) + `</pre></section>`
 	case BlockHTML:
 		// 🔴 VERBATIM, ON PURPOSE: this is the page's own markup and script.
-		// It runs inside the sandbox (ContentCSP), never as muster.
+		// It runs inside the sandbox (PolicyFor's CSP), never as muster.
 		return `<section class="mp-block mp-html">` + b.HTML + `</section>`
 	case BlockQuestion:
 		input := `<input type="text" id="` + id + `-a" name="answer" maxlength="4000"` + req(b.Required) + `>`
@@ -640,7 +611,8 @@ func jsString(s string) string {
 // and the page's blocks (markup, its whole HTML, as one string).
 //
 // 🔴 IT HOLDS NO CREDENTIAL AND MAKES NO REQUEST: the document has no network
-// (ContentCSP), and the token is the shell's, not the SDK's. The parent is
+// (PolicyFor's CSP, unless its owner granted network to named origins), and
+// the token is the shell's, not the SDK's. The parent is
 // muster's shell because only 'self' may frame the document (frame-ancestors).
 //
 // 🔴 EVERYTHING BETWEEN THE PAGE AND THE SHELL GOES OVER ONE PRIVATE PORT THE
@@ -1276,6 +1248,11 @@ type ShellView struct {
 	// ThemeCSS is the server's theme block, as RenderOptions.ThemeCSS: the
 	// header is drawn in the instance's palette, as the frame is.
 	ThemeCSS string
+	// Policy is what the page's granted capabilities make of this view
+	// (PolicyFor, capabilities.go): the frame's sandbox and allow attributes
+	// come from it, and the content route serves the SAME policy's headers.
+	// The zero value draws the policy of a page granted nothing.
+	Policy Policy
 	// Dictation is the recorder for the page's own text boxes
 	// (field_dictate.go), drawn only where ShellDictates holds; nil draws
 	// none.
@@ -1548,12 +1525,22 @@ func Shell(v ShellView) string {
 		b.WriteString(`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" ` +
 			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
 	}
+	pol := v.Policy
+	if pol.Sandbox == "" {
+		pol = NoCaps()
+	}
+	allow := ""
+	if pol.FrameAllow != "" {
+		allow = ` allow="` + esc(pol.FrameAllow) + `"`
+	}
 	b.WriteString(`</header>
-<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + ContentSandbox + `" referrerpolicy="no-referrer"></iframe>
+<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + esc(pol.Sandbox) + `"` + allow + ` referrerpolicy="no-referrer"></iframe>
 `)
 	// The bar is kept for every owner's view but one whose version the
-	// server said holds no html block (OwnerChrome.ScriptFree).
-	confirm := o != nil && !o.ScriptFree
+	// server said holds no html block (OwnerChrome.ScriptFree), or whose page
+	// its owner granted trusted-sends (Policy.TrustedSends: PolicyFor sets it
+	// only for the owner's own view).
+	confirm := o != nil && !o.ScriptFree && !pol.TrustedSends
 	script := shellScript(v.Base, o != nil, confirm, v.MediaStream, v.Keeps...)
 	// The page's own text boxes' microphones (field_dictate.go): the owner's
 	// view of a version with no html block only.

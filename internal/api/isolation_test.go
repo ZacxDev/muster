@@ -1114,6 +1114,8 @@ var isolationClasses = map[string]routeClass{
 	"POST /pages/{id}/share/revoke":               classParam,
 	"GET /pages/{id}/card":                        classParam,
 	"POST /pages/{id}/rollback":                   classParam,
+	"POST /pages/{id}/capabilities":               classParam,
+	"POST /pages/{id}/capabilities/request":       classParam,
 	"POST /pages/{id}/delete":                     classParam,
 	"GET /s/{token}":                              classPublic,
 	"GET /s/{token}/content":                      classPublic,

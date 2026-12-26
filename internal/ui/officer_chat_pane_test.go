@@ -15,15 +15,17 @@ import (
 // TestTheAgentChatClientIsUnchangedByTheOtherModes: the agent page's chat
 // client, a preview frame's and the agent pane are the same bytes they were
 // before officer mode existed (their SHA-256s, pinned from origin/main
-// 2f1346c58 before the change): officer mode only adds code paths, and the
+// 2f1346c58 before the change; re-pinned when a muster tool's label was
+// added to the table the clients carry, ui/tool_labels.go): officer mode
+// only adds code paths, and the
 // agent's script, which every agent page and the chief panel run, cannot
 // drift by accident. An INVARIANT GUARD (green at the base by construction).
 func TestTheAgentChatClientIsUnchangedByTheOtherModes(t *testing.T) {
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	for _, c := range []struct{ what, got, want string }{
-		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "7c3dfd4fbe50d6d4d263cfefd285511f410d457f2631c3cb110c0a0834972c86"},
-		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "ab9c5f106a6eeece49b332bf4053c39007930541c38244eb018fe991e1851f3f"},
-		{"the preview frame's client", chatClientJS("", chatModePreview), "b037f7c44c14803c5f0dfba6463abe968887b96e4121d14d0283c05764494e41"},
+		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "42ef7a028adea458bec0ed473af4d5864bd7df107d76f8f5bef01a55a61eec74"},
+		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "b387e4fda81df85d3d0591a724f1b40fee9738203f522c81bacaaa8bd85d7efc"},
+		{"the preview frame's client", chatClientJS("", chatModePreview), "119a873979b9ecd303712cf55928060e979cceebee7af80d79a4b54b01a8424f"},
 		{"an agent's pane", nodeString(agentChatPane(goldenAgentPane())), "fa31b4002fc16dbf29d6be2174d769b6085f7b402272fc7b7bf949e61c7bbfb2"},
 	} {
 		if got := sum(c.got); got != c.want {

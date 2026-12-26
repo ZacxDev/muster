@@ -83,10 +83,13 @@ var teamPageRoutes = map[string]teamPageRule{
 	"POST /pages/{id}/share":                      teamPageShare,
 	"POST /pages/{id}/delete":                     teamPageCreator,
 	"POST /pages/{id}/rollback":                   teamPageCreator,
-	"POST /pages/{id}/links/{link}/revoke":        teamPageRevoke,
-	"POST /pages/{id}/share/rotate":               teamPageRevoke,
-	"POST /pages/{id}/share/revoke":               teamPageRevoke,
-	"POST /pages/{id}/versions/{v}/upload":        teamPageNoFile,
+	// What the page may do beyond the sandbox (page_caps.go): its creator's.
+	"POST /pages/{id}/capabilities":         teamPageCreator,
+	"POST /pages/{id}/capabilities/request": teamPageCreator,
+	"POST /pages/{id}/links/{link}/revoke":  teamPageRevoke,
+	"POST /pages/{id}/share/rotate":         teamPageRevoke,
+	"POST /pages/{id}/share/revoke":         teamPageRevoke,
+	"POST /pages/{id}/versions/{v}/upload":  teamPageNoFile,
 	// A script's read of its owner's responses (page_responses_api.go): a
 	// personal token, which carries no team scope, and ownPage's owner
 	// check, so a member gets the 404 of no such page.

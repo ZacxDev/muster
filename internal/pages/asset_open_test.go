@@ -273,14 +273,14 @@ func TestAnAssetGoesOutAsItsTypeInertAndAnAttachment(t *testing.T) {
 // media-src names the stream's path (MediaStreamSource), or 'self', does; a
 // default-src stands in for a missing media-src; a source elsewhere does not.
 func TestTheShellStreamsOnlyWhenTheFramesPolicyLetsItPlayAStream(t *testing.T) {
-	if MediaStreamAllowed(ContentCSP) {
+	if MediaStreamAllowed(NoCaps().CSP) {
 		t.Fatal("today's content policy is read as playing a stream")
 	}
 	if got := MediaStreamSource("https://muster.example.test/"); got != "https://muster.example.test/page-media/" {
 		t.Fatalf("MediaStreamSource = %q", got)
 	}
 	for csp, want := range map[string]bool{
-		strings.Replace(ContentCSP, "media-src data: blob:", "media-src data: blob: "+MediaStreamSource("https://muster.example.test"), 1): true,
+		strings.Replace(NoCaps().CSP, "media-src data: blob:", "media-src data: blob: "+MediaStreamSource("https://muster.example.test"), 1): true,
 		"default-src 'none'; media-src 'self'":                                   true,
 		"default-src https://muster.example.test/page-media/":                    true,
 		"default-src https://muster.example.test/page-media/; media-src blob:":   false,
