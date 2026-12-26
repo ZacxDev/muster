@@ -55,6 +55,9 @@ const (
 	pageCapsGrantLabel = "Grant"
 	pageCapsDenyLabel  = "Not now"
 
+	// pageCapsRequestLimit bounds a page's NEW capability requests an hour.
+	pageCapsRequestLimit = 6
+
 	pageCapsNotOwnersDoor = "Only you can grant a page more than the sandbox, in muster or on your paired phone — not from a session."
 	pageCapsDecided       = "That request was already decided."
 	pageCapsNotAnOption   = "Answer with “" + pageCapsGrantLabel + "” or “" + pageCapsDenyLabel + "”."
@@ -160,6 +163,23 @@ func (s *Server) requestPageCaps(ctx context.Context, asker attention.Asker, c t
 	if !team && s.ext.Attention == nil {
 		return nil, "your owner cannot be asked on this server (no attention queue), so nothing can be granted"
 	}
+	// The same request again (what the page lacks is exactly what already
+	// waits) files nothing: no second card, no log line, no rate spent.
+	if cur, err := s.ext.Pages.Capabilities(ctx, p.ID); err == nil && cur.Request != nil {
+		if missing := cur.Granted.Missing(want); !missing.Empty() && missing.Equal(cur.Request.Caps) {
+			out := map[string]any{"page_id": p.ID, "granted": capsView(cur.Granted), "status": "pending", "requested": capsView(cur.Request.Caps),
+				"note": "This is already waiting for your owner; nothing new was filed."}
+			if cur.Request.AskID > 0 {
+				out["ask_id"] = cur.Request.AskID
+			}
+			return out, ""
+		}
+	}
+	// A new request: at most pageCapsRequestLimit an hour per page, so a
+	// page's agent cannot flood its owner with cards.
+	if !s.pageState.capsRequests.take("page-"+strconv.FormatInt(p.ID, 10), s.now(), time.Hour, pageCapsRequestLimit) {
+		return nil, "this page has asked for capabilities " + strconv.Itoa(pageCapsRequestLimit) + " times in the last hour; wait for your owner's answer"
+	}
 	st, prev, stored, err := s.ext.Pages.RequestCapabilities(ctx, p.ID, pages.CapRequest{Caps: want, Reason: reason, RequestedBy: by})
 	if err != nil {
 		s.logger.Printf("pages: page %d: capability request: %v", p.ID, err)
@@ -190,11 +210,18 @@ func (s *Server) requestPageCaps(ctx context.Context, asker attention.Asker, c t
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: pageCapsQuestion(by, p, asked, reason),
 		Options: []string{pageCapsGrantLabel, pageCapsDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true, AskedSession: askedIn})
 	if err == nil {
-		err = s.ext.Pages.SetCapabilityAsk(ctx, p.ID, a.ID)
+		// 🔴 BOUND TO THE REQUEST IT DESCRIBES: if another request replaced
+		// this one meanwhile, the card is withdrawn — its words would grant
+		// something else.
+		err = s.ext.Pages.SetCapabilityAsk(ctx, p.ID, a.ID, st.Request.Fingerprint())
 	}
 	if err != nil {
 		if a.ID > 0 {
 			_, _ = s.cancelAsk(ctx, a.ID)
+		}
+		if errors.Is(err, pages.ErrCapRequestChanged) {
+			out["note"] = "A newer request for this page replaced this one before your owner was asked; only the newest is asked."
+			return out, ""
 		}
 		s.logger.Printf("pages: page %d: ask the owner for capabilities: %v", p.ID, err)
 		out["note"] = "Your owner could not be sent a card; the request waits on the page's screen in muster, where they can grant it."
@@ -288,7 +315,7 @@ func (s *Server) pageCapsForAnswer(ctx context.Context, id int64, answer string,
 	if p, ok := authz.From(ctx); ok {
 		uid = p.UserID
 	}
-	if _, _, err := s.ext.Pages.DecideCapabilityRequest(ctx, pageID, id, grant, "owner", uid); err != nil {
+	if _, _, err := s.ext.Pages.DecideCapabilityRequest(ctx, pageID, id, "", grant, "owner", uid); err != nil {
 		if errors.Is(err, pages.ErrNoCapRequest) {
 			return true, errReleaseRefused(pageCapsDecided)
 		}
@@ -340,8 +367,19 @@ func (s *Server) handlePageCapsDecide(w http.ResponseWriter, r *http.Request) {
 		s.renderPageDetail(w, r, id, http.StatusBadRequest, "Choose Grant or Decline.", "", "")
 		return
 	}
-	_, req, err := s.ext.Pages.DecideCapabilityRequest(r.Context(), p.ID, 0, grant, "owner", pageActor(r.Context()))
+	// 🔴 THE REQUEST THE OWNER WAS SHOWN, AND NO OTHER: the form carries its
+	// fingerprint, and a request replaced since is refused, nothing decided.
+	fp := r.PostFormValue("request")
+	if fp == "" {
+		s.renderPageDetail(w, r, id, http.StatusBadRequest, "That request changed. Review it again.", "", "")
+		return
+	}
+	_, req, err := s.ext.Pages.DecideCapabilityRequest(r.Context(), p.ID, 0, fp, grant, "owner", pageActor(r.Context()))
 	if err != nil {
+		if errors.Is(err, pages.ErrCapRequestChanged) {
+			s.renderPageDetail(w, r, id, http.StatusConflict, "That request changed. Review it again.", "", "")
+			return
+		}
 		if errors.Is(err, pages.ErrNoCapRequest) {
 			s.renderPageDetail(w, r, id, http.StatusConflict, "That request was already decided.", "", "")
 			return
@@ -437,9 +475,10 @@ func pageCapsSectionHTML(id int64, st pages.CapState, manage bool, now time.Time
 `)
 		}
 		if manage {
-			b.WriteString(`<div class="flex flex-wrap items-center gap-2"><form method="POST" action="` + base + `/capabilities/request"><input type="hidden" name="decision" value="grant">` +
+			fp := `<input type="hidden" name="request" value="` + esc(rq.Fingerprint()) + `">`
+			b.WriteString(`<div class="flex flex-wrap items-center gap-2"><form method="POST" action="` + base + `/capabilities/request"><input type="hidden" name="decision" value="grant">` + fp +
 				`<button type="submit" class="` + pageQuietButton + `" data-page-caps-grant>Grant</button></form>` +
-				`<form method="POST" action="` + base + `/capabilities/request"><input type="hidden" name="decision" value="decline">` +
+				`<form method="POST" action="` + base + `/capabilities/request"><input type="hidden" name="decision" value="decline">` + fp +
 				`<button type="submit" class="` + pageQuietButton + `" data-page-caps-decline>Decline</button></form></div>
 `)
 		}

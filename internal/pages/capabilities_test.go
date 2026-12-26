@@ -181,6 +181,8 @@ func TestAnAllowlistedOriginIsAnOriginAndNothingElse(t *testing.T) {
 		"https://*.example.com":         "https://*.example.com",
 		"https://a-b.c.example.co.uk":   "https://a-b.c.example.co.uk",
 		"https://example.test.evil.net": "https://example.test.evil.net",
+		"https://*.example.co.uk":       "https://*.example.co.uk",
+		"https://cdn.example.com:65535": "https://cdn.example.com:65535",
 	} {
 		got, err := CanonicalOrigin(in, self)
 		if err != nil || got != want {
@@ -197,6 +199,10 @@ func TestAnAllowlistedOriginIsAnOriginAndNothingElse(t *testing.T) {
 		// pattern stands between them and the header.
 		"https://cdn.example.com;script-src", "https://cdn.example.com'unsafe-eval'", "https://a.example.com,b.example.net",
 		"https://cdn.example.com%3Bscript-src",
+		// This machine, a wildcard over a public suffix (the public suffix
+		// list's ICANN and private sections), and ports that are none.
+		"https://localhost:8080", "https://dev.localhost", "https://*.localhost", "https://*.co.uk", "https://*.github.io",
+		"https://cdn.example.com:0", "https://cdn.example.com:65536", "https://cdn.example.com:99999",
 		// muster's own hosts, any port, or a wildcard over one.
 		"https://muster.example.test", "https://MUSTER.example.test:444", "https://pages.example.test", "https://*.example.test",
 		strings.Repeat("a", 190) + ".example.com",

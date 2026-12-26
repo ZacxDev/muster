@@ -493,7 +493,7 @@ by default, and no setting grants a request on its own (unlike
 
 | capability | what the page gets |
 |---|---|
-| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, a bare `*`, a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either). At most 20. Without `workers`, `worker-src 'none'`. |
+| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, `localhost` or a `.localhost` name, a port outside 1 to 65535, a bare `*`, a wildcard over a public suffix (`*.co.uk`, `*.github.io`: the public suffix list), a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either; on a server with neither set there is nothing to compare against, so set `MUSTER_PUBLIC_URL`). At most 20. Without `workers`, `worker-src 'none'`. |
 | `wasm` | `'wasm-unsafe-eval'` in `script-src`: WebAssembly. |
 | `eval` | `'unsafe-eval'` in `script-src`. **A plain warning**: code built from text (`eval`, `new Function`) runs, which also makes injected text easier to run. Grant it only to a page you trust. |
 | `workers` | `worker-src blob:` (and network's origins): `new Worker(URL.createObjectURL(blob))`. |
@@ -512,16 +512,23 @@ only through the SDK.
 reason?}` records what the page does not already have as its one pending
 request (a new one replaces it, and its card is withdrawn) and sends you a
 card: the page by its title, who asks, every capability and origin, the
-reason. **Grant** or **Not now**, from muster or your paired phone; an answer
+reason. The same request again files nothing new, and a page makes at most 6
+new requests an hour. Each card decides only the request it describes: a
+card whose request was replaced before it was attached is withdrawn. **Grant** or **Not now**, from muster or your paired phone; an answer
 from a session is refused. A team's page files no card (no person is the
 team): its creator decides on the page's screen. A script publishing [over
 the API](#publishing-a-version-over-the-api) asks the same way.
 
 **The page's screen** lists what the page may do, the waiting request with
-**Grant** and **Decline**, a checkbox for each capability and the network
-origins, one per line, with **Save**: you can turn each one off at any time.
-Every change is logged on the page (the newest 50: who requested, granted,
-revoked or declined what, and when), under *Changes*. Only a person who may
+**Grant** and **Decline**, a toggle for each capability and the network
+origins, one per line, with **Save** (behind *Change what this page may do*;
+a page with nothing granted or asked shows one closed *Capabilities*): you can
+turn each one off at any time. **Grant decides exactly the request the screen
+showed you**: if the agent replaced it since, your tap is refused (*That
+request changed. Review it again.*) and nothing is granted. Every change is
+logged on the page (the newest 50: who requested, granted, revoked or declined
+what, and when), under *Changes*; requests push out only older requests,
+never a grant, revoke or decline. Only a person who may
 manage the page changes it: you, on a team's page its creator; never an
 agent, a share link's viewer or another member of the team.
 
@@ -529,6 +536,19 @@ agent, a share link's viewer or another member of the team.
 page are never cached). The frame's `sandbox` and `allow` attributes and the
 page's headers are built by one function from the same granted set, because
 a browser applies only what both say.
+
+**What you accept when you grant:**
+
+- **network**: a script loaded from an allowed origin runs as the page's own.
+  It can read everything the page shows and everything typed into it, and send
+  it to any allowed origin. Grant only origins you trust as much as the page.
+- **trusted-sends**: the page's script, including one loaded from an allowed
+  origin, can send responses as you as soon as you open the page, without a
+  confirm.
+- **A grant is for the page, not one version**: it applies to every version
+  the agent publishes later, as a share link shows the latest version.
+- **A revoke applies the next time the page is opened**: a view already open
+  keeps what it loaded until it reloads.
 
 ## Showing information
 

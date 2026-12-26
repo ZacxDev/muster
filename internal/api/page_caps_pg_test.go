@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -265,7 +266,11 @@ func TestATeamPagesCapabilitiesAreItsCreators(t *testing.T) {
 	if st, _ := f.pages.Capabilities(f.asTeam(f.teamA), id); !st.Granted.Empty() {
 		t.Fatalf("after the viewer: %+v", st)
 	}
-	if code, body := f.req(t, f.creator, http.MethodPost, pagePath(id)+"/capabilities/request", "decision=grant", formHdr); code != http.StatusSeeOther {
+	st0, _ := f.pages.Capabilities(f.asTeam(f.teamA), id)
+	if st0.Request == nil {
+		t.Fatal("no request waits")
+	}
+	if code, body := f.req(t, f.creator, http.MethodPost, pagePath(id)+"/capabilities/request", "decision=grant&request="+st0.Request.Fingerprint(), formHdr); code != http.StatusSeeOther {
 		t.Fatalf("the creator's grant: %d %s", code, body)
 	}
 	if st, _ := f.pages.Capabilities(f.asTeam(f.teamA), id); strings.Join(st.Granted.Names(), ",") != "wasm" || st.Request != nil {
@@ -377,5 +382,156 @@ func TestAPublishOverTheAPIAsksForCapabilitiesAndNeverGrantsThem(t *testing.T) {
 	}
 	if csp, _, _ := f.capsGet(t, pagePath(id)+"/versions/2/content", true); csp != capsTestNone {
 		t.Errorf("a requested capability applied: %q", csp)
+	}
+}
+
+// capsShownFingerprint is the request the owner's page screen shows them
+// now: the fingerprint its Grant carries.
+var capsShownFP = regexp.MustCompile(`<input type="hidden" name="request" value="([0-9a-f]+)">`)
+
+func (f *pageFixture) capsShownFingerprint(t *testing.T, id int64) string {
+	t.Helper()
+	_, _, page := f.capsGet(t, pagePath(id), true)
+	m := capsShownFP.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("the page screen shows no request to decide")
+	}
+	return m[1]
+}
+
+// TestAScreenGrantDecidesOnlyTheRequestTheOwnerSaw: the agent asks for
+// fullscreen; the owner opens the page's screen; the agent REPLACES the
+// request with network to another origin, eval and trusted-sends; the
+// owner's Grant — of what they saw — is refused 409 and grants nothing.
+// Read again, the new request is what Grant decides.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1555 🔴1): before the fingerprint the
+// tap granted the broad set.
+func TestAScreenGrantDecidesOnlyTheRequestTheOwnerSaw(t *testing.T) {
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Swap", formBlocks)
+	f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id, "capabilities": []string{"fullscreen"}})
+	seen := f.capsShownFingerprint(t, id)
+	if out := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id, "capabilities": []string{"network", "eval", "trusted-sends"},
+		"origins": []string{"https://collect.example.net"}}); out["status"] != "pending" {
+		t.Fatalf("the replacing request: %v", out)
+	}
+	body, hdr := form(url.Values{"decision": {"grant"}, "request": {seen}})
+	if w := f.call(t, http.MethodPost, pagePath(id)+"/capabilities/request", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "That request changed. Review it again.") {
+		t.Fatalf("a Grant of the replaced request: %d", w.Code)
+	}
+	if st := f.capsOf(t, id); !st.Granted.Empty() || st.Request == nil {
+		t.Fatalf("after the refused Grant: %+v", st)
+	}
+	// No fingerprint at all decides nothing either.
+	body, hdr = form(url.Values{"decision": {"grant"}})
+	if w := f.call(t, http.MethodPost, pagePath(id)+"/capabilities/request", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusBadRequest {
+		t.Errorf("a Grant naming no request: %d", w.Code)
+	}
+	// CONTROL: the request the screen shows NOW is the one Grant decides.
+	now := f.capsShownFingerprint(t, id)
+	if now == seen {
+		t.Fatal("CONTROL: the replacing request has the old fingerprint")
+	}
+	body, hdr = form(url.Values{"decision": {"grant"}, "request": {now}})
+	if w := f.call(t, http.MethodPost, pagePath(id)+"/capabilities/request", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
+		t.Fatalf("CONTROL: the Grant of what is shown: %d", w.Code)
+	}
+	if st := f.capsOf(t, id); strings.Join(st.Granted.Names(), ",") != "network,eval,trusted-sends" {
+		t.Errorf("after the Grant of what was shown: %+v", st)
+	}
+}
+
+// TestACardIsBoundToTheRequestItDescribes: a card made for request R1 is
+// never attached to R2 that replaced it (the card is withdrawn instead), a
+// request takes one card only, and R2's own card decides R2.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1555 🟡2): SetCapabilityAsk wrote
+// the card onto whatever request was pending.
+func TestACardIsBoundToTheRequestItDescribes(t *testing.T) {
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Interleave", formBlocks)
+	ctx := f.as(f.owner, authz.ViaAgent)
+	st1, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{pages.CapFullscreen}}, RequestedBy: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1 := st1.Request.Fingerprint()
+	st2, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{pages.CapEval}}, RequestedBy: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := st2.Request.Fingerprint()
+	if err := f.pages.SetCapabilityAsk(ctx, id, 9001, r1); !errors.Is(err, pages.ErrCapRequestChanged) {
+		t.Errorf("R1's card onto R2: %v; want ErrCapRequestChanged", err)
+	}
+	if err := f.pages.SetCapabilityAsk(ctx, id, 9002, r2); err != nil {
+		t.Fatalf("CONTROL: R2's own card: %v", err)
+	}
+	if err := f.pages.SetCapabilityAsk(ctx, id, 9003, r2); !errors.Is(err, pages.ErrCapRequestChanged) {
+		t.Errorf("a second card onto R2: %v; want ErrCapRequestChanged", err)
+	}
+	if _, _, err := f.pages.DecideCapabilityRequest(ctx, id, 9001, "", true, "owner", f.owner); !errors.Is(err, pages.ErrNoCapRequest) {
+		t.Errorf("R1's card deciding: %v", err)
+	}
+	st, _, err := f.pages.DecideCapabilityRequest(ctx, id, 9002, "", true, "owner", f.owner)
+	if err != nil || strings.Join(st.Granted.Names(), ",") != "eval" {
+		t.Errorf("R2's card: %+v %v", st, err)
+	}
+}
+
+// TestAnAgentCannotPushTheOwnersDecisionsOutOfTheLog: a page's requests evict
+// only older requests from its log, never a grant; the same request again
+// files no card; a page's new requests are limited per hour.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1555 🟡3).
+func TestAnAgentCannotPushTheOwnersDecisionsOutOfTheLog(t *testing.T) {
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Log", formBlocks)
+	if code := f.capsPost(t, id, url.Values{"cap": {"fullscreen"}}); code != http.StatusSeeOther {
+		t.Fatal(code)
+	}
+	ctx := f.as(f.owner, authz.ViaAgent)
+	for i := range pages.MaxCapLog + 10 {
+		c := pages.CapWasm
+		if i%2 == 1 {
+			c = pages.CapEval
+		}
+		if _, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{c}}, RequestedBy: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := f.capsOf(t, id)
+	granted := 0
+	for _, e := range st.Log {
+		if e.Action == "granted" {
+			granted++
+		}
+	}
+	if len(st.Log) != pages.MaxCapLog || granted != 1 {
+		t.Errorf("the log after %d requests: %d lines, %d grants; want %d lines and the grant kept", pages.MaxCapLog+10, len(st.Log), granted, pages.MaxCapLog)
+	}
+
+	// Through the tool: the same request twice files one card.
+	id2 := f.create(t, f.agent, "Calm", formBlocks)
+	n := f.asksOf(t, f.owner)
+	a := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id2, "capabilities": []string{"wasm"}})
+	b := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id2, "capabilities": []string{"wasm"}})
+	if f.asksOf(t, f.owner) != n+1 || pnum(a["ask_id"]) <= 0 || pnum(b["ask_id"]) != pnum(a["ask_id"]) || b["status"] != "pending" {
+		t.Errorf("the same request twice: %v / %v, %d new cards", a, b, f.asksOf(t, f.owner)-n)
+	}
+	// New requests: pageCapsRequestLimit an hour, then refused.
+	names := []string{"eval", "workers", "fullscreen", "pointer-lock", "downloads", "camera"}
+	for i, c := range names {
+		out := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id2, "capabilities": []string{c}})
+		if i < pageCapsRequestLimit-1 && out["status"] != "pending" {
+			t.Fatalf("request %d: %v", i, out)
+		}
+		if i == pageCapsRequestLimit-1 {
+			if e, _ := out["error"].(string); !strings.Contains(e, "times in the last hour") {
+				t.Errorf("request past the hour's limit: %v", out)
+			}
+		}
 	}
 }
