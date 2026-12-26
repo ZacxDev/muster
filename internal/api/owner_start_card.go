@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -62,6 +64,14 @@ const (
 	ownerStartFromSession = "Not started: start the agent from the card in muster or on your phone, not from a session."
 	// ownerStartNoTarget: nowhere to start one now.
 	ownerStartNoTarget = "Not started: this server can't start an agent right now."
+	// ownerStartFromPhone refuses the paired phone (its notification and its
+	// app): the card's target and the task's text are shown in muster.
+	ownerStartFromPhone = "Not started: open this card in muster to start the agent: a phone can't show what would start."
+	// ownerStartTaskChanged refuses a start on a task edited since the card.
+	ownerStartTaskChanged = "Not started: the task changed since this card was raised. Dismiss it and start one from the task's page."
+	// ownerStartDismissed is what the officer is told when its hand-off card
+	// is dismissed.
+	ownerStartDismissed = "your owner dismissed the card about it: nothing was started"
 )
 
 // OwnerStartCardStepUpWhy is the confirm dialog's sentence for the card.
@@ -71,6 +81,7 @@ func OwnerStartCardStepUpWhy() string { return AgentStartStepUpWhy() }
 type ownerStartStore interface {
 	RecordOwnerStartCard(ctx context.Context, card plugins.OwnerStartCard) error
 	OwnerStartCardByAsk(ctx context.Context, askID int64) (plugins.OwnerStartCard, bool, error)
+	SettleTaskEventAsMuster(ctx context.Context, messageID int64, reason, via string) (bool, error)
 }
 
 // ownerStartCards is the card store, nil without the task-routing ledger.
@@ -100,6 +111,18 @@ func (s *Server) raiseOwnerStartCard(ctx context.Context, n notes.Note, card plu
 	if st == nil || s.ext.Attention == nil {
 		return attention.Ask{}, errors.New("owner start cards need the task-routing ledger and the attention store")
 	}
+	// 🔴 THE TARGET IS FIXED NOW, never defaulted at the tap (a target is
+	// never defaulted: podKindOf), and the card says where it runs.
+	if card.Target == "" {
+		if targets := s.taskStartTargets(ctx); len(targets) > 0 {
+			card.Target = targets[0].Value
+		}
+	}
+	if card.Repo == "" {
+		card.Repo = n.Repo
+	}
+	addendum += " " + ownerStartWhere(card)
+	card.TaskHash = handoffTaskHash(n)
 	a, err := s.askOwnerAboutTask(ctx, attention.Asker{System: true, Label: attention.SystemAskerLabel}, n, addendum,
 		ownerStartAgentOption, ownerStartDismiss)
 	if err != nil {
@@ -107,9 +130,13 @@ func (s *Server) raiseOwnerStartCard(ctx context.Context, n notes.Note, card plu
 	}
 	card.AskID, card.TaskID = a.ID, n.ID
 	if err := st.RecordOwnerStartCard(ctx, card); err != nil {
-		// Without its row the card is an ordinary question: its Start agent
-		// starts nothing (ownerStartForAnswer finds no row), so say so.
-		s.logger.Printf("ERROR owner start card: task %d ask %d: record: %v", n.ID, a.ID, err)
+		// Without its row the card's Start agent could start nothing: never
+		// leave such a card open. It is withdrawn and the caller told.
+		s.logger.Printf("ERROR owner start card: task %d ask %d: record: %v; withdrawn", n.ID, a.ID, err)
+		if _, cerr := s.cancelAsk(attention.WithCancelActor(context.WithoutCancel(ctx), attention.CancelledByAsker), a.ID); cerr != nil {
+			s.logger.Printf("ERROR owner start card: ask %d: withdraw: %v", a.ID, cerr)
+		}
+		return attention.Ask{}, err
 	}
 	s.recordTaskRouted(ctx, n, ownerStartRoutedTool)
 	s.logger.Printf("owner start card: task %d: ask %d raised (%s)", n.ID, a.ID, card.Source)
@@ -144,6 +171,16 @@ func (s *Server) ownerStartCardOf(ctx context.Context, id int64) (attention.Ask,
 // the card open with its sentence. nil for every other answer and ask (the
 // ordinary answer path, untouched), and for the card's Dismiss.
 func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer string, src attention.AnswerSource) error {
+	if sameWords(answer) == ownerStartDismiss {
+		// A hand-off card dismissed: its officer is told nothing started
+		// (handoff_not_started), and may hand the task off again.
+		if a, card, ok := s.ownerStartCardOf(ctx, id); ok && card.Handoff > 0 && slices.ContainsFunc(a.Options, func(o string) bool {
+			return sameWords(o) == ownerStartDismiss
+		}) {
+			s.handoffNotStarted(ctx, a, handoffCard{ID: card.Handoff, Officer: card.Officer, TaskID: card.TaskID}, ownerStartDismissed)
+		}
+		return nil
+	}
 	if sameWords(answer) != ownerStartAgentOption {
 		return nil
 	}
@@ -161,23 +198,45 @@ func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer strin
 	if src.ViaSession() {
 		return errReleaseRefused(ownerStartFromSession)
 	}
+	// 🔴 NEVER FROM THE PHONE: the card's notification and the phone app show
+	// neither where it runs nor the task in full (approvalSurfaceRefusal's rule
+	// for a chief's approval card).
+	if p, ok := authz.From(ctx); !ok || p.Via == authz.ViaDevice {
+		return errReleaseRefused(ownerStartFromPhone)
+	}
 	if why := s.ownerStartSurfaceRefusal(ctx); why != nil {
 		return why
+	}
+	// A plugin's or an auto-start's card is a start the chief's opt-in would
+	// gate: offered to an admin and a listed owner only (taskStartAllowed). An
+	// officer's hand-off needs no opt-in, as with the chief on.
+	if card.Handoff == 0 && !s.taskStartAllowed(ctx, a.Owner) {
+		return errReleaseRefused("Not started: " + taskStartNotAllowed)
 	}
 	n, err := s.ext.Notes.Get(ctx, a.TaskID)
 	if err != nil || n.OwnerID != a.Owner {
 		return errReleaseRefused("Not started: the task is gone.")
 	}
+	// 🔴 THE TASK THE CARD WAS RAISED FOR: an edit since refuses the start.
+	if card.TaskHash == "" || handoffTaskHash(n) != card.TaskHash {
+		return errReleaseRefused(ownerStartTaskChanged)
+	}
+	if card.Target == "" {
+		return errReleaseRefused(ownerStartNoTarget)
+	}
 	in := dispatchRequestIn{Target: card.Target, Repo: card.Repo, TaskID: n.ID}
-	if in.Target == "" {
-		targets := s.taskStartTargets(ctx)
-		if len(targets) == 0 {
-			return errReleaseRefused(ownerStartNoTarget)
-		}
-		in.Target = targets[0].Value
+	if card.Handoff > 0 {
+		// The officer's brief, relayed as the brief the owner approved
+		// (dispatchDoor.relay), as the chief-on hand-off card does.
+		in.Prompt = handoffBrief(card.Officer, card.Why, n.ID)
 	}
 	problem, _, agent := s.startTaskAgentThrough(ctx, ownerCardDispatchDoor(card.Handoff > 0), a.Owner, n, in)
-	if problem != "" {
+	if problem != "" && agent == "" {
+		if card.Handoff > 0 {
+			// The officer is told nothing started (and may hand the task off
+			// again); the card stays open for the owner to try again.
+			s.handoffNotStarted(ctx, a, handoffCard{ID: card.Handoff, Officer: card.Officer, TaskID: card.TaskID}, problem)
+		}
 		return errReleaseRefused("Not started: " + problem)
 	}
 	s.logger.Printf("owner start card: ask %d: started %s on task %d (%s)", id, agent, n.ID, in.Target)
@@ -209,6 +268,32 @@ func (s *Server) ownerStartStepUpWhy(ctx context.Context, a attention.Ask) strin
 	return OwnerStartCardStepUpWhy()
 }
 
+// ownerStartWhere is where the card's Start agent starts one, in plain words.
+func ownerStartWhere(card plugins.OwnerStartCard) string {
+	if card.Target == "" {
+		return "No agent can be started from here right now."
+	}
+	where := "Start agent starts one: " + ownerStartTargetLabel(card.Target)
+	if card.Repo != "" {
+		where += ", in " + card.Repo
+	}
+	return where + "."
+}
+
+// ownerStartTargetLabel is target in plain words (taskStartTargets' labels).
+func ownerStartTargetLabel(target string) string {
+	if t, ok := parseHostTarget(target); ok {
+		return "Claude Code on " + t.Host
+	}
+	switch target {
+	case "pod/claude-code":
+		return "Claude Code (in the cloud)"
+	case "pod/gateway":
+		return "another AI model (in the cloud)"
+	}
+	return target
+}
+
 // ownerStartAddendum is the card's second paragraph for source (muster's words).
 func ownerStartAddendum(what string) string {
 	return what + " Your chief is off, so nothing will route it: Start agent starts one on it now, or Dismiss leaves it on the board."
@@ -230,6 +315,7 @@ const forwardByNotice = "the upstream notice about the change (outside text)"
 func (s *Server) taskWithoutChief(ctx context.Context, p plugins.Plugin, n notes.Note, m plugins.Message, on []agents.Agent, event string, notice taskNoticeEvent) {
 	if claims := notes.Claims(n); len(claims) > 0 {
 		s.recordTaskRouted(ctx, n, triageClaimedTool)
+		s.settleTaskEventByMuster(ctx, m, "left it alone: it is already claimed")
 		s.recordHandling(ctx, p, m, chiefusage.HandlerTaskClaimed, 0, 0)
 		return
 	}
@@ -242,6 +328,7 @@ func (s *Server) taskWithoutChief(ctx context.Context, p plugins.Plugin, n notes
 			break // the owner decides instead
 		}
 		s.recordTaskRouted(ctx, n, ownerStartRoutedTool)
+		s.settleTaskEventByMuster(ctx, m, "forwarded it to the agent working the task")
 		s.recordHandling(ctx, p, m, chiefusage.HandlerTaskForward, 0, 0)
 		return
 	}
@@ -253,7 +340,21 @@ func (s *Server) taskWithoutChief(ctx context.Context, p plugins.Plugin, n notes
 		s.logger.Printf("owner start card: task %d: %v", n.ID, err)
 		return
 	}
+	s.settleTaskEventByMuster(ctx, m, "put it to you on a card (Start agent, or Dismiss)")
 	s.recordHandling(ctx, p, m, chiefusage.HandlerTaskBoard, 0, 0)
+}
+
+// settleTaskEventByMuster settles task event m as placed by muster with the
+// chief off (SettleTaskEventAsMuster): out of the queue, so a chief turned on
+// later is never handed it again (task triage's settle, without a chief).
+func (s *Server) settleTaskEventByMuster(ctx context.Context, m plugins.Message, did string) {
+	st := s.ownerStartCards()
+	if st == nil {
+		return
+	}
+	if _, err := st.SettleTaskEventAsMuster(ctx, m.ID, plugins.SettledByMuster+"your chief is off — "+did, "owner-start-card"); err != nil {
+		s.logger.Printf("owner start card: settle task event %d: %v", m.ID, err)
+	}
 }
 
 // retryTaskEventWithoutChief is a retry of plugin task event id for an owner
@@ -340,9 +441,9 @@ func (s *Server) handoffWithoutChief(octx context.Context, a agents.Agent, o off
 	n, err := s.ext.Notes.Get(octx, taskID)
 	var ask attention.Ask
 	if err == nil {
-		what := ui.OfficerSourceName(o.ID) + " handed you this task: " + h.Why
+		what := ui.OfficerSourceName(o.ID) + " handed you this task: " + fence.Sanitize(fence.Cut(h.Why, 300))
 		ask, err = s.raiseOwnerStartCard(octx, n, plugins.OwnerStartCard{Source: "officer:" + o.ID, Target: target, Repo: repo,
-			Handoff: h.ID, Officer: o.ID}, ownerStartAddendum(what))
+			Handoff: h.ID, Officer: o.ID, Why: h.Why}, ownerStartAddendum(what))
 	}
 	if err != nil {
 		if derr := s.officerStore.DeleteHandoff(context.WithoutCancel(octx), h.ID); derr != nil {

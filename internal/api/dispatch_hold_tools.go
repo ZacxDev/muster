@@ -340,6 +340,17 @@ func (d dispatchDoor) taskRules() string {
 	return sessionDispatchRules
 }
 
+// relay is the block a held prompt becomes at the top of the started agent's
+// first message: a session's relayed instructions, or — on the owner's
+// start card of an officer's hand-off — the officer's brief the owner
+// approved on that card (renderApprovedBrief, as the chief-on hand-off card).
+func (d dispatchDoor) relay(text string, h heldDispatch, onTask bool) string {
+	if d.door == heldDoorOwnerCard {
+		return renderApprovedBrief(text, onTask, briefApproval{handoff: true})
+	}
+	return renderSessionRelay(text, "a session on host "+h.Host, onTask)
+}
+
 // requestedFrom is where a hold was requested, as the audit rows name it: a
 // session's host/session, or the task page.
 func (h heldDispatch) requestedFrom() string {
@@ -906,7 +917,6 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	// re-derived (createAndDispatchAgent checks them a last time).
 	p := dispatchParams{Kind: kind, Repo: h.Repo, RepoBranch: h.Base, Model: h.Model, Kickoff: true, TrackOutcome: true,
 		DispatchedBy: s.ownersChiefID(ctx), WorkerPool: h.WorkerPool, CCAccount: h.CCAccount}
-	from := "a session on host " + h.Host
 	if onTask {
 		if task.Repo == "" {
 			task.Repo = h.Repo
@@ -921,12 +931,12 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 		// The task's text through the one rule (task_kickoff.go).
 		p.NoteText = taskKickoffText(task) + d.taskRules()
 		if h.Prompt != "" {
-			p.NoteText = renderSessionRelay(h.Prompt, from, true) + "\n" + p.NoteText
+			p.NoteText = d.relay(h.Prompt, h, true) + "\n" + p.NoteText
 		}
 		p.DisplayName = dispatchDisplayName(task.ID, task.Body)
 		p.NoteID = &task.ID
 	} else if h.Prompt != "" {
-		p.NoteText = renderSessionRelay(h.Prompt, from, false) + sessionDispatchRulesNoTask
+		p.NoteText = d.relay(h.Prompt, h, false) + sessionDispatchRulesNoTask
 	} else {
 		// A pool worker (never held with a prompt) claims no first turn: created
 		// `provisioning`, then started, holding its live slot throughout

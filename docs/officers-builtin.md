@@ -1475,8 +1475,14 @@ officer may hand it to its owner's **chief**:
   the owner on **one card of its own**, with **Start agent** and **Dismiss**
   ([plugins.md](plugins.md#with-your-chief-off)). **Start agent** starts an
   agent on the officer's `target` and `repo` when it named them, otherwise
-  on muster's first target. The card counts as the owner's card, so the
-  officer's task may start from it, under the officer lane's caps.
+  on muster's first target, fixed and shown when the card is raised; the
+  agent's first message carries the officer's brief, as the owner approved
+  it on the card. The card counts as the owner's card, so the officer's task
+  may start from it, under the officer lane's caps (with no dispatch opt-in,
+  as with the chief on), never from the phone. When the start does not
+  happen (the host gone, a full lane) or the owner taps **Dismiss**, the
+  officer is queued its `handoff_not_started` item and may hand the task off
+  again.
   On a server without the task-routing ledger the hand-off is refused as
   before, and the task stays on the board.
 - muster puts the hand-off to the chief **once**, as a turn in its default

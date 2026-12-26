@@ -47,8 +47,12 @@ func TestAnOfficersHandOffWithNoChiefIsPutToTheOwner(t *testing.T) {
 			t.Fatalf("%s: card %+v (%v), want muster's with Start agent", c.name, a, err)
 		}
 		card, ok, err := plugins.NewPG(w.f.pool).OwnerStartCardByAsk(asUser(1), askID)
-		if err != nil || !ok || card.TaskID != task || card.Handoff <= 0 || card.Target != c.target {
-			t.Fatalf("%s: card row %+v %v %v, want the task, the hand-off and the target %q", c.name, card, ok, err, c.target)
+		want := c.target
+		if want == "" {
+			want = "pod/claude-code" // fixed when the card is raised: muster's first target
+		}
+		if err != nil || !ok || card.TaskID != task || card.Handoff <= 0 || card.Target != want {
+			t.Fatalf("%s: card row %+v %v %v, want the task, the hand-off and the target %q", c.name, card, ok, err, want)
 		}
 	}
 }

@@ -287,7 +287,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		return changed("an agent was already started for task " + strconv.FormatInt(h.TaskID, 10))
 	}
 	render := func(text string, onTask bool) string {
-		return renderSessionRelay(text, "a session on host "+h.Host, onTask)
+		return d.relay(text, h, onTask)
 	}
 	rules := sessionHostRulesNoTask
 	if onTask {

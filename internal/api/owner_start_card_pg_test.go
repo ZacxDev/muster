@@ -59,7 +59,7 @@ func (h *holdFixture) chiefSwitch(on bool) {
 }
 
 // TestAPluginTaskWithTheChiefOffBecomesAnOwnerStartCard: with the owner's
-// chief OFF (and the chief's dispatch opt-in off), a plugin's assigned task
+// chief OFF (the owner listed in MUSTER_CHIEF_DISPATCH_OWNERS), a plugin's assigned task
 // becomes ONE ask muster itself raised, with Start agent and Dismiss, and no
 // "Task to route" row. Its Start agent:
 //   - from a mirrored session's attention_answer starts nothing;
@@ -70,15 +70,12 @@ func (h *holdFixture) chiefSwitch(on bool) {
 //     on the owner-card door), and the card is answered.
 func TestAPluginTaskWithTheChiefOffBecomesAnOwnerStartCard(t *testing.T) {
 	h := newHoldFixtureOff(t)
+	h.listedOwner() // a plugin's card starts for an admin or a listed owner
 	h.chiefSwitch(false)
 	tok, p := h.plugin(t)
 	key := "tracker:osc" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	h.notice(t, tok, key, noticeAssigned, "assigned to you", true)
-	evs := h.taskEvents(t, p.ID)
-	if len(evs) != 1 || evs[0].TaskID == nil {
-		t.Fatalf("task events %+v, want one", evs)
-	}
-	taskID := *evs[0].TaskID
+	_, taskID := h.placedTaskEvent(t, p.ID)
 	asks := h.openAsksOn(t, taskID)
 	if len(asks) != 1 || !asks[0].Asker.System || len(asks[0].Options) != 2 ||
 		asks[0].Options[0] != ownerStartAgentOption || asks[0].Options[1] != ownerStartDismiss {
