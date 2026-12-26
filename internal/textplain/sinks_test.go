@@ -235,6 +235,10 @@ var uiExempt = map[string]exemption{
 
 // apiExempt: the same, for api's hand-written HTML.
 var apiExempt = map[string]exemption{
+	// The Errors page (errors.go): an error group's source is one of
+	// errlog.Sources ("server", "mirror", "browser", "job"), muster's own
+	// enumeration, never a title or author text.
+	"errors.go Server.handleErrorsPage g.Source": {2, "an error group's source: one of errlog.Sources (server, mirror, browser, job), muster's own enumeration, never author text"},
 	// Single sign-on's provider name (MUSTER_OIDC_LABEL, operator config):
 	// a product name on a button, never author markdown; HTML-escaped where drawn.
 	"oidc_signin.go Server.accountOIDCSection s.oidc.Label": {1, whyStatic},

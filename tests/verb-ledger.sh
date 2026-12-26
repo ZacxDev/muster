@@ -167,7 +167,9 @@ whoami"
 #   policies; enabling one is the browser's alone) and `agent content-set
 #   put|media` (the agent door an officer's handed-off task files a set
 #   through), docs/plugins.md "Auto-approval policies".
-WANT_COUNT=72
+# 72 -> 74: `errors list` and `errors export` (reading this install's error
+#   log, an admin's, docs/errors.md).
+WANT_COUNT=74
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.
