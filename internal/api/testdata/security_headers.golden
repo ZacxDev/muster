@@ -22,6 +22,7 @@ GET /account/passkeys/proof/status	csp1	pp2
 GET /account/teams	csp1	pp2
 GET /account/tokens	csp1	pp2
 GET /admin/apps	csp1	pp2
+GET /admin/error-reports	csp1	pp2
 GET /admin/invites	csp1	pp2
 GET /admin/teams	csp1	pp2
 GET /admin/users	csp1	pp2

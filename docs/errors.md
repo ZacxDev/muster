@@ -3,15 +3,18 @@
 Every muster server with a database keeps a log of the errors it runs into:
 each problem once, with how many times it happened, when it was first and
 last seen, and the versions it was seen on. It is on by default and has no
-setting. **It never leaves the server on its own**: an admin reads it, and
-may save a copy to send on by hand.
+setting. **It never leaves the server unless you turn reporting on**
+([below](#sending-reports-to-the-muster-project)): an admin reads it, and may
+save a copy to send on by hand.
 
 - **Read it**: the **Errors** page (`/errors`, on the Account page under
   Server, for admins), or `muster errors list`
   ([cli.md](cli.md#reading-the-error-log)).
-- **Send it to someone**: `muster errors export > muster-errors.json`, read
-  it, then attach it to an issue or a message. Nothing else sends it. The
-  export is [scrubbed](#what-leaves-the-server): no names, addresses or paths.
+- **Send it to someone by hand**: `muster errors export > muster-errors.json`,
+  read it, then attach it to an issue or a message. The export is
+  [scrubbed](#what-leaves-the-server): no names, addresses or paths.
+- **Send it automatically, if you choose**: opt-in reporting
+  ([below](#sending-reports-to-the-muster-project)). Off by default.
 
 ## What is recorded, and where it comes from
 
@@ -103,6 +106,91 @@ last. **Details** opens the rest: the error's own message, its kind and
 source, where in the code, when first seen, the muster, muster-mirror and
 Claude Code versions, and one line per row (per version, and per connected
 computer for a mirror's errors). A failed answer links to the Answers page.
+
+## Sending reports to the muster project
+
+**Off by default.** Set both lines in `.env` (or the server's environment)
+and restart, and the server sends its error log's new groups to an intake,
+another muster server, every 15 minutes:
+
+```sh
+MUSTER_ERROR_REPORT_URL=https://<intake>/api/error-reports
+MUSTER_ERROR_REPORT_TOKEN=<the intake's error-report access key>
+```
+
+The installer (`install.sh`) offers it on a fresh install, when its release
+names an intake, and asks first (`MUSTER_ERROR_REPORTS=yes` or `no` answers
+without asking; with no terminal it stays off). **No release names one yet**:
+the muster project does not take reports yet, so today this is for an intake
+you run or were given. `muster doctor`'s `error-reports` line says so when it
+is off, and once it is on, says when the last report succeeded or why the
+last one failed. The boot log's `error reports:`
+line says whether it is on and to which host. Remove the two lines (and
+restart) to turn it off.
+
+**Exactly what is sent**, per error and version
+(`internal/errlog` `ReportedError`):
+
+| field | what it is |
+|---|---|
+| `fingerprint` | the group key: 16 hex digits of a hash |
+| `source`, `kind` | where it was seen (`server`, `mirror`, `browser`, `job`) and its stable code (`http.500`, `mirror.tunnel.lost`, …) |
+| `location` | where in muster's code: a function name or a route pattern |
+| `message` | the error's text **[scrubbed](#what-leaves-the-server)**: every id, number, path, address, URL, email and quoted value a placeholder, and every word that is not a known error word `<x>` (`password authentication failed for user <x>`) |
+| `count`, `first_seen`, `last_seen` | how many times on this install in all (every connected computer's rows of it summed), and when |
+| `version`, `mirror_version`, `claude_version` | the muster, muster-mirror and Claude Code versions it was seen on |
+
+and, once per report, `install_id`, a random id this server makes the first
+time it reports and uses for nothing else (not the usage ping's), and this
+server's muster `version`.
+
+**Never sent**: a connected computer's name (a row's origin), a user, an
+email, an address, a host or session name, a path, a prompt, a transcript, a
+question or an answer, a token, or a message's raw text. The reporter reads
+the table every 15 minutes and sends each error with a row **written** since
+its last successful pass (the server's own write time, so a connected
+computer's clock cannot hide one), newest first, with its total count and
+the fingerprint of its scrubbed text (never the server's own, which hashes
+the unscrubbed message), in requests of at
+most 200 errors that each fit 512 KiB (a message too long to fit alone is
+cut, never left blocking the rest); when the intake does not take a request,
+nothing moves on: it backs off (one minute, doubling, at most six hours) and
+sends them all again. It never runs on a request's path.
+
+## Running an intake
+
+Any muster server with a database is an intake: it takes reports at `POST
+/api/error-reports`, from a key of the **error-report** scope only (a
+full-access key is refused there, and the error-report key reaches nothing
+else; [auth.md](auth.md), "Token scopes"). To run one:
+
+1. On the intake, an **admin** mints an access key with **Send error reports
+   to this server only** on the Access keys page (no one else is offered it).
+2. The reporting installs set `MUSTER_ERROR_REPORT_URL` to
+   `https://<intake>/api/error-reports` and `MUSTER_ERROR_REPORT_TOKEN` to
+   that key.
+3. Read the reports on the intake's **Error reports** page
+   (`/admin/error-reports`, admins): one line per error across installs —
+   "3 installs hit this on v0.400.0", how many times in all — and, behind
+   Details, the message, kind and code location, and each version with its
+   installs and its muster-mirror and Claude Code versions.
+
+The intake checks every report: its format, the install id's shape, at most
+200 errors and 512 KiB, each error's source, kind and fingerprint; it scrubs
+each message again, keeps an install's **latest** total for a row (a report
+sent twice counts once), and takes at most 20 reports an hour from one
+install and 3000 from all. It holds at most 50000 rows, 1000 per install:
+past its share an install's newer error replaces its oldest, so new errors
+always land. New rows (2000) and new installs (100) are budgeted per hour
+across every install — counted from the table itself, so the budget holds
+across restarts and replicas — so one key holder cannot fill it; a full
+table evicts its least recently active install, but only for a row the
+budget has room for. The intake stores its own fingerprint of each error,
+computed from the fields as it scrubbed them, never the sender's. When a report's new rows
+still find no room it answers **507**, and the reporter keeps them to send
+again. A row is deleted 90 days after it was last
+received, and 180 days after it was first, however often it is re-sent. It
+keeps no request address.
 
 ## See also
 

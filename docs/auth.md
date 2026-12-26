@@ -2085,13 +2085,19 @@ Two endpoints help with personal tokens:
   full-access token does NOT reach this route** (`explicitScopeRoutes`). Like
   officer-relay it is **only** minted on a machine's request that you approve
   on your phone.
+- **Send error reports to this server only** (`error-report`): `POST
+  /api/error-reports` and **nothing else**: what OTHER muster installs hold to
+  send this server their error reports, when it is an [error-report
+  intake](errors.md#running-an-intake) (their `MUSTER_ERROR_REPORT_TOKEN`).
+  🔴 **A full-access token does NOT reach that route** (`explicitScopeRoutes`).
+  Minted on the access keys page, by the intake's admin.
 
 The allowed routes are one list in `internal/api/api_tokens.go`
 (`tokenScopeRoutes`), checked where every personal token is admitted, so a
 route added later is refused to a narrower token until someone adds it
 there; a route listed in `explicitScopeRoutes` is refused to a full token too.
 The token page and `muster token ls` (`"scope": "full"`, `"summary"` or
-`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`, `"officer-items-read"`) show each token's scope, and `muster whoami` shows the
+`"agent-create"`, `"account-usage"`, `"content-sets"`, `"task-delivery"`, `"owner-asks"`, `"officer-relay"`, `"officer-items-read"`, `"error-report"`) show each token's scope, and `muster whoami` shows the
 presented (full) token's.
 
 From the CLI these are `muster whoami`, `muster token ls` and

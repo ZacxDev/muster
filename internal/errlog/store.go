@@ -81,19 +81,20 @@ func scan(row pgx.Row) (Row, error) {
 // the table, the row's source and its origin each hold fewer rows than their
 // bounds ($5, $13, $14: Bounds). A row made by another writer between the two
 // is counted into by the insert's ON CONFLICT. written_at is the WRITE's
-// time, never the event's (a host's At): what a report's cursor reads.
+// time (clock_timestamp: the statement's, not its transaction's start),
+// never the event's (a host's At): what a report's cursor reads.
 const (
-	countSQL = `UPDATE error_events SET count = count + $6, message = $7, written_at = now(),
+	countSQL = `UPDATE error_events SET count = count + $6, message = $7, written_at = clock_timestamp(),
 		last_seen = greatest(last_seen, $8), first_seen = least(first_seen, $8)
 	 WHERE fingerprint = $1 AND version = $2 AND mirror_version = $3 AND claude_version = $4 AND origin = $5
 	RETURNING id`
-	insertSQL = `INSERT INTO error_events (fingerprint, source, kind, location, message, version, mirror_version, claude_version, origin, count, first_seen, last_seen)
-SELECT $1, $2, $3, $4, $6, $7, $8, $9, $10, $11, $12, $12
+	insertSQL = `INSERT INTO error_events (fingerprint, source, kind, location, message, version, mirror_version, claude_version, origin, count, first_seen, last_seen, written_at)
+SELECT $1, $2, $3, $4, $6, $7, $8, $9, $10, $11, $12, $12, clock_timestamp()
  WHERE (SELECT count(*) FROM error_events) < $5
    AND (SELECT count(*) FROM error_events WHERE source = $2) < $13
    AND ($10 = '' OR (SELECT count(*) FROM error_events WHERE origin = $10) < $14)
 ON CONFLICT (fingerprint, version, mirror_version, claude_version, origin) DO UPDATE
-   SET count = error_events.count + EXCLUDED.count, message = EXCLUDED.message, written_at = now(),
+   SET count = error_events.count + EXCLUDED.count, message = EXCLUDED.message, written_at = clock_timestamp(),
        last_seen = greatest(error_events.last_seen, EXCLUDED.last_seen)
 RETURNING id`
 )
