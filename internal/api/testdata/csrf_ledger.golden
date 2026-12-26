@@ -41,6 +41,7 @@ bearer-only POST /api/device/actions/connectors/requests/{id}/approve
 bearer-only POST /api/device/actions/connectors/requests/{id}/deny
 bearer-only POST /api/device/challenge
 bearer-only POST /api/device/push/stale-tags
+bearer-only POST /api/error-reports
 bearer-only POST /api/flows/jobs
 bearer-only POST /api/flows/jobs/{id}/cancel
 bearer-only POST /api/host-jobs/{name}/pause
@@ -348,6 +349,7 @@ cookie POST /teams/{id}/officers/defs/{officer}
 cookie POST /teams/{id}/officers/types/{key}
 cookie POST /teams/{id}/plugins
 cookie POST /teams/{id}/plugins/{plugin}/revoke
+cookie POST /telemetry/errors
 cookie POST /telemetry/faro
 cookie POST /transcribe
 cookie POST /ui/agents/{name}/chat-presence

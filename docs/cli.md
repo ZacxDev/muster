@@ -26,6 +26,7 @@ The verb set is pinned in two places:
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
+| the error log | `errors list`, `errors export` (what went wrong on this server, grouped and counted; admins: [below](#reading-the-error-log)) |
 | the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |
 | chief nudges | `nudge next` (a host's oldest chief-nudge notice as a tmux target: [below](#jumping-to-a-chief-nudge)) |
 | several servers | `tenant list`, `tenant current`, `tenant use`, `tenant add`, `tenant remove` ([below](#several-servers-tenants)) |
@@ -279,6 +280,7 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `mcp-registration` | one of Claude Code's scopes for this directory registers that endpoint (any loopback spelling: `localhost`, `127.0.0.1`, `::1`; same port, path `/mcp`), so sessions here have muster's tools. A registration in only the local or project scope passes and says sessions elsewhere have none. A FAIL prints the exact `claude mcp add-json` command and the `export MUSTER_MIRROR_MCP_SECRET=…` line with the secret's path in it ([where the secret is](features.md#where-the-mcp-secret-is)), after the install step when no `claude` is on PATH, in `~/.local/bin` or in `~/.claude/local` | `~/.claude.json` (user scope, and `projects[<this directory>]`), `./.mcp.json` |
 | `ask-hook` | Claude Code runs `muster-mirror ask` before `AskUserQuestion` (ask cards; the hook's matcher is a regular expression, so `AskUserQuestion\|Bash` counts). A hook that wraps `muster-mirror ask` (runs it itself) passes when `muster-mirror ask` ran in the last 14 days, by the time it leaves in `$XDG_STATE_HOME/muster-mirror/ask-last-run` (else `~/.local/state/…`); without that run it is a SKIP saying the cards are unconfirmed. Absent is a SKIP with the hook to add | `~/.claude/settings.json`, that stamp |
 | `usage-ping` | informational, PASS whether on or off: whether this machine's `muster-mirror` sends the [anonymous usage ping](usage-ping.md), and why not when off (`MUSTER_MIRROR_USAGE_PING=off`, `DO_NOT_TRACK`). It is read from the mirror's settings file only, so a `DO_NOT_TRACK` set elsewhere in its service's environment is not seen. No settings file is a SKIP. The server's own usage ping is its `usage-ping` line in the features list below the checks | this machine's muster-mirror settings |
+| `error-reports` | informational, PASS whether on or off: whether the server sends its [error log](errors.md) to an intake (`MUSTER_ERROR_REPORT_URL`). Off, the line OFFERS it, with exactly what would be sent; on, it names the intake's host and when the last report succeeded, or why the last one failed. A server that predates it is a SKIP | the server's report |
 
 - **Feature off:** a route whose feature is off on the server (session routing for
   `route reply`, plugins for `plugins retry`, …) answers a typed 404, and the CLI
@@ -322,6 +324,15 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 - `GET /api/doctor` is behind the armed hook token: a server with no
   `MUSTER_HOOK_TOKEN` answers 503 with `"unarmed": true`, which is what the
   `hook-token` check reports.
+- Pointed at the **browser listener** (`MUSTER_BROWSER_PORT`, what a public URL
+  or tunnel usually fronts), `GET /api/doctor` meets that listener's 403, which
+  refuses every machine token, the right one included. `hook-token` then FAILs
+  naming the address, not the token ("is muster's browser listener … not a
+  token problem"), and says to run doctor against the main port (`MUSTER_PORT`,
+  8105 by default) with `--api-url`; `database`, `mirror-hosts`, `features` and
+  `officers` SKIP saying the browser listener does not serve their report. It
+  stays a FAIL because those checks were not made. A 403 from the main port
+  (no browser-listener marker) is still reported as a refused token.
 
 ## Jumping to a chief nudge
 
@@ -407,6 +418,29 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
   it); and the usual codes otherwise.
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
+
+## Reading the error log
+
+`errors list` reads `GET /api/errors` — the [error log](errors.md)'s groups,
+the most recently seen first, each with its rows — and `errors export` reads
+`GET /api/errors/export`: the same groups as one bundle (`"format":
+"muster-errors/1"`) without the rows, so a connected computer's name is not in
+it, and each message [scrubbed](errors.md#what-leaves-the-server) of names,
+addresses and paths. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
+
+```sh
+muster errors list --since 1d
+muster errors export --since 30d > muster-errors.json
+```
+
+- **stdout** is the server's JSON and nothing else (there is no `--json`
+  flag: there is no other stdout); **stderr** has one line per group (`errors
+  list`) or how many groups the bundle holds (`errors export`).
+- **Exit status:** 0; **3** for a credential that is not an admin's personal
+  token; **4** when the server keeps no error log (no database); 2 for a
+  `--since` the server cannot read; the usual codes otherwise.
+- **Credential:** an **admin's** personal token (`mst_…`): the log is the
+  server's, not a person's.
 
 ## The fleet report with no chief turn
 

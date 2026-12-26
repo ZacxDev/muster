@@ -165,18 +165,18 @@ func TestNoMarkupButSVGIsAnAsset(t *testing.T) {
 	}
 }
 
-// TestTheAssetTypesAreTheMigrationsCheck: 0258's CHECK holds exactly
+// TestTheAssetTypesAreTheMigrationsCheck: 0260's CHECK holds exactly
 // AssetTypes, so a type added to one and not the other is red here, not a
 // refused INSERT in production.
 func TestTheAssetTypesAreTheMigrationsCheck(t *testing.T) {
-	raw, err := os.ReadFile("../db/migrations/0258_page_assets_open.sql")
+	raw, err := os.ReadFile("../db/migrations/0260_page_assets_open.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
 	sql := string(raw)
 	i := strings.Index(sql, "page_assets_content_type_check CHECK (content_type IN (")
 	if i < 0 {
-		t.Fatal("0258 has no content type check")
+		t.Fatal("0260 has no content type check")
 	}
 	body := sql[i:]
 	body = body[:strings.Index(body, "));")]
@@ -186,10 +186,10 @@ func TestTheAssetTypesAreTheMigrationsCheck(t *testing.T) {
 	}
 	slices.Sort(got)
 	if want := AssetTypes(); !slices.Equal(got, want) {
-		t.Errorf("0258 checks %v\nAssetTypes is  %v", got, want)
+		t.Errorf("0260 checks %v\nAssetTypes is  %v", got, want)
 	}
 	if !strings.Contains(sql, "CHECK (size_bytes BETWEEN 1 AND 4294967296)") || MaxAssetBytesCeiling != 4294967296 {
-		t.Error("0258's size bound is not MaxAssetBytesCeiling")
+		t.Error("0260's size bound is not MaxAssetBytesCeiling")
 	}
 }
 

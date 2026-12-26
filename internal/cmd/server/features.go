@@ -312,6 +312,13 @@ func featureCatalog() []features.Feature {
 			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
 			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
 			Settings:    []string{envUsagePing, envUsagePingURL}},
+		// OFF BY DEFAULT: the error log never leaves the server unless both
+		// lines are set (errorreport.go; docs/errors.md).
+		{ID: features.ErrorReports, Name: "Error reports",
+			PlainName:   "Error reports",
+			OneLine:     "Sends this server's errors, with names and content removed, to the muster project to help fix them.",
+			Description: "Opt-in: every 15 minutes, the error log's new groups go to an intake — each error's kind, code location, counts, versions and its message with ids, paths and addresses removed, and a random install id; no names, addresses or content (docs/errors.md).",
+			Enable:      []features.Var{v(envErrorReportURL, "https://<intake>/api/error-reports"), v(envErrorReportToken, "the intake's error-report access key")}},
 	}
 }
 
@@ -718,6 +725,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
 	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
+	st[features.ErrorReports] = errorReportStatus(c, a.pool != nil)
 
 	for id, s := range st {
 		s.Reason = c.redact(s.Reason)

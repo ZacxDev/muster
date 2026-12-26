@@ -460,6 +460,11 @@ var (
 		// helper. It deletes rows past 30 days, by age only, across every
 		// owner (askattempt.PG.Prune), and returns only a count.
 		"internal/askattempt.sys",
+		// The error log (migration 0258): error_events belongs to the install,
+		// not to a user (scope_all, instance_branding's shape), so its one
+		// helper is every read and write. It holds no user's rows; the pages
+		// that show it check the caller is an admin first.
+		"internal/errlog.sys",
 		// The public demo's seed (`muster server demo-seed`, internal/demoseed):
 		// its one helper reads which persons exist, which have demo content and
 		// which have a question open, across every owner, and hands on only
@@ -686,7 +691,7 @@ var (
 		"internal/api.(*Server).requireDeviceToken",      // paired device credentials (0039): /api/device/*
 		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
-		"internal/api.(*Server).requirePageMediaCap",     // a page's media stream cap (0258): /page-media/{cap}, an HMAC admitting ViaPageLink
+		"internal/api.(*Server).requirePageMediaCap",     // a page's media stream cap (0260): /page-media/{cap}, an HMAC admitting ViaPageLink
 		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
 		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0228): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",

@@ -14,7 +14,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A PAGE'S AUTHOR ASSETS (migrations 0164 and 0258; docs/pages.md "Assets").
+// A PAGE'S AUTHOR ASSETS (migrations 0164 and 0260; docs/pages.md "Assets").
 //
 // The page's author — the agent or mirrored session that made it — attaches
 // a file to the page (POST /mirror/pages/{id}/assets, from where the file is:
@@ -54,7 +54,7 @@ const (
 	DefaultMaxAssetBytesPerPage int64 = 1 << 30
 	DefaultMaxAssetsPerPage           = 200
 	// MaxAssetBytesCeiling is the most one asset may ever be, whatever the
-	// setting says: 0258's CHECK, and the bound the setting is read under.
+	// setting says: 0260's CHECK, and the bound the setting is read under.
 	MaxAssetBytesCeiling int64 = 4 << 30
 )
 
@@ -86,7 +86,7 @@ const (
 	KindText   AssetKind = "text"   // plain text
 )
 
-// assetTypes are the types an asset may be, each with its kind. 0258's CHECK
+// assetTypes are the types an asset may be, each with its kind. 0260's CHECK
 // holds the same list (TestTheAssetTypesAreTheMigrationsCheck).
 //
 // 🔴 EACH IS DECIDED FROM THE BYTES (SniffAsset), with the declared type only

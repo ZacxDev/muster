@@ -20,7 +20,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A PAGE'S AUTHOR ASSETS (internal/pages asset.go, migrations 0164 and 0258;
+// A PAGE'S AUTHOR ASSETS (internal/pages asset.go, migrations 0164 and 0260;
 // docs/pages.md "Assets"): images, video, audio, 3D models, scripts,
 // stylesheets, fonts, WebAssembly and data files the page's author or owner
 // attaches, which its blocks show and its script uses.

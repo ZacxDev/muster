@@ -45,7 +45,7 @@ questions, upload things, fill out a form etc."*
 
 - **Hosting websites.** A page is small (512 KiB), self-contained, and has no
   external network. No custom domains.
-  - **As built (page assets for real apps, migration 0258):** this non-goal is
+  - **As built (page assets for real apps, migration 0260):** this non-goal is
     being widened toward pages that are apps. A page's assets now carry its
     code and media — JavaScript, CSS, fonts, WebAssembly, 3D models, audio,
     video, data — up to 200 MiB each and 1 GiB a page (settings), so a library

@@ -1,4 +1,4 @@
--- muster 0258 — A PAGE'S ASSETS, FOR REAL APPS (internal/pages asset.go;
+-- muster 0260 — A PAGE'S ASSETS, FOR REAL APPS (internal/pages asset.go;
 -- docs/pages.md "Assets").
 --
 --   page_assets.content_type   widened from 0164's six (PNG, JPEG, WebP, GIF,
@@ -31,7 +31,7 @@
 --       ('image/png', 'image/jpeg', 'image/webp', 'image/gif', 'video/mp4', 'video/webm'));
 --   ALTER TABLE public.page_assets DROP CONSTRAINT IF EXISTS page_assets_size_bytes_check;
 --   ALTER TABLE public.page_assets ADD CONSTRAINT page_assets_size_bytes_check CHECK (size_bytes BETWEEN 1 AND 15728640);
---   DELETE FROM schema_migrations WHERE version = 258;
+--   DELETE FROM schema_migrations WHERE version = 260;
 
 SET LOCAL lock_timeout = '3s';
 

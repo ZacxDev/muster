@@ -156,6 +156,17 @@ func (s *Service) SetWaitingNotify(fn func(owner int64)) { s.hub.SetWaitingNotif
 // SetStatusNotify installs the hub's status hook (Hub.SetStatusNotify).
 func (s *Service) SetStatusNotify(fn func(owner int64)) { s.hub.SetStatusNotify(fn) }
 
+// SetHostErrorNotify installs the error log's input (Hub.SetHostErrorNotify).
+func (s *Service) SetHostErrorNotify(fn func(owner int64, host string, r HostErrorReport)) {
+	s.hub.SetHostErrorNotify(fn)
+}
+
+// HostVersions is a connected host's muster-mirror and Claude Code versions
+// (Hub.HostVersions).
+func (s *Service) HostVersions(owner int64, host string) (mirrorVersion, claudeVersion string) {
+	return s.hub.HostVersions(owner, host)
+}
+
 // SetSpawnReplyNotify installs the hub's late-reply hook (Hub.SetSpawnReplyNotify).
 func (s *Service) SetSpawnReplyNotify(fn func(owner int64, host string, m Msg)) {
 	s.hub.SetSpawnReplyNotify(fn)
@@ -190,7 +201,9 @@ func (s *Service) TriggerJob(ctx context.Context, owner int64, host string, run 
 }
 
 // HostConnected reports whether owner's host is connected (Hub.HostConnected).
-func (s *Service) HostConnected(owner int64, host string) bool { return s.hub.HostConnected(owner, host) }
+func (s *Service) HostConnected(owner int64, host string) bool {
+	return s.hub.HostConnected(owner, host)
+}
 
 // JobsError is owner's host's last jobs-file error (Hub.JobsError).
 func (s *Service) JobsError(owner int64, host string) string { return s.hub.JobsError(owner, host) }
@@ -266,7 +279,8 @@ func clientAddr(r *http.Request) string {
 // agent tokens are refused here. A mirror token also opens the AskUserQuestion
 // hook's routes (/mirror/ask, internal/api's mirror_ask.go) and POST
 // /mirror/mcp (mirror_mcp.go): the attention and task tools of that host's own
-// Claude Code sessions — asks, and only the tasks those sessions created.
+// Claude Code sessions — asks, and their owner's task board (read, comment,
+// status; never complete), internal/api's taskScopeOf.
 //
 // 🔴 THE LOOKUP RUNS UNDER authz.System: mirror_tokens is under row-level
 // security and nobody is known until the token is found. What the token yields

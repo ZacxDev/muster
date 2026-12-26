@@ -78,6 +78,8 @@ content-set policy ls
 content-set policy put
 content-set put
 doctor
+errors export
+errors list
 fleet-report
 flow cancel
 flow enqueue
@@ -166,9 +168,11 @@ whoami"
 #   policies; enabling one is the browser's alone) and `agent content-set
 #   put|media` (the agent door an officer's handed-off task files a set
 #   through), docs/plugins.md "Auto-approval policies".
-# 72 -> 73: `page asset add` (a file attached to one of your pages with your
+# 72 -> 74: `errors list` and `errors export` (reading this install's error
+#   log, an admin's, docs/errors.md).
+# 74 -> 75: `page asset add` (a file attached to one of your pages with your
 #   own personal token, POST /api/pages/{id}/assets, docs/pages.md "Assets").
-WANT_COUNT=73
+WANT_COUNT=75
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

@@ -151,11 +151,18 @@ func (s *Server) requireAdminRole(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// isAdminPrincipal reports whether r's principal's role is admin: THE one
+// predicate refuseNonAdmin and the error-report key's mint share.
+func isAdminPrincipal(r *http.Request) bool {
+	p, ok := authz.From(r.Context())
+	return ok && p.Role == authz.RoleAdmin
+}
+
 // refuseNonAdmin answers a principal whose role is not admin — the notice for
 // a page, AdminOnlyRefusal for anything else — and reports whether it did.
 // The ONE role check requireAdmin and requireAdminRole share.
 func (s *Server) refuseNonAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if p, ok := authz.From(r.Context()); ok && p.Role == authz.RoleAdmin {
+	if isAdminPrincipal(r) {
 		return false
 	}
 	if isDocumentNavigation(r) {
