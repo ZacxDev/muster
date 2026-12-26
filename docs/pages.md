@@ -1075,12 +1075,12 @@ records exactly what you read. **Cancel** records nothing, and the page is
 told *Not sent*; so does **Escape** while the keyboard is in muster's part
 of the screen (if it is in the page, muster cannot see the key: tap Cancel).
 **Enter** sends while the keyboard is in the bar — it takes the keyboard when
-it opens, unless you are typing in a box of muster's own (the Feedback box):
-then the keyboard stays where you are typing, and you click **Send** or Tab
-to it. Only a plain, fresh press after the bar's first half second sends. Any
+it opens, unless you are typing in a box of muster's own (the page
+switcher's search): then the keyboard stays where you are typing, and you
+click **Send** or Tab to it. Only a plain, fresh press after the bar's first half second sends. Any
 other key in the bar — a letter, Shift, Ctrl, a held Enter — starts the half
-second again, and an Enter anywhere else on the screen (the Feedback box,
-the version button) never sends, so the press that opened the bar, or typing
+second again, and an Enter anywhere else on the screen (the version button,
+the switcher's search) never sends, so the press that opened the bar, or typing
 meant for something else, cannot also confirm it. Mind the flip side: once
 the bar has been open for half a second, one Enter confirms it.
 Left alone for 10 minutes, the bar cancels itself. The bar is muster's,
@@ -1097,7 +1097,7 @@ as before, turned into JSON the same way.
 
 In your own view of a page with **no `html` block**, on a server with
 [dictation](dictation.md), every text box of muster's own components has a
-**microphone** under it: a chat's feedback note, a form's `textarea` field,
+**microphone** under it: a chat's Feedback note, a form's `textarea` field,
 an approval's comment, a multi-line question's answer and a review's *What
 should change?* note. Tap it and speak;
 while it records it shows a ✓ and the time recorded so far. Tap it again and
@@ -1105,9 +1105,7 @@ the transcript is **inserted into the box at the cursor** (with a space either
 side where the text needs one). **Nothing is sent**: read it, edit it, then
 press the component's own **Send** or **Approve**, which records it at once,
 as every press on such a page does. One box records at a time; while it does,
-the other microphones are disabled, and a tap on the [Feedback](#feedback)
-panel's microphone stops it, saying so beside it (its audio is not
-transcribed). A second tap while the microphone is still opening cancels. If nothing was heard, the recording could
+the other microphones are disabled. A second tap while the microphone is still opening cancels. If nothing was heard, the recording could
 not be made or the transcription failed, the box is left as it was and the
 reason shows beside the microphone.
 
@@ -1133,9 +1131,6 @@ on a page with no `html` block no script but muster's own runs there. So:
   script could otherwise press one);
 - a **share link's viewer** has none: `/transcribe` is yours alone;
 - a [team's page](#a-teams-pages) has none in a member's view.
-
-The [Feedback](#feedback) panel's microphone is unchanged and works on every
-page in your view.
 
 ### Answering by keyboard
 
@@ -1365,7 +1360,7 @@ another shape:
 **Ctrl+K** (**⌘K** on a Mac) opens it with the cursor in its search box — also
 while the keyboard is in the page itself, unless you are typing in one of its
 fields or the page uses Ctrl+K itself. On a Mac, in a text box of the header's
-own (the switcher's search, Feedback), only **⌘K** opens it: there Ctrl+K
+own (the switcher's search), only **⌘K** opens it: there Ctrl+K
 deletes to the end of the line. **↑** and **↓** move through the cards, **Enter** opens the highlighted
 one, and **Escape** closes it and puts the focus back on **▾**. On a phone it
 opens as a bottom sheet the width of the screen.
@@ -1403,7 +1398,11 @@ version shown:
   deep, deeper is *(nested data)*; each label and value is cut at 200 and
   2000 characters, and one response draws at most about 4,000 characters,
   the rest *N more not shown here*). A response to a version that no longer
-  exists is *A response to an older version*. They are shown 50 at a time,
+  exists is *A response to an older version*. A message sent through the
+  Feedback pill pages once drew below every view (removed: the session's own
+  chat bar, under a page opened in its panel, does that job) stays here as
+  *Feedback*, its *Message* line; `page_responses` returns it as kind
+  `feedback`, data `{"text": …}`. They are shown 50 at a time,
   newest first, with **Show more** for the older ones. Each file is
   **Download the file** (`/uploads/{id}/file`: an attachment, never shown
   inline as a page). An admin also has a **Show raw** ⓘ on each: the part's
@@ -1623,63 +1622,6 @@ is only ever served back as [uploads.md](uploads.md#serving-uploaded-files)
 serves every upload: to the owner, as an attachment (images inline), under a
 `sandbox` policy.
 
-## Feedback
-
-Every page view — [your own](#the-owners-view) and a share link's — has a
-**Feedback** pill pinned to the bottom right, in a slim strip of muster's own
-below the page (so it never covers anything the page draws at its bottom
-edge). Tap it for a small panel: a box
-for a message, **Send**, and (in your own view, on a server with
-[dictation](features.md)) the microphone. **×** or Escape folds it back to
-the pill and keeps what you typed; Ctrl/⌘+Enter sends. While the
-microphone records, Send reads **Transcribe & send**: it stops the recording
-and sends the box with the transcript after your text (nothing is sent if
-nothing was transcribed). On a phone the open
-panel is the screen's full width, the box on its own row and the microphone
-and Send beneath it, below the header and clear of the home indicator.
-
-The panel is part of muster's own frame around the page (the shell), never of
-the page: the page's script cannot type, read or send a message.
-
-What happens to a message (migration 0191, `internal/api/page_feedback.go`):
-
-- it is **kept as one of the page's responses**, kind `feedback`,
-  data `{"text": "…"}` — on [the page's screen](#the-pages-screen) as
-  *Feedback*, and to the agent through `page_responses`, whether or not the
-  session below is told;
-- the [session that made the page](#notifications) gets **one line per
-  message** (never a count), with the page's number and version (never its
-  title) and the message fenced: yours as your words (needing your fresh sign-in, as every
-  line carrying your words does), a link viewer's as a stranger's
-  (`<<<viewer-feedback untrusted …>>>`, naming the link: *a viewer of share
-  link #41 sent feedback on page #12 (version 3) …*);
-- after **Send** the box is cleared and, in your own view, the panel says
-  where it went: *Sent to the session that made this page.*; *Saved. It goes
-  to the session that made this page once you sign in again.* (your sign-in
-  is older than the step-up window); or *Saved with this page's responses, but
-  the session that made this page isn't reachable, so it was not sent to it.*
-  — a page a dispatched agent made, a team's (through its share link), or one
-  whose host no longer mirrors here. A share link's viewer is always told
-  *Sent. Thanks for the feedback.*: whether your session is reachable is not
-  theirs to learn. The panel stays open for another message.
-
-A share link's viewer can **type only**: the microphone posts to
-`/transcribe`, which is yours alone, so their panel has none. Their message
-goes through the link like a submit (`POST /s/<token>/feedback`, no cookie):
-a revoked, pending, denied or expired link takes none. Each viewer of a link
-(by client address, read by the same trusted-proxy rule as every other
-limit) may send **30 messages a minute**, and all of a link's viewers
-together **300 a minute**. A link takes at most **200 feedback messages in any 24
-hours** (a rolling window, so one viewer cannot close a shared link for
-good), a budget of its own: feedback never counts toward the link's 1000 form
-responses, nor they toward it. Yours goes to `POST
-/pages/{id}/versions/{v}/feedback` with your session: **300 a minute** per page,
-no count cap. Every message is refused over **4000 characters** (refused
-whole, never cut). A [team's
-page](#a-teams-pages) draws no pill in a member's own view (a team's pages
-wake no session), and that route refuses a member; its share link's viewers
-can still send feedback.
-
 ## Notifications
 
 - **Page ready: <title>** when an agent publishes a NEW page (`page_create`),
@@ -1723,9 +1665,7 @@ session and host recorded when the page was made:
   they sent. Responses that arrive before the line is queued fold into it.
 
 The page's title is not in either line. A dispatched agent's pages wake
-nothing (it reads `page_responses` itself). [Feedback](#feedback) is the one
-exception to the count: each message is its own line, with its words (and
-still without the title).
+nothing (it reads `page_responses` itself).
 
 ### If a page's notification did not arrive
 
@@ -1747,14 +1687,13 @@ means a push service accepted it, not that the device showed it.
 | a submit's data | 32 KiB; a review's 1216 KiB |
 | responses' data per link (not yours) | 64 MiB (53 of the largest review Saves, or thousands of real ones; no other component reaches it: 1000 × 32 KiB is 31 MiB) |
 | one `page_responses` read | 100 responses and 2 MiB, whichever comes first (the largest Save fits whole) |
-| responses per link (not yours) | 1000, files included ([feedback](#feedback) apart) |
+| responses per link (not yours) | 1000, files included |
 | files per link (not yours) | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
 | a page's files in all | `MUSTER_PAGES_UPLOAD_BYTES` (500 MiB) |
 | one author asset | 15 MiB; PNG, JPEG, WebP, GIF, MP4 or WebM |
 | a page's author assets | 100 MiB and 200 assets in all |
 | page uploads in flight | 2 per link, 8 on the server (apart from the composer's), 1 minute each |
 | submits per link | 300 a minute (yours: per page) |
-| [feedback](#feedback) messages | 30 a minute per viewer (client address) of a link, 300 a minute per link, 200 per link in any 24 hours (not counted in its 1000 responses); yours 300 a minute per page, no count cap; each at most 4000 characters |
 | uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute |
@@ -1790,9 +1729,9 @@ blocks to test a large page.
 ## Telemetry
 
 `muster_page_link_requests_total{route,outcome}` (`route` is `shell`,
-`content`, `submit`, `upload`, `feedback` or `asset`; `served`, `not_found`,
-`throttled`), `muster_page_responses_total{kind,outcome}` (`kind` is `submit`,
-`upload` or `feedback`; `recorded`,
+`content`, `submit`, `upload` or `asset`; `served`, `not_found`,
+`throttled`), `muster_page_responses_total{kind,outcome}` (`kind` is `submit` or
+`upload`; `recorded`,
 `invalid`, `throttled`, `full`, `not_found`, `error`) and
 `muster_page_share_decisions_total{decision}` (`requested`, `approved`,
 `denied`, `minted`, `revoked`, `auto` — an agent's link made live for an owner whose switch is on) and `muster_page_upload_rollback_failures_total`. No token, page id or viewer data is a label.

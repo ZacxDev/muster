@@ -116,18 +116,26 @@ func (t *attempt) done() {
 	if t == nil {
 		return
 	}
+	// A failure that is an error is summarised in the error log (errors.go):
+	// its reason and the host's versions, never this row.
+	summarise := func() {
+		sum := t.a
+		sum.Owner = requestOwner(t.ctx)
+		t.s.recordAskFailure(sum)
+	}
+	if t.s.ext.AskAttempts == nil {
+		// No log of attempts: as before, nothing to say about a missing
+		// reason; a named failure is still summarised.
+		if t.ended {
+			summarise()
+		}
+		return
+	}
 	if !t.ended {
 		t.s.logger.Printf("🔴 answer attempts: a %s at the %s door ended without a reason; recorded as \"error\"", t.a.Action, t.a.Door)
 		t.a.Reason, t.ended = "error", true
 	}
-	// A failure that is an error is summarised in the error log (errors.go):
-	// its reason and the host's versions, never this row.
-	sum := t.a
-	sum.Owner = requestOwner(t.ctx)
-	t.s.recordAskFailure(sum)
-	if t.s.ext.AskAttempts == nil {
-		return
-	}
+	summarise()
 	t.a.Duration = time.Since(t.start)
 	w := &t.s.askAttemptWrites
 	if w.n.Add(1) > askAttemptMaxWrites {

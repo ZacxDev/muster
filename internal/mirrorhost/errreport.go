@@ -1,6 +1,7 @@
 package mirrorhost
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -134,7 +135,11 @@ func (c *Client) reportTunnel(err error, welcomed bool) {
 // pasteFailed is a paste's outcome, reported when it is an ERROR: a failure
 // no guard chose (pasteRefusalOf names none). It returns err unchanged.
 func (h *hostSide) pasteFailed(err error) error {
-	if err != nil && pasteRefusalOf(err) == "" {
+	// Not a refusal, and not the window moving on or the request ending
+	// (errNotClaudeNow, a cancelled or timed-out context): those are the
+	// paste's ordinary outcomes, not the host failing.
+	if err != nil && pasteRefusalOf(err) == "" && !errors.Is(err, errNotClaudeNow) &&
+		!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		h.c.ReportError("paste.failed", "mirrorhost.(*hostSide).paste", err)
 	}
 	return err

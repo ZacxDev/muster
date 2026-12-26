@@ -425,7 +425,7 @@ func dictateScript(path string) g.Node {
 
 // DictateScriptJS is dictateScript's JavaScript alone, without its <script>
 // element: for a document whose CSP admits only a nonce'd script of its own
-// (a page's shell, internal/pages: the owner's Feedback microphone), which
+// (a page's shell, internal/pages: the owner's field microphone), which
 // writes it into that script. "" when path is "". The same one script.
 func DictateScriptJS(path string) string {
 	if path == "" {

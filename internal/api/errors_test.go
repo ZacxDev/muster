@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -53,7 +54,8 @@ func errorRows(t *testing.T, rec *errlog.Recorder, mem *errlog.Mem) []errlog.Row
 // TestAHandlerPanicAndA5xxAreRecorded: through the real middleware chain, a
 // handler's panic is one "http.panic" row (its value redacted, its location
 // the panicking function); a 502 is one "http.502" row under its ROUTE
-// PATTERN, not the path that was asked for; a 503, a 404 and a 200 are none.
+// PATTERN, not the path that was asked for; a 503, a 404, a 200 and an
+// http.ErrAbortHandler (a client that left) are none.
 // Red with recoverMiddleware's or accessLog's chokepoint removed
 // (mutation-checked).
 func TestAHandlerPanicAndA5xxAreRecorded(t *testing.T) {
@@ -65,8 +67,10 @@ func TestAHandlerPanicAndA5xxAreRecorded(t *testing.T) {
 	mux.HandleFunc("GET /bad/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) })
 	mux.HandleFunc("GET /off", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
 	mux.HandleFunc("GET /fine", func(w http.ResponseWriter, _ *http.Request) {})
+	// ReverseProxy's way of ending a request whose client left: not an error.
+	mux.HandleFunc("GET /left", func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
 	h := s.withMiddleware(mux)
-	for _, p := range []string{"/boom/41", "/boom/42", "/bad/7", "/off", "/fine", "/nothing-here"} {
+	for _, p := range []string{"/boom/41", "/boom/42", "/bad/7", "/off", "/fine", "/nothing-here", "/left"} {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, p, nil))
 	}
 	rows := errorRows(t, rec, mem)
@@ -222,6 +226,23 @@ func TestTheErrorLogIsAnAdminsToRead(t *testing.T) {
 		!strings.Contains(w.Body.String(), "mirror.paste.failed") || strings.Contains(w.Body.String(), "secret-host-name") {
 		t.Errorf("export %d: %s", w.Code, w.Body.String())
 	}
+	// The export scrubs what leaves: a URL, a host and a user name in a
+	// message stay in the list (this install's own) and are gone from the
+	// export.
+	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: "tunnel.connect", Message: "dial https://muster.acme.example/mirror/connect: lookup muster.acme.example: no such host, for user jsmith"})
+	rec.Flush()
+	if w := get(s.handleAPIErrors, apiErrorsPath, authz.RoleAdmin); !strings.Contains(w.Body.String(), "jsmith") {
+		t.Errorf("CONTROL: the list lacks the message as stored: %s", w.Body.String())
+	}
+	w = get(s.handleAPIErrorsExport, apiErrorsExportPath, authz.RoleAdmin)
+	for _, never := range []string{"acme", "jsmith", "mirror/connect"} {
+		if strings.Contains(w.Body.String(), never) {
+			t.Errorf("the export carries %q: %s", never, w.Body.String())
+		}
+	}
+	if !strings.Contains(w.Body.String(), "no such host") {
+		t.Errorf("the export lost the error's words: %s", w.Body.String())
+	}
 	page := pageAs(t, s.handleErrorsPage, errorsPath, authz.RoleAdmin)
 	for _, want := range []string{`data-error-kind="mirror.paste.failed"`, "A connected computer had a problem", "tmux: exit status 1", "v9"} {
 		if !strings.Contains(page, want) {
@@ -230,5 +251,43 @@ func TestTheErrorLogIsAnAdminsToRead(t *testing.T) {
 	}
 	if w := get(s.handleAPIErrors, apiErrorsPath+"?since=never", authz.RoleAdmin); w.Code != http.StatusBadRequest {
 		t.Errorf("a bad since answered %d", w.Code)
+	}
+}
+
+// TestTheErrorsPageSaysWhatWasDropped: errors handed in faster than they could
+// be written are said on the page, with their count; none, nothing is said.
+func TestTheErrorsPageSaysWhatWasDropped(t *testing.T) {
+	s, _, _, _ := errorsRig(t)
+	if page := pageAs(t, s.handleErrorsPage, errorsPath, authz.RoleAdmin); strings.Contains(page, "errors-dropped") {
+		t.Error("nothing was dropped, and the page says something was")
+	}
+	full := errlog.NewRecorder("v", nil) // never Run: its queue fills
+	for range errlog.QueueSize + 3 {
+		full.Record(errlog.Event{Source: errlog.SourceServer, Kind: "k", Message: "m"})
+	}
+	s.ext.ErrorLog = full
+	if page := pageAs(t, s.handleErrorsPage, errorsPath, authz.RoleAdmin); !strings.Contains(page, `data-testid="errors-dropped" data-count="3"`) {
+		t.Errorf("the page does not say 3 were dropped")
+	}
+}
+
+// TestAnAttemptWithNoLogSaysNothingOfAMissingReason: with no answer-attempt
+// log, an attempt that ended without a reason logs nothing (as before the
+// error log); with one, the 🔴 line is logged (the control).
+func TestAnAttemptWithNoLogSaysNothingOfAMissingReason(t *testing.T) {
+	for _, withLog := range []bool{false, true} {
+		var buf bytes.Buffer
+		s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(&buf, "", 0))
+		ext := Extensions{Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}}
+		if withLog {
+			ext.AskAttempts = &askattempt.Mem{}
+		}
+		s.UseExtensions(ext)
+		a := s.beginAttempt(httptest.NewRequest(http.MethodPost, "/x", nil), askattempt.DoorCard, askattempt.ActionSubmit, askattempt.MethodTyped)
+		a.done()
+		s.flushAskAttempts()
+		if got := strings.Contains(buf.String(), "ended without a reason"); got != withLog {
+			t.Errorf("with the log %v: the line logged %v", withLog, got)
+		}
 	}
 }

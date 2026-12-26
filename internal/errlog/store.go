@@ -68,28 +68,32 @@ func NewPG(pool *pgxpool.Pool) *PG { return &PG{pool: pool} }
 // system's.
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
-const cols = `id, fingerprint, source, kind, location, message, version, mirror_version, claude_version, origin, count, first_seen, last_seen`
+const cols = `id, fingerprint, source, kind, location, message, version, mirror_version, claude_version, origin, count, first_seen, last_seen, written_at`
 
 func scan(row pgx.Row) (Row, error) {
 	var r Row
 	err := row.Scan(&r.ID, &r.Fingerprint, &r.Source, &r.Kind, &r.Location, &r.Message, &r.Version, &r.MirrorVersion,
-		&r.ClaudeVersion, &r.Origin, &r.Count, &r.FirstSeen, &r.LastSeen)
+		&r.ClaudeVersion, &r.Origin, &r.Count, &r.FirstSeen, &r.LastSeen, &r.WrittenAt)
 	return r, err
 }
 
 // countSQL counts an event into its row; insertSQL makes the row, only while
-// the table holds fewer rows than its bound ($5). A row made by another
-// writer between the two is counted into by the insert's ON CONFLICT.
+// the table, the row's source and its origin each hold fewer rows than their
+// bounds ($5, $13, $14: Bounds). A row made by another writer between the two
+// is counted into by the insert's ON CONFLICT. written_at is the WRITE's
+// time, never the event's (a host's At): what a report's cursor reads.
 const (
-	countSQL = `UPDATE error_events SET count = count + $6, message = $7,
+	countSQL = `UPDATE error_events SET count = count + $6, message = $7, written_at = now(),
 		last_seen = greatest(last_seen, $8), first_seen = least(first_seen, $8)
 	 WHERE fingerprint = $1 AND version = $2 AND mirror_version = $3 AND claude_version = $4 AND origin = $5
 	RETURNING id`
 	insertSQL = `INSERT INTO error_events (fingerprint, source, kind, location, message, version, mirror_version, claude_version, origin, count, first_seen, last_seen)
 SELECT $1, $2, $3, $4, $6, $7, $8, $9, $10, $11, $12, $12
  WHERE (SELECT count(*) FROM error_events) < $5
+   AND (SELECT count(*) FROM error_events WHERE source = $2) < $13
+   AND ($10 = '' OR (SELECT count(*) FROM error_events WHERE origin = $10) < $14)
 ON CONFLICT (fingerprint, version, mirror_version, claude_version, origin) DO UPDATE
-   SET count = error_events.count + EXCLUDED.count, message = EXCLUDED.message,
+   SET count = error_events.count + EXCLUDED.count, message = EXCLUDED.message, written_at = now(),
        last_seen = greatest(error_events.last_seen, EXCLUDED.last_seen)
 RETURNING id`
 )
@@ -104,14 +108,14 @@ func (p *PG) Record(ctx context.Context, events []Event) (int, error) {
 		if !ok {
 			continue
 		}
-		written, err := p.write(ctx, row, MaxRows)
+		written, err := p.write(ctx, row, boundsOf(row.Source))
 		if err != nil {
 			return n, fmt.Errorf("errlog: record: %w", err)
 		}
 		if !written {
-			// The table is full: counted into the overflow row, which is
-			// let past the bound (one more row, ever).
-			if _, err := p.write(ctx, overflowRow(row), MaxRows+1); err != nil {
+			// No room for a new row of its source (or origin): counted into
+			// its source's overflow row, which is let past the bounds.
+			if _, err := p.write(ctx, overflowRow(row), overflowBounds); err != nil {
 				return n, fmt.Errorf("errlog: record: %w", err)
 			}
 		}
@@ -120,9 +124,9 @@ func (p *PG) Record(ctx context.Context, events []Event) (int, error) {
 	return n, nil
 }
 
-// write counts row into its row, or makes it under the table bound limit;
-// written is false when there was no row and no room for one.
-func (p *PG) write(ctx context.Context, row prepared, limit int) (written bool, err error) {
+// write counts row into its row, or makes it within b; written is false
+// when there was no row and no room for one.
+func (p *PG) write(ctx context.Context, row prepared, b Bounds) (written bool, err error) {
 	var id int64
 	err = p.pool.QueryRow(ctx, countSQL, row.Fingerprint, row.Version, row.MirrorVersion, row.ClaudeVersion, row.Origin,
 		row.Count, row.Message, row.at).Scan(&id)
@@ -132,8 +136,8 @@ func (p *PG) write(ctx context.Context, row prepared, limit int) (written bool, 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
-	err = p.pool.QueryRow(ctx, insertSQL, row.Fingerprint, row.Source, row.Kind, row.Location, limit, row.Message,
-		row.Version, row.MirrorVersion, row.ClaudeVersion, row.Origin, row.Count, row.at).Scan(&id)
+	err = p.pool.QueryRow(ctx, insertSQL, row.Fingerprint, row.Source, row.Kind, row.Location, b.Total, row.Message,
+		row.Version, row.MirrorVersion, row.ClaudeVersion, row.Origin, row.Count, row.at, b.Source, b.Origin).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -200,8 +204,8 @@ func (m *Mem) Record(_ context.Context, events []Event) (int, error) {
 		if !ok {
 			continue
 		}
-		if !m.count(p, MaxRows) {
-			m.count(overflowRow(p), MaxRows+1)
+		if !m.count(p, boundsOf(p.Source), now) {
+			m.count(overflowRow(p), overflowBounds, now)
 		}
 		n++
 	}
@@ -209,13 +213,15 @@ func (m *Mem) Record(_ context.Context, events []Event) (int, error) {
 }
 
 // count is PG's upsert. Under m.mu.
-func (m *Mem) count(p prepared, limit int) bool {
+func (m *Mem) count(p prepared, b Bounds, now time.Time) bool {
 	k := keyOf(p.Row)
+	total, source, origin := 0, 0, 0
 	for i := range m.rows {
 		r := &m.rows[i]
 		if keyOf(*r) == k {
 			r.Count += p.Count
 			r.Message = p.Message
+			r.WrittenAt = now
 			if p.at.After(r.LastSeen) {
 				r.LastSeen = p.at
 			}
@@ -224,13 +230,20 @@ func (m *Mem) count(p prepared, limit int) bool {
 			}
 			return true
 		}
+		total++
+		if r.Source == p.Source {
+			source++
+		}
+		if p.Origin != "" && r.Origin == p.Origin {
+			origin++
+		}
 	}
-	if len(m.rows) >= limit {
+	if total >= b.Total || source >= b.Source || (p.Origin != "" && origin >= b.Origin) {
 		return false
 	}
 	m.next++
 	r := p.Row
-	r.ID, r.FirstSeen, r.LastSeen = m.next, p.at, p.at
+	r.ID, r.FirstSeen, r.LastSeen, r.WrittenAt = m.next, p.at, p.at, now
 	m.rows = append(m.rows, r)
 	return true
 }

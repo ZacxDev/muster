@@ -98,9 +98,10 @@ func newErrorsExportCmd(a *app) *cobra.Command {
 		Short: "GET " + errorsExportRoute + " — the error log as a redacted bundle to send on by hand",
 		Long: `Print the error log's groups seen since --since as one JSON bundle
 ("format": "muster-errors/1"): each group's kind, source, code location, latest
-message (secrets removed when it was stored), counts, first and last seen, and
-the muster, muster-mirror and Claude Code versions it was seen on. A connected
-computer's name is not in it. Read it before you send it anywhere.
+message scrubbed of names, addresses and paths (docs/errors.md, "What leaves
+the server"), counts, first and last seen, and the muster, muster-mirror and
+Claude Code versions it was seen on. A connected computer's name is not in it.
+Read it before you send it anywhere.
 
 stdout is the bundle; stderr says how many groups it holds.`,
 		Args: cobra.NoArgs,

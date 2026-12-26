@@ -249,12 +249,15 @@ type Hub struct {
 	statusNotify func(owner int64)
 	// jobsNotify and jobResultNotify are scheduled host jobs' inputs
 	// (hostjobs.go): each jobs message and each job-result.
-	jobsNotify      func(owner int64, host string, r HostJobsReport)
+	jobsNotify func(owner int64, host string, r HostJobsReport)
 	// hostErrorNotify is the error log's input (hosterror.go): each host-error
 	// report, with the connection's versions filled in.
 	hostErrorNotify func(owner int64, host string, r HostErrorReport)
-	jobResultNotify func(owner int64, host string, r JobResult)
-	now             func() time.Time
+	// hostErrorWindows is each host's error-report minute (hostErrorReported):
+	// how many it sent since when. Under mu.
+	hostErrorWindows map[hostKey]*hostErrorWindow
+	jobResultNotify  func(owner int64, host string, r JobResult)
+	now              func() time.Time
 	// maxHosts is MaxHosts; a test lowers it.
 	maxHosts int
 	// debounce coalesces change nudges (notifyDebounce; a test shortens it), and
@@ -357,14 +360,29 @@ func (h *Hub) hostErrorReported(hc *hostConn, m Msg) {
 	if !ok {
 		return
 	}
-	if now.Sub(hc.hostErrorsSince) >= time.Minute {
-		hc.hostErrorsSince, hc.hostErrors = now, 0
+	// The window is the HOST's (owner and name), kept on the hub, so a host
+	// that reconnects does not start a fresh minute.
+	h.mu.Lock()
+	if h.hostErrorWindows == nil {
+		h.hostErrorWindows = map[hostKey]*hostErrorWindow{}
 	}
-	if hc.hostErrors >= HostErrorsPerMinute {
+	w := h.hostErrorWindows[hc.key]
+	if w == nil || now.Sub(w.since) >= time.Minute {
+		// A fresh minute: forget every host whose minute is over, so the map
+		// holds only the hosts reporting now.
+		for k, o := range h.hostErrorWindows {
+			if now.Sub(o.since) >= time.Minute {
+				delete(h.hostErrorWindows, k)
+			}
+		}
+		w = &hostErrorWindow{since: now}
+		h.hostErrorWindows[hc.key] = w
+	}
+	if w.n >= HostErrorsPerMinute {
+		h.mu.Unlock()
 		return
 	}
-	hc.hostErrors++
-	h.mu.Lock()
+	w.n++
 	fn := h.hostErrorNotify
 	h.mu.Unlock()
 	if fn == nil {
@@ -377,6 +395,12 @@ func (h *Hub) hostErrorReported(hc *hostConn, m Msg) {
 	}
 	hc.mu.Unlock()
 	fn(hc.key.owner, hc.key.host, r)
+}
+
+// hostErrorWindow is one host's error-report minute.
+type hostErrorWindow struct {
+	since time.Time
+	n     int
 }
 
 // HostVersions is a connected host's muster-mirror and Claude Code versions,
@@ -515,11 +539,6 @@ type hostConn struct {
 	// Claude Code versions (the hello's; claudeVersion also a sessions
 	// message's), for its errors (hosterror.go). Under mu.
 	mirrorVersion, claudeVersion string
-	// hostErrors is the error reports this connection may still send in the
-	// current minute (HostErrorsPerMinute), and the minute's start. Read
-	// loop only.
-	hostErrors      int
-	hostErrorsSince time.Time
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
 	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
@@ -580,8 +599,8 @@ type hostConn struct {
 	// windows; cairnarcs.go).
 	fleetArcs map[string]WindowArc
 	streams   map[uint32]*stream
-	watches  map[uint32]*watch
-	pastes   map[uint32]chan error
+	watches   map[uint32]*watch
+	pastes    map[uint32]chan error
 	// scrolls are the scroll requests waiting for the host's scrolled, by id
 	// (the same id space as streams and pastes).
 	scrolls map[uint32]chan error

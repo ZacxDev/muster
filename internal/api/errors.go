@@ -252,7 +252,10 @@ func (s *Server) handleBrowserError(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "too many error reports", http.StatusTooManyRequests)
 		return
 	}
-	s.recordError(errlog.Event{Source: errlog.SourceBrowser, Kind: "browser." + e.Kind, Message: e.Message, Location: browserScript(e.Script)})
+	// The origin is the poster: each user's rows are held to errlog.OriginRows,
+	// so one browser cannot fill the log (and it stays on this install).
+	s.recordError(errlog.Event{Source: errlog.SourceBrowser, Kind: "browser." + e.Kind, Message: e.Message, Location: browserScript(e.Script),
+		Origin: "user " + strconv.FormatInt(requestOwner(r.Context()), 10)})
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -312,11 +315,19 @@ func emptyIfNil(s []string) []string {
 	return s
 }
 
-// errorGroupsJSON is gs as JSON, with each group's rows when rows.
+// errorGroupsJSON is gs as JSON: for this install's own list (rows), each
+// group with its rows, the messages as stored; for the export (!rows), no
+// rows (no origin) and each message SCRUBBED (errlog.Scrub, the same function
+// opt-in reporting uses): what leaves the install names no host, user,
+// address or path.
 func errorGroupsJSON(gs []errlog.Group, rows bool) []errorGroupJSON {
 	out := make([]errorGroupJSON, 0, len(gs))
 	for _, g := range gs {
-		j := errorGroupJSON{Fingerprint: g.Fingerprint, Source: g.Source, Kind: g.Kind, Location: g.Location, Message: g.Message,
+		msg := g.Message
+		if !rows {
+			msg = errlog.Scrub(msg)
+		}
+		j := errorGroupJSON{Fingerprint: g.Fingerprint, Source: g.Source, Kind: g.Kind, Location: g.Location, Message: msg,
 			Count: g.Count, FirstSeen: g.FirstSeen.UTC(), LastSeen: g.LastSeen.UTC(), Versions: emptyIfNil(g.Versions),
 			MirrorVersions: emptyIfNil(g.MirrorVersions), ClaudeVersions: emptyIfNil(g.ClaudeVersions)}
 		if rows {
@@ -367,8 +378,8 @@ func (s *Server) handleAPIErrors(w http.ResponseWriter, r *http.Request) {
 const ErrorExportFormat = "muster-errors/1"
 
 // handleAPIErrorsExport is GET /api/errors/export: the bundle an operator
-// may send on by hand — the groups, redacted as stored, WITHOUT their rows'
-// origins (a host's name stays on this install).
+// may send on by hand — the groups, each message scrubbed of names,
+// addresses and paths (errlog.Scrub), WITHOUT their rows' origins.
 func (s *Server) handleAPIErrorsExport(w http.ResponseWriter, r *http.Request) {
 	gs, since, ok := s.readErrorGroups(w, r)
 	if !ok {
@@ -428,6 +439,12 @@ func (s *Server) handleErrorsPage(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Printf("error log: page: %v", err)
 		b.WriteString(problemNode("The error log could not be read."))
+	}
+	// Errors handed in faster than they could be written are dropped and
+	// counted (errlog.Recorder): said here, since they are in no row.
+	if n := s.errorLog().Dropped(); n > 0 {
+		b.WriteString(`<p class="text-sm text-fg2" data-testid="errors-dropped" data-count="` + strconv.FormatInt(n, 10) + `">` +
+			esc(strconv.FormatInt(n, 10)) + ` more came in too fast to keep since the server started.</p>`)
 	}
 	if len(gs) == 0 && err == nil {
 		b.WriteString(`<p class="text-sm text-fg2" data-testid="errors-none">Nothing went wrong in this window.</p>`)

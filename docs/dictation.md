@@ -7,8 +7,8 @@ panel. So does every answer box of the [Asks](attention.md) queue: the
 question's own page (`/asks/asks/<id>`), each question on the Asks list,
 and the questions shown on a session's page. In your own view of a
 [page](pages.md#dictating-an-answer) with no `html` block, so does every text
-box of the page's own components (a chat's feedback note, a form's textarea,
-an approval's comment), and the page's Feedback panel on every page. There
+box of the page's own components (a chat's Feedback note, a form's textarea,
+an approval's comment). There
 the box's own send button reads **Transcribe & send** while the mic records,
 in place of the ↑ ([Pages](pages.md#dictating-an-answer)).
 

@@ -60,8 +60,11 @@ const (
 	MaxHostErrorCount   = 1 << 20
 	// MaxVersionLabel bounds a version string (MirrorVersion, ClaudeVersion).
 	MaxVersionLabel = 64
-	// HostErrorsPerMinute bounds the reports muster takes from one connection.
+	// HostErrorsPerMinute bounds the reports muster takes from one HOST (all
+	// its connections: a reconnect does not reset it).
 	HostErrorsPerMinute = 60
+	// MaxHostErrorAge is the oldest At muster believes.
+	MaxHostErrorAge = 24 * time.Hour
 )
 
 var hostErrorKind = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,40}$`)
@@ -83,7 +86,8 @@ func CleanVersion(v string) string {
 
 // CleanHostError is r as muster takes it, or false: a well-formed kind, the
 // message and location cut to their bounds, the count clamped to
-// [1, MaxHostErrorCount], a time no later than now (now when it is).
+// [1, MaxHostErrorCount], a time within MaxHostErrorAge before now (now
+// when it is not).
 func CleanHostError(r *HostErrorReport, now time.Time) (HostErrorReport, bool) {
 	if r == nil || !hostErrorKind.MatchString(r.Kind) {
 		return HostErrorReport{}, false
@@ -91,7 +95,9 @@ func CleanHostError(r *HostErrorReport, now time.Time) (HostErrorReport, bool) {
 	out := HostErrorReport{Kind: r.Kind, Message: cutRunes(strings.ToValidUTF8(r.Message, "\uFFFD"), MaxHostErrorMessage),
 		Where: cutRunes(strings.ToValidUTF8(r.Where, "\uFFFD"), MaxHostErrorWhere), Count: min(max(r.Count, 1), MaxHostErrorCount),
 		At: r.At, ClaudeVersion: CleanVersion(r.ClaudeVersion)}
-	if out.At.IsZero() || out.At.After(now) {
+	// A time later than now, or older than MaxHostErrorAge (a host's clock
+	// that is wrong, or a report kept too long), is the receive time.
+	if out.At.IsZero() || out.At.After(now) || now.Sub(out.At) > MaxHostErrorAge {
 		out.At = now
 	}
 	return out, true

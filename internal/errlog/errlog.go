@@ -78,9 +78,31 @@ const (
 	MaxOrigin   = 200
 )
 
-// MaxRows bounds the table: a new row past it is counted into the overflow
-// row (KindOverflow) instead.
+// MaxRows bounds the table: a new row past it is counted into its source's
+// overflow row (KindOverflow) instead.
 const MaxRows = 5000
+
+// SourceRows bounds each source's rows, and OriginRows each origin's (a
+// mirror host, a browser's user), so that a flood from a browser or a
+// connected computer can never take the server's own room: the server's rows
+// may fill what the others leave, and the others together leave it at least
+// MaxRows - 1000 - 1500 - 1000 = 1500.
+var SourceRows = map[string]int{SourceServer: MaxRows, SourceJob: 1000, SourceMirror: 1500, SourceBrowser: 1000}
+
+// OriginRows bounds the rows of one origin.
+const OriginRows = 250
+
+// Bounds is the room a new row needs: fewer than Total rows in the table,
+// Source of its source, Origin of its origin (when it has one).
+type Bounds struct{ Total, Source, Origin int }
+
+// boundsOf is a new row's bounds by its source.
+func boundsOf(source string) Bounds {
+	return Bounds{Total: MaxRows, Source: SourceRows[source], Origin: OriginRows}
+}
+
+// overflowBounds lets each source's one overflow row past every bound.
+var overflowBounds = Bounds{Total: MaxRows + len(Sources), Source: MaxRows + 1, Origin: MaxRows + 1}
 
 // KindOverflow is the one row the events past MaxRows are counted into.
 const KindOverflow = "errlog.overflow"
@@ -109,8 +131,9 @@ type Event struct {
 	// Version is this muster's build; MirrorVersion and ClaudeVersion the
 	// host's muster-mirror and Claude Code, for a mirror event, when known.
 	Version, MirrorVersion, ClaudeVersion string
-	// Origin is the mirror host's name for a mirror event, "" otherwise. It
-	// stays on this install (Export leaves it out).
+	// Origin is the mirror host's name for a mirror event, the poster ("user
+	// <id>") for a browser one, "" otherwise: each origin is held to
+	// OriginRows. It stays on this install (the export leaves it out).
 	Origin string
 	// Count is how many times it happened (0 is 1): a host's report or a
 	// recorder's coalesced batch counts repeats.
@@ -131,6 +154,9 @@ type Row struct {
 	Origin                                string
 	Count                                 int64
 	FirstSeen, LastSeen                   time.Time
+	// WrittenAt is when the row was last WRITTEN (the server's clock, never
+	// an event's): what a report's cursor reads.
+	WrittenAt time.Time
 }
 
 // Group is every row of one fingerprint (the Errors page's line).
@@ -330,9 +356,12 @@ func prepare(e Event, now time.Time) (prepared, bool) {
 }
 
 // overflowRow is the row an event past MaxRows is counted into.
+// One per source (its Location names the source), so a source that filled
+// its room counts its own overflow, never another's.
 func overflowRow(p prepared) prepared {
-	o := prepared{Row: Row{Source: SourceServer, Kind: KindOverflow, Message: "The error log is full: errors not seen before are counted here, not kept.",
-		Count: p.Count}, at: p.at}
-	o.Fingerprint = Fingerprint(o.Kind, o.Message, "")
+	o := prepared{Row: Row{Source: p.Source, Kind: KindOverflow, Location: p.Source,
+		Message: "The error log is full for this source: errors not seen before are counted here, not kept.",
+		Count:   p.Count}, at: p.at}
+	o.Fingerprint = Fingerprint(o.Kind, o.Message, o.Location)
 	return o
 }

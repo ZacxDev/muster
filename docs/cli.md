@@ -416,7 +416,8 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
 the most recently seen first, each with its rows — and `errors export` reads
 `GET /api/errors/export`: the same groups as one bundle (`"format":
 "muster-errors/1"`) without the rows, so a connected computer's name is not in
-it. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
+it, and each message [scrubbed](errors.md#what-leaves-the-server) of names,
+addresses and paths. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
 
 ```sh
 muster errors list --since 1d
