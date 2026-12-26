@@ -1571,6 +1571,9 @@ session can wait on or cancel it. The task tools act on **the owner's whole
 board** — `tasks_list`, `task_get`, `task_comment` and `task_set_status` on any
 of the owner's tasks, whether the owner's chief is on, off or absent — so a
 session can pick up, work and hand back any task with no chief to route it.
+`tasks_list` lists at most 50: the tasks the calling session is linked to (it
+created, worked or declared them) come first, marked `"mine": true`, then the
+rest of the board newest first, so the cap never drops the session's own.
 Never `complete` (only the owner completes a task) and never a delete; never
 another owner's task, and never a team's (a team host's sessions keep the tasks
 they created). A session **muster started** (a host dispatch for the chief, or
@@ -1588,7 +1591,11 @@ its own host.
 host's tunnel, the asks of that host's own Claude Code sessions (file, wait,
 cancel), a read of **the owner's whole task board** with a comment or a status
 on any task (never `complete`, never a delete: an accepted risk, by operator
-decision, so any of the owner's sessions can work a task with the chief off) —
+decision, so any of the owner's sessions can work a task with the chief off;
+a session muster started keeps its narrow scope only as a mitigation, since a
+same-host agent naming the owner's pane reaches the board, and on a task linked
+to an outside tracker a comment or status posts upstream with no approval
+step: [auth.md](auth.md)) —
 and, through `attention_answer`,
 **an answer as the operator to any of the owner's open asks** not raised by a
 mirrored session on that host, including the chief's. Such an answer is

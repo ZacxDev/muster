@@ -86,6 +86,13 @@ func TestASessionMusterStartedKeepsItsNarrowTaskScope(t *testing.T) {
 	if err != nil || sc.all || len(sc.ids) != 0 {
 		t.Fatalf("a session muster started: scope %+v %v, want no task", sc, err)
 	}
+	// An opencode session muster started: its dispatch records the BARE id,
+	// its key carries the runtime's prefix — still read as muster's own.
+	f.recordDispatch(t, "ses_spawned", "@8", "ended", 0)
+	ocSpawned := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: "opencode:ses_spawned", Label: "oc"}}
+	if sc, err := f.srv.taskScopeOf(owner, ocSpawned); err != nil || sc.all {
+		t.Fatalf("an opencode session muster started: scope %+v %v, want the narrow one", sc, err)
+	}
 	sc, err = f.srv.taskScopeOf(owner, own)
 	if err != nil || !sc.all || sc.owner != 1 {
 		t.Fatalf("CONTROL: the owner's own window: scope %+v %v, want the owner's board", sc, err)

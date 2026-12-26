@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,11 +60,12 @@ func TestAHostOfficersSessionIsNeverWidenedToTheBoard(t *testing.T) {
 // What it tests is the owner check taskScope.owner makes in code.
 type everyOwnersNotes struct {
 	notes.Store
-	rows []notes.Note
+	rows  []notes.Note
+	links []notes.TaskLink
 }
 
-func (everyOwnersNotes) TasksForSession(context.Context, string) ([]notes.TaskLink, error) {
-	return nil, nil
+func (s everyOwnersNotes) TasksForSession(context.Context, string) ([]notes.TaskLink, error) {
+	return s.links, nil
 }
 
 func (s everyOwnersNotes) ListSummaries(context.Context) ([]notes.Note, error) { return s.rows, nil }
@@ -103,5 +105,25 @@ func TestAnOwnersBoardIsThatOwnersTasksEvenWithoutRowLevelSecurity(t *testing.T)
 	}
 	if text := s.toolTaskGet(ctx, c, `{"id": 501}`); isToolErr(text) {
 		t.Fatalf("CONTROL: task_get on the owner's task: %s", text)
+	}
+}
+
+// TestAnOwnersBoardListsTheSessionsOwnTasksFirst: on a board past the list's
+// cap, the task the calling session is linked to — the OLDEST here — is
+// listed first, marked mine, so the cap never drops it.
+func TestAnOwnersBoardListsTheSessionsOwnTasksFirst(t *testing.T) {
+	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
+	now := time.Now()
+	var rows []notes.Note
+	for i := 0; i < tasksListMax+5; i++ {
+		rows = append(rows, notes.Note{ID: int64(1000 + i), OwnerID: 7, Title: "t", Status: notes.StatusOpen, UpdatedAt: now.Add(time.Duration(i) * time.Minute)})
+	}
+	s.UseExtensions(Extensions{Notes: everyOwnersNotes{rows: rows, links: []notes.TaskLink{{NoteID: 1000, Role: notes.RoleWorked}}}})
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 7, Role: authz.RoleMember, Via: authz.ViaMirrorHost})
+	c := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID, Label: "s"}}
+	text := s.toolTasksList(ctx, c, `{}`)
+	ids := listedIDs(t, text)
+	if len(ids) != tasksListMax || ids[0] != 1000 || strings.Count(text, `"mine":true`) != 1 {
+		t.Fatalf("tasks_list (%d rows) starts %v: want the session's own task 1000 first, the one marked mine: %s", len(ids), ids[:3], text)
 	}
 }

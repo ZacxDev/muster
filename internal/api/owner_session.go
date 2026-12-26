@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -119,7 +120,10 @@ func (s *Server) spawnedByRecord(ctx context.Context, c toolCaller) string {
 	if st == nil {
 		return ""
 	}
-	host, sid := c.asker.MirrorHost, c.asker.MirrorSession
+	// A dispatch records its session's BARE id: an opencode caller's key
+	// carries its runtime's prefix (opencode:<id>), so it is read without it
+	// (mirror.SessionIDOf), or a session muster started there never matches.
+	host, sid := c.asker.MirrorHost, mirror.SessionIDOf(c.asker.MirrorSession)
 	_, err := st.HostDispatchForSession(ctx, host, sid)
 	switch {
 	case err == nil:

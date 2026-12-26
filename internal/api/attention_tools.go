@@ -368,7 +368,7 @@ func taskToolDefs() []agents.ToolDef {
 	id := intProp("The task's id.", 1, 1<<53)
 	return []agents.ToolDef{
 		{Type: "function", Name: tasksListTool,
-			Description: "List your tasks — a dispatched agent: the one it was dispatched for; one of your owner's own mirrored Claude Code or opencode sessions: your owner's whole board; a session muster started: the ones it created with `muster task create` and its own dispatch's; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
+			Description: "List your tasks — a dispatched agent: the one it was dispatched for; one of your owner's own mirrored Claude Code or opencode sessions: your owner's whole board, the tasks you are linked to first (mine: true); a session muster started: the ones it created with `muster task create` and its own dispatch's; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
 			Parameters: objSchema(map[string]any{
 				"status": map[string]any{"type": "string", "enum": taskstatus.All(), "description": "Only tasks in this status."},
 			})},
@@ -1187,6 +1187,9 @@ func (s *Server) toolTasksList(ctx context.Context, c toolCaller, arguments stri
 		// chief can tell a task waiting on its owner from one free to work.
 		Gate    string `json:"gate,omitempty"`
 		Updated string `json:"updated"`
+		// Mine marks, on an owner's-board list, a task the calling session
+		// is linked to (created, worked, declared): listed first.
+		Mine bool `json:"mine,omitempty"`
 	}
 	out := []row{}
 	// A plugin's title is fenced in front of the JSON, its row's left empty
@@ -1223,8 +1226,26 @@ func (s *Server) toolTasksList(ctx context.Context, c toolCaller, arguments stri
 			add(n)
 		}
 	}
-	// Newest first (RFC 3339 in UTC sorts as text), then capped.
+	// On an owner's board, the calling session's own tasks (any task_sessions
+	// link of its) come first, so the cap never pushes them off the list.
+	if sc.all && sc.owner > 0 {
+		if links, err := s.ext.Notes.TasksForSession(ctx, c.asker.MirrorSession); err == nil {
+			mine := map[int64]bool{}
+			for _, l := range links {
+				mine[l.NoteID] = true
+			}
+			for i := range out {
+				out[i].Mine = mine[out[i].ID]
+			}
+		} else {
+			s.logger.Printf("tasks tool: the session's own tasks: %v", err)
+		}
+	}
+	// Mine first, then newest first (RFC 3339 in UTC sorts as text), then capped.
 	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Mine != out[j].Mine {
+			return out[i].Mine
+		}
 		if out[i].Updated != out[j].Updated {
 			return out[i].Updated > out[j].Updated
 		}
