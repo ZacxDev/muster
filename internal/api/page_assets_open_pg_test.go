@@ -395,3 +395,40 @@ func TestATrickledAssetIsCutOffAndFreesItsSlot(t *testing.T) {
 		t.Fatalf("control: the same file at full speed: %d %v", code, out)
 	}
 }
+
+// TestTheOwnersAssetRouteRefusesANavigation: the owner's view's asset route
+// answers a top-level navigation (Sec-Fetch-Dest: document, Sec-Fetch-Mode:
+// navigate) and a <script> of it with 403, before a byte, as the link's
+// route does — and the shell's fetch, which it serves and the browser keeps
+// a year, varies by Sec-Fetch-Dest and Sec-Fetch-Mode, so the browser's cache
+// never hands that kept copy to a navigation of the same URL (the e2e
+// "Download is starting": the gate was right, the cache answered first).
+func TestTheOwnersAssetRouteRefusesANavigation(t *testing.T) {
+	w := newAssetWorld(t)
+	id := w.page(t, wsCreator, "Navigate")
+	js := w.attach(t, id, "app.js", "text/javascript", []byte("document.title = 'x';\n"))
+	v := w.publishBlocks(t, id, `<script src="asset:`+js+`"></script>`)
+	sess := map[string]string{"Cookie": sessionCookieFor(w.srv)}
+	path := "/pages/" + strconv.FormatInt(id, 10) + "/versions/" + strconv.Itoa(v) + "/assets/" + js
+	l := w.liveLink(t, id)
+	for _, p := range []struct {
+		name, path string
+		hdr        map[string]string
+	}{{"owner", path, sess}, {"link", pages.LinkPath(l.Token) + "/assets/" + js, nil}} {
+		for _, nav := range []map[string]string{
+			{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-User": "?1"},
+			{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate"},
+			{"Sec-Fetch-Dest": "script", "Sec-Fetch-Mode": "no-cors"},
+		} {
+			r := w.get(t, p.path, merge(p.hdr, nav))
+			if r.Code != http.StatusForbidden || strings.Contains(r.Body.String(), "document.title") {
+				t.Errorf("%s route, %v: %d %q", p.name, nav, r.Code, r.Body.String())
+			}
+		}
+		r := w.get(t, p.path, merge(p.hdr, map[string]string{"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors"}))
+		vary := strings.Join(r.Header().Values("Vary"), ",")
+		if r.Code != http.StatusOK || !strings.Contains(vary, "Sec-Fetch-Dest") || !strings.Contains(vary, "Sec-Fetch-Mode") {
+			t.Errorf("%s route, the shell's fetch: %d, Vary %q (a kept copy would answer a navigation)", p.name, r.Code, vary)
+		}
+	}
+}

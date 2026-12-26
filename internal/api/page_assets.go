@@ -210,6 +210,14 @@ const pageAssetBytesPerSecond = 128 << 10
 // script of muster's origin, nor any asset render as a page there.
 func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.Asset, stream bool, spend func(int64) bool) bool {
 	h := w.Header()
+	// 🔴 THE ANSWER VARIES BY HOW THE BROWSER FETCHES IT. The shell's fetch
+	// is served and kept a year (pageAssetCacheControl); without Vary the
+	// browser's cache then hands that same response to a NAVIGATION of the
+	// same URL (opened in a tab: a download) without asking — so the gate
+	// below would never see it. Vary makes a navigation, a <script> or a
+	// frame a different cache entry, which reaches this gate.
+	h.Add("Vary", "Sec-Fetch-Dest")
+	h.Add("Vary", "Sec-Fetch-Mode")
 	if !pages.AssetFetchDestOK(r.Header.Get("Sec-Fetch-Dest"), stream) {
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
