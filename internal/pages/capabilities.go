@@ -17,7 +17,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// PER-PAGE CAPABILITIES (docs/pages.md#capabilities; migration 0260).
+// PER-PAGE CAPABILITIES (docs/pages.md#capabilities; migration 0261).
 //
 // Every page starts with NONE: the content document is the sandbox the
 // package header describes (no network, no eval, no WebAssembly, no workers,

@@ -22,6 +22,7 @@ GET /account/passkeys/proof/status	csp1	pp2
 GET /account/teams	csp1	pp2
 GET /account/tokens	csp1	pp2
 GET /admin/apps	csp1	pp2
+GET /admin/error-reports	csp1	pp2
 GET /admin/invites	csp1	pp2
 GET /admin/teams	csp1	pp2
 GET /admin/users	csp1	pp2
@@ -56,6 +57,8 @@ GET /api/device/decisions/{id}/media/{sha256}	csp1	pp2
 GET /api/device/web	csp1	pp2
 GET /api/directories	csp1	pp2
 GET /api/doctor	csp1	pp2
+GET /api/errors	csp1	pp2
+GET /api/errors/export	csp1	pp2
 GET /api/fleet-report	csp1	pp2
 GET /api/flows/jobs	csp1	pp2
 GET /api/flows/jobs/{id}	csp1	pp2
@@ -118,6 +121,7 @@ GET /brand/icon-512.png	csp5	pp2
 GET /brand/logo.png	csp5	pp2
 GET /connectors	csp1	pp2
 GET /embed/preview-chat	csp1	pp2
+GET /errors	csp1	pp2
 GET /events	csp1	pp2
 GET /f/{id}	csp1	pp2
 GET /favicon.ico	csp1	pp2

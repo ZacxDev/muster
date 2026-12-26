@@ -316,8 +316,8 @@ func TestEveryPassLogsOneLineOfCountsAndNoTitle(t *testing.T) {
 	if err := r.Pass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	want := "focus: pass: owners=1 candidates=2 skipped=0 deferred=0 updated=1 unchanged=1 empty=0 failed=0 rate-limited=false\n" +
-		"focus: pass: owners=1 candidates=2 skipped=2 deferred=0 updated=0 unchanged=0 empty=0 failed=0 rate-limited=false\n"
+	want := "focus: pass: owners=1 candidates=2 skipped=0 deferred=0 updated=1 unchanged=1 empty=0 failed=0 no-key=0 rate-limited=false\n" +
+		"focus: pass: owners=1 candidates=2 skipped=2 deferred=0 updated=0 unchanged=0 empty=0 failed=0 no-key=0 rate-limited=false\n"
 	if buf.String() != want {
 		t.Fatalf("log:\n%s\nwant:\n%s", buf.String(), want)
 	}

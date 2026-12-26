@@ -240,6 +240,12 @@ var isolationClasses = map[string]routeClass{
 	// Reading the ask log (ask_log_read.go): the token owner's own asks.
 	"GET /api/asks/log":     classAPIToken,
 	"GET /api/asks/summary": classAPIToken,
+	// The error log (errors.go): the install's, an admin's token only.
+	"GET /api/errors":        classAPIToken,
+	"GET /api/errors/export": classAPIToken,
+	// The error-report intake (error_reports.go): another install's report,
+	// keyed by its own install id; an error-report key only.
+	"POST /api/error-reports": classAPIToken,
 	// Creating an agent (agent_create_api.go): an agent-create token only. Its
 	// note_id is read under the caller's row-level security, so B naming A's
 	// task is "no such task" (TestAnAgentCreateNamingAnotherUsersTaskIsNotFound).
@@ -316,6 +322,10 @@ var isolationClasses = map[string]routeClass{
 	"PUT /api/instance/theme": classAdminOnly,
 	// The page those two are set on (appearance.go, requireAdminRole).
 	"GET /account/appearance": classAdminOnly,
+	// The error log's page (errors.go): the install's, admins only.
+	"GET /errors": classAdminOnly,
+	// The intake's page (error_reports.go): the server's, admins only.
+	"GET /admin/error-reports": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.
@@ -344,9 +354,11 @@ var isolationClasses = map[string]routeClass{
 	// The browser telemetry relay (faro_relay.go): names no object; it
 	// forwards the caller's own batch, rate-limited per user.
 	"POST /telemetry/faro": classList,
-	"GET /share":           classList,
-	"GET /tasks":           classList,
-	"GET /ui/nav/agents":   classList,
+	// The error log's browser door (errors.go): the poster's own report.
+	"POST /telemetry/errors": classList,
+	"GET /share":             classList,
+	"GET /tasks":             classList,
+	"GET /ui/nav/agents":     classList,
 	// The ☰ button's waiting badge: a count over the caller's own entries
 	// (agentsListEntries, as the list above).
 	"GET /ui/nav/waiting": classList,

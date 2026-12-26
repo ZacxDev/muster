@@ -6,6 +6,9 @@ the host's `muster-mirror`. When one is slow, or the view says it disconnected,
 this page is how to find which hop did it, from one trace, one log line or a
 metric.
 
+Errors are a separate, always-on record that stays on the server: the
+[error log](errors.md).
+
 Everything here is **off unless configured**. With no OTLP endpoint set, neither
 binary installs a tracer, wraps a handler, traces a query or stamps a frame
 ([configuration.md](configuration.md#tracing-muster-server-and-muster-mirror)).

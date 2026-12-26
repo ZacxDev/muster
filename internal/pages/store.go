@@ -168,7 +168,7 @@ type Store interface {
 	// bound), NEWEST first, at most limit (the owner's screen's pages).
 	ResponsesBefore(ctx context.Context, id, before int64, limit int) ([]Response, error)
 
-	// The page's capabilities (capabilities.go, store_caps.go, migration 0260).
+	// The page's capabilities (capabilities.go, store_caps.go, migration 0261).
 
 	// Capabilities is page id's granted set, pending request and log.
 	Capabilities(ctx context.Context, id int64) (CapState, error)

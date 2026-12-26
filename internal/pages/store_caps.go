@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// A page's capabilities in the store (capabilities.go, migration 0260).
+// A page's capabilities in the store (capabilities.go, migration 0261).
 // Every write locks the page's row (FOR UPDATE) and changes the granted set,
 // the pending request and the log in one statement, so a log line never
 // disagrees with the set it describes. Row-level security confines each to

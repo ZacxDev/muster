@@ -1250,7 +1250,7 @@ claude-code agent — whenever muster has a database.
 | `attention_wait {id, wait_seconds?}` | Blocks until the ask is answered (`status: "answered"`, `answer`), answered in the session (`status: "answered_in_session"`, `answer` — see [Answering](#answering)), cancelled (muster also withdraws a chief's question about a session once the chief proposed something for that session — [chief.md](chief.md#asking-the-chief-from-a-sessions-view)) or expired, or `wait_seconds` (default 240, at most 600) pass — then answers `status: "pending"` and the agent calls it again. `wait_seconds: 0` reads it without waiting. At most 2 waits per agent and 20 per owner are open at once; past that a wait is refused at once. |
 | `attention_cancel {id}` | Withdraws an open ask. |
 | `notify_owner {title, body?, url?}` | Sends the owner a notification that opens `url` (a muster path, or an `https` address on an allowed host) when tapped, labelled with the sender. With muster's own push on. At most 6 per 10 minutes per sender. Returns `status`: `delivered`, `suppressed` (with `reason`), `no_device`, `failed` or `not_configured`. See [push.md](push.md#an-agent-notifies-you). Also offered to mirrored Claude Code and opencode sessions. |
-| `tasks_list {status?}`, `task_get {id}`, `task_comment {id, body}`, `task_set_status {id, status}` | The agent's OWN task: the one it was dispatched for. The chief's: the owner's whole board. A built-in officer's instance's: the tasks its officer filed with [`officer_task_create`](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create). Any other task answers exactly what a task that does not exist answers. An agent may set `open`, `in_progress` or `ready_for_review` — never `complete`, and never on a task that is already complete (checked in the update itself). The same rule holds on `PATCH /api/tasks/{id}/status` when the caller is an agent (the chief asserting its name through the service credential); the operator's tokens are unchanged. |
+| `tasks_list {status?}`, `task_get {id}`, `task_comment {id, body}`, `task_set_status {id, status}` | The agent's OWN task: the one it was dispatched for. The chief's, while it is on: the owner's whole board (a chief its owner turned off reaches what any agent reaches, its own task only, even while it still runs). One of the owner's own mirrored sessions' (Claude Code or opencode): the owner's whole board too, whatever the chief's state ([below](#mirrored-claude-code-sessions)). A built-in officer's instance's: the tasks its officer filed with [`officer_task_create`](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create). Any other task answers exactly what a task that does not exist answers. An agent may set `open`, `in_progress` or `ready_for_review` — never `complete`, and never on a task that is already complete (checked in the update itself). The same rule holds on `PATCH /api/tasks/{id}/status` when the caller is an agent (the chief asserting its name through the service credential); the operator's tokens are unchanged. |
 | `task_attach {id, attachment_ids?, attachments?}` | Files onto the ONE task the agent was started for (its own dispatched task, or a host-started session's running dispatch's task); never the chief's. See [Files on a task](tasks.md#files-on-a-task). |
 
 An ask belongs to the agent that raised it: another agent (even the same
@@ -1567,9 +1567,20 @@ as a **remote caller**, unbound, with the admin tools alone
 ([mirroring.md](mirroring.md#several-muster-instances)).
 
 An ask made this way is shown under the window's title and host, and only that
-session can wait on or cancel it. The task tools act on **the tasks that
-session created** (its `created` link, which `muster task create` records from
-the session's id) and nothing else.
+session can wait on or cancel it. The task tools act on **the owner's whole
+board** — `tasks_list`, `task_get`, `task_comment` and `task_set_status` on any
+of the owner's tasks, whether the owner's chief is on, off or absent — so a
+session can pick up, work and hand back any task with no chief to route it.
+`tasks_list` lists at most 50: the tasks the calling session is linked to (it
+created, worked or declared them) come first, marked `"mine": true`, then the
+rest of the board newest first, so the cap never drops the session's own.
+Never `complete` (only the owner completes a task) and never a delete; never
+another owner's task, and never a team's (a team host's sessions keep the tasks
+they created). A session **muster started** (a host dispatch for the chief, or
+a host officer's instance) is not one of the owner's own: it keeps the tasks it
+created and its own dispatch's task, as before, and so does any session muster
+cannot check (its window missing from the host's listing, or its record
+unreadable).
 
 An answer given with `attention_answer` from one of these sessions is the
 operator's answer (see [The agent tools](#the-agent-tools)): the session can
@@ -1578,7 +1589,14 @@ its own host.
 
 **What a leaked mirror token reaches** (see [auth.md](auth.md)): beyond the
 host's tunnel, the asks of that host's own Claude Code sessions (file, wait,
-cancel), the tasks those sessions created — and, through `attention_answer`,
+cancel), a read of **the owner's whole task board** with a comment or a status
+on any task (never `complete`, never a delete: an accepted risk, by operator
+decision, so any of the owner's sessions can work a task with the chief off;
+a session muster started keeps its narrow scope only as a mitigation, since a
+same-host agent naming the owner's pane reaches the board, and on a task linked
+to an outside tracker a comment or status posts upstream with no approval
+step: [auth.md](auth.md)) —
+and, through `attention_answer`,
 **an answer as the operator to any of the owner's open asks** not raised by a
 mirrored session on that host, including the chief's. Such an answer is
 recorded and shown as coming via MCP from that host, and it is accepted as
@@ -1739,7 +1757,7 @@ path: [Where the MCP secret is](features.md#where-the-mcp-secret-is)).
 |---|---|---|
 | `attention_ask`, `attention_wait`, `attention_cancel` | **offered** | The ask is the session's, filed under its key (`opencode:<id>`) and shown under its window. Its answer is left for its `attention_wait` (delivery `pull`), as every mirrored session's is: muster never types it into the pane. A message you type into the opencode session does **not** settle its open ask (that is a Claude Code pane's rule), so answer it in the Attention view. Its `attachments` are uploaded by its host from the session's directory, and its `context` (or, without one, the fallback) is stored, as a Claude Code session's are ([Attachments and context](#attachments-and-context)). |
 | `notify_owner` | **offered** | A notification to the owner, labelled as the session ([push.md](push.md#an-agent-notifies-you)): an opencode agent the chief started on a host can say it is done. It decides nothing. |
-| `tasks_list`, `task_get`, `task_comment`, `task_set_status` | **offered** | Over the tasks that session created (a `created` link, which today only Claude Code's `muster task create` records, so usually none) and the task of its own running host dispatch. `in_progress` **claims nothing**, because a claim ends when its Claude session's window goes, which an opencode session never has. |
+| `tasks_list`, `task_get`, `task_comment`, `task_set_status` | **offered** | Over the owner's whole board, as for a Claude Code session (never `complete`; a session muster started keeps the tasks it created and its own running host dispatch's task). `in_progress` **claims nothing**, because a claim ends when its Claude session's window goes, which an opencode session never has. |
 | `attention_answer`, `connector_requests_list`, `connector_request_decide`, `plugin_drafts_list`, `plugin_draft_decide`, `plugin_outbound_batch_get`, `plugin_outbound_batch_decide`, `plugin_messages_list`, `plugin_message_route`, `agent_destroy`, `agents_list`, `chief_restart`, `dispatch_request`, `dispatch_approve`, `session_route`, `session_route_answers`, `fleet_view`, `fleet_search`, `fleet_focus_history`, `officer_item_enqueue` | refused | Each acts **as the operator**. Extending them to another runtime's sessions, often on other models, is a decision for the operator, not a default. |
 | `chief_ask` | refused | It hands the chief the session as a `mirror:` subject, and the chief's tools that act on one are built for Claude Code sessions. |
 | `route_reply` | refused | A route to an opencode session is refused before the queue, so no route can be one's. |

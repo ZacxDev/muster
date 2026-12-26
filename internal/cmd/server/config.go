@@ -212,6 +212,12 @@ const (
 	envUsagePing       = "MUSTER_USAGE_PING"
 	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
 	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
+	// Opt-in error reports (internal/errlog report.go; docs/errors.md): OFF
+	// unless the URL is set — the intake, another muster server's POST
+	// /api/error-reports — and then the token, that intake's error-report
+	// access key, is required too.
+	envErrorReportURL   = "MUSTER_ERROR_REPORT_URL"
+	envErrorReportToken = "MUSTER_ERROR_REPORT_TOKEN"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -993,6 +999,10 @@ type config struct {
 	UsagePing       usageping.Decision
 	UsagePingURL    string
 	UsagePingDeploy string
+	// ErrorReportURL and ErrorReportToken are the opt-in error reports'
+	// intake and its key; "" (the default) sends nothing (errorreport.go).
+	ErrorReportURL   string
+	ErrorReportToken string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
@@ -2255,6 +2265,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
+	if c.ErrorReportURL, c.ErrorReportToken, err = errorReportConfig(getenv); err != nil {
+		return config{}, err
+	}
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel

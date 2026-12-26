@@ -133,6 +133,11 @@ type Refresher struct {
 	// subject. In memory only — a restart forgets it — and pruned to each
 	// pass's candidates.
 	pending map[int64]map[Subject]string
+	// noKeyLogged is the owners whose missing OpenRouter key has been logged
+	// since boot (noteNoKey): no key is a configuration, not a failure, so it
+	// is said once per owner, not once per session per pass. Cleared when the
+	// owner's key check next passes, so a key removed later is said again.
+	noKeyLogged map[int64]bool
 	// Calls counts summarizer calls made (a test reads it).
 	Calls int
 }
@@ -225,6 +230,7 @@ func (r *Refresher) refresh(ctx context.Context, owner int64, sub Subject, taken
 			r.record(ctx, sub, err)
 			return OutcomeFailed, err
 		}
+		r.clearNoKey(owner)
 	}
 	// Taken BEFORE the tail read: activity after this instant may be missing
 	// from the tail, so it must keep the subject a candidate.
@@ -482,11 +488,43 @@ func (r *Refresher) pruneRefused(owner int64, cands []Candidate) {
 
 // record stores cause's Reason — never its text, which can carry a provider's
 // error body — and logs the full cause.
+//
+// 🔴 NOT a missing key (ErrNoKey): an owner with no OpenRouter key is a
+// deliberate configuration, and logging it here was one line per session per
+// pass (~1,000 a day on one install). The row still records ReasonNoKey (the
+// card's focus_problem); the log says it once per owner (noteNoKey), and the
+// pass line counts it as no-key.
 func (r *Refresher) record(ctx context.Context, sub Subject, cause error) {
-	r.logf("focus: %s: refresh failed: %v", sub, cause)
+	if !errors.Is(cause, ErrNoKey) {
+		r.logf("focus: %s: refresh failed: %v", sub, cause)
+	}
 	if err := r.Store.RecordError(context.WithoutCancel(ctx), sub, Reason(cause)); err != nil {
 		r.logf("focus: %s: record the failure (%v): %v", sub, cause, err)
 	}
+}
+
+// noteNoKey logs, once per owner until its key check next passes, that owner
+// has no OpenRouter key.
+func (r *Refresher) noteNoKey(owner int64) {
+	r.mu.Lock()
+	said := r.noKeyLogged[owner]
+	if !said {
+		if r.noKeyLogged == nil {
+			r.noKeyLogged = map[int64]bool{}
+		}
+		r.noKeyLogged[owner] = true
+	}
+	r.mu.Unlock()
+	if !said {
+		r.logf("focus: owner %d has no OpenRouter key: its sessions get no focus until one is added (each pass counts them as no-key; said once)", owner)
+	}
+}
+
+// clearNoKey forgets that owner's missing key was logged (its key check passed).
+func (r *Refresher) clearNoKey(owner int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.noKeyLogged, owner)
 }
 
 // PassCounts is what one pass did: counts only, never a title.
@@ -496,7 +534,10 @@ type PassCounts struct {
 	// activity); Deferred those that may have moved but were past MaxPerPass
 	// or the rate cap, left for the next pass.
 	Candidates, Skipped, Deferred int
-	Outcomes                      map[Outcome]int
+	// NoKey is those not refreshed because the owner has no OpenRouter key: a
+	// configuration, not a failure, so they are not counted as failed.
+	NoKey    int
+	Outcomes map[Outcome]int
 	// RateLimited is a pass an owner's rate cap ended early.
 	RateLimited bool
 }
@@ -505,6 +546,7 @@ func (p *PassCounts) add(o PassCounts) {
 	p.Candidates += o.Candidates
 	p.Skipped += o.Skipped
 	p.Deferred += o.Deferred
+	p.NoKey += o.NoKey
 	p.RateLimited = p.RateLimited || o.RateLimited
 	if p.Outcomes == nil {
 		p.Outcomes = map[Outcome]int{}
@@ -516,9 +558,9 @@ func (p *PassCounts) add(o PassCounts) {
 
 // String is the pass's one log line's counts.
 func (p PassCounts) String() string {
-	return fmt.Sprintf("candidates=%d skipped=%d deferred=%d updated=%d unchanged=%d empty=%d failed=%d rate-limited=%t",
+	return fmt.Sprintf("candidates=%d skipped=%d deferred=%d updated=%d unchanged=%d empty=%d failed=%d no-key=%d rate-limited=%t",
 		p.Candidates, p.Skipped, p.Deferred, p.Outcomes[OutcomeUpdated], p.Outcomes[OutcomeUnchanged], p.Outcomes[OutcomeEmpty],
-		p.Outcomes[OutcomeFailed], p.RateLimited)
+		p.Outcomes[OutcomeFailed], p.NoKey, p.RateLimited)
 }
 
 // RefreshOwner refreshes owner's subjects that may have moved since their
@@ -576,6 +618,11 @@ func (r *Refresher) refreshOwner(ctx context.Context, owner int64) (PassCounts, 
 		if errors.Is(err, ErrCapped) {
 			pc.Outcomes[OutcomeFailed]++
 			pc.RateLimited = true
+			continue
+		}
+		if errors.Is(err, ErrNoKey) {
+			pc.NoKey++
+			r.noteNoKey(owner)
 			continue
 		}
 		pc.Outcomes[o]++

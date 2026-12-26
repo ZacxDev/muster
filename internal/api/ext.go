@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -532,6 +533,21 @@ type Extensions struct {
 	// card, and the Answers page (answers_page.go). nil (no database) records
 	// nothing and the page answers 404.
 	AskAttempts askattempt.Store
+
+	// ErrorLog is where the chokepoints hand an error in (internal/errlog,
+	// migration 0258; errors.go): its queue, written by its own goroutine.
+	// nil hands them to errlog.Default (none: recorded nowhere). ErrorStore
+	// is the same log read back — the Errors page, GET /api/errors, the
+	// retention sweep; nil (no database) and the page says so.
+	ErrorLog   *errlog.Recorder
+	ErrorStore errlog.Store
+	// ErrorReporter is this server's opt-in reporter (MUSTER_ERROR_REPORT_URL;
+	// error_reports.go): nil — the default — sends nothing, and `muster
+	// doctor` says reporting is off. ErrorIntake is this server acting as an
+	// intake for other installs' reports (POST /api/error-reports): with a
+	// database, always; nil answers 404.
+	ErrorReporter *errlog.Reporter
+	ErrorIntake   errlog.IntakeStore
 
 	// FleetReport is the fleet-report request's configuration
 	// (MUSTER_FLEET_REPORT_SENDERS, MUSTER_FLEET_REPORT_PATHS;

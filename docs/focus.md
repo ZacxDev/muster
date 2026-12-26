@@ -480,10 +480,13 @@ capped at 60 per user and 300 in all per hour, two at a time.
 
 Every pass logs one line of counts, a quiet pass included, so a missing line
 means the pass did not run:
-`focus: pass: owners=1 candidates=25 skipped=20 deferred=0 updated=3 unchanged=2 empty=0 failed=0 rate-limited=false`.
+`focus: pass: owners=1 candidates=25 skipped=20 deferred=0 updated=3 unchanged=2 empty=0 failed=0 no-key=0 rate-limited=false`.
 `skipped` is sessions not read because nothing moved, and `deferred` is
 sessions that may have moved but were past the 20 or the rate cap, left for
-the next pass. It never carries a title.
+the next pass. `no-key` is sessions not refreshed because their owner has no
+OpenRouter key: that is a configuration, not a failure, so it is not counted
+in `failed` and is not logged per session; the log says it once per owner
+(until a key is added and removed again). It never carries a title.
 
 ### The tail
 

@@ -598,6 +598,20 @@ type Msg struct {
 	// JobResult (job-result) is how a run ended.
 	JobResult *JobResult `json:"jobResult,omitempty"`
 
+	// ---- the error log (hosterror.go) ----
+
+	// MirrorVersion (hello) is this host's muster-mirror build; ClaudeVersion
+	// (hello, sessions) its Claude Code version, when it can tell. Recorded
+	// beside the host's errors in muster's error log. Backward-compatible
+	// both ways: an older muster ignores them, an older host sends none.
+	MirrorVersion string `json:"mirrorVersion,omitempty"`
+	ClaudeVersion string `json:"claudeVersion,omitempty"`
+	// ErrorReport (welcome) is muster saying it takes this host's error
+	// reports (TypeHostError); a host sends none to a muster that did not.
+	ErrorReport bool `json:"errorReport,omitempty"`
+	// HostError (host-error) is one report.
+	HostError *HostErrorReport `json:"hostError,omitempty"`
+
 	// ---- tracing (internal/telemetry) ----
 
 	// Traceparent (every request muster sends a host: open, watch, paste,

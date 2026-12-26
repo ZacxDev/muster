@@ -1,4 +1,4 @@
--- muster 0260 — WHAT A PAGE'S OWNER GRANTED IT BEYOND THE SANDBOX
+-- muster 0261 — WHAT A PAGE'S OWNER GRANTED IT BEYOND THE SANDBOX
 -- (internal/pages capabilities.go, store_caps.go; internal/api page_caps.go;
 -- docs/pages.md "Capabilities").
 --
@@ -31,7 +31,7 @@
 --   ALTER TABLE public.pages DROP COLUMN IF EXISTS capability_request;
 --   ALTER TABLE public.pages DROP COLUMN IF EXISTS capability_origins;
 --   ALTER TABLE public.pages DROP COLUMN IF EXISTS capabilities;
---   DELETE FROM schema_migrations WHERE version = 260;
+--   DELETE FROM schema_migrations WHERE version = 261;
 
 SET LOCAL lock_timeout = '3s';
 
