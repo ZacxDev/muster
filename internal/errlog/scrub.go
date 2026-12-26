@@ -199,9 +199,9 @@ func SetKnownPath(fn func(string) bool) { knownPath.Store(&fn) }
 
 // ScrubLocation is a code location as it may leave the install, else
 // ScrubMark: a route pattern muster registers or a /static/ file it serves
-// (knownPath, never a pattern guess: "/srv/zach/x" and "/static/zach.js"
+// (knownPath, never a pattern guess: "/srv/jdoe/x" and "/static/jdoe.js"
 // are not), a Go function name of muster's own packages (locFunc,
-// locShortFunc: "zach.laptop" and "acme.example" are not), or known plain
+// locShortFunc: "jdoe.laptop" and "acme.example" are not), or known plain
 // words (locWords).
 func ScrubLocation(loc string) string {
 	if loc == "" || locFunc.MatchString(loc) || locShortFunc.MatchString(loc) {
