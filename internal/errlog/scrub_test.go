@@ -47,6 +47,9 @@ var scrubFixtures = []struct {
 	{"can't find pane: build output", []string{"build", "output"}, []string{"can't find pane:"}},
 	{"dial tcp: lookup zachs-laptop on [::1]:53: no such host", []string{"zachs", "laptop"}, []string{"no such host"}},
 	{"can't find session: acme-payroll", []string{"acme", "payroll"}, []string{"can't find session"}},
+	// Round 3's: a certificate's whole list, and "not found: <name>".
+	{"x509: certificate is valid for Workbench Server, Build Box, agent, not Gateway", []string{"Workbench", "Server", "Build", "Box", "agent", "Gateway"}, []string{"certificate is valid for", "not"}},
+	{"session not found: agent", []string{"agent"}, []string{"session not found:"}},
 }
 
 // TestScrubLeavesNoIdentifyingDetail: none of each fixture's identifying
@@ -116,19 +119,33 @@ func TestTheSharedFingerprintRevealsNothingTheMessageDoesNot(t *testing.T) {
 	}
 }
 
-// TestALocationLeavesOnlyInAKnownShape: routes, static paths, function names
-// and known words pass; anything else is ScrubMark.
+// TestALocationLeavesOnlyInAKnownShape: function names of muster's own
+// packages and known words pass; a path passes only when knownPath knows it
+// (internal/api installs the real one: its own test covers routes and
+// files); anything else is ScrubMark — the round-3 five among them.
 func TestALocationLeavesOnlyInAKnownShape(t *testing.T) {
+	SetKnownPath(func(p string) bool { return p == "GET /agents/{name}" || p == "/static/js/mirror-view.js" })
+	t.Cleanup(func() { knownPath.Store(nil) })
 	for in, want := range map[string]string{
-		"GET /agents/{name}":             "GET /agents/{name}",
-		"/static/js/mirror-view.js":      "/static/js/mirror-view.js",
-		"internal/api.(*Server).handleX": "internal/api.(*Server).handleX",
-		"mirrorhost.(*hostSide).paste":   "mirrorhost.(*hostSide).paste",
-		"claude-code typed":              "claude-code typed",
-		"page":                           "page",
-		"zachs-laptop":                   ScrubMark,
-		"host muster.acme.example":       ScrubMark,
-		`C:\Users\jsmith`:                ScrubMark,
+		"GET /agents/{name}":                  "GET /agents/{name}",
+		"/static/js/mirror-view.js":           "/static/js/mirror-view.js",
+		"internal/api.(*Server).handleX":      "internal/api.(*Server).handleX",
+		"internal/api.TestX.func1":            "internal/api.TestX.func1",
+		"mirrorhost.(*hostSide).paste":        "mirrorhost.(*hostSide).paste",
+		"telemetry.Setup":                     "telemetry.Setup",
+		"claude-code typed":                   "claude-code typed",
+		"page":                                "page",
+		"zach.laptop":                         ScrubMark,
+		"laptop.example":                      ScrubMark,
+		"acme.example":                        ScrubMark,
+		"/srv/zach/x":                         ScrubMark,
+		"/static/zach.js":                     ScrubMark,
+		"GET /agents/zach":                    ScrubMark,
+		"zachs-laptop":                        ScrubMark,
+		"host muster.acme.example":            ScrubMark,
+		`C:\\Users\\jsmith`:                   ScrubMark,
+		"github.com/someone/else.(*T).M":      ScrubMark,
+		"internal/api.(*Server).handleX zach": ScrubMark,
 	} {
 		if got := ScrubLocation(in); got != want {
 			t.Errorf("ScrubLocation(%q) = %q, want %q", in, got, want)
