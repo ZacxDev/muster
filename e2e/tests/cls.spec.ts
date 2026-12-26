@@ -86,6 +86,8 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /answers': { where: 'signed-in', url: '/answers', ready: '[data-testid="answers-page"]' },
   // The error log (errors.go): a server-rendered list of error groups, admins only.
   'GET /errors': { where: 'signed-in', url: '/errors', ready: '[data-testid="errors-page"]' },
+  // The error-report intake's page (error_reports.go): other installs' reports, grouped, admins only.
+  'GET /admin/error-reports': { where: 'signed-in', url: '/admin/error-reports', ready: '[data-testid="error-reports-page"]' },
   'GET /admin/invites': { where: 'signed-in', url: '/admin/invites', ready: '#invite-ttl' },
   'GET /admin/users': { where: 'signed-in', url: '/admin/users', ready: '[data-user-email]' },
   'GET /admin/teams': { where: 'signed-in', url: '/admin/teams', ready: '#team-name' },
@@ -247,6 +249,7 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /pages/{id}/preview': 'a redirect to /pages/{id}/view, the view\'s former address (no document of its own)',
   'GET /pages/{id}/versions/{v}/content': 'the sandboxed content document the owner\'s view frames',
   'GET /pages/{id}/versions/{v}/assets/{asset}': 'a file download (an author\'s image or video the owner\'s view hands its frame)',
+  'GET /pages/{id}/versions/{v}/assets/{asset}/stream': 'a JSON cap for a video\'s stream, which the owner\'s view\'s shell fetches (no document of its own)',
   'GET /pages/{id}/card': 'a page card fragment the chat\'s live stream fetches and inserts (no document of its own)',
   'GET /pages/{id}/switcher': 'the page view\'s switcher cards, a fragment its shell fetches and inserts (no document of its own)',
   'GET /officers/{officer}/chat-log': 'an HTML fragment (an officer\'s Chat tab log, re-read into the tab; no document of its own)',
@@ -255,6 +258,8 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /s/{token}': 'measured in pages.spec.ts (a stranger\'s shell)',
   'GET /s/{token}/content': 'the sandboxed content document the shell frames',
   'GET /s/{token}/assets/{asset}': 'a file download (an author\'s image or video the shell hands its frame)',
+  'GET /s/{token}/assets/{asset}/stream': 'a JSON cap for a video\'s stream, which the link\'s shell fetches (no document of its own)',
+  'GET /page-media/{cap}': 'a media stream (a page\'s video or audio, in ranges, to its frame\'s player; no document of its own)',
 };
 
 const BAR = 0.01;

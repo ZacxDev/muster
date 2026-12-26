@@ -243,6 +243,9 @@ var isolationClasses = map[string]routeClass{
 	// The error log (errors.go): the install's, an admin's token only.
 	"GET /api/errors":        classAPIToken,
 	"GET /api/errors/export": classAPIToken,
+	// The error-report intake (error_reports.go): another install's report,
+	// keyed by its own install id; an error-report key only.
+	"POST /api/error-reports": classAPIToken,
 	// Creating an agent (agent_create_api.go): an agent-create token only. Its
 	// note_id is read under the caller's row-level security, so B naming A's
 	// task is "no such task" (TestAnAgentCreateNamingAnotherUsersTaskIsNotFound).
@@ -321,6 +324,8 @@ var isolationClasses = map[string]routeClass{
 	"GET /account/appearance": classAdminOnly,
 	// The error log's page (errors.go): the install's, admins only.
 	"GET /errors": classAdminOnly,
+	// The intake's page (error_reports.go): the server's, admins only.
+	"GET /admin/error-reports": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.
@@ -1073,6 +1078,8 @@ var isolationClasses = map[string]routeClass{
 	"GET /api/fleet-report": classAPIToken,
 	// ...and publishes its next version (page_publish_api.go): the same door.
 	"POST /api/pages/{id}/versions": classAPIToken,
+	// ...and attaches a file to it (page_asset_api.go): the same door.
+	"POST /api/pages/{id}/assets": classAPIToken,
 	// The owner's token adds a file to their task (task_attach.go): the same
 	// door; another user's task is a 404.
 	"POST /api/tasks/{id}/attachments": classAPIToken,
@@ -1114,6 +1121,14 @@ var isolationClasses = map[string]routeClass{
 	"POST /s/{token}/submit":                      classPublic,
 	"POST /s/{token}/upload":                      classPublic,
 	"GET /s/{token}/assets/{asset}":               classPublic,
+
+	// A video's stream: the owner's view's cap, the asset's own read; a
+	// link's cap and the stream it names, a token and then an HMAC no walker
+	// holds (page_asset_stream.go).
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": classParam,
+	"GET /s/{token}/assets/{asset}/stream":               classPublic,
+	"GET /page-media/{cap}":                              classPublic,
+
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page and its writes name a window by host, session and window — another
 	// user's is the ghost's 404 — and a revoke names a link id RLS scopes.
@@ -2668,6 +2683,12 @@ var sideEffectControlled = map[string]string{
 	// (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse).
 	"POST /mirror/pages/{id}/assets":              "needs a listed session of the page's host: controlled in TestAMirroredSessionsImageAndVideoReachItsPageThroughItsHost",
 	"GET /pages/{id}/versions/{v}/assets/{asset}": "an asset id the walk cannot name: controlled in TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse",
+
+	// A video's stream (page_asset_stream.go).
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": "an asset id the walk cannot name: controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+	"GET /s/{token}/assets/{asset}/stream":               "a share link: its token is the credential no walker holds; controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+	"GET /page-media/{cap}":                              "a stream cap: its HMAC is the credential no walker holds; controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+
 	// A session share link's revoke (session_share.go) names a link to a
 	// LISTED mirrored window, which the walk has none of: controlled in
 	// TestAnotherOwnersLinkCannotBeRevokedOrListed (404, and the link stays live).

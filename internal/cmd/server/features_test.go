@@ -40,7 +40,7 @@ var featureIDs = []string{
 	"claude-code-agents", "chief", "chief-session-runtimes", "chief-nudges", "session-state", "fleet-digest", "fleet-cairn", "morning-report", "ask-log", "pages", "plugins",
 	"plugin-viewers", "preview-chat", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
 	"approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
-	"telemetry", "officers", "usage-ping",
+	"telemetry", "officers", "usage-ping", "error-reports",
 }
 
 // TestTheFeatureRegistryPinsItsIDs: the catalog's ids, in order, are exactly
@@ -392,7 +392,7 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
 		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, chief-nudges, session-state, fleet-digest, fleet-cairn, morning-report, ask-log, pages, plugins, plugin-viewers, preview-chat, plugin-tasks, " +
 		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, approval-router, browser-flows, " +
-		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping; misconfigured: password-sign-in — see /account/features"
+		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping, error-reports; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {
 		t.Fatalf("registry lines:\n%s\nwant exactly\n%s", strings.Join(lines, "\n"), want)
 	}

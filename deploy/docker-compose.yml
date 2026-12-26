@@ -262,6 +262,9 @@ services:
       MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       MUSTER_DEPLOY_MODE: compose
+      # Opt-in error reports (docs/errors.md): OFF unless .env sets both.
+      MUSTER_ERROR_REPORT_URL: ${MUSTER_ERROR_REPORT_URL:-}
+      MUSTER_ERROR_REPORT_TOKEN: ${MUSTER_ERROR_REPORT_TOKEN:-}
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every
@@ -387,6 +390,9 @@ services:
       # live (docs/features.md#pages). Off by default; needs only the database.
       MUSTER_PAGES: ${MUSTER_PAGES:-}
       MUSTER_PAGES_UPLOAD_BYTES: ${MUSTER_PAGES_UPLOAD_BYTES:-}
+      MUSTER_PAGES_ASSET_MAX_BYTES: ${MUSTER_PAGES_ASSET_MAX_BYTES:-}
+      MUSTER_PAGES_ASSETS_MAX_BYTES: ${MUSTER_PAGES_ASSETS_MAX_BYTES:-}
+      MUSTER_PAGES_ASSETS_MAX_COUNT: ${MUSTER_PAGES_ASSETS_MAX_COUNT:-}
 
       # Plugins and what routes through them (docs/features.md#plugins).
       MUSTER_PLUGINS: ${MUSTER_PLUGINS:-}

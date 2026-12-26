@@ -2,6 +2,8 @@ package errlog
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"strings"
@@ -32,7 +34,7 @@ func pgStore(t *testing.T) (*PG, *pgxpool.Pool) {
 	if err := db.Migrate(dbtest.AsOperator(ctx), pool, log.New(io.Discard, "", 0)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	dbtest.OwnerExec(t, dsn, `TRUNCATE error_events`)
+	dbtest.OwnerExec(t, dsn, `TRUNCATE error_events, error_reports, error_report_state`)
 	return NewPG(pool), pool
 }
 
@@ -132,6 +134,65 @@ func TestPGTheTableIsBounded(t *testing.T) {
 	}
 }
 
+// TestPGReportStateKeepsOneInstallID: the first Load makes the id, a second
+// keeps it; Save writes the progress and never the id.
+func TestPGReportStateKeepsOneInstallID(t *testing.T) {
+	s, _ := pgStore(t)
+	st := NewPGState(s)
+	ctx := context.Background()
+	a, err := st.Load(ctx)
+	if err != nil || !ValidInstallID(a.InstallID) || !a.LastSuccess.IsZero() {
+		t.Fatalf("first load %+v (%v)", a, err)
+	}
+	a.SentThrough, a.LastSuccess, a.LastAttempt, a.LastError = t0, t0.Add(time.Minute), t0.Add(time.Minute), "it answered 403"
+	a.InstallID = "0000000000000000000000000000000f"
+	if err := st.Save(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewPGState(s).Load(ctx)
+	if err != nil || b.InstallID == "0000000000000000000000000000000f" || !b.SentThrough.Equal(t0) || !b.LastSuccess.Equal(t0.Add(time.Minute)) || b.LastError != "it answered 403" {
+		t.Errorf("second load %+v (%v), first id %s", b, err, a.InstallID)
+	}
+}
+
+// TestPGIntakeKeepsAnInstallsLatestTotal: a report re-sent is the same row,
+// its count REPLACED; another install is another row; the stored message is
+// normalised and redacted; a member's principal sees nothing.
+func TestPGIntakeKeepsAnInstallsLatestTotal(t *testing.T) {
+	s, pool := pgStore(t)
+	in := NewPGIntake(s)
+	ctx := context.Background()
+	rep := func(install string, count int64) Batch {
+		return Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: "0123456789abcdef", Source: SourceServer,
+			Kind: "http.500", Message: "GET /a/7 failed: token=" + fakeToken, Count: count, FirstSeen: t0, LastSeen: t0.Add(time.Minute), Version: "v1"}}}
+	}
+	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, r := range []Batch{rep(a, 2), rep(a, 5), rep(b, 1)} {
+		if n, err := in.Take(ctx, r, t0.Add(time.Hour)); n != 1 || err != nil {
+			t.Fatalf("take: %d, %v", n, err)
+		}
+	}
+	rows, err := in.Rows(ctx, time.Time{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows (%v)", len(rows), err)
+	}
+	gs := GroupIntake(rows)
+	if len(gs) != 1 || gs[0].Installs != 2 || gs[0].Count != 6 || gs[0].Message != "GET <path> failed: <x>" {
+		t.Errorf("groups %+v", gs)
+	}
+	member := authz.WithPrincipal(context.Background(), authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	var n int
+	if err := pool.QueryRow(member, `SELECT count(*) FROM error_reports`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a user principal sees %d rows (%v)", n, err)
+	}
+	if _, err := in.Take(ctx, Batch{Format: "other"}, t0); err == nil {
+		t.Error("a malformed report was taken")
+	}
+	if n, err := in.Prune(ctx, t0.Add(2*time.Hour)); n != 2 || err != nil {
+		t.Errorf("pruned %d (%v)", n, err)
+	}
+}
+
 // TestPGABrowserFloodCannotCrowdOutTheServer: browser rows from many users
 // fill the browser's share (and each user is held to its own), and a NEW
 // server error still gets its own row — the per-source bound, in SQL.
@@ -166,5 +227,51 @@ func TestPGABrowserFloodCannotCrowdOutTheServer(t *testing.T) {
 	}
 	if browser != SourceRows[SourceBrowser] || !serverRow || server != 1 {
 		t.Errorf("%d browser rows (want %d), the server's own row %v, %d server rows", browser, SourceRows[SourceBrowser], serverRow, server)
+	}
+}
+
+// TestPGIntakeEvictsAnInstallsOldestPastItsShare: in SQL, a newer row past
+// IntakeInstallRows replaces the install's oldest; an older one is not kept;
+// past the hour's new installs a new id is ErrIntakeFull.
+func TestPGIntakeEvictsAnInstallsOldestPastItsShare(t *testing.T) {
+	s, _ := pgStore(t)
+	in := NewPGIntake(s)
+	in.Budget = IntakeBudget{RowsPerHour: 100000, InstallsPerHour: 1}
+	ctx := context.Background()
+	const a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	now := t0.Add(48 * time.Hour)
+	loc := func(i int) string { return fmt.Sprintf("internal/x.f%d", i) }
+	fp := func(i int) string { return SharedFingerprint("k", "", loc(i)) }
+	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
+		rep := Batch{Format: ReportFormat, InstallID: a}
+		for i := start + 1; i <= start+ReportBatchMax; i++ {
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Location: loc(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Duration(i) * time.Second)})
+		}
+		if _, err := in.Take(ctx, rep, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newer := Batch{Format: ReportFormat, InstallID: a, Errors: []ReportedError{{Fingerprint: fp(9999), Location: loc(9999), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Hour)}}}
+	if _, err := in.Take(ctx, newer, now); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := in.Rows(ctx, time.Time{})
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r.Fingerprint] = true
+	}
+	if len(rows) != IntakeInstallRows || !have[fp(9999)] || have[fp(1)] {
+		t.Errorf("%d rows; the newer kept %v, the oldest kept %v", len(rows), have[fp(9999)], have[fp(1)])
+	}
+	// A fresh intake — a restart, or another replica — counts the hour from
+	// the table, so the budget holds.
+	again := NewPGIntake(s)
+	again.Budget = IntakeBudget{RowsPerHour: 100000, InstallsPerHour: 1}
+	other := Batch{Format: ReportFormat, InstallID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Errors: []ReportedError{{Fingerprint: fp(1), Location: loc(1), Source: SourceServer, Kind: "k", Count: 1}}}
+	if _, err := again.Take(ctx, other, now); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("a second new install in an hour of one, on a fresh intake: %v", err)
+	}
+	if _, err := again.Take(ctx, other, now.Add(2*time.Hour)); err != nil {
+		t.Errorf("CONTROL, the next hour: %v", err)
 	}
 }

@@ -242,6 +242,9 @@ var apiExempt = map[string]exemption{
 	// errlog.Sources ("server", "mirror", "browser", "job"), muster's own
 	// enumeration, never a title or author text.
 	"errors.go Server.handleErrorsPage g.Source": {2, "an error group's source: one of errlog.Sources (server, mirror, browser, job), muster's own enumeration, never author text"},
+	// The error-report intake's page (error_reports.go): the same field,
+	// checked against errlog.Sources again when the report was taken.
+	"error_reports.go Server.handleErrorReportsPage g.Source": {1, "an error group's source: one of errlog.Sources, checked when the report was taken (errlog.prepareReported), muster's own enumeration, never author text"},
 	// Single sign-on's provider name (MUSTER_OIDC_LABEL, operator config):
 	// a product name on a button, never author markdown; HTML-escaped where drawn.
 	"oidc_signin.go Server.accountOIDCSection s.oidc.Label": {1, whyStatic},

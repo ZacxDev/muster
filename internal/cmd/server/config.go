@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/pages"
 	"maps"
 	"net"
 	"net/netip"
@@ -212,6 +213,12 @@ const (
 	envUsagePing       = "MUSTER_USAGE_PING"
 	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
 	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
+	// Opt-in error reports (internal/errlog report.go; docs/errors.md): OFF
+	// unless the URL is set — the intake, another muster server's POST
+	// /api/error-reports — and then the token, that intake's error-report
+	// access key, is required too.
+	envErrorReportURL   = "MUSTER_ERROR_REPORT_URL"
+	envErrorReportToken = "MUSTER_ERROR_REPORT_TOKEN"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -401,6 +408,12 @@ const (
 	// The bytes one page's files may hold in all (pages.DefaultUploadBytesPerPage
 	// when unset), a byte count from 1 MiB to 100 GiB.
 	envPagesUploadBytes = "MUSTER_PAGES_UPLOAD_BYTES"
+	// A page's author assets (internal/pages asset.go): the bytes one may be
+	// (1 MiB to pages.MaxAssetBytesCeiling, 4 GiB), the bytes a page's may be
+	// in all (1 MiB to 100 GiB) and how many a page may hold (1 to 10000).
+	envPagesAssetMaxBytes  = "MUSTER_PAGES_ASSET_MAX_BYTES"
+	envPagesAssetsMaxBytes = "MUSTER_PAGES_ASSETS_MAX_BYTES"
+	envPagesAssetsMaxCount = "MUSTER_PAGES_ASSETS_MAX_COUNT"
 	// The public pages listener (api.PagesPublicSurface): an address,
 	// `[host]:port`, on which ONLY share links are served, and the base URL
 	// the links handed on are written under. Both or neither, and only with
@@ -993,6 +1006,10 @@ type config struct {
 	UsagePing       usageping.Decision
 	UsagePingURL    string
 	UsagePingDeploy string
+	// ErrorReportURL and ErrorReportToken are the opt-in error reports'
+	// intake and its key; "" (the default) sends nothing (errorreport.go).
+	ErrorReportURL   string
+	ErrorReportToken string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
@@ -1120,6 +1137,12 @@ type config struct {
 	Pages bool
 	// PagesUploadBytes is MUSTER_PAGES_UPLOAD_BYTES (0: the default).
 	PagesUploadBytes int64
+	// PagesAssetMaxBytes, PagesAssetsMaxBytes and PagesAssetsMaxCount are
+	// MUSTER_PAGES_ASSET_MAX_BYTES, MUSTER_PAGES_ASSETS_MAX_BYTES and
+	// MUSTER_PAGES_ASSETS_MAX_COUNT (0: the default).
+	PagesAssetMaxBytes  int64
+	PagesAssetsMaxBytes int64
+	PagesAssetsMaxCount int
 	// PagesPublicListen is MUSTER_PAGES_PUBLIC_LISTEN, the public pages
 	// listener's address ("" : none), and PagesPublicPort its port.
 	PagesPublicListen string
@@ -2255,6 +2278,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
+	if c.ErrorReportURL, c.ErrorReportToken, err = errorReportConfig(getenv); err != nil {
+		return config{}, err
+	}
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel
@@ -2366,6 +2392,30 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("invalid %s %q: want a byte count from %d (1 MiB) to %d (100 GiB)", envPagesUploadBytes, v, 1<<20, int64(100<<30))
 		}
 		c.PagesUploadBytes = n
+	}
+	for _, b := range []struct {
+		env      string
+		dst      *int64
+		min, max int64
+		what     string
+	}{
+		{envPagesAssetMaxBytes, &c.PagesAssetMaxBytes, 1 << 20, pages.MaxAssetBytesCeiling, "1 MiB to 4 GiB"},
+		{envPagesAssetsMaxBytes, &c.PagesAssetsMaxBytes, 1 << 20, 100 << 30, "1 MiB to 100 GiB"},
+	} {
+		if v := strings.TrimSpace(getenv(b.env)); v != "" {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil || n < b.min || n > b.max {
+				return config{}, fmt.Errorf("invalid %s %q: want a byte count from %d to %d (%s)", b.env, v, b.min, b.max, b.what)
+			}
+			*b.dst = n
+		}
+	}
+	if v := strings.TrimSpace(getenv(envPagesAssetsMaxCount)); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 10000 {
+			return config{}, fmt.Errorf("invalid %s %q: want a whole number from 1 to 10000", envPagesAssetsMaxCount, v)
+		}
+		c.PagesAssetsMaxCount = n
 	}
 	if v := strings.TrimSpace(getenv(envPagesPublicListen)); v != "" {
 		_, port, err := net.SplitHostPort(v)

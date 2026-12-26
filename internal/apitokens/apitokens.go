@@ -111,6 +111,14 @@ const (
 	// 🔴 ONLY A MACHINE'S REQUEST MINTS ONE (CreateApproved), as for
 	// officer-relay: the browser's Create names no officer.
 	ScopeOfficerItemsRead = "officer-items-read"
+	// ScopeErrorReport reaches ONE route and nothing else (migration 0259,
+	// internal/api error_reports.go): POST /api/error-reports, an install's
+	// error report to this server acting as the error log's intake
+	// (docs/errors.md). Minted in the browser by the intake's admin and set
+	// as MUSTER_ERROR_REPORT_TOKEN on the reporting installs. A full token
+	// does NOT reach that route (explicitScopeRoutes), and this one reaches
+	// nothing else.
+	ScopeErrorReport = "error-report"
 )
 
 // PhoneApprovable reports whether a key of scope may be minted by a machine's
@@ -399,6 +407,8 @@ func CleanScope(scope string) (string, error) {
 		return ScopeTaskDelivery, nil
 	case ScopeOwnerAsks:
 		return ScopeOwnerAsks, nil
+	case ScopeErrorReport:
+		return ScopeErrorReport, nil
 	}
 	return "", ErrBadScope
 }
