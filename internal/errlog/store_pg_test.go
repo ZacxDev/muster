@@ -116,18 +116,55 @@ func TestPGTheTableIsBounded(t *testing.T) {
 		return r
 	}
 	for _, k := range []string{"a", "b"} {
-		if ok, err := s.write(ctx, p(k), 2); err != nil || !ok {
+		if ok, err := s.write(ctx, p(k), Bounds{Total: 2, Source: 9, Origin: 9}); err != nil || !ok {
 			t.Fatalf("write %s: %v %v", k, ok, err)
 		}
 	}
-	if ok, err := s.write(ctx, p("c"), 2); err != nil || ok {
+	if ok, err := s.write(ctx, p("c"), Bounds{Total: 2, Source: 9, Origin: 9}); err != nil || ok {
 		t.Errorf("a third row under a bound of 2: written %v (%v)", ok, err)
 	}
-	if ok, err := s.write(ctx, p("a"), 2); err != nil || !ok {
+	if ok, err := s.write(ctx, p("a"), Bounds{Total: 2, Source: 9, Origin: 9}); err != nil || !ok {
 		t.Errorf("a known row at the bound is still counted: %v (%v)", ok, err)
 	}
 	rows, _ := s.Rows(ctx, time.Time{}, 0)
 	if len(rows) != 2 {
 		t.Errorf("%d rows, want 2", len(rows))
+	}
+}
+
+// TestPGABrowserFloodCannotCrowdOutTheServer: browser rows from many users
+// fill the browser's share (and each user is held to its own), and a NEW
+// server error still gets its own row — the per-source bound, in SQL.
+func TestPGABrowserFloodCannotCrowdOutTheServer(t *testing.T) {
+	s, _ := pgStore(t)
+	ctx := sys(context.Background())
+	for i := range SourceRows[SourceBrowser] + 50 {
+		ev := Event{At: t0, Source: SourceBrowser, Kind: "browser.error", Message: "m", Location: "l" + itoa(i),
+			Origin: "user " + itoa(i/OriginRows)}
+		if _, err := s.Record(ctx, []Event{ev}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One user past its own share: counted into the browser's overflow.
+	_, _ = s.Record(ctx, []Event{{At: t0, Source: SourceBrowser, Kind: "browser.error", Message: "m", Location: "one more", Origin: "user 0"}})
+	if _, err := s.Record(ctx, []Event{{At: t0, Source: SourceServer, Kind: "http.500", Message: "a new server error"}}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.Rows(ctx, time.Time{}, 0)
+	var browser, server int
+	var serverRow bool
+	for _, r := range rows {
+		switch {
+		case r.Source == SourceBrowser && r.Kind != KindOverflow:
+			browser++
+		case r.Source == SourceServer && r.Kind == "http.500":
+			serverRow = true
+		}
+		if r.Source == SourceServer {
+			server++
+		}
+	}
+	if browser != SourceRows[SourceBrowser] || !serverRow || server != 1 {
+		t.Errorf("%d browser rows (want %d), the server's own row %v, %d server rows", browser, SourceRows[SourceBrowser], serverRow, server)
 	}
 }

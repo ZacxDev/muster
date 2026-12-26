@@ -14,15 +14,18 @@
 --       message       the LATEST occurrence's text, redacted and capped
 --       version       this muster's build; mirror_version and claude_version
 --                     the host's muster-mirror and Claude Code, when known
---       origin        the mirror host's name for a mirror row, else ''
+--       origin        the mirror host's name for a mirror row, the poster
+--                     ('user <id>') for a browser row, else ''
 --
 -- 🔴 NO CONTENT. An error's own text only — never a prompt, a transcript, a
 -- question or an answer, a token or a request body — and that text REDACTED
 -- (redact.Secrets) and capped at 2000 characters by the store, the one
 -- writer, before it is written (errlog.prepare).
 --
--- 🔴 BOUNDED. At most 5000 rows (errlog.MaxRows): past that a new row is
--- counted into one overflow row instead. A row is deleted 30 days after it
+-- 🔴 BOUNDED. At most 5000 rows (errlog.MaxRows), with a share per source
+-- (errlog.SourceRows: the browser's and the mirrors' can never crowd out the
+-- server's) and per origin (errlog.OriginRows): past those a new row is
+-- counted into its source's overflow row instead. A row is deleted 30 days after it
 -- was LAST seen (errlog.PG.Prune, from the attention sweep).
 --
 -- 🔴 NOT OWNED. The log belongs to the install, not to a user, so there is
@@ -57,6 +60,9 @@ CREATE TABLE IF NOT EXISTS public.error_events (
     count          BIGINT      NOT NULL DEFAULT 1 CHECK (count >= 1),
     first_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- When the row was last WRITTEN, by the server's clock (never an
+    -- event's, which a host reports): what an opt-in report's cursor reads.
+    written_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT error_events_one_row UNIQUE (fingerprint, version, mirror_version, claude_version, origin)
 );
 

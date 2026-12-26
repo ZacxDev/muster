@@ -239,3 +239,41 @@ func TestPanicLocationIsThePanickingFunction(t *testing.T) {
 }
 
 func panicsHere() { panic("errlog test: boom") }
+
+// TestABrowserFloodCannotCrowdOutTheServer: browser rows from many users
+// fill the browser's share and stop there (each user held to OriginRows);
+// a mirror host is held to OriginRows too; a NEW server error still gets
+// its own row, its text kept. Red with boundsOf's source share removed
+// (mutation-checked: the browser then takes the server's room).
+func TestABrowserFloodCannotCrowdOutTheServer(t *testing.T) {
+	m := &Mem{}
+	ctx := context.Background()
+	var evs []Event
+	for i := range MaxRows {
+		evs = append(evs, Event{At: t0, Source: SourceBrowser, Kind: "browser.error", Message: "m", Location: "l" + itoa(i),
+			Origin: "user " + itoa(i/OriginRows)})
+	}
+	for i := range OriginRows + 10 {
+		evs = append(evs, Event{At: t0, Source: SourceMirror, Kind: "mirror.x", Message: "m", Location: "h" + itoa(i), Origin: "one-host"})
+	}
+	_, _ = m.Record(ctx, evs)
+	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceServer, Kind: "http.500", Message: "GET /x answered 500"}})
+	rows, _ := m.Rows(ctx, time.Time{}, 0)
+	per := map[string]int{}
+	var serverRow *Row
+	for i, r := range rows {
+		if r.Kind == KindOverflow {
+			continue
+		}
+		per[r.Source]++
+		if r.Kind == "http.500" {
+			serverRow = &rows[i]
+		}
+	}
+	if per[SourceBrowser] != SourceRows[SourceBrowser] || per[SourceMirror] != OriginRows {
+		t.Errorf("rows per source %v; want the browser's share %d and one host's %d", per, SourceRows[SourceBrowser], OriginRows)
+	}
+	if serverRow == nil || serverRow.Message != "GET /x answered 500" {
+		t.Errorf("the new server error has no row of its own: %+v", serverRow)
+	}
+}

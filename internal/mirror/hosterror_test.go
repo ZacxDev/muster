@@ -87,4 +87,12 @@ func TestCleanHostErrorBoundsAReport(t *testing.T) {
 	if !ok || len([]rune(r.Message)) != mirror.MaxHostErrorMessage || r.Count != 1 || !r.At.Equal(now) || r.ClaudeVersion != "" {
 		t.Errorf("cleaned %+v", r)
 	}
+	// A time older than MaxHostErrorAge is the receive time too; one inside
+	// it is kept.
+	if r, _ := mirror.CleanHostError(&mirror.HostErrorReport{Kind: "k", At: now.Add(-48 * time.Hour)}, now); !r.At.Equal(now) {
+		t.Errorf("an old At kept: %v", r.At)
+	}
+	if r, _ := mirror.CleanHostError(&mirror.HostErrorReport{Kind: "k", At: now.Add(-time.Hour)}, now); !r.At.Equal(now.Add(-time.Hour)) {
+		t.Errorf("a recent At replaced: %v", r.At)
+	}
 }

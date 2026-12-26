@@ -117,12 +117,17 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 				stack := debug.Stack()
 				s.logger.Printf("PANIC %s %s: %v\n%s", r.Method, accessLogPath(r.URL), rec, stack)
 				// The error log's chokepoint (errors.go): the panic's value and
-				// the function that panicked, never the request.
-				ev := errlog.PanicEvent(errlog.SourceServer, "http", rec, stack)
-				if ev.Location == "" {
-					ev.Location = routeLabel(r)
+				// the function that panicked, never the request. Not
+				// http.ErrAbortHandler: that is how a handler (ReverseProxy's,
+				// an SSE stream through /connect/) ends a request whose client
+				// left, not an error.
+				if rec != http.ErrAbortHandler {
+					ev := errlog.PanicEvent(errlog.SourceServer, "http", rec, stack)
+					if ev.Location == "" {
+						ev.Location = routeLabel(r)
+					}
+					s.recordError(ev)
 				}
-				s.recordError(ev)
 				// Best-effort 500; if the handler already wrote a header this is a no-op.
 				w.WriteHeader(http.StatusInternalServerError)
 			}

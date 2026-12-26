@@ -10,7 +10,8 @@ may save a copy to send on by hand.
   Server, for admins), or `muster errors list`
   ([cli.md](cli.md#reading-the-error-log)).
 - **Send it to someone**: `muster errors export > muster-errors.json`, read
-  it, then attach it to an issue or a message. Nothing else sends it.
+  it, then attach it to an issue or a message. Nothing else sends it. The
+  export is [scrubbed](#what-leaves-the-server): no names, addresses or paths.
 
 ## What is recorded, and where it comes from
 
@@ -28,7 +29,7 @@ Each has a **kind**, a stable code that says what failed:
 | `mirror.paste.failed` | mirror | a message could not be typed into a window (not one a guard refused: that is policy, not an error) |
 | `ask.<reason>` | mirror | an answer to a question card failed for a reason that is an error (`unrecognised`, `unreadable`, `no-picker`, `lost`, `timeout`, `not-sent`, `error`, …) — a one-line summary; the attempt itself is on the [Answers page](mirroring.md#answer-attempts) |
 | `browser.error`, `browser.rejection` | browser | an uncaught error on one of muster's own pages, in a signed-in browser |
-| `errlog.overflow` | server | the log is full (below): errors not seen before are counted here |
+| `errlog.overflow` | each source | that source's room is full (below): its errors not seen before are counted here |
 
 A `muster-mirror` reports its own errors over the connection it already has
 to muster, and only to a muster that says it takes them; one it could not
@@ -58,9 +59,29 @@ version is a new row of the same group, so the page can say which versions
 an error was seen on.
 
 A row is deleted 30 days after it was **last** seen. The log holds at most
-5000 rows; past that, an error not seen before is counted into one
-`errlog.overflow` row instead of being kept. Writing never slows a request:
-errors wait in a bounded queue, and past it they are dropped and counted.
+5000 rows, and each source has its share (`errlog.SourceRows`): the browser
+at most 1000, connected computers 1500, jobs 1000, so however they flood, at
+least 1500 rows stay the server's own. Each origin — one connected computer,
+one signed-in person's browser — is held to 250 rows, and a computer to 60
+reports a minute (however often it reconnects). Past its room, an error not
+seen before is counted into its source's one `errlog.overflow` row instead of
+being kept. Writing never slows a request: errors wait in a bounded queue,
+and past it they are dropped and counted — the Errors page says how many
+since the server started.
+
+## What leaves the server
+
+The log on the server keeps each error's words as written, with secrets
+removed. What **leaves** it — `muster errors export` — is **scrubbed**
+(`errlog.Scrub`): ids, numbers, paths, addresses, URLs and quoted values
+become placeholders, and then every word that is not one of a fixed
+vocabulary of error words (Go's, Postgres's, tmux's, the browser's,
+muster's) becomes `<x>`, as does the word after a naming word ("user",
+"session", "host", "lookup", "database", "open", …). So `pq: password
+authentication failed for user alice` leaves as `<x>: password authentication
+failed for user <x>`, and a host name, a user name, a session name or a
+Windows path never leaves, whatever its shape. A connected computer's name
+(a row's origin) is not exported at all.
 
 The table is `error_events` ([schema.md](schema.md)): it belongs to the
 server, not to a user, and only the system scope reads or writes it; the page
