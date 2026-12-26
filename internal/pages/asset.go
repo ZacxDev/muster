@@ -248,13 +248,6 @@ func SniffAsset(head []byte, declared string) (string, error) {
 	return "", fmt.Errorf("%w: the file was sent as %s, but its bytes are %s", ErrAssetType, d, cands[0])
 }
 
-// CheckAssetType reports whether a file whose first bytes are head may be an
-// asset declared as declared (SniffAsset's rule).
-func CheckAssetType(declared string, head []byte) error {
-	_, err := SniffAsset(head, declared)
-	return err
-}
-
 // assetCandidates is every asset type a file beginning with head may be, the
 // most likely first; none for anything else.
 func assetCandidates(h []byte) []string {
