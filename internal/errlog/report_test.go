@@ -121,25 +121,28 @@ func sortStrings(s []string) []string {
 // recorded (LastError) and does not move the cursor, so the next pass sends
 // it again.
 func TestAPassSendsOnlyWhatChangedAndKeepsItsPlaceOnAFailure(t *testing.T) {
-	m, st := &Mem{}, &MemState{}
+	clk := &testClock{t: t0.Add(time.Hour)}
+	m, st := &Mem{Now: clk.now}, &MemState{}
 	ctx := context.Background()
 	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceServer, Kind: "http.500", Message: "a"}})
 	f := &fakeIntake{}
 	srv := f.server(t)
-	now := t0.Add(time.Hour)
-	r := &Reporter{URL: srv.URL, Token: "k", Version: "v1", Store: m, State: st, Now: func() time.Time { return now }}
+	clk.tick()
+	r := &Reporter{URL: srv.URL, Token: "k", Version: "v1", Store: m, State: st, Now: clk.now}
 	if n, err := r.Pass(ctx); n != 1 || err != nil {
 		t.Fatalf("first pass: %d, %v", n, err)
 	}
+	clk.tick()
 	if n, err := r.Pass(ctx); n != 0 || err != nil || f.count() != 1 {
 		t.Fatalf("a pass with nothing new: %d, %v, %d batches", n, err, f.count())
 	}
 	_, _ = m.Record(ctx, []Event{{At: t0.Add(time.Minute), Source: SourceServer, Kind: "http.502", Message: "b"}})
+	clk.tick()
 	f.status = http.StatusForbidden
 	if _, err := r.Pass(ctx); err == nil {
 		t.Fatal("a refused report reported no error")
 	}
-	if s := r.ReportStatus(); s.LastError == "" || !strings.Contains(s.LastError, "403") || !s.LastSuccess.Equal(now) {
+	if s := r.ReportStatus(); s.LastError == "" || !strings.Contains(s.LastError, "403") || s.LastSuccess.IsZero() || !s.LastSuccess.Before(clk.now()) {
 		t.Errorf("status after a refusal: %+v", s)
 	}
 	f.status = 0
@@ -161,7 +164,7 @@ func TestALargeLogIsSentInBatches(t *testing.T) {
 	ctx := context.Background()
 	var evs []Event
 	for i := range ReportBatchMax + 7 {
-		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "l" + itoa(i)})
+		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "pkg.f" + itoa(i)})
 	}
 	_, _ = m.Record(ctx, evs)
 	f := &fakeIntake{}
@@ -254,7 +257,8 @@ func TestEveryBatchFitsTheBodyLimit(t *testing.T) {
 // 6 alone (the intake replaces the count it holds). Red with Pass reporting
 // only the changed rows (the audit's finding: 6).
 func TestAnErrorsCountIsItsTotalOverEveryHost(t *testing.T) {
-	m := &Mem{}
+	clk := &testClock{t: t0}
+	m := &Mem{Now: clk.now}
 	ctx := context.Background()
 	ev := func(origin string, n int64) Event {
 		return Event{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.lost", Message: "reset", Version: "v1", Origin: origin, Count: n}
@@ -262,12 +266,14 @@ func TestAnErrorsCountIsItsTotalOverEveryHost(t *testing.T) {
 	_, _ = m.Record(ctx, []Event{ev("a", 100), ev("b", 5)})
 	f := &fakeIntake{}
 	srv := f.server(t)
-	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}}
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}, Now: clk.now}
+	clk.tick()
 	if _, err := r.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond) // the next write's written_at is later
+	clk.tick()
 	_, _ = m.Record(ctx, []Event{ev("b", 1)})
+	clk.tick()
 	if n, err := r.Pass(ctx); n != 1 || err != nil {
 		t.Fatalf("second pass: %d, %v", n, err)
 	}
@@ -279,15 +285,18 @@ func TestAnErrorsCountIsItsTotalOverEveryHost(t *testing.T) {
 // TestAnOldEventTimeIsStillReported: a host's event time older than the last
 // report (a slow clock) is still sent: the cursor is the server's write time.
 func TestAnOldEventTimeIsStillReported(t *testing.T) {
-	m := &Mem{}
+	clk := &testClock{t: t0.Add(2 * time.Hour)}
+	m := &Mem{Now: clk.now}
 	ctx := context.Background()
 	_, _ = m.Record(ctx, []Event{{At: t0.Add(time.Hour), Source: SourceServer, Kind: "a", Message: "a"}})
 	f := &fakeIntake{}
 	srv := f.server(t)
-	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}}
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}, Now: clk.now}
+	clk.tick()
 	_, _ = r.Pass(ctx)
-	time.Sleep(2 * time.Millisecond)
+	clk.tick()
 	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceMirror, Kind: "b", Message: "b", Origin: "h"}}) // older than the first
+	clk.tick()
 	if n, err := r.Pass(ctx); n != 1 || err != nil || f.reports[1].Errors[0].Kind != "b" {
 		t.Errorf("an old event time was not sent: %d, %v", n, err)
 	}
@@ -312,33 +321,159 @@ func TestAFullIntakeKeepsTheCursor(t *testing.T) {
 }
 
 // TestTheIntakeHoldsEachInstallToItsShare: past IntakeInstallRows an
-// install's NEW rows are refused (ErrIntakeFull) while its existing ones
-// still update, and another install still has room.
+// install's NEWER row replaces its oldest (its rows stay at the share and
+// hold its newest errors); one older than all it holds is not kept; another
+// install still has room.
 func TestTheIntakeHoldsEachInstallToItsShare(t *testing.T) {
 	in := &MemIntake{}
 	ctx := context.Background()
 	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	fp := func(i int) string { return fmt.Sprintf("%016x", i) }
+	at := func(i int) time.Time { return t0.Add(time.Duration(i) * time.Second) }
+	now := t0.Add(48 * time.Hour)
 	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
 		rep := Batch{Format: ReportFormat, InstallID: a}
-		for i := start; i < start+ReportBatchMax; i++ {
-			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1})
+		for i := start + 1; i <= start+ReportBatchMax; i++ {
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: at(i)})
 		}
-		if _, err := in.Take(ctx, rep, t0); err != nil {
+		if _, err := in.Take(ctx, rep, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	one := func(install string, i int, count int64) error {
-		_, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: count}}}, t0)
+	one := func(install string, i int, seen time.Time) error {
+		_, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: seen}}}, now)
 		return err
 	}
-	if err := one(a, IntakeInstallRows+1, 1); !errors.Is(err, ErrIntakeFull) {
-		t.Errorf("a new row past the install's share: %v", err)
+	if err := one(a, 5000, at(5000)); err != nil {
+		t.Errorf("a newer row past the share: %v", err)
 	}
-	if err := one(a, 0, 9); err != nil {
-		t.Errorf("an existing row at the share: %v", err)
+	if err := one(a, 5001, at(0)); err != nil {
+		t.Errorf("an older row past the share: %v", err)
 	}
-	if err := one(b, 0, 1); err != nil {
+	if err := one(b, 1, at(1)); err != nil {
 		t.Errorf("another install: %v", err)
+	}
+	rows, _ := in.Rows(ctx, time.Time{})
+	have := map[string]bool{}
+	mine := 0
+	for _, r := range rows {
+		if r.InstallID == a {
+			mine++
+			have[r.Fingerprint] = true
+		}
+	}
+	if mine != IntakeInstallRows || !have[fp(5000)] || have[fp(5001)] || have[fp(1)] {
+		t.Errorf("%d rows; newest kept %v, older-than-all kept %v, oldest kept %v", mine, have[fp(5000)], have[fp(5001)], have[fp(1)])
+	}
+}
+
+// TestAFullShareStillLetsNewErrorsArrive: the audit's measured case — an
+// install with 1100 groups, then one new error per pass — through the real
+// reporter and the intake: each pass's new error lands. Red with the reporter
+// sending oldest first AND the intake refusing past the share (the round-2
+// finding: 0 delivered).
+func TestAFullShareStillLetsNewErrorsArrive(t *testing.T) {
+	clk := &testClock{t: t0}
+	m := &Mem{Now: clk.now}
+	in := &MemIntake{Budget: IntakeBudget{RowsPerHour: 100000}}
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var rep Batch
+		_ = json.NewDecoder(r.Body).Decode(&rep)
+		if _, err := in.Take(ctx, rep, clk.now()); errors.Is(err, ErrIntakeFull) {
+			w.WriteHeader(http.StatusInsufficientStorage)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(srv.Close)
+	var evs []Event
+	for i := range 1100 {
+		evs = append(evs, Event{At: t0.Add(time.Duration(i) * time.Second), Source: SourceServer, Kind: "k", Message: "m", Location: "pkg.f" + itoa(i)})
+	}
+	_, _ = m.Record(ctx, evs)
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}, Now: clk.now}
+	clk.tick()
+	_, _ = r.Pass(ctx)
+	for pass := range 3 {
+		clk.tick()
+		loc := "pkg.new" + itoa(pass)
+		_, _ = m.Record(ctx, []Event{{At: clk.now(), Source: SourceServer, Kind: "k", Message: "m", Location: loc}})
+		clk.tick()
+		if _, err := r.Pass(ctx); err != nil {
+			t.Fatalf("pass %d: %v", pass, err)
+		}
+		want := SharedFingerprint("k", "m", loc)
+		rows, _ := in.Rows(ctx, time.Time{})
+		got := false
+		for _, row := range rows {
+			got = got || row.Fingerprint == want
+		}
+		if !got {
+			t.Errorf("pass %d: the new error did not arrive (%d rows at the intake)", pass, len(rows))
+		}
+	}
+}
+
+// TestTheIntakeBudgetsNewRowsAndInstalls: past the hour's new installs a new
+// install id is refused (ErrIntakeFull) while a known one is still counted;
+// the next hour has room again.
+func TestTheIntakeBudgetsNewRowsAndInstalls(t *testing.T) {
+	in := &MemIntake{Budget: IntakeBudget{RowsPerHour: 1000, InstallsPerHour: 2}}
+	ctx := context.Background()
+	rep := func(id string) Batch {
+		return Batch{Format: ReportFormat, InstallID: id, Errors: []ReportedError{{Fingerprint: "0123456789abcdef", Source: SourceServer, Kind: "k", Count: 1}}}
+	}
+	id := func(c byte) string { return strings.Repeat(string(c), 32) }
+	for _, c := range []byte("ab") {
+		if _, err := in.Take(ctx, rep(id(c)), t0); err != nil {
+			t.Fatalf("install %c: %v", c, err)
+		}
+	}
+	if _, err := in.Take(ctx, rep(id('c')), t0); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("a third new install in the hour: %v", err)
+	}
+	if _, err := in.Take(ctx, rep(id('a')), t0); err != nil {
+		t.Errorf("a known install's known row: %v", err)
+	}
+	if _, err := in.Take(ctx, rep(id('c')), t0.Add(time.Hour)); err != nil {
+		t.Errorf("the next hour: %v", err)
+	}
+}
+
+// testClock is one clock for a test's store and reporter; tick moves it
+// past ReportOverlap, as the passes 15 minutes apart do.
+type testClock struct{ t time.Time }
+
+func (c *testClock) now() time.Time { return c.t }
+func (c *testClock) tick()          { c.t = c.t.Add(ReportOverlap + time.Second) }
+
+// TestTheReportedFingerprintIsTheScrubbedOnes: two errors that differ only in
+// a name are ONE reported error, and its fingerprint is Fingerprint over the
+// scrubbed message and location — never a row's local fingerprint (a hash of
+// text holding the name, which a short word list can guess back). Red with
+// the report keyed by the local fingerprint (mutation-checked).
+func TestTheReportedFingerprintIsTheScrubbedOnes(t *testing.T) {
+	m := &Mem{}
+	ctx := context.Background()
+	msg := func(host string) string { return "dial tcp: lookup " + host + " on [::1]:53: no such host" }
+	_, _ = m.Record(ctx, []Event{
+		{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.connect", Message: msg("zachs-laptop"), Location: "mirrorhost.(*Client).Run", Version: "v1"},
+		{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.connect", Message: msg("acme-payroll"), Location: "mirrorhost.(*Client).Run", Version: "v1"},
+	})
+	rows, _ := m.Rows(ctx, time.Time{}, 0)
+	if len(rows) != 2 || rows[0].Fingerprint == rows[1].Fingerprint {
+		t.Fatalf("CONTROL: %d rows, local fingerprints not distinct", len(rows))
+	}
+	errs := ReportedErrors(rows)
+	if len(errs) != 1 || errs[0].Count != 2 {
+		t.Fatalf("reported %+v; want one error counted twice", errs)
+	}
+	want := Fingerprint("mirror.tunnel.connect", Scrub(msg("zachs-laptop")), ScrubLocation("mirrorhost.(*Client).Run"))
+	if errs[0].Fingerprint != want || errs[0].Fingerprint == rows[0].Fingerprint || errs[0].Fingerprint == rows[1].Fingerprint {
+		t.Errorf("reported fingerprint %s; want %s, and neither local one", errs[0].Fingerprint, want)
+	}
+	if strings.Contains(errs[0].Message, "zachs") || strings.Contains(errs[0].Message, "payroll") {
+		t.Errorf("message %q", errs[0].Message)
 	}
 }

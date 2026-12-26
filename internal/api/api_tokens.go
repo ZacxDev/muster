@@ -578,12 +578,6 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelOfficerItems + " (requested by a machine, never minted here): " + tokenOfficerItemsRoutesText + "\n" +
 	scopeLabelErrorReport + " (for other installs to send this server their error reports): POST " + apiErrorReportsPath
 
-// isAdminPrincipal reports whether r's principal is an admin.
-func isAdminPrincipal(r *http.Request) bool {
-	p, ok := authz.From(r.Context())
-	return ok && p.Role == authz.RoleAdmin
-}
-
 // errorReportScopeChoice is the mint form's error-report choice: an admin's
 // only (handleAccountTokenCreate refuses anyone else's).
 func errorReportScopeChoice(r *http.Request) string {

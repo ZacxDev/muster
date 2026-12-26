@@ -158,34 +158,24 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-// TestAFullIntakeAnswers507: a report whose new rows find no room is answered
-// 507 (not delivered, so the reporter sends it again), its existing rows still
-// updated; the CONTROL, a report with room, is 202.
+// TestAFullIntakeAnswers507: a report whose new rows find no room (here the
+// hour's new-row budget, spent) is answered 507 — not delivered, so the
+// reporter sends it again — its existing row still updated; the CONTROL, a
+// report with room, is 202.
 func TestAFullIntakeAnswers507(t *testing.T) {
 	h, _, intake, report, _, _ := intakeRig(t)
-	for i := range errlog.IntakeInstallRows {
-		b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{{
-			Fingerprint: fmt.Sprintf("%016x", i), Source: errlog.SourceServer, Kind: "k", Count: 1}}})
-		if i < 3 {
-			if rec := intakePost(h, report, string(b)); rec.Code != http.StatusAccepted {
-				t.Fatalf("CONTROL: a report with room answered %d", rec.Code)
-			}
-			continue
-		}
-		// Fill the install's share directly (the per-install rate would refuse
-		// a thousand posts).
-		var rep errlog.Batch
-		_ = json.Unmarshal(b, &rep)
-		if _, err := intake.Take(t.Context(), rep, time.Now()); err != nil {
-			t.Fatal(err)
-		}
+	intake.Budget = errlog.IntakeBudget{RowsPerHour: 3}
+	row := func(i int, count int64) errlog.ReportedError {
+		return errlog.ReportedError{Fingerprint: fmt.Sprintf("%016x", i), Source: errlog.SourceServer, Kind: "k", Count: count}
 	}
-	b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{
-		{Fingerprint: fmt.Sprintf("%016x", 0), Source: errlog.SourceServer, Kind: "k", Count: 7},
-		{Fingerprint: "ffffffffffffffff", Source: errlog.SourceServer, Kind: "k", Count: 1}}})
+	b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{row(0, 1), row(1, 1), row(2, 1)}})
+	if rec := intakePost(h, report, string(b)); rec.Code != http.StatusAccepted {
+		t.Fatalf("CONTROL: a report with room answered %d", rec.Code)
+	}
+	b, _ = json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{row(0, 7), row(9, 1)}})
 	rec := intakePost(h, report, string(b))
 	if rec.Code != http.StatusInsufficientStorage || !strings.Contains(rec.Body.String(), `"kept":1`) {
-		t.Errorf("a full install's report answered %d: %s", rec.Code, rec.Body.String())
+		t.Errorf("a report past the hour's budget answered %d: %s", rec.Code, rec.Body.String())
 	}
 }
 

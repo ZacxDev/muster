@@ -25,10 +25,14 @@ import (
 // (prepareReported: Scrub, the reporter's own function) and bounded fields.
 //
 // 🔴 BOUNDED, AND A FULL INTAKE SAYS SO. At most IntakeMaxRows rows, and
-// IntakeInstallRows of any one install (the key is public: one holder cannot
-// take every other install's room). A report whose new rows find no room is
-// answered ErrIntakeFull (507), which the reporter takes as NOT delivered: it
-// keeps its cursor and sends them again later. A row is deleted
+// IntakeInstallRows of any one install: past its share an install's OLDEST
+// row makes way for a newer one (so its newest errors always land). New rows
+// and new installs are budgeted per hour across every install (IntakeBudget:
+// the key is public, and one holder minting install ids must not fill the
+// table), and a full table evicts its least recently active other install,
+// once per report. A report whose new rows still find no room is answered
+// ErrIntakeFull (507), which the reporter takes as NOT delivered: it keeps
+// its cursor and sends them again later. A row is deleted
 // IntakeRowTTL after it was last received, and IntakeMaxLifetime after it was
 // first, however often it is re-sent.
 
@@ -120,7 +124,7 @@ func prepareReported(e ReportedError, now time.Time) (ReportedError, bool) {
 		return ReportedError{}, false
 	}
 	e.Message = cut(Scrub(e.Message), MaxMessage)
-	e.Location = label(RedactMessage(e.Location), MaxLocation)
+	e.Location = label(ScrubLocation(e.Location), MaxLocation)
 	e.Version, e.MirrorVersion, e.ClaudeVersion = label(e.Version, MaxVersion), label(e.MirrorVersion, MaxVersion), label(e.ClaudeVersion, MaxVersion)
 	e.Count = min(max(e.Count, 1), 1<<40)
 	if e.LastSeen.IsZero() || e.LastSeen.After(now) {
@@ -213,10 +217,57 @@ RETURNING id`
 )
 
 // PGIntake is IntakeStore on Postgres (the table is the system's: scope_all).
-type PGIntake struct{ pg *PG }
+type PGIntake struct {
+	pg *PG
+	// Budget bounds the new rows and new installs taken per hour.
+	Budget IntakeBudget
+}
 
 // NewPGIntake is the intake over p's pool.
 func NewPGIntake(p *PG) *PGIntake { return &PGIntake{pg: p} }
+
+// The intake's hourly budget, across every install: so one key holder minting
+// install ids cannot fill the table in minutes and keep honest installs out.
+const (
+	IntakeNewRowsPerHour     = 2000
+	IntakeNewInstallsPerHour = 100
+)
+
+// IntakeBudget is the hour's new rows and new installs (the zero value is
+// the defaults above).
+type IntakeBudget struct {
+	// RowsPerHour and InstallsPerHour replace the defaults (tests).
+	RowsPerHour, InstallsPerHour int
+
+	mu             sync.Mutex
+	since          time.Time
+	rows, installs int
+}
+
+// take charges one new row (and one new install when install) to the hour
+// at now; false when the hour has no room.
+func (b *IntakeBudget) take(now time.Time, install bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rowsMax, installsMax := b.RowsPerHour, b.InstallsPerHour
+	if rowsMax == 0 {
+		rowsMax = IntakeNewRowsPerHour
+	}
+	if installsMax == 0 {
+		installsMax = IntakeNewInstallsPerHour
+	}
+	if now.Sub(b.since) >= time.Hour || now.Before(b.since) {
+		b.since, b.rows, b.installs = now, 0, 0
+	}
+	if b.rows >= rowsMax || (install && b.installs >= installsMax) {
+		return false
+	}
+	b.rows++
+	if install {
+		b.installs++
+	}
+	return true
+}
 
 // Take implements IntakeStore.
 func (s *PGIntake) Take(ctx context.Context, rep Batch, now time.Time) (int, error) {
@@ -229,7 +280,7 @@ func (s *PGIntake) Take(ctx context.Context, rep Batch, now time.Time) (int, err
 		Scan(&total, &mine); err != nil {
 		return 0, fmt.Errorf("errlog: intake: %w", err)
 	}
-	n, full := 0, false
+	n, full, evicted, charged := 0, false, false, false
 	for _, e := range rep.Errors {
 		e, ok := prepareReported(e, now)
 		if !ok {
@@ -245,10 +296,34 @@ func (s *PGIntake) Take(ctx context.Context, rep Batch, now time.Time) (int, err
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return n, fmt.Errorf("errlog: intake: %w", err)
 		}
-		if total >= IntakeMaxRows || mine >= IntakeInstallRows {
+		if mine >= IntakeInstallRows {
+			// Its own share is full: its OLDEST row goes, if this one is newer
+			// (else this one is the oldest, and is not kept).
+			tag, err := s.pg.pool.Exec(ctx, `DELETE FROM error_reports WHERE id = (SELECT id FROM error_reports WHERE install_id = $1
+				ORDER BY last_seen, id LIMIT 1) AND last_seen < $2`, rep.InstallID, e.LastSeen)
+			if err != nil {
+				return n, fmt.Errorf("errlog: intake: %w", err)
+			}
+			if tag.RowsAffected() == 0 {
+				continue
+			}
+			total, mine = total-1, mine-1
+		}
+		if total >= IntakeMaxRows && !evicted {
+			// The table is full: the least recently active OTHER install goes,
+			// once per report.
+			tag, err := s.pg.pool.Exec(ctx, `DELETE FROM error_reports WHERE install_id = (SELECT install_id FROM error_reports
+				WHERE install_id <> $1 GROUP BY install_id ORDER BY max(received_at), install_id LIMIT 1)`, rep.InstallID)
+			if err != nil {
+				return n, fmt.Errorf("errlog: intake: %w", err)
+			}
+			total, evicted = total-int(tag.RowsAffected()), true
+		}
+		if total >= IntakeMaxRows || !s.Budget.take(now, mine == 0 && !charged) {
 			full = true
 			continue
 		}
+		charged = true
 		if err := s.pg.pool.QueryRow(ctx, intakeInsert, rep.InstallID, e.Fingerprint, e.Source, e.Kind, e.Location, e.Message, e.Version,
 			e.MirrorVersion, e.ClaudeVersion, e.Count, e.FirstSeen, e.LastSeen, now).Scan(&id); err != nil {
 			return n, fmt.Errorf("errlog: intake: %w", err)
@@ -294,6 +369,32 @@ func (s *PGIntake) Prune(ctx context.Context, before time.Time) (int, error) {
 type MemIntake struct {
 	mu   sync.Mutex
 	rows []IntakeRow
+	// Budget is PGIntake's.
+	Budget IntakeBudget
+}
+
+// evictLeastActive is PG's table-full eviction: every row of the install,
+// other than but, whose latest receive is oldest. Under m.mu.
+func (m *MemIntake) evictLeastActive(but string) {
+	last := map[string]time.Time{}
+	for _, r := range m.rows {
+		if r.InstallID != but && r.ReceivedAt.After(last[r.InstallID]) {
+			last[r.InstallID] = r.ReceivedAt
+		}
+	}
+	victim := ""
+	for id, at := range last {
+		if victim == "" || at.Before(last[victim]) || (at.Equal(last[victim]) && id < victim) {
+			victim = id
+		}
+	}
+	kept := m.rows[:0]
+	for _, r := range m.rows {
+		if r.InstallID != victim {
+			kept = append(kept, r)
+		}
+	}
+	m.rows = kept
 }
 
 // Take implements IntakeStore.
@@ -309,7 +410,7 @@ func (m *MemIntake) Take(_ context.Context, rep Batch, now time.Time) (int, erro
 			mine++
 		}
 	}
-	n, full := 0, false
+	n, full, evicted, charged := 0, false, false, false
 	for _, e := range rep.Errors {
 		e, ok := prepareReported(e, now)
 		if !ok {
@@ -333,10 +434,29 @@ func (m *MemIntake) Take(_ context.Context, rep Batch, now time.Time) (int, erro
 			}
 		}
 		if !found {
-			if len(m.rows) >= IntakeMaxRows || mine >= IntakeInstallRows {
+			if mine >= IntakeInstallRows {
+				// PG's: its oldest row goes, if this one is newer.
+				oldest := -1
+				for i, r := range m.rows {
+					if r.InstallID == rep.InstallID && (oldest < 0 || r.LastSeen.Before(m.rows[oldest].LastSeen)) {
+						oldest = i
+					}
+				}
+				if oldest < 0 || !m.rows[oldest].LastSeen.Before(e.LastSeen) {
+					continue
+				}
+				m.rows = append(m.rows[:oldest], m.rows[oldest+1:]...)
+				mine--
+			}
+			if len(m.rows) >= IntakeMaxRows && !evicted {
+				m.evictLeastActive(rep.InstallID)
+				evicted = true
+			}
+			if len(m.rows) >= IntakeMaxRows || !m.Budget.take(now, mine == 0 && !charged) {
 				full = true
 				continue
 			}
+			charged = true
 			m.rows = append(m.rows, IntakeRow{InstallID: rep.InstallID, ReportedError: e, ReceivedAt: now, CreatedAt: now})
 			mine++
 		}

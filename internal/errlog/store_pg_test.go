@@ -2,6 +2,8 @@ package errlog
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"strings"
@@ -225,5 +227,43 @@ func TestPGABrowserFloodCannotCrowdOutTheServer(t *testing.T) {
 	}
 	if browser != SourceRows[SourceBrowser] || !serverRow || server != 1 {
 		t.Errorf("%d browser rows (want %d), the server's own row %v, %d server rows", browser, SourceRows[SourceBrowser], serverRow, server)
+	}
+}
+
+// TestPGIntakeEvictsAnInstallsOldestPastItsShare: in SQL, a newer row past
+// IntakeInstallRows replaces the install's oldest; an older one is not kept;
+// past the hour's new installs a new id is ErrIntakeFull.
+func TestPGIntakeEvictsAnInstallsOldestPastItsShare(t *testing.T) {
+	s, _ := pgStore(t)
+	in := NewPGIntake(s)
+	in.Budget = IntakeBudget{RowsPerHour: 100000, InstallsPerHour: 1}
+	ctx := context.Background()
+	const a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	now := t0.Add(48 * time.Hour)
+	fp := func(i int) string { return fmt.Sprintf("%016x", i) }
+	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
+		rep := Batch{Format: ReportFormat, InstallID: a}
+		for i := start + 1; i <= start+ReportBatchMax; i++ {
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Duration(i) * time.Second)})
+		}
+		if _, err := in.Take(ctx, rep, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newer := Batch{Format: ReportFormat, InstallID: a, Errors: []ReportedError{{Fingerprint: fp(9999), Source: SourceServer, Kind: "k", Count: 1, LastSeen: t0.Add(time.Hour)}}}
+	if _, err := in.Take(ctx, newer, now); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := in.Rows(ctx, time.Time{})
+	have := map[string]bool{}
+	for _, r := range rows {
+		have[r.Fingerprint] = true
+	}
+	if len(rows) != IntakeInstallRows || !have[fp(9999)] || have[fp(1)] {
+		t.Errorf("%d rows; the newer kept %v, the oldest kept %v", len(rows), have[fp(9999)], have[fp(1)])
+	}
+	other := Batch{Format: ReportFormat, InstallID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Errors: []ReportedError{{Fingerprint: fp(1), Source: SourceServer, Kind: "k", Count: 1}}}
+	if _, err := in.Take(ctx, other, now); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("a second new install in an hour of one: %v", err)
 	}
 }

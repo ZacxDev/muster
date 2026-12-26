@@ -56,7 +56,9 @@ const (
 	ReportFirstAfter = time.Minute
 	ReportBackoff    = time.Minute
 	ReportBackoffMax = 6 * time.Hour
-	reportTimeout    = 30 * time.Second
+	// ReportOverlap is how far behind a pass's start its cursor stays.
+	ReportOverlap = 5 * time.Second
+	reportTimeout = 30 * time.Second
 )
 
 // Batch is one report: one POST to an intake.
@@ -107,19 +109,21 @@ func ReportedErrors(rows []Row) []ReportedError {
 			continue
 		}
 		idx[k] = len(out)
-		out = append(out, ReportedError{Fingerprint: r.Fingerprint, Source: r.Source, Kind: r.Kind, Location: r.Location,
+		out = append(out, ReportedError{Fingerprint: k.fp, Source: r.Source, Kind: r.Kind, Location: ScrubLocation(r.Location),
 			Message: Scrub(r.Message), Count: r.Count, FirstSeen: r.FirstSeen.UTC(), LastSeen: r.LastSeen.UTC(),
 			Version: r.Version, MirrorVersion: r.MirrorVersion, ClaudeVersion: r.ClaudeVersion})
 	}
 	return out
 }
 
-// reportKey is what one reported error is: a fingerprint at a version set
-// (the intake's row, per install).
+// reportKey is what one reported error is: its SHARED fingerprint
+// (SharedFingerprint: a hash of the scrubbed message, never the local one)
+// at a version set — the intake's row, per install. Rows whose messages
+// differ only in a name are one reported error.
 type reportKey struct{ fp, v, mv, cv string }
 
 func keyOfReport(r Row) reportKey {
-	return reportKey{r.Fingerprint, r.Version, r.MirrorVersion, r.ClaudeVersion}
+	return reportKey{SharedFingerprint(r.Kind, r.Message, r.Location), r.Version, r.MirrorVersion, r.ClaudeVersion}
 }
 
 // ReportState is the reporter's one row (error_report_state, 0259): this
@@ -220,6 +224,7 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("errlog: report state: %w", err)
 	}
 	r.setStatus(st)
+	passStart := r.now()
 	rows, err := r.Store.Rows(ctx, time.Time{}, MaxRows+len(Sources))
 	if err != nil {
 		return 0, err
@@ -241,7 +246,16 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 		}
 	}
 	errs := ReportedErrors(mine)
-	sort.SliceStable(errs, func(i, j int) bool { return errs[i].LastSeen.Before(errs[j].LastSeen) })
+	// NEWEST first: an intake that holds this install to a share keeps its
+	// most recent errors, so what happened last always arrives.
+	sort.SliceStable(errs, func(i, j int) bool { return errs[i].LastSeen.After(errs[j].LastSeen) })
+	// The cursor never passes passStart - ReportOverlap: a row whose write
+	// had not committed when it was read (a write's time is taken before its
+	// commit) is read by the next pass. Rows written in that window are sent
+	// once more, which the intake takes as the same rows.
+	if limit := passStart.Add(-ReportOverlap); through.After(limit) {
+		through = limit
+	}
 	st.LastAttempt = r.now()
 	head := Batch{Format: ReportFormat, InstallID: st.InstallID, Version: r.Version, SentAt: r.now().UTC()}
 	sent := 0

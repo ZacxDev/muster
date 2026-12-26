@@ -146,7 +146,9 @@ email, an address, a host or session name, a path, a prompt, a transcript, a
 question or an answer, a token, or a message's raw text. The reporter reads
 the table every 15 minutes and sends each error with a row **written** since
 its last successful pass (the server's own write time, so a connected
-computer's clock cannot hide one), with its total count, in requests of at
+computer's clock cannot hide one), newest first, with its total count and
+the fingerprint of its scrubbed text (never the server's own, which hashes
+the unscrubbed message), in requests of at
 most 200 errors that each fit 512 KiB (a message too long to fit alone is
 cut, never left blocking the rest); when the intake does not take a request,
 nothing moves on: it backs off (one minute, doubling, at most six hours) and
@@ -174,9 +176,13 @@ The intake checks every report: its format, the install id's shape, at most
 200 errors and 512 KiB, each error's source, kind and fingerprint; it scrubs
 each message again, keeps an install's **latest** total for a row (a report
 sent twice counts once), and takes at most 20 reports an hour from one
-install and 3000 from all. It holds at most 50000 rows, 1000 per install;
-when a report's new rows find no room it answers **507**, and the reporter
-keeps them to send again. A row is deleted 90 days after it was last
+install and 3000 from all. It holds at most 50000 rows, 1000 per install:
+past its share an install's newer error replaces its oldest, so new errors
+always land. New rows (2000) and new installs (100) are budgeted per hour
+across every install, so one key holder cannot fill it, and a full table
+first evicts its least recently active install. When a report's new rows
+still find no room it answers **507**, and the reporter keeps them to send
+again. A row is deleted 90 days after it was last
 received, and 180 days after it was first, however often it is re-sent. It
 keeps no request address.
 
