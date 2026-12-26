@@ -1508,6 +1508,7 @@ jobs:
   #   tests/packages-upgrade-test.sh dist 0.0.0      (docker; downloads an old release's packages)
   #   tests/compose-default-test.sh && scripts/check-compose-default.sh --images
   #   tests/install-linger-test.sh
+  #   tests/install-error-reports-test.sh
   #   tests/compose-check.sh                          (make compose-check)
   #   tests/release-publish-test.sh && tests/stt-cohere-source-test.sh
   #   make image IMAGE=muster-local VERSION=0.0.0 && tests/compose-up.sh muster-local 0.0.0
@@ -1618,6 +1619,7 @@ jobs:
           tests/release-publish-test.sh
           tests/stt-cohere-source-test.sh
           tests/install-linger-test.sh
+          tests/install-error-reports-test.sh
 
       # Node and the two browsers the zero-config phase signs in with
       # (e2e/localhost: Chromium and WebKit on http://localhost).

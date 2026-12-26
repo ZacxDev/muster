@@ -82,7 +82,8 @@
 # spawned agents' tools come through it), MUSTER_MIRROR_AGENT_SPAWN_REPOS
 # (owner/name[,owner/name…]: the repositories agents may be started in; written
 # when given),
-# MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
+# MUSTER_ERROR_REPORTS (yes/no: answer the error-reports offer without asking;
+# off by default), MUSTER_MIRROR_ADOPT=1 (take over muster-mirror settings this script did not
 # write, keeping every line it does not own), MUSTER_PRINT_PASSWORD=no (print
 # the command that shows the sign-in password, not the password: for an agent,
 # whose output is read by its provider). For testing only: MUSTER_RELEASE_BASE
@@ -256,6 +257,7 @@ cp "$tmp/docker-compose.yml" "$DIR/docker-compose.yml"
 if [ -n "$fresh" ]; then
   (umask 077; printf 'MUSTER_PUBLIC_URL=%s\n' "$URL" > "$DIR/.env")
   say "wrote MUSTER_PUBLIC_URL=$URL to $DIR/.env (muster's own address; with HTTPS, set it to that address)"
+  error_reports
 fi
 printf 'installed-by: install.sh\nrelease: %s\n' "$RELEASE" > "$DIR/.muster-install"
 chief_addon
@@ -826,6 +828,37 @@ mirror_reason() {
   # in the system journal, which --user-unit reads.
   [ -n "$r" ] || r=$(journalctl --user-unit muster-mirror.service --since "$since" -o cat --no-pager 2>/dev/null | grep '^muster-mirror: ' | tail -n 1)
   printf '%s\n' "${r:-(it printed no reason; journalctl --user -u muster-mirror.service -n 30)}"
+}
+
+# The muster project's error-report intake (docs/errors.md): what
+# error_reports offers to send this server's error log to. Empty in a release
+# that names none, and then nothing is offered. MUSTER_ERROR_REPORT_URL and
+# MUSTER_ERROR_REPORT_TOKEN in the environment name another intake.
+ERROR_REPORT_URL=""
+ERROR_REPORT_TOKEN=""
+
+# error_reports: on a FRESH install, OFFER to send this server's error log to
+# the intake above. OFF unless the answer is yes: MUSTER_ERROR_REPORTS=yes/no
+# answers without asking; with no terminal to ask on it stays off. A yes
+# appends MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN to .env (mode
+# 600); removing those two lines turns it off again. The sentence of what is
+# sent is `muster doctor`'s (cmd/muster ErrorReportsOffer; a test pins it).
+error_reports() {
+  er_url="${MUSTER_ERROR_REPORT_URL:-$ERROR_REPORT_URL}"; er_tok="${MUSTER_ERROR_REPORT_TOKEN:-$ERROR_REPORT_TOKEN}"
+  [ -n "$er_url" ] && [ -n "$er_tok" ] || return 0
+  ans="${MUSTER_ERROR_REPORTS:-}"; t="${MUSTER_TTY:-/dev/tty}"
+  if [ -z "$ans" ] && (: <"$t") 2>/dev/null; then
+    say "muster keeps a log of the errors it runs into, on this machine only. It can also send them to the muster project, to help fix them:" >>"$t"
+    say "every 15 minutes, each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys (docs/errors.md)." >>"$t"
+    printf 'muster-install: send error reports? [y/N] ' >>"$t"
+    read -r ans <"$t" || ans=
+  fi
+  case "$ans" in
+    y|Y|yes|YES)
+      (umask 077; printf 'MUSTER_ERROR_REPORT_URL=%s\nMUSTER_ERROR_REPORT_TOKEN=%s\n' "$er_url" "$er_tok" >> "$DIR/.env")
+      say "error reports ON: wrote MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN to $DIR/.env (remove both lines to turn them off)" ;;
+    *) say "error reports left OFF: the error log stays on this machine (muster doctor offers them again)" ;;
+  esac
 }
 
 # linger: muster-mirror is a systemd USER service, which runs only while this

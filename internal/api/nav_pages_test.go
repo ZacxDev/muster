@@ -52,6 +52,7 @@ var apiNavWriters = []string{
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
 	"handleErrorsPage",             // /errors (the error log, admins)
+	"handleErrorReportsPage",       // /admin/error-reports (the error-report intake, admins)
 	"handleMorningReport",          // /morning, /morning/{date} (the morning report)
 	"handleFleetReportPage",        // /fleet-report (the Work report: the fleet report with no chief turn)
 	"writeAdminDocument",           // /admin/users, /admin/invites
@@ -434,6 +435,7 @@ var apiNavSecret = map[string]bool{
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
 	"handleErrorsPage":             false, // error kinds, redacted messages, code locations and versions; no secret
+	"handleErrorReportsPage":       false, // other installs' normalised error reports; no secret
 	"handleMorningReport":          false, // the owner's own questions, done and stuck lines, usage; no secret
 	"handleFleetReportPage":        false, // the owner's sessions' names, projects, focus titles and pull requests; no secret
 	"renderTeamPage":               false, // members, roles and activity; no secret shown or taken

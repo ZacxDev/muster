@@ -243,6 +243,9 @@ var isolationClasses = map[string]routeClass{
 	// The error log (errors.go): the install's, an admin's token only.
 	"GET /api/errors":        classAPIToken,
 	"GET /api/errors/export": classAPIToken,
+	// The error-report intake (error_reports.go): another install's report,
+	// keyed by its own install id; an error-report key only.
+	"POST /api/error-reports": classAPIToken,
 	// Creating an agent (agent_create_api.go): an agent-create token only. Its
 	// note_id is read under the caller's row-level security, so B naming A's
 	// task is "no such task" (TestAnAgentCreateNamingAnotherUsersTaskIsNotFound).
@@ -326,6 +329,8 @@ var isolationClasses = map[string]routeClass{
 	"POST /account/update/cancel": classAdminOnly,
 	// The error log's page (errors.go): the install's, admins only.
 	"GET /errors": classAdminOnly,
+	// The intake's page (error_reports.go): the server's, admins only.
+	"GET /admin/error-reports": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.

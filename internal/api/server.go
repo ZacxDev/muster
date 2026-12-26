@@ -122,6 +122,9 @@ type Server struct {
 	}
 	// browserErrors is POST /telemetry/errors' rate windows (errors.go).
 	browserErrors browserErrors
+	// errorReportLimits is POST /api/error-reports' per-install windows
+	// (error_reports.go).
+	errorReportLimits errorReportLimits
 	// askAttemptWrites is the answer-attempt rows being written after their
 	// door answered (ask_attempts.go).
 	askAttemptWrites askAttemptWriters

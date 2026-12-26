@@ -90,6 +90,8 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /answers': { where: 'signed-in', url: '/answers', ready: '[data-testid="answers-page"]' },
   // The error log (errors.go): a server-rendered list of error groups, admins only.
   'GET /errors': { where: 'signed-in', url: '/errors', ready: '[data-testid="errors-page"]' },
+  // The error-report intake's page (error_reports.go): other installs' reports, grouped, admins only.
+  'GET /admin/error-reports': { where: 'signed-in', url: '/admin/error-reports', ready: '[data-testid="error-reports-page"]' },
   'GET /admin/invites': { where: 'signed-in', url: '/admin/invites', ready: '#invite-ttl' },
   'GET /admin/users': { where: 'signed-in', url: '/admin/users', ready: '[data-user-email]' },
   'GET /admin/teams': { where: 'signed-in', url: '/admin/teams', ready: '#team-name' },

@@ -68,6 +68,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
 | [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
 | [Update check](#update-check) | says in the menu's More when a newer muster is out, and lets an admin update it through an agent | nothing | **on** | 1 line to turn off |
+| [Error reports](#error-reports) | sends the server's errors, names and content removed, to an intake (the muster project's, or your own) | a database, and an intake's access key | off | 2 lines |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
 | [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | one of your machines that may start agents; or the chief-container add-on, the connector key, a Claude subscription token or an OpenRouter key | on (each user chooses a machine) | nothing; or the add-on's `COMPOSE_FILE` line + 1 line + a credential |
 | **Advanced** | | | | |
@@ -964,6 +965,21 @@ always shown at the foot of **More**, check on or off. **On by default.**
 - **`.env`:** `MUSTER_UPDATE_CHECK=off` turns it off; so does `DO_NOT_TRACK=1`.
 - **Check:** `update check: ON — …` or `update check: OFF (<why>)` in the boot
   log; `muster doctor` lists it.
+
+### Error reports
+
+Every server keeps an [error log](errors.md) of what went wrong; it stays on
+the server. **Opt-in**, it also sends the log's new groups to an intake every
+15 minutes: each error's kind, where in muster's code, counts, versions and
+its message with ids, paths and addresses removed, and a random install id —
+no names, addresses or content. Exactly what is sent, and how to run your own
+intake: [errors.md](errors.md#sending-reports-to-the-muster-project).
+
+- **`.env`:** `MUSTER_ERROR_REPORT_URL=https://<intake>/api/error-reports` and
+  `MUSTER_ERROR_REPORT_TOKEN=<the intake's error-report access key>`.
+- **Check:** `error reports: ON — …` or `error reports: OFF (<why>)` in the boot
+  log; `muster doctor`'s `error-reports` line says when the last report
+  succeeded.
 
 ### Other settings
 

@@ -182,7 +182,7 @@ const errorLogPruneEvery = time.Hour
 // pruneErrorLog deletes the rows past errlog.RowTTL (from the attention
 // sweep, at most once per errorLogPruneEvery).
 func (s *Server) pruneErrorLog(ctx context.Context) {
-	if s.ext.ErrorStore == nil {
+	if s.ext.ErrorStore == nil && s.ext.ErrorIntake == nil {
 		return
 	}
 	now := s.now()
@@ -193,6 +193,11 @@ func (s *Server) pruneErrorLog(ctx context.Context) {
 	}
 	s.errorLogPrune.last = now
 	s.errorLogPrune.Unlock()
+	// The intake's own rows, when this server is one (error_reports.go).
+	s.pruneErrorReports(ctx, now)
+	if s.ext.ErrorStore == nil {
+		return
+	}
 	n, err := s.ext.ErrorStore.Prune(ctx, now.Add(-errlog.RowTTL))
 	switch {
 	case err != nil:
@@ -302,6 +307,7 @@ func (s *Server) registerErrorRoutes(mux Mux) {
 	mux.HandleFunc("GET "+errorsPath, s.requireAdminRole(s.handleErrorsPage))
 	mux.HandleFunc("GET "+apiErrorsPath, s.requireAPIToken(s.handleAPIErrors))
 	mux.HandleFunc("GET "+apiErrorsExportPath, s.requireAPIToken(s.handleAPIErrorsExport))
+	s.registerErrorReportRoutes(mux)
 }
 
 // errorsSince is the read's since parameter (parseWhen's forms), seven days
