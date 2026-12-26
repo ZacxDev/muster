@@ -54,6 +54,7 @@ bearer-only POST /api/officers/declared/{officer}/resume
 bearer-only POST /api/officers/defs/{officer}/items
 bearer-only POST /api/officers/defs/{officer}/items/{id}/resolve
 bearer-only POST /api/officers/defs/{officer}/scoreboard/baseline
+bearer-only POST /api/pages/{id}/assets
 bearer-only POST /api/pages/{id}/versions
 bearer-only POST /api/plugin-threads
 bearer-only POST /api/plugins/messages/{id}/retry

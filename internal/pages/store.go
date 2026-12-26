@@ -200,7 +200,7 @@ type Store interface {
 	// AddAsset records a stored asset of c's page id, under the page row's
 	// lock: ErrTooMany past MaxAssetsPerPage or MaxAssetBytesPerPage (counted
 	// with a), ErrClosing for a page being deleted, ErrAssetType for a type
-	// that is not one of the six.
+	// that is not an asset type (AssetTypeAllowed).
 	AddAsset(ctx context.Context, c Creator, id int64, a Asset) (Asset, error)
 	// AssetFor is asset publicID of c's page id.
 	AssetFor(ctx context.Context, c Creator, id int64, publicID string) (Asset, error)
@@ -267,6 +267,9 @@ func scanPage(row pgx.Row, extra ...any) (Page, error) {
 // creatorClause is the WHERE clause (on alias p) scoping to c, from argument
 // position n.
 func creatorClause(c Creator, n int) (string, []any) {
+	if c.AsOwner > 0 && c.AgentID <= 0 && c.APITokenID <= 0 && c.MirrorHost == "" {
+		return fmt.Sprintf(" AND p.owner_id = $%d", n), []any{c.AsOwner}
+	}
 	if c.AgentID > 0 {
 		return fmt.Sprintf(" AND p.agent_id = $%d", n), []any{c.AgentID}
 	}
@@ -325,8 +328,12 @@ func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, bloc
 		if err != nil {
 			return err
 		}
-		if gallery[ref] && IsVideo(ct) {
-			return fmt.Errorf("%w: %s%s is a video; a gallery shows images (put a video in a markdown or html block)", ErrInvalid, AssetScheme, ref)
+		if gallery[ref] && !IsImage(ct) {
+			what := "a " + string(AssetKindOf(ct))
+			if IsVideo(ct) {
+				what = "a video"
+			}
+			return fmt.Errorf("%w: %s%s is %s; a gallery shows images (put it in a markdown or html block)", ErrInvalid, AssetScheme, ref, what)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO page_version_assets (page_id, version, asset_id) VALUES ($1, $2, $3)`, page, v, ref); err != nil {
 			return err

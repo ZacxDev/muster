@@ -382,9 +382,10 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 		}
 	}
 	// The keep and recall are answered before any send's checks, and send
-	// nothing: no fetch was added.
-	if strings.Count(js, "fetch(") != 2 {
-		t.Errorf("the shell fetches in %d places, want 2", strings.Count(js, "fetch("))
+	// nothing: no fetch was added (the three are a send's, an asset's and a
+	// stream's mint: TestTheShellChecksASendsOwnCopy).
+	if strings.Count(js, "fetch(") != 3 {
+		t.Errorf("the shell fetches in %d places, want 3", strings.Count(js, "fetch("))
 	}
 	// The SDK's half: "back" with no id calls what is open, once.
 	sdk := sdkScript(Version{Title: "x", Version: 1}, "", nil)

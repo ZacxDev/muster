@@ -99,6 +99,12 @@ var teamPageRoutes = map[string]teamPageRule{
 	"POST /api/pages/{id}/versions": teamPageNotAMemberDoor,
 	// A mirror host's file for its session's page (page_assets.go).
 	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
+	// An owner's file over the API (page_asset_api.go): the publish API's
+	// door and ownPage's owner check, so a member gets the 404.
+	"POST /api/pages/{id}/assets": teamPageNotAMemberDoor,
+	// A video or audio asset's stream cap (page_asset_stream.go): the
+	// asset's own read, so any member who views the version.
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": teamPageRead,
 }
 
 // The refusals a member reads.
