@@ -17,11 +17,11 @@ var scrubFixtures = []struct {
 	// The audit's measured leaks.
 	{"lookup muster.acme-corp.example on 192.0.2.53:53: no such host", []string{"acme", "corp", ".example", "192.0.2"}, []string{"lookup", "no such host"}},
 	{"tls: failed to verify certificate: x509: certificate is valid for ingress.example, not muster.acme.example", []string{"ingress", "acme", ".example"}, []string{"certificate is valid for"}},
-	{"pq: password authentication failed for user zachary", []string{"zachary"}, []string{"password authentication failed for user"}},
+	{"pq: password authentication failed for user jdoe", []string{"jdoe"}, []string{"password authentication failed for user"}},
 	{`failed to connect to host=pg.acme.example user=alice database=muster`, []string{"pg.acme", "acme", "alice", "example", "database=muster"}, []string{"failed to connect to"}},
 	{"user: unknown user jsmith", []string{"jsmith"}, []string{"user"}},
 	{`open C:\Users\jsmith\AppData\Local\muster\state.json: Access is denied.`, []string{"jsmith", "AppData", "Users", "state.json"}, []string{"open", "denied"}},
-	{"can't find session: zach-secret-project", []string{"zach", "secret", "project"}, []string{"can't find session"}},
+	{"can't find session: jdoe-secret-project", []string{"jdoe", "secret", "project"}, []string{"can't find session"}},
 	{"host mail.acme.io:25 unreachable", []string{"mail", "acme"}, []string{"host", "unreachable"}},
 	{"dial tcp [2001:db8::1]:5432: connect: connection refused", []string{"2001", "db8"}, []string{"connection refused"}},
 	{"dial tcp [fe80::1%eth0]:443: i/o timeout", []string{"fe80", "eth0"}, []string{"timeout"}},
@@ -42,13 +42,13 @@ var scrubFixtures = []struct {
 	{"mail to someone@example.test bounced from mx1.example.test", []string{"someone", "example"}, nil},
 	// Round 2's: every word of a name, not only its first.
 	{"user Will Page not found", []string{"Will", "Page"}, []string{"user", "not found"}},
-	{"x509: certificate is valid for Workbench Server, not Gateway", []string{"Workbench", "Server", "Gateway"}, []string{"certificate is valid for", "not"}},
+	{"x509: certificate is valid for Northwind Server, not Gateway", []string{"Northwind", "Server", "Gateway"}, []string{"certificate is valid for", "not"}},
 	{"can't find window: agent", []string{"agent"}, []string{"can't find window:"}},
 	{"can't find pane: build output", []string{"build", "output"}, []string{"can't find pane:"}},
-	{"dial tcp: lookup zachs-laptop on [::1]:53: no such host", []string{"zachs", "laptop"}, []string{"no such host"}},
+	{"dial tcp: lookup jdoes-laptop on [::1]:53: no such host", []string{"jdoes", "laptop"}, []string{"no such host"}},
 	{"can't find session: acme-payroll", []string{"acme", "payroll"}, []string{"can't find session"}},
 	// Round 3's: a certificate's whole list, and "not found: <name>".
-	{"x509: certificate is valid for Workbench Server, Build Box, agent, not Gateway", []string{"Workbench", "Server", "Build", "Box", "agent", "Gateway"}, []string{"certificate is valid for", "not"}},
+	{"x509: certificate is valid for Northwind Server, Build Box, agent, not Gateway", []string{"Northwind", "Server", "Build", "Box", "agent", "Gateway"}, []string{"certificate is valid for", "not"}},
 	{"session not found: agent", []string{"agent"}, []string{"session not found:"}},
 }
 
@@ -102,7 +102,7 @@ func TestScrubIsAnAllowList(t *testing.T) {
 // nothing the scrubbed message does not. Red with SharedFingerprint hashing
 // the unscrubbed message (mutation-checked).
 func TestTheSharedFingerprintRevealsNothingTheMessageDoesNot(t *testing.T) {
-	a, b := "dial tcp: lookup zachs-laptop on [::1]:53: no such host", "dial tcp: lookup build-box on [::1]:53: no such host"
+	a, b := "dial tcp: lookup jdoes-laptop on [::1]:53: no such host", "dial tcp: lookup build-box on [::1]:53: no such host"
 	if Fingerprint("mirror.tunnel.connect", a, "x") == Fingerprint("mirror.tunnel.connect", b, "x") {
 		t.Fatal("CONTROL: the two names have one local fingerprint")
 	}
@@ -114,7 +114,7 @@ func TestTheSharedFingerprintRevealsNothingTheMessageDoesNot(t *testing.T) {
 		t.Errorf("shared %s is not the fingerprint of the scrubbed text %s", fa, want)
 	}
 	gs := SharedGroups([]Group{{Fingerprint: "local1", Kind: "k", Message: a, Count: 2}, {Fingerprint: "local2", Kind: "k", Message: b, Count: 3}})
-	if len(gs) != 1 || gs[0].Count != 5 || strings.Contains(gs[0].Message, "zachs") || gs[0].Fingerprint == "local1" {
+	if len(gs) != 1 || gs[0].Count != 5 || strings.Contains(gs[0].Message, "jdoes") || gs[0].Fingerprint == "local1" {
 		t.Errorf("shared groups %+v", gs)
 	}
 }
@@ -135,17 +135,17 @@ func TestALocationLeavesOnlyInAKnownShape(t *testing.T) {
 		"telemetry.Setup":                     "telemetry.Setup",
 		"claude-code typed":                   "claude-code typed",
 		"page":                                "page",
-		"zach.laptop":                         ScrubMark,
+		"jdoe.laptop":                         ScrubMark,
 		"laptop.example":                      ScrubMark,
 		"acme.example":                        ScrubMark,
-		"/srv/zach/x":                         ScrubMark,
-		"/static/zach.js":                     ScrubMark,
-		"GET /agents/zach":                    ScrubMark,
-		"zachs-laptop":                        ScrubMark,
+		"/srv/jdoe/x":                         ScrubMark,
+		"/static/jdoe.js":                     ScrubMark,
+		"GET /agents/jdoe":                    ScrubMark,
+		"jdoes-laptop":                        ScrubMark,
 		"host muster.acme.example":            ScrubMark,
 		`C:\\Users\\jsmith`:                   ScrubMark,
 		"github.com/someone/else.(*T).M":      ScrubMark,
-		"internal/api.(*Server).handleX zach": ScrubMark,
+		"internal/api.(*Server).handleX jdoe": ScrubMark,
 	} {
 		if got := ScrubLocation(in); got != want {
 			t.Errorf("ScrubLocation(%q) = %q, want %q", in, got, want)

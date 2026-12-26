@@ -320,9 +320,9 @@ func TestALocationLeavesAsAPathOnlyWhenThisServerHasIt(t *testing.T) {
 		"GET /agents/{name}":        "GET /agents/{name}",
 		"POST /telemetry/errors":    "POST /telemetry/errors",
 		"/static/js/page-errors.js": "/static/js/page-errors.js",
-		"/static/zach.js":           errlog.ScrubMark,
-		"GET /agents/zach":          errlog.ScrubMark,
-		"/srv/zach/x":               errlog.ScrubMark,
+		"/static/jdoe.js":           errlog.ScrubMark,
+		"GET /agents/jdoe":          errlog.ScrubMark,
+		"/srv/jdoe/x":               errlog.ScrubMark,
 	} {
 		if got := errlog.ScrubLocation(in); got != want {
 			t.Errorf("ScrubLocation(%q) = %q, want %q", in, got, want)
@@ -334,7 +334,7 @@ func TestALocationLeavesAsAPathOnlyWhenThisServerHasIt(t *testing.T) {
 // recorded as mirror.other; a listed one as itself.
 func TestAnUnknownMirrorKindIsOther(t *testing.T) {
 	s, _, rec, mem := errorsRig(t)
-	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: "tunnel.zachs-laptop", Message: "x"})
+	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: "tunnel.jdoes-laptop", Message: "x"})
 	s.MirrorHostError(1, "ws", mirror.HostErrorReport{Kind: mirror.HostErrorPasteFailed, Message: "y"})
 	kinds := map[string]bool{}
 	for _, r := range errorRows(t, rec, mem) {
