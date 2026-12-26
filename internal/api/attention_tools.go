@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/askattach"
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -367,7 +368,7 @@ func taskToolDefs() []agents.ToolDef {
 	id := intProp("The task's id.", 1, 1<<53)
 	return []agents.ToolDef{
 		{Type: "function", Name: tasksListTool,
-			Description: "List your tasks — a dispatched agent: the one it was dispatched for; a mirrored Claude Code session: the ones it created with `muster task create`; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
+			Description: "List your tasks — a dispatched agent: the one it was dispatched for; one of your owner's own mirrored Claude Code or opencode sessions: your owner's whole board; a session muster started: the ones it created with `muster task create` and its own dispatch's; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
 			Parameters: objSchema(map[string]any{
 				"status": map[string]any{"type": "string", "enum": taskstatus.All(), "description": "Only tasks in this status."},
 			})},
@@ -1002,26 +1003,41 @@ func (s *Server) toolAttentionList(ctx context.Context) string {
 
 // --- task tools --------------------------------------------------------------
 
-// taskScope is the tasks a caller may touch: all of the owner's (the chief),
-// or exactly ids.
+// taskScope is the tasks a caller may touch: all of the owner's (the chief, an
+// owner's own mirrored session), or exactly ids. owner, when set, is the one
+// owner whose tasks an all scope reaches (ownerBoardSession's): checked in
+// code on every task, beside row-level security.
 type taskScope struct {
-	all bool
-	ids map[int64]bool
+	all   bool
+	owner int64
+	ids   map[int64]bool
 }
 
 func (sc taskScope) has(id int64) bool { return sc.all || sc.ids[id] }
 
-// taskScopeOf is c's task scope: the chief's whole board; a builtin officer
-// instance's, the tasks its officer filed (officerTaskScope); a dispatched
-// agent's own task (its NoteID); a mirrored Claude Code session's
-// (mirror_mcp.go), the tasks that session created (its task_sessions link of
-// role "created", which the CLI's task-create records from the session's id);
-// any other caller, no task.
+// taskScopeOf is c's task scope: the ACTING chief's whole board (chiefActing:
+// a chief its owner turned off reaches no task); one of the owner's OWN
+// mirrored sessions' — Claude Code or opencode, never one muster started
+// (ownerBoardSession) — the owner's whole board; a builtin officer instance's,
+// the tasks its officer filed (officerTaskScope); a dispatched agent's own
+// task (its NoteID); any other mirrored session's (one muster started for the
+// chief, or one muster could not check), the tasks that session created (its
+// task_sessions link of role "created", which the CLI's task-create records
+// from the session's id) and its running host dispatch's task; any other
+// caller, no task.
+//
+// 🔴 THE OWNER'S BOARD, NEVER COMPLETE AND NEVER DELETE: the task tools set a
+// status only by agentStatusRefusal, and no task tool dismisses. An accepted
+// risk (operator decision): a leaked mirror token reaches its owner's board
+// read, comment and status (docs/auth.md).
 func (s *Server) taskScopeOf(ctx context.Context, c toolCaller) (taskScope, error) {
 	sc := taskScope{ids: map[int64]bool{}}
 	if c.agent == nil {
 		if c.asker.MirrorSession == "" {
 			return sc, nil
+		}
+		if owner, ok := s.ownerBoardSession(ctx, c); ok {
+			return taskScope{all: true, owner: owner}, nil
 		}
 		links, err := s.ext.Notes.TasksForSession(ctx, c.asker.MirrorSession)
 		if err != nil {
@@ -1054,13 +1070,48 @@ func (s *Server) taskScopeOf(ctx context.Context, c toolCaller) (taskScope, erro
 	if o, _, ok := s.officerOf(*c.agent); ok {
 		return s.officerTaskScope(ctx, o)
 	}
-	if s.isChiefAgent(ctx, *c.agent) {
+	// The chief's board while it is ON: a chief its owner turned off (still
+	// running, or not yet stopped) is no chief, and reaches only what any
+	// agent reaches.
+	if s.chiefActing(ctx, *c.agent) {
 		return taskScope{all: true}, nil
 	}
 	if c.agent.NoteID != nil {
 		sc.ids[*c.agent.NoteID] = true
 	}
 	return sc, nil
+}
+
+// ownerBoardSession is the owner c acts for, and true, when c is one of that
+// owner's OWN mirrored sessions — Claude Code or opencode — reaching its board:
+// a session (never an agent, never muster's own asker) on the mirror door
+// (ViaMirrorHost) of a PERSON (never a team host's token: a team's board is
+// not widened), which muster did not start (notASpawnedSession: neither its
+// record of host dispatches nor the caller's window says so) and which is no
+// host officer instance's (its spawn record; one the record cannot be read
+// for is not widened). Every "not sure" is false: the narrow scope.
+func (s *Server) ownerBoardSession(ctx context.Context, c toolCaller) (int64, bool) {
+	if c.agent != nil || c.asker.AgentID != 0 || c.asker.System || c.asker.MirrorHost == "" || c.asker.MirrorSession == "" {
+		return 0, false
+	}
+	p, ok := authz.From(ctx)
+	if !ok || p.Via != authz.ViaMirrorHost || p.Team || p.Guest || p.All() || p.UserID <= 0 {
+		return 0, false
+	}
+	if why := s.notASpawnedSession(ctx, c); why != "" {
+		return 0, false
+	}
+	if st := s.officerHostSpawns(); st != nil {
+		_, err := st.HostSpawnForSession(ctx, c.asker.MirrorHost, c.asker.MirrorSession)
+		switch {
+		case err == nil:
+			return 0, false // a host officer's instance: its officer's tasks only
+		case !errors.Is(err, officers.ErrHostSpawnNotFound):
+			s.logger.Printf("tasks tool: scope: host %s's officer spawn for session %s: %v; narrow scope", c.asker.MirrorHost, c.asker.MirrorSession, err)
+			return 0, false
+		}
+	}
+	return p.UserID, true
 }
 
 // noSuchTask is the ONE answer for a task the caller may not touch and for
@@ -1080,6 +1131,14 @@ func (s *Server) scopedTask(ctx context.Context, c toolCaller, id int64) string 
 	}
 	if !sc.has(id) {
 		return noSuchTask(id)
+	}
+	// An owner's board is that owner's tasks: another owner's (or a team's)
+	// answers as a missing one, whatever row-level security lets the read see.
+	if sc.owner > 0 {
+		n, err := s.ext.Notes.Get(ctx, id)
+		if err != nil || n.OwnerID != sc.owner {
+			return noSuchTask(id)
+		}
 	}
 	return ""
 }
@@ -1150,6 +1209,9 @@ func (s *Server) toolTasksList(ctx context.Context, c toolCaller, arguments stri
 			return toolErr("could not list tasks")
 		}
 		for _, n := range list {
+			if sc.owner > 0 && n.OwnerID != sc.owner {
+				continue // the owner's board only (taskScope.owner)
+			}
 			add(n)
 		}
 	} else {

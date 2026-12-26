@@ -64,6 +64,15 @@ func (s *Server) ownersOwnSession(ctx context.Context, c toolCaller) string {
 	if !c.mirroredSession() {
 		return notAMirroredSession
 	}
+	return s.notASpawnedSession(ctx, c)
+}
+
+// notASpawnedSession is ownersOwnSession past its caller check, for ANY
+// mirrored caller (a Claude Code or an opencode session): "" when neither the
+// server's record (spawnedByRecord) nor the caller's window says muster
+// started it, else the refusal. The one rule both ownersOwnSession and the
+// owner's-board task scope (taskScopeOf) ask.
+func (s *Server) notASpawnedSession(ctx context.Context, c toolCaller) string {
 	if why := s.spawnedByRecord(ctx, c); why != "" {
 		return why
 	}
