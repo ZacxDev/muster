@@ -3,6 +3,8 @@ package errlog
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +52,7 @@ func (f *fakeIntake) count() int {
 
 // TestAReportCarriesExactlyItsFieldsAndNoName: one pass sends ONE batch,
 // bearing the token; each error's message is NORMALISED (no path, address,
-// URL or secret), a host's name (a row's origin) appears nowhere, and two
+// URL or secret: Scrub), a host's name (a row's origin) appears nowhere, and two
 // rows that differ only by origin are one error, their counts summed. The
 // JSON's keys are exactly ReportedError's. Red with ReportedErrors sending
 // the raw message (mutation-checked: the path and the address leak).
@@ -84,7 +86,7 @@ func TestAReportCarriesExactlyItsFieldsAndNoName(t *testing.T) {
 		t.Fatalf("report %+v", rep)
 	}
 	e := rep.Errors[0]
-	if e.Message != "open <path> from <addr> for <url> token=«redacted»" || e.Count != 3 || e.Kind != "mirror.paste.failed" ||
+	if e.Message != "open <path> from <addr> for <url> <x>" || e.Count != 3 || e.Kind != "mirror.paste.failed" ||
 		e.Source != SourceMirror || e.MirrorVersion != "v1.2.3" || e.ClaudeVersion != "2.1.300" || !e.FirstSeen.Equal(t0) ||
 		!e.LastSeen.Equal(t0.Add(time.Minute)) || e.Location != "mirrorhost.(*hostSide).paste" {
 		t.Errorf("error %+v", e)
@@ -206,5 +208,137 @@ func TestRunBacksOffOnFailure(t *testing.T) {
 	}
 	if len(got) < 3 || got[0] != ReportFirstAfter || got[1] > ReportBackoff || got[2] > 2*ReportBackoff {
 		t.Errorf("waits %v", got)
+	}
+}
+
+// TestEveryBatchFitsTheBodyLimit: 250 long non-ASCII groups, and 250 whose
+// messages are mostly "<n>" (six bytes each under Go's default HTML escape),
+// are cut into batches that each encode within ReportMaxBody and together
+// carry every group; one group too long to fit alone is cut, not dropped.
+func TestEveryBatchFitsTheBodyLimit(t *testing.T) {
+	head := Batch{Format: ReportFormat, InstallID: NewReportInstallID(), Version: "v1", SentAt: t0}
+	mk := func(msg func(i int) string) []ReportedError {
+		var out []ReportedError
+		for i := range 250 {
+			out = append(out, ReportedError{Fingerprint: "0123456789abcdef", Source: SourceServer, Kind: "k", Message: msg(i), Count: 1, FirstSeen: t0, LastSeen: t0})
+		}
+		return out
+	}
+	for name, errs := range map[string][]ReportedError{
+		"non-ASCII": mk(func(int) string { return strings.Repeat("ошибка ", MaxMessage/7) }),
+		"<n>-heavy": mk(func(int) string { return strings.Repeat("<n> ", MaxMessage/4) }),
+		"one huge":  {{Fingerprint: "0123456789abcdef", Source: SourceServer, Kind: "k", Message: strings.Repeat("é", ReportMaxBody)}},
+	} {
+		batches := reportBatches(head, errs)
+		n := 0
+		for _, b := range batches {
+			h := head
+			h.Errors = b
+			body, _ := encodeReport(h)
+			if len(body) > ReportMaxBody || len(b) > ReportBatchMax {
+				t.Errorf("%s: a batch of %d errors is %d bytes", name, len(b), len(body))
+			}
+			n += len(b)
+		}
+		if n != len(errs) {
+			t.Errorf("%s: %d of %d groups batched", name, n, len(errs))
+		}
+		if name != "one huge" && len(batches) < 2 {
+			t.Errorf("%s: %d batch(es): the test did not exercise the cut", name, len(batches))
+		}
+	}
+}
+
+// TestAnErrorsCountIsItsTotalOverEveryHost: an error seen 100 times on host A
+// and 5 on host B is reported as 105; one more on B reports 106 — never B's
+// 6 alone (the intake replaces the count it holds). Red with Pass reporting
+// only the changed rows (the audit's finding: 6).
+func TestAnErrorsCountIsItsTotalOverEveryHost(t *testing.T) {
+	m := &Mem{}
+	ctx := context.Background()
+	ev := func(origin string, n int64) Event {
+		return Event{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.lost", Message: "reset", Version: "v1", Origin: origin, Count: n}
+	}
+	_, _ = m.Record(ctx, []Event{ev("a", 100), ev("b", 5)})
+	f := &fakeIntake{}
+	srv := f.server(t)
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}}
+	if _, err := r.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // the next write's written_at is later
+	_, _ = m.Record(ctx, []Event{ev("b", 1)})
+	if n, err := r.Pass(ctx); n != 1 || err != nil {
+		t.Fatalf("second pass: %d, %v", n, err)
+	}
+	if c1, c2 := f.reports[0].Errors[0].Count, f.reports[1].Errors[0].Count; c1 != 105 || c2 != 106 {
+		t.Errorf("counts %d then %d, want 105 then 106", c1, c2)
+	}
+}
+
+// TestAnOldEventTimeIsStillReported: a host's event time older than the last
+// report (a slow clock) is still sent: the cursor is the server's write time.
+func TestAnOldEventTimeIsStillReported(t *testing.T) {
+	m := &Mem{}
+	ctx := context.Background()
+	_, _ = m.Record(ctx, []Event{{At: t0.Add(time.Hour), Source: SourceServer, Kind: "a", Message: "a"}})
+	f := &fakeIntake{}
+	srv := f.server(t)
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}}
+	_, _ = r.Pass(ctx)
+	time.Sleep(2 * time.Millisecond)
+	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceMirror, Kind: "b", Message: "b", Origin: "h"}}) // older than the first
+	if n, err := r.Pass(ctx); n != 1 || err != nil || f.reports[1].Errors[0].Kind != "b" {
+		t.Errorf("an old event time was not sent: %d, %v", n, err)
+	}
+}
+
+// TestAFullIntakeKeepsTheCursor: a 507 is not delivered: the next pass sends
+// the same errors again.
+func TestAFullIntakeKeepsTheCursor(t *testing.T) {
+	m := &Mem{}
+	ctx := context.Background()
+	_, _ = m.Record(ctx, []Event{{At: t0, Source: SourceServer, Kind: "a", Message: "a"}})
+	f := &fakeIntake{status: http.StatusInsufficientStorage}
+	srv := f.server(t)
+	r := &Reporter{URL: srv.URL, Token: "k", Store: m, State: &MemState{}}
+	if _, err := r.Pass(ctx); err == nil {
+		t.Fatal("a 507 counted as delivered")
+	}
+	f.status = 0
+	if n, err := r.Pass(ctx); n != 1 || err != nil {
+		t.Errorf("after the 507: %d, %v (want the error sent again)", n, err)
+	}
+}
+
+// TestTheIntakeHoldsEachInstallToItsShare: past IntakeInstallRows an
+// install's NEW rows are refused (ErrIntakeFull) while its existing ones
+// still update, and another install still has room.
+func TestTheIntakeHoldsEachInstallToItsShare(t *testing.T) {
+	in := &MemIntake{}
+	ctx := context.Background()
+	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	fp := func(i int) string { return fmt.Sprintf("%016x", i) }
+	for start := 0; start < IntakeInstallRows; start += ReportBatchMax {
+		rep := Batch{Format: ReportFormat, InstallID: a}
+		for i := start; i < start+ReportBatchMax; i++ {
+			rep.Errors = append(rep.Errors, ReportedError{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: 1})
+		}
+		if _, err := in.Take(ctx, rep, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	one := func(install string, i int, count int64) error {
+		_, err := in.Take(ctx, Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: fp(i), Source: SourceServer, Kind: "k", Count: count}}}, t0)
+		return err
+	}
+	if err := one(a, IntakeInstallRows+1, 1); !errors.Is(err, ErrIntakeFull) {
+		t.Errorf("a new row past the install's share: %v", err)
+	}
+	if err := one(a, 0, 9); err != nil {
+		t.Errorf("an existing row at the share: %v", err)
+	}
+	if err := one(b, 0, 1); err != nil {
+		t.Errorf("another install: %v", err)
 	}
 }

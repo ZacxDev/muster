@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -80,7 +81,7 @@ func TestOnlyAnErrorReportKeyReachesTheIntake(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("%d rows", len(rows))
 	}
-	if m := rows[0].Message; strings.Contains(m, "AbCdEf") || strings.Contains(m, "project/notes") || m != "open <path>: token=«redacted»" {
+	if m := rows[0].Message; strings.Contains(m, "AbCdEf") || strings.Contains(m, "project/notes") || m != "open <path>: <x>" {
 		t.Errorf("stored message %q", m)
 	}
 	if code, _ := bearerReach(h, http.MethodGet, "/api/tasks", report); code != http.StatusForbidden {
@@ -155,4 +156,63 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// TestAFullIntakeAnswers507: a report whose new rows find no room is answered
+// 507 (not delivered, so the reporter sends it again), its existing rows still
+// updated; the CONTROL, a report with room, is 202.
+func TestAFullIntakeAnswers507(t *testing.T) {
+	h, _, intake, report, _, _ := intakeRig(t)
+	for i := range errlog.IntakeInstallRows {
+		b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{{
+			Fingerprint: fmt.Sprintf("%016x", i), Source: errlog.SourceServer, Kind: "k", Count: 1}}})
+		if i < 3 {
+			if rec := intakePost(h, report, string(b)); rec.Code != http.StatusAccepted {
+				t.Fatalf("CONTROL: a report with room answered %d", rec.Code)
+			}
+			continue
+		}
+		// Fill the install's share directly (the per-install rate would refuse
+		// a thousand posts).
+		var rep errlog.Batch
+		_ = json.Unmarshal(b, &rep)
+		if _, err := intake.Take(t.Context(), rep, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, _ := json.Marshal(errlog.Batch{Format: errlog.ReportFormat, InstallID: installA, Errors: []errlog.ReportedError{
+		{Fingerprint: fmt.Sprintf("%016x", 0), Source: errlog.SourceServer, Kind: "k", Count: 7},
+		{Fingerprint: "ffffffffffffffff", Source: errlog.SourceServer, Kind: "k", Count: 1}}})
+	rec := intakePost(h, report, string(b))
+	if rec.Code != http.StatusInsufficientStorage || !strings.Contains(rec.Body.String(), `"kept":1`) {
+		t.Errorf("a full install's report answered %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestOnlyAnAdminMintsAnErrorReportKey: a member is not offered the scope and
+// is refused it (the store never asked); an admin is offered it.
+func TestOnlyAnAdminMintsAnErrorReportKey(t *testing.T) {
+	var got []string
+	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
+	s.UseExtensions(Extensions{Users: stubUsers{}, APITokens: mintScopeTokens{Store: newFakeAPITokens(), got: &got}})
+	choice := `value="` + apitokens.ScopeErrorReport + `"`
+	if page := pageAs(t, s.handleAccountTokens, accountTokensPath, authz.RoleMember); strings.Contains(page, choice) {
+		t.Error("a member is offered the error-report scope")
+	}
+	if page := pageAs(t, s.handleAccountTokens, accountTokensPath, authz.RoleAdmin); !strings.Contains(page, choice) {
+		t.Error("CONTROL: an admin is not offered the error-report scope")
+	}
+	mint := func(role authz.Role) int {
+		r := httptest.NewRequest(http.MethodPost, accountTokensPath, strings.NewReader("name=k&scope="+apitokens.ScopeErrorReport)).WithContext(asRole(role))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		s.handleAccountTokenCreate(w, r)
+		return w.Code
+	}
+	if code := mint(authz.RoleMember); code != http.StatusForbidden || len(got) != 0 {
+		t.Errorf("a member's mint answered %d, the store asked %v", code, got)
+	}
+	if code := mint(authz.RoleAdmin); code >= 400 || len(got) != 1 || got[0] != apitokens.ScopeErrorReport {
+		t.Errorf("CONTROL: an admin's mint answered %d, the store asked %v", code, got)
+	}
 }

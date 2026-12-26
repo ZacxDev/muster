@@ -53,7 +53,7 @@ tcp udp unix ip ipv4 ipv6 dns lookup resolve resolving resolution name names ser
 temporary temporarily permanent such file files directory directories dir path paths permission permissions exist exists
 existed found missing empty full too large long short many few bytes byte size limit limits quota eof i/o io
 handshake tls certificate certificates x509 signed authority valid expired verify verification chain trust trusted
-http https status code response request requests body header headers method route routes redirect redirects proxy
+get post put patch delete head options http https status code response request requests body header headers method route routes redirect redirects proxy
 gateway bad internal service ok created accepted conflict gone teapot payload entity
 json xml yaml decode decoding encode encoding encoded unmarshal marshal parse parsing parsed syntax token tokens
 character characters literal value values field fields type types struct map slice array string strings number numbers int

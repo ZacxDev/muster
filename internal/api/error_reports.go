@@ -110,6 +110,11 @@ func (s *Server) handleErrorReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := s.ext.ErrorIntake.Take(r.Context(), rep, s.now())
+	if errors.Is(err, errlog.ErrIntakeFull) {
+		// Not delivered: the reporter keeps its cursor and sends them again.
+		s.writeJSON(w, http.StatusInsufficientStorage, map[string]any{"error": "the intake is full", "kept": n})
+		return
+	}
 	if err != nil {
 		s.logger.Printf("error reports: intake: %v", err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the report could not be stored"})

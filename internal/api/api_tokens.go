@@ -484,6 +484,12 @@ func (s *Server) handleAccountTokenCreate(w http.ResponseWriter, r *http.Request
 		s.renderAccountTokens(w, r, http.StatusInternalServerError, "", "The token could not be created.")
 		return
 	}
+	// An error-report key is the SERVER's intake door, for other installs:
+	// an admin's to mint (the form offers it to admins only).
+	if r.PostFormValue("scope") == apitokens.ScopeErrorReport && !isAdminPrincipal(r) {
+		s.renderAccountTokens(w, r, http.StatusForbidden, "", "Only an admin can create a key for other installs' error reports.")
+		return
+	}
 	// The scope choice: absent is a full-access token, as before 0068.
 	tok, _, err := s.ext.APITokens.Create(r.Context(), r.PostFormValue("name"), iat, r.PostFormValue("scope"))
 	if errors.Is(err, apitokens.ErrNameTooLong) || errors.Is(err, apitokens.ErrBadScope) {
@@ -572,6 +578,23 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelOfficerItems + " (requested by a machine, never minted here): " + tokenOfficerItemsRoutesText + "\n" +
 	scopeLabelErrorReport + " (for other installs to send this server their error reports): POST " + apiErrorReportsPath
 
+// isAdminPrincipal reports whether r's principal is an admin.
+func isAdminPrincipal(r *http.Request) bool {
+	p, ok := authz.From(r.Context())
+	return ok && p.Role == authz.RoleAdmin
+}
+
+// errorReportScopeChoice is the mint form's error-report choice: an admin's
+// only (handleAccountTokenCreate refuses anyone else's).
+func errorReportScopeChoice(r *http.Request) string {
+	if !isAdminPrincipal(r) {
+		return ""
+	}
+	return `<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeErrorReport + `" class="h-5 w-5 shrink-0">
+` + scopeLabelErrorReport + `</label>
+`
+}
+
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
 func scopeLabel(scope string) string {
@@ -649,9 +672,7 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelTaskDelivery + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeOwnerAsks + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelOwnerAsks + `</label>
-<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeErrorReport + `" class="h-5 w-5 shrink-0">
-` + scopeLabelErrorReport + `</label>
-</fieldset>
+` + errorReportScopeChoice(r) + `</fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",
 			Lead: "Exactly what a key of each kind can call, and nothing else:", Code: accessKeyScopesCode, Multiline: true, Inline: true}) + `</div>

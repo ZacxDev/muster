@@ -1640,7 +1640,7 @@ func TestDoctorOffersErrorReportsAndSaysHowTheyWent(t *testing.T) {
 		status doctorStatus
 		detail string
 	}{
-		{"off", map[string]any{"on": false}, statusPass, "off — the error log stays on the server. To help fix muster, set MUSTER_ERROR_REPORT_URL"},
+		{"off", map[string]any{"on": false}, statusPass, "off — the error log stays on the server. The muster project does not take error reports yet; to send them to an intake you run or were given, set MUSTER_ERROR_REPORT_URL"},
 		{"on, never sent", map[string]any{"on": true, "target": "intake.example.test"}, statusPass, "ON — to intake.example.test; nothing sent yet"},
 		{"on, sent", map[string]any{"on": true, "target": "intake.example.test", "last_success": "2000-01-02T03:04:05Z"}, statusPass,
 			"ON — to intake.example.test; the last report succeeded at 2000-01-02T03:04:05Z"},

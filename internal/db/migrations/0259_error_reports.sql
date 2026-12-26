@@ -14,8 +14,10 @@
 --       latest total (a re-sent report is the same row). Each error's kind,
 --       source, code location and message NORMALISED (no id, number, path,
 --       address, URL, email or quoted value) and redacted again on arrival.
---       At most 50000 rows (errlog.IntakeMaxRows); a row is deleted 90 days
---       after it was last received.
+--       At most 50000 rows (errlog.IntakeMaxRows), 1000 per install
+--       (errlog.IntakeInstallRows); a row is deleted 90 days after it was last
+--       received, and 180 days after it was first (created_at), however often
+--       it is re-sent.
 --
 -- 🔴 NO NAME, ADDRESS OR CONTENT. An install sends its random id, versions
 -- and the normalised errors; never a host's or user's name, an address, an
@@ -84,6 +86,9 @@ CREATE TABLE IF NOT EXISTS public.error_reports (
     first_seen     TIMESTAMPTZ NOT NULL,
     last_seen      TIMESTAMPTZ NOT NULL,
     received_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- When the row was FIRST received: a re-send never moves it, and the
+    -- row is deleted 180 days after it however often it is re-sent.
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT error_reports_one_row UNIQUE (install_id, fingerprint, version, mirror_version, claude_version)
 );
 

@@ -1827,8 +1827,13 @@ func (d *doctorRun) checkUsagePing() {
 // ErrorReportsOffer is the doctor's one line offering error reports when
 // they are off: exactly what would be sent, and how to turn it on. THE ONE
 // SENTENCE: deploy/install.sh prints the same list (a test pins the two).
-const ErrorReportsOffer = "off — the error log stays on the server. To help fix muster, set MUSTER_ERROR_REPORT_URL and " +
-	"MUSTER_ERROR_REPORT_TOKEN (docs/errors.md): every 15 minutes it then sends " + errorReportsSent
+//
+// 🔴 IT OFFERS NO PROJECT INTAKE: none is published yet (deploy/install.sh's
+// ERROR_REPORT_URL is empty), so the line says so plainly, and names the two
+// settings for an intake the operator runs or is given.
+const ErrorReportsOffer = "off — the error log stays on the server. The muster project does not take error reports yet; " +
+	"to send them to an intake you run or were given, set MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN (docs/errors.md): " +
+	"every 15 minutes it then sends " + errorReportsSent
 
 // errorReportsSent is what is sent, as one line: tests/install-error-reports-test.sh
 // finds it in this file, verbatim, and in deploy/install.sh's question.

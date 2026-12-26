@@ -112,9 +112,11 @@ MUSTER_ERROR_REPORT_TOKEN=<the intake's error-report access key>
 
 The installer (`install.sh`) offers it on a fresh install, when its release
 names an intake, and asks first (`MUSTER_ERROR_REPORTS=yes` or `no` answers
-without asking; with no terminal it stays off). `muster doctor` offers it
-again on its `error-reports` line, and once it is on, says when the last
-report succeeded or why the last one failed. The boot log's `error reports:`
+without asking; with no terminal it stays off). **No release names one yet**:
+the muster project does not take reports yet, so today this is for an intake
+you run or were given. `muster doctor`'s `error-reports` line says so when it
+is off, and once it is on, says when the last report succeeded or why the
+last one failed. The boot log's `error reports:`
 line says whether it is on and to which host. Remove the two lines (and
 restart) to turn it off.
 
@@ -126,8 +128,8 @@ restart) to turn it off.
 | `fingerprint` | the group key: 16 hex digits of a hash |
 | `source`, `kind` | where it was seen (`server`, `mirror`, `browser`, `job`) and its stable code (`http.500`, `mirror.tunnel.lost`, …) |
 | `location` | where in muster's code: a function name or a route pattern |
-| `message` | the error's text, **as stored (secrets already removed), then with every id, number, file path, address, URL, email and quoted value replaced** by a placeholder (`open <path>: …`) |
-| `count`, `first_seen`, `last_seen` | how many times on this install, and when |
+| `message` | the error's text **[scrubbed](#what-leaves-the-server)**: every id, number, path, address, URL, email and quoted value a placeholder, and every word that is not a known error word `<x>` (`password authentication failed for user <x>`) |
+| `count`, `first_seen`, `last_seen` | how many times on this install in all (every connected computer's rows of it summed), and when |
 | `version`, `mirror_version`, `claude_version` | the muster, muster-mirror and Claude Code versions it was seen on |
 
 and, once per report, `install_id`, a random id this server makes the first
@@ -135,11 +137,15 @@ time it reports and uses for nothing else (not the usage ping's), and this
 server's muster `version`.
 
 **Never sent**: a connected computer's name (a row's origin), a user, an
-email, an address, a prompt, a transcript, a question or an answer, a token,
-or a message's raw text. The reporter reads the table every 15 minutes and
-sends only the groups seen since its last successful report, at most 200 per
-request, backing off (one minute, doubling, at most six hours) when the
-intake does not take them; it never runs on a request's path.
+email, an address, a host or session name, a path, a prompt, a transcript, a
+question or an answer, a token, or a message's raw text. The reporter reads
+the table every 15 minutes and sends each error with a row **written** since
+its last successful pass (the server's own write time, so a connected
+computer's clock cannot hide one), with its total count, in requests of at
+most 200 errors that each fit 512 KiB (a message too long to fit alone is
+cut, never left blocking the rest); when the intake does not take a request,
+nothing moves on: it backs off (one minute, doubling, at most six hours) and
+sends them all again. It never runs on a request's path.
 
 ## Running an intake
 
@@ -148,8 +154,8 @@ Any muster server with a database is an intake: it takes reports at `POST
 full-access key is refused there, and the error-report key reaches nothing
 else; [auth.md](auth.md), "Token scopes"). To run one:
 
-1. On the intake, an admin mints an access key with **Send error reports to
-   this server only** on the Access keys page.
+1. On the intake, an **admin** mints an access key with **Send error reports
+   to this server only** on the Access keys page (no one else is offered it).
 2. The reporting installs set `MUSTER_ERROR_REPORT_URL` to
    `https://<intake>/api/error-reports` and `MUSTER_ERROR_REPORT_TOKEN` to
    that key.
@@ -160,11 +166,14 @@ else; [auth.md](auth.md), "Token scopes"). To run one:
    installs and its muster-mirror and Claude Code versions.
 
 The intake checks every report: its format, the install id's shape, at most
-200 errors and 512 KiB, each error's source, kind and fingerprint; it redacts
-and normalises each message again, keeps an install's **latest** count for a
-row (a report sent twice counts once), and takes at most 20 reports an hour
-from one install. It holds at most 50000 rows and deletes a row 90 days after
-it was last received. It keeps no request address.
+200 errors and 512 KiB, each error's source, kind and fingerprint; it scrubs
+each message again, keeps an install's **latest** total for a row (a report
+sent twice counts once), and takes at most 20 reports an hour from one
+install and 3000 from all. It holds at most 50000 rows, 1000 per install;
+when a report's new rows find no room it answers **507**, and the reporter
+keeps them to send again. A row is deleted 90 days after it was last
+received, and 180 days after it was first, however often it is re-sent. It
+keeps no request address.
 
 ## See also
 

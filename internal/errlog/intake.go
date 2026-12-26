@@ -20,23 +20,43 @@ import (
 // re-sent is the same row, never a second count. The admin page groups them
 // across installs: by fingerprint, then by version.
 //
-// 🔴 A REPORT IS CHECKED, AND ITS TEXT REDACTED AGAIN, HERE. Whatever an
-// install sent, a row holds a valid source and kind, a message Normalise'd
-// and redacted (prepareReported), and bounded fields; the table is bounded
-// (IntakeMaxRows; a new row past it is dropped and counted) and a row is
-// deleted IntakeRowTTL after it was last received.
+// 🔴 A REPORT IS CHECKED, AND ITS TEXT SCRUBBED AGAIN, HERE. Whatever an
+// install sent, a row holds a valid source and kind, a message scrubbed
+// (prepareReported: Scrub, the reporter's own function) and bounded fields.
+//
+// 🔴 BOUNDED, AND A FULL INTAKE SAYS SO. At most IntakeMaxRows rows, and
+// IntakeInstallRows of any one install (the key is public: one holder cannot
+// take every other install's room). A report whose new rows find no room is
+// answered ErrIntakeFull (507), which the reporter takes as NOT delivered: it
+// keeps its cursor and sends them again later. A row is deleted
+// IntakeRowTTL after it was last received, and IntakeMaxLifetime after it was
+// first, however often it is re-sent.
 
 // The intake's bounds.
 const (
-	IntakeMaxRows = 50000
-	IntakeRowTTL  = 90 * 24 * time.Hour
+	IntakeMaxRows     = 50000
+	IntakeInstallRows = 1000
+	IntakeRowTTL      = 90 * 24 * time.Hour
+	IntakeMaxLifetime = 180 * 24 * time.Hour
 )
+
+// ErrIntakeFull: some of a report's NEW rows found no room (the table's
+// bound or the install's); the rest were kept.
+var ErrIntakeFull = errors.New("errlog: the intake is full")
 
 // ErrBadReport: a report the intake refuses whole.
 var ErrBadReport = errors.New("errlog: not a valid error report")
 
+// lifetimeCutoff is, for a Prune of the rows received before before (which
+// is now - IntakeRowTTL), when a row must have been first received to stay:
+// now - IntakeMaxLifetime.
+func lifetimeCutoff(before time.Time) time.Time { return before.Add(IntakeRowTTL - IntakeMaxLifetime) }
+
 // IntakeRow is one row of error_reports.
 type IntakeRow struct {
+	// CreatedAt is when the row was FIRST received (Mem only; PG's
+	// created_at): a re-send never moves it.
+	CreatedAt time.Time
 	InstallID string
 	ReportedError
 	ReceivedAt time.Time
@@ -70,7 +90,9 @@ type IntakeStore interface {
 	Take(ctx context.Context, rep Batch, now time.Time) (int, error)
 	// Rows is every row received at or after since, the newest first.
 	Rows(ctx context.Context, since time.Time) ([]IntakeRow, error)
-	// Prune deletes the rows received before before.
+	// Prune deletes the rows received before before, and the rows first
+	// received more than IntakeMaxLifetime ago (lifetimeCutoff), however
+	// recently re-sent.
 	Prune(ctx context.Context, before time.Time) (int, error)
 }
 
@@ -97,7 +119,7 @@ func prepareReported(e ReportedError, now time.Time) (ReportedError, bool) {
 	if !ValidSource(e.Source) || !ValidKind(e.Kind) || !fingerprintPattern.MatchString(e.Fingerprint) {
 		return ReportedError{}, false
 	}
-	e.Message = cut(Normalise(RedactMessage(e.Message)), MaxMessage)
+	e.Message = cut(Scrub(e.Message), MaxMessage)
 	e.Location = label(RedactMessage(e.Location), MaxLocation)
 	e.Version, e.MirrorVersion, e.ClaudeVersion = label(e.Version, MaxVersion), label(e.MirrorVersion, MaxVersion), label(e.ClaudeVersion, MaxVersion)
 	e.Count = min(max(e.Count, 1), 1<<40)
@@ -171,18 +193,24 @@ func GroupIntake(rows []IntakeRow) []IntakeGroup {
 	return out
 }
 
-// intakeUpsert keeps an install's latest total for a row: the count is
-// replaced, first and last widened.
-const intakeUpsert = `INSERT INTO error_reports (install_id, fingerprint, source, kind, location, message, version, mirror_version, claude_version,
+// intakeCount replaces an existing row's count with the install's latest
+// total (first and last widened); intakeInsert makes a new row (a row made
+// by another request meanwhile is the conflict's update). The room for a new
+// row is counted ONCE per report (Take), not per insert.
+const (
+	intakeCount = `UPDATE error_reports SET count = $6, message = $7, location = $8,
+		first_seen = least(first_seen, $9), last_seen = greatest(last_seen, $10), received_at = $11
+	 WHERE install_id = $1 AND fingerprint = $2 AND version = $3 AND mirror_version = $4 AND claude_version = $5
+	RETURNING id`
+	intakeInsert = `INSERT INTO error_reports (install_id, fingerprint, source, kind, location, message, version, mirror_version, claude_version,
 	count, first_seen, last_seen, received_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
- WHERE EXISTS (SELECT 1 FROM error_reports WHERE install_id = $1 AND fingerprint = $2 AND version = $7 AND mirror_version = $8 AND claude_version = $9)
-    OR (SELECT count(*) FROM error_reports) < $14
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (install_id, fingerprint, version, mirror_version, claude_version) DO UPDATE
    SET count = EXCLUDED.count, message = EXCLUDED.message, location = EXCLUDED.location,
        first_seen = least(error_reports.first_seen, EXCLUDED.first_seen),
        last_seen = greatest(error_reports.last_seen, EXCLUDED.last_seen), received_at = EXCLUDED.received_at
 RETURNING id`
+)
 
 // PGIntake is IntakeStore on Postgres (the table is the system's: scope_all).
 type PGIntake struct{ pg *PG }
@@ -196,22 +224,39 @@ func (s *PGIntake) Take(ctx context.Context, rep Batch, now time.Time) (int, err
 		return 0, err
 	}
 	ctx = sys(ctx)
-	n := 0
+	var total, mine int
+	if err := s.pg.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE install_id = $1) FROM error_reports`, rep.InstallID).
+		Scan(&total, &mine); err != nil {
+		return 0, fmt.Errorf("errlog: intake: %w", err)
+	}
+	n, full := 0, false
 	for _, e := range rep.Errors {
 		e, ok := prepareReported(e, now)
 		if !ok {
 			continue
 		}
 		var id int64
-		err := s.pg.pool.QueryRow(ctx, intakeUpsert, rep.InstallID, e.Fingerprint, e.Source, e.Kind, e.Location, e.Message, e.Version,
-			e.MirrorVersion, e.ClaudeVersion, e.Count, e.FirstSeen, e.LastSeen, now, IntakeMaxRows).Scan(&id)
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue // the table is full
-			}
+		err := s.pg.pool.QueryRow(ctx, intakeCount, rep.InstallID, e.Fingerprint, e.Version, e.MirrorVersion, e.ClaudeVersion,
+			e.Count, e.Message, e.Location, e.FirstSeen, e.LastSeen, now).Scan(&id)
+		if err == nil {
+			n++
+			continue
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
 			return n, fmt.Errorf("errlog: intake: %w", err)
 		}
-		n++
+		if total >= IntakeMaxRows || mine >= IntakeInstallRows {
+			full = true
+			continue
+		}
+		if err := s.pg.pool.QueryRow(ctx, intakeInsert, rep.InstallID, e.Fingerprint, e.Source, e.Kind, e.Location, e.Message, e.Version,
+			e.MirrorVersion, e.ClaudeVersion, e.Count, e.FirstSeen, e.LastSeen, now).Scan(&id); err != nil {
+			return n, fmt.Errorf("errlog: intake: %w", err)
+		}
+		total, mine, n = total+1, mine+1, n+1
+	}
+	if full {
+		return n, ErrIntakeFull
 	}
 	return n, nil
 }
@@ -238,7 +283,7 @@ func (s *PGIntake) Rows(ctx context.Context, since time.Time) ([]IntakeRow, erro
 
 // Prune implements IntakeStore.
 func (s *PGIntake) Prune(ctx context.Context, before time.Time) (int, error) {
-	tag, err := s.pg.pool.Exec(sys(ctx), `DELETE FROM error_reports WHERE received_at < $1`, before)
+	tag, err := s.pg.pool.Exec(sys(ctx), `DELETE FROM error_reports WHERE received_at < $1 OR created_at < $2`, before, lifetimeCutoff(before))
 	if err != nil {
 		return 0, fmt.Errorf("errlog: intake prune: %w", err)
 	}
@@ -258,7 +303,13 @@ func (m *MemIntake) Take(_ context.Context, rep Batch, now time.Time) (int, erro
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	n := 0
+	mine := 0
+	for _, r := range m.rows {
+		if r.InstallID == rep.InstallID {
+			mine++
+		}
+	}
+	n, full := 0, false
 	for _, e := range rep.Errors {
 		e, ok := prepareReported(e, now)
 		if !ok {
@@ -282,12 +333,17 @@ func (m *MemIntake) Take(_ context.Context, rep Batch, now time.Time) (int, erro
 			}
 		}
 		if !found {
-			if len(m.rows) >= IntakeMaxRows {
+			if len(m.rows) >= IntakeMaxRows || mine >= IntakeInstallRows {
+				full = true
 				continue
 			}
-			m.rows = append(m.rows, IntakeRow{InstallID: rep.InstallID, ReportedError: e, ReceivedAt: now})
+			m.rows = append(m.rows, IntakeRow{InstallID: rep.InstallID, ReportedError: e, ReceivedAt: now, CreatedAt: now})
+			mine++
 		}
 		n++
+	}
+	if full {
+		return n, ErrIntakeFull
 	}
 	return n, nil
 }
@@ -312,8 +368,9 @@ func (m *MemIntake) Prune(_ context.Context, before time.Time) (int, error) {
 	defer m.mu.Unlock()
 	kept := m.rows[:0]
 	n := 0
+	cutoff := lifetimeCutoff(before)
 	for _, r := range m.rows {
-		if r.ReceivedAt.Before(before) {
+		if r.ReceivedAt.Before(before) || r.CreatedAt.Before(cutoff) {
 			n++
 			continue
 		}

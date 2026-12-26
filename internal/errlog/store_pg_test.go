@@ -175,7 +175,7 @@ func TestPGIntakeKeepsAnInstallsLatestTotal(t *testing.T) {
 		t.Fatalf("%d rows (%v)", len(rows), err)
 	}
 	gs := GroupIntake(rows)
-	if len(gs) != 1 || gs[0].Installs != 2 || gs[0].Count != 6 || gs[0].Message != "GET <path> failed: token=«redacted»" {
+	if len(gs) != 1 || gs[0].Installs != 2 || gs[0].Count != 6 || gs[0].Message != "GET <path> failed: <x>" {
 		t.Errorf("groups %+v", gs)
 	}
 	member := authz.WithPrincipal(context.Background(), authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaSession})

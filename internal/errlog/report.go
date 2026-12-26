@@ -84,33 +84,42 @@ type ReportedError struct {
 	ClaudeVersion string    `json:"claude_version,omitempty"`
 }
 
-// ReportedErrors is rows as a report carries them: each message
-// Normalise'd, the origin dropped, and the rows that differ only by origin
-// folded into one (counts summed, first and last widened). The ONE place a
-// row becomes what leaves the install.
+// ReportedErrors is rows as a report carries them: each message SCRUBBED
+// (Scrub: names, addresses and paths gone — the export's function too), the
+// origin dropped, and the rows that differ only by origin folded into one
+// (counts summed, first and last widened), so each error's count is this
+// install's TOTAL for it. The ONE place a row becomes what leaves the
+// install.
 func ReportedErrors(rows []Row) []ReportedError {
-	type key struct{ fp, v, mv, cv string }
-	idx := map[key]int{}
+	idx := map[reportKey]int{}
 	var out []ReportedError
 	for _, r := range rows {
-		k := key{r.Fingerprint, r.Version, r.MirrorVersion, r.ClaudeVersion}
+		k := keyOfReport(r)
 		if i, ok := idx[k]; ok {
 			e := &out[i]
 			e.Count += r.Count
 			if r.FirstSeen.Before(e.FirstSeen) {
-				e.FirstSeen = r.FirstSeen
+				e.FirstSeen = r.FirstSeen.UTC()
 			}
 			if r.LastSeen.After(e.LastSeen) {
-				e.LastSeen = r.LastSeen
+				e.LastSeen = r.LastSeen.UTC()
 			}
 			continue
 		}
 		idx[k] = len(out)
 		out = append(out, ReportedError{Fingerprint: r.Fingerprint, Source: r.Source, Kind: r.Kind, Location: r.Location,
-			Message: Normalise(r.Message), Count: r.Count, FirstSeen: r.FirstSeen.UTC(), LastSeen: r.LastSeen.UTC(),
+			Message: Scrub(r.Message), Count: r.Count, FirstSeen: r.FirstSeen.UTC(), LastSeen: r.LastSeen.UTC(),
 			Version: r.Version, MirrorVersion: r.MirrorVersion, ClaudeVersion: r.ClaudeVersion})
 	}
 	return out
+}
+
+// reportKey is what one reported error is: a fingerprint at a version set
+// (the intake's row, per install).
+type reportKey struct{ fp, v, mv, cv string }
+
+func keyOfReport(r Row) reportKey {
+	return reportKey{r.Fingerprint, r.Version, r.MirrorVersion, r.ClaudeVersion}
 }
 
 // ReportState is the reporter's one row (error_report_state, 0259): this
@@ -119,8 +128,9 @@ type ReportState struct {
 	// InstallID is 32 hex digits, made once (NewReportInstallID) and used
 	// for nothing but reports.
 	InstallID string
-	// SentThrough is the newest last_seen of the rows the last successful
-	// report carried: the next pass sends the rows seen after it.
+	// SentThrough is the newest written_at (the server's WRITE time, never an
+	// event's) of the rows the last successful pass carried: the next pass
+	// sends every error with a row written after it.
 	SentThrough time.Time
 	// LastSuccess and LastAttempt are when a report last succeeded and was
 	// last tried; LastError why the last attempt failed ("" when it did not).
@@ -196,43 +206,49 @@ func (r *Reporter) logf(f string, a ...any) {
 // ErrIntake is an intake's refusal.
 var ErrIntake = errors.New("errlog: the intake refused the report")
 
-// Pass sends every row changed since the last successful report, in
-// batches, and records how it went. It returns how many errors were sent.
+// Pass sends every error with a row WRITTEN since the last successful pass
+// (Row.WrittenAt, so a host's old event time cannot hide one), each with
+// its ABSOLUTE total over every row of it (so the intake, which keeps an
+// install's latest count, is never handed a part), in batches that each fit
+// ReportMaxBody (reportBatches). Any batch refused (a full intake included)
+// fails the pass and leaves the cursor where it was: the next pass sends
+// them all again, which the intake takes as the same rows. It returns how
+// many errors were sent.
 func (r *Reporter) Pass(ctx context.Context) (int, error) {
 	st, err := r.State.Load(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("errlog: report state: %w", err)
 	}
 	r.setStatus(st)
-	rows, err := r.Store.Rows(ctx, time.Time{}, MaxRows+1)
+	rows, err := r.Store.Rows(ctx, time.Time{}, MaxRows+len(Sources))
 	if err != nil {
 		return 0, err
 	}
-	var fresh []Row
+	changed := map[reportKey]bool{}
 	through := st.SentThrough
 	for _, row := range rows {
-		if row.LastSeen.After(st.SentThrough) {
-			fresh = append(fresh, row)
-			if row.LastSeen.After(through) {
-				through = row.LastSeen
+		if row.WrittenAt.After(st.SentThrough) {
+			changed[keyOfReport(row)] = true
+			if row.WrittenAt.After(through) {
+				through = row.WrittenAt
 			}
 		}
 	}
-	errs := ReportedErrors(fresh)
+	var mine []Row
+	for _, row := range rows {
+		if changed[keyOfReport(row)] {
+			mine = append(mine, row)
+		}
+	}
+	errs := ReportedErrors(mine)
 	sort.SliceStable(errs, func(i, j int) bool { return errs[i].LastSeen.Before(errs[j].LastSeen) })
 	st.LastAttempt = r.now()
+	head := Batch{Format: ReportFormat, InstallID: st.InstallID, Version: r.Version, SentAt: r.now().UTC()}
 	sent := 0
-	for start := 0; start < len(errs); start += ReportBatchMax {
-		batch := errs[start:min(start+ReportBatchMax, len(errs))]
-		if err := r.post(ctx, Batch{Format: ReportFormat, InstallID: st.InstallID, Version: r.Version, SentAt: r.now().UTC(), Errors: batch}); err != nil {
+	for _, batch := range reportBatches(head, errs) {
+		head.Errors = batch
+		if err := r.post(ctx, head); err != nil {
 			st.LastError = err.Error()
-			// What was sent is through: the next pass starts after it.
-			// A nanosecond back, so a row seen at the very same instant as
-			// the last one sent is sent again rather than skipped (the
-			// intake keeps a row's latest count, so a repeat is harmless).
-			if sent > 0 {
-				st.SentThrough = errs[start-1].LastSeen.Add(-time.Nanosecond)
-			}
 			r.save(ctx, st)
 			return sent, err
 		}
@@ -241,6 +257,50 @@ func (r *Reporter) Pass(ctx context.Context) (int, error) {
 	st.SentThrough, st.LastSuccess, st.LastError = through, st.LastAttempt, ""
 	r.save(ctx, st)
 	return sent, nil
+}
+
+// encodeReport is v as a report's body: JSON with < > & left as they are
+// (Go's default writes each as six bytes, and a scrubbed message is full of
+// "<x>").
+func encodeReport(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+// reportBatches cuts errs into batches of at most ReportBatchMax errors whose
+// encoded report, head included, fits ReportMaxBody. An error that alone
+// would not fit has its message cut until it does: it never blocks the
+// rest.
+func reportBatches(head Batch, errs []ReportedError) [][]ReportedError {
+	head.Errors = []ReportedError{}
+	hb, _ := encodeReport(head)
+	room := ReportMaxBody - len(hb)
+	var out [][]ReportedError
+	var cur []ReportedError
+	size := 0
+	for _, e := range errs {
+		eb, _ := encodeReport(e)
+		for len(eb)+1 > room && e.Message != "" {
+			r := []rune(e.Message)
+			e.Message = string(r[:len(r)/2])
+			eb, _ = encodeReport(e)
+		}
+		if len(cur) > 0 && (len(cur) >= ReportBatchMax || size+len(eb)+1 > room) {
+			out = append(out, cur)
+			cur, size = nil, 0
+		}
+		cur = append(cur, e)
+		size += len(eb) + 1 // and its comma
+	}
+	if len(cur) > 0 {
+		out = append(out, cur)
+	}
+	return out
 }
 
 func (r *Reporter) setStatus(st ReportState) {
@@ -258,7 +318,7 @@ func (r *Reporter) save(ctx context.Context, st ReportState) {
 
 // post sends one report.
 func (r *Reporter) post(ctx context.Context, rep Batch) error {
-	body, err := json.Marshal(rep)
+	body, err := encodeReport(rep)
 	if err != nil {
 		return err
 	}
@@ -284,6 +344,7 @@ func (r *Reporter) post(ctx context.Context, rep Batch) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode/100 != 2 {
+		// 507 is a full intake: not delivered, like any refusal.
 		return fmt.Errorf("%w: it answered %d", ErrIntake, resp.StatusCode)
 	}
 	return nil
