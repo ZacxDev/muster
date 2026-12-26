@@ -350,6 +350,7 @@ func TestAnAllowlistIsCheckedWhereverItIsGiven(t *testing.T) {
 // the page's headers stay the sandbox — and a bad origin publishes nothing.
 func TestAPublishOverTheAPIAsksForCapabilitiesAndNeverGrantsThem(t *testing.T) {
 	f := newPageFixture(t)
+	withPersonalTokens(f)
 	id := f.create(t, f.agent, "Feed", formBlocks)
 	tok := pageBearer(mintPersonalToken(t, f.connFixture, f.owner))
 	if w, a := f.publish(t, id, mdBody("v2", `,"capabilities":{"capabilities":["network"],"origins":["http://api.example.net"]}`), tok); w.Code != http.StatusBadRequest ||
