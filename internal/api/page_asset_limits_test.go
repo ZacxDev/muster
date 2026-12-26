@@ -2,7 +2,6 @@ package api
 
 import (
 	"testing"
-	"time"
 
 	"github.com/ZacxDev/muster/internal/pages"
 )
@@ -38,25 +37,5 @@ func TestALinksByteBudgetScalesWithTheAssetCaps(t *testing.T) {
 	pageAssetByteBudget = 250
 	if pageAssetBudget() != 250 {
 		t.Error("a test's override is not the budget in force")
-	}
-}
-
-// TestALargeAssetHasTimeToArrive: an asset upload has the uploads' read
-// timeout, or its length at 128 KiB a second, whichever is longer — by the
-// declared length, or the cap when the length is unknown.
-func TestALargeAssetHasTimeToArrive(t *testing.T) {
-	base := 3 * time.Minute
-	for _, c := range []struct {
-		n, cap int64
-		want   time.Duration
-	}{
-		{1 << 20, 200 << 20, base},
-		{200 << 20, 200 << 20, 1600 * time.Second},
-		{-1, 200 << 20, 1600 * time.Second},
-		{4 << 30, 4 << 30, 32768 * time.Second},
-	} {
-		if got := pageAssetReadTimeout(base, c.n, c.cap); got != c.want {
-			t.Errorf("length %d cap %d: %s, want %s", c.n, c.cap, got, c.want)
-		}
 	}
 }

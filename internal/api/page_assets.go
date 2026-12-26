@@ -283,19 +283,25 @@ func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.
 	return true
 }
 
-// pageAssetUploadBytesPerSecond is the slowest a sender may deliver a page
-// asset before its upload is cut off: a 200 MiB file has about 27 minutes,
-// past the uploads' own 3 minutes (uploadLimits.timeout).
-const pageAssetUploadBytesPerSecond = 128 << 10
+// A page asset upload's minimum-rate rule (uploads.Progress): it has as long
+// as it keeps arriving — at most pageAssetUploadIdle with no byte, and on
+// average at least pageAssetUploadMinRate once pageAssetUploadGrace has
+// passed — so a 200 MiB video on a slow line has the time it needs, and a
+// sender that stalls or trickles is cut off (408 too_slow) within about a
+// minute of falling behind, freeing its upload slot. Vars: a test shortens
+// them.
+var (
+	pageAssetUploadIdle    = time.Minute
+	pageAssetUploadGrace   = time.Minute
+	pageAssetUploadMinRate = int64(64 << 10)
+)
 
-// pageAssetReadTimeout is how long an asset upload of declared length n (or,
-// unknown, up to max bytes) has to arrive: base (the uploads' read timeout),
-// or the length at pageAssetUploadBytesPerSecond, whichever is longer.
-func pageAssetReadTimeout(base time.Duration, n, cap int64) time.Duration {
-	if n < 0 {
-		n = cap
-	}
-	return max(base, time.Duration(n/pageAssetUploadBytesPerSecond)*time.Second)
+// pageAssetProgress is the rule for one upload on w, on the server's clock:
+// each byte moves the connection's read deadline to pageAssetUploadIdle on.
+func (s *Server) pageAssetProgress(w http.ResponseWriter) *uploads.Progress {
+	rc := http.NewResponseController(w)
+	return &uploads.Progress{Idle: pageAssetUploadIdle, Grace: pageAssetUploadGrace, MinRate: pageAssetUploadMinRate, Now: s.now,
+		Extend: func(d time.Time) { _ = rc.SetReadDeadline(d) }}
 }
 
 // pageAssetWrongDest is the refusal of an asset read as anything but the
@@ -378,13 +384,11 @@ func (s *Server) storePageAsset(w http.ResponseWriter, r *http.Request, c pages.
 		return
 	}
 	defer leave()
-	deadline := time.Now().Add(pageAssetReadTimeout(s.uploadLimits.timeout(), r.ContentLength, min(limit, room)))
-	_ = http.NewResponseController(w).SetReadDeadline(deadline)
-	ctx, cancel := context.WithDeadline(ctx, deadline.Add(30*time.Second))
-	defer cancel()
+	// No fixed deadline: the body is held to a minimum rate instead
+	// (pageAssetProgress), which also bounds the store write it feeds.
 	max := min(limit, room)
 	st, err := svc.PutPageAsset(ctx, http.MaxBytesReader(w, r.Body, limit+1), r.URL.Query().Get("filename"), id, max,
-		func(head []byte) (string, error) { return pages.SniffAsset(head, declared) })
+		func(head []byte) (string, error) { return pages.SniffAsset(head, declared) }, s.pageAssetProgress(w))
 	if err != nil {
 		var refused *uploads.RefusedTypeError
 		var tooBig *http.MaxBytesError

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -334,5 +335,63 @@ func TestAHeadSpendsNothingAndAMismatchedObjectFailsClosed(t *testing.T) {
 	pageAssetByteBudget = 1 << 20
 	if r := w.get(t, path, map[string]string{"Range": "bytes=100-149"}); r.Code != http.StatusBadGateway || bytes.Contains(r.Body.Bytes(), data[100:150]) {
 		t.Errorf("a range of an object shorter than its row: %d", r.Code)
+	}
+}
+
+// trickle is an MP4 body of n bytes sent 1 KiB per Read, each Read moving
+// the server's clock on a second: 1 KiB a second.
+type trickle struct {
+	data  []byte
+	clock *time.Time
+}
+
+func (t *trickle) Read(b []byte) (int, error) {
+	if len(t.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(b[:min(len(b), 1024)], t.data)
+	t.data = t.data[n:]
+	*t.clock = t.clock.Add(time.Second)
+	return n, nil
+}
+func (t *trickle) Close() error { return nil }
+
+// TestATrickledAssetIsCutOffAndFreesItsSlot: an asset sent at 1 KiB a second
+// — below the minimum rate — is refused 408 too_slow once the grace has
+// passed (in about a minute of the server's clock, not the length's worth),
+// nothing is stored, and its upload slot is free again. Control: the same
+// file at full speed is taken.
+func TestATrickledAssetIsCutOffAndFreesItsSlot(t *testing.T) {
+	w := newAssetWorld(t)
+	clock := time.Unix(1_800_000_000, 0)
+	w.srv.now = func() time.Time { return clock }
+	id := w.page(t, wsCreator, "Trickle")
+	data := patterned(assetMP4, 8<<20)
+	start := clock
+	r := httptest.NewRequest(http.MethodPost, "/mirror/pages/"+strconv.FormatInt(id, 10)+"/assets?filename=slow.mp4", nil)
+	r.Body = &trickle{data: data, clock: &clock}
+	r.ContentLength = int64(len(data))
+	for k, v := range mirrorAs(w.ws, focusSID) {
+		r.Header.Set(k, v)
+	}
+	r.Header.Set("Content-Type", "video/mp4")
+	rec := httptest.NewRecorder()
+	w.h.ServeHTTP(rec, r)
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if rec.Code != http.StatusRequestTimeout || out["code"] != "too_slow" {
+		t.Fatalf("a trickle: %d %v", rec.Code, out)
+	}
+	if took := clock.Sub(start); took > 70*time.Second {
+		t.Errorf("the trickle held its slot for %s of the server's clock", took)
+	}
+	w.srv.uploadLimits.mu.Lock()
+	total := w.srv.uploadLimits.total
+	w.srv.uploadLimits.mu.Unlock()
+	if total != 0 || w.assetRows(t, id) != 0 || w.objectsUnder(id) != 0 {
+		t.Fatalf("after the trickle: %d slot(s) held, %d row(s), %d object(s)", total, w.assetRows(t, id), w.objectsUnder(id))
+	}
+	if code, out, _ := w.post(t, w.ws, id, "fast.mp4", "video/mp4", data, false); code != http.StatusCreated {
+		t.Fatalf("control: the same file at full speed: %d %v", code, out)
 	}
 }

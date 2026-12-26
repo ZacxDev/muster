@@ -200,14 +200,92 @@ func (s *Service) PutForPage(ctx context.Context, r io.Reader, filename string, 
 // max (> 0) is the asset's own cap, which the page asset setting decides
 // (MUSTER_PAGES_ASSET_MAX_BYTES), NOT MaxBytes: a page's video is not a task's
 // attachment. One byte over is ErrTooLarge, and nothing is stored.
-func (s *Service) PutPageAsset(ctx context.Context, r io.Reader, filename string, pageID, max int64, classify func(head []byte) (string, error)) (Stored, error) {
+//
+// 🔴 IT IS HELD TO A MINIMUM RATE, NOT A FIXED TIME (progress, required): a
+// large file that keeps arriving has as long as it needs, and a body that
+// stalls (progress.Idle without a byte) or trickles (below progress.MinRate
+// on average, past progress.Grace) fails with ErrTooSlow — which aborts the
+// store write that is reading it, so the caller's slot is freed at once. The
+// store write's own bound is then DefaultWriteTimeout (WriteTimeout) PLUS the
+// time the whole cap takes at the minimum rate: a backstop for a store that
+// hangs, never shorter than an upload the rate allows. Only a page asset
+// takes this path; every other upload (put) keeps its fixed write bound.
+func (s *Service) PutPageAsset(ctx context.Context, r io.Reader, filename string, pageID, max int64, classify func(head []byte) (string, error), progress *Progress) (Stored, error) {
 	if pageID <= 0 {
 		return Stored{}, fmt.Errorf("uploads: a page's file needs its page")
 	}
-	if classify == nil || max <= 0 {
-		return Stored{}, fmt.Errorf("uploads: a page asset needs its type rule and its cap")
+	if classify == nil || max <= 0 || progress == nil || progress.MinRate <= 0 || progress.Idle <= 0 {
+		return Stored{}, fmt.Errorf("uploads: a page asset needs its type rule, its cap and its rate")
 	}
-	return s.putAs(ctx, r, filename, func(id string) string { return PageObjectKeyFor(pageID, id) }, max, classify, 0)
+	return s.putAs(ctx, progress.reader(r), filename, func(id string) string { return PageObjectKeyFor(pageID, id) }, max, classify, 0,
+		s.writeTimeout()+time.Duration(max/progress.MinRate)*time.Second)
+}
+
+// ErrTooSlow is a body that stalled or arrived below its minimum rate
+// (Progress). It is a timeout (Timeout() true).
+var ErrTooSlow error = tooSlowError{}
+
+type tooSlowError struct{}
+
+func (tooSlowError) Error() string { return "uploads: the file arrived too slowly" }
+func (tooSlowError) Timeout() bool { return true }
+
+// Progress is a minimum-rate rule for a streamed body: at most Idle with no
+// byte, and at least MinRate bytes a second on average once Grace has
+// passed. Now is its clock (nil: time.Now); Extend, when set, is told after
+// each byte when the next must have come by (the connection's read deadline,
+// which is what wakes a read that waits on a silent client).
+type Progress struct {
+	Idle    time.Duration
+	MinRate int64
+	Grace   time.Duration
+	Now     func() time.Time
+	Extend  func(deadline time.Time)
+}
+
+func (p *Progress) now() time.Time {
+	if p.Now != nil {
+		return p.Now()
+	}
+	return time.Now()
+}
+
+// reader is r under p's rule, from now.
+func (p *Progress) reader(r io.Reader) io.Reader {
+	t := p.now()
+	if p.Extend != nil {
+		p.Extend(t.Add(p.Idle))
+	}
+	return &progressReader{r: r, p: p, start: t, last: t}
+}
+
+type progressReader struct {
+	r           io.Reader
+	p           *Progress
+	start, last time.Time
+	n           int64
+}
+
+func (pr *progressReader) Read(b []byte) (int, error) {
+	n, err := pr.r.Read(b)
+	now := pr.p.now()
+	if n > 0 {
+		pr.n += int64(n)
+		pr.last = now
+		if pr.p.Extend != nil {
+			pr.p.Extend(now.Add(pr.p.Idle))
+		}
+	}
+	if errors.Is(err, io.EOF) {
+		return n, err
+	}
+	if now.Sub(pr.last) > pr.p.Idle {
+		return n, ErrTooSlow
+	}
+	if el := now.Sub(pr.start); el > pr.p.Grace && float64(pr.n) < float64(pr.p.MinRate)*el.Seconds() {
+		return n, ErrTooSlow
+	}
+	return n, err
 }
 
 // DeletePageFiles deletes every object under page pageID's prefix — by
@@ -254,12 +332,13 @@ func (s *Service) put(ctx context.Context, r io.Reader, filename string, keyFor 
 			return "", &RefusedTypeError{ContentType: contentType}
 		}
 		return contentType, nil
-	}, ttl)
+	}, ttl, 0)
 }
 
 // putAs is put with the file's type named by classify from its first bytes:
 // an error refuses it (a *RefusedTypeError, before anything is stored).
-func (s *Service) putAs(ctx context.Context, r io.Reader, filename string, keyFor func(string) string, max int64, classify func([]byte) (string, error), ttl time.Duration) (Stored, error) {
+// writeFor bounds the store write (0: writeTimeout()).
+func (s *Service) putAs(ctx context.Context, r io.Reader, filename string, keyFor func(string) string, max int64, classify func([]byte) (string, error), ttl, writeFor time.Duration) (Stored, error) {
 	br := bufio.NewReaderSize(r, SniffBytes)
 	head, perr := br.Peek(SniffBytes)
 	if len(head) == 0 {
@@ -285,7 +364,7 @@ func (s *Service) putAs(ctx context.Context, r io.Reader, filename string, keyFo
 	first := make([]byte, min(int64(PartSize), max+1))
 	n, rerr := io.ReadFull(cr, first)
 	served := ServeAs(contentType).ContentType
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.writeTimeout())
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(writeFor, s.writeTimeout()))
 	defer cancel()
 	switch {
 	case cr.over:

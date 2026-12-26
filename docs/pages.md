@@ -789,8 +789,11 @@ with at most 8 MiB, and the element asks for the rest. A link's byte budget
 asset cap (`MUSTER_PAGES_ASSETS_MAX_BYTES`), or one asset at its cap,
 whichever is most — so every asset can be served whole — and counts what
 each read serves: a range's length, not the file's size. A `HEAD` is
-answered from the record, spending nothing. An upload has at least 3
-minutes, and longer for a large file (its length at 128 KiB a second).
+answered from the record, spending nothing. An upload has no fixed
+time limit: it has as long as it keeps arriving — at most a minute with no
+byte, and on average at least 64 KiB a second once its first minute has
+passed — and one that stalls or trickles is refused (408 `too_slow`)
+within about a minute of falling behind, freeing its upload slot.
 
 ### Images in a markdown block
 
