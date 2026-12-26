@@ -257,7 +257,7 @@ func TestAnAssetGoesOutAsItsTypeInertAndAnAttachment(t *testing.T) {
 		"video/mp4": "video/mp4", "model/gltf+json": "model/gltf+json; charset=utf-8", "font/woff2": "font/woff2"} {
 		h := http.Header{}
 		h.Set("Content-Security-Policy", "script-src 'self'")
-		SetAssetHeaders(h, Asset{ContentType: ct}, `attachment; filename="x"`)
+		SetAssetHeaders(h, Asset{ContentType: ct}, `attachment; filename="x"`, false)
 		for k, v := range map[string]string{"Content-Type": want, "Content-Disposition": `attachment; filename="x"`, "X-Content-Type-Options": "nosniff",
 			"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin",
 			"Referrer-Policy": "no-referrer", "Accept-Ranges": "bytes"} {

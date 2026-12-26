@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +167,11 @@ func TestAnAssetIsNeverAPage(t *testing.T) {
 // link's revocation ends the stream at once. The owner's view mints one too,
 // which the public pages listener refuses while it serves a link's.
 func TestAVideoStreamsThroughItsCapAndNothingElse(t *testing.T) {
+	// A frame policy that plays streams (the per-page capability's).
+	defer func(f func() string) { pageContentPolicy = f }(pageContentPolicy)
+	pageContentPolicy = func() string {
+		return "default-src 'none'; media-src data: blob: " + pages.MediaStreamSource("http://example.com")
+	}
 	w := newAssetWorld(t)
 	id := w.page(t, wsCreator, "Stream")
 	data := patterned(assetMP4, 5000)
@@ -188,7 +194,8 @@ func TestAVideoStreamsThroughItsCapAndNothingElse(t *testing.T) {
 	}
 	video := map[string]string{"Sec-Fetch-Dest": "video", "Range": "bytes=1000-1099"}
 	if r := w.get(t, url, video); r.Code != http.StatusPartialContent || !bytes.Equal(r.Body.Bytes(), data[1000:1100]) ||
-		r.Header().Get("Content-Type") != "video/mp4" || r.Header().Get("Content-Security-Policy") != pages.AssetCSP {
+		r.Header().Get("Content-Type") != "video/mp4" || r.Header().Get("Content-Security-Policy") != pages.AssetCSP ||
+		r.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
 		t.Fatalf("the stream to a video element: %d %v", r.Code, r.Header())
 	}
 	if r := w.get(t, url, map[string]string{"Sec-Fetch-Dest": "document"}); r.Code != http.StatusForbidden {
@@ -252,5 +259,80 @@ func TestAVideoStreamsThroughItsCapAndNothingElse(t *testing.T) {
 	}
 	if r := w.get(t, url, video); r.Code != http.StatusNotFound {
 		t.Errorf("a revoked link's stream: %d", r.Code)
+	}
+}
+
+// TestNoStreamIsMintedOrServedThatTheFrameCannotPlay: under today's content
+// policy (media-src data: blob:) both mint routes and the stream route answer
+// 404, and a cap minted while streams were on reads nothing once they are
+// off; the asset itself still reads whole, same-origin. Control: with a
+// policy that plays streams, the same link mints one.
+func TestNoStreamIsMintedOrServedThatTheFrameCannotPlay(t *testing.T) {
+	w := newAssetWorld(t)
+	id := w.page(t, wsCreator, "No stream")
+	vid := w.attach(t, id, "clip.mp4", "video/mp4", patterned(assetMP4, 2000))
+	v := w.publishBlocks(t, id, `<video src="asset:`+vid+`"></video>`)
+	l := w.liveLink(t, id)
+	sess := map[string]string{"Cookie": sessionCookieFor(w.srv)}
+	linkMint := pages.LinkPath(l.Token) + "/assets/" + vid + "/stream"
+	ownerMint := "/pages/" + strconv.FormatInt(id, 10) + "/versions/" + strconv.Itoa(v) + "/assets/" + vid + "/stream"
+	if w.srv.pageMediaStream() {
+		t.Fatal("today's content policy is read as playing streams")
+	}
+	defer func(f func() string) { pageContentPolicy = f }(pageContentPolicy)
+	pageContentPolicy = func() string { return "media-src 'self'" }
+	r := w.get(t, linkMint, nil)
+	var out struct{ URL string }
+	_ = json.Unmarshal(r.Body.Bytes(), &out)
+	if r.Code != http.StatusOK || out.URL == "" {
+		t.Fatalf("control: a policy that plays streams mints one: %d", r.Code)
+	}
+	pageContentPolicy = func() string { return pages.ContentCSP }
+	for name, c := range map[string]struct {
+		path string
+		hdr  map[string]string
+	}{"the link's mint": {linkMint, nil}, "the owner's mint": {ownerMint, sess}, "a minted cap": {out.URL, map[string]string{"Range": "bytes=0-9"}}} {
+		if r := w.get(t, c.path, c.hdr); r.Code != http.StatusNotFound {
+			t.Errorf("%s with streams off: %d", name, r.Code)
+		}
+	}
+	if r := w.get(t, pages.LinkPath(l.Token)+"/assets/"+vid, nil); r.Code != http.StatusOK || r.Header().Get("Cross-Origin-Resource-Policy") != "same-origin" {
+		t.Errorf("the asset read whole: %d %q", r.Code, r.Header().Get("Cross-Origin-Resource-Policy"))
+	}
+}
+
+// TestAHeadSpendsNothingAndAMismatchedObjectFailsClosed: a HEAD of an asset
+// is answered from its row (its length, its type) without opening the store
+// or spending the link's byte budget; a ranged read of an asset whose stored
+// object is not the row's size is refused (502) rather than served.
+func TestAHeadSpendsNothingAndAMismatchedObjectFailsClosed(t *testing.T) {
+	w := newAssetWorld(t)
+	defer func(n int) { pageAssetByteBudget = n }(pageAssetByteBudget)
+	pageAssetByteBudget = 150
+	id := w.page(t, wsCreator, "Head")
+	data := patterned(assetMP4, 3000)
+	vid := w.attach(t, id, "clip.mp4", "video/mp4", data)
+	w.publishBlocks(t, id, `<video src="asset:`+vid+`"></video>`)
+	l := w.liveLink(t, id)
+	path := pages.LinkPath(l.Token) + "/assets/" + vid
+	gets := w.objects.Gets
+	for i := 0; i < 3; i++ {
+		r := w.call(t, http.MethodHead, path, nil, nil)
+		if r.Code != http.StatusOK || r.Header().Get("Content-Length") != "3000" || r.Header().Get("Content-Type") != "video/mp4" || r.Body.Len() != 0 {
+			t.Fatalf("HEAD %d: %d %v", i+1, r.Code, r.Header())
+		}
+	}
+	if w.objects.Gets != gets {
+		t.Errorf("a HEAD opened the store %d time(s)", w.objects.Gets-gets)
+	}
+	if r := w.get(t, path, map[string]string{"Range": "bytes=0-99"}); r.Code != http.StatusPartialContent {
+		t.Fatalf("a 100-byte range after three HEADs of 3000 bytes, budget 150: %d (a HEAD spent the budget)", r.Code)
+	}
+	if err := w.objects.Put(context.Background(), uploads.PageObjectKeyFor(id, vid), bytes.NewReader(data[:2000]), 2000, "video/mp4"); err != nil {
+		t.Fatal(err)
+	}
+	pageAssetByteBudget = 1 << 20
+	if r := w.get(t, path, map[string]string{"Range": "bytes=100-149"}); r.Code != http.StatusBadGateway || bytes.Contains(r.Body.Bytes(), data[100:150]) {
+		t.Errorf("a range of an object shorter than its row: %d", r.Code)
 	}
 }

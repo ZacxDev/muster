@@ -47,7 +47,14 @@ import (
 //
 // 🔴 THE FRAME'S POLICY DECIDES WHETHER IT IS USED. Until the content
 // document's media-src names the stream's path (pages.MediaStreamAllowed),
-// the shell mints none and the SDK hands every asset over whole, as before.
+// the shell asks for none, and all three routes answer 404: no cap is minted
+// or served that the frame could not play (pageMediaStream).
+//
+// 🔴 A STREAM IS CORP cross-origin, every other asset response same-origin.
+// Its reader is the <video> of a sandboxed frame whose origin is opaque, so
+// same-origin would be refused by a browser enforcing CORP. The cap is the
+// credential: cross-origin lets whoever holds the cap read that one asset,
+// which a link's holder can already read through the link.
 // ---------------------------------------------------------------------------
 
 // pageMediaDomain separates a stream cap's HMAC from every other use of the
@@ -133,8 +140,14 @@ func parsePageMedia(sig uploads.Signer, raw string, now time.Time) (pageMediaCap
 // asset is handed over whole. The per-page content policy, when it names
 // pages.MediaStreamSource, turns it on (read that policy here then).
 func (s *Server) pageMediaStream() bool {
-	return s.ext.Uploads != nil && pages.MediaStreamAllowed(pages.ContentCSP)
+	return s.ext.Uploads != nil && pages.MediaStreamAllowed(pageContentPolicy())
 }
+
+// pageContentPolicy is the content document's policy the stream decision
+// reads (a var: a test names one that plays streams). 🔴 THE SEAM FOR THE
+// PER-PAGE CAPABILITIES: once a page's policy is its own, this reads THAT
+// page's policy, not the baseline.
+var pageContentPolicy = func() string { return pages.ContentCSP }
 
 func (s *Server) registerPageMediaRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/assets/{asset}/stream", s.requirePageLink(s.handlePageLinkMediaMint))
@@ -153,7 +166,9 @@ func (s *Server) writeMediaMint(w http.ResponseWriter, c pageMediaCap) {
 // cap for a video or audio asset the link's page's current version refers to.
 func (s *Server) handlePageLinkMediaMint(w http.ResponseWriter, r *http.Request) {
 	l, _ := pageLinkOf(r.Context())
-	if s.ext.Uploads == nil {
+	// Off unless the frame may play a stream: no cap is minted that nothing
+	// could use.
+	if !s.pageMediaStream() {
 		refusePageLink(w, "asset")
 		return
 	}
@@ -170,6 +185,10 @@ func (s *Server) handlePageLinkMediaMint(w http.ResponseWriter, r *http.Request)
 // a stream cap for a video or audio asset version v of the caller's page
 // refers to, acting as the caller.
 func (s *Server) handleOwnerPageMediaMint(w http.ResponseWriter, r *http.Request) {
+	if !s.pageMediaStream() {
+		http.NotFound(w, r)
+		return
+	}
 	a, ok := s.ownerVersionAsset(w, r)
 	if !ok {
 		return
@@ -186,7 +205,7 @@ func (s *Server) handleOwnerPageMediaMint(w http.ResponseWriter, r *http.Request
 
 // handlePageMedia is GET /page-media/{cap}: the stream a cap names, ranged.
 func (s *Server) handlePageMedia(w http.ResponseWriter, r *http.Request) {
-	if !s.pagesOn() || s.ext.Uploads == nil {
+	if !s.pagesOn() || !s.pageMediaStream() {
 		http.NotFound(w, r)
 		return
 	}

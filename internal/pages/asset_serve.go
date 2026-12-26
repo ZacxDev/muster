@@ -52,12 +52,22 @@ func AssetContentType(ct string) string {
 // SetAssetHeaders sets every header an asset response carries but its length
 // and range (the route's), for asset a. It overwrites (Set) whatever an
 // earlier middleware put there.
-func SetAssetHeaders(h http.Header, a Asset, disposition string) {
+//
+// Cross-Origin-Resource-Policy is same-origin, but for a STREAM (stream): its
+// reader is a <video> in the page's sandboxed frame, whose origin is opaque —
+// never muster's — so a browser enforcing CORP would refuse it same-origin.
+// The stream's cap is its credential (internal/api page_asset_stream.go):
+// cross-origin lets the frame play what the cap names, and nothing else is
+// served under it.
+func SetAssetHeaders(h http.Header, a Asset, disposition string, stream bool) {
 	h.Set("Content-Type", AssetContentType(a.ContentType))
 	h.Set("Content-Disposition", disposition)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", AssetCSP)
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	if stream {
+		h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	}
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Accept-Ranges", "bytes")
 }

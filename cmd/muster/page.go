@@ -11,7 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/ZacxDev/muster/internal/askattach"
+	"github.com/ZacxDev/muster/internal/pages"
 )
 
 // `page publish` — publish the next version of one of your pages from a
@@ -78,7 +78,7 @@ page's room, is refused (exit 2).`,
 			if filename == "" {
 				filename = filepath.Base(args[1])
 			}
-			ct := askattach.DeclaredAssetType(args[1], typ)
+			ct := pages.DeclaredAssetType(args[1], typ)
 			if ct == "" {
 				ct = "application/octet-stream"
 			}

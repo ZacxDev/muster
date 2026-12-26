@@ -763,7 +763,10 @@ stops using the asset. The frame's policy plays one only when its
 `media-src` names the stream route (`<origin>/page-media/`); today's policy
 does not (it is the per-page capabilities' to grant), so the shell hands every
 video over whole, as before, and the page shows meanwhile. A stream that will
-not play is fetched whole.
+not play is fetched whole. Until then the stream routes answer 404. A stream
+is the one asset response that is `Cross-Origin-Resource-Policy:
+cross-origin`: its reader is the frame's player, whose origin is not
+muster's; its cap is the credential.
 
 ### Never a page
 
@@ -782,8 +785,12 @@ JavaScript asset can never run as a script of muster's origin. An SVG in an
 `Content-Range`, a suffix `bytes=-N` too; past the end 416), and the whole
 file without one. An open range (`bytes=N-`, a media element's) is answered
 with at most 8 MiB, and the element asks for the rest. A link's byte budget
-(2 GiB a minute, all its viewers) counts what each read serves — a range's
-length, not the file's size.
+(all its viewers, a minute) is 2 GiB, or four whole views of a page at its
+asset cap (`MUSTER_PAGES_ASSETS_MAX_BYTES`), or one asset at its cap,
+whichever is most — so every asset can be served whole — and counts what
+each read serves: a range's length, not the file's size. A `HEAD` is
+answered from the record, spending nothing. An upload has at least 3
+minutes, and longer for a large file (its length at 128 KiB a second).
 
 ### Images in a markdown block
 
@@ -1786,7 +1793,7 @@ means a push service accepted it, not that the device showed it.
 | submits per link | 300 a minute (yours: per page) |
 | uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
-| asset bytes per link, all viewers | 2 GiB a minute |
+| asset bytes per link, all viewers | 2 GiB a minute, or 4 × `MUSTER_PAGES_ASSETS_MAX_BYTES`, or one asset at its cap, whichever is most |
 | failed link lookups per client address | 60 a minute, then 429 |
 | one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
 | a `blocks_path` file | 1024 KiB |

@@ -85,14 +85,31 @@ const pageAssetCacheControl = "private, max-age=31536000, immutable"
 // link (pageAssetLimit, per link and client address).
 const pageAssetThrottled = "Too many files read through this link for now. Try again in a minute."
 
-// pageAssetBytesPerLinkMinute is how many bytes of assets one link may serve
-// in a minute, all its viewers together: what bounds the bandwidth a link
-// holder can draw (pageAssetLimit alone allows 600 reads of 15 MiB each).
+// pageAssetBytesPerLinkMinute is the floor of how many bytes of assets one
+// link may serve in a minute, all its viewers together: what bounds the
+// bandwidth a link holder can draw (pageAssetLimit alone allows 600 reads).
 const pageAssetBytesPerLinkMinute = 2 << 30
 
-// pageAssetByteBudget is the per-link byte budget in force (a var so a test
-// can lower it).
-var pageAssetByteBudget = pageAssetBytesPerLinkMinute
+// pageAssetBudgetViews is how many whole cold views of a page at its asset
+// cap (pages.MaxAssetBytesPerPage) a link's minute holds at least.
+const pageAssetBudgetViews = 4
+
+// pageAssetByteBudget, when set (> 0, a test's), is the per-link byte budget
+// in force in place of pageAssetBudget's.
+var pageAssetByteBudget int
+
+// pageAssetBudget is the per-link byte budget in force: the floor, or
+// pageAssetBudgetViews whole views of a full page, whichever is more — and
+// never less than one whole asset at its cap, so every asset can be served
+// whole (a read over the budget is refused outright, bounded_window.spend).
+// It scales with the caps (MUSTER_PAGES_ASSET_MAX_BYTES and
+// MUSTER_PAGES_ASSETS_MAX_BYTES).
+func pageAssetBudget() int {
+	if pageAssetByteBudget > 0 {
+		return pageAssetByteBudget
+	}
+	return int(max(pageAssetBytesPerLinkMinute, pageAssetBudgetViews*pages.MaxAssetBytesPerPage, pages.MaxAssetBytes))
+}
 
 // pageAssetOverBudget is the answer to a link past its byte budget.
 const pageAssetOverBudget = "This page's files have been downloaded a lot through this link in the last minute. Try again in a minute."
@@ -136,7 +153,7 @@ func (s *Server) serveLinkAsset(w http.ResponseWriter, r *http.Request, l pages.
 	// minute however many addresses read it, and a played video spends what
 	// it plays, not its whole size at every seek.
 	spend := func(n int64) bool {
-		if s.pageState.assetBytes.spend(link, s.now(), pageLimitWindow, int(n), pageAssetByteBudget) {
+		if s.pageState.assetBytes.spend(link, s.now(), pageLimitWindow, int(n), pageAssetBudget()) {
 			return true
 		}
 		throttle(pageAssetOverBudget)
@@ -209,6 +226,22 @@ func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.
 	if !ranged {
 		off, n = 0, a.Size
 	}
+	setHeaders := func() int {
+		pages.SetAssetHeaders(h, a, uploads.Disposition(uploads.Serving{ContentType: a.ContentType}, a.Filename), stream)
+		h.Set("Cache-Control", pageAssetCacheControl)
+		h.Set("Content-Length", strconv.FormatInt(n, 10))
+		if ranged {
+			h.Set("Content-Range", "bytes "+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(off+n-1, 10)+"/"+strconv.FormatInt(a.Size, 10))
+			return http.StatusPartialContent
+		}
+		return http.StatusOK
+	}
+	// A HEAD is answered from the row: no byte is served, so none is spent
+	// and the store is not opened.
+	if r.Method == http.MethodHead {
+		w.WriteHeader(setHeaders())
+		return true
+	}
 	if spend != nil && !spend(n) {
 		return false
 	}
@@ -216,7 +249,16 @@ func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.
 	var body io.ReadCloser
 	var err error
 	if ranged {
-		body, err = s.ext.Uploads.Objects.GetRange(r.Context(), key, off, n)
+		// 🔴 THE STORED OBJECT MUST BE THE ROW'S SIZE, for a range as for the
+		// whole: a range computed from a row that disagrees with its object
+		// would serve the wrong bytes, so a mismatch fails closed.
+		var size int64
+		if size, err = s.ext.Uploads.Objects.Stat(r.Context(), key); err == nil && size != a.Size {
+			err = fmt.Errorf("the object is %d bytes, its row says %d", size, a.Size)
+		}
+		if err == nil {
+			body, err = s.ext.Uploads.Objects.GetRange(r.Context(), key, off, n)
+		}
 	} else {
 		var size int64
 		body, size, err = s.ext.Uploads.Objects.Get(r.Context(), key)
@@ -231,23 +273,29 @@ func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.
 		return false
 	}
 	defer body.Close()
-	pages.SetAssetHeaders(h, a, uploads.Disposition(uploads.Serving{ContentType: a.ContentType}, a.Filename))
-	h.Set("Cache-Control", pageAssetCacheControl)
-	h.Set("Content-Length", strconv.FormatInt(n, 10))
-	status := http.StatusOK
-	if ranged {
-		status = http.StatusPartialContent
-		h.Set("Content-Range", "bytes "+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(off+n-1, 10)+"/"+strconv.FormatInt(a.Size, 10))
-	}
+	status := setHeaders()
 	// A large file to a slow viewer outlasts a listener's write timeout (the
 	// public pages listener's): this response's own deadline is its size at
 	// pageAssetBytesPerSecond, and never shorter than a minute.
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute + time.Duration(n/pageAssetBytesPerSecond)*time.Second))
 	w.WriteHeader(status)
-	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, body)
-	}
+	_, _ = io.Copy(w, body)
 	return true
+}
+
+// pageAssetUploadBytesPerSecond is the slowest a sender may deliver a page
+// asset before its upload is cut off: a 200 MiB file has about 27 minutes,
+// past the uploads' own 3 minutes (uploadLimits.timeout).
+const pageAssetUploadBytesPerSecond = 128 << 10
+
+// pageAssetReadTimeout is how long an asset upload of declared length n (or,
+// unknown, up to max bytes) has to arrive: base (the uploads' read timeout),
+// or the length at pageAssetUploadBytesPerSecond, whichever is longer.
+func pageAssetReadTimeout(base time.Duration, n, cap int64) time.Duration {
+	if n < 0 {
+		n = cap
+	}
+	return max(base, time.Duration(n/pageAssetUploadBytesPerSecond)*time.Second)
 }
 
 // pageAssetWrongDest is the refusal of an asset read as anything but the
@@ -330,7 +378,7 @@ func (s *Server) storePageAsset(w http.ResponseWriter, r *http.Request, c pages.
 		return
 	}
 	defer leave()
-	deadline := time.Now().Add(s.uploadLimits.timeout())
+	deadline := time.Now().Add(pageAssetReadTimeout(s.uploadLimits.timeout(), r.ContentLength, min(limit, room)))
 	_ = http.NewResponseController(w).SetReadDeadline(deadline)
 	ctx, cancel := context.WithDeadline(ctx, deadline.Add(30*time.Second))
 	defer cancel()
