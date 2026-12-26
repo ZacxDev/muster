@@ -371,7 +371,9 @@ func (t Tmux) NewResumeWindow(ctx context.Context, session, name, dir string, ar
 	if _, herr := t.run(ctx, "has-session", "-t", "="+session); herr == nil {
 		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)
 	} else {
-		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-session", "-s", session}, opts...), argv...)...)
+		// It may start the server: outside muster-mirror's service
+		// (tmuxscope.go), so a restart of muster-mirror never ends it.
+		out, err = t.runServerEnv(ctx, resumeEnv(), append(append([]string{"new-session", "-s", session}, opts...), argv...)...)
 		if err != nil && strings.Contains(err.Error(), "duplicate session") {
 			// Another resume created it in between.
 			out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)

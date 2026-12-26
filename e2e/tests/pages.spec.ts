@@ -616,6 +616,57 @@ test('a page renders at once and fills in an asset when it arrives', async ({ pa
   await page.unroute('**/assets/**');
 });
 
+// A PAGE'S CODE ASSETS (asset.go, docs/pages.md "Assets"): a JavaScript asset
+// named by <script src="asset:…"> runs in its place, IN ORDER with the page's
+// own inline scripts (one before it sees nothing of it, one after sees what it
+// defined), and a CSS asset named by <link rel="stylesheet"> applies; the
+// page's script reads a data asset's bytes with muster.assetBytes and its
+// {url, type, size} with muster.asset. The frame's policy is unchanged: no
+// blob: script or style source is needed. And the asset's own address, opened
+// as a page, is refused.
+test('a page runs its script and stylesheet assets in order, and reads a data asset', async ({ page }) => {
+  test.setTimeout(120_000);
+  await signIn(page, origin);
+  fs.writeFileSync(path.join(workDir, 'lib.js'), 'window.LIB = { answer: 42 };\ndocument.body.dataset.order = (document.body.dataset.order || "") + "lib,";\n');
+  fs.writeFileSync(path.join(workDir, 'look.css'), '#painted { color: rgb(1, 2, 3); }\n');
+  fs.writeFileSync(path.join(workDir, 'points.json'), '{"points":[1,2,3]}');
+  const created = await call('page_create', { title: 'Code assets ' + stamp, blocks: [{ type: 'markdown', text: 'Loading code.' }] });
+  expect(created.isError, JSON.stringify(created.body)).toBe(false);
+  const pageID = created.body.page_id as number;
+  const refs: Record<string, string> = {};
+  for (const file of ['lib.js', 'look.css', 'points.json']) {
+    const up = await call('page_asset_upload', { page_id: pageID, path: file });
+    expect(up.isError, JSON.stringify(up.body)).toBe(false);
+    refs[file] = up.body.ref as string;
+  }
+  expect(refs['lib.js']).toMatch(/^asset:[A-Za-z0-9_-]{22}$/);
+  // The data asset is named by its whole ref, asset:<id>, in the page's
+  // script: that is what makes it one of the version's assets.
+  const dataRef = refs['points.json'];
+  const html =
+    '<link rel="stylesheet" href="' + refs['look.css'] + '"><p id="painted">painted</p>' +
+    '<script>document.body.dataset.order = (document.body.dataset.order || "") + "before:" + (typeof window.LIB) + ",";</script>' +
+    '<script src="' + refs['lib.js'] + '"></script>' +
+    '<script>document.body.dataset.order += "after:" + window.LIB.answer + ",";' +
+    'muster.assetBytes("' + dataRef + '").then(function (b) { document.body.dataset.points = JSON.parse(new TextDecoder().decode(b)).points.join("+"); });' +
+    'muster.asset("' + dataRef + '").then(function (a) { document.body.dataset.meta = a.type + "|" + a.size + "|" + a.url.slice(0, 5); });</script>';
+  const upd = await call('page_update', { page_id: pageID, blocks: [{ type: 'html', html }] });
+  expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
+
+  await page.goto(origin + `/pages/${pageID}/view`);
+  const frame = page.frameLocator('iframe#page');
+  const body = frame.locator('body');
+  await expect(body).toHaveAttribute('data-order', 'before:undefined,lib,after:42,');
+  await expect(frame.locator('#painted')).toHaveCSS('color', 'rgb(1, 2, 3)');
+  await expect(body).toHaveAttribute('data-points', '1+2+3');
+  await expect(body).toHaveAttribute('data-meta', 'application/json|18|blob:');
+
+  // The script asset's own address, opened as a page: refused, never run.
+  const js = refs['lib.js'].slice('asset:'.length);
+  const opened = await page.goto(origin + `/pages/${pageID}/versions/2/assets/${js}`);
+  expect(opened?.status()).toBe(403);
+});
+
 // The owner's two Pages screens settle without layout shift (cls.spec.ts
 // names them as measured here: they need pages on and an agent-made page).
 test('the Pages screens do not shift on load', async ({ page }) => {

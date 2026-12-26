@@ -297,8 +297,10 @@ func TestTheAccessKeysPageIsPlain(t *testing.T) {
 			"Ask you and keep its own pages only: POST /api/token-asks, GET /api/token-asks/{id}, POST /api/token-asks/{id}/cancel, POST /api/token-pages and POST /api/token-pages/{id}/versions\n" +
 			"Relay between two officers only (requested by a machine, never minted here): GET /api/token-relay/items, GET /api/token-relay/contacts, GET /api/token-relay/contacts/{venue}/{handle}, " +
 			"GET /api/token-relay/templates, POST /api/token-relay/queue and GET /api/token-relay/queue\n" +
-			"Read one officer&#39;s items only (requested by a machine, never minted here): GET /api/token-officer-items</code>",
+			"Read one officer&#39;s items only (requested by a machine, never minted here): GET /api/token-officer-items\n" +
+			"Send error reports to this server only (for other installs to send this server their error reports): POST /api/error-reports</code>",
 		"\nContent sets only</label>",
+		"\nSend error reports to this server only</label>",
 		"\nTask files, comments and status only</label>",
 	} {
 		if !strings.Contains(page, want) {

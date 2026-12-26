@@ -111,6 +111,7 @@ officer type get
 officer type ls
 officer type put
 officer usage
+page asset add
 page publish
 plugins deliver-to
 plugins retry
@@ -169,7 +170,9 @@ whoami"
 #   through), docs/plugins.md "Auto-approval policies".
 # 72 -> 74: `errors list` and `errors export` (reading this install's error
 #   log, an admin's, docs/errors.md).
-WANT_COUNT=74
+# 74 -> 75: `page asset add` (a file attached to one of your pages with your
+#   own personal token, POST /api/pages/{id}/assets, docs/pages.md "Assets").
+WANT_COUNT=75
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

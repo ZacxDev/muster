@@ -83,10 +83,13 @@ var teamPageRoutes = map[string]teamPageRule{
 	"POST /pages/{id}/share":                      teamPageShare,
 	"POST /pages/{id}/delete":                     teamPageCreator,
 	"POST /pages/{id}/rollback":                   teamPageCreator,
-	"POST /pages/{id}/links/{link}/revoke":        teamPageRevoke,
-	"POST /pages/{id}/share/rotate":               teamPageRevoke,
-	"POST /pages/{id}/share/revoke":               teamPageRevoke,
-	"POST /pages/{id}/versions/{v}/upload":        teamPageNoFile,
+	// What the page may do beyond the sandbox (page_caps.go): its creator's.
+	"POST /pages/{id}/capabilities":         teamPageCreator,
+	"POST /pages/{id}/capabilities/request": teamPageCreator,
+	"POST /pages/{id}/links/{link}/revoke":  teamPageRevoke,
+	"POST /pages/{id}/share/rotate":         teamPageRevoke,
+	"POST /pages/{id}/share/revoke":         teamPageRevoke,
+	"POST /pages/{id}/versions/{v}/upload":  teamPageNoFile,
 	// A script's read of its owner's responses (page_responses_api.go): a
 	// personal token, which carries no team scope, and ownPage's owner
 	// check, so a member gets the 404 of no such page.
@@ -96,6 +99,12 @@ var teamPageRoutes = map[string]teamPageRule{
 	"POST /api/pages/{id}/versions": teamPageNotAMemberDoor,
 	// A mirror host's file for its session's page (page_assets.go).
 	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
+	// An owner's file over the API (page_asset_api.go): the publish API's
+	// door and ownPage's owner check, so a member gets the 404.
+	"POST /api/pages/{id}/assets": teamPageNotAMemberDoor,
+	// A video or audio asset's stream cap (page_asset_stream.go): the
+	// asset's own read, so any member who views the version.
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": teamPageRead,
 }
 
 // The refusals a member reads.

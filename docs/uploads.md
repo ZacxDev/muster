@@ -142,10 +142,11 @@ function, `uploads.SetServeHeaders`:
 | `GET /agent/officer/chat-files/{id}?chat=…&exp=…&sig=…` | an egress-locked officer's instance, with its own token and a credential for that file and that chat ([below](#the-in-pod-line)) | an upload, from the object store |
 | `GET /tasks/{id}/attachments/{aid}` | a session | a task's attachment, from Postgres |
 | `GET /asks/asks/{id}/attachments/{upload id}` | a session that may read the ask | an ask's attachment, from the object store ([below](#an-asks-attachments)) |
-| `GET /s/{token}/assets/{id}` | a page's live share link (its shell) | an author asset the page's current version uses ([pages.md](pages.md#images-and-video)) |
+| `GET /s/{token}/assets/{id}` | a page's live share link (its shell) | an author asset the page's current version uses ([pages.md](pages.md#assets)) |
 | `GET /pages/{id}/versions/{v}/assets/{asset id}` | the page owner's session (their view's shell) | an author asset version `v` uses |
+| `GET /page-media/{cap}` | a page's frame's `<video>` or `<audio>`, with a stream cap its shell minted | a video or audio asset, in ranges ([pages.md](pages.md#how-a-page-gets-its-assets)) |
 
-The two asset routes differ in one header: an asset's id never names other bytes, so they send `Cache-Control: private, max-age=31536000, immutable` in place of `no-store` ([pages.md](pages.md#images-and-video)).
+The asset routes differ from the rest: an asset's id never names other bytes, so they send `Cache-Control: private, max-age=31536000, immutable` in place of `no-store`; each goes out as its own asset type (never HTML), always as an attachment, under its own sandbox policy, and only to a fetch or a media element (`Sec-Fetch-Dest`); and each answers a `Range` ([pages.md](pages.md#never-a-page)).
 
 Each response is decided from the type **sniffed from the bytes** at serve
 time, never from what the uploader claimed (a task attachment's stored type is

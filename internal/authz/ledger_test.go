@@ -192,6 +192,14 @@ var (
 		// which has no user; nothing per-user is read or handed on.
 		"internal/usageping.(*PG).Load",
 		"internal/usageping.(*PG).MarkSent",
+		// The one-update-at-a-time lock (internal/updatelock): instance-wide
+		// state in audit_log (the muster.update.* rows), read and appended by
+		// an ADMIN's update start and Cancel (internal/api updates.go,
+		// requireAdminRole). audit_log's self_read shows a person only their
+		// own rows, and the lock must see every admin's run; like the
+		// branding row above, it runs in the system scope through ONE
+		// package helper, on its own rows only (object muster-update).
+		"internal/updatelock.sys",
 		// Accounts PR 6: a personal API token's lookup by hash. Like
 		// agentByToken, it is how the request's user is LEARNED (api_tokens is
 		// under FORCE RLS); only the row's user_id is handed on.
@@ -691,6 +699,7 @@ var (
 		"internal/api.(*Server).requireDeviceToken",      // paired device credentials (0039): /api/device/*
 		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requirePageMediaCap",     // a page's media stream cap (0260): /page-media/{cap}, an HMAC admitting ViaPageLink
 		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
 		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0228): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",

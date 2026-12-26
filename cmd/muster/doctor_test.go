@@ -206,6 +206,8 @@ func healthyMuster() *fakeMuster {
 			"officers": []any{
 				map[string]any{"id": "sentinel:sessions", "managed_by": "db", "runtime": "auto", "runs_on": "host", "host": "alpha", "problems": []any{}},
 			},
+			// Error reports off: the default, and a PASS that offers them.
+			"error_reports": map[string]any{"on": false},
 		},
 		transcribeCode: http.StatusOK,
 		transcribeText: "testing muster dictation",
@@ -615,7 +617,7 @@ func TestDoctorHealthyIsAllPass(t *testing.T) {
 	if !strings.Contains(r.check("dictation").Detail, "testing muster dictation") {
 		t.Fatalf("dictation detail %q does not carry the transcript", r.check("dictation").Detail)
 	}
-	if !strings.Contains(r.stderr, "17 passed, 0 failed, 0 skipped") {
+	if !strings.Contains(r.stderr, "18 passed, 0 failed, 0 skipped") {
 		t.Fatalf("stderr summary missing:\n%s", r.stderr)
 	}
 	// The human report is on stderr and nowhere on stdout.
@@ -1132,7 +1134,7 @@ func TestDoctorStdoutIsOneJSONDocumentWhateverTheStreams(t *testing.T) {
 		t.Cleanup(func() { f.Close() })
 		return f
 	}
-	const report, doc = "17 passed, 0 failed, 0 skipped", `"checks": [`
+	const report, doc = "18 passed, 0 failed, 0 skipped", `"checks": [`
 
 	both := open("both")
 	r := runDoctorAgainst(t, healthyMuster(), healthySystem(), doctorOpts{stdout: both, stderr: both})
@@ -1667,5 +1669,45 @@ func TestDoctorReportsWhichDatabaseLoginTheServerUsed(t *testing.T) {
 		if got.Status != c.want || !strings.Contains(got.Detail, c.says) {
 			t.Errorf("database %v: %+v, want %s saying %q", c.source, got, c.want, c.says)
 		}
+	}
+}
+
+// TestDoctorOffersErrorReportsAndSaysHowTheyWent: off, the line offers them
+// with exactly what is sent (the same sentence deploy/install.sh prints;
+// tests/install-error-reports-test.sh pins the installer's copy to this
+// file's, since the package's own build sees no deploy/ directory); on, it
+// names the intake's host and the last success, or the last failure.
+func TestDoctorOffersErrorReportsAndSaysHowTheyWent(t *testing.T) {
+	const sent = "each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
+	if !strings.Contains(ErrorReportsOffer, sent) {
+		t.Fatalf("the offer does not carry the sentence of what is sent: %q", ErrorReportsOffer)
+	}
+	for _, c := range []struct {
+		name   string
+		report any
+		status doctorStatus
+		detail string
+	}{
+		{"off", map[string]any{"on": false}, statusPass, "off — the error log stays on the server. The muster project does not take error reports yet; to send them to an intake you run or were given, set MUSTER_ERROR_REPORT_URL"},
+		{"on, never sent", map[string]any{"on": true, "target": "intake.example.test"}, statusPass, "ON — to intake.example.test; nothing sent yet"},
+		{"on, sent", map[string]any{"on": true, "target": "intake.example.test", "last_success": "2000-01-02T03:04:05Z"}, statusPass,
+			"ON — to intake.example.test; the last report succeeded at 2000-01-02T03:04:05Z"},
+		{"on, failing", map[string]any{"on": true, "target": "intake.example.test", "last_success": "2000-01-02T03:04:05Z", "last_error": "it answered 403"}, statusPass,
+			"the last report FAILED: it answered 403 (the last success was 2000-01-02T03:04:05Z)"},
+		{"an older server", nil, statusSkip, "predates error reports"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := healthyMuster()
+			if c.report != nil {
+				m.report["error_reports"] = c.report
+			} else {
+				delete(m.report, "error_reports")
+			}
+			r := runDoctorAgainst(t, m, healthySystem(), doctorOpts{})
+			got := r.check("error-reports")
+			if got.Status != c.status || !strings.Contains(got.Detail, c.detail) {
+				t.Fatalf("error-reports = %+v, want %s with %q", got, c.status, c.detail)
+			}
+		})
 	}
 }

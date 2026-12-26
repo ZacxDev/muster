@@ -59,6 +59,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunAgentWatchdog":         rowOwners,
 	"a.ccUsage.Run":                  noOwner,
 	"a.errorLog.Run":                 noOwner, // the error log's writer: error_events is the install's, written as System
+	"a.errorReporter.Run":            noOwner, // opt-in error reports: reads error_events as System, posts to the intake
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,
 	"a.srv.RunTaskRetention":         noOwner,
@@ -67,6 +68,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunAskLogSweep":           noOwner,
 	"a.srv.RunOIDCRecheck":           rowOwners, // each due single sign-on link's user (users.IdentitiesDue: persons, enabled)
 	"a.usagePing.Run":                noOwner,   // the usage ping's one row, as System
+	"a.updateCheck.Run":              noOwner,   // one plain request to GitHub; acts as nobody
 	"a.srv.RunGuestCleanup":          noOwner,   // guests due for removal, as System (sessionshare RemoveGuest); each owner's audit row is written for that owner
 }
 

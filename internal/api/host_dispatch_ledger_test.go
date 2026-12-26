@@ -94,8 +94,13 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 	// agent on a task's page and its owner start card (task_start_agent.go
 	// startTaskAgentThrough, behind a fresh sign-in or the owner's own card) —
 	// both through approveHold, the one approval of a hold.
+	// 🔴 The fourth caller is an ADMIN's "Update with an agent" (updates.go
+	// updateOnHost): an HTTP route, but only an admin's, on a fresh sign-in
+	// (requireAdminRole, updateStartGate), and only of the update kind — a
+	// scratch spawn whose prompt is muster's own (updateSpawnPrompt).
 	assertCallers(t, ".", "spawnReserved", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession",
-		"dispatch_hold_host.go:approveHostHold"})
+		"dispatch_hold_host.go:approveHostHold", "updates.go:updateOnHost"})
+	assertCallers(t, ".", "updateOnHost", []string{"updates.go:handleUpdateStart"})
 	assertCallers(t, ".", "approveHostHold", []string{"dispatch_hold_tools.go:approveHold"})
 	assertCallers(t, ".", "approveHold", []string{"dispatch_hold_tools.go:toolDispatchApprove", "task_start_agent.go:startTaskAgentThrough"})
 	assertCallers(t, ".", "toolDispatchApprove", []string{"dispatch_hold_tools.go:dispatchHoldTool"})
@@ -123,7 +128,7 @@ func TestTheHostDispatchWritersAreALedger(t *testing.T) {
 	assertCallers(t, ".", "endHostDispatch", []string{"agent_destroy_tool.go:destroyHostDispatch",
 		"host_dispatch_reconcile.go:applySpawnReply", "host_dispatch_reconcile.go:reconcileListing", "host_dispatch_reconcile.go:sweepHostDispatches"})
 	assertCallers(t, ".", "ReserveHostDispatch", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession",
-		"dispatch_hold_host.go:approveHostHold"})
+		"dispatch_hold_host.go:approveHostHold", "updates.go:updateOnHost"})
 	// MarkHostDispatchDone (0097: done_at/done_summary only, never ended) is
 	// agent_report_done's on the mirror door alone.
 	assertCallers(t, ".", "MarkHostDispatchDone", []string{"host_dispatch_done.go:toolHostReportDone"})

@@ -108,7 +108,10 @@ import (
 //
 // 72 → 74: `errors list` and `errors export` (errors.go), GET /api/errors and
 // /api/errors/export — reading this install's error log (docs/errors.md).
-const wantVerbCount = 74
+//
+// 74 → 75: `page asset add` (page.go), POST /api/pages/{id}/assets — attach a
+// file to one of your pages with your own personal token.
+const wantVerbCount = 75
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -189,6 +192,9 @@ var wiring = []struct {
 	// Publishing a page's version (page.go): the blocks from a file, since
 	// the verb refuses blocks that are not JSON before any request.
 	{"page publish", []string{"page", "publish", "412", "--blocks", "testdata/page-blocks.json"}, "POST /api/pages/412/versions"},
+	// Attaching a file to a page (page.go): a file that exists, since the
+	// verb reads it before any request.
+	{"page asset add", []string{"page", "asset", "add", "412", "testdata/page-blocks.json"}, "POST /api/pages/412/assets"},
 	// The built-in officer store's admin API (officer.go, #503 slice 7): ten
 	// verbs. `officer type put` reads its charter from a file (stdin here: the
 	// runner passes none, so the empty charter is what is sent).
@@ -409,6 +415,7 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("POST /agent/content-sets/example-relay", http.StatusCreated, `{"set":{"id":3,"status":"approved"},"auto_approved":true}`)
 			h.json("POST /agent/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":2,"size":"1 KiB of 512 KiB"}`)
+			h.json("POST /api/pages/412/assets", http.StatusCreated, `{"asset_id":"AAAAAAAAAAAAAAAAAAAAAA","ref":"asset:AAAAAAAAAAAAAAAAAAAAAA"}`)
 			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"attachments":[]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)
 			h.json("GET /api/officers/types", http.StatusOK, `{"types":[]}`)

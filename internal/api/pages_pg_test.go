@@ -260,7 +260,7 @@ func assertContentHeaders(t *testing.T, w *httptest.ResponseRecorder, where stri
 	if w.Code != http.StatusOK {
 		t.Fatalf("%s: %d %s", where, w.Code, w.Body.String())
 	}
-	for k, v := range pages.ContentHeaders() {
+	for k, v := range pages.ContentHeadersFor(pages.NoCaps()) {
 		if got := w.Header().Values(k); len(got) != 1 || got[0] != v {
 			t.Errorf("%s: %s = %q, want exactly %q", where, k, got, v)
 		}

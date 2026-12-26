@@ -298,6 +298,12 @@ var bannerLedger = []string{
 	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
 	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
 	envUsagePing,
+	// The update check: `update check: ON — … to <host> …` or `update check:
+	// OFF (<why>)` (TestTheBannerAndRegistrySayWhetherTheUpdateCheckRuns).
+	envUpdateCheck,
+	// Opt-in error reports (errorreport.go): the `error reports:` line, ON
+	// naming the intake's host or OFF naming why.
+	envErrorReportURL,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -521,8 +527,12 @@ var bannerLedger = []string{
 var bannerExempt = map[string]string{
 	envOIDCClientSecretFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it " +
 		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
+	envErrorReportToken: "a credential: never printed; the `error reports: ON` line it completes names the intake's host only " +
+		"(envErrorReportURL is ledgered)",
 	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
 		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
+	envUpdateCheckURL: "the host asked is printed on the `update check: ON` line, whichever URL is in force (GitHub's or this " +
+		"one's); off, nothing is asked, so where it would go is not the state — and a malformed URL refuses boot",
 	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
 		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
@@ -571,7 +581,13 @@ var bannerExempt = map[string]string{
 	envCCUsagePollInterval: "printed with its value on the `claude account usage: ON` line; refused at boot with the poller off, " +
 		"whose OFF line names " + envCCUsagePoll,
 	envPagesUploadBytes: "printed with its value on the `shareable pages: ON` line; it means nothing with pages off, whose OFF line names " + envPages,
-	envAskLogTextTTL:    "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
+	envPagesAssetMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxCount: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envAskLogTextTTL: "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
 	envAskLogClassify: "printed on the `ask log: ON` line in both its states (ON / off, naming itself); it means nothing with the " +
 		"log off, whose OFF line names " + envAskLog,
 	envChiefRuntime: "set, the compose driver logs `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` at boot " +
@@ -952,7 +968,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		OfficerAutoRestart: officers.AutoRestart{After: 7 * time.Minute, MaxPerDay: 3},
 		// The usage ping: on here (with the pool below); undecided, so off,
 		// in the OFF render.
-		UsagePing: usageping.Decision{On: true},
+		UsagePing: usageping.Decision{On: true}, UpdateCheck: usageping.Decision{On: true},
+		// Opt-in error reports: on here (with the pool below); unset, off.
+		ErrorReportURL: "https://intake.example.test/api/error-reports", ErrorReportToken: "mst_banner-test",
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",

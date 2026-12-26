@@ -148,6 +148,9 @@ var browserListenerDoorlessRoutes = map[string]browserGrant{
 	"POST /api/device/pair":            browserServed,
 	// A file attachment's signed link: a browser or the app opens it.
 	"GET /f/{id}": browserServed,
+	// A page's media stream (page_asset_stream.go): its HMAC cap is the
+	// credential, as /f/{id}'s is; a link's video plays wherever its shell is.
+	"GET /page-media/{cap}": browserServed,
 	// Liveness and the version (the CLI's version-skew check): no data.
 	"GET /health": browserServed,
 	// A new guest account through a full-access session link

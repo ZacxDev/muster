@@ -9,8 +9,10 @@ import (
 )
 
 // TestTheContentHeadersAreExactlyTheSandbox pins EVERY header of a content
-// document, whole values: a weakened policy (allow-same-origin, a connect-src,
-// a missing sandbox) is a red test, not a review comment.
+// document of a page granted NOTHING, whole values, in both views: a weakened
+// policy (allow-same-origin, a connect-src, a missing sandbox) is a red test,
+// not a review comment. Each capability's own value is
+// TestEachCapabilityIsExactlyItsPolicy's.
 func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	want := map[string]string{
 		"Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
@@ -23,53 +25,72 @@ func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 		"Cache-Control":                "no-store",
 		"Content-Type":                 "text/html; charset=utf-8",
 	}
-	h := http.Header{}
-	// What the app's middleware set first must be REPLACED.
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Permissions-Policy", "microphone=(self)")
-	SetContentHeaders(h)
-	if len(h) != len(want) {
-		t.Errorf("content headers: %d set, want exactly %d: %v", len(h), len(want), h)
-	}
-	for k, v := range want {
-		if got := h.Values(k); len(got) != 1 || got[0] != v {
-			t.Errorf("%s = %q, want exactly %q", k, got, v)
+	for _, owner := range []bool{false, true} {
+		h := http.Header{}
+		// What the app's middleware set first must be REPLACED.
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "microphone=(self)")
+		pol := PolicyFor(Caps{}, owner)
+		SetContentHeadersFor(h, pol)
+		if len(h) != len(want) {
+			t.Errorf("owner %v: content headers: %d set, want exactly %d: %v", owner, len(h), len(want), h)
+		}
+		for k, v := range want {
+			if got := h.Values(k); len(got) != 1 || got[0] != v {
+				t.Errorf("owner %v: %s = %q, want exactly %q", owner, k, got, v)
+			}
+		}
+		if pol.Sandbox != "allow-scripts allow-forms" || pol.FrameAllow != "" || pol.TrustedSends ||
+			pol.ShellPermissions != "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()" {
+			t.Errorf("owner %v: the frame or shell of a page granted nothing: %+v", owner, pol)
 		}
 	}
-	if strings.Contains(ContentCSP, "allow-same-origin") || !strings.HasPrefix(ContentCSP, "sandbox ") {
-		t.Errorf("ContentCSP lost its sandbox: %s", ContentCSP)
+	if NoCaps() != PolicyFor(Caps{}, false) {
+		t.Error("NoCaps is not the policy of the empty set")
 	}
 }
 
 // TestThePageFrameHasNoWindowOfItsOwn pins the content's sandbox flags in
 // BOTH places a browser reads them (the frame's attribute and the header; it
-// applies their intersection): exactly scripts and forms. A link opens through
-// the shell (pageOpenJS), never by a popup flag; each forbidden flag is its
-// own check, so a mutant that adds one names it.
+// applies their intersection) for EVERY granted set, every capability at
+// once included: never a popup, top navigation, same-origin or modal flag.
+// A link opens through the shell (pageOpenJS), never by a popup flag; each
+// forbidden flag is its own check, so a mutant that adds one names it.
 func TestThePageFrameHasNoWindowOfItsOwn(t *testing.T) {
-	const want = "allow-scripts allow-forms"
-	m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
-		Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"}))
-	if m == nil {
-		t.Fatal("the shell draws no page frame with a sandbox attribute")
-	}
-	csp := ContentHeaders()["Content-Security-Policy"]
-	header := strings.TrimPrefix(strings.SplitN(csp, ";", 2)[0], "sandbox ")
-	for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
-		if strings.Contains(got, "allow-popups") {
-			t.Errorf("%s lets page script open windows (allow-popups*): links open through the shell (%q)", where, got)
+	all := Caps{Set: AllCapabilities, Origins: []string{"https://cdn.example.net"}}
+	for _, tc := range []struct {
+		name  string
+		caps  Caps
+		owner bool
+		want  string
+	}{
+		{"nothing granted", Caps{}, false, "allow-scripts allow-forms"},
+		{"everything granted, a link's viewer", all, false, "allow-scripts allow-forms allow-pointer-lock allow-downloads"},
+		{"everything granted, the owner", all, true, "allow-scripts allow-forms allow-pointer-lock allow-downloads"},
+	} {
+		pol := PolicyFor(tc.caps, tc.owner)
+		m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
+			Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1", Policy: pol}))
+		if m == nil {
+			t.Fatalf("%s: the shell draws no page frame with a sandbox attribute", tc.name)
 		}
-		if strings.Contains(got, "allow-top-navigation") {
-			t.Errorf("%s allows top navigation: page script could move the viewer's tab away (%q)", where, got)
-		}
-		for _, never := range []string{"allow-same-origin", "allow-modals", "allow-downloads"} {
-			if strings.Contains(" "+got+" ", " "+never+" ") {
-				t.Errorf("%s has %s (%q)", where, never, got)
+		header := strings.TrimPrefix(strings.SplitN(ContentHeadersFor(pol)["Content-Security-Policy"], ";", 2)[0], "sandbox ")
+		for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
+			if strings.Contains(got, "allow-popups") {
+				t.Errorf("%s: %s lets page script open windows (allow-popups*): links open through the shell (%q)", tc.name, where, got)
 			}
-		}
-		if got != want {
-			t.Errorf("%s = %q, want exactly %q", where, got, want)
+			if strings.Contains(got, "allow-top-navigation") {
+				t.Errorf("%s: %s allows top navigation: page script could move the viewer's tab away (%q)", tc.name, where, got)
+			}
+			for _, never := range []string{"allow-same-origin", "allow-modals"} {
+				if strings.Contains(" "+got+" ", " "+never+" ") {
+					t.Errorf("%s: %s has %s (%q)", tc.name, where, never, got)
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%s: %s = %q, want exactly %q", tc.name, where, got, tc.want)
+			}
 		}
 	}
 }
@@ -178,11 +199,14 @@ func TestThePagesMarkupIsNotInTheDocument(t *testing.T) {
 		// placeholder (asset.go: render first, fill in), and only THEN are
 		// the version's assets asked for.
 		`if(!port&&ps.length===1&&d&&d.muster===1&&d.op==="port"){port=ps[0];port.onmessage=answer;report();show();load();}`,
-		`ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
- shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
- ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});`,
-		`if(!shown)return;if(urls[a])fill(a);else mark(a,"failed");`,
-		`shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));`,
+		// The page's own code assets (a script or stylesheet of its, a font
+		// its styles name) are waited for, and the page goes in only once
+		// they have come or failed (later(), from settle): the rest fill in.
+		`if(port&&!ready())return;
+ ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
+ shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);`,
+		`if(!shown){if(ready())later();return;}
+ if(urls[a])fill(a);else mark(a,"failed");`,
 		// Framed, it asks for the port; it shows nothing until it has it.
 		`if(PARENT===W)show();else hello();`,
 	} {
@@ -266,7 +290,7 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
  R(SIP,ev,[]);`,
 		`},true]);`,
 		`if(ev.isTrusted!==true||R(gTarget,ev,[])!==D)return;if(port&&!queued){queued=true;R(RAF,W,[report]);}`,
-		`R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
+		`R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component,stream:value===true}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
   op==="keep"?{muster:1,id:id,op:"keep",key:component,value:value}:op==="recall"?{muster:1,id:id,op:"recall",key:component}:{muster:1,id:id,op:"submit",component:component,data:value}]);`,
 		// A gallery's viewer (gallery.go): open or closed, nothing else.
 		`function viewer(open){if(port)R(PM,port,[{muster:1,op:"viewer",open:open===true}]);}`,
@@ -364,11 +388,16 @@ func TestTheShellChecksASendsOwnCopy(t *testing.T) {
 			t.Errorf("the shell lacks %q", want)
 		}
 	}
-	// Two fetches: fetchJSON (every send) and an asset's read (asset.go),
-	// which takes only a 22-character id and fetches it under base.
-	if strings.Count(js, "fetch(") != 2 || !strings.Contains(js, `if(!only(d,["muster","id","op","asset"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset))return reply(false,"muster does not take that");
-  return fetch(base+"/assets/"+d.asset,{credentials:"omit",referrerPolicy:"no-referrer"})`) {
-		t.Errorf("the shell fetches in %d places, want the two (a send, an asset)", strings.Count(js, "fetch("))
+	// Three fetches: fetchJSON (every send), an asset's read (asset.go),
+	// which takes only a 22-character id and fetches it under base, and a
+	// stream's mint for a video (page_asset_stream.go), only when STREAM,
+	// whose answer is taken only as a URL under the stream route.
+	if strings.Count(js, "fetch(") != 3 || !strings.Contains(js, `if(!only(d,["muster","id","op","asset","stream"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset)||(d.stream!==undefined&&typeof d.stream!=="boolean"))return reply(false,"muster does not take that");
+  var whole=function(){return fetch(base+"/assets/"+d.asset,{credentials:"omit",referrerPolicy:"no-referrer"})`) ||
+		!strings.Contains(js, `if(d.stream!==true||!STREAM)return whole();
+  return fetch(base+"/assets/"+d.asset+"/stream",{credentials:"omit",referrerPolicy:"no-referrer"})`) ||
+		!strings.Contains(js, `if(!j||typeof j.url!=="string"||j.url.indexOf(MEDIA)!==0||j.url.length>400)throw new Error("not a stream");reply(true,{stream:j.url});`) {
+		t.Errorf("the shell fetches in %d places, want the three (a send, an asset, a stream's mint)", strings.Count(js, "fetch("))
 	}
 }
 

@@ -52,12 +52,13 @@ With the chief turned off, it reads only its own pages, like any agent.
 |---|---|
 | `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
 | `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
-| `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
+| `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
+| `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
 | `page_link_revoke{page_id, link_id}` | Revokes a pending or live link at once. Only the page owner's **Let my agents share pages without asking** (on unless they turned it off) lets a tool make a link live. |
-| `page_asset_upload{page_id, path, content_type?}` | Attaches an image or video file to the page ([below](#images-and-video)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only, for now: a dispatched agent is not offered it (or `page_asset_delete`). |
+| `page_asset_upload{page_id, path, content_type?}` | Attaches a file — an image, video, audio, 3D model, script, stylesheet, font, WebAssembly or data file — to the page ([below](#assets)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only: a dispatched agent is not offered it (or `page_asset_delete`); with its owner's personal token it uses `muster page asset add`. |
 | `page_asset_delete{page_id, asset_id}` | Deletes an asset no version of the page uses (one a version uses is refused, naming the versions), and its bytes. |
 
 An [officer](officers.md) has one more: `officer_page_publish{title, blocks}`
@@ -128,7 +129,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
   - `blocks` (required): the version, checked exactly as `page_update` checks
     it — the same [blocks](#blocks), the same caps (100 blocks, 512 KiB) and
     the same sentence when one is broken (**400**). An image may be one of
-    the page's own [assets](#images-and-video) (`asset:<id>`) or an inline
+    the page's own [assets](#assets) (`asset:<id>`) or an inline
     `data:` image; nothing is uploaded here.
   - `title` (optional): a new title; without it the page keeps its own.
   - `notify` (optional, default **false**): a publish is **quiet** — a
@@ -139,6 +140,12 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
     version, checked under the page's lock. Any other is **409**
     `{"error", "error_code": "stale_version", "current_version"}` and nothing
     is published.
+  - `capabilities` (optional): `{"capabilities": [...], "origins": [...],
+    "reason": "..."}` **asks** you for [capabilities](#capabilities), exactly
+    as `page_capabilities_request` does (a card, or a team page's screen);
+    it never grants anything. Checked before anything is published: a bad
+    capability or origin is **400** and nothing is published. The answer then
+    carries `capabilities: {"status", "granted", "requested"?, "ask_id"?}`.
 - **Every publish rolls.** A published-to page is a rolling one: at 1000
   versions (a normal page stops at 100) it drops its oldest version nothing
   references — never the current version, never one a response was sent at
@@ -149,7 +156,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
 - The answer is **201** `{"page_id", "version", "title", "size",
-  "theme_notes"?, "phone_notes"?, "layout_notes"?}`, `page_update`'s own fields. The version
+  "theme_notes"?, "phone_notes"?, "layout_notes"?, "capabilities"?}`, `page_update`'s own fields. The version
   is labelled `API (token <name>)` in the page's versions.
 
 ## Blocks
@@ -195,7 +202,7 @@ Many images to compare and pick from, on a phone:
  "layout": "grid"}
 ```
 
-- Each item's `asset` is one of the page's own image [assets](#images-and-video)
+- Each item's `asset` is one of the page's own image [assets](#assets)
   (`asset:<id>`; a video, another page's asset or a missing one refuses the
   version). `caption` is one line of at most 120 characters: the image's alt
   text and its name on its buttons ("Open 1a full size", "Pick 1a") and in a
@@ -241,7 +248,7 @@ with its own text, on one page:
   to 63 letters, digits, `_` or `-`), unique in the review: it is what a
   decision names. `title` is one line of at most 200 characters. `body` is
   markdown, drawn like a markdown block's (the page's
-  [images](#images-and-video) included), at most 64 KiB: a string, or with
+  [images](#assets) included), at most 64 KiB: a string, or with
   `variants` an object of one markdown per variant — every variant, no
   other key. A string body shows the same in every variant. `meta` is an
   optional one-line markdown note under the body (a source line). A heading
@@ -369,7 +376,7 @@ your agent drafted — drawn as chat bubbles, with the decision under it:
 - `draft` is the reply waiting for your decision: a **dashed** bubble on our
   side, after the messages, headed *Draft reply*. A chat needs messages, a
   draft or both.
-- `header` is markdown (the page's [images](#images-and-video) included), at
+- `header` is markdown (the page's [images](#assets) included), at
   most 64 KiB: what the agent knows about the person. It is drawn folded,
   *What we know*, above the messages; a tap unfolds it.
 - With `variants` (2 to 6 labels, each at most 24 characters), each
@@ -415,7 +422,7 @@ A mirrored Claude Code session may give `page_create` and `page_update`
 `blocks_path` in place of `blocks`: a JSON file of the blocks array, relative
 to the session's working directory (or absolute inside it). Exactly one of
 the two is taken. `muster-mirror` on the session's machine reads the file —
-resolved as [`page_asset_upload`'s `path`](#images-and-video) is: after
+resolved as [`page_asset_upload`'s `path`](#assets) is: after
 symlinks, inside the working directory, never a hidden file — and sends its
 contents as `blocks`, which muster checks like any others. A file over
 1024 KiB is refused with its size and the cap (*the file is 1025 KiB;
@@ -464,13 +471,90 @@ dispatched, so it must not wait for either (put its setup at its top level). Tal
 `muster.upload`: a message posted to the parent window directly is ignored.
 
 Inside the share page's frame the page has **no network**: `fetch`, images
-from elsewhere and fonts from elsewhere are refused by its policy. A small
+from elsewhere and fonts from elsewhere are refused by its policy, unless you
+granted the page [network](#capabilities) to named origins. A small
 image can be inline as a `data:` URI ([which ones a markdown block
 draws](#images-in-a-markdown-block)); a full-size image or a video is an
-[asset](#images-and-video). The policy cannot stop a top-level navigation, so the
+[asset](#assets). The policy cannot stop a top-level navigation, so the
 content is served only into a frame: a browser opening `/s/<token>/content`
 on its own (`Sec-Fetch-Dest: document`) gets the link's 404, and only muster's
 shell may frame it (`frame-ancestors 'self'`).
+
+## Capabilities
+
+Every page runs in the [sandbox](#what-a-viewer-sees): no network, no `eval`,
+no WebAssembly, no workers, no fullscreen, no pointer lock, no downloads, no
+camera or microphone, and every send from [your own view](#the-owners-view) of
+a scripted version confirmed (*Send as you?*). An agent that needs more for a
+page — a 3D view from a CDN library, a game, a dashboard that calls an API —
+asks with `page_capabilities_request`, and **you** grant it. Nothing is granted
+by default, and no setting grants a request on its own (unlike
+[sharing](#when-an-agent-shares)): you read each one first.
+
+| capability | what the page gets |
+|---|---|
+| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, `localhost` or a `.localhost` name, a port outside 1 to 65535, a bare `*`, a wildcard over a public suffix or over a domain with public suffixes beneath it (`*.co.uk`, `*.github.io`, `*.amazonaws.com`: the public suffix list), names for your own network (`.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`) and the DNS services that answer with your own machine's address (`nip.io`, `sslip.io`, `xip.io`, `lvh.me`, `localtest.me`, `vcap.me`, `lacolhost.com`, `traefik.me`), a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either; on a server with neither set there is nothing to compare against, so set `MUSTER_PUBLIC_URL`). At most 20. Without `workers`, `worker-src 'none'`. |
+| `wasm` | `'wasm-unsafe-eval'` in `script-src`: WebAssembly. |
+| `eval` | `'unsafe-eval'` in `script-src`. **A plain warning**: code built from text (`eval`, `new Function`) runs, which also makes injected text easier to run. Grant it only to a page you trust. |
+| `workers` | `worker-src blob:` (and network's origins): `new Worker(URL.createObjectURL(blob))`. |
+| `fullscreen` | `allow="fullscreen"` on the frame. |
+| `pointer-lock` | `allow-pointer-lock` in the sandbox. |
+| `downloads` | `allow-downloads` in the sandbox: an `<a download href="blob:…">` the page makes downloads. |
+| `camera`, `microphone` | **Your own view only.** `camera=*` / `microphone=*` in the content's and the shell's `Permissions-Policy`, and on the frame's `allow`. A share link's viewer never gets them, even when granted: a link's viewer is a stranger on their own device, and granting a page *your* camera is not a decision about theirs. |
+| `trusted-sends` | **Your own view only.** `muster.submit` from the page's own script is sent as you at once, without *Send as you?*; the response is still recorded as yours (`by_owner`). Never through a share link (a link's viewer's sends were never confirmed: they are the link's, not yours). |
+
+Whatever is granted, the page never gets `allow-same-origin`, top navigation,
+popups or modals; `frame-ancestors 'self'`, `form-action 'none'` and
+`base-uri 'none'` stay. Its script is never muster's origin and reaches muster
+only through the SDK.
+
+**Asking.** `page_capabilities_request{page_id, capabilities, origins?,
+reason?}` records what the page does not already have as its one pending
+request (a new one replaces it, and its card is withdrawn) and sends you a
+card: the page by its title, who asks, every capability and origin, the
+reason. A request for what the page already has, or the same request again,
+files nothing. New requests are limited per hour: 6 a page, 12 a requester
+(an agent, a session's machine, a script's token) and 20 for you across all
+your pages, counted from the pages' own logs (a restart forgets nothing). Each card decides only the request it describes: a
+card whose request was replaced before it was attached is withdrawn. **Grant** or **Not now**, from muster or your paired phone; an answer
+from a session is refused. A team's page files no card (no person is the
+team): its creator decides on the page's screen. A script publishing [over
+the API](#publishing-a-version-over-the-api) asks the same way.
+
+**The page's screen** lists what the page may do, the waiting request with
+**Grant** and **Decline**, a toggle for each capability and the network
+origins, one per line, with **Save** (behind *Change what this page may do*;
+a page with nothing granted or asked shows one closed *Capabilities*): you can
+turn each one off at any time. **Grant decides exactly the request the screen
+showed you**: if the agent replaced it since, your tap is refused (*That
+request changed. Review it again.*) and nothing is granted. Every change is
+logged on the page, under *Changes*: who requested, granted, revoked or
+declined what, and when. The log keeps the newest 20 requests and the newest
+50 decisions, each kind apart, so it always shows who asked last and what
+you decided. Only a person who may
+manage the page changes it: you, on a team's page its creator; never an
+agent, a share link's viewer or another member of the team.
+
+**A change applies the next time the page is opened** (the shell and the
+page are never cached). The frame's `sandbox` and `allow` attributes and the
+page's headers are built by one function from the same granted set, because
+a browser applies only what both say.
+
+**What you accept when you grant:**
+
+- **network**: a script loaded from an allowed origin runs as the page's own.
+  It can read everything the page shows and everything typed into it, and send
+  it to any allowed origin. Grant only origins you trust as much as the page.
+- **trusted-sends**: the page's script, including one loaded from an allowed
+  origin, can send responses as you as soon as you open the page, without a
+  confirm.
+- **A grant is for the page, not one version**: it applies to every version
+  the agent publishes later, as a share link shows the latest version.
+- **A revoke applies the next time the page is opened**: a view already open
+  keeps what it loaded until it reloads.
+- **An allowed name may resolve to your own machine or network**: muster
+  refuses the well-known names that do, but any domain's owner can point it
+  at a private address.
 
 ## Showing information
 
@@ -651,22 +735,39 @@ says **Over budget**. With no budget (left out or `0`) there is no bar, only
 *$2.10 today · no daily budget*; with a budget and no spend, *Budget $5.00 a
 day*. An empty `officers` says *No officers*.
 
-## Images and video
+## Assets
 
-The page's author attaches an image or a video **once**, and its blocks refer
-to it: a page can then carry full-size review media and short clips that a
-`data:` URI (inside the 512 KiB a version may hold) cannot.
+The page's author (or its owner, over the API) attaches a file **once**, and
+the page's blocks and script refer to it: full-size review media, a song, a
+3D model, a library like three.js, a stylesheet, a font, a WebAssembly module
+or a data file — anything a `data:` URI (inside the 512 KiB a version may
+hold) cannot carry.
 
 | | |
 |---|---|
-| types | PNG, JPEG, WebP, GIF, MP4, WebM: the type is **sniffed from the file's bytes**, and a declared type (the request's `Content-Type`, `page_asset_upload`'s `content_type`, or the file's extension) must be what the bytes are |
-| one asset | at most 15 MiB (or the upload store's `MUSTER_UPLOAD_MAX_BYTES`, if smaller) |
-| a page's assets | at most 100 MiB in all, and 200 assets |
+| images | PNG, JPEG, WebP, GIF, AVIF, SVG (an SVG is only ever an image: see [Never a page](#never-a-page)) |
+| video | MP4, WebM |
+| audio | MP3, Ogg (Vorbis or Opus), WAV, AAC, M4A, FLAC |
+| 3D | glTF binary (`.glb`) and JSON (`.gltf`), OBJ and MTL, STL (ASCII or binary), USDZ |
+| code and data | JavaScript, CSS, WebAssembly, JSON, CSV, plain text |
+| fonts | WOFF2, WOFF, TTF, OTF |
+| one asset | `MUSTER_PAGES_ASSET_MAX_BYTES` (200 MiB) |
+| a page's assets | `MUSTER_PAGES_ASSETS_MAX_BYTES` (1 GiB) in all, and `MUSTER_PAGES_ASSETS_MAX_COUNT` (200) assets |
+
+**The type is read from the file's bytes.** Every binary type has a
+signature, and the bytes decide; a declared type (the request's
+`Content-Type`, `page_asset_upload`'s `content_type`, `muster page asset add
+--type`, or the file's extension) must be one the bytes may be, or the file is
+refused (415) naming both. For a text file the bytes can say only that it IS
+text — UTF-8, no control bytes, not HTML or other markup (an SVG apart), not a
+PDF — so the declaration names which text it is (`.js`, `.css`, `.json`,
+`.csv`, `.obj`, `.mtl`, `.gltf`); undeclared, a text file is plain text (or
+JSON when it begins as JSON). A binary STL has no signature at all, so it is
+taken only when declared as STL. HTML is no asset type, whatever it is
+declared as.
 
 **Attaching one**, from where the file is (muster-server never reads an
-agent's disk, and the bytes never travel inside an MCP request). For now only
-a **mirrored Claude Code session** can: a dispatched agent is not offered the
-asset tools, and one that calls them is told so (a follow-up).
+agent's disk, and the bytes never travel inside an MCP request):
 
 - **A mirrored Claude Code session** calls `page_asset_upload{page_id, path}`,
   `path` relative to its working directory. Its host's `muster-mirror` takes
@@ -676,26 +777,111 @@ asset tools, and one that calls them is told so (a follow-up).
   and sends the file to `POST /mirror/pages/{id}/assets` with the host's
   mirror token and the calling session; the call goes on to muster with the
   asset's id, and answers its `ref`. An older `muster-mirror` forwards the path
-  and muster answers that the host must be updated.
+  and muster answers that the host must be updated. Only the page's
+  **author** adds one this way: the route acts for the host that made the
+  page; any other page — another owner's, or the same owner's made by an agent
+  or another host — answers 404.
+- **The page's owner, over the API** — a script, or a dispatched agent handed
+  the owner's personal token — runs `muster page asset add <page-id> <file>`
+  (`--type` to name a text file's type, `--name` to store it under another
+  name), which sends the file to `POST /api/pages/{id}/assets?filename=<name>`
+  with the body as the file's bytes. The door is the [publish
+  API's](#publishing-a-version-over-the-api): the owner's own personal API
+  token only (the hook token and every other bearer 403, a session or none
+  401), and it reaches every page the owner owns — an agent's or a session's
+  included — and no other (another person's, or a team's, is the 404 of no such
+  page). The answer is the asset's record, with its `ref`.
 
-Muster checks the bytes again whatever sent them, and only the page's
-**author** may add one: the route acts for the host that made the page; any
-other page — another owner's, or the same owner's made by an agent or another
-host — answers 404.
-A refused file stores nothing; the two caps refuse with their own codes,
-`asset_too_large` (the one asset's) and `page_assets_full` (the page's),
-before a byte is read when the length is known.
+A dispatched agent is not offered the asset tools; one that calls them is told
+to use `muster page asset add` with its owner's token.
+
+Muster checks the bytes again whatever sent them. A refused file stores
+nothing; the two caps refuse with their own codes, `asset_too_large` (the one
+asset's) and `page_assets_full` (the page's or the count), before a byte is
+read when the length is known, and the page's total is counted again under
+its row's lock.
 
 **Using one:** attach after `page_create` (a new page has no assets yet), then
 publish a version whose blocks use the `ref`:
 
-- markdown: `![what it shows](asset:<id>)` draws the image, or a video player
-  for a video;
-- html: `<img src="asset:<id>">`, `<video src="asset:<id>" controls>`, or the
-  reference anywhere in the page's own script.
+| in the page | the asset |
+|---|---|
+| markdown `![what it shows](asset:<id>)` | an image, a video player for a video, an audio player for audio (any other kind is left as written) |
+| `<img src="asset:<id>">`, `<video src="asset:<id>" controls>`, `<audio src="asset:<id>" controls>`, a `<source>` or a `poster` | an image, video or audio |
+| `<script src="asset:<id>"></script>` | a JavaScript asset, run **in its place, in order** with the page's own scripts (a `type="module"` one as a module) |
+| `<link rel="stylesheet" href="asset:<id>">` | a CSS asset, applied in its place; an `asset:<id>` inside it names a font (or a loaded image) |
+| `url(asset:<id>)` in the page's own `<style>` | a font |
+| `await muster.asset("asset:<id>")` | `{url, type, size}`: a `blob:` URL of it (a stream's URL for a streamed video), for anything that takes a URL |
+| `await muster.assetBytes("asset:<id>")` | its bytes, an `ArrayBuffer`: a glTF or STL model to parse, a WebAssembly module, JSON or CSV |
+
+Name the asset by its whole `asset:<id>` in the page's script, as anywhere
+else: a version's assets are the `asset:<id>` references its blocks hold, so
+a bare id names an asset only if the version also refers to it that way.
+
+The page goes in only once the scripts, stylesheets and fonts it names have
+arrived (or failed: a failed script is skipped, marked
+`data-muster-asset="failed"`); images and video fill in as they arrive, as
+before. A model loader that fetches its file by URL cannot: the frame has no
+network, `blob:` URLs included — use `assetBytes` and the loader's parse
+(three.js's `GLTFLoader.parse(bytes, "", onLoad)`). A WebAssembly module
+compiles only where the page's policy allows it (`'wasm-unsafe-eval'`, a
+per-page capability).
 
 A version may refer only to its own page's assets: naming another page's (or
-one that does not exist) refuses the version, naming it.
+one that does not exist) refuses the version, naming it. A gallery's items
+must be images.
+
+### How a page gets its assets
+
+The page's frame has no network. The shell — muster's own document around it —
+fetches each asset the version refers to (a link's with no credentials,
+through its token; the owner's with their session) and hands the bytes to the
+frame, where the SDK makes a `blob:` URL of each. A script or stylesheet
+asset becomes an inline script or style element of its text, and a font a
+`data:` URL, so the frame's policy needs no new source: it already runs the
+page's inline script and style.
+
+**A video or audio asset can stream** — play before it has all arrived — where
+the frame's policy lets its media elements play one: the shell then asks
+muster for a **stream** of it instead (`GET …/assets/{id}/stream`), a
+short-lived capability URL (`/page-media/<cap>`, four hours) for that one
+asset of that page, which the element reads in ranges (206), as it reads any
+video. A link's stream ends the moment the link is revoked or the version
+stops using the asset. The frame's policy plays one only when its
+`media-src` names the stream route (`<origin>/page-media/`); today's policy
+does not (it is the per-page capabilities' to grant), so the shell hands every
+video over whole, as before, and the page shows meanwhile. A stream that will
+not play is fetched whole. Until then the stream routes answer 404. A stream
+is the one asset response that is `Cross-Origin-Resource-Policy:
+cross-origin`: its reader is the frame's player, whose origin is not
+muster's; its cap is the credential.
+
+### Never a page
+
+Every asset response — SVG and JavaScript included — goes out as its own
+type, never HTML; as an **attachment** (opening its address downloads it);
+with `X-Content-Type-Options: nosniff`; and under a sandbox policy that
+allows nothing (`default-src 'none'; frame-ancestors 'none'; sandbox`), so
+were it rendered as a document anyway it would have an opaque origin and run
+no script. And it is served only to the shell's fetch or, for a stream, a
+media element: a request the browser marks as a script, a stylesheet, a
+frame, an image or a navigation (`Sec-Fetch-Dest`) is refused, so a page's
+JavaScript asset can never run as a script of muster's origin. An SVG in an
+`<img>` runs no script in any browser.
+
+**Ranges.** Every asset route answers a `Range` (one range: 206 with its
+`Content-Range`, a suffix `bytes=-N` too; past the end 416), and the whole
+file without one. An open range (`bytes=N-`, a media element's) is answered
+with at most 8 MiB, and the element asks for the rest. A link's byte budget
+(all its viewers, a minute) is 2 GiB, or four whole views of a page at its
+asset cap (`MUSTER_PAGES_ASSETS_MAX_BYTES`), or one asset at its cap,
+whichever is most — so every asset can be served whole — and counts what
+each read serves: a range's length, not the file's size. A `HEAD` is
+answered from the record, spending nothing. An upload has no fixed
+time limit: it has as long as it keeps arriving — at most a minute with no
+byte, and on average at least 64 KiB a second once its first minute has
+passed — and one that stalls or trickles is refused (408 `too_slow`)
+within about a minute of falling behind, freeing its upload slot.
 
 ### Images in a markdown block
 
@@ -704,7 +890,7 @@ is shown as the text it was written as:
 
 | written | drawn as |
 |---|---|
-| `![what it shows](asset:<id>)` | the asset: an image, or a video player for a video |
+| `![what it shows](asset:<id>)` | the asset: an image, a video player for a video, an audio player for audio |
 | `![what it shows](data:image/png;base64,…)` — `png`, `jpeg`, `webp` or `gif`, base64 that decodes | an `<img>` of it, at most the column's width |
 
 Not drawn: an `http(s)` address (the frame has no network), an SVG
@@ -1435,7 +1621,7 @@ the team (viewer and up) sees it:
   you. Everyone's responses from the page's own view count together toward
   its cap (1,000 per page, the same as one link's), not 1,000 each. Files
   can't be sent from a team page yet: a file field there says so. The
-  page's own [images and video](#images-and-video) are shown to everyone on
+  page's own [images and video](#assets) are shown to everyone on
   the team, as the page is.
 - **Share** works for anyone on the team: one tap makes the page's link
   public, or shows it again if it already has one. The link's row names who
@@ -1543,7 +1729,7 @@ view draws an empty placeholder that fills itself from muster.)
 
 ## Files
 
-A file sent through a page's link — and the author's [assets](#images-and-video)
+A file sent through a page's link — and the author's [assets](#assets)
 — is stored in the uploads bucket under the
 page's own prefix, `pages/<page id>/<random id>` — **not** under `uploads/`,
 whose lifecycle rule expires objects after days. It is kept until its page is
@@ -1585,7 +1771,7 @@ deleted, the page is kept and Delete can be pressed again).
 
 `/s/<token>` is a thin page: your server's [branding](branding.md) (logo and
 display name, when set; no muster mark) and the page's title in [one slim
-header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly:
+header](#the-page-itself), and a frame of the page. The page itself is served at `/s/<token>/content` with exactly this, for a page granted no [capability](#capabilities) (each capability changes exactly what its row says; a link's viewer never gets the camera, the microphone or trusted sends):
 
 ```
 Content-Security-Policy: sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
@@ -1601,13 +1787,13 @@ The `sandbox` is an HTTP header, so the page has an opaque origin even when
 it is opened directly: its script is never muster's, cannot read a muster
 cookie, and its requests carry `Origin: null`. The page cannot open a window
 or navigate the viewer's tab (no `allow-popups`, no `allow-top-navigation` of
-any kind). A click on a link in it is sent to the parent, which opens the
+any kind), whatever it is granted. A click on a link in it is sent to the parent, which opens the
 address in a new tab only if it is an `http(s)` URL or a path naming one of
 muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only by
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the
-shell, the content and an [asset](#images-and-video)), read no
+shell, the content and an [asset](#assets)), read no
 cookie: the token is their only credential. (In [your own
 view](#the-owners-view) the parent posts to `/pages/{id}/versions/{v}/submit`
 or `/upload` instead, with your session, same-origin, as every write of
@@ -1690,17 +1876,23 @@ means a push service accepted it, not that the device showed it.
 | responses per link (not yours) | 1000, files included |
 | files per link (not yours) | 50, each at most `MUSTER_UPLOAD_MAX_BYTES` |
 | a page's files in all | `MUSTER_PAGES_UPLOAD_BYTES` (500 MiB) |
-| one author asset | 15 MiB; PNG, JPEG, WebP, GIF, MP4 or WebM |
-| a page's author assets | 100 MiB and 200 assets in all |
+| one author asset | `MUSTER_PAGES_ASSET_MAX_BYTES` (200 MiB; at most 4 GiB); the [asset types](#assets) |
+| a page's author assets | `MUSTER_PAGES_ASSETS_MAX_BYTES` (1 GiB) and `MUSTER_PAGES_ASSETS_MAX_COUNT` (200) assets in all |
+| one ranged asset read | one range; an open one (`bytes=N-`) at most 8 MiB |
+| a media stream's cap | 4 hours, and only while its link is live and the version uses the asset |
 | page uploads in flight | 2 per link, 8 on the server (apart from the composer's), 1 minute each |
 | submits per link | 300 a minute (yours: per page) |
 | uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
-| asset bytes per link, all viewers | 2 GiB a minute |
+| asset bytes per link, all viewers | 2 GiB a minute, or 4 × `MUSTER_PAGES_ASSETS_MAX_BYTES`, or one asset at its cap, whichever is most |
 | failed link lookups per client address | 60 a minute, then 429 |
 | one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
 | a `blocks_path` file | 1024 KiB |
 | one MCP request (any other tool or method) | 64 KiB |
+| a page's [network](#capabilities) origins | 20, each at most 200 characters |
+| a capability request's reason | 500 characters (cut) |
+| a page's capability log | the newest 20 requests and the newest 50 decisions |
+| new capability requests an hour | 6 a page, 12 a requester, 20 an owner |
 
 The MCP request bound is one constant (`mirror.MaxMCPRequestBytes`, derived
 from the page limit) read by both hops a mirrored session's call crosses:
@@ -1745,7 +1937,22 @@ blocks to test a large page.
 - **Require the viewer's email** per link.
 - **An asset from an opencode session**: a mirrored opencode session is not
   offered the page tools.
-- **Streaming an asset**: the shell fetches each asset whole, so a video
-  does not start before it has arrived (the rest of the page shows meanwhile).
-- **An asset from a dispatched agent**: the asset tools are a mirrored
-  session's only, for now.
+- **A streamed video by default**: the stream route, its caps and the shell's
+  side are built, but the frame plays a stream only once its page's policy's
+  `media-src` names the stream route. No [capability](#capabilities) adds it yet
+  (the stream source must name the origin the page is served on), so a video
+  plays once it has all arrived.
+- **A loader that fetches by URL inside the frame** (`fetch`, an
+  `XMLHttpRequest`, a Worker): the frame has no network, `blob:` included;
+  read the bytes with `muster.assetBytes`.
+- **An image named only inside a stylesheet asset** shows only if it arrived
+  before the stylesheet was applied; name it in an `<img>` too, or as a font.
+- **Capabilities in a session's panel**: the owner's view framed in a
+  session's panel sits in that panel's own sandboxed frame, which grants no
+  fullscreen, pointer lock, downloads, camera or microphone; open the page on
+  its own for those.
+- **A capability card's "Open the page" button**: the card names the page by
+  its title; open it from Pages to see the request on its screen.
+- **A separate origin for pages**: a page still runs on muster's host, so it
+  never gets `allow-same-origin` (and so no storage of its own); that waits
+  for a dedicated pages domain.

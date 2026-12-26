@@ -110,7 +110,7 @@ type doctorCheck struct {
 var doctorChecks = []string{
 	"server", "manifest", "hook-token", "database", "mirror-hosts", "this-host",
 	"mirror-service", "tmux", "sign-in", "push", "dictation", "features", "officers",
-	"mcp-endpoint", "mcp-registration", "ask-hook", "usage-ping",
+	"mcp-endpoint", "mcp-registration", "ask-hook", "usage-ping", "error-reports",
 }
 
 // doctorSystem is everything doctor reads from THIS machine, injected so each
@@ -218,6 +218,15 @@ type serverReport struct {
 	// Officers is each of the caller's officers and what is in its way
 	// (internal/api.DoctorOfficer): nil from a server that predates it.
 	Officers *[]serverOfficer `json:"officers"`
+	// ErrorReports is whether the server sends its error log to an intake
+	// (internal/api.DoctorErrorReports): nil from a server that predates it.
+	ErrorReports *struct {
+		On          bool       `json:"on"`
+		Target      string     `json:"target"`
+		LastSuccess *time.Time `json:"last_success"`
+		LastAttempt *time.Time `json:"last_attempt"`
+		LastError   string     `json:"last_error"`
+	} `json:"error_reports"`
 }
 
 // serverOfficer is the part of one officer's doctor entry this client prints.
@@ -322,6 +331,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 	d.checkMCPRegistration()
 	d.checkAskHook()
 	d.checkUsagePing()
+	d.checkErrorReports()
 
 	failed := d.print()
 	d.printFeatures()
@@ -1839,6 +1849,53 @@ func (d *doctorRun) checkUsagePing() {
 		s = "this machine's muster-mirror OFF (" + dec.Why + " in " + env + ")"
 	}
 	d.add(name, statusPass, s+" — what is sent: docs/usage-ping.md", "")
+}
+
+// ErrorReportsOffer is the doctor's one line offering error reports when
+// they are off: exactly what would be sent, and how to turn it on. THE ONE
+// SENTENCE: deploy/install.sh prints the same list (a test pins the two).
+//
+// 🔴 IT OFFERS NO PROJECT INTAKE: none is published yet (deploy/install.sh's
+// ERROR_REPORT_URL is empty), so the line says so plainly, and names the two
+// settings for an intake the operator runs or is given.
+const ErrorReportsOffer = "off — the error log stays on the server. The muster project does not take error reports yet; " +
+	"to send them to an intake you run or were given, set MUSTER_ERROR_REPORT_URL and MUSTER_ERROR_REPORT_TOKEN (docs/errors.md): " +
+	"every 15 minutes it then sends " + errorReportsSent
+
+// errorReportsSent is what is sent, as one line: tests/install-error-reports-test.sh
+// finds it in this file, verbatim, and in deploy/install.sh's question.
+const errorReportsSent = "each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
+
+// checkErrorReports says whether the server sends its error log to an
+// intake and when that last worked. Informational: off is a PASS (it is the
+// default, and the line offers it), and so is on with a failing last attempt,
+// whose line names the failure: the error log itself is unaffected.
+func (d *doctorRun) checkErrorReports() {
+	const name = "error-reports"
+	if d.skipped(name) || d.needsReport(name) {
+		return
+	}
+	er := d.report.ErrorReports
+	switch {
+	case er == nil:
+		d.add(name, statusSkip, "the server predates error reports", "")
+	case !er.On:
+		d.add(name, statusPass, ErrorReportsOffer, "")
+	default:
+		s := "ON — to " + er.Target
+		switch {
+		case er.LastError != "":
+			s += "; the last report FAILED: " + er.LastError
+			if er.LastSuccess != nil {
+				s += " (the last success was " + er.LastSuccess.UTC().Format(time.RFC3339) + ")"
+			}
+		case er.LastSuccess != nil:
+			s += "; the last report succeeded at " + er.LastSuccess.UTC().Format(time.RFC3339)
+		default:
+			s += "; nothing sent yet (the first report goes a minute after the server starts, then every 15 minutes)"
+		}
+		d.add(name, statusPass, s, "")
+	}
 }
 
 // printFeatures lists the server's features below the checks: each one's

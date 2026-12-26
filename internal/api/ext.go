@@ -11,7 +11,6 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/askattempt"
-	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/branding"
 	"github.com/ZacxDev/muster/internal/ccfailover"
@@ -22,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -541,6 +541,13 @@ type Extensions struct {
 	// retention sweep; nil (no database) and the page says so.
 	ErrorLog   *errlog.Recorder
 	ErrorStore errlog.Store
+	// ErrorReporter is this server's opt-in reporter (MUSTER_ERROR_REPORT_URL;
+	// error_reports.go): nil — the default — sends nothing, and `muster
+	// doctor` says reporting is off. ErrorIntake is this server acting as an
+	// intake for other installs' reports (POST /api/error-reports): with a
+	// database, always; nil answers 404.
+	ErrorReporter *errlog.Reporter
+	ErrorIntake   errlog.IntakeStore
 
 	// FleetReport is the fleet-report request's configuration
 	// (MUSTER_FLEET_REPORT_SENDERS, MUSTER_FLEET_REPORT_PATHS;

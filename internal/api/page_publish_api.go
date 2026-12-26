@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 )
@@ -64,6 +65,9 @@ type pagePublishBody struct {
 	Blocks    json.RawMessage `json:"blocks"`
 	Notify    bool            `json:"notify"`
 	IfVersion *int            `json:"if_version"`
+	// Capabilities, when present, ASKS the owner for them after the version is
+	// published (page_caps.go requestPageCaps): never a grant.
+	Capabilities *pageCapsInput `json:"capabilities"`
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
@@ -104,6 +108,14 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
+	// A capability request is checked BEFORE anything is published, so a bad
+	// allowlist publishes nothing.
+	if in.Capabilities != nil {
+		if _, err := pages.ParseCaps(in.Capabilities.Capabilities, in.Capabilities.Origins, s.pageSelfHosts()); err != nil {
+			s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "capabilities: " + strings.TrimPrefix(err.Error(), pages.ErrCaps.Error()+": ")})
+			return
+		}
+	}
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
 		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion})
@@ -131,8 +143,21 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.pageUpdated(pagePublishSender(p.UserID, tok.ID), pageUpdatedRef{id: pg.ID, owner: pg.OwnerID, version: v.Version, title: pg.Title,
 			creator: pg.Creator, from: pagePublishFrom(tok.Name)})
 	}
-	s.writeJSON(w, http.StatusCreated, withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
-		"size": pageSizeLine(size)}, blocks))
+	out := withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
+		"size": pageSizeLine(size)}, blocks)
+	if in.Capabilities != nil {
+		// The owner is ASKED (a card, or the page's screen); the answer's
+		// "capabilities" says what is pending and what the page has.
+		by := pagePublishLabel(tok.Name)
+		req, bad := s.requestPageCaps(ctx, attention.Asker{System: true, Label: by}, toolCaller{}, pg, by, *in.Capabilities)
+		if bad != "" {
+			req = map[string]any{"error": bad}
+		}
+		delete(req, "next")
+		delete(req, "page_id")
+		out["capabilities"] = req
+	}
+	s.writeJSON(w, http.StatusCreated, out)
 }
 
 // readPagePublishBody reads the request under pagePublishMaxBody (413 past
@@ -152,7 +177,7 @@ func readPagePublishBody(w http.ResponseWriter, r *http.Request) (pagePublishBod
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return in, "the body is one JSON object {title?, blocks, notify?, if_version?}: " + err.Error(), http.StatusBadRequest
+		return in, "the body is one JSON object {title?, blocks, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
 	}
 	if dec.More() {
 		return in, "the body is one JSON object, and something follows it", http.StatusBadRequest

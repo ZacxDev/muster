@@ -124,7 +124,7 @@ links never change. A version is never dropped while it is referenced: the
 any version a **response** was sent at are kept. If every older version is one
 of those, the run fails with the page's own "too many versions" reason, as any
 other page's would. Every other page keeps the plain cap. A dropped version
-that showed one of the page's [images or video](pages.md#images-and-video)
+that showed one of the page's [images or video](pages.md#assets)
 takes only its use of it: the file stays the page's (listed, and served to any
 kept version that shows it) until you delete it, which is allowed once no
 kept version shows it, or until the page is deleted.

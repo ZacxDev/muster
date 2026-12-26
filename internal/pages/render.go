@@ -19,24 +19,29 @@ import (
 // ---------------------------------------------------------------------------
 // THE SANDBOX (docs/design/pages.md#the-sandbox).
 //
-// 🔴 ContentCSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY THE
-// FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
+// 🔴 THE CONTENT'S CSP IS AN HTTP HEADER ON EVERY CONTENT RESPONSE, NOT ONLY
+// THE FRAME'S sandbox ATTRIBUTE. `sandbox` without allow-same-origin gives the
 // document an OPAQUE origin however it is reached — framed by the shell,
 // opened directly in a tab, fetched — so agent-written script is never
 // muster's origin: it cannot read document.cookie (it throws), storage, or any
 // muster window, and its requests carry `Origin: null`, which every
-// cookie-authenticated write refuses (requireSameOrigin). connect-src 'none'
-// and no external img/font/media source leave page script NO network at all:
-// it reaches muster only through the shell's relay (ShellScript), which calls
-// the two capability routes itself with credentials omitted.
+// cookie-authenticated write refuses (requireSameOrigin). With nothing granted,
+// connect-src 'none' and no external img/font/media source leave page script
+// NO network at all: it reaches muster only through the shell's relay
+// (ShellScript), which calls the two capability routes itself with
+// credentials omitted. What a page's OWNER grants it beyond that (network to
+// named https origins, WebAssembly, eval, workers, fullscreen, pointer lock,
+// downloads; in their own view the camera, the microphone and trusted sends)
+// is capabilities.go's, and PolicyFor builds the header from the granted set.
 //
-// The flags are ContentSandbox, and the frame's attribute and this header use
-// the SAME constant: a browser applies the intersection of the two, so a flag
-// in only one of them is a flag the page does not have.
+// The flags are Policy.Sandbox, and the frame's attribute and this header use
+// the SAME string from the same PolicyFor: a browser applies the intersection
+// of the two, so a flag in only one of them is a flag the page does not have.
 //
-// No allow-top-navigation (of any kind), allow-popups, allow-modals or
-// allow-downloads: page script cannot move the viewer's tab, open a window,
-// show a dialog or download a file. A LINK in the page still opens: the SDK
+// No allow-top-navigation (of any kind), allow-popups or allow-modals, whatever
+// is granted (allow-downloads only with the downloads capability): page script
+// cannot move the viewer's tab, open a window or show a dialog. A LINK in the
+// page still opens: the SDK
 // sends a click on one to the shell ({op:"open", href}, over its private
 // port), and the SHELL checks the address (an http(s) URL, or a path naming
 // one of muster's routes: internal/siteroutes) and opens it in a new tab,
@@ -47,45 +52,11 @@ import (
 // origin may frame it (measured in Chromium by e2e/tests/pages.spec.ts, whose
 // stranger reads the page through the shell's frame).
 //
-// TestTheContentHeadersAreExactlyTheSandbox (and the api route tests) assert
-// the WHOLE value of each, so a weakened policy is a red test, not a review
+// TestTheContentHeadersAreExactlyTheSandbox and
+// TestEachCapabilityIsExactlyItsPolicy (and the api route tests) assert the
+// WHOLE value of each, so a weakened policy is a red test, not a review
 // comment.
 // ---------------------------------------------------------------------------
-
-// ContentSandbox is the content document's sandbox flags: the frame's
-// sandbox attribute (Shell) and the sandbox directive of ContentCSP.
-const ContentSandbox = "allow-scripts allow-forms"
-
-// ContentCSP is the content document's Content-Security-Policy.
-const ContentCSP = "sandbox " + ContentSandbox + "; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
-	"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
-
-// ContentPermissionsPolicy denies the content document every powerful
-// feature (the app's own policy grants the microphone to muster's pages).
-const ContentPermissionsPolicy = "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()"
-
-// ContentHeaders is every header a content document is served with, exactly.
-func ContentHeaders() map[string]string {
-	return map[string]string{
-		"Content-Security-Policy":      ContentCSP,
-		"X-Content-Type-Options":       "nosniff",
-		"X-Frame-Options":              "SAMEORIGIN",
-		"Referrer-Policy":              "no-referrer",
-		"Cross-Origin-Resource-Policy": "same-origin",
-		"Permissions-Policy":           ContentPermissionsPolicy,
-		"Cache-Control":                "no-store",
-		"Content-Type":                 "text/html; charset=utf-8",
-	}
-}
-
-// SetContentHeaders sets ContentHeaders on h, REPLACING whatever the app's
-// middleware set (its page CSP allows script from 'self' with the origin
-// intact; this one does not).
-func SetContentHeaders(h http.Header) {
-	for k, v := range ContentHeaders() {
-		h.Set(k, v)
-	}
-}
 
 // ShellCSP is the shell's Content-Security-Policy for a script nonce: its one
 // script, its own styles, the brand logo, and frames of this origin only.
@@ -234,11 +205,7 @@ func Content(v Version, o RenderOptions) string {
 		blocks.WriteString(renderBlock(blk, o))
 		blocks.WriteString("\n")
 	}
-	ids := make([]string, 0, len(o.Assets))
-	for _, a := range o.Assets {
-		ids = append(ids, a.PublicID)
-	}
-	b.WriteString(sdkScript(v, blocks.String(), ids))
+	b.WriteString(sdkScript(v, blocks.String(), o.Assets))
 	b.WriteString("</script></head>\n<body><main class=\"mp\"></main></body></html>\n")
 	return b.String()
 }
@@ -280,7 +247,7 @@ func renderBlock(b Block, o RenderOptions) string {
 		return `<section class="mp-block mp-markdown"><pre>` + esc(b.Text) + `</pre></section>`
 	case BlockHTML:
 		// 🔴 VERBATIM, ON PURPOSE: this is the page's own markup and script.
-		// It runs inside the sandbox (ContentCSP), never as muster.
+		// It runs inside the sandbox (PolicyFor's CSP), never as muster.
 		return `<section class="mp-block mp-html">` + b.HTML + `</section>`
 	case BlockQuestion:
 		input := `<input type="text" id="` + id + `-a" name="answer" maxlength="4000"` + req(b.Required) + `>`
@@ -484,8 +451,9 @@ func MarkdownImageDrawn(m string) bool {
 }
 
 // markdownWithAssets is markdown text through o.Markdown, with each
-// ![alt](asset:<id>) naming one of o.Assets drawn as that asset: an <img>, or a
-// <video controls> for a video, its src the reference itself (the SDK puts the
+// ![alt](asset:<id>) naming one of o.Assets drawn as that asset: an <img> for
+// an image, a <video controls> for a video, an <audio controls> for audio (any
+// other kind is left as written), its src the reference itself (the SDK puts the
 // asset's blob: URL in its place, sdkScript) — and each inline
 // ![alt](data:image/png|jpeg|webp|gif;base64,...) (markdownDataImage) drawn as
 // an <img> of it (the content document's policy allows img-src data:). Any
@@ -525,9 +493,18 @@ func markdownWithAssets(text string, o RenderOptions) string {
 				return m
 			}
 			alt, src := html.EscapeString(sub[1]), AssetScheme+sub[2]
-			tag := `<img src="` + src + `" alt="` + alt + `">`
-			if IsVideo(ct) {
+			var tag string
+			switch {
+			case IsImage(ct):
+				tag = `<img src="` + src + `" alt="` + alt + `">`
+			case IsVideo(ct):
 				tag = `<video src="` + src + `" controls playsinline preload="metadata" aria-label="` + alt + `"></video>`
+			case IsAudio(ct):
+				tag = `<audio src="` + src + `" controls preload="metadata" aria-label="` + alt + `"></audio>`
+			default:
+				// A model, script, font or data file is the page's script's
+				// to use (muster.asset), not a picture: left as written.
+				return m
 			}
 			return hold(m, tag)
 		})
@@ -634,7 +611,8 @@ func jsString(s string) string {
 // and the page's blocks (markup, its whole HTML, as one string).
 //
 // 🔴 IT HOLDS NO CREDENTIAL AND MAKES NO REQUEST: the document has no network
-// (ContentCSP), and the token is the shell's, not the SDK's. The parent is
+// (PolicyFor's CSP, unless its owner granted network to named origins), and
+// the token is the shell's, not the SDK's. The parent is
 // muster's shell because only 'self' may frame the document (frame-ancestors).
 //
 // 🔴 EVERYTHING BETWEEN THE PAGE AND THE SHELL GOES OVER ONE PRIVATE PORT THE
@@ -669,21 +647,27 @@ func jsString(s string) string {
 // What the page sends is NOT checked here: in the owner's view the SHELL
 // shows it to the owner and posts it only on their own tap (ShellScript);
 // through a link it is recorded, as it always was.
-func sdkScript(v Version, blocks string, assets []string) string {
-	ids, _ := json.Marshal(assets)
-	if assets == nil {
-		ids = []byte("[]")
+func sdkScript(v Version, blocks string, assets []Asset) string {
+	list, types, sizes := make([]string, 0, len(assets)), map[string]string{}, map[string]int64{}
+	for _, a := range assets {
+		list = append(list, a.PublicID)
+		types[a.PublicID], sizes[a.PublicID] = a.ContentType, a.Size
 	}
+	ids, _ := json.Marshal(list)
+	typesJSON, _ := json.Marshal(types)
+	sizesJSON, _ := json.Marshal(sizes)
 	return `(function(){"use strict";
 var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p&&Object.getOwnPropertyDescriptor(p,k);return x&&x.get;},
  PM=MessagePort.prototype.postMessage,RAF=W.requestAnimationFrame,AEL=EventTarget.prototype.addEventListener,SIP=Event.prototype.stopImmediatePropagation,
  DE=EventTarget.prototype.dispatchEvent,EV=W.Event,P=W.Promise,ST=W.setTimeout,BL=W.Blob,COU=URL.createObjectURL,
+ PT=P.prototype.then,BT=BL.prototype.text,BAB=BL.prototype.arrayBuffer,FRD=W.FileReader,FRU=FRD&&FRD.prototype.readAsDataURL,
  QSA=Document.prototype.querySelectorAll,CLO=Element.prototype.closest,SA=Element.prototype.setAttribute,RA=Element.prototype.removeAttribute,GA=Element.prototype.getAttribute,ML=HTMLMediaElement.prototype.load,
  gTag=gd(Element.prototype,"tagName"),gPar=gd(Node.prototype,"parentNode"),
  gSrc=gd(MessageEvent.prototype,"source"),gData=gd(MessageEvent.prototype,"data"),gPorts=gd(MessageEvent.prototype,"ports"),
  gTarget=gd(Event.prototype,"target"),gFocus=gd(Document.prototype,"activeElement"),gTop=gd(Element.prototype,"scrollTop"),gRS=gd(Document.prototype,"readyState"),
  SE=D.scrollingElement||D.documentElement,
- BLOCKS=` + jsString(blocks) + `,ASSETS=` + string(ids) + `,PH=` + jsString(assetPlaceholder) + `,urls=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
+ BLOCKS=` + jsString(blocks) + `,ASSETS=` + string(ids) + `,TYPES=` + string(typesJSON) + `,SIZES=` + string(sizesJSON) + `,PH=` + jsString(assetPlaceholder) + `,urls=Object.create(null),
+ blobs=Object.create(null),texts=Object.create(null),datas=Object.create(null),streamed=Object.create(null),settled=Object.create(null),waits=Object.create(null),loading=false,port=null,shown=false,waitedDCL=false,queued=false,seq=0,waiting=Object.create(null),tries=0;
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
@@ -709,19 +693,95 @@ function fill(a){
   R(RA,e,["data-muster-asset"]);
   if(t==="SOURCE"){var p=R(gPar,e,[]);if(p instanceof HTMLMediaElement)R(ML,p,[]);}}
 }
+// AN ASSET THE PAGE'S CODE USES (asset.go, docs/pages.md "Assets"). The
+// frame has no network, so nothing here loads by URL from muster: each asset
+// comes from the shell as a Blob, and
+//  - a script element whose src is asset:<id> (a JavaScript asset) becomes
+//    an INLINE script of its text, and a stylesheet link whose href is
+//    asset:<id> (a CSS asset) a style element of its text, each in its
+//    place, so they run in
+//    document order with the page's own (the content policy's
+//    'unsafe-inline', which a page's script has anyway: no source is added);
+//  - a font asset the page's styles name (url(asset:<id>)) becomes a data:
+//    URL (font-src data:);
+//  - show() waits for those (the scripts and stylesheets the page's markup
+//    names, and every font) before the page goes in; images and video fill
+//    in after, as before;
+//  - muster.asset(id) is {url, type, size} (a blob: URL, or a stream's),
+//    and muster.assetBytes(id) its bytes as an ArrayBuffer (a model, a
+//    WebAssembly module, JSON).
+//  - a video or audio asset is asked for as a STREAM: the shell answers a
+//    stream's URL when the frame may play one (page_asset_stream.go), and
+//    the Blob otherwise; a stream that will not play is fetched whole.
+function kind(a){var t=TYPES[a]||"";return t==="text/javascript"?"script":t==="text/css"?"style":t.indexOf("font/")===0?"font":t.indexOf("video/")===0||t.indexOf("audio/")===0?"media":"";}
+function code(a){var k=kind(a);return k==="font"||(k==="script"||k==="style")&&BLOCKS.indexOf("asset:"+a)>=0;}
+function ready(){for(var i=0;i<ASSETS.length;i++)if(code(ASSETS[i])&&!settled[ASSETS[i]])return false;return true;}
+function settle(a){
+ settled[a]=true;var w=waits[a]||[];delete waits[a];for(var i=0;i<w.length;i++)w[i]();
+ if(!shown){if(ready())later();return;}
+ if(urls[a])fill(a);else mark(a,"failed");
+}
+function got(a,x,done){
+ if(x instanceof BL){
+  blobs[a]=x;try{urls[a]=R(COU,URL,[x]);}catch(e){}
+  var k=kind(a);
+  if(k==="script"||k==="style"){R(PT,R(BT,x,[]),[function(t){texts[a]=t;done();},done]);return;}
+  if(k==="font"&&FRD){var fr=new FRD();fr.onload=function(){datas[a]=String(fr.result);done();};fr.onerror=done;R(FRU,fr,[x]);return;}
+ }else if(x&&typeof x.stream==="string"){urls[a]=x.stream;streamed[a]=true;}
+ done();
+}
 function load(){
  if(loading)return;loading=true;
- ASSETS.forEach(function(a){send("asset",a,null,function(ok,x){
-  if(ok&&x instanceof BL){try{urls[a]=R(COU,URL,[x]);}catch(e){}}
-  if(!shown)return;if(urls[a])fill(a);else mark(a,"failed");
+ ASSETS.forEach(function(a){send("asset",a,kind(a)==="media",function(ok,x){
+  if(ok)got(a,x,function(){settle(a);});else settle(a);
  });});
+}
+// whole is a streamed asset fetched whole after its stream would not play:
+// every element still playing the stream's URL is given the Blob's.
+function whole(a){
+ if(!streamed[a])return;streamed[a]=false;var old=urls[a];
+ send("asset",a,false,function(ok,x){
+  if(!(ok&&x instanceof BL)){delete urls[a];mark(a,"failed");return;}
+  blobs[a]=x;try{urls[a]=R(COU,URL,[x]);}catch(e){return;}
+  var l=R(QSA,D,['[src="'+old+'"]']);
+  for(var i=0;i<l.length;i++){var e=l[i];R(SA,e,["src",urls[a]]);
+   if(R(gTag,e,[])==="SOURCE"){var p=R(gPar,e,[]);if(p instanceof HTMLMediaElement)R(ML,p,[]);}}
+ });
+}
+R(AEL,D,["error",function(ev){
+ var e=R(gTarget,ev,[]);if(!(e instanceof HTMLMediaElement||e instanceof HTMLSourceElement))return;
+ var src=R(GA,e,["src"]);for(var a in streamed)if(streamed[a]&&urls[a]===src){whole(a);return;}
+},true]);
+// aid is an asset's id as the page's script names it: asset:<id> (which the
+// markup swap made PH+id before the script ran), or the bare id. Only an
+// asset the version refers to as asset:<id> is one of its assets.
+function aid(x){x=String(x);if(x.indexOf(PH)===0)x=x.slice(PH.length);return x.replace(/^asset:/,"");}
+function when(a,cb){if(settled[a])cb();else(waits[a]=waits[a]||[]).push(cb);}
+// cssText is a stylesheet asset's text with each asset:<id> it names as the
+// asset's address: a font's data: URL, anything else's blob: URL.
+function cssText(t){ASSETS.forEach(function(b){var u=datas[b]||(streamed[b]?"":urls[b]);if(u)t=t.split("asset:"+b).join(u);});return t;}
+// inline puts each script and stylesheet asset of fragment f in its place,
+// as an inline script or style element of its text.
+function inline(f){
+ ASSETS.forEach(function(a){
+  var k=kind(a);if(k!=="script"&&k!=="style")return;
+  var l=f.querySelectorAll(k==="script"?'script[src="'+ph(a)+'"]':'link[href="'+ph(a)+'"]');
+  for(var i=0;i<l.length;i++){var o=l[i],n;
+   if(typeof texts[a]!=="string"){R(SA,o,["data-muster-asset","failed"]);if(k==="script")R(RA,o,["src"]);continue;}
+   if(k==="script"){n=D.createElement("script");
+    for(var j=0;j<o.attributes.length;j++){var at=o.attributes[j].name;if(at!=="src"&&at!=="async"&&at!=="defer"&&at!=="integrity")n.setAttribute(at,o.attributes[j].value);}
+    n.text=texts[a]+"\n//# sourceURL=asset-"+a+".js";}
+   else{n=D.createElement("style");if(o.hasAttribute("media"))n.setAttribute("media",o.getAttribute("media"));n.textContent=cssText(texts[a]);}
+   o.parentNode.replaceChild(n,o);}
+ });
 }
 function show(){
  if(shown)return;var m=D.querySelector("main.mp");
  if(!m||R(gRS,D,[])==="loading"){if(!waitedDCL){waitedDCL=true;R(AEL,D,["DOMContentLoaded",later]);}return;}
- ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(ph(a));});
- shown=true;var r=D.createRange();r.selectNodeContents(m);m.appendChild(r.createContextualFragment(BLOCKS));
- ASSETS.forEach(function(a){if(urls[a])fill(a);else mark(a,"loading");});
+ if(port&&!ready())return;
+ ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
+ shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);
+ ASSETS.forEach(function(a){if(kind(a)==="script"||kind(a)==="style"||datas[a])return;if(urls[a])fill(a);else if(settled[a])mark(a,"failed");else mark(a,"loading");});
  gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
@@ -768,7 +828,7 @@ R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
 function send(op,component,value,done){
  if(!port)return done(false,"open this page through its link");
  var id="m"+(++seq);waiting[id]=done;
- R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
+ R(PM,port,[op==="asset"?{muster:1,id:id,op:"asset",asset:component,stream:value===true}:op==="upload"?{muster:1,id:id,op:"upload",component:component,files:value}:
   op==="keep"?{muster:1,id:id,op:"keep",key:component,value:value}:op==="recall"?{muster:1,id:id,op:"recall",key:component}:{muster:1,id:id,op:"submit",component:component,data:value}]);
  R(ST,W,[function(){var c=waiting[id];if(c){delete waiting[id];c(false,"No answer came back. Try again.");}},` + sdkWaitMs + `]);
 }
@@ -783,7 +843,25 @@ W.muster=Object.freeze({
  upload:function(file,o){
   if(!(file instanceof Blob))return P.reject(new TypeError("muster.upload takes a File"));
   return promise("upload",name(o),[{file:file,name:String(file.name||"file")}]);
- }
+ },
+ // One of the version's assets, once loaded: {url, type, size}. The url is
+ // a blob: URL (a stream's, for a streamed video), for an <img>, a <video>,
+ // an import() of a module, a Worker where the policy allows one.
+ asset:function(id){return new P(function(res,rej){
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  if(!port)return rej(new Error("open this page through its link"));
+  when(id,function(){if(urls[id])res(Object.freeze({url:urls[id],type:TYPES[id],size:SIZES[id]}));else rej(new Error("the asset could not be loaded"));});
+ });},
+ // Its bytes, as an ArrayBuffer: a model to parse, a WebAssembly module, a
+ // JSON or CSV file (a streamed video's are fetched whole for this).
+ assetBytes:function(id){return new P(function(res,rej){
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  if(!port)return rej(new Error("open this page through its link"));
+  when(id,function(){
+   if(blobs[id])return R(PT,R(BAB,blobs[id],[]),[res,rej]);
+   send("asset",id,false,function(ok,x){if(ok&&x instanceof BL){blobs[id]=x;R(PT,R(BAB,x,[]),[res,rej]);}else rej(new Error("the asset could not be loaded"));});
+  });
+ });}
 });
 function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};
@@ -1076,6 +1154,8 @@ button.mp-secondary{background:transparent;color:var(--fg);border:1px solid var(
 .mp-kbd{font:12px/1.5 ui-monospace,monospace;color:var(--fg2);padding:0 5px;border:1px solid var(--line);border-radius:4px}
 @media (hover:none) and (pointer:coarse){.mp-kbd{display:none}}
 [data-muster-asset]{display:block;width:100%;aspect-ratio:16/9;background:var(--line);border-radius:8px;object-fit:contain;max-height:80vh}
+audio[data-muster-asset]{aspect-ratio:auto;height:54px}
+audio{display:block;width:100%}
 .mp-toc{margin:0 0 20px;border:1px solid var(--line);border-radius:12px;padding:4px 14px}
 .mp-toc summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}
 .mp-toc ol{margin:0 0 10px;padding-left:1.4em;display:flex;flex-direction:column;gap:4px}
@@ -1168,10 +1248,20 @@ type ShellView struct {
 	// ThemeCSS is the server's theme block, as RenderOptions.ThemeCSS: the
 	// header is drawn in the instance's palette, as the frame is.
 	ThemeCSS string
+	// Policy is what the page's granted capabilities make of this view
+	// (PolicyFor, capabilities.go): the frame's sandbox and allow attributes
+	// come from it, and the content route serves the SAME policy's headers.
+	// The zero value draws the policy of a page granted nothing.
+	Policy Policy
 	// Dictation is the recorder for the page's own text boxes
 	// (field_dictate.go), drawn only where ShellDictates holds; nil draws
 	// none.
 	Dictation *DictationChrome
+	// MediaStream: the content document's policy lets its <video> and
+	// <audio> play a stream (MediaStreamAllowed), so the relay mints one
+	// for a video or audio asset (internal/api page_asset_stream.go) instead
+	// of fetching it whole. false hands every asset over whole, as before.
+	MediaStream bool
 }
 
 // OwnerChrome is what the owner's own view draws beyond a link's: the
@@ -1435,13 +1525,23 @@ func Shell(v ShellView) string {
 		b.WriteString(`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" ` +
 			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
 	}
+	pol := v.Policy
+	if pol.Sandbox == "" {
+		pol = NoCaps()
+	}
+	allow := ""
+	if pol.FrameAllow != "" {
+		allow = ` allow="` + esc(pol.FrameAllow) + `"`
+	}
 	b.WriteString(`</header>
-<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + ContentSandbox + `" referrerpolicy="no-referrer"></iframe>
+<iframe id="page" title="` + esc(v.Title) + `" src="` + esc(v.FrameSrc) + `" sandbox="` + esc(pol.Sandbox) + `"` + allow + ` referrerpolicy="no-referrer"></iframe>
 `)
 	// The bar is kept for every owner's view but one whose version the
-	// server said holds no html block (OwnerChrome.ScriptFree).
-	confirm := o != nil && !o.ScriptFree
-	script := ShellScript(v.Base, o != nil, confirm, v.Keeps...)
+	// server said holds no html block (OwnerChrome.ScriptFree), or whose page
+	// its owner granted trusted-sends (Policy.TrustedSends: PolicyFor sets it
+	// only for the owner's own view).
+	confirm := o != nil && !o.ScriptFree && !pol.TrustedSends
+	script := shellScript(v.Base, o != nil, confirm, v.MediaStream, v.Keeps...)
 	// The page's own text boxes' microphones (field_dictate.go): the owner's
 	// view of a version with no html block only.
 	if ShellDictates(v) {
@@ -1628,6 +1728,12 @@ func Shell(v ShellView) string {
 // (the chip, the switcher's search) never confirms — and Escape cancels. An Enter on
 // Cancel is Cancel's own.
 func ShellScript(base string, owner, confirm bool, keeps ...string) string {
+	return shellScript(base, owner, confirm, false, keeps...)
+}
+
+// shellScript is ShellScript, minting a stream for a video or audio asset
+// when stream (ShellView.MediaStream).
+func shellScript(base string, owner, confirm, stream bool, keeps ...string) string {
 	creds, refpol, gate, ask := `"omit"`, `"no-referrer"`, "false", "false"
 	if owner {
 		creds, refpol, gate = `"same-origin"`, `"same-origin"`, "true"
@@ -1641,6 +1747,7 @@ func ShellScript(base string, owner, confirm bool, keeps ...string) string {
 	keepJSON, _ := json.Marshal(keeps)
 	return `(function(){"use strict";
 var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
+var STREAM=` + strconv.FormatBool(stream) + `,MEDIA=` + jsString(MediaStreamPath) + `;
 var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
 ` + pageOpenJS() + `
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}
@@ -1814,11 +1921,21 @@ function relay(d){
  // An asset the version refers to (asset.go): a READ, fetched here — the
  // frame has no network — by the route under base (the link's token, or the
  // owner's session), and handed back as a Blob. No confirm: nothing is sent.
+ // A video or audio asset asked for as a stream ({stream:true}) is answered
+ // with a stream's URL instead (page_asset_stream.go) — only when the frame
+ // may play one (STREAM), only a URL under the stream route (MEDIA), and
+ // whole, as a Blob, when either is not so or the mint fails.
  if(d.op==="asset"){
-  if(!only(d,["muster","id","op","asset"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset))return reply(false,"muster does not take that");
-  return fetch(base+"/assets/"+d.asset,{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
+  if(!only(d,["muster","id","op","asset","stream"])||typeof d.asset!=="string"||!/^[A-Za-z0-9_-]{22}$/.test(d.asset)||(d.stream!==undefined&&typeof d.stream!=="boolean"))return reply(false,"muster does not take that");
+  var whole=function(){return fetch(base+"/assets/"+d.asset,{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
    if(!r.ok)throw new Error("muster answered "+r.status);return r.blob();
-  }).then(function(b){reply(true,b);},function(){reply(false,"the asset could not be loaded");});
+  }).then(function(b){reply(true,b);},function(){reply(false,"the asset could not be loaded");});};
+  if(d.stream!==true||!STREAM)return whole();
+  return fetch(base+"/assets/"+d.asset+"/stream",{credentials:` + creds + `,referrerPolicy:` + refpol + `}).then(function(r){
+   if(!r.ok)throw new Error("muster answered "+r.status);return r.json();
+  }).then(function(j){
+   if(!j||typeof j.url!=="string"||j.url.indexOf(MEDIA)!==0||j.url.length>400)throw new Error("not a stream");reply(true,{stream:j.url});
+  }).catch(whole);
  }
  var comp=typeof d.component==="string"?d.component.slice(0,64):"",what,summary,run,i;
  if(d.op==="submit"){

@@ -181,6 +181,8 @@ func fullyWiredServer(t *testing.T) *Server {
 		AskAttempts:   &askattempt.Mem{},
 		ErrorLog:      errlog.NewRecorder("v-test", nil),
 		ErrorStore:    &errlog.Mem{},
+		ErrorReporter: &errlog.Reporter{URL: "https://intake.example.test/api/error-reports"},
+		ErrorIntake:   &errlog.MemIntake{},
 		FleetReport: &FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true},
 			Paths: plugins.FleetReportPaths{"/srv/example-work"}, Replies: stubMusterReplier{}},
 		// NON-ZERO on purpose: an empty allowlist is the feature off.
