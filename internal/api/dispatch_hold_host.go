@@ -104,7 +104,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	}
 	effective := in.Repo
 	if in.TaskID > 0 {
-		n, why, err := s.holdTask(ctx, owner, in.TaskID)
+		n, why, err := s.holdTask(ctx, owner, in.TaskID, door.officerCard)
 		switch {
 		case err != nil:
 			s.logger.Printf("dispatch_request: read task %d: %v", in.TaskID, err)
@@ -166,7 +166,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	}
 	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
 		Target: t.String(), Kind: hostHoldKind, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
-		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt)}
+		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash}
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
@@ -244,7 +244,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		if !onTask {
 			return nil
 		}
-		n, why, err := s.holdTask(ctx, owner, h.TaskID)
+		n, why, err := s.holdTask(ctx, owner, h.TaskID, d.officerCard)
 		switch {
 		case err != nil:
 			return err
@@ -252,6 +252,9 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, why))
 		case n.Repo != "" && !strings.EqualFold(n.Repo, h.Repo):
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, fmt.Sprintf(dispatchRequestTaskRepo, h.TaskID, n.Repo)))
+		}
+		if err := heldTaskChanged(h, n); err != nil {
+			return err
 		}
 		task = n
 		markDispatchLane(detail, n)
@@ -287,7 +290,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		return changed("an agent was already started for task " + strconv.FormatInt(h.TaskID, 10))
 	}
 	render := func(text string, onTask bool) string {
-		return renderSessionRelay(text, "a session on host "+h.Host, onTask)
+		return d.relay(text, h, onTask)
 	}
 	rules := sessionHostRulesNoTask
 	if onTask {
@@ -322,7 +325,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 			where = ui.MirrorRef{Host: t.Host, Session: sess, Window: win}.ViewPath()
 		}
 	}
-	if d.door != heldDoorBrowser {
+	if !d.ownerConsent {
 		s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
 	}
 	out["hold_id"] = id

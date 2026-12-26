@@ -124,6 +124,10 @@ var stepUpChannels = map[string]stepUpChannel{
 	// A retired officer's "Delete, including its history" (irreversible): its
 	// form is data-step-up-form on the officer's page, which draws the dialog.
 	"officer_delete_history.go:handleOfficerDeleteWithHistory": {how: "form", proof: "TestDeletingWithHistoryNeedsAFreshSignInAndTheOwnersBrowser"},
+	// An owner start card's Start agent (owner_start_card.go): the Asks list and
+	// the ask page draw its form data-step-up-form (cardStepUpWhy, through
+	// ownerStartStepUpWhy) on a stale sign-in.
+	"owner_start_card.go:ownerStartSurfaceRefusal": {how: "form", proof: "TestAPluginTaskWithTheChiefOffBecomesAnOwnerStartCard"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every
