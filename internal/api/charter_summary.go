@@ -113,13 +113,30 @@ func (s *Server) charterSummaryPass(ctx context.Context) builtin.CharterSummaryP
 	if err != nil {
 		s.logger.Printf("officers: charter summaries: %v", err)
 	}
+	s.logCharterSummaryPass(pass)
+	return pass
+}
+
+// logCharterSummaryPass logs what one pass did.
+//
+// 🔴 A MISSING KEY IS SAID ONCE PER OWNER, NOT ONCE PER TYPE PER PASS. An
+// owner with no model key is a deliberate configuration; logging each of its
+// types as "failed" every CharterSummaryNoKeyWait read like a fault on an
+// install that chose to run without one. The note is forgotten when one of
+// the owner's summaries is written, so a key removed later is said again.
+func (s *Server) logCharterSummaryPass(pass builtin.CharterSummaryPass) {
 	for _, j := range pass.Failed {
 		s.logger.Printf("officers: the summary of type %s (owner %d) at version %d failed; its previous summary is kept", j.Key, j.Owner, j.Version)
 	}
+	for _, j := range pass.NoKey {
+		if _, said := s.charterNoKeyLogged.LoadOrStore(j.Owner, true); !said {
+			s.logger.Printf("officers: owner %d has no model key: its officer types' charters get no summary until one is added (said once)", j.Owner)
+		}
+	}
 	for _, j := range pass.Written {
+		s.charterNoKeyLogged.Delete(j.Owner)
 		s.logger.Printf("officers: summarised type %s (owner %d) at version %d", j.Key, j.Owner, j.Version)
 	}
-	return pass
 }
 
 // charterSummaryShow is what an officer page's head says of its charter's

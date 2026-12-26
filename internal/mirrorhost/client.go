@@ -302,6 +302,12 @@ type Client struct {
 	// watchLogged is what the sessions watch already logged (sessionwatch.go):
 	// it outlives each connection, so a line is printed once per process.
 	watchLogged sync.Map
+	// tmuxPath is the tmux server's global PATH as last read (tmuxServerPath):
+	// what a read that timed out falls back to. It outlives each connection.
+	tmuxPath atomic.Pointer[string]
+	// tmuxPathTimeout bounds ONE read of it (0: tmuxPathAttemptTimeout); a
+	// test shortens it.
+	tmuxPathTimeout time.Duration
 }
 
 // beforeRefreshHook, when set (tests), runs on a connection after its hello
