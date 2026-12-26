@@ -1325,27 +1325,22 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 // linkCapsLocked refuses a response of kind (dataLen bytes of data) that would
 // take link linkID past one of its caps, counted over that link's rows under
 // its row lock (AddResponse): MaxResponsesPerLink, MaxUploadsPerLink,
-// MaxResponseBytesPerLink, and MaxFeedbackPerLink in FeedbackCapWindow.
+// and MaxResponseBytesPerLink.
 //
-// 🔴 FEEDBACK HAS ITS OWN BUDGET (MaxFeedbackPerLink), and is not counted
-// against the form's (MaxResponsesPerLink): a viewer's messages from the
-// Feedback pill never use up the room a page's own form has. The bytes a
-// link's submits hold (their data as JSON text) are capped too
-// (MaxResponseBytesPerLink): a review's Save may be 1216 KiB.
+// A feedback message stored by the former Feedback pill (KindFeedback) is
+// not counted against MaxResponsesPerLink, as it never was: the room a page's
+// own form has is the form's. The bytes a link's submits hold (their data as
+// JSON text) are capped too (MaxResponseBytesPerLink): a review's Save may be
+// 1216 KiB.
 func linkCapsLocked(ctx context.Context, tx pgx.Tx, linkID int64, kind ResponseKind, dataLen int) error {
-	var all, files, feedback int
+	var all, files int
 	var stored int64
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind <> 'feedback'), count(*) FILTER (WHERE kind = 'upload'),
-		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)),
 		coalesce(sum(octet_length(data::text)) FILTER (WHERE kind = 'submit'), 0) FROM page_responses WHERE link_id = $1`,
-		linkID, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback, &stored); err != nil {
+		linkID).Scan(&all, &files, &stored); err != nil {
 		return err
 	}
-	if kind == KindFeedback {
-		if feedback >= MaxFeedbackPerLink {
-			return fmt.Errorf("%w: %d feedback messages in %s", ErrFeedbackFull, feedback, FeedbackCapWindow)
-		}
-	} else if all >= MaxResponsesPerLink {
+	if all >= MaxResponsesPerLink {
 		return fmt.Errorf("%w: this link has recorded %d responses, the most one link may", ErrTooMany, all)
 	}
 	if kind == KindUpload && files >= MaxUploadsPerLink {

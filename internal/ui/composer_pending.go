@@ -142,6 +142,19 @@ const (
 	pendingHandOffUnknown = "your browser's send of it did not say it went."
 )
 
+// pendingFailedWordsJS is the one place a refused message's words are made,
+// for its bubble and for the line beside its buttons: "Not sent", then the
+// reason. Most reasons the server sends already begin with "Not sent" (the
+// mirror's refusals, the composer's notices), because the status line
+// (#mv-note), the asks feed and the phone app show them on their own; such a
+// reason is shown as it is, so it never reads "Not sent: Not sent: …". A
+// reason without it (this page's own, a bare server error) gets it in front.
+var pendingFailedWordsJS = `function (reason) {
+    if (!reason) return ` + strconv.Quote(PendingFailedText) + `;
+    if (reason.indexOf(` + strconv.Quote(PendingFailedText) + `) === 0) return reason;
+    return ` + strconv.Quote(PendingFailedText+": ") + ` + reason;
+  }`
+
 // Pending sends' times and bounds.
 const (
 	// pendingSentSettleMS: a send the host confirmed that no row has matched
@@ -341,6 +354,7 @@ var mirrorComposerJS = `
     held: ` + strconv.Quote(PendingWaitingText) + `,
     unknown: ` + strconv.Quote(PendingUnknownText) + `
   };
+  var failedWords = ` + pendingFailedWordsJS + `;
   // tail: what a pending bubble is drawn before — the Rendered view's asks,
   // or the standard log's "working…" row (#chat-working, an officer's chat);
   // none: the log's end.
@@ -417,7 +431,7 @@ var mirrorComposerJS = `
     el.className = bad ? '` + pendingFailedClass + `' : '` + pendingBubbleClass + `';
     // The reason is the server's own words ("Pasted, not submitted: … Check
     // the terminal."), said once, here.
-    st.textContent = p.state === 'failed' ? ` + strconv.Quote(PendingFailedText) + ` + (p.reason ? ': ' + p.reason : '')
+    st.textContent = p.state === 'failed' ? failedWords(p.reason)
       : p.state === 'unknown' && p.reason ? ` + strconv.Quote(PendingUnknownPrefix) + ` + p.reason : (LABEL[p.state] || '');
     if (st.classList) st.classList.toggle('text-st-error-fg', bad);
     var acts = el.querySelector('[data-pending-actions]');
@@ -497,7 +511,7 @@ var mirrorComposerJS = `
   }
   function refusalText(p) {
     return p.state === 'unknown' ? ` + strconv.Quote(PendingUnknownPrefix) + ` + (p.reason || '')
-      : ` + strconv.Quote(PendingFailedText) + ` + (p.reason ? ': ' + p.reason : '');
+      : failedWords(p.reason);
   }
   // noteHeld: the status line is a refused message's reason. A new press or
   // typing does not wipe it (a later message's own status replaces it, and
