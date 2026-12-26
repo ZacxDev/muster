@@ -315,19 +315,13 @@ func emptyIfNil(s []string) []string {
 	return s
 }
 
-// errorGroupsJSON is gs as JSON: for this install's own list (rows), each
-// group with its rows, the messages as stored; for the export (!rows), no
-// rows (no origin) and each message SCRUBBED (errlog.Scrub, the same function
-// opt-in reporting uses): what leaves the install names no host, user,
-// address or path.
+// errorGroupsJSON is gs as JSON, with each group's rows when rows (this
+// install's own list). The export hands in errlog.SharedGroups' groups and
+// no rows (no origin).
 func errorGroupsJSON(gs []errlog.Group, rows bool) []errorGroupJSON {
 	out := make([]errorGroupJSON, 0, len(gs))
 	for _, g := range gs {
-		msg := g.Message
-		if !rows {
-			msg = errlog.Scrub(msg)
-		}
-		j := errorGroupJSON{Fingerprint: g.Fingerprint, Source: g.Source, Kind: g.Kind, Location: g.Location, Message: msg,
+		j := errorGroupJSON{Fingerprint: g.Fingerprint, Source: g.Source, Kind: g.Kind, Location: g.Location, Message: g.Message,
 			Count: g.Count, FirstSeen: g.FirstSeen.UTC(), LastSeen: g.LastSeen.UTC(), Versions: emptyIfNil(g.Versions),
 			MirrorVersions: emptyIfNil(g.MirrorVersions), ClaudeVersions: emptyIfNil(g.ClaudeVersions)}
 		if rows {
@@ -385,6 +379,9 @@ func (s *Server) handleAPIErrorsExport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// What leaves: fingerprints, messages and locations scrubbed
+	// (errlog.SharedGroups), never the local fingerprint.
+	gs = errlog.SharedGroups(gs)
 	s.writeJSON(w, http.StatusOK, map[string]any{"format": ErrorExportFormat, "version": s.version(), "exported_at": s.now().UTC(),
 		"since": since.UTC(), "groups": errorGroupsJSON(gs, false)})
 }

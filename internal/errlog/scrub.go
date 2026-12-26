@@ -91,6 +91,7 @@ var scrubNamers = map[string]bool{
 	"session": true, "host": true, "hostname": true, "lookup": true, "database": true, "db": true, "dbname": true,
 	"schema": true, "relation": true, "table": true, "column": true, "open": true, "stat": true, "named": true,
 	"repository": true, "repo": true, "branch": true, "project": true, "team": true, "email": true,
+	"window": true, "pane": true,
 }
 
 // scrubPlaceholder is a placeholder Normalise writes, optionally with a short
@@ -100,33 +101,137 @@ var scrubPlaceholder = regexp.MustCompile(`^(?:<(?:n|hex|id|addr|path|url|email|
 // scrubEdge is the punctuation a word may carry at either end and keep.
 const scrubEdge = "()[]{}\"'`,;:!?.…"
 
+// scrubStops end a name: the clause words a name is followed by ("user
+// Will Page NOT found", "lookup server ON <addr>"). Each is kept.
+var scrubStops = map[string]bool{
+	"not": true, "is": true, "are": true, "was": true, "were": true, "on": true, "in": true, "at": true, "from": true,
+	"to": true, "with": true, "by": true, "does": true, "did": true, "has": true, "have": true, "had": true,
+	"failed": true, "found": true, "exist": true, "exists": true, "already": true, "because": true, "while": true,
+	"after": true, "before": true, "doesn't": true, "isn't": true, "can't": true, "cannot": true, "could": true,
+	// What a name is said to be: "host <name> unreachable".
+	"unreachable": true, "unavailable": true, "refused": true, "denied": true, "closed": true, "exited": true,
+	"missing": true, "gone": true, "expired": true, "timeout": true,
+}
+
+// scrubClauseEnd is the trailing punctuation that ends a name.
+const scrubClauseEnd = ",;.):"
+
 // Scrub is message as it may leave the install: Normalise'd, then every word
 // that is not a known-safe word replaced by ScrubMark (see the file comment).
-// It is meant for text that has already been redacted (the store's).
+// After a naming word, EVERY word is a name — replaced, vocabulary or not —
+// until a clause ends it: punctuation (scrubClauseEnd) or a clause word
+// (scrubStops). "valid for" names too, and so does a "not" after it (a
+// certificate's "valid for <names>, not <name>"). It is meant for text that
+// has already been redacted (the store's).
 func Scrub(message string) string {
 	words := strings.Fields(Normalise(RedactMessage(message)))
 	out := make([]string, 0, len(words))
-	nameNext := false
+	naming, validFor, prev := false, false, ""
 	for _, w := range words {
 		core := strings.Trim(w, scrubEdge)
-		if core == "" { // punctuation alone (a quoted value Normalise emptied): the name, if one was due
+		if core == "" { // punctuation alone (a quoted value Normalise emptied): it ends a name
 			out = append(out, w)
-			nameNext = false
+			naming = false
 			continue
 		}
 		lead := w[:strings.Index(w, core)]
 		trail := w[len(lead)+len(core):]
 		lower := strings.ToLower(core)
-		keep := scrubPlaceholder.MatchString(lower) || (scrubVocabulary[lower] && !nameNext) || core == "«redacted»" || core == "-" || core == "->" || core == "="
+		if naming && scrubStops[lower] {
+			naming = false
+		}
+		placeholder := scrubPlaceholder.MatchString(lower) || core == "«redacted»"
+		keep := placeholder || (!naming && (scrubVocabulary[lower] || core == "-" || core == "->" || core == "="))
 		if !keep {
 			core = ScrubMark
 		}
 		out = append(out, lead+core+trail)
-		// A naming word names the NEXT word, unless it ends its clause.
-		nameNext = scrubNamers[lower] && !strings.ContainsAny(trail, ",;.)") && keep
-		if strings.HasSuffix(trail, ":") && scrubNamers[lower] {
-			nameNext = true
+		ends := strings.ContainsAny(trail, scrubClauseEnd)
+		switch {
+		case naming:
+			naming = !ends
+		case keep && (scrubNamers[lower] || (lower == "for" && prev == "valid") || (lower == "not" && validFor)):
+			// A naming word names what follows; a trailing ':' names too
+			// ("session: <name>"), other punctuation ends it first.
+			naming = !ends || strings.HasSuffix(trail, ":")
 		}
+		if lower == "for" && prev == "valid" {
+			validFor = true
+		}
+		prev = lower
 	}
 	return strings.Join(out, " ")
+}
+
+// Shapes a code location may leave in (ScrubLocation): a route pattern or a
+// static path (muster's own, registered constants), and a Go function name.
+var (
+	locRoute = regexp.MustCompile(`^(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?/[A-Za-z0-9_{}./~-]*$`)
+	locFunc  = regexp.MustCompile(`^[a-z][a-z0-9_/]*\.[A-Za-z0-9_().*]+$`)
+)
+
+// locWords are the plain words a location may be besides the vocabulary:
+// sources, runtimes and answer methods (errlog's own callers').
+var locWords = map[string]bool{"page": true, "unmatched": true, "claude-code": true, "opencode": true, "typed": true, "relayed": true,
+	"escape": true, "message": true, "server": true, "mirror": true, "browser": true, "job": true}
+
+// ScrubLocation is a code location as it may leave the install: a route
+// pattern, a static path, a Go function name, or plain known words — else
+// ScrubMark. An allow-list of SHAPES, so a future caller that hands in a
+// name or an address as a location leaks nothing.
+func ScrubLocation(loc string) string {
+	if loc == "" || locRoute.MatchString(loc) || locFunc.MatchString(loc) {
+		return loc
+	}
+	for _, w := range strings.Split(loc, " ") {
+		if !locWords[w] && !scrubVocabulary[w] {
+			return ScrubMark
+		}
+	}
+	return loc
+}
+
+// SharedFingerprint is the fingerprint that may LEAVE the install: of the
+// kind, the SCRUBBED message and the scrubbed location. 🔴 NEVER the local
+// Fingerprint, which is a hash of text that can still hold a host's, a
+// session's or a user's name, and so can be guessed back from a short list:
+// this one is a hash of exactly what the message that leaves already says.
+func SharedFingerprint(kind, message, location string) string {
+	return Fingerprint(kind, Scrub(message), ScrubLocation(location))
+}
+
+// SharedGroups is gs as they may leave the install (the export): each
+// group's fingerprint SharedFingerprint, its message Scrub'd, its location
+// ScrubLocation'd, no rows; groups that are one once scrubbed are folded
+// (counts summed, first and last widened, versions merged).
+func SharedGroups(gs []Group) []Group {
+	idx := map[string]int{}
+	var out []Group
+	for _, g := range gs {
+		fp := SharedFingerprint(g.Kind, g.Message, g.Location)
+		if i, ok := idx[fp]; ok {
+			o := &out[i]
+			o.Count += g.Count
+			if g.FirstSeen.Before(o.FirstSeen) {
+				o.FirstSeen = g.FirstSeen
+			}
+			if g.LastSeen.After(o.LastSeen) {
+				o.LastSeen = g.LastSeen
+			}
+			for _, v := range g.Versions {
+				o.Versions = addOnce(o.Versions, v)
+			}
+			for _, v := range g.MirrorVersions {
+				o.MirrorVersions = addOnce(o.MirrorVersions, v)
+			}
+			for _, v := range g.ClaudeVersions {
+				o.ClaudeVersions = addOnce(o.ClaudeVersions, v)
+			}
+			continue
+		}
+		idx[fp] = len(out)
+		g.Fingerprint, g.Message, g.Location, g.Rows = fp, Scrub(g.Message), ScrubLocation(g.Location), nil
+		out = append(out, g)
+	}
+	return out
 }

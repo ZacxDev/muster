@@ -80,11 +80,16 @@ removed. What **leaves** it — `muster errors export` — is **scrubbed**
 become placeholders, and then every word that is not one of a fixed
 vocabulary of error words (Go's, Postgres's, tmux's, the browser's,
 muster's) becomes `<x>`, as does the word after a naming word ("user",
-"session", "host", "lookup", "database", "open", …). So `pq: password
-authentication failed for user alice` leaves as `<x>: password authentication
-failed for user <x>`, and a host name, a user name, a session name or a
-Windows path never leaves, whatever its shape. A connected computer's name
-(a row's origin) is not exported at all.
+"session", "window", "host", "lookup", "database", "open", …) — every word
+after it, until a comma, colon or a clause word ("not", "on", …) ends the
+name. So `pq: password authentication failed for user alice` leaves as
+`<x>: password authentication failed for user <x>`, and a host name, a user
+name, a session name or a Windows path never leaves, whatever its shape. The
+code location leaves only as a route pattern, a static path or a function
+name (else `<x>`), and the fingerprint that leaves is a hash of the SCRUBBED
+message, never of the text the server keeps, so it can't be used to guess a
+name back. A connected computer's name (a row's origin) is not exported at
+all.
 
 The table is `error_events` ([schema.md](schema.md)): it belongs to the
 server, not to a user, and only the system scope reads or writes it; the page

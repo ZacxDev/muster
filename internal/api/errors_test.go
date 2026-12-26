@@ -243,6 +243,26 @@ func TestTheErrorLogIsAnAdminsToRead(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "no such host") {
 		t.Errorf("the export lost the error's words: %s", w.Body.String())
 	}
+	// No LOCAL fingerprint of a message that names something leaves: it is a
+	// hash of the unscrubbed text. (One whose message names nothing has the
+	// same fingerprint either way, and reveals nothing.)
+	var listed struct {
+		Groups []errorGroupJSON `json:"groups"`
+	}
+	_ = json.Unmarshal(get(s.handleAPIErrors, apiErrorsPath, authz.RoleAdmin).Body.Bytes(), &listed)
+	named := 0
+	for _, g := range listed.Groups {
+		if errlog.Scrub(g.Message) == errlog.Normalise(g.Message) {
+			continue
+		}
+		named++
+		if strings.Contains(w.Body.String(), g.Fingerprint) {
+			t.Errorf("the export carries the local fingerprint %s (%s)", g.Fingerprint, g.Kind)
+		}
+	}
+	if named == 0 {
+		t.Error("CONTROL: no listed group names anything")
+	}
 	page := pageAs(t, s.handleErrorsPage, errorsPath, authz.RoleAdmin)
 	for _, want := range []string{`data-error-kind="mirror.paste.failed"`, "A connected computer had a problem", "tmux: exit status 1", "v9"} {
 		if !strings.Contains(page, want) {
