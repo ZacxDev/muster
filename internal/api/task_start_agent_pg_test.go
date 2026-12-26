@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // START AGENT ON A TASK'S PAGE (task_start_agent.go), over a real Postgres:
@@ -37,8 +39,8 @@ func startAgentPost(h *holdFixture, uid, id int64, signedIn time.Time, form url.
 	return w
 }
 
-// TestStartAgentOnATasksPage: with the chief's dispatch opt-in OFF and the
-// chief turned off, the owner's Start agent on their own open task:
+// TestStartAgentOnATasksPage: an owner listed in MUSTER_CHIEF_DISPATCH_OWNERS,
+// with the chief turned off, presses Start agent on their own open task:
 //   - on a STALE sign-in is refused 403 with the step-up header and its
 //     sentence, and starts nothing;
 //   - on a fresh one starts exactly one agent on the task through the held
@@ -49,7 +51,7 @@ func startAgentPost(h *holdFixture, uid, id int64, signedIn time.Time, form url.
 //   - with the live cap full, a fresh press is refused in plain words and
 //     starts nothing.
 func TestStartAgentOnATasksPage(t *testing.T) {
-	h := newHoldFixtureOff(t)
+	h := newHoldFixture(t)
 	prefs := &memChiefPrefs{}
 	_ = prefs.SetEnabled(context.Background(), h.owner, false)
 	h.srv.ext.ChiefPrefs = prefs
@@ -146,7 +148,7 @@ func TestStartAgentOnATasksPage(t *testing.T) {
 // page never offers it on this owner's task (404), and a task with an agent
 // on it offers no form.
 func TestATasksPageOffersStartAgentToItsOwner(t *testing.T) {
-	h := newHoldFixtureOff(t)
+	h := newHoldFixture(t)
 	n := h.task(t, "offer start")
 	get := func(uid int64, id int64) *httptest.ResponseRecorder {
 		h.srv.sessionUserOverride = func(*http.Request) int64 { return uid }
@@ -172,5 +174,110 @@ func TestATasksPageOffersStartAgentToItsOwner(t *testing.T) {
 	}
 	if body := get(h.owner, n.ID).Body.String(); strings.Contains(body, "data-task-start-form") {
 		t.Errorf("a task with its agent still offers Start agent")
+	}
+}
+
+// startAgentPostFrom is startAgentPost with the request's Origin set to origin.
+func startAgentPostFrom(h *holdFixture, uid, id int64, origin string, form url.Values) *httptest.ResponseRecorder {
+	h.srv.sessionUserOverride = func(*http.Request) int64 { return uid }
+	r := httptest.NewRequest(http.MethodPost, taskStartAgentPath(id), strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("HX-Request", "true")
+	r.Header.Set("Origin", origin)
+	r.Header.Set("Cookie", sessionCookieName+"="+auth.SignSession(h.srv.auth.uiSessionSecret(), time.Now(), sessionTTL))
+	w := httptest.NewRecorder()
+	h.srv.Handler().ServeHTTP(w, r)
+	return w
+}
+
+// pageOf is GET /tasks/{id} as uid's browser session.
+func pageOf(h *holdFixture, uid, id int64) string {
+	h.srv.sessionUserOverride = func(*http.Request) int64 { return uid }
+	r := httptest.NewRequest(http.MethodGet, canonicalTaskPath(id), nil)
+	r.Header.Set("Cookie", sessionCookieFor(h.srv))
+	w := httptest.NewRecorder()
+	h.srv.Handler().ServeHTTP(w, r)
+	return w.Body.String()
+}
+
+// TestStartAgentIsForAdminsAndListedOwners (operator decision): with nobody in
+// MUSTER_CHIEF_DISPATCH_OWNERS, a MEMBER sees no Start agent on their own task
+// and the route refuses them in plain words, starting nothing; made an ADMIN,
+// the same person sees it and starts one. (A listed member is
+// TestStartAgentOnATasksPage.)
+func TestStartAgentIsForAdminsAndListedOwners(t *testing.T) {
+	h := newHoldFixtureOff(t)
+	h.srv.ext.Users = users.NewPG(h.pool) // the session's role is read from users.role
+	n := h.task(t, "start gated")
+	form := url.Values{"target": {"pod/claude-code"}}
+	if body := pageOf(h, h.owner, n.ID); strings.Contains(body, "data-task-start-form") {
+		t.Fatalf("an unlisted member's task page offers Start agent")
+	}
+	w := startAgentPost(h, h.owner, n.ID, time.Now(), form)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), taskStartNotAllowed) {
+		t.Fatalf("an unlisted member's press: %d %s, want 403 with %q", w.Code, w.Body, taskStartNotAllowed)
+	}
+	h.nothingStarted(t)
+	h.promoteOwner(t)
+	if body := pageOf(h, h.owner, n.ID); !strings.Contains(body, "data-task-start-form") {
+		t.Fatalf("an admin's task page lacks Start agent")
+	}
+	if w := startAgentPost(h, h.owner, n.ID, time.Now(), form); w.Code != http.StatusOK || len(h.ownersAgents(t)) != 1 {
+		t.Fatalf("an admin's press: %d, %d agents, want one started: %s", w.Code, len(h.ownersAgents(t)), w.Body)
+	}
+}
+
+// TestStartAgentRefusals (audit round 1's probes): a cross-origin post is
+// refused before anything; a gateway model outside the catalogue and a
+// repository that is not connected are refused in plain words with nothing
+// started; a hold the browser filed is never approved through a session's
+// dispatch_approve.
+func TestStartAgentRefusals(t *testing.T) {
+	h, _ := newHoldHostFixture(t) // an admin owner with acme/widgets connected
+	n := h.task(t, "start refused")
+	if w := startAgentPostFrom(h, h.owner, n.ID, "https://evil.example", url.Values{"target": {"pod/claude-code"}}); w.Code == http.StatusOK {
+		t.Errorf("a cross-origin press: %d, want refused", w.Code)
+	}
+	h.nothingStarted(t)
+	w := startAgentPost(h, h.owner, n.ID, time.Now(), url.Values{"target": {"pod/gateway"}, "model": {"no-such/model-x"}})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "data-task-start-problem") {
+		t.Errorf("a model outside the catalogue: %d, want the card with a problem: %s", w.Code, w.Body)
+	}
+	h.nothingStarted(t)
+	w = startAgentPost(h, h.owner, n.ID, time.Now(), url.Values{"target": {"pod/claude-code"}, "repo": {"acme/not-connected"}})
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), html.EscapeString(taskStartRepoMissing)) {
+		t.Errorf("a repository not connected: %d, want %q: %s", w.Code, taskStartRepoMissing, w.Body)
+	}
+	h.nothingStarted(t)
+	held := h.srv.requestHold(h.asOwner, browserDispatchDoor(), h.owner, dispatchRequestIn{Target: "pod/claude-code", TaskID: n.ID})
+	var out struct {
+		HoldID string `json:"hold_id"`
+	}
+	if err := json.Unmarshal([]byte(held), &out); err != nil || out.HoldID == "" {
+		t.Fatalf("a browser hold: %s", held)
+	}
+	text, isErr, _ := h.tool(t, h.ws, focusSID, dispatchApproveTool, map[string]any{"hold_id": out.HoldID})
+	if !isErr || !strings.Contains(text, "no held dispatch") {
+		t.Errorf("a session approving a browser hold: %s, want it read as missing", text)
+	}
+	h.nothingStarted(t)
+}
+
+// TestStartAgentOnAHost: Start agent on host/builder/claude asks that host to
+// start Claude Code in the task's repository, its first message ending with
+// the task page's rules (not a session's).
+func TestStartAgentOnAHost(t *testing.T) {
+	h, m := newHoldHostFixture(t)
+	n, err := h.notes.Create(h.asOwner, notes.Note{Title: "host start", Body: "Do the thing on the host.", Repo: "acme/widgets"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := startAgentPost(h, h.owner, n.ID, time.Now(), url.Values{"target": {"host/builder/claude"}})
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "data-task-start-problem") {
+		t.Fatalf("a host press: %d %s", w.Code, w.Body)
+	}
+	calls := m.spawnCalls()
+	if len(calls) != 1 || calls[0].req.Repo != "acme/widgets" || !strings.HasSuffix(calls[0].req.Prompt, browserDispatchRules) {
+		t.Fatalf("spawn requests %+v: want one in acme/widgets ending with the task page's rules", calls)
 	}
 }

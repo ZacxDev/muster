@@ -7,10 +7,6 @@ import (
 	. "maragu.dev/gomponents/html" //nolint:revive // the html DSL, as the rest of this package
 )
 
-// TaskStartRepoMax bounds the GitHub projects the Start agent form lists for
-// a task that names none.
-const TaskStartRepoMax = 50
-
 // TaskStartTarget is one place an agent can start, as the form offers it.
 type TaskStartTarget struct {
 	// Value is the target the server takes (pod/claude-code, pod/gateway,
@@ -28,10 +24,11 @@ type TaskStartAgentView struct {
 	Path string
 	// Targets is where it can start now, the first the default.
 	Targets []TaskStartTarget
-	// Repo is the task's own GitHub project ("" for none); Repos, when it has
-	// none, the connected ones to pick from.
-	Repo  string
-	Repos []string
+	// Repo is the task's own GitHub project ("" for none); RepoOptionsURL,
+	// when it names none, is where the picker loads the connected ones from,
+	// only once it is opened (never while the page renders).
+	Repo           string
+	RepoOptionsURL string
 	// Model is the task's own AI model, the model field's default.
 	Model string
 	// Problem, when set, is why the last press started nothing, in plain
@@ -48,7 +45,6 @@ const (
 	TaskStartModelLabel  = "AI model"
 	TaskStartModelHint   = "Only for \"Another AI model\"."
 	TaskStartRepoLabel   = "GitHub project"
-	TaskStartRepoNone    = "No project"
 	TaskStartSubmitLabel = "Start"
 )
 
@@ -72,13 +68,9 @@ func taskStartAgentBlock(v TaskCardView) g.Node {
 	switch {
 	case sa.Repo != "":
 		repo = P(Class("text-sm text-muted"), g.Text(TaskStartRepoLabel+": "), Span(Class("text-fg"), g.Text(sa.Repo)))
-	case len(sa.Repos) > 0:
-		opts := []g.Node{Option(Value(""), g.Text(TaskStartRepoNone))}
-		for _, r := range sa.Repos {
-			opts = append(opts, Option(Value(r), g.Text(r)))
-		}
-		repo = Label(Class("block text-sm text-muted"), g.Text(TaskStartRepoLabel),
-			Select(Name("repo"), Class(field), g.Group(opts)))
+	case sa.RepoOptionsURL != "":
+		repo = Div(g.Attr("data-task-start-repo", ids),
+			lazyComboboxPreselect("start-repo-"+ids, TaskStartRepoLabel, RepoSearchPlaceholder, "repo", sa.RepoOptionsURL, "repos", "", ""))
 	}
 	var problem g.Node
 	if sa.Problem != "" {

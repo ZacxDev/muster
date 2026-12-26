@@ -211,7 +211,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	}
 	approver := d.approver()
 	detail := map[string]any{"kind": hostHoldKind, "target": t.String(), plugins.DetailHeld: id, "door": d.door,
-		"approved_from": approver, "requested_from": h.Host + "/" + h.Session, "prompt_sha256": h.PromptSHA256, "repo": h.Repo}
+		"approved_from": approver, "requested_from": h.requestedFrom(), "prompt_sha256": h.PromptSHA256, "repo": h.Repo}
 	if h.Prompt != "" {
 		detail["instructions"] = h.Prompt
 	}
@@ -291,7 +291,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	}
 	rules := sessionHostRulesNoTask
 	if onTask {
-		rules = sessionDispatchRules
+		rules = d.taskRules()
 	}
 	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
 		Prompt: spawnPromptWith(t.Runtime, t.Host, h.Repo, h.Prompt, task, onTask, render, rules, s.hostSkipsPermissions(ctx, t.Host))}
@@ -304,7 +304,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		return text
 	}
 	approved := map[string]any{"door": d.door, "approved_from": approver, "approved_label": d.label,
-		"requested_from": h.Host + "/" + h.Session, "requested_label": h.SessionLabel, "target": t.String(), "kind": hostHoldKind,
+		"requested_from": h.requestedFrom(), "requested_label": h.SessionLabel, "target": t.String(), "kind": hostHoldKind,
 		"prompt_sha256": h.PromptSHA256, "host_dispatch_id": hd.ID, "repo": h.Repo, "reservation": res.ReservationID}
 	if onTask {
 		approved["task_id"] = h.TaskID

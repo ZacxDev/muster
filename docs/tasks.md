@@ -46,9 +46,12 @@ scripts write them through the JSON API and the [CLI](cli.md).
   [`dispatch_request` / `dispatch_approve`](attention.md#the-agent-tools): a
   hold and its approval (`chief.dispatch_held` / `chief.dispatch_approved`
   audit rows, door `browser`), the reservation and the caps, whether your
-  chief is on, off or absent. Your press is your consent, so it does not need
-  the chief's dispatch opt-in (`MUSTER_CHIEF_DISPATCH_OWNERS`). It does need a
-  deployment that can start agents, and its task-routing ledger. When nothing
+  chief is on, off or absent. It is offered only to an admin and to an owner
+  listed in `MUSTER_CHIEF_DISPATCH_OWNERS` (it draws on the deployment's Claude
+  pool and model key); anyone else sees no button, and the route refuses them
+  in plain words. It also needs a deployment that can start agents, and its
+  task-routing ledger. The GitHub project picker loads its list only when you
+  open it. When nothing
   starts, the form says why in plain words: the server can't start agents, the
   running or daily limit is reached, or the project isn't connected. The
   server's own reason is under **Details**. A task an officer filed is started

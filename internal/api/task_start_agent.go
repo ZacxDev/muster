@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -66,7 +68,24 @@ const (
 	taskStartNoTarget    = "Pick where the agent runs."
 	taskStartBusy        = "Muster is busy starting another agent. Try again in a moment."
 	taskStartFailed      = "The agent couldn't be started."
+	taskStartNotAllowed  = "Starting agents from the task page isn't turned on for your account. Ask your muster admin."
+	taskStartUnlinked    = "The agent started, but muster couldn't link it to this task. Find it under your agents."
 )
+
+// taskStartAllowed is whether owner may use Start agent at all (operator
+// decision: it draws on the deployment's Claude pool and model key, so it is
+// not every signed-in user's): an admin, or an owner listed in
+// MUSTER_CHIEF_DISPATCH_OWNERS (chiefMayDispatch, the per-user opt-in) —
+// whatever the chief's state.
+func (s *Server) taskStartAllowed(ctx context.Context, owner int64) bool {
+	if owner <= 0 {
+		return false
+	}
+	if p, ok := authz.From(ctx); ok && p.UserID == owner && p.Role == authz.RoleAdmin && !p.RoleUncertain {
+		return true
+	}
+	return chiefMayDispatch(s.ext, owner)
+}
 
 // taskStartTargets is the targets the form offers now: each enabled pod kind
 // of dispatchTargetsNow and each host that can start Claude Code now — the
@@ -103,6 +122,9 @@ func (s *Server) taskStartAgentView(ctx context.Context, n notes.Note, hasAgent 
 	if owner <= 0 || n.OwnerID != owner || hasAgent || s.ext.ChiefDispatch == nil || n.Status != notes.StatusOpen {
 		return nil
 	}
+	if !s.taskStartAllowed(ctx, owner) {
+		return nil
+	}
 	if s.dispatchDeploymentRefusal() != "" {
 		return nil
 	}
@@ -114,18 +136,11 @@ func (s *Server) taskStartAgentView(ctx context.Context, n notes.Note, hasAgent 
 	if len(targets) == 0 {
 		return nil
 	}
-	v := &ui.TaskStartAgentView{Path: taskStartAgentPath(n.ID), Targets: targets, Repo: n.Repo, Model: dispatchModelName(n.Model)}
-	if n.Repo == "" {
-		if list, err := s.githubRepos(ctx); err == nil {
-			for i, r := range list {
-				if i == ui.TaskStartRepoMax {
-					break
-				}
-				v.Repos = append(v.Repos, r.FullName)
-			}
-		}
-	}
-	return v
+	// The task's own repository, or — for a task naming none — the picker
+	// whose options load only when it is opened (/ui/agents/repos), never a
+	// GitHub read while the page renders.
+	return &ui.TaskStartAgentView{Path: taskStartAgentPath(n.ID), Targets: targets, Repo: n.Repo, Model: dispatchModelName(n.Model),
+		RepoOptionsURL: "/ui/agents/repos"}
 }
 
 // handleTaskStartAgent serves POST /tasks/{id}/start-agent (see the header).
@@ -147,6 +162,10 @@ func (s *Server) handleTaskStartAgent(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		s.logger.Printf("tasks: start agent: read task %d: %v", id, err)
 		http.Error(w, "could not load task", http.StatusInternalServerError)
+		return
+	}
+	if !s.taskStartAllowed(ctx, owner) {
+		http.Error(w, taskStartNotAllowed, http.StatusForbidden)
 		return
 	}
 	in := dispatchRequestIn{Target: strings.TrimSpace(r.FormValue("target")), Model: strings.TrimSpace(r.FormValue("model")),
@@ -196,7 +215,7 @@ func (s *Server) startTaskAgent(ctx context.Context, owner int64, n notes.Note, 
 		Error  string `json:"error"`
 	}
 	if json.Unmarshal([]byte(held), &h) != nil || h.HoldID == "" {
-		return s.taskStartProblem(ctx, in, h.Error), h.Error, ""
+		return s.taskStartProblem(ctx, in, h.Error, ""), browserDetail(h.Error), ""
 	}
 	started := s.approveHold(ctx, door, owner, h.HoldID)
 	var a struct {
@@ -205,8 +224,14 @@ func (s *Server) startTaskAgent(ctx context.Context, owner int64, n notes.Note, 
 		HostDispatch int64  `json:"host_dispatch_id"`
 		Error        string `json:"error"`
 	}
-	if json.Unmarshal([]byte(started), &a) != nil || a.Error != "" || (a.Agent == "" && a.HostDispatch == 0) {
-		return s.taskStartProblem(ctx, in, a.Error), a.Error, ""
+	if json.Unmarshal([]byte(started), &a) != nil || (a.Agent == "" && a.HostDispatch == 0) {
+		return s.taskStartProblem(ctx, in, a.Error, h.HoldID), browserDetail(a.Error), ""
+	}
+	if a.Error != "" {
+		// Started, but its record on the task was not written
+		// (agentUnrecorded): an agent runs, so say so, not "couldn't".
+		s.logger.Printf("tasks: started %s on task %d from its page, unlinked: %s", a.Agent, n.ID, a.Error)
+		return taskStartUnlinked, browserDetail(a.Error), a.Agent
 	}
 	if a.Agent == "" {
 		a.Agent = "host-dispatch-" + strconv.FormatInt(a.HostDispatch, 10)
@@ -219,7 +244,7 @@ func (s *Server) startTaskAgent(ctx context.Context, owner int64, n notes.Note, 
 // caps, the repository — each read from the same predicates the path decides
 // on — or, for anything else, a plain "couldn't be started" (its detail is
 // the path's own sentence).
-func (s *Server) taskStartProblem(ctx context.Context, in dispatchRequestIn, sentence string) string {
+func (s *Server) taskStartProblem(ctx context.Context, in dispatchRequestIn, sentence, holdID string) string {
 	if s.dispatchDeploymentRefusal() != "" {
 		return taskStartNoServer
 	}
@@ -234,8 +259,22 @@ func (s *Server) taskStartProblem(ctx context.Context, in dispatchRequestIn, sen
 	if in.Repo != "" && s.connectedRepo(ctx, in.Repo) != "" {
 		return taskStartRepoMissing
 	}
-	if strings.Contains(sentence, "busy") {
+	if holdID != "" && sentence == fmt.Sprintf(dispatchApproveBusy, holdID) {
 		return taskStartBusy
 	}
 	return taskStartFailed
+}
+
+// browserDetail is the path's own sentence as the task page shows it under
+// Details: without the sentences that tell a session what to call next
+// (dispatch_request, dispatch_approve), which a person on the page cannot.
+func browserDetail(sentence string) string {
+	var keep []string
+	for _, part := range strings.SplitAfter(sentence, ". ") {
+		if strings.Contains(part, "dispatch_request") || strings.Contains(part, "dispatch_approve") {
+			continue
+		}
+		keep = append(keep, part)
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.Join(keep, "")), ":"))
 }

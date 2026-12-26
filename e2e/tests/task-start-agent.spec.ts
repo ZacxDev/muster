@@ -9,8 +9,8 @@ import { startServer, Running } from '../lib/server';
 // START AGENT ON A TASK'S PAGE (internal/api task_start_agent.go, docs/tasks.md
 // "Start agent"), at 390px, against a real muster-server that can start
 // agents: the noop agent driver behind an agent gateway, task routing on
-// WITHOUT the operator in MUSTER_CHIEF_DISPATCH_OWNERS (the button is the
-// owner's own consent), and a fake GitHub App listing two invented
+// WITHOUT the operator in MUSTER_CHIEF_DISPATCH_OWNERS (the operator is an
+// admin, whom Start agent is offered to), and a fake GitHub App listing two invented
 // repositories. Synthetic data only.
 //
 //   an open task with no agent → its page shows Start agent → it opens a form
@@ -96,9 +96,9 @@ test("an open task's page offers Start agent in plain words, as a step-up form (
   await expect(form).toHaveAttribute('data-step-up-form', '');
   await expect(form.getByLabel('Where it runs')).toBeVisible();
   await expect(form.getByLabel('AI model')).toBeVisible();
-  // The task names no GitHub project: the connected ones are offered.
-  const repo = form.getByLabel('GitHub project');
-  await expect(repo.locator('option')).toHaveText(['No project', ...REPOS]);
+  // The task names no GitHub project: the picker is offered, its list loaded
+  // only once it is opened (never while the page renders).
+  await expect(form.locator(`[data-task-start-repo="${id}"] [data-combobox-input]`)).toBeVisible();
   // Plain words only on the top layer: no target ids as text.
   await expect(form).not.toContainText('pod/');
   await expect(form.getByRole('button', { name: 'Start' })).toBeVisible();
