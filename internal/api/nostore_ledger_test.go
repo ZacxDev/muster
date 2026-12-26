@@ -359,6 +359,8 @@ var htmlWithoutNoStore = map[string]string{
 	"handleNoteDelete":               htmlFragment,
 	"handleNoteEditModal":            htmlFragment,
 	"renderNoteCard":                 htmlFragment,
+	// Start agent's answer: the task's card, re-rendered (task_start_agent.go).
+	"handleTaskStartAgent": htmlFragment,
 	// A write queued on a plugin task reference answers 202 with the card, so
 	// these set the type before renderNoteCard can (task_ref_queue.go).
 	"handleNoteStatus":      htmlFragment,
