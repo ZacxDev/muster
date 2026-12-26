@@ -1135,6 +1135,7 @@ func (s *Server) toolPageLinkRevoke(ctx context.Context, c pages.Creator, argume
 	}
 	metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 	s.withdrawLinkCard(ctx, l)
+	s.pageLiveRecheck(in.PageID)
 	return toolJSON(map[string]any{"page_id": in.PageID, "link_id": l.ID, "state": string(l.State)})
 }
 

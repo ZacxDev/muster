@@ -39,9 +39,9 @@ const fix = (cmd: 'live' | 'live-clear' | 'live-publish' | 'live-data') =>
     env: { ...process.env, DATABASE_URL: dsn, MUSTER_CONNECTOR_ENCRYPTION_KEY: KEY },
   }).toString();
 
-// The stream's poll is 10 s; a change written behind the server's back
-// arrives within one poll.
-const ARRIVES = 25_000;
+// An open page is re-read every 30 s; a change written behind the server's
+// back arrives within one re-read.
+const ARRIVES = 45_000;
 
 const scrollOf = (frame: FrameLocator) => frame.locator('html').evaluate(() => document.scrollingElement!.scrollTop);
 
@@ -80,7 +80,7 @@ async function openLink(page: Page): Promise<FrameLocator> {
 }
 
 test('an open link follows its live data and a new version, keeping the scroll', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await page.setViewportSize({ width: 1280, height: 800 });
   let frame = await openLink(page);
 
@@ -100,7 +100,7 @@ test('an open link follows its live data and a new version, keeping the scroll',
 });
 
 test('a reader who typed is asked before the page changes under them', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const frame = await openLink(page);
   await frame.getByTestId('note').fill('half a thought');
   fix('live-publish');
@@ -113,7 +113,7 @@ test('a reader who typed is asked before the page changes under them', async ({ 
 });
 
 test("the owner's view of an older version on purpose is not moved", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   await signIn(page, origin);
   fix('live-publish');
   await page.goto(`${origin}/pages/${pageID}/view?v=1`);
@@ -123,7 +123,7 @@ test("the owner's view of an older version on purpose is not moved", async ({ pa
   // The data still arrives — proof the stream is open — and the version does not move.
   await expect(frame.getByTestId('count')).toHaveText('7', { timeout: ARRIVES });
   fix('live-publish');
-  await page.waitForTimeout(12_000);
+  await page.waitForTimeout(35_000);
   await expect(frame.getByTestId('ver')).toHaveText('v1');
   await expect(page.locator('[data-live-note]')).toBeHidden();
 });

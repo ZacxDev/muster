@@ -2097,23 +2097,37 @@ const liveCSS = `.live-note{position:fixed;z-index:5;top:` + shellHeaderPx + `px
 // everything the server decides per version (the confirm, the kept keys,
 // the policy) — unless the reader typed into the page (the SDK's "dirty"),
 // when it shows "This page was updated." with Reload instead, and never for
-// an owner pinned to a version on purpose. "data": handed to the page's
-// script over the SDK's port (muster.data), held until the port exists.
-// After a reload it tells the page where to scroll and shows "Updated".
+// an owner pinned to a version on purpose. At most one such reload per
+// liveReloadGapMs: a version arriving sooner waits for the rest of the gap,
+// and every version meanwhile is that one reload. "data": handed to the
+// page's script over the SDK's port (muster.data), held until the port
+// exists. After a reload it tells the page where to scroll and shows
+// "Updated".
+//
+// The stream is open only while the tab is visible (closed when hidden,
+// reopened when shown: a hidden tab holds no connection, and the reopened
+// stream's since still catches a version it missed), and a stream the
+// browser gave up on is reopened after a backoff (5 s doubling to 5 min,
+// jittered); a "busy" answer carries its own retry.
 func liveJS(l LiveChrome) string {
 	pinned := "false"
 	if l.Pinned {
 		pinned = "true"
 	}
 	return `(function(){"use strict";
-var SRC=` + jsString(l.Src) + `,PINNED=` + pinned + `,KEY="muster-live-y:"+location.pathname+location.search,port=null,pend=[],note=document.querySelector("[data-live-note]"),noteT=0;
+var SRC=` + jsString(l.Src) + `,PINNED=` + pinned + `,KEY="muster-live-y:"+location.pathname+location.search,AT=KEY+":at",GAP=` + liveReloadGapMs + `,port=null,pend=[],note=document.querySelector("[data-live-note]"),noteT=0,es=null,tries=0,retryT=0,reloadT=0;
 function say(t,btn){
  if(!note)return;note.textContent=t;clearTimeout(noteT);
  if(btn){var b=document.createElement("button");b.type="button";b.textContent="Reload";b.setAttribute("data-live-reload","");b.addEventListener("click",reload);note.appendChild(b);}
  else noteT=setTimeout(function(){note.hidden=true;},4000);
  note.hidden=false;
 }
-function reload(){try{sessionStorage.setItem(KEY,String(window.__musterY?window.__musterY():0));}catch(e){}location.reload();}
+function reload(){try{sessionStorage.setItem(KEY,String(window.__musterY?window.__musterY():0));sessionStorage.setItem(AT,String(Date.now()));}catch(e){}location.reload();}
+function reloadSoon(){
+ if(reloadT)return;var last=0;try{last=Number(sessionStorage.getItem(AT))||0;}catch(e){}
+ var wait=last+GAP-Date.now();if(wait<=0)return reload();
+ reloadT=setTimeout(function(){reloadT=0;reload();},wait);
+}
 function toFrame(m){if(port)port.postMessage(m);else pend.push(m);}
 var kept=null;try{kept=sessionStorage.getItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
 if(kept!==null)say("Updated");
@@ -2123,16 +2137,32 @@ window.__musterLive=function(p){
  for(var i=0;i<pend.length;i++)p.postMessage(pend[i]);pend=[];
 };
 if(typeof EventSource!=="function")return;
-var es=new EventSource(SRC);
-es.addEventListener("version",function(){
- if(PINNED)return;
- if(window.__musterDirty){say("This page was updated.",true);return;}
- reload();
-});
-es.addEventListener("data",function(e){
- var d=null;try{d=JSON.parse(e.data);}catch(x){return;}
- if(!d||typeof d!=="object"||typeof d.key!=="string")return;
- toFrame({muster:1,op:"data",key:d.key,value:d.value===undefined?null:d.value});
-});
+function open(){
+ if(es||document.visibilityState==="hidden")return;
+ clearTimeout(retryT);retryT=0;es=new EventSource(SRC);
+ es.addEventListener("open",function(){tries=0;});
+ es.addEventListener("version",function(){
+  if(PINNED)return;
+  if(window.__musterDirty){say("This page was updated.",true);return;}
+  reloadSoon();
+ });
+ es.addEventListener("data",function(e){
+  var d=null;try{d=JSON.parse(e.data);}catch(x){return;}
+  if(!d||typeof d!=="object"||typeof d.key!=="string")return;
+  toFrame({muster:1,op:"data",key:d.key,value:d.value===undefined?null:d.value});
+ });
+ es.addEventListener("error",function(){
+  if(!es||es.readyState!==2)return;
+  es=null;var d=Math.min(300000,5000*Math.pow(2,tries++));
+  retryT=setTimeout(open,d/2+Math.random()*d/2);
+ });
+}
+function shut(){clearTimeout(retryT);retryT=0;if(es){es.close();es=null;}}
+document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden")shut();else open();});
+open();
 })();`
 }
+
+// liveReloadGapMs is the least time between two reloads the live stream
+// forces (liveJS).
+const liveReloadGapMs = "30000"

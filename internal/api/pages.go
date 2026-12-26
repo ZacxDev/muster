@@ -2017,8 +2017,9 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
 		Policy: s.pagePolicy(ctx, id, pageOwnerView(ctx, p)),
 		// A new version moves the view to it, unless the owner asked for this
-		// one (?v=N); the data arrives either way (page_live.go).
-		Live:      &pages.LiveChrome{Src: pages.LiveSrc(pagePath(id)+"/live", v.Version), Pinned: n > 0},
+		// one (?v=N); the data arrives either way (page_live.go). None in a
+		// session's panel (ownerLive).
+		Live:      ownerLive(id, v.Version, n > 0, embed),
 		Dictation: s.pageDictationChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
@@ -2094,6 +2095,8 @@ func (s *Server) handlePageRevokeLink(w http.ResponseWriter, r *http.Request) {
 	l, err := s.ext.Pages.RevokeLink(r.Context(), id, lid)
 	switch {
 	case err == nil:
+		// Its open live streams end before they send anything more.
+		s.pageLiveRecheck(id)
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 		s.withdrawLinkCard(r.Context(), l)
 		http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
@@ -2166,6 +2169,7 @@ func (s *Server) handlePageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	closed, err := s.ext.Pages.CloseLinks(ctx, id)
+	s.pageLiveRecheck(id)
 	if errors.Is(err, pages.ErrNotFound) {
 		s.renderPagesList(w, r, http.StatusNotFound, "No such page.")
 		return

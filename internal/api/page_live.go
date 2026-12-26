@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,19 +34,29 @@ import (
 // shell's own fetch (EventSource, connect-src 'self'), and the shell hands
 // each data value to the frame over the SDK's private port. A share link's
 // stream says only that a new version exists ("version" {}) — never which, a
-// title or anything else — and reads only its own link's page: data of
-// another page is never on it.
+// title or anything else — and reads only its own link's page.
 //
-// Rate-limited like the other link routes (pageLiveLimit connects a minute
-// per link, pageLiveConns open at once per link, the owner's per page, and
-// pageLiveTotal on the server). A stream ends after pageLiveMax (the
-// browser reconnects; retry: pageLiveRetryMS), so no listener's write
-// timeout cuts it mid-event.
+// 🔴 A STREAM LIVES ONLY AS LONG AS ITS CREDENTIAL (audit round 1, #1556 🔴1).
+// The door is checked again — the link by its token (LinkByToken: live, not
+// expired, not revoked), the feature on, a password session's cookie still
+// valid (a GoTrue session's request context is ended by its own sign-out,
+// accounts.go track) — before any event is sent once pageLiveRecheck has
+// passed since the last check, whenever this server revoked or closed one of
+// the page's links (pageLiveRecheck, a generation on the feed), and every
+// pageLiveIdle. A failed check ends the stream, and nothing is sent after it.
 //
-// What reaches a stream is re-read from the store, never trusted from the
-// wake: a write here wakes its page's streams at once (pageLive.wake), and
-// every stream re-reads every pageLivePoll anyway, so a version published by
-// another replica, or by a path that wakes nothing, still arrives.
+// ONE READ PER PAGE, NOT PER STREAM (#1556 🟡2): a page's open streams share
+// one feed. A write here wakes the feed (pageLiveWake), which reads the page
+// ONCE after pageLiveDebounce, however many writes and streams there are, and
+// hands every stream the same snapshot; the feed re-reads every pageLiveIdle
+// while it has a stream, so a version published by another replica, or by a
+// path that wakes nothing, still arrives.
+//
+// SHARES, NOT ONE POOL (#1556 🟡3): a link's streams are counted per link AND
+// per viewer (client address), the owner's per person, and a stream refused
+// for its share is answered 200 with a "busy" event and a jittered retry:
+// the browser reconnects later instead of giving up (a 429 would end
+// EventSource for good), and the shell backs off too.
 // ---------------------------------------------------------------------------
 
 const (
@@ -56,69 +67,169 @@ const (
 
 // The live stream's bounds. Vars so a test can shorten them.
 var (
-	pageLivePoll     = 10 * time.Second
-	pageLiveKeep     = 25 * time.Second
-	pageLiveMax      = 10 * time.Minute
-	pageLiveRetryMS  = 5000
-	pageLiveLimit    = 120
-	pageLiveConns    = 50
-	pageLiveTotal    = 2000
-	pageDataPutLimit = 600
+	// pageLiveIdle is how often a page's feed re-reads it with nothing waking
+	// it, and a stream re-checks its door with nothing to send.
+	pageLiveIdle = 30 * time.Second
+	// pageLiveDebounce is how long a wake waits for more before the one read.
+	pageLiveDebounce = 250 * time.Millisecond
+	// pageLiveRecheck: a stream re-checks its door before sending once this
+	// has passed since its last check.
+	pageLiveRecheck = 5 * time.Second
+	pageLiveKeep    = 25 * time.Second
+	pageLiveMax     = 10 * time.Minute
+	pageLiveRetryMS = 5000
+	// pageLiveBusyRetryMS: a refused stream's retry, plus up to as much again
+	// of jitter.
+	pageLiveBusyRetryMS = 20000
+	// pageLiveLimit: connects a minute per viewer of a link (per person for
+	// the owner's view).
+	pageLiveLimit = 120
+	// pageLiveViewerConns: streams open at once per viewer of a link, or per
+	// person for the owner's view; pageLiveConns per link in all;
+	// pageLiveTotal on the server.
+	pageLiveViewerConns = 8
+	pageLiveConns       = 200
+	pageLiveTotal       = 2000
+	pageDataPutLimit    = 600
 )
 
-// pageLive is the live streams' process state: the wakes and the open
-// streams' counts.
-type pageLive struct {
-	mu   sync.Mutex
-	subs map[int64]map[chan struct{}]struct{}
-	open map[string]int
-	all  int
+// liveSnap is what a page's feed read: its current version and data. gen
+// is the feed's recheck generation when it was read; ok false is a page
+// that could not be read (gone), which ends every stream.
+type liveSnap struct {
+	version int
+	data    map[string]json.RawMessage
+	gen     uint64
+	ok      bool
 }
 
-// subscribe registers a stream of page id under key, refusing past
-// pageLiveConns for key or pageLiveTotal in all; leave ends it.
-func (p *pageLive) subscribe(id int64, key string) (wake <-chan struct{}, leave func(), ok bool) {
+// pageFeed is one page's shared read (pageLive).
+type pageFeed struct {
+	subs    map[chan liveSnap]struct{}
+	read    func() liveSnap
+	pending bool
+	gen     uint64
+	stop    chan struct{}
+}
+
+// pageLive is the live streams' process state: each page's feed and the
+// open streams' counts.
+type pageLive struct {
+	mu    sync.Mutex
+	feeds map[int64]*pageFeed
+	open  map[string]int
+	all   int
+	// reads counts the feeds' reads (a test's instrument).
+	reads int
+}
+
+// subscribe registers a stream of page id under every key of keys (each
+// capped: keys[i] at caps[i]) and pageLiveTotal in all; read is how the
+// page's feed reads it (the first stream's, as the page's owner). ok false
+// when a share is full.
+func (p *pageLive) subscribe(id int64, keys []string, caps []int, read func() liveSnap) (snaps <-chan liveSnap, leave func(), ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.subs == nil {
-		p.subs, p.open = map[int64]map[chan struct{}]struct{}{}, map[string]int{}
+	if p.feeds == nil {
+		p.feeds, p.open = map[int64]*pageFeed{}, map[string]int{}
 	}
-	if p.open[key] >= pageLiveConns || p.all >= pageLiveTotal {
+	if p.all >= pageLiveTotal {
 		return nil, nil, false
 	}
-	c := make(chan struct{}, 1)
-	if p.subs[id] == nil {
-		p.subs[id] = map[chan struct{}]struct{}{}
+	for i, k := range keys {
+		if p.open[k] >= caps[i] {
+			return nil, nil, false
+		}
 	}
-	p.subs[id][c] = struct{}{}
-	p.open[key]++
+	f := p.feeds[id]
+	if f == nil {
+		f = &pageFeed{subs: map[chan liveSnap]struct{}{}, read: read, stop: make(chan struct{})}
+		p.feeds[id] = f
+		go p.idle(id, f)
+	}
+	c := make(chan liveSnap, 1)
+	f.subs[c] = struct{}{}
+	for _, k := range keys {
+		p.open[k]++
+	}
 	p.all++
 	var once sync.Once
 	return c, func() {
 		once.Do(func() {
 			p.mu.Lock()
 			defer p.mu.Unlock()
-			delete(p.subs[id], c)
-			if len(p.subs[id]) == 0 {
-				delete(p.subs, id)
+			delete(f.subs, c)
+			if len(f.subs) == 0 && p.feeds[id] == f {
+				delete(p.feeds, id)
+				close(f.stop)
 			}
-			if p.open[key]--; p.open[key] <= 0 {
-				delete(p.open, key)
+			for _, k := range keys {
+				if p.open[k]--; p.open[k] <= 0 {
+					delete(p.open, k)
+				}
 			}
 			p.all--
 		})
 	}, true
 }
 
-// wake tells every open stream of page id to re-read it.
+// idle re-reads page id's feed every pageLiveIdle while it has a stream.
+func (p *pageLive) idle(id int64, f *pageFeed) {
+	t := time.NewTicker(pageLiveIdle)
+	defer t.Stop()
+	for {
+		select {
+		case <-f.stop:
+			return
+		case <-t.C:
+			p.wake(id)
+		}
+	}
+}
+
+// wake has page id's feed read it once, pageLiveDebounce from now (a wake
+// while one is pending joins it).
 func (p *pageLive) wake(id int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for c := range p.subs[id] {
+	f := p.feeds[id]
+	if f == nil || f.pending {
+		return
+	}
+	f.pending = true
+	time.AfterFunc(pageLiveDebounce, func() { p.refresh(id, f) })
+}
+
+// recheck tells page id's streams to check their door again before they
+// send anything more (a link of the page was revoked or closed here), and
+// reads the page.
+func (p *pageLive) recheck(id int64) {
+	p.mu.Lock()
+	if f := p.feeds[id]; f != nil {
+		f.gen++
+	}
+	p.mu.Unlock()
+	p.wake(id)
+}
+
+// refresh is the feed's one read, handed to every stream (a stream that
+// has not taken the last one gets this one instead).
+func (p *pageLive) refresh(id int64, f *pageFeed) {
+	p.mu.Lock()
+	f.pending = false
+	gen := f.gen
+	p.reads++
+	p.mu.Unlock()
+	snap := f.read()
+	snap.gen = gen
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for c := range f.subs {
 		select {
-		case c <- struct{}{}:
+		case <-c:
 		default:
 		}
+		c <- snap
 	}
 }
 
@@ -126,10 +237,24 @@ func (p *pageLive) wake(id int64) {
 // shows makes: a new or rolled-back current version, a data key.
 func (s *Server) pageLiveWake(id int64) { s.pageState.live.wake(id) }
 
+// pageLiveRecheck is the call every revoke or close of a page's link makes:
+// its open streams check their door before sending anything more.
+func (s *Server) pageLiveRecheck(id int64) { s.pageState.live.recheck(id) }
+
 // handlePageLinkLive is GET /s/{token}/live: the link's page's stream.
 func (s *Server) handlePageLinkLive(w http.ResponseWriter, r *http.Request) {
 	l, _ := pageLinkOf(r.Context())
-	s.servePageLive(w, r, l.PageID, false, strconv.FormatInt(l.ID, 10))
+	token := r.PathValue("token")
+	viewer := "link-" + strconv.FormatInt(l.ID, 10) + "-" + clientIP(r)
+	door := func(ctx context.Context) bool {
+		if !s.pagesOn() {
+			return false
+		}
+		now, err := s.ext.Pages.LinkByToken(ctx, token)
+		return err == nil && now.ID == l.ID && now.PageID == l.PageID
+	}
+	s.servePageLive(w, r, l.PageID, false, viewer,
+		[]string{viewer, "link-" + strconv.FormatInt(l.ID, 10)}, []int{pageLiveViewerConns, pageLiveConns}, door)
 }
 
 // handlePageOwnerLive is GET /pages/{id}/live: the owner's own view's.
@@ -147,7 +272,25 @@ func (s *Server) handlePageOwnerLive(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.servePageLive(w, r, id, true, "owner-"+strconv.FormatInt(id, 10))
+	person := "user-" + strconv.FormatInt(pageActor(r.Context()), 10)
+	password := s.hasValidSession(r)
+	door := func(context.Context) bool {
+		// A password session's cookie is checked again (its expiry); a GoTrue
+		// session's sign-out ends this request's context itself.
+		return s.pagesOn() && (!password || s.hasValidSession(r))
+	}
+	s.servePageLive(w, r, id, true, person, []string{person}, []int{pageLiveViewerConns}, door)
+}
+
+// ownerLive is the owner's view's live stream: none for the view framed in a
+// session's panel (embed), which is one of many frames a session's screen
+// holds — on plain HTTP/1.1 a browser keeps only six connections to an
+// origin, and every open stream holds one (#1556 🟡4). Pinned for ?v=N.
+func ownerLive(id int64, v int, pinned, embed bool) *pages.LiveChrome {
+	if embed {
+		return nil
+	}
+	return &pages.LiveChrome{Src: pages.LiveSrc(pagePath(id)+"/live", v), Pinned: pinned}
 }
 
 // liveState is what a stream last sent.
@@ -156,19 +299,44 @@ type liveState struct {
 	data    map[string]json.RawMessage
 }
 
-// servePageLive is THE stream: page id's, for the owner's view (owner) or a
-// link's, counted under key.
-func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64, owner bool, key string) {
-	ctx := r.Context()
-	if !s.pageState.liveConnects.take(key, s.now(), pageLimitWindow, pageLiveLimit) {
-		w.Header().Set("Retry-After", "60")
-		http.Error(w, "Too many live connections to this page for now. Try again in a minute.", http.StatusTooManyRequests)
+// pageLiveBusy answers a stream refused for its share: 200, a "busy" event
+// and a jittered retry, so the browser comes back later rather than stopping.
+func pageLiveBusy(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	w.WriteHeader(http.StatusOK)
+	_, _ = fmt.Fprintf(w, "retry: %d\n\nevent: busy\ndata: {}\n\n", pageLiveBusyRetryMS+rand.IntN(pageLiveBusyRetryMS+1))
+}
+
+// servePageLive is THE stream: page id's, for the owner's
+// view (owner) or a link's; rate key limits its connects, keys/caps its
+// shares; door re-checks its credential.
+func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64, owner bool, rate string,
+	keys []string, caps []int, door func(context.Context) bool) {
+	// The loop's context ends on shutdown too (streams.go streamContext).
+	ctx, cancel := s.streamContext(r.Context())
+	defer cancel()
+	if !s.pageState.liveConnects.take(rate, s.now(), pageLimitWindow, pageLiveLimit) {
+		pageLiveBusy(w)
 		return
 	}
-	wake, leave, ok := s.pageState.live.subscribe(id, key)
+	// The feed reads as the stream that opened it was admitted (its
+	// principal, without its cancellation: the feed outlives any one
+	// stream). Every stream on the feed was admitted to this same page, and
+	// checks its own door before it sends what the feed read.
+	base := context.WithoutCancel(r.Context())
+	read := func() liveSnap {
+		rctx, cancel := context.WithTimeout(base, 10*time.Second)
+		defer cancel()
+		st, err := s.liveRead(rctx, id)
+		return liveSnap{version: st.version, data: st.data, ok: err == nil}
+	}
+	snaps, leave, ok := s.pageState.live.subscribe(id, keys, caps, read)
 	if !ok {
-		w.Header().Set("Retry-After", "30")
-		http.Error(w, "Too many open live connections to this page.", http.StatusTooManyRequests)
+		pageLiveBusy(w)
 		return
 	}
 	defer leave()
@@ -233,9 +401,19 @@ func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64,
 		return
 	}
 	_ = rc.Flush()
-	poll, keep := time.NewTicker(pageLivePoll), time.NewTicker(pageLiveKeep)
-	defer poll.Stop()
+	checked, checkedGen := time.Now(), uint64(0)
+	// fresh re-checks the door when it is due: a new generation (a link of
+	// the page revoked here) or pageLiveRecheck since the last check.
+	fresh := func(gen uint64, force bool) bool {
+		if !force && gen == checkedGen && time.Since(checked) < pageLiveRecheck {
+			return true
+		}
+		checked, checkedGen = time.Now(), gen
+		return door(ctx)
+	}
+	keep, idle := time.NewTicker(pageLiveKeep), time.NewTicker(pageLiveIdle)
 	defer keep.Stop()
+	defer idle.Stop()
 	stop := time.NewTimer(time.Until(end))
 	defer stop.Stop()
 	for {
@@ -248,24 +426,22 @@ func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64,
 			if _, err := io.WriteString(w, ": keep\n\n"); err != nil || rc.Flush() != nil {
 				return
 			}
-			continue
-		case <-wake:
-		case <-poll.C:
-		}
-		now, err := s.liveRead(ctx, id)
-		if err != nil {
-			// The page went (deleted, the link revoked meanwhile is the next
-			// connect's 404): end the stream.
-			return
-		}
-		if !emit(now) {
-			return
+		case <-idle.C:
+			if !fresh(checkedGen, true) {
+				return
+			}
+		case snap := <-snaps:
+			if !snap.ok || !fresh(snap.gen, false) {
+				return
+			}
+			if !emit(liveState{version: snap.version, data: snap.data}) {
+				return
+			}
 		}
 	}
 }
 
-// liveRead is page id's current version and data, read as the request's
-// principal.
+// liveRead is page id's current version and data, read as ctx's principal.
 func (s *Server) liveRead(ctx context.Context, id int64) (liveState, error) {
 	p, err := s.ext.Pages.Page(ctx, id)
 	if err != nil {

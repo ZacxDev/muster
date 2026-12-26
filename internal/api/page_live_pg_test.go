@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -103,9 +105,9 @@ func none(t *testing.T, ch <-chan liveEvent, kind string, wait time.Duration) {
 // slowPoll makes the streams re-read only when woken, so an event that
 // arrives proves the wake (and set back after).
 func slowPoll(t *testing.T, d time.Duration) {
-	old := pageLivePoll
-	pageLivePoll = d
-	t.Cleanup(func() { pageLivePoll = old })
+	old := pageLiveIdle
+	pageLiveIdle = d
+	t.Cleanup(func() { pageLiveIdle = old })
 }
 
 // TestAPublishedVersionReachesAnOpenShell: page_update wakes the link's and
@@ -322,9 +324,29 @@ func TestPageDataIsCapped(t *testing.T) {
 	}
 }
 
-// TestALinksLiveConnectsAreLimited: past pageLiveLimit connects a minute, a
-// link's stream is 429; the owner's is counted apart.
-func TestALinksLiveConnectsAreLimited(t *testing.T) {
+// liveFrom is a GET of path from client address addr (no cookie unless
+// hdr), served to the end (pageLiveMax bounds it), its body.
+func (f *pageFixture) liveFrom(t *testing.T, path, addr string, hdr map[string]string) (int, string) {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.RemoteAddr = addr + ":40000"
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, r)
+	return w.Code, w.Body.String()
+}
+
+// TestOneViewerCannotSwitchOffALinksLiveUpdates: past pageLiveLimit connects
+// a minute from ONE client address, that address is answered "busy" with a
+// retry (200, so the browser comes back later rather than stopping for
+// good), while another address on the same link, and the owner, still get
+// their stream.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1556 🟡3): the limit was the link's,
+// shared by every viewer, and answered 429, which ends EventSource.
+func TestOneViewerCannotSwitchOffALinksLiveUpdates(t *testing.T) {
 	old := pageLiveLimit
 	pageLiveLimit = 2
 	t.Cleanup(func() { pageLiveLimit = old })
@@ -334,17 +356,126 @@ func TestALinksLiveConnectsAreLimited(t *testing.T) {
 	f := newPageFixture(t)
 	id := f.create(t, f.agent, "Busy", formBlocks)
 	l := f.liveLink(t, f.owner, id)
+	path := pages.LinkPath(l.Token) + "/live"
 	for i := range 2 {
-		if w := f.get(t, pages.LinkPath(l.Token)+"/live", nil); w.Code != http.StatusOK {
-			t.Fatalf("connect %d: %d", i, w.Code)
+		if code, body := f.liveFrom(t, path, "198.51.100.7", nil); code != http.StatusOK || strings.Contains(body, "event: busy") {
+			t.Fatalf("connect %d: %d %q", i, code, body)
 		}
 	}
-	if w := f.get(t, pages.LinkPath(l.Token)+"/live", nil); w.Code != http.StatusTooManyRequests {
-		t.Errorf("the third connect: %d; want 429", w.Code)
+	code, body := f.liveFrom(t, path, "198.51.100.7", nil)
+	if code != http.StatusOK || !strings.Contains(body, "event: busy") || !regexp.MustCompile(`^retry: \d+\n`).MatchString(body) {
+		t.Errorf("the third connect from one address: %d %q; want 200, a retry and busy", code, body)
 	}
-	if w := f.get(t, pagePath(id)+"/live", f.ownerHdr()); w.Code != http.StatusOK {
+	if code, body := f.liveFrom(t, path, "203.0.113.9", nil); code != http.StatusOK || strings.Contains(body, "event: busy") {
+		t.Errorf("another viewer of the same link: %d %q", code, body)
+	}
+	if w := f.get(t, pagePath(id)+"/live", f.ownerHdr()); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "event: busy") {
 		t.Errorf("the owner's stream, counted apart: %d", w.Code)
 	}
+}
+
+// TestARevokedLinksOpenStreamEndsAndCarriesNothingMore: a stream open
+// through a link that is then revoked sends nothing more and ends — at once
+// when this server revoked it (the owner's Revoke), and, revoked behind the
+// server's back (another replica: the store directly), before the next
+// event it would have sent.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1556 🔴1): the link was checked only
+// at connect, and a revoked viewer kept getting data for up to ten minutes.
+func TestARevokedLinksOpenStreamEndsAndCarriesNothingMore(t *testing.T) {
+	slowPoll(t, time.Hour)
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Leaky", formBlocks)
+
+	// Revoked by the owner here: the stream ends with no write at all.
+	l := f.liveLink(t, f.owner, id)
+	s1, _, stop1 := f.liveStream(t, pages.LinkPath(l.Token)+"/live?since=1", nil)
+	defer stop1()
+	f.tool(t, f.agent, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "before"})
+	next(t, s1, "data", 3*time.Second) // CONTROL: the open stream carries data
+	body, hdr := form(url.Values{})
+	if w := f.call(t, http.MethodPost, pagePath(id)+"/links/"+strconv.FormatInt(l.ID, 10)+"/revoke", body, merge(f.ownerHdr(), hdr)); w.Code != http.StatusSeeOther {
+		t.Fatalf("revoke: %d", w.Code)
+	}
+	endsWithout(t, s1, "data", 3*time.Second)
+
+	// Revoked behind the server's back: the next write's event never comes.
+	old := pageLiveRecheck
+	pageLiveRecheck = 0
+	t.Cleanup(func() { pageLiveRecheck = old })
+	l2 := f.liveLink(t, f.owner, id)
+	s2, _, stop2 := f.liveStream(t, pages.LinkPath(l2.Token)+"/live?since=1", nil)
+	defer stop2()
+	next(t, s2, "data", 3*time.Second) // the current value, on connect
+	if _, err := f.pages.RevokeLink(f.as(f.owner, authz.ViaSession), id, l2.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.tool(t, f.agent, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "after"})
+	endsWithout(t, s2, "data", 3*time.Second)
+}
+
+// endsWithout asserts ch ends within wait with no event of kind on it.
+func endsWithout(t *testing.T, ch <-chan liveEvent, kind string, wait time.Duration) {
+	t.Helper()
+	deadline := time.After(wait)
+	for {
+		select {
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if e.event == kind {
+				t.Fatalf("LEAK: a %q event after the revoke: %s", kind, e.data)
+			}
+		case <-deadline:
+			t.Fatalf("the stream did not end within %s", wait)
+		}
+	}
+}
+
+// TestOneReadServesEveryStreamOfAPage: ten writes in a burst, with five
+// streams open on the page, are read from the database a handful of times
+// (the feed's debounced read), not fifty; every stream gets the last value.
+//
+// 🔴 REGRESSION TEST (audit round 1, #1556 🟡2): each stream re-read the
+// page on every write.
+func TestOneReadServesEveryStreamOfAPage(t *testing.T) {
+	slowPoll(t, time.Hour)
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Ticker", formBlocks)
+	l := f.liveLink(t, f.owner, id)
+	var streams []<-chan liveEvent
+	for range 5 {
+		s, _, stop := f.liveStream(t, pages.LinkPath(l.Token)+"/live?since=1", nil)
+		defer stop()
+		streams = append(streams, s)
+	}
+	before := f.liveReads()
+	for i := range 10 {
+		f.tool(t, f.agent, pageDataPutTool, map[string]any{"page_id": id, "key": "n", "value": i})
+	}
+	for i, s := range streams {
+		deadline := time.After(3 * time.Second)
+		for got := ""; got != `{"key":"n","value":9}`; {
+			select {
+			case e := <-s:
+				got = e.data
+			case <-deadline:
+				t.Fatalf("stream %d never got the last value", i)
+			}
+		}
+	}
+	// Every read the burst scheduled has fired by now (the debounce is 250 ms).
+	time.Sleep(4 * pageLiveDebounce)
+	if n := f.liveReads() - before; n < 1 || n > 4 {
+		t.Errorf("%d feed reads for 10 writes and 5 streams; want 1 to 4", n)
+	}
+}
+
+func (f *pageFixture) liveReads() int {
+	f.srv.pageState.live.mu.Lock()
+	defer f.srv.pageState.live.mu.Unlock()
+	return f.srv.pageState.live.reads
 }
 
 // TestTheShellsOpenTheirStream: the link's shell and the owner's view carry
@@ -361,5 +492,10 @@ func TestTheShellsOpenTheirStream(t *testing.T) {
 	}
 	if w := f.get(t, pageViewPath(id)+"?v=1", f.ownerHdr()); !strings.Contains(w.Body.String(), `var SRC="`+pagePath(id)+`/live?since=1",PINNED=true`) {
 		t.Errorf("the owner's pinned view is not pinned")
+	}
+	// The view framed in a session's panel holds no stream (one of many
+	// frames on that screen, each a connection on HTTP/1.1).
+	if w := f.get(t, pageViewPath(id)+"?embed=1", f.ownerHdr()); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "EventSource") {
+		t.Errorf("the embedded owner's view opens a stream: %d", w.Code)
 	}
 }

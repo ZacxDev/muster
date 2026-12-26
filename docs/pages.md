@@ -496,7 +496,9 @@ reader's place (the page's scroll), reloads, and shows a small *Updated*
 notice. A reader who has typed into the page is not moved under their typing:
 the notice says *This page was updated.* with **Reload**, and only Reload
 moves them. Your own view of an older version on purpose (`?v=N`) is never
-moved.
+moved. A view reloads for a new version at most once every 30 seconds: a
+version sooner than that waits for the rest of the 30 seconds, and all the
+versions published meanwhile are that one reload.
 
 **Live data.** Keyed JSON the page's agent publishes with `page_data_put`, or a
 script of yours with `PUT /api/pages/{id}/data/{key}` (your personal token, the
@@ -516,9 +518,29 @@ credential, as every `/s/` route), `GET /pages/{id}/live?since=<version>` for
 your own view (your session) — and hands each data value to the page over the
 SDK's private port. A share link's stream says only **that** a new version
 exists, nothing else, and carries only its own page's data. A write here
-reaches open views at once; a change from another server instance or written
-any other way arrives within 10 seconds (each stream re-reads the page every 10
-seconds). A stream ends after 10 minutes and the browser reconnects.
+reaches open views within a quarter of a second (the page is read once for all
+its open views, however many writes come); a change from another server
+instance, or written any other way, arrives within 30 seconds (each open page
+is re-read every 30 seconds). A stream ends after 10 minutes and the browser
+reconnects.
+
+**A stream lasts only as long as its link or your sign-in.** Revoking a link
+ends its open streams before they send anything more (at once when this server
+revoked it; otherwise before the next thing the stream would send, and within
+30 seconds). The same holds for the feature being turned off and for your
+session: a signed-out or expired session's stream ends.
+
+**Connections.** A stream is open only while its tab is visible: a hidden tab
+closes it, and showing the tab again reopens it (a version missed meanwhile
+reloads the page then). Your own view framed in a session's panel opens none.
+On a server reached over plain HTTP/1.1 a browser keeps at most six
+connections to one address, and each open page holds one; serve muster over
+HTTP/2 (a TLS proxy in front does) to lift that. Streams are shared fairly:
+each viewer (client address) of a link may open a few, and you a few of your
+own; one past its share is answered *busy* with a time to come back, and the
+browser comes back then, so nobody can switch live updates off for others.
+A stream the browser gives up on is reopened after 5 seconds, doubling to 5
+minutes.
 
 ## Capabilities
 
@@ -1824,7 +1846,8 @@ means a push service accepted it, not that the device showed it.
 | a page's capability log | the newest 50 changes |
 | a page's [live data](#live-updates) | 64 keys, 256 KiB in all (keys and values as compact JSON); a value 64 KiB and 32 levels deep; a key 1 to 64 letters, digits, `_`, `-` or `.` |
 | live data writes | 600 a minute per writer (an agent, a token) |
-| live streams | 120 connects a minute per link (yours: per page), 50 open at once per link, 2000 on the server; each ends after 10 minutes |
+| live streams | 120 connects a minute per viewer (client address) of a link (yours: per person), 8 open at once per viewer (yours: per person), 200 per link, 2000 on the server; past a share: *busy*, come back in 20 to 40 seconds; each ends after 10 minutes |
+| forced reloads of an open view | at most one every 30 seconds |
 
 The MCP request bound is one constant (`mirror.MaxMCPRequestBytes`, derived
 from the page limit) read by both hops a mirrored session's call crosses:
