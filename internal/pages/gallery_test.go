@@ -346,7 +346,7 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 }`,
 		`if(vClosing){vClosing=false;vTok="";if(vWant){vWant=false;viewer(true);}return;}
  if(vOpen&&!vMine()){vOpen=false;vTok="";if(port)port.postMessage({muster:1,op:"back"});}`,
-		`,port=null,KEEPS=["v3:logo","v3:pick2"];`,
+		`,port=null,KEEPS=["v3:logo","v3:pick2"],STREAM=false,MEDIA="/page-media/";`,
 		`typeof d.key!=="string"||KEEPS.indexOf(d.key)<0)
    return reply(false,"muster does not take that");`,
 		`var pre="muster-picks:"+location.pathname+"|",sk=pre+d.key;`,
@@ -365,7 +365,7 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 		}
 	}
 	// No keeps named: none is taken (KEEPS is empty, never null).
-	if !strings.Contains(ShellScript("/s/TOKEN", false, false), `,KEEPS=[];`) {
+	if !strings.Contains(ShellScript("/s/TOKEN", false, false), `,KEEPS=[],STREAM=false,MEDIA="/page-media/";`) {
 		t.Error("a shell with no keeps does not refuse every key")
 	}
 	// The viewer's entry is decided by history.state alone: the old timer
@@ -382,9 +382,10 @@ func TestTheShellOwnsTheViewersHistoryEntry(t *testing.T) {
 		}
 	}
 	// The keep and recall are answered before any send's checks, and send
-	// nothing: no fetch was added.
-	if strings.Count(js, "fetch(") != 2 {
-		t.Errorf("the shell fetches in %d places, want 2", strings.Count(js, "fetch("))
+	// nothing: no fetch was added (the three are a send's, an asset's and a
+	// stream's mint: TestTheShellChecksASendsOwnCopy).
+	if strings.Count(js, "fetch(") != 3 {
+		t.Errorf("the shell fetches in %d places, want 3", strings.Count(js, "fetch("))
 	}
 	// The SDK's half: "back" with no id calls what is open, once.
 	sdk := sdkScript(Version{Title: "x", Version: 1}, "", nil)
@@ -408,7 +409,7 @@ func TestTheShellKeepsOnlyTheShownVersionsPickGalleries(t *testing.T) {
 		t.Error("the SDK's keep key is no longer v<version>:<id>")
 	}
 	shell := Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N", Keeps: got})
-	if !strings.Contains(shell, `,KEEPS=["v7:logo","v7:second"];`) {
+	if !strings.Contains(shell, `,KEEPS=["v7:logo","v7:second"],STREAM=false,MEDIA="/page-media/";`) {
 		t.Error("the shell does not embed the version's keep keys")
 	}
 	if k := KeepKeys(Version{Version: 1, Blocks: []Block{{Type: BlockMarkdown, Text: "hi"}}}); k == nil || len(k) != 0 {

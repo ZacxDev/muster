@@ -114,3 +114,45 @@ func TestPagePublishExitCodes(t *testing.T) {
 		}
 	}
 }
+
+// TestPageAssetAddSendsTheFileAsItIs: `page asset add` posts the file's bytes
+// as the body, typed by its extension (or --type), named by its own name (or
+// --name), with the ordinary credential; an empty file and a bad id are
+// refused before any request.
+func TestPageAssetAddSendsTheFileAsItIs(t *testing.T) {
+	dir := t.TempDir()
+	js := filepath.Join(dir, "spin.js")
+	if err := os.WriteFile(js, []byte("export const spin = 1;\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name     string
+		args     []string
+		ct, file string
+	}{
+		{"by extension", nil, "text/javascript", "spin.js"},
+		{"--type and --name", []string{"--type", "text/plain", "--name", "notes.txt"}, "text/plain", "notes.txt"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.json("POST /api/pages/412/assets", http.StatusCreated, `{"asset_id":"AAAAAAAAAAAAAAAAAAAAAA","ref":"asset:AAAAAAAAAAAAAAAAAAAAAA"}`)
+			got := h.runCLI(append([]string{"page", "asset", "add", "412", js}, c.args...)...)
+			if got.code != exitOK || !strings.Contains(got.stdout, `"ref": "asset:AAAAAAAAAAAAAAAAAAAAAA"`) {
+				t.Fatalf("exit %d, stdout %q, stderr %q", got.code, got.stdout, got.stderr)
+			}
+			rs := h.nonHealthRequests()
+			if len(rs) != 1 || rs[0].method != http.MethodPost || rs[0].uri != "/api/pages/412/assets?filename="+c.file ||
+				rs[0].headers.Get("Content-Type") != c.ct || rs[0].body != "export const spin = 1;\n" || rs[0].auth == "" {
+				t.Fatalf("the request: %+v", rs)
+			}
+		})
+	}
+	empty := filepath.Join(dir, "empty.js")
+	_ = os.WriteFile(empty, nil, 0o600)
+	for _, args := range [][]string{{"412", empty}, {"x", js}, {"0", js}} {
+		h := newHarness(t)
+		if got := h.runCLI(append([]string{"page", "asset", "add"}, args...)...); got.code != exitUsage || len(h.nonHealthRequests()) != 0 {
+			t.Errorf("page asset add %v: exit %d with %d request(s)", args, got.code, len(h.nonHealthRequests()))
+		}
+	}
+}

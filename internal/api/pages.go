@@ -356,7 +356,7 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	}
 	base := pages.LinkPath(l.Token)
 	metrics.PageLinkRequests.WithLabelValues("shell", "served").Inc()
-	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
+	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v), MediaStream: s.pageMediaStream(),
 		Feedback: &pages.FeedbackChrome{}}))
 }
 
@@ -1971,7 +1971,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		sessHref, sessLabel = "", ""
 	}
 	vb := pagePath(id) + "/versions/" + strconv.Itoa(v.Version)
-	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
+	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v), MediaStream: s.pageMediaStream(),
 		Feedback: s.pageFeedbackChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),

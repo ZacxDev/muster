@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,26 +20,29 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A PAGE'S AUTHOR ASSETS (internal/pages asset.go, migration 0164;
-// docs/pages.md "Images and video"): images and video the page's author
-// attaches, which its markdown and html blocks show.
+// A PAGE'S AUTHOR ASSETS (internal/pages asset.go, migrations 0164 and 0258;
+// docs/pages.md "Assets"): images, video, audio, 3D models, scripts,
+// stylesheets, fonts, WebAssembly and data files the page's author or owner
+// attaches, which its blocks show and its script uses.
 //
 //	POST /mirror/pages/{id}/assets        a mirror host sends a session's file (mirror token)
+//	POST /api/pages/{id}/assets           the page's OWNER sends one (personal token; page_asset_api.go)
 //	GET  /s/{token}/assets/{asset}        the link's shell reads one (the token)
 //	GET  /pages/{id}/versions/{v}/assets/{asset}   the owner's shell reads one (session)
 //
-// A dispatched agent has no way to attach one yet (a follow-up): only a
-// mirrored session's host can send a file from where it is.
+// Each GET answers a Range (206) as well as the whole file, and a video or
+// audio asset can also be streamed to the frame (page_asset_stream.go).
 //
-// 🔴 ONLY THE PAGE'S AUTHOR ADDS ONE. The POST acts as a pages.Creator — the
-// mirror token's HOST — and every store call is scoped to the
-// pages that creator made (as the page tools are), under the owner's
+// 🔴 ONLY THE PAGE'S AUTHOR, OR ITS OWNER, ADDS ONE. The mirror POST acts as
+// a pages.Creator — the mirror token's HOST — and every store call is scoped
+// to the pages that creator made (as the page tools are), under the owner's
 // row-level security: another creator's page, the same owner's included,
-// reads as missing.
+// reads as missing. The API POST acts as the OWNER (pages.Creator AsOwner,
+// their personal token): any page they own, and no one else's.
 //
 // 🔴 THE BYTES ARE CHECKED HERE, WHATEVER SENT THEM: the type SNIFFED from them
-// must be one of the six (pages.AssetTypeAllowed) and the type declared
-// (Content-Type) when one is; at most pages.MaxAssetBytes (guard one, its
+// (pages.SniffAsset) must be an asset type, and the type declared
+// (Content-Type), when one is, one the bytes may be; at most pages.MaxAssetBytes (guard one, its
 // own 413 code asset_too_large), and within the page's room under
 // pages.MaxAssetBytesPerPage (guard two, page_assets_full) — both before a
 // byte is read when the length is known, and held while it streams; and
@@ -49,8 +52,9 @@ import (
 // only when the version it names refers to it (Store.VersionAsset) — a
 // link's, its page's CURRENT version; the owner's, version v — so a page
 // reads no other page's asset and a revoked link reads none
-// (requirePageLink). The bytes go out inert (uploads.SetServeHeaders) and
-// same-origin only (Cross-Origin-Resource-Policy).
+// (requirePageLink). The bytes go out inert (pages.SetAssetHeaders: their
+// own type, an attachment, nosniff, a sandbox CSP), same-origin only
+// (Cross-Origin-Resource-Policy), and only to a fetch (pages.AssetFetchDestOK).
 //
 // CACHED, BECAUSE AN ID'S BYTES NEVER CHANGE: an asset is never rewritten (a
 // new file is a new id), so each response may be kept by the browser for a
@@ -69,6 +73,8 @@ func (s *Server) registerPageAssetRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/assets/{asset}", s.requirePageLink(s.handlePageLinkAsset))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/versions/{v}/assets/{asset}", s.requireSession(s.handleOwnerPageAsset))
 	mux.HandleFunc("POST /mirror/pages/{id}/assets", s.requireMirrorHostToken(s.handleMirrorPageAsset))
+	mux.HandleFunc("POST "+pageAssetAPIPath, s.requirePersonalTokenToAttachAsset(s.handlePageAssetAPI))
+	s.registerPageMediaRoutes(mux)
 }
 
 // pageAssetCacheControl is every asset response's Cache-Control: an id's bytes
@@ -92,9 +98,16 @@ var pageAssetByteBudget = pageAssetBytesPerLinkMinute
 const pageAssetOverBudget = "This page's files have been downloaded a lot through this link in the last minute. Try again in a minute."
 
 // handlePageLinkAsset is GET /s/{token}/assets/{asset}: an asset the link's
-// page's CURRENT version refers to.
+// page's CURRENT version refers to (a Range of it too).
 func (s *Server) handlePageLinkAsset(w http.ResponseWriter, r *http.Request) {
 	l, _ := pageLinkOf(r.Context())
+	s.serveLinkAsset(w, r, l, r.PathValue("asset"), false)
+}
+
+// serveLinkAsset serves asset publicID of link l's page's current version,
+// under the link's two limits: the fetch route's, and (stream) the media
+// stream's (page_asset_stream.go).
+func (s *Server) serveLinkAsset(w http.ResponseWriter, r *http.Request, l pages.Link, publicID string, stream bool) {
 	link := strconv.FormatInt(l.ID, 10)
 	throttle := func(msg string) {
 		metrics.PageLinkRequests.WithLabelValues("asset", "throttled").Inc()
@@ -104,13 +117,13 @@ func (s *Server) handlePageLinkAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	// Guard one, the reads: per link AND client address, so one viewer's
 	// reads never throttle another's (a cold view of a page reads each of its
-	// assets once).
+	// assets once; a played video reads one AssetRangeChunk at a time).
 	if !s.pageState.assets.take(link+"|"+clientIP(r), s.now(), pageLimitWindow, pageAssetLimit) {
 		throttle(pageAssetThrottled)
 		return
 	}
-	a, err := s.ext.Pages.VersionAsset(r.Context(), l.PageID, 0, r.PathValue("asset"))
-	if err != nil || s.ext.Uploads == nil {
+	a, err := s.ext.Pages.VersionAsset(r.Context(), l.PageID, 0, publicID)
+	if err != nil || s.ext.Uploads == nil || (stream && !pages.IsMedia(a.ContentType)) {
 		if err != nil && !errors.Is(err, pages.ErrNotFound) {
 			s.logger.Printf("pages: link %d: read an asset: %v", l.ID, err)
 		}
@@ -118,25 +131,40 @@ func (s *Server) handlePageLinkAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Guard two, the bytes: per link, every viewer together, counted before
-	// the asset is served (its size is the row's), so a link cannot draw more
-	// than pageAssetByteBudget a minute however many addresses read it.
-	if !s.pageState.assetBytes.spend(link, s.now(), pageLimitWindow, int(a.Size), pageAssetByteBudget) {
+	// the bytes are served — the RANGE's length for a ranged read, the whole
+	// size otherwise — so a link cannot draw more than pageAssetByteBudget a
+	// minute however many addresses read it, and a played video spends what
+	// it plays, not its whole size at every seek.
+	spend := func(n int64) bool {
+		if s.pageState.assetBytes.spend(link, s.now(), pageLimitWindow, int(n), pageAssetByteBudget) {
+			return true
+		}
 		throttle(pageAssetOverBudget)
-		return
+		return false
 	}
-	if s.servePageAsset(w, r, a) {
+	if s.servePageAsset(w, r, a, stream, spend) {
 		metrics.PageLinkRequests.WithLabelValues("asset", "served").Inc()
 	}
 }
 
 // handleOwnerPageAsset is GET /pages/{id}/versions/{v}/assets/{asset}: an
-// asset version v of the caller's page refers to.
+// asset version v of the caller's page refers to (a Range of it too).
 func (s *Server) handleOwnerPageAsset(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.ownerVersionAsset(w, r)
+	if !ok {
+		return
+	}
+	s.servePageAsset(w, r, a, false, nil)
+}
+
+// ownerVersionAsset reads the asset /pages/{id}/versions/{v}/assets/{asset}
+// names, answering 404 itself when it cannot.
+func (s *Server) ownerVersionAsset(w http.ResponseWriter, r *http.Request) (pages.Asset, bool) {
 	id, ok := pageIDParam(r)
 	n, err := strconv.Atoi(r.PathValue("v"))
 	if !s.pagesOn() || s.ext.Uploads == nil || !ok || err != nil || n <= 0 {
 		http.NotFound(w, r)
-		return
+		return pages.Asset{}, false
 	}
 	a, err := s.ext.Pages.VersionAsset(r.Context(), id, n, r.PathValue("asset"))
 	if err != nil {
@@ -144,29 +172,87 @@ func (s *Server) handleOwnerPageAsset(w http.ResponseWriter, r *http.Request) {
 			s.logger.Printf("pages: page %d: read an asset of version %d: %v", id, n, err)
 		}
 		http.NotFound(w, r)
-		return
+		return pages.Asset{}, false
 	}
-	s.servePageAsset(w, r, a)
+	return a, true
 }
 
-// servePageAsset streams asset a from the upload store, inert.
-func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.Asset) bool {
-	body, size, err := s.ext.Uploads.Objects.Get(r.Context(), uploads.PageObjectKeyFor(a.PageID, a.PublicID))
+// pageAssetBytesPerSecond is the slowest a viewer may read an asset before the
+// response's write deadline cuts it off (servePageAsset): a 200 MiB file has
+// about 27 minutes.
+const pageAssetBytesPerSecond = 128 << 10
+
+// servePageAsset streams asset a (or the Range the request names) from the
+// upload store, inert (pages.SetAssetHeaders). spend, when set, is asked for
+// the bytes first and answers the refusal itself when it says no.
+//
+// 🔴 ONLY THE SHELL'S FETCH (or, on the stream route, the frame's media
+// element) MAY READ IT: a request the browser says is a script, a style, a
+// frame or a navigation is refused before anything is read
+// (pages.AssetFetchDestOK), so a page's JavaScript asset can never run as a
+// script of muster's origin, nor any asset render as a page there.
+func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.Asset, stream bool, spend func(int64) bool) bool {
+	h := w.Header()
+	if !pages.AssetFetchDestOK(r.Header.Get("Sec-Fetch-Dest"), stream) {
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Content-Type-Options", "nosniff")
+		http.Error(w, pageAssetWrongDest, http.StatusForbidden)
+		return false
+	}
+	off, n, ranged, full := pages.AssetRange(r.Header.Get("Range"), a.Size)
+	if !ranged && !full {
+		h.Set("Content-Range", "bytes */"+strconv.FormatInt(a.Size, 10))
+		h.Set("Cache-Control", "no-store")
+		http.Error(w, "The range asked for is not in the file.", http.StatusRequestedRangeNotSatisfiable)
+		return false
+	}
+	if !ranged {
+		off, n = 0, a.Size
+	}
+	if spend != nil && !spend(n) {
+		return false
+	}
+	key := uploads.PageObjectKeyFor(a.PageID, a.PublicID)
+	var body io.ReadCloser
+	var err error
+	if ranged {
+		body, err = s.ext.Uploads.Objects.GetRange(r.Context(), key, off, n)
+	} else {
+		var size int64
+		body, size, err = s.ext.Uploads.Objects.Get(r.Context(), key)
+		if err == nil && size != a.Size {
+			body.Close()
+			err = fmt.Errorf("the object is %d bytes, its row says %d", size, a.Size)
+		}
+	}
 	if err != nil {
 		s.logger.Printf("pages: page %d: open asset %s: %v", a.PageID, loggedID(a.PublicID), err)
 		http.Error(w, "The file could not be read. Try again later.", http.StatusBadGateway)
 		return false
 	}
 	defer body.Close()
-	h := w.Header()
-	uploads.SetServeHeaders(h, a.ContentType, a.Filename, size)
+	pages.SetAssetHeaders(h, a, uploads.Disposition(uploads.Serving{ContentType: a.ContentType}, a.Filename))
 	h.Set("Cache-Control", pageAssetCacheControl)
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	h.Set("Referrer-Policy", "no-referrer")
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, body)
+	h.Set("Content-Length", strconv.FormatInt(n, 10))
+	status := http.StatusOK
+	if ranged {
+		status = http.StatusPartialContent
+		h.Set("Content-Range", "bytes "+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(off+n-1, 10)+"/"+strconv.FormatInt(a.Size, 10))
+	}
+	// A large file to a slow viewer outlasts a listener's write timeout (the
+	// public pages listener's): this response's own deadline is its size at
+	// pageAssetBytesPerSecond, and never shorter than a minute.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Minute + time.Duration(n/pageAssetBytesPerSecond)*time.Second))
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, body)
+	}
 	return true
 }
+
+// pageAssetWrongDest is the refusal of an asset read as anything but the
+// shell's fetch or a media element's (pages.AssetFetchDestOK).
+const pageAssetWrongDest = "This file is read by its page, not opened directly."
 
 // handleMirrorPageAsset is POST /mirror/pages/{id}/assets?filename=<name>: a
 // mirror host's muster-mirror sends one file of the calling session's
@@ -186,9 +272,9 @@ func (s *Server) handleMirrorPageAsset(w http.ResponseWriter, r *http.Request) {
 // pageAssetFull is the page cap's refusal in words: room bytes left.
 func pageAssetFull(room int64) string {
 	if room <= 0 {
-		return "this page's assets are limited to " + strconv.FormatInt(pages.MaxAssetBytesPerPage>>20, 10) + " MiB in all, and it has no room left; delete one it no longer uses (page_asset_delete)"
+		return "this page's assets are limited to " + askattach.CapSize(pages.MaxAssetBytesPerPage) + " in all, and it has no room left; delete one it no longer uses (page_asset_delete)"
 	}
-	return "this page's assets are limited to " + strconv.FormatInt(pages.MaxAssetBytesPerPage>>20, 10) + " MiB in all; it has room for " +
+	return "this page's assets are limited to " + askattach.CapSize(pages.MaxAssetBytesPerPage) + " in all; it has room for " +
 		uploads.HumanSize(room) + " more"
 }
 
@@ -212,20 +298,17 @@ func (s *Server) storePageAsset(w http.ResponseWriter, r *http.Request, c pages.
 		return
 	}
 	svc := s.ext.Uploads
-	limit := min(pages.MaxAssetBytes, svc.MaxBytes)
-	tooLarge := askattach.ErrAssetTooLarge.Error()
-	if limit < pages.MaxAssetBytes {
-		tooLarge = "the file is over " + uploads.HumanSize(limit) + ", the most this server stores in one file"
-	}
+	limit := pages.MaxAssetBytes
+	tooLarge := askattach.AssetTooLarge(limit)
 	// Guard one: the asset's own cap, before a byte is read when its length
 	// is known (and held while it streams, below).
 	if r.ContentLength > limit {
 		refuse(http.StatusRequestEntityTooLarge, pageAssetTooLargeCode, tooLarge)
 		return
 	}
-	declared, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if declared != "" && declared != "application/octet-stream" && !pages.AssetTypeAllowed(declared) {
-		refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", "the file was sent as "+declared+"; a page asset is PNG, JPEG, WebP, GIF, MP4 or WebM")
+	declared := pages.NormalizeAssetType(r.Header.Get("Content-Type"))
+	if declared != "" && !pages.AssetTypeAllowed(declared) {
+		refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", "the file was sent as "+declared+"; a page asset is "+pages.AssetTypesSentence)
 		return
 	}
 	ctx := r.Context()
@@ -253,13 +336,13 @@ func (s *Server) storePageAsset(w http.ResponseWriter, r *http.Request, c pages.
 	defer cancel()
 	max := min(limit, room)
 	st, err := svc.PutPageAsset(ctx, http.MaxBytesReader(w, r.Body, limit+1), r.URL.Query().Get("filename"), id, max,
-		func(ct string) bool { return pages.CheckAssetType(declared, ct) == nil })
+		func(head []byte) (string, error) { return pages.SniffAsset(head, declared) })
 	if err != nil {
 		var refused *uploads.RefusedTypeError
 		var tooBig *http.MaxBytesError
 		switch {
 		case errors.As(err, &refused):
-			msg := strings.TrimPrefix(pages.CheckAssetType(declared, refused.ContentType).Error(), pages.ErrAssetType.Error()+": ")
+			msg := strings.TrimPrefix(refused.Reason, pages.ErrAssetType.Error()+": ")
 			refuse(http.StatusUnsupportedMediaType, "unsupported_media_type", msg)
 		case errors.Is(err, uploads.ErrTooLarge) && room < limit:
 			refuse(http.StatusRequestEntityTooLarge, pageAssetsFullCode, pageAssetFull(room))
@@ -316,10 +399,22 @@ func pageAssetRecord(a pages.Asset) askattach.PageAsset {
 
 // pageAssetUse is how a block shows asset a.
 func pageAssetUse(a pages.Asset) string {
-	if pages.IsVideo(a.ContentType) {
-		return `markdown: ![what it shows](` + a.Ref() + `) — html: <video src="` + a.Ref() + `" controls playsinline></video>`
+	r := a.Ref()
+	switch pages.AssetKindOf(a.ContentType) {
+	case pages.KindVideo:
+		return `markdown: ![what it shows](` + r + `) — html: <video src="` + r + `" controls playsinline></video>`
+	case pages.KindAudio:
+		return `markdown: ![what it is](` + r + `) — html: <audio src="` + r + `" controls></audio>`
+	case pages.KindScript:
+		return `html: <script src="` + r + `"></script> (it runs in its place, in order with the page's own scripts)`
+	case pages.KindStyle:
+		return `html: <link rel="stylesheet" href="` + r + `">`
+	case pages.KindFont:
+		return `html: <style>@font-face{font-family:F;src:url(` + r + `)}</style>`
+	case pages.KindImage:
+		return `markdown: ![what it shows](` + r + `) — html: <img src="` + r + `" alt="what it shows">`
 	}
-	return `markdown: ![what it shows](` + a.Ref() + `) — html: <img src="` + a.Ref() + `" alt="what it shows">`
+	return `script: const bytes = await muster.assetBytes("` + a.PublicID + `") (an ArrayBuffer), or const {url} = await muster.asset("` + a.PublicID + `")`
 }
 
 // --- the tools ----------------------------------------------------------------
@@ -332,23 +427,24 @@ const (
 // pageAssetToolDefs are the asset tools.
 func pageAssetToolDefs() []agents.ToolDef {
 	id := intProp("The page's id, as page_create returned it.", 1, 1<<53)
-	mib := strconv.FormatInt(pages.MaxAssetBytes>>20, 10)
-	all := strconv.FormatInt(pages.MaxAssetBytesPerPage>>20, 10)
+	one, all := askattach.CapSize(pages.MaxAssetBytes), askattach.CapSize(pages.MaxAssetBytesPerPage)
 	return []agents.ToolDef{
 		{Type: "function", Name: pageAssetUploadTool,
-			Description: "Attach an image or video file from your working directory to one of your pages, so the page can show it at full size: " +
-				"PNG, JPEG, WebP, GIF, MP4 or WebM, at most " + mib + " MiB each and " + all + " MiB per page. Returns its ref (asset:<id>): use it in a " +
-				"markdown block as ![what it shows](asset:<id>) (a video plays there too), or in an html block as <img src=\"asset:<id>\"> or " +
-				"<video src=\"asset:<id>\" controls>; then publish a version that uses it with page_update. It is served with the page, to whoever can " +
+			Description: "Attach a file from your working directory to one of your pages: an image (PNG, JPEG, WebP, GIF, AVIF, SVG), video (MP4, WebM), " +
+				"audio (MP3, Ogg, WAV, AAC/M4A, FLAC), 3D model (.glb, .gltf, OBJ/MTL, STL, USDZ), JavaScript, CSS, WebAssembly, JSON, CSV, text or font, " +
+				"at most " + one + " each and " + all + " per page. Returns its ref (asset:<id>) and how to use it: ![what it shows](asset:<id>) in " +
+				"markdown (an image, video or audio), or in an html block <img src=\"asset:<id>\">, <video src=\"asset:<id>\" controls>, " +
+				"<script src=\"asset:<id>\">, <link rel=\"stylesheet\" href=\"asset:<id>\">, or muster.asset(id) / muster.assetBytes(id) from the " +
+				"page's script; then publish a version that uses it with page_update. It is served with the page, to whoever can " +
 				"open it, and kept while any version of the page uses it. Attach after page_create: a new page has no assets yet.",
 			Parameters: objSchema(map[string]any{
 				"page_id":      id,
 				"path":         strProp("The file, relative to your working directory (or absolute inside it)."),
-				"content_type": strProp("Its type (image/png, image/jpeg, image/webp, image/gif, video/mp4, video/webm); from the file's extension when omitted. It must be what the file's bytes are."),
+				"content_type": strProp("Its type (e.g. image/png, video/mp4, audio/mpeg, model/gltf-binary, text/javascript, text/css); from the file's extension when omitted. It must be a type the file's bytes may be."),
 				"asset_id":     strProp("Set by muster-mirror once it has sent the file; leave it out."),
 			}, "page_id")},
 		{Type: "function", Name: pageAssetDeleteTool,
-			Description: "Delete one of a page's assets that no version of the page uses any more (an asset a version uses is kept with it). Frees its room under the page's " + all + " MiB.",
+			Description: "Delete one of a page's assets that no version of the page uses any more (an asset a version uses is kept with it). Frees its room under the page's " + all + ".",
 			Parameters: objSchema(map[string]any{
 				"page_id":  id,
 				"asset_id": strProp("The asset's id (the part of its ref after asset:)."),
@@ -370,7 +466,8 @@ func pageAssetIn(arguments string) (id int64, assetID, path string, bad string) 
 }
 
 // pageAssetsMirrorOnly is a dispatched agent's answer from either asset tool.
-const pageAssetsMirrorOnly = "attaching images and video to a page is available from mirrored sessions only, for now; an image on your page must be inline (a data: URI)"
+const pageAssetsMirrorOnly = "attaching files to a page with this tool is available from mirrored sessions only; with your owner's personal API token, " +
+	"`muster page asset add <page-id> <file>` attaches one from where you run (an image can also be inline, as a data: URI)"
 
 // toolPageAssetUpload is page_asset_upload as it reaches muster: with
 // asset_id, the file muster-mirror already sent (POST

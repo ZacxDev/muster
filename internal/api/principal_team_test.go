@@ -228,6 +228,7 @@ var publicRouteTeamGuard = map[string]string{
 	"GET /plugin/v1/pair/{request_id}": guardPairOwner,
 	"POST /api/device/pair":            guardMintedByASession,
 	"GET /f/{id}":                      "an HMAC over one upload's id; it names no user",
+	"GET /page-media/{cap}":            "an HMAC over one asset's stream: its user is the link's owner or the viewer who minted it, a person (a team owner's link is refused at the share link's door, as GET /s/{token} is)",
 	// The mirror plugin's own doors: a team-owned token is a TEAM HOST's
 	// (2b.2), and registers its host and its questions under the team, never
 	// as a sign-in (mirror.PGStore.Authenticate:

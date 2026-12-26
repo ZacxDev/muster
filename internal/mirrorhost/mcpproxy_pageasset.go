@@ -11,9 +11,9 @@ import (
 	"github.com/ZacxDev/muster/internal/askattach"
 )
 
-// A PAGE'S IMAGE OR VIDEO IS ON THIS HOST (internal/pages asset.go;
-// docs/pages.md "Images and video"). page_asset_upload names a file by path,
-// and muster-server cannot read this host's disk — nor should a 15 MiB video
+// A PAGE'S ASSET IS ON THIS HOST (internal/pages asset.go;
+// docs/pages.md "Assets"). page_asset_upload names a file by path,
+// and muster-server cannot read this host's disk — nor should a 200 MiB video
 // travel inside an MCP body. So the proxy takes the path out of the call
 // before it is forwarded, exactly as it does an ask's attachments
 // (mcpproxy_attach.go): resolved against the CALLING session's working

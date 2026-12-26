@@ -196,6 +196,7 @@ GET /officers/{officer}
 GET /officers/{officer}/chat-log
 GET /officers/{officer}/chat-questions
 GET /officers/{officer}/edit
+GET /page-media/{cap}
 GET /pages
 GET /pages/{id}
 GET /pages/{id}/card
@@ -203,6 +204,7 @@ GET /pages/{id}/preview
 GET /pages/{id}/responses/{rid}/raw
 GET /pages/{id}/switcher
 GET /pages/{id}/versions/{v}/assets/{asset}
+GET /pages/{id}/versions/{v}/assets/{asset}/stream
 GET /pages/{id}/versions/{v}/content
 GET /pages/{id}/view
 GET /plugin/v1/content-entries/{id}/media/{n}
@@ -220,6 +222,7 @@ GET /readyz
 GET /rules
 GET /s/{token}
 GET /s/{token}/assets/{asset}
+GET /s/{token}/assets/{asset}/stream
 GET /s/{token}/content
 GET /send-queue
 GET /session-shares
@@ -394,6 +397,7 @@ POST /api/officers/declared/{officer}/resume
 POST /api/officers/defs/{officer}/items
 POST /api/officers/defs/{officer}/items/{id}/resolve
 POST /api/officers/defs/{officer}/scoreboard/baseline
+POST /api/pages/{id}/assets
 POST /api/pages/{id}/versions
 POST /api/plugin-threads
 POST /api/plugins/messages/{id}/retry

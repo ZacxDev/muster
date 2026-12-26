@@ -145,9 +145,17 @@ func (s *Service) Put(ctx context.Context, r io.Reader, filename string) (Stored
 
 // RefusedTypeError is a file whose SNIFFED type the caller's allow refused
 // (PutChecked); nothing was stored.
-type RefusedTypeError struct{ ContentType string }
+type RefusedTypeError struct {
+	ContentType string
+	// Reason is the caller's own refusal in words, when its rule gave one
+	// (PutPageAsset's classify); "" otherwise.
+	Reason string
+}
 
 func (e *RefusedTypeError) Error() string {
+	if e.Reason != "" {
+		return "uploads: " + e.Reason
+	}
 	return "uploads: a file of type " + e.ContentType + " is refused here"
 }
 
@@ -183,20 +191,23 @@ func (s *Service) PutForPage(ctx context.Context, r io.Reader, filename string, 
 }
 
 // PutPageAsset is PutForPage for an asset the page's AUTHOR attaches
-// (internal/pages asset.go): the same prefix, streaming, caps and clean-up,
-// and — as PutChecked — refused (a *RefusedTypeError, before a byte is written
-// to the store) unless allow accepts the type sniffed from its first bytes.
-func (s *Service) PutPageAsset(ctx context.Context, r io.Reader, filename string, pageID, max int64, allow func(contentType string) bool) (Stored, error) {
+// (internal/pages asset.go): the same prefix, streaming and clean-up, and
+// refused (a *RefusedTypeError carrying classify's reason, before a byte is
+// written to the store) unless classify names the file's type from its first
+// SniffBytes — the type stored, in place of Sniff's: a page asset has types
+// http.DetectContentType does not know (pages.SniffAsset).
+//
+// max (> 0) is the asset's own cap, which the page asset setting decides
+// (MUSTER_PAGES_ASSET_MAX_BYTES), NOT MaxBytes: a page's video is not a task's
+// attachment. One byte over is ErrTooLarge, and nothing is stored.
+func (s *Service) PutPageAsset(ctx context.Context, r io.Reader, filename string, pageID, max int64, classify func(head []byte) (string, error)) (Stored, error) {
 	if pageID <= 0 {
 		return Stored{}, fmt.Errorf("uploads: a page's file needs its page")
 	}
-	if allow == nil {
-		return Stored{}, fmt.Errorf("uploads: a page asset needs its type rule")
+	if classify == nil || max <= 0 {
+		return Stored{}, fmt.Errorf("uploads: a page asset needs its type rule and its cap")
 	}
-	if max <= 0 || max > s.MaxBytes {
-		max = s.MaxBytes
-	}
-	return s.put(ctx, r, filename, func(id string) string { return PageObjectKeyFor(pageID, id) }, max, allow, 0)
+	return s.putAs(ctx, r, filename, func(id string) string { return PageObjectKeyFor(pageID, id) }, max, classify, 0)
 }
 
 // DeletePageFiles deletes every object under page pageID's prefix — by
@@ -237,6 +248,18 @@ func (s *Service) probe(ctx context.Context, prefix string) error {
 }
 
 func (s *Service) put(ctx context.Context, r io.Reader, filename string, keyFor func(string) string, max int64, allow func(string) bool, ttl time.Duration) (Stored, error) {
+	return s.putAs(ctx, r, filename, keyFor, max, func(head []byte) (string, error) {
+		contentType := Sniff(head)
+		if allow != nil && !allow(contentType) {
+			return "", &RefusedTypeError{ContentType: contentType}
+		}
+		return contentType, nil
+	}, ttl)
+}
+
+// putAs is put with the file's type named by classify from its first bytes:
+// an error refuses it (a *RefusedTypeError, before anything is stored).
+func (s *Service) putAs(ctx context.Context, r io.Reader, filename string, keyFor func(string) string, max int64, classify func([]byte) (string, error), ttl time.Duration) (Stored, error) {
 	br := bufio.NewReaderSize(r, SniffBytes)
 	head, perr := br.Peek(SniffBytes)
 	if len(head) == 0 {
@@ -245,9 +268,13 @@ func (s *Service) put(ctx context.Context, r io.Reader, filename string, keyFor 
 		}
 		return Stored{}, ErrEmpty
 	}
-	contentType := Sniff(head)
-	if allow != nil && !allow(contentType) {
-		return Stored{}, &RefusedTypeError{ContentType: contentType}
+	contentType, err := classify(head)
+	if err != nil {
+		var refused *RefusedTypeError
+		if errors.As(err, &refused) {
+			return Stored{}, refused
+		}
+		return Stored{}, &RefusedTypeError{ContentType: Sniff(head), Reason: err.Error()}
 	}
 	id, err := NewPublicID()
 	if err != nil {

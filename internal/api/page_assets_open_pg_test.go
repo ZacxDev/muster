@@ -1,0 +1,256 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/uploads"
+)
+
+// A PAGE'S ASSETS FOR REAL APPS through the real server against a real
+// Postgres (page_assets.go, page_asset_api.go, page_asset_stream.go): ranged
+// reads, an asset that is never a page, the owner's API, and a video's
+// stream. Every name and byte is invented.
+
+// patterned is head followed by n-len(head) bytes that count up, so any
+// range of it is its own.
+func patterned(head []byte, n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i % 251)
+	}
+	copy(b, head)
+	return b
+}
+
+// publishBlocks publishes the next version of page id with the html block
+// markup (the assets it names must be the page's).
+func (w *assetWorld) publishBlocks(t *testing.T, id int64, markup string) int {
+	t.Helper()
+	blocks, _ := json.Marshal([]map[string]any{{"type": "html", "html": markup}})
+	up := w.tool(t, pageUpdateTool, map[string]any{"page_id": id, "blocks": json.RawMessage(blocks)})
+	if up["error"] != nil {
+		t.Fatalf("page_update: %v", up)
+	}
+	return int(pnum(up["version"]))
+}
+
+// attach uploads data as name, declared ct, and returns its asset id.
+func (w *assetWorld) attach(t *testing.T, id int64, name, ct string, data []byte) string {
+	t.Helper()
+	code, out, _ := w.post(t, w.ws, id, name, ct, data, false)
+	if code != http.StatusCreated {
+		t.Fatalf("attach %s: %d %v", name, code, out)
+	}
+	return out["asset_id"].(string)
+}
+
+// TestAnAssetIsReadInRanges: through a link and through the owner's view, a
+// Range is answered 206 with exactly its bytes and its Content-Range; a
+// suffix too; a range past the end is 416 naming the size; no Range is the
+// whole file, 200; an open range of a large file is one chunk.
+func TestAnAssetIsReadInRanges(t *testing.T) {
+	w := newAssetWorld(t)
+	id := w.page(t, wsCreator, "Ranges")
+	data := patterned(assetMP4, 3000)
+	vid := w.attach(t, id, "clip.mp4", "video/mp4", data)
+	big := patterned(assetMP4, int(pages.AssetRangeChunk)+4096)
+	long := w.attach(t, id, "long.mp4", "video/mp4", big)
+	v := w.publishBlocks(t, id, `<video src="asset:`+vid+`"></video><video src="asset:`+long+`"></video>`)
+	l := w.liveLink(t, id)
+	sess := map[string]string{"Cookie": sessionCookieFor(w.srv)}
+	for _, base := range []struct {
+		name string
+		path string
+		hdr  map[string]string
+	}{
+		{"link", pages.LinkPath(l.Token) + "/assets/", nil},
+		{"owner", "/pages/" + strconv.FormatInt(id, 10) + "/versions/" + strconv.Itoa(v) + "/assets/", sess},
+	} {
+		for _, c := range []struct {
+			rng     string
+			status  int
+			body    []byte
+			content string
+		}{
+			{"bytes=100-199", http.StatusPartialContent, data[100:200], "bytes 100-199/3000"},
+			{"bytes=-10", http.StatusPartialContent, data[2990:], "bytes 2990-2999/3000"},
+			{"bytes=2995-", http.StatusPartialContent, data[2995:], "bytes 2995-2999/3000"},
+			{"bytes=3000-", http.StatusRequestedRangeNotSatisfiable, nil, "bytes */3000"},
+			{"", http.StatusOK, data, ""},
+		} {
+			r := w.get(t, base.path+vid, merge(base.hdr, map[string]string{"Range": c.rng}))
+			if r.Code != c.status || r.Header().Get("Content-Range") != c.content || (c.body != nil && !bytes.Equal(r.Body.Bytes(), c.body)) {
+				t.Errorf("%s, Range %q: %d %q (%d bytes), want %d %q", base.name, c.rng, r.Code, r.Header().Get("Content-Range"), r.Body.Len(), c.status, c.content)
+			}
+			if c.body != nil && (r.Header().Get("Accept-Ranges") != "bytes" || r.Header().Get("Content-Length") != strconv.Itoa(len(c.body))) {
+				t.Errorf("%s, Range %q: Accept-Ranges %q, Content-Length %q", base.name, c.rng, r.Header().Get("Accept-Ranges"), r.Header().Get("Content-Length"))
+			}
+		}
+		r := w.get(t, base.path+long, merge(base.hdr, map[string]string{"Range": "bytes=10-"}))
+		if want := "bytes 10-" + strconv.FormatInt(10+pages.AssetRangeChunk-1, 10) + "/" + strconv.Itoa(len(big)); r.Code != http.StatusPartialContent ||
+			r.Header().Get("Content-Range") != want || !bytes.Equal(r.Body.Bytes(), big[10:10+pages.AssetRangeChunk]) {
+			t.Errorf("%s, an open range of a large file: %d %q, want one chunk %q", base.name, r.Code, r.Header().Get("Content-Range"), want)
+		}
+	}
+}
+
+// TestARangedReadSpendsItsLengthOfALinksBudget: with a link's byte budget
+// lowered to 250 bytes, a 3000-byte video is still read in 100-byte ranges —
+// twice — and the third range is refused by the budget's own words: a ranged
+// read spends what it serves, not the file's whole size. Control: the whole
+// file, unranged, is over the budget at once.
+func TestARangedReadSpendsItsLengthOfALinksBudget(t *testing.T) {
+	w := newAssetWorld(t)
+	defer func(n int) { pageAssetByteBudget = n }(pageAssetByteBudget)
+	pageAssetByteBudget = 250
+	id := w.page(t, wsCreator, "Budget")
+	vid := w.attach(t, id, "clip.mp4", "video/mp4", patterned(assetMP4, 3000))
+	w.publishBlocks(t, id, `<video src="asset:`+vid+`"></video>`)
+	l := w.liveLink(t, id)
+	path := pages.LinkPath(l.Token) + "/assets/" + vid
+	for i := 0; i < 2; i++ {
+		if r := w.get(t, path, map[string]string{"Range": "bytes=0-99"}); r.Code != http.StatusPartialContent {
+			t.Fatalf("ranged read %d within the budget: %d %s", i+1, r.Code, r.Body.String())
+		}
+	}
+	if r := w.get(t, path, map[string]string{"Range": "bytes=0-99"}); !throttled(r, pageAssetOverBudget) {
+		t.Fatalf("the third 100 bytes past a 250-byte budget: %d %q", r.Code, r.Body.String())
+	}
+	l2 := w.liveLink(t, id)
+	if r := w.get(t, pages.LinkPath(l2.Token)+"/assets/"+vid, nil); !throttled(r, pageAssetOverBudget) {
+		t.Fatalf("control: the whole 3000 bytes through a fresh link: %d", r.Code)
+	}
+}
+
+// TestAnAssetIsNeverAPage: an SVG carrying a script and a JavaScript file
+// are served as their own types, attachments, nosniff, under the asset
+// sandbox (no script runs were either rendered); and read as a document, a
+// frame, a script, a style or an image of muster's origin they are refused
+// (403) before a byte — only the shell's fetch reads them.
+func TestAnAssetIsNeverAPage(t *testing.T) {
+	w := newAssetWorld(t)
+	id := w.page(t, wsCreator, "Inert")
+	svgData := []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>`)
+	svg := w.attach(t, id, "logo.svg", "image/svg+xml", svgData)
+	js := w.attach(t, id, "app.js", "text/javascript", []byte("document.title = 'x';\n"))
+	w.publishBlocks(t, id, `<img src="asset:`+svg+`"><script src="asset:`+js+`"></script>`)
+	l := w.liveLink(t, id)
+	for _, c := range []struct{ id, ct, name string }{{svg, "image/svg+xml; charset=utf-8", "logo.svg"}, {js, "text/javascript; charset=utf-8", "app.js"}} {
+		path := pages.LinkPath(l.Token) + "/assets/" + c.id
+		r := w.get(t, path, map[string]string{"Sec-Fetch-Dest": "empty"})
+		if r.Code != http.StatusOK || r.Header().Get("Content-Type") != c.ct || r.Header().Get("Content-Disposition") != `attachment; filename="`+c.name+`"` ||
+			r.Header().Get("Content-Security-Policy") != pages.AssetCSP || r.Header().Get("X-Content-Type-Options") != "nosniff" {
+			t.Errorf("%s fetched by the shell: %d %v", c.name, r.Code, r.Header())
+		}
+		for _, dest := range []string{"document", "iframe", "script", "style", "image", "object", "worker"} {
+			r := w.get(t, path, map[string]string{"Sec-Fetch-Dest": dest})
+			if r.Code != http.StatusForbidden || strings.TrimSpace(r.Body.String()) != pageAssetWrongDest || r.Header().Get("Content-Type") == c.ct {
+				t.Errorf("%s read as a %s: %d %q %v", c.name, dest, r.Code, r.Body.String(), r.Header())
+			}
+		}
+	}
+}
+
+// TestAVideoStreamsThroughItsCapAndNothingElse: a link's shell mints a stream
+// cap for its page's video; the stream serves the video in ranges to a media
+// element and to nothing else, under the link's limits. A cap minted for an
+// image is refused; a tampered, expired or forged cap reads nothing; the
+// link's revocation ends the stream at once. The owner's view mints one too,
+// which the public pages listener refuses while it serves a link's.
+func TestAVideoStreamsThroughItsCapAndNothingElse(t *testing.T) {
+	w := newAssetWorld(t)
+	id := w.page(t, wsCreator, "Stream")
+	data := patterned(assetMP4, 5000)
+	vid := w.attach(t, id, "clip.mp4", "video/mp4", data)
+	img := w.attach(t, id, "shot.png", "image/png", askMediaPNG)
+	v := w.publishBlocks(t, id, `<video src="asset:`+vid+`"></video><img src="asset:`+img+`">`)
+	l := w.liveLink(t, id)
+	mint := func(path string, hdr map[string]string) (int, string) {
+		r := w.get(t, path, hdr)
+		var out struct{ URL string }
+		_ = json.Unmarshal(r.Body.Bytes(), &out)
+		if r.Code == http.StatusOK && r.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("a stream's cap is cacheable: %v", r.Header())
+		}
+		return r.Code, out.URL
+	}
+	code, url := mint(pages.LinkPath(l.Token)+"/assets/"+vid+"/stream", nil)
+	if code != http.StatusOK || !strings.HasPrefix(url, pages.MediaStreamPath) {
+		t.Fatalf("the link's mint: %d %q", code, url)
+	}
+	video := map[string]string{"Sec-Fetch-Dest": "video", "Range": "bytes=1000-1099"}
+	if r := w.get(t, url, video); r.Code != http.StatusPartialContent || !bytes.Equal(r.Body.Bytes(), data[1000:1100]) ||
+		r.Header().Get("Content-Type") != "video/mp4" || r.Header().Get("Content-Security-Policy") != pages.AssetCSP {
+		t.Fatalf("the stream to a video element: %d %v", r.Code, r.Header())
+	}
+	if r := w.get(t, url, map[string]string{"Sec-Fetch-Dest": "document"}); r.Code != http.StatusForbidden {
+		t.Errorf("the stream opened as a page: %d", r.Code)
+	}
+	// Through the public pages listener, a link's stream is served.
+	public := PagesPublicSurface(w.h, "")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, url, nil)
+	req.Header.Set("Range", "bytes=0-9")
+	public.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), data[:10]) {
+		t.Errorf("a link's stream through the public listener: %d", rec.Code)
+	}
+
+	// An image has no stream.
+	if code, _ := mint(pages.LinkPath(l.Token)+"/assets/"+img+"/stream", nil); code != http.StatusNotFound {
+		t.Errorf("an image's stream was minted: %d", code)
+	}
+	// Tampered: its signature, or any field under it.
+	sig := url[strings.LastIndexByte(url, '.')+1:]
+	flipped := strings.TrimSuffix(url, sig) + string(rune('A'+(sig[0]-'A'+1)%26)) + sig[1:]
+	other := strings.Replace(url, "."+vid+".", "."+img+".", 1)
+	for name, u := range map[string]string{"the signature": flipped, "the asset": other, "no signature": strings.TrimSuffix(url, "."+sig),
+		"garbage": pages.MediaStreamPath + "x.y.z"} {
+		if r := w.get(t, u, video); r.Code != http.StatusNotFound || r.Body.Len() > 100 && bytes.Contains(r.Body.Bytes(), data[1000:1100]) {
+			t.Errorf("a cap with %s changed: %d", name, r.Code)
+		}
+	}
+	// Expired, though signed.
+	c, _ := parsePageMedia(w.srv.ext.Uploads.Signer, strings.TrimPrefix(url, pages.MediaStreamPath), time.Now())
+	c.Exp = time.Now().Add(-time.Second).Unix()
+	if r := w.get(t, pages.MediaStreamPath+mintPageMedia(w.srv.ext.Uploads.Signer, c), video); r.Code != http.StatusNotFound {
+		t.Errorf("an expired cap: %d", r.Code)
+	}
+	// Signed by another key.
+	c.Exp = time.Now().Add(time.Hour).Unix()
+	otherKey, _ := uploads.NewSigner("another-muster-signing-key-0123456789abcdef")
+	if r := w.get(t, pages.MediaStreamPath+mintPageMedia(otherKey, c), video); r.Code != http.StatusNotFound {
+		t.Errorf("a cap of another key: %d", r.Code)
+	}
+
+	// The owner's view mints one; the public listener refuses it.
+	sess := map[string]string{"Cookie": sessionCookieFor(w.srv)}
+	code, ownerURL := mint("/pages/"+strconv.FormatInt(id, 10)+"/versions/"+strconv.Itoa(v)+"/assets/"+vid+"/stream", sess)
+	if code != http.StatusOK {
+		t.Fatalf("the owner's mint: %d", code)
+	}
+	if r := w.get(t, ownerURL, video); r.Code != http.StatusPartialContent || !bytes.Equal(r.Body.Bytes(), data[1000:1100]) {
+		t.Errorf("the owner's stream: %d", r.Code)
+	}
+	rec = httptest.NewRecorder()
+	public.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, ownerURL, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("the owner's stream through the public listener: %d", rec.Code)
+	}
+
+	// Revoked: the link's stream ends at once, whatever its expiry.
+	if _, err := w.store.RevokeLink(asUser(1), id, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := w.get(t, url, video); r.Code != http.StatusNotFound {
+		t.Errorf("a revoked link's stream: %d", r.Code)
+	}
+}
