@@ -1828,9 +1828,11 @@ func (d *doctorRun) checkUsagePing() {
 // they are off: exactly what would be sent, and how to turn it on. THE ONE
 // SENTENCE: deploy/install.sh prints the same list (a test pins the two).
 const ErrorReportsOffer = "off — the error log stays on the server. To help fix muster, set MUSTER_ERROR_REPORT_URL and " +
-	"MUSTER_ERROR_REPORT_TOKEN (docs/errors.md): every 15 minutes it then sends each new error's kind, where in muster's code, " +
-	"how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses " +
-	"removed, and a random install id — never names, addresses, prompts, messages or keys"
+	"MUSTER_ERROR_REPORT_TOKEN (docs/errors.md): every 15 minutes it then sends " + errorReportsSent
+
+// errorReportsSent is what is sent, as one line: tests/install-error-reports-test.sh
+// finds it in this file, verbatim, and in deploy/install.sh's question.
+const errorReportsSent = "each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
 
 // checkErrorReports says whether the server sends its error log to an
 // intake and when that last worked. Informational: off is a PASS (it is the

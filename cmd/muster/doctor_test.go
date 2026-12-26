@@ -1625,20 +1625,14 @@ func TestDoctorReportsWhichDatabaseLoginTheServerUsed(t *testing.T) {
 }
 
 // TestDoctorOffersErrorReportsAndSaysHowTheyWent: off, the line offers them
-// with exactly what is sent (the same sentence deploy/install.sh prints: the
-// installer's copy is pinned to it here); on, it names the intake's host and
-// the last success, or the last failure.
+// with exactly what is sent (the same sentence deploy/install.sh prints;
+// tests/install-error-reports-test.sh pins the installer's copy to this
+// file's, since the package's own build sees no deploy/ directory); on, it
+// names the intake's host and the last success, or the last failure.
 func TestDoctorOffersErrorReportsAndSaysHowTheyWent(t *testing.T) {
 	const sent = "each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
 	if !strings.Contains(ErrorReportsOffer, sent) {
 		t.Fatalf("the offer does not carry the sentence of what is sent: %q", ErrorReportsOffer)
-	}
-	install, err := os.ReadFile(filepath.Join("..", "..", "deploy", "install.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(install), sent) {
-		t.Error("deploy/install.sh's offer does not print the doctor's sentence of what is sent")
 	}
 	for _, c := range []struct {
 		name   string

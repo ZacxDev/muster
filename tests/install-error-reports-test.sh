@@ -46,6 +46,11 @@ check "a terminal's y: on" 'on'
 check "the question names what is sent" 'grep -q "with ids, paths and addresses removed, and a random install id" "$tmp/tty"'
 run "" ""
 check "a terminal's Enter: off" 'off'
+# The sentence of what is sent is the doctor's (cmd/muster ErrorReportsOffer):
+# the installer's question prints it verbatim.
+sent="each new error's kind, where in muster's code, how many times and when, the muster, muster-mirror and Claude Code versions, its message with ids, paths and addresses removed, and a random install id — never names, addresses, prompts, messages or keys"
+check "CONTROL: the doctor's offer carries the sentence" 'grep -qF "$sent" "$ROOT/cmd/muster/doctor.go"'
+check "the installer prints the doctor's sentence of what is sent" 'grep -qF "$sent" "$ROOT/deploy/install.sh"'
 run yes - no-intake
 check "no intake named: nothing is written, even with yes" 'off'
 check "no intake named: nothing is said" '[ ! -s "$tmp/out" ]'
