@@ -53,9 +53,9 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 	if r.Repos == nil {
 		r.Repos = []string{}
 	}
-	ctx, cancel := context.WithTimeout(h.ctx, claudeAuthTimeout)
-	defer cancel()
-	bin, err := h.c.claudeBinary(ctx)
+	// The PATH read bounds itself (tmuxServerPath); claudeAuthTimeout is the
+	// login check's alone.
+	bin, err := h.c.claudeBinary(h.ctx)
 	if err != nil {
 		r.ClaudeDetail = err.Error() + claudePathHint
 		return r
@@ -67,6 +67,8 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 		// spawnReadyEvery) for an answer nothing reads.
 		return r
 	}
+	ctx, cancel := context.WithTimeout(h.ctx, claudeAuthTimeout)
+	defer cancel()
 	r.Login = claudeLogin(ctx, bin)
 	return r
 }
