@@ -43,7 +43,7 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 		code   string
 		detail string
 	}{
-		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository"},
+		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository"},
 		{"a scratch spawn naming a repo", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Repo = "acme/widgets"; return r }(),
 			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
 		{"a scratch spawn naming a base", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Base = "main"; return r }(),
@@ -63,10 +63,11 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 			}
 		})
 	}
-	// The controls: an officer's scratch spawn, and THE CHIEF's own (three
-	// components, PR 5a), each get as far as tmux on a host with no allow-list
-	// (and this mirror's MCP endpoint up, without which the chief is refused).
-	for _, prompt := range []string{officerPrompt, chiefPrompt} {
+	// The controls: an officer's scratch spawn, THE CHIEF's own (three
+	// components, PR 5a) and an admin's UPDATE agent (internal/api
+	// updates.go), each get as far as tmux on a host with no allow-list (and
+	// this mirror's MCP endpoint up, without which the chief is refused).
+	for _, prompt := range []string{officerPrompt, chiefPrompt, updatePrompt} {
 		u := newSpawnUnit(t)
 		u.c.cfg.AgentSpawn.Repos = nil
 		u.c.SetSpawnMCP("http://127.0.0.1:47936/mcp", filepath.Join(u.tmp, "mcp-secret"))
@@ -82,6 +83,9 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 
 // chiefPrompt is the host chief's first message (three components, PR 5a).
 const chiefPrompt = mirror.ChiefSpawnPreface + ".\n\nYou are chief"
+
+// updatePrompt is an admin's update agent's first message.
+const updatePrompt = mirror.UpdateSpawnPreface + ".\n\nUpdate muster to 0.414.0."
 
 // TestTheHostChiefsSpawnCountsAgainstTheChiefsRate: the host chief's own
 // spawn is the chief's, not an officer's: a spent -agent-spawn-rate refuses

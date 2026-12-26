@@ -322,6 +322,11 @@ var isolationClasses = map[string]routeClass{
 	"PUT /api/instance/theme": classAdminOnly,
 	// The page those two are set on (appearance.go, requireAdminRole).
 	"GET /account/appearance": classAdminOnly,
+	// The update page and its start (updates.go, requireAdminRole): the
+	// server's own version, no person's row.
+	"GET /account/update":         classAdminOnly,
+	"POST /account/update":        classAdminOnly,
+	"POST /account/update/cancel": classAdminOnly,
 	// The error log's page (errors.go): the install's, admins only.
 	"GET /errors": classAdminOnly,
 	// The intake's page (error_reports.go): the server's, admins only.

@@ -66,6 +66,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/web"
 )
 
@@ -447,6 +448,14 @@ type Server struct {
 	// buildVersion is the build this server reports (Server.version); empty =
 	// BuildVersion. A test sets it instead of reassigning BuildVersion.
 	buildVersion string
+	// updates is the update check (updates.go, UseUpdates); nil when it is
+	// off. deployMode is how this server was deployed (UseDeployMode).
+	// updateLock is the server-wide one-update-at-a-time lock
+	// (UseUpdateLock); nil uses updateLockMem, this process's own.
+	updates       UpdateSource
+	deployMode    string
+	updateLock    updatelock.Store
+	updateLockMem updatelock.Mem
 	// turnRoleChecked, test-only (nil in production): called when a member's
 	// turn on a team agent has passed turnActingContext's first role read, so
 	// a test can change the membership between that read and the send.
@@ -1060,6 +1069,7 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerBrandingRoutes(mux)
 	s.registerThemeRoutes(mux)
 	s.registerAppearanceRoutes(mux)
+	s.registerUpdateRoutes(mux)
 	// Personal API tokens (accounts PR 6): /api/whoami, /api/tokens, /account/tokens.
 	s.registerAPITokenRoutes(mux)
 	// A narrow key a machine requests and its owner approves on their phone
@@ -1325,7 +1335,7 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 	setup := authz.IsAdmin(ctx)
 	// Connectors and Push also read the feature registry: it can
 	// only take a control away (featureOff), never draw one over nothing.
-	return ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
+	f := ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
 		Admin: setup && s.adminPagesServed(), Setup: setup, Push: s.pushServed() && !s.featureOff(features.Push),
 		Attention: s.ext.Attention != nil, Pages: s.pagesOn(), Officers: s.officersOn(),
 		// The sidebar's Officers tab (internal/ui nav_tabs.go): drawn only
@@ -1341,6 +1351,9 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 		// settings pages exist here, all from memory. A session-share guest
 		// has no account page, so no settings at all.
 		Settings: s.settingsAccess(p)}
+	// The version at More's foot, and a newer release (updates.go).
+	s.updateFeatures(ctx, &f)
+	return f
 }
 
 // settingsAccess is the settings registry's facts for principal p (internal/ui

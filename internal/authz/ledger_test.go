@@ -192,6 +192,14 @@ var (
 		// which has no user; nothing per-user is read or handed on.
 		"internal/usageping.(*PG).Load",
 		"internal/usageping.(*PG).MarkSent",
+		// The one-update-at-a-time lock (internal/updatelock): instance-wide
+		// state in audit_log (the muster.update.* rows), read and appended by
+		// an ADMIN's update start and Cancel (internal/api updates.go,
+		// requireAdminRole). audit_log's self_read shows a person only their
+		// own rows, and the lock must see every admin's run; like the
+		// branding row above, it runs in the system scope through ONE
+		// package helper, on its own rows only (object muster-update).
+		"internal/updatelock.sys",
 		// Accounts PR 6: a personal API token's lookup by hash. Like
 		// agentByToken, it is how the request's user is LEARNED (api_tokens is
 		// under FORCE RLS); only the row's user_id is handed on.

@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // The step-up gates of stepup_gate.go, end to end through the real routes and
@@ -117,6 +118,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /account/hosts/add/approve",
 		"POST /account/oidc/link",
 		"POST /account/tokens",
+		"POST /account/update",
 		"POST /admin/invites",
 		"POST /admin/users/{id}/oidc/unlink",
 		"POST /admin/users/{id}/reset-link",
@@ -194,6 +196,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// server without MUSTER_CHIEF_RUNTIME=host is answered by the handler.
 		{chiefHostGate, accountChiefHostPath, url.Values{"host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusConflict && says(w.Body.String(), hostChiefOffRefusal)
+		}},
+		// Starting an update (updates.go): past the gate, a server whose
+		// update check found nothing newer is answered by the handler.
+		{updateStartGate, ui.UpdatePagePath, url.Values{"via": {"host"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), UpdateUpToDate)
 		}},
 	} {
 		covered[c.gate.route] = true
