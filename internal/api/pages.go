@@ -114,6 +114,8 @@ type pageState struct {
 	live         pageLive
 	liveConnects boundedWindow
 	dataPuts     boundedWindow
+	// capsRequests counts each page's new capability requests (page_caps.go).
+	capsRequests boundedWindow
 	// uploadSlots is the page uploads' in-flight slots, keyed by LINK — never
 	// the composer's (Server.uploadLimits, keyed by user).
 	uploadSlots pageSlots

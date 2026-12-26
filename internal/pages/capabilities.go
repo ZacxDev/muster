@@ -1,14 +1,19 @@
 package pages
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // ---------------------------------------------------------------------------
@@ -212,6 +217,22 @@ func CanonicalOrigin(o string, self []string) (string, error) {
 	}
 	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "*.")
 	wild := strings.HasPrefix(u.Host, "*.")
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return "", fmt.Errorf("%w: %q has no valid port (1 to 65535)", ErrCaps, o)
+		}
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return "", fmt.Errorf("%w: %q is this machine (localhost), not a site on the web", ErrCaps, o)
+	}
+	// A wildcard over a PUBLIC SUFFIX (*.co.uk, *.github.io) is every site
+	// registered under it: refused by the public suffix list
+	// (golang.org/x/net/publicsuffix, ICANN and private sections alike).
+	if wild {
+		if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
+			return "", fmt.Errorf("%w: %q covers every site under a public suffix: name the site's own domain", ErrCaps, o)
+		}
+	}
 	for _, s := range self {
 		s = strings.ToLower(strings.TrimSuffix(s, "."))
 		if s == "" {
@@ -308,6 +329,16 @@ type CapRequest struct {
 	RequestedBy string    `json:"requested_by"`
 	AskID       int64     `json:"ask_id"`
 	At          time.Time `json:"at"`
+}
+
+// Fingerprint names this exact request: when it was made, who asked, what
+// for and why. The owner's decision on the page's screen carries the one it
+// showed, and a card is bound to the one it describes, so a request REPLACED
+// after the owner read it is never what their tap decides.
+func (r CapRequest) Fingerprint() string {
+	h := sha256.Sum256([]byte(r.At.UTC().Format(time.RFC3339Nano) + "\x00" + r.RequestedBy + "\x00" + strings.Join(r.Caps.Names(), ",") +
+		"\x00" + strings.Join(r.Caps.Origins, ",") + "\x00" + r.Reason))
+	return hex.EncodeToString(h[:12])
 }
 
 // CapEvent is one line of a page's capability log: who did what, when.

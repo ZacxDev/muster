@@ -18,8 +18,12 @@ import (
 // managers), as every other page write.
 
 // ErrNoCapRequest is a decision on a page with no pending request (or not
-// the one the card names).
-var ErrNoCapRequest = errors.New("pages: that page has no capability request waiting")
+// the one the card names); ErrCapRequestChanged one on a page whose pending
+// request is no longer the one the owner was shown (its fingerprint).
+var (
+	ErrNoCapRequest      = errors.New("pages: that page has no capability request waiting")
+	ErrCapRequestChanged = errors.New("pages: that capability request changed")
+)
 
 // capState reads a page's capability columns (locked when lock), as the
 // caller reads them.
@@ -70,9 +74,7 @@ func writeCaps(ctx context.Context, tx pgx.Tx, id int64, st CapState) error {
 			return err
 		}
 	}
-	if len(st.Log) > MaxCapLog {
-		st.Log = st.Log[:MaxCapLog]
-	}
+	st.Log = trimLog(st.Log)
 	log, err := json.Marshal(st.Log)
 	if err != nil {
 		return err
@@ -87,6 +89,27 @@ func writeCaps(ctx context.Context, tx pgx.Tx, id int64, st CapState) error {
 	_, err = tx.Exec(ctx, `UPDATE pages SET capabilities = $2, capability_origins = $3, capability_request = $4, capability_log = $5 WHERE id = $1`,
 		id, st.Granted.Names(), origins, req, log)
 	return err
+}
+
+// trimLog bounds a log (newest first) to MaxCapLog lines, dropping the
+// oldest REQUEST lines first: an agent's requests can push out only other
+// requests, never a person's grant, revoke or decline. Only when every line
+// left is a decision are the oldest decisions dropped.
+func trimLog(log []CapEvent) []CapEvent {
+	for len(log) > MaxCapLog {
+		drop := -1
+		for i := len(log) - 1; i >= 0; i-- {
+			if log[i].Action == "requested" {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			drop = len(log) - 1
+		}
+		log = append(log[:drop:drop], log[drop+1:]...)
+	}
+	return log
 }
 
 // logged is st with e first in its log.
@@ -135,15 +158,22 @@ func (s *PGStore) RequestCapabilities(ctx context.Context, id int64, r CapReques
 	return st, prev, stored, wrap("request capabilities", err)
 }
 
-// SetCapabilityAsk records the owner card that decides page id's pending
-// request.
-func (s *PGStore) SetCapabilityAsk(ctx context.Context, id, askID int64) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE pages SET capability_request = jsonb_set(capability_request, '{ask_id}', to_jsonb($2::bigint))
-		WHERE id = $1 AND capability_request IS NOT NULL`, id, askID)
-	if err == nil && tag.RowsAffected() == 0 {
-		err = ErrNoCapRequest
-	}
-	return wrap("set capability ask", err)
+// SetCapabilityAsk records the owner card askID as the one that decides page
+// id's pending request — ONLY if that request is still the one the card
+// describes (fingerprint) and has no card yet: ErrCapRequestChanged
+// otherwise, whose card the caller withdraws.
+func (s *PGStore) SetCapabilityAsk(ctx context.Context, id, askID int64, fingerprint string) error {
+	return wrap("set capability ask", s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := capState(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		if cur.Request == nil || cur.Request.AskID != 0 || cur.Request.Fingerprint() != fingerprint {
+			return ErrCapRequestChanged
+		}
+		cur.Request.AskID = askID
+		return writeCaps(ctx, tx, id, cur)
+	}))
 }
 
 // CapabilityRequestByAsk is the page whose pending request the owner card
@@ -174,7 +204,11 @@ func (s *PGStore) CapabilityRequestByAsk(ctx context.Context, askID int64) (int6
 // decides only the request that card names (ErrNoCapRequest when the page's
 // request is another one, or none); 0 decides whatever is pending (the page's
 // own screen).
-func (s *PGStore) DecideCapabilityRequest(ctx context.Context, id, askID int64, grant bool, by string, byUser int64) (CapState, *CapRequest, error) {
+//
+// fingerprint, when not "", must be the pending request's (Fingerprint):
+// the owner's screen decides only the request it showed them
+// (ErrCapRequestChanged otherwise, nothing decided).
+func (s *PGStore) DecideCapabilityRequest(ctx context.Context, id, askID int64, fingerprint string, grant bool, by string, byUser int64) (CapState, *CapRequest, error) {
 	var out CapState
 	var decided *CapRequest
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -184,6 +218,9 @@ func (s *PGStore) DecideCapabilityRequest(ctx context.Context, id, askID int64, 
 		}
 		if cur.Request == nil || (askID > 0 && cur.Request.AskID != askID) {
 			return ErrNoCapRequest
+		}
+		if fingerprint != "" && cur.Request.Fingerprint() != fingerprint {
+			return ErrCapRequestChanged
 		}
 		r := *cur.Request
 		decided = &r
